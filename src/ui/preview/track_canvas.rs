@@ -106,6 +106,9 @@ fn fix(
 fn open_on_clip<'a>(state: &UiState, document: &'a Project, at: Time) -> Option<ObjectOnClip<'a>> {
     let selected = document.sole_subject(state.selection().clips())?;
     let object = state.track_tool.open_object()?;
+    // Предмет, которого нет ни в полосках, ни в инспекторе выделенного, на кадре был бы загадкой.
+    let mut listed = document.objects_shown_with(selected).into_iter();
+    listed.find(|known| known.id() == object)?;
     let host = document.host_near(selected.id(), object, at)?;
     let known = document.tracked_objects().get(object)?;
     document.object_on_clip(host.id(), known.path(), known.outline())

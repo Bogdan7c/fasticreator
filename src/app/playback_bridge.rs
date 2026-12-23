@@ -57,7 +57,7 @@ struct Shown<'a> {
 
 /// Версия документа, которую проигрыватель уже получил.
 struct Loaded {
-    /// Режим наложения, на строке которого стоит мышь.
+    /// Что показано вместо документа.
     preview: Option<LivePreview>,
     /// Виды кадра, которые он рисует рядом.
     looks: Vec<WantedLook>,
@@ -686,12 +686,13 @@ impl EditorApp {
 
     pub(super) fn sync_playback_plan(&mut self) {
         let looks = self.wanted_looks();
+        let for_tracking = self.picture_for_tracking();
         self.playback.sync(
             self.controller.document(),
             self.controller.revision(),
             self.save.unresolved_sources(),
             Shown {
-                preview: self.preview.as_ref(),
+                preview: self.preview.as_ref().or(for_tracking.as_ref()),
                 looks,
             },
             &mut self.sound,

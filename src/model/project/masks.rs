@@ -201,6 +201,15 @@ impl Clip {
 }
 
 impl Project {
+    /// Убирает маски самого клипа из копии документа, которую только показывают. Замок дорожки
+    /// тут не помеха: это не правка.
+    pub fn unmask_for_preview(&mut self, clip: ClipId) {
+        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
+        if let Some(clip) = clips.find(|known| known.id == clip) {
+            clip.masks = MaskStack::default();
+        }
+    }
+
     /// Правит маски клипа или его эффекта. Правка удаётся целиком или ничего не меняет.
     pub fn edit_clip_mask(
         &mut self,

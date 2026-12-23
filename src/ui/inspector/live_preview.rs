@@ -22,6 +22,8 @@ pub enum LivePreview {
     },
     /// Любая правка: набор настроек эффекта, другая его версия, другой вид перехода.
     Edit(Box<EditorCommand>),
+    /// Клипы целиком, без их масок: предмет обводят на картинке, а за краем маски его не видно.
+    Unmasked(Vec<ClipId>),
 }
 
 /// На чём показать эффект из библиотеки.
@@ -61,6 +63,11 @@ impl LivePreview {
             Self::NewEffect { effect, place } => {
                 if let Err(error) = place.put(&mut project, effect.clone()) {
                     eprintln!("Effect preview: {error:?}");
+                }
+            }
+            Self::Unmasked(clips) => {
+                for clip in clips {
+                    project.unmask_for_preview(*clip);
                 }
             }
             Self::Edit(command) => {

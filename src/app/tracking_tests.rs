@@ -13,7 +13,7 @@ use crate::{
         time::{Time, TimeRange},
         tracking::WhenHidden,
     },
-    ui::inspector::TrackRequest,
+    ui::inspector::{LivePreview, TrackRequest},
 };
 use egui::{Event, Key, Modifiers, Pos2, Vec2, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable as _};
@@ -313,6 +313,58 @@ fn a_found_object_is_named_and_removed() {
     assert!(objects(&window).is_empty());
 }
 
+/// Сколько масок у клипа на картинке плеера.
+fn masks_on_screen(window: &Window, clip: ClipId) -> usize {
+    let app = window.harness.state();
+    let shown = app.picture_for_tracking();
+    let document = app.document();
+    let shown = shown.map_or_else(|| document.clone(), |preview| preview.applied_to(document));
+    shown.clip(clip).unwrap().masks().masks().len()
+}
+
+#[test]
+fn the_picture_is_whole_while_the_object_is_boxed_or_put_back() {
+    let (mut window, clip) = opened();
+    window.click("Add mask");
+    window.click("Circle");
+    assert_eq!(masks_on_screen(&window, clip), 1);
+    let before = window.app().document().clone();
+    choose(&mut window, NOTHING, "Track an object…");
+    assert_eq!(
+        masks_on_screen(&window, clip),
+        0,
+        "видно и то, что за маской"
+    );
+    assert_eq!(*window.app().document(), before, "сам документ не тронут");
+    draw_box(&mut window);
+    assert_eq!(masks_on_screen(&window, clip), 1, "рамка готова");
+    finish(&mut window);
+    let object = objects(&window)[0].0;
+    window.app().follow_track_request(TrackRequest::Fix(object));
+    window.settle();
+    assert_eq!(masks_on_screen(&window, clip), 0, "рамку поправляют");
+    window.press(Modifiers::NONE, Key::Escape);
+    assert_eq!(masks_on_screen(&window, clip), 1);
+}
+
+#[test]
+fn a_title_is_boxed_on_the_picture_the_viewer_sees() {
+    let (mut window, clip, title) = staged();
+    window.app().state.select_clip(clip);
+    window.settle();
+    window.click("Add mask");
+    window.click("Circle");
+    window.app().state.select_clip(title);
+    window.settle();
+    choose(&mut window, NOTHING, "Track an object…");
+    assert!(window.app().state.track_tool.is_drawing());
+    assert_eq!(masks_on_screen(&window, clip), 1);
+    assert!(!matches!(
+        window.app().picture_for_tracking(),
+        Some(LivePreview::Unmasked(_))
+    ));
+}
+
 #[test]
 fn a_mask_follows_an_object_of_its_own_clip() {
     let (mut window, clip) = opened();
@@ -489,4 +541,33 @@ fn fixing_is_left_by_the_button_escape_or_another_selection() {
     window.app().state.clear_selection();
     window.settle();
     assert_eq!(fixed(&mut window), None);
+}
+
+#[test]
+fn the_box_on_the_frame_belongs_to_what_is_selected() {
+    let (mut window, clip, title) = staged();
+    window.app().state.select_clip(title);
+    window.settle();
+    choose(&mut window, NOTHING, "Track an object…");
+    draw_box(&mut window);
+    finish(&mut window);
+    window.app().state.select_clip(clip);
+    window.settle();
+    window.click("Track an object");
+    draw_box(&mut window);
+    finish(&mut window);
+    let [(followed, _), (other, _)] = objects(&window)[..] else {
+        panic!("предметов должно быть два");
+    };
+    let mut fix_with_title = |object| {
+        window.app().state.select_clip(clip);
+        window.app().follow_track_request(TrackRequest::Fix(object));
+        window.settle();
+        assert_eq!(window.app().state.track_tool.fixed_object(), Some(object));
+        window.app().state.select_clip(title);
+        window.settle();
+        window.app().state.track_tool.fixed_object()
+    };
+    assert_eq!(fix_with_title(followed), Some(followed), "титр едет за ним");
+    assert_eq!(fix_with_title(other), None, "титр о нём не знает");
 }

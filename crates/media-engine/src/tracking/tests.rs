@@ -183,6 +183,35 @@ fn hidden_object_is_reported_and_found_again() {
 }
 
 #[test]
+fn object_turning_to_the_camera_is_not_lost() {
+    // Правый край предмета приближается, а левый остаётся на месте: точки едут уже не вместе, но
+    // предмет всё время на виду.
+    let file = moving(
+        "track-perspective.mkv",
+        ",scale=320:240,perspective=x0=0:y0=0:x1=W:y1=H*0.0042*on:x2=0:y2=H:x3=W:y3=H*(1-0.0042*on)\
+:sense=source:eval=frame",
+        "160+trunc(n/3)",
+        "60",
+        "",
+    );
+    let path = path(&order(file, 0.0, [320.0, 180.0], [300.0, 220.0]));
+    assert_eq!(path.len(), 90);
+    for (frame, sighting) in &path {
+        let n = f64::from(*frame);
+        // Во сколько раз правый край ближе левого: туда же, к дальнему краю, сползает середина.
+        let nearer = 1.0 - 2.0 * 0.0042 * n;
+        let known = [160.0 + n / 3.0 + 320.0 * nearer / (1.0 + nearer), 180.0];
+        let found = pixels(sighting);
+        let miss = (found[0] - known[0]).hypot(found[1] - known[1]);
+        assert_ne!(sighting.trust, Trust::Hidden, "кадр {frame}: {sighting:?}");
+        // Дальше края расходятся вдвое, и одним размером с поворотом такое уже не описать.
+        if *frame < 50 {
+            assert!(miss < 35.0, "кадр {frame}: промах {miss:.1}");
+        }
+    }
+}
+
+#[test]
 fn frames_from_the_hardware_decoder_are_followed() {
     let file = moving_as(
         Codec::Hardware,

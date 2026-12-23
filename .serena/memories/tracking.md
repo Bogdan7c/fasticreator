@@ -11,3 +11,6 @@ Human-readable: `docs/tracking.md` (decisions, module table, model measurements)
 - UI: `ui/preview/{track_canvas,track_fix_canvas}.rs`, `ui/inspector/{tracks,follow}.rs`, `ui/timeline/{object_lanes,repair_bar}.rs`. Lanes make room under a track through `rows::make_room`; their owner changes only with no mouse button down.
 - Tests: `app/tracking_tests.rs` (window, fake tracker), `engine/follow_tests.rs` (title and mask really move in the engine), `model/tracking/scene.rs` is the shared scene.
 - Not trackable: stills, freeze frames, objects inside compound clips from outside.
+- Loss rule: `Match::is_in_view` in `follower.rs` (>=80% points recognized) keeps following and re-memorizes; `Trust::Sure` still needs points to move together. Strong perspective drifts: known limit.
+- Fade is counted in montage time in `model/project/sights.rs` (`Stage::ticks_to_absence`); `MotionPath` only reports `absences()` in file time.
+- While a box is drawn/fixed the player shows `LivePreview::Unmasked` (`EditorApp::picture_for_tracking`); document untouched.

@@ -8,14 +8,17 @@ use crate::{
     model::{
         ids::{ClipId, ObjectId},
         project::{
-            DrawnBox, Follower, Project, SequenceId, TrackFor, TrackPlace, TrackRepair,
+            Clip, DrawnBox, Follower, Project, SequenceId, TrackFor, TrackPlace, TrackRepair,
             TrackingEdit,
         },
         time::Time,
         tracking::{MotionPath, ObjectSpec},
     },
     state::track_tool::Search,
-    ui::{inspector::TrackRequest, notices},
+    ui::{
+        inspector::{LivePreview, TrackRequest},
+        notices,
+    },
 };
 use egui::{Key, Modifiers};
 use media_engine::tracking::{TrackOrder, TrackingProgress};
@@ -167,6 +170,29 @@ impl EditorApp {
         self.state.mask_tool.close();
         self.state.color_hand.put_away();
         self.finish_open_crop();
+    }
+
+    /// Пока предмет обводят или поправляют его рамку, картинка видна целиком: маска прячет всё
+    /// вокруг, а потерянный предмет вместе с ней пропал бы совсем.
+    pub(super) fn picture_for_tracking(&self) -> Option<LivePreview> {
+        let document = self.controller.document();
+        let tool = &self.state.track_tool;
+        let boxed = tool.subject().into_iter().flat_map(|subject| {
+            // Под титром обводят то, что зритель и так увидит: чужие маски не трогаем.
+            let mut clips = document.clips_to_track(subject);
+            clips.retain(|clip| clip.id() == subject.clip());
+            clips
+        });
+        let fixed = tool.fixed_object();
+        let source =
+            fixed.and_then(|object| Some(document.tracked_objects().get(object)?.source()));
+        let clips = document.tracks().iter().flat_map(|track| track.clips());
+        let fixed = clips.filter(|clip| source.is_some() && clip.media_source() == source);
+        let masked = boxed
+            .chain(fixed)
+            .filter(|clip| !clip.masks().masks().is_empty());
+        let masked: Vec<_> = masked.map(Clip::id).collect();
+        (!masked.is_empty()).then_some(LivePreview::Unmasked(masked))
     }
 
     /// Escape убирает рамку, которую ещё не дорисовали или поправляют.

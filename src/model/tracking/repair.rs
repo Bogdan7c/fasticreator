@@ -39,7 +39,7 @@ struct Seam {
 impl MotionPath {
     /// Настоящее место предмета на кадре, без сглаживания.
     pub fn pose_at(&self, at: Time) -> Pose {
-        self.sight_at(at, 0.0, WhenHidden::Continue).pose
+        self.shown_pose(at, 0.0, WhenHidden::Continue)
     }
 
     /// Что пересчитывать, если рамку поправили в момент файла `at`. `watched` — часть файла,

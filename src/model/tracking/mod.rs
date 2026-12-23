@@ -18,7 +18,7 @@ pub use path::{MotionPath, PathPoint, Sight, Trust};
 
 pub use repair::{Patch, Stretch};
 
-pub(in crate::model) use path::{NOWHERE, presence_beyond};
+pub(in crate::model) use path::{Absence, NOWHERE};
 
 use crate::model::{
     ids::{MediaId, ObjectId},

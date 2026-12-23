@@ -6,8 +6,6 @@ use crate::model::{
 };
 use std::sync::Arc;
 
-/// За сколько привязанное гаснет перед тем, как предмет скроется, и загорается после.
-const FADE: Time = Time::from_ticks(TICKS_PER_SECOND / 5);
 /// Пропажа короче этой — моргание трекера: путь через неё проходит насквозь.
 pub(super) const BLINK: Time = Time::from_ticks(TICKS_PER_SECOND * 3 / 20);
 /// Разброс усреднения при полном сглаживании.
@@ -57,6 +55,14 @@ struct Gap {
     is_blink: bool,
 }
 
+/// Отрезок файла, где предмета не видно.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::model) struct Absence {
+    pub(in crate::model) from: Time,
+    /// С какого кадра он виден снова. `None` — больше не появится.
+    pub(in crate::model) until: Option<Time>,
+}
+
 #[derive(Debug, PartialEq)]
 struct Way {
     points: Vec<PathPoint>,
@@ -98,17 +104,10 @@ impl MotionPath {
     /// Положение предмета на кадре, который виден в момент файла `at`. Между кадрами ничего не
     /// додумываем: привязанное обязано стоять там же, где предмет на показанном кадре.
     /// `smoothing` — в процентах.
-    pub fn sight_at(&self, at: Time, smoothing: f32, hidden: WhenHidden) -> Sight {
+    pub fn shown_pose(&self, at: Time, smoothing: f32, hidden: WhenHidden) -> Pose {
         let points = &self.0.points;
         let shown = points.partition_point(|point| point.from <= at).max(1) - 1;
-        let presence = match hidden {
-            WhenHidden::Fade => self.presence_at(at),
-            WhenHidden::Wait | WhenHidden::Continue => 1.0,
-        };
-        Sight {
-            pose: self.smooth_pose(shown, smoothing, hidden),
-            presence,
-        }
+        self.smooth_pose(shown, smoothing, hidden)
     }
 
     /// Насколько трекер уверен на кадре, который виден в момент файла `at`. `None` — этой части
@@ -183,25 +182,15 @@ impl MotionPath {
         }
     }
 
-    fn presence_at(&self, at: Time) -> f32 {
+    /// Когда предмета не видно, во времени файла. Моргания трекера сюда не входят.
+    pub(in crate::model) fn absences(&self) -> impl Iterator<Item = Absence> {
         let points = &self.0.points;
         let gaps = self.0.gaps.iter().filter(|gap| !gap.is_blink);
-        let away = gaps.map(|gap| {
-            // Гаснуть начинаем заранее, чтобы к исчезновению предмета уже ничего не висело.
-            let before = points[gap.first].from.ticks() - at.ticks();
-            let after = points
-                .get(gap.after)
-                .map_or(i64::MIN, |point| at.ticks() - point.from.ticks());
-            before.max(after)
-        });
-        away.min()
-            .map_or(1.0, |away| presence_beyond(Time::from_ticks(away)))
+        gaps.map(|gap| Absence {
+            from: points[gap.first].from,
+            until: points.get(gap.after).map(|point| point.from),
+        })
     }
-}
-
-/// Насколько виден предмет, до исчезновения которого осталось `away`.
-pub(in crate::model) fn presence_beyond(away: Time) -> f32 {
-    (away.ticks() as f32 / FADE.ticks() as f32).clamp(0.0, 1.0)
 }
 
 fn gaps_in(points: &[PathPoint]) -> Vec<Gap> {

@@ -14,7 +14,7 @@ fn near(found: Pose, known: Pose, tolerance: f32) {
 #[test]
 fn path_answers_for_the_frame_on_the_screen() {
     let path = path();
-    let at = |at: f64| path.sight_at(seconds(at), 0.0, PLAIN).pose;
+    let at = |at: f64| path.shown_pose(seconds(at), 0.0, PLAIN);
     near(at(1.0), pose(1.0), 1e-5);
     // Между кадрами на экране всё ещё прежний кадр.
     near(at(1.02), pose(1.0), 1e-5);
@@ -23,24 +23,18 @@ fn path_answers_for_the_frame_on_the_screen() {
 }
 
 #[test]
-fn hidden_stretch_is_faded_waited_out_or_crossed() {
+fn hidden_stretch_is_known_and_waited_out_or_crossed() {
     let path = path();
-    let sight = |at: f64, hidden| path.sight_at(seconds(at), 0.0, hidden);
+    let shown = |at: f64, hidden| path.shown_pose(seconds(at), 0.0, hidden);
     // Через пропажу идём прямо к месту, где предмет появился снова.
-    near(sight(4.5, WhenHidden::Continue).pose, pose(4.5), 2e-3);
-    near(
-        sight(4.9, WhenHidden::Wait).pose,
-        pose(4.0 - 1.0 / 30.0),
-        1e-5,
-    );
-    assert_eq!(sight(4.5, WhenHidden::Wait).presence, 1.0);
-    let presence = |at| sight(at, WhenHidden::Fade).presence;
-    assert_eq!(
-        [presence(3.0), presence(4.5), presence(6.0)],
-        [1.0, 0.0, 1.0]
-    );
-    let (going, coming) = (presence(3.9), presence(5.1));
-    assert!((going - 0.5).abs() < 0.01 && (coming - 0.5).abs() < 0.01);
+    near(shown(4.5, WhenHidden::Continue), pose(4.5), 2e-3);
+    near(shown(4.9, WhenHidden::Wait), pose(4.0 - 1.0 / 30.0), 1e-5);
+    let absences: Vec<_> = path.absences().collect();
+    let hidden = Absence {
+        from: seconds(HIDDEN.start),
+        until: Some(seconds(HIDDEN.end)),
+    };
+    assert_eq!(absences, [hidden]);
 }
 
 #[test]
@@ -51,9 +45,9 @@ fn a_blink_of_the_tracker_hides_nothing() {
         point.pose = pose(9.0);
     }
     let path = MotionPath::new(points).unwrap();
-    let sight = path.sight_at(seconds(1.05), 0.0, WhenHidden::Fade);
-    assert_eq!(sight.presence, 1.0);
-    near(sight.pose, pose(1.0 + 1.0 / 30.0), 1e-4);
+    assert_eq!(path.absences().count(), 1, "только настоящая пропажа");
+    let shown = path.shown_pose(seconds(1.05), 0.0, WhenHidden::Fade);
+    near(shown, pose(1.0 + 1.0 / 30.0), 1e-4);
 }
 
 #[test]
@@ -65,7 +59,7 @@ fn smoothing_calms_the_shake_without_lagging_behind() {
     }
     let path = MotionPath::new(points).unwrap();
     let miss = |smoothing| {
-        let found = path.sight_at(seconds(2.0), smoothing, PLAIN).pose;
+        let found = path.shown_pose(seconds(2.0), smoothing, PLAIN);
         (found.place.x - pose(2.0).place.x).abs()
     };
     assert!(miss(0.0) > 0.0019);

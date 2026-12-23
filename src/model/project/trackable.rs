@@ -6,7 +6,7 @@ use crate::model::{
     mask::{MaskAnchor, MaskPlane, MaskVector},
     media::MediaKind,
     time::{Time, TimeSpan},
-    tracking::{MotionPath, Outline, Pose, TrackedObject, Trust, WhenHidden},
+    tracking::{MotionPath, Outline, Pose, TrackedObject, Trust},
 };
 
 /// Для чего ищут предмет.
@@ -279,7 +279,7 @@ impl ObjectOnClip<'_> {
     /// Предмет в кадре проекта в момент монтажа `at`.
     pub fn pose_at(&self, at: Time) -> Pose {
         let source = self.clip.frame_moment_at(at);
-        let point = self.path.sight_at(source, 0.0, WhenHidden::Continue).pose;
+        let point = self.path.pose_at(source);
         let look = self.clip.shown_style_at(at, &self.sights);
         MaskPlane::new(MaskAnchor::Clip, &look).pose_to_frame(&Pose {
             place: point.place.times(self.picture_width),

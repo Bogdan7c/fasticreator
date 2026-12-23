@@ -16,6 +16,9 @@ const LEAST_SHARE: f64 = 0.15;
 /// Какая часть обычного числа точек нужна, чтобы не сомневаться и чтобы вообще признать предмет.
 const SURE: f64 = 0.5;
 const DOUBTFUL: f64 = 0.25;
+/// Предмет закрыт, если узнаётся меньшая часть его точек. Когда узнаются почти все, но едут уже не
+/// вместе, предмет на виду: он повернулся к камере другой стороной.
+const IN_VIEW: f64 = 0.8;
 /// Точек стало меньше этой части обычного: вид предмета изменился, запоминаем его заново.
 const WORN: f64 = 0.65;
 /// При таком изменении размера и поворота прежний вид уже плохо похож на нынешний.
@@ -23,8 +26,9 @@ const RESCALED: f64 = 1.25;
 const TURNED_DEGREES: f64 = 12.0;
 /// За один кадр предмет не вырастает и не сжимается сильнее.
 const LARGEST_GROWTH: f64 = 1.35;
-/// Новой точке верим, если согласная точка не дальше стольких клеток от неё.
-const NEAR_CELLS: f64 = 3.0;
+/// Новой точке верим, если согласная точка не дальше стольких клеток от неё. Больше нельзя: в
+/// образец входит фон и то, что предмет закрывает.
+const NEAR_CELLS: f64 = 1.5;
 /// Как быстро гаснет ожидаемая скорость, пока предмета не видно.
 const COASTING: f64 = 0.92;
 
@@ -46,8 +50,17 @@ struct Match {
     /// Сошедшиеся точки относительно обычного числа.
     strength: f64,
     share: f64,
+    /// Узнанные точки, пусть даже едущие врозь.
+    recognized: f64,
     /// Где эти точки стоят в новом кадре.
     agreed: Vec<[f64; 2]>,
+}
+
+impl Match {
+    /// Перед нами точно сам предмет: можно вести дальше и запоминать его новый вид.
+    fn is_in_view(&self) -> bool {
+        self.strength >= SURE || self.recognized >= IN_VIEW
+    }
 }
 
 /// Положение предмета в кадре.
@@ -107,13 +120,14 @@ impl Follower {
         };
         let (was, now) = (self.center(&self.motion), self.center(&found.motion));
         self.motion = found.motion;
+        // Место знаем точно, только когда точки едут вместе.
         let trust = if found.strength >= SURE {
-            self.speed = [now[0] - was[0], now[1] - was[1]];
             Trust::Sure
         } else {
             Trust::Doubtful
         };
-        if trust == Trust::Sure {
+        if found.is_in_view() {
+            self.speed = [now[0] - was[0], now[1] - was[1]];
             let look = self.look_mut(is_recent);
             look.usual_share.get_or_insert(found.share);
             if self.is_worn(&found, is_recent) {
@@ -146,14 +160,14 @@ impl Follower {
                 let Some(found) = self.compare(look, pyramid, &guess)? else {
                     continue;
                 };
-                let is_sure = found.strength >= SURE;
+                let is_found = found.is_in_view();
                 if best
                     .as_ref()
                     .is_none_or(|(known, _)| known.strength < found.strength)
                 {
                     best = Some((found, is_recent));
                 }
-                if is_sure {
+                if is_found {
                     return Ok(best);
                 }
             }
@@ -203,6 +217,7 @@ impl Follower {
             motion,
             strength,
             share,
+            recognized: pairs.len() as f64 / looked_for.max(1) as f64,
             agreed: agreed.collect(),
         }))
     }

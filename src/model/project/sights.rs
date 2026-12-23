@@ -3,7 +3,7 @@
 //! Предмет принадлежит файлу, а не клипу. Поэтому титр спрашивает не «где клип, к которому меня
 //! прикрепили», а «какой клип сейчас показывает этот предмет»: ролик можно разрезать, вырезать из
 //! него паузы и переставить куски — титр останется при предмете.
-use super::{Clip, Project, Track};
+use super::{Clip, ClipMotion, Project, Track};
 use crate::model::{
     clip_style::ClipStyle,
     creative::EffectStack,
@@ -11,12 +11,15 @@ use crate::model::{
     mask::{Mask, MaskAnchor, MaskLook, MaskPlane, MaskStack},
     media::MediaKind,
     time::{TICKS_PER_SECOND, Time, TimeRange},
-    tracking::{Carry, Follow, Pose, Sight, TrackedObject, WhenHidden, presence_beyond},
+    tracking::{Absence, Carry, Follow, Pose, Sight, TrackedObject, WhenHidden},
 };
 use std::sync::Arc;
 
 /// Клип с предметом, до которого дальше этого, на привязанное не влияет.
 const NEARBY: Time = Time::from_ticks(TICKS_PER_SECOND);
+/// За сколько привязанное гаснет перед тем, как предмет скроется, и загорается после. Это время
+/// монтажа: замедленный клип не должен растягивать исчезновение.
+const FADE: Time = Time::from_ticks(TICKS_PER_SECOND / 5);
 
 /// Клип, который показывает предмет.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +49,42 @@ pub struct ClipSights {
     masks: Vec<Arc<ObjectView>>,
 }
 
+impl Stage {
+    /// Сколько тиков монтажа от момента `at` до ближайшего кадра, где предмета не видно. Ноль —
+    /// его не видно уже сейчас, `None` — виден всегда.
+    fn ticks_to_absence(
+        &self,
+        mut absences: impl Iterator<Item = Absence>,
+        at: Time,
+    ) -> Option<i64> {
+        let source = self.clip.frame_moment_at(at);
+        if self.clip.motion() == ClipMotion::Hold {
+            // Стоп-кадр: предмет на нём либо есть всё время, либо его нет.
+            let is_absent = absences.any(|absence| {
+                absence.from <= source && absence.until.is_none_or(|until| source < until)
+            });
+            return is_absent.then_some(0);
+        }
+        // Скорость клипа и ход назад уже учтены в пересчёте на время монтажа.
+        let away_from = |moment: Time| {
+            let shown_at = self.clip.timeline_time_of(moment);
+            shown_at.ticks().saturating_sub(at.ticks()).saturating_abs()
+        };
+        let distances = absences.map(|absence| match absence.until {
+            _ if source < absence.from => away_from(absence.from),
+            Some(until) if source >= until => away_from(until),
+            Some(_) | None => 0,
+        });
+        distances.min()
+    }
+}
+
+/// Насколько видно привязанное, когда до исчезновения предмета осталось столько тиков монтажа.
+/// Гаснет оно заранее, чтобы к исчезновению предмета уже ничего не висело.
+fn presence_beyond(ticks: i64) -> f32 {
+    (ticks as f32 / FADE.ticks() as f32).clamp(0.0, 1.0)
+}
+
 impl ObjectView {
     /// Предмет в кадре проекта в момент монтажа `at`. `None` — рядом его никто не показывает.
     fn sight_at(&self, at: Time, smoothing: f32, hidden: WhenHidden) -> Option<Sight> {
@@ -56,24 +95,29 @@ impl ObjectView {
         };
         let stage = self.stages.iter().min_by_key(|stage| away(stage))?;
         let source = stage.clip.frame_moment_at(at);
-        let mut sight = self.object.path().sight_at(source, smoothing, hidden);
+        let path = self.object.path();
+        let pose = path.shown_pose(source, smoothing, hidden);
         let on_picture = Pose {
-            place: sight.pose.place.times(self.picture_width),
-            ..sight.pose
+            place: pose.place.times(self.picture_width),
+            ..pose
         };
         let look = stage.clip.shown_style_at(at, &stage.sights);
-        sight.pose = MaskPlane::new(MaskAnchor::Clip, &look).pose_to_frame(&on_picture);
-        if hidden == WhenHidden::Fade && !self.is_own && away(stage) > 0 {
-            // Клип с предметом кончился: подпись под чужой картинкой ни к чему.
-            let left = Time::from_ticks(FADE_AFTER_CUT.ticks() - away(stage));
-            sight.presence = sight.presence.min(presence_beyond(left));
+        let mut sight = Sight {
+            pose: MaskPlane::new(MaskAnchor::Clip, &look).pose_to_frame(&on_picture),
+            presence: 1.0,
+        };
+        if hidden == WhenHidden::Fade {
+            let left = stage.ticks_to_absence(path.absences(), at);
+            sight.presence = left.map_or(1.0, presence_beyond);
+            if !self.is_own && away(stage) > 0 {
+                // Клип с предметом кончился: подпись под чужой картинкой ни к чему.
+                let left = FADE.ticks() - away(stage);
+                sight.presence = sight.presence.min(presence_beyond(left));
+            }
         }
         Some(sight)
     }
 }
-
-/// За сколько после склейки гаснет то, что было привязано к предмету до неё.
-const FADE_AFTER_CUT: Time = Time::from_ticks(TICKS_PER_SECOND / 5);
 
 impl Clip {
     /// Предмет, за которым едет клип.
