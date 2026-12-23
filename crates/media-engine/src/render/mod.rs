@@ -39,6 +39,8 @@ mod nested_tests;
 #[cfg(test)]
 mod reference;
 #[cfg(test)]
+mod side_by_side_tests;
+#[cfg(test)]
 mod table_tests;
 #[cfg(test)]
 mod tests;

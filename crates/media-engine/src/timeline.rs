@@ -238,6 +238,8 @@ pub enum VideoEffect {
         /// 0.0 — таблицы не видно, 1.0 — картинка целиком из неё.
         strength: f64,
     },
+    /// Все получают одну и ту же картинку, а их изменения складываются. Порядок не важен.
+    SideBySide(Vec<MaskedEffect>),
 }
 
 impl VideoEffect {
@@ -245,7 +247,7 @@ impl VideoEffect {
     pub(crate) fn mix(&self) -> f64 {
         match self {
             Self::Catalog { settings, .. } => f64::from(settings.mix()),
-            Self::Lut { .. } => 1.0,
+            Self::Lut { .. } | Self::SideBySide(_) => 1.0,
         }
     }
 }

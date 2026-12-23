@@ -784,6 +784,8 @@ pub enum ClipOpError {
     EffectPlacementNotFound {
         effect: EffectId,
     },
+    /// Папки правок с таким номером больше нет.
+    EffectFolderNotFound,
     // Переход с таким устойчивым идентификатором не принадлежит проекту.
     TransitionNotFound {
         transition: TransitionId,

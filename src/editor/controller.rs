@@ -841,6 +841,14 @@ fn run_command(
             .move_clip_effect(clip, effect, placement)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::AddEffectFolder { clip, content } => document
+            .add_effect_folder(clip, content)
+            .map(|_| DocumentChange::ClipEffectsChanged { clip })
+            .map_err(CommandError::Clip),
+        EditorCommand::EditEffectFolder { clip, folder, edit } => document
+            .edit_effect_folder(clip, folder, edit)
+            .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
+            .map_err(CommandError::Clip),
         EditorCommand::AddTransition {
             joint,
             duration,

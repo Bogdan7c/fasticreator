@@ -1,6 +1,7 @@
 //! Эффекты целой звуковой дорожки: один эквалайзер на весь голос, а не на каждый клип.
 //!
 //! Ручки здесь без ключевых кадров: движение во времени остаётся клипам и слоям эффектов.
+use super::creative::missing_place;
 use super::{ClipOpError, EditOutcome, Project, Track, TrackKind};
 use crate::model::creative::EffectPlacement;
 use crate::model::creative::{EffectKind, EffectStack};
@@ -46,8 +47,8 @@ impl Project {
                 return Err(ClipOpError::EffectUnsupportedForClip);
             }
             TrackEffectChange::Add(kind) => {
-                effects.place(ids.effect(), kind, EffectPlacement::Last);
-                return Ok(EditOutcome::Changed);
+                let placed = effects.place(ids.effect(), kind, EffectPlacement::Last);
+                return placed.map(|()| EditOutcome::Changed).map_err(missing_place);
             }
             TrackEffectChange::Switch { effect, enabled } => {
                 (effect, effects.set_enabled(effect, enabled))

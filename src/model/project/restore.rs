@@ -343,6 +343,9 @@ impl Project {
                 for mask in clip.masks.masks() {
                     claim_id(IdKind::Mask, mask.id().value(), &mut claims.ids)?;
                 }
+                for folder in clip.effects.folders() {
+                    claim_id(IdKind::EffectFolder, folder.id.value(), &mut claims.ids)?;
+                }
                 for effect in clip.effects.instances() {
                     claim_id(IdKind::Effect, effect.id().value(), &mut claims.ids)?;
                     for mask in effect.masks().masks() {

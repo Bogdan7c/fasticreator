@@ -1,0 +1,288 @@
+//! Список правок клипа: сверху вниз, как они считаются. Ручки показывает только открытая правка.
+//!
+//! Строка открывается щелчком, перетаскивается, переименовывается двойным щелчком и включается
+//! точкой слева. Остальное — в меню правой кнопки. Папка — такая же строка, а щелчок сворачивает.
+mod carry;
+mod folder;
+mod name;
+mod row;
+
+use super::rows::Edits;
+use crate::{
+    config::AppConfig,
+    editor::EditorCommand,
+    model::{
+        creative::{EffectInstance, EffectKind, EffectPlacement, FolderContent},
+        effects::{BuiltInEffect, EffectTarget},
+        ids::{ClipId, EffectId},
+        project::Clip,
+    },
+    state::effect_choice::ChosenEffect,
+    widgets::{
+        button::{ButtonLook, labelled_button},
+        control::Availability,
+        icons::{IconKind, draw_icon},
+        menu::{MENU_WIDTH, menu_row, menu_separator},
+    },
+};
+use carry::{Carried, Landing};
+use egui::{Id, Popup, Rect, Response, Stroke, Ui, Vec2, WidgetInfo, WidgetType, vec2};
+use name::Named;
+use row::{DOT_RADIUS, FOLDER_INDENT, MARK_SIZE, ROW_GAP, Switch, dot_center};
+
+/// Что список просит у приложения: сам он документ и окно не меняет.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EffectListRequest {
+    Choose {
+        clip: ClipId,
+        effect: ChosenEffect,
+    },
+    /// Ещё одна коррекция. Она сразу открывается.
+    AddCorrection {
+        clip: ClipId,
+        placement: EffectPlacement,
+    },
+    AddFolder {
+        clip: ClipId,
+        content: FolderContent,
+    },
+    OpenLibrary,
+}
+
+pub(super) struct EffectList<'a> {
+    pub(super) config: &'a AppConfig,
+    pub(super) clip: &'a Clip,
+    pub(super) chosen: Option<ChosenEffect>,
+    /// Показывать ли строку коррекции, которой ещё нет.
+    pub(super) offers_correction: bool,
+    pub(super) availability: Availability,
+}
+
+impl EffectList<'_> {
+    pub(super) fn show(&self, ui: &mut Ui, edits: &mut Edits) {
+        let spacing = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        if self.offers_correction {
+            self.offered_row(ui, edits);
+        }
+        let instances = self.clip.effects().instances();
+        for group in instances.chunk_by(|a, b| a.folder().is_some() && a.folder() == b.folder()) {
+            let folder = group[0].folder();
+            match folder.and_then(|id| self.clip.effects().folder(id)) {
+                Some(folder) => self.folder(ui, folder, group, edits),
+                None => self.row(ui, &group[0], edits),
+            }
+        }
+        if instances.last().is_some_and(|last| last.folder().is_some()) {
+            self.end_strip(ui, edits);
+        }
+        ui.spacing_mut().item_spacing.y = spacing;
+        ui.add_space(2.0);
+        self.add_buttons(ui, edits);
+    }
+
+    fn choose(&self, effect: ChosenEffect, edits: &mut Edits) {
+        let clip = self.clip.id();
+        edits.effect_list = Some(EffectListRequest::Choose { clip, effect });
+    }
+
+    fn offered_row(&self, ui: &mut Ui, edits: &mut Edits) {
+        let id = ui.make_persistent_id("offered-correction");
+        let row = self.background(ui, id, self.is_chosen(ChosenEffect::Offered));
+        let label = EffectKind::from(BuiltInEffect::Correction)
+            .label()
+            .to_owned();
+        let theme = &self.config.theme;
+        // Пустое кольцо: правки ещё нет.
+        let ring = Stroke::new(1.0, theme.text_disabled);
+        ui.painter()
+            .circle_stroke(dot_center(row.rect), DOT_RADIUS, ring);
+        self.name(ui, row.rect, &label, 0.0, theme.text_secondary);
+        self.report(&row, ChosenEffect::Offered, &label);
+        if row.clicked() {
+            self.choose(ChosenEffect::Offered, edits);
+        }
+        row.on_hover_text("Move any knob to add it to the clip");
+    }
+
+    /// Строка правки. Лежащая в папке сдвинута вправо.
+    fn row(&self, ui: &mut Ui, instance: &EffectInstance, edits: &mut Edits) {
+        let folder = instance.folder();
+        let folder = folder.and_then(|id| self.clip.effects().folder(id));
+        let indent = if folder.is_some() { FOLDER_INDENT } else { 0.0 };
+        ui.horizontal(|line| {
+            line.spacing_mut().item_spacing.x = 0.0;
+            line.add_space(indent);
+            let is_working = instance.enabled() && folder.is_none_or(|folder| folder.enabled);
+            self.effect_row(line, instance, is_working, edits);
+        });
+    }
+
+    fn effect_row(
+        &self,
+        ui: &mut Ui,
+        instance: &EffectInstance,
+        is_working: bool,
+        edits: &mut Edits,
+    ) {
+        let effect = instance.id();
+        let choice = ChosenEffect::Placed(effect);
+        let id = Id::new(("effect-row", effect.value()));
+        let row = self.background(ui, id, self.is_chosen(choice));
+        let theme = &self.config.theme;
+        let title = instance.title();
+        let switch = Switch {
+            title,
+            enabled: instance.enabled(),
+        };
+        if self.switch(ui, &row, switch) {
+            edits.commands.push(EditorCommand::SetClipEffectEnabled {
+                clip: self.clip.id(),
+                effect,
+                enabled: !instance.enabled(),
+            });
+        }
+        if self.typed_name(ui, &row, Named::Effect(effect), edits) {
+            return;
+        }
+        let mut marks = 0.0;
+        if !instance.masks().masks().is_empty() {
+            let center = row.rect.right_center() - vec2(MARK_SIZE, 0.0);
+            let place = Rect::from_center_size(center, Vec2::splat(MARK_SIZE));
+            draw_icon(ui.painter(), place, IconKind::Mask, theme.text_secondary);
+            marks = MARK_SIZE * 2.0;
+        }
+        let color = if is_working {
+            theme.text_primary
+        } else {
+            theme.text_secondary
+        };
+        self.name(ui, row.rect, title, marks, color);
+        self.report(&row, choice, title);
+        // Открывается уже от нажатия: тот, кто потащил строку, видит, что он несёт.
+        if row.clicked() || row.drag_started() {
+            self.choose(choice, edits);
+        }
+        if !self.availability.is_enabled() {
+            return;
+        }
+        if row.double_clicked() {
+            self.start_typing(ui, Named::Effect(effect), title);
+        }
+        self.carry(&row, Carried::Effect(effect));
+        let landing = Landing {
+            above: EffectPlacement::Before(effect),
+            below: self.after(effect),
+            below_indent: 0.0,
+        };
+        self.receive(ui, &row, landing, edits);
+        self.menu(&row, instance, edits);
+    }
+
+    fn after(&self, effect: EffectId) -> EffectPlacement {
+        let after = self.clip.effects().after(effect);
+        after.unwrap_or(EffectPlacement::Last)
+    }
+
+    fn is_chosen(&self, effect: ChosenEffect) -> bool {
+        self.chosen == Some(effect)
+    }
+
+    /// Для программы чтения с экрана список — выбор одного из нескольких.
+    fn report(&self, row: &Response, effect: ChosenEffect, title: &str) {
+        let is_chosen = self.is_chosen(effect);
+        row.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, is_chosen, title));
+    }
+
+    fn menu(&self, row: &Response, instance: &EffectInstance, edits: &mut Edits) {
+        let (clip, effect) = (self.clip.id(), instance.id());
+        let stack = self.clip.effects();
+        Popup::context_menu(row).show(|menu| {
+            menu.set_min_width(MENU_WIDTH);
+            menu.spacing_mut().item_spacing.y = 2.0;
+            if menu_row(menu, "Rename", self.config).clicked() {
+                self.start_typing(menu, Named::Effect(effect), instance.title());
+            }
+            let steps = [
+                (stack.earlier(effect), "Apply earlier"),
+                (stack.later(effect), "Apply later"),
+            ];
+            for (placement, label) in steps {
+                let Some(placement) = placement else { continue };
+                if menu_row(menu, label, self.config).clicked() {
+                    edits.commands.push(EditorCommand::MoveClipEffect {
+                        clip,
+                        effect,
+                        placement,
+                    });
+                }
+            }
+            menu_separator(menu, self.config);
+            if menu_row(menu, "Remove", self.config).clicked() {
+                let remove = EditorCommand::RemoveClipEffect { clip, effect };
+                edits.commands.push(remove);
+            }
+        });
+    }
+
+    fn add_buttons(&self, ui: &mut Ui, edits: &mut Edits) {
+        let clip = self.clip.id();
+        let button = |ui: &mut Ui, label, availability| {
+            let plus = Some(IconKind::Plus);
+            labelled_button(
+                ui,
+                plus,
+                label,
+                ButtonLook::Raised,
+                availability,
+                self.config,
+            )
+        };
+        ui.horizontal(|line| {
+            // Коррекция правит картинку, у звука её нет.
+            if self.has_picture() && button(line, "Correction", self.availability).clicked() {
+                let placement = self.after_chosen();
+                edits.effect_list = Some(EffectListRequest::AddCorrection { clip, placement });
+            }
+            if button(line, "Effect", self.availability).clicked() {
+                edits.effect_list = Some(EffectListRequest::OpenLibrary);
+            }
+            let content = self.folder_content();
+            let availability = match &content {
+                Some(_) => self.availability,
+                None => Availability::disabled("Select an effect outside of a folder"),
+            };
+            let folder = button(line, "Folder", availability);
+            if let Some(content) = content.filter(|_| folder.clicked()) {
+                edits.effect_list = Some(EffectListRequest::AddFolder { clip, content });
+            }
+        });
+    }
+
+    fn has_picture(&self) -> bool {
+        self.clip.accepts_effects_on(EffectTarget::Picture)
+    }
+
+    /// Новая коррекция встаёт сразу за открытой правкой.
+    fn after_chosen(&self) -> EffectPlacement {
+        match self.chosen {
+            Some(ChosenEffect::Placed(effect)) => self.after(effect),
+            Some(ChosenEffect::Offered) | None => EffectPlacement::First,
+        }
+    }
+
+    /// Чем начнётся новая папка: открытой правкой, а если та уже в папке — новой коррекцией.
+    fn folder_content(&self) -> Option<FolderContent> {
+        let loose = match self.chosen {
+            Some(ChosenEffect::Placed(effect)) => {
+                let instance = self.clip.effects().instance(effect);
+                instance.filter(|instance| instance.folder().is_none())
+            }
+            Some(ChosenEffect::Offered) | None => None,
+        };
+        let correction = || FolderContent::New(EffectKind::from(BuiltInEffect::Correction));
+        loose
+            .map(|instance| FolderContent::Existing(instance.id()))
+            .or_else(|| self.has_picture().then(correction))
+    }
+}

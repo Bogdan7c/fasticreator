@@ -20,6 +20,8 @@ pub enum LoadError {
     BrokenMask {
         mask: u64,
     },
+    /// Папка правок пустая, без имени или разорвана чужой правкой.
+    BrokenEffectFolder,
     /// Профиль цвета с таким именем неизвестен.
     UnknownColorProfile {
         key: String,

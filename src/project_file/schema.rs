@@ -272,6 +272,8 @@ pub struct ClipFile {
     #[serde(default)]
     pub effects: Vec<EffectFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effect_folders: Vec<EffectFolderFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<MaskFile>,
     // Метка связи с другими экземплярами того же материала.
     //
@@ -369,6 +371,9 @@ pub struct EffectFile {
     /// Имя, которое дал пользователь.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Папка из [`ClipFile::effect_folders`], в которой лежит правка.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<u64>,
     /// Анимация ручек эффекта.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
@@ -377,6 +382,22 @@ pub struct EffectFile {
     /// Сколько эффект уже идёт к началу клипа.
     #[serde(default, skip_serializing_if = "is_default")]
     pub head_start_ticks: i64,
+}
+
+/// Папка правок: подряд стоящие правки с её номером.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EffectFolderFile {
+    pub id: u64,
+    pub name: String,
+    pub enabled: bool,
+    pub order: FolderOrderFile,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderOrderFile {
+    InOrder,
+    SideBySide,
 }
 
 /// Файлы одного эффекта, как они лежали в папке.

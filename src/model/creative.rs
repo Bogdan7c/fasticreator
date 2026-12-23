@@ -3,9 +3,17 @@
 //! Сами эффекты и переходы описаны в крейте `effect-catalog`; здесь — то, что хранит документ:
 //! какой эффект назначен клипу или склейке, с какими значениями и в каком порядке.
 
+mod stack;
+#[cfg(test)]
+mod stack_tests;
+pub use stack::{
+    EffectFolder, EffectPlacement, EffectStack, FolderContent, FolderEdit, FolderOrder,
+    MissingPlace, StackPart,
+};
+
 use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
-use crate::model::ids::{ClipId, EffectId, IdAllocator, TransitionId};
+use crate::model::ids::{ClipId, EffectId, FolderId, TransitionId};
 use crate::model::keyframe::{Easing, KeyframeError, ParameterTracks, TrackEdit};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
@@ -192,6 +200,8 @@ pub struct EffectInstance {
     /// Сколько эффект уже идёт к началу клипа: растёт, когда у клипа отрезают начало.
     head_start: Time,
     name: Option<EffectName>,
+    /// Папка, в которой лежит правка.
+    folder: Option<FolderId>,
 }
 
 /// Ключи ручек одного эффекта.
@@ -207,6 +217,7 @@ impl EffectInstance {
             masks: MaskStack::default(),
             head_start: Time::ZERO,
             name: None,
+            folder: None,
         }
     }
 
@@ -225,6 +236,7 @@ impl EffectInstance {
             masks,
             head_start: Time::ZERO,
             name: None,
+            folder: None,
         }
     }
 
@@ -232,6 +244,17 @@ impl EffectInstance {
     pub(crate) fn named(mut self, name: Option<EffectName>) -> Self {
         self.name = name;
         self
+    }
+
+    /// Кладёт правку в папку из файла: сама папка восстанавливается вместе со стеком.
+    #[must_use]
+    pub(crate) const fn inside(mut self, folder: Option<FolderId>) -> Self {
+        self.folder = folder;
+        self
+    }
+
+    pub const fn folder(&self) -> Option<FolderId> {
+        self.folder
     }
 
     /// Имя, которое дал пользователь.
@@ -374,195 +397,6 @@ impl EffectInstance {
     }
 }
 
-/// Куда переставить instance без неясного числового индекса.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EffectPlacement {
-    Before(EffectId),
-    Last,
-}
-
-/// Упорядоченный стек instances клипа. Порядок — это данные документа и переживает Save/Open.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct EffectStack {
-    instances: Vec<EffectInstance>,
-}
-
-impl EffectStack {
-    pub(crate) const EMPTY: Self = Self {
-        instances: Vec::new(),
-    };
-
-    /// Эффекты, после которых звук проходит ещё и через `next`.
-    pub(crate) fn followed_by(&self, next: &Self) -> Self {
-        let both = self.instances.iter().chain(&next.instances);
-        Self::from_instances(both.cloned().collect())
-    }
-
-    pub fn instances(&self) -> &[EffectInstance] {
-        &self.instances
-    }
-
-    pub fn instance(&self, id: EffectId) -> Option<&EffectInstance> {
-        self.instances.iter().find(|instance| instance.id == id)
-    }
-
-    /// Соседа, которого нет, вызывающий код уже отсеял; без него эффект встал бы последним.
-    pub(crate) fn place(&mut self, id: EffectId, kind: EffectKind, placement: EffectPlacement) {
-        let before = match placement {
-            EffectPlacement::Before(other) => self.instances.iter().position(|it| it.id == other),
-            EffectPlacement::Last => None,
-        };
-        let at = before.unwrap_or(self.instances.len());
-        self.instances.insert(at, EffectInstance::new(id, kind));
-    }
-
-    pub(crate) fn set_enabled(&mut self, id: EffectId, enabled: bool) -> Option<bool> {
-        let instance = self
-            .instances
-            .iter_mut()
-            .find(|instance| instance.id == id)?;
-        if instance.enabled == enabled {
-            return Some(false);
-        }
-        instance.enabled = enabled;
-        Some(true)
-    }
-
-    /// `None` в ответе — такой правки нет.
-    pub(crate) fn rename(&mut self, id: EffectId, name: Option<EffectName>) -> Option<bool> {
-        let instance = self.instance_mut(id)?;
-        let is_changed = instance.name != name;
-        instance.name = name;
-        Some(is_changed)
-    }
-
-    pub(crate) fn replace_kind(&mut self, id: EffectId, kind: EffectKind) -> Option<bool> {
-        let instance = self
-            .instances
-            .iter_mut()
-            .find(|instance| instance.id == id)?;
-        if instance.kind == kind {
-            return Some(false);
-        }
-        // Ключи принадлежат ручкам прежнего эффекта: у другого таких ручек нет.
-        if !instance.kind.is_same_effect(&kind) {
-            instance.keyframes = EffectKeyframes::default();
-        }
-        instance.kind = kind;
-        Some(true)
-    }
-
-    /// Меняет код эффекта. Ручки, ключи и маски остаются: то, чего в новой версии нет, хранится
-    /// и вернётся вместе с прежней. `None` — такого эффекта в стеке нет.
-    pub(crate) fn change_code(&mut self, id: EffectId, code: &Arc<Effect>) -> Option<bool> {
-        let instance = self.instance_mut(id)?;
-        let updated = instance.kind.with_code(code);
-        let Some(updated) = updated.filter(|updated| *updated != instance.kind) else {
-            return Some(false);
-        };
-        instance.kind = updated;
-        Some(true)
-    }
-
-    pub(crate) fn remove(&mut self, id: EffectId) -> Option<EffectInstance> {
-        let position = self
-            .instances
-            .iter()
-            .position(|instance| instance.id == id)?;
-        Some(self.instances.remove(position))
-    }
-
-    /// `None` — нет самой правки или соседа, `Some(false)` — она и так стоит на этом месте.
-    pub(crate) fn move_to(&mut self, id: EffectId, placement: EffectPlacement) -> Option<bool> {
-        let position = |id: EffectId| self.instances.iter().position(|item| item.id == id);
-        let from = position(id)?;
-        // Место среди остальных: сама правка на время переноса из списка уходит.
-        let to = match placement {
-            EffectPlacement::Before(other) => {
-                let next = position(other)?;
-                if from < next { next - 1 } else { next }
-            }
-            EffectPlacement::Last => self.instances.len() - 1,
-        };
-        if from == to {
-            return Some(false);
-        }
-        let instance = self.instances.remove(from);
-        self.instances.insert(to, instance);
-        Some(true)
-    }
-
-    pub(crate) fn from_instances(instances: Vec<EffectInstance>) -> Self {
-        Self { instances }
-    }
-
-    /// Создаёт независимую копию эффектов для вставленного клипа.
-    ///
-    /// ID instance-ов адресуют конкретный стек клипа. Их нельзя переносить вместе с копией,
-    /// иначе команда редактирования эффекта могла бы обратиться сразу к двум разным клипам.
-    pub(crate) fn with_fresh_ids(&self, ids: &mut IdAllocator) -> Self {
-        Self::from_instances(
-            self.instances
-                .iter()
-                .map(|instance| {
-                    let mut copy = instance.clone();
-                    copy.id = ids.effect();
-                    copy.masks = instance.masks.with_fresh_ids(ids);
-                    copy
-                })
-                .collect(),
-        )
-    }
-
-    pub(crate) fn instance_mut(&mut self, id: EffectId) -> Option<&mut EffectInstance> {
-        self.instances.iter_mut().find(|item| item.id == id)
-    }
-
-    pub(crate) fn mask_stacks_mut(&mut self) -> impl Iterator<Item = &mut MaskStack> {
-        self.instances.iter_mut().map(|item| &mut item.masks)
-    }
-
-    /// Правит ключи каждого эффекта: клип изменил свой отрезок или длину.
-    pub(crate) fn change_keyframes(&mut self, mut change: impl FnMut(&mut EffectKeyframes)) {
-        for instance in &mut self.instances {
-            change(&mut instance.keyframes);
-        }
-    }
-
-    /// Оставляет анимацию отрезка `[start, end]`; его начало станет нулём.
-    pub(crate) fn keep_animation(&mut self, start: Time, end: Time) {
-        for instance in &mut self.instances {
-            instance.keyframes = instance.keyframes.window(start, end);
-            instance.follow_start(start);
-        }
-    }
-
-    /// Клип вырос влево на `amount`: анимация остаётся на своих кадрах.
-    pub(crate) fn shift_animation(&mut self, amount: Time) {
-        for instance in &mut self.instances {
-            instance.keyframes.shift_right(amount);
-            instance.follow_start(Time::from_ticks(amount.ticks().saturating_neg()));
-        }
-    }
-
-    /// Останавливает ключи на том, что видно в момент `at`. Эффект, который движется сам, идёт
-    /// дальше с этого места.
-    pub(crate) fn freeze_at(&mut self, at: Time) {
-        for instance in &mut self.instances {
-            instance.follow_start(at);
-            let shown: Vec<_> = instance
-                .keyframes
-                .iter()
-                .filter_map(|(key, _)| Some((key, instance.value_at(key, at)?)))
-                .collect();
-            for (key, value) in shown {
-                instance.set_constant(key, &value);
-            }
-            instance.keyframes = EffectKeyframes::default();
-        }
-    }
-}
-
 /// Где стоит переход. Место названо клипами, а не временем: монтаж вокруг может сдвинуться.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Joint {
@@ -653,58 +487,5 @@ impl Transition {
 
     pub(crate) fn set_duration(&mut self, duration: Time) {
         self.duration = duration;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::effects::BuiltInEffect;
-    use crate::model::ids::IdAllocator;
-
-    fn built_in(effect: BuiltInEffect) -> EffectKind {
-        EffectKind::from(effect)
-    }
-
-    #[test]
-    fn moving_an_effect_keeps_its_identity_and_all_other_instances() {
-        let mut ids = IdAllocator::default();
-        let first = ids.effect();
-        let second = ids.effect();
-        let third = ids.effect();
-        let mut stack = EffectStack::default();
-        stack.place(
-            first,
-            built_in(BuiltInEffect::Monochrome),
-            EffectPlacement::Last,
-        );
-        stack.place(second, built_in(BuiltInEffect::Tint), EffectPlacement::Last);
-        stack.place(
-            third,
-            built_in(BuiltInEffect::Vignette),
-            EffectPlacement::Last,
-        );
-
-        assert_eq!(
-            stack.move_to(third, EffectPlacement::Before(first)),
-            Some(true)
-        );
-        assert_eq!(
-            stack
-                .instances()
-                .iter()
-                .map(EffectInstance::id)
-                .collect::<Vec<_>>(),
-            vec![third, first, second]
-        );
-        assert_eq!(stack.instance(second).unwrap().kind().label(), "Tint");
-        // Место рядом с самим собой — то же самое место: правкой это не считается.
-        for (id, placement) in [
-            (first, EffectPlacement::Before(second)),
-            (first, EffectPlacement::Before(first)),
-            (second, EffectPlacement::Last),
-        ] {
-            assert_eq!(stack.move_to(id, placement), Some(false));
-        }
     }
 }

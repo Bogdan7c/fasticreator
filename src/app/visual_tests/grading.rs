@@ -1,10 +1,15 @@
 //! Вкладка Color: коррекция с кругами в покое, в деле и в низком окне.
 use super::{Evidence, evidence, harness_with, selected_video, settle};
 use crate::{
+    app::EditorApp,
     editor::EditorCommand,
     model::{
-        creative::{EffectKind, EffectPlacement},
+        creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, FolderOrder},
+        effect_name::EffectName,
         fixtures::FixtureId,
+        ids::ClipId,
+        mask::{MaskOwner, MaskShape, MaskTemplate},
+        project::MaskEdit,
     },
     test_support::knob,
 };
@@ -76,4 +81,61 @@ pub(super) fn shapes(mode: Evidence) {
         settle(&mut ui);
         evidence(&mut ui, name, mode);
     }
+}
+
+/// Папка с двумя правками рядом, правка с маской и выключенная правка.
+pub(super) fn folders(mode: Evidence) {
+    for (theme, name) in [(DARK, "effect-folders"), (LIGHT, "light-effect-folders")] {
+        let mut ui = harness_with(FixtureId::Demo, Vec2::new(1360.0, 900.0), theme);
+        let clip = selected_video(&mut ui);
+        for effect in ["correction", "correction", "gaussian_blur", "vignette"] {
+            let effect = built_in::effect(knob(effect)).expect("такой эффект встроен");
+            ui.state_mut()
+                .add_effect_to_selection(EffectKind::from(effect));
+        }
+        group_skin_and_sky(ui.state_mut(), clip);
+        settle(&mut ui);
+        ui.state_mut().wait_for_effect_trials();
+        ui.remove_cursor();
+        settle(&mut ui);
+        evidence(&mut ui, name, mode);
+    }
+}
+
+fn group_skin_and_sky(app: &mut EditorApp, clip: ClipId) {
+    let stack = |app: &EditorApp| app.document().clip(clip).unwrap().effects().clone();
+    let effects: Vec<_> = stack(app).instances().iter().map(|it| it.id()).collect();
+    let [skin, sky, blur, vignette] = effects[..] else {
+        panic!("на клипе четыре правки");
+    };
+    let content = FolderContent::Existing(skin);
+    let mut commands = vec![EditorCommand::AddEffectFolder { clip, content }];
+    for (effect, name) in [(skin, "Skin"), (sky, "Sky")] {
+        let name = EffectName::new(name);
+        commands.push(EditorCommand::RenameClipEffect { clip, effect, name });
+    }
+    commands.push(EditorCommand::SetClipEffectEnabled {
+        clip,
+        effect: vignette,
+        enabled: false,
+    });
+    let owner = MaskOwner::Effect(blur);
+    let template = MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0));
+    commands.push(EditorCommand::EditClipMask {
+        clip,
+        edit: MaskEdit::Add { owner, template },
+    });
+    for command in commands {
+        app.controller.apply(command).unwrap();
+    }
+    let folder = stack(app).folders()[0].id;
+    let into = EditorCommand::MoveClipEffect {
+        clip,
+        effect: sky,
+        placement: EffectPlacement::LastIn(folder),
+    };
+    app.controller.apply(into).unwrap();
+    let edit = FolderEdit::Order(FolderOrder::SideBySide);
+    let side_by_side = EditorCommand::EditEffectFolder { clip, folder, edit };
+    app.controller.apply(side_by_side).unwrap();
 }

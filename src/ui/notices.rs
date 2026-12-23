@@ -143,6 +143,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::MaskShapeRejected => "A contour needs from 3 to 128 points.",
         ClipOpError::EffectNotFound { .. } => "That effect instance no longer exists.",
         ClipOpError::EffectPlacementNotFound { .. } => "The effect order target no longer exists.",
+        ClipOpError::EffectFolderNotFound => "That folder no longer exists.",
         ClipOpError::TransitionNotFound { .. } => "That transition no longer exists.",
         ClipOpError::TransitionKindInvalid => "That effect cannot join two clips.",
         ClipOpError::TransitionBoundaryInvalid => {
@@ -777,6 +778,7 @@ fn load_error_text(
             format!("the file contains a broken effect setting “{name}”")
         }
         LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
+        LoadError::BrokenEffectFolder => "the file contains a broken effect folder".to_string(),
         LoadError::BrokenMask { .. } => "the file contains an invalid mask".to_string(),
         LoadError::Keyframe(_) => "the file contains an invalid keyframe track".to_string(),
         // Документ не собирается: называем причину сборки.

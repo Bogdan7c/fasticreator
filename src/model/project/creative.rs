@@ -5,15 +5,24 @@
 //! разрастить `editing.rs`. UI передаёт только typed commands, а здесь проверяются замки,
 //! устойчивые IDs и доступный материал.
 
-use crate::model::creative::{EffectKind, EffectPlacement};
+use crate::model::creative::{
+    EffectKind, EffectPlacement, FolderContent, FolderEdit, FolderOrder, MissingPlace,
+};
 use crate::model::effect_name::EffectName;
 use crate::model::effects::EffectTarget;
-use crate::model::ids::{ClipId, EffectId};
+use crate::model::ids::{ClipId, EffectId, FolderId};
 use crate::model::media::MediaKind;
 
 use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
 use effect_catalog::{Effect, Role};
 use std::sync::Arc;
+
+pub(super) fn missing_place(missing: MissingPlace) -> ClipOpError {
+    match missing {
+        MissingPlace::Effect(effect) => ClipOpError::EffectPlacementNotFound { effect },
+        MissingPlace::Folder(_) => ClipOpError::EffectFolderNotFound,
+    }
+}
 
 impl Clip {
     /// Есть ли у клипа то, что меняет эффект: картинка или звук.
@@ -49,15 +58,12 @@ impl Project {
         placement: EffectPlacement,
     ) -> Result<EffectId, ClipOpError> {
         self.ensure_effect_target(clip_id, &kind)?;
-        let stack = &self.editable_clip_mut(clip_id)?.effects;
-        if let EffectPlacement::Before(other) = placement
-            && stack.instance(other).is_none()
-        {
-            return Err(ClipOpError::EffectPlacementNotFound { effect: other });
-        }
+        // Номер берём заранее: неудачная попытка его просто не использует.
         let effect = self.ids.effect();
         let stack = &mut self.editable_clip_mut(clip_id)?.effects;
-        stack.place(effect, kind, placement);
+        stack
+            .place(effect, kind, placement)
+            .map_err(missing_place)?;
         Ok(effect)
     }
 
@@ -189,22 +195,48 @@ impl Project {
         placement: EffectPlacement,
     ) -> Result<EditOutcome, ClipOpError> {
         let stack = &mut self.editable_clip_mut(clip_id)?.effects;
-        if stack.instance(effect).is_none() {
+        let is_moved = stack
+            .move_to(effect, placement)
+            .ok_or(ClipOpError::EffectNotFound { effect })?;
+        is_moved.map(EditOutcome::of).map_err(missing_place)
+    }
+
+    /// Новая папка: вокруг готовой правки или с новой правкой внутри, в конце списка.
+    pub fn add_effect_folder(
+        &mut self,
+        clip_id: ClipId,
+        content: FolderContent,
+    ) -> Result<FolderId, ClipOpError> {
+        let effect = match content {
+            FolderContent::Existing(effect) => effect,
+            FolderContent::New(kind) => self.add_clip_effect(clip_id, kind)?,
+        };
+        let folder = self.ids.folder();
+        let stack = &mut self.editable_clip_mut(clip_id)?.effects;
+        if !stack.wrap(effect, folder, EffectName::of_new_folder()) {
             return Err(ClipOpError::EffectNotFound { effect });
         }
-        if let EffectPlacement::Before(other) = placement
-            && stack.instance(other).is_none()
+        Ok(folder)
+    }
+
+    pub fn edit_effect_folder(
+        &mut self,
+        clip_id: ClipId,
+        folder: FolderId,
+        edit: FolderEdit,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let clip = self.editable_clip_mut(clip_id)?;
+        // Звуковые эффекты идут только друг за другом: складывать изменения звука не умеем.
+        if edit == FolderEdit::Order(FolderOrder::SideBySide)
+            && !clip.accepts_effects_on(EffectTarget::Picture)
         {
-            return Err(ClipOpError::EffectPlacementNotFound { effect: other });
+            return Err(ClipOpError::EffectUnsupportedForClip);
         }
-        let changed = stack
-            .move_to(effect, placement)
-            .expect("проверенные effect IDs должны остаться в stack");
-        Ok(if changed {
-            EditOutcome::Changed
-        } else {
-            EditOutcome::Unchanged
-        })
+        let is_edited = clip
+            .effects
+            .edit_folder(folder, edit)
+            .ok_or(ClipOpError::EffectFolderNotFound)?;
+        is_edited.map(EditOutcome::of).map_err(missing_place)
     }
 
     /// Находим изменяемый clip и проверяем замок его дорожки до выдачи mutable reference.

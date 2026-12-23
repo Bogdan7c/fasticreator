@@ -4,10 +4,11 @@ use crate::{
     editor::EditorCommand,
     library::LibraryTab,
     model::{
-        creative::{EffectInstance, EffectKind, EffectPlacement},
+        creative::{EffectInstance, EffectKind, EffectPlacement, FolderOrder},
         effects::BuiltInEffect,
         ids::ClipId,
     },
+    state::effect_choice::ChosenEffect,
 };
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, accesskit::Role, vec2};
 use egui_kittest::kittest::Queryable as _;
@@ -53,6 +54,12 @@ fn row(window: &Window, name: &str) -> Rect {
         .harness
         .get_by_role_and_label(Role::RadioButton, name);
     row.rect()
+}
+
+fn has_row(window: &Window, name: &str) -> bool {
+    let role = Role::RadioButton;
+    let mut rows = window.harness.query_all_by_role_and_label(role, name);
+    rows.next().is_some()
 }
 
 fn has_slider(window: &Window, name: &str) -> bool {
@@ -200,4 +207,144 @@ fn the_buttons_add_a_second_correction_or_lead_to_the_effects() {
     window.settle();
     window.click("Effect");
     assert_eq!(window.app().state.library.tab, LibraryTab::Effects);
+}
+
+fn header(window: &Window, name: &str) -> Rect {
+    let label = format!("{name} folder");
+    window.harness.get_by_label(&label).rect()
+}
+
+/// Имена правок; лежащие в папке — с её именем впереди.
+fn layout(window: &Window, clip: ClipId) -> Vec<String> {
+    let document = window.harness.state().document();
+    let stack = document.clip(clip).unwrap().effects();
+    let instances = stack.instances().iter();
+    instances
+        .map(|it| match it.folder().and_then(|id| stack.folder(id)) {
+            Some(folder) => format!("{}/{}", folder.name.as_str(), it.title()),
+            None => it.title().to_owned(),
+        })
+        .collect()
+}
+
+fn menu(window: &mut Window, at: Pos2, item: &str) {
+    window.click_at(at, PointerButton::Secondary, Modifiers::NONE);
+    window.settle();
+    window.click(item);
+    window.settle();
+}
+
+#[test]
+fn a_folder_takes_rows_in_and_lets_them_out() {
+    let (mut window, clip) = graded();
+    let blur = row(&window, "Gaussian blur").center();
+    window.click_at(blur, PRIMARY, Modifiers::NONE);
+    window.click("Folder");
+    let correction = "Color correction";
+    assert_eq!(
+        layout(&window, clip),
+        ["Folder/Gaussian blur", "Vignette", correction]
+    );
+
+    // На нижнюю половину последней строки папки — внутрь.
+    let to = row(&window, "Gaussian blur").center() + vec2(0.0, 8.0);
+    let from = row(&window, correction).center();
+    carry(&mut window, from, to);
+    let inside = [
+        "Folder/Gaussian blur",
+        "Folder/Color correction",
+        "Vignette",
+    ];
+    assert_eq!(layout(&window, clip), inside);
+
+    // Над заголовком — наружу и раньше папки.
+    let from = row(&window, "Gaussian blur").center();
+    let to = header(&window, "Folder").center() - vec2(0.0, 8.0);
+    carry(&mut window, from, to);
+    let first = ["Gaussian blur", "Folder/Color correction", "Vignette"];
+    assert_eq!(layout(&window, clip), first);
+
+    // Папку несут целиком, а под последней папкой есть куда положить правку снаружи.
+    let from = header(&window, "Folder").center();
+    let to = row(&window, "Vignette").center() + vec2(0.0, 8.0);
+    carry(&mut window, from, to);
+    let last = ["Gaussian blur", "Vignette", "Folder/Color correction"];
+    assert_eq!(layout(&window, clip), last);
+    let from = row(&window, "Gaussian blur").center();
+    let below = row(&window, correction).center_bottom() + vec2(0.0, 7.0);
+    carry(&mut window, from, below);
+    let outside = ["Vignette", "Folder/Color correction", "Gaussian blur"];
+    assert_eq!(layout(&window, clip), outside);
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(layout(&window, clip), last, "одна отмена на перенос");
+}
+
+#[test]
+fn a_folder_is_named_folded_switched_and_taken_apart() {
+    let (mut window, clip) = graded();
+    let correction = row(&window, "Color correction").center();
+    window.click_at(correction, PRIMARY, Modifiers::NONE);
+    window.click("Folder");
+    let at = header(&window, "Folder").center();
+    double_click(&mut window, at);
+    window.harness.event(Event::Text("Skin".into()));
+    window.settle();
+    window.press(Modifiers::NONE, Key::Enter);
+    window.settle();
+    assert_eq!(layout(&window, clip)[2], "Skin/Color correction");
+    assert!(
+        has_row(&window, "Color correction"),
+        "двойной щелчок не сворачивает"
+    );
+
+    window.click_at(at, PRIMARY, Modifiers::NONE);
+    assert!(!has_row(&window, "Color correction"));
+    window.click_at(at, PRIMARY, Modifiers::NONE);
+    assert!(has_row(&window, "Color correction"));
+
+    menu(&mut window, at, "Side by side");
+    let folder = |window: &Window| {
+        let document = window.harness.state().document();
+        document.clip(clip).unwrap().effects().folders()[0].clone()
+    };
+    assert_eq!(folder(&window).order, FolderOrder::SideBySide);
+    let dot = window
+        .harness
+        .get_by_role_and_label(Role::CheckBox, "Enable Skin");
+    let dot = dot.rect().center();
+    window.click_at(dot, PRIMARY, Modifiers::NONE);
+    assert!(!folder(&window).enabled);
+
+    menu(&mut window, at, "Ungroup");
+    assert_eq!(layout(&window, clip)[2], "Color correction");
+    window.press(Modifiers::CTRL, Key::Z);
+    menu(&mut window, at, "Remove with contents");
+    assert_eq!(layout(&window, clip), ["Gaussian blur", "Vignette"]);
+}
+
+/// Правка уже в папке: новая папка начинается с новой коррекции, а та сразу открыта.
+#[test]
+fn a_second_folder_starts_with_a_correction() {
+    let (mut window, clip) = graded();
+    window.click("Folder");
+    window.click("Folder");
+    let expected = [
+        "Gaussian blur",
+        "Vignette",
+        "Folder/Color correction",
+        "Folder/Color correction",
+    ];
+    assert_eq!(layout(&window, clip), expected);
+    let document = window
+        .app()
+        .document()
+        .clip(clip)
+        .unwrap()
+        .effects()
+        .clone();
+    assert_eq!(document.folders().len(), 2);
+    let last = document.instances()[3].id();
+    let clip = window.app().document().clip(clip).unwrap().clone();
+    let chosen = window.app().state.effect_choice.of(&clip);
+    assert_eq!(chosen, Some(ChosenEffect::Placed(last)));
 }

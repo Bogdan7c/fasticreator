@@ -6,7 +6,7 @@ use effect_catalog::KnobValue;
 use std::path::PathBuf;
 
 /// Серый переход от чёрного слева до белого справа.
-fn ramp() -> PathBuf {
+pub(super) fn ramp() -> PathBuf {
     media(
         "gray-ramp.png",
         "-f lavfi -i color=black:s=640x360,format=gbrp,\
@@ -15,7 +15,7 @@ geq=r=255*X/(W-1):g=255*X/(W-1):b=255*X/(W-1),format=rgb24 -frames:v 1",
 }
 
 /// Два цвета: слева кирпичный, справа бирюзовый.
-fn two_colours() -> PathBuf {
+pub(super) fn two_colours() -> PathBuf {
     media(
         "two-colours.png",
         "-f lavfi -i color=black:s=640x360,format=gbrp,\
@@ -59,7 +59,7 @@ fn light(signal: f32) -> f32 {
 }
 
 /// На сколько ступеней стало светлее серое место с сигналом `signal`.
-fn lift(pixels: &Pixels, signal: f64) -> f32 {
+pub(super) fn lift(pixels: &Pixels, signal: f64) -> f32 {
     (light(gray(pixels, signal)[1]) / light(signal as f32)).log2()
 }
 

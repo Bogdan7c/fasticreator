@@ -12,12 +12,12 @@ use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::SpeedRendering;
 // Импортируем стиль клипа: правка свойств приходит готовым значением.
 use crate::model::clip_style::ClipStyle;
-use crate::model::creative::{EffectKind, EffectPlacement, Joint};
+use crate::model::creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, Joint};
 use crate::model::effect_name::EffectName;
 use crate::model::keyframe::{Easing, KeyframeParameter};
 use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
-use crate::model::ids::{ClipId, EffectId, MarkerId, MediaId, TrackId, TransitionId};
+use crate::model::ids::{ClipId, EffectId, FolderId, MarkerId, MediaId, TrackId, TransitionId};
 // Импортируем описание источника и политику его удаления: импорт и чистка библиотеки.
 use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
@@ -339,6 +339,16 @@ pub enum EditorCommand {
     EditClipMask {
         clip: ClipId,
         edit: MaskEdit,
+    },
+    /// Новая папка правок с первой правкой внутри.
+    AddEffectFolder {
+        clip: ClipId,
+        content: FolderContent,
+    },
+    EditEffectFolder {
+        clip: ClipId,
+        folder: FolderId,
+        edit: FolderEdit,
     },
     // Поменять порядок по смысловой позиции, а не по хрупкому номеру строки UI.
     MoveClipEffect {

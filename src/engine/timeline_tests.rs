@@ -157,6 +157,61 @@ fn speed_and_trim_point_at_the_same_source_moment_as_the_document() {
     assert_eq!(segment.source_time(local), to_media_time(expected));
 }
 
+/// Папка «рядом» доходит до движка одним шагом, и выключенная правка в ней не участвует.
+#[test]
+fn a_folder_side_by_side_reaches_the_engine_as_one_step() {
+    use crate::model::{
+        creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, FolderOrder},
+        effects::BuiltInEffect,
+    };
+    let mut montage = montage();
+    let clip = montage.add(MediaKind::Video, range(1.0, 5.0), 0.0);
+    let [first, second, idle, _] = [
+        BuiltInEffect::Tint,
+        BuiltInEffect::Vignette,
+        BuiltInEffect::Monochrome,
+        BuiltInEffect::Sharpen,
+    ]
+    .map(|effect| {
+        let kind = EffectKind::from(effect);
+        montage.project.add_clip_effect(clip, kind).unwrap()
+    });
+    let content = FolderContent::Existing(first);
+    let folder = montage.project.add_effect_folder(clip, content).unwrap();
+    for effect in [second, idle] {
+        let inside = EffectPlacement::LastIn(folder);
+        montage
+            .project
+            .move_clip_effect(clip, effect, inside)
+            .unwrap();
+    }
+    montage
+        .project
+        .set_clip_effect_enabled(clip, idle, false)
+        .unwrap();
+    // Из скольких правок состоит каждый шаг.
+    let steps = |montage: &Montage| -> Vec<usize> {
+        let timeline = montage.build();
+        let shown = timeline.visual_tracks[0].clips[0]
+            .effects
+            .at(MediaTime::ZERO);
+        let size = |step: &MaskedEffect| match &step.effect {
+            VideoEffect::SideBySide(members) => members.len(),
+            VideoEffect::Catalog { .. } | VideoEffect::Lut { .. } => 1,
+        };
+        shown.iter().map(size).collect()
+    };
+    let edit = |montage: &mut Montage, edit| {
+        let project = &mut montage.project;
+        project.edit_effect_folder(clip, folder, edit).unwrap();
+    };
+    assert_eq!(steps(&montage), [1, 1, 1]);
+    edit(&mut montage, FolderEdit::Order(FolderOrder::SideBySide));
+    assert_eq!(steps(&montage), [2, 1]);
+    edit(&mut montage, FolderEdit::Switch { enabled: false });
+    assert_eq!(steps(&montage), [1]);
+}
+
 /// Анимированная ручка доходит до движка дробными значениями, а соседний эффект с постоянными
 /// ручками остаётся на своём месте цепочки. Звук считается тем же способом.
 #[test]

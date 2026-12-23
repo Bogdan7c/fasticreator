@@ -9,13 +9,13 @@ use super::{
     knobs::{knob_id_of, knob_values_file, knob_values_of},
     luts::{LutShelf, input_file, lut_id, lut_of},
     masks::{masks_file, masks_of},
-    schema::{EffectCopyFile, EffectFile, EffectKindFile},
+    schema::{EffectCopyFile, EffectFile, EffectFolderFile, EffectKindFile, FolderOrderFile},
 };
 use crate::model::effect_name::EffectName;
 use crate::model::{
-    creative::{EffectInstance, EffectKind, EffectStack, UnknownEffect},
+    creative::{EffectFolder, EffectInstance, EffectKind, EffectStack, FolderOrder, UnknownEffect},
     effects::BuiltInEffect,
-    ids::EffectId,
+    ids::{EffectId, FolderId},
     project::Project,
     time::Time,
 };
@@ -138,12 +138,44 @@ fn with_strength(effect: BuiltInEffect, percent: u8) -> Result<EffectKind, LoadE
     Ok(strength.unwrap_or(kind))
 }
 
-pub(super) fn effects_of(files: &[EffectFile], shelf: &Shelf) -> Result<EffectStack, LoadError> {
+pub(super) fn effects_of(
+    files: &[EffectFile],
+    folders: &[EffectFolderFile],
+    shelf: &Shelf,
+) -> Result<EffectStack, LoadError> {
     let instances = files
         .iter()
         .map(|file| effect_of(file, shelf))
         .collect::<Result<_, _>>()?;
-    Ok(EffectStack::from_instances(instances))
+    let folders = folders.iter().map(folder_of);
+    let folders = folders.collect::<Option<Vec<_>>>();
+    folders
+        .and_then(|folders| EffectStack::restored(instances, folders))
+        .ok_or(LoadError::BrokenEffectFolder)
+}
+
+fn folder_of(file: &EffectFolderFile) -> Option<EffectFolder> {
+    Some(EffectFolder {
+        id: FolderId::from_value(file.id),
+        name: EffectName::new(&file.name)?,
+        enabled: file.enabled,
+        order: match file.order {
+            FolderOrderFile::InOrder => FolderOrder::InOrder,
+            FolderOrderFile::SideBySide => FolderOrder::SideBySide,
+        },
+    })
+}
+
+pub(super) fn folder_file(folder: &EffectFolder) -> EffectFolderFile {
+    EffectFolderFile {
+        id: folder.id.value(),
+        name: folder.name.as_str().to_owned(),
+        enabled: folder.enabled,
+        order: match folder.order {
+            FolderOrder::InOrder => FolderOrderFile::InOrder,
+            FolderOrder::SideBySide => FolderOrderFile::SideBySide,
+        },
+    }
 }
 
 /// Эффект для места `role`: для клипа или для склейки.
@@ -213,6 +245,7 @@ fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadErr
     )
     .started_before(Time::from_ticks(file.head_start_ticks))
     // Пустое имя из правленого руками файла значит то же, что и никакое.
+    .inside(file.folder.map(FolderId::from_value))
     .named(file.name.as_deref().and_then(EffectName::new)))
 }
 
@@ -244,6 +277,7 @@ pub(super) fn effect_file(instance: &EffectInstance) -> EffectFile {
         kind: effect_kind_file(instance.kind()),
         enabled: instance.enabled(),
         name: instance.name().map(|name| name.as_str().to_owned()),
+        folder: instance.folder().map(|folder| folder.value()),
         animation: effect_animation_file(instance.keyframes()),
         masks: masks_file(instance.masks()),
         head_start_ticks: instance.head_start().ticks(),

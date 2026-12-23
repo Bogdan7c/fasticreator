@@ -6,7 +6,7 @@ use super::plan::{
 use super::{automation::SoundAutomation, effect_permits::EffectPermits, effects, masks, titles};
 use crate::model::source_color::SourceColor;
 use crate::model::{
-    creative::{self, EffectInstance},
+    creative::{self, EffectInstance, EffectStack, StackPart},
     ids::{ClipId, CompoundId, MediaId},
     media::MediaKind,
     project::{ClipContent, ClipMotion},
@@ -208,12 +208,48 @@ fn audio_tracks(
 
 /// Ручки эффектов дорожки во времени не меняются.
 fn track_effects(track: &PlaybackTrack) -> Effects<AudioEffect> {
-    let effects = track.effects().instances().iter();
-    let enabled = effects.filter(|effect| effect.enabled());
-    let known: Vec<_> = enabled
-        .filter_map(|effect| effects::audio_effect(effect, Time::ZERO))
-        .collect();
-    known.into()
+    working_effects(track.effects(), |effect| {
+        effects::audio_effect(effect, Time::ZERO)
+    })
+    .into()
+}
+
+/// Чем для движка становятся эффекты, которые работают рядом.
+trait SideBySide: Sized {
+    fn side_by_side(together: Vec<Self>) -> Vec<Self>;
+}
+
+impl SideBySide for MaskedEffect {
+    fn side_by_side(together: Vec<Self>) -> Vec<Self> {
+        // Одному складываться не с чем: лишние проходы ни к чему.
+        if together.len() < 2 {
+            return together;
+        }
+        vec![VideoEffect::SideBySide(together).into()]
+    }
+}
+
+/// Звук идёт через эффекты только по очереди: другого порядка модель ему и не даёт.
+impl SideBySide for AudioEffect {
+    fn side_by_side(together: Vec<Self>) -> Vec<Self> {
+        together
+    }
+}
+
+/// Работающие эффекты стека, которые понимает `translate`.
+fn working_effects<E: SideBySide>(
+    stack: &EffectStack,
+    translate: impl Fn(&EffectInstance) -> Option<E>,
+) -> Vec<E> {
+    let parts = stack.working().into_iter();
+    parts
+        .flat_map(|part| match part {
+            StackPart::Single(effect) => translate(effect).into_iter().collect(),
+            StackPart::SideBySide(together) => {
+                E::side_by_side(together.into_iter().filter_map(&translate).collect())
+            }
+        })
+        .collect()
 }
 
 /// Включённые клипы дорожек, отобранных `is_heard`, и высота их дорожки.
@@ -611,24 +647,23 @@ impl Seams {
 type Translate<E> = Arc<dyn Fn(&EffectInstance, Time) -> Option<E> + Send + Sync>;
 
 /// Включённые эффекты клипа, которые понимает `translate`.
-fn clip_effects<E: Debug + Clone + 'static>(
+fn clip_effects<E: SideBySide + Debug + Clone + 'static>(
     clip: &PlaybackClip,
     translate: Translate<E>,
 ) -> Effects<E> {
-    let animated = ClipEffects {
-        clip: clip.clone(),
-        translate: translate.clone(),
-    };
-    let mut enabled = animated.enabled();
-    if enabled.any(|effect| {
+    let is_animated = clip.effects().instances().iter().any(|effect| {
         let animated = effect.keyframes().is_animated() || effect.masks().is_animated();
-        animated && translate(effect, Time::ZERO).is_some()
-    }) {
-        drop(enabled);
-        return Effects::Animated(Arc::new(animated));
+        animated && effect.enabled() && translate(effect, Time::ZERO).is_some()
+    });
+    let effects = ClipEffects {
+        clip: clip.clone(),
+        translate,
+    };
+    if is_animated {
+        Effects::Animated(Arc::new(effects))
+    } else {
+        Effects::Constant(effects.at(Time::ZERO))
     }
-    drop(enabled);
-    Effects::Constant(animated.at(Time::ZERO))
 }
 
 /// Эффекты клипа, ручки которых меняются со временем. Кривые считает модель.
@@ -643,20 +678,15 @@ impl<E> Debug for ClipEffects<E> {
     }
 }
 
-impl<E> ClipEffects<E> {
-    fn enabled(&self) -> impl Iterator<Item = &EffectInstance> {
-        let instances = self.clip.effects().instances().iter();
-        instances.filter(|effect| effect.enabled())
-    }
-
+impl<E: SideBySide> ClipEffects<E> {
     fn at(&self, local: Time) -> Vec<E> {
-        self.enabled()
-            .filter_map(|effect| (self.translate)(effect, local))
-            .collect()
+        working_effects(self.clip.effects(), |effect| {
+            (self.translate)(effect, local)
+        })
     }
 }
 
-impl<E> EffectSource<E> for ClipEffects<E> {
+impl<E: SideBySide> EffectSource<E> for ClipEffects<E> {
     fn effects_at(&self, at: MediaTime) -> Vec<E> {
         self.at(self.clip.local_time(to_project_time(at)))
     }

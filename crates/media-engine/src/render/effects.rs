@@ -34,6 +34,7 @@ const STRENGTH: EmbeddedShader = effect_file!("strength");
 const STRENGTH_MASKED: EmbeddedShader = effect_file!("strength_masked");
 const MIXED: EmbeddedShader = effect_file!("mixed");
 const MASKED: EmbeddedShader = effect_file!("masked");
+const TOGETHER: EmbeddedShader = effect_file!("together");
 
 fn number(name: &'static str, value: f64) -> (&'static str, Value) {
     (name, Value::One(value as f32))
@@ -104,6 +105,7 @@ pub(super) fn apply(
                 Ok(step) => chain.push(tools.passes, tools.graph, step)?,
                 Err(error) => chain.fail(error),
             },
+            VideoEffect::SideBySide(members) => side_by_side(chain, tools, members, ground)?,
         }
         let untouched = original.filter(|before| is_partial && !chain.is_still(*before));
         if let Some(untouched) = untouched {
@@ -114,6 +116,34 @@ pub(super) fn apply(
             chain.push(tools.passes, tools.graph, step)?;
         }
     }
+    Ok(())
+}
+
+/// Складывает изменения, которые каждый эффект вносит в одну и ту же картинку.
+fn side_by_side(
+    chain: &mut Chain,
+    tools: &mut Tools<'_>,
+    members: &[MaskedEffect],
+    ground: &Ground,
+) -> Result<()> {
+    let untouched = chain.settle(tools.passes, tools.graph)?;
+    let mut together: Option<Picture> = None;
+    for member in members {
+        chain.start_over(tools.graph, untouched);
+        apply(chain, tools, std::slice::from_ref(member), ground)?;
+        // Эффект ничего не сделал: выключен своей силой или не собрался.
+        if chain.is_still(untouched) {
+            continue;
+        }
+        if let Some(earlier) = together {
+            let step = Step::new("Side by side", TOGETHER, Vec::new())
+                .with_picture(earlier)
+                .with_picture(untouched);
+            chain.push(tools.passes, tools.graph, step)?;
+        }
+        together = Some(chain.settle(tools.passes, tools.graph)?);
+    }
+    chain.start_over(tools.graph, together.unwrap_or(untouched));
     Ok(())
 }
 
@@ -142,7 +172,7 @@ pub(super) fn strength(
 fn needs_original(effect: &VideoEffect) -> bool {
     match effect {
         VideoEffect::Catalog { settings, .. } => catalog::needs_original(settings),
-        VideoEffect::Lut { .. } => false,
+        VideoEffect::Lut { .. } | VideoEffect::SideBySide(_) => false,
     }
 }
 

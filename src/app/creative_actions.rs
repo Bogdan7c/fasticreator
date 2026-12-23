@@ -208,6 +208,9 @@ impl EditorApp {
                 let kind = EffectKind::from(BuiltInEffect::Correction);
                 self.place_effect(clip, kind, placement);
             }
+            EffectListRequest::AddFolder { clip, content } => {
+                self.open_added(EditorCommand::AddEffectFolder { clip, content }, clip);
+            }
             EffectListRequest::OpenLibrary => {
                 self.state.library.select_tab(LibraryTab::Effects);
             }
@@ -229,17 +232,23 @@ impl EditorApp {
 
     /// Ставит эффект на клип и открывает его в инспекторе.
     fn place_effect(&mut self, clip: ClipId, kind: EffectKind, placement: EffectPlacement) {
+        let add = EditorCommand::AddClipEffect {
+            clip,
+            kind,
+            placement,
+        };
+        self.open_added(add, clip);
+    }
+
+    /// Выполняет команду и открывает эффект, который она добавила на `clip`.
+    fn open_added(&mut self, command: EditorCommand, clip: ClipId) {
         let effects = |app: &Self| -> Vec<EffectId> {
             let clip = app.controller.document().clip(clip);
             let instances = clip.into_iter().flat_map(|clip| clip.effects().instances());
             instances.map(|effect| effect.id()).collect()
         };
         let before = effects(self);
-        self.apply_actions(vec![EditorAction::Command(EditorCommand::AddClipEffect {
-            clip,
-            kind,
-            placement,
-        })]);
+        self.apply_actions(vec![EditorAction::Command(command)]);
         // На запертой дорожке эффект не появился, и показывать нечего.
         let added = effects(self).into_iter().find(|id| !before.contains(id));
         if let Some(added) = added {

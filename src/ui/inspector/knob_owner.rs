@@ -148,13 +148,10 @@ impl<'a> KnobOwner<'a> {
     /// Кладёт предложенный эффект на клип уже с правкой. Он встаёт первым: цвет правят до
     /// таблиц и бликов, пока в картинке есть весь запас яркости.
     fn accept(clip: &Clip, offered: &EffectKind, edited: EffectKind) -> Option<EditorCommand> {
-        let first = clip.effects().instances().first();
         (edited != *offered).then(|| EditorCommand::AddClipEffect {
             clip: clip.id(),
             kind: edited,
-            placement: first.map_or(EffectPlacement::Last, |first| {
-                EffectPlacement::Before(first.id())
-            }),
+            placement: EffectPlacement::First,
         })
     }
 

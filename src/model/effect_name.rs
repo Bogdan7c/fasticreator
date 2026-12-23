@@ -7,6 +7,11 @@ const MAX_LETTERS: usize = 60;
 pub struct EffectName(String);
 
 impl EffectName {
+    /// Имя новой папки, пока пользователь не назвал её сам.
+    pub fn of_new_folder() -> Self {
+        Self("Folder".to_owned())
+    }
+
     /// Имя без пробелов по краям и переводов строк. `None` — от набранного ничего не осталось.
     pub fn new(typed: &str) -> Option<Self> {
         let words: Vec<_> = typed.split_whitespace().collect();

@@ -1,6 +1,6 @@
 //! Ручки эффектов в файле: значения всех видов и настройки эффекта, которого в программе нет.
 use crate::model::{
-    creative::{EffectInstance, EffectKind},
+    creative::{EffectInstance, EffectKind, FolderContent, FolderEdit, FolderOrder},
     effect_name::EffectName,
     effects::BuiltInEffect,
     ids::{ClipId, EffectId},
@@ -266,4 +266,27 @@ fn a_name_given_to_a_correction_survives_the_file() {
     assert_eq!(opened, project);
     let restored = opened.clip(clip).unwrap().effects().instance(effect);
     assert_eq!(restored.unwrap().title(), "Skin");
+}
+
+#[test]
+fn a_folder_of_corrections_survives_the_file() {
+    let (mut project, clip, effect) = project_with(EffectKind::from(BuiltInEffect::Correction));
+    let content = FolderContent::Existing(effect);
+    let folder = project.add_effect_folder(clip, content).unwrap();
+    let name = FolderEdit::Rename(EffectName::new("Skin and sky").unwrap());
+    project.edit_effect_folder(clip, folder, name).unwrap();
+    let order = FolderEdit::Order(FolderOrder::SideBySide);
+    project.edit_effect_folder(clip, folder, order).unwrap();
+    let off = FolderEdit::Switch { enabled: false };
+    project.edit_effect_folder(clip, folder, off).unwrap();
+
+    let opened = reopen(&file_of(&project)).unwrap();
+    assert_eq!(opened, project);
+    let stack = opened.clip(clip).unwrap().effects();
+    assert_eq!(stack.instance(effect).unwrap().folder(), Some(folder));
+
+    // Правка без своей папки — испорченный файл, а не молчаливая потеря.
+    let mut file = file_of(&project);
+    effect_file(&mut file)["folder"] = 999.into();
+    assert_eq!(reopen(&file).unwrap_err(), LoadError::BrokenEffectFolder);
 }

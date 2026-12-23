@@ -363,7 +363,7 @@ fn track_of(file: &TrackFile, shelf: &Shelf) -> Result<TrackRestore, LoadError> 
             }),
             ducking: Ducking::from_db(file.ducking_db),
         },
-        effects: effects_of(&file.effects, shelf)?,
+        effects: effects_of(&file.effects, &[], shelf)?,
         // Клипы дорожки: каждый читается с проверкой значений.
         clips: file
             .clips
@@ -436,7 +436,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.
         keyframes,
         // Каждый typed instance несёт свой ID, enabled-state и конкретные параметры provider.
-        effects: effects_of(&file.effects, shelf)?,
+        effects: effects_of(&file.effects, &file.effect_folders, shelf)?,
         // Метка связи с другими экземплярами того же материала.
         masks: masks_of(&file.masks)?,
         link: file.link.map(LinkGroupId::from_value),

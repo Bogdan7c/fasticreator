@@ -23,7 +23,7 @@ use crate::model::time::TimeRange;
 
 // Импортируем причину отказа записи.
 use super::compounds::{MontageFile, compound_files, montage_file};
-use super::effects::{copy_files, effect_file, effect_kind_file};
+use super::effects::{copy_files, effect_file, effect_kind_file, folder_file};
 use super::error::WriteError;
 use super::keyframes::{LegacyKeyframesFile, style_animation_file};
 use super::luts::lut_files;
@@ -285,6 +285,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         keyframes: LegacyKeyframesFile::default(),
         // Effects/filters сохраняют порядок, ID и enabled-state.
         effects: clip.effects().instances().iter().map(effect_file).collect(),
+        effect_folders: clip.effects().folders().iter().map(folder_file).collect(),
         masks: masks_file(clip.masks()),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
