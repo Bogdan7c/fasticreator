@@ -5,14 +5,13 @@
 //! и своя проверка без окна. Здесь только сборка панелей по готовому плану.
 //!
 //! Порядок панелей прежний и менять его нельзя: он и есть композиция окна — шапка, служебная
-//! полоса, таймлайн, библиотека, инспектор и центральное превью.
+//! полоса, место инспектора, таймлайн, библиотека, содержимое инспектора и центральное превью.
 
-// Импортируем панели egui и прокрутку содержимого инспектора.
-use egui::{Panel, ScrollArea, Ui};
+// Импортируем панели egui.
+use egui::{Panel, Ui};
 
 // Импортируем панели окна: каждая рисует свою зону.
-use crate::state::player::TransportAction;
-use crate::ui::{inspector, left_library, preview, status_bar, timeline, top_bar, window_frame};
+use crate::ui::{left_library, preview, status_bar, timeline, top_bar, window_frame};
 // Импортируем помощники рамок панелей.
 use crate::widgets::chrome::{panel_frame, panel_frame_with_margin, panel_surface_frame};
 // Импортируем имена панелей (они же ключи их состояния в egui) и измерение размера по оси.
@@ -28,9 +27,7 @@ use super::EditorApp;
 use super::filmstrip::TimelineVisuals;
 // Импортируем счёт доступности разбора: библиотека показывает по нему кнопку ввоза файлов.
 use super::analysis_availability;
-
-// Идентификатор прокрутки содержимого инспектора: он помнит положение прокрутки.
-const INSPECTOR_SCROLL_ID: &str = "inspector_body";
+use super::inspector_panel;
 
 // Рисуем полный кадр интерфейса из панелей: окно и headless-тест идут одним путём.
 pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
@@ -100,6 +97,10 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             // Статус читает документ: у панели нет права менять его.
             status_bar::show(ui, &app.state, &app.config, app.controller.document());
         });
+    // Инспектор занимает место раньше таймлайна, поэтому стоит во всю высоту окна.
+    let inspector_place = inspector_panel::reserve(app, ui, inspector_slot, &margins);
+    let settings_now = app.workspace.settings();
+    let timeline_margin = margins.timeline_beside(|panel| settings_now.panel_visible(panel));
     // Таймлайн тянется за верхнюю кромку: размер задаёт пользователь, пределы — план компоновки.
     // Скрытая панель просто не рисуется: место немедленно достаётся центру,
     // а её размер egui помнит и вернёт, когда панель снова покажут.
@@ -115,7 +116,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             // Рамка поверхности: зазор сверху и отступы окна по бокам принадлежат таймлайну.
             .frame(panel_surface_frame(
                 app.config.theme.timeline_bg,
-                margins.timeline,
+                timeline_margin,
             ))
             // Разделитель резервирует лишнюю полоску в отступе: зазор у нас уже задан токенами.
             .show_separator_line(false)
@@ -232,92 +233,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     if app.state.title_tool.take_finished() {
         app.controller.finish_typing();
     }
-    // Инспектор тянется за левую кромку; его содержимое прокручивается по вертикали.
-    let inspector = if inspector_slot.visible {
-        // Панель показана: рисуем свойства и забираем действия.
-        Panel::right(PanelId::Inspector.panel_id())
-            // Пределы не дают инспектору съесть центр.
-            .size_range(inspector_slot.range)
-            // Стартовый размер берётся из настроек рабочего пространства.
-            .default_size(inspector_slot.size)
-            // Кромку можно тянуть мышью.
-            .resizable(true)
-            // Рамка поверхности: зазор до превью слева и отступ окна справа принадлежат инспектору.
-            .frame(panel_surface_frame(
-                app.config.theme.panel_bg,
-                margins.inspector,
-            ))
-            // Разделитель резервирует лишнюю полоску в отступе: зазор у нас уже задан токенами.
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                let pressed = ui.input(|input| input.pointer.any_pressed());
-                if pressed && ui.rect_contains_pointer(ui.max_rect()) {
-                    // Крутят ручки открытой маски: Delete снова относится к ней.
-                    app.state.mask_tool.claim_delete();
-                }
-                // Содержимое длиннее панели прокручивается: иначе свойства обрезались бы молча.
-                let page = inspector::page(&app.state, app.controller.document());
-                ScrollArea::vertical()
-                    // У каждого вида клипа своя прокрутка: набор ручек у них разный.
-                    .id_salt((INSPECTOR_SCROLL_ID, page))
-                    // Панель задаёт ширину, прокручивается только высота.
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        // Инспектор получает документ и весь набор selection только для чтения.
-                        // Он сам строит capability-aware view и возвращает editor actions.
-                        // Размер кадра проекта приходит из настроек: панель не держит 1920×1080.
-                        egui::Frame::new()
-                            .inner_margin(egui::Margin::symmetric(12, 4))
-                            .show(ui, |ui| {
-                                inspector::show(
-                                    ui,
-                                    &app.state,
-                                    &app.config,
-                                    app.controller.document(),
-                                    app.controller.document_before_preview(),
-                                )
-                            })
-                            .inner
-                    })
-                    // Действия панели выходят из прокрутки наружу.
-                    .inner
-            })
-            // Действия панели.
-            .inner
-    } else {
-        // Панель скрыта: действий нет.
-        inspector::InspectorOutcome::default()
-    };
-    // Применяем действия инспектора: документ меняется только здесь.
-    if !inspector.actions.is_empty() || inspector.mask.is_some() || inspector.title.is_some() {
-        // Иначе правка вошла бы в незаконченную обрезку и отменялась вместе с ней.
-        app.finish_open_crop();
-    }
-    app.apply_actions(inspector.actions);
-    if let Some(request) = inspector.mask {
-        app.follow_mask_request(request);
-    }
-    if let Some(request) = inspector.title {
-        app.follow_title_request(request);
-    }
-    if let Some((effect, action)) = inspector.effect {
-        app.apply_effect_action(effect, action);
-    }
-    if let Some(request) = inspector.preset {
-        app.follow_preset_request(request);
-    }
-    let hovered = app.take_effect_preview(ui.ctx());
-    let preview = app.with_still_title(inspector.preview.or(hovered));
-    app.show_live_preview(preview, ui.ctx());
-    if let Some(request) = inspector.request {
-        app.invoke_editor_action(request, ui.ctx());
-    }
-    if let Some(at) = inspector.seek {
-        app.apply_transport_action(TransportAction::Seek(at));
-    }
-    if let Some(range) = inspector.play {
-        app.apply_transport_action(TransportAction::PlayRange(range));
-    }
+    inspector_panel::show(app, ui, inspector_place);
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
     let center_margin = margins.center(|panel| app.workspace.settings().panel_visible(panel));
     let central = egui::CentralPanel::default()
@@ -380,7 +296,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 // Отступы инспектора.
                 PanelId::Inspector => margins.inspector,
                 // Отступы таймлайна.
-                PanelId::Timeline => margins.timeline,
+                PanelId::Timeline => timeline_margin,
             };
             // Запоминаем поверхность для скругления углов.
             rounded_surfaces.push(surface_rect(state.outer_rect, margin));

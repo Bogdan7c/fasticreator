@@ -79,6 +79,7 @@ pub(crate) mod save_flow;
 mod save_worker;
 // Подмодуль компоновки окна: панели собираются по плану настроек рабочего пространства.
 mod close;
+mod inspector_panel;
 mod layout;
 #[cfg(test)]
 mod platform_input_tests;
@@ -1766,6 +1767,8 @@ mod provider_route_tests;
 #[cfg(test)]
 mod overlay_tests;
 // Сквозная приёмка contextual inspector: selection view, mixed edit и защита draft.
+#[cfg(test)]
+mod inspector_tab_tests;
 #[cfg(test)]
 mod inspector_tests;
 #[cfg(test)]

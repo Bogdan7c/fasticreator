@@ -81,6 +81,15 @@ impl Window {
         self.settle();
     }
 
+    /// Открывает вкладку инспектора: такие же подписи бывают и в библиотеке, но она слева.
+    pub(super) fn open_inspector_tab(&mut self, label: &str) {
+        let role = egui::accesskit::Role::Button;
+        let tabs = self.harness.get_all_by_role_and_label(role, label);
+        let tab = tabs.max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+        tab.expect("вкладка инспектора").click();
+        self.settle();
+    }
+
     pub(super) fn seek(&mut self, at: f64) {
         self.app()
             .apply_transport_action(TransportAction::Seek(seconds(at)));

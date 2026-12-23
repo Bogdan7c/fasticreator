@@ -288,8 +288,10 @@ fn a_favorite_goes_to_the_top_and_is_remembered() {
     let app = shop.window.harness.state();
     assert_eq!(app.workspace.settings().favorite_effects.len(), 1);
     let heading = shop.window.harness.get_by_label("Favorites").rect();
-    let video = shop.window.harness.get_by_label("Video").rect();
-    assert!(heading.top() < video.top());
+    // Такая же подпись есть у вкладки инспектора, но она правее.
+    let mut videos = shop.window.harness.get_all_by_label("Video");
+    let video = videos.find(|node| node.rect().left() < heading.right());
+    assert!(heading.top() < video.expect("нет раздела Video").rect().top());
     // Плитка теперь и в избранном, и на своём месте: снять можно с любой.
     let stars = shop
         .window

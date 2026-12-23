@@ -139,7 +139,7 @@ fn snapping_pulls_the_clip_edge_and_turning_it_off_changes_the_result() {
     // Промах без прилипания остался маленьким: разница объясняется только прилипанием.
     let miss = (plain_start.as_secs_f64() - 2.0).abs();
     assert!(
-        miss < 0.1,
+        miss < three_points_of(&plain_chips),
         "без прилипания клип встал далеко от цели: промах {miss} секунды"
     );
 }
@@ -619,7 +619,7 @@ fn alt_temporarily_disables_snapping_without_touching_the_toggle() {
     // Промах остался маленьким: дело именно в прилипании, а не в другом месте.
     let miss = (start.as_secs_f64() - 2.0).abs();
     assert!(
-        miss < 0.1,
+        miss < three_points_of(&chips),
         "клип встал далеко от цели: промах {miss} секунды"
     );
 }
@@ -682,4 +682,12 @@ fn pointer_events_alt(
             modifiers: Modifiers::ALT,
         },
     ]
+}
+
+/// Сколько секунд занимают три точки экрана и ещё кадр на округление.
+///
+/// Масштаб известен по плашкам: ролик начинается с нуля, балласт — с двадцатой секунды.
+fn three_points_of(chips: &[egui::Rect]) -> f64 {
+    let points_per_second = f64::from(chips[2].min.x - chips[0].min.x) / 20.0;
+    3.0 / points_per_second + 1.0 / 30.0
 }

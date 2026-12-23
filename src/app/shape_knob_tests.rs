@@ -29,6 +29,7 @@ fn window_with(effect: &str) -> (Window, ClipId) {
         .unwrap();
     window.app().state.select_clip(clip);
     window.settle();
+    window.open_inspector_tab("Color");
     (window, clip)
 }
 

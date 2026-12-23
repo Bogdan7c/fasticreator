@@ -26,14 +26,16 @@ use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
-use crate::widgets::segmented::segmented;
 
 use super::keys::keyframe_controls;
 use super::rows::{Edits, NumberRowSpec, TypedRange, label_column, number_row, section_header};
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
+use super::tabs::{self, InspectorTab};
 use super::timing;
 use super::transitions::{self, TransitionContext};
-use super::{InspectorOutcome, compound, creative, source_color, titles, voice};
+use super::{
+    InspectorOutcome, InspectorPage, compound, creative, info, source_color, titles, voice,
+};
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
 const POSITION_STEP: f64 = 1.0;
@@ -60,102 +62,176 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) effect_presets: &'a EffectPresets,
 }
 
+impl<'a> ToolPanels<'a> {
+    const fn effect_tools(&self) -> creative::EffectTools<'a> {
+        creative::EffectTools {
+            masks: self.masks,
+            notes: self.effect_notes,
+            library: self.effects,
+            presets: self.effect_presets,
+        }
+    }
+}
+
 /// Нарисовать контекстный инспектор поверх свежего selection view.
 pub(crate) fn show(
     ui: &mut Ui,
     config: &AppConfig,
+    page: InspectorPage,
     selection: &InspectorSelection<'_>,
     context: TransitionContext<'_>,
-    ToolPanels {
-        masks,
-        titles: title_panel,
-        cleaning,
-        effects,
-        effect_notes,
-        effect_presets,
-    }: ToolPanels<'_>,
+    panels: ToolPanels<'_>,
     // Эффект, который только что добавили.
     added_effect: Option<EffectId>,
 ) -> InspectorOutcome {
-    let effect_tools = creative::EffectTools {
-        masks,
-        notes: effect_notes,
-        library: effects,
-        presets: effect_presets,
-    };
     if let Some(transition) = context.selected_transition() {
+        let tools = panels.effect_tools();
         let mut edits = Edits::default();
-        ui.push_id(("inspector-transition", transition.id().value()), |ui| {
-            transitions::show_selected(ui, config, context, effect_tools, transition, &mut edits);
+        tabs::scrolled(ui, page, None, |ui| {
+            ui.push_id(("inspector-transition", transition.id().value()), |ui| {
+                transitions::show_selected(ui, config, context, tools, transition, &mut edits);
+            });
         });
         return outcome(edits, None);
     }
     if selection.is_empty() {
-        ui.add_space(12.0);
-        ui.colored_label(
-            config.theme.text_secondary,
-            "Select a clip to edit its properties.",
-        );
+        tabs::pinned(ui, |ui| {
+            ui.colored_label(
+                config.theme.text_secondary,
+                "Select a clip to edit its properties.",
+            );
+        });
         return InspectorOutcome::default();
     }
-
-    // Новый scope — ключ защиты от stale number/text draft после смены одного selection на другой.
-    ui.push_id(("inspector-selection", selection.scope_key()), |ui| {
-        let availability = if selection.is_editable() {
-            Availability::enabled()
-        } else {
-            Availability::disabled(TRACK_LOCKED_REASON)
-        };
-        let mut edits = Edits::default();
-
+    let reveal = effect_to_reveal(ui, selection, added_effect);
+    let tab = tabs::pinned(ui, |ui| {
+        let tab = reveal.map(|(target, _)| InspectorTab::of_effects(target));
+        let tab = tabs::choose(ui, config, selection, tab);
         selection_summary(ui, config, selection);
-        let document = context.document;
-        compound::show(ui, config, selection, document, availability, &mut edits);
-        let reveal = effect_to_reveal(ui, selection, added_effect);
-        let tab = choose_tab(ui, config, selection, reveal.map(|(target, _)| target));
-        let part = selection.part(tab);
-        ui.push_id(tab_label(tab), |ui| match tab {
-            EffectTarget::Picture => {
-                if part.capabilities().text {
-                    titles::show(ui, config, &part, title_panel, availability, &mut edits);
+        tab
+    });
+    // Новый scope — ключ защиты от stale number/text draft после смены одного selection на другой.
+    let scope = ("inspector-selection", selection.scope_key());
+    tabs::scrolled(ui, page, Some(tab), |ui| {
+        ui.push_id((scope, tab.label()), |ui| {
+            let mut edits = Edits::default();
+            let shown = ShownTab {
+                config,
+                selection,
+                context,
+                panels: &panels,
+                availability: if selection.is_editable() {
+                    Availability::enabled()
+                } else {
+                    Availability::disabled(TRACK_LOCKED_REASON)
+                },
+                revealed: reveal.map(|(_, effect)| effect),
+            };
+            let speed = match tab {
+                InspectorTab::Video => shown.video(ui, &mut edits),
+                InspectorTab::Color => {
+                    shown.color(ui, &mut edits);
+                    None
                 }
-                show_picture(ui, config, &part, masks, availability, &mut edits)
-            }
-            EffectTarget::Sound => {
-                show_audio(ui, config, &part, cleaning, availability, &mut edits)
-            }
-        });
-        creative::show_effect_stack(
-            ui,
-            config,
-            &part,
-            effect_tools,
-            reveal.map(|(_, effect)| effect),
-            availability,
-            &mut edits,
-        );
-        transitions::show_on_edges(
-            ui,
-            config,
-            &part,
-            context,
-            effect_tools,
-            availability,
-            &mut edits,
-        );
-        // Скорость и общий сброс действуют на всё выделение: иначе звук разошёлся бы с видео.
-        timing::show_fades(ui, config, &part, availability, &mut edits);
+                InspectorTab::Audio => shown.audio(ui, &mut edits),
+                InspectorTab::Info => {
+                    info::show(ui, config, selection);
+                    None
+                }
+            };
+            outcome(edits, speed)
+        })
+        .inner
+    })
+}
+
+/// Всё, из чего складывается содержимое вкладки.
+struct ShownTab<'a> {
+    config: &'a AppConfig,
+    selection: &'a InspectorSelection<'a>,
+    context: TransitionContext<'a>,
+    panels: &'a ToolPanels<'a>,
+    availability: Availability,
+    /// Эффект, к которому нужно прокрутить список.
+    revealed: Option<EffectId>,
+}
+
+impl ShownTab<'_> {
+    /// Где картинка стоит, как видна и сколько длится.
+    fn video(&self, ui: &mut Ui, edits: &mut Edits) -> Option<EditorCommand> {
+        let part = self.selection.part(EffectTarget::Picture);
+        let (config, availability) = (self.config, self.availability);
+        self.compound(ui, edits);
+        if part.capabilities().text {
+            titles::show(ui, config, &part, self.panels.titles, availability, edits);
+        }
+        show_picture(ui, config, &part, self.panels.masks, availability, edits);
+        self.timing(ui, &part, edits)
+    }
+
+    /// Правки цвета и эффекты: и те и другие меняют саму картинку.
+    fn color(&self, ui: &mut Ui, edits: &mut Edits) {
+        let part = self.selection.part(EffectTarget::Picture);
+        let video = part.capabilities().video;
+        if video {
+            show_basic_correction(ui, self.config, &part, self.availability, edits);
+        }
+        let shows_effects = part
+            .single_clip()
+            .is_some_and(|clip| !clip.effects().instances().is_empty());
+        self.effects(ui, &part, edits);
+        if !video && !shows_effects {
+            ui.add_space(8.0);
+            ui.colored_label(
+                self.config.theme.text_secondary,
+                "Add an effect from the Effects library to change this picture.",
+            );
+        }
+    }
+
+    fn audio(&self, ui: &mut Ui, edits: &mut Edits) -> Option<EditorCommand> {
+        let part = self.selection.part(EffectTarget::Sound);
+        let (config, cleaning) = (self.config, self.panels.cleaning);
+        self.compound(ui, edits);
+        show_audio(ui, config, &part, cleaning, self.availability, edits);
+        self.effects(ui, &part, edits);
+        self.timing(ui, &part, edits)
+    }
+
+    fn compound(&self, ui: &mut Ui, edits: &mut Edits) {
+        let document = self.context.document;
+        let (config, selection) = (self.config, self.selection);
+        compound::show(ui, config, selection, document, self.availability, edits);
+    }
+
+    fn effects(&self, ui: &mut Ui, part: &InspectorSelection<'_>, edits: &mut Edits) {
+        let tools = self.panels.effect_tools();
+        let (config, revealed) = (self.config, self.revealed);
+        creative::show_effect_stack(ui, config, part, tools, revealed, self.availability, edits);
+    }
+
+    /// Переходы, нарастания и скорость.
+    ///
+    /// Скорость и общий сброс действуют на всё выделение: иначе звук разошёлся бы с видео.
+    fn timing(
+        &self,
+        ui: &mut Ui,
+        part: &InspectorSelection<'_>,
+        edits: &mut Edits,
+    ) -> Option<EditorCommand> {
+        let (config, selection, availability) = (self.config, self.selection, self.availability);
+        let tools = self.panels.effect_tools();
+        transitions::show_on_edges(ui, config, part, self.context, tools, availability, edits);
+        timing::show_fades(ui, config, part, availability, edits);
         // Скорость есть у материала, а у слоя его нет.
         let speed = if selection.capabilities().layer {
             None
         } else {
-            timing::show_speed(ui, config, selection, availability, &mut edits)
+            timing::show_speed(ui, config, selection, availability, edits)
         };
-        show_global_reset(ui, selection, availability, &mut edits);
-
-        outcome(edits, speed)
-    })
-    .inner
+        show_global_reset(ui, selection, availability, edits);
+        speed
+    }
 }
 
 /// Команды кадра в границах жеста: протяжка ползунка — одна отмена.
@@ -202,7 +278,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
     }
 }
 
-/// Добавленный эффект и его вкладка — один раз: дальше пользователь листает сам.
+/// Добавленный эффект и то, что он меняет, — один раз: дальше пользователь листает сам.
 fn effect_to_reveal(
     ui: &Ui,
     selection: &InspectorSelection<'_>,
@@ -226,45 +302,7 @@ fn effect_to_reveal(
     Some((target, added))
 }
 
-/// Вкладки «Video» и «Audio». Переключатель виден, только когда выделено и то и другое.
-///
-/// `reveal` открывает нужную вкладку сам: там появился эффект.
-fn choose_tab(
-    ui: &mut Ui,
-    config: &AppConfig,
-    selection: &InspectorSelection<'_>,
-    reveal: Option<EffectTarget>,
-) -> EffectTarget {
-    let has = |target| !selection.part(target).is_empty();
-    if !(has(EffectTarget::Picture) && has(EffectTarget::Sound)) {
-        return if has(EffectTarget::Sound) {
-            EffectTarget::Sound
-        } else {
-            EffectTarget::Picture
-        };
-    }
-    // Вкладка общая для всех клипов: сменив выделение, пользователь остаётся на ней.
-    let id = egui::Id::new("inspector-tab");
-    let mut tab = ui
-        .data(|data| data.get_temp::<EffectTarget>(id))
-        .unwrap_or(EffectTarget::Picture);
-    tab = reveal.unwrap_or(tab);
-    ui.add_space(6.0);
-    let choices =
-        [EffectTarget::Picture, EffectTarget::Sound].map(|target| (target, tab_label(target)));
-    segmented(ui, &choices, &mut tab, config);
-    ui.data_mut(|data| data.insert_temp(id, tab));
-    tab
-}
-
-const fn tab_label(target: EffectTarget) -> &'static str {
-    match target {
-        EffectTarget::Picture => "Video",
-        EffectTarget::Sound => "Audio",
-    }
-}
-
-/// Свойства картинки: положение, прозрачность, а у видео ещё обрезка и коррекция.
+/// Свойства картинки: положение, прозрачность, а у видео ещё обрезка.
 fn show_picture(
     ui: &mut Ui,
     config: &AppConfig,
@@ -281,7 +319,6 @@ fn show_picture(
     show_clip_masks(ui, config, part, masks, availability, edits);
     if capabilities.video {
         show_crop(ui, config, part, availability, edits);
-        show_basic_correction(ui, config, part, availability, edits);
     }
 }
 

@@ -10,6 +10,8 @@ mod color_button;
 mod compound;
 /// Наборы настроек эффектов.
 mod effect_presets;
+/// Сведения о клипе и файле.
+mod info;
 mod keys;
 mod knob_owner;
 mod knobs;
@@ -22,6 +24,7 @@ mod sections;
 /// Ручки-кривые, градиенты и сетки.
 mod shape_knobs;
 mod source_color;
+mod tabs;
 mod timing;
 mod titles;
 mod transitions;
@@ -69,7 +72,7 @@ use crate::ui::editor_request::EditorActionRequest;
 /// Вид содержимого инспектора. У разных видов разный набор ручек, поэтому прокрутка у каждого своя:
 /// после видео титр открывается с поля текста, а соседние видео листаются на одной и той же ручке.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum InspectorPage {
+enum InspectorPage {
     Empty,
     Transition,
     Media,
@@ -77,7 +80,7 @@ pub enum InspectorPage {
     Layer,
 }
 
-pub fn page(state: &UiState, project: &Project) -> InspectorPage {
+fn page(state: &UiState, project: &Project) -> InspectorPage {
     if state.selection().transition().is_some() {
         return InspectorPage::Transition;
     }
@@ -133,7 +136,15 @@ pub fn show(
         effect_notes: &state.effect_notes,
         effect_presets: &state.effect_presets,
     };
-    let mut outcome = sections::show(ui, config, &selection, transitions, panels, added);
+    let mut outcome = sections::show(
+        ui,
+        config,
+        page(state, project),
+        &selection,
+        transitions,
+        panels,
+        added,
+    );
     outcome.actions.extend(name);
     outcome
 }

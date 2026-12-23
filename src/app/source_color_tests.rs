@@ -26,6 +26,7 @@ fn window() -> (Window, [MediaId; 3]) {
     let clip = window.video(0);
     window.app().state.select_clip(clip);
     window.settle();
+    window.open_inspector_tab("Color");
     let sources = window.app().document().media_sources();
     let ids = std::array::from_fn(|index| sources[index].id());
     (window, ids)

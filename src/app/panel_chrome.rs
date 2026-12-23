@@ -38,6 +38,19 @@ impl PanelMargins {
         }
     }
 
+    /// Отступы таймлайна: рядом с инспектором зазор справа уже есть, без него справа край окна.
+    pub fn timeline_beside(&self, is_shown: impl Fn(PanelId) -> bool) -> Margin {
+        let right = if is_shown(PanelId::Inspector) {
+            0
+        } else {
+            self.timeline.right
+        };
+        Margin {
+            right,
+            ..self.timeline
+        }
+    }
+
     /// Собираем отступы из токенов оправы.
     pub fn from_chrome(chrome: &PanelChrome) -> Self {
         Self {

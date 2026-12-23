@@ -471,16 +471,16 @@ fn a_new_title_shows_its_text_field_after_a_scrolled_clip() {
     use super::editing_tests::Window;
     use egui_kittest::kittest::Queryable as _;
     // У ползунка и числа одно имя: место строки показывает ползунок.
-    let exposure = |window: &Window| {
+    let opacity = |window: &Window| {
         let role = egui::accesskit::Role::Slider;
-        let slider = window.harness.get_by_role_and_label(role, "Exposure");
+        let slider = window.harness.get_by_role_and_label(role, "Opacity");
         slider.rect().center()
     };
     let mut window = Window::new();
     let clip = window.video(0);
     window.app().state.select_clip(clip);
     window.settle();
-    let over = exposure(&window);
+    let over = opacity(&window);
     let inside = Pos2::new(over.x, 200.0);
     window.harness.event(Event::PointerMoved(inside));
     window.harness.step();
@@ -493,7 +493,7 @@ fn a_new_title_shows_its_text_field_after_a_scrolled_clip() {
     for _ in 0..20 {
         window.harness.step();
     }
-    let scrolled = exposure(&window).y;
+    let scrolled = opacity(&window).y;
     assert!(scrolled < over.y - 100.0, "видео прокручено");
     window.app().create_title();
     window.settle();

@@ -269,13 +269,12 @@ fn inspector_slider_knob(shapes: &[egui::epaint::ClippedShape], config: &AppConf
     }
     // Правая панель свойств занимает полосу у правого края окна.
     let inspector_left = HEADLESS_WINDOW.x - headless_panel_sizes(config).inspector;
-    // Панель заканчивается там, где начинается таймлайн со служебной полосой.
-    let inspector_bottom =
-        HEADLESS_WINDOW.y - config.layout.status_bar_height - headless_panel_sizes(config).timeline;
+    // Панель тянется до служебной полосы.
+    let inspector_bottom = HEADLESS_WINDOW.y - config.layout.status_bar_height;
     // Оставляем ручки, стоящие внутри полосы инспектора.
     let mut in_panel = knobs
         .into_iter()
-        // Отбрасываем ручку слайдера зума: она нарисована в таймлайне ниже панели.
+        // Отбрасываем ручку слайдера зума: таймлайн левее панели.
         .filter(|center| center.x >= inspector_left && center.y <= inspector_bottom);
     // Первая по порядку отрисовки ручка — слайдер «Scale»: он рисуется раньше поворота.
     in_panel

@@ -1,0 +1,98 @@
+//! Инспектор в окне: место на всю высоту, содержимое и исполнение его просьб.
+//!
+//! Место занимают до таймлайна: панели egui делят окно в порядке объявления, и так инспектор
+//! получает всю высоту. Наполняют его позже — когда правки таймлайна этого кадра уже
+//! в документе, и ручки показывают свежие значения.
+
+use super::EditorApp;
+use super::panel_chrome::PanelMargins;
+use crate::state::player::TransportAction;
+use crate::ui::inspector::{self, InspectorOutcome};
+use crate::widgets::chrome::panel_surface_frame;
+use crate::workspace::{PanelId, PanelSlot};
+use egui::{Panel, Rect, Ui, UiBuilder};
+
+/// Отводит панели место у правого края. `None` — инспектор скрыт.
+pub(super) fn reserve(
+    app: &EditorApp,
+    ui: &mut Ui,
+    slot: PanelSlot,
+    margins: &PanelMargins,
+) -> Option<Rect> {
+    let panel = Panel::right(PanelId::Inspector.panel_id())
+        // Пределы не дают инспектору съесть центр.
+        .size_range(slot.range)
+        .default_size(slot.size)
+        // Кромку можно тянуть мышью.
+        .resizable(true)
+        .frame(panel_surface_frame(
+            app.config.theme.panel_bg,
+            margins.inspector,
+        ))
+        // Зазор уже задан отступами рамки, линия добавила бы лишнюю полоску.
+        .show_separator_line(false);
+    slot.visible.then(|| {
+        panel
+            .show(ui, |ui| {
+                let place = ui.max_rect();
+                // Без этого egui измерил бы панель по содержимому и сжал её.
+                ui.take_available_space();
+                place
+            })
+            .inner
+    })
+}
+
+/// Рисует свойства выделенного на отведённом месте и исполняет то, о чём они просят.
+pub(super) fn show(app: &mut EditorApp, ui: &mut Ui, place: Option<Rect>) {
+    let outcome = place.map_or_else(InspectorOutcome::default, |place| {
+        let mut content = ui.new_child(UiBuilder::new().id_salt("inspector").max_rect(place));
+        content.shrink_clip_rect(place);
+        let pressed = content.input(|input| input.pointer.any_pressed());
+        if pressed && content.rect_contains_pointer(place) {
+            // Крутят ручки открытой маски: Delete снова относится к ней.
+            app.state.mask_tool.claim_delete();
+        }
+        inspector::show(
+            &mut content,
+            &app.state,
+            &app.config,
+            app.controller.document(),
+            app.controller.document_before_preview(),
+        )
+    });
+    follow(app, outcome, ui.ctx());
+}
+
+/// Документ и окно меняются только здесь: сам инспектор их лишь читает.
+fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Context) {
+    if !outcome.actions.is_empty() || outcome.mask.is_some() || outcome.title.is_some() {
+        // Иначе правка вошла бы в незаконченную обрезку и отменялась вместе с ней.
+        app.finish_open_crop();
+    }
+    app.apply_actions(outcome.actions);
+    if let Some(request) = outcome.mask {
+        app.follow_mask_request(request);
+    }
+    if let Some(request) = outcome.title {
+        app.follow_title_request(request);
+    }
+    if let Some((effect, action)) = outcome.effect {
+        app.apply_effect_action(effect, action);
+    }
+    if let Some(request) = outcome.preset {
+        app.follow_preset_request(request);
+    }
+    let hovered = app.take_effect_preview(context);
+    let preview = app.with_still_title(outcome.preview.or(hovered));
+    app.show_live_preview(preview, context);
+    if let Some(request) = outcome.request {
+        app.invoke_editor_action(request, context);
+    }
+    if let Some(at) = outcome.seek {
+        app.apply_transport_action(TransportAction::Seek(at));
+    }
+    if let Some(range) = outcome.play {
+        app.apply_transport_action(TransportAction::PlayRange(range));
+    }
+}

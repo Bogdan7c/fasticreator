@@ -410,7 +410,7 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
             let to = from + egui::vec2(dice.between(-350.0, 350.0), dice.between(-110.0, 110.0));
             let modifiers = dice.pick(&[Modifiers::NONE, Modifiers::NONE, Modifiers::ALT]);
             // У краёв панели таймлайн прокручивается сам, и та же точка — уже другое место.
-            let calm = Rect::from_x_y_ranges(200.0..=1200.0, 522.0..=730.0);
+            let calm = Rect::from_x_y_ranges(200.0..=880.0, 522.0..=730.0);
             if dice.roll(4) == 0 && calm.contains(from) && calm.contains(to) {
                 // Увели и вернули, не отпуская: итог зависит только от того, где мышь сейчас.
                 let before = window.app().document().clone();

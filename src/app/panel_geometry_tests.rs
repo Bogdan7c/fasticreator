@@ -52,7 +52,8 @@ fn surface(context: &Context, config: &AppConfig, panel: PanelId) -> Rect {
     let margin = match panel {
         PanelId::Library => margins.library,
         PanelId::Inspector => margins.inspector,
-        PanelId::Timeline => margins.timeline,
+        // Во всех этих тестах инспектор показан.
+        PanelId::Timeline => margins.timeline_beside(|_| true),
     };
     // Панель обязана помнить свой размер после кадра.
     let state = PanelState::load(context, panel.panel_id()).expect("панель показана в кадре");
@@ -105,7 +106,10 @@ fn panels_sit_at_reference_positions_in_the_reference_window() {
     let timeline = surface(&context, &config, PanelId::Timeline);
     assert_close(timeline.top(), 441.0, "таймлайн, верх");
     assert_close(timeline.left(), 9.0, "таймлайн, левая граница");
-    assert_close(timeline.right(), 1351.0, "таймлайн, правая граница");
+    assert_close(timeline.right(), 976.0, "таймлайн, правая граница");
+    // Инспектор стоит рядом с таймлайном во всю высоту.
+    assert_close(inspector.top(), 44.0, "инспектор, верх");
+    assert_close(inspector.bottom(), timeline.bottom(), "инспектор, низ");
     // Служебной полосы в эталоне нет: это намеренное отличие, платит за неё только таймлайн.
     assert_close(
         timeline.bottom(),
@@ -128,14 +132,14 @@ fn panels_do_not_overlap_in_the_smallest_window() {
             frame(&context, &mut app, small, Vec::new(), f64::from(step) * 0.1);
         }
         let timeline = surface(&context, &config, PanelId::Timeline);
-        for panel in [PanelId::Library, PanelId::Inspector] {
-            let bottom = surface(&context, &config, panel).bottom();
-            assert!(
-                bottom <= timeline.top(),
-                "{tab:?}: {panel:?} кончается на {bottom}, таймлайн с {}",
-                timeline.top()
-            );
-        }
+        let library = surface(&context, &config, PanelId::Library);
+        let inspector = surface(&context, &config, PanelId::Inspector);
+        assert!(library.bottom() <= timeline.top(), "{tab:?}: {library:?}");
+        assert!(
+            timeline.right() <= inspector.left(),
+            "{tab:?}: {inspector:?}"
+        );
+        assert!(timeline.width() > 300.0, "{tab:?}: {timeline:?}");
     }
 }
 
