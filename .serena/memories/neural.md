@@ -59,3 +59,8 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - Weights: HF `yonigozlan/EdgeTAM-hf` @ c266ce53b3fc00f0f495b583f6a116c4e57f53bb, model.safetensors, sha256 8858f8e4757b0b96dab8763f296ecffd845efbbbf698f64163cfa20a63d5fff4, equal to Meta's edgetam.pt.
 - Accuracy limit is f16 weights (Meta's own program with f16 weights deviates more). 140 ms per frame on the 780M; attention groups of 8 queries are fastest (16 and 32 are slower).
 - Tests: `follow::tests` (tiny random model in `models/follow/reference.safetensors`), ignored real-model test via env vars.
+- `follow/pick.rs::StudiedPicture`: one frame studied once, then `ask(point)` runs only the last network (three cutouts); `question.rs` holds box/point/remembered prompts.
+
+## Relief of a frame (MoGe-2 ViT-S, `neural::relief`)
+- `Surveyor::survey(texture)` -> `Relief` (normal, place up to a depth shift, solid or not) on an 8x-tokens grid. Network is built per frame shape (`Tiles`); the last levels are folded into one convolution (`Kernel::after_doubling`). 65 portions, about 2 s on the 780M, 67+ dB from the original.
+- Weights are a PyTorch `.pt`: `checkpoint.rs` parses it without executing anything. Licence CC BY-NC-SA 4.0 (owner accepted non-commercial models). Catalogue section `[[surfaces]]`; `app/tracking_network.rs` downloads both models as one.
