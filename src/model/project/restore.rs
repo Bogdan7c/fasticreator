@@ -22,7 +22,8 @@ use crate::model::text::TextPresentation;
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: причина отказа обязана называть вид объекта.
 use crate::model::ids::{
-    ClipId, CompoundId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
+    ClipId, CompoundId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, ObjectId, TrackId,
+    TransitionId,
 };
 // Импортируем маркер линейки: он принадлежит документу, а не дорожке.
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
@@ -33,6 +34,7 @@ use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 // Импортируем точное время и полуоткрытые интервалы документа.
 use crate::model::time::{Time, TimeRange};
+use crate::model::tracking::{Follow, ObjectSpec};
 
 // Импортируем типы документа, которые собираются из описания.
 use super::{
@@ -103,6 +105,8 @@ pub struct ClipRestore {
     // Effects/filters уже разобраны файловым слоем и сохраняют порядок instances.
     pub effects: EffectStack,
     pub masks: MaskStack,
+    /// Предмет, за которым клип едет.
+    pub follow: Option<Follow>,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
 }
@@ -150,6 +154,8 @@ pub struct ProjectRestore {
     pub compounds: Vec<CompoundRestore>,
     /// Исправления речи по файлам.
     pub speech_fixes: Vec<(MediaId, SpeechFix)>,
+    /// Отслеженные предметы.
+    pub objects: Vec<(ObjectId, ObjectSpec)>,
 }
 
 /// Один монтаж из файла: главный или содержимое составного клипа.
@@ -275,6 +281,12 @@ impl Project {
                 .remember_speech_fix(source, fix)
                 .map_err(RestoreError::ClipRejected)?;
         }
+        for (id, object) in parts.objects {
+            claim_id(IdKind::TrackedObject, id.value(), &mut claims.ids)?;
+            project
+                .restore_tracked_object(id, object)
+                .map_err(RestoreError::ClipRejected)?;
+        }
         // Сначала заводим все составные клипы: они могут лежать друг в друге в любом порядке.
         let mut montages = vec![(SequenceId::Root, parts.montage)];
         for compound in parts.compounds {
@@ -297,6 +309,8 @@ impl Project {
                 })
                 .map_err(|_| RestoreError::EmptyCompound)??;
         }
+        // Привязка к предмету, которого в файле нет, не повод отнимать у человека проект.
+        project.drop_lost_follows();
         // Продолжаем нумерацию после самого большого номера документа:
         // иначе новые объекты получили бы уже занятые номера.
         project.ids = IdAllocator::after(claims.ids.iter().copied().max())
@@ -431,6 +445,7 @@ impl Project {
                     // Файловый слой сохранил порядок instances; модель не пересортировывает stack.
                     effects: clip.effects,
                     masks: clip.masks,
+                    follow: clip.follow,
                     // Метка связи с другими экземплярами того же материала.
                     link,
                 };
@@ -648,6 +663,7 @@ mod tests {
             // Тестовый клип не содержит effects.
             effects: crate::model::creative::EffectStack::default(),
             masks: crate::model::mask::MaskStack::default(),
+            follow: None,
             // Клип описания ни с чем не связан.
             link: None,
         }
@@ -735,6 +751,7 @@ mod tests {
             },
             compounds: Vec::new(),
             speech_fixes: Vec::new(),
+            objects: Vec::new(),
         }
     }
 

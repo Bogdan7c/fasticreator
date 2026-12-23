@@ -21,23 +21,51 @@ use media_engine::{
 };
 use std::sync::Arc;
 
-/// Эффект изображения вместе с его масками в момент `at` от начала клипа.
+/// Момент, в который спрашивают вид клипа.
+pub(super) struct Moment<'clip> {
+    clip: &'clip PlaybackClip,
+    /// Время монтажа. В переходе оно бывает и за краями клипа.
+    shown: Time,
+    /// Время от начала клипа, не дальше его краёв: по нему идут ключи.
+    pub(super) local: Time,
+}
+
+impl<'clip> Moment<'clip> {
+    pub(super) fn new(clip: &'clip PlaybackClip, shown: Time) -> Self {
+        Self {
+            clip,
+            shown,
+            local: clip.local_time(shown),
+        }
+    }
+
+    pub(super) fn start_of(clip: &'clip PlaybackClip) -> Self {
+        Self::new(clip, clip.timeline().start())
+    }
+}
+
+/// Меняются ли маски со временем: по своим ключам или вслед за предметом.
+pub(super) fn is_moving(stack: &MaskStack) -> bool {
+    stack.is_animated() || stack.follows_object()
+}
+
+/// Эффект изображения вместе с его масками.
 pub(super) fn masked_effect(
     instance: &EffectInstance,
-    at: Time,
+    at: &Moment<'_>,
     permits: &EffectPermits,
 ) -> Option<MaskedEffect> {
     Some(MaskedEffect {
-        effect: effects::video_effect(instance, at, permits)?,
+        effect: effects::video_effect(instance, at.local, permits)?,
         masks: masks_at(instance.masks(), at),
     })
 }
 
 pub(super) fn clip_masks(clip: &PlaybackClip) -> Effects<engine::Mask> {
-    if clip.masks().is_animated() {
+    if is_moving(clip.masks()) {
         Effects::Animated(Arc::new(AnimatedMasks(clip.clone())))
     } else {
-        Effects::Constant(masks_at(clip.masks(), Time::ZERO))
+        Effects::Constant(masks_at(clip.masks(), &Moment::start_of(clip)))
     }
 }
 
@@ -47,15 +75,15 @@ struct AnimatedMasks(PlaybackClip);
 
 impl EffectSource<engine::Mask> for AnimatedMasks {
     fn effects_at(&self, at: MediaTime) -> Vec<engine::Mask> {
-        masks_at(self.0.masks(), self.0.local_time(to_project_time(at)))
+        masks_at(self.0.masks(), &Moment::new(&self.0, to_project_time(at)))
     }
 }
 
-/// Включённые маски в момент `at` от начала клипа.
-pub(super) fn masks_at(stack: &MaskStack, at: Time) -> Vec<engine::Mask> {
+/// Включённые маски там, где их видно.
+pub(super) fn masks_at(stack: &MaskStack, at: &Moment<'_>) -> Vec<engine::Mask> {
     let enabled = stack.masks().iter().filter(|mask| mask.settings().enabled);
     enabled
-        .map(|mask: &Mask| engine_mask(&mask.look_at(at)))
+        .map(|mask: &Mask| engine_mask(&at.clip.shown_mask_at(mask, at.shown)))
         .collect()
 }
 

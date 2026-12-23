@@ -140,6 +140,8 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         // Audio и другие неподдерживаемые targets не получают ложный статус применения effect.
         ClipOpError::EffectUnsupportedForClip => "This clip cannot use the selected visual effect.",
         ClipOpError::MaskNotFound => "That mask no longer exists.",
+        ClipOpError::ObjectNotFound => "That tracked object no longer exists.",
+        ClipOpError::FollowRejected => "This cannot follow that object.",
         ClipOpError::MaskTargetMismatch => "Only a clip with a picture can have a mask.",
         ClipOpError::MaskShapeRejected => "A contour needs from 3 to 128 points.",
         ClipOpError::EffectNotFound { .. } => "That effect instance no longer exists.",
@@ -784,6 +786,12 @@ fn load_error_text(
         }
         LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
         LoadError::BrokenEffectFolder => "the file contains a broken effect folder".to_string(),
+        LoadError::BrokenTrackedObject { name } => {
+            format!("the file contains a broken track of \"{name}\"")
+        }
+        LoadError::BrokenFollow { .. } => {
+            "the file contains a broken link to a tracked object".to_string()
+        }
         LoadError::BrokenMask { .. } => "the file contains an invalid mask".to_string(),
         LoadError::Keyframe(_) => "the file contains an invalid keyframe track".to_string(),
         // Документ не собирается: называем причину сборки.

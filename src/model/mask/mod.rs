@@ -28,6 +28,7 @@ use crate::model::{
     ids::{EffectId, MaskId},
     keyframe::{KeyframeError, KeyframeTrack, ParameterTracks},
     time::Time,
+    tracking::Follow,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,6 +72,11 @@ impl MaskShape {
             Self::Color => matches!(owner, MaskOwner::Effect(_)),
             Self::Ellipse | Self::Rectangle | Self::Line | Self::Contour => true,
         }
+    }
+
+    /// Стоит ли фигура в каком-то месте. Маска по цвету ищет своё по всему кадру.
+    pub const fn has_place(self) -> bool {
+        !matches!(self, Self::Color)
     }
 
     pub const fn label(self) -> &'static str {
@@ -248,6 +254,8 @@ pub struct Mask {
     keyframes: MaskKeyframes,
     /// Позы контура: по одной на ключ `Path`. Число в ключе — номер позы.
     poses: Vec<Contour>,
+    /// Предмет, за которым маска едет.
+    follow: Option<Follow>,
 }
 
 impl Mask {
@@ -260,6 +268,7 @@ impl Mask {
             contour: template.contour,
             keyframes: MaskKeyframes::default(),
             poses: Vec::new(),
+            follow: None,
         }
     }
 
@@ -296,6 +305,25 @@ impl Mask {
 
     pub const fn settings(&self) -> MaskSettings {
         self.settings
+    }
+
+    pub const fn follow(&self) -> Option<&Follow> {
+        self.follow.as_ref()
+    }
+
+    pub(crate) fn set_follow(&mut self, follow: Option<Follow>) {
+        self.follow = follow.filter(|_| self.shape.has_place());
+    }
+
+    /// Ставит ручки так, чтобы маска осталась там, где её показала привязка. Анимированные ручки
+    /// не трогает: у них нет одного значения.
+    pub(crate) fn settle(&mut self, shown: &MaskValues) {
+        for parameter in MaskParameter::ALL {
+            let is_free = self.keyframes.track(parameter).is_none();
+            if is_free && !matches!(parameter, MaskParameter::Path | MaskParameter::Opacity) {
+                self.set_constant(parameter, shown.get(parameter));
+            }
+        }
     }
 
     /// Значения без учёта ключей.
@@ -388,6 +416,9 @@ impl Mask {
             let change = AnchorChange::new(settings.anchor, clip_look);
             self.keyframes = change.keys(&self.keyframes, &self.values);
             self.values = change.values(&self.values);
+            if let Some(follow) = &mut self.follow {
+                follow.home = change.pose(&follow.home);
+            }
         }
         self.settings = settings;
     }
@@ -479,6 +510,7 @@ impl Mask {
         self.settings = other.settings;
         self.values = other.values;
         self.contour = other.contour.clone();
+        self.follow = other.follow;
     }
 
     fn forget_animation(&mut self) {

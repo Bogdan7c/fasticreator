@@ -3,10 +3,10 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::creative::EffectStack;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::keyframe::ClipKeyframes;
-use crate::model::mask::MaskStack;
+use crate::model::mask::{Mask, MaskLook, MaskStack};
 use crate::model::media::MediaKind;
 use crate::model::project::{
-    Clip, ClipContent, ClipFades, ClipMotion, SpeedStretch, Track, TrackKind,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipSights, Project, SpeedStretch, Track, TrackKind,
 };
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
@@ -40,6 +40,8 @@ impl SelectedStream {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackClip {
     clip: Clip,
+    /// Предметы, за которыми едут клип и его маски.
+    sights: ClipSights,
 }
 
 /// Порядок слоя — индекс дорожки в документе до разделения visual/audio.
@@ -59,7 +61,13 @@ pub struct PlaybackTrack {
 }
 
 impl PlaybackTrack {
-    pub(super) fn snapshot(track: &Track, layer_order: usize, neighbours: &[Track]) -> Self {
+    /// `neighbours` — все дорожки того же монтажа.
+    pub(super) fn snapshot(
+        project: &Project,
+        track: &Track,
+        layer_order: usize,
+        neighbours: &[Track],
+    ) -> Self {
         Self {
             id: track.id(),
             kind: track.kind(),
@@ -72,8 +80,10 @@ impl PlaybackTrack {
             clips: track
                 .clips()
                 .iter()
-                .cloned()
-                .map(|clip| PlaybackClip { clip })
+                .map(|clip| PlaybackClip {
+                    clip: clip.clone(),
+                    sights: project.sights_among(neighbours, clip),
+                })
                 .collect(),
         }
     }
@@ -214,6 +224,21 @@ impl PlaybackClip {
     pub fn local_time(&self, at: Time) -> Time {
         self.clip.local_time(at)
     }
+    /// Едут ли клипы и их маски за одним и тем же, и одинаково ли это видно.
+    pub(super) fn follows_same_as(&self, other: &Self) -> bool {
+        self.clip.follow() == other.clip.follow() && self.sights == other.sights
+    }
+
+    /// Вид картинки на экране, вместе с движением за предметом.
+    pub fn shown_style_at(&self, project_time: Time) -> ClipStyle {
+        self.clip.shown_style_at(project_time, &self.sights)
+    }
+
+    /// Вид маски на экране, вместе с движением за предметом.
+    pub fn shown_mask_at(&self, mask: &Mask, project_time: Time) -> MaskLook {
+        self.clip.shown_mask_at(mask, project_time, &self.sights)
+    }
+
     /// Делегируем единственному evaluator модели; Hold/Linear не копируются.
     pub fn evaluated_style_at(&self, project_time: Time) -> ClipStyle {
         self.clip.evaluated_style_at(project_time)

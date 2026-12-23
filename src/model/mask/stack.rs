@@ -71,6 +71,11 @@ impl MaskStack {
         self.masks.iter_mut().for_each(Mask::forget_animation);
     }
 
+    /// Едет ли хоть одна маска за предметом: тогда она меняется и без ключей.
+    pub fn follows_object(&self) -> bool {
+        self.masks.iter().any(|mask| mask.follow.is_some())
+    }
+
     pub fn is_animated(&self) -> bool {
         self.masks.iter().any(|mask| mask.keyframes.is_animated())
     }

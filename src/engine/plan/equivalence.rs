@@ -114,4 +114,5 @@ fn same_clip(left: &PlaybackClip, right: &PlaybackClip) -> bool {
         && left.text_presentation() == right.text_presentation()
         && left.effects() == right.effects()
         && left.masks() == right.masks()
+        && left.follows_same_as(right)
 }

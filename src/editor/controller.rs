@@ -17,7 +17,7 @@ use std::time::SystemTime;
 use crate::model::ids::ClipId;
 use crate::model::project::{
     ClipOpError, ClipPace, CompoundOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit,
-    Material, Project, SequenceId, TrackCleanup,
+    Material, Project, SequenceId, TrackCleanup, TrackingOutcome,
 };
 
 // Импортируем типизированные команды монтажа.
@@ -838,6 +838,14 @@ fn run_command(
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
         EditorCommand::EditClipMask { clip, edit } => edit_mask(document, clip, edit),
+        EditorCommand::EditTracking(edit) => staged(document, |document| {
+            document.edit_tracking(edit).map(|outcome| match outcome {
+                TrackingOutcome::Added(object) => DocumentChange::ObjectTracked { object },
+                TrackingOutcome::Edited(outcome) => {
+                    edited(outcome, DocumentChange::TrackingChanged)
+                }
+            })
+        }),
         EditorCommand::MoveClipEffect {
             clip,
             effect,

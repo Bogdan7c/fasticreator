@@ -160,6 +160,7 @@ impl Project {
         // Убираем источник из реестра.
         self.media.remove(media);
         self.speech_fixes.forget(media);
+        self.forget_objects_of(media);
         // Отдаём описание того, что ушло из документа.
         Ok(MediaRemovalOutcome { media, clips })
     }

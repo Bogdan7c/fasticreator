@@ -4,8 +4,12 @@ use super::plan::{
     track::{PlaybackClip, SelectedStream},
 };
 use super::{
-    automation::SoundAutomation, effect_permits::EffectPermits, effects, frame_look::FrameLook,
-    masks, titles,
+    automation::SoundAutomation,
+    effect_permits::EffectPermits,
+    effects,
+    frame_look::FrameLook,
+    masks::{self, Moment},
+    titles,
 };
 use crate::model::source_color::SourceColor;
 use crate::model::{
@@ -617,7 +621,7 @@ fn audio_clip(
             look: ClipLook(clip.clone()),
             levelling: materials.automation.levelling(clip.id()),
         }),
-        effects: clip_effects(clip, Arc::new(effects::audio_effect)),
+        effects: sound_effects(clip),
         // На склейке с переходом громкостью управляет он.
         fade_in: fade_length(before, clip.fades().fade_in()).max(seams.before(clip.id())),
         fade_out: fade_length(after, clip.fades().fade_out()).max(seams.after(clip.id())),
@@ -664,17 +668,27 @@ impl Seams {
     }
 }
 
-/// Перевод одного эффекта на язык движка в момент от начала клипа.
-pub(super) type Translate<E> = Arc<dyn Fn(&EffectInstance, Time) -> Option<E> + Send + Sync>;
+/// Перевод одного эффекта на язык движка.
+pub(super) type Translate<E> = Arc<dyn Fn(&EffectInstance, &Moment<'_>) -> Option<E> + Send + Sync>;
+
+fn sound_effects(clip: &PlaybackClip) -> Effects<AudioEffect> {
+    clip_effects(
+        clip,
+        Arc::new(|effect: &EffectInstance, at: &Moment<'_>| {
+            effects::audio_effect(effect, at.local)
+        }),
+    )
+}
 
 /// Включённые эффекты клипа, которые понимает `translate`.
 pub(super) fn clip_effects<E: SideBySide + Debug + Clone + 'static>(
     clip: &PlaybackClip,
     translate: Translate<E>,
 ) -> Effects<E> {
+    let start = Moment::start_of(clip);
     let is_animated = clip.effects().instances().iter().any(|effect| {
-        let animated = effect.keyframes().is_animated() || effect.masks().is_animated();
-        animated && effect.enabled() && translate(effect, Time::ZERO).is_some()
+        let animated = effect.keyframes().is_animated() || masks::is_moving(effect.masks());
+        animated && effect.enabled() && translate(effect, &start).is_some()
     });
     let effects = ClipEffects {
         clip: clip.clone(),
@@ -683,7 +697,7 @@ pub(super) fn clip_effects<E: SideBySide + Debug + Clone + 'static>(
     if is_animated {
         Effects::Animated(Arc::new(effects))
     } else {
-        Effects::Constant(effects.at(Time::ZERO))
+        Effects::Constant(effects.at(&start))
     }
 }
 
@@ -700,16 +714,16 @@ impl<E> Debug for ClipEffects<E> {
 }
 
 impl<E: SideBySide> ClipEffects<E> {
-    fn at(&self, local: Time) -> Vec<E> {
+    fn at(&self, moment: &Moment<'_>) -> Vec<E> {
         working_effects(self.clip.effects(), |effect| {
-            (self.translate)(effect, local)
+            (self.translate)(effect, moment)
         })
     }
 }
 
 impl<E: SideBySide> EffectSource<E> for ClipEffects<E> {
     fn effects_at(&self, at: MediaTime) -> Vec<E> {
-        self.at(self.clip.local_time(to_project_time(at)))
+        self.at(&Moment::new(&self.clip, to_project_time(at)))
     }
 }
 
@@ -723,7 +737,7 @@ fn audio_layer(height: usize, clip: &PlaybackClip) -> Option<AudioLayer> {
         height,
         range: to_media_range(clip.timeline()),
         style: Arc::new(ClipLook(clip.clone())),
-        effects: clip_effects(clip, Arc::new(effects::audio_effect)),
+        effects: sound_effects(clip),
         fade_in: to_media_time(clip.fades().fade_in()),
         fade_out: to_media_time(clip.fades().fade_out()),
     })
@@ -755,7 +769,7 @@ impl ClipLook {
 
 impl StyleSource for ClipLook {
     fn visual_at(&self, at: MediaTime) -> VisualStyle {
-        let style = self.0.evaluated_style_at(to_project_time(at));
+        let style = self.0.shown_style_at(to_project_time(at));
         let crop = style.crop();
         VisualStyle {
             scale_x: f64::from(style.scale_x()) / 100.0,

@@ -27,6 +27,16 @@ impl MaskVector {
         Self::new(self.x - other.x, self.y - other.y)
     }
 
+    pub fn times(self, factor: f32) -> Self {
+        Self::new(self.x * factor, self.y * factor)
+    }
+
+    /// Та же стрелка, повёрнутая по часовой стрелке.
+    pub fn turned(self, degrees: f32) -> Self {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        Self::new(cos * self.x - sin * self.y, sin * self.x + cos * self.y)
+    }
+
     pub fn length(self) -> f32 {
         self.x.hypot(self.y)
     }

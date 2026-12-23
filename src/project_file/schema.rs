@@ -9,6 +9,7 @@ use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::masks::MaskFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use super::text::{TextDesignFile, TextMotionFile, TextPartFile, WordTimeFile};
+use super::tracking::{FollowFile, TrackedObjectFile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -278,6 +279,9 @@ pub struct ClipFile {
     pub effect_folders: Vec<EffectFolderFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<MaskFile>,
+    /// Предмет, за которым клип едет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<FollowFile>,
     // Метка связи с другими экземплярами того же материала.
     //
     // Поле добавлено после версии 1: старый файл его не знает, и это нормально —
@@ -578,6 +582,9 @@ pub struct ProjectFile {
     /// Что исправили в распознанной речи.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speech_fixes: Vec<SpeechFixFile>,
+    /// Предметы, отслеженные в файлах проекта.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<TrackedObjectFile>,
     /// Таблицы цвета, которые нужны эффектам.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub luts: Vec<LutFile>,
@@ -683,6 +690,7 @@ mod tests {
                 transitions: Vec::new(),
                 compounds: Vec::new(),
                 speech_fixes: Vec::new(),
+                objects: Vec::new(),
                 luts: Vec::new(),
                 effects: Vec::new(),
             },

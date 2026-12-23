@@ -6,6 +6,7 @@
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
 use super::speed::speed_points_file;
 use super::text::text_presentation_file;
+use super::tracking::{follow_file, object_file};
 use crate::model::blend::BlendMode;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::Transition;
@@ -85,6 +86,7 @@ fn project_file(project: &Project) -> ProjectFile {
                 text: fix.text().to_owned(),
             })
             .collect(),
+        objects: project.tracked_objects().iter().map(object_file).collect(),
     }
 }
 
@@ -293,6 +295,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         effects: clip.effects().instances().iter().map(effect_file).collect(),
         effect_folders: clip.effects().folders().iter().map(folder_file).collect(),
         masks: masks_file(clip.masks()),
+        follow: clip.follow().map(follow_file),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
     }
@@ -503,6 +506,7 @@ mod tests {
                         // В тесте нет effects.
                         effects: crate::model::creative::EffectStack::default(),
                         masks: crate::model::mask::MaskStack::default(),
+                        follow: None,
                         // Клип ни с чем не связан.
                         link: None,
                     }],
@@ -514,6 +518,7 @@ mod tests {
             },
             compounds: Vec::new(),
             speech_fixes: Vec::new(),
+            objects: Vec::new(),
         })
         .expect("документ должен собраться");
         // Печатаем файл.

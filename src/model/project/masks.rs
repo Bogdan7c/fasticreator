@@ -1,5 +1,5 @@
 //! Маски клипа и его эффектов: правка документа и поиск маски по номеру.
-use super::{Clip, ClipOpError, EditOutcome, Project};
+use super::{Clip, ClipOpError, ClipSights, EditOutcome, Project};
 use crate::model::{
     clip_style::ClipStyle,
     effects::EffectTarget,
@@ -9,6 +9,7 @@ use crate::model::{
         Contour, ContourEdit, Mask, MaskOwner, MaskParameter, MaskSettings, MaskStack, MaskTemplate,
     },
     time::Time,
+    tracking::Follow,
 };
 
 /// Одна правка масок клипа.
@@ -38,6 +39,13 @@ pub enum MaskEdit {
         /// Время ключа от начала клипа. `None` — форма не анимирована и меняется целиком.
         key: Option<Time>,
         contour: Contour,
+    },
+    /// Маска едет за предметом или, без привязки, стоит сама.
+    Follow {
+        mask: MaskId,
+        follow: Option<Follow>,
+        /// Момент проекта на экране: отпущенная маска остаётся там, где её видят.
+        seen_at: Time,
     },
     /// Точка контура добавлена или убрана.
     Points {
@@ -93,7 +101,13 @@ impl Clip {
         }
     }
 
-    fn edit_mask(&mut self, edit: MaskEdit, new_id: MaskId) -> Result<(), ClipOpError> {
+    /// `sights` — где сейчас предметы, за которыми едут клип и его маски.
+    fn edit_mask(
+        &mut self,
+        edit: MaskEdit,
+        new_id: MaskId,
+        sights: &ClipSights,
+    ) -> Result<(), ClipOpError> {
         match edit {
             MaskEdit::Add { owner, template } => {
                 let stack = match owner {
@@ -120,7 +134,7 @@ impl Clip {
                 settings,
                 seen_at,
             } => {
-                let look: ClipStyle = self.evaluated_style_at(seen_at);
+                let look: ClipStyle = self.shown_style_at(seen_at, sights);
                 self.known_mask(mask)?.set_settings(settings, &look);
             }
             MaskEdit::Values { mask, values } => {
@@ -136,6 +150,22 @@ impl Clip {
                 self.known_mask(mask)?
                     .set_contour(key, contour)
                     .map_err(ClipOpError::Keyframe)?;
+            }
+            MaskEdit::Follow {
+                mask,
+                follow,
+                seen_at,
+            } => {
+                let own = self.mask(mask).ok_or(ClipOpError::MaskNotFound)?;
+                let shown = self.shown_mask_at(own, seen_at, sights).values;
+                let mask = self.known_mask(mask)?;
+                if follow.is_some() && !mask.shape().has_place() {
+                    return Err(ClipOpError::MaskShapeRejected);
+                }
+                if follow.is_none() && mask.follow().is_some() {
+                    mask.settle(&shown);
+                }
+                mask.set_follow(follow);
             }
             MaskEdit::Points { mask, edit } => {
                 if !self.known_mask(mask)?.edit_contour(edit) {
@@ -160,6 +190,7 @@ impl Clip {
             | MaskEdit::Settings { mask, .. }
             | MaskEdit::Values { mask, .. }
             | MaskEdit::Shape { mask, .. }
+            | MaskEdit::Follow { mask, .. }
             | MaskEdit::Points { mask, .. } => *mask,
         };
         let mut masks = self.all_masks();
@@ -188,12 +219,20 @@ impl Project {
         let mut ids = self.ids.clone();
         let adds = matches!(edit, MaskEdit::Add { .. });
         let new_id = ids.mask();
+        if let MaskEdit::Follow {
+            follow: Some(follow),
+            ..
+        } = &edit
+        {
+            self.ensure_object(follow.object)?;
+        }
+        let sights = self.sights_of(clip);
         let clip = self.editable_clip_mut(clip)?;
         if !clip.accepts_masks() {
             return Err(ClipOpError::MaskTargetMismatch);
         }
         let mut changed = clip.clone();
-        changed.edit_mask(edit, new_id)?;
+        changed.edit_mask(edit, new_id, &sights)?;
         if changed == *clip {
             return Ok(EditOutcome::Unchanged);
         }

@@ -38,6 +38,7 @@ use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 // Импортируем точную модель времени и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
+use crate::model::tracking::{Follow, TrackedObjects};
 
 // Подмодуль монтажных команд: единственные места, где документ меняется.
 mod adjustment;
@@ -75,12 +76,14 @@ mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
 mod shared_effects;
+mod sights;
 mod speech_edit;
 mod speech_fix;
 mod split;
 mod titles;
 mod track_cleanup;
 mod track_effects;
+mod tracking;
 mod transitions;
 mod voice_takes;
 // Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
@@ -109,10 +112,12 @@ pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, Shif
 pub use presence::ClipFades;
 pub use retime::ClipPace;
 pub use shared_effects::ShareTarget;
+pub use sights::ClipSights;
 pub use source_edits::{Material, SourceEdit};
 pub use speech_edit::CutPlace;
 pub use track_cleanup::TrackCleanup;
 pub use track_effects::TrackEffectChange;
+pub use tracking::{Follower, TrackingEdit, TrackingOutcome};
 pub use voice_takes::TakePlace;
 pub use volume_line::VolumeLine;
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
@@ -506,6 +511,8 @@ pub struct Clip {
     effects: EffectStack,
     /// Какая часть клипа видна; у слоя эффектов — где он действует.
     masks: MaskStack,
+    /// Предмет, за которым клип едет.
+    follow: Option<Follow>,
     // Связь с другими экземплярами того же материала.
     //
     // Связь — это явная метка группы, а не «сосед по дорожке»: видео и его звук лежат
@@ -546,6 +553,7 @@ impl Clip {
             // Новый клип не получает неявных эффектов.
             effects: EffectStack::default(),
             masks: MaskStack::default(),
+            follow: None,
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,
         }
@@ -777,6 +785,10 @@ pub enum ClipOpError {
     // В стеке этого клипа больше нет instance с указанным устойчивым идентификатором.
     /// Маски с таким номером больше нет.
     MaskNotFound,
+    /// Отслеженного предмета с таким номером больше нет.
+    ObjectNotFound,
+    /// Такой клип или маска за этим предметом ехать не могут.
+    FollowRejected,
     /// Маска ограничивает картинку, а у клипа только звук.
     MaskTargetMismatch,
     /// Из таких точек контур не построить.
@@ -943,6 +955,8 @@ pub struct Project {
     /// Составные клипы и закрытые монтажи; дорожки, маркеры и переходы выше — открытый.
     compounds: compound::Compounds,
     speech_fixes: SpeechFixes,
+    /// Предметы, отслеженные в файлах проекта.
+    objects: TrackedObjects,
     // Выдача идентификаторов живёт в документе: значения не повторяются после сохранения.
     ids: IdAllocator,
 }
@@ -955,6 +969,7 @@ impl PartialEq for Project {
             && self.media == other.media
             && self.ids == other.ids
             && self.speech_fixes == other.speech_fixes
+            && self.objects == other.objects
             && self.same_montages(other)
     }
 }
@@ -988,6 +1003,7 @@ impl Project {
             transitions: Vec::new(),
             compounds: compound::Compounds::default(),
             speech_fixes: SpeechFixes::default(),
+            objects: TrackedObjects::default(),
             // Счётчик начинает выдачу с первого значения.
             ids: IdAllocator::default(),
         }

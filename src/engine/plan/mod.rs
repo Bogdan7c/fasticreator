@@ -58,7 +58,7 @@ impl PlaybackPlan {
             .collect::<Result<Vec<_>, _>>()?;
         let montage = project
             .montage(project.open_sequence())
-            .map(|montage| MontagePlan::snapshot(&montage))
+            .map(|montage| MontagePlan::snapshot(project, &montage))
             .unwrap_or_default();
         let mut compounds = BTreeMap::new();
         let mut pending = montage.compounds();
@@ -68,7 +68,7 @@ impl PlaybackPlan {
             }
             // Ссылку на несуществующий составной клип документ не допускает.
             if let Some(view) = project.montage(SequenceId::Compound(id)) {
-                let inner = MontagePlan::snapshot(&view);
+                let inner = MontagePlan::snapshot(project, &view);
                 pending.extend(inner.compounds());
                 compounds.insert(id, inner);
             }
@@ -127,7 +127,7 @@ impl PlaybackPlan {
 }
 
 impl MontagePlan {
-    fn snapshot(montage: &MontageView) -> Self {
+    fn snapshot(project: &Project, montage: &MontageView) -> Self {
         let mut visual = PlaybackBranch::default();
         let mut audio = PlaybackBranch::default();
         for (layer_order, track) in montage.tracks().iter().enumerate() {
@@ -136,6 +136,7 @@ impl MontagePlan {
                 TrackKind::Audio => &mut audio,
             };
             branch.tracks.push(PlaybackTrack::snapshot(
+                project,
                 track,
                 layer_order,
                 montage.tracks(),

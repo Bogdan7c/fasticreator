@@ -1,0 +1,139 @@
+//! Отслеженные предметы и привязка к ним.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | `path` | Путь предмета по кадрам файла: пропуски, сглаживание |
+//! | `follow` | Что привязанное перенимает у предмета |
+//!
+//! Путь записан во времени файла и в долях его картинки. Клип с этим файлом можно резать,
+//! ускорять и двигать — путь останется верным. Где предмет сейчас в кадре проекта, отвечает
+//! [`crate::model::project::ClipSights`]: и плееру, и рамкам на картинке, и экспорту.
+mod follow;
+mod path;
+
+pub use follow::{Carry, Follow, WhenHidden};
+pub use path::{MotionPath, PathPoint, Sight, Trust};
+
+pub(in crate::model) use path::presence_beyond;
+
+use crate::model::{
+    ids::{MediaId, ObjectId},
+    mask::MaskVector,
+    time::Time,
+};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// Место, размер и поворот. Единицы зависят от того, чьё это положение.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    pub place: MaskVector,
+    pub scale: f32,
+    pub rotation: f32,
+}
+
+/// Рамка, которой обвели предмет. Единица — ширина картинки, ноль — её середина.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Outline {
+    pub center: MaskVector,
+    pub size: MaskVector,
+    pub rotation: f32,
+}
+
+impl Outline {
+    pub fn is_sound(&self) -> bool {
+        let Self {
+            center,
+            size,
+            rotation,
+        } = self;
+        let numbers = [center.x, center.y, size.x, size.y, *rotation];
+        numbers.iter().all(|number| number.is_finite()) && size.x > 0.0 && size.y > 0.0
+    }
+}
+
+/// Предмет без номера: его ещё нет в документе.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectSpec {
+    pub name: String,
+    pub source: MediaId,
+    /// Кадр файла, на котором предмет обвели.
+    pub drawn_at: Time,
+    pub outline: Outline,
+    pub path: MotionPath,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackedObject {
+    id: ObjectId,
+    spec: ObjectSpec,
+}
+
+impl TrackedObject {
+    pub const fn id(&self) -> ObjectId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.spec.name
+    }
+
+    pub const fn source(&self) -> MediaId {
+        self.spec.source
+    }
+
+    pub const fn drawn_at(&self) -> Time {
+        self.spec.drawn_at
+    }
+
+    pub const fn outline(&self) -> &Outline {
+        &self.spec.outline
+    }
+
+    pub const fn path(&self) -> &MotionPath {
+        &self.spec.path
+    }
+}
+
+/// Все предметы проекта. Копия дешёвая: история правок хранит документ целиком.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TrackedObjects(Arc<BTreeMap<ObjectId, Arc<TrackedObject>>>);
+
+impl TrackedObjects {
+    pub fn get(&self, id: ObjectId) -> Option<&Arc<TrackedObject>> {
+        self.0.get(&id)
+    }
+
+    /// По порядку появления.
+    pub fn iter(&self) -> impl Iterator<Item = &TrackedObject> {
+        self.0.values().map(Arc::as_ref)
+    }
+
+    pub fn of(&self, source: MediaId) -> impl Iterator<Item = &TrackedObject> {
+        self.iter().filter(move |object| object.source() == source)
+    }
+
+    pub(super) fn put(&mut self, id: ObjectId, spec: ObjectSpec) {
+        let object = Arc::new(TrackedObject { id, spec });
+        Arc::make_mut(&mut self.0).insert(id, object);
+    }
+
+    /// Меняет предмет. `None` — такого нет.
+    pub(super) fn change(
+        &mut self,
+        id: ObjectId,
+        change: impl FnOnce(&mut ObjectSpec),
+    ) -> Option<()> {
+        let object = Arc::make_mut(&mut self.0).get_mut(&id)?;
+        change(&mut Arc::make_mut(object).spec);
+        Some(())
+    }
+
+    pub(super) fn remove(&mut self, id: ObjectId) -> bool {
+        self.0.contains_key(&id) && Arc::make_mut(&mut self.0).remove(&id).is_some()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod scene;
+#[cfg(test)]
+mod tests;

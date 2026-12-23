@@ -3,9 +3,9 @@
 //! Виды нужны приборам и сравнению. Документ о них не знает.
 use super::{
     effect_permits::EffectPermits,
-    masks::{masked_effect, masks_at},
+    masks::{Moment, is_moving, masked_effect, masks_at},
     plan::track::PlaybackClip,
-    timeline::{clip_effects, to_project_time},
+    timeline::{clip_effects, to_media_time, to_project_time},
 };
 use crate::model::{
     creative::{EffectInstance, EffectStack, FolderOrder},
@@ -78,14 +78,16 @@ impl FrameLook {
         match self {
             Self::Finished => clip_effects(
                 clip,
-                Arc::new(move |effect: &EffectInstance, at| masked_effect(effect, at, &permits)),
+                Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
+                    masked_effect(effect, at, &permits)
+                }),
             ),
             Self::WithoutEffects(removed) => {
                 let own = removed.iter().filter(|(owner, _)| *owner == clip.id());
                 let removed: Vec<_> = own.map(|(_, effect)| *effect).collect();
                 clip_effects(
                     clip,
-                    Arc::new(move |effect: &EffectInstance, at| {
+                    Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                         let is_shown = !removed.contains(&effect.id());
                         is_shown
                             .then(|| masked_effect(effect, at, &permits))
@@ -133,7 +135,7 @@ impl ToolInput {
         let earlier = earlier_than(stack, place);
         clip_effects(
             clip,
-            Arc::new(move |effect: &EffectInstance, at| {
+            Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                 if let Some(own) = own.as_ref().filter(|own| own.id() == effect.id()) {
                     // Вся картинка, а не только место под маской: взяться можно и рядом с ней.
                     return masked_effect(own, at, &permits).map(|own| MaskedEffect {
@@ -226,7 +228,7 @@ fn reach(
         masks: masks.clone(),
         before: clip_effects(
             clip,
-            Arc::new(move |effect: &EffectInstance, at| {
+            Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                 let is_earlier = earlier.contains(&effect.id());
                 is_earlier
                     .then(|| masked_effect(effect, at, &permits))
@@ -234,10 +236,10 @@ fn reach(
             }),
         ),
     };
-    if place.masks.is_animated() || matches!(place.before, Effects::Animated(_)) {
+    if is_moving(&place.masks) || matches!(place.before, Effects::Animated(_)) {
         Effects::Animated(Arc::new(place))
     } else {
-        Effects::Constant(place.effects_at(MediaTime::ZERO))
+        Effects::Constant(place.effects_at(to_media_time(place.clip.timeline().start())))
     }
 }
 
@@ -252,11 +254,11 @@ struct Reach {
 
 impl EffectSource<MaskedEffect> for Reach {
     fn effects_at(&self, at: MediaTime) -> Vec<MaskedEffect> {
-        let local = self.clip.local_time(to_project_time(at));
+        let moment = Moment::new(&self.clip, to_project_time(at));
         let mut effects = self.before.at(at).into_owned();
         effects.push(MaskedEffect {
             effect: VideoEffect::Stencil(1.0),
-            masks: masks_at(&self.masks, local),
+            masks: masks_at(&self.masks, &moment),
         });
         effects
     }

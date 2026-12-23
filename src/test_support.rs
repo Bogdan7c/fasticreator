@@ -298,6 +298,7 @@ pub(crate) fn project_with_asset_path(
                     // Fixture начинается без effects.
                     effects: Default::default(),
                     masks: crate::model::mask::MaskStack::default(),
+                    follow: None,
                     // Клип ни с чем не связан.
                     link: None,
                 }],
@@ -309,6 +310,7 @@ pub(crate) fn project_with_asset_path(
         },
         compounds: Vec::new(),
         speech_fixes: Vec::new(),
+        objects: Vec::new(),
     };
     // Собираем документ: описание заведомо корректно.
     Project::restore(parts).expect("описание должно собраться")

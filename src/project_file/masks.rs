@@ -3,6 +3,7 @@ use super::{
     error::LoadError,
     keyframes::{AnimatedParameterFile, mask_animation_file, mask_animation_of},
     schema::is_default,
+    tracking::{FollowFile, follow_file, follow_of},
 };
 use crate::model::{
     ids::MaskId,
@@ -38,6 +39,9 @@ pub struct MaskFile {
     /// Формы контура по порядку ключей ручки `path`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub poses: Vec<ContourFile>,
+    /// Предмет, за которым маска едет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<FollowFile>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -94,6 +98,7 @@ fn mask_file(mask: &Mask) -> MaskFile {
         contour: contour_file(mask.contour()),
         animation: mask_animation_file(mask.keyframes()),
         poses: mask.poses().iter().map(contour_file).collect(),
+        follow: mask.follow().map(follow_file),
     }
 }
 
@@ -163,13 +168,15 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
         values,
         contour,
     };
-    Mask::restored(
+    let mut mask = Mask::restored(
         MaskId::from_value(file.id),
         template,
         mask_animation_of(&file.animation, shape)?,
         poses.ok_or_else(broken)?,
     )
-    .ok_or_else(broken)
+    .ok_or_else(broken)?;
+    mask.set_follow(file.follow.as_ref().map(follow_of).transpose()?);
+    Ok(mask)
 }
 
 fn contour_of(file: &ContourFile) -> Option<Contour> {

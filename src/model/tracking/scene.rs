@@ -1,0 +1,135 @@
+//! Сцена для тестов: ролик, титр над ним и предмет с известным путём.
+use super::*;
+use crate::model::{
+    ids::{ClipId, TrackId},
+    media::{MediaKind, MediaSourceSpec, MediaStreams},
+    project::{ClipSpec, Project, Speed, TrackKind, TrackingEdit, TrackingOutcome},
+    settings::FrameSize,
+    time::TimeRange,
+};
+
+/// Ширина кадра проекта и картинки: доля пути, умноженная на неё, — пиксели проекта.
+pub(crate) const WIDTH: f32 = 1920.0;
+/// Когда предмета не видно, в секундах файла.
+pub(crate) const HIDDEN: std::ops::Range<f64> = 4.0..5.0;
+
+pub(crate) fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+pub(crate) struct Scene {
+    pub(crate) project: Project,
+    pub(crate) media: MediaId,
+    pub(crate) video: TrackId,
+    /// Ролик: первые десять секунд файла.
+    pub(crate) clip: ClipId,
+    /// Титр на то же время.
+    pub(crate) title: ClipId,
+    pub(crate) object: ObjectId,
+}
+
+/// Где предмет в момент файла: едет вправо и вниз, растёт и поворачивается.
+pub(crate) fn pose(at: f64) -> Pose {
+    let at = at as f32;
+    Pose {
+        place: MaskVector::new(-0.2 + 0.03 * at, 0.01 * at),
+        scale: 1.0 + 0.1 * at,
+        rotation: 3.0 * at,
+    }
+}
+
+/// Двадцать секунд по тридцать кадров. Спрятанный предмет трекер потерял и стоит на месте.
+pub(crate) fn path() -> MotionPath {
+    let points = (0..600).map(|frame| {
+        let at = f64::from(frame) / 30.0;
+        let is_hidden = HIDDEN.contains(&at);
+        PathPoint {
+            from: seconds(at),
+            pose: pose(if is_hidden { HIDDEN.start } else { at }),
+            trust: if is_hidden {
+                Trust::Hidden
+            } else {
+                Trust::Sure
+            },
+        }
+    });
+    MotionPath::new(points.collect()).unwrap()
+}
+
+pub(crate) fn object_spec(source: MediaId) -> ObjectSpec {
+    ObjectSpec {
+        name: "Car".to_owned(),
+        source,
+        drawn_at: Time::ZERO,
+        outline: Outline {
+            center: pose(0.0).place,
+            size: MaskVector::new(0.1, 0.05),
+            rotation: 0.0,
+        },
+        path: path(),
+    }
+}
+
+impl Scene {
+    pub(crate) fn new() -> Self {
+        let mut project = Project::new(Default::default());
+        let frame = FrameSize::new(WIDTH as u32, 1080).unwrap();
+        project.set_settings(project.settings().with_frame_size(frame));
+        let spec = MediaSourceSpec::new(
+            "car.mp4",
+            MediaStreams::only(MediaKind::Video),
+            seconds(20.0),
+        );
+        let spec = spec
+            .with_video_frame_size(frame)
+            .with_path("/media/car.mp4");
+        let media = project.add_source(spec).unwrap();
+        let titles = project.add_track(TrackKind::Text, "T1");
+        let video = project.add_track(TrackKind::Video, "V1");
+        let range = TimeRange::new(seconds(0.0), seconds(10.0)).unwrap();
+        let clip = ClipSpec::media("car", media, range, Time::ZERO, Speed::NORMAL);
+        let clip = project.add_clip(video, clip).unwrap();
+        let title = ClipSpec::text("title", "Hello", range);
+        let title = project.add_clip(titles, title).unwrap();
+        let added = project.edit_tracking(TrackingEdit::Add {
+            object: Box::new(object_spec(media)),
+            attach: None,
+            at: Time::ZERO,
+        });
+        let Ok(TrackingOutcome::Added(object)) = added else {
+            panic!("{added:?}");
+        };
+        Self {
+            project,
+            media,
+            video,
+            clip,
+            title,
+            object,
+        }
+    }
+
+    /// Привязывает титр к предмету в момент `at`.
+    pub(crate) fn follow_from(&mut self, at: f64, change: impl FnOnce(&mut Follow)) {
+        use crate::model::project::Follower;
+        let follower = Follower::Clip(self.title);
+        let at = seconds(at);
+        let follow = self.project.follow_from_here(follower, self.object, at);
+        let mut follow = follow.unwrap();
+        follow.smoothing = 0.0;
+        change(&mut follow);
+        let edit = TrackingEdit::Follow {
+            clip: self.title,
+            follow: Some(follow),
+            seen_at: at,
+        };
+        self.project.edit_tracking(edit).unwrap();
+    }
+
+    /// Вид титра на экране.
+    pub(crate) fn title_at(&self, at: f64) -> crate::model::clip_style::ClipStyle {
+        let sights = self.project.sights_of(self.title);
+        let title = self.project.clip(self.title).unwrap();
+        title.shown_style_at(seconds(at), &sights)
+    }
+}

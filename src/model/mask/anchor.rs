@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use super::{MaskAnchor, MaskKeyframes, MaskParameter, MaskPlane, MaskValues, MaskVector};
-use crate::model::{clip_style::ClipStyle, keyframe::KeyframeTrack};
+use crate::model::{clip_style::ClipStyle, keyframe::KeyframeTrack, tracking::Pose};
 
 /// Перевод ручек маски из прежних координат в координаты новой привязки.
 pub(super) struct AnchorChange {
@@ -68,13 +68,32 @@ impl AnchorChange {
                 (self.plane.place_on(place), -self.clip_rotation, growth)
             }
         };
-        let grown = |parameter, factor| values.get(parameter) * factor;
-        values
-            .with(MaskParameter::PositionX, place.x)
+        values.moved(place, turn, growth)
+    }
+
+    /// Положение предмета, за которым едет маска, — тоже от другого начала отсчёта.
+    pub fn pose(&self, pose: &Pose) -> Pose {
+        match self.anchor {
+            MaskAnchor::Frame => self.plane.pose_to_frame(pose),
+            MaskAnchor::Clip => self.plane.pose_on(pose),
+        }
+    }
+}
+
+impl MaskValues {
+    /// Та же маска в новом месте, повёрнутая и выросшая: по ширине, по высоте и в среднем.
+    pub(in crate::model) fn moved(
+        &self,
+        place: MaskVector,
+        turn: f32,
+        growth: (f32, f32, f32),
+    ) -> Self {
+        let grown = |parameter, factor| self.get(parameter) * factor;
+        self.with(MaskParameter::PositionX, place.x)
             .with(MaskParameter::PositionY, place.y)
             .with(
                 MaskParameter::Rotation,
-                values.get(MaskParameter::Rotation) + turn,
+                self.get(MaskParameter::Rotation) + turn,
             )
             .with(MaskParameter::Width, grown(MaskParameter::Width, growth.0))
             .with(

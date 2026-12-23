@@ -1,0 +1,88 @@
+//! Привязанное к предмету доходит до движка каждым кадром, даже если своих ключей у него нет.
+use super::*;
+use crate::model::{
+    mask::{MaskOwner, MaskParameter, MaskShape, MaskTemplate},
+    project::{Follower, MaskEdit, TrackingEdit},
+    tracking::{
+        MotionPath,
+        scene::{Scene, object_spec, path, pose},
+    },
+};
+
+fn timeline(project: &Project) -> Timeline {
+    let plan = PlaybackPlan::snapshot(project).unwrap();
+    build_timeline(
+        &plan,
+        &HashSet::new(),
+        &SoundAutomation::default(),
+        &shelf(),
+        &EffectPermits::default(),
+    )
+}
+
+#[test]
+fn a_followed_title_moves_in_the_engine() {
+    let mut scene = Scene::new();
+    scene.follow_from(0.0, |follow| follow.size = true);
+    let timeline = timeline(&scene.project);
+    // Титр лежит на верхней дорожке, а верхняя рисуется последней.
+    let title = &timeline.visual_tracks.last().unwrap().clips[0];
+    for at in [0.0, 1.5, 8.0] {
+        let look = title.style.visual_at(to_media_time(seconds(at)));
+        let known = scene.title_at(at);
+        assert!((look.offset_x - f64::from(known.pos_x)).abs() < 1e-3);
+        assert!((look.scale_x - f64::from(pose(at).scale)).abs() < 1e-4);
+    }
+    let hidden = title.style.visual_at(to_media_time(seconds(4.5)));
+    assert_eq!(hidden.opacity, 0.0);
+}
+
+#[test]
+fn a_followed_mask_moves_in_the_engine() {
+    let mut scene = Scene::new();
+    let owner = MaskOwner::Clip;
+    let template = MaskTemplate::centered(MaskShape::Ellipse, (100.0, 100.0));
+    let add = MaskEdit::Add { owner, template };
+    scene.project.edit_clip_mask(scene.clip, add).unwrap();
+    let mask = scene.project.clip(scene.clip).unwrap().masks().masks()[0].id();
+    let clip = scene.clip;
+    let edit = TrackingEdit::Add {
+        object: Box::new(object_spec(scene.media)),
+        attach: Some(Follower::Mask { clip, mask }),
+        at: seconds(0.0),
+    };
+    scene.project.edit_tracking(edit).unwrap();
+    let timeline = timeline(&scene.project);
+    let masks = &timeline.visual_tracks[0].clips[0].masks;
+    let clip = scene.project.clip(clip).unwrap();
+    let sights = scene.project.sights_of(clip.id());
+    let known = |at: f64| {
+        let look = clip.shown_mask_at(clip.mask(mask).unwrap(), seconds(at), &sights);
+        f64::from(look.values.get(MaskParameter::PositionX))
+    };
+    assert!((known(8.0) - known(0.0)).abs() > 300.0);
+    for at in [0.0, 1.5, 8.0] {
+        let shown = masks.at(to_media_time(seconds(at)))[0].center[0];
+        assert!((f64::from(shown) - known(at)).abs() < 1e-2);
+    }
+}
+
+#[test]
+fn tracking_again_changes_what_is_played() {
+    let mut scene = Scene::new();
+    scene.follow_from(0.0, |_| {});
+    let before = PlaybackPlan::snapshot(&scene.project).unwrap();
+    let mut points = path().points().to_vec();
+    points[10].pose.place.x += 0.1;
+    let retrack = TrackingEdit::Retrack {
+        object: scene.object,
+        drawn_at: seconds(0.0),
+        outline: object_spec(scene.media).outline,
+        path: MotionPath::new(points).unwrap(),
+    };
+    let same = PlaybackPlan::snapshot(&scene.project).unwrap();
+    assert!(before.montage().has_same_playback_as(same.montage()));
+    scene.project.edit_tracking(retrack).unwrap();
+    let after = PlaybackPlan::snapshot(&scene.project).unwrap();
+    assert!(!before.montage().has_same_playback_as(after.montage()));
+}

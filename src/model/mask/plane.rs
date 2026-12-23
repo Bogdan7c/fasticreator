@@ -1,12 +1,13 @@
 //! Перевод места маски между её началом отсчёта и кадром проекта.
 use super::{MaskAnchor, MaskVector};
-use crate::model::clip_style::ClipStyle;
+use crate::model::{clip_style::ClipStyle, tracking::Pose};
 
 /// Плоскость, в которой записаны координаты маски. Кадр отсчитывается от своей середины.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MaskPlane {
     center: MaskVector,
     scale: MaskVector,
+    rotation: f32,
     sin: f32,
     cos: f32,
 }
@@ -22,6 +23,7 @@ impl MaskPlane {
                 Self {
                     center: MaskVector::new(clip.pos_x, clip.pos_y),
                     scale: MaskVector::new(scale(clip.scale_x()), scale(clip.scale_y())),
+                    rotation: clip.rotation,
                     sin,
                     cos,
                 }
@@ -29,6 +31,7 @@ impl MaskPlane {
             MaskAnchor::Frame => Self {
                 center: MaskVector::ZERO,
                 scale: MaskVector::new(1.0, 1.0),
+                rotation: 0.0,
                 sin: 0.0,
                 cos: 1.0,
             },
@@ -49,6 +52,25 @@ impl MaskPlane {
             (self.cos * x + self.sin * y) / self.scale.x,
             (self.cos * y - self.sin * x) / self.scale.y,
         )
+    }
+
+    /// Положение предмета с этой плоскости в кадре. У неровно растянутого клипа размер берётся
+    /// средним.
+    pub fn pose_to_frame(self, pose: &Pose) -> Pose {
+        Pose {
+            place: self.to_frame(pose.place),
+            scale: pose.scale * (self.scale.x * self.scale.y).sqrt(),
+            rotation: pose.rotation + self.rotation,
+        }
+    }
+
+    /// Положение предмета из кадра на этой плоскости.
+    pub fn pose_on(self, pose: &Pose) -> Pose {
+        Pose {
+            place: self.place_on(pose.place),
+            scale: pose.scale / (self.scale.x * self.scale.y).sqrt(),
+            rotation: pose.rotation - self.rotation,
+        }
     }
 
     /// Во сколько раз кадр крупнее плоскости по каждой оси.

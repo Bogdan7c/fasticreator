@@ -26,7 +26,7 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 use crate::model::project::{
     Caption, CaptionDress, CaptionEdit, ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec,
     CutPlace, FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, SourceEdit,
-    TakePlace, TrackEffectChange, TrackState, VolumeLine,
+    TakePlace, TrackEffectChange, TrackState, TrackingEdit, VolumeLine,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -346,6 +346,8 @@ pub enum EditorCommand {
         clip: ClipId,
         edit: MaskEdit,
     },
+    /// Отслеженные предметы и клипы, которые за ними едут.
+    EditTracking(TrackingEdit),
     /// Новая папка правок с первой правкой внутри.
     AddEffectFolder {
         clip: ClipId,

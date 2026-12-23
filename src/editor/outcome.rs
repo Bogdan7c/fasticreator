@@ -5,7 +5,7 @@
 
 // Импортируем устойчивые идентификаторы: описание называет объекты, которых коснулось изменение.
 use crate::model::ids::{
-    ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, TrackId, TransitionId,
+    ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, ObjectId, TrackId, TransitionId,
 };
 // Импортируем край клипа: обрезка описывает, какой край сдвинулся.
 use crate::model::project::{ClipEdge, FoldedPicture, LostOnUnfold};
@@ -72,6 +72,12 @@ pub enum DocumentChange {
     CaptionsRestyled,
     /// Исправлен текст речи.
     SpeechFixed,
+    /// В файле отслежен новый предмет.
+    ObjectTracked {
+        object: ObjectId,
+    },
+    /// Изменился предмет или привязка к нему.
+    TrackingChanged,
     /// Клипы переняли вид скопированного.
     AttributesPasted,
     // Клипы разрезаны: правые половины получили новые идентификаторы.

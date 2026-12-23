@@ -12,6 +12,7 @@ use super::masks::masks_of;
 use super::schema::ClipMotionFile;
 use super::speed::speed_curve_of;
 use super::text::text_presentation_of;
+use super::tracking::{follow_of, object_of};
 use crate::model::blend::BlendMode;
 use crate::model::project::{ClipFades, ClipMotion};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
@@ -191,6 +192,11 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
             .speech_fixes
             .iter()
             .map(speech_fix_of)
+            .collect::<Result<_, _>>()?,
+        objects: file
+            .objects
+            .iter()
+            .map(object_of)
             .collect::<Result<_, _>>()?,
     })
 }
@@ -441,6 +447,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         effects: effects_of(&file.effects, &file.effect_folders, shelf)?,
         // Метка связи с другими экземплярами того же материала.
         masks: masks_of(&file.masks, MaskOwner::Clip)?,
+        follow: file.follow.as_ref().map(follow_of).transpose()?,
         link: file.link.map(LinkGroupId::from_value),
     })
 }

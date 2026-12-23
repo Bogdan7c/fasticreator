@@ -7,6 +7,8 @@ use crate::model::{
 };
 use std::path::Path;
 
+#[path = "follow_tests.rs"]
+mod follow;
 #[path = "mix_tests.rs"]
 mod mix;
 #[path = "seam_tests.rs"]
