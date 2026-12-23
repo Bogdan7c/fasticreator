@@ -2,7 +2,7 @@
 //! расставляется сам, поэтому забыть барьер нельзя.
 use crate::{
     buffer::Buffer,
-    compute::Dispatch,
+    compute::{Dispatch, Download},
     device::Device,
     error::{GpuError, Result},
     pipeline::{CONSTANT_STAGES, Pipeline},
@@ -146,6 +146,16 @@ impl Recorder {
             .collect();
         self.prepare(&inputs);
         self.tape.dispatch(work)
+    }
+
+    /// Заполняет буфер нулями: так начинается подсчёт точек.
+    pub fn clear_buffer(&mut self, buffer: &Buffer) {
+        self.tape.clear(buffer);
+    }
+
+    /// Заказывает копию нескольких чисел для процессора. Кадры так не читаем.
+    pub fn download(&mut self, from: Slice<'_>, bytes: u64) -> Result<Download> {
+        Download::order(&mut self.tape, from, bytes)
     }
 
     /// Заполняет текстуру из буфера видеокарты: строки лежат вплотную, сверху вниз.

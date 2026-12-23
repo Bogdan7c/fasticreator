@@ -357,6 +357,16 @@ impl Gpu {
         lock(&self.0.timings).drain(..).collect()
     }
 
+    /// Закончила ли видеокарта эту работу. Не ждёт.
+    pub fn is_finished(&self, submission: Submission) -> Result<bool> {
+        let done = self
+            .0
+            .lane(submission.lane)
+            .done(&self.0.device)
+            .inspect_err(|error| self.note_loss(error))?;
+        Ok(submission.number <= done)
+    }
+
     /// Ждёт конца работы и освобождает её ресурсы.
     pub fn wait(&self, submission: Submission, timeout: Duration) -> Result<()> {
         let semaphores = [self.0.lane(submission.lane).progress];

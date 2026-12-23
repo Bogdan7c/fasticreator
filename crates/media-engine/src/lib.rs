@@ -15,6 +15,7 @@ mod fingerprint;
 pub mod playback;
 pub mod recording;
 pub mod render;
+pub mod scopes;
 mod surface;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

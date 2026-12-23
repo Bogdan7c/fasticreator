@@ -1,0 +1,236 @@
+//! Приборы на картинках с известным содержимым: след обязан стоять там, где ему положено.
+use super::*;
+use crate::test_support::gpu;
+use std::time::{Duration, Instant};
+
+const INKS: Inks = Inks {
+    red: [1.0, 0.0, 0.0],
+    green: [0.0, 1.0, 0.0],
+    blue: [0.0, 0.0, 1.0],
+};
+const HATCH: HatchInks = HatchInks {
+    light: [1.0, 0.5, 0.0],
+    dark: [0.0, 0.5, 1.0],
+    stripe: 1.0,
+};
+const SCOPE: PixelSize = PixelSize {
+    width: 300,
+    height: 256,
+};
+
+/// Картинка, цвет которой задан для каждой точки.
+fn picture(width: u32, height: u32, color: impl Fn(u32, u32) -> [u8; 3]) -> Texture {
+    let mut points = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            points.extend(color(x, y));
+            points.push(255);
+        }
+    }
+    let size = PixelSize { width, height };
+    let stride = width as usize * 4;
+    gpu()
+        .upload_texture(Purpose::Source, size.into(), Format::Rgba8, &points, stride)
+        .unwrap()
+}
+
+/// Точки картинки, прочитанные из видеопамяти.
+struct Seen(gpu::PixelRows);
+
+impl Seen {
+    fn of(texture: &Texture) -> Self {
+        let rows = gpu().read_texture(texture).unwrap();
+        assert_eq!(gpu().complaints(), Vec::<String>::new());
+        Self(rows)
+    }
+
+    fn at(&self, x: u32, y: u32) -> [u8; 3] {
+        let start = (y * self.0.size.width + x) as usize * 4;
+        [0, 1, 2].map(|channel| self.0.bytes[start + channel])
+    }
+}
+
+fn drawn(picture: &Texture, kind: ScopeKind) -> (Seen, Extremes) {
+    let order = ScopeOrder {
+        kind,
+        size: SCOPE,
+        zoom: 1.0,
+    };
+    let scopes = ScopePainter::new(gpu())
+        .draw(picture, &[order], &INKS)
+        .unwrap();
+    (Seen::of(&scopes.pictures[0]), arrived(&scopes.extremes))
+}
+
+fn arrived<T>(pending: &Pending<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(value) = pending.poll().unwrap() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "числа не пришли");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Строка прибора, на которой стоит уровень от 0 до 255.
+fn row(level: u32) -> u32 {
+    SCOPE.height - 1 - level * SCOPE.height / 256
+}
+
+/// Слева тёмный красный, справа яркий: волна поднимается справа, а синий лежит на дне.
+#[test]
+fn waveform_stands_where_the_picture_is() {
+    let picture = picture(1024, 64, |x, _| [if x < 512 { 64 } else { 192 }, 0, 0]);
+    let (scope, _) = drawn(&picture, ScopeKind::Waveform);
+    assert!(
+        scope.at(75, row(64))[0] > 200,
+        "{:?}",
+        scope.at(75, row(64))
+    );
+    assert!(scope.at(225, row(192))[0] > 200);
+    assert_eq!(scope.at(75, row(192)), [0, 0, 0]);
+    assert_eq!(scope.at(225, row(64)), [0, 0, 0]);
+    let bottom = scope.at(75, row(0));
+    assert!(bottom[2] > 200 && bottom[0] == 0, "{bottom:?}");
+}
+
+/// Узкий кадр не оставляет в волне пустых столбцов.
+#[test]
+fn a_small_picture_fills_the_whole_width() {
+    let picture = picture(100, 100, |_, _| [128; 3]);
+    let (scope, _) = drawn(&picture, ScopeKind::Waveform);
+    for x in 0..SCOPE.width {
+        assert!(scope.at(x, row(128))[1] > 200, "столбец {x}");
+    }
+}
+
+#[test]
+fn parade_puts_colors_side_by_side() {
+    let picture = picture(640, 64, |_, _| [200, 120, 40]);
+    let (scope, _) = drawn(&picture, ScopeKind::Parade);
+    assert!(scope.at(50, row(200))[0] > 200);
+    assert!(scope.at(150, row(120))[1] > 200);
+    assert!(scope.at(250, row(40))[2] > 200);
+    assert_eq!(scope.at(50, row(120)), [0, 0, 0]);
+}
+
+/// Серое стоит в середине, красный — выше неё и левее, синий — ниже и правее.
+#[test]
+fn vectorscope_shows_hue_as_direction() {
+    let center = (SCOPE.width / 2, SCOPE.height / 2);
+    let (gray, _) = drawn(&picture(64, 64, |_, _| [90; 3]), ScopeKind::Vectorscope);
+    assert!(gray.at(center.0, center.1).iter().max() > Some(&100));
+    let place = |color: [u8; 3]| {
+        let (scope, _) = drawn(&picture(64, 64, |_, _| color), ScopeKind::Vectorscope);
+        let mut sum = (0.0, 0.0, 0.0);
+        for y in 0..SCOPE.height {
+            for x in 0..SCOPE.width {
+                let weight = scope.at(x, y).iter().map(|it| f64::from(*it)).sum::<f64>();
+                sum = (
+                    sum.0 + weight,
+                    sum.1 + weight * (f64::from(x) - f64::from(center.0)),
+                    sum.2 + weight * (f64::from(center.1) - f64::from(y)),
+                );
+            }
+        }
+        (sum.1 / sum.0 / 256.0, sum.2 / sum.0 / 256.0)
+    };
+    // Чистый красный BT.709: Cb −0,115, Cr 0,5. Чистый синий: Cb 0,5, Cr −0,046.
+    let near = |place: (f64, f64), blue: f64, red: f64| {
+        assert!(
+            (place.0 - blue).abs() < 0.01 && (place.1 - red).abs() < 0.01,
+            "{place:?}"
+        );
+    };
+    near(
+        place([200, 0, 0]),
+        -0.115 * 200.0 / 255.0,
+        0.5 * 200.0 / 255.0,
+    );
+    near(
+        place([0, 0, 200]),
+        0.5 * 200.0 / 255.0,
+        -0.046 * 200.0 / 255.0,
+    );
+}
+
+#[test]
+fn histogram_grows_where_there_are_more_points() {
+    // Три четверти кадра темнее, четверть светлее.
+    let picture = picture(512, 64, |x, _| [if x < 384 { 60 } else { 180 }; 3]);
+    let (scope, _) = drawn(&picture, ScopeKind::Histogram);
+    let height = |level: u32| {
+        let x = level * SCOPE.width / 256;
+        (0..SCOPE.height)
+            .filter(|y| scope.at(x, *y)[1] > 60)
+            .count()
+    };
+    assert!(height(60) >= height(180) && height(180) > 100);
+    assert_eq!(height(120), 0);
+}
+
+/// Доли считаются по всему кадру, даже когда большой кадр читается через точку.
+#[test]
+fn lost_details_are_counted() {
+    let color = |x: u32, _| match x * 10 / 4000 {
+        0 => [255; 3],
+        1 | 2 => [0; 3],
+        // Насыщенный красный упёрся одним цветом: деталь ещё есть.
+        3 => [255, 40, 40],
+        _ => [120; 3],
+    };
+    let (_, extremes) = drawn(&picture(4000, 2000, color), ScopeKind::Waveform);
+    assert!((extremes.burnt - 0.1).abs() < 0.002, "{extremes:?}");
+    assert!((extremes.crushed - 0.2).abs() < 0.002, "{extremes:?}");
+}
+
+#[test]
+fn probe_answers_with_the_color_under_the_pointer() {
+    let picture = picture(
+        200,
+        100,
+        |x, _| if x < 100 { [255, 0, 51] } else { [0, 102, 0] },
+    );
+    let mut painter = ScopePainter::new(gpu());
+    let left = arrived(&painter.probe(&picture, [0.25, 0.5]).unwrap());
+    let corner = arrived(&painter.probe(&picture, [1.0, 1.0]).unwrap());
+    for (seen, expected) in [(left, [1.0, 0.0, 0.2]), (corner, [0.0, 0.4, 0.0])] {
+        for (seen, expected) in seen.iter().zip(expected) {
+            assert!((seen - expected).abs() < 0.005, "{seen} вместо {expected}");
+        }
+    }
+}
+
+#[test]
+fn readings_mark_only_their_own_places() {
+    // Чёрное, среднее серое, светлое и белое.
+    let gray = [0u8, 105, 170, 255];
+    let picture = picture(400, 100, |x, _| [gray[(x / 100) as usize]; 3]);
+    let mut painter = ScopePainter::new(gpu());
+    let size = PixelSize {
+        width: 200,
+        height: 50,
+    };
+    let mut shown = |reading| {
+        let seen = Seen::of(&painter.read(&picture, reading, size, &HATCH).unwrap());
+        // Две соседние точки: полоса штриховки и просвет.
+        [25, 75, 125, 175].map(|x| [seen.at(x, 25), seen.at(x + 1, 25)])
+    };
+    let empty = [[0u8; 3]; 2];
+    let extremes = shown(Reading::Extremes);
+    assert!(extremes[0].contains(&[0, 128, 255]) && extremes[0].contains(&[0; 3]));
+    assert_eq!((extremes[1], extremes[2]), (empty, empty));
+    assert!(extremes[3].contains(&[255, 128, 0]));
+    let range = shown(Reading::Range {
+        low: 0.6,
+        high: 0.7,
+    });
+    assert!(range[2].contains(&[255, 128, 0]));
+    assert_eq!((range[0], range[1], range[3]), (empty, empty, empty));
+    let colored = shown(Reading::FalseColor);
+    // Средний серый зелёный, а обычная яркость остаётся серой.
+    assert!(colored[1][0][1] > colored[1][0][0] + 60, "{:?}", colored[1]);
+    assert_eq!(colored[2][0], [170; 3]);
+    assert!(colored[3][0][0] > 200 && colored[3][0][2] < 60);
+}

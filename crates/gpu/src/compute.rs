@@ -350,17 +350,7 @@ impl Computation {
 
     /// Заказывает копию для процессора: звук и числа. Кадры так не читаем.
     pub fn download(&mut self, from: Slice<'_>, bytes: u64) -> Result<Download> {
-        let target = Buffer::for_reading(self.0.gpu().device(), bytes as usize)?;
-        let to = Slice {
-            buffer: &target,
-            offset: 0,
-        };
-        self.0.copy(from, to, bytes)?;
-        self.0.show_to_processor();
-        Ok(Download {
-            buffer: target,
-            bytes: bytes as usize,
-        })
+        Download::order(&mut self.0, from, bytes)
     }
 
     pub fn submit(self) -> Result<Submission> {
@@ -375,6 +365,28 @@ pub struct Download {
 }
 
 impl Download {
+    pub(crate) fn order(tape: &mut Tape, from: Slice<'_>, bytes: u64) -> Result<Self> {
+        let target = Buffer::for_reading(tape.gpu().device(), bytes as usize)?;
+        let to = Slice {
+            buffer: &target,
+            offset: 0,
+        };
+        tape.copy(from, to, bytes)?;
+        tape.show_to_processor();
+        Ok(Self {
+            buffer: target,
+            bytes: bytes as usize,
+        })
+    }
+
+    /// Байты, если видеокарта уже закончила запись. Не ждёт: годится потоку окна.
+    pub fn read_if_ready(&self, gpu: &Gpu, ordered_in: Submission) -> Result<Option<&[u8]>> {
+        if !gpu.is_finished(ordered_in)? {
+            return Ok(None);
+        }
+        Ok(Some(&self.buffer.bytes()?[..self.bytes]))
+    }
+
     /// Ждёт запись, в которой копия заказана, и отдаёт байты.
     pub fn read(&self, gpu: &Gpu, ordered_in: Submission, timeout: Duration) -> Result<&[u8]> {
         gpu.wait(ordered_in, timeout)?;

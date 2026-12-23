@@ -196,6 +196,59 @@ fn picture_travels_through_background_computation_and_back() {
     );
 }
 
+/// Подсчёт точек прямо в записи кадра: буфер чистится, шейдер считает, числа приходят потом.
+#[test]
+fn a_picture_is_counted_without_waiting() {
+    const COUNT: &str = "
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> bins: array<atomic<u32>, 4>;
+@compute @workgroup_size(4, 4) fn main(@builtin(global_invocation_id) id: vec3u) {
+    let color = textureLoad(picture, id.xy, 0);
+    atomicAdd(&bins[u32(color.r * 3.0 + 0.5)], 1u);
+}";
+    let gpu = open();
+    let size = Size {
+        width: 4,
+        height: 4,
+    };
+    // Половина точек чёрная, половина белая.
+    let pixels = [[0u8; 8], [255; 8]].concat().repeat(4);
+    let picture = gpu
+        .upload_texture(Purpose::Source, size, Format::Rgba8, &pixels, 16)
+        .unwrap();
+    let count = pipeline(&gpu, COUNT);
+    let bins = gpu.create_storage(Purpose::Table, 16).unwrap();
+    // Второй подсчёт не прибавляется к первому: буфер очищен.
+    for _ in 0..2 {
+        let mut recorder = gpu.recorder().unwrap();
+        recorder.clear_buffer(&bins);
+        recorder
+            .dispatch(&Dispatch {
+                pipeline: &count,
+                textures: &[&picture],
+                buffers: &[&bins],
+                parameters: &[],
+                groups: [1, 1, 1],
+            })
+            .unwrap();
+        let numbers = recorder.download(start(&bins), 16).unwrap();
+        let submission = recorder.submit().unwrap();
+        let deadline = std::time::Instant::now() + WAIT;
+        let counted = loop {
+            if let Some(bytes) = numbers.read_if_ready(&gpu, submission).unwrap() {
+                break bytes.to_vec();
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        let expected: Vec<u8> = [8u32, 0, 0, 8]
+            .iter()
+            .flat_map(|it| it.to_le_bytes())
+            .collect();
+        assert_eq!(counted, expected);
+    }
+}
+
 /// Хвост буфера переезжает в начало; наложение отклоняется.
 #[test]
 fn part_of_a_buffer_moves_inside_it() {
