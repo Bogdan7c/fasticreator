@@ -110,6 +110,8 @@ pub struct TimelineState {
     // Незавершённое перетаскивание ключа без промежуточных document writes.
     keyframe_drag: Option<KeyframeDrag>,
     pub speed_line: SpeedLine,
+    /// Клип, под которым стоят полоски отслеженных предметов.
+    lanes_owner: Option<ClipId>,
     pub sound_hand: SoundHand,
 }
 
@@ -150,6 +152,7 @@ impl Default for TimelineState {
             // Drag ключа начинается только на diamond lane.
             keyframe_drag: None,
             speed_line: SpeedLine::default(),
+            lanes_owner: None,
             sound_hand: SoundHand::default(),
         }
     }
@@ -389,6 +392,16 @@ impl TimelineState {
     /// Проверяет, нужно ли panel layout выделить высоту под lanes.
     pub const fn keyframe_lanes_expanded(&self) -> bool {
         self.keyframe_lanes_expanded
+    }
+
+    pub const fn lanes_owner(&self) -> Option<ClipId> {
+        self.lanes_owner
+    }
+
+    /// Полоски раздвигают дорожки, поэтому хозяина меняют только с отпущенной мышью: клип,
+    /// который уже тянут, иначе попал бы не на ту дорожку.
+    pub const fn show_lanes_of(&mut self, clip: Option<ClipId>) {
+        self.lanes_owner = clip;
     }
 
     /// Запоминает выбранный ключ устойчивым адресом, пригодным после пересортировки дорожки.

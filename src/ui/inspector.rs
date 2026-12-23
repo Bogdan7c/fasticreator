@@ -38,8 +38,10 @@ mod voice;
 mod wheels;
 // Титры, эффекты и переходы.
 mod creative;
+mod follow;
 mod selection_view;
 mod speed_presets;
+mod tracks;
 
 pub use effect_list::EffectListRequest;
 pub use effect_presets::PresetRequest;
@@ -70,8 +72,21 @@ pub struct InspectorOutcome {
     /// Действие, общее с меню и клавиатурой.
     pub request: Option<EditorActionRequest>,
     pub hand: Option<HandRequest>,
+    pub track: Option<TrackRequest>,
     /// Прибор для ручки, которую начали крутить.
     pub scope: Option<ScopeKind>,
+}
+
+/// Что сделать со слежением за предметом.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackRequest {
+    /// Обвести предмет рамкой на кадре.
+    Draw(TrackFor),
+    /// Показать на кадре рамку и путь предмета.
+    Open(ObjectId),
+    Close,
+    /// Прекратить поиск с этим номером.
+    Cancel(u64),
 }
 
 /// Что сделать с рукой на кадре.
@@ -83,7 +98,8 @@ pub enum HandRequest {
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
-use crate::model::project::{ClipContent, GapPolicy, LinkPolicy, Project};
+use crate::model::ids::ObjectId;
+use crate::model::project::{ClipContent, GapPolicy, LinkPolicy, Project, TrackFor};
 use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
 use crate::state::effect_note::{EffectAction, EffectSubject};
@@ -143,6 +159,10 @@ pub fn show(
     let masks = masks::MaskPanel {
         tool: &state.mask_tool,
         frame: project.settings().frame_size(),
+        tracks: tracks::TrackPanel {
+            tool: &state.track_tool,
+            document: project,
+        },
     };
     let added = state.added_effect();
     let name = compound::finish_abandoned_name(ui, &selection, project);
@@ -150,7 +170,13 @@ pub fn show(
         tool: &state.title_tool,
         styles: &state.title_styles,
     };
+    let tracks = tracks::TrackPanel {
+        tool: &state.track_tool,
+        document: project,
+    };
+    let object_name = tracks::finish_abandoned_name(ui, &selection, tracks);
     let panels = sections::ToolPanels {
+        tracks,
         masks,
         titles,
         cleaning: &state.voice_cleaning,
@@ -169,6 +195,6 @@ pub fn show(
         panels,
         added,
     );
-    outcome.actions.extend(name);
+    outcome.actions.extend(name.into_iter().chain(object_name));
     outcome
 }

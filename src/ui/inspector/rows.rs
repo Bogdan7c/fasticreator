@@ -1,12 +1,12 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
-use super::HandRequest;
 use super::effect_list::EffectListRequest;
 use super::effect_presets::PresetRequest;
 use super::live_preview::LivePreview;
 use super::masks::MaskRequest;
 use super::selection_view::PropertyValue;
 use super::titles::TitleRequest;
+use super::{HandRequest, TrackRequest};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::time::{Time, TimeRange};
@@ -98,6 +98,7 @@ pub(super) struct Edits {
     pub(super) effect_list: Option<EffectListRequest>,
     pub(super) preset: Option<PresetRequest>,
     pub(super) preview: Option<LivePreview>,
+    pub(super) track: Option<TrackRequest>,
     /// Отрезок монтажа, который нужно проиграть: показать анимацию.
     pub(super) play: Option<TimeRange>,
     /// Действие, общее с меню и клавиатурой.

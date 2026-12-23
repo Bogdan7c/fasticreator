@@ -1,0 +1,323 @@
+//! Полоски под выделенным клипом: где предмет найден, где трекер сомневается и где предмета не
+//! видно. Там же виден ход поиска.
+use super::{TimelineAction, clips::ClipsContext};
+use crate::{
+    model::{
+        ids::{ClipId, ObjectId},
+        project::{ObjectOnClip, Project},
+        time::Time,
+        tracking::Trust,
+    },
+    state::{UiState, player::TransportAction, track_tool::Search},
+    theme::fonts,
+    ui::inspector::TrackRequest,
+    widgets::icons::{IconKind, draw_icon},
+};
+use egui::{
+    Align2, CursorIcon, FontId, Label, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, Ui,
+    UiBuilder, Vec2, WidgetInfo, WidgetType,
+};
+
+const LANE_HEIGHT: f32 = 24.0;
+const ICON: f32 = 12.0;
+const TITLE_MARGIN: f32 = 8.0;
+const STRIP_HEIGHT: f32 = 6.0;
+const STRIP_INSET: f32 = 4.0;
+/// Шаг, с которым полоска спрашивает путь: мельче глаз не различает.
+const STEP: f32 = 2.0;
+/// Чёрточки там, где предмета не видно: длина чёрточки и просвета.
+const DASH: f32 = 4.0;
+/// Место, где трекер ничего не искал: тонкая линия.
+const UNKNOWN_HEIGHT: f32 = 1.0;
+const PLATE_MARGIN: f32 = 6.0;
+
+/// Полоски одного клипа.
+pub(super) struct ObjectLanes<'a> {
+    /// Дорожка, под которой они стоят.
+    row: usize,
+    lanes: Vec<Lane<'a>>,
+}
+
+struct Lane<'a> {
+    name: String,
+    /// `None` — ещё ни одного кадра не найдено.
+    shown: Option<ObjectOnClip<'a>>,
+    host: (Time, Time),
+    kind: LaneKind,
+}
+
+#[derive(Clone, Copy)]
+enum LaneKind {
+    Search { number: u64, share: f32 },
+    Object(ObjectId),
+}
+
+impl<'a> ObjectLanes<'a> {
+    /// `None` — у выделенного нет ни предметов, ни поисков.
+    pub(super) fn of(document: &'a Project, state: &UiState) -> Option<Self> {
+        let playhead = document.shown_time(state.player.playhead());
+        let selected = document.clip(state.timeline.lanes_owner()?)?;
+        let searches: Vec<&Search> = state.track_tool.searches_on(selected.id()).collect();
+        let objects = document.objects_shown_with(selected);
+        let hosts = objects
+            .iter()
+            .filter_map(|object| {
+                document
+                    .host_near(selected.id(), object.id(), playhead)
+                    .map(|clip| clip.id())
+            })
+            .chain(searches.iter().map(|search| search.clip));
+        // Полоски стоят под одной дорожкой: предметы на других видео показывать негде.
+        let host = most_common(hosts)?;
+        let host = document.clip(host)?;
+        let mut tracks = document.tracks().iter();
+        let row = tracks.position(|track| track.clip(host.id()).is_some())?;
+        let span = (host.start(), host.end());
+        let mut lanes: Vec<_> = objects
+            .into_iter()
+            .filter(|object| Some(object.source()) == host.media_source())
+            .map(|object| Lane {
+                name: object.name().to_owned(),
+                shown: document.object_on_clip(host.id(), object.path(), object.outline()),
+                host: span,
+                kind: LaneKind::Object(object.id()),
+            })
+            .collect();
+        let searches = searches.into_iter().filter(|it| it.clip == host.id());
+        lanes.extend(searches.map(|search| {
+            Lane {
+                name: search.name.clone(),
+                shown: search
+                    .path
+                    .as_ref()
+                    .and_then(|path| document.object_on_clip(host.id(), path, &search.outline)),
+                host: span,
+                kind: LaneKind::Search {
+                    number: search.number,
+                    share: search.share,
+                },
+            }
+        }));
+        (!lanes.is_empty()).then_some(Self { row, lanes })
+    }
+
+    /// Строка дорожки и сколько места нужно под ней.
+    pub(super) fn room(&self) -> (usize, f32) {
+        (self.row, self.lanes.len() as f32 * LANE_HEIGHT)
+    }
+
+    /// Рисует полоски и отдаёт просьбу к слежению.
+    pub(super) fn show(
+        &self,
+        ui: &mut Ui,
+        ctx: ClipsContext<'_>,
+        open: Option<ObjectId>,
+        actions: &mut Vec<TimelineAction>,
+    ) {
+        let Some(room) = ctx.rows.room() else {
+            return;
+        };
+        for (index, lane) in self.lanes.iter().enumerate() {
+            let top = room.min + index as f32 * LANE_HEIGHT;
+            let area =
+                Rect::from_x_y_ranges(ui.max_rect().x_range(), Rangef::new(top, top + LANE_HEIGHT));
+            if ui.is_rect_visible(area) {
+                lane.show(ui, ctx, area, open, actions);
+            }
+        }
+    }
+}
+
+fn most_common(hosts: impl Iterator<Item = ClipId>) -> Option<ClipId> {
+    let mut counts: Vec<(ClipId, usize)> = Vec::new();
+    for host in hosts {
+        match counts.iter_mut().find(|(known, _)| *known == host) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((host, 1)),
+        }
+    }
+    // При равенстве важнее тот, кого назвали раньше.
+    let best = counts.iter().rev().max_by_key(|(_, count)| *count)?;
+    Some(best.0)
+}
+
+impl Lane<'_> {
+    fn show(
+        &self,
+        ui: &mut Ui,
+        ctx: ClipsContext<'_>,
+        area: Rect,
+        open: Option<ObjectId>,
+        actions: &mut Vec<TimelineAction>,
+    ) {
+        let theme = &ctx.config.theme;
+        let is_open = matches!(self.kind, LaneKind::Object(object) if open == Some(object));
+        ui.painter().rect_filled(area, 0.0, theme.panel_bg);
+        let id = match self.kind {
+            LaneKind::Search { number, .. } => ui.id().with(("track-search", number)),
+            LaneKind::Object(object) => ui.id().with(("track-lane", object.value())),
+        };
+        let response = ui.interact(area, id, Sense::click());
+        let label = format!("Track of {}", self.name);
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+        self.title(ui, ctx, area, is_open);
+
+        let clips = ctx.frame.clips_at(area);
+        let (start, end) = self.host;
+        let whole = Rangef::new(
+            ctx.frame.screen_x(ctx.view, start),
+            ctx.frame.screen_x(ctx.view, end),
+        );
+        let seen = Rangef::new(whole.min.max(clips.left()), whole.max.min(clips.right()));
+        if seen.span() > 0.0 {
+            self.strip(ui, ctx, area, seen, is_open);
+        }
+        match self.kind {
+            LaneKind::Search { number, share } => {
+                self.progress(ui, ctx, area, seen, (number, share), actions);
+            }
+            LaneKind::Object(object) => {
+                let response = response.on_hover_cursor(CursorIcon::PointingHand);
+                if response.clicked()
+                    && let Some(pointer) = response.interact_pointer_pos()
+                {
+                    let on_strip = seen.contains(pointer.x);
+                    // Щелчок по названию закрывает открытый путь, по полоске — ведёт к месту.
+                    actions.push(TimelineAction::Track(if is_open && !on_strip {
+                        TrackRequest::Close
+                    } else {
+                        TrackRequest::Open(object)
+                    }));
+                    if on_strip {
+                        let at = ctx.frame.time_at_screen_x(ctx.view, pointer.x);
+                        let seek = TransportAction::Seek(at);
+                        actions.push(TimelineAction::Transport(seek));
+                    }
+                }
+            }
+        }
+    }
+
+    fn title(&self, ui: &mut Ui, ctx: ClipsContext<'_>, area: Rect, is_open: bool) {
+        let theme = &ctx.config.theme;
+        let header = ctx
+            .frame
+            .header()
+            .intersect(area)
+            .shrink2(Vec2::new(TITLE_MARGIN, 0.0));
+        if !header.is_positive() {
+            return;
+        }
+        let ink = if is_open {
+            theme.text_primary
+        } else {
+            theme.text_secondary
+        };
+        let icon = Pos2::new(header.left() + ICON / 2.0, header.center().y);
+        let icon = Rect::from_center_size(icon, Vec2::splat(ICON));
+        draw_icon(ui.painter(), icon, IconKind::Target, ink);
+        let place = header.with_min_x(icon.right() + TITLE_MARGIN / 2.0);
+        ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+            let text = if is_open {
+                fonts::strong(self.name.as_str(), 11.0, ink)
+            } else {
+                egui::RichText::new(self.name.as_str())
+                    .size(11.0)
+                    .color(ink)
+            };
+            ui.horizontal_centered(|ui| ui.add(Label::new(text).truncate().selectable(false)));
+        });
+    }
+
+    fn strip(&self, ui: &Ui, ctx: ClipsContext<'_>, area: Rect, seen: Rangef, is_open: bool) {
+        let theme = &ctx.config.theme;
+        let frame = Rect::from_x_y_ranges(seen, area.y_range().shrink(STRIP_INSET / 2.0));
+        ui.painter().rect_filled(frame, 2.0, theme.lane_bg);
+        if is_open {
+            let border = Stroke::new(1.0, theme.border_control);
+            ui.painter()
+                .rect_stroke(frame, 2.0, border, StrokeKind::Inside);
+        }
+        let trust_at = |x: f32| {
+            let at = ctx.frame.time_at_screen_x(ctx.view, x);
+            let last = Time::from_ticks(self.host.1.ticks() - 1);
+            let shown = self.shown.as_ref()?;
+            shown.trust_at(at.max(self.host.0).min(last))
+        };
+        let inner = seen.shrink(STRIP_INSET.min(seen.span() / 2.0));
+        let count = (inner.span() / STEP).ceil().max(1.0) as usize;
+        let mut from = inner.min;
+        let mut trust = trust_at(from);
+        for step in 1..=count {
+            let x = (inner.min + step as f32 * STEP).min(inner.max);
+            let next = trust_at(x);
+            if next != trust || step == count {
+                let piece = Rangef::new(from, x);
+                self.piece(ui, ctx, piece, area.center().y, trust);
+                (from, trust) = (x, next);
+            }
+        }
+    }
+
+    fn piece(&self, ui: &Ui, ctx: ClipsContext<'_>, x: Rangef, middle: f32, trust: Option<Trust>) {
+        let theme = &ctx.config.theme;
+        let bar = |x: Rangef, height: f32, ink| {
+            let y = Rangef::new(middle - height / 2.0, middle + height / 2.0);
+            ui.painter()
+                .rect_filled(Rect::from_x_y_ranges(x, y), 1.0, ink);
+        };
+        match trust {
+            Some(Trust::Sure) => bar(x, STRIP_HEIGHT, theme.text_primary),
+            Some(Trust::Doubtful) => bar(x, STRIP_HEIGHT, theme.accent),
+            Some(Trust::Hidden) => {
+                let dashes = (x.span() / (DASH * 2.0)).ceil() as usize;
+                for dash in 0..dashes {
+                    let left = x.min + dash as f32 * DASH * 2.0;
+                    let dash = Rangef::new(left, (left + DASH).min(x.max));
+                    bar(dash, STRIP_HEIGHT, theme.text_disabled);
+                }
+            }
+            None => bar(x, UNKNOWN_HEIGHT, theme.text_disabled),
+        }
+    }
+
+    /// Сколько готово и кнопка отмены: посередине видимой части полоски.
+    fn progress(
+        &self,
+        ui: &mut Ui,
+        ctx: ClipsContext<'_>,
+        area: Rect,
+        seen: Rangef,
+        (number, share): (u64, f32),
+        actions: &mut Vec<TimelineAction>,
+    ) {
+        if seen.span() <= 0.0 {
+            return;
+        }
+        let theme = &ctx.config.theme;
+        let font = FontId::proportional(11.0);
+        let painter = ui.painter().clone();
+        let layout = |text: String, ink| painter.layout_no_wrap(text, font.clone(), ink);
+        let percent = (share * 100.0).floor();
+        let status = layout(format!("Tracking… {percent}%"), theme.text_primary);
+        let cancel = layout("Cancel".to_owned(), theme.accent);
+        let width = status.size().x + cancel.size().x + PLATE_MARGIN * 3.0;
+        let size = Vec2::new(width, status.size().y + 4.0);
+        let middle = Pos2::new(seen.center(), area.center().y);
+        let plate = Align2::CENTER_CENTER.anchor_size(middle, size);
+        painter.rect_filled(plate, 2.0, theme.lane_bg);
+        let left = plate.min + Vec2::new(PLATE_MARGIN, 2.0);
+        let button = Rect::from_min_size(
+            left + Vec2::new(status.size().x + PLATE_MARGIN, 0.0),
+            cancel.size(),
+        );
+        painter.galley(left, status, theme.text_primary);
+        painter.galley(button.min, cancel, theme.accent);
+        let id = ui.id().with(("cancel-tracking", number));
+        let response = ui.interact(button.expand(PLATE_MARGIN / 2.0), id, Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Cancel tracking"));
+        if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            actions.push(TimelineAction::Track(TrackRequest::Cancel(number)));
+        }
+    }
+}

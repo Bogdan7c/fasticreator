@@ -25,6 +25,7 @@ use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::ClipVisuals;
 use crate::ui::timeline::clips::{self, ClipsContext};
 use crate::ui::timeline::gesture::{self, EditModes};
+use crate::ui::timeline::object_lanes::ObjectLanes;
 use crate::ui::timeline::rows::{self, TrackRows};
 use crate::ui::timeline::{drop_creative, drop_media};
 use crate::ui::timeline::{track_header, transitions, voice_take};
@@ -102,7 +103,13 @@ pub fn show(
                 // Раскладку строк считает один владелец высот: строки, поиск строки под
                 // курсором, видимые строки и предпросмотр перетаскивания пользуются ей же.
                 rows::fill_row_offsets(document.tracks(), config, &mut row_offsets);
+                let lanes = object_lanes(content, state, document);
+                let room = lanes.as_ref().map(ObjectLanes::room);
+                if let Some((row, height)) = room {
+                    rows::make_room(&mut row_offsets, row, height);
+                }
                 let rows = TrackRows::new(document.tracks(), top, &row_offsets);
+                let rows = room.map_or(rows, |(row, height)| rows.with_room(row, height));
                 // Высота содержимого прокрутки задаётся суммой строк: полоса прокрутки
                 // обязана знать про весь документ, даже если нарисованы только видимые строки.
                 content.set_height(rows.total_height());
@@ -145,6 +152,10 @@ pub fn show(
                     // Рисуем одну дорожку: заголовок слева и клипы по своим временам.
                     show_track(content, ctx, state, track, span, &mut actions, &mut input);
                 }
+                if let Some(lanes) = &lanes {
+                    let open = state.track_tool.open_object();
+                    lanes.show(content, ctx, open, &mut actions);
+                }
                 // Предпросмотр жеста рисуется поверх плашек, но под рамкой выделения.
                 clips::draw_preview(&content.painter_at(frame.tracks()), ctx, state);
                 if let Some(voice) = &state.voice {
@@ -184,6 +195,19 @@ pub fn show(
 }
 
 /// Строка, на которой сейчас лежит перетаскиваемый клип.
+/// Полоски предметов выделенного клипа.
+fn object_lanes<'a>(
+    ui: &Ui,
+    state: &mut UiState,
+    document: &'a Project,
+) -> Option<ObjectLanes<'a>> {
+    if !ui.input(|input| input.pointer.any_down()) {
+        let selected = document.sole_subject(state.selection().clips());
+        state.timeline.show_lanes_of(selected.map(|clip| clip.id()));
+    }
+    ObjectLanes::of(document, state)
+}
+
 fn dragged_row(document: &Project, state: &UiState) -> Option<usize> {
     let clip = state.timeline.drag()?.primary();
     document

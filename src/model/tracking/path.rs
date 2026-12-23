@@ -104,6 +104,21 @@ impl MotionPath {
         }
     }
 
+    /// Насколько трекер уверен на кадре, который виден в момент файла `at`. `None` — этой части
+    /// файла он не смотрел.
+    pub fn trust_at(&self, at: Time) -> Option<Trust> {
+        let points = &self.0.points;
+        let next = points.partition_point(|point| point.from <= at);
+        let shown = points.get(next.checked_sub(1)?)?;
+        if next == points.len() && points.len() > 1 {
+            // Когда кончается последний кадр, путь не знает: считаем его не длиннее прежних.
+            let before = points[points.len() - 2].from;
+            let end = 2 * shown.from.ticks() - before.ticks();
+            (at.ticks() < end).then_some(())?;
+        }
+        Some(shown.trust)
+    }
+
     /// Среднее по соседним кадрам. Окно всегда симметрично, иначе привязанное отставало бы.
     fn smooth_pose(&self, shown: usize, smoothing: f32, hidden: WhenHidden) -> Pose {
         let points = &self.0.points;

@@ -46,6 +46,7 @@ mod balance_button;
 mod drop_media;
 mod fade_handles;
 mod mixer;
+mod object_lanes;
 mod speed_line;
 mod track_effects;
 mod track_role;
@@ -87,6 +88,8 @@ pub enum TimelineAction {
     OpenCompoundClip(ClipId),
     /// Перейти в монтаж, названный в пути.
     OpenSequence(SequenceId),
+    /// Просьба к слежению за предметами.
+    Track(TrackRequest),
 }
 
 // Реализация перевода действий в намерения панели.
@@ -149,6 +152,7 @@ use crate::timeline::layout::{
     PanelHeights, PanelSections, TRACK_GUTTER_PX, TimelineFrame, TimelineLayout,
 };
 use crate::ui::editor_request::EditorActionRequest;
+use crate::ui::inspector::TrackRequest;
 use crate::workspace::WorkspaceAction;
 pub use drop_creative::CreativeDrop;
 

@@ -2,12 +2,14 @@
 //!
 //! Открыта всегда одна: у неё видны настройки здесь и ручки в просмотре.
 use super::creative::small_button;
+use super::follow::FollowSubject;
 use super::keys::keyframe_controls;
 use super::rows::{
     Edits, HeaderButton, Home, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, key_slot,
     label_column, number_row_on, section_header_with,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
+use super::tracks::TrackPanel;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
 use crate::editor::mask_edit::{MaskChange, commands_for_mask};
@@ -17,7 +19,7 @@ use crate::model::mask::{
     Mask, MaskAnchor, MaskOperation, MaskOwner, MaskParameter, MaskSettings, MaskShape, MaskStack,
     MaskTemplate, MaskUnit, WHOLE_CIRCLE,
 };
-use crate::model::project::{Clip, MaskEdit};
+use crate::model::project::{Clip, Follower, MaskEdit};
 use crate::model::settings::FrameSize;
 use crate::state::mask_tool::MaskTool;
 use crate::widgets::chrome::toggle_switch_with;
@@ -54,6 +56,7 @@ pub enum MaskRequest {
 pub(super) struct MaskPanel<'a> {
     pub tool: &'a MaskTool,
     pub frame: FrameSize,
+    pub tracks: TrackPanel<'a>,
 }
 
 /// Раздел «Masks» самого клипа.
@@ -159,6 +162,15 @@ fn show_masks(
             mask_header(ui, config, clip, mask, is_open, availability, edits);
             if is_open {
                 mask_settings(ui, config, selection, stack, mask, availability, edits);
+                mask_follow(
+                    ui,
+                    config,
+                    selection,
+                    panel.tracks,
+                    mask,
+                    availability,
+                    edits,
+                );
                 if mask.shape() == MaskShape::Color {
                     let is_shown = panel.tool.shows_place();
                     let enabled = Availability::enabled();
@@ -283,6 +295,34 @@ fn mask_settings(
     }
     if settings != mask.settings() {
         push_settings(edits, clip.id(), mask, settings, selection.playhead());
+    }
+}
+
+/// За каким предметом едет маска. Цвету ехать некуда: места в кадре у него нет.
+fn mask_follow(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    panel: TrackPanel<'_>,
+    mask: &Mask,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let clip = selection.single_clip();
+    let Some(clip) = clip.filter(|_| mask.shape().has_place()) else {
+        return;
+    };
+    let follower = Follower::Mask {
+        clip: clip.id(),
+        mask: mask.id(),
+    };
+    let subject = FollowSubject {
+        follower,
+        follow: mask.follow(),
+    };
+    if subject.is_offered(panel) {
+        let playhead = selection.playhead();
+        subject.show(ui, config, panel, playhead, availability, edits);
     }
 }
 

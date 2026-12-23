@@ -107,6 +107,7 @@ pub(crate) mod lut_file;
 mod mask_actions;
 mod preview;
 mod title_actions;
+mod tracking_desk;
 mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
@@ -146,6 +147,8 @@ pub struct EditorApp {
     /// Речь монтажа текстом и модели для неё.
     transcript: transcript::TranscriptDesk,
     gaps: speech_gaps::GapDesk,
+    /// Поиски предметов, за которыми поедут титры и маски.
+    tracking: tracking_desk::TrackingDesk,
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
@@ -153,6 +156,8 @@ pub struct EditorApp {
     fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     #[cfg(test)]
     fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
+    #[cfg(test)]
+    fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
     #[cfg(test)]
     fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
@@ -330,6 +335,7 @@ impl EditorApp {
             sound: sound_keeper::SoundKeeper::default(),
             balancer: sound_balance::SoundBalancer::default(),
             gaps: Default::default(),
+            tracking: tracking_desk::TrackingDesk::new(services.tracker),
             transcript: transcript::TranscriptDesk::new(
                 services.speech,
                 services.speech_models,
@@ -341,6 +347,8 @@ impl EditorApp {
             fake_microphone: services.fake_microphone,
             #[cfg(test)]
             fake_voices: services.fake_voices,
+            #[cfg(test)]
+            fake_tracker: services.fake_tracker,
             #[cfg(test)]
             fake_judge: services.fake_judge,
             #[cfg(test)]
@@ -419,6 +427,8 @@ impl EditorApp {
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
+        self.tracking.forget_project();
+        self.state.track_tool = Default::default();
         self.balancer.stop();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
@@ -601,6 +611,7 @@ impl EditorApp {
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
+        self.follow_tracking(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
@@ -1055,6 +1066,7 @@ impl EditorApp {
                 timeline::TimelineAction::StopBalancingSound => self.balancer.stop(),
                 timeline::TimelineAction::OpenCompoundClip(clip) => self.open_compound_clip(clip),
                 timeline::TimelineAction::OpenSequence(sequence) => self.open_sequence(sequence),
+                timeline::TimelineAction::Track(request) => self.follow_track_request(request),
                 timeline::TimelineAction::Creative(drop) => self.apply_creative_drop(drop),
                 timeline::TimelineAction::Workspace(action) => {
                     self.workspace.apply(action, context, &self.config.layout)
@@ -1582,6 +1594,7 @@ impl EditorApp {
             if self.stop_voice_by_escape(ui) {
                 return;
             }
+            self.follow_track_keys(ui);
             self.follow_mask_keys(ui);
             self.follow_hand_keys(ui);
             return;
@@ -1630,6 +1643,7 @@ impl EditorApp {
     // Снимаем выделение с объектов, которых больше нет в документе.
     fn resync_selection(&mut self) {
         self.follow_sequence();
+        self.resync_object();
         // Читаем документ: он решает, какие идентификаторы ещё существуют.
         let document = self.controller.document();
         // Оставляем в выделении только живые клипы: отменённое удаление и разрез меняют состав.
@@ -1681,6 +1695,8 @@ impl EditorApp {
             }
             // Новая маска сразу открыта: её ручки уже в просмотре.
             DocumentChange::MaskAdded { mask, .. } => self.state.mask_tool.edit(*mask),
+            // Найденный предмет сразу виден на кадре вместе с путём.
+            DocumentChange::ObjectTracked { object } => self.state.track_tool.open(*object),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
             DocumentChange::FrameFrozen { clip } => self.state.select_clip(*clip),
             DocumentChange::ClipsDeleted { clips } => {

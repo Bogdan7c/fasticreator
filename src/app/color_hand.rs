@@ -9,6 +9,7 @@ impl EditorApp {
             HandRequest::TakeOut => {
                 // На кадре работает что-то одно.
                 self.state.mask_tool.close();
+                self.state.track_tool.close();
                 self.finish_open_crop();
                 self.state.color_hand.take_out();
             }

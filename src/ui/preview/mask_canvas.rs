@@ -6,6 +6,7 @@ use super::{
         CROP_BUTTON_WIDTH, CanvasPlacement, ViewportTransform, clip_in_sight, overlay_button,
     },
     color_mask_canvas::{self, ColorMask},
+    hint,
     mask_figure::{
         BendRule, DragRule, MaskFigure, MaskHit, SidePlace, dragged, from_screen, to_screen,
         toggled_corner,
@@ -15,25 +16,23 @@ use super::{
 use crate::{
     config::AppConfig,
     editor::{
-        EditorAction, EditorCommand,
-        mask_edit::{MaskChange, commands_for_mask},
+        EditorAction, EditorCommand, follow_edit::commands_for_shown_mask, mask_edit::MaskChange,
         style_edit::EditMoment,
     },
     model::{
         ids::MaskId,
         mask::{Contour, ContourEdit, ContourPoint, MaskAnchor, MaskLook, MaskPlane, MaskShape},
-        project::{Clip, MaskEdit, Project},
+        project::{Clip, ClipSights, MaskEdit, Project},
     },
     state::{
         UiState,
         mask_tool::{ContourDraft, MaskGesture, MaskGrip},
     },
-    theme::shape::SMALL_RADIUS,
     widgets::menu::{MENU_WIDTH, menu_row, menu_separator},
 };
 use egui::{
-    Align2, CursorIcon, FontId, Painter, Popup, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
-    Vec2, WidgetInfo, WidgetType,
+    CursorIcon, Painter, Popup, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo,
+    WidgetType,
 };
 
 const HANDLE_RADIUS: f32 = 5.0;
@@ -47,7 +46,6 @@ const DASH: f32 = 5.0;
 /// Тёмная подложка под линиями: ширина с каждой стороны и плотность.
 const SHADE_WIDTH: f32 = 1.0;
 const SHADE: f32 = 0.55;
-const HINT_MARGIN: f32 = 14.0;
 const DRAWING_HINT: &str = "Click to add points, drag to bend. Click the first point to close.";
 
 /// Рисует открытую маску и отдаёт правки. `None` — инструмент закрыт, просмотр свободен.
@@ -89,6 +87,7 @@ pub(super) fn show(
         area: placement.stage,
         viewport,
         config,
+        sights: document.sights_of(clip.id()),
         actions: Vec::new(),
     };
     stage
@@ -142,6 +141,8 @@ struct Stage<'a> {
     area: Rect,
     viewport: ViewportTransform,
     config: &'a AppConfig,
+    /// Предметы, за которыми едут клип и маска: ручки стоят там, где маску видно.
+    sights: ClipSights,
     actions: Vec<EditorAction>,
 }
 
@@ -150,10 +151,11 @@ impl Stage<'_> {
         let Some(mask) = clip.mask(id) else {
             return;
         };
-        let look = mask.look_at(clip.local_time(moment.at()));
+        let look = clip.shown_mask_at(mask, moment.at(), &self.sights);
+        let clip_look = clip.shown_style_at(moment.at(), &self.sights);
         let figure = MaskFigure {
             look: &look,
-            plane: MaskPlane::new(look.settings.anchor, &clip.evaluated_style_at(moment.at())),
+            plane: MaskPlane::new(look.settings.anchor, &clip_look),
             viewport: self.viewport,
             stage: self.area,
         };
@@ -236,7 +238,7 @@ impl Stage<'_> {
             } else {
                 BendRule::Smooth
             };
-            let clip_look = clip.evaluated_style_at(moment.at());
+            let clip_look = clip.shown_style_at(moment.at(), &self.sights);
             let plane = MaskPlane::new(gesture.start.settings.anchor, &clip_look);
             let place = from_screen(self.viewport, plane, pointer);
             let change = dragged(gesture, place, rule, bend);
@@ -311,7 +313,7 @@ impl Stage<'_> {
     fn draw(&mut self, ui: &Ui, state: &mut UiState, clip: &Clip, moment: EditMoment) {
         // Новая маска приклеена к клипу, поэтому и рисуется в его плоскости.
         let anchor = MaskAnchor::default();
-        let plane = MaskPlane::new(anchor, &clip.evaluated_style_at(moment.at()));
+        let plane = MaskPlane::new(anchor, &clip.shown_style_at(moment.at(), &self.sights));
         let viewport = self.viewport;
         let screen = |place| to_screen(viewport, plane, place);
         let Some(draft) = state.mask_tool.draft_mut() else {
@@ -353,7 +355,7 @@ impl Stage<'_> {
     }
 
     fn change(&mut self, clip: &Clip, mask: MaskId, moment: EditMoment, change: &MaskChange) {
-        let commands = commands_for_mask(clip, mask, moment, change);
+        let commands = commands_for_shown_mask(clip, &self.sights, mask, moment, change.clone());
         let actions = commands.into_iter().map(EditorAction::Command);
         self.actions.extend(actions);
     }
@@ -502,21 +504,7 @@ impl Stage<'_> {
             self.painter
                 .circle_stroke(screen(first.position), CLOSING_RADIUS, line);
         }
-        self.paint_hint();
-    }
-
-    fn paint_hint(&self) {
-        let theme = &self.config.theme;
-        let font = FontId::proportional(12.0);
-        let text = self
-            .painter
-            .layout_no_wrap(DRAWING_HINT.to_owned(), font, theme.text_primary);
-        let middle = self.area.center_bottom() - Vec2::new(0.0, HINT_MARGIN + text.size().y);
-        let place = Align2::CENTER_CENTER.anchor_size(middle, text.size());
-        let plate = place.expand2(Vec2::new(10.0, 5.0));
-        self.painter
-            .rect_filled(plate, SMALL_RADIUS, theme.surface_raised);
-        self.painter.galley(place.min, text, theme.text_primary);
+        hint::paint(&self.painter, self.area, DRAWING_HINT, self.config);
     }
 }
 

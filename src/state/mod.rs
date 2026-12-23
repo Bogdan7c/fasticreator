@@ -34,6 +34,7 @@ pub mod compare;
 pub mod mask_tool;
 /// Выделенные буквы титра и набор прямо в просмотре.
 pub mod title_tool;
+pub mod track_tool;
 // Подмодуль выделения клипов: набор по идентификаторам и главный клип.
 pub mod scopes;
 pub mod selection;

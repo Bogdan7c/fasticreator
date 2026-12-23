@@ -54,6 +54,14 @@ pub fn fill_row_offsets(tracks: &[Track], config: &AppConfig, offsets: &mut Vec<
     }
 }
 
+/// Раздвигает строки: под дорожкой `index` появляется место высотой `height` для полосок
+/// выделенного клипа.
+pub fn make_room(offsets: &mut [f32], index: usize, height: f32) {
+    for offset in offsets.iter_mut().skip(index + 1) {
+        *offset += height;
+    }
+}
+
 /// Строка таймлайна под указателем.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowUnderPointer {
@@ -73,6 +81,8 @@ pub struct TrackRows<'a> {
     top: f32,
     // Накопленные высоты строк в координатах содержимого прокрутки.
     offsets: &'a [f32],
+    /// Место под одной из дорожек, которое уже добавил [`make_room`]: её номер и высота.
+    room: Option<(usize, f32)>,
 }
 
 // Реализация раскладки: высоты, границы строк, видимые строки и поиск строки под курсором.
@@ -94,7 +104,21 @@ impl<'a> TrackRows<'a> {
             top,
             // Накопленные высоты строк.
             offsets,
+            room: None,
         }
+    }
+
+    /// Говорит, под какой дорожкой строки раздвинуты: клипы туда не заходят.
+    pub const fn with_room(mut self, index: usize, height: f32) -> Self {
+        self.room = Some((index, height));
+        self
+    }
+
+    /// Раздвинутое место под дорожкой.
+    pub fn room(&self) -> Option<Rangef> {
+        let (index, height) = self.room?;
+        let top = self.span(index)?.max;
+        Some(Rangef::new(top, top + height))
     }
 
     // Считаем суммарную высоту всех дорожек: ею задаётся содержимое прокрутки.
@@ -108,7 +132,10 @@ impl<'a> TrackRows<'a> {
         // Верх строки берётся из накопленных высот: складывать предыдущие строки не нужно.
         let top = *self.offsets.get(index)?;
         // Низ строки — следующий элемент массива.
-        let bottom = *self.offsets.get(index + 1)?;
+        let mut bottom = *self.offsets.get(index + 1)?;
+        if let Some((_, height)) = self.room.filter(|(row, _)| *row == index) {
+            bottom -= height;
+        }
         // Переводим координаты содержимого в экранные.
         Some(Rangef::new(self.top + top, self.top + bottom))
     }
@@ -196,6 +223,28 @@ mod tests {
     }
 
     // Проверяем, что строки идут вплотную и высота каждой берётся из конфига.
+    #[test]
+    fn room_under_a_track_moves_the_rows_below_and_not_the_track() {
+        let project = three_tracks();
+        let config = AppConfig::default();
+        let mut offsets = Vec::new();
+        fill_row_offsets(project.tracks(), &config, &mut offsets);
+        let plain = TrackRows::new(project.tracks(), 10.0, &offsets);
+        let spans = [0, 1, 2].map(|row| plain.span(row).unwrap());
+        let total = plain.total_height();
+        let mut moved = offsets.clone();
+        make_room(&mut moved, 1, 30.0);
+        let rows = TrackRows::new(project.tracks(), 10.0, &moved).with_room(1, 30.0);
+        assert_eq!(rows.span(0), Some(spans[0]));
+        assert_eq!(rows.span(1), Some(spans[1]));
+        assert_eq!(rows.span(2).unwrap().min, spans[2].min + 30.0);
+        let room = Rangef::new(spans[1].max, spans[1].max + 30.0);
+        assert_eq!(rows.room(), Some(room));
+        assert_eq!(rows.total_height(), total + 30.0);
+        // Клип, брошенный на полоски, ложится на дорожку над ними.
+        assert_eq!(rows.index_at(room.center()), Some(1));
+    }
+
     #[test]
     fn rows_follow_each_other_without_gaps() {
         // Документ и конфиг теста.

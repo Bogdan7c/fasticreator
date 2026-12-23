@@ -1,0 +1,87 @@
+use super::super::{GapPolicy, LinkPolicy, TrackState};
+use super::*;
+use crate::model::tracking::scene::{Scene, WIDTH, seconds};
+
+const BOX: DrawnBox = DrawnBox {
+    center: MaskVector::new(192.0, -96.0),
+    size: MaskVector::new(384.0, 192.0),
+};
+
+#[test]
+fn a_box_on_the_screen_finds_the_picture_under_it() {
+    let mut scene = Scene::new();
+    let title = TrackFor::Follower(Follower::Clip(scene.title));
+    let clip = scene.project.editable_clip_mut(scene.clip).unwrap();
+    clip.style.pos_x = 96.0;
+    clip.style.set_scale_axes(200.0, 200.0);
+    let place = scene.project.track_place(title, seconds(3.0), BOX).unwrap();
+    assert_eq!((place.clip, place.source), (scene.clip, scene.media));
+    assert_eq!(place.drawn_at, seconds(3.0));
+    let known = MaskVector::new(48.0 / WIDTH, -48.0 / WIDTH);
+    assert!(place.outline.center.minus(known).length() < 1e-5);
+    assert!((place.outline.size.x - 0.1).abs() < 1e-5);
+    // Обратный путь приводит в те же углы.
+    let object = scene.project.tracked_objects().get(scene.object).unwrap();
+    let still = MotionPath::new(vec![crate::model::tracking::PathPoint {
+        from: seconds(0.0),
+        pose: Pose {
+            place: place.outline.center,
+            ..object.path().points()[0].pose
+        },
+        trust: Trust::Sure,
+    }]);
+    let project = &scene.project;
+    let shown = project.object_on_clip(scene.clip, &still.unwrap(), &place.outline);
+    let corner = shown.unwrap().corners_at(seconds(3.0))[0];
+    let known = BOX.center.minus(BOX.size.times(0.5));
+    assert!(corner.minus(known).length() < 0.05, "{corner:?}");
+}
+
+#[test]
+fn nothing_is_tracked_beside_the_picture_or_on_a_hidden_track() {
+    let mut scene = Scene::new();
+    let subject = TrackFor::Clip(scene.clip);
+    let aside = DrawnBox {
+        center: MaskVector::new(0.0, 700.0),
+        ..BOX
+    };
+    let project = &mut scene.project;
+    assert!(project.track_place(subject, seconds(3.0), aside).is_none());
+    assert!(project.track_place(subject, seconds(12.0), BOX).is_none());
+    // Титр не картинка: на нём искать нечего.
+    let title = TrackFor::Clip(scene.title);
+    assert!(project.track_place(title, seconds(3.0), BOX).is_none());
+    let under = TrackFor::Follower(Follower::Clip(scene.title));
+    assert_eq!(project.objects_near(Follower::Clip(scene.title)).len(), 1);
+    project
+        .set_track_state(scene.video, TrackState::Visibility(false))
+        .unwrap();
+    assert!(project.track_place(under, seconds(3.0), BOX).is_none());
+}
+
+#[test]
+fn a_title_needs_only_what_is_under_it() {
+    let mut scene = Scene::new();
+    let links = LinkPolicy::IgnoreLinks;
+    let project = &mut scene.project;
+    // Из ролика вырезали середину: титру нужны оба оставшихся куска.
+    let right = project.split_clips(&[scene.clip], seconds(4.0), links);
+    let right = right.unwrap()[0];
+    let last = project.split_clips(&[right], seconds(6.0), links).unwrap();
+    project
+        .delete_clips(&[right], GapPolicy::Keep, links)
+        .unwrap();
+    let title = project.editable_clip_mut(scene.title).unwrap();
+    title.timeline = crate::model::time::TimeRange::new(seconds(1.0), seconds(9.0)).unwrap();
+    let title = TrackFor::Follower(Follower::Clip(scene.title));
+    let place = project.track_place(title, seconds(7.0), BOX).unwrap();
+    assert_eq!(place.clip, last[0]);
+    assert_eq!(
+        (place.span.start(), place.span.end()),
+        (seconds(1.0), seconds(9.0))
+    );
+    // Предмету самого клипа нужен весь клип, и только он.
+    let own = project.track_place(TrackFor::Clip(last[0]), seconds(7.0), BOX);
+    let span = own.unwrap().span;
+    assert_eq!((span.start(), span.end()), (seconds(6.0), seconds(10.0)));
+}

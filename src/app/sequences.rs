@@ -171,6 +171,7 @@ impl EditorApp {
         self.state.canvas.reset();
         self.state.mask_tool.close();
         self.state.color_hand.put_away();
+        self.state.track_tool.close();
         self.state.title_tool = Default::default();
         self.state.timeline.cancel_interaction();
         self.state.timeline.clear_keyframe_selection();

@@ -514,6 +514,7 @@ impl EditorApp {
                 }
                 self.state.mask_tool.close();
                 self.state.color_hand.put_away();
+                self.state.track_tool.close();
                 self.state.canvas.enter_crop_mode(clip);
                 // Обрезка — один жест до Apply: иначе ни Cancel, ни Escape её не вернут.
                 self.apply_actions(vec![EditorAction::BeginGesture]);

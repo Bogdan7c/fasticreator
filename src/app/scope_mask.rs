@@ -97,6 +97,7 @@ impl EditorApp {
         if let Some(added) = masks.find(|mask| !known.contains(&mask.id())) {
             let added = added.id();
             self.state.color_hand.put_away();
+            self.state.track_tool.close();
             self.state.mask_tool.edit(added);
         }
     }

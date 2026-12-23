@@ -31,8 +31,9 @@ mod gesture;
 pub mod color_grip;
 pub mod color_match;
 pub mod color_pick;
-mod history;
 /// Правка вида клипа с учётом ключевых кадров.
+pub mod follow_edit;
+mod history;
 pub mod mask_edit;
 pub mod speed_edit;
 pub mod style_edit;

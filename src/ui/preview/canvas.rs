@@ -27,8 +27,10 @@ use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPo
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
 
+use super::track_canvas::{self, Stage};
 use super::{color_canvas, mask_canvas, title_canvas};
-use crate::editor::style_edit::{EditMoment, commands_for_look};
+use crate::editor::follow_edit::commands_for_shown_look;
+use crate::editor::style_edit::EditMoment;
 
 pub(super) const CROP_BUTTON_WIDTH: f32 = 60.0;
 // Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
@@ -217,6 +219,9 @@ pub(super) fn show(
         state.title_tool.finish_writing();
         return actions;
     }
+    if track_canvas::show(ui, &placement, viewport, state, document, config) == Stage::Taken {
+        return actions;
+    }
     if let Some(actions) = color_canvas::show(ui, &placement, viewport, state, document, config) {
         return actions;
     }
@@ -269,9 +274,10 @@ pub(super) fn show(
     // Painter явно режется областью preview: увеличенный zoom не рисует handles на соседних панелях.
     let painter = ui.painter().with_clip_rect(frame_area);
     // Актуальный style вычисляет домен в playhead: overlay не заводит вторую интерполяцию.
-    let evaluated_style = target
-        .clip
-        .evaluated_style_at(document.shown_time(state.player.playhead()));
+    let evaluated_style = target.clip.shown_style_at(
+        document.shown_time(state.player.playhead()),
+        &document.sights_of(target.clip.id()),
+    );
     let geometry = ObjectGeometry::from_style(&evaluated_style, viewport.frame_size());
     // Сначала рисуем контур, затем handles: handles остаются самыми читаемыми.
     draw_overlay(
@@ -689,8 +695,9 @@ fn update_drag(
     // Неподвижный указатель и clamp crop не создают лишнего document revision. Активные
     // дорожки получают keyframe в playhead, остальные поля остаются постоянным ClipStyle.
     actions.extend(
-        commands_for_look(
+        commands_for_shown_look(
             target.clip,
+            &document.sights_of(target.clip.id()),
             EditMoment::new(document, document.shown_time(state.player.playhead())),
             &next_style,
         )

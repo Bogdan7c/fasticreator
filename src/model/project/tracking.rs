@@ -4,7 +4,7 @@ use crate::model::{
     effects::EffectTarget,
     ids::{ClipId, MaskId, MediaId, ObjectId},
     keyframe::StyleParameter,
-    mask::{MaskAnchor, MaskPlane, MaskVector},
+    mask::MaskVector,
     time::Time,
     tracking::{Follow, MotionPath, ObjectSpec, Outline, Pose, TrackedObjects, WhenHidden},
 };
@@ -246,7 +246,9 @@ impl Project {
         if clip.follow == follow {
             return Ok(EditOutcome::Unchanged);
         }
-        if follow.is_none() {
+        // У другого предмета свой отсчёт: до него ручки тоже ставятся туда, где клип видят.
+        let object = |follow: Option<Follow>| follow.map(|follow| follow.object);
+        if object(clip.follow) != object(follow) {
             clip.settle(seen_at, &sights);
         }
         clip.follow = follow;
@@ -293,29 +295,6 @@ impl Project {
             when_hidden: WhenHidden::default(),
             ..follow
         })
-    }
-
-    /// Предмет в кадре проекта на клипе `clip`, который его показывает: середина, размер и
-    /// поворот, и насколько его видно.
-    pub fn object_on_clip(
-        &self,
-        clip: ClipId,
-        object: ObjectId,
-        at: Time,
-    ) -> Option<(Pose, Outline)> {
-        let shown = self.clip(clip)?;
-        let known = self.objects.get(object)?;
-        (shown.media_source() == Some(known.source())).then_some(())?;
-        let point = known
-            .path()
-            .sight_at(shown.source_time_at(at), 0.0, WhenHidden::Continue);
-        let look = shown.shown_style_at(at, &self.sights_of(clip));
-        let on_picture = Pose {
-            place: point.pose.place.times(self.picture_width(known)?),
-            ..point.pose
-        };
-        let pose = MaskPlane::new(MaskAnchor::Clip, &look).pose_to_frame(&on_picture);
-        Some((pose, *known.outline()))
     }
 }
 

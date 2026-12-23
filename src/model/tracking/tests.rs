@@ -111,6 +111,19 @@ fn broken_paths_are_refused() {
     assert!(MotionPath::new(broken).is_none());
 }
 
+#[test]
+fn beyond_the_watched_part_nothing_is_claimed() {
+    let path = path();
+    let trust = |at: f64| path.trust_at(seconds(at));
+    assert_eq!(trust(1.0), Some(Trust::Sure));
+    assert_eq!(trust(4.5), Some(Trust::Hidden));
+    assert_eq!(trust(19.99), Some(Trust::Sure));
+    assert_eq!(trust(20.1), None);
+    let points = path.points()[60..].to_vec();
+    let late = MotionPath::new(points).unwrap();
+    assert_eq!(late.trust_at(seconds(1.0)), None);
+}
+
 fn follow(change: impl FnOnce(&mut Follow)) -> Carry {
     let mut follow = Follow::covering(ObjectId::from_value(1), pose(1.0));
     change(&mut follow);

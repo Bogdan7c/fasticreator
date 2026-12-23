@@ -5,6 +5,7 @@
 
 use super::blend::show_blend_mode;
 use super::masks::{MaskPanel, show_clip_masks};
+use super::tracks::{self, TrackPanel};
 use crate::state::effect_choice::EffectChoice;
 use egui::{Button, Ui};
 use std::collections::HashMap;
@@ -37,7 +38,7 @@ use super::tabs::{self, InspectorTab};
 use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
-    InspectorOutcome, InspectorPage, compound, creative, info, source_color, titles, voice,
+    InspectorOutcome, InspectorPage, compound, creative, follow, info, source_color, titles, voice,
 };
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
@@ -57,6 +58,7 @@ const SWITCH_INSET: f32 = 6.0;
 /// Что инспектору нужно знать об инструментах окна, кроме самих клипов.
 pub(crate) struct ToolPanels<'a> {
     pub(crate) masks: MaskPanel<'a>,
+    pub(crate) tracks: TrackPanel<'a>,
     pub(crate) titles: titles::TitlePanel<'a>,
     /// Как идёт очистка голоса.
     pub(crate) cleaning: &'a voice::CleaningViews,
@@ -170,11 +172,13 @@ impl ShownTab<'_> {
         let part = self.selection.part(EffectTarget::Picture);
         let (config, availability) = (self.config, self.availability);
         self.compound(ui, edits);
+        follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);
         if part.capabilities().text {
             let (panel, frame) = (self.panels.titles, self.panels.masks.frame);
             titles::show(ui, config, &part, panel, frame, availability, edits);
         }
         show_picture(ui, config, &part, self.panels.masks, availability, edits);
+        tracks::show(ui, config, &part, self.panels.tracks, availability, edits);
         self.timing(ui, &part, edits)
     }
 
@@ -244,6 +248,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         mask,
         title,
         hand,
+        track,
         effect,
         effect_list,
         preset,
@@ -271,6 +276,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         mask,
         title,
         hand,
+        track,
         effect,
         effect_list,
         preset,

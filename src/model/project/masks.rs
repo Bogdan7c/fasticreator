@@ -162,7 +162,9 @@ impl Clip {
                 if follow.is_some() && !mask.shape().has_place() {
                     return Err(ClipOpError::MaskShapeRejected);
                 }
-                if follow.is_none() && mask.follow().is_some() {
+                // У другого предмета свой отсчёт: ручки сначала встают туда, где маску видят.
+                let object = |follow: Option<&Follow>| follow.map(|follow| follow.object);
+                if mask.follow().is_some() && object(mask.follow()) != object(follow.as_ref()) {
                     mask.settle(&shown);
                 }
                 mask.set_follow(follow);

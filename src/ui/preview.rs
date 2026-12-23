@@ -15,12 +15,14 @@ mod canvas;
 mod color_canvas;
 mod color_mask_canvas;
 mod compare;
+mod hint;
 /// Ручки маски и рисование контура.
 mod mask_canvas;
 mod mask_figure;
 mod pick_ring;
 mod title_canvas;
 mod title_keys;
+mod track_canvas;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use egui::{Align, Align2, FontId, Layout, Popup, Pos2, Rect, Sense, Ui, Vec2, load::SizedTexture};

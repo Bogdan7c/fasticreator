@@ -11,7 +11,7 @@
 mod follow;
 mod path;
 
-pub use follow::{Carry, Follow, WhenHidden};
+pub use follow::{Carry, Follow, USUAL_SMOOTHING, WhenHidden};
 pub use path::{MotionPath, PathPoint, Sight, Trust};
 
 pub(in crate::model) use path::presence_beyond;

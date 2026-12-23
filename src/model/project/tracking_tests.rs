@@ -132,3 +132,19 @@ fn tracking_again_keeps_the_links_and_the_name() {
     );
     assert!(scene.project.clip(scene.title).unwrap().follow().is_some());
 }
+
+#[test]
+fn moving_to_another_object_does_not_throw_the_title_aside() {
+    let mut scene = Scene::new();
+    scene.follow_from(0.0, |_| {});
+    let seen = scene.title_at(7.0);
+    let edit = TrackingEdit::Add {
+        object: Box::new(object_spec(scene.media)),
+        attach: Some(Follower::Clip(scene.title)),
+        at: seconds(7.0),
+    };
+    scene.project.edit_tracking(edit).unwrap();
+    let shown = scene.title_at(7.0);
+    assert!((shown.pos_x - seen.pos_x).abs() < 0.1, "{}", shown.pos_x);
+    assert!((shown.pos_y - seen.pos_y).abs() < 0.1);
+}

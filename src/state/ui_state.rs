@@ -20,6 +20,7 @@ use crate::state::color_hand::ColorHand;
 use crate::state::compare::CompareView;
 use crate::state::effect_choice::{ChosenEffect, EffectChoice};
 use crate::state::effect_tile::{EffectTile, TileKey};
+use crate::state::track_tool::TrackTool;
 use crate::title_styles::TitleStyles;
 use std::collections::HashMap;
 // Импортируем набор выделенных клипов: выделение — состояние интерфейса, а не документа.
@@ -61,6 +62,8 @@ pub struct UiState {
     pub mask_tool: MaskTool,
     /// Правка цвета прямо на кадре.
     pub color_hand: ColorHand,
+    /// Слежение за предметами.
+    pub track_tool: TrackTool,
     /// Выделенные буквы титра и набор в просмотре.
     pub title_tool: TitleTool,
     /// Какие субтитры делали последними. `None` — ещё никаких.

@@ -59,14 +59,16 @@ struct Title {
 }
 
 impl Title {
-    fn new(clip: &Clip, at: Time, viewport: ViewportTransform) -> Option<Self> {
+    fn new(document: &Project, clip: &Clip, at: Time, viewport: ViewportTransform) -> Option<Self> {
         let ClipContent::Text { text } = clip.content() else {
             return None;
         };
         let presentation = clip.text_presentation()?.clone();
         let style = presentation.style_at(clip.local_time(at));
         let frame = viewport.frame_size();
-        let geometry = ObjectGeometry::from_style(&clip.evaluated_style_at(at), frame);
+        // Титр мог уехать за предметом: курсор ставят в те буквы, которые видны.
+        let shown = clip.shown_style_at(at, &document.sights_of(clip.id()));
+        let geometry = ObjectGeometry::from_style(&shown, frame);
         let (set, origin) = place_letters(text, &presentation, &style, frame);
         Some(Self {
             clip: clip.id(),
@@ -194,7 +196,7 @@ pub(super) fn start(
         return false;
     }
     let at = document.shown_time(state.player.playhead());
-    let title = |clip| Title::new(clip_in_sight(document, clip, at)?, at, viewport);
+    let title = |clip| Title::new(document, clip_in_sight(document, clip, at)?, at, viewport);
     let selected = document
         .sole_subject(state.selection().clips())
         .and_then(|clip| title(clip.id()));
@@ -241,7 +243,7 @@ pub(super) fn show(
     let at = document.shown_time(state.player.playhead());
     let title = clip_in_sight(document, writing.clip, at)
         .filter(|_| !state.player.is_playing())
-        .and_then(|clip| Title::new(clip, at, viewport));
+        .and_then(|clip| Title::new(document, clip, at, viewport));
     // Титр ушёл из кадра, заперт или пошло воспроизведение: печатать негде.
     let Some(mut title) = title else {
         state.title_tool.finish_writing();
@@ -525,7 +527,7 @@ mod tests {
         let frame = project.settings().frame_size();
         let shown = Rect::from_min_size(Pos2::new(40.0, 70.0), Vec2::new(640.0, 360.0));
         let viewport = ViewportTransform::new(shown, frame);
-        Title::new(project.clip(id).unwrap(), Time::ZERO, viewport).unwrap()
+        Title::new(&project, project.clip(id).unwrap(), Time::ZERO, viewport).unwrap()
     }
 
     #[test]

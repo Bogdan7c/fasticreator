@@ -3,7 +3,7 @@
 //! Предмет принадлежит файлу, а не клипу. Поэтому титр спрашивает не «где клип, к которому меня
 //! прикрепили», а «какой клип сейчас показывает этот предмет»: ролик можно разрезать, вырезать из
 //! него паузы и переставить куски — титр останется при предмете.
-use super::{Clip, ClipMotion, Project, Track};
+use super::{Clip, Project, Track};
 use crate::model::{
     clip_style::ClipStyle,
     creative::EffectStack,
@@ -55,11 +55,7 @@ impl ObjectView {
             before.max(at.ticks() - end.ticks() + 1).max(0)
         };
         let stage = self.stages.iter().min_by_key(|stage| away(stage))?;
-        let mut source = stage.clip.source_time_at(at);
-        if stage.clip.motion() == ClipMotion::Reverse {
-            // Конец материала клипу уже не принадлежит: назад он идёт с предыдущего кадра.
-            source = Time::from_ticks(source.ticks() - 1);
-        }
+        let source = stage.clip.frame_moment_at(at);
         let mut sight = self.object.path().sight_at(source, smoothing, hidden);
         let on_picture = Pose {
             place: sight.pose.place.times(self.picture_width),
@@ -78,12 +74,6 @@ impl ObjectView {
 
 /// За сколько после склейки гаснет то, что было привязано к предмету до неё.
 const FADE_AFTER_CUT: Time = Time::from_ticks(TICKS_PER_SECOND / 5);
-
-impl ClipSights {
-    pub fn is_empty(&self) -> bool {
-        self.carrier.is_none() && self.masks.is_empty()
-    }
-}
 
 impl Clip {
     /// Предмет, за которым едет клип.
@@ -230,15 +220,6 @@ impl Project {
             stages,
             is_own: false,
         })
-    }
-
-    /// Ширина картинки файла, вписанной в кадр проекта.
-    pub(super) fn picture_width(&self, object: &TrackedObject) -> Option<f32> {
-        let picture = self.media_source(object.source())?.frame_size()?;
-        let frame = self.settings.frame_size();
-        let (width, height) = (picture.width() as f32, picture.height() as f32);
-        let fit = (frame.width() as f32 / width).min(frame.height() as f32 / height);
-        Some(width * fit)
     }
 }
 

@@ -63,6 +63,8 @@ pub enum IconKind {
     Dice,
     /// Круг в кадре: маска.
     Mask,
+    /// Прицел: за этим следят.
+    Target,
     /// Пипетка: взяться за цвет на кадре.
     Dropper,
     // Корзина: удаление источника из библиотеки.
@@ -236,6 +238,16 @@ pub fn draw_icon_state(
             let frame = Rect::from_center_size(center, Vec2::new(13.0, 11.0));
             painter.rect_stroke(frame, 1.5, Stroke::new(1.2, color), egui_stroke_kind());
             painter.circle_filled(center, 2.8, color);
+        }
+        IconKind::Target => {
+            let line = Stroke::new(1.2, color);
+            let reach = area.width() * 0.5;
+            painter.circle_stroke(center, reach * 0.62, line);
+            painter.circle_filled(center, reach * 0.18, color);
+            for side in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+                let (inner, outer) = (center + side * reach * 0.62, center + side * reach);
+                stroke_segment(painter, inner, outer, line);
+            }
         }
         IconKind::Plus => {
             // Доля, а не точки: в маленькой кнопке плюс иначе превращается в пылинку.

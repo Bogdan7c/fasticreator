@@ -35,7 +35,7 @@ pub struct Follow {
 }
 
 /// Дрожь в доли пикселя убирает уже такое сглаживание, а резких движений оно ещё не смазывает.
-const USUAL_SMOOTHING: f32 = 10.0;
+pub const USUAL_SMOOTHING: f32 = 10.0;
 
 impl Follow {
     /// Подпись или картинка рядом с предметом: едет за ним, но сама не вертится и не растёт.
@@ -88,10 +88,6 @@ impl Carry {
     /// Где предмет сейчас.
     pub const fn target(&self) -> Pose {
         self.to
-    }
-
-    pub const fn presence(&self) -> f32 {
-        self.presence
     }
 
     fn growth(&self) -> f32 {
