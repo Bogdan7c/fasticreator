@@ -20,6 +20,7 @@ mod hint;
 mod mask_canvas;
 mod mask_figure;
 mod pick_ring;
+mod surface_canvas;
 mod title_canvas;
 mod title_keys;
 mod track_canvas;

@@ -13,6 +13,7 @@ use crate::model::sound_mix::TrackMix;
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
+use projection::Projection;
 
 /// Текст не заявляет несуществующий video stream, в отличие от legacy Clip::stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,6 +233,11 @@ impl PlaybackClip {
     /// Вид картинки на экране, вместе с движением за предметом.
     pub fn shown_style_at(&self, project_time: Time) -> ClipStyle {
         self.clip.shown_style_at(project_time, &self.sights)
+    }
+
+    /// Как поставленная картинка ложится на поверхность предмета.
+    pub fn laid_at(&self, project_time: Time) -> Projection {
+        self.clip.laid_at(project_time, &self.sights)
     }
 
     /// Вид маски на экране, вместе с движением за предметом.

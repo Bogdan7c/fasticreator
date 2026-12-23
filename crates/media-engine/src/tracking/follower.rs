@@ -1,12 +1,14 @@
 //! Ведёт предмет от кадра к кадру: помнит его вид, судит, он ли это, и ищет снова после потери.
 use super::{
     Trust,
-    eye::{Area, Eye, GRID, Memory, Pyramid},
+    eye::{Area, Eye, Found, GRID, Memory, Pyramid},
     guide::{Confidence, Guide, Opinion, Shape},
     motion::{Motion, Pair, agree},
+    surface::{Flat, Surface},
 };
 use crate::error::{EngineError, Result};
 use gpu::Texture;
+use projection::Quad;
 
 /// Меньше приметных точек вести предмет не на чем.
 const LEAST_PLACES: usize = 12;
@@ -38,10 +40,34 @@ struct Look {
     memory: Memory,
     /// Движение от первого кадра до запоминания.
     motion: Motion,
+    /// То же вместе с наклоном к камере.
+    flat: Flat,
     /// Какие точки точно лежат на предмете.
     trusted: Vec<bool>,
     /// Какая доля точек сходится, когда предмет виден целиком: остальные стоят на фоне.
     usual_share: Option<f64>,
+}
+
+impl Look {
+    /// Узнанные точки и сколько точек искали.
+    fn recognized(&self, found: &[Found]) -> (Vec<Pair>, usize) {
+        let mut pairs = Vec::new();
+        let mut looked_for = 0_usize;
+        for ((place, found), is_trusted) in self.memory.places.iter().zip(found).zip(&self.trusted)
+        {
+            let Some(before) = place.filter(|_| *is_trusted) else {
+                continue;
+            };
+            looked_for += 1;
+            if found.is_inside && found.likeness >= SAME_PATTERN {
+                pairs.push(Pair {
+                    before,
+                    after: found.at,
+                });
+            }
+        }
+        (pairs, looked_for)
+    }
 }
 
 /// Что вышло из сравнения кадра с одним видом.
@@ -53,8 +79,12 @@ struct Match {
     share: f64,
     /// Узнанные точки, пусть даже едущие врозь.
     recognized: f64,
-    /// Где эти точки стоят в новом кадре.
+    /// Где сошедшиеся точки стоят в новом кадре.
     agreed: Vec<[f64; 2]>,
+    /// Все узнанные точки: по ним считается наклон.
+    pairs: Vec<Pair>,
+    /// На сколько пикселей согласная точка вправе промахнуться.
+    tolerance: f64,
 }
 
 impl Match {
@@ -68,6 +98,8 @@ impl Match {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Position {
     pub(super) motion: Motion,
+    pub(super) surface: Quad,
+    pub(super) is_surface_sure: bool,
     pub(super) trust: Trust,
 }
 
@@ -80,6 +112,7 @@ pub(super) struct Follower {
     recent: Option<Look>,
     /// Последнее известное движение от первого кадра.
     motion: Motion,
+    surface: Surface,
     /// Сдвиг середины предмета за кадр.
     speed: [f64; 2],
     /// Нейросеть, если её просили и она узнала предмет.
@@ -113,11 +146,13 @@ impl Follower {
             first: Look {
                 memory,
                 motion: Motion::STILL,
+                flat: Flat::first(),
                 trusted,
                 usual_share: None,
             },
             recent: None,
             motion: Motion::STILL,
+            surface: Surface::new(home.corners()),
             speed: [0.0; 2],
             guide,
         })
@@ -126,6 +161,7 @@ impl Follower {
     /// Находит предмет в следующем кадре. Если не нашёл, отвечает, где он был бы по инерции.
     pub(super) fn step(&mut self, picture: &Texture) -> Result<Position> {
         let pyramid = self.eye.look(picture)?;
+        self.surface.begin_frame();
         let coasted = self.motion.then(&Motion::shift(self.speed));
         let mut found = self.search(&pyramid, [coasted, self.motion], &|_| true)?;
         let mut shape = None;
@@ -149,15 +185,13 @@ impl Follower {
             }
         }
         let Some((found, is_recent)) = found else {
-            self.motion = coasted;
+            self.move_to(coasted);
             self.speed = self.speed.map(|part| part * COASTING);
-            return Ok(Position {
-                motion: self.motion,
-                trust: Trust::Hidden,
-            });
+            return Ok(self.position(Trust::Hidden));
         };
         let (was, now) = (self.center(&self.motion), self.center(&found.motion));
-        self.motion = found.motion;
+        self.move_to(found.motion);
+        self.tilt(&pyramid, &found, is_recent)?;
         // Место знаем точно, только когда точки едут вместе.
         let trust = if found.strength >= SURE {
             Trust::Sure
@@ -172,10 +206,41 @@ impl Follower {
                 self.remember_again(pyramid, &found, shape.as_ref())?;
             }
         }
-        Ok(Position {
+        Ok(self.position(trust))
+    }
+
+    fn position(&self, trust: Trust) -> Position {
+        Position {
             motion: self.motion,
+            surface: self.surface.corners(),
+            is_surface_sure: self.surface.is_sure(),
             trust,
-        })
+        }
+    }
+
+    /// Предмет теперь здесь. Наклон, пока о нём ничего нового не известно, едет вместе с ним.
+    fn move_to(&mut self, motion: Motion) {
+        self.surface.carry(&self.motion, &motion);
+        self.motion = motion;
+    }
+
+    /// Уточняет наклон предмета: сначала по точкам, которые уже нашлись, затем по виду из первого
+    /// кадра. Второе не даёт погрешности копиться: сколько бы раз вид ни запоминали заново, углы
+    /// сверяются с тем, что обвёл человек.
+    fn tilt(&mut self, pyramid: &Pyramid, found: &Match, is_recent: bool) -> Result<()> {
+        let mut flat = self.look_mut(is_recent).flat;
+        self.surface
+            .refine(&mut flat, &found.pairs, &found.motion, found.tolerance);
+        self.look_mut(is_recent).flat = flat;
+        let side = self.home.moved(&found.motion).shortest_side();
+        let first = &mut self.first;
+        let answer = self
+            .eye
+            .find(&first.memory, pyramid, self.surface.plane(), side)?;
+        let (pairs, _) = first.recognized(&answer);
+        self.surface
+            .refine(&mut first.flat, &pairs, &found.motion, found.tolerance);
+        Ok(())
     }
 
     /// Спрашивает сеть, если она есть и пора.
@@ -234,14 +299,12 @@ impl Follower {
         if !is_steady && self.is_at(shape, coasted) {
             // Предмет уходит за край или за другой предмет. Середина видимого остатка — не его
             // середина, а инерция с остатком сходится.
-            self.motion = *coasted;
-            return Ok(Position {
-                motion: self.motion,
-                trust: Trust::Doubtful,
-            });
+            self.move_to(*coasted);
+            return Ok(self.position(Trust::Doubtful));
         }
         let [same_size, regrown] = self.guesses(shape);
-        self.motion = if is_steady { regrown } else { same_size };
+        self.move_to(if is_steady { regrown } else { same_size });
+        self.surface.doubt();
         // Середина очертаний прыгает, пока предмет открывается: скорость по ней не посчитать.
         self.speed = [0.0; 2];
         if is_steady {
@@ -249,10 +312,7 @@ impl Follower {
             let trusted = points_inside(&memory, shape);
             self.replace_look(memory, self.motion, trusted);
         }
-        Ok(Position {
-            motion: self.motion,
-            trust: Trust::Doubtful,
-        })
+        Ok(self.position(Trust::Doubtful))
     }
 
     fn center(&self, motion: &Motion) -> [f64; 2] {
@@ -304,22 +364,10 @@ impl Follower {
         };
         let expected = from_look.then(guess);
         let side = self.home.moved(guess).shortest_side();
-        let found = self.eye.find(&look.memory, pyramid, &expected, side)?;
-        let mut pairs = Vec::new();
-        let mut looked_for = 0_usize;
-        for ((place, found), is_trusted) in look.memory.places.iter().zip(&found).zip(&look.trusted)
-        {
-            let Some(before) = place.filter(|_| *is_trusted) else {
-                continue;
-            };
-            looked_for += 1;
-            if found.is_inside && found.likeness >= SAME_PATTERN {
-                pairs.push(Pair {
-                    before,
-                    after: found.at,
-                });
-            }
-        }
+        let found = self
+            .eye
+            .find(&look.memory, pyramid, &expected.projection(), side)?;
+        let (pairs, looked_for) = look.recognized(&found);
         // На крупном предмете перспектива сильнее раздвигает точки.
         let tolerance = (1.0 + side * 0.006).min(5.0);
         let Some(agreement) = agree(&pairs, &expected, tolerance) else {
@@ -341,6 +389,8 @@ impl Follower {
             share,
             recognized: pairs.len() as f64 / looked_for.max(1) as f64,
             agreed: agreed.collect(),
+            pairs,
+            tolerance,
         }))
     }
 
@@ -397,6 +447,7 @@ impl Follower {
             self.recent = Some(Look {
                 memory,
                 motion,
+                flat: self.surface.flat(),
                 trusted,
                 usual_share: None,
             });

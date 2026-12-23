@@ -1,4 +1,5 @@
 //! Движение предмета как одно целое: сдвиг, размер и поворот. Чистая арифметика без видеокарты.
+use projection::Projection;
 
 /// Перевод точки одного кадра в точку другого без искажения формы.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,6 +104,15 @@ impl Motion {
 
     pub(super) fn scale(&self) -> f64 {
         self.along.hypot(self.across)
+    }
+
+    /// То же движение как перевод плоскости: без наклона к камере.
+    pub(super) const fn projection(&self) -> Projection {
+        Projection::from_rows([
+            [self.along, -self.across, self.shift[0]],
+            [self.across, self.along, self.shift[1]],
+            [0.0, 0.0, 1.0],
+        ])
     }
 
     pub(super) fn rotation_degrees(&self) -> f64 {

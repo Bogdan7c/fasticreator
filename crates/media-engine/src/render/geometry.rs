@@ -1,115 +1,106 @@
 //! Где и какого размера рисовать слой. Чистая арифметика без видеокарты.
 use super::passes::{EMPTY_SLOTS, Slots};
 use crate::timeline::{PixelSize, VisualStyle};
+use projection::Projection;
 
 /// Больше этой стороны промежуточные картинки не делаем: таков предел многих видеокарт.
 const MAX_SIDE: f64 = 8192.0;
 
-/// Перевод точки на плоскости: поворот, масштаб и сдвиг вместе.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Affine {
-    /// Множители при x и y и сдвиг — для каждой из координат результата.
-    rows: [[f64; 3]; 2],
+/// Глубина точки, если наклона нет.
+const NEAR: [f64; 3] = [0.0, 0.0, 1.0];
+
+/// Точка uv → пиксели проекта от середины картинки размером `size`.
+const fn from_uv(size: (f64, f64)) -> Projection {
+    Projection::from_rows([
+        [size.0, 0.0, -size.0 / 2.0],
+        [0.0, size.1, -size.1 / 2.0],
+        NEAR,
+    ])
 }
 
-impl Affine {
-    /// Точка uv → пиксели проекта от середины картинки размером `size`.
-    fn from_uv(size: (f64, f64)) -> Self {
-        Self {
-            rows: [[size.0, 0.0, -size.0 / 2.0], [0.0, size.1, -size.1 / 2.0]],
-        }
-    }
+/// Точка клипа → точка кадра. Обе — от середины, в пикселях проекта.
+fn clip_to_frame(style: &VisualStyle) -> Projection {
+    let (sin, cos) = style.rotation_degrees.to_radians().sin_cos();
+    let placed = Projection::from_rows([
+        [cos * style.scale_x, -sin * style.scale_y, style.offset_x],
+        [sin * style.scale_x, cos * style.scale_y, style.offset_y],
+        NEAR,
+    ]);
+    placed.then(&style.laid)
+}
 
-    /// Точка клипа → точка кадра. Обе — от середины, в пикселях проекта.
-    fn clip_to_frame(style: &VisualStyle) -> Self {
-        let (sin, cos) = style.rotation_degrees.to_radians().sin_cos();
-        Self {
-            rows: [
-                [cos * style.scale_x, -sin * style.scale_y, style.offset_x],
-                [sin * style.scale_x, cos * style.scale_y, style.offset_y],
-            ],
-        }
-    }
+/// Обратный перевод. `None` — клип сложен в линию и не виден.
+fn frame_to_clip(style: &VisualStyle) -> Option<Projection> {
+    clip_to_frame(style).back()
+}
 
-    /// Обратный перевод. Масштаб здесь не бывает нулевым: такой клип не рисуется вовсе.
-    fn frame_to_clip(style: &VisualStyle) -> Self {
-        let (sin, cos) = style.rotation_degrees.to_radians().sin_cos();
-        let row = |x: f64, y: f64| [x, y, -(x * style.offset_x + y * style.offset_y)];
-        Self {
-            rows: [
-                row(cos / style.scale_x, sin / style.scale_x),
-                row(-sin / style.scale_y, cos / style.scale_y),
-            ],
-        }
-    }
+/// Точка вокруг фигуры → точка фигуры: середина в нуле, поворот снят.
+pub(super) fn into_shape([x, y]: [f64; 2], rotation_degrees: f64) -> Projection {
+    let (sin, cos) = rotation_degrees.to_radians().sin_cos();
+    Projection::from_rows([
+        [cos, sin, -(cos * x + sin * y)],
+        [-sin, cos, sin * x - cos * y],
+        NEAR,
+    ])
+}
 
-    /// Точка вокруг фигуры → точка фигуры: середина в нуле, поворот снят.
-    pub(super) fn into_shape(center: [f64; 2], rotation_degrees: f64) -> Self {
-        let turned = VisualStyle {
-            offset_x: center[0],
-            offset_y: center[1],
-            rotation_degrees,
-            ..VisualStyle::default()
-        };
-        Self::frame_to_clip(&turned)
-    }
+/// Строки перевода для шейдера.
+pub(super) fn shader_rows(projection: &Projection) -> [[f32; 4]; 3] {
+    projection
+        .rows()
+        .map(|[x, y, shift]| [x as f32, y as f32, shift as f32, 0.0])
+}
 
-    /// Сначала этот перевод, затем `next`.
-    pub(super) fn then(self, next: Self) -> Self {
-        let [x, y] = self.rows;
-        Self {
-            rows: next.rows.map(|row| {
-                let mut combined = [0, 1, 2].map(|part| row[0] * x[part] + row[1] * y[part]);
-                combined[2] += row[2];
-                combined
-            }),
-        }
+/// Во сколько раз клип крупнее исходника там, где он на экране крупнее всего.
+fn largest_growth(style: &VisualStyle, frame: (f64, f64)) -> f64 {
+    /// Ближний край сильно наклонённого клипа бывает огромным, но виден от него клочок.
+    const MOST_OVER_MIDDLE: f64 = 2.0;
+    let own = style.scale_x.max(style.scale_y);
+    if style.laid == Projection::STILL {
+        return own;
     }
-
-    /// Сколько единиц результата приходится на точку картинки, из uv которой он считается.
-    pub(super) fn pixel_size(&self, picture: PixelSize) -> f64 {
-        let [x, y] = self.rows;
-        let across = x[0].hypot(y[0]) / f64::from(picture.width.max(1));
-        let down = x[1].hypot(y[1]) / f64::from(picture.height.max(1));
-        across.max(down).max(f64::EPSILON)
-    }
-
-    /// Строки перевода для шейдера.
-    pub(super) fn rows(&self) -> [[f32; 4]; 2] {
-        self.rows
-            .map(|[x, y, shift]| [x as f32, y as f32, shift as f32, 0.0])
-    }
+    let to_frame = clip_to_frame(style);
+    let Some(middle) = to_frame.growth([0.0, 0.0]) else {
+        return own;
+    };
+    let (x, y) = (frame.0 / 2.0, frame.1 / 2.0);
+    let corners = [[-x, -y], [x, -y], [x, y], [-x, y]];
+    let growths = corners.iter().filter_map(|corner| to_frame.growth(*corner));
+    growths
+        .fold(middle, f64::max)
+        .min(middle * MOST_OVER_MIDDLE)
 }
 
 /// Откуда отсчитываются маски на картинке: переводы её uv в точки клипа и в точки кадра.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct MaskSpace {
-    pub(super) clip: Affine,
-    pub(super) frame: Affine,
+    pub(super) clip: Projection,
+    pub(super) frame: Projection,
 }
 
 impl MaskSpace {
     /// Маска рисуется во весь холст, на который лёг клип.
     pub(super) fn on_canvas(style: &VisualStyle, project: PixelSize) -> Self {
-        let frame = Affine::from_uv(sides(project));
+        let frame = from_uv(sides(project));
         Self {
-            clip: frame.then(Affine::frame_to_clip(style)),
+            // Клип, сложенный в линию, не рисуется: его маски никто не увидит.
+            clip: frame_to_clip(style).map_or(frame, |to_clip| frame.then(&to_clip)),
             frame,
         }
     }
 
     /// Маска рисуется на самой картинке клипа, до укладки на холст.
     pub(super) fn on_picture(source: (f64, f64), style: &VisualStyle, project: PixelSize) -> Self {
-        let clip = Affine::from_uv(fitted(source, sides(project)));
+        let clip = from_uv(fitted(source, sides(project)));
         Self {
             clip,
-            frame: clip.then(Affine::clip_to_frame(style)),
+            frame: clip.then(&clip_to_frame(style)),
         }
     }
 
     /// Слой эффектов: его картинка — весь кадр, и своего положения у него нет.
     pub(super) fn whole_frame(project: PixelSize) -> Self {
-        let frame = Affine::from_uv(sides(project));
+        let frame = from_uv(sides(project));
         Self { clip: frame, frame }
     }
 }
@@ -131,8 +122,9 @@ pub(super) struct Placement {
     pub(super) picture_size: PixelSize,
     /// Сколько пикселей этой картинки приходится на пиксель проекта.
     pub(super) pixels_per_unit: f64,
-    /// Строки перевода uv картинки в координаты холста -1..1.
-    rows: [[f32; 4]; 2],
+    /// Строки перевода uv картинки в координаты холста -1..1, умноженные на глубину, и сама
+    /// глубина.
+    rows: [[f32; 4]; 3],
     /// Видимая часть картинки: левый верхний и правый нижний углы в uv.
     visible: [f32; 4],
 }
@@ -163,32 +155,24 @@ impl Placement {
         }
         // Проявлять крупнее исходника бессмысленно: деталей не прибавится.
         let on_screen = f64::from(output.width) / project.0;
-        let ratio = (style.scale_x.max(style.scale_y) * fit * on_screen)
+        let ratio = (largest_growth(style, project) * fit * on_screen)
             .min(1.0)
             .min(MAX_SIDE / source.0.max(source.1));
         let picture_size = PixelSize {
             width: (source.0 * ratio).round().max(1.0) as u32,
             height: (source.1 * ratio).round().max(1.0) as u32,
         };
-        let (sin, cos) = style.rotation_degrees.to_radians().sin_cos();
         // Точка uv → пиксели проекта от центра кадра → координаты холста (ось Y вверх).
-        let to_canvas = (2.0 / project.0, -2.0 / project.1);
-        let row = |horizontal: f64, vertical: f64, offset: f64, scale: f64| {
-            let shift = offset - (horizontal + vertical) / 2.0;
-            [
-                (horizontal * scale) as f32,
-                (vertical * scale) as f32,
-                (shift * scale) as f32,
-                0.0,
-            ]
-        };
+        let to_canvas = Projection::from_rows([
+            [2.0 / project.0, 0.0, 0.0],
+            [0.0, -2.0 / project.1, 0.0],
+            NEAR,
+        ]);
+        let placed = from_uv(fitted).then(&clip_to_frame(style));
         Some(Self {
             picture_size,
             pixels_per_unit: f64::from(picture_size.width) / fitted.0,
-            rows: [
-                row(cos * size.0, -sin * size.1, style.offset_x, to_canvas.0),
-                row(sin * size.0, cos * size.1, style.offset_y, to_canvas.1),
-            ],
+            rows: shader_rows(&placed.then(&to_canvas)),
             visible: visible.map(|edge| edge as f32),
         })
     }
@@ -199,6 +183,7 @@ impl Placement {
         slots[1] = self.rows[1];
         slots[2] = self.visible;
         slots[3][0] = opacity.clamp(0.0, 1.0) as f32;
+        slots[4] = self.rows[2];
         slots
     }
 }
@@ -216,6 +201,7 @@ pub(super) fn full_canvas_slots() -> Slots {
     slots[1] = [0.0, -2.0, 1.0, 0.0];
     slots[2] = [0.0, 0.0, 1.0, 1.0];
     slots[3][0] = 1.0;
+    slots[4] = [0.0, 0.0, 1.0, 0.0];
     slots
 }
 
@@ -228,7 +214,7 @@ pub(super) fn text_raster(
 ) -> (PixelSize, f64) {
     let width = f64::from(project.width.max(1));
     let height = f64::from(project.height.max(1));
-    let wanted = style.scale_x.max(style.scale_y) * f64::from(output.width) / width;
+    let wanted = largest_growth(style, sides(project)) * f64::from(output.width) / width;
     // Шаг в четверть масштаба: при плавном увеличении буквы не рисуются заново каждый кадр.
     let stepped = (wanted * 4.0).ceil() / 4.0;
     let ratio = stepped.clamp(0.25, (MAX_SIDE / 2.0 / width.max(height)).max(0.25));
@@ -242,9 +228,13 @@ pub(super) fn text_raster(
 /// Размер холста вложенного монтажа. Без увеличения он равен холсту снаружи: составной клип
 /// выглядит в точности как его содержимое. Шаг — четверть масштаба, чтобы при плавном
 /// увеличении холст не менялся каждый кадр.
-pub(super) fn montage_raster(style: &VisualStyle, output: PixelSize) -> PixelSize {
+pub(super) fn montage_raster(
+    style: &VisualStyle,
+    project: PixelSize,
+    output: PixelSize,
+) -> PixelSize {
     let (width, height) = (f64::from(output.width), f64::from(output.height));
-    let stepped = (style.scale_x.max(style.scale_y) * 4.0).ceil() / 4.0;
+    let stepped = (largest_growth(style, sides(project)) * 4.0).ceil() / 4.0;
     let ratio = stepped.clamp(0.25, (MAX_SIDE / 2.0 / width.max(height)).max(1.0));
     PixelSize {
         width: (width * ratio).round().max(1.0) as u32,
@@ -256,6 +246,7 @@ pub(super) fn montage_raster(style: &VisualStyle, output: PixelSize) -> PixelSiz
 mod tests {
     use super::*;
     use crate::timeline::Crop;
+    use projection::Quad;
 
     const PROJECT: PixelSize = PixelSize {
         width: 1920,
@@ -263,8 +254,8 @@ mod tests {
     };
 
     fn canvas_point(placement: &Placement, u: f32, v: f32) -> (f32, f32) {
-        let at = |row: [f32; 4]| row[0] * u + row[1] * v + row[2];
-        (at(placement.rows[0]), at(placement.rows[1]))
+        let [x, y, depth] = placement.rows.map(|row| row[0] * u + row[1] * v + row[2]);
+        (x / depth, y / depth)
     }
 
     fn close(actual: (f32, f32), expected: (f32, f32)) {
@@ -272,6 +263,45 @@ mod tests {
             (actual.0 - expected.0).abs() < 1e-4 && (actual.1 - expected.1).abs() < 1e-4,
             "{actual:?} != {expected:?}"
         );
+    }
+
+    /// Кадр проекта, у которого правый край ушёл вдаль.
+    fn tilted() -> Projection {
+        let frame = Quad::upright([0.0, 0.0], [1920.0, 1080.0]);
+        let away = [
+            [-900.0, -500.0],
+            [700.0, -300.0],
+            [720.0, 280.0],
+            [-880.0, 520.0],
+        ];
+        Projection::between(&frame, &Quad(away)).unwrap()
+    }
+
+    #[test]
+    fn a_laid_layer_has_its_corners_on_the_plane_and_enough_pixels() {
+        let laid = tilted();
+        let style = VisualStyle {
+            laid,
+            ..VisualStyle::default()
+        };
+        let source = (3840.0, 2160.0);
+        let placement = Placement::new(source, &style, PROJECT, PROJECT).unwrap();
+        close(
+            canvas_point(&placement, 1.0, 0.0),
+            (700.0 / 960.0, 300.0 / 540.0),
+        );
+        close(
+            canvas_point(&placement, 0.0, 1.0),
+            (-880.0 / 960.0, -520.0 / 540.0),
+        );
+        // Середина в перспективе сдвинута к дальнему краю, а не лежит посередине углов.
+        let middle = canvas_point(&placement, 0.5, 0.5).0;
+        assert!(middle > -90.0 / 960.0 + 0.05, "{middle}");
+        // Ближний край крупнее обычного: ему нужно больше точек, чем кадру без наклона.
+        assert!(placement.picture_size.width > PROJECT.width);
+        assert!(placement.picture_size.width <= PROJECT.width * 2);
+        let (text, _) = text_raster(&style, PROJECT, PROJECT);
+        assert!(text.width > PROJECT.width);
     }
 
     #[test]
@@ -310,15 +340,16 @@ mod tests {
             offset_x: 100.0,
             offset_y: -50.0,
             rotation_degrees: 30.0,
+            // И слой, уложенный в перспективе.
+            laid: tilted(),
             ..VisualStyle::default()
         };
         let source = (1080.0, 1920.0);
         let on_picture = MaskSpace::on_picture(source, &style, PROJECT);
         let on_canvas = MaskSpace::on_canvas(&style, PROJECT);
-        let apply = |map: Affine, point: (f64, f64)| {
-            let [x, y] = map.rows;
-            let at = |row: [f64; 3]| row[0] * point.0 + row[1] * point.1 + row[2];
-            (at(x), at(y))
+        let apply = |map: Projection, point: (f64, f64)| {
+            let [x, y] = map.apply([point.0, point.1]).unwrap();
+            (x, y)
         };
         let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6;
         for uv in [(0.0, 0.0), (1.0, 0.25), (0.3, 0.9)] {

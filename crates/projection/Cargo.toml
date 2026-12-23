@@ -1,0 +1,11 @@
+# Плоскость в перспективе: одна и та же математика у трекера, документа, рамок в окне и рендера.
+# Крейт не знает ни про видеокарту, ни про монтаж.
+[package]
+name = "projection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

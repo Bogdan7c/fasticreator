@@ -10,10 +10,11 @@ struct Params {
     base: vec2u,
     // С какого размера начинать.
     coarsest: u32,
-    // Ожидаемое движение предмета: поворот с масштабом по столбцам и сдвиг.
-    turn_x: vec2f,
-    turn_y: vec2f,
-    shift: vec2f,
+    // Ожидаемое движение предмета вместе с наклоном к камере: место, умноженное на глубину, и
+    // сама глубина. Четвёртое число строки пустое.
+    across: vec4f,
+    down: vec4f,
+    depth: vec4f,
 }
 var<immediate> params: Params;
 
@@ -50,13 +51,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let origin = picked[id.x];
     found[id.x] = vec4f(0.0);
     if origin.z <= 0.0 { return; }
-    let turn = mat2x2f(params.turn_x, params.turn_y);
+    let spot = vec3f(origin.xy, 1.0);
+    let depth = dot(params.depth.xyz, spot);
+    // Точка за горизонтом плоскости: на экране её нет.
+    if depth <= 0.0 { return; }
+    let start = vec2f(dot(params.across.xyz, spot), dot(params.down.xyz, spot)) / depth;
+    // Как маленькое окно вокруг точки повёрнуто и растянуто: у наклонённого предмета в каждом
+    // месте по-своему.
+    let turn = mat2x2f(
+        vec2f(params.across.x, params.down.x) - start * params.depth.x,
+        vec2f(params.across.y, params.down.y) - start * params.depth.y,
+    ) * (1.0 / depth);
     // Наклон яркости при переводе в новый кадр преобразуется обратной транспонированной матрицей.
     let area = determinant(turn);
     if area <= 0.0 { return; }
     let slope_turn = mat2x2f(vec2f(turn[1].y, -turn[1].x), vec2f(-turn[0].y, turn[0].x)) * (1.0 / area);
     let count = f32(POINTS);
-    var at = turn * origin.xy + params.shift;
+    var at = start;
     var likeness = 0.0;
     // Узор окна: наклон яркости и сама яркость.
     var pattern: array<vec3f, POINTS>;

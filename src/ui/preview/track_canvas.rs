@@ -4,10 +4,13 @@ use super::{
         CROP_BUTTON_WIDTH, CanvasPlacement, HANDLE_SIZE, ViewportTransform, clip_in_sight,
         overlay_button,
     },
-    hint, track_fix_canvas,
+    hint,
+    surface_canvas::{self, ShownSurface},
+    track_fix_canvas,
 };
 use crate::{
     config::AppConfig,
+    editor::EditorAction,
     model::{
         mask::MaskVector,
         project::{DrawnBox, ObjectOnClip, Project},
@@ -32,13 +35,7 @@ const DASH: f32 = 5.0;
 const PATH_STEPS: i64 = 160;
 const HINT: &str = "Drag a box around the object to follow";
 
-/// Свободен ли кадр для других инструментов.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stage {
-    Free,
-    Taken,
-}
-
+/// `None` — кадр свободен для других инструментов.
 pub(super) fn show(
     ui: &mut Ui,
     placement: &CanvasPlacement,
@@ -46,7 +43,7 @@ pub(super) fn show(
     state: &mut UiState,
     document: &Project,
     config: &AppConfig,
-) -> Stage {
+) -> Option<Vec<EditorAction>> {
     let brush = Brush {
         painter: ui.painter().with_clip_rect(placement.stage),
         viewport,
@@ -55,7 +52,7 @@ pub(super) fn show(
     let at = document.shown_time(state.player.playhead());
     paint_objects(&brush, state, document, at);
     let Some(subject) = state.track_tool.subject() else {
-        return fix(ui, placement, &brush, state, document, at);
+        return work_on_open(ui, placement, &brush, state, document, at);
     };
     // Клип, для которого ищут, удалили или выделили другой: обводить больше незачем.
     let is_wanted = document
@@ -63,34 +60,37 @@ pub(super) fn show(
         .is_some_and(|clip| clip.id() == subject.clip());
     if !is_wanted {
         state.track_tool.close();
-        return Stage::Free;
+        return None;
     }
     let controls = placement.controls;
     let button = controls.with_min_x(controls.right() - CROP_BUTTON_WIDTH);
     if overlay_button(ui, button, "Cancel", "Cancel tracking box", false, config).clicked() {
         state.track_tool.close();
-        return Stage::Taken;
+        return Some(Vec::new());
     }
     draw_box(ui, placement.stage, &brush, state);
-    Stage::Taken
+    Some(Vec::new())
 }
 
-/// Рамку открытого предмета возвращают на место. Без просьбы кадр остаётся другим инструментам.
-fn fix(
+/// Рамку открытого предмета возвращают на место или показывают, где его поверхность. Без просьбы
+/// кадр остаётся другим инструментам.
+fn work_on_open(
     ui: &mut Ui,
     placement: &CanvasPlacement,
     brush: &Brush<'_>,
     state: &mut UiState,
     document: &Project,
     at: Time,
-) -> Stage {
-    if state.track_tool.fixed_object().is_none() {
-        return Stage::Free;
-    }
+) -> Option<Vec<EditorAction>> {
+    let fitted = state.track_tool.fitted_object();
+    state.track_tool.fixed_object().or(fitted)?;
     let Some(shown) = open_on_clip(state, document, at) else {
-        // Выделили другое или предмета больше нет: возвращать нечего.
+        // Выделили другое или предмета больше нет: править нечего.
+        let mut actions = Vec::new();
+        surface_canvas::release(state, &mut actions);
         state.track_tool.stop_fixing();
-        return Stage::Free;
+        state.track_tool.stop_fitting();
+        return Some(actions);
     };
     let is_repairing = state
         .track_tool
@@ -98,8 +98,24 @@ fn fix(
         .is_some_and(|object| state.track_tool.is_repairing(object));
     let is_seen = !is_repairing && clip_in_sight(document, shown.clip().id(), at).is_some();
     let shown = is_seen.then_some(&shown);
+    if let Some(object) = fitted {
+        let known = document.tracked_objects().get(object);
+        let surface = shown.zip(known).map(|(shown, known)| ShownSurface {
+            object,
+            fitted: known.surface(),
+            shown,
+            at,
+        });
+        return Some(surface_canvas::show(
+            ui,
+            placement,
+            brush,
+            state,
+            surface.as_ref(),
+        ));
+    }
     track_fix_canvas::show(ui, placement, brush, state, shown, at);
-    Stage::Taken
+    Some(Vec::new())
 }
 
 /// Открытый предмет на том клипе, который показывает его рядом с выделенным.
@@ -175,7 +191,7 @@ fn paint_objects(brush: &Brush<'_>, state: &UiState, document: &Project, at: Tim
     if open.is_some()
         && let Some(shown) = open_on_clip(state, document, at)
     {
-        if tool.fixed_object().is_some() {
+        if tool.fixed_object().or(tool.fitted_object()).is_some() {
             brush.path(&shown);
         } else {
             paint_object(brush, document, &shown, at);
@@ -191,7 +207,7 @@ fn paint_object(brush: &Brush<'_>, document: &Project, shown: &ObjectOnClip<'_>,
     let Some(trust) = shown.trust_at(at) else {
         return;
     };
-    let corners = shown.corners_of(&shown.pose_at(at));
+    let corners = shown.tilted_corners_at(at).0;
     let corners = corners.map(|corner| brush.on_screen(corner));
     // Пунктир: предмета не видно, и рамка стоит по догадке.
     if trust == Trust::Hidden {
@@ -228,6 +244,16 @@ impl Brush<'_> {
         let theme = &self.config.theme;
         let area = Rect::from_center_size(corner, Vec2::splat(HANDLE_SIZE));
         self.painter.rect_filled(area, 2.0, theme.overlay_text);
+    }
+
+    /// Тонкая линия, которая не спорит с картинкой.
+    pub(super) fn faint(&self, from: Pos2, to: Pos2) {
+        let shade = self.config.theme.stage_bg.gamma_multiply(SHADE);
+        let wide = Stroke::new(1.0 + 2.0 * SHADE_WIDTH, shade);
+        let line = Stroke::new(1.0, self.config.theme.overlay_text);
+        for stroke in [wide, line] {
+            self.painter.line_segment([from, to], stroke);
+        }
     }
 
     pub(super) fn on_screen(&self, place: MaskVector) -> Pos2 {

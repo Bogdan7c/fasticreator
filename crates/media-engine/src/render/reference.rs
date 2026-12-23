@@ -134,6 +134,7 @@ fn scenes(table: Arc<Lut>) -> Vec<(String, Timeline, f64)> {
             top: 0.2,
             ..Crop::default()
         },
+        ..VisualStyle::default()
     };
     let mut above = footage(2, 1.0);
     above.style = std::sync::Arc::new(FixedStyle(placed, 1.0));

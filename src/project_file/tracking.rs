@@ -5,7 +5,8 @@ use crate::model::{
     mask::MaskVector,
     time::Time,
     tracking::{
-        Follow, MotionPath, ObjectSpec, Outline, PathPoint, Pose, TrackedObject, Trust, WhenHidden,
+        Corners, Follow, MotionPath, ObjectSpec, Outline, PathPoint, Pose, TrackedObject, Trust,
+        WhenHidden,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -19,8 +20,13 @@ pub struct TrackedObjectFile {
     pub drawn_at_ticks: i64,
     /// Середина и стороны рамки в долях ширины картинки, поворот в градусах.
     pub outline: [f32; 5],
-    /// Кадры через точку с запятой: момент, x, y, размер, поворот, уверенность. Обычным списком
-    /// минута пути заняла бы в файле десять тысяч строк.
+    /// Углы плоской поверхности в первом кадре: x и y каждого по часовой стрелке от левого
+    /// верхнего.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<[f32; 8]>,
+    /// Кадры через точку с запятой: момент, x, y, размер, поворот, уверенность, восемь чисел
+    /// углов на поверхности и уверенность в наклоне. Обычным списком минута пути заняла бы в файле
+    /// десять тысяч строк.
     pub path: String,
 }
 
@@ -30,12 +36,16 @@ pub struct FollowFile {
     pub object: u64,
     /// Где предмет был при привязке: x, y, размер, поворот.
     pub home: [f32; 4],
+    /// Где тогда стояли углы его рамки.
+    pub home_corners: [f32; 8],
     #[serde(default, skip_serializing_if = "is_default")]
     pub ignores_position: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub takes_size: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub takes_rotation: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub lies_on_surface: bool,
     pub smoothing: f32,
     #[serde(default, skip_serializing_if = "is_default")]
     pub when_hidden: WhenHiddenFile,
@@ -63,8 +73,20 @@ pub(super) fn object_file(object: &TrackedObject) -> TrackedObjectFile {
         source: object.source().value(),
         drawn_at_ticks: object.drawn_at().ticks(),
         outline: [center.x, center.y, size.x, size.y, rotation],
+        surface: object.surface().map(numbers_of),
         path: points.collect::<Vec<_>>().join(";"),
     }
+}
+
+fn numbers_of(corners: Corners) -> [f32; 8] {
+    let [a, b, c, d] = corners.0;
+    [a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y]
+}
+
+/// `None` — такой плоской поверхности не бывает.
+fn corners_of(numbers: [f32; 8]) -> Option<Corners> {
+    let corner = |index: usize| MaskVector::new(numbers[index * 2], numbers[index * 2 + 1]);
+    Corners(std::array::from_fn(corner)).sound()
 }
 
 /// `f32` печатается кратчайшей записью, которая читается обратно тем же числом.
@@ -80,7 +102,11 @@ fn point_text(point: &PathPoint) -> String {
         Trust::Hidden => 'h',
     };
     let ticks = point.from.ticks();
-    format!("{ticks} {} {} {scale} {rotation} {trust}", place.x, place.y)
+    let corners = numbers_of(point.surface).map(|number| number.to_string());
+    let corners = corners.join(" ");
+    let tilt = if point.is_surface_sure { 's' } else { 'd' };
+    let MaskVector { x, y } = place;
+    format!("{ticks} {x} {y} {scale} {rotation} {trust} {corners} {tilt}")
 }
 
 pub(super) fn object_of(file: &TrackedObjectFile) -> Result<(ObjectId, ObjectSpec), LoadError> {
@@ -102,6 +128,10 @@ pub(super) fn object_of(file: &TrackedObjectFile) -> Result<(ObjectId, ObjectSpe
         source: MediaId::from_value(file.source),
         drawn_at: Time::from_ticks(file.drawn_at_ticks),
         outline,
+        surface: match file.surface {
+            Some(numbers) => Some(corners_of(numbers).ok_or_else(broken)?),
+            None => None,
+        },
         path: points.and_then(MotionPath::new).ok_or_else(broken)?,
     };
     Ok((ObjectId::from_value(file.id), spec))
@@ -122,8 +152,23 @@ fn point_of(text: &str) -> Option<PathPoint> {
         "h" => Trust::Hidden,
         _ => return None,
     };
+    let mut corners = [0.0; 8];
+    for number in &mut corners {
+        *number = parts.next()?.parse().ok()?;
+    }
+    let is_surface_sure = match parts.next()? {
+        "s" => true,
+        "d" => false,
+        _ => return None,
+    };
     let is_whole = parts.next().is_none();
-    is_whole.then_some(PathPoint { from, pose, trust })
+    is_whole.then_some(PathPoint {
+        from,
+        pose,
+        surface: corners_of(corners)?,
+        is_surface_sure,
+        trust,
+    })
 }
 
 pub(super) fn follow_file(follow: &Follow) -> FollowFile {
@@ -135,9 +180,11 @@ pub(super) fn follow_file(follow: &Follow) -> FollowFile {
     FollowFile {
         object: follow.object.value(),
         home: [place.x, place.y, scale, rotation],
+        home_corners: numbers_of(follow.home_corners),
         ignores_position: !follow.position,
         takes_size: follow.size,
         takes_rotation: follow.rotation,
+        lies_on_surface: follow.surface,
         smoothing: follow.smoothing,
         when_hidden: match follow.when_hidden {
             WhenHidden::Fade => WhenHiddenFile::Fade,
@@ -154,14 +201,17 @@ pub(super) fn follow_of(file: &FollowFile) -> Result<Follow, LoadError> {
         scale,
         rotation,
     };
+    let broken = || LoadError::BrokenFollow {
+        object: file.object,
+    };
     if !home.is_sound() || !file.smoothing.is_finite() {
-        return Err(LoadError::BrokenFollow {
-            object: file.object,
-        });
+        return Err(broken());
     }
     Ok(Follow {
         object: ObjectId::from_value(file.object),
         home,
+        home_corners: corners_of(file.home_corners).ok_or_else(broken)?,
+        surface: file.lies_on_surface,
         position: !file.ignores_position,
         size: file.takes_size,
         rotation: file.takes_rotation,

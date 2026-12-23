@@ -20,6 +20,8 @@ gpu = { path = "../gpu" }
 neural = { path = "../neural" }
 # Шрифты и расстановка букв титров.
 lettering = { path = "../lettering" }
+# Плоскость предмета и слой, который на неё лёг.
+projection = { path = "../projection" }
 # Плотная укладка параметров шейдера в байты.
 bytemuck = { version = "1", features = ["derive"] }
 # Готовые тексты лежат на диске в JSON.

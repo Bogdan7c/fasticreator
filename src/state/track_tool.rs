@@ -6,7 +6,7 @@ use crate::model::{
     mask::MaskVector,
     project::{DrawnBox, TrackFor},
     time::Time,
-    tracking::{MotionPath, Outline, Pose},
+    tracking::{Corners, MotionPath, Outline, Pose},
 };
 
 /// Идущий поиск глазами панелей.
@@ -40,6 +40,28 @@ pub struct BoxGrip {
 pub enum BoxPart {
     Body,
     Corner,
+}
+
+/// За что держат поверхность предмета.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceGrip {
+    pub part: SurfacePart,
+    /// Где её взяли и где тогда стояли углы, в пикселях проекта от середины кадра.
+    pub from: MaskVector,
+    pub corners: Corners,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfacePart {
+    Whole,
+    /// Номер угла по часовой стрелке от левого верхнего.
+    Corner(usize),
+}
+
+/// Углы поверхности открытого предмета ставят на картинку. Сами они сразу в документе.
+#[derive(Debug, Clone, Default)]
+struct Fitting {
+    grip: Option<SurfaceGrip>,
 }
 
 /// Поправка рамки открытого предмета. В документ она не попадает: это место, откуда искать.
@@ -82,6 +104,8 @@ pub struct TrackTool {
     open: Option<ObjectId>,
     /// Рамку открытого предмета поправляют.
     fixing: Option<Fixing>,
+    /// Показывают, где его поверхность. С поправкой рамки одновременно не бывает.
+    fitting: Option<Fitting>,
     pub searches: Vec<Search>,
     pub network: NetworkView,
 }
@@ -99,6 +123,7 @@ impl TrackTool {
         self.subject = Some(subject);
         self.corner = None;
         self.fixing = None;
+        self.fitting = None;
     }
 
     /// Убирает инструмент с кадра. Идущие поиски продолжаются.
@@ -137,11 +162,13 @@ impl TrackTool {
     pub const fn open(&mut self, object: ObjectId) {
         self.open = Some(object);
         self.fixing = None;
+        self.fitting = None;
     }
 
     pub const fn close_object(&mut self) {
         self.open = None;
         self.fixing = None;
+        self.fitting = None;
     }
 
     /// Открывает предмет и даёт поправить его рамку.
@@ -164,6 +191,37 @@ impl TrackTool {
             Some(_) => self.open,
             None => None,
         }
+    }
+
+    /// Открывает предмет и даёт поставить углы его поверхности.
+    pub fn fit(&mut self, object: ObjectId) {
+        if self.fitted_object() != Some(object) {
+            self.close();
+            self.open(object);
+            self.fitting = Some(Fitting::default());
+        }
+    }
+
+    pub const fn stop_fitting(&mut self) {
+        self.fitting = None;
+    }
+
+    /// Предмет, чью поверхность показывают.
+    pub const fn fitted_object(&self) -> Option<ObjectId> {
+        match &self.fitting {
+            Some(_) => self.open,
+            None => None,
+        }
+    }
+
+    pub const fn hold_surface(&mut self, grip: Option<SurfaceGrip>) {
+        if let Some(fitting) = &mut self.fitting {
+            fitting.grip = grip;
+        }
+    }
+
+    pub fn held_surface(&self) -> Option<SurfaceGrip> {
+        self.fitting.as_ref()?.grip
     }
 
     pub fn move_box(&mut self, at: Time, pose: Pose) {
@@ -231,6 +289,38 @@ mod tests {
         tool.draw(TrackFor::Clip(ClipId::from_value(1)));
         assert_eq!(tool.fixed_object(), None);
         assert_eq!(tool.open_object(), Some(object));
+    }
+
+    #[test]
+    fn one_hand_works_on_the_object_at_a_time() {
+        let mut tool = TrackTool::default();
+        let object = ObjectId::from_value(3);
+        tool.fix(object);
+        tool.fit(object);
+        assert_eq!(
+            (tool.fixed_object(), tool.fitted_object()),
+            (None, Some(object))
+        );
+        let grip = SurfaceGrip {
+            part: SurfacePart::Whole,
+            from: MaskVector::ZERO,
+            corners: Corners([MaskVector::ZERO; 4]),
+        };
+        tool.hold_surface(Some(grip));
+        tool.fit(object);
+        assert_eq!(
+            tool.held_surface(),
+            Some(grip),
+            "та же просьба ничего не сбрасывает"
+        );
+        tool.fix(object);
+        assert_eq!((tool.fitted_object(), tool.held_surface()), (None, None));
+        tool.fit(object);
+        tool.stop_fitting();
+        assert_eq!(
+            (tool.fitted_object(), tool.open_object()),
+            (None, Some(object))
+        );
     }
 
     #[test]

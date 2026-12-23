@@ -51,6 +51,8 @@ lettering = { path = "crates/lettering" }
 media-engine = { path = "crates/media-engine" }
 # Каталог нейросетей и их скачивание.
 model-store = { path = "crates/model-store" }
+# Плоскость в перспективе: титр лежит на поверхности предмета.
+projection = { path = "crates/projection" }
 
 [dev-dependencies]
 # Проверки с настоящей видеокартой и настоящими файлами.
@@ -61,7 +63,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural"]
+members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/projection"]
 resolver = "2"
 
 [workspace.package]

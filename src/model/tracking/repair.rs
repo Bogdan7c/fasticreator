@@ -3,10 +3,11 @@
 //! Положения всегда отсчитываются от самой первой рамки предмета. Рамка, поправленная позже, —
 //! это только место, с которого ищут заново, поэтому привязанное от починки не прыгает.
 use super::{
-    MotionPath, PathPoint, Pose, Trust, WhenHidden,
-    path::{BLINK, NOWHERE},
+    Corners, MotionPath, Outline, PathPoint, Pose, Trust, WhenHidden,
+    path::{BLINK, Blend, NOWHERE},
 };
 use crate::model::time::{Time, TimeSpan};
+use projection::Projection;
 
 /// Кусок пути вокруг одного кадра.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,15 +26,66 @@ pub struct Patch<'a> {
     pub found: &'a MotionPath,
     /// Где поправленная рамка относительно первой.
     pub start: Pose,
-    /// Ширина предмета на первой рамке: ею меряется, сошлись ли старый путь с новым.
-    pub width: f32,
+    /// Первая рамка: её шириной меряется, сошлись ли старый путь с новым.
+    pub outline: &'a Outline,
 }
 
 /// Насколько старый путь отличается от нового на общем кадре.
 #[derive(Clone, Copy)]
 struct Seam {
     at: Time,
-    shift: Pose,
+    shift: Shift,
+}
+
+/// Поправка места и углов поверхности.
+#[derive(Clone, Copy)]
+struct Shift {
+    pose: Pose,
+    corners: Corners,
+}
+
+impl Shift {
+    const NONE: Self = Self {
+        pose: NOWHERE,
+        corners: Corners::ZERO,
+    };
+
+    fn toward(&self, other: &Self, share: f32) -> Self {
+        Self {
+            pose: self.pose.toward(&other.pose, share),
+            corners: self.corners.toward(&other.corners, share),
+        }
+    }
+
+    /// Поправленная точка. Если углы после поправки перекрутились, наклон остаётся найденным.
+    fn applied(&self, point: PathPoint) -> PathPoint {
+        let corners = point.surface.plus(self.corners);
+        PathPoint {
+            pose: point.pose.shifted(&self.pose),
+            surface: corners.sound().unwrap_or(point.surface),
+            ..point
+        }
+    }
+}
+
+impl Patch<'_> {
+    /// Найденная точка, отсчитанная от первой рамки предмета, а не от поправленной.
+    ///
+    /// `tilt` — углы первой рамки на поправленном кадре. Рамку рукой ставят прямо, а предмет в
+    /// этот момент мог быть наклонён: новый наклон прибавляется к известному.
+    fn counted(&self, point: &PathPoint, tilt: Corners) -> PathPoint {
+        let placed = self.outline.corners_at(&self.start);
+        let moved = Projection::between(&placed.into(), &point.surface.into());
+        let corners = moved.and_then(|moved| moved.apply_quad(&tilt.into()));
+        PathPoint {
+            pose: point.pose.counted_from(&self.start),
+            surface: corners
+                .map(Corners::from)
+                .and_then(Corners::sound)
+                .unwrap_or(point.surface),
+            ..*point
+        }
+    }
 }
 
 impl MotionPath {
@@ -123,17 +175,21 @@ impl MotionPath {
         let place = |at: Time| match (before, next) {
             (Some(before), Some(next)) => {
                 let share = share_between(before.from, next.from, at);
-                Some(before.pose.toward(&next.pose, share))
+                let pose = before.pose.toward(&next.pose, share);
+                Some((pose, before.surface.toward(&next.surface, share)))
             }
-            (Some(only), None) | (None, Some(only)) => Some(only.pose),
+            (Some(only), None) | (None, Some(only)) => Some((only.pose, only.surface)),
             (None, None) => None,
         };
         let glided = points.iter().map(|point| {
             if !contains(span, point.from) {
                 return Some(*point);
             }
+            let (pose, surface) = place(point.from)?;
             Some(PathPoint {
-                pose: place(point.from)?,
+                pose,
+                surface,
+                is_surface_sure: true,
                 trust: Trust::Sure,
                 ..*point
             })
@@ -160,12 +216,15 @@ impl MotionPath {
     ///
     /// Рамку поправили рукой, и на пару точек она мимо. Чтобы привязанное не дёрнулось на стыке,
     /// новый кусок подвигается к старому пути там, где оба уверены и говорят об одном месте.
-    pub fn mended(&self, patch: Patch<'_>) -> Option<Self> {
+    ///
+    /// `drawn_at` — кадр файла, на котором рамку поправили.
+    pub fn mended(&self, patch: Patch<'_>, drawn_at: Time) -> Option<Self> {
+        let tilt = self.tilt_at(drawn_at, &patch);
         let found = patch.found.points();
         let known = self.points();
         let (first, last) = (found[0].from, found[found.len() - 1].from);
         let (before, next) = self.around(patch.span);
-        let seam = |index: Option<usize>| self.seam(index?, &patch);
+        let seam = |index: Option<usize>| self.seam(index?, &patch, tilt);
         let seams = (seam(before), seam(next));
         let is_kept = |point: &&PathPoint| {
             !contains(patch.span, point.from) || point.from < first || last < point.from
@@ -174,33 +233,48 @@ impl MotionPath {
         let fresh = found
             .iter()
             .filter(|point| contains(patch.span, point.from))
-            .map(|point| PathPoint {
-                pose: point
-                    .pose
-                    .counted_from(&patch.start)
-                    .shifted(&shift_at(seams, point.from)),
-                ..*point
-            });
+            .map(|point| shift_at(seams, point.from).applied(patch.counted(point, tilt)));
         points.extend(fresh);
         points.sort_by_key(|point| point.from);
         Self::new(points)
     }
 
-    fn seam(&self, index: usize, patch: &Patch<'_>) -> Option<Seam> {
+    /// Углы первой рамки там, куда её поставили. Наклон берётся из прежнего пути, если он там был
+    /// подтверждён.
+    fn tilt_at(&self, drawn_at: Time, patch: &Patch<'_>) -> Corners {
+        let placed = patch.outline.corners_at(&patch.start);
+        if self.trust_at(drawn_at).is_none() || !self.is_surface_sure_at(drawn_at) {
+            return placed;
+        }
+        let known = self.shown_surface(drawn_at, 0.0, WhenHidden::Continue);
+        let was = patch.outline.corners_at(&self.pose_at(drawn_at));
+        let moved = Projection::between(&was.into(), &placed.into());
+        moved
+            .and_then(|moved| moved.apply_quad(&known.into()))
+            .map(Corners::from)
+            .and_then(Corners::sound)
+            .unwrap_or(placed)
+    }
+
+    fn seam(&self, index: usize, patch: &Patch<'_>, tilt: Corners) -> Option<Seam> {
         let old = self.points()[index];
         let found = patch.found.points();
         let new = found
             .binary_search_by_key(&old.from, |point| point.from)
             .ok()
             .map(|index| found[index])?;
-        let pose = new.pose.counted_from(&patch.start);
-        let shift = Pose {
-            place: old.pose.place.minus(pose.place),
-            scale: old.pose.scale / pose.scale,
-            rotation: (old.pose.rotation - pose.rotation + 180.0).rem_euclid(360.0) - 180.0,
+        let counted = patch.counted(&new, tilt);
+        let pose = counted.pose;
+        let shift = Shift {
+            pose: Pose {
+                place: old.pose.place.minus(pose.place),
+                scale: old.pose.scale / pose.scale,
+                rotation: (old.pose.rotation - pose.rotation + 180.0).rem_euclid(360.0) - 180.0,
+            },
+            corners: old.surface.minus(counted.surface),
         };
-        let away = shift.place.x.hypot(shift.place.y);
-        let is_same_place = away < patch.width * old.pose.scale / 2.0;
+        let away = shift.pose.place.length();
+        let is_same_place = away < patch.outline.size.x * old.pose.scale / 2.0;
         let are_sure = old.trust == Trust::Sure && new.trust == Trust::Sure;
         (are_sure && is_same_place).then_some(Seam {
             at: old.from,
@@ -210,14 +284,14 @@ impl MotionPath {
 }
 
 /// Поправка между стыками меняется плавно, а с одной стороны остаётся постоянной.
-fn shift_at(seams: (Option<Seam>, Option<Seam>), at: Time) -> Pose {
+fn shift_at(seams: (Option<Seam>, Option<Seam>), at: Time) -> Shift {
     match seams {
         (Some(before), Some(after)) => {
             let share = share_between(before.at, after.at, at);
             before.shift.toward(&after.shift, share)
         }
         (Some(only), None) | (None, Some(only)) => only.shift,
-        (None, None) => NOWHERE,
+        (None, None) => Shift::NONE,
     }
 }
 
@@ -256,11 +330,9 @@ impl Pose {
 
 #[cfg(test)]
 mod tests {
-    use super::super::scene::{HIDDEN, path, pose, seconds};
+    use super::super::scene::{HIDDEN, OUTLINE, path, pose, seconds};
     use super::*;
     use crate::model::mask::MaskVector;
-
-    const WIDTH: f32 = 0.1;
 
     fn span(start: f64, end: f64) -> TimeSpan {
         TimeSpan::new(seconds(start), seconds(end))
@@ -274,13 +346,16 @@ mod tests {
         let points = points.filter(|at| contains(watched, seconds(*at)));
         let points = points.map(|at| {
             let known = pose(at);
+            let away = MaskVector::new(slip, 0.0);
             PathPoint {
                 from: seconds(at),
                 pose: Pose {
-                    place: known.place.plus(MaskVector::new(slip, 0.0)),
+                    place: known.place.plus(away),
                     scale: known.scale / start.scale,
                     rotation: known.rotation - start.rotation,
                 },
+                surface: OUTLINE.corners_at(&known).map(|it| it.plus(away)),
+                is_surface_sure: true,
                 trust: Trust::Sure,
             }
         });
@@ -298,9 +373,9 @@ mod tests {
             span: stretch.span,
             found: &found,
             start,
-            width: WIDTH,
+            outline: &OUTLINE,
         };
-        old.mended(patch).unwrap()
+        old.mended(patch, seconds(at)).unwrap()
     }
 
     /// Ошибка на кадре, который виден в момент `at`.
@@ -311,6 +386,17 @@ mod tests {
         away.x.hypot(away.y)
             + (shown.scale - known.scale).abs()
             + (shown.rotation - known.rotation).abs()
+            + corner_miss(path, at)
+    }
+
+    /// Насколько углы поверхности разошлись с углами рамки: этот предмет камере не наклоняется.
+    fn corner_miss(path: &MotionPath, at: f64) -> f32 {
+        let shown = path.shown_surface(seconds(at), 0.0, WhenHidden::Continue);
+        let away = shown.minus(OUTLINE.corners_at(&pose(at)));
+        away.0
+            .map(MaskVector::length)
+            .into_iter()
+            .fold(0.0, f32::max)
     }
 
     #[test]
@@ -342,6 +428,8 @@ mod tests {
         let mut points = path().points().to_vec();
         for point in &mut points[180..] {
             point.pose.place.x += 0.02;
+            let away = MaskVector::new(0.02, 0.0);
+            point.surface = point.surface.map(|corner| corner.plus(away));
         }
         let old = MotionPath::new(points).unwrap();
         let mended = mend(&old, 6.0, span(0.0, 10.0), 0.0);
@@ -371,9 +459,9 @@ mod tests {
             span: stretch.span,
             found: &found,
             start,
-            width: WIDTH,
+            outline: &OUTLINE,
         };
-        let mended = old.mended(patch).unwrap();
+        let mended = old.mended(patch, seconds(4.5)).unwrap();
         assert_eq!(mended.points().len(), old.points().len());
         assert_eq!(mended.trust_at(seconds(4.5)), Some(Trust::Sure));
         assert_eq!(mended.trust_at(seconds(4.9)), Some(Trust::Hidden));
@@ -384,6 +472,8 @@ mod tests {
         let mut points = path().points().to_vec();
         for point in &mut points[150..] {
             point.pose.place.x += 0.4;
+            let away = MaskVector::new(0.4, 0.0);
+            point.surface = point.surface.map(|corner| corner.plus(away));
         }
         let old = MotionPath::new(points).unwrap();
         let mended = mend(&old, 4.5, span(0.0, 10.0), 0.0);

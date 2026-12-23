@@ -2,8 +2,8 @@
 use super::{
     TrackRequest,
     rows::{
-        Edits, Home, NumberRowSpec, RIGHT_MARGIN, TypedRange, combo_row, label_column, number_row,
-        section_header,
+        Edits, Home, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, combo_row,
+        label_column, number_row, section_header,
     },
     selection_view::{InspectorSelection, PropertyValue},
     tracks::{TrackPanel, push, search_row},
@@ -18,6 +18,7 @@ use crate::{
         tracking::{Follow, USUAL_SMOOTHING, WhenHidden},
     },
     widgets::{
+        button::{ButtonLook, labelled_button},
         chrome::{SliderScale, toggle_switch_with},
         control::{Availability, Selection},
         menu::{menu_marked_row, menu_row, menu_separator},
@@ -29,6 +30,8 @@ use egui::{Align, Layout, Ui, Vec2};
 /// Дорожки ползунков начинаются чуть правее своей рамки: тумблер стоит с ними в ряд.
 const SWITCH_INSET: f32 = 6.0;
 const NOTHING: &str = "Nothing";
+const TAKEN_BY_SURFACE: &str = "Surface already follows position, size and rotation";
+const CORNERS_HINT: &str = "Show where the flat surface is, so the title lies along it";
 
 /// Привязка одного титра, клипа или маски.
 #[derive(Clone, Copy)]
@@ -89,21 +92,29 @@ impl FollowSubject<'_> {
             return;
         };
         let mut wanted = *follow;
+        // Поверхность ведёт и место, и размер, и поворот сразу: по отдельности их не выбрать.
+        let parts = if follow.surface {
+            Availability::disabled(TAKEN_BY_SURFACE)
+        } else {
+            availability
+        };
         for (label, is_on) in [
             ("Position", &mut wanted.position),
             ("Size", &mut wanted.size),
             ("Rotation", &mut wanted.rotation),
         ] {
-            // Такие же подписи есть у ручек самого клипа.
-            let name = format!("Follow {}", label.to_lowercase());
-            ui.horizontal(|row| {
-                label_column(row, label, config);
-                row.add_space(SWITCH_INSET);
-                let state = Selection::of(*is_on);
-                if toggle_switch_with(row, state, &name, availability, config).clicked() {
-                    *is_on = !*is_on;
-                }
-            });
+            if switch_row(ui, config, label, *is_on || follow.surface, parts) {
+                *is_on = !*is_on;
+            }
+        }
+        // Маска остаётся плоской: у её ручек перспективы нет.
+        if matches!(self.follower, Follower::Clip(_)) {
+            if switch_row(ui, config, "Surface", follow.surface, availability) {
+                wanted.surface = !follow.surface;
+            }
+            if follow.surface {
+                corners_row(ui, config, panel, follow.object, availability, edits);
+            }
         }
         let smooth = number_row(
             ui,
@@ -178,6 +189,7 @@ impl FollowSubject<'_> {
         let follow = self.follow.map_or(fresh, |known| Follow {
             object: fresh.object,
             home: fresh.home,
+            home_corners: fresh.home_corners,
             ..*known
         });
         self.set(Some(follow), playhead, edits);
@@ -205,6 +217,54 @@ impl FollowSubject<'_> {
             }
         }
     }
+}
+
+/// Выключатель одного свойства. `true` — его переключили.
+fn switch_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    label: &str,
+    is_on: bool,
+    availability: Availability,
+) -> bool {
+    // Такие же подписи есть у ручек самого клипа.
+    let name = format!("Follow {}", label.to_lowercase());
+    let row = ui.horizontal(|row| {
+        label_column(row, label, config);
+        row.add_space(SWITCH_INSET);
+        let state = Selection::of(is_on);
+        toggle_switch_with(row, state, &name, availability, config).clicked()
+    });
+    row.inner
+}
+
+/// Где у предмета плоская поверхность: углы ставят прямо на картинке.
+fn corners_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    panel: TrackPanel<'_>,
+    object: ObjectId,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let is_fitting = panel.tool.fitted_object() == Some(object);
+    let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        label_column(row, "Corners", config);
+        row.add_space(SWITCH_INSET);
+        let known = panel.document.tracked_objects().get(object);
+        let is_fitted = known.is_some_and(|object| object.surface().is_some());
+        let label = if is_fitted {
+            "Adjust…"
+        } else {
+            "Fit to surface…"
+        };
+        let look = ButtonLook::Raised;
+        let button = labelled_button(row, None, label, look, availability, config);
+        if button.on_hover_text(CORNERS_HINT).clicked() && !is_fitting {
+            edits.track = Some(TrackRequest::Fit(object));
+        }
+    });
 }
 
 fn when_hidden_row(

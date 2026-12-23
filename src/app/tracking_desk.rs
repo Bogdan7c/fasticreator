@@ -63,9 +63,17 @@ impl Job {
         }
     }
 
+    /// Где и какую рамку ищут.
+    const fn place(&self) -> &TrackPlace {
+        match &self.purpose {
+            Purpose::New(object) => &object.place,
+            Purpose::Repair { repair, .. } => &repair.place,
+        }
+    }
+
     /// Как поиск видят панели.
     fn shown(&self, progress: &TrackingProgress, document: &Project) -> Search {
-        let found = path_of(progress);
+        let found = path_of(progress, &self.place().outline);
         let (subject, place, path, outline, repairs) = match &self.purpose {
             Purpose::New(object) => {
                 let outline = object.place.outline;
@@ -145,6 +153,10 @@ impl EditorApp {
             TrackRequest::Draw(subject) => self.start_box(subject),
             TrackRequest::Open(object) => self.state.track_tool.open(object),
             TrackRequest::Fix(object) => self.fix_box_of(object),
+            TrackRequest::Fit(object) => {
+                self.clear_frame_for_tracking();
+                self.state.track_tool.fit(object);
+            }
             TrackRequest::Repair(way) => self.repair_track(way),
             TrackRequest::Close => self.state.track_tool.close_object(),
             TrackRequest::Cancel(number) => {
@@ -185,7 +197,7 @@ impl EditorApp {
             clips.retain(|clip| clip.id() == subject.clip());
             clips
         });
-        let fixed = tool.fixed_object();
+        let fixed = tool.fixed_object().or(tool.fitted_object());
         let source =
             fixed.and_then(|object| Some(document.tracked_objects().get(object)?.source()));
         let clips = document.tracks().iter().flat_map(|track| track.clips());
@@ -197,13 +209,21 @@ impl EditorApp {
         (!masked.is_empty()).then_some(LivePreview::Unmasked(masked))
     }
 
-    /// Escape убирает рамку, которую ещё не дорисовали или поправляют.
+    /// Escape убирает рамку, которую ещё не дорисовали или поправляют, и углы поверхности.
     pub(super) fn follow_track_keys(&mut self, ui: &egui::Ui) {
         let escape = || ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         let tool = &self.state.track_tool;
-        if (tool.is_drawing() || tool.fixed_object().is_some()) && escape() {
+        let is_held = tool.held_surface().is_some();
+        let is_busy =
+            tool.is_drawing() || tool.fixed_object().is_some() || tool.fitted_object().is_some();
+        if is_busy && escape() {
             self.state.track_tool.close();
             self.state.track_tool.stop_fixing();
+            self.state.track_tool.stop_fitting();
+            if is_held {
+                // Угол ещё в руке: он возвращается туда, откуда его взяли.
+                self.apply_actions(vec![EditorAction::CancelGesture]);
+            }
         }
     }
 
@@ -305,7 +325,7 @@ impl EditorApp {
             self.state.notify(notices::engine_error_text(error));
             return;
         }
-        let Some(path) = path_of(progress) else {
+        let Some(path) = path_of(progress, &job.place().outline) else {
             self.state
                 .notify(notices::engine_error_text(&NOTHING_FOUND));
             return;
@@ -330,6 +350,7 @@ impl EditorApp {
             source: job.place.source,
             drawn_at: job.place.drawn_at,
             outline: job.place.outline,
+            surface: None,
             path,
         });
         let at = job.at;
@@ -381,3 +402,7 @@ fn exists(document: &Project, follower: Follower) -> bool {
 #[cfg(test)]
 #[path = "tracking_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "surface_tests.rs"]
+mod surface_tests;

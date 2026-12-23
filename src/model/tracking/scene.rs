@@ -38,14 +38,24 @@ pub(crate) fn pose(at: f64) -> Pose {
     }
 }
 
+/// Рамка предмета в первом кадре.
+pub(crate) const OUTLINE: Outline = Outline {
+    center: MaskVector::new(-0.2, 0.0),
+    size: MaskVector::new(0.1, 0.05),
+    rotation: 0.0,
+};
+
 /// Двадцать секунд по тридцать кадров. Спрятанный предмет трекер потерял и стоит на месте.
 pub(crate) fn path() -> MotionPath {
     let points = (0..600).map(|frame| {
         let at = f64::from(frame) / 30.0;
         let is_hidden = HIDDEN.contains(&at);
+        let pose = pose(if is_hidden { HIDDEN.start } else { at });
         PathPoint {
             from: seconds(at),
-            pose: pose(if is_hidden { HIDDEN.start } else { at }),
+            pose,
+            surface: OUTLINE.corners_at(&pose),
+            is_surface_sure: true,
             trust: if is_hidden {
                 Trust::Hidden
             } else {
@@ -56,16 +66,20 @@ pub(crate) fn path() -> MotionPath {
     MotionPath::new(points.collect()).unwrap()
 }
 
+/// Углы, которые видны, когда предмет в момент `at` отворачивается от камеры правым краем.
+pub(crate) fn tilted_corners(at: f64) -> Corners {
+    let [a, b, c, d] = OUTLINE.corners_at(&pose(at)).0;
+    let away = 0.02 * at as f32;
+    Corners([a, b.toward(c, away), c.toward(b, away), d])
+}
+
 pub(crate) fn object_spec(source: MediaId) -> ObjectSpec {
     ObjectSpec {
         name: "Car".to_owned(),
         source,
         drawn_at: Time::ZERO,
-        outline: Outline {
-            center: pose(0.0).place,
-            size: MaskVector::new(0.1, 0.05),
-            rotation: 0.0,
-        },
+        outline: OUTLINE,
+        surface: None,
         path: path(),
     }
 }
@@ -107,6 +121,21 @@ impl Scene {
             title,
             object,
         }
+    }
+
+    /// Тот же предмет, но он ещё и отворачивается от камеры.
+    pub(crate) fn tilting() -> Self {
+        let mut scene = Self::new();
+        let mut points = path().points().to_vec();
+        for (frame, point) in points.iter_mut().enumerate() {
+            point.surface = tilted_corners(frame as f64 / 30.0);
+        }
+        let mend = TrackingEdit::Mend {
+            object: scene.object,
+            path: MotionPath::new(points).unwrap(),
+        };
+        scene.project.edit_tracking(mend).unwrap();
+        scene
     }
 
     /// Привязывает титр к предмету в момент `at`.

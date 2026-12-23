@@ -5,6 +5,7 @@
 //! | `motion` | Одно движение на все точки; арифметика без видеокарты |
 //! | `eye` | Приметные точки и их поиск на видеокарте |
 //! | `follower` | Память о виде предмета, доверие к ответу, поиск после потери |
+//! | `surface` | Наклон предмета к камере: где на экране углы его рамки |
 //! | `guide` | Когда спросить нейросеть и что её ответ значит |
 //! | `worker` | Работа в фоне, прогресс и отмена |
 //!
@@ -16,6 +17,9 @@ mod guide;
 #[cfg(test)]
 mod guide_tests;
 mod motion;
+mod surface;
+#[cfg(test)]
+mod surface_video_tests;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -36,6 +40,7 @@ use gpu::Gpu;
 use guide::{Guide, HireScout};
 use motion::Motion;
 use neural::Neural;
+use projection::Quad;
 use std::path::PathBuf;
 
 /// Крупнее кадр не разбираем: точность уже меньше десятой доли пикселя.
@@ -69,6 +74,11 @@ pub struct Sighting {
     pub scale: f64,
     /// На сколько он повёрнут относительно рамки заказа.
     pub rotation_degrees: f64,
+    /// Углы рамки заказа на поверхности предмета. У неплоского предмета и там, где точек не
+    /// хватает, они едут как целое вместе с местом, размером и поворотом.
+    pub surface: Quad,
+    /// Подтверждён ли наклон. `false` — предмет не плоский, повернулся ребром или смазан.
+    pub is_surface_sure: bool,
     pub trust: Trust,
 }
 
@@ -114,10 +124,13 @@ impl Ruler {
     }
 
     fn sighting(&self, from: MediaTime, home: &Area, position: Position) -> Sighting {
-        let center = position.motion.apply(home.center);
+        let share =
+            |place: [f64; 2]| [0, 1].map(|axis| (place[axis] - self.middle[axis]) / self.width);
         Sighting {
             from,
-            center: [0, 1].map(|axis| (center[axis] - self.middle[axis]) / self.width),
+            center: share(position.motion.apply(home.center)),
+            surface: position.surface.map(share),
+            is_surface_sure: position.is_surface_sure,
             scale: position.motion.scale(),
             rotation_degrees: position.motion.rotation_degrees(),
             trust: position.trust,
@@ -193,6 +206,8 @@ fn track_one_way(
     if direction == StudyDirection::Later {
         let still = Position {
             motion: Motion::STILL,
+            surface: home.corners(),
+            is_surface_sure: true,
             trust: Trust::Sure,
         };
         if !report(ruler.sighting(first.from, &home, still)) {

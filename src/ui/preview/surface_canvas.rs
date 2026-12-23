@@ -1,0 +1,234 @@
+//! Углы плоской поверхности предмета. Трекер знает, как она поворачивалась, но не знает, под каким
+//! углом она стояла сначала: это показывает человек, ставя углы на картинку.
+use super::{
+    canvas::{CROP_BUTTON_WIDTH, CanvasPlacement, HANDLE_SIZE, overlay_button},
+    hint,
+    track_canvas::Brush,
+};
+use crate::{
+    editor::{EditorAction, EditorCommand},
+    model::{
+        ids::ObjectId,
+        mask::MaskVector,
+        project::{ObjectOnClip, TrackingEdit},
+        time::Time,
+        tracking::{Corners, projected},
+    },
+    state::{
+        UiState,
+        track_tool::{SurfaceGrip, SurfacePart},
+    },
+};
+use egui::{CursorIcon, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
+use projection::{Projection, Quad};
+
+const HINT: &str = "Drag the corners onto the flat surface";
+const BUTTON_GAP: f32 = 6.0;
+/// На сколько клеток делит поверхность сетка: по ней видно, верно ли угадан наклон.
+const GRID: usize = 4;
+/// На поверхности с такой короткой стороной, в точках экрана, сетка закрыла бы всю картинку.
+const SMALLEST_FOR_GRID: f32 = 60.0;
+
+/// Предмет, чью поверхность показывают, на экране.
+pub(super) struct ShownSurface<'a> {
+    pub(super) object: ObjectId,
+    /// Углы, которые уже ставили.
+    pub(super) fitted: Option<Corners>,
+    pub(super) shown: &'a ObjectOnClip<'a>,
+    pub(super) at: Time,
+}
+
+impl ShownSurface<'_> {
+    fn corners(&self) -> Option<Corners> {
+        self.shown.surface_at(self.at, self.fitted)
+    }
+
+    fn edit(&self, corners: Option<Corners>) -> EditorAction {
+        let object = self.object;
+        let edit = TrackingEdit::Surface { object, corners };
+        EditorAction::Command(EditorCommand::EditTracking(edit))
+    }
+}
+
+/// `surface` — `None`, если на этом кадре предмета не видно.
+pub(super) fn show(
+    ui: &mut Ui,
+    placement: &CanvasPlacement,
+    brush: &Brush<'_>,
+    state: &mut UiState,
+    surface: Option<&ShownSurface<'_>>,
+) -> Vec<EditorAction> {
+    let mut actions = Vec::new();
+    let controls = placement.controls;
+    let done = controls.with_min_x(controls.right() - CROP_BUTTON_WIDTH);
+    if overlay_button(
+        ui,
+        done,
+        "Done",
+        "Finish fitting corners",
+        true,
+        brush.config,
+    )
+    .clicked()
+    {
+        release(state, &mut actions);
+        state.track_tool.stop_fitting();
+        return actions;
+    }
+    let Some(surface) = surface else {
+        release(state, &mut actions);
+        return actions;
+    };
+    let reset = done.translate(Vec2::new(-(CROP_BUTTON_WIDTH + BUTTON_GAP), 0.0));
+    if surface.fitted.is_some()
+        && overlay_button(ui, reset, "Reset", "Reset corners", false, brush.config).clicked()
+    {
+        actions.push(surface.edit(None));
+        return actions;
+    }
+    let id = ui.make_persistent_id("preview_surface_corners");
+    let response = ui.interact(placement.stage, id, Sense::drag());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Corners of the surface"));
+    let Some(corners) = surface.corners() else {
+        return actions;
+    };
+    let on_screen = corners.0.map(|corner| brush.on_screen(corner));
+    if let Some(pointer) = response.hover_pos() {
+        match part_under(&on_screen, pointer) {
+            Some(SurfacePart::Corner(_)) => ui.set_cursor_icon(CursorIcon::Crosshair),
+            Some(SurfacePart::Whole) => ui.set_cursor_icon(CursorIcon::Move),
+            None => {}
+        }
+    }
+    let (is_pressed, is_down) = ui.input(|input| {
+        let pointer = &input.pointer;
+        (pointer.primary_pressed(), pointer.primary_down())
+    });
+    let pointer = response.interact_pointer_pos();
+    if is_pressed
+        && response.is_pointer_button_down_on()
+        && let Some(pointer) = pointer
+        && let Some(part) = part_under(&on_screen, pointer)
+    {
+        actions.push(EditorAction::BeginGesture);
+        state.track_tool.hold_surface(Some(SurfaceGrip {
+            part,
+            from: brush.in_project(pointer),
+            corners,
+        }));
+    }
+    let mut seen = corners;
+    if let (Some(grip), Some(pointer)) = (state.track_tool.held_surface(), pointer) {
+        let moved = dragged(&grip, brush.in_project(pointer));
+        // Через вогнутые и перекрученные углы рука проходит: поверхность ждёт на последнем верном.
+        if moved != corners
+            && let Some(first) = surface.shown.surface_from_frame(surface.at, moved)
+        {
+            actions.push(surface.edit(Some(first)));
+            seen = moved;
+        }
+    }
+    if !is_down {
+        release(state, &mut actions);
+    }
+    paint(brush, seen);
+    if surface.fitted.is_none() {
+        hint::paint(&brush.painter, placement.stage, HINT, brush.config);
+    }
+    actions
+}
+
+/// Одно движение руки — одна запись истории.
+pub(super) fn release(state: &mut UiState, actions: &mut Vec<EditorAction>) {
+    if state.track_tool.held_surface().is_some() {
+        state.track_tool.hold_surface(None);
+        actions.push(EditorAction::CommitGesture);
+    }
+}
+
+fn dragged(grip: &SurfaceGrip, pointer: MaskVector) -> Corners {
+    let moved = pointer.minus(grip.from);
+    match grip.part {
+        SurfacePart::Whole => grip.corners.map(|corner| corner.plus(moved)),
+        SurfacePart::Corner(taken) => {
+            let mut corners = grip.corners;
+            corners.0[taken] = corners.0[taken].plus(moved);
+            corners
+        }
+    }
+}
+
+/// Какую часть поверхности берут. Ближний угол важнее середины.
+fn part_under(corners: &[Pos2; 4], pointer: Pos2) -> Option<SurfacePart> {
+    let is_near = |index: &usize| {
+        Rect::from_center_size(corners[*index], Vec2::splat(HANDLE_SIZE)).contains(pointer)
+    };
+    if let Some(corner) = (0..corners.len()).find(is_near) {
+        return Some(SurfacePart::Corner(corner));
+    }
+    // Углы идут по часовой стрелке: точка внутри лежит справа от каждой стороны.
+    let is_inside = (0..corners.len()).all(|index| {
+        let (start, end) = (corners[index], corners[(index + 1) % corners.len()]);
+        let (edge, away) = (end - start, pointer - start);
+        edge.x * away.y - edge.y * away.x >= 0.0
+    });
+    is_inside.then_some(SurfacePart::Whole)
+}
+
+fn paint(brush: &Brush<'_>, corners: Corners) {
+    let on_screen = corners.0.map(|corner| brush.on_screen(corner));
+    let sides = (0..on_screen.len()).map(|index| {
+        let next = on_screen[(index + 1) % on_screen.len()];
+        on_screen[index].distance(next)
+    });
+    let is_roomy = sides.fold(f32::INFINITY, f32::min) >= SMALLEST_FOR_GRID;
+    let square = Quad::upright([0.5, 0.5], [1.0, 1.0]);
+    let lying = Projection::between(&square, &corners.into());
+    if let Some(lying) = lying.filter(|_| is_roomy) {
+        for line in 1..GRID {
+            let share = line as f32 / GRID as f32;
+            let ends = [
+                [MaskVector::new(share, 0.0), MaskVector::new(share, 1.0)],
+                [MaskVector::new(0.0, share), MaskVector::new(1.0, share)],
+            ];
+            for [from, to] in ends {
+                if let (Some(from), Some(to)) = (projected(&lying, from), projected(&lying, to)) {
+                    brush.faint(brush.on_screen(from), brush.on_screen(to));
+                }
+            }
+        }
+    }
+    brush.outline(&on_screen);
+    for corner in on_screen {
+        brush.handle(corner);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surface_is_taken_by_its_corner_or_whole() {
+        let corners = [(0.0, 0.0), (100.0, 10.0), (90.0, 60.0), (5.0, 80.0)];
+        let on_screen = corners.map(|(x, y)| Pos2::new(x, y));
+        let under = |x, y| part_under(&on_screen, Pos2::new(x, y));
+        assert_eq!(under(97.0, 12.0), Some(SurfacePart::Corner(1)));
+        assert_eq!(under(50.0, 40.0), Some(SurfacePart::Whole));
+        assert_eq!(under(98.0, 60.0), None);
+
+        let corners = Corners(corners.map(|(x, y)| MaskVector::new(x, y)));
+        let from = MaskVector::new(5.0, 5.0);
+        let to = MaskVector::new(8.0, 1.0);
+        let grip = |part| SurfaceGrip {
+            part,
+            from,
+            corners,
+        };
+        let one = dragged(&grip(SurfacePart::Corner(2)), to);
+        assert_eq!(one.0[2], MaskVector::new(93.0, 56.0));
+        assert_eq!(one.0[1], corners.0[1]);
+        let whole = dragged(&grip(SurfacePart::Whole), to);
+        assert_eq!(whole.0[0], MaskVector::new(3.0, -4.0));
+    }
+}

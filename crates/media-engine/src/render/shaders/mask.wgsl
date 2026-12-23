@@ -12,17 +12,19 @@ const SUBTRACT = 1.0;
 const INTERSECT = 2.0;
 
 struct Params {
-    // Строки перевода uv картинки в координаты фигуры: середина в нуле, поворот снят.
+    // Строки перевода uv картинки в координаты фигуры: середина в нуле, поворот снят. Первые две
+    // умножены на глубину, третья — сама глубина: у картинки без наклона она всюду единица.
     to_shape_x: vec4f,
     to_shape_y: vec4f,
+    to_depth: vec4f,
     // Половина ширины, половина высоты, радиус углов, вид фигуры.
     shape: vec4f,
-    // Мягкость, расширение, сила, размер точки картинки в единицах фигуры.
+    // Мягкость, расширение, сила.
     edge: vec4f,
-    // Наоборот (0 или 1), действие с прежними масками (0 — сложение), число отрезков контура, размер точки грубой
-    // карты в единицах фигуры.
+    // Наоборот (0 или 1), действие с прежними масками (0 — сложение), число отрезков контура, во сколько раз
+    // точка грубой карты больше точки картинки.
     mode: vec4f,
-    // Насколько видна сама фигура; остальное не занято.
+    // Насколько видна сама фигура, ширина и высота картинки.
     presence: vec4f,
     // Отрезки контура: начало и конец.
     segments: array<vec4f, MAX_SEGMENTS>,
@@ -73,13 +75,30 @@ fn contour(point: vec2f) -> f32 {
 fn quick_contour(point: vec2f, uv: vec2f) -> f32 {
     let rough = look(field, uv).r;
     // Карта ошибается меньше чем на свою точку, поэтому дальше точки от края она надёжна.
-    if abs(rough) > params.mode.w { return rough; }
+    if abs(rough) > params.mode.w * pixel_size(uv) { return rough; }
     return contour(point);
+}
+
+// Глубина точки. За горизонтом наклонённой плоскости её картинки нет: там важно лишь не делить на ноль.
+fn shape_depth(uv: vec2f) -> f32 {
+    return max(dot(params.to_depth.xyz, vec3f(uv, 1.0)), 1e-6);
 }
 
 fn shape_point(uv: vec2f) -> vec2f {
     let place = vec3f(uv, 1.0);
-    return vec2f(dot(params.to_shape_x.xyz, place), dot(params.to_shape_y.xyz, place));
+    let point = vec2f(dot(params.to_shape_x.xyz, place), dot(params.to_shape_y.xyz, place));
+    return point / shape_depth(uv);
+}
+
+// Размер точки картинки в единицах фигуры. У наклонённой плоскости вдали он больше, чем вблизи.
+fn pixel_size(uv: vec2f) -> f32 {
+    let point = shape_point(uv);
+    let depth = shape_depth(uv);
+    let x = (params.to_shape_x.xy - point.x * params.to_depth.xy) / depth;
+    let y = (params.to_shape_y.xy - point.y * params.to_depth.xy) / depth;
+    let across = length(vec2f(x.x, y.x)) / params.presence.y;
+    let down = length(vec2f(x.y, y.y)) / params.presence.z;
+    return max(across, down);
 }
 
 @fragment
@@ -100,7 +119,7 @@ fn distance_to_edge(point: vec2f, uv: vec2f) -> f32 {
 fn inside(uv: vec2f) -> f32 {
     if params.shape.w == COLOR { return look(field, uv).r; }
     // Край не бывает резче точки картинки, иначе на нём видны ступеньки.
-    let softness = max(params.edge.x, params.edge.w);
+    let softness = max(params.edge.x, pixel_size(uv));
     let outside = (distance_to_edge(shape_point(uv), uv) - params.edge.y) / softness + 0.5;
     return 1.0 - smoothstep(0.0, 1.0, outside);
 }

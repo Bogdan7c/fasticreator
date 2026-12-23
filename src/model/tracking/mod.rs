@@ -5,6 +5,7 @@
 //! | `path` | Путь предмета по кадрам файла: пропуски, сглаживание |
 //! | `repair` | Какой кусок пути пересчитать и как вшить новый |
 //! | `follow` | Что привязанное перенимает у предмета |
+//! | `surface` | Поверхность предмета и как на неё ложится привязанное |
 //!
 //! Путь записан во времени файла и в долях его картинки. Клип с этим файлом можно резать,
 //! ускорять и двигать — путь останется верным. Где предмет сейчас в кадре проекта, отвечает
@@ -12,11 +13,13 @@
 mod follow;
 mod path;
 mod repair;
+mod surface;
 
 pub use follow::{Carry, Follow, USUAL_SMOOTHING, WhenHidden};
 pub use path::{MotionPath, PathPoint, Sight, Trust};
 
 pub use repair::{Patch, Stretch};
+pub use surface::{Corners, SurfaceSight, flattened, projected};
 
 pub(in crate::model) use path::{Absence, NOWHERE};
 
@@ -63,6 +66,9 @@ pub struct ObjectSpec {
     /// Кадр файла, на котором предмет обвели.
     pub drawn_at: Time,
     pub outline: Outline,
+    /// Углы плоской поверхности предмета в первом кадре, в долях картинки. `None` — человек их не
+    /// ставил, и поверхностью считается сама рамка.
+    pub surface: Option<Corners>,
     pub path: MotionPath,
 }
 
@@ -91,6 +97,10 @@ impl TrackedObject {
 
     pub const fn outline(&self) -> &Outline {
         &self.spec.outline
+    }
+
+    pub const fn surface(&self) -> Option<Corners> {
+        self.spec.surface
     }
 
     pub const fn path(&self) -> &MotionPath {

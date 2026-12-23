@@ -422,6 +422,7 @@ impl Mask {
             self.values = change.values(&self.values);
             if let Some(follow) = &mut self.follow {
                 follow.home = change.pose(&follow.home);
+                follow.home_corners = follow.home_corners.map(|corner| change.place(corner));
             }
         }
         self.settings = settings;

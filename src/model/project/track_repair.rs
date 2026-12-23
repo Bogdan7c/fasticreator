@@ -2,7 +2,6 @@
 use super::{ObjectOnClip, Project, TrackPlace};
 use crate::model::{
     ids::{ClipId, ObjectId},
-    mask::{MaskAnchor, MaskPlane},
     time::{Time, TimeSpan},
     tracking::{MotionPath, Outline, Patch, Pose, Stretch, Trust},
 };
@@ -78,24 +77,20 @@ impl Project {
     /// Путь предмета вместе с тем, что нашла починка. `None` — предмета уже нет.
     pub fn repaired_path(&self, repair: &TrackRepair, found: &MotionPath) -> Option<MotionPath> {
         let known = self.tracked_objects().get(repair.object)?;
-        known.path().mended(Patch {
+        let patch = Patch {
             span: repair.stretch.span,
             found,
             start: repair.start,
-            width: known.outline().size.x,
-        })
+            outline: known.outline(),
+        };
+        known.path().mended(patch, repair.place.drawn_at)
     }
 }
 
 impl ObjectOnClip<'_> {
     /// Положение из кадра проекта на картинке файла: обратное к [`Self::pose_at`].
     fn pose_on_picture(&self, at: Time, pose: &Pose) -> Pose {
-        let look = self.clip().shown_style_at(at, &self.sights);
-        let pose = MaskPlane::new(MaskAnchor::Clip, &look).pose_on(pose);
-        Pose {
-            place: pose.place.times(1.0 / self.picture_width),
-            ..pose
-        }
+        self.picture_at(at).pose_to_picture(pose)
     }
 }
 
@@ -107,7 +102,7 @@ mod tests {
         mask::MaskVector,
         tracking::{
             PathPoint,
-            scene::{HIDDEN, Scene, WIDTH, pose, seconds},
+            scene::{HIDDEN, OUTLINE, Scene, WIDTH, pose, seconds},
         },
     };
 
@@ -165,6 +160,8 @@ mod tests {
                     scale: pose(at).scale / pose(4.5).scale,
                     rotation: pose(at).rotation - pose(4.5).rotation,
                 },
+                surface: OUTLINE.corners_at(&pose(at)),
+                is_surface_sure: true,
                 trust: Trust::Sure,
             }
         });

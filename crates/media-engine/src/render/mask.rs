@@ -5,7 +5,7 @@
 use super::{
     color_mask,
     colour::Picture,
-    geometry::{Affine, MaskSpace},
+    geometry::{self, MaskSpace},
     passes::{MaskRequest, Passes, Shader},
 };
 use crate::{
@@ -27,7 +27,7 @@ const MAX_CURVE_STEPS: usize = 24;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Parameters {
-    to_shape: [[f32; 4]; 2],
+    to_shape: [[f32; 4]; 3],
     shape: [f32; 4],
     edge: [f32; 4],
     mode: [f32; 4],
@@ -212,7 +212,7 @@ fn parameters(mask: &Mask, space: &MaskSpace, size: PixelSize) -> Parameters {
         MaskAnchor::Clip => space.clip,
         MaskAnchor::Frame => space.frame,
     };
-    let to_shape = anchored.then(Affine::into_shape(mask.center, mask.rotation_degrees));
+    let to_shape = anchored.then(&geometry::into_shape(mask.center, mask.rotation_degrees));
     let mut segments = [[0.0; 4]; MAX_SEGMENTS];
     let mut count = 0;
     let half = |size: [f64; 2]| size.map(|side| (side / 2.0).max(0.01));
@@ -236,8 +236,7 @@ fn parameters(mask: &Mask, space: &MaskSpace, size: PixelSize) -> Parameters {
         }
         MaskShape::Color(_) => [0.0, 0.0, 0.0, 4.0],
     };
-    let pixel = to_shape.pixel_size(size);
-    let edge = [mask.feather.max(0.0), mask.expansion, mask.opacity, pixel];
+    let edge = [mask.feather.max(0.0), mask.expansion, mask.opacity, 0.0];
     let flag = |on: bool| if on { 1.0 } else { 0.0 };
     let operation = match mask.operation {
         MaskOperation::Add => 0.0,
@@ -245,16 +244,21 @@ fn parameters(mask: &Mask, space: &MaskSpace, size: PixelSize) -> Parameters {
         MaskOperation::Intersect => 2.0,
     };
     Parameters {
-        to_shape: to_shape.rows(),
+        to_shape: geometry::shader_rows(&to_shape),
         shape: shape.map(|number| number as f32),
         edge: edge.map(|number| number as f32),
         mode: [
             flag(mask.inverted),
             operation,
             count as f32,
-            (pixel * f64::from(FIELD_STEP)) as f32,
+            FIELD_STEP as f32,
         ],
-        presence: [mask.presence.clamp(0.0, 1.0) as f32, 0.0, 0.0, 0.0],
+        presence: [
+            mask.presence.clamp(0.0, 1.0) as f32,
+            size.width as f32,
+            size.height as f32,
+            0.0,
+        ],
         segments,
     }
 }

@@ -1,9 +1,12 @@
 //! Отслеженные предметы и привязки в файле проекта.
 use crate::{
     model::{
-        mask::{MaskOwner, MaskShape, MaskTemplate},
-        project::{MaskEdit, Project},
-        tracking::scene::{Scene, seconds},
+        mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
+        project::{MaskEdit, Project, TrackingEdit},
+        tracking::{
+            Corners,
+            scene::{OUTLINE, Scene, seconds},
+        },
     },
     project_file::{LoadError, read::decode, write::encode},
 };
@@ -19,8 +22,14 @@ fn read(file: &Value) -> Result<Project, LoadError> {
 
 #[test]
 fn objects_and_links_survive_the_file() {
-    let mut scene = Scene::new();
-    scene.follow_from(1.5, |follow| follow.size = true);
+    let mut scene = Scene::tilting();
+    scene.follow_from(1.5, |follow| (follow.size, follow.surface) = (true, true));
+    let [a, b, c, d] = OUTLINE.corners().0;
+    let edit = TrackingEdit::Surface {
+        object: scene.object,
+        corners: Some(Corners([a, b.plus(MaskVector::new(0.0, 0.01)), c, d])),
+    };
+    scene.project.edit_tracking(edit).unwrap();
     let follow = *scene.project.clip(scene.title).unwrap().follow().unwrap();
     let template = MaskTemplate::centered(MaskShape::Ellipse, (100.0, 100.0));
     let owner = MaskOwner::Clip;
@@ -48,6 +57,11 @@ fn broken_objects_are_named_and_lost_ones_let_go() {
     broken["project"]["objects"][0]["path"] = json!("0 0 0 1 0 s;oops");
     let name = "Car".to_owned();
     assert_eq!(read(&broken), Err(LoadError::BrokenTrackedObject { name }));
+    // Углы, которые не могут быть плоскостью, — такая же порча.
+    let mut crossed = whole.clone();
+    let corners = json!([0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0]);
+    crossed["project"]["objects"][0]["surface"] = corners;
+    assert!(read(&crossed).is_err());
     let mut lost = whole;
     lost["project"]["objects"] = json!([]);
     let project = read(&lost).unwrap();

@@ -5,7 +5,7 @@ use crate::model::{
     ids::{ClipId, MaskId, MediaId, ObjectId},
     keyframe::StyleParameter,
     time::Time,
-    tracking::{Follow, MotionPath, NOWHERE, ObjectSpec, TrackedObjects, WhenHidden},
+    tracking::{Corners, Follow, MotionPath, NOWHERE, ObjectSpec, TrackedObjects, WhenHidden},
 };
 
 /// Что привязывают к предмету.
@@ -37,6 +37,11 @@ pub enum TrackingEdit {
     Mend {
         object: ObjectId,
         path: MotionPath,
+    },
+    /// Углы плоской поверхности предмета в первом кадре. `None` — снова сама рамка.
+    Surface {
+        object: ObjectId,
+        corners: Option<Corners>,
     },
     Rename {
         object: ObjectId,
@@ -74,6 +79,12 @@ impl Project {
             }
             TrackingEdit::Mend { object, path } => {
                 self.change_object(object, |spec| spec.path = path)
+            }
+            TrackingEdit::Surface { object, corners } => {
+                if corners.is_some_and(|corners| corners.sound().is_none()) {
+                    return Err(ClipOpError::FollowRejected);
+                }
+                self.change_object(object, |spec| spec.surface = corners)
             }
             TrackingEdit::Rename { object, name } => self.rename_object(object, &name),
             TrackingEdit::Remove { object } => self.remove_tracked_object(object),
@@ -215,6 +226,10 @@ impl Project {
         let target = follow.and_then(|follow| self.objects.get(follow.object));
         // Клип, едущий за предметом на самом себе, — это уже стабилизация, а не привязка.
         let is_itself = target.is_some_and(|object| own_media == Some(object.source()));
+        let recounted = follow.and_then(|follow| {
+            let follower = Follower::Clip(clip);
+            self.counted_from_here(follower, follow, seen_at)
+        });
         let clip = self.editable_clip_mut(clip)?;
         if is_itself || (follow.is_some() && !clip.can_follow()) {
             return Err(ClipOpError::FollowRejected);
@@ -222,12 +237,18 @@ impl Project {
         if clip.follow == follow {
             return Ok(EditOutcome::Unchanged);
         }
-        // У другого предмета свой отсчёт: до него ручки тоже ставятся туда, где клип видят.
         let object = |follow: Option<Follow>| follow.map(|follow| follow.object);
-        if object(clip.follow) != object(follow) {
+        let lies = |follow: Option<Follow>| follow.map(|follow| follow.surface);
+        let is_same_object = object(clip.follow) == object(follow);
+        // У другого предмета свой отсчёт: до него ручки тоже ставятся туда, где клип видят. То же,
+        // когда клип кладут на поверхность или поднимают с неё: ручки начинают значить другое.
+        let is_laid_anew = is_same_object && lies(clip.follow) != lies(follow);
+        // Ключи описывают весь путь клипа, и одним кадром их не пересчитать: отсчёт остаётся.
+        let recounted = recounted.filter(|_| is_laid_anew && !clip.has_place_keys());
+        if !is_same_object || recounted.is_some() {
             clip.settle(seen_at, &sights);
         }
-        clip.follow = follow;
+        clip.follow = recounted.or(follow);
         Ok(EditOutcome::Changed)
     }
 
@@ -239,21 +260,29 @@ impl Project {
         object: ObjectId,
         at: Time,
     ) -> Option<Follow> {
-        // Настоящее место предмета, даже если его сейчас не видно.
-        const PLAIN: WhenHidden = WhenHidden::Continue;
+        let corners = self.objects.get(object)?.outline().corners();
+        let follow = match follower {
+            Follower::Clip(_) => Follow::beside(object, NOWHERE, corners),
+            Follower::Mask { .. } => Follow::covering(object, NOWHERE, corners),
+        };
+        self.counted_from_here(follower, follow, at)
+    }
+
+    /// Та же привязка, но с отсчётом от места предмета в момент `at`.
+    fn counted_from_here(&self, follower: Follower, follow: Follow, at: Time) -> Option<Follow> {
         // Примеряем привязку на копии документа: место предмета считает тот же код, что и на
         // экране, вместе со всеми правилами о том, какой клип его показывает.
         let mut trial = self.clone();
         let clip = follower.clip();
-        let mut follow = match follower {
-            Follower::Clip(_) => Follow::beside(object, NOWHERE),
-            Follower::Mask { .. } => Follow::covering(object, NOWHERE),
+        let plain = Follow {
+            // Настоящее место предмета, даже если его сейчас не видно.
+            when_hidden: WhenHidden::Continue,
+            ..follow
         };
-        follow.when_hidden = PLAIN;
         let target = trial.editable_clip_mut(clip).ok()?;
         match follower {
-            Follower::Clip(_) => target.follow = Some(follow),
-            Follower::Mask { mask, .. } => target.mask_mut(mask)?.set_follow(Some(follow)),
+            Follower::Clip(_) => target.follow = Some(plain),
+            Follower::Mask { mask, .. } => target.mask_mut(mask)?.set_follow(Some(plain)),
         }
         let sights = trial.sights_of(clip);
         let target = trial.clip(clip)?;
@@ -263,11 +292,20 @@ impl Project {
         };
         Some(Follow {
             home: carry.target(),
-            when_hidden: WhenHidden::default(),
+            home_corners: carry.target_corners(),
             ..follow
         })
     }
 }
+
+/// Ручки, которые вместе ставят клип в кадр.
+const PLACE_KNOBS: [StyleParameter; 5] = [
+    StyleParameter::PositionX,
+    StyleParameter::PositionY,
+    StyleParameter::Rotation,
+    StyleParameter::Scale,
+    StyleParameter::ScaleY,
+];
 
 impl Clip {
     /// Ехать за предметом может всё, что видно, кроме слоя эффектов: у него нет места.
@@ -281,21 +319,21 @@ impl Clip {
         let Some(carry) = self.carry_at(seen_at, sights) else {
             return;
         };
-        let shown = carry.show_style(&self.evaluated_style_at(seen_at));
+        let shown = carry.released_style(&self.evaluated_style_at(seen_at));
         let mut style = self.style.clone();
-        for parameter in [
-            StyleParameter::PositionX,
-            StyleParameter::PositionY,
-            StyleParameter::Rotation,
-            StyleParameter::Scale,
-            StyleParameter::ScaleY,
-        ] {
+        for parameter in PLACE_KNOBS {
             // У анимированной ручки одного значения нет: она остаётся при своих ключах.
             if self.keyframes.track(parameter).is_none() {
                 parameter.write(&mut style, parameter.read(&shown));
             }
         }
         self.style = style;
+    }
+
+    /// Есть ли ключи у места, размера или поворота.
+    fn has_place_keys(&self) -> bool {
+        let is_keyed = |parameter: &StyleParameter| self.keyframes.track(*parameter).is_some();
+        PLACE_KNOBS.iter().any(is_keyed)
     }
 
     fn forget_lost_objects(&mut self, objects: &TrackedObjects) {

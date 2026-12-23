@@ -67,7 +67,9 @@ impl Title {
         let style = presentation.style_at(clip.local_time(at));
         let frame = viewport.frame_size();
         // Титр мог уехать за предметом: курсор ставят в те буквы, которые видны.
-        let shown = clip.shown_style_at(at, &document.sights_of(clip.id()));
+        let sights = document.sights_of(clip.id());
+        let shown = clip.shown_style_at(at, &sights);
+        let viewport = viewport.on_plane(clip.laid_at(at, &sights));
         let geometry = ObjectGeometry::from_style(&shown, frame);
         let (set, origin) = place_letters(text, &presentation, &style, frame);
         Some(Self {
@@ -215,7 +217,7 @@ pub(super) fn start(
     let Some(title) = under.or(selected) else {
         return false;
     };
-    let project = viewport.viewport_to_project(pointer);
+    let project = title.viewport.viewport_to_project(pointer);
     if !title.has_letters_at(pointer) && !title.geometry.contains_project_point(project) {
         return false;
     }

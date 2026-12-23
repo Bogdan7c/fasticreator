@@ -51,6 +51,8 @@ struct Lane<'a> {
     shown: Option<ObjectOnClip<'a>>,
     host: (Time, Time),
     kind: LaneKind,
+    /// На предмете что-то лежит: неуверенный наклон — тоже плохое место.
+    needs_surface: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +92,7 @@ impl<'a> ObjectLanes<'a> {
                 shown: document.object_on_clip(host.id(), object.path(), object.outline()),
                 host: span,
                 kind: LaneKind::Object(object.id()),
+                needs_surface: document.is_surface_used(object.id()),
             })
             .collect();
         let searches = searches.into_iter().filter(|it| it.clip == host.id());
@@ -105,6 +108,9 @@ impl<'a> ObjectLanes<'a> {
                     number: search.number,
                     share: search.share,
                 },
+                needs_surface: search
+                    .repairs
+                    .is_some_and(|object| document.is_surface_used(object)),
             }
         }));
         let tool = &state.track_tool;
@@ -273,7 +279,13 @@ impl Lane<'_> {
             let at = ctx.frame.time_at_screen_x(ctx.view, x);
             let last = Time::from_ticks(self.host.1.ticks() - 1);
             let shown = self.shown.as_ref()?;
-            shown.trust_at(at.max(self.host.0).min(last))
+            let at = at.max(self.host.0).min(last);
+            let trust = shown.trust_at(at)?;
+            let is_tilt_lost = self.needs_surface && !shown.is_surface_sure_at(at);
+            Some(match trust {
+                Trust::Sure if is_tilt_lost => Trust::Doubtful,
+                _ => trust,
+            })
         };
         let inner = seen.shrink(STRIP_INSET.min(seen.span() / 2.0));
         let count = (inner.span() / STEP).ceil().max(1.0) as usize;

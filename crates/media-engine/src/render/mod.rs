@@ -37,6 +37,8 @@ mod correction_tools_tests;
 #[cfg(test)]
 mod exposure_tests;
 #[cfg(test)]
+mod laid_tests;
+#[cfg(test)]
 mod look_tests;
 #[cfg(test)]
 mod lut_tests;
@@ -515,7 +517,7 @@ impl FrameRenderer {
                 (Chain::over(picture, title.size), title.pixels_per_unit)
             }
             ClipPicture::Montage(segment, montage) => {
-                let size = geometry::montage_raster(&style, output);
+                let size = geometry::montage_raster(&style, project, output);
                 let picture = self.nested_picture(assembly, clip, segment, montage, size)?;
                 let pixels_per_unit = f64::from(size.width) / f64::from(project.width.max(1));
                 (

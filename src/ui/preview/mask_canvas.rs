@@ -147,6 +147,17 @@ struct Stage<'a> {
 }
 
 impl Stage<'_> {
+    /// Экран в тех координатах, где стоит маска: приклеенная к клипу лежит вместе с ним.
+    fn view_of(&self, anchor: MaskAnchor, clip: &Clip, moment: EditMoment) -> ViewportTransform {
+        match anchor {
+            MaskAnchor::Clip => {
+                let laid = clip.laid_at(moment.at(), &self.sights);
+                self.viewport.on_plane(laid)
+            }
+            MaskAnchor::Frame => self.viewport,
+        }
+    }
+
     fn edit(&mut self, ui: &Ui, state: &mut UiState, clip: &Clip, id: MaskId, moment: EditMoment) {
         let Some(mask) = clip.mask(id) else {
             return;
@@ -156,7 +167,7 @@ impl Stage<'_> {
         let figure = MaskFigure {
             look: &look,
             plane: MaskPlane::new(look.settings.anchor, &clip_look),
-            viewport: self.viewport,
+            viewport: self.view_of(look.settings.anchor, clip, moment),
             stage: self.area,
         };
         let hovered = self.response.hover_pos().and_then(|at| figure.hit(at));
@@ -240,7 +251,8 @@ impl Stage<'_> {
             };
             let clip_look = clip.shown_style_at(moment.at(), &self.sights);
             let plane = MaskPlane::new(gesture.start.settings.anchor, &clip_look);
-            let place = from_screen(self.viewport, plane, pointer);
+            let viewport = self.view_of(gesture.start.settings.anchor, clip, moment);
+            let place = from_screen(viewport, plane, pointer);
             let change = dragged(gesture, place, rule, bend);
             self.change(clip, id, moment, &change);
         }
@@ -314,7 +326,7 @@ impl Stage<'_> {
         // Новая маска приклеена к клипу, поэтому и рисуется в его плоскости.
         let anchor = MaskAnchor::default();
         let plane = MaskPlane::new(anchor, &clip.shown_style_at(moment.at(), &self.sights));
-        let viewport = self.viewport;
+        let viewport = self.view_of(anchor, clip, moment);
         let screen = |place| to_screen(viewport, plane, place);
         let Some(draft) = state.mask_tool.draft_mut() else {
             return;

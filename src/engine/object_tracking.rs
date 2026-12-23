@@ -2,7 +2,7 @@
 use crate::model::{
     mask::MaskVector,
     project::TrackPlace,
-    tracking::{MotionPath, PathPoint, Pose, Trust},
+    tracking::{Corners, MotionPath, Outline, PathPoint, Pose, Trust},
 };
 use media_engine::{
     Neural,
@@ -72,20 +72,27 @@ pub(crate) fn order_for(
     }
 }
 
-/// Путь для документа. `None` — кадров ещё нет.
-pub(crate) fn path_of(progress: &TrackingProgress) -> Option<MotionPath> {
-    let points = progress.sightings.iter().map(|sighting| PathPoint {
-        from: to_project_time(sighting.from),
-        pose: Pose {
+/// Путь рамки `outline` для документа. `None` — кадров ещё нет.
+pub(crate) fn path_of(progress: &TrackingProgress, outline: &Outline) -> Option<MotionPath> {
+    let points = progress.sightings.iter().map(|sighting| {
+        let pose = Pose {
             place: MaskVector::new(sighting.center[0] as f32, sighting.center[1] as f32),
             scale: sighting.scale as f32,
             rotation: sighting.rotation_degrees as f32,
-        },
-        trust: match sighting.trust {
-            engine::Trust::Sure => Trust::Sure,
-            engine::Trust::Doubtful => Trust::Doubtful,
-            engine::Trust::Hidden => Trust::Hidden,
-        },
+        };
+        // Предмет, повёрнутый ребром, может дать сложенные в линию углы: наклона там нет.
+        let surface = Corners::from(sighting.surface).sound();
+        PathPoint {
+            from: to_project_time(sighting.from),
+            pose,
+            surface: surface.unwrap_or_else(|| outline.corners_at(&pose)),
+            is_surface_sure: sighting.is_surface_sure && surface.is_some(),
+            trust: match sighting.trust {
+                engine::Trust::Sure => Trust::Sure,
+                engine::Trust::Doubtful => Trust::Doubtful,
+                engine::Trust::Hidden => Trust::Hidden,
+            },
+        }
     });
     MotionPath::new(points.collect())
 }

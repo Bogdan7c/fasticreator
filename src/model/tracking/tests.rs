@@ -77,6 +77,8 @@ fn a_full_turn_does_not_jump_back() {
                 rotation: turned as f32,
                 ..pose(0.0)
             },
+            surface: OUTLINE.corners(),
+            is_surface_sure: true,
             trust: Trust::Sure,
         }
     });
@@ -119,10 +121,16 @@ fn beyond_the_watched_part_nothing_is_claimed() {
 }
 
 fn follow(change: impl FnOnce(&mut Follow)) -> Carry {
-    let mut follow = Follow::covering(ObjectId::from_value(1), pose(1.0));
+    let home = OUTLINE.corners_at(&pose(1.0));
+    let mut follow = Follow::covering(ObjectId::from_value(1), pose(1.0), home);
     change(&mut follow);
     follow.carry(&Sight {
         pose: pose(6.0),
+        surface: SurfaceSight {
+            outline: OUTLINE.corners(),
+            fitted: None,
+            shown: OUTLINE.corners_at(&pose(6.0)),
+        },
         presence: 0.5,
     })
 }

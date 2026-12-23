@@ -1,10 +1,11 @@
 //! Привязка: что титр, клип или маска перенимает у предмета.
-use super::{Pose, Sight};
+use super::{Corners, Pose, Sight, surface};
 use crate::model::{
     clip_style::ClipStyle,
     ids::ObjectId,
     mask::{MaskLook, MaskParameter, MaskValues, MaskVector},
 };
+use projection::Projection;
 
 /// Что делать, пока предмета не видно.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -26,9 +27,14 @@ pub struct Follow {
     /// Где предмет был в момент привязки. Тогда привязанное стояло ровно по своим ручкам.
     /// Отсчёт тот же, что у привязанного: кадр проекта или, у приклеенной к клипу маски, клип.
     pub home: Pose,
+    /// Где тогда стояли углы его рамки.
+    pub home_corners: Corners,
     pub position: bool,
     pub size: bool,
     pub rotation: bool,
+    /// Лежит на поверхности предмета: место, размер, поворот и наклон берутся у неё вместе, а
+    /// три ручки выше ни на что не влияют. Маски этого пока не умеют.
+    pub surface: bool,
     /// Сглаживание пути в процентах.
     pub smoothing: f32,
     pub when_hidden: WhenHidden,
@@ -39,31 +45,38 @@ pub const USUAL_SMOOTHING: f32 = 10.0;
 
 impl Follow {
     /// Подпись или картинка рядом с предметом: едет за ним, но сама не вертится и не растёт.
-    pub const fn beside(object: ObjectId, home: Pose) -> Self {
+    pub const fn beside(object: ObjectId, home: Pose, home_corners: Corners) -> Self {
         Self {
             object,
             home,
+            home_corners,
             position: true,
             size: false,
             rotation: false,
+            surface: false,
             smoothing: USUAL_SMOOTHING,
             when_hidden: WhenHidden::Fade,
         }
     }
 
     /// Маска поверх предмета: повторяет его целиком.
-    pub const fn covering(object: ObjectId, home: Pose) -> Self {
+    pub const fn covering(object: ObjectId, home: Pose, home_corners: Corners) -> Self {
         Self {
             size: true,
             rotation: true,
-            ..Self::beside(object, home)
+            ..Self::beside(object, home, home_corners)
         }
     }
 
     pub fn carry(&self, sight: &Sight) -> Carry {
+        let laid = self
+            .surface
+            .then(|| sight.surface.laid_from(self.home_corners));
         Carry {
             follow: *self,
             to: sight.pose,
+            corners: sight.surface.shown,
+            laid: laid.flatten(),
             presence: sight.presence,
         }
     }
@@ -74,6 +87,9 @@ impl Follow {
 pub struct Carry {
     follow: Follow,
     to: Pose,
+    corners: Corners,
+    /// Как плоская картинка ложится на поверхность. `None` — едет без наклона.
+    laid: Option<Projection>,
     presence: f32,
 }
 
@@ -88,6 +104,17 @@ impl Carry {
     /// Где предмет сейчас.
     pub const fn target(&self) -> Pose {
         self.to
+    }
+
+    /// Где сейчас углы его рамки.
+    pub const fn target_corners(&self) -> Corners {
+        self.corners
+    }
+
+    /// Перевод кадра, который кладёт привязанное на поверхность. Ручки описывают плоскую картинку
+    /// до него.
+    pub fn laid(&self) -> Projection {
+        self.laid.unwrap_or(Projection::STILL)
     }
 
     fn growth(&self) -> f32 {
@@ -127,6 +154,9 @@ impl Carry {
     }
 
     fn change_style(&self, style: &ClipStyle, way: Way) -> ClipStyle {
+        if self.laid.is_some() {
+            return style.clone();
+        }
         let (growth, turn) = self.own_change(way);
         let place = self.moved(MaskVector::new(style.pos_x, style.pos_y), way);
         let mut changed = style.clone();
@@ -138,7 +168,22 @@ impl Carry {
         changed
     }
 
-    /// Вид клипа на экране.
+    /// Вид без привязки, ближе всего к нынешнему: наклон ручками не повторить, а место, размер и
+    /// поворот середины сохраняются.
+    pub fn released_style(&self, own: &ClipStyle) -> ClipStyle {
+        let mut released = self.change_style(own, Way::ToScreen);
+        let place = MaskVector::new(own.pos_x, own.pos_y);
+        let near = self.laid.and_then(|laid| surface::flattened(&laid, place));
+        if let Some(near) = near {
+            (released.pos_x, released.pos_y) = (near.place.x, near.place.y);
+            released.scale *= near.scale;
+            released.scale_y *= near.scale;
+            released.rotation += near.rotation;
+        }
+        released
+    }
+
+    /// Вид клипа на экране. Наклон, если он есть, добавляет [`Self::laid`].
     pub fn show_style(&self, own: &ClipStyle) -> ClipStyle {
         let mut shown = self.change_style(own, Way::ToScreen);
         shown.opacity *= self.presence;

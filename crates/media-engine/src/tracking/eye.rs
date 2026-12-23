@@ -3,6 +3,7 @@
 use super::motion::Motion;
 use crate::error::Result;
 use gpu::{Buffer, ComputePipeline, ComputeSpec, Dispatch, Gpu, Purpose, Slice, Texture};
+use projection::{Projection, Quad};
 use std::time::Duration;
 
 /// Клеток по каждой стороне предмета: по одной приметной точке из клетки.
@@ -78,6 +79,14 @@ impl Area {
             place.clamp(0.0, 1.0) as f32
         };
         [edge(0, -1.0), edge(1, -1.0), edge(0, 1.0), edge(1, 1.0)]
+    }
+
+    /// Углы области по часовой стрелке от левого верхнего.
+    pub(super) fn corners(&self) -> Quad {
+        Quad([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]).map(|[across, down]| {
+            [0, 1]
+                .map(|axis| self.center[axis] + across * self.across[axis] + down * self.down[axis])
+        })
     }
 
     fn sides(&self) -> [f64; 2] {
@@ -199,14 +208,15 @@ impl Eye {
         })
     }
 
-    /// Ищет запомненные точки в кадре. `expected` — куда предмет, скорее всего, сдвинулся,
+    /// Ищет запомненные точки в кадре. `expected` — куда предмет, скорее всего, сдвинулся и как
+    /// наклонился,
     /// `side` — его короткая сторона: от неё зависит, насколько мелкую картинку можно брать.
     /// Ответы стоят в том же порядке, что и [`Memory::places`].
     pub(super) fn find(
         &self,
         memory: &Memory,
         pyramid: &Pyramid,
-        expected: &Motion,
+        expected: &Projection,
         side: f64,
     ) -> Result<Vec<Found>> {
         let found = self
@@ -214,12 +224,9 @@ impl Eye {
             .create_storage(Purpose::Table, POINTS as u64 * 16)?;
         let mut parameters = words(&self.size);
         parameters.extend(words(&[coarsest_level(side), 0]));
-        for pair in [
-            expected.turn([1.0, 0.0]),
-            expected.turn([0.0, 1.0]),
-            expected.apply([0.0, 0.0]),
-        ] {
-            parameters.extend(numbers(pair));
+        for [x, y, whole] in expected.rows() {
+            parameters.extend(numbers([x, y]));
+            parameters.extend(numbers([whole, 0.0]));
         }
         let answer = self.answer(
             &Dispatch {

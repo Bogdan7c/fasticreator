@@ -25,6 +25,7 @@ use crate::effect_cost::EffectCost;
 use crate::time::{FrameRate, MediaRange, MediaTime};
 use color::{Lut, LutInput};
 use effect_catalog::Settings;
+use projection::Projection;
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 /// Размер в пикселях.
@@ -187,6 +188,9 @@ pub struct VisualStyle {
     /// 0.0 — невидим, 1.0 — непрозрачен.
     pub opacity: f64,
     pub crop: Crop,
+    /// Перспектива: куда в кадре попадает каждая точка уже поставленного слоя. Отсчёт от середины
+    /// кадра в пикселях проекта.
+    pub laid: Projection,
 }
 
 impl Default for VisualStyle {
@@ -199,6 +203,7 @@ impl Default for VisualStyle {
             rotation_degrees: 0.0,
             opacity: 1.0,
             crop: Crop::default(),
+            laid: Projection::STILL,
         }
     }
 }

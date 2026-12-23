@@ -769,7 +769,8 @@ impl ClipLook {
 
 impl StyleSource for ClipLook {
     fn visual_at(&self, at: MediaTime) -> VisualStyle {
-        let style = self.0.shown_style_at(to_project_time(at));
+        let shown_at = to_project_time(at);
+        let style = self.0.shown_style_at(shown_at);
         let crop = style.crop();
         VisualStyle {
             scale_x: f64::from(style.scale_x()) / 100.0,
@@ -784,6 +785,7 @@ impl StyleSource for ClipLook {
                 right: f64::from(crop.right()),
                 bottom: f64::from(crop.bottom()),
             },
+            laid: self.0.laid_at(shown_at),
         }
     }
 

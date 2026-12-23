@@ -21,9 +21,10 @@ use media_engine::{
     error::EngineError,
     tracking::{Sighting, TrackOrder, TrackingProgress, Trust},
 };
+use projection::Quad;
 
 /// Кадров в найденном пути: восемь секунд по тридцать.
-const FRAMES: u32 = 240;
+pub(in crate::app) const FRAMES: u32 = 240;
 
 /// Окно с роликом на восемь секунд и титром над ним; инспектор виден целиком.
 fn staged() -> (Window, ClipId, ClipId) {
@@ -55,14 +56,14 @@ pub(in crate::app) fn opened() -> (Window, ClipId) {
     (window, clip)
 }
 
-fn titled() -> (Window, ClipId) {
+pub(in crate::app) fn titled() -> (Window, ClipId) {
     let (mut window, _, title) = staged();
     window.app().state.select_clip(title);
     window.settle();
     (window, title)
 }
 
-fn drag(window: &mut Window, from: Pos2, by: Vec2) {
+pub(in crate::app) fn drag(window: &mut Window, from: Pos2, by: Vec2) {
     let button = |window: &mut Window, pos, pressed| {
         window.harness.event(Event::PointerButton {
             pos,
@@ -83,10 +84,10 @@ fn drag(window: &mut Window, from: Pos2, by: Vec2) {
     window.settle();
 }
 
-const NOTHING: &str = "Nothing";
+pub(in crate::app) const NOTHING: &str = "Nothing";
 
 /// Открывает список, где сейчас стоит `shown`, и выбирает строку.
-fn choose(window: &mut Window, shown: &str, row: &str) {
+pub(in crate::app) fn choose(window: &mut Window, shown: &str, row: &str) {
     let combo = By::new().role(Role::ComboBox).value(shown);
     window.harness.get(combo).click();
     window.settle();
@@ -100,8 +101,13 @@ pub(in crate::app) fn draw_box(window: &mut Window) {
     drag(window, frame.center() - size / 2.0, size);
 }
 
+/// Углы рамки, которая не наклонена к камере.
+pub(in crate::app) fn box_around(center: [f64; 2]) -> Quad {
+    Quad::upright(center, [0.1, 0.05])
+}
+
 /// Предмет едет вправо на сотую долю картинки в секунду; на пятой секунде его не видно.
-fn sightings(count: u32) -> Vec<Sighting> {
+pub(in crate::app) fn sightings(count: u32) -> Vec<Sighting> {
     let sighting = |frame| {
         let at = f64::from(frame) / 30.0;
         Sighting {
@@ -109,6 +115,8 @@ fn sightings(count: u32) -> Vec<Sighting> {
             center: [0.01 * at, 0.0],
             scale: 1.0,
             rotation_degrees: 0.0,
+            surface: box_around([0.01 * at, 0.0]),
+            is_surface_sure: true,
             trust: if (4.0..5.0).contains(&at) {
                 Trust::Hidden
             } else {
@@ -119,7 +127,7 @@ fn sightings(count: u32) -> Vec<Sighting> {
     (0..count).map(sighting).collect()
 }
 
-fn answer(window: &mut Window, progress: TrackingProgress) {
+pub(in crate::app) fn answer(window: &mut Window, progress: TrackingProgress) {
     {
         let mut state = window.app().fake_tracker.state();
         let number = *state.orders.keys().next().expect("заказ сделан");
@@ -140,7 +148,7 @@ fn finish(window: &mut Window) {
     answer(window, progress);
 }
 
-fn objects(window: &Window) -> Vec<(ObjectId, String)> {
+pub(in crate::app) fn objects(window: &Window) -> Vec<(ObjectId, String)> {
     let document = window.harness.state().document();
     let objects = document.tracked_objects().iter();
     objects.map(|it| (it.id(), it.name().to_owned())).collect()
@@ -450,6 +458,7 @@ fn found_for(order: &TrackOrder) -> Vec<Sighting> {
     frames
         .map(|sighting| Sighting {
             center: order.outline.center,
+            surface: box_around(order.outline.center),
             trust: Trust::Sure,
             ..sighting
         })

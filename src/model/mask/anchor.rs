@@ -78,6 +78,14 @@ impl AnchorChange {
             MaskAnchor::Clip => self.plane.pose_on(pose),
         }
     }
+
+    /// Точка экрана или картинки — тоже от другого начала отсчёта.
+    pub fn place(&self, place: MaskVector) -> MaskVector {
+        match self.anchor {
+            MaskAnchor::Frame => self.plane.to_frame(place),
+            MaskAnchor::Clip => self.plane.place_on(place),
+        }
+    }
 }
 
 impl MaskValues {

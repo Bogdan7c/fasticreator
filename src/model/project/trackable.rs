@@ -1,13 +1,16 @@
 //! Поиск предмета на монтаже: на каком клипе его обвели, где эта рамка на картинке файла и какую
 //! часть файла смотреть. И обратно: где найденный предмет в кадре проекта.
-use super::{Clip, ClipMotion, ClipSights, Follower, Project};
+use super::{Clip, ClipMotion, ClipSights, Follower, Project, sights::ShownPicture};
 use crate::model::{
     ids::{ClipId, MediaId, ObjectId},
-    mask::{MaskAnchor, MaskPlane, MaskVector},
+    mask::MaskVector,
     media::MediaKind,
     time::{Time, TimeSpan},
-    tracking::{MotionPath, Outline, Pose, TrackedObject, Trust},
+    tracking::{
+        Corners, MotionPath, Outline, Pose, SurfaceSight, TrackedObject, Trust, WhenHidden,
+    },
 };
+use projection::Projection;
 
 /// Для чего ищут предмет.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -135,6 +138,15 @@ impl Project {
         found
     }
 
+    /// Лежит ли что-нибудь на поверхности этого предмета: тогда важно, верно ли найден наклон.
+    pub fn is_surface_used(&self, object: ObjectId) -> bool {
+        let mut clips = self.tracks().iter().flat_map(|track| track.clips());
+        clips.any(|clip| {
+            clip.follow()
+                .is_some_and(|follow| follow.surface && follow.object == object)
+        })
+    }
+
     /// Предметы, которые показывают вместе с выделенным клипом: его собственные, а у титра и
     /// слоя — те, за которыми едут он сам и его маски.
     pub fn objects_shown_with(&self, clip: &Clip) -> Vec<&TrackedObject> {
@@ -196,18 +208,17 @@ impl Project {
     /// Рамка в долях картинки. `None` — её середина мимо картинки.
     fn outline_on(&self, clip: &Clip, at: Time, drawn: DrawnBox) -> Option<Outline> {
         let picture = self.picture_size(clip.media_source()?)?;
-        let look = clip.shown_style_at(at, &self.sights_of(clip.id()));
-        let pose = MaskPlane::new(MaskAnchor::Clip, &look).pose_on(&Pose {
+        let shown = clip.picture_at(at, &self.sights_of(clip.id()), picture.x);
+        let pose = shown.pose_to_picture(&Pose {
             place: drawn.center,
             scale: 1.0,
             rotation: 0.0,
         });
         let is_inside =
-            pose.place.x.abs() * 2.0 <= picture.x && pose.place.y.abs() * 2.0 <= picture.y;
-        let share = 1.0 / picture.x;
+            pose.place.x.abs() <= 0.5 && pose.place.y.abs() * 2.0 <= picture.y / picture.x;
         is_inside.then_some(Outline {
-            center: pose.place.times(share),
-            size: drawn.size.times(pose.scale * share),
+            center: pose.place,
+            size: drawn.size.times(pose.scale / picture.x),
             rotation: pose.rotation,
         })
     }
@@ -278,26 +289,53 @@ impl Project {
 impl ObjectOnClip<'_> {
     /// Предмет в кадре проекта в момент монтажа `at`.
     pub fn pose_at(&self, at: Time) -> Pose {
+        let point = self.path.pose_at(self.clip.frame_moment_at(at));
+        self.picture_at(at).pose_to_frame(&point)
+    }
+
+    pub(super) fn picture_at(&self, at: Time) -> ShownPicture {
+        self.clip.picture_at(at, &self.sights, self.picture_width)
+    }
+
+    /// Углы рамки в кадре проекта вместе с наклоном предмета.
+    pub fn tilted_corners_at(&self, at: Time) -> Corners {
         let source = self.clip.frame_moment_at(at);
-        let point = self.path.pose_at(source);
-        let look = self.clip.shown_style_at(at, &self.sights);
-        MaskPlane::new(MaskAnchor::Clip, &look).pose_to_frame(&Pose {
-            place: point.place.times(self.picture_width),
-            ..point
-        })
+        let corners = self.path.shown_surface(source, 0.0, WhenHidden::Continue);
+        self.picture_at(at).corners_to_frame(corners)
+    }
+
+    /// Подтверждён ли наклон предмета в момент монтажа `at`.
+    pub fn is_surface_sure_at(&self, at: Time) -> bool {
+        self.path.is_surface_sure_at(self.clip.frame_moment_at(at))
+    }
+
+    /// Углы плоской поверхности в кадре проекта. `fitted` — где их поставили в первом кадре; без
+    /// этого поверхность — сама рамка.
+    pub fn surface_at(&self, at: Time, fitted: Option<Corners>) -> Option<Corners> {
+        let sight = SurfaceSight {
+            outline: self.outline.corners(),
+            fitted,
+            shown: self.tilted_corners_at(at),
+        };
+        sight.corners()
+    }
+
+    /// Обратное к [`Self::surface_at`]: углы, расставленные на кадре `at`, в первом кадре
+    /// предмета. `None` — плоская поверхность так стоять не может.
+    pub fn surface_from_frame(&self, at: Time, corners: Corners) -> Option<Corners> {
+        let shown = self.tilted_corners_at(at);
+        let to_first = Projection::between(&shown.into(), &self.outline.corners().into())?;
+        let first = to_first.apply_quad(&corners.into())?;
+        Corners::from(first).sound()
     }
 
     /// Углы рамки предмета, который стоит в кадре как `pose`, по часовой стрелке.
     pub fn corners_of(&self, pose: &Pose) -> [MaskVector; 4] {
-        let half = self
-            .outline
-            .size
-            .times(self.picture_width * pose.scale / 2.0);
-        let turn = pose.rotation + self.outline.rotation;
-        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
-            let corner = MaskVector::new(half.x * x, half.y * y);
-            pose.place.plus(corner.turned(turn))
-        })
+        let on_frame = Outline {
+            size: self.outline.size.times(self.picture_width),
+            ..self.outline
+        };
+        on_frame.corners_at(pose).0
     }
 
     /// Насколько трекер уверен в момент монтажа `at`. `None` — там предмет не искали.

@@ -18,19 +18,21 @@ use crate::editor::EditorAction;
 use crate::model::clip_style::{ClipStyle, CropEdge, CropInsets};
 // Импортируем клип и дорожку для проверки совместимости и доступности в текущем кадре.
 use crate::model::ids::ClipId;
+use crate::model::mask::MaskVector;
 use crate::model::media::MediaKind;
 use crate::model::project::{Clip, Project, TrackKind};
 // Импортируем точный размер кадра проекта: mapping не использует фиксированный 16:9.
 use crate::model::settings::FrameSize;
+use crate::model::tracking::projected;
 // Импортируем состояние pointer-жеста и независимый режим crop.
 use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPoint};
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
 
-use super::track_canvas::{self, Stage};
-use super::{color_canvas, mask_canvas, title_canvas};
+use super::{color_canvas, mask_canvas, title_canvas, track_canvas};
 use crate::editor::follow_edit::commands_for_shown_look;
 use crate::editor::style_edit::EditMoment;
+use projection::Projection;
 
 pub(super) const CROP_BUTTON_WIDTH: f32 = 60.0;
 // Экранный размер hit-зоны угловых handles. Это размер интеракции, а не смещение изображения.
@@ -55,6 +57,8 @@ pub struct ViewportTransform {
     frame_size: FrameSize,
     // Сколько экранных точек приходится на один пиксель проекта.
     points_per_project_pixel: f32,
+    /// Перспектива клипа, чьи координаты отсчитывают: он лежит на поверхности предмета.
+    laid: Projection,
 }
 
 impl ViewportTransform {
@@ -66,11 +70,19 @@ impl ViewportTransform {
             frame_rect,
             frame_size,
             points_per_project_pixel,
+            laid: Projection::STILL,
         }
+    }
+
+    /// То же место экрана, но координаты теперь считаются на плоскости, где лежит клип. Рамка и
+    /// ручки остаются плоскими, а рисуются и ловятся там, где их видно.
+    pub(super) const fn on_plane(self, laid: Projection) -> Self {
+        Self { laid, ..self }
     }
 
     // Переводим координату проекта с началом в центре кадра в экранную точку viewport.
     pub fn project_to_viewport(self, project: ProjectPoint) -> Pos2 {
+        let project = carried(&self.laid, project);
         Pos2::new(
             self.frame_rect.center().x + project.x * self.points_per_project_pixel,
             self.frame_rect.center().y + project.y * self.points_per_project_pixel,
@@ -79,10 +91,12 @@ impl ViewportTransform {
 
     // Переводим экранную точку в координату проекта с началом в центре кадра.
     pub fn viewport_to_project(self, viewport: Pos2) -> ProjectPoint {
-        ProjectPoint {
+        let project = ProjectPoint {
             x: (viewport.x - self.frame_rect.center().x) / self.points_per_project_pixel,
             y: (viewport.y - self.frame_rect.center().y) / self.points_per_project_pixel,
-        }
+        };
+        let back = self.laid.back();
+        back.map_or(project, |back| carried(&back, project))
     }
 
     /// Место всего кадра на экране.
@@ -94,6 +108,18 @@ impl ViewportTransform {
     pub const fn frame_size(self) -> FrameSize {
         self.frame_size
     }
+}
+
+/// Точка после перевода плоскости. За горизонтом её на экране нет: там она остаётся где была.
+fn carried(by: &Projection, point: ProjectPoint) -> ProjectPoint {
+    if *by == Projection::STILL {
+        return point;
+    }
+    let place = MaskVector::new(point.x, point.y);
+    projected(by, place).map_or(point, |place| ProjectPoint {
+        x: place.x,
+        y: place.y,
+    })
 }
 
 // Геометрия конкретного transform в пространстве проекта; она не содержит экранных смещений.
@@ -219,7 +245,7 @@ pub(super) fn show(
         state.title_tool.finish_writing();
         return actions;
     }
-    if track_canvas::show(ui, &placement, viewport, state, document, config) == Stage::Taken {
+    if let Some(actions) = track_canvas::show(ui, &placement, viewport, state, document, config) {
         return actions;
     }
     if let Some(actions) = color_canvas::show(ui, &placement, viewport, state, document, config) {
@@ -274,10 +300,10 @@ pub(super) fn show(
     // Painter явно режется областью preview: увеличенный zoom не рисует handles на соседних панелях.
     let painter = ui.painter().with_clip_rect(frame_area);
     // Актуальный style вычисляет домен в playhead: overlay не заводит вторую интерполяцию.
-    let evaluated_style = target.clip.shown_style_at(
-        document.shown_time(state.player.playhead()),
-        &document.sights_of(target.clip.id()),
-    );
+    let at = document.shown_time(state.player.playhead());
+    let sights = document.sights_of(target.clip.id());
+    let evaluated_style = target.clip.shown_style_at(at, &sights);
+    let viewport = viewport.on_plane(target.clip.laid_at(at, &sights));
     let geometry = ObjectGeometry::from_style(&evaluated_style, viewport.frame_size());
     // Сначала рисуем контур, затем handles: handles остаются самыми читаемыми.
     draw_overlay(
@@ -839,6 +865,18 @@ mod tests {
             let restored = mapping.viewport_to_project(mapping.project_to_viewport(project));
             assert!((restored.x - project.x).abs() < 0.001);
             assert!((restored.y - project.y).abs() < 0.001);
+            // На наклонённой плоскости та же точка стоит в другом месте экрана и тоже находится.
+            let away = Projection::from_rows([
+                [0.8, 0.1, 30.0],
+                [0.0, 0.9, -20.0],
+                [0.0004, -0.0002, 1.0],
+            ]);
+            let laid = mapping.on_plane(away);
+            let shown = laid.project_to_viewport(project);
+            assert!(shown.distance(mapping.project_to_viewport(project)) > 5.0);
+            let restored = laid.viewport_to_project(shown);
+            assert!((restored.x - project.x).abs() < 0.01);
+            assert!((restored.y - project.y).abs() < 0.01);
         }
     }
 

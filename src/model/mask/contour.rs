@@ -14,7 +14,7 @@ impl MaskVector {
         Self { x, y }
     }
 
-    fn toward(self, other: Self, share: f32) -> Self {
+    pub(in crate::model) fn toward(self, other: Self, share: f32) -> Self {
         let mix = |from: f32, to: f32| from + (to - from) * share;
         Self::new(mix(self.x, other.x), mix(self.y, other.y))
     }

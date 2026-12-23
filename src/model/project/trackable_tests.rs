@@ -22,12 +22,15 @@ fn a_box_on_the_screen_finds_the_picture_under_it() {
     assert!((place.outline.size.x - 0.1).abs() < 1e-5);
     // Обратный путь приводит в те же углы.
     let object = scene.project.tracked_objects().get(scene.object).unwrap();
+    let pose = Pose {
+        place: place.outline.center,
+        ..object.path().points()[0].pose
+    };
     let still = MotionPath::new(vec![crate::model::tracking::PathPoint {
         from: seconds(0.0),
-        pose: Pose {
-            place: place.outline.center,
-            ..object.path().points()[0].pose
-        },
+        pose,
+        surface: place.outline.corners_at(&pose),
+        is_surface_sure: true,
         trust: Trust::Sure,
     }]);
     let project = &scene.project;

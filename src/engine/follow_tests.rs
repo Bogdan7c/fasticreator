@@ -4,10 +4,11 @@ use crate::model::{
     mask::{MaskOwner, MaskParameter, MaskShape, MaskTemplate},
     project::{Follower, MaskEdit, TrackingEdit},
     tracking::{
-        MotionPath,
-        scene::{Scene, object_spec, path, pose},
+        Corners, MotionPath,
+        scene::{OUTLINE, Scene, WIDTH, object_spec, path, pose, tilted_corners},
     },
 };
+use projection::{Projection, Quad};
 
 fn timeline(project: &Project) -> Timeline {
     let plan = PlaybackPlan::snapshot(project).unwrap();
@@ -35,6 +36,26 @@ fn a_followed_title_moves_in_the_engine() {
     }
     let hidden = title.style.visual_at(to_media_time(seconds(4.5)));
     assert_eq!(hidden.opacity, 0.0);
+}
+
+#[test]
+fn a_title_on_a_surface_reaches_the_engine_with_its_tilt() {
+    let mut scene = Scene::tilting();
+    scene.follow_from(0.0, |follow| follow.surface = true);
+    let timeline = timeline(&scene.project);
+    let title = &timeline.visual_tracks.last().unwrap().clips[0];
+    let look = title.style.visual_at(to_media_time(seconds(7.0)));
+    // То, что закрывало рамку в первом кадре, закрывает её и теперь, когда предмет отвернулся.
+    let on_frame = |corners: Corners| Quad::from(corners.map(|corner| corner.times(WIDTH)));
+    let shown = look.laid.apply_quad(&on_frame(OUTLINE.corners())).unwrap();
+    let known = on_frame(tilted_corners(7.0));
+    for (shown, known) in shown.0.iter().zip(known.0) {
+        let miss = (shown[0] - known[0]).hypot(shown[1] - known[1]);
+        assert!(miss < 0.05, "{shown:?} {known:?}");
+    }
+    let still = &timeline.visual_tracks[0].clips[0];
+    let still = still.style.visual_at(to_media_time(seconds(7.0)));
+    assert_eq!(still.laid, Projection::STILL);
 }
 
 #[test]

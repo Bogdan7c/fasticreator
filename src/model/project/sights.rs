@@ -11,8 +11,12 @@ use crate::model::{
     mask::{Mask, MaskAnchor, MaskLook, MaskPlane, MaskStack},
     media::MediaKind,
     time::{TICKS_PER_SECOND, Time, TimeRange},
-    tracking::{Absence, Carry, Follow, Pose, Sight, TrackedObject, WhenHidden},
+    tracking::{
+        Absence, Carry, Corners, Follow, Pose, Sight, SurfaceSight, TrackedObject, WhenHidden,
+        flattened, projected,
+    },
 };
+use projection::Projection;
 use std::sync::Arc;
 
 /// Клип с предметом, до которого дальше этого, на привязанное не влияет.
@@ -97,13 +101,15 @@ impl ObjectView {
         let source = stage.clip.frame_moment_at(at);
         let path = self.object.path();
         let pose = path.shown_pose(source, smoothing, hidden);
-        let on_picture = Pose {
-            place: pose.place.times(self.picture_width),
-            ..pose
-        };
-        let look = stage.clip.shown_style_at(at, &stage.sights);
+        let picture = stage.clip.picture_at(at, &stage.sights, self.picture_width);
+        let corners = path.shown_surface(source, smoothing, hidden);
         let mut sight = Sight {
-            pose: MaskPlane::new(MaskAnchor::Clip, &look).pose_to_frame(&on_picture),
+            pose: picture.pose_to_frame(&pose),
+            surface: SurfaceSight {
+                outline: self.object.outline().corners(),
+                fitted: self.object.surface(),
+                shown: picture.corners_to_frame(corners),
+            },
             presence: 1.0,
         };
         if hidden == WhenHidden::Fade {
@@ -119,7 +125,75 @@ impl ObjectView {
     }
 }
 
+/// Картинка файла на экране: перевод её долей в кадр проекта и обратно.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ShownPicture {
+    /// Ширина картинки в кадре проекта, пока клип не тронут.
+    width: f32,
+    plane: MaskPlane,
+    /// Клип и сам может лежать на чьей-то поверхности.
+    laid: Projection,
+}
+
+impl ShownPicture {
+    pub(super) fn pose_to_frame(&self, pose: &Pose) -> Pose {
+        let shown = self.plane.pose_to_frame(&Pose {
+            place: pose.place.times(self.width),
+            ..*pose
+        });
+        carried(&self.laid, shown)
+    }
+
+    pub(super) fn pose_to_picture(&self, pose: &Pose) -> Pose {
+        let flat = self.laid.back().map_or(*pose, |back| carried(&back, *pose));
+        let own = self.plane.pose_on(&flat);
+        Pose {
+            place: own.place.times(1.0 / self.width),
+            ..own
+        }
+    }
+
+    pub(super) fn corners_to_frame(&self, corners: Corners) -> Corners {
+        corners.map(|corner| {
+            let shown = self.plane.to_frame(corner.times(self.width));
+            projected(&self.laid, shown).unwrap_or(shown)
+        })
+    }
+
+    pub(super) fn corners_to_picture(&self, corners: Corners) -> Option<Corners> {
+        let back = self.laid.back()?;
+        let mut is_whole = true;
+        let own = corners.map(|corner| {
+            let flat = projected(&back, corner);
+            is_whole &= flat.is_some();
+            self.plane
+                .place_on(flat.unwrap_or(corner))
+                .times(1.0 / self.width)
+        });
+        is_whole.then_some(own)
+    }
+}
+
+/// Положение после перевода плоскости: наклон в нём не помещается, остаётся ближайшее плоское.
+fn carried(by: &Projection, pose: Pose) -> Pose {
+    flattened(by, pose.place).map_or(pose, |near| Pose {
+        place: near.place,
+        scale: pose.scale * near.scale,
+        rotation: pose.rotation + near.rotation,
+    })
+}
+
 impl Clip {
+    /// Картинка файла этого клипа на экране. `width` — её ширина, пока клип не тронут.
+    pub(super) fn picture_at(&self, at: Time, sights: &ClipSights, width: f32) -> ShownPicture {
+        let look = self.shown_style_at(at, sights);
+        ShownPicture {
+            width,
+            plane: MaskPlane::new(MaskAnchor::Clip, &look),
+            laid: self.laid_at(at, sights),
+        }
+    }
+
     /// Предмет, за которым едет клип.
     pub const fn follow(&self) -> Option<&Follow> {
         self.follow.as_ref()
@@ -133,11 +207,19 @@ impl Clip {
         Some(follow.carry(&sight))
     }
 
-    /// Вид клипа на экране: ручки, ключи и движение предмета вместе.
+    /// Вид клипа на экране: ручки, ключи и движение предмета вместе. Наклон поверхности, если клип
+    /// на ней лежит, добавляет [`Self::laid_at`].
     pub fn shown_style_at(&self, at: Time, sights: &ClipSights) -> ClipStyle {
         let own = self.evaluated_style_at(at);
         self.carry_at(at, sights)
             .map_or_else(|| own.clone(), |carry| carry.show_style(&own))
+    }
+
+    /// Как клип, уже поставленный своими ручками, ложится на поверхность предмета. Без привязки к
+    /// поверхности кадр остаётся как есть.
+    pub fn laid_at(&self, at: Time, sights: &ClipSights) -> Projection {
+        self.carry_at(at, sights)
+            .map_or(Projection::STILL, |carry| carry.laid())
     }
 
     /// Что привязка делает с маской в момент `at`.
@@ -146,8 +228,14 @@ impl Clip {
         let mut views = sights.masks.iter();
         let view = views.find(|view| view.object.id() == follow.object)?;
         let mut sight = view.sight_at(at, follow.smoothing, follow.when_hidden)?;
-        let look = self.shown_style_at(at, sights);
-        sight.pose = MaskPlane::new(mask.settings().anchor, &look).pose_on(&sight.pose);
+        // Маска на кадре стоит на самом экране, а маска на клипе — на его картинке вместе с
+        // наклоном, если клип лежит на чьей-то поверхности.
+        if mask.settings().anchor == MaskAnchor::Clip {
+            let picture = self.picture_at(at, sights, 1.0);
+            sight.pose = picture.pose_to_picture(&sight.pose);
+            let corners = picture.corners_to_picture(sight.surface.shown);
+            sight.surface.shown = corners.unwrap_or(sight.surface.shown);
+        }
         Some(follow.carry(&sight))
     }
 
@@ -293,3 +381,7 @@ fn nearby(range: TimeRange) -> (Time, Time) {
 #[cfg(test)]
 #[path = "sights_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "surface_tests.rs"]
+mod surface_tests;
