@@ -52,3 +52,10 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - Listening: `app/shortened.rs::ShortenedMontage` (document copy + place mapping), held by `PlaybackBridge::trial`. A trial always plays; stopping it, any transport command, the end, or a new document revision returns the document at the heard place. Everything outside the bridge sees DOCUMENT places; `montage()` is `None` during a trial, so the transcript does not move.
 - App: `app/speech_gaps.rs` (`GapDesk`), rules in `WorkspaceSettings::gaps` (ms). UI: `captions/{gaps,dressing,music}.rs`; `Dressed` maps drawn letters to phrase bytes, because marks are drawn inside the text.
 - Tests: `app::speech_gaps`, `state::speech_gaps`, `app::shortened`, `timing::hum`, pictures `speech-pauses`, `light-speech-pauses`.
+
+## Following an object (EdgeTAM, `neural::follow`)
+- Picture layers: `picture.rs` (`picture_conv`, `double` = x2 upscale + add, `weigh_channels` = squeeze-excite, `add_table`, `take`), `attention.rs` (`attend` any head width / open keys rule, `attend_near`, `turn` = rotary), `kernel.rs` (weights as f32: fold batch norm, join parallel branches, compose 1x1 layers). A picture = one step, places are pixels; pictures need steps == 1.
+- `Follower::watch(computation, portion, picture, prompt)`; networks image -> recall (skipped on `Prompt::Box`) -> decide -> remember; memory bank lives in `Follower` buffers. Outputs: `shape()` 256x256 logits, `verdict()`.
+- Weights: HF `yonigozlan/EdgeTAM-hf` @ c266ce53b3fc00f0f495b583f6a116c4e57f53bb, model.safetensors, sha256 8858f8e4757b0b96dab8763f296ecffd845efbbbf698f64163cfa20a63d5fff4, equal to Meta's edgetam.pt.
+- Accuracy limit is f16 weights (Meta's own program with f16 weights deviates more). 140 ms per frame on the 780M; attention groups of 8 queries are fastest (16 and 32 are slower).
+- Tests: `follow::tests` (tiny random model in `models/follow/reference.safetensors`), ignored real-model test via env vars.

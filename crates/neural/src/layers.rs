@@ -62,6 +62,21 @@ impl<'w> NetworkBuilder<'w> {
         activation: Activation,
     ) -> Result<TensorId> {
         let ([groups, outputs, inputs], halves) = weights.get(&format!("{name}.weight"))?;
+        let weight = self.constant(halves);
+        let bias = self.bias(weights, name, groups * outputs)?;
+        let sizes = [groups, outputs, inputs];
+        self.linear_by(name, input, (weight, sizes), bias, activation)
+    }
+
+    /// То же с готовыми таблицами.
+    pub(crate) fn linear_by(
+        &mut self,
+        name: &str,
+        input: TensorId,
+        (weight, [groups, outputs, inputs]): (crate::network::ConstantId, [u32; 3]),
+        bias: crate::network::ConstantId,
+        activation: Activation,
+    ) -> Result<TensorId> {
         let shape = self.shape(input);
         if shape.channels != groups * inputs {
             return Err(self.error(format!(
@@ -73,8 +88,6 @@ impl<'w> NetworkBuilder<'w> {
         if !inputs.is_multiple_of(8) {
             return Err(self.error(format!("{name}: число входов {inputs} не кратно восьми")));
         }
-        let weight = self.constant(halves);
-        let bias = self.bias(weights, name, groups * outputs)?;
         let output = self.tensor(Shape {
             places: shape.places,
             channels: groups * outputs,

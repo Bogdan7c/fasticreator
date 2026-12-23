@@ -19,6 +19,8 @@ const WIDE: u32 = 64 / TALL;
 const SHORT: u32 = 16;
 /// Добавка, без которой ряд из одинаковых чисел делился бы на ноль.
 const EPSILON: &str = "1e-5";
+/// Такая же добавка у сетей, которые смотрят на картинку.
+pub(crate) const PICTURE_EPSILON: &str = "1e-6";
 
 /// Запрос, ключ и значение внимания.
 #[derive(Clone, Copy, Debug)]
@@ -128,6 +130,18 @@ impl<'w> NetworkBuilder<'w> {
         input: TensorId,
         activation: Activation,
     ) -> Result<TensorId> {
+        self.layer_norm_with(weights, name, input, EPSILON, activation)
+    }
+
+    /// То же с другой добавкой к разбросу: у каждой сети она своя.
+    pub(crate) fn layer_norm_with(
+        &mut self,
+        weights: &Weights<'w>,
+        name: &str,
+        input: TensorId,
+        epsilon: &str,
+        activation: Activation,
+    ) -> Result<TensorId> {
         let shape = self.shape(input);
         let width = shape.channels;
         let rows = self.steps() * shape.places;
@@ -143,7 +157,7 @@ impl<'w> NetworkBuilder<'w> {
             constants: vec![
                 ("WIDTH", number(width)),
                 ("ROWS", number(rows)),
-                ("EPSILON", EPSILON.into()),
+                ("EPSILON", epsilon.into()),
             ],
             helpers: activation.wgsl(),
             bindings: vec![

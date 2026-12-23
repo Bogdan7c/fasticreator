@@ -64,9 +64,19 @@ impl<'a> Weights<'a> {
         Ok((shape, weight.halves))
     }
 
-    /// То же обычными числами: для весов, которые перед отправкой надо пересчитать.
+    /// То же обычными числами: для весов, которые перед отправкой надо пересчитать. Полную
+    /// точность файла не теряет.
     pub(crate) fn floats<const AXES: usize>(&self, name: &str) -> Result<([u32; AXES], Vec<f32>)> {
         let (shape, halves) = self.get(name)?;
+        if let Ok(view) = self.0.tensor(name)
+            && view.dtype() == Dtype::F32
+        {
+            let floats = view.data().as_chunks::<4>().0.iter();
+            return Ok((
+                shape,
+                floats.map(|float| f32::from_le_bytes(*float)).collect(),
+            ));
+        }
         let halves = halves.as_chunks::<2>().0.iter();
         let floats = halves.map(|half| half::f16::from_le_bytes(*half).to_f32());
         Ok((shape, floats.collect()))
