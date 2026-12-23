@@ -114,12 +114,24 @@ impl MotionPath {
     /// додумываем: привязанное обязано стоять там же, где предмет на показанном кадре.
     /// `smoothing` — в процентах.
     pub fn shown_pose(&self, at: Time, smoothing: f32, hidden: WhenHidden) -> Pose {
-        self.smooth(self.shown(at), smoothing, hidden, |point| point.pose)
+        self.shown_as(at, smoothing, hidden, |point| point.pose)
+    }
+
+    /// То же, но каждый кадр сначала переводит `pick`: сглаживают то, что видит зритель, а не то,
+    /// что снято.
+    pub(in crate::model) fn shown_as<T: Blend>(
+        &self,
+        at: Time,
+        smoothing: f32,
+        hidden: WhenHidden,
+        pick: impl Fn(&PathPoint) -> T,
+    ) -> T {
+        self.smooth(self.shown(at), smoothing, hidden, &pick)
     }
 
     /// Углы рамки на поверхности предмета, по тем же правилам.
     pub fn shown_surface(&self, at: Time, smoothing: f32, hidden: WhenHidden) -> Corners {
-        self.smooth(self.shown(at), smoothing, hidden, |point| point.surface)
+        self.shown_as(at, smoothing, hidden, |point| point.surface)
     }
 
     /// Подтверждён ли наклон на кадре, который виден в момент файла `at`.
@@ -168,7 +180,7 @@ impl MotionPath {
         shown: usize,
         smoothing: f32,
         hidden: WhenHidden,
-        pick: fn(&PathPoint) -> T,
+        pick: &impl Fn(&PathPoint) -> T,
     ) -> T {
         let points = &self.0.points;
         let seconds = |index: usize| {
@@ -199,7 +211,12 @@ impl MotionPath {
     }
 
     /// Положение на кадре; там, где предмета не видно, — по соседним кадрам, где он виден.
-    fn settled<T: Blend>(&self, index: usize, hidden: WhenHidden, pick: fn(&PathPoint) -> T) -> T {
+    fn settled<T: Blend>(
+        &self,
+        index: usize,
+        hidden: WhenHidden,
+        pick: &impl Fn(&PathPoint) -> T,
+    ) -> T {
         let points = &self.0.points;
         let own = pick(&points[index]);
         let gaps = &self.0.gaps;
@@ -257,7 +274,7 @@ fn gaps_in(points: &[PathPoint]) -> Vec<Gap> {
 }
 
 /// То, что умеет плавно переходить одно в другое.
-pub(super) trait Blend: Copy {
+pub(in crate::model) trait Blend: Copy {
     fn average(parts: impl IntoIterator<Item = (f32, Self)>) -> Self;
 
     fn toward(&self, other: &Self, share: f32) -> Self {

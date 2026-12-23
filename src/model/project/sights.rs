@@ -119,9 +119,17 @@ impl ObjectView {
         let stage = self.stages.iter().min_by_key(|stage| away(stage))?;
         let source = stage.clip.frame_moment_at(at);
         let path = self.object.path();
-        let pose = path.shown_pose(source, smoothing, hidden);
         let picture = stage.clip.picture_at(at, &stage.sights, self.picture_width);
-        let corners = path.shown_surface(source, smoothing, hidden);
+        // Сначала каждый кадр выправляется, потом путь сглаживается. Наоборот нельзя: сглаженный
+        // путь тряски уже не знает, и поправка стабилизации сама трясла бы привязанное.
+        let pose = path.shown_as(source, smoothing, hidden, |point| {
+            picture.steadied_pose(point.from, &point.pose)
+        });
+        let corners = path.shown_as(source, smoothing, hidden, |point| {
+            let surface = point.surface;
+            surface.map(|corner| picture.steadied(point.from, corner))
+        });
+        let picture = picture.on_steadied();
         let mut sight = Sight {
             pose: picture.pose_to_frame(&pose),
             surface: SurfaceSight {
@@ -167,11 +175,29 @@ impl ShownPicture {
         }
     }
 
-    /// Точка снятой картинки на выправленной, в её ширинах.
-    fn steadied(&self, point: MaskVector) -> MaskVector {
+    /// Точка картинки, снятой в момент файла `moment`, на выправленной. В ширинах картинки.
+    fn steadied(&self, moment: Time, point: MaskVector) -> MaskVector {
         self.steady
             .as_ref()
-            .map_or(point, |(steady, at)| steady.path().place(*at, point))
+            .map_or(point, |(steady, _)| steady.path().place(moment, point))
+    }
+
+    /// То же для положения предмета целиком.
+    fn steadied_pose(&self, moment: Time, pose: &Pose) -> Pose {
+        let (growth, angle) = self
+            .steady
+            .as_ref()
+            .map_or((1.0, 0.0), |(steady, _)| steady.path().turn(moment));
+        Pose {
+            place: self.steadied(moment, pose.place),
+            scale: pose.scale * growth,
+            rotation: pose.rotation + angle,
+        }
+    }
+
+    /// Момент файла, который сейчас на экране. Без стабилизации он ни на что не влияет.
+    fn moment(&self) -> Time {
+        self.steady.as_ref().map_or(Time::ZERO, |(_, at)| *at)
     }
 
     /// И обратно.
@@ -189,11 +215,10 @@ impl ShownPicture {
     }
 
     pub(super) fn pose_to_frame(&self, pose: &Pose) -> Pose {
-        let (growth, angle) = self.turn();
+        let steadied = self.steadied_pose(self.moment(), pose);
         let shown = self.plane.pose_to_frame(&Pose {
-            place: self.steadied(pose.place).times(self.width),
-            scale: pose.scale * growth,
-            rotation: pose.rotation + angle,
+            place: steadied.place.times(self.width),
+            ..steadied
         });
         carried(&self.laid, shown)
     }
@@ -211,7 +236,8 @@ impl ShownPicture {
 
     pub(super) fn corners_to_frame(&self, corners: Corners) -> Corners {
         corners.map(|corner| {
-            let shown = self.plane.to_frame(self.steadied(corner).times(self.width));
+            let steadied = self.steadied(self.moment(), corner);
+            let shown = self.plane.to_frame(steadied.times(self.width));
             projected(&self.laid, shown).unwrap_or(shown)
         })
     }

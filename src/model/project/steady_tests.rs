@@ -227,3 +227,58 @@ fn a_ready_answer_is_not_an_edit() {
     assert!(scene.project.steady_picture(&tracks, clip).is_some());
     assert!(forgetful.steady_picture(&tracks, clip).is_none());
 }
+
+/// Камера дрожит, а стабилизация возвращает каждый кадр ровно на место.
+#[derive(Debug)]
+struct Unshaken;
+
+fn shake(at: Time) -> MaskVector {
+    let is_even = (at.as_secs_f64() * 30.0).round() as i64 % 2 == 0;
+    MaskVector::new(if is_even { 0.01 } else { -0.01 }, 0.0)
+}
+
+impl SteadyPath for Unshaken {
+    fn place(&self, at: Time, point: MaskVector) -> MaskVector {
+        point.minus(shake(at))
+    }
+
+    fn origin(&self, at: Time, point: MaskVector) -> MaskVector {
+        point.plus(shake(at))
+    }
+
+    fn turn(&self, _: Time) -> (f32, f32) {
+        (1.0, 0.0)
+    }
+}
+
+#[test]
+fn a_smoothed_title_does_not_take_the_removed_shake_back() {
+    let mut scene = steadied();
+    let mut points = crate::model::tracking::scene::path().points().to_vec();
+    for point in &mut points {
+        let shake = shake(point.from);
+        point.pose.place = point.pose.place.plus(shake);
+        point.surface = point.surface.map(|corner| corner.plus(shake));
+    }
+    let mend = TrackingEdit::Mend {
+        object: scene.object,
+        path: crate::model::tracking::MotionPath::new(points).unwrap(),
+        checked: None,
+    };
+    scene.project.edit_tracking(mend).unwrap();
+    let orders = scene.project.steady_orders().into_iter();
+    let ready = orders.map(|order| (order, SteadyPicture::new(Arc::new(Unshaken))));
+    scene.project.show_steady_pictures(ready.collect());
+    scene.follow_from(1.0, |follow| follow.smoothing = 10.0);
+    // Предмет на выправленном кадре едет ровно: и титр каждый кадр проходит одно и то же.
+    let place = |frame: u32| scene.title_at(1.0 + f64::from(frame) / 30.0).pos_x;
+    let steps: Vec<f32> = (0..30)
+        .map(|frame| place(frame + 1) - place(frame))
+        .collect();
+    let (least, most) = steps
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(least, most), step| {
+            (least.min(*step), most.max(*step))
+        });
+    assert!(most - least < 0.1, "{least} … {most}");
+}
