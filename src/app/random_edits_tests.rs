@@ -865,6 +865,7 @@ fn play_run(seed: u64, montage: Montage) {
         &HashSet::new(),
         &automation,
         &VoiceShelf::new("unused".into()),
+        &Default::default(),
     );
 
     // Отмена доводит до самого начала, повтор возвращает конец.

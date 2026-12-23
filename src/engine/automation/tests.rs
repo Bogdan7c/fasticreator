@@ -143,6 +143,7 @@ fn exported_music_really_gives_way_to_real_speech() {
         &HashSet::new(),
         &automation,
         &VoiceShelf::new("unused".into()),
+        &Default::default(),
     );
     let rate = timeline.audio.sample_rate as usize;
     let mut heard = vec![0.0; rate * 12 * 2];

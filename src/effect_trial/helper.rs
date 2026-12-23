@@ -1,0 +1,85 @@
+//! Процесс-помощник: один раз рисует незнакомый эффект и записывает, чем это кончилось.
+//!
+//! Итог записывает он сам, а не редактор: закрытый посреди пробы редактор не оставит метку,
+//! из-за которой исправный эффект выглядел бы опасным.
+use super::{
+    Outcome, Refusal,
+    records::{Record, Records},
+};
+use effect_catalog::{Effect, EffectFiles};
+use media_engine::{
+    Gpu, Validation,
+    render::trial::{TrialFailure, try_out},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, process::ExitCode, sync::Arc};
+
+/// Задание помощнику.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct TrialTask {
+    description: String,
+    shaders: BTreeMap<String, String>,
+    pub(super) records: Records,
+}
+
+impl TrialTask {
+    pub(super) fn new(effect: &Effect, records: Records) -> Self {
+        let files = effect.files();
+        let shaders = files.shaders.iter();
+        Self {
+            description: files.description.clone(),
+            shaders: shaders
+                .map(|(name, text)| (name.clone(), text.as_ref().to_owned()))
+                .collect(),
+            records,
+        }
+    }
+
+    fn effect(&self) -> Result<Effect, String> {
+        let shaders = self.shaders.iter();
+        let shaders = shaders.map(|(name, text)| (name.as_str(), text.as_str()));
+        let files = EffectFiles::new(&self.description, shaders);
+        Effect::from_files(files).map_err(|error| error.to_string())
+    }
+}
+
+/// Проводит одну пробу по заданию из stdin.
+pub(crate) fn run() -> ExitCode {
+    match read_task().and_then(|task| perform(&task)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(reason) => {
+            eprintln!("effect: проба не состоялась: {reason}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn read_task() -> Result<TrialTask, String> {
+    serde_json::from_reader(std::io::stdin().lock()).map_err(|error| error.to_string())
+}
+
+pub(super) fn perform(task: &TrialTask) -> Result<(), String> {
+    let effect = Arc::new(task.effect()?);
+    let fingerprint = effect.fingerprint();
+    let text = |error: std::io::Error| error.to_string();
+    let _lock = task.records.lock().map_err(text)?;
+    if let Some(Record::Finished(_)) = task.records.read(fingerprint).map_err(text)? {
+        // Пока ждали очереди, тот же эффект проверил другой помощник.
+        return Ok(());
+    }
+    let gpu = Gpu::headless(Validation::from_environment()).map_err(|error| error.to_string())?;
+    task.records
+        .write(fingerprint, &Record::Started)
+        .map_err(text)?;
+    let outcome = match try_out(&gpu, &effect) {
+        Ok(cost) => Outcome::Passed(cost),
+        Err(TrialFailure::Unfit(reason)) => Outcome::Refused(Refusal::Broken(reason)),
+        Err(TrialFailure::Disrupted(error)) => {
+            eprintln!("effect: проба {} сорвана: {error}", effect.id().as_str());
+            Outcome::Refused(Refusal::Interrupted)
+        }
+    };
+    task.records
+        .write(fingerprint, &Record::Finished(outcome))
+        .map_err(text)
+}

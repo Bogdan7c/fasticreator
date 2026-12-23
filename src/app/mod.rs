@@ -58,6 +58,7 @@ use presentation::FramePresentation;
 use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
 mod balance_actions;
+mod effect_checks;
 mod file_dialogs;
 mod file_requests;
 mod picker;
@@ -138,6 +139,8 @@ pub struct EditorApp {
     fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     #[cfg(test)]
     fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
+    #[cfg(test)]
+    fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
     fake_speech: crate::engine::speech::fake::FakeSpeech,
     #[cfg(test)]
@@ -287,7 +290,11 @@ impl EditorApp {
             close: close::CloseState::Open,
             #[cfg(test)]
             fake_playback: services.fake_playback,
-            playback: playback_bridge::PlaybackBridge::new(services.playback, services.voices),
+            playback: playback_bridge::PlaybackBridge::new(
+                services.playback,
+                services.voices,
+                services.trials,
+            ),
             sound: sound_keeper::SoundKeeper::default(),
             balancer: sound_balance::SoundBalancer::default(),
             gaps: Default::default(),
@@ -302,6 +309,8 @@ impl EditorApp {
             fake_microphone: services.fake_microphone,
             #[cfg(test)]
             fake_voices: services.fake_voices,
+            #[cfg(test)]
+            fake_judge: services.fake_judge,
             #[cfg(test)]
             fake_speech: services.fake_speech,
             #[cfg(test)]
@@ -544,6 +553,7 @@ impl EditorApp {
         // Позиция и режим приходят от common clock; observation не создаёт seek.
         self.pump_playback(ui.ctx());
         self.follow_sound_balance(ui.ctx());
+        self.follow_effect_trials();
         self.follow_voice_cleaning(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());

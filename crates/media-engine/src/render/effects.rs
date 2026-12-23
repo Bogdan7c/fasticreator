@@ -80,12 +80,12 @@ pub(super) fn apply(
             None
         };
         match effect {
-            VideoEffect::Catalog(settings) => {
+            VideoEffect::Catalog { settings, cost } => {
                 let subject = Subject {
                     original,
                     pixels_per_unit: ground.pixels_per_unit,
                 };
-                catalog::push(chain, tools.passes, tools.graph, settings, subject)?;
+                catalog::push(chain, tools.passes, tools.graph, settings, *cost, subject)?;
             }
             VideoEffect::Lut {
                 table,
@@ -141,7 +141,7 @@ pub(super) fn strength(
 
 fn needs_original(effect: &VideoEffect) -> bool {
     match effect {
-        VideoEffect::Catalog(settings) => catalog::needs_original(settings),
+        VideoEffect::Catalog { settings, .. } => catalog::needs_original(settings),
         VideoEffect::Lut { .. } => false,
     }
 }

@@ -3,7 +3,8 @@
 //! Движок (`media-engine`) не знает про документ и интерфейс, а документ — про FFmpeg.
 //! Весь перевод одного в другое живёт здесь.
 pub(crate) mod automation;
-mod cache_folder;
+pub(crate) mod cache_folder;
+pub(crate) mod effect_permits;
 mod effects;
 #[cfg(test)]
 pub(crate) mod fake;

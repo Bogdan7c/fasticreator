@@ -4,13 +4,15 @@ use super::{
     fusion::{LOOP_BUDGET, RenderPace},
 };
 use crate::{
+    effect_cost::EffectCost,
     error::EngineError,
+    render::trial::{TrialFailure, try_out},
     test_support::{effect, gpu},
-    timeline::VideoEffect,
+    timeline::{PixelSize, VideoEffect},
 };
 use effect_catalog::{Effect, EffectFiles, Id, KnobValue, Settings};
 use gpu::ShaderOrigin;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 const FLARE: &str = include_str!("../../../effect-catalog/samples/anamorphic-flare/effect.toml");
 
@@ -59,15 +61,23 @@ fn knob(name: &str, fields: &str) -> String {
     format!("[[knob]]\nid = \"{name}\"\nname = \"Knob\"\nabout = \"Test\"\n{fields}\n")
 }
 
+/// Эффект, который рисуется целиком.
+fn light(settings: Settings) -> VideoEffect {
+    VideoEffect::Catalog {
+        settings,
+        cost: EffectCost::BUILT_IN,
+    }
+}
+
 fn draw(bench: &mut Bench, settings: &Settings) -> Drawn {
-    let drawn = bench.effects(&[VideoEffect::Catalog(settings.clone())]);
+    let drawn = bench.effects(&[light(settings.clone())]);
     assert!(drawn.failures.is_empty(), "{:?}", drawn.failures);
     drawn
 }
 
 fn failure(bench: &mut Bench, settings: Settings) -> String {
     let untouched = bench.effects(&[]);
-    let drawn = bench.effects(&[VideoEffect::Catalog(settings)]);
+    let drawn = bench.effects(&[light(settings)]);
     assert_eq!(
         drawn.pixels, untouched.pixels,
         "негодный эффект не виден вовсе"
@@ -191,7 +201,9 @@ fn mix_fades_the_whole_effect() {
     };
     let plain = bench.effects(&[]);
     for settings in [flare(), {
-        let VideoEffect::Catalog(blur) = effect("gaussian_blur", &[("radius", 9.0)]) else {
+        let VideoEffect::Catalog { settings: blur, .. } =
+            effect("gaussian_blur", &[("radius", 9.0)])
+        else {
             panic!("размытие описано в каталоге");
         };
         blur
@@ -291,4 +303,78 @@ fn a_wrong_shader_is_named_and_hides_the_whole_effect() {
     let broken = Effect::from_files(EffectFiles::new(FLARE, broken)).unwrap();
     let text = failure(&mut bench, Settings::new(Arc::new(broken)));
     assert!(text.contains("anamorphic-flare/compose.wgsl"), "{text}");
+}
+
+/// Пробе нужно устройство без соседей: замеры времени у него общие.
+fn own_gpu() -> gpu::Gpu {
+    gpu::Gpu::headless(gpu::Validation::Strict).unwrap()
+}
+
+/// Проба меряет время по-настоящему, а дорогой эффект рисуется частями и выглядит так же.
+#[test]
+fn a_tried_effect_knows_its_price_and_long_passes_are_cut() {
+    let flare = flare();
+    let cost = try_out(&own_gpu(), flare.effect()).unwrap();
+    let full = PixelSize {
+        width: 1920,
+        height: 1080,
+    };
+    let frame = cost.frame_time(full);
+    assert!(
+        (Duration::from_micros(1)..Duration::from_secs(60)).contains(&frame),
+        "{frame:?}"
+    );
+    let mut bench = offline();
+    let whole = draw(&mut bench, &flare);
+    // Такая цена на пробной картинке 64×36 даёт пять полос.
+    let costly = VideoEffect::Catalog {
+        settings: flare,
+        cost: EffectCost::new(0.0, 200_000.0),
+    };
+    let cut = bench.effects(&[costly]);
+    assert!(cut.failures.is_empty(), "{:?}", cut.failures);
+    assert_eq!(cut.pixels, whole.pixels);
+    assert!(cut.submissions > whole.submissions, "{}", cut.submissions);
+}
+
+/// Негодный эффект проба не пропускает, а причину называет словами.
+#[test]
+fn a_broken_effect_does_not_pass_the_trial() {
+    let broken = single(
+        "fn pixel(color: Grade) -> Grade { return unknown(color); }",
+        "",
+        "",
+    );
+    let gpu = own_gpu();
+    let error = try_out(&gpu, broken.effect()).unwrap_err();
+    let TrialFailure::Unfit(reason) = error else {
+        panic!("виноват код, а не видеокарта: {error}");
+    };
+    assert!(reason.contains("unknown"), "{reason}");
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+}
+
+/// Тяжёлый пункт списка меряется, даже если с завода выбран лёгкий.
+#[test]
+fn the_trial_finds_the_heaviest_option() {
+    let options = "type = \"enum\"\ndefault = \"light\"\noptions = [\n\
+                   { id = \"light\", name = \"Light\" }, { id = \"heavy\", name = \"Heavy\" } ]";
+    let shader = "struct Params { mode: f32 }
+        fn pixel(color: Grade, at: Place, params: Params) -> Grade {
+            var sum = 0.0;
+            for (var turn = 0; turn < i32(params.mode * 3000.0); turn += 1) {
+                sum += fract(sin(f32(turn) + at.uv.x) * 43758.5);
+            }
+            return vec4f(color.rgb + vec3f(sum * 0.00001), color.a);
+        }";
+    let settings = single(shader, &knob("mode", options), "");
+    let cost = try_out(&own_gpu(), settings.effect()).unwrap();
+    // Обычная цена почти нулевая, поэтому полосы здесь — заслуга тяжёлого пункта.
+    let huge = PixelSize {
+        width: 30_000,
+        height: 30_000,
+    };
+    let by_usual = cost.frame_time(huge).as_secs_f64() / 0.1;
+    let bands = f64::from(cost.bands(huge).get());
+    assert!(bands > 1.0 && bands > by_usual * 5.0, "{cost:?}");
 }

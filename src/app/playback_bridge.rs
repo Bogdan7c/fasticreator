@@ -10,9 +10,11 @@ use super::{
 use crate::ui::inspector::LivePreview;
 use crate::{
     editor::DocumentRevision,
+    effect_trial::{EffectNews, EffectStanding, EffectTrials, unfamiliar_effects},
     engine::{
         TimelineBuilder,
         automation::SoundAutomation,
+        effect_permits::EffectPermits,
         plan::PlaybackPlan,
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         to_media_time, to_project_time,
@@ -32,6 +34,7 @@ use crate::{
     },
     ui::notices,
 };
+use effect_catalog::Effect;
 use media_engine::{
     cleaning::CleaningProgress,
     error::EngineError,
@@ -51,6 +54,7 @@ struct Loaded {
     preview: Option<LivePreview>,
     revision: DocumentRevision,
     offline: HashSet<MediaId>,
+    permits: EffectPermits,
     plan: Arc<PlaybackPlan>,
     /// Вместо документа звучит он же без вырезанных мест.
     trial: Option<Arc<ShortenedMontage>>,
@@ -83,6 +87,8 @@ pub(super) struct PlaybackBridge {
     trial: Option<Arc<ShortenedMontage>>,
     builder: TimelineBuilder,
     voices: Box<dyn VoiceCleaning>,
+    /// Пробы незнакомых эффектов: до итога эффекта в кадре нет.
+    trials: EffectTrials,
     phase: PlaybackPhase,
     rate: f64,
     position: MediaTime,
@@ -100,13 +106,18 @@ pub(super) struct PlaybackBridge {
 }
 
 impl PlaybackBridge {
-    pub(super) fn new(device: Box<dyn PlaybackDevice>, voices: Box<dyn VoiceCleaning>) -> Self {
+    pub(super) fn new(
+        device: Box<dyn PlaybackDevice>,
+        voices: Box<dyn VoiceCleaning>,
+        trials: EffectTrials,
+    ) -> Self {
         Self {
             device: Some(device),
             loaded: None,
             trial: None,
             builder: TimelineBuilder::default(),
             voices,
+            trials,
             phase: PlaybackPhase::Paused,
             rate: 1.0,
             position: MediaTime::ZERO,
@@ -204,6 +215,7 @@ impl PlaybackBridge {
             && let Some(loaded) = &self.loaded
             && loaded.revision == revision
             && loaded.offline == offline
+            && loaded.permits == *self.trials.permits()
             && loaded.preview.as_ref() == preview
             && !sound.has_news()
         {
@@ -225,18 +237,22 @@ impl PlaybackBridge {
                 return;
             }
         };
+        self.trials.want(unfamiliar_effects(project));
         let previous = self.loaded.replace(Loaded {
             revision,
             offline: offline.clone(),
+            permits: self.trials.permits().clone(),
             preview: preview.cloned(),
             plan: plan.clone(),
             trial: self.trial.clone(),
         });
         // Маркеры, выделение и блокировка дорожек на картинку не влияют.
         let same = is_same_trial
-            && previous
-                .as_ref()
-                .is_some_and(|old| old.offline == offline && old.plan.has_same_playback_as(&plan));
+            && previous.as_ref().is_some_and(|old| {
+                old.offline == offline
+                    && old.permits == *self.trials.permits()
+                    && old.plan.has_same_playback_as(&plan)
+            });
         if same && !sound.has_news() {
             return;
         }
@@ -251,11 +267,13 @@ impl PlaybackBridge {
             width: size.width(),
             height: size.height(),
         };
-        let timeline =
-            Arc::new(
-                self.builder
-                    .build(&plan, &offline, sound.automation(), self.voices.shelf()),
-            );
+        let timeline = Arc::new(self.builder.build(
+            &plan,
+            &offline,
+            sound.automation(),
+            self.voices.shelf(),
+            self.trials.permits(),
+        ));
         self.voices.want(timeline.voices_to_clean(self.position));
         self.shown_at = None;
         self.reported.clear();
@@ -347,6 +365,26 @@ impl PlaybackBridge {
     /// Как идёт очистка голоса клипа. `None`: клип о ней не просил.
     pub(super) fn cleaning_progress(&self, clip: ClipId) -> Option<CleaningProgress> {
         self.voices.progress(clip)
+    }
+
+    /// Забирает итоги проб и отдаёт отказы. Разрешённые эффекты появятся в кадре при ближайшей
+    /// синхронизации.
+    pub(super) fn take_effect_news(&mut self) -> Vec<EffectNews> {
+        self.trials.poll()
+    }
+
+    /// `None`: эффекту проба не нужна.
+    pub(super) fn effect_standing(&self, effect: &Effect) -> Option<&EffectStanding> {
+        self.trials.standing(effect)
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_checking_effects(&self) -> bool {
+        self.trials.is_checking()
+    }
+
+    pub(super) fn check_effect_again(&mut self, effect: Arc<Effect>) {
+        self.trials.try_again(effect);
     }
 
     /// Где лежит очищенный звук.

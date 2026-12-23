@@ -265,6 +265,8 @@ fn state_gallery(mode: Evidence) {
     let flare = flare.with_value(crate::test_support::knob("shape"), &blades);
     ui.state_mut()
         .add_effect_to_selection(flare.expect("образец знает такую форму"));
+    settle(&mut ui);
+    ui.state_mut().wait_for_effect_trials();
     ui.remove_cursor();
     settle(&mut ui);
     evidence(&mut ui, "effect-knobs", mode);

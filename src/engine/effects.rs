@@ -1,5 +1,6 @@
 //! Перевод эффектов и переходов документа в язык движка: проценты и градусы — в его единицы.
 
+use super::effect_permits::EffectPermits;
 use crate::model::{
     creative::{EffectInstance, EffectKind},
     effects::{BuiltInEffect, BuiltInTransition},
@@ -23,13 +24,21 @@ fn built_in(settings: &Settings) -> Option<BuiltInEffect> {
 }
 
 /// Эффект изображения в момент `at` от начала клипа. `None` — эффект звуковой или неизвестный
-/// этой версии; от момента это не зависит.
-pub(super) fn video_effect(instance: &EffectInstance, at: Time) -> Option<VideoEffect> {
+/// этой версии либо ещё не проверен; от момента это не зависит.
+pub(super) fn video_effect(
+    instance: &EffectInstance,
+    at: Time,
+    permits: &EffectPermits,
+) -> Option<VideoEffect> {
     match instance.kind() {
         EffectKind::Catalog(settings) => {
             // Картинку меняют проходы; звуковой эффект описан без них.
             let draws = !settings.effect().passes().is_empty();
-            draws.then(|| instance.settings_at(at).map(VideoEffect::Catalog))?
+            draws.then(|| {
+                let cost = permits.cost(settings.effect())?;
+                let settings = instance.settings_at(at)?;
+                Some(VideoEffect::Catalog { settings, cost })
+            })?
         }
         EffectKind::Lut(settings) => Some(VideoEffect::Lut {
             table: settings.table().clone(),
@@ -106,7 +115,7 @@ mod tests {
             let kind = EffectKind::from(effect);
             let instance = EffectInstance::new(EffectId::from_value(1), kind);
             assert_ne!(
-                video_effect(&instance, Time::ZERO).is_some(),
+                video_effect(&instance, Time::ZERO, &EffectPermits::default()).is_some(),
                 audio_effect(&instance, Time::ZERO).is_some(),
                 "{effect:?}"
             );

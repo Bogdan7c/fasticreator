@@ -6,6 +6,7 @@ use super::selection_view::PropertyValue;
 use super::titles::TitleRequest;
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::ids::EffectId;
 use crate::model::time::{Time, TimeRange};
 use crate::theme::fonts;
 use crate::ui::editor_request::EditorActionRequest;
@@ -82,6 +83,8 @@ pub(super) struct Edits {
     pub(super) seek: Option<Time>,
     pub(super) mask: Option<MaskRequest>,
     pub(super) title: Option<TitleRequest>,
+    /// Эффект, который просят проверить заново.
+    pub(super) check_effect: Option<EffectId>,
     pub(super) preview: Option<LivePreview>,
     /// Отрезок монтажа, который нужно проиграть: показать анимацию.
     pub(super) play: Option<TimeRange>,

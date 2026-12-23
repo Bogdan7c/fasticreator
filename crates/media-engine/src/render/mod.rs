@@ -15,6 +15,7 @@ mod passes;
 mod readers;
 mod source;
 mod transition;
+pub mod trial;
 mod upload;
 
 #[cfg(test)]
@@ -63,7 +64,7 @@ use std::{collections::HashMap, time::Duration};
 /// Формат готового кадра: такой требует egui для чужих текстур.
 pub const SCREEN_FORMAT: Format = Format::Rgba8;
 
-/// Дольше исправная видеокарта один кадр для кодера не рисует.
+/// Дольше исправная видеокарта не выполняет одну отправку кадра для кодера.
 const ENCODER_FRAME_PATIENCE: Duration = Duration::from_secs(30);
 
 /// Слой, который не удалось показать. Остальные слои кадра при этом нарисованы.
@@ -263,7 +264,9 @@ impl FrameRenderer {
             recorder.release(&surface.planes);
         })?;
         // Кодер читает поверхность сразу: она обязана быть дорисована.
-        gpu.wait(report.submission, ENCODER_FRAME_PATIENCE)?;
+        // Долгий эффект режет кадр на много отправок, и каждой нужно своё время.
+        let patience = ENCODER_FRAME_PATIENCE.saturating_mul(report.submissions);
+        gpu.wait(report.submission, patience)?;
         self.masks.finish_frame();
         self.texts.finish_frame();
         self.close_idle_readers();

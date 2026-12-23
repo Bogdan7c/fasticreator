@@ -19,6 +19,8 @@ fn flared() -> (Window, ClipId) {
     window.app().state.select_clip(clip);
     window.app().add_effect_to_selection(sample_effect());
     window.settle();
+    window.app().wait_for_effect_trials();
+    window.settle();
     (window, clip)
 }
 
@@ -84,7 +86,7 @@ fn every_kind_of_knob_is_adjusted_and_reaches_the_engine() {
     let timeline = playback.state().timeline.clone();
     let shown = timeline.visual_clip(clip.value()).unwrap();
     let effects = shown.effects.at(shown.range.start);
-    let VideoEffect::Catalog(settings) = &effects[0].effect else {
+    let VideoEffect::Catalog { settings, .. } = &effects[0].effect else {
         panic!("эффект каталога дошёл до движка чем-то другим: {effects:?}");
     };
     for (name, expected) in [("shape", blades), ("center", center), ("seed", seed)] {

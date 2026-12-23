@@ -1,6 +1,7 @@
 //! Общая оснастка тестов: видеокарта, сгенерированные файлы и чтение готовых пикселей.
 //! Чтение видеопамяти процессором существует только здесь; рабочий код его не делает.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::effect_cost::EffectCost;
 use crate::{
     render::RenderedFrame,
     time::{FrameRate, MediaRange, MediaTime},
@@ -331,5 +332,8 @@ pub fn effect(name: &str, knobs: &[(&str, f32)]) -> VideoEffect {
     let tuned = knobs.iter().fold(factory, |settings, (name, value)| {
         settings.with_value(id(name), &(*value).into()).unwrap()
     });
-    VideoEffect::Catalog(tuned)
+    VideoEffect::Catalog {
+        settings: tuned,
+        cost: EffectCost::BUILT_IN,
+    }
 }

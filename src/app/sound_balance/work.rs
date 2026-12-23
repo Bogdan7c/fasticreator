@@ -7,6 +7,7 @@ use super::Watch;
 use crate::editor::EditorCommand;
 use crate::engine::automation::{Hearing, SoundAutomation, VOICE_LUFS, hear_out};
 use crate::engine::build_timeline;
+use crate::engine::effect_permits::EffectPermits;
 use crate::engine::plan::PlaybackPlan;
 use crate::model::ids::{MediaId, TrackId};
 use crate::model::project::{EditOutcome, Project, TrackKind, TrackState};
@@ -130,6 +131,8 @@ impl Draft {
             &self.order.offline,
             &automation,
             &self.order.voices,
+            // Баланс считает звук: эффекты картинки ему не нужны.
+            &EffectPermits::default(),
         ))
     }
 

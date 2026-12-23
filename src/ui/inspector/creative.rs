@@ -18,27 +18,37 @@ use crate::model::ids::{ClipId, EffectId, TransitionId};
 use crate::model::mask::MaskOwner;
 use crate::model::project::{Clip, LinkPolicy, Project, Track};
 use crate::model::time::Time;
+use crate::state::effect_note::{EffectNote, NoteAction};
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
 use egui::{Align, Label, Layout, Popup, RichText, Ui, Vec2};
+use std::collections::HashMap;
 
 /// Самый длинный переход, который предлагает ползунок.
 const MAX_TRANSITION_SECONDS: f64 = 5.0;
 const ICON_BUTTON: f32 = 20.0;
+
+/// Что инспектору эффектов нужно знать кроме самого клипа.
+#[derive(Clone, Copy)]
+pub(super) struct EffectTools<'a> {
+    pub(super) masks: MaskPanel<'a>,
+    pub(super) notes: &'a HashMap<EffectId, EffectNote>,
+}
 
 /// Эффекты одного клипа в порядке применения.
 pub(super) fn show_effect_stack(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    masks: MaskPanel<'_>,
+    tools: EffectTools<'_>,
     reveal: Option<EffectId>,
     availability: Availability,
     edits: &mut Edits,
 ) {
+    let masks = tools.masks;
     let Some(clip) = selection.single_clip() else {
         return;
     };
@@ -68,6 +78,9 @@ pub(super) fn show_effect_stack(
                 masks,
             };
             effect_header(ui, config, &row, availability, edits);
+            if let Some(note) = tools.notes.get(&instance.id()) {
+                show_note(ui, config, instance.id(), note, edits);
+            }
             effect_parameters(ui, config, selection, clip, instance, availability, edits);
             let owner = MaskOwner::Effect(instance.id());
             show_effect_masks(ui, config, selection, owner, masks, availability, edits);
@@ -164,6 +177,22 @@ fn effect_header(
             config.theme.text_secondary,
             "This effect is not installed: its settings are kept, but it is not shown.",
         );
+    }
+}
+
+/// Пояснение пробы: эффект проверяется, тяжёлый или выключен.
+fn show_note(
+    ui: &mut Ui,
+    config: &AppConfig,
+    effect: EffectId,
+    note: &EffectNote,
+    edits: &mut Edits,
+) {
+    ui.colored_label(config.theme.text_secondary, &note.text);
+    if let Some(NoteAction::CheckAgain) = note.action
+        && ui.button("Check Again").clicked()
+    {
+        edits.check_effect = Some(effect);
     }
 }
 

@@ -41,7 +41,13 @@ fn a_compound_clip_notices_the_new_profile() {
     let mut builder = TimelineBuilder::default();
     let mut build = |project: &Project| {
         let plan = Arc::new(PlaybackPlan::snapshot(project).unwrap());
-        builder.build(&plan, &HashSet::new(), &Arc::default(), &shelf())
+        builder.build(
+            &plan,
+            &HashSet::new(),
+            &Arc::default(),
+            &shelf(),
+            &Default::default(),
+        )
     };
     assert_eq!(shown_profile(&build(&montage.project)), None);
     set_profile(&mut montage, Profile::SLog3);

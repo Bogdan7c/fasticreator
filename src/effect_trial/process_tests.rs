@@ -1,0 +1,206 @@
+//! Связь с помощником. Там, где видеокарта не нужна, вместо него сценарии оболочки.
+use super::super::helper;
+use super::*;
+use crate::{effect_trial::fake::FakeJudge, test_support::sample_effect};
+use effect_catalog::{EffectFiles, Fingerprint};
+use media_engine::effect_cost::EffectCost;
+use std::{path::PathBuf, sync::Arc};
+
+fn flare() -> Arc<Effect> {
+    let kind = sample_effect();
+    Arc::clone(kind.settings().unwrap().effect())
+}
+
+/// Папка итогов на время одного теста.
+struct Desk {
+    folder: PathBuf,
+    records: Records,
+}
+
+impl Desk {
+    fn new(name: &str) -> Self {
+        let name = format!("fasticut-trial-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        Self {
+            records: Records::new(folder.clone(), "Test card (RADV) 1/2"),
+            folder,
+        }
+    }
+
+    /// Помощник, который прочитал задание и дальше ведёт себя по сценарию. `$record` — файл
+    /// итога, `$runs` — сколько раз его запускали.
+    fn judge(&self, script: &str) -> HelperJudge {
+        let record = self.record_path(flare().fingerprint());
+        let script = format!(
+            "cat > /dev/null; record='{}'; echo run >> '{}'\n{script}",
+            record.display(),
+            self.folder.join("runs").display()
+        );
+        HelperJudge {
+            program: "sh".into(),
+            arguments: vec!["-c".into(), script.into()],
+            records: self.records.clone(),
+            patience: Duration::from_secs(20),
+        }
+    }
+
+    fn record_path(&self, effect: Fingerprint) -> PathBuf {
+        // Папка появляется вместе с первой записью, а сценарий пишет в неё сам.
+        self.records.write(effect, &Record::Started).unwrap();
+        self.records.forget(effect).unwrap();
+        let mut folders = std::fs::read_dir(&self.folder).unwrap();
+        let card = folders.find_map(|entry| {
+            let path = entry.unwrap().path();
+            path.is_dir().then_some(path)
+        });
+        card.unwrap().join(format!("{effect}.json"))
+    }
+
+    fn runs(&self) -> usize {
+        let runs = std::fs::read_to_string(self.folder.join("runs"));
+        runs.map_or(0, |runs| runs.lines().count())
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.folder).unwrap();
+    }
+}
+
+const PASS: &str = r#"echo '{"finished":{"passed":{"usual":2.0,"worst":3.0}}}' > "$record""#;
+
+#[test]
+fn a_verdict_is_remembered_and_the_trial_is_not_repeated() {
+    let desk = Desk::new("pass");
+    let judge = desk.judge(PASS);
+    let Outcome::Passed(cost) = judge.judge(&flare()) else {
+        panic!("исправный эффект не прошёл");
+    };
+    assert_ne!(cost, EffectCost::BUILT_IN);
+    assert_eq!(judge.judge(&flare()), Outcome::Passed(cost));
+    assert_eq!(desk.runs(), 1);
+}
+
+/// Помощник погиб посреди пробы: эффект выключен и сам больше не запустится.
+#[test]
+fn an_effect_that_kills_the_helper_stays_off_until_asked() {
+    let desk = Desk::new("crash");
+    let refused = Outcome::Refused(Refusal::Interrupted);
+    let judge = desk.judge(r#"echo '"started"' > "$record"; kill -9 $$"#);
+    assert_eq!(judge.judge(&flare()), refused);
+    assert_eq!(judge.judge(&flare()), refused);
+    assert_eq!(desk.runs(), 1);
+    // Человек попросил проверить снова, и теперь всё обошлось.
+    judge.forget(&flare());
+    let judge = desk.judge(PASS);
+    assert!(matches!(judge.judge(&flare()), Outcome::Passed(_)));
+}
+
+#[test]
+fn a_hanging_helper_is_stopped() {
+    let desk = Desk::new("hang");
+    let mut judge = desk.judge(r#"echo '"started"' > "$record"; exec sleep 60"#);
+    judge.patience = Duration::from_millis(300);
+    let started = Instant::now();
+    assert_eq!(
+        judge.judge(&flare()),
+        Outcome::Refused(Refusal::Interrupted)
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// Компьютер выключился посреди пробы: метка осталась, и эффект не запускается вовсе.
+#[test]
+fn a_mark_left_from_the_last_time_is_enough() {
+    let desk = Desk::new("mark");
+    let judge = desk.judge(PASS);
+    let effect = flare();
+    desk.records
+        .write(effect.fingerprint(), &Record::Started)
+        .unwrap();
+    assert_eq!(judge.judge(&effect), Outcome::Refused(Refusal::Interrupted));
+    assert_eq!(desk.runs(), 0);
+}
+
+/// Метку поставил живой помощник второго окна: это не срыв, его итога надо дождаться.
+#[test]
+fn a_trial_in_another_window_is_not_a_failure() {
+    let desk = Desk::new("busy");
+    let judge = desk.judge(PASS);
+    let effect = flare();
+    desk.records
+        .write(effect.fingerprint(), &Record::Started)
+        .unwrap();
+    let lock = desk.records.lock().unwrap();
+    assert!(matches!(judge.judge(&effect), Outcome::Passed(_)));
+    drop(lock);
+    assert!(!desk.records.is_busy().unwrap());
+}
+
+/// Помощник не запустился: эффект не виноват, и на диске о нём ничего плохого нет.
+#[test]
+fn a_missing_helper_does_not_blame_the_effect() {
+    let desk = Desk::new("missing");
+    let mut judge = desk.judge("");
+    assert!(matches!(
+        judge.judge(&flare()),
+        Outcome::Refused(Refusal::NotStarted(_))
+    ));
+    judge.program = "/nonexistent/fasticut".into();
+    assert!(matches!(
+        judge.judge(&flare()),
+        Outcome::Refused(Refusal::NotStarted(_))
+    ));
+    assert_eq!(desk.records.read(flare().fingerprint()).unwrap(), None);
+}
+
+/// Настоящая проба: эффект из файлов рисуется, цена измерена, негодный отклонён словами.
+#[test]
+fn the_helper_draws_the_effect_and_writes_the_verdict() {
+    let desk = Desk::new("real");
+    let flare = flare();
+    let read = |effect: &Effect| desk.records.read(effect.fingerprint()).unwrap();
+    // Задание проходит тот же путь, что и между процессами.
+    let perform = |effect: &Effect| {
+        let task = serde_json::to_vec(&TrialTask::new(effect, desk.records.clone())).unwrap();
+        helper::perform(&serde_json::from_slice(&task).unwrap()).unwrap();
+    };
+    perform(&flare);
+    let Some(Record::Finished(Outcome::Passed(cost))) = read(&flare) else {
+        panic!("{:?}", read(&flare));
+    };
+    assert_ne!(cost, EffectCost::BUILT_IN);
+
+    let files = flare.files();
+    let shaders = files
+        .shaders
+        .iter()
+        .map(|(name, text)| match name.as_str() {
+            "compose.wgsl" => (name.as_str(), "fn pixel("),
+            _ => (name.as_str(), text.as_ref()),
+        });
+    let broken = Effect::from_files(EffectFiles::new(&files.description, shaders)).unwrap();
+    perform(&broken);
+    let Some(Record::Finished(Outcome::Refused(Refusal::Broken(reason)))) = read(&broken) else {
+        panic!("{:?}", read(&broken));
+    };
+    assert!(reason.contains("compose.wgsl"), "{reason}");
+}
+
+/// Экспорту некуда откладывать пробу: он ждёт итога и рисует только проверенное.
+#[test]
+fn an_export_gets_permits_for_the_whole_project() {
+    use crate::effect_trial::permits_now;
+    let mut project = crate::test_support::fixture_project(crate::model::fixtures::FixtureId::Demo);
+    let clip = project.tracks()[2].clips()[0].id();
+    project.add_clip_effect(clip, sample_effect()).unwrap();
+    let cost = EffectCost::BUILT_IN;
+    let judge = FakeJudge::answering(Outcome::Passed(cost));
+    let permits = permits_now(&judge, &project);
+    assert_eq!(permits.cost(&flare()), Some(cost));
+    assert_eq!(judge.state().judged.len(), 1);
+    let judge = FakeJudge::answering(Outcome::Refused(Refusal::Interrupted));
+    assert_eq!(permits_now(&judge, &project).cost(&flare()), None);
+}

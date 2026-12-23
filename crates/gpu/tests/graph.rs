@@ -1,7 +1,10 @@
 //! Граф кадра, профайлер, учёт памяти и замена шейдеров на настоящем Vulkan.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use gpu::*;
-use std::time::{Duration, Instant};
+use std::{
+    num::NonZeroU32,
+    time::{Duration, Instant},
+};
 
 const SIZE: Size = Size::new(64, 64);
 const WAIT: Duration = Duration::from_secs(20);
@@ -55,6 +58,7 @@ fn add(pipeline: &Pipeline, label: &str, from: Image, target: Image) -> Draw {
             .flat_map(|value| value.to_ne_bytes())
             .collect(),
         vertices: 3,
+        bands: Draw::WHOLE,
     }
 }
 
@@ -145,6 +149,42 @@ fn work_that_will_be_wiped_is_skipped_and_drawing_over_is_kept() {
     let target = graph.external(&shown);
     graph.draw(add(&pipeline, "итог", canvas, target));
     assert!(graph.run(&gpu, &mut pool, |_| {}).is_err());
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+}
+
+/// Полосы закрывают холст ровно один раз, а соседние проходы остаются целыми.
+#[test]
+fn a_long_pass_is_sent_in_bands_and_looks_the_same() {
+    let gpu = open();
+    let pipeline = pipeline(&gpu, ADD.text).unwrap();
+    let mut pool = CanvasPool::default();
+    let mut draw = |bands: u32| {
+        let shown = gpu
+            .create_texture(Purpose::Picture, SIZE, Format::Rgba8)
+            .unwrap();
+        let mut graph = Graph::default();
+        let source = graph.external(&black(&gpu));
+        let [first, long] = [(); 2].map(|()| graph.canvas(SIZE, Format::Rgba8));
+        graph.draw(add(&pipeline, "до", source, first));
+        graph.draw(Draw {
+            bands: NonZeroU32::new(bands).unwrap(),
+            ..add(&pipeline, "долгий", first, long)
+        });
+        let target = graph.external(&shown);
+        graph.draw(add(&pipeline, "после", long, target));
+        let report = graph.run(&gpu, &mut pool, |_| {}).unwrap();
+        assert_eq!(report.executed, 3);
+        (gpu.read_texture(&shown).unwrap().bytes, report.submissions)
+    };
+    let (whole, submissions) = draw(1);
+    assert_eq!(submissions, 1);
+    // Семь не делит высоту нацело, а тысяча больше самой высоты.
+    for (bands, expected) in [(7, 7 + 2), (1000, SIZE.height + 2)] {
+        let (picture, submissions) = draw(bands);
+        assert!(picture == whole, "{bands}: полосы видны");
+        assert_eq!(submissions, expected);
+    }
+    gpu.wait_idle(WAIT).unwrap();
     assert_eq!(gpu.complaints(), Vec::<String>::new());
 }
 

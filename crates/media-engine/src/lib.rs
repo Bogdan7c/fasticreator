@@ -7,6 +7,7 @@ pub mod analysis;
 pub mod audio;
 pub mod cleaning;
 mod decode;
+pub mod effect_cost;
 pub mod error;
 pub mod export;
 mod ff;

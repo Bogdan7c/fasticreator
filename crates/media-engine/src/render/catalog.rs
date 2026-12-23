@@ -8,6 +8,7 @@ use super::{
     passes::Passes,
 };
 use crate::{
+    effect_cost::EffectCost,
     error::{EngineError, Result},
     timeline::PixelSize,
 };
@@ -53,6 +54,7 @@ pub(super) fn push(
     passes: &mut Passes,
     graph: &mut Graph,
     settings: &Settings,
+    cost: EffectCost,
     subject: Subject,
 ) -> Result<()> {
     let planned: Result<Vec<_>> = running(settings)
@@ -82,7 +84,8 @@ pub(super) fn push(
                 pass.shader().clone(),
                 plan.parameters.clone(),
             )
-            .sized(plan.size);
+            .sized(plan.size)
+            .costing(cost);
             for picture in pass.pictures() {
                 let picture = match picture {
                     PassPicture::Original => subject.original,
@@ -316,5 +319,12 @@ pub(super) fn blur(
         original: None,
         pixels_per_unit: 1.0,
     };
-    push(chain, passes, graph, &settings, subject)
+    push(
+        chain,
+        passes,
+        graph,
+        &settings,
+        EffectCost::BUILT_IN,
+        subject,
+    )
 }

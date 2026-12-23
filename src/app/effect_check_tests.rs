@@ -1,0 +1,104 @@
+//! Незнакомый эффект в настоящем окне: до итога пробы в кадре его нет, после — появляется,
+//! а отказ виден словами.
+use crate::{
+    app::editing_tests::Window,
+    effect_trial::{Outcome, Refusal},
+    model::ids::ClipId,
+    test_support::sample_effect,
+};
+use egui::Vec2;
+use egui_kittest::kittest::Queryable as _;
+use media_engine::effect_cost::EffectCost;
+
+/// Окно, в котором на выделенный клип положили незнакомый эффект. `outcome` — чем кончится
+/// проба; `None` — она пока идёт.
+fn window(outcome: Option<Outcome>) -> (Window, ClipId) {
+    let mut window = Window::new();
+    window.harness.set_size(Vec2::new(1360.0, 1700.0));
+    window.app().fake_judge.state().outcome = outcome;
+    let clip = window.video(0);
+    window.app().state.select_clip(clip);
+    window.app().add_effect_to_selection(sample_effect());
+    window.settle();
+    (window, clip)
+}
+
+fn finish(window: &mut Window) {
+    window.app().wait_for_effect_trials();
+    window.settle();
+}
+
+/// Сколько эффектов клипа получил движок.
+fn drawn(window: &Window, clip: ClipId) -> usize {
+    let playback = window.harness.state().fake_playback();
+    let timeline = playback.state().timeline.clone();
+    let shown = timeline.visual_clip(clip.value()).unwrap();
+    shown.effects.at(shown.range.start).len()
+}
+
+fn says(window: &Window, words: &str) -> bool {
+    let mut labels = window.harness.query_all_by_label_contains(words);
+    labels.next().is_some()
+}
+
+/// Цена, при которой кадр 1920×1080 рисуется около 200 мс.
+fn heavy() -> EffectCost {
+    serde_json::from_str(r#"{"usual":100.0,"worst":100.0}"#).unwrap()
+}
+
+#[test]
+fn an_unfamiliar_effect_appears_only_after_its_trial() {
+    let (mut window, clip) = window(None);
+    assert_eq!(drawn(&window, clip), 0);
+    assert!(says(&window, "Checking this effect"));
+
+    let passed = Outcome::Passed(EffectCost::BUILT_IN);
+    window.app().fake_judge.state().outcome = Some(passed);
+    finish(&mut window);
+    assert_eq!(drawn(&window, clip), 1);
+    assert!(!says(&window, "Checking this effect"));
+
+    // Правки ручек того же эффекта новой пробы не просят.
+    let state = window.app().fake_judge.clone();
+    let judged = state.state().judged.len();
+    window.seek(1.0);
+    window.app().add_effect_to_selection(sample_effect());
+    window.settle();
+    assert_eq!(drawn(&window, clip), 2);
+    assert_eq!(state.state().judged.len(), judged);
+}
+
+#[test]
+fn a_heavy_effect_is_drawn_and_warns() {
+    let (mut window, clip) = window(Some(Outcome::Passed(heavy())));
+    finish(&mut window);
+    assert_eq!(drawn(&window, clip), 1);
+    assert!(says(&window, "Heavy effect: about"));
+}
+
+#[test]
+fn a_refused_effect_says_why_and_can_be_checked_again() {
+    let (mut window, clip) = window(Some(Outcome::Refused(Refusal::Interrupted)));
+    finish(&mut window);
+    assert_eq!(drawn(&window, clip), 0);
+    assert!(says(&window, "it stopped the graphics card"));
+    assert!(says(&window, "Anamorphic flare is not shown"));
+
+    let passed = Outcome::Passed(EffectCost::BUILT_IN);
+    window.app().fake_judge.state().outcome = Some(passed);
+    window.click("Check Again");
+    finish(&mut window);
+    assert_eq!(drawn(&window, clip), 1);
+    assert!(!says(&window, "it stopped the graphics card"));
+}
+
+/// Тот же код на том же драйвере снова не соберётся: повторять нечего.
+#[test]
+fn a_broken_effect_shows_its_mistake() {
+    let refusal = Refusal::Broken("compose.wgsl:3: unknown name".into());
+    let (mut window, clip) = window(Some(Outcome::Refused(refusal)));
+    finish(&mut window);
+    assert_eq!(drawn(&window, clip), 0);
+    assert!(says(&window, "compose.wgsl:3: unknown name"));
+    assert!(window.harness.query_by_label("Check Again").is_none());
+}

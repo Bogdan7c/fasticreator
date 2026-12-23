@@ -1,5 +1,7 @@
 //! Перевод масок и режимов наложения документа в язык движка.
-use super::{effects, plan::track::PlaybackClip, timeline::to_project_time};
+use super::{
+    effect_permits::EffectPermits, effects, plan::track::PlaybackClip, timeline::to_project_time,
+};
 use crate::model::{
     blend::BlendMode as DocumentBlend,
     creative::EffectInstance,
@@ -19,9 +21,13 @@ use media_engine::{
 use std::sync::Arc;
 
 /// Эффект изображения вместе с его масками в момент `at` от начала клипа.
-pub(super) fn masked_effect(instance: &EffectInstance, at: Time) -> Option<MaskedEffect> {
+pub(super) fn masked_effect(
+    instance: &EffectInstance,
+    at: Time,
+    permits: &EffectPermits,
+) -> Option<MaskedEffect> {
     Some(MaskedEffect {
-        effect: effects::video_effect(instance, at)?,
+        effect: effects::video_effect(instance, at, permits)?,
         masks: masks_at(instance.masks(), at),
     })
 }

@@ -137,6 +137,13 @@ impl Gpu {
         &self.0.device.name
     }
 
+    /// Название видеокарты вместе с версией драйвера: сменилось хоть одно — и проверенный
+    /// шейдер может повести себя иначе.
+    pub fn card(&self) -> String {
+        let device = &self.0.device;
+        format!("{} driver {:x}", device.name, device.driver_version)
+    }
+
     /// Рисует процессор, а не видеокарта: зависание здесь никому не мешает.
     pub fn is_software(&self) -> bool {
         self.0.device.is_software

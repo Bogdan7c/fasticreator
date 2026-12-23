@@ -133,7 +133,13 @@ fn voice_inside_a_compound_clip_is_cleaned_too() {
 
 fn timeline_of(project: &Project, shelf: &VoiceShelf) -> Timeline {
     let plan = PlaybackPlan::snapshot(project).unwrap();
-    build_timeline(&plan, &HashSet::new(), &SoundAutomation::default(), shelf)
+    build_timeline(
+        &plan,
+        &HashSet::new(),
+        &SoundAutomation::default(),
+        shelf,
+        &Default::default(),
+    )
 }
 
 /// Весь путь на настоящих файлах и настоящей сети, тот же, что у экспорта: шум клипа, который

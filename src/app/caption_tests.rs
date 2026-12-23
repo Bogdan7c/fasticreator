@@ -105,7 +105,13 @@ fn painted_word(window: &mut Window, at: f64) -> Option<f64> {
         .iter()
         .map(|source| source.resolved().media());
     let offline: HashSet<_> = media.collect();
-    let timeline = build_timeline(&plan, &offline, &SoundAutomation::default(), &shelf);
+    let timeline = build_timeline(
+        &plan,
+        &offline,
+        &SoundAutomation::default(),
+        &shelf,
+        &Default::default(),
+    );
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let at = crate::engine::to_media_time(seconds(at));
     let frame = renderer.render(&timeline, at, FRAME).unwrap();

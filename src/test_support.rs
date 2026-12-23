@@ -365,7 +365,7 @@ pub(crate) fn sample_effect() -> crate::model::creative::EffectKind {
 
 /// Число ручки эффекта, который дошёл до движка.
 pub(crate) fn engine_knob(effect: &media_engine::timeline::VideoEffect, name: &str) -> f32 {
-    let media_engine::timeline::VideoEffect::Catalog(settings) = effect else {
+    let media_engine::timeline::VideoEffect::Catalog { settings, .. } = effect else {
         panic!("ожидался эффект каталога: {effect:?}");
     };
     let value = settings.value(knob(name)).and_then(|value| value.number());

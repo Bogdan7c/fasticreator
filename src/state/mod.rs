@@ -9,6 +9,8 @@ use crate::model::settings::FrameRate;
 pub mod ui_state;
 // Реэкспорт корневого состояния для удобных путей `state::UiState`.
 pub use ui_state::{EditorInputZone, UiState};
+/// Пояснения к эффектам.
+pub mod effect_note;
 // Подмодуль состояния библиотеки ассетов.
 pub mod library;
 // Подмодуль состояния таймлайна.

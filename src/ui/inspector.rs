@@ -38,6 +38,8 @@ pub struct InspectorOutcome {
     pub seek: Option<Time>,
     pub mask: Option<MaskRequest>,
     pub title: Option<TitleRequest>,
+    /// Эффект, который просят проверить заново.
+    pub check_effect: Option<EffectId>,
     /// Правка под мышью: её видно в просмотре до щелчка.
     pub preview: Option<LivePreview>,
     /// Отрезок, который нужно проиграть: показать анимацию титра.
@@ -48,6 +50,7 @@ pub struct InspectorOutcome {
 
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
+use crate::model::ids::EffectId;
 use crate::model::project::{ClipContent, GapPolicy, LinkPolicy, Project};
 use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
@@ -116,6 +119,7 @@ pub fn show(
         masks,
         titles,
         cleaning: &state.voice_cleaning,
+        effect_notes: &state.effect_notes,
     };
     let mut outcome = sections::show(ui, config, &selection, transitions, panels, added);
     outcome.actions.extend(name);

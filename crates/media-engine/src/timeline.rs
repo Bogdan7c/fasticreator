@@ -21,6 +21,7 @@ pub use text::{
     TextPlate, TextPose, TextShadow, TextSpoken, TextUnit, UnitPoses,
 };
 
+use crate::effect_cost::EffectCost;
 use crate::time::{FrameRate, MediaRange, MediaTime};
 use color::{Lut, LutInput};
 use effect_catalog::Settings;
@@ -229,7 +230,11 @@ pub struct Rgba {
 #[derive(Clone, Debug, PartialEq)]
 pub enum VideoEffect {
     /// Эффект каталога: рисуется по своему описанию, рендер его в лицо не знает.
-    Catalog(Settings),
+    Catalog {
+        settings: Settings,
+        /// По ней долгий проход режется на части.
+        cost: EffectCost,
+    },
     /// Таблица цвета: ей нужны числа из файла, поэтому её рисует сам рендер.
     Lut {
         table: Arc<Lut>,
@@ -243,7 +248,7 @@ impl VideoEffect {
     /// Какая доля эффекта видна поверх картинки до него.
     pub(crate) fn mix(&self) -> f64 {
         match self {
-            Self::Catalog(settings) => f64::from(settings.mix()),
+            Self::Catalog { settings, .. } => f64::from(settings.mix()),
             Self::Lut { .. } => 1.0,
         }
     }

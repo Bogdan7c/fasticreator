@@ -3,7 +3,9 @@
 //!
 //! - проход, результат которого никто не прочтёт, пропускается;
 //! - холсты, которые не нужны одновременно, занимают одну и ту же память;
-//! - память остаётся в запасе и служит следующим кадрам.
+//! - память остаётся в запасе и служит следующим кадрам;
+//! - долгий проход рисуется полосами, и каждая уходит видеокарте отдельно: драйвер сбрасывает
+//!   видеокарту, если одна отправка занимает её слишком надолго.
 //!
 //! Барьеры между проходами расставляет `Recorder`.
 use crate::{
@@ -11,10 +13,14 @@ use crate::{
     memory::Purpose,
     pipeline::Pipeline,
     queue::{Gpu, Submission},
-    recorder::{Load, Recorder},
+    recorder::{Load, Recorder, Scissor},
     texture::{Format, Sampler, Size, Texture},
 };
-use std::any::Any;
+use std::{
+    any::Any,
+    num::NonZeroU32,
+    sync::{Arc, Mutex},
+};
 
 /// Картинка внутри графа: временный холст или готовая текстура.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,6 +39,13 @@ pub struct Draw {
     /// Параметры шейдера целиком.
     pub parameters: Vec<u8>,
     pub vertices: u32,
+    /// На сколько полос разрезать проход. Больше строк холста полос не бывает.
+    pub bands: NonZeroU32,
+}
+
+impl Draw {
+    /// Проход рисуется целиком, вместе с соседними.
+    pub const WHOLE: NonZeroU32 = NonZeroU32::MIN;
 }
 
 enum Source {
@@ -80,7 +93,10 @@ pub struct Graph {
 /// Что вышло из графа.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphReport {
+    /// Последняя отправка: закончена она — закончен и кадр.
     pub submission: Submission,
+    /// Сколько всего отправок занял кадр.
+    pub submissions: u32,
     pub executed: usize,
     /// Проходы, результат которых никому не понадобился.
     pub skipped: usize,
@@ -174,10 +190,7 @@ impl Graph {
                 last_use[input.0] = Some(index);
             }
         }
-        let mut recorder = gpu.recorder()?;
-        for resource in self.resources {
-            recorder.keep(resource);
-        }
+        let mut tapes = Tapes::start(gpu, self.resources)?;
         let mut placed: Vec<Option<Texture>> = self
             .images
             .iter()
@@ -212,7 +225,7 @@ impl Graph {
                 placed[target.0] = Some(texture);
                 canvases += 1;
             }
-            execute(&mut recorder, step, &placed)?;
+            execute(&mut tapes, step, &placed)?;
             // Холст больше никому не нужен: его память может занять следующий.
             for image in step.inputs().iter().chain([&target]) {
                 if last_use[image.0] == Some(index)
@@ -223,10 +236,11 @@ impl Graph {
                 }
             }
         }
-        finish(&mut recorder);
+        finish(&mut tapes.recorder);
         let executed = needed.iter().filter(|needed| **needed).count();
         let report = GraphReport {
-            submission: recorder.submit()?,
+            submissions: tapes.sent + 1,
+            submission: tapes.recorder.submit()?,
             executed,
             skipped: self.steps.len() - executed,
             canvases,
@@ -237,28 +251,92 @@ impl Graph {
     }
 }
 
-fn execute(recorder: &mut Recorder, step: &Step, placed: &[Option<Texture>]) -> Result<()> {
+/// Записи одного кадра: их больше одной, только если в нём есть долгие проходы.
+struct Tapes<'a> {
+    gpu: &'a Gpu,
+    recorder: Recorder,
+    /// Записи отправляются по очереди, и ресурсы кадра обязаны дождаться последней.
+    resources: Arc<Mutex<Vec<Box<dyn Any + Send>>>>,
+    sent: u32,
+}
+
+impl<'a> Tapes<'a> {
+    fn start(gpu: &'a Gpu, resources: Vec<Box<dyn Any + Send>>) -> Result<Self> {
+        let resources = Arc::new(Mutex::new(resources));
+        Ok(Self {
+            recorder: Self::recorder(gpu, &resources)?,
+            gpu,
+            resources,
+            sent: 0,
+        })
+    }
+
+    fn recorder(gpu: &Gpu, resources: &Arc<Mutex<Vec<Box<dyn Any + Send>>>>) -> Result<Recorder> {
+        let mut recorder = gpu.recorder()?;
+        recorder.keep(resources.clone());
+        Ok(recorder)
+    }
+
+    /// Отправляет записанное и начинает новую запись.
+    fn send(&mut self) -> Result<()> {
+        let next = Self::recorder(self.gpu, &self.resources)?;
+        std::mem::replace(&mut self.recorder, next).submit()?;
+        self.sent += 1;
+        Ok(())
+    }
+}
+
+/// Полосы холста сверху вниз: вместе они закрывают его ровно один раз.
+fn bands(size: Size, count: NonZeroU32) -> impl Iterator<Item = Scissor> {
+    let count = count.get().min(size.height).max(1);
+    let edge = move |number: u32| {
+        // Высота холста и число полос помещаются в u32, а их произведение — не всегда.
+        (u64::from(size.height) * u64::from(number) / u64::from(count)) as u32
+    };
+    (0..count).map(move |number| Scissor {
+        x: 0,
+        y: edge(number),
+        width: size.width,
+        height: edge(number + 1) - edge(number),
+    })
+}
+
+fn execute(tapes: &mut Tapes<'_>, step: &Step, placed: &[Option<Texture>]) -> Result<()> {
     let find = |image: &Image| {
         placed[image.0]
             .as_ref()
             .ok_or_else(|| GpuError::failed("граф кадра", "проход читает пустой холст"))
     };
     match step {
-        Step::Clear { target, color } => recorder.clear(find(target)?, *color),
+        Step::Clear { target, color } => tapes.recorder.clear(find(target)?, *color),
         Step::Draw(draw) => {
             let inputs = draw.inputs.iter().map(find).collect::<Result<Vec<_>>>()?;
             let target = find(&draw.target)?;
             if inputs.contains(&target) {
                 return Err(GpuError::failed("граф кадра", "проход читает свою же цель"));
             }
-            let span = recorder.begin_span(&draw.label);
-            let mut pass = recorder.pass(target, draw.load, &inputs);
-            pass.set_pipeline(&draw.pipeline);
-            pass.bind(&inputs, draw.sampler)?;
-            pass.set_parameters(&draw.parameters)?;
-            pass.draw(draw.vertices);
-            drop(pass);
-            recorder.end_span(span);
+            let is_long = draw.bands > Draw::WHOLE;
+            if is_long {
+                // Соседние проходы не должны добавлять своё время к полосе.
+                tapes.send()?;
+            }
+            for (number, band) in bands(target.size(), draw.bands).enumerate() {
+                // Первая полоса готовит весь холст, остальные дорисовывают его.
+                let load = if number == 0 { draw.load } else { Load::Keep };
+                let recorder = &mut tapes.recorder;
+                let span = recorder.begin_span(&draw.label);
+                let mut pass = recorder.pass(target, load, &inputs);
+                pass.set_scissor(band);
+                pass.set_pipeline(&draw.pipeline);
+                pass.bind(&inputs, draw.sampler)?;
+                pass.set_parameters(&draw.parameters)?;
+                pass.draw(draw.vertices);
+                drop(pass);
+                recorder.end_span(span);
+                if is_long {
+                    tapes.send()?;
+                }
+            }
         }
     }
     Ok(())

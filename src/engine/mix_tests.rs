@@ -110,7 +110,13 @@ fn an_unchanged_compound_is_handed_over_as_the_same_montage() {
     let mut builder = TimelineBuilder::default();
     let mut build = |project: &Project| {
         let plan = Arc::new(PlaybackPlan::snapshot(project).unwrap());
-        let timeline = builder.build(&plan, &HashSet::new(), &Arc::default(), &shelf());
+        let timeline = builder.build(
+            &plan,
+            &HashSet::new(),
+            &Arc::default(),
+            &shelf(),
+            &Default::default(),
+        );
         match &timeline.audio_clips[0].segment.material {
             Material::Montage(inside) => (inside.clone(), timeline),
             Material::File(_) => panic!("ждали составной клип"),

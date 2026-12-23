@@ -33,6 +33,8 @@ pub(in crate::render) struct Drawn {
     /// Проходов на саму цепочку.
     pub(in crate::render) passes: usize,
     pub(in crate::render) failures: Vec<EngineError>,
+    /// Отправок видеокарте на весь кадр.
+    pub(in crate::render) submissions: u32,
 }
 
 impl Drawn {
@@ -96,6 +98,7 @@ impl Bench {
             pixels,
             passes: report.executed - 1,
             failures,
+            submissions: report.submissions,
         }
     }
 

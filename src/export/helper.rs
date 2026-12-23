@@ -1,6 +1,7 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::{ExportTask, HelperMessage, to_line};
 use super::request::{ExportCodec, ExportContainer};
+use crate::effect_trial::{HelperJudge, permits_now};
 use crate::engine::{
     automation::{SoundAutomation, listen_to},
     build_timeline,
@@ -122,8 +123,10 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
     }
     let hearing = listen_to(&plan, cancel)?;
     let automation = SoundAutomation::of(&plan, &hearing);
-    let timeline = build_timeline(&plan, &offline, &automation, &system_shelf());
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
+    // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
+    let permits = permits_now(&HelperJudge::new(&gpu), &project);
+    let timeline = build_timeline(&plan, &offline, &automation, &system_shelf(), &permits);
     let mut reported = 0.0;
     let mut report = |done: f64| {
         if done - reported < PROGRESS_STEP {

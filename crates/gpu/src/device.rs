@@ -63,6 +63,8 @@ pub(crate) struct Device {
     pub(crate) queues: QueuePlaces,
     pub(crate) limits: vk::PhysicalDeviceLimits,
     pub(crate) name: String,
+    /// Версия драйвера, как её кодирует производитель.
+    pub(crate) driver_version: u32,
     /// Vulkan считает процессор, настоящей видеокарты за ним нет.
     pub(crate) is_software: bool,
     /// Занятая память по назначению.
@@ -156,6 +158,7 @@ impl Device {
             limits: candidate.properties.limits,
             is_software: candidate.properties.device_type == vk::PhysicalDeviceType::CPU,
             name,
+            driver_version: candidate.properties.driver_version,
             ledger: Ledger::default(),
             evictors: Evictors::default(),
             reports_budget: candidate.reports_budget,

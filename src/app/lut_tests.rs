@@ -162,7 +162,13 @@ fn a_table_lives_in_the_project_without_its_file() {
     assert_eq!(&reopened, app.document());
     let plan = PlaybackPlan::snapshot(&reopened).unwrap();
     let shelf = VoiceShelf::new("unused".into());
-    let timeline = build_timeline(&plan, &HashSet::new(), &SoundAutomation::default(), &shelf);
+    let timeline = build_timeline(
+        &plan,
+        &HashSet::new(),
+        &SoundAutomation::default(),
+        &shelf,
+        &Default::default(),
+    );
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let mut color_at = |at: f64| {
         let at = crate::engine::to_media_time(seconds(at));

@@ -12,6 +12,8 @@ mod captions;
 mod config;
 // Декларируем единую точку монтажных изменений: команды и владельца документа.
 mod editor;
+// Декларируем пробу незнакомых эффектов в отдельном процессе.
+mod effect_trial;
 // Экспорт в видеофайл: очередь задач и отдельный процесс, который кодирует.
 mod export;
 // Декларируем доменную модель проекта.
@@ -63,6 +65,13 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     // Этот ключ передаёт только сам редактор: человеку он не нужен, поэтому в справке его нет.
     if args.first().is_some_and(|flag| flag == export::HELPER_FLAG) {
         return Ok(export::run_helper());
+    }
+    // Так же, без окна, пробуют незнакомый эффект.
+    if args
+        .first()
+        .is_some_and(|flag| flag == effect_trial::HELPER_FLAG)
+    {
+        return Ok(effect_trial::run_helper());
     }
     // Разбираем аргументы до открытия окна: неизвестный флаг не должен открывать окно молча.
     let request = match parse_args(&args) {

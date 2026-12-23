@@ -3,7 +3,7 @@ use super::plan::{
     MontagePlan, PlaybackPlan, PlaybackTrack,
     track::{PlaybackClip, SelectedStream},
 };
-use super::{automation::SoundAutomation, effects, masks, titles};
+use super::{automation::SoundAutomation, effect_permits::EffectPermits, effects, masks, titles};
 use crate::model::source_color::SourceColor;
 use crate::model::{
     creative::{self, EffectInstance},
@@ -51,8 +51,10 @@ pub(crate) fn build_timeline(
     offline: &HashSet<MediaId>,
     automation: &SoundAutomation,
     voices: &VoiceShelf,
+    permits: &EffectPermits,
 ) -> Timeline {
-    open_timeline(plan, &Materials::new(plan, offline, automation, voices))
+    let materials = Materials::new(plan, offline, automation, voices, permits);
+    open_timeline(plan, &materials)
 }
 
 /// Собирает таймлайны один за другим, пока монтаж правят. Составной клип, который не изменился,
@@ -74,6 +76,8 @@ struct Built {
     plan: Arc<PlaybackPlan>,
     files: HashMap<MediaId, SourceFile>,
     automation: Arc<SoundAutomation>,
+    /// Проверенный эффект обязан появиться и внутри составного клипа.
+    permits: EffectPermits,
     montages: HashMap<CompoundId, Arc<Timeline>>,
 }
 
@@ -84,17 +88,18 @@ impl TimelineBuilder {
         offline: &HashSet<MediaId>,
         automation: &Arc<SoundAutomation>,
         voices: &VoiceShelf,
+        permits: &EffectPermits,
     ) -> Timeline {
-        let mut materials = Materials::new(plan, offline, automation, voices);
-        materials.previous = self
-            .previous
-            .take()
-            .filter(|previous| previous.suits(plan, &materials.files));
+        let mut materials = Materials::new(plan, offline, automation, voices, permits);
+        materials.previous = self.previous.take().filter(|previous| {
+            previous.permits == *permits && previous.suits(plan, &materials.files)
+        });
         let timeline = open_timeline(plan, &materials);
         self.previous = Some(Built {
             plan: plan.clone(),
             files: materials.files,
             automation: automation.clone(),
+            permits: permits.clone(),
             montages: materials.montages.into_inner(),
         });
         timeline
@@ -232,6 +237,8 @@ struct Materials<'plan> {
     automation: &'plan SoundAutomation,
     /// Где лежит очищенный звук.
     voices: &'plan VoiceShelf,
+    /// Какие эффекты проверены.
+    permits: &'plan EffectPermits,
     /// Каждый составной клип собирается один раз, сколько бы копий его ни показывало.
     montages: RefCell<HashMap<CompoundId, Arc<Timeline>>>,
     /// Прошлая сборка, из которой можно взять неизменившееся.
@@ -244,11 +251,13 @@ impl<'plan> Materials<'plan> {
         offline: &HashSet<MediaId>,
         automation: &'plan SoundAutomation,
         voices: &'plan VoiceShelf,
+        permits: &'plan EffectPermits,
     ) -> Self {
         Self {
             plan,
             automation,
             voices,
+            permits,
             files: plan
                 .sources()
                 .iter()
@@ -483,12 +492,14 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
                 .map_or(VisualContent::Missing, VisualContent::Media)
         }
     };
+    let permits = materials.permits.clone();
+    let masked = move |instance: &EffectInstance, at| masks::masked_effect(instance, at, &permits);
     Some(VisualClip {
         id: clip.id().value(),
         range: to_media_range(clip.timeline()),
         content,
         style: Arc::new(ClipLook(clip.clone())),
-        effects: clip_effects(clip, masks::masked_effect),
+        effects: clip_effects(clip, Arc::new(masked)),
         masks: masks::clip_masks(clip),
         blend: masks::blend_mode(clip.style().blend),
     })
@@ -529,7 +540,7 @@ fn audio_clip(
             look: ClipLook(clip.clone()),
             levelling: materials.automation.levelling(clip.id()),
         }),
-        effects: clip_effects(clip, effects::audio_effect),
+        effects: clip_effects(clip, Arc::new(effects::audio_effect)),
         // На склейке с переходом громкостью управляет он.
         fade_in: fade_length(before, clip.fades().fade_in()).max(seams.before(clip.id())),
         fade_out: fade_length(after, clip.fades().fade_out()).max(seams.after(clip.id())),
@@ -577,7 +588,7 @@ impl Seams {
 }
 
 /// Перевод одного эффекта на язык движка в момент от начала клипа.
-type Translate<E> = fn(&EffectInstance, Time) -> Option<E>;
+type Translate<E> = Arc<dyn Fn(&EffectInstance, Time) -> Option<E> + Send + Sync>;
 
 /// Включённые эффекты клипа, которые понимает `translate`.
 fn clip_effects<E: Debug + Clone + 'static>(
@@ -586,7 +597,7 @@ fn clip_effects<E: Debug + Clone + 'static>(
 ) -> Effects<E> {
     let animated = ClipEffects {
         clip: clip.clone(),
-        translate,
+        translate: translate.clone(),
     };
     let mut enabled = animated.enabled();
     if enabled.any(|effect| {
@@ -641,7 +652,7 @@ fn audio_layer(height: usize, clip: &PlaybackClip) -> Option<AudioLayer> {
         height,
         range: to_media_range(clip.timeline()),
         style: Arc::new(ClipLook(clip.clone())),
-        effects: clip_effects(clip, effects::audio_effect),
+        effects: clip_effects(clip, Arc::new(effects::audio_effect)),
         fade_in: to_media_time(clip.fades().fade_in()),
         fade_out: to_media_time(clip.fades().fade_out()),
     })

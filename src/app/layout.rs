@@ -300,6 +300,9 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     if let Some(request) = inspector.title {
         app.follow_title_request(request);
     }
+    if let Some(effect) = inspector.check_effect {
+        app.check_effect_again(effect);
+    }
     let preview = app.with_still_title(inspector.preview);
     app.show_live_preview(preview, ui.ctx());
     if let Some(request) = inspector.request {

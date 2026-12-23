@@ -2,6 +2,7 @@
 use super::presentation::PictureLoader;
 use crate::{
     config::AppConfig,
+    effect_trial::{EffectTrials, HelperJudge},
     engine::{
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
@@ -23,6 +24,7 @@ pub(super) struct EngineServices {
     pub(super) exports: Box<dyn ExportRunner>,
     pub(super) microphone: Box<dyn VoiceInput>,
     pub(super) voices: Box<dyn VoiceCleaning>,
+    pub(super) trials: EffectTrials,
     pub(super) speech: Box<dyn SpeechListening>,
     pub(super) speech_models: Box<dyn SpeechModels>,
     #[cfg(test)]
@@ -33,6 +35,8 @@ pub(super) struct EngineServices {
     pub(super) fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     #[cfg(test)]
     pub(super) fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
+    #[cfg(test)]
+    pub(super) fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
     pub(super) fake_speech: crate::engine::speech::fake::FakeSpeech,
     #[cfg(test)]
@@ -69,6 +73,9 @@ impl EngineServices {
         let data_folder = crate::font_shelf::data_folder().unwrap_or_else(std::env::temp_dir);
         let speech_models = StoredModels::new(data_folder, move || wake())
             .context("Не прочитан каталог моделей")?;
+        let judge = Box::new(HelperJudge::new(&gpu.gpu));
+        let trials = EffectTrials::start(judge, gpu.wake.clone())
+            .context("Не удалось запустить проверку эффектов")?;
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -78,6 +85,7 @@ impl EngineServices {
             exports: Box::new(exports),
             microphone: Box::new(microphone),
             voices: Box::new(voices),
+            trials,
             speech: Box::new(speech),
             speech_models: Box::new(speech_models),
             #[cfg(test)]
@@ -88,6 +96,8 @@ impl EngineServices {
             fake_microphone: Default::default(),
             #[cfg(test)]
             fake_voices: Default::default(),
+            #[cfg(test)]
+            fake_judge: Default::default(),
             #[cfg(test)]
             fake_speech: Default::default(),
             #[cfg(test)]
@@ -103,6 +113,12 @@ impl EngineServices {
         let microphone = crate::engine::recorder::fake::FakeMicrophone::default();
         let voices = crate::engine::voice_cleaning::fake::FakeVoiceCleaning::default();
         let speech = crate::engine::speech::fake::FakeSpeech::default();
+        // Пока тест не решил иначе, любой эффект исправен.
+        let judge = crate::effect_trial::fake::FakeJudge::answering(
+            crate::effect_trial::Outcome::Passed(media_engine::effect_cost::EffectCost::BUILT_IN),
+        );
+        let trials = EffectTrials::start(Box::new(judge.clone()), std::sync::Arc::new(|| {}))
+            .expect("поток проверки эффектов обязан запуститься");
         let models = crate::engine::speech::fake::FakeModels::default();
         Self {
             playback: Box::new(playback.clone()),
@@ -113,12 +129,14 @@ impl EngineServices {
             exports: Box::new(exports.clone()),
             microphone: Box::new(microphone.clone()),
             voices: Box::new(voices.clone()),
+            trials,
             speech: Box::new(speech.clone()),
             speech_models: Box::new(models.clone()),
             fake_playback: Some(playback),
             fake_exports: exports,
             fake_microphone: microphone,
             fake_voices: voices,
+            fake_judge: judge,
             fake_speech: speech,
             fake_models: models,
         }

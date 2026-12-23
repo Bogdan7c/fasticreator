@@ -6,6 +6,7 @@
 use super::blend::show_blend_mode;
 use super::masks::{MaskPanel, show_clip_masks};
 use egui::{Button, Ui};
+use std::collections::HashMap;
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -17,6 +18,7 @@ use crate::model::project::{ClipFades, Speed};
 use crate::model::settings::FrameSize;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::Volume;
+use crate::state::effect_note::EffectNote;
 use crate::theme::fonts;
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
@@ -50,6 +52,7 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) titles: titles::TitlePanel<'a>,
     /// Как идёт очистка голоса.
     pub(crate) cleaning: &'a voice::CleaningViews,
+    pub(crate) effect_notes: &'a HashMap<EffectId, EffectNote>,
 }
 
 /// Нарисовать контекстный инспектор поверх свежего selection view.
@@ -62,6 +65,7 @@ pub(crate) fn show(
         masks,
         titles: title_panel,
         cleaning,
+        effect_notes,
     }: ToolPanels<'_>,
     // Эффект, который только что добавили.
     added_effect: Option<EffectId>,
@@ -112,7 +116,10 @@ pub(crate) fn show(
             ui,
             config,
             &part,
-            masks,
+            creative::EffectTools {
+                masks,
+                notes: effect_notes,
+            },
             reveal.map(|(_, effect)| effect),
             availability,
             &mut edits,
@@ -145,6 +152,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         seek,
         mask,
         title,
+        check_effect,
         preview,
         play,
         request,
@@ -167,6 +175,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         seek,
         mask,
         title,
+        check_effect,
         preview,
         play,
         request,

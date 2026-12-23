@@ -1,6 +1,7 @@
 //! Цепочка эффектов над одной картинкой. Копит шаги и рисует их как можно меньшим числом
 //! проходов.
 use super::{Input, Parameters, Program, Reads, shader::EffectShader};
+use crate::effect_cost::EffectCost;
 use crate::{
     error::{EngineError, Result},
     render::{
@@ -50,6 +51,7 @@ pub(in crate::render) struct Step {
     pub(super) parameters: Parameters,
     /// Размер картинки, которую шаг рисует. `None` — размер всей цепочки.
     size: Option<PixelSize>,
+    cost: EffectCost,
 }
 
 impl Step {
@@ -64,7 +66,14 @@ impl Step {
             extras: Vec::new(),
             parameters,
             size: None,
+            cost: EffectCost::BUILT_IN,
         }
+    }
+
+    /// Цена эффекта, которому принадлежит шаг: дорогой проход рисуется частями.
+    pub(in crate::render) const fn costing(mut self, cost: EffectCost) -> Self {
+        self.cost = cost;
+        self
     }
 
     /// Шаг рисует на холсте другого размера. Следующий шаг без своего размера вернёт прежний.
@@ -314,6 +323,9 @@ impl Chain {
         };
         let texel = [size.width, size.height].map(|side| 1.0 / side.max(1) as f32);
         let extras = steps.iter().flat_map(|step| &step.extras);
+        // Цена отнесена к точке полной картинки, даже если сам проход рисует уменьшенную.
+        let costs = steps.iter().map(|step| step.cost);
+        let cost = costs.fold(EffectCost::BUILT_IN, EffectCost::with);
         graph.draw(Draw {
             label,
             pipeline: program.pipeline.clone(),
@@ -333,6 +345,7 @@ impl Chain {
                 steps.iter().map(|step| &step.parameters),
             ),
             vertices: 3,
+            bands: cost.bands(self.size),
         });
         self.picture = Some(Picture {
             image: target,

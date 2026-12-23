@@ -2,6 +2,7 @@
 //! Тонкий агрегат: подбор клипа, имя проекта, уведомления и ссылки на зоны.
 
 // Импортируем подсостояния зон окна.
+use super::effect_note::EffectNote;
 use super::sequence::SequenceTrail;
 use super::speech_selection::SpeechSelection;
 use super::transcript::TranscriptView;
@@ -68,6 +69,8 @@ pub struct UiState {
     pub balance_progress: Option<f32>,
     /// Очистка голоса выбранных клипов, у которых она ещё не готова.
     pub voice_cleaning: HashMap<ClipId, VoiceCleaningView>,
+    /// Пояснения к эффектам выбранных клипов, которым понадобилась проба.
+    pub effect_notes: HashMap<EffectId, EffectNote>,
     /// Речь монтажа текстом.
     pub transcript: TranscriptView,
     pub speech_selection: SpeechSelection,
