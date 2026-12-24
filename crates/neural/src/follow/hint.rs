@@ -104,7 +104,7 @@ impl Hint {
     }
 
     /// Одну точку можно понять по-разному; рамку и несколько точек сеть понимает одинаково.
-    pub(super) fn is_vague(&self) -> bool {
+    pub fn is_vague(&self) -> bool {
         self.frame.is_none() && self.clues().count() == 1
     }
 }

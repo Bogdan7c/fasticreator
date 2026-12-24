@@ -45,6 +45,16 @@ impl Silhouette {
         self.is_sound
     }
 
+    /// Клеток в стороне.
+    pub const fn side(&self) -> u32 {
+        self.side
+    }
+
+    /// Принадлежит ли клетка предмету. За краем кадра его нет.
+    pub fn has_cell(&self, column: u32, row: u32) -> bool {
+        column < self.side && row < self.side && self.has(column, row)
+    }
+
     fn has(&self, column: u32, row: u32) -> bool {
         let place = row * self.side + column;
         let word = self.words[(place / POINTS_IN_NUMBER) as usize];

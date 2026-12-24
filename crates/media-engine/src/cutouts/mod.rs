@@ -10,9 +10,13 @@
 //! | `scouts` | Кто смотрит на кадр: трекер и сеть края |
 //! | `walk` | Файл в обе стороны от кадра, где показали предмет |
 //! | `making` | Два слоя вместе: чего не хватает, то и считается |
+//! | `scout` | Что лежит под мышью на одном кадре |
+//! | `outline` | Гладкая линия вокруг клеток |
 //! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
 mod film;
 mod making;
+mod outline;
+mod scout;
 mod scouts;
 #[cfg(test)]
 mod shown_tests;
@@ -24,6 +28,8 @@ mod worker;
 pub(crate) use film::{Cover, OpenFilm};
 pub use making::MakingOrder;
 pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side};
+pub use outline::{Loops, outline_of};
+pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder};
 pub use worker::{CutoutMaker, CutoutProgress, make_now, missing};
 
 use crate::{error::Result, fingerprint::Fingerprint, timeline::Cutout};
