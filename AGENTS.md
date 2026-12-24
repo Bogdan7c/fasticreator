@@ -74,6 +74,10 @@ Owner's rule (24.12.2026). The editor is a set of parts the user assembles: ever
 
 Reviews (own self-review and any review tool) must list every new literal that breaks this section and propose where it should move. See `REVIEW.md`.
 
+## Neural model licenses
+
+Owner's rule (24.12.2026): the code is free and people may earn money with what they make in the editor. A model used by default must allow commercial use. A non-commercial model may only be an opt-in choice with a plain warning next to it. Check the license of the weights themselves, not only of the code, and write it in `catalogue.toml`.
+
 ## Module size and Rust API design rules
 
 1. Do not bloat central modules or crates. For Fastiplayer, this is especially important for `app-egui`, `player-core`, `render-wgpu-video`, `video-frame-contract`, and `video-backend-api`: new logic must go into the module that owns the relevant state and invariants, not the largest or most convenient file.
