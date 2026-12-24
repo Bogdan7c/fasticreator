@@ -189,6 +189,52 @@ fn a_moving_thing_is_drawn_on_its_way() {
     assert!(still > 38.0, "{still:.1}");
 }
 
+/// Где в кадре стоит квадрат: место, на котором его узор совпадает с нарисованным лучше всего.
+fn found(size: Size, picture: &[u8], places: std::ops::Range<f32>) -> f32 {
+    const STEP: f32 = 0.125;
+    let count = ((places.end - places.start) / STEP) as u32;
+    let missed = |left: f32| -> f64 {
+        let truth = scene(size, left);
+        // Края квадрата пропускаются: резкая граница между точками у сети мягче.
+        let columns = left as u32 + 6..left as u32 + 50;
+        let places = (42..86).flat_map(|y| columns.clone().map(move |x| (y * size.width + x) * 4));
+        let missed = places.map(|at| {
+            let at = at as usize;
+            (f64::from(truth[at]) - f64::from(picture[at])).powi(2)
+        });
+        missed.sum()
+    };
+    let tries = (0..=count).map(|number| places.start + number as f32 * STEP);
+    tries
+        .min_by(|a, b| missed(*a).total_cmp(&missed(*b)))
+        .unwrap()
+}
+
+/// Предмет едет ровно: рядом с настоящим кадром он не встаёт на место раньше времени. Иначе замедление дёргается
+/// на каждом настоящем кадре.
+#[test]
+fn a_thing_does_not_rush_to_the_nearest_real_frame() {
+    let gpu = device();
+    let size = Size {
+        width: 250,
+        height: 130,
+    };
+    let neural = Neural::start(gpu.clone(), || {}).unwrap();
+    let between = Inbetweener::open(neural, size, LONGEST).unwrap();
+    let (from, way) = (40.0, 24.0);
+    let ends = [from, from + way].map(|left| uploaded(&gpu, size, &scene(size, left)));
+    for moment in [0.08, 0.16, 0.41, 0.66, 0.92] {
+        let ticket = between
+            .draw(Urgency::Interactive, [&ends[0], &ends[1]], moment)
+            .unwrap();
+        let drawn = ticket.wait(WAIT).unwrap().unwrap();
+        let left = found(size, &shown(&gpu, &drawn), from - 2.0..from + way + 2.0);
+        let passed = (left - from) / way;
+        println!("момент {moment}: пройдено {passed:.3}");
+        assert!((passed - moment).abs() < 0.04, "{moment}: {passed:.3}");
+    }
+}
+
 #[test]
 fn frames_of_another_size_are_refused() {
     let gpu = device();
@@ -229,6 +275,7 @@ fn missing_frames_of_a_real_video_come_back() {
     println!("сборка {:?}", start.elapsed());
     let (mut own, mut plain, mut counted, mut spent) = (0.0, 0.0, 0, Duration::ZERO);
     let mut kept = Vec::new();
+    let mut at_moments = vec![0.0; step as usize];
     for pair in (0..frames.len() - step as usize).step_by(step as usize) {
         let ends = [frames[pair], frames[pair + step as usize]];
         let [first, second] = ends.map(|pixels| uploaded(&gpu, size, pixels));
@@ -243,7 +290,9 @@ fn missing_frames_of_a_real_video_come_back() {
             spent += start.elapsed();
             let truth = frames[pair + inner as usize];
             let picture = shown(&gpu, &drawn);
-            own += likeness(truth, &picture);
+            let alike = likeness(truth, &picture);
+            at_moments[inner as usize] += alike;
+            own += alike;
             plain += likeness(truth, &mixed(ends[0], ends[1], moment));
             counted += 1;
             if counted <= 12 {
@@ -268,6 +317,11 @@ fn missing_frames_of_a_real_video_come_back() {
         println!("  {label}: {:.1} мс на кадр", spent / f64::from(counted));
     }
     let count = f64::from(counted);
+    // Рядом с настоящими кадрами ошибка видна как рывок, поэтому моменты считаются и порознь.
+    for (inner, sum) in at_moments.iter().enumerate().skip(1) {
+        let pairs = count / f64::from(step - 1);
+        println!("  момент {inner}/{step}: {:.2} дБ", sum / pairs);
+    }
     println!(
         "{counted} кадров: сеть {:.2} дБ, смешение {:.2} дБ, {:?} на кадр",
         own / count,

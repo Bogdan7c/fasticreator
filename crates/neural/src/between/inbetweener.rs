@@ -155,7 +155,13 @@ impl Table {
     }
 
     /// Берёт точки с настоящих кадров там, где велела сеть.
-    fn compose(&self, gpu: &Gpu, pictures: &[Texture; 2], counted: Submission) -> Result<Drawn> {
+    fn compose(
+        &self,
+        gpu: &Gpu,
+        pictures: &[Texture; 2],
+        moment: f32,
+        counted: Submission,
+    ) -> Result<Drawn> {
         let picture = gpu.create_texture(Purpose::Picture, self.size, Format::Rgba16Float)?;
         let mut recorder = gpu.recorder()?;
         recorder.after(counted);
@@ -169,7 +175,7 @@ impl Table {
                 self.session.rows(self.model.trust).buffer,
                 &self.points,
             ],
-            parameters: &[],
+            parameters: bytemuck::bytes_of(&[moment, asked_at(moment)]),
             groups: groups(self.size.width, self.size.height),
         })?;
         recorder.fill_from(&picture, whole(&self.points))?;
@@ -179,6 +185,15 @@ impl Table {
             ready: recorder.submit()?,
         })
     }
+}
+
+/// О каком моменте спросить сеть, чтобы нарисовать `moment`. Рядом с настоящим кадром она не замечает последних
+/// точек пути и рисует сам этот кадр: движение вставало бы на нём и потом догоняло. Поэтому путь узнают чуть
+/// дальше, а на место точки ставит сборка.
+fn asked_at(moment: f32) -> f32 {
+    // Не настройка: это свойство обученной сети, измеренное в `tests.rs`.
+    const BLIND: f32 = 0.2;
+    moment.clamp(BLIND, 1.0 - BLIND)
 }
 
 const fn whole(buffer: &Buffer) -> Slice<'_> {
@@ -227,7 +242,7 @@ impl Job for Draw {
             let counted = table
                 .last
                 .ok_or_else(|| fault("кадр собирают до счёта".into()))?;
-            let drawn = table.compose(desk.gpu(), &self.pictures, counted)?;
+            let drawn = table.compose(desk.gpu(), &self.pictures, self.moment, counted)?;
             table.last = Some(drawn.ready);
             return Ok(Step::Done(drawn));
         }
@@ -237,7 +252,7 @@ impl Job for Draw {
             None
         };
         let mut computation = desk.gpu().computation()?;
-        let moment = [self.moment; 4];
+        let moment = [asked_at(self.moment); 4];
         let [first, second] = table.model.pictures;
         let given = [
             (first, Input::Buffer(whole(&table.pictures[0]))),

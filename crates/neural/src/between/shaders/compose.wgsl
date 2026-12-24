@@ -6,6 +6,13 @@
 @group(0) @binding(3) var<storage, read> trust: array<vec4f>;
 @group(0) @binding(4) var<storage, read_write> points: array<vec2u>;
 
+// Какая доля пути между кадрами пройдена: у готового кадра и у того, о котором спросили сеть.
+struct Moment { drawn: f32, asked: f32 }
+var<immediate> moment: Moment;
+
+// Какую долю пути ответы сети могут не сходиться, пока это ещё неточность, а не загороженное место.
+const SLACK = 0.10;
+
 // Четвёрка чисел сети и доля первого кадра между точками её картинки.
 struct Origin { flow: vec4f, share: f32 }
 
@@ -27,6 +34,37 @@ fn origin(place: vec2f) -> Origin {
     return sum;
 }
 
+// Сеть говорит порознь, откуда точка приехала с первого кадра и со второго. Предмет, который едет ровно, проходит до
+// обоих кадров пути в отношении прошедшего времени. Недостача двигает обе точки разом: картинка остаётся той же, но
+// встаёт куда надо. Где ответы расходятся сильно, там не движение, а загороженное место: предмет виден только на
+// одном кадре, второй ответ случаен, и поправлять по нему нечего.
+fn evened(flow: vec4f) -> vec4f {
+    let short = flow.xy * (1.0 - moment.asked) + flow.zw * moment.asked;
+    let allowed = SLACK * length(flow.zw - flow.xy) + 0.5;
+    let kept = 1.0 - smoothstep(allowed, 2.0 * allowed, length(short));
+    return flow - vec4f(short, short) * kept;
+}
+
+// Где стоит в кадре, о котором спросили сеть, точка, которая в готовом кадре стоит в `place`. Путь известен только
+// в том кадре, поэтому место уточняется в несколько приёмов.
+fn asked_place(place: vec2f) -> vec2f {
+    let wait = moment.asked - moment.drawn;
+    if wait == 0.0 { return place; }
+    var found = place;
+    for (var i = 0u; i < 4u; i++) {
+        let flow = evened(origin(found).flow);
+        found = place + (flow.zw - flow.xy) * wait;
+    }
+    return found;
+}
+
+// Доля первого кадра. К нему ближе — ему и вера, но загороженное место так и берётся с того кадра, где его видно.
+fn share_now(share: f32) -> f32 {
+    let first = share * (1.0 - moment.drawn) / (1.0 - moment.asked);
+    let second = (1.0 - share) * moment.drawn / moment.asked;
+    return first / max(first + second, 1e-6);
+}
+
 fn point_at(picture: texture_2d<f32>, place: vec2f) -> vec4f {
     let last = vec2f(textureDimensions(picture)) - 1.0;
     let near = clamp(place, vec2f(0.0), last);
@@ -44,8 +82,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let size = textureDimensions(first);
     if any(id.xy >= size) { return; }
     let scale = vec2f(size) / vec2f(FRAME);
-    let source = origin((vec2f(id.xy) + 0.5) / scale - 0.5);
-    let at = vec2f(id.xy);
-    let color = mix(point_at(second, at + source.flow.zw * scale), point_at(first, at + source.flow.xy * scale), source.share);
+    // Сдвиги сеть считает в своих точках, а кадр бывает крупнее.
+    let place = asked_place((vec2f(id.xy) + 0.5) / scale - 0.5);
+    let source = origin(place);
+    let even = evened(source.flow);
+    let at = (place + 0.5) * scale - 0.5;
+    let color = mix(point_at(second, at + even.zw * scale), point_at(first, at + even.xy * scale), share_now(source.share));
     points[id.y * size.x + id.x] = vec2u(pack2x16float(color.xy), pack2x16float(color.zw));
 }

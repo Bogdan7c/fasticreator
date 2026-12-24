@@ -18,12 +18,15 @@ use std::{
 };
 
 /// Растёт, когда тот же файл должен дать другие кадры.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 pub(super) const FILM: &str = "film";
 const ABOUT: &str = "about";
-/// Столько кадров рисует один помощник. Не настройка: короче — чаще запускать процесс, длиннее — дольше ждать
-/// первый готовый кусок и больше терять, если его прервали.
-const PART_FRAMES: usize = 90;
+/// Столько картинок рисует один помощник: смазанный кадр складывается из нескольких и стоит во столько же раз
+/// дороже. Не настройка: меньше — чаще запускать процесс, больше — дольше ждать первый готовый кусок и больше
+/// терять, если его прервали.
+const PART_PICTURES: usize = 90;
+// Самый дорогой кадр обязан помещаться, иначе он не был бы нарисован никогда.
+const _: () = assert!(PART_PICTURES >= super::MOST_SAMPLES as usize);
 
 /// Чем занят кадр монтажа.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,7 +232,8 @@ impl SmoothShelf {
             let ready = self.ready(&need.source);
             let missing = need.frames.iter().copied();
             let missing = missing.filter(|wanted| ready.exact(*wanted).is_none());
-            let mut frames: Vec<Wanted> = missing.take(PART_FRAMES).collect();
+            let mut frames: Vec<Wanted> = missing.take(PART_PICTURES).collect();
+            frames.truncate(self.affordable(&frames));
             // Файл читают вперёд, даже если клип идёт назад.
             frames.sort_by_key(|wanted| wanted.at);
             (!frames.is_empty()).then(|| SmoothPart {
@@ -238,6 +242,17 @@ impl SmoothShelf {
                 frames,
             })
         })
+    }
+
+    /// Сколько первых кадров по силам одному помощнику.
+    fn affordable(&self, frames: &[Wanted]) -> usize {
+        let mut spent = 0;
+        let costs = frames.iter().map(|wanted| wanted.pictures(self.look));
+        let within = costs.take_while(|cost| {
+            spent += cost;
+            spent <= PART_PICTURES
+        });
+        within.count()
     }
 
     /// Ролик не прочитался. На месте его кадров видно смешение соседних, а кусок сделают заново.

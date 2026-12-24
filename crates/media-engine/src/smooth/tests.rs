@@ -419,6 +419,20 @@ fn a_fast_clip_is_smeared_along_its_way() {
     assert!(steadied.frames_to_smooth(range(0.0, 1.0)).is_empty());
 }
 
+/// Смазанный кадр стоит нескольких: кусок из них короче, иначе прерванная работа теряет минуты.
+#[test]
+fn a_part_is_measured_by_the_work_and_not_by_the_frames() {
+    let folder = Folder::new("parts");
+    let shelf = folder.shelf();
+    let file = gliding("glide-30.nut", 30, &format!("{PACE}*N"));
+    let fast = shown_by(smooth(file.clone(), 0.5, (2, 1), &shelf));
+    let needs = fast.frames_to_smooth(range(0.0, 1.0));
+    let samples = shelf.look().samples as usize;
+    let part = shelf.lacking(&needs, MediaTime::ZERO, |_| false).unwrap();
+    assert!(part.frames.iter().all(|wanted| wanted.is_smeared()));
+    assert_eq!(part.frames.len(), needs[0].frames.len().min(90 / samples));
+}
+
 /// Испорченный ролик не ломает показ: на месте его кадров видно смешение, а кусок сделают заново.
 #[test]
 fn a_broken_film_is_forgotten_and_made_again() {

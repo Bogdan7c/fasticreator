@@ -117,6 +117,15 @@ impl Wanted {
         (self.at - other.at).abs() <= SAME_MOMENT && (self.open - other.open).abs() <= SAME_MOMENT
     }
 
+    /// Из скольких картинок складывается кадр.
+    const fn pictures(self, look: SmoothLook) -> usize {
+        if self.is_smeared() {
+            look.samples as usize
+        } else {
+            1
+        }
+    }
+
     /// Складывается ли кадр из нескольких.
     pub(crate) const fn is_smeared(self) -> bool {
         self.open != 0
