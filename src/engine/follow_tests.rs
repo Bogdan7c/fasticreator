@@ -72,6 +72,7 @@ fn a_followed_mask_moves_in_the_engine() {
         attach: Some(Follower::Mask { clip, mask }),
         at: seconds(0.0),
         lay: None,
+        when_hidden: crate::model::tracking::WhenHidden::default(),
     };
     scene.project.edit_tracking(edit).unwrap();
     let timeline = timeline(&scene.project);

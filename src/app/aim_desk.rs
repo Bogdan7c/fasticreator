@@ -13,12 +13,12 @@ use crate::{
     engine::{face_finding::FaceFinding, to_media_time},
     model::{
         clip_style::ClipStyle,
-        ids::ClipId,
+        ids::{ClipId, EffectId},
         mask::{ClueSide, MaskVector},
         project::{Follower, LaidArea, LinkPolicy, PictureSpot, SourceEdit, TrackFor},
         settings::FrameSize,
         time::Time,
-        tracking::{Corners, Outline},
+        tracking::{Corners, Outline, WhenHidden},
     },
     state::{
         aim::{Aim, Cargo, FoundFace, Hand},
@@ -37,21 +37,41 @@ const NOTHING_FLAT: &str = "No flat surface here, so it stays where you dropped 
 /// Сеть обводит лицо от бровей до подбородка, а титр не должен лечь на лоб и волосы. Доля высоты рамки.
 const FOREHEAD: f32 = 0.35;
 
+/// Что встало в монтаж после броска.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Dropped {
+    Clip(ClipId),
+    /// Эффект на клипе, который уже был.
+    Effect {
+        clip: ClipId,
+        effect: EffectId,
+    },
+}
+
 /// Брошенное, цель которого ещё ищут.
 #[derive(Clone)]
-struct Pending {
-    clip: ClipId,
-    cargo: Cargo,
-    hand: Hand,
+pub(super) struct Pending {
+    pub(super) dropped: Dropped,
+    pub(super) hand: Hand,
     /// На каком кадре монтажа целились: плеер могли уже увести.
-    moment: Time,
+    pub(super) moment: Time,
     /// Ревизия, до которой бросок — последняя правка.
-    since: DocumentRevision,
+    pub(super) since: DocumentRevision,
+}
+
+/// Предмет, путь которого пора искать.
+pub(super) struct Quarry {
+    pub(super) follower: Follower,
+    pub(super) name: &'static str,
+    pub(super) outline: Outline,
+    /// Углы поверхности на картинке, если кладут на неё.
+    pub(super) surface: Option<Corners>,
+    pub(super) when_hidden: WhenHidden,
 }
 
 pub(super) struct AimDesk {
     finder: Box<dyn FaceFinding>,
-    pending: Option<Pending>,
+    pub(super) pending: Option<Pending>,
     /// Последний вопрос о предмете.
     asked: Option<(Pointing, Hint)>,
     /// Проверено ли в этот заход, какие сети лежат на диске.
@@ -134,12 +154,20 @@ impl EditorApp {
     pub(super) fn follow_aim(&mut self) {
         let settings = &self.workspace.settings().tracking;
         self.state.aim.prefers_surfaces = settings.prefers_surfaces;
-        if let Some((cargo, hand)) = self.state.aim.take_released() {
-            self.drop_cargo(cargo, hand);
+        if let Some(hand) = self.state.aim.take_released() {
+            match hand.cargo {
+                Cargo::Effect(entry) => self.drop_effect(entry, hand),
+                Cargo::Text(_) | Cargo::Picture(_) => self.drop_clip(hand),
+            }
         }
         let document = self.controller.document();
         // Бросок отменили раньше, чем нашли цель.
-        let is_alive = |pending: &Pending| document.clip(pending.clip).is_some();
+        let is_alive = |pending: &Pending| match pending.dropped {
+            Dropped::Clip(clip) => document.clip(clip).is_some(),
+            Dropped::Effect { clip, effect } => document
+                .clip(clip)
+                .is_some_and(|clip| clip.effects().instance(effect).is_some()),
+        };
         if !self.aim.pending.as_ref().is_none_or(is_alive) {
             self.aim.pending = None;
         }
@@ -151,7 +179,7 @@ impl EditorApp {
             }
             (None, _) => None,
         };
-        let spot = wish.and_then(|(moment, hand)| self.spot_under(moment, hand.at));
+        let spot = wish.and_then(|(moment, hand)| self.spot_under(moment, &hand));
         let (Some((_, hand)), Some(spot)) = (wish, spot) else {
             self.aim.pending = None;
             self.aim.finder.look(None);
@@ -159,6 +187,8 @@ impl EditorApp {
             self.aim.knows_networks = false;
             if self.state.aim.hand().is_none() {
                 self.state.aim.rest();
+            } else {
+                self.state.aim.forget_found();
             }
             return;
         };
@@ -177,17 +207,35 @@ impl EditorApp {
         if let Some(pending) = self.aim.pending.clone()
             && !self.controller.gesture_active()
         {
-            self.settle(&pending, &spot);
+            match pending.dropped {
+                Dropped::Clip(clip) => self.settle(clip, &pending, &spot),
+                Dropped::Effect { clip, effect } => {
+                    self.settle_effect(clip, effect, &pending, &spot);
+                }
+            }
         }
     }
 
-    /// Картинка под рукой, а мимо всех — верхняя: лица на ней видно и издалека.
-    fn spot_under(&self, moment: Time, at: MaskVector) -> Option<PictureSpot> {
-        let mut spots = self.controller.document().pictures_shown(moment);
+    /// Картинка, на которой ищут цель.
+    fn spot_under(&self, moment: Time, hand: &Hand) -> Option<PictureSpot> {
+        let document = self.controller.document();
+        let dropped = self.aim.pending.as_ref().map(|pending| pending.dropped);
+        if matches!(hand.cargo, Cargo::Effect(_)) {
+            // Эффект меняет тот самый клип, что под рукой, даже если искать на нём нечего.
+            let clip = match dropped {
+                Some(Dropped::Effect { clip, .. }) => Some(clip),
+                _ => document.picture_under(moment, hand.at),
+            }?;
+            let is_moving = document.is_trackable(document.clip(clip)?);
+            return document.own_picture(clip, moment).filter(|_| is_moving);
+        }
+        let mut spots = document.pictures_shown(moment);
         // Только что брошенное лежит выше всех, но целились не в него.
-        let own = self.aim.pending.as_ref().map(|pending| pending.clip);
-        spots.retain(|spot| Some(spot.clip) != own);
-        let under = spots.iter().position(|spot| spot.on_picture(at).is_some());
+        spots.retain(|spot| Some(Dropped::Clip(spot.clip)) != dropped);
+        // Мимо всех картинок — верхняя: лица на ней видно и издалека.
+        let under = spots
+            .iter()
+            .position(|spot| spot.on_picture(hand.at).is_some());
         (!spots.is_empty()).then(|| spots.swap_remove(under.unwrap_or(0)))
     }
 
@@ -289,12 +337,14 @@ impl EditorApp {
         }
     }
 
-    /// Ставит брошенное на таймлайн и на картинку.
-    fn drop_cargo(&mut self, cargo: Cargo, hand: Hand) {
+    /// Ставит титр или клип на таймлайн и на картинку.
+    fn drop_clip(&mut self, hand: Hand) {
         let moment = self.shown_moment();
         let has_picture = !self.controller.document().pictures_shown(moment).is_empty();
         let before = self.controller.revision();
-        match cargo {
+        match hand.cargo {
+            // Эффект ложится на готовый клип: им занят `drop_effect`.
+            Cargo::Effect(_) => return,
             Cargo::Text(entry) => self.create_text(entry, self.edit_point()),
             Cargo::Picture(material) => {
                 let is_empty = self.controller.document().content_duration() == Time::ZERO;
@@ -318,34 +368,39 @@ impl EditorApp {
         let Some(clip) = placed.map(|clip| clip.id()).filter(|_| since != before) else {
             return;
         };
-        if !has_picture && matches!(cargo, Cargo::Picture(_)) {
+        if !has_picture && matches!(hand.cargo, Cargo::Picture(_)) {
             return;
         }
         let share = self.workspace.settings().tracking.dropped_size();
         let since = self.stand(clip, since, moment, |area| Stand {
             middle: hand.at,
-            scale: match cargo {
-                Cargo::Text(_) => 1.0,
-                Cargo::Picture(_) => share,
+            scale: if matches!(hand.cargo, Cargo::Picture(_)) {
+                share
+            } else {
+                1.0
             },
             area,
         });
         if hand.aim == Aim::Nothing {
             return;
         }
-        let aim = &mut self.state.aim;
-        aim.objects.pick(Pointing {
-            at: hand.at,
-            side: ClueSide::Object,
-        });
-        aim.surfaces.pick(hand.at);
-        self.aim.pending = Some(Pending {
-            clip,
-            cargo,
+        self.wait_for_target(Pending {
+            dropped: Dropped::Clip(clip),
             hand,
             moment,
             since,
         });
+    }
+
+    /// Бросок ждёт, пока о его точке всё узнают.
+    pub(super) fn wait_for_target(&mut self, pending: Pending) {
+        let aim = &mut self.state.aim;
+        aim.objects.pick(Pointing {
+            at: pending.hand.at,
+            side: ClueSide::Object,
+        });
+        aim.surfaces.pick(pending.hand.at);
+        self.aim.pending = Some(pending);
     }
 
     /// Ставит клип на кадр, дописывая последнюю правку. Отдаёт ревизию, до которой она последняя.
@@ -370,7 +425,11 @@ impl EditorApp {
     }
 
     /// Дописывает правку `since`. Отдаёт ревизию, до которой она теперь последняя.
-    fn complete(&mut self, since: DocumentRevision, command: EditorCommand) -> DocumentRevision {
+    pub(super) fn complete(
+        &mut self,
+        since: DocumentRevision,
+        command: EditorCommand,
+    ) -> DocumentRevision {
         let was_last = self.controller.revision() == since;
         self.apply_actions(vec![EditorAction::Complete { since, command }]);
         // Если между ними была чужая правка, эта уже сама по себе и чужую за собой не тянет.
@@ -382,7 +441,7 @@ impl EditorApp {
     }
 
     /// Решает судьбу брошенного, когда о его месте всё известно.
-    fn settle(&mut self, pending: &Pending, spot: &PictureSpot) {
+    fn settle(&mut self, clip: ClipId, pending: &Pending, spot: &PictureSpot) {
         let goal = match pending.hand.aim {
             Aim::Nothing => Some(None),
             Aim::Surface => self.surface_goal(spot),
@@ -392,7 +451,7 @@ impl EditorApp {
         let Some(goal) = goal else { return };
         self.aim.pending = None;
         if let Some(goal) = goal {
-            self.follow_goal(pending, spot, goal);
+            self.follow_goal(clip, pending, spot, goal);
         } else if pending.hand.aim == Aim::Surface {
             self.state.notify(NOTHING_FLAT);
         }
@@ -467,23 +526,42 @@ impl EditorApp {
     }
 
     /// Ставит брошенное рядом с целью и заказывает её путь.
-    fn follow_goal(&mut self, pending: &Pending, spot: &PictureSpot, goal: Goal) {
+    fn follow_goal(&mut self, clip: ClipId, pending: &Pending, spot: &PictureSpot, goal: Goal) {
         let mut since = pending.since;
         if let Some(beside) = goal.beside {
             let frame = self.controller.document().settings().frame_size();
-            since = self.stand(pending.clip, since, pending.moment, |area| {
-                match pending.cargo {
-                    Cargo::Text(_) => title_beside(beside, area, pending.hand.at, frame),
-                    Cargo::Picture(_) => picture_over(beside, area, pending.hand.at),
+            since = self.stand(clip, since, pending.moment, |area| {
+                if matches!(pending.hand.cargo, Cargo::Picture(_)) {
+                    picture_over(beside, area, pending.hand.at)
+                } else {
+                    title_beside(beside, area, pending.hand.at, frame)
                 }
             });
         }
+        let quarry = Quarry {
+            follower: Follower::Clip(clip),
+            name: goal.name,
+            outline: goal.outline,
+            surface: goal.surface,
+            when_hidden: WhenHidden::default(),
+        };
+        self.chase(quarry, spot, pending.moment, since);
+    }
+
+    /// Заказывает путь предмета. Найденное допишется к правке `since`.
+    pub(super) fn chase(
+        &mut self,
+        quarry: Quarry,
+        spot: &PictureSpot,
+        at: Time,
+        since: DocumentRevision,
+    ) {
         let document = self.controller.document();
-        let subject = TrackFor::Follower(Follower::Clip(pending.clip));
+        let subject = TrackFor::Follower(quarry.follower);
         let recognition = self
             .tracking_network
             .recognition(&self.workspace.settings().tracking);
-        let place = document.place_on(subject, spot, goal.outline);
+        let place = document.place_on(subject, spot, quarry.outline);
         let order = place.and_then(|place| Some((place, order_in(document, &place, recognition)?)));
         let Some((place, order)) = order else {
             self.state.notify(NO_FILE);
@@ -492,11 +570,12 @@ impl EditorApp {
         let object = NewObject {
             subject,
             sequence: document.open_sequence(),
-            at: pending.moment,
+            at,
             place,
-            name: self.free_name(document, goal.name),
-            surface: goal.surface,
+            name: self.free_name(document, quarry.name),
+            surface: quarry.surface,
             completes: Some(since),
+            when_hidden: quarry.when_hidden,
         };
         self.tracking.start(order, Purpose::New(object));
     }
@@ -588,4 +667,4 @@ fn picture_over(beside: Beside, area: LaidArea, dropped: MaskVector) -> Stand {
 
 #[cfg(test)]
 #[path = "aim_desk_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -111,6 +111,7 @@ impl Scene {
             attach: None,
             at: Time::ZERO,
             lay: None,
+            when_hidden: crate::model::tracking::WhenHidden::default(),
         });
         let Ok(TrackingOutcome::Added(object)) = added else {
             panic!("{added:?}");

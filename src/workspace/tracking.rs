@@ -19,6 +19,10 @@ pub struct TrackingSettings {
     /// Где встаёт титр, брошенный на лицо и на предмет.
     pub title_on_face: DropPlace,
     pub title_on_object: DropPlace,
+    /// Что делает эффект на лице, пока лица не видно.
+    pub effect_on_hidden_face: HiddenFace,
+    /// Мягкость края эффекта на лице, в процентах ширины лица. Ручки в окне нет: она есть у самой маски.
+    pub face_feather: u8,
     /// Бросок ложится на поверхность, а с Shift едет за предметом. Обычно наоборот.
     pub prefers_surfaces: bool,
     /// Насколько сеть должна быть уверена, что это лицо, в процентах.
@@ -33,6 +37,18 @@ pub struct TrackingSettings {
     pub title_gap: u8,
     /// Во сколько раз клип, брошенный на лицо, больше самого лица, в процентах. Ручки в окне нет.
     pub face_cover: u8,
+}
+
+/// Что делает эффект, брошенный на лицо, пока лица не видно.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HiddenFace {
+    /// Плыть дальше по догадке: спрятанное лицо не покажется, даже если трекер на миг его потеряет.
+    Keep,
+    /// Ждать, где лицо видели последний раз.
+    Wait,
+    /// Исчезнуть вместе с лицом.
+    Fade,
 }
 
 /// Где встаёт титр, брошенный на картинку.
@@ -77,6 +93,11 @@ impl TrackingSettings {
         self.skips_background && (is_huge || surrounds)
     }
 
+    /// Мягкость края эффекта в долях ширины лица.
+    pub fn feather(&self) -> f32 {
+        f32::from(self.face_feather.min(100)) / 100.0
+    }
+
     /// Просвет до титра в долях его высоты.
     pub fn gap(&self) -> f32 {
         f32::from(self.title_gap.min(200)) / 100.0
@@ -116,6 +137,8 @@ impl Default for TrackingSettings {
             surfaces: None,
             title_on_face: DropPlace::Above,
             title_on_object: DropPlace::Dropped,
+            effect_on_hidden_face: HiddenFace::Keep,
+            face_feather: 10,
             prefers_surfaces: false,
             face_confidence: 70,
             skips_background: true,
@@ -193,6 +216,7 @@ mod tests {
             model: Some("edgetam".into()),
             surfaces: Some("moge-2-vits-normal".into()),
             title_on_face: DropPlace::Below,
+            effect_on_hidden_face: HiddenFace::Wait,
             prefers_surfaces: true,
             face_confidence: 80,
             ..TrackingSettings::default()

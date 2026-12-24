@@ -223,9 +223,14 @@ impl ShownPicture {
         carried(&self.laid, shown)
     }
 
-    pub(super) fn pose_to_picture(&self, pose: &Pose) -> Pose {
+    /// Положение из кадра проекта — в отсчёте самого клипа: в нём стоят приклеенные к клипу маски.
+    pub(super) fn pose_on_clip(&self, pose: &Pose) -> Pose {
         let flat = self.laid.back().map_or(*pose, |back| carried(&back, *pose));
-        let own = self.plane.pose_on(&flat);
+        self.plane.pose_on(&flat)
+    }
+
+    pub(super) fn pose_to_picture(&self, pose: &Pose) -> Pose {
+        let own = self.pose_on_clip(pose);
         let (growth, angle) = self.turn();
         Pose {
             place: self.filmed(own.place.times(1.0 / self.width)),

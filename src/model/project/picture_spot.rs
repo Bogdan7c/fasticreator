@@ -1,5 +1,5 @@
 //! Картинка файла на экране в один момент: что под рукой, если смотреть глазами файла.
-use super::{Clip, Project, TrackFor, TrackPlace, sights::ShownPicture};
+use super::{Clip, Project, TrackFor, TrackKind, TrackPlace, sights::ShownPicture};
 use crate::model::{
     ids::{ClipId, MediaId, ObjectId},
     mask::MaskVector,
@@ -59,6 +59,11 @@ impl PictureSpot {
     pub fn place_of(&self, [x, y]: [f32; 2]) -> MaskVector {
         let place = MaskVector::new(x - 0.5, (y - 0.5) * self.aspect);
         self.on_frame(Corners([place; 4])).0[0]
+    }
+
+    /// Положение на кадре проекта — в отсчёте масок, приклеенных к клипу.
+    pub fn on_clip(&self, pose: &Pose) -> Pose {
+        self.shown.pose_on_clip(pose)
     }
 
     /// Углы прямоугольника, заданного углом и размером в долях сторон картинки.
@@ -134,6 +139,36 @@ impl Project {
             .filter(|clip| self.is_trackable(clip))
             .filter_map(|clip| self.picture_spot(clip, at))
             .collect()
+    }
+
+    /// Верхний клип с картинкой, который виден в точке `place`. Титры и слои с правками не в счёт: они лежат поверх
+    /// всего кадра.
+    pub fn picture_under(&self, at: Time, place: MaskVector) -> Option<ClipId> {
+        let tracks = self.tracks().iter();
+        let mut clips = tracks
+            .filter(|track| track.visible() && track.kind() == TrackKind::Video)
+            .flat_map(|track| track.clips())
+            .filter(|clip| clip.enabled() && !clip.is_adjustment())
+            .filter(|clip| clip.timeline().contains(at));
+        clips
+            .find(|clip| self.shows(clip, at, place))
+            .map(|clip| clip.id())
+    }
+
+    /// Попадает ли точка кадра в картинку клипа.
+    fn shows(&self, clip: &Clip, at: Time, place: MaskVector) -> bool {
+        let frame = self.settings().frame_size();
+        // Составной клип снят в кадре самого проекта.
+        let whole = MaskVector::new(frame.width() as f32, frame.height() as f32);
+        let own = clip.media_source().and_then(|id| self.picture_size(id));
+        let size = own.unwrap_or(whole);
+        let shown = clip.picture_at(at, &self.sights_of(clip.id()), size.x);
+        let pose = shown.pose_on_clip(&Pose {
+            place,
+            scale: 1.0,
+            rotation: 0.0,
+        });
+        pose.place.x.abs() * 2.0 <= size.x && pose.place.y.abs() * 2.0 <= size.y
     }
 
     /// Картинка самого клипа в момент `at`. `None` — клипа там нет или у него нет своего файла.

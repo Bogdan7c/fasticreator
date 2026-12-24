@@ -24,13 +24,13 @@ use model_store::Presence;
 use projection::Quad;
 
 /// Лицо справа от середины: угол и размер в долях сторон картинки.
-const FACE: ([f32; 2], [f32; 2]) = ([0.6, 0.4], [0.1, 0.2]);
+pub(in crate::app) const FACE: ([f32; 2], [f32; 2]) = ([0.6, 0.4], [0.1, 0.2]);
 /// Его середина в пикселях проекта 1920×1080 от середины кадра.
-const ON_FACE: [f32; 2] = [0.15 * 1920.0, 0.0];
+pub(in crate::app) const ON_FACE: [f32; 2] = [0.15 * 1920.0, 0.0];
 const LABEL: Quad = Quad([[-0.1, -0.06], [0.1, -0.03], [0.1, 0.05], [-0.1, 0.08]]);
 
 /// Клип на экране, в кадре одно лицо, а вокруг середины — предмет и его часть.
-fn stage() -> Window {
+pub(in crate::app) fn stage() -> Window {
     let (mut window, _) = ready();
     window.app().fake_faces.will_find(&[FACE]);
     window.app().state.library.select_tab(LibraryTab::Text);
@@ -64,7 +64,12 @@ fn on_screen(window: &mut Window, [x, y]: [f32; 2]) -> Pos2 {
 }
 
 /// Берёт плитку и держит её над точкой кадра.
-fn carry(window: &mut Window, tile: &str, at: [f32; 2], keys: Modifiers) -> Pos2 {
+pub(in crate::app) fn carry(
+    window: &mut Window,
+    tile: &str,
+    at: [f32; 2],
+    keys: Modifiers,
+) -> Pos2 {
     let tile = window.harness.get_all_by_label(tile);
     let tile = tile.min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
     let from = tile.expect("плитка в библиотеке").rect().center();
@@ -78,7 +83,7 @@ fn carry(window: &mut Window, tile: &str, at: [f32; 2], keys: Modifiers) -> Pos2
     to
 }
 
-fn drop_tile(window: &mut Window, tile: &str, at: [f32; 2], keys: Modifiers) {
+pub(in crate::app) fn drop_tile(window: &mut Window, tile: &str, at: [f32; 2], keys: Modifiers) {
     let to = carry(window, tile, at, keys);
     button(window, to, false, keys);
     window
@@ -87,7 +92,7 @@ fn drop_tile(window: &mut Window, tile: &str, at: [f32; 2], keys: Modifiers) {
     window.settle();
 }
 
-fn finish(window: &mut Window) {
+pub(in crate::app) fn finish(window: &mut Window) {
     let found = TrackingProgress {
         sightings: sightings(FRAMES),
         share: 1.0,
@@ -96,7 +101,7 @@ fn finish(window: &mut Window) {
     answer(window, found);
 }
 
-fn order_count(window: &mut Window) -> usize {
+pub(in crate::app) fn order_count(window: &mut Window) -> usize {
     window.app().fake_tracker.state().orders.len()
 }
 
@@ -116,7 +121,7 @@ fn letters(window: &Window, clip: &Clip) -> MaskVector {
     MaskVector::new(area.center.x + style.pos_x, area.center.y + style.pos_y)
 }
 
-fn undo(window: &mut Window) {
+pub(in crate::app) fn undo(window: &mut Window) {
     window.app().apply_actions(vec![EditorAction::Undo]);
     window.settle();
 }
@@ -341,11 +346,11 @@ fn a_picture_covers_the_face_it_is_dropped_on() {
     let mut window = stage();
     let photo = photo(&mut window);
     let hand = Hand {
+        cargo: Cargo::Picture(Material::Media(photo)),
         at: MaskVector::new(ON_FACE[0], ON_FACE[1]),
         aim: Aim::Things,
     };
-    let cargo = Cargo::Picture(Material::Media(photo));
-    window.app().state.aim.release(cargo, hand);
+    window.app().state.aim.release(hand);
     window.settle();
     let clip = window.clips(TrackKind::Video);
     let clip = clip.iter().find(|clip| clip.media_source() == Some(photo));
@@ -373,11 +378,11 @@ fn carried_effects_and_an_empty_hand_do_not_disturb_the_picture() {
     assert!(window.app().fake_faces.state().order.is_none());
     // Бросок субтитра ставит субтитр, а не титр.
     let hand = Hand {
+        cargo: Cargo::Text(CreativeEntry::Subtitle),
         at: MaskVector::new(0.0, 300.0),
         aim: Aim::Nothing,
     };
-    let cargo = Cargo::Text(CreativeEntry::Subtitle);
-    window.app().state.aim.release(cargo, hand);
+    window.app().state.aim.release(hand);
     window.settle();
     let title = dropped(&window).unwrap();
     let kind = title.text_presentation().unwrap().kind();
@@ -402,11 +407,11 @@ fn the_first_clip_dropped_on_an_empty_picture_starts_the_montage() {
         .replace_document(document, crate::editor::DocumentOrigin::New);
     window.settle();
     let hand = Hand {
+        cargo: Cargo::Picture(Material::Media(file)),
         at: MaskVector::new(300.0, 100.0),
         aim: Aim::Things,
     };
-    let cargo = Cargo::Picture(Material::Media(file));
-    window.app().state.aim.release(cargo, hand);
+    window.app().state.aim.release(hand);
     window.settle();
     let clips = window.clips(TrackKind::Video);
     let [clip] = clips[..] else {

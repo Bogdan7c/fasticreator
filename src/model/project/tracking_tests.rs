@@ -26,6 +26,7 @@ fn an_object_arrives_together_with_what_follows_it() {
         attach,
         at,
         lay: None,
+        when_hidden: crate::model::tracking::WhenHidden::default(),
     };
     let Ok(TrackingOutcome::Added(object)) = scene.project.edit_tracking(edit) else {
         panic!("предмет не добавлен");
@@ -81,6 +82,7 @@ fn impossible_links_are_refused() {
         attach: None,
         at: Time::ZERO,
         lay: None,
+        when_hidden: crate::model::tracking::WhenHidden::default(),
     };
     assert_eq!(
         scene.project.edit_tracking(broken),
@@ -148,6 +150,7 @@ fn moving_to_another_object_does_not_throw_the_title_aside() {
         attach: Some(Follower::Clip(scene.title)),
         at: seconds(7.0),
         lay: None,
+        when_hidden: crate::model::tracking::WhenHidden::default(),
     };
     scene.project.edit_tracking(edit).unwrap();
     let shown = scene.title_at(7.0);

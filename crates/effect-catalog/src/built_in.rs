@@ -18,8 +18,9 @@ macro_rules! folder {
 type Folder = (&'static str, &'static [(&'static str, &'static str)]);
 
 /// Порядок — тот, в котором эффекты стоят в библиотеке.
-const FOLDERS: [Folder; 18] = [
+const FOLDERS: [Folder; 19] = [
     folder!("gaussian_blur", "blur.wgsl"),
+    folder!("pixelate", "pixelate.wgsl"),
     folder!("sharpen", "sharpen.wgsl"),
     folder!("denoise", "denoise.wgsl"),
     folder!("chroma_key", "chroma_key.wgsl"),

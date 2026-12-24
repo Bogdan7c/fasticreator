@@ -41,6 +41,8 @@ pub enum TrackingEdit {
         /// Что положить на поверхность предмета, если её показали. `None` — привязанное остаётся
         /// там, где стояло.
         lay: Option<LaidArea>,
+        /// Что делать привязанному, пока предмета не видно.
+        when_hidden: WhenHidden,
     },
     /// Клип, который едет за поверхностью, встаёт внутрь неё или растягивается по углам.
     Lay {
@@ -95,11 +97,12 @@ impl Project {
                 attach,
                 at,
                 lay,
+                when_hidden,
             } => {
                 let is_flat = !object.surface.is_empty();
                 let object = self.add_tracked_object(*object)?;
                 if let Some(follower) = attach {
-                    self.attach(follower, object, at)?;
+                    self.attach(follower, object, at, when_hidden)?;
                     if let Some(area) = lay.filter(|_| is_flat) {
                         self.lay_attached(follower, area, at)?;
                     }
@@ -155,6 +158,7 @@ impl Project {
         follower: Follower,
         object: ObjectId,
         at: Time,
+        when_hidden: WhenHidden,
     ) -> Result<EditOutcome, ClipOpError> {
         if let Follower::Frame(clip) = follower {
             return self.hold_object(clip, object);
@@ -162,6 +166,10 @@ impl Project {
         let follow = self
             .follow_from_here(follower, object, at)
             .ok_or(ClipOpError::FollowRejected)?;
+        let follow = Follow {
+            when_hidden,
+            ..follow
+        };
         match follower {
             // Кадр держится за предмет стабилизацией, а не привязкой.
             Follower::Frame(_) => Err(ClipOpError::FollowRejected),

@@ -8,6 +8,7 @@ use crate::{
     config::AppConfig,
     library::{CreativeEntry, DraggedMaterial},
     model::{
+        effects::EffectTarget,
         mask::MaskVector,
         media::MediaKind,
         project::{Material, Project},
@@ -32,6 +33,7 @@ const LABEL_LIFT: f32 = 26.0;
 const LABEL_MARGIN: Vec2 = Vec2::new(10.0, 5.0);
 
 const HINT: &str = "Drop on a face or an object to make it follow";
+const EFFECT_HINT: &str = "Drop on a face or an object to change only it";
 const ON_SURFACE: &str = "Drop on a flat surface to lay it there";
 const NO_OBJECTS: &str = "Download the object network in Settings to pick objects, not only faces";
 const NO_SURFACES: &str = "Download the surface network in Settings to lay things on surfaces";
@@ -58,17 +60,18 @@ pub(super) fn show(
         config,
     };
     let hand = Hand {
+        cargo,
         at: brush.in_project(pointer),
-        aim: aim_of(ui, &state.aim),
+        aim: aim_of(ui, &state.aim, cargo),
     };
     if ui.input(|input| input.pointer.any_released()) {
         DragAndDrop::clear_payload(ui.ctx());
-        state.aim.release(cargo, hand);
+        state.aim.release(hand);
         return true;
     }
     state.aim.carry(hand);
     paint(&brush, &state.aim, hand);
-    if let Some(label) = label(&state.aim) {
+    if let Some(label) = label(&state.aim, cargo) {
         paint_label(&brush, pointer, label);
     }
     let text = hint_for(&state.aim, hand);
@@ -76,14 +79,22 @@ pub(super) fn show(
     true
 }
 
-/// Что из библиотеки сейчас в руке. Звуку и эффектам на картинке пока делать нечего.
+/// Что из библиотеки сейчас в руке. Звуку и переходам на картинке делать нечего, а таблицу из файла надо ещё выбрать.
 fn cargo(context: &Context, document: &Project) -> Option<Cargo> {
     if let Some(entry) = DragAndDrop::payload::<CreativeEntry>(context) {
-        let is_text = matches!(
-            *entry,
-            CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_)
-        );
-        return is_text.then_some(Cargo::Text(*entry));
+        return match *entry {
+            CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
+                Some(Cargo::Text(*entry))
+            }
+            CreativeEntry::Lut(_)
+            | CreativeEntry::Effect {
+                target: EffectTarget::Picture,
+                ..
+            } => Some(Cargo::Effect(*entry)),
+            CreativeEntry::Effect { .. }
+            | CreativeEntry::LutFile
+            | CreativeEntry::Transition(_) => None,
+        };
     }
     let material = DragAndDrop::payload::<DraggedMaterial>(context)?.0;
     let has_picture = match material {
@@ -98,11 +109,14 @@ fn cargo(context: &Context, document: &Project) -> Option<Cargo> {
     has_picture.then_some(Cargo::Picture(material))
 }
 
-/// `Shift` меняет предметы на поверхности и наоборот, `Alt` — просто положить.
-fn aim_of(ui: &Ui, tool: &AimTool) -> Aim {
+/// `Shift` меняет предметы на поверхности и наоборот, `Alt` — просто положить. Эффекту поверхность не цель: его маска
+/// на неё не ложится.
+fn aim_of(ui: &Ui, tool: &AimTool, cargo: Cargo) -> Aim {
     let modifiers = ui.input(|input| input.modifiers);
     if modifiers.alt {
         Aim::Nothing
+    } else if matches!(cargo, Cargo::Effect(_)) {
+        Aim::Things
     } else if modifiers.shift != tool.prefers_surfaces {
         Aim::Surface
     } else {
@@ -159,8 +173,11 @@ fn oval(brush: &Brush<'_>, face: &FoundFace) -> Vec<Pos2> {
     points.collect()
 }
 
-fn label(tool: &AimTool) -> Option<&'static str> {
+fn label(tool: &AimTool, cargo: Cargo) -> Option<&'static str> {
+    let is_effect = matches!(cargo, Cargo::Effect(_));
     Some(match tool.target()? {
+        Target::Face(_) if is_effect => "Only this face",
+        Target::Object(_) if is_effect => "Only this object",
         Target::Face(_) => "Follow face",
         Target::Object(_) => "Follow object",
         Target::Surface(_) => "Lay on surface",
@@ -182,17 +199,23 @@ fn paint_label(brush: &Brush<'_>, pointer: Pos2, text: &str) {
 }
 
 fn hint_for(tool: &AimTool, hand: Hand) -> String {
+    let is_effect = matches!(hand.cargo, Cargo::Effect(_));
     let (main, phase, missing, other) = match hand.aim {
+        Aim::Nothing if is_effect => return "Drop it on the whole clip".to_owned(),
+        Aim::Things if is_effect => (EFFECT_HINT, tool.objects.phase, NO_OBJECTS, None),
         Aim::Nothing => return "Drop it here".to_owned(),
-        Aim::Things => (HINT, tool.objects.phase, NO_OBJECTS, "a surface"),
+        Aim::Things => (HINT, tool.objects.phase, NO_OBJECTS, Some("a surface")),
         Aim::Surface => (
             ON_SURFACE,
             tool.surfaces.phase,
             NO_SURFACES,
-            "a face or an object",
+            Some("a face or an object"),
         ),
     };
-    let keys = format!("Shift: {other} · Alt: just place it");
+    let keys = other.map_or_else(
+        || "Alt: the whole clip".to_owned(),
+        |other| format!("Shift: {other} · Alt: just place it"),
+    );
     match phase {
         SurfacePhase::Looking { share } => {
             format!("{main} · Studying the frame… {:.0}%", share * 100.0)

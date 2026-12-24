@@ -12,7 +12,7 @@ use crate::{
             TrackingEdit,
         },
         time::Time,
-        tracking::{Corners, MotionPath, ObjectSpec, SurfaceFit, Trust},
+        tracking::{Corners, MotionPath, ObjectSpec, SurfaceFit, Trust, WhenHidden},
     },
     state::track_tool::Search,
     ui::{
@@ -60,6 +60,8 @@ pub(super) struct NewObject {
     /// Ревизия броска на картинку, частью которого станет найденное: отменятся они вместе. `None` — предмет ищут сам по
     /// себе.
     pub(super) completes: Option<DocumentRevision>,
+    /// Что делать привязанному, пока предмета не видно.
+    pub(super) when_hidden: WhenHidden,
 }
 
 impl Job {
@@ -353,6 +355,7 @@ impl EditorApp {
             name,
             surface: None,
             completes: None,
+            when_hidden: WhenHidden::default(),
         };
         self.tracking.start(order, Purpose::New(object));
     }
@@ -431,6 +434,7 @@ impl EditorApp {
             attach,
             at,
             lay: area,
+            when_hidden: job.when_hidden,
         };
         match job.completes {
             Some(since) => {

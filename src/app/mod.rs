@@ -106,6 +106,7 @@ mod speech_gaps;
 mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
 mod aim_desk;
+mod aim_effect;
 mod color_hand;
 mod color_probe;
 mod cutout_work;

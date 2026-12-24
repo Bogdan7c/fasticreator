@@ -13,7 +13,7 @@ use crate::{
         mask::MaskVector,
         project::{ClipContent, LaidArea, Laying, PictureSpot, TrackFor, TrackingEdit},
         time::Time,
-        tracking::{Corners, FitEdit},
+        tracking::{Corners, FitEdit, WhenHidden},
     },
     state::surface_search::{FoundSurface, SurfacePhase, SurfacesHere},
 };
@@ -204,6 +204,7 @@ impl EditorApp {
             name: self.free_name(document, OBJECT),
             surface: Some(surface.on_picture),
             completes: None,
+            when_hidden: WhenHidden::default(),
         };
         self.tracking.start(order, Purpose::New(object));
         self.state.track_tool.close();

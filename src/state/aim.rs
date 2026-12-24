@@ -13,6 +13,8 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cargo {
     Text(CreativeEntry),
+    /// Эффект или таблица цвета: ложится на клип под рукой.
+    Effect(CreativeEntry),
     /// Видео, фото или составной клип.
     Picture(Material),
 }
@@ -31,6 +33,7 @@ pub enum Aim {
 /// Рука над картинкой.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hand {
+    pub cargo: Cargo,
     /// В пикселях проекта от середины кадра.
     pub at: MaskVector,
     pub aim: Aim,
@@ -77,7 +80,7 @@ pub enum Target<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct AimTool {
     hand: Option<Hand>,
-    released: Option<(Cargo, Hand)>,
+    released: Option<Hand>,
     pub faces: Vec<FoundFace>,
     pub faces_phase: SurfacePhase,
     pub objects: ObjectSearch,
@@ -100,13 +103,20 @@ impl AimTool {
         self.hand = None;
     }
 
-    pub const fn release(&mut self, cargo: Cargo, hand: Hand) {
+    pub const fn release(&mut self, hand: Hand) {
         self.hand = None;
-        self.released = Some((cargo, hand));
+        self.released = Some(hand);
     }
 
-    pub const fn take_released(&mut self) -> Option<(Cargo, Hand)> {
+    pub const fn take_released(&mut self) -> Option<Hand> {
         self.released.take()
+    }
+
+    /// Под рукой картинка, на которой искать нечего: прежние находки были не о ней.
+    pub fn forget_found(&mut self) {
+        let hand = self.hand;
+        self.rest();
+        self.hand = hand;
     }
 
     /// Ни в руке, ни в полёте ничего нет: найденное больше не нужно.
@@ -169,6 +179,7 @@ mod tests {
             ..AimTool::default()
         };
         let hand = |aim| Hand {
+            cargo: Cargo::Text(CreativeEntry::Title),
             at: MaskVector::new(0.0, 0.0),
             aim,
         };
@@ -176,7 +187,7 @@ mod tests {
         assert!(matches!(tool.target(), Some(Target::Face(_))));
         tool.carry(hand(Aim::Nothing));
         assert_eq!(tool.target(), None);
-        tool.release(Cargo::Text(CreativeEntry::Title), hand(Aim::Nothing));
+        tool.release(hand(Aim::Nothing));
         assert_eq!(tool.hand(), None);
         assert!(tool.take_released().is_some() && tool.take_released().is_none());
     }

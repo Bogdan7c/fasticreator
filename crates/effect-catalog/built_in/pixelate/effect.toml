@@ -1,0 +1,28 @@
+format_version = 1
+id = "pixelate"
+name = "Pixelate"
+about = "Turns the picture into large squares to hide a face or a number plate"
+category = "Blur"
+tags = ["mosaic", "censor", "hide face", "anonymize", "blocks"]
+
+[[knob]]
+id = "size"
+name = "Block size"
+about = "The higher the value, the less can be recognized"
+type = "float"
+unit = "pixels"
+default = 40
+slider = [4, 200]
+limits = [1, 1000]
+
+# Клетка усредняется по одной оси, потом по другой: читать её всю сразу было бы намного дороже.
+[[pass]]
+shader = "pixelate.wgsl"
+values = { direction = [1, 0] }
+
+[[pass]]
+shader = "pixelate.wgsl"
+values = { direction = [0, 1] }
+
+[tile]
+values = { size = 60 }

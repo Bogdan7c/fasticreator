@@ -14,7 +14,7 @@ use crate::{
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
         segmented::segmented,
     },
-    workspace::{DropPlace, NetworkUse, TrackingSettings},
+    workspace::{DropPlace, HiddenFace, NetworkUse, TrackingSettings},
 };
 use egui::Ui;
 
@@ -88,6 +88,17 @@ fn dropping(ui: &mut Ui, config: &AppConfig, wanted: &mut TrackingSettings) {
             segmented(knob, &PLACES, &mut wanted.title_on_object, config);
         });
     });
+    row(ui, config, "Effect, face hidden", |knob| {
+        wide(knob, PLACE_WIDTH, |knob| {
+            // Порядок и слова те же, что у «When hidden» в инспекторе.
+            let choices = [
+                (HiddenFace::Fade, "Fade"),
+                (HiddenFace::Wait, "Wait"),
+                (HiddenFace::Keep, "Keep"),
+            ];
+            segmented(knob, &choices, &mut wanted.effect_on_hidden_face, config);
+        });
+    });
     row(ui, config, "Dropping picks", |knob| {
         wide(knob, PLACE_WIDTH, |knob| {
             let choices = [(false, "Objects"), (true, "Surfaces")];
@@ -97,7 +108,7 @@ fn dropping(ui: &mut Ui, config: &AppConfig, wanted: &mut TrackingSettings) {
     hint(
         ui,
         config,
-        "Drag a title or a clip from the library onto the picture. Hold Shift to pick the other kind, Alt to just place it.",
+        "Drag a title, a clip or an effect from the library onto the picture. Hold Shift to pick the other kind, Alt to just place it.",
     );
     if switch(ui, config, "Skip background", wanted.skips_background) {
         wanted.skips_background = !wanted.skips_background;

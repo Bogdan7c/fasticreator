@@ -57,6 +57,8 @@ mod lut_tests;
 #[cfg(test)]
 mod nested_tests;
 #[cfg(test)]
+mod pixelate_tests;
+#[cfg(test)]
 mod reference;
 #[cfg(test)]
 mod side_by_side_tests;
