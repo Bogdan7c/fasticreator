@@ -8,14 +8,43 @@ use crate::{
 use gpu::{Buffer, Computation, Gpu, Purpose, Slice};
 use std::sync::Arc;
 
+/// Готовая форма предмета: доля каждой клетки, от нуля до единицы, строка за строкой. Копия дешёвая.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GivenShape(Arc<[f32]>);
+
+impl GivenShape {
+    /// Клеток должно быть [`Follower::shape_side`] в квадрате: с другим числом сеть кадр не примет.
+    pub fn new(shares: Vec<f32>) -> Self {
+        Self(shares.into())
+    }
+
+    /// Есть ли в кадре предмет вообще.
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(|share| *share <= 0.5)
+    }
+
+    /// Числа, в которых сеть привыкла видеть очертания под вопросом.
+    pub(super) fn shown_to(&self, [bias, gain]: [f32; 2]) -> Vec<f32> {
+        self.0.iter().map(|share| bias + gain * share).collect()
+    }
+
+    /// Числа со знаком: больше нуля — предмет. `scale` — число точно предмета.
+    fn signed(&self, scale: f32) -> Vec<f32> {
+        let share = self.0.iter().map(|share| share.clamp(0.0, 1.0));
+        share.map(|share| (share * 2.0 - 1.0) * scale).collect()
+    }
+}
+
 /// Что сказать сети о кадре.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Prompt {
     /// Предмет в этой рамке: левый, верхний, правый и нижний край в долях кадра. Всё, что
     /// помнилось раньше, забывается.
     Box([f32; 4]),
     /// Предмет, который показал человек. Прошлое тоже забывается.
     Hint(Hint),
+    /// Предмет точно такой: форму поправил человек. Прошлое забывается, а запоминается она, а не ответ сети.
+    Shape(GivenShape),
     /// Найди его сам.
     Same,
 }
@@ -32,12 +61,8 @@ pub struct Verdict {
 
 impl Prompt {
     /// Предмет показывают, а не ищут по памяти.
-    const fn hint(self) -> Option<Hint> {
-        match self {
-            Self::Box(sides) => Some(Hint::framed(sides)),
-            Self::Hint(hint) => Some(hint),
-            Self::Same => None,
-        }
+    const fn is_told(&self) -> bool {
+        !matches!(self, Self::Same)
     }
 }
 
@@ -65,6 +90,9 @@ enum Part {
     Decide,
     Remember,
 }
+
+/// Такими числами исходная программа записывает то, что показал человек: сомнений в них нет.
+const CERTAIN: f32 = 10.0;
 
 /// Держит один предмет. У каждого предмета своя память и свой `Follower`.
 pub struct Follower {
@@ -112,17 +140,18 @@ impl Follower {
     }
 
     /// На сколько порций делится один кадр.
-    pub fn portions(&self, prompt: Prompt) -> usize {
+    pub fn portions(&self, prompt: &Prompt) -> usize {
         self.parts(prompt).map(|(_, portions)| portions).sum()
     }
 
-    fn parts(&self, prompt: Prompt) -> impl Iterator<Item = (Part, usize)> + use<> {
+    fn parts(&self, prompt: &Prompt) -> impl Iterator<Item = (Part, usize)> + use<> {
         let model = &self.model;
         let decide = self.question(prompt).portions(&model.decide);
-        let recall = match prompt.hint() {
-            // Вспоминать ещё нечего.
-            Some(_) => 0,
-            None => model.recall.network.portions(),
+        // Показанному предмету вспоминать нечего.
+        let recall = if prompt.is_told() {
+            0
+        } else {
+            model.recall.network.portions()
         };
         [
             (Part::Image, model.image.network.portions()),
@@ -140,7 +169,7 @@ impl Follower {
         computation: &mut Computation,
         portion: usize,
         picture: Input<'_>,
-        prompt: Prompt,
+        prompt: &Prompt,
     ) -> Result<()> {
         if matches!(prompt, Prompt::Same) && self.watched.is_none() {
             return Err(self.fault("предмет ещё не показали".into()));
@@ -202,11 +231,13 @@ impl Follower {
         self.recall.run_portion(computation, 0, &inputs)
     }
 
-    fn question(&self, prompt: Prompt) -> Question {
+    fn question(&self, prompt: &Prompt) -> Question {
         let picture = self.model.sizes.picture;
-        match prompt.hint() {
-            Some(hint) => Question::hinted(hint, picture),
-            None => Question::remembered(picture),
+        match prompt {
+            Prompt::Box(sides) => Question::hinted(Hint::framed(*sides), picture),
+            Prompt::Hint(hint) => Question::hinted(*hint, picture),
+            Prompt::Shape(shape) => Question::given(shape.clone(), picture),
+            Prompt::Same => Question::remembered(picture),
         }
     }
 
@@ -214,11 +245,13 @@ impl Follower {
         &mut self,
         computation: &mut Computation,
         portion: usize,
-        prompt: Prompt,
+        prompt: &Prompt,
     ) -> Result<()> {
-        let recalled = match prompt.hint() {
-            Some(_) => self.image.rows(self.model.image.fresh),
-            None => self.recall.rows(self.model.recall.recalled),
+        let recalled = match prompt {
+            Prompt::Box(_) | Prompt::Hint(_) => self.image.rows(self.model.image.fresh),
+            // Так смотрит на готовую форму и исходная программа: без пометки «памяти ещё нет».
+            Prompt::Shape(_) => self.image.rows(self.model.image.seen.coarse),
+            Prompt::Same => self.recall.rows(self.model.recall.recalled),
         };
         self.question(prompt).ask(
             computation,
@@ -233,18 +266,23 @@ impl Follower {
         &mut self,
         computation: &mut Computation,
         portion: usize,
-        prompt: Prompt,
+        prompt: &Prompt,
     ) -> Result<()> {
         let part = &self.model.remember;
-        let is_told = prompt.hint().is_some();
+        let is_told = prompt.is_told();
         let told = [f32::from(is_told)];
         let seen = self.image.rows(self.model.image.seen.coarse);
+        let given = match prompt {
+            Prompt::Shape(shape) if portion == 0 => Some(shape.signed(CERTAIN)),
+            _ => None,
+        };
+        let shape = match &given {
+            Some(numbers) => Input::Numbers(numbers),
+            None => Input::Buffer(self.decide.rows(self.model.decide.shape)),
+        };
         let inputs = [
             (part.seen, Input::Buffer(seen)),
-            (
-                part.shape,
-                Input::Buffer(self.decide.rows(self.model.decide.shape)),
-            ),
+            (part.shape, shape),
             (part.is_told, Input::Numbers(&told)),
         ];
         let inputs: &[_] = if portion == 0 { &inputs } else { &[] };

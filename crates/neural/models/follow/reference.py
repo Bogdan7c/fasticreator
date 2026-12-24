@@ -21,6 +21,8 @@ BOX = (0.25, 0.30, 0.60, 0.70)
 POINT = (0.42, 0.50)
 # Поправка к ней: лишнее место на краю круга.
 EXTRA = (0.33, 0.44)
+# Готовая форма: стороны прямоугольника из целых клеток.
+GIVEN = (0.25, 0.3125, 0.59375, 0.6875)
 
 
 def picture(side, frame):
@@ -259,10 +261,35 @@ def answers(model):
     return result
 
 
+@torch.inference_mode()
+def told(model):
+    """Человек дал форму целиком: квадрат из целых клеток. Дальше сеть ведёт его сама."""
+    side = model.image_size
+    line = torch.arange(side) // 4 * 4 / side
+    y, x = torch.meshgrid(line, line, indexing="ij")
+    left, top, right, bottom = GIVEN
+    mask = ((x >= left) & (x < right) & (y >= top) & (y < bottom)).float()[None, None]
+    result, outputs = {}, {"cond_frame_outputs": {}, "non_cond_frame_outputs": {}}
+    for frame in range(3):
+        seen = model.forward_image(picture(side, frame))
+        _, features, places, sizes = model._prepare_backbone_features(seen)
+        out = model.track_step(
+            frame_idx=frame, is_init_cond_frame=frame == 0, current_vision_feats=features,
+            current_vision_pos_embeds=places, feat_sizes=sizes, point_inputs=None,
+            mask_inputs=mask if frame == 0 else None, output_dict=outputs, num_frames=1000)
+        kind = "cond_frame_outputs" if frame == 0 else "non_cond_frame_outputs"
+        outputs[kind][frame] = out
+        result[f"test.given.shape.{frame}"] = out["pred_masks"][0, 0]
+        result[f"test.given.pointer.{frame}"] = out["obj_ptr"][0]
+        result[f"test.given.memory.{frame}"] = out["maskmem_features"][0]
+    return result
+
+
 def main():
     root, kind, path = sys.argv[1:]
     model = build(root, kind == "tiny")
     result = answers(model)
+    result.update(told(model))
     if kind == "tiny":
         result.update(weights(model))
     else:

@@ -35,7 +35,7 @@ pub use hint::{Clue, Hint, MOST_CLUES, Reading, Side};
 pub use lookout::{Look, Lookout};
 pub use model::FollowModel;
 pub use pick::{Cutout, StudiedPicture};
-pub use run::{Follower, Prompt, Verdict};
+pub use run::{Follower, GivenShape, Prompt, Verdict};
 pub use silhouette::{Extent, Silhouette};
 
 /// Файл модели в её папке, под именем с Hugging Face.

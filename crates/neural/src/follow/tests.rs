@@ -1,7 +1,7 @@
 //! Сеть на видеокарте против исходной программы.
 use super::{
-    Clue, Cutout, FILES, FollowModel, Follower, Hint, Lookout, Prompt, Side, Silhouette,
-    StudiedPicture, Verdict,
+    Clue, Cutout, FILES, FollowModel, Follower, GivenShape, Hint, Lookout, Prompt, Side,
+    Silhouette, StudiedPicture, Verdict,
 };
 use super::{hint::Reading, question::Question};
 use crate::{
@@ -91,7 +91,7 @@ struct Watched {
 }
 
 /// Прогоняет кадр порция за порцией, как это делает очередь.
-fn watch(gpu: &Gpu, follower: &mut Follower, picture: &[f32], prompt: Prompt) -> Watched {
+fn watch(gpu: &Gpu, follower: &mut Follower, picture: &[f32], prompt: &Prompt) -> Watched {
     for portion in 0..follower.portions(prompt) {
         let mut computation = gpu.computation().unwrap();
         follower
@@ -136,7 +136,7 @@ fn compare(gpu: &Gpu, follower: &mut Follower, reference: &[u8], side: u32) -> [
         } else {
             Prompt::Same
         };
-        let watched = watch(gpu, follower, &picture(side, frame), prompt);
+        let watched = watch(gpu, follower, &picture(side, frame), &prompt);
         let inside = watched.shape.iter().filter(|share| **share > 0.0).count();
         let area = inside as f64 / watched.shape.len() as f64;
         assert_eq!(watched.silhouette.extent().unwrap().area, area);
@@ -201,7 +201,7 @@ fn an_object_out_of_sight_has_no_shape() {
     let model = Arc::new(FollowModel::build(&gpu, &weights).unwrap());
     let mut follower = Follower::new(&gpu, model).unwrap();
     for prompt in [Prompt::Box(BOX), Prompt::Same] {
-        let watched = watch(&gpu, &mut follower, &picture(TINY, 0), prompt);
+        let watched = watch(&gpu, &mut follower, &picture(TINY, 0), &prompt);
         assert!(!watched.verdict.is_seen && watched.verdict.presence < 0.0);
         assert!(watched.shape.iter().all(|share| *share < 0.0));
         // Запоминаются не чужие приметы, а то, что предмета не было.
@@ -220,7 +220,7 @@ fn one_spoiled_number_in_memory_is_noticed_and_a_new_box_heals_it() {
         let watched = watch(&gpu, follower, &picture(TINY, frame), prompt);
         (watched.verdict, watched.silhouette)
     };
-    let first = look(&mut follower, 0, Prompt::Box(BOX));
+    let first = look(&mut follower, 0, &Prompt::Box(BOX));
     assert!(first.1.is_sound());
     let mut computation = gpu.computation().unwrap();
     let place = Slice {
@@ -232,11 +232,11 @@ fn one_spoiled_number_in_memory_is_noticed_and_a_new_box_heals_it() {
     let _ = computation.submit().unwrap();
     // Первый кадр сеть помнит всегда, поэтому сама она не поправится.
     for frame in 1..FRAMES {
-        let (_, silhouette) = look(&mut follower, frame, Prompt::Same);
+        let (_, silhouette) = look(&mut follower, frame, &Prompt::Same);
         assert!(!silhouette.is_sound(), "кадр {frame}");
     }
-    assert_eq!(look(&mut follower, 0, Prompt::Box(BOX)), first);
-    assert!(look(&mut follower, 1, Prompt::Same).1.is_sound());
+    assert_eq!(look(&mut follower, 0, &Prompt::Box(BOX)), first);
+    assert!(look(&mut follower, 1, &Prompt::Same).1.is_sound());
 }
 
 #[test]
@@ -249,9 +249,9 @@ fn nothing_is_followed_before_it_is_shown() {
     let mut ask = |portion, prompt| {
         follower.watch(&mut computation, portion, Input::Numbers(&picture), prompt)
     };
-    assert!(ask(0, Prompt::Same).is_err());
-    assert!(ask(1000, Prompt::Box(BOX)).is_err());
-    assert!(ask(0, Prompt::Box(BOX)).is_ok());
+    assert!(ask(0, &Prompt::Same).is_err());
+    assert!(ask(1000, &Prompt::Box(BOX)).is_err());
+    assert!(ask(0, &Prompt::Box(BOX)).is_ok());
 }
 
 /// Трекер ведёт ровно то прочтение, которое подсветилось под мышью.
@@ -266,7 +266,7 @@ fn the_tracker_takes_the_reading_a_person_has_seen() {
     for (answer, known) in (1..).zip(answers) {
         let mut follower = Follower::new(&gpu, model.clone()).unwrap();
         let hint = Hint::point(POINT).read_as(Reading(answer));
-        let watched = watch(&gpu, &mut follower, &picture(TINY, 0), Prompt::Hint(hint));
+        let watched = watch(&gpu, &mut follower, &picture(TINY, 0), &Prompt::Hint(hint));
         assert!(watched.verdict.is_seen);
         let overlap = overlap(known, &watched.shape);
         assert!(
@@ -275,7 +275,7 @@ fn the_tracker_takes_the_reading_a_person_has_seen() {
         );
         areas.push(watched.shape.iter().filter(|share| **share > 0.0).count());
         // И узнаёт его дальше.
-        let next = watch(&gpu, &mut follower, &picture(TINY, 1), Prompt::Same);
+        let next = watch(&gpu, &mut follower, &picture(TINY, 1), &Prompt::Same);
         assert!(next.silhouette.is_sound());
     }
     assert!(
@@ -292,7 +292,7 @@ fn corrected(gpu: &Gpu, model: &Arc<FollowModel>, side: u32) -> Vec<f32> {
     let clues = [clue(POINT, Side::Object), clue(EXTRA, Side::Extra)];
     let hint = Hint::new(None, &clues).unwrap().read_as(Reading(1));
     let mut follower = Follower::new(gpu, model.clone()).unwrap();
-    let watched = watch(gpu, &mut follower, &picture(side, 0), Prompt::Hint(hint));
+    let watched = watch(gpu, &mut follower, &picture(side, 0), &Prompt::Hint(hint));
     assert!(watched.verdict.is_seen);
     watched.shape
 }
@@ -304,6 +304,46 @@ fn a_second_point_corrects_the_answer_like_the_original_program() {
     let given = corrected(&gpu, &model, TINY);
     let accuracy = accuracy(&known(REFERENCE, "test.corrected"), &given);
     assert!(accuracy > 40.0, "{accuracy} дБ");
+    gpu.wait_idle(WAIT).unwrap();
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+}
+
+/// Форму дали целиком: запоминается она, и дальше сеть ведёт её так же, как исходная программа.
+#[test]
+fn a_given_shape_is_followed_like_in_the_original_program() {
+    const GIVEN: [f32; 4] = [0.25, 0.3125, 0.59375, 0.6875];
+    let gpu = Gpu::headless(Validation::Strict).unwrap();
+    let model = Arc::new(FollowModel::build(&gpu, REFERENCE).unwrap());
+    let mut follower = Follower::new(&gpu, model).unwrap();
+    let side = follower.shape_side();
+    let [left, top, right, bottom] = GIVEN;
+    let share = |cell: u32| {
+        let [x, y] = [cell % side, cell / side].map(|place| place as f32 / side as f32);
+        let is_own = (left..right).contains(&x) && (top..bottom).contains(&y);
+        f32::from(u8::from(is_own))
+    };
+    let given = GivenShape::new((0..side * side).map(share).collect());
+    for frame in 0..3 {
+        let prompt = match frame {
+            0 => Prompt::Shape(given.clone()),
+            _ => Prompt::Same,
+        };
+        let watched = watch(&gpu, &mut follower, &picture(TINY, frame), &prompt);
+        let known = |kind: &str| known(REFERENCE, &format!("test.given.{kind}.{frame}"));
+        let mut accuracies = vec![
+            accuracy(&known("pointer"), &watched.pointer),
+            // Углы формы при увеличении у нас скруглены, поэтому память сходится не до последнего знака.
+            accuracy(&known("memory"), &watched.memory),
+        ];
+        if frame > 0 {
+            accuracies.push(accuracy(&known("shape"), &watched.shape));
+        }
+        println!("кадр {frame}: {accuracies:?}");
+        assert!(
+            accuracies.iter().all(|accuracy| *accuracy > 30.0),
+            "{accuracies:?}"
+        );
+    }
     gpu.wait_idle(WAIT).unwrap();
     assert_eq!(gpu.complaints(), Vec::<String>::new());
 }
@@ -493,11 +533,11 @@ fn speed(gpu: &Gpu, follower: &mut Follower) {
     gpu.take_timings();
     let (mut whole, mut longest) = (Duration::ZERO, (Duration::ZERO, 0));
     for _ in 0..ROUNDS {
-        for portion in 0..follower.portions(Prompt::Same) {
+        for portion in 0..follower.portions(&Prompt::Same) {
             let mut computation = gpu.computation().unwrap();
             let input = Input::Numbers(&picture);
             follower
-                .watch(&mut computation, portion, input, Prompt::Same)
+                .watch(&mut computation, portion, input, &Prompt::Same)
                 .unwrap();
             let clock = Instant::now();
             let submission = computation.submit().unwrap();
@@ -509,7 +549,7 @@ fn speed(gpu: &Gpu, follower: &mut Follower) {
     println!(
         "кадр {:.1} мс, порций {}, дольше всех {}: {:.1} мс",
         whole.as_secs_f32() * 1000.0 / ROUNDS as f32,
-        follower.portions(Prompt::Same),
+        follower.portions(&Prompt::Same),
         longest.1,
         longest.0.as_secs_f32() * 1000.0
     );

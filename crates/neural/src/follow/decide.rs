@@ -36,6 +36,8 @@ pub(super) struct Decide {
     pub(super) points: TensorId,
     /// Очертания, которые поправляют: ответ прошлого круга, как его отдаёт [`Self::shape`].
     pub(super) previous: TensorId,
+    /// Как доля клетки готовой формы переводится в числа для [`Self::previous`]: прибавка и множитель.
+    pub(super) given: [f32; 2],
     /// Расплывчат ли вопрос (0 или 1), сколько меток вместе с точками, какой ответ выбрал человек (меньше
     /// нуля — пусть решает сеть) и есть ли что поправлять (0 или 1).
     pub(super) rules: TensorId,
@@ -77,6 +79,11 @@ impl Decide {
         let silhouette = pack(&mut network, "follow.silhouette", shape);
         let silhouettes = pack(&mut network, "follow.silhouettes", answers);
         let pointer = pick_pointer(&mut network, weights, tokens, verdict, width)?;
+        // Сеть сжимает готовую форму вчетверо одним окном. У нас она уже размером с ответ, и внутри клетки
+        // доля одна, поэтому от окна остаётся сумма его чисел.
+        let bias = weights.floats::<1>("mask_downsample.bias")?.1;
+        let window = weights.floats::<4>("mask_downsample.weight")?.1;
+        let given = [bias.iter().sum(), window.iter().sum()];
         for answer in [shape, verdict, qualities] {
             network.answer(answer);
         }
@@ -87,6 +94,7 @@ impl Decide {
             middle,
             points,
             previous,
+            given,
             rules,
             shape,
             silhouette,

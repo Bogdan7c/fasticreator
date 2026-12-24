@@ -4,6 +4,7 @@ use super::{
     decide::{Decide, POINT, POINTS},
     hint::{Hint, Reading, Side},
     image::Image,
+    run::GivenShape,
 };
 use crate::{
     error::Result,
@@ -21,10 +22,18 @@ const BOTTOM_RIGHT: f32 = 3.0;
 const NOTHING: [f32; POINT as usize] = [0.0, 0.0, EMPTY, 0.0];
 
 pub(super) struct Question {
-    /// `None` — предмет, который сеть помнит.
-    hint: Option<Hint>,
+    subject: Subject,
     /// Сторона кадра, каким его видит сеть.
     picture: u32,
+}
+
+/// О чём спрашивают.
+enum Subject {
+    Hinted(Hint),
+    /// Форма уже известна, от сети нужны только приметы предмета.
+    Given(GivenShape),
+    /// Предмет, который сеть помнит.
+    Remembered,
 }
 
 /// Числа одного круга.
@@ -37,7 +46,15 @@ impl Question {
     /// Предмет, который показал человек.
     pub(super) const fn hinted(hint: Hint, picture: u32) -> Self {
         Self {
-            hint: Some(hint),
+            subject: Subject::Hinted(hint),
+            picture,
+        }
+    }
+
+    /// Предмет, форму которого дали целиком.
+    pub(super) const fn given(shape: GivenShape, picture: u32) -> Self {
+        Self {
+            subject: Subject::Given(shape),
             picture,
         }
     }
@@ -45,14 +62,17 @@ impl Question {
     /// Предмет, который сеть помнит.
     pub(super) const fn remembered(picture: u32) -> Self {
         Self {
-            hint: None,
+            subject: Subject::Remembered,
             picture,
         }
     }
 
     /// На сколько порций делится вопрос вместе со всеми поправками.
     pub(super) fn portions(&self, decide: &Decide) -> usize {
-        let rounds = self.hint.map_or(1, |hint| hint.rounds());
+        let rounds = match &self.subject {
+            Subject::Hinted(hint) => hint.rounds(),
+            Subject::Given(_) | Subject::Remembered => 1,
+        };
         rounds * decide.network.portions()
     }
 
@@ -74,24 +94,40 @@ impl Question {
             session.carry(computation, decide.shape, decide.previous)?;
         }
         let Round { points, rules } = self.round(number);
-        let inputs = [
+        let given = match &self.subject {
+            Subject::Given(shape) => Some(shape.shown_to(decide.given)),
+            Subject::Hinted(_) | Subject::Remembered => None,
+        };
+        let mut inputs = vec![
             (decide.recalled, Input::Buffer(recalled)),
             (decide.fine, Input::Buffer(seen.rows(image.seen.fine))),
             (decide.middle, Input::Buffer(seen.rows(image.seen.middle))),
             (decide.points, Input::Numbers(points.as_flattened())),
             (decide.rules, Input::Numbers(&rules)),
         ];
+        if let Some(numbers) = &given {
+            inputs.push((decide.previous, Input::Numbers(numbers)));
+        }
         session.run_portion(computation, 0, &inputs)
     }
 
     fn round(&self, number: usize) -> Round {
         let mut points = [NOTHING; POINTS as usize];
         // Пустая точка закрывает список, а без подсказки их две.
-        let Some(hint) = self.hint.map(|hint| hint.round(number)) else {
-            return Round {
-                points,
-                rules: rules(true, 2, None, false),
-            };
+        let hint = match &self.subject {
+            Subject::Hinted(hint) => hint.round(number),
+            Subject::Given(_) => {
+                return Round {
+                    points,
+                    rules: rules(false, 2, None, true),
+                };
+            }
+            Subject::Remembered => {
+                return Round {
+                    points,
+                    rules: rules(true, 2, None, false),
+                };
+            }
         };
         let corners = hint.frame().map(|[left, top, right, bottom]| {
             [([left, top], TOP_LEFT), ([right, bottom], BOTTOM_RIGHT)]

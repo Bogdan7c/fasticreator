@@ -153,9 +153,9 @@ impl Job for Watch {
             buffer: &self.picture,
             offset: 0,
         });
-        follower.watch(&mut computation, self.portion, picture, self.prompt)?;
+        follower.watch(&mut computation, self.portion, picture, &self.prompt)?;
         self.portion += 1;
-        let portions = follower.portions(self.prompt);
+        let portions = follower.portions(&self.prompt);
         let downloads = if self.portion == portions {
             let (verdict, verdict_bytes) = follower.verdict();
             let (silhouette, silhouette_bytes) = follower.silhouette();
