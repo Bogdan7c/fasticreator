@@ -124,14 +124,16 @@ pub struct Cutout {
 }
 
 /// Один и тот же предмет, показанный на разных кадрах: сначала человек его выбрал, потом местами поправил. Каждый показ
-/// ведут в обе стороны до соседних, а между двумя форма плавно переходит от одного к другому. Поэтому правка не
-/// трогает ничего за соседними показами. Копия дешёвая.
+/// виден в полную силу до середины пути к соседнему, а там одна форма быстро перетекает в другую: растянутый переход
+/// оставлял бы добавленное полупрозрачным. За соседними показами правка не трогает ничего. Копия дешёвая.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Takes {
     /// По порядку времени файла.
     takes: Arc<[Arc<Cutout>]>,
     /// Предмет, каким его выбрали до всех правок. Его маска бывает готова раньше остальных.
     first: Option<Arc<Cutout>>,
+    /// Сколько длится переход между соседними показами.
+    blend: MediaTime,
 }
 
 impl Takes {
@@ -141,6 +143,7 @@ impl Takes {
         (!takes.is_empty()).then(|| Self {
             takes: takes.into(),
             first: None,
+            blend: MediaTime::ZERO,
         })
     }
 
@@ -150,6 +153,11 @@ impl Takes {
             first: Some(first),
             ..self
         }
+    }
+
+    /// С переходом такой длины между соседними показами. Без него одна форма сменяет другую за один кадр.
+    pub fn blended(self, blend: MediaTime) -> Self {
+        Self { blend, ..self }
     }
 
     /// Чем заменить показ, пока он считается: он же без последних мазков, соседний показ или предмет до всех правок.
@@ -195,18 +203,20 @@ impl Takes {
     /// Какие показы видны в этот момент файла и с какой долей. Их один или два, вместе — единица.
     pub(crate) fn at(&self, moment: MediaTime) -> impl Iterator<Item = (&Arc<Cutout>, f32)> {
         let after = self.takes.partition_point(|take| take.at <= moment);
-        let (before, after) = (after.checked_sub(1), after);
-        let (first, second) = match (
-            before.map(|place| &self.takes[place]),
-            self.takes.get(after),
-        ) {
+        let before = after.checked_sub(1).map(|place| &self.takes[place]);
+        let (first, second) = match (before, self.takes.get(after)) {
             (Some(before), Some(after)) => {
-                let whole = after.at.saturating_sub(before.at).ticks() as f64;
-                let share = moment.saturating_sub(before.at).ticks() as f64 / whole;
-                (
-                    Some((before, 1.0 - share as f32)),
-                    Some((after, share as f32)),
-                )
+                let joint = self.joint(before, after);
+                let share = if moment < joint.start {
+                    0.0
+                } else if moment >= joint.end {
+                    1.0
+                } else {
+                    let passed = moment.saturating_sub(joint.start).ticks() as f64;
+                    let whole = joint.end.saturating_sub(joint.start).ticks() as f64;
+                    (passed / whole) as f32
+                };
+                (Some((before, 1.0 - share)), Some((after, share)))
             }
             (before, after) => (before.or(after).map(|only| (only, 1.0)), None),
         };
@@ -216,19 +226,31 @@ impl Takes {
             .filter(|(_, share)| *share > 0.0)
     }
 
-    /// Какая часть отрезка файла нужна от каждого показа. `spare` — запас за соседний показ.
+    /// Где один показ сменяет соседний: посередине между ними, но не дальше самих показов.
+    fn joint(&self, before: &Cutout, after: &Cutout) -> MediaRange {
+        let whole = after.at.saturating_sub(before.at).ticks();
+        let blend = self.blend.ticks().clamp(0, whole);
+        let start = before.at.ticks() + (whole - blend) / 2;
+        MediaRange::new(
+            MediaTime::from_ticks(start),
+            MediaTime::from_ticks(start + blend),
+        )
+    }
+
+    /// Какая часть отрезка файла нужна от каждого показа. `spare` — запас за место, где его сменяет соседний.
     fn parts(
         &self,
         span: MediaRange,
         spare: MediaTime,
     ) -> impl Iterator<Item = (Arc<Cutout>, MediaRange)> {
-        let limit = |place: Option<usize>| place.and_then(|place| self.takes.get(place));
         self.takes
             .iter()
             .enumerate()
             .filter_map(move |(place, take)| {
-                let start = limit(place.checked_sub(1)).map(|it| it.at.saturating_sub(spare));
-                let end = limit(Some(place + 1)).map(|it| it.at.saturating_add(spare));
+                let before = place.checked_sub(1).map(|place| &self.takes[place]);
+                let start = before.map(|it| self.joint(it, take).start.saturating_sub(spare));
+                let after = self.takes.get(place + 1);
+                let end = after.map(|it| self.joint(take, it).end.saturating_add(spare));
                 let start = start.map_or(span.start, |start| start.max(span.start));
                 let end = end.map_or(span.end, |end| end.min(span.end));
                 (start < end).then(|| (take.clone(), MediaRange::new(start, end)))

@@ -22,6 +22,9 @@ pub struct ObjectMaskSettings {
     pub brush: f32,
     /// Как далеко утянутый мышью край ищет настоящий край предмета, в процентах высоты кадра. Ноль — не ищет.
     pub snapping: f32,
+    /// Сколько секунд форма перетекает от одной правки к соседней посередине между ними. Ноль — сменяется сразу. Без
+    /// ручки в окне: длиннее — добавленное дольше остаётся полупрозрачным.
+    pub fix_blend: f32,
     /// Имя сети, которая рисует край. Без ключа — первая из каталога.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -53,6 +56,7 @@ impl ObjectMaskSettings {
     /// Тоньше — мельче клетки, которыми мыслит трекер, шире — на весь кадр.
     pub const BRUSHES: RangeInclusive<f32> = 1.0..=60.0;
     pub const SNAPPINGS: RangeInclusive<f32> = 0.0..=10.0;
+    const FIX_BLENDS: RangeInclusive<f32> = 0.0..=60.0;
 
     pub fn edge_size(&self) -> u32 {
         self.edge_size
@@ -83,6 +87,11 @@ impl ObjectMaskSettings {
         sane(self.snapping, Self::default().snapping, &Self::SNAPPINGS)
     }
 
+    /// Длина перехода между правками в секундах.
+    pub fn fix_blend(&self) -> f32 {
+        sane(self.fix_blend, Self::default().fix_blend, &Self::FIX_BLENDS)
+    }
+
     /// От нуля до единицы.
     pub fn hardness(&self) -> f32 {
         if self.hardness.is_finite() {
@@ -110,6 +119,7 @@ impl Default for ObjectMaskSettings {
             hardness: 85.0,
             brush: 6.0,
             snapping: 2.0,
+            fix_blend: 0.3,
             model: None,
         }
     }
@@ -131,6 +141,8 @@ mod tests {
         assert_eq!(odd.hardness(), 0.0);
         let odd = read("brush = 900\nsnapping = nan");
         assert_eq!((odd.brush(), odd.snapping()), (60.0, 2.0));
+        assert_eq!(read("fix_blend = -3").fix_blend(), 0.0);
+        assert_eq!(read("fix_blend = nan").fix_blend(), 0.3);
         let own = read("order = \"shape-first\"\nstart_at_once = false\nmodel = \"x\"");
         assert_eq!(own.order.making(), MakingOrder::RoughFirst);
         assert_eq!(read(&toml::to_string(&own).unwrap()), own);

@@ -85,6 +85,7 @@ impl ObjectDesk {
             soft_reach,
             hair_reach,
             hardness: settings.hardness(),
+            fix_blend: settings.fix_blend(),
         }
     }
 

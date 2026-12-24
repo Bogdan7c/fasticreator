@@ -773,7 +773,7 @@ fn the_mask_before_the_last_stroke_stays_until_the_new_one_is_ready() {
     assert_eq!(sides(&takes(2)), [false, false]);
 }
 
-/// Между двумя правками форма плавно переходит от одной к другой, а за ними каждая видна сама.
+/// Правка видна в полную силу до середины пути к соседней, а там одна форма быстро перетекает в другую.
 #[test]
 fn the_shape_flows_from_one_fix_to_the_next() {
     let shelf = Shelf::new("takes");
@@ -791,24 +791,25 @@ fn the_shape_flows_from_one_fix_to_the_next() {
     };
     let [first, second] = [first, second].map(Arc::new);
     let takes = Takes::new(vec![second.clone(), first.clone()]).unwrap();
+    let takes = takes.blended(seconds(0.1));
     let mut mask = object(&first);
     if let MaskShape::Object(object) = &mut mask.shape {
         object.takes = takes;
     }
     let clip = shown(&first, vec![mask], VisualStyle::default());
     let montage = timeline(vec![vec![clip]]);
-    // Каждому показу хватает отрезка до соседа и маленького запаса.
+    // Каждому показу хватает отрезка до перехода и маленького запаса.
     let needs = montage.cutouts_to_make();
     assert_eq!(needs.len(), 2);
     assert!(Arc::ptr_eq(&needs[0].cutout, &first) && Arc::ptr_eq(&needs[1].cutout, &second));
     let near = |time: MediaTime, wanted: f64| (time.as_secs_f64() - wanted).abs() < 1e-6;
     assert!(
-        near(needs[0].span.end, 0.6 + 4.0 / 30.0),
+        near(needs[0].span.end, 0.45 + 4.0 / 30.0),
         "{:?}",
         needs[0].span
     );
     assert!(
-        near(needs[1].span.start, 0.2 - 4.0 / 30.0),
+        near(needs[1].span.start, 0.35 - 4.0 / 30.0),
         "{:?}",
         needs[1].span
     );
@@ -828,6 +829,9 @@ fn the_shape_flows_from_one_fix_to_the_next() {
     assert!(!print());
     assert!(level(0.1, 0.25) > 250 && level(0.1, 0.75) < 5);
     assert!(level(0.9, 0.25) < 5 && level(0.9, 0.75) > 250);
+    // Рядом с переходом призраков нет: каждая форма сплошная.
+    assert!(level(0.35, 0.25) > 250 && level(0.35, 0.75) < 5);
+    assert!(level(0.55, 0.25) < 5 && level(0.55, 0.75) > 250);
     // Кадр с 0,4 с стоит ровно посередине между правками.
     let half = [0.25, 0.75].map(|x| level(0.45, x));
     assert!(half.iter().all(|half| (90..200).contains(half)), "{half:?}");

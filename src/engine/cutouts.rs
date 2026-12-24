@@ -8,6 +8,7 @@ use crate::model::{
 };
 use media_engine::{
     cutouts::{Clue, Hint, Reading, Side},
+    time::MediaTime,
     timeline::{
         Band, Cutout, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Inside, Line, Mark,
         ObjectMask, Start, Takes,
@@ -31,6 +32,8 @@ pub(crate) struct CutoutRecipe {
     pub(crate) hair_reach: f32,
     /// Чёткость режима Hard: от нуля до единицы.
     pub(crate) hardness: f32,
+    /// Сколько секунд одна правка перетекает в соседнюю.
+    pub(crate) fix_blend: f32,
 }
 
 /// Файл клипа, из которого вырезают.
@@ -56,7 +59,8 @@ impl Footage {
         if !object.is_shown_frame_fixed() {
             takes.push(shown.clone());
         }
-        Some(Takes::new(takes)?.picked_as(shown))
+        let blend = MediaTime::from_secs_f64(f64::from(self.recipe.fix_blend));
+        Some(Takes::new(takes)?.picked_as(shown).blended(blend))
     }
 
     fn take(&self, edge: ObjectEdge, at: Time, start: Start) -> Cutout {
@@ -215,6 +219,13 @@ mod tests {
         let known = starts(&object);
         assert_eq!((known[0].0, known[1].0), (5_000, 9_000));
         assert!(matches!(known[0].1, Start::Hint(_)));
+        // Длина перехода между правками приходит из настроек.
+        let mut slower = footage.clone();
+        slower.recipe = Arc::new(CutoutRecipe {
+            fix_blend: 2.0,
+            ..CutoutRecipe::clone(&footage.recipe)
+        });
+        assert_ne!(slower.takes(&object), footage.takes(&object));
         let Start::Fixed(fixed) = &known[1].1 else {
             panic!("правка потерялась");
         };
