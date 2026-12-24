@@ -2,11 +2,13 @@
 use super::{
     clock::{AudioClock, Clock},
     meter_tape::MeterTape,
+    pace::PaceLog,
     programme::{Programme, SideView, ViewPace},
 };
 use crate::{
     audio::SoundLevels,
     render::{LayerIssue, RenderedFrame},
+    stacks::StackShelf,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
@@ -37,6 +39,8 @@ pub(super) struct PictureJob {
     pub(super) timeline: Arc<Timeline>,
     /// Другие виды этого же кадра.
     pub(super) views: Vec<SideView>,
+    /// Откуда брать готовые кадры.
+    pub(super) stacks: Option<StackShelf>,
     pub(super) at: MediaTime,
     pub(super) output: PixelSize,
     document: u64,
@@ -46,16 +50,25 @@ pub(super) struct PictureJob {
     index: Option<i64>,
 }
 
+impl PictureJob {
+    /// Кадр для проигрывания, а не для паузы.
+    pub(super) const fn is_playing(&self) -> bool {
+        self.index.is_some()
+    }
+}
+
 pub(super) enum PictureWork {
     Render(PictureJob),
     /// Кадры готовы, есть время открыть файлы будущих клипов.
-    Prepare(Arc<Timeline>, MediaTime),
+    Prepare(Arc<Timeline>, MediaTime, Option<StackShelf>),
     Wait,
 }
 
 pub(super) struct Session {
     pub(super) timeline: Arc<Timeline>,
     views: Vec<SideView>,
+    stacks: Option<StackShelf>,
+    pub(super) pace: PaceLog,
     output: PixelSize,
     phase: PlaybackPhase,
     /// Позиция, пока часы стоят.
@@ -94,6 +107,8 @@ impl Session {
         Self {
             timeline,
             views: Vec::new(),
+            stacks: None,
+            pace: PaceLog::default(),
             output,
             phase: PlaybackPhase::Paused,
             position: MediaTime::ZERO,
@@ -157,6 +172,11 @@ impl Session {
         if self.phase == PlaybackPhase::Ended {
             self.phase = PlaybackPhase::Paused;
         }
+    }
+
+    pub(super) fn set_stacks(&mut self, stacks: Option<StackShelf>) {
+        self.stacks = stacks;
+        self.redraw();
     }
 
     /// Тот же монтаж, но рисуется теперь иначе: готовые кадры надо собрать заново.
@@ -311,12 +331,16 @@ impl Session {
         self.drop_ready();
     }
 
+    /// На двойной скорости готовится каждый второй кадр.
+    fn step(&self) -> i64 {
+        (self.rate.abs().round() as i64).max(1)
+    }
+
     /// Номер кадра, который пора готовить, или `None` за краем монтажа.
     fn next_index(&self, at: MediaTime) -> Option<i64> {
         let frame_rate = self.timeline.frame_rate;
         let now = frame_rate.frame_index(at);
-        // На двойной скорости готовится каждый второй кадр.
-        let step = (self.rate.abs().round() as i64).max(1);
+        let step = self.step();
         let index = match (self.last_index, self.rate > 0.0) {
             (None, _) => now,
             // Отстали — пропускаем кадры, которые всё равно уже поздно показывать.
@@ -331,6 +355,7 @@ impl Session {
             PictureWork::Render(PictureJob {
                 timeline: self.timeline.clone(),
                 views: self.views_for(index),
+                stacks: self.stacks.clone(),
                 at,
                 output: self.output,
                 document: self.document,
@@ -358,7 +383,11 @@ impl Session {
                         None => PictureWork::Wait,
                     }
                 } else {
-                    PictureWork::Prepare(self.timeline.clone(), at.saturating_add(PREPARE_AHEAD))
+                    PictureWork::Prepare(
+                        self.timeline.clone(),
+                        at.saturating_add(PREPARE_AHEAD),
+                        self.stacks.clone(),
+                    )
                 }
             }
         }
@@ -406,6 +435,7 @@ impl Session {
                         PlaybackPhase::Buffering | PlaybackPhase::Playing
                     )
                 {
+                    self.pace.drawn(self.last_index, index, self.step());
                     self.last_index = Some(index);
                     self.ready.push_back(frame);
                     self.start_clock_if_ready(now);

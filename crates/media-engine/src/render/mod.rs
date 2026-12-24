@@ -18,6 +18,7 @@ pub(crate) mod rim;
 mod sample;
 mod settle;
 mod source;
+mod stack;
 mod steady;
 pub(crate) mod study;
 mod tables;
@@ -77,9 +78,9 @@ use exposure::Shutter;
 use fusion::Chain;
 pub use fusion::RenderPace;
 use geometry::{MaskSpace, Placement};
-use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, ShaderOrigin, Texture};
+use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, ShaderOrigin, Submission, Texture};
 use layers::{Blending, Layer};
-use passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas};
+use passes::{PassRequest, Passes, TRANSPARENT, canvas};
 use readers::{OpenReader, Reading};
 pub use sample::{Exhibit, SamplePainter};
 use source::SourcePicture;
@@ -88,6 +89,7 @@ use std::{
     path::PathBuf,
     time::Duration,
 };
+pub(crate) use transition::active as active_transition;
 
 /// Формат готового кадра: такой требует egui для чужих текстур.
 pub const SCREEN_FORMAT: Format = Format::Rgba8;
@@ -113,6 +115,10 @@ pub struct RenderedFrame {
     pub software_decoded: Vec<u64>,
     /// Другие виды этого же кадра, заказанные вместе с ним.
     pub views: Vec<(ViewTag, Texture)>,
+    /// Сколько нижних дорожек взято готовыми с диска.
+    pub stacked: usize,
+    /// Работа видеокарты, после которой кадр дорисован. `None` — кадр не рисовали.
+    pub submission: Option<Submission>,
 }
 
 /// Какой именно клип читает файл: номера от внешнего составного клипа к вложенному. Один и тот
@@ -160,6 +166,7 @@ pub struct FrameRenderer {
     frame_number: u64,
     /// Ролики с краями, которых не оказалось на месте: о каждом сказано один раз.
     lost_rims: HashSet<PathBuf>,
+    stacks: stack::StackPlan,
 }
 
 /// Монтаж, который рисуется прямо сейчас: открытый или вложенный в составной клип.
@@ -219,6 +226,7 @@ impl FrameRenderer {
             canvases: CanvasPool::default(),
             frame_number: 0,
             lost_rims: HashSet::new(),
+            stacks: stack::StackPlan::default(),
         }
     }
 
@@ -229,42 +237,8 @@ impl FrameRenderer {
         at: MediaTime,
         output: PixelSize,
     ) -> Result<RenderedFrame> {
-        let (canvas, mut assembly) = self.compose(timeline, at, output)?;
-        let screen =
-            self.passes
-                .gpu()
-                .create_texture(Purpose::Picture, output.into(), SCREEN_FORMAT)?;
-        let target = assembly.graph.external(&screen);
-        self.passes.add(
-            &mut assembly.graph,
-            PassRequest {
-                label: "To screen",
-                shader: Shader::Screen,
-                target,
-                load: Load::Clear(TRANSPARENT),
-                first: canvas,
-                second: None,
-                slots: &EMPTY_SLOTS,
-            },
-        )?;
-        let Assembly {
-            graph,
-            issues,
-            software_decoded,
-            ..
-        } = assembly;
-        graph.run(self.passes.gpu(), &mut self.canvases, |_| {})?;
-        self.masks.finish_frame();
-        self.texts.finish_frame();
-        self.close_idle_readers();
-        Ok(RenderedFrame {
-            texture: screen,
-            size: output,
-            at,
-            issues,
-            software_decoded,
-            views: Vec::new(),
-        })
+        let (canvas, assembly) = self.compose(timeline, at, output)?;
+        self.show(canvas, assembly, at, output)
     }
 
     /// То же, но результат сразу ложится в поверхность кодера плоскостями YUV BT.709.
@@ -354,20 +328,25 @@ impl FrameRenderer {
     /// Заранее открывает файлы клипов, которые понадобятся в момент `at`,
     /// чтобы склейка не ждала поиска ключевого кадра.
     pub fn prepare(&mut self, timeline: &Timeline, at: MediaTime) {
-        self.prepare_montage(timeline, at, MediaTime::ZERO, &[], false);
+        self.prepare_montage(timeline, 0, at, MediaTime::ZERO, &[], false);
     }
 
-    /// `entry` — момент, с которого этот монтаж начнут показывать.
+    /// `lowest` — первая дорожка, которую будут рисовать; `entry` — момент, с которого этот монтаж
+    /// начнут показывать.
     fn prepare_montage(
         &mut self,
         timeline: &Timeline,
+        lowest: usize,
         at: MediaTime,
         entry: MediaTime,
         inside: &[u64],
         backward: bool,
     ) {
-        let clips = timeline.visual_tracks.iter().flat_map(|track| &track.clips);
-        for clip in clips.filter(|clip| clip.range.contains(at)) {
+        let tracks = timeline.visual_tracks.iter().skip(lowest);
+        for clip in tracks
+            .flat_map(|track| &track.clips)
+            .filter(|clip| clip.range.contains(at))
+        {
             let VisualContent::Media(segment) = &clip.content else {
                 continue;
             };
@@ -381,7 +360,7 @@ impl FrameRenderer {
                 Material::Montage(inner) => {
                     let now = segment.source_time(at.saturating_sub(clip.range.start));
                     let entry = segment.source_time(offset);
-                    self.prepare_montage(inner, now, entry, &path, backward);
+                    self.prepare_montage(inner, 0, now, entry, &path, backward);
                 }
                 Material::File(file) if !self.readers.contains_key(&path) => {
                     // Ошибку здесь не теряем: при показе клипа открытие повторится,
@@ -417,10 +396,22 @@ impl FrameRenderer {
         at: MediaTime,
         output: PixelSize,
     ) -> Result<(Image, Assembly<'timeline>)> {
+        let mut assembly = self.begin(timeline, at, output);
+        let canvas = self.draw_montage(&mut assembly)?;
+        Ok((canvas, assembly))
+    }
+
+    /// Начинает сборку нового кадра.
+    fn begin<'timeline>(
+        &mut self,
+        timeline: &'timeline Timeline,
+        at: MediaTime,
+        output: PixelSize,
+    ) -> Assembly<'timeline> {
         self.frame_number += 1;
         self.masks.begin_frame();
         self.texts.begin_frame();
-        let mut assembly = Assembly {
+        Assembly {
             scene: Scene {
                 timeline,
                 at,
@@ -431,18 +422,26 @@ impl FrameRenderer {
             graph: Graph::default(),
             issues: Vec::new(),
             software_decoded: Vec::new(),
-        };
-        let canvas = self.draw_montage(&mut assembly)?;
-        Ok((canvas, assembly))
+        }
     }
 
     /// Рисует все дорожки текущего монтажа на его собственном прозрачном холсте.
     fn draw_montage(&mut self, assembly: &mut Assembly<'_>) -> Result<Image> {
+        let empty = canvas(&mut assembly.graph, assembly.scene.output);
+        assembly.graph.clear(empty, TRANSPARENT);
+        self.draw_tracks(assembly, empty, 0)
+    }
+
+    /// Кладёт на `canvas` дорожки текущего монтажа, начиная с `lowest`.
+    fn draw_tracks(
+        &mut self,
+        assembly: &mut Assembly<'_>,
+        mut canvas: Image,
+        lowest: usize,
+    ) -> Result<Image> {
         let (timeline, at) = (assembly.scene.timeline, assembly.scene.at);
-        let mut canvas = canvas(&mut assembly.graph, assembly.scene.output);
-        assembly.graph.clear(canvas, TRANSPARENT);
-        for track in &timeline.visual_tracks {
-            match transition::active(track, at) {
+        for track in timeline.visual_tracks.iter().skip(lowest) {
+            match active_transition(track, at) {
                 Some((transition, sides)) => {
                     canvas = self.draw_transition(assembly, canvas, transition, sides)?;
                 }

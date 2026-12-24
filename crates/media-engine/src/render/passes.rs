@@ -73,6 +73,8 @@ pub(super) enum Shader {
     /// Слой под светом кадра.
     Relight,
     Screen,
+    /// Холст как есть, вместе с пустыми местами.
+    Copy,
     LumaPlane,
     ChromaPlane,
     /// Лист с расстояниями до краёв букв.
@@ -101,7 +103,7 @@ impl Shader {
             Self::Smear | Self::SoftenLayer | Self::Relight => {
                 ("settle.wgsl", include_str!("shaders/settle.wgsl"))
             }
-            Self::Screen | Self::LumaPlane | Self::ChromaPlane => {
+            Self::Screen | Self::Copy | Self::LumaPlane | Self::ChromaPlane => {
                 ("output.wgsl", include_str!("shaders/output.wgsl"))
             }
             Self::GlyphSheet => ("glyph_sheet.wgsl", include_str!("shaders/glyph_sheet.wgsl")),
@@ -130,6 +132,7 @@ impl Shader {
             Self::SoftenLayer => ("fullscreen", "soften_layer"),
             Self::Relight => ("fullscreen", "relight"),
             Self::Screen => ("fullscreen", "screen"),
+            Self::Copy => ("fullscreen", "copy"),
             Self::LumaPlane => ("fullscreen", "luma_plane"),
             Self::ChromaPlane => ("fullscreen", "chroma_plane"),
             Self::GlyphSheet => ("place_cell", "distances"),
@@ -181,6 +184,7 @@ impl Shader {
             | Self::SoftenLayer
             | Self::Relight
             | Self::Screen
+            | Self::Copy
             | Self::LumaPlane
             | Self::ChromaPlane => Some(INPUTS),
         }

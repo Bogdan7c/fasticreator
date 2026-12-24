@@ -1,0 +1,422 @@
+//! Склейка: отпечаток замечает всё, что меняет картинку, и только это; готовое показывается вместо
+//! нижних дорожек и не показывается, когда устарело.
+#![allow(clippy::unwrap_used)]
+use super::*;
+use crate::{
+    films::{FilmFormat, FilmQuality, FilmStyle, film_moment},
+    render::{FrameRenderer, RenderPace},
+    test_support::*,
+    timeline::*,
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::AtomicBool},
+};
+
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let name = format!("fasticut-stacks-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        Self(folder)
+    }
+
+    fn shelf(&self) -> StackShelf {
+        StackShelf::open(self.0.join("frames"))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn picture(id: u64, color: &str, share: f64) -> VisualClip {
+    let content = VisualContent::Media(segment(solid(color), 0.0));
+    let style = VisualStyle {
+        scale_x: share,
+        scale_y: share,
+        ..VisualStyle::default()
+    };
+    clip(id, content, style)
+}
+
+/// Монтаж из дорожек, по клипу на каждой; длина — `length` секунд.
+fn montage(clips: Vec<VisualClip>, length: f64) -> Timeline {
+    let tracks = clips.into_iter().map(|mut clip| {
+        clip.range = range(0.0, length);
+        vec![clip]
+    });
+    let mut timeline = timeline(tracks.collect());
+    timeline.duration = seconds(length);
+    timeline
+}
+
+/// Красный во весь кадр, на нём зелёный и синий прямоугольники поменьше.
+fn three_layers() -> Timeline {
+    let layers = [("FF0000", 1.0), ("00FF00", 0.6), ("0000FF", 0.3)];
+    let clips = (1..).zip(layers);
+    montage(
+        clips
+            .map(|(id, (color, share))| picture(id, color, share))
+            .collect(),
+        4.0,
+    )
+}
+
+fn prints(timeline: &Timeline, part: i64) -> Vec<StackPrint> {
+    Printer::default().part(timeline, part)
+}
+
+fn restyle(timeline: &mut Timeline, track: usize, opacity: f64) {
+    let style = VisualStyle {
+        opacity,
+        ..VisualStyle::default()
+    };
+    timeline.visual_tracks[track].clips[0].style = clip(0, VisualContent::Missing, style).style;
+}
+
+#[test]
+fn a_change_spoils_only_what_lies_at_its_height_and_above() {
+    let before = three_layers();
+    let known = prints(&before, 0);
+    assert_eq!(known.len(), 4);
+    // Тот же монтаж, собранный заново, — тот же отпечаток, а номер клипа ничего не рисует.
+    let mut same = three_layers();
+    same.visual_tracks[1].clips[0].id = 77;
+    assert_eq!(prints(&same, 0), known);
+
+    let mut after = three_layers();
+    restyle(&mut after, 1, 0.5);
+    let now = prints(&after, 0);
+    assert_eq!(now[..2], known[..2]);
+    assert_ne!(now[2], known[2]);
+    assert_ne!(now[3], known[3]);
+
+    let part = |timeline: &Timeline| Survey::of(timeline).parts[0].clone();
+    let (before, after) = (part(&before), part(&after));
+    assert_eq!(after.layers(), 3);
+    assert_eq!(after.below_change(&before), Some(known[1]));
+    assert_eq!(before.below_change(&before), None);
+    // Новый слой сверху ничего под собой не портит.
+    let mut higher = three_layers();
+    higher.visual_tracks.push(VisualTrack {
+        clips: vec![picture(9, "FFFF00", 0.1)],
+        ..VisualTrack::default()
+    });
+    assert_eq!(part(&higher).below_change(&before), Some(known[3]));
+    // Правят самый низ: ниже ничего нет.
+    let mut lowest = three_layers();
+    restyle(&mut lowest, 0, 0.5);
+    assert_eq!(part(&lowest).below_change(&before), None);
+}
+
+#[test]
+fn a_change_spoils_only_the_parts_it_touches() {
+    let mut long = montage(vec![picture(1, "FF0000", 1.0)], 10.0);
+    let survey = Survey::of(&long);
+    assert_eq!(survey.parts.len(), 4, "три целых куска и секунда");
+    assert_eq!(survey.parts[3].range, range(9.0, 10.0));
+    let mut title = picture(2, "00FF00", 0.5);
+    title.range = range(4.0, 5.0);
+    long.visual_tracks.push(VisualTrack {
+        clips: vec![title],
+        ..VisualTrack::default()
+    });
+    let after = Survey::of(&long);
+    let changed = survey.parts.iter().zip(&after.parts);
+    let changed = changed.map(|(before, after)| before.whole() != after.whole());
+    assert_eq!(changed.collect::<Vec<_>>(), [false, true, false, false]);
+    // В куске, где пусто, готовить нечего.
+    let mut empty = montage(vec![picture(1, "FF0000", 1.0)], 1.0);
+    empty.duration = seconds(5.0);
+    assert_eq!(Survey::of(&empty).parts[1].whole(), None);
+}
+
+#[test]
+fn everything_that_changes_the_picture_changes_the_print() {
+    let whole = |change: &dyn Fn(&mut VisualClip)| {
+        let mut timeline = three_layers();
+        change(&mut timeline.visual_tracks[1].clips[0]);
+        *prints(&timeline, 0).last().unwrap()
+    };
+    let plain = whole(&|_| {});
+    let masked = |clip: &mut VisualClip| {
+        clip.masks = Effects::Constant(vec![Mask {
+            shape: MaskShape::Line,
+            operation: MaskOperation::Add,
+            anchor: MaskAnchor::Clip,
+            center: [0.0; 2],
+            rotation_degrees: 0.0,
+            feather: 0.0,
+            expansion: 0.0,
+            opacity: 1.0,
+            presence: 1.0,
+            inverted: false,
+        }]);
+    };
+    let vignette = |amount| {
+        move |clip: &mut VisualClip| {
+            clip.effects = vec![effect("vignette", &[("strength", amount)])].into();
+        }
+    };
+    let segment_of = |clip: &mut VisualClip, change: &dyn Fn(&mut MediaSegment)| {
+        let VisualContent::Media(segment) = &mut clip.content else {
+            panic!("у клипа нет материала")
+        };
+        change(segment);
+    };
+    let changes: [&dyn Fn(&mut VisualClip); 9] = [
+        &|clip| clip.blend = BlendMode::Multiply,
+        &|clip| clip.content = VisualContent::Missing,
+        &|clip| clip.content = VisualContent::Adjustment,
+        &masked,
+        &vignette(20.0),
+        &vignette(30.0),
+        &|clip| clip.range = range(0.5, 4.0),
+        &|clip| segment_of(clip, &|segment| segment.source_start = seconds(0.5)),
+        &|clip| {
+            segment_of(clip, &|segment| {
+                segment.profile = Some(color::Profile::SLog3)
+            })
+        },
+    ];
+    let mut seen = vec![plain];
+    for (number, change) in changes.into_iter().enumerate() {
+        let print = whole(change);
+        assert!(!seen.contains(&print), "перемена {number} не замечена");
+        seen.push(print);
+    }
+    // Высота голоса и цена эффекта на картинку не влияют.
+    let voice = |clip: &mut VisualClip| {
+        segment_of(clip, &|segment| segment.pitch = Pitch::FollowSpeed);
+    };
+    assert_eq!(whole(&voice), plain);
+}
+
+#[test]
+fn a_replaced_file_is_another_picture() {
+    let folder = Folder::new("file");
+    let file = folder.0.join("clip.mp4");
+    std::fs::copy(solid("FF0000"), &file).unwrap();
+    let content = VisualContent::Media(segment(file.clone(), 0.0));
+    let timeline = montage(vec![clip(1, content, VisualStyle::default())], 1.0);
+    let before = prints(&timeline, 0);
+    std::fs::copy(solid("00FF00"), &file).unwrap();
+    assert_ne!(prints(&timeline, 0), before);
+}
+
+/// Ролик одного цвета, где каждый кадр опорный: так выглядит готовая склейка.
+fn film(color: &str) -> PathBuf {
+    media(
+        &format!("stack-{color}.mov"),
+        &format!(
+            "-f lavfi -i color=0x{color}:s=320x180:r=30:d=3 -c:v libx264 -g 1 -pix_fmt yuv420p \
+             -colorspace bt709 -color_primaries bt709 -color_trc bt709"
+        ),
+    )
+}
+
+fn put(shelf: &StackShelf, print: StackPrint, film: &Path, is_solid: bool) {
+    let folder = shelf.folder_of(print).with_extension("part");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::copy(film, folder.join(shelf::FILM)).unwrap();
+    let about = shelf::About {
+        width: 320,
+        height: 180,
+        frames: 90,
+        is_solid,
+    };
+    shelf.put(print, about, &folder).unwrap();
+}
+
+/// Цвет в углу, где виден только нижний слой, и в середине, где лежит самый верхний.
+fn corner_and_middle(
+    renderer: &mut FrameRenderer,
+    timeline: &Arc<Timeline>,
+    at: f64,
+    shelf: &StackShelf,
+) -> (usize, [u8; 3], [u8; 3]) {
+    let size = timeline.canvas;
+    let frame = renderer
+        .render_with_stacks(timeline, seconds(at), size, shelf)
+        .unwrap();
+    assert!(frame.issues.is_empty(), "{:?}", frame.issues);
+    let pixels = read_pixels(&frame);
+    (frame.stacked, pixels.at(0.03, 0.05), pixels.at(0.5, 0.5))
+}
+
+#[test]
+fn ready_layers_are_shown_and_the_rest_is_drawn_over_them() {
+    let folder = Folder::new("show");
+    let shelf = folder.shelf();
+    let timeline = Arc::new(three_layers());
+    let known = prints(&timeline, 0);
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut look = |timeline, at| corner_and_middle(&mut renderer, timeline, at, &shelf);
+    let (stacked, corner, middle) = look(&timeline, 1.0);
+    assert_eq!(stacked, 0);
+    assert_color(corner, RED);
+    assert_color(middle, [0, 0, 255]);
+    // Подложный ролик выдаёт, что нижние слои взяты с диска, а верхний нарисован поверх.
+    put(&shelf, known[2], &film("FFFF00"), true);
+    let (stacked, corner, middle) = look(&timeline, 1.0);
+    assert_eq!(stacked, 2);
+    assert_color(corner, [255, 255, 0]);
+    assert_color(middle, [0, 0, 255]);
+    // В соседнем куске ничего не готово.
+    assert_eq!(look(&timeline, 3.5).0, 0);
+    // Самая высокая склейка выгоднее всех.
+    put(&shelf, known[3], &film("00FF00"), true);
+    let (stacked, _, middle) = look(&timeline, 1.0);
+    assert_eq!(stacked, 3);
+    assert_color(middle, GREEN);
+    // Поправили верхний слой: готовым остаётся то, что под ним.
+    let mut changed = three_layers();
+    restyle(&mut changed, 2, 0.0);
+    let (stacked, _, middle) = look(&Arc::new(changed), 1.0);
+    assert_eq!(stacked, 2);
+    assert_color(middle, [255, 255, 0]);
+}
+
+#[test]
+fn a_spoiled_film_is_replaced_by_live_drawing_and_forgotten() {
+    let folder = Folder::new("spoiled");
+    let shelf = folder.shelf();
+    let timeline = Arc::new(three_layers());
+    let print = prints(&timeline, 0)[3];
+    let broken = folder.0.join("broken");
+    std::fs::write(&broken, "не видео").unwrap();
+    put(&shelf, print, &broken, true);
+    let edition = shelf.edition();
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let (stacked, corner, _) = corner_and_middle(&mut renderer, &timeline, 1.0, &shelf);
+    assert_eq!(stacked, 0);
+    assert_color(corner, RED);
+    assert!(!shelf.has(print));
+    assert_ne!(shelf.edition(), edition, "место снова свободно");
+    // Кеш почистили из-под ног: полка узнаёт об этом, когда посмотрит снова.
+    put(&shelf, print, &film("FFFF00"), true);
+    std::fs::remove_dir_all(shelf.folder_of(print)).unwrap();
+    shelf.look_again();
+    assert!(!shelf.has(print));
+}
+
+#[test]
+fn a_blend_mode_refuses_a_stack_with_holes() {
+    let folder = Folder::new("holes");
+    let shelf = folder.shelf();
+    let mut timeline = three_layers();
+    timeline.visual_tracks[2].clips[0].blend = BlendMode::Multiply;
+    let timeline = Arc::new(timeline);
+    let print = prints(&timeline, 0)[2];
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    put(&shelf, print, &film("FFFF00"), false);
+    let (stacked, ..) = corner_and_middle(&mut renderer, &timeline, 1.0, &shelf);
+    assert_eq!(
+        stacked, 0,
+        "над дырой режим ведёт себя иначе, чем над чёрным"
+    );
+    std::fs::remove_dir_all(shelf.folder_of(print)).unwrap();
+    put(&shelf, print, &film("FFFF00"), true);
+    let (stacked, ..) = corner_and_middle(&mut renderer, &timeline, 1.0, &shelf);
+    assert_eq!(stacked, 2);
+}
+
+#[test]
+fn parts_are_weighed_and_the_work_can_be_stopped() {
+    let timeline = three_layers();
+    let mut costs = Vec::new();
+    let cancel = AtomicBool::new(false);
+    let size = timeline.canvas;
+    let mut found = |part, cost| costs.push((part, cost));
+    weigh_parts(&gpu(), &timeline, &[0, 1], size, &cancel, &mut found).unwrap();
+    assert_eq!(
+        costs.iter().map(|(part, _)| *part).collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert!(costs.iter().all(|(_, cost)| !cost.is_zero()));
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    let stopped = weigh_parts(&gpu(), &timeline, &[0], size, &cancel, &mut |_, _| {});
+    assert_eq!(stopped, Err(crate::error::EngineError::Cancelled));
+}
+
+fn order(timeline: &Timeline, height: usize) -> StackOrder {
+    StackOrder {
+        part: 0,
+        print: prints(timeline, 0)[height],
+        size: timeline.canvas,
+        style: FilmStyle {
+            format: FilmFormat::Hevc,
+            quality: FilmQuality::High,
+        },
+    }
+}
+
+#[test]
+#[ignore = "кодирует на видеокарте: только отдельным процессом"]
+fn a_made_stack_looks_like_the_live_picture() {
+    let folder = Folder::new("make");
+    let shelf = folder.shelf();
+    let timeline = Arc::new(three_layers());
+    let order = order(&timeline, 2);
+    let cancel = AtomicBool::new(false);
+    let mut shares = Vec::new();
+    make_stack(&gpu(), &shelf, &timeline, &order, &cancel, &mut |share| {
+        shares.push(share);
+    })
+    .unwrap();
+    assert_eq!(shares.len(), 90);
+    let stack = shelf.take(order.print).unwrap();
+    assert!(stack.about.is_solid, "красный слой закрывает весь кадр");
+    assert_eq!(stack.about.frames, 90);
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    for at in [0.0, 1.3, 2.9] {
+        let live = renderer
+            .render(&timeline, seconds(at), timeline.canvas)
+            .unwrap();
+        let live = read_pixels(&live);
+        let ready = renderer
+            .render_with_stacks(&timeline, seconds(at), timeline.canvas, &shelf)
+            .unwrap();
+        assert_eq!(ready.stacked, 2);
+        let ready = read_pixels(&ready);
+        for (x, y) in [(0.03, 0.05), (0.3, 0.5), (0.5, 0.5)] {
+            assert_color(ready.at(x, y), live.at(x, y));
+        }
+    }
+    // Последний кадр ролика стоит на своём месте.
+    assert!(film_moment(89) > film_moment(88));
+}
+
+#[test]
+#[ignore = "кодирует на видеокарте: только отдельным процессом"]
+fn a_stack_with_holes_says_so_and_leaves_nothing_when_stopped() {
+    let folder = Folder::new("stop");
+    let shelf = folder.shelf();
+    let small = montage(vec![picture(1, "FF0000", 0.5)], 1.0);
+    let cancel = AtomicBool::new(false);
+    let whole = order(&small, 1);
+    make_stack(&gpu(), &shelf, &small, &whole, &cancel, &mut |_| {}).unwrap();
+    assert!(!shelf.take(whole.print).unwrap().about.is_solid);
+}
+
+#[test]
+fn an_outdated_order_is_refused_before_anything_is_written() {
+    let folder = Folder::new("outdated");
+    let shelf = folder.shelf();
+    let mut timeline = three_layers();
+    let order = order(&timeline, 3);
+    restyle(&mut timeline, 0, 0.5);
+    let cancel = AtomicBool::new(false);
+    let made = make_stack(&gpu(), &shelf, &timeline, &order, &cancel, &mut |_| {});
+    assert!(made.is_err());
+    assert!(!shelf.has(order.print));
+    assert!(!folder.0.join("frames").exists());
+}

@@ -29,6 +29,11 @@ pub use worker::{VeilMaker, VeilProgress, make_now};
 
 use projection::{Projection, Quad};
 
+/// Файл готовой накидки. `None` — её ещё нет.
+pub(crate) fn ready_file(veil: &crate::timeline::Veil) -> Option<std::path::PathBuf> {
+    shelf::path_of(veil).ok().filter(|file| file.is_file())
+}
+
 /// Точек по стороне распрямлённого вида.
 pub(crate) const SIDE: usize = 512;
 const POINTS: usize = SIDE * SIDE;

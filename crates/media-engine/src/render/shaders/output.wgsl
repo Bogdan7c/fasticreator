@@ -5,6 +5,11 @@ fn canvas(uv: vec2f) -> vec4f {
 }
 @fragment
 fn screen(input: Fragment) -> @location(0) vec4f { return canvas(input.uv); }
+// Без чёрного фона и без обрезки: пустое остаётся пустым.
+@fragment
+fn copy(input: Fragment) -> @location(0) vec4f {
+    return textureSampleLevel(first_input, linear_sampler, input.uv, 0.0);
+}
 @fragment
 fn luma_plane(input: Fragment) -> @location(0) vec4f {
     return vec4f(dot(params.slots[0], canvas(input.uv)), 0.0, 0.0, 1.0);

@@ -1,0 +1,286 @@
+//! Отпечаток куска монтажа: меняется он — меняется и картинка.
+//!
+//! Ключи, титры и маски отвечают по времени, и сравнить их между собой нельзя. Поэтому каждый слой
+//! опрашивается на каждом кадре куска теми же вопросами, что задаёт рендер, а в отпечаток идёт
+//! запись ответов целиком. Новое поле слоя попадает в неё само, а новое поле клипа не даст собрать
+//! программу, пока о нём не подумают: разбор клипа перечисляет поля поимённо.
+//!
+//! Время берётся от начала клипа: сам по себе момент монтажа на картинку не влияет.
+use super::{StackGrid, StackPrint};
+use crate::{
+    fingerprint::Fingerprint,
+    render::active_transition,
+    steady::SteadyFrame,
+    time::MediaTime,
+    timeline::{
+        Effects, FrameFill, Mask, MaskedEffect, Material, MediaSegment, TextContent, TextCount,
+        Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
+        VisualTrack,
+    },
+    veils,
+};
+use std::{
+    collections::HashMap,
+    fmt::{Debug, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+/// Растёт, когда тот же монтаж рисуется иначе.
+const VERSION: u32 = 1;
+
+/// Опрашивает слои. Помнит то, что дорого узнавать дважды: живёт не дольше одной версии монтажа.
+#[derive(Default)]
+pub(crate) struct Printer {
+    files: HashMap<PathBuf, u64>,
+    veils: HashMap<*const Veil, String>,
+}
+
+/// Текст, который сразу уходит в отпечаток.
+struct Record<'a>(&'a mut Fingerprint);
+
+impl Write for Record<'_> {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.0.add(text.as_bytes());
+        Ok(())
+    }
+}
+
+fn note(mark: &mut Fingerprint, answer: &impl Debug) {
+    // Запись в память не бывает неудачной.
+    let _ = write!(Record(mark), "{answer:?}");
+}
+
+impl Printer {
+    /// Отпечатки куска `part` для каждой высоты: первый — пустой холст, последний — все дорожки.
+    /// Дорожка, которой в куске нет, отпечатка не меняет.
+    pub(crate) fn part(&mut self, timeline: &Timeline, part: i64) -> Vec<StackPrint> {
+        let moments = StackGrid::of(timeline).moments(part, timeline.duration);
+        let mut mark = Fingerprint::default();
+        mark.add(&VERSION.to_le_bytes());
+        note(&mut mark, &(timeline.canvas, moments.len()));
+        let mut prints = vec![StackPrint(mark.number())];
+        for track in &timeline.visual_tracks {
+            for (number, at) in moments.iter().enumerate() {
+                self.track(&mut mark, track, *at, number);
+            }
+            prints.push(StackPrint(mark.number()));
+        }
+        prints
+    }
+
+    fn track(&mut self, mark: &mut Fingerprint, track: &VisualTrack, at: MediaTime, frame: usize) {
+        if let Some((transition, sides)) = active_transition(track, at) {
+            note(mark, &("transition", frame));
+            transition_print(mark, transition, at);
+            for side in sides {
+                match side {
+                    Some(clip) => self.clip(mark, clip, at),
+                    None => mark.add(b"empty side"),
+                }
+            }
+            return;
+        }
+        for clip in track.clips.iter().filter(|clip| clip.range.contains(at)) {
+            note(mark, &("clip", frame));
+            self.clip(mark, clip, at);
+        }
+    }
+
+    fn clip(&mut self, mark: &mut Fingerprint, clip: &VisualClip, at: MediaTime) {
+        let VisualClip {
+            // Номер и границы клипа на картинку не влияют, пока он виден.
+            id: _,
+            range,
+            content,
+            style,
+            effects,
+            masks,
+            veil,
+            steady,
+            blend,
+        } = clip;
+        let passed = at.saturating_sub(range.start);
+        let style: VisualStyle = style.visual_at(at);
+        note(mark, &(style, blend));
+        if style.opacity <= 0.0 {
+            return;
+        }
+        match content {
+            VisualContent::Media(segment) => {
+                self.media(mark, segment, passed, range.contains(at));
+                if let Some(steadied) = steady {
+                    note(mark, &steadied.aspect());
+                    if let Some(frame) = steadied.frame_at(segment.source_time(passed)) {
+                        steady_print(mark, frame);
+                    }
+                }
+            }
+            VisualContent::Text(content) => text_print(mark, content, at),
+            VisualContent::Adjustment => mark.add(b"adjustment"),
+            VisualContent::Missing => mark.add(b"missing"),
+        }
+        let effects = effects.at(at);
+        if !effects.is_empty() {
+            // Эффект может двигаться сам: часы у него свои, от начала клипа.
+            note(mark, &passed);
+        }
+        for effect in effects.iter() {
+            effect_print(mark, effect);
+        }
+        masks_print(mark, masks, at);
+        if let Some((veil, sight)) = veil.as_ref().zip(style.veil)
+            && (sight.hides || sight.settles)
+        {
+            let name = self.veil(veil);
+            note(mark, &name);
+        }
+    }
+
+    /// `is_inside` — клип виден по праву, а не выглядывает из-за края ради перехода.
+    fn media(
+        &mut self,
+        mark: &mut Fingerprint,
+        segment: &MediaSegment,
+        passed: MediaTime,
+        is_inside: bool,
+    ) {
+        let MediaSegment {
+            material,
+            source_start,
+            pace,
+            // Высота голоса — дело звука.
+            pitch: _,
+            frames,
+            profile,
+        } = segment;
+        note(mark, &(segment.source_time(passed), profile));
+        if *frames == FrameFill::Blend {
+            // Соседние кадры зависят от скорости вокруг этого места.
+            note(mark, &(frames, source_start, pace, passed));
+        }
+        match material {
+            Material::File(path) => {
+                let file = self.file(path);
+                mark.add(&file.to_le_bytes());
+            }
+            Material::Montage(inner) => {
+                let mut at = segment.source_time(passed);
+                if !is_inside {
+                    let last = inner.duration.saturating_sub(MediaTime::from_ticks(1));
+                    at = at.min(last).max(MediaTime::ZERO);
+                }
+                note(mark, &("montage", inner.canvas));
+                for track in &inner.visual_tracks {
+                    self.track(mark, track, at, 0);
+                }
+                mark.add(b"montage end");
+            }
+        }
+    }
+
+    /// Отпечаток файла. Пропавший файл — тоже ответ: слоя в кадре тогда нет.
+    fn file(&mut self, path: &Path) -> u64 {
+        if let Some(known) = self.files.get(path) {
+            return *known;
+        }
+        let number = Fingerprint::of_file(path).map_or(0, |mark| mark.number());
+        self.files.insert(path.to_owned(), number);
+        number
+    }
+
+    /// Имя накидки и то, готова ли она: без неё слой ничем не закрыт.
+    fn veil(&mut self, veil: &Arc<Veil>) -> String {
+        let known = self.veils.entry(Arc::as_ptr(veil));
+        known
+            .or_insert_with(|| match veils::ready_file(veil) {
+                Some(file) => file.display().to_string(),
+                None => "not ready".to_owned(),
+            })
+            .clone()
+    }
+}
+
+fn steady_print(mark: &mut Fingerprint, frame: &SteadyFrame) {
+    let SteadyFrame {
+        from,
+        turn,
+        bends,
+        rim,
+    } = frame;
+    note(mark, &(from, turn, rim));
+    // Сдвигов больше тысячи на кадр: записывать их словами было бы долго.
+    mark.add(bytemuck::cast_slice(bends.as_flattened()));
+}
+
+fn transition_print(mark: &mut Fingerprint, transition: &Transition, at: MediaTime) {
+    let Transition {
+        // Кто по сторонам, видно по самим клипам.
+        sides: _,
+        range,
+        settings,
+        cost: _,
+    } = transition;
+    note(mark, &(at.saturating_sub(range.start), range.duration()));
+    note(mark, &(settings.effect().fingerprint(), settings.values()));
+}
+
+fn effect_print(mark: &mut Fingerprint, masked: &MaskedEffect) {
+    let MaskedEffect { effect, masks } = masked;
+    match effect {
+        VideoEffect::Catalog {
+            settings,
+            // Цена режет работу на части, а не меняет её итог.
+            cost: _,
+            head_start,
+        } => {
+            let print = settings.effect().fingerprint();
+            note(mark, &(print, settings.values(), head_start));
+        }
+        VideoEffect::Lut {
+            table,
+            input,
+            strength,
+        } => note(mark, &("lut", table.print(), input, strength)),
+        VideoEffect::SideBySide(effects) => {
+            note(mark, &("side by side", effects.len()));
+            for effect in effects {
+                effect_print(mark, effect);
+            }
+        }
+        VideoEffect::Stencil(level) => note(mark, &("stencil", level)),
+    }
+    note(mark, masks);
+}
+
+fn masks_print(mark: &mut Fingerprint, masks: &Effects<Mask>, at: MediaTime) {
+    let masks = masks.at(at);
+    if !masks.is_empty() {
+        note(mark, &masks);
+    }
+}
+
+fn text_print(mark: &mut Fingerprint, content: &TextContent, at: MediaTime) {
+    let TextContent {
+        text,
+        font,
+        parts,
+        alignment,
+        placement,
+        look,
+        motion,
+        word_starts: _,
+    } = content;
+    note(mark, &(text, font, parts, alignment, placement));
+    note(mark, &(look.at(at), content.spoken_word(at)));
+    if let Some(motion) = motion {
+        // Сколько строк выйдет, решит вёрстка. Движению хватает и приблизительного счёта: другое
+        // движение даст другие позы при любом числе частей.
+        let count = TextCount {
+            letters: text.chars().count(),
+            words: text.split_whitespace().count(),
+            lines: text.lines().count(),
+        };
+        note(mark, &(motion.poses_at(at, &count), motion.most_blur(at)));
+    }
+}

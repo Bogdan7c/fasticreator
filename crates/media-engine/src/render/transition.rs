@@ -106,7 +106,7 @@ impl FrameRenderer {
 
 /// Переход, который идёт в момент `at`, вместе со своими клипами. Если нужного клипа нет, нет и
 /// перехода.
-pub(super) fn active(
+pub(crate) fn active(
     track: &VisualTrack,
     at: MediaTime,
 ) -> Option<(&Transition, [Option<&VisualClip>; 2])> {

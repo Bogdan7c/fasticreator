@@ -27,6 +27,10 @@ impl Fingerprint {
         Ok(mark)
     }
 
+    pub(crate) const fn number(&self) -> u64 {
+        self.0
+    }
+
     /// Имя папки с этим отпечатком.
     pub(crate) fn name(&self) -> String {
         format!("{:016x}", self.0)

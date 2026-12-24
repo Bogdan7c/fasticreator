@@ -2,6 +2,7 @@
 //! кадры рисует один поток, звук готовит другой.
 mod clock;
 mod meter_tape;
+mod pace;
 mod programme;
 mod session;
 mod sound;
@@ -10,12 +11,14 @@ mod soundtrack;
 #[cfg(test)]
 mod tests;
 
+pub use pace::{FrameCost, PaceNews};
 pub use programme::{Programme, SideView, ViewPace, ViewTag};
 pub use session::PlaybackPhase;
 
 use crate::{
     audio::SoundLevels,
     render::{FrameRenderer, LayerIssue, RenderPace, RenderedFrame},
+    stacks::StackShelf,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
@@ -84,6 +87,8 @@ pub struct PlayerStatus {
     pub sound_issues: Vec<LayerIssue>,
     /// Почему нет звука: карта не найдена или отключена.
     pub device_error: Option<String>,
+    /// Успевают ли кадры.
+    pub pace: PaceNews,
 }
 
 pub struct Player {
@@ -145,6 +150,11 @@ impl Player {
         self.change(|session, _| session.open(programme, output));
     }
 
+    /// Откуда брать готовые кадры. `None` — всё рисуется из исходных файлов.
+    pub fn set_stacks(&self, stacks: Option<StackShelf>) {
+        self.change(|session, _| session.set_stacks(stacks));
+    }
+
     /// Выключает звук в колонках. Часы, индикатор и громкость в проекте не меняются.
     pub fn set_muted(&self, muted: bool) {
         self.speakers.set_muted(muted);
@@ -180,6 +190,7 @@ impl Player {
             levels: session.levels(now),
             sound_issues: session.sound_issues.clone(),
             device_error: session.device_error.clone(),
+            pace: session.pace.take(),
         }
     }
 }
@@ -220,6 +231,8 @@ fn failed_frame(
         issues: vec![crate::render::LayerIssue { clip: 0, error }],
         software_decoded: Vec::new(),
         views: Vec::new(),
+        stacked: 0,
+        submission: None,
     }
 }
 
@@ -241,7 +254,8 @@ fn draw_views(renderer: &mut FrameRenderer, job: &session::PictureJob, frame: &m
 
 /// Тело потока картинки.
 fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake) {
-    let mut renderer = FrameRenderer::new(gpu, RenderPace::Live);
+    let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Live);
+    let mut stopwatch = pace::Stopwatch::new(gpu);
     let mut prepared = MediaTime::ZERO;
     loop {
         let reloaded = renderer.reload_shaders();
@@ -257,7 +271,15 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
         match session.picture_work(now) {
             PictureWork::Render(job) => {
                 drop(session);
-                let frame = match renderer.render(&job.timeline, job.at, job.output) {
+                stopwatch.start(&job);
+                let drawn = match &job.stacks {
+                    Some(stacks) => {
+                        renderer.render_with_stacks(&job.timeline, job.at, job.output, stacks)
+                    }
+                    None => renderer.render(&job.timeline, job.at, job.output),
+                };
+                stopwatch.stop(drawn.as_ref().ok());
+                let frame = match drawn {
                     Ok(mut frame) => {
                         draw_views(&mut renderer, &job, &mut frame);
                         frame
@@ -265,16 +287,22 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
                     // Сбой самой видеокарты: показываем его как проблему кадра, а не молчим.
                     Err(error) => failed_frame(&job, blank, error),
                 };
-                shared.lock().picture_done(&job, frame, Instant::now());
+                let mut session = shared.lock();
+                session.pace.add_costs(stopwatch.finished());
+                session.picture_done(&job, frame, Instant::now());
+                drop(session);
                 shared.notify();
                 wake();
             }
-            PictureWork::Prepare(timeline, at) => {
+            PictureWork::Prepare(timeline, at, stacks) => {
                 drop(session);
                 // Четверть секунды — достаточный шаг, чтобы не перебирать клипы каждый раз.
                 if (at.as_secs_f64() - prepared.as_secs_f64()).abs() > 0.25 {
                     prepared = at;
-                    renderer.prepare(&timeline, at);
+                    match &stacks {
+                        Some(stacks) => renderer.prepare_with_stacks(&timeline, at, stacks),
+                        None => renderer.prepare(&timeline, at),
+                    }
                 }
                 drop(shared.wait(shared.lock(), Some(PICTURE_POLL)));
             }
