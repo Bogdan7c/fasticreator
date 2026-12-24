@@ -1,0 +1,318 @@
+//! Кадр → тот же кадр, но больше и чётче. Всё остаётся в видеопамяти.
+use super::{
+    model::{DetailModel, Layout},
+    tiles::{OVERLAP, Tiles},
+};
+use crate::{
+    engine::{Desk, Job, Neural, Step, Ticket, Urgency},
+    error::{NeuralError, Result},
+    session::{Input, Session},
+};
+use gpu::{
+    Buffer, ComputePipeline, ComputeSpec, Dispatch, Format, Gpu, Purpose, Size, Slice, Submission,
+    Texture,
+};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+
+/// Столько ждём сборку сети вместе с очередью перед ней.
+const LOADING: Duration = Duration::from_secs(120);
+/// Точек в стороне одной группы шейдеров, которые ходят по кадру.
+const GROUP: u32 = 8;
+
+/// Как в кадре записаны уровни: `записано = уровень · gain + shift`. Уровень — цвет, закодированный, как в файле, от
+/// нуля до единицы.
+#[derive(Clone, Copy, Debug)]
+pub struct Levels {
+    pub gain: f32,
+    pub shift: f32,
+}
+
+impl Levels {
+    /// Уровни записаны как есть.
+    pub const PLAIN: Self = Self {
+        gain: 1.0,
+        shift: 0.0,
+    };
+}
+
+/// Готовый кадр. Читать его можно после записи `ready`.
+#[derive(Clone)]
+pub struct Detailed {
+    pub picture: Texture,
+    pub ready: Submission,
+}
+
+/// Увеличивает кадры одного размера по одному: место для работы у них общее. Следующий заказывают после ответа на прошлый.
+pub struct Detailer {
+    neural: Neural,
+    table: Arc<Mutex<Table>>,
+    size: Size,
+    scale: u32,
+}
+
+impl Detailer {
+    /// `folder` — папка с весами. Собирает сеть и ждёт её: окну так ждать нельзя, зовут это рабочие потоки.
+    pub fn open(neural: Neural, size: Size, levels: Levels, folder: PathBuf) -> Result<Self> {
+        let ready = neural.run(
+            Urgency::Interactive,
+            Prepare {
+                size,
+                levels,
+                folder,
+            },
+        );
+        let table = ready.wait(LOADING).unwrap_or(Err(NeuralError::Stopped))?;
+        Ok(Self {
+            neural,
+            scale: table.model.scale,
+            table: Arc::new(Mutex::new(table)),
+            size,
+        })
+    }
+
+    /// Во сколько раз больше станет кадр: это решают веса.
+    pub const fn scale(&self) -> u32 {
+        self.scale
+    }
+
+    /// Увеличивает кадр. Ответ записан в тех же уровнях. Не ждёт;
+    /// брошенный талон отменяет счёт.
+    pub fn enlarge(&self, urgency: Urgency, picture: &Texture) -> Result<Ticket<Detailed>> {
+        if picture.size() != self.size {
+            return Err(fault(format!(
+                "кадр {:?}, а ждали {:?}",
+                picture.size(),
+                self.size
+            )));
+        }
+        let job = Enlarge {
+            table: self.table.clone(),
+            picture: picture.clone(),
+            tile: 0,
+            portion: 0,
+        };
+        Ok(self.neural.run(urgency, job))
+    }
+}
+
+fn fault(reason: String) -> NeuralError {
+    NeuralError::Network {
+        network: "detail".into(),
+        reason,
+    }
+}
+
+/// Рабочее место: сеть, её память и буферы одного кадра.
+struct Table {
+    model: Arc<DetailModel>,
+    session: Session,
+    cut: ComputePipeline,
+    lay: ComputePipeline,
+    finish: ComputePipeline,
+    tiles: Tiles,
+    size: Size,
+    /// Плитка на вход сети.
+    points: Buffer,
+    /// Сумма ответов всех плиток и их веса.
+    sums: Buffer,
+    /// Готовый кадр, строка за строкой.
+    ready: Buffer,
+    /// Последняя запись, которая трогала эти буферы: следующая начинается после неё.
+    last: Option<Submission>,
+}
+
+impl Table {
+    fn new(
+        gpu: &Gpu,
+        model: Arc<DetailModel>,
+        tiles: Tiles,
+        size: Size,
+        levels: Levels,
+    ) -> Result<Self> {
+        let build = |label: &str, text: &str| {
+            let wgsl = format!(
+                "const TILE = vec2u({}u, {}u);\nconst FRAME = vec2u({}u, {}u);\nconst OVERLAP = {}.0;\n\
+                 const SCALE = {}u;\nconst CHANNELS = {}u;\nconst IS_PACKED = {};\n\
+                 const GAIN = {:?};\nconst SHIFT = {:?};\n{text}",
+                tiles.grid.width,
+                tiles.grid.height,
+                size.width,
+                size.height,
+                OVERLAP,
+                model.scale,
+                model.network.shape(model.answer).channels,
+                model.layout == Layout::Packed,
+                levels.gain,
+                levels.shift
+            );
+            gpu.create_compute_pipeline(&ComputeSpec {
+                label,
+                wgsl: &wgsl,
+                entry: "main",
+            })
+        };
+        let cut = build("detail/cut", include_str!("shaders/cut.wgsl"))?;
+        let lay = build("detail/lay", include_str!("shaders/lay.wgsl"))?;
+        let finish = build("detail/finish", include_str!("shaders/finish.wgsl"))?;
+        let large = enlarged(size, model.scale);
+        let places = u64::from(large.width) * u64::from(large.height);
+        let [points, sums, ready] = [
+            u64::from(tiles.grid.places()) * 16,
+            places * 16,
+            places * Format::Rgba16Float.bytes_per_pixel() as u64,
+        ];
+        gpu.make_room(points + sums + ready)?;
+        let storage = |bytes| gpu.create_storage(Purpose::Tensor, bytes);
+        Ok(Self {
+            session: Session::new(gpu, model.network.clone())?,
+            model,
+            cut,
+            lay,
+            finish,
+            points: storage(points)?,
+            sums: storage(sums)?,
+            ready: storage(ready)?,
+            tiles,
+            size,
+            last: None,
+        })
+    }
+
+    /// Режет плитку. Перед первой сумма обнуляется.
+    fn cut(&self, gpu: &Gpu, picture: &Texture, tile: usize) -> Result<Submission> {
+        let mut recorder = gpu.recorder()?;
+        if let Some(last) = self.last {
+            recorder.after(last);
+        }
+        if tile == 0 {
+            recorder.clear_buffer(&self.sums);
+        }
+        recorder.dispatch(&Dispatch {
+            pipeline: &self.cut,
+            textures: &[picture],
+            buffers: &[&self.points],
+            parameters: bytemuck::bytes_of(&self.tiles.corners[tile]),
+            groups: groups(self.tiles.grid.width, self.tiles.grid.height),
+        })?;
+        Ok(recorder.submit()?)
+    }
+
+    /// Собирает кадр из суммы плиток.
+    fn finish(&self, gpu: &Gpu, given: &Texture) -> Result<Detailed> {
+        let large = enlarged(self.size, self.model.scale);
+        let picture = gpu.create_texture(Purpose::Picture, large, Format::Rgba16Float)?;
+        let mut recorder = gpu.recorder()?;
+        if let Some(last) = self.last {
+            recorder.after(last);
+        }
+        recorder.dispatch(&Dispatch {
+            pipeline: &self.finish,
+            textures: &[given],
+            buffers: &[&self.sums, &self.ready],
+            parameters: &[],
+            groups: groups(large.width, large.height),
+        })?;
+        recorder.fill_from(&picture, whole(&self.ready))?;
+        Ok(Detailed {
+            picture,
+            ready: recorder.submit()?,
+        })
+    }
+}
+
+const fn enlarged(size: Size, scale: u32) -> Size {
+    Size {
+        width: size.width * scale,
+        height: size.height * scale,
+    }
+}
+
+const fn groups(width: u32, height: u32) -> [u32; 3] {
+    [width.div_ceil(GROUP), height.div_ceil(GROUP), 1]
+}
+
+const fn whole(buffer: &Buffer) -> Slice<'_> {
+    Slice { buffer, offset: 0 }
+}
+
+struct Prepare {
+    size: Size,
+    levels: Levels,
+    folder: PathBuf,
+}
+
+impl Job for Prepare {
+    type Output = Table;
+
+    fn step(&mut self, desk: &Desk) -> Result<Step<Table>> {
+        if self.size.width == 0 || self.size.height == 0 {
+            return Err(fault(format!("кадр {:?}", self.size)));
+        }
+        let tiles = Tiles::over(self.size);
+        let sides = [tiles.grid.width, tiles.grid.height];
+        let model = desk.model::<DetailModel>(&(self.folder.clone(), sides))?;
+        Table::new(desk.gpu(), model, tiles, self.size, self.levels).map(Step::Done)
+    }
+}
+
+struct Enlarge {
+    table: Arc<Mutex<Table>>,
+    picture: Texture,
+    tile: usize,
+    portion: usize,
+}
+
+impl Job for Enlarge {
+    type Output = Detailed;
+
+    fn step(&mut self, desk: &Desk) -> Result<Step<Detailed>> {
+        // Кадры идут по одному, поэтому замок свободен. Брошенный на полпути кадр ничего не портит: следующий
+        // начинает сумму заново.
+        let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+        let table = &mut *table;
+        let tiles = table.tiles.corners.len();
+        if self.tile == tiles {
+            let detailed = table.finish(desk.gpu(), &self.picture)?;
+            table.last = Some(detailed.ready);
+            return Ok(Step::Done(detailed));
+        }
+        if self.portion == 0 {
+            table.last = Some(table.cut(desk.gpu(), &self.picture, self.tile)?);
+        }
+        let mut computation = desk.gpu().computation()?;
+        if let Some(last) = table.last {
+            computation.after(last);
+        }
+        let given = [(table.model.picture, Input::Buffer(whole(&table.points)))];
+        let inputs: &[_] = if self.portion == 0 { &given } else { &[] };
+        table
+            .session
+            .run_portion(&mut computation, self.portion, inputs)?;
+        let portions = table.model.network.portions();
+        let done = (self.tile * portions + self.portion + 1) as f32;
+        self.portion += 1;
+        if self.portion == portions {
+            let answer = table.session.rows(table.model.answer);
+            let tile = table.tiles.grid.enlarged(table.model.scale);
+            computation.dispatch(&Dispatch {
+                pipeline: &table.lay,
+                textures: &[],
+                buffers: &[answer.buffer, &table.sums],
+                parameters: bytemuck::bytes_of(&table.tiles.corners[self.tile]),
+                groups: groups(tile.width, tile.height),
+            })?;
+            self.portion = 0;
+            self.tile += 1;
+        }
+        let submission = computation.submit()?;
+        table.last = Some(submission);
+        Ok(Step::Working {
+            submission,
+            progress: done / (tiles * portions + 1) as f32,
+        })
+    }
+}
