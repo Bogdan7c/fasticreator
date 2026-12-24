@@ -100,3 +100,25 @@ fn broken_points_are_refused() {
         assert!(reopen(&broken).is_err(), "{path}");
     }
 }
+
+/// Сила чистки шума переживает сохранение. Проекты, записанные до неё, открываются: их поле молчит.
+#[test]
+fn noise_removal_survives_saving_and_older_files_open_without_it() {
+    let mut made = project(
+        SpeedCurve::new(Speed::NORMAL, Vec::new()).unwrap(),
+        SpeedRendering::default(),
+    );
+    let clip = made.tracks()[0].clips()[0].id();
+    let mut style = made.clip(clip).unwrap().style().clone();
+    style.denoise = 65;
+    made.set_clip_style(clip, style).unwrap();
+    let mut file = file_of(&made);
+    let opened = reopen(&file).unwrap();
+    assert_eq!(opened.clip(clip).unwrap().style().denoise, 65);
+
+    let style = &mut file["project"]["tracks"][0]["clips"][0]["style"];
+    style.as_object_mut().unwrap().remove("noise_removal");
+    style["denoise"] = json!(false);
+    let opened = reopen(&file).unwrap();
+    assert_eq!(opened.clip(clip).unwrap().style().denoise, 0);
+}

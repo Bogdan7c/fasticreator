@@ -549,7 +549,7 @@ pub struct StyleFile {
     // Стабилизация изображения.
     pub stabilize: bool,
     /// Сколько шума убрать, в процентах.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(rename = "noise_removal", default, skip_serializing_if = "is_zero")]
     pub denoise: u8,
     // Автоматическое кадрирование.
     pub auto_reframe: bool,
