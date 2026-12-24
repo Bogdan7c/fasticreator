@@ -124,7 +124,9 @@ pub(super) fn add_mask_menu(
     Popup::menu(button).show(|menu| {
         menu.set_min_width(MENU_WIDTH);
         menu.spacing_mut().item_spacing.y = 2.0;
-        for shape in MaskShape::ALL.into_iter().filter(|it| it.fits(owner)) {
+        let shapes = MaskShape::ALL.into_iter();
+        // Предмет показывают на картинке: эта строка появится вместе с инструментом.
+        for shape in shapes.filter(|it| it.fits(owner) && *it != MaskShape::Object) {
             if !menu_row(menu, shape.label(), config).clicked() {
                 continue;
             }

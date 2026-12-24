@@ -1,6 +1,7 @@
 //! Перевод масок и режимов наложения документа в язык движка.
 use super::{
-    effect_permits::EffectPermits, effects, plan::track::PlaybackClip, timeline::to_project_time,
+    cutouts::Footage, effect_permits::EffectPermits, effects, plan::track::PlaybackClip,
+    timeline::to_project_time,
 };
 use crate::model::{
     blend::BlendMode as DocumentBlend,
@@ -28,19 +29,26 @@ pub(super) struct Moment<'clip> {
     shown: Time,
     /// Время от начала клипа, не дальше его краёв: по нему идут ключи.
     pub(super) local: Time,
+    /// Из чего вырезать предметы. `None` — у клипа нет своего файла.
+    footage: Option<&'clip Footage>,
 }
 
 impl<'clip> Moment<'clip> {
-    pub(super) fn new(clip: &'clip PlaybackClip, shown: Time) -> Self {
+    pub(super) fn new(
+        clip: &'clip PlaybackClip,
+        shown: Time,
+        footage: Option<&'clip Footage>,
+    ) -> Self {
         Self {
             clip,
             shown,
             local: clip.local_time(shown),
+            footage,
         }
     }
 
-    pub(super) fn start_of(clip: &'clip PlaybackClip) -> Self {
-        Self::new(clip, clip.timeline().start())
+    pub(super) fn start_of(clip: &'clip PlaybackClip, footage: Option<&'clip Footage>) -> Self {
+        Self::new(clip, clip.timeline().start(), footage)
     }
 }
 
@@ -61,21 +69,29 @@ pub(super) fn masked_effect(
     })
 }
 
-pub(super) fn clip_masks(clip: &PlaybackClip) -> Effects<engine::Mask> {
+pub(super) fn clip_masks(clip: &PlaybackClip, footage: Option<Footage>) -> Effects<engine::Mask> {
     if is_moving(clip.masks()) {
-        Effects::Animated(Arc::new(AnimatedMasks(clip.clone())))
+        let clip = clip.clone();
+        Effects::Animated(Arc::new(AnimatedMasks { clip, footage }))
     } else {
-        Effects::Constant(masks_at(clip.masks(), &Moment::start_of(clip)))
+        Effects::Constant(masks_at(
+            clip.masks(),
+            &Moment::start_of(clip, footage.as_ref()),
+        ))
     }
 }
 
 /// Маски клипа, которые меняются со временем. Кривые считает модель.
 #[derive(Debug)]
-struct AnimatedMasks(PlaybackClip);
+struct AnimatedMasks {
+    clip: PlaybackClip,
+    footage: Option<Footage>,
+}
 
 impl EffectSource<engine::Mask> for AnimatedMasks {
     fn effects_at(&self, at: MediaTime) -> Vec<engine::Mask> {
-        masks_at(self.0.masks(), &Moment::new(&self.0, to_project_time(at)))
+        let moment = Moment::new(&self.clip, to_project_time(at), self.footage.as_ref());
+        masks_at(self.clip.masks(), &moment)
     }
 }
 
@@ -83,16 +99,18 @@ impl EffectSource<engine::Mask> for AnimatedMasks {
 pub(super) fn masks_at(stack: &MaskStack, at: &Moment<'_>) -> Vec<engine::Mask> {
     let enabled = stack.masks().iter().filter(|mask| mask.settings().enabled);
     enabled
-        .map(|mask: &Mask| engine_mask(&at.clip.shown_mask_at(mask, at.shown)))
+        .filter_map(|mask: &Mask| engine_mask(&at.clip.shown_mask_at(mask, at.shown), at.footage))
         .collect()
 }
 
-fn engine_mask(look: &MaskLook) -> engine::Mask {
+/// `None` — вырезать предмет не из чего: файл клипа пропал.
+fn engine_mask(look: &MaskLook, footage: Option<&Footage>) -> Option<engine::Mask> {
     let value = |parameter| f64::from(look.values.get(parameter));
     let share = |parameter| value(parameter) / 100.0;
     let size = || [value(MaskParameter::Width), value(MaskParameter::Height)];
-    engine::Mask {
+    Some(engine::Mask {
         shape: match look.shape {
+            DocumentShape::Object => MaskShape::Object(footage?.cut_out(look.object.as_ref()?)?),
             DocumentShape::Ellipse => MaskShape::Ellipse { size: size() },
             DocumentShape::Rectangle => MaskShape::Rectangle {
                 size: size(),
@@ -123,7 +141,7 @@ fn engine_mask(look: &MaskLook) -> engine::Mask {
         opacity: share(MaskParameter::Opacity),
         presence: f64::from(look.presence),
         inverted: look.settings.inverted,
-    }
+    })
 }
 
 /// Диапазон маски по цвету: у документа проценты, у движка доли.

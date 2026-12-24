@@ -30,6 +30,7 @@ fn look(shape: MaskShape) -> MaskLook {
             MaskShape::Contour => Contour::new(square.to_vec()).unwrap(),
             _ => Contour::default(),
         },
+        object: None,
         presence: 1.0,
     }
 }

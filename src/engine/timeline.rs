@@ -6,6 +6,7 @@ use super::plan::{
 use super::shelves::Shelves;
 use super::{
     automation::SoundAutomation,
+    cutouts::Footage,
     effect_permits::EffectPermits,
     effects,
     frame_look::FrameLook,
@@ -577,19 +578,39 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
                 .map_or(VisualContent::Missing, VisualContent::Media)
         }
     };
+    let footage = materials.footage(clip);
     Some(VisualClip {
         id: clip.id().value(),
         range: to_media_range(clip.timeline()),
         content,
         style: Arc::new(ClipLook(clip.clone())),
-        effects: materials.look.effects(clip, materials.permits),
-        masks: masks::clip_masks(clip),
+        effects: materials
+            .look
+            .effects(clip, footage.clone(), materials.permits),
+        masks: masks::clip_masks(clip, footage),
         veil: veil_of(clip, materials),
         steady: clip
             .steady_order()
             .and_then(|order| materials.shelves.steadied.get(&order).cloned()),
         blend: masks::blend_mode(clip.style().blend),
     })
+}
+
+impl Materials<'_> {
+    /// Файл, из которого маски клипа вырезают предметы. `None` — у титра, слоя и составного клипа его нет, а
+    /// бывает, что он пропал.
+    fn footage(&self, clip: &PlaybackClip) -> Option<Footage> {
+        let ClipContent::Media(media) = clip.content() else {
+            return None;
+        };
+        let file = self.files.get(media)?;
+        Some(Footage {
+            source: file.path.clone(),
+            profile: file.color.profile(),
+            recipe: self.shelves.recipe.clone(),
+            shelf: self.shelves.cutouts.clone(),
+        })
+    }
 }
 
 /// Что проходит перед поверхностью, на которой клип лежит. Файл с ней мог пропасть: тогда закрывать
@@ -698,6 +719,8 @@ pub(super) type Translate<E> = Arc<dyn Fn(&EffectInstance, &Moment<'_>) -> Optio
 fn sound_effects(clip: &PlaybackClip) -> Effects<AudioEffect> {
     clip_effects(
         clip,
+        // Звуку вырезать нечего.
+        None,
         Arc::new(|effect: &EffectInstance, at: &Moment<'_>| {
             effects::audio_effect(effect, at.local)
         }),
@@ -707,27 +730,31 @@ fn sound_effects(clip: &PlaybackClip) -> Effects<AudioEffect> {
 /// Включённые эффекты клипа, которые понимает `translate`.
 pub(super) fn clip_effects<E: SideBySide + Debug + Clone + 'static>(
     clip: &PlaybackClip,
+    footage: Option<Footage>,
     translate: Translate<E>,
 ) -> Effects<E> {
-    let start = Moment::start_of(clip);
+    let start = Moment::start_of(clip, footage.as_ref());
     let is_animated = clip.effects().instances().iter().any(|effect| {
         let animated = effect.keyframes().is_animated() || masks::is_moving(effect.masks());
         animated && effect.enabled() && translate(effect, &start).is_some()
     });
-    let effects = ClipEffects {
-        clip: clip.clone(),
-        translate,
-    };
-    if is_animated {
-        Effects::Animated(Arc::new(effects))
-    } else {
-        Effects::Constant(effects.at(&start))
-    }
+    let at_start = (!is_animated).then(|| translated(clip, &translate, &start));
+    at_start.map_or_else(
+        || {
+            Effects::Animated(Arc::new(ClipEffects {
+                clip: clip.clone(),
+                footage: footage.clone(),
+                translate: translate.clone(),
+            }))
+        },
+        Effects::Constant,
+    )
 }
 
 /// Эффекты клипа, ручки которых меняются со временем. Кривые считает модель.
 struct ClipEffects<E> {
     clip: PlaybackClip,
+    footage: Option<Footage>,
     translate: Translate<E>,
 }
 
@@ -737,17 +764,18 @@ impl<E> Debug for ClipEffects<E> {
     }
 }
 
-impl<E: SideBySide> ClipEffects<E> {
-    fn at(&self, moment: &Moment<'_>) -> Vec<E> {
-        working_effects(self.clip.effects(), |effect| {
-            (self.translate)(effect, moment)
-        })
-    }
+fn translated<E: SideBySide>(
+    clip: &PlaybackClip,
+    translate: &Translate<E>,
+    moment: &Moment<'_>,
+) -> Vec<E> {
+    working_effects(clip.effects(), |effect| translate(effect, moment))
 }
 
 impl<E: SideBySide> EffectSource<E> for ClipEffects<E> {
     fn effects_at(&self, at: MediaTime) -> Vec<E> {
-        self.at(&Moment::new(&self.clip, to_project_time(at)))
+        let moment = Moment::new(&self.clip, to_project_time(at), self.footage.as_ref());
+        translated(&self.clip, &self.translate, &moment)
     }
 }
 

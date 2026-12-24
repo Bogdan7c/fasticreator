@@ -18,6 +18,8 @@ const NAME_LENGTH: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheKind {
     CleanVoices,
+    /// Маски вырезанных предметов.
+    Cutouts,
     Covers,
     CameraMotion,
     /// Края кадров из соседних.
@@ -32,8 +34,9 @@ pub enum CacheKind {
 }
 
 impl CacheKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::CleanVoices,
+        Self::Cutouts,
         Self::Covers,
         Self::CameraMotion,
         Self::Edges,
@@ -47,6 +50,7 @@ impl CacheKind {
     pub(crate) const fn folder(self) -> &'static str {
         match self {
             Self::CleanVoices => "clean-voices",
+            Self::Cutouts => "cutouts",
             Self::Covers => "veils",
             Self::CameraMotion => "camera-motion",
             Self::Edges => "edges",
@@ -60,6 +64,7 @@ impl CacheKind {
     pub const fn label(self) -> &'static str {
         match self {
             Self::CleanVoices => "Clean voices",
+            Self::Cutouts => "Object masks",
             Self::Covers => "Objects in front of titles",
             Self::CameraMotion => "Camera motion",
             Self::Edges => "Filled edges",

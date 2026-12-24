@@ -19,6 +19,7 @@ pub use gain_curve::{GainCurve, GainPoint};
 pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
 };
+pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use text::{

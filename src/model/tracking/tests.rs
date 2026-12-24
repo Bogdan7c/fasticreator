@@ -170,6 +170,7 @@ fn a_mask_grows_and_turns_with_the_object() {
             .with(MaskParameter::Width, 100.0)
             .with(MaskParameter::Feather, 10.0),
         contour: Contour::default(),
+        object: None,
         presence: 1.0,
     };
     let carry = follow(|_| {});

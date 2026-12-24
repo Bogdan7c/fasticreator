@@ -1,12 +1,13 @@
 //! Маски клипа и его эффектов: правка документа и поиск маски по номеру.
-use super::{Clip, ClipOpError, ClipSights, EditOutcome, Project};
+use super::{Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, Project};
 use crate::model::{
     clip_style::ClipStyle,
     effects::EffectTarget,
     ids::{ClipId, MaskId},
     keyframe::KeyframeError,
     mask::{
-        Contour, ContourEdit, Mask, MaskOwner, MaskParameter, MaskSettings, MaskStack, MaskTemplate,
+        Contour, ContourEdit, Mask, MaskObject, MaskOwner, MaskParameter, MaskSettings, MaskShape,
+        MaskStack, MaskTemplate,
     },
     time::Time,
     tracking::Follow,
@@ -46,6 +47,11 @@ pub enum MaskEdit {
         follow: Option<Follow>,
         /// Момент проекта на экране: отпущенная маска остаётся там, где её видят.
         seen_at: Time,
+    },
+    /// Предмет показали иначе или попросили другой край.
+    Object {
+        mask: MaskId,
+        object: MaskObject,
     },
     /// Точка контура добавлена или убрана.
     Points {
@@ -108,6 +114,7 @@ impl Clip {
         new_id: MaskId,
         sights: &ClipSights,
     ) -> Result<(), ClipOpError> {
+        let has_file = matches!(self.content, ClipContent::Media(_));
         match edit {
             MaskEdit::Add { owner, template } => {
                 let stack = match owner {
@@ -118,7 +125,9 @@ impl Clip {
                         .ok_or(ClipOpError::EffectNotFound { effect })?
                         .masks_mut(),
                 };
-                if !template.is_complete() || !template.shape.fits(owner) {
+                // Вырезать можно только из файла.
+                let has_source = template.shape != MaskShape::Object || has_file;
+                if !template.is_complete() || !template.shape.fits(owner) || !has_source {
                     return Err(ClipOpError::MaskShapeRejected);
                 }
                 stack.add(new_id, template);
@@ -169,6 +178,11 @@ impl Clip {
                 }
                 mask.set_follow(follow);
             }
+            MaskEdit::Object { mask, object } => {
+                if !self.known_mask(mask)?.set_object(object) {
+                    return Err(ClipOpError::MaskShapeRejected);
+                }
+            }
             MaskEdit::Points { mask, edit } => {
                 if !self.known_mask(mask)?.edit_contour(edit) {
                     return Err(ClipOpError::MaskShapeRejected);
@@ -193,6 +207,7 @@ impl Clip {
             | MaskEdit::Values { mask, .. }
             | MaskEdit::Shape { mask, .. }
             | MaskEdit::Follow { mask, .. }
+            | MaskEdit::Object { mask, .. }
             | MaskEdit::Points { mask, .. } => *mask,
         };
         let mut masks = self.all_masks();

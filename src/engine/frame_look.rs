@@ -2,6 +2,7 @@
 //!
 //! Виды нужны приборам и сравнению. Документ о них не знает.
 use super::{
+    cutouts::Footage,
     effect_permits::EffectPermits,
     masks::{Moment, is_moving, masked_effect, masks_at},
     plan::track::PlaybackClip,
@@ -72,12 +73,14 @@ impl FrameLook {
     pub(super) fn effects(
         &self,
         clip: &PlaybackClip,
+        footage: Option<Footage>,
         permits: &EffectPermits,
     ) -> Effects<MaskedEffect> {
         let permits = permits.clone();
         match self {
             Self::Finished => clip_effects(
                 clip,
+                footage,
                 Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                     masked_effect(effect, at, &permits)
                 }),
@@ -87,6 +90,7 @@ impl FrameLook {
                 let removed: Vec<_> = own.map(|(_, effect)| *effect).collect();
                 clip_effects(
                     clip,
+                    footage,
                     Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                         let is_shown = !removed.contains(&effect.id());
                         is_shown
@@ -98,13 +102,15 @@ impl FrameLook {
             Self::Bare(clips) | Self::WithoutLayers(clips) if clips.contains(&clip.id()) => {
                 Effects::Constant(Vec::new())
             }
-            Self::Bare(_) | Self::WithoutLayers(_) => Self::Finished.effects(clip, &permits),
-            Self::Reach(places) => reach(clip, places, permits),
+            Self::Bare(_) | Self::WithoutLayers(_) => {
+                Self::Finished.effects(clip, footage, &permits)
+            }
+            Self::Reach(places) => reach(clip, footage, places, permits),
             Self::ToolInput(tool) if tool.layers_above.contains(&clip.id()) => {
                 Effects::Constant(Vec::new())
             }
-            Self::ToolInput(tool) if tool.clip == clip.id() => tool.effects(clip, permits),
-            Self::ToolInput(_) => Self::Finished.effects(clip, &permits),
+            Self::ToolInput(tool) if tool.clip == clip.id() => tool.effects(clip, footage, permits),
+            Self::ToolInput(_) => Self::Finished.effects(clip, footage, &permits),
         }
     }
 }
@@ -124,7 +130,12 @@ impl ToolInput {
         }
     }
 
-    fn effects(&self, clip: &PlaybackClip, permits: EffectPermits) -> Effects<MaskedEffect> {
+    fn effects(
+        &self,
+        clip: &PlaybackClip,
+        footage: Option<Footage>,
+        permits: EffectPermits,
+    ) -> Effects<MaskedEffect> {
         let stack = clip.effects();
         let instances = stack.instances();
         let place = instances.iter().position(|it| Some(it.id()) == self.effect);
@@ -135,6 +146,7 @@ impl ToolInput {
         let earlier = earlier_than(stack, place);
         clip_effects(
             clip,
+            footage,
             Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                 if let Some(own) = own.as_ref().filter(|own| own.id() == effect.id()) {
                     // Вся картинка, а не только место под маской: взяться можно и рядом с ней.
@@ -195,6 +207,7 @@ fn earlier_than(stack: &EffectStack, place: usize) -> Vec<EffectId> {
 /// Чужой клип чёрный: он закрывает то, что под ним. Чужой слой коррекции ничего не закрывает.
 fn reach(
     clip: &PlaybackClip,
+    footage: Option<Footage>,
     places: &[(ClipId, Option<EffectId>)],
     permits: EffectPermits,
 ) -> Effects<MaskedEffect> {
@@ -226,8 +239,10 @@ fn reach(
     let place = Reach {
         clip: clip.clone(),
         masks: masks.clone(),
+        footage: footage.clone(),
         before: clip_effects(
             clip,
+            footage.clone(),
             Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                 let is_earlier = earlier.contains(&effect.id());
                 is_earlier
@@ -247,6 +262,7 @@ fn reach(
 #[derive(Debug)]
 struct Reach {
     clip: PlaybackClip,
+    footage: Option<Footage>,
     masks: MaskStack,
     /// Что маски увидят под собой.
     before: Effects<MaskedEffect>,
@@ -254,7 +270,7 @@ struct Reach {
 
 impl EffectSource<MaskedEffect> for Reach {
     fn effects_at(&self, at: MediaTime) -> Vec<MaskedEffect> {
-        let moment = Moment::new(&self.clip, to_project_time(at));
+        let moment = Moment::new(&self.clip, to_project_time(at), self.footage.as_ref());
         let mut effects = self.before.at(at).into_owned();
         effects.push(MaskedEffect {
             effect: VideoEffect::Stencil(1.0),

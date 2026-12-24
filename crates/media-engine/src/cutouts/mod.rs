@@ -23,6 +23,7 @@ mod worker;
 
 pub(crate) use film::{Cover, OpenFilm};
 pub use making::MakingOrder;
+pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side};
 pub use worker::{CutoutMaker, CutoutProgress, make_now, missing};
 
 use crate::{error::Result, fingerprint::Fingerprint, timeline::Cutout};

@@ -1,16 +1,20 @@
 //! Где лежит то, что движок посчитал впрок: очищенный звук и накидки. Всё это кеш: его можно
 //! удалить, и он посчитается снова.
-use super::{cache_care::CacheKind, cache_folder::cache_folder, steady_making::ReadyPaths};
+use super::{
+    cache_care::CacheKind, cache_folder::cache_folder, cutouts::CutoutRecipe,
+    steady_making::ReadyPaths,
+};
 use media_engine::{
     proxies::{ProxyScale, ProxyShelf},
     steady::SteadyShelf,
-    timeline::{VeilShelf, VoiceShelf},
+    timeline::{CutoutShelf, VeilShelf, VoiceShelf},
 };
 #[cfg(test)]
 use std::path::Path;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 const VOICES_FOLDER: &str = CacheKind::CleanVoices.folder();
+const CUTOUTS_FOLDER: &str = CacheKind::Cutouts.folder();
 const VEILS_FOLDER: &str = CacheKind::Covers.folder();
 const STEADY_FOLDER: &str = CacheKind::CameraMotion.folder();
 const EDGES_FOLDER: &str = CacheKind::Edges.folder();
@@ -19,6 +23,9 @@ const EDGES_FOLDER: &str = CacheKind::Edges.folder();
 pub(crate) struct Shelves {
     pub(crate) voices: VoiceShelf,
     pub(crate) veils: VeilShelf,
+    pub(crate) cutouts: CutoutShelf,
+    /// Чем вырезать предметы.
+    pub(crate) recipe: Arc<CutoutRecipe>,
     /// Пути камеры без тряски, готовые к этой сборке монтажа. Сами они на диске не лежат: их
     /// быстро получают из замеров.
     pub(crate) steadied: ReadyPaths,
@@ -30,17 +37,21 @@ impl Shelves {
         Self {
             voices: VoiceShelf::new(cache_folder(VOICES_FOLDER)),
             veils: VeilShelf::new(cache_folder(VEILS_FOLDER)),
+            cutouts: CutoutShelf::new(cache_folder(CUTOUTS_FOLDER)),
+            recipe: Arc::default(),
             steadied: ReadyPaths::default(),
         }
     }
 
-    /// Обе полки в одной папке.
+    /// Все полки в одной папке.
     #[cfg(test)]
     pub(crate) fn within(folder: impl AsRef<Path>) -> Self {
         let folder = folder.as_ref();
         Self {
             voices: VoiceShelf::new(folder.join(VOICES_FOLDER)),
             veils: VeilShelf::new(folder.join(VEILS_FOLDER)),
+            cutouts: CutoutShelf::new(folder.join(CUTOUTS_FOLDER)),
+            recipe: Arc::default(),
             steadied: ReadyPaths::default(),
         }
     }

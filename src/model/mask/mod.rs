@@ -8,15 +8,18 @@
 //! | `parameter` | Числовые ручки: имена, пределы, значения |
 //! | `anchor` | Смена привязки без прыжка на экране |
 //! | `contour` | Точки контура и правка его формы |
+//! | `object` | Предмет, который показал человек |
 //! | `plane` | Перевод места между клипом и кадром |
 //! | `stack` | Список масок одного владельца |
 mod anchor;
 mod contour;
+mod object;
 mod parameter;
 mod plane;
 mod stack;
 
 pub use contour::{Contour, ContourPoint, MaskVector};
+pub use object::{ClueSide, MaskObject, ObjectClue, ObjectEdge};
 pub use parameter::{MaskParameter, MaskUnit, MaskValues, WHOLE_CIRCLE};
 pub use plane::MaskPlane;
 pub use stack::MaskStack;
@@ -33,6 +36,9 @@ use crate::model::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MaskShape {
+    /// Вырезанный предмет: где он на каждом кадре, находит сеть. Нужен файл, поэтому у титра и слоя такой
+    /// маски не бывает.
+    Object,
     Ellipse,
     Rectangle,
     /// Делит кадр прямой: видно половину над ней.
@@ -44,7 +50,8 @@ pub enum MaskShape {
 }
 
 impl MaskShape {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::Object,
         Self::Ellipse,
         Self::Rectangle,
         Self::Line,
@@ -61,7 +68,7 @@ impl MaskShape {
                 MaskParameter::PositionX | MaskParameter::PositionY | MaskParameter::Path
             ),
             Self::Color => parameter == MaskParameter::Hue,
-            Self::Ellipse | Self::Rectangle | Self::Line => false,
+            Self::Object | Self::Ellipse | Self::Rectangle | Self::Line => false,
         };
         let usual = MaskTemplate::centered(self, frame).values;
         (!is_chosen_by_hand).then(|| usual.get(parameter))
@@ -70,17 +77,18 @@ impl MaskShape {
     pub const fn fits(self, owner: MaskOwner) -> bool {
         match self {
             Self::Color => matches!(owner, MaskOwner::Effect(_)),
-            Self::Ellipse | Self::Rectangle | Self::Line | Self::Contour => true,
+            Self::Object | Self::Ellipse | Self::Rectangle | Self::Line | Self::Contour => true,
         }
     }
 
-    /// Стоит ли фигура в каком-то месте. Маска по цвету ищет своё по всему кадру.
+    /// Стоит ли фигура в каком-то месте. Маска по цвету ищет своё по всему кадру, а предмет стоит там, где он есть.
     pub const fn has_place(self) -> bool {
-        !matches!(self, Self::Color)
+        !matches!(self, Self::Color | Self::Object)
     }
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Object => "Object",
             Self::Ellipse => "Circle",
             Self::Rectangle => "Rectangle",
             Self::Line => "Line",
@@ -146,6 +154,8 @@ pub struct MaskTemplate {
     pub values: MaskValues,
     /// Пустой у всех фигур, кроме контура.
     pub contour: Contour,
+    /// Есть только у вырезанного предмета.
+    pub object: Option<MaskObject>,
 }
 
 impl MaskTemplate {
@@ -154,7 +164,11 @@ impl MaskTemplate {
         let half = (frame.0 * 0.5, frame.1 * 0.5);
         let size = match shape {
             MaskShape::Ellipse => (half.0.min(half.1), half.0.min(half.1)),
-            MaskShape::Rectangle | MaskShape::Line | MaskShape::Contour | MaskShape::Color => half,
+            MaskShape::Rectangle
+            | MaskShape::Line
+            | MaskShape::Contour
+            | MaskShape::Color
+            | MaskShape::Object => half,
         };
         Self {
             shape,
@@ -163,6 +177,7 @@ impl MaskTemplate {
                 .with(MaskParameter::Width, size.0)
                 .with(MaskParameter::Height, size.1),
             contour: Contour::default(),
+            object: None,
         }
     }
 
@@ -174,6 +189,7 @@ impl MaskTemplate {
             settings: MaskSettings::default(),
             values: values.into_iter().fold(MaskValues::default(), set),
             contour: Contour::default(),
+            object: None,
         }
     }
 
@@ -199,12 +215,29 @@ impl MaskTemplate {
                 .with(MaskParameter::PositionX, middle.x)
                 .with(MaskParameter::PositionY, middle.y),
             contour,
+            object: None,
         }
     }
 
-    /// Контур без точек ничего не ограничивает и на экране не виден: такую маску не добавить.
+    /// Предмет, который показал человек.
+    pub fn cut_out(object: MaskObject) -> Self {
+        Self {
+            shape: MaskShape::Object,
+            settings: MaskSettings::default(),
+            values: MaskValues::default(),
+            contour: Contour::default(),
+            object: Some(object),
+        }
+    }
+
+    /// Контур без точек и предмет, который не назвали, ничего не ограничивают: такую маску не добавить.
     pub fn is_complete(&self) -> bool {
-        self.shape != MaskShape::Contour || !self.contour.points().is_empty()
+        let is_named = self.object.as_ref().is_some_and(MaskObject::is_named);
+        match self.shape {
+            MaskShape::Contour => !self.contour.points().is_empty(),
+            MaskShape::Object => is_named,
+            MaskShape::Ellipse | MaskShape::Rectangle | MaskShape::Line | MaskShape::Color => true,
+        }
     }
 }
 
@@ -240,6 +273,7 @@ pub struct MaskLook {
     pub settings: MaskSettings,
     pub values: MaskValues,
     pub contour: Contour,
+    pub object: Option<MaskObject>,
     /// Насколько видна сама фигура, от нуля до единицы. Это не ручка «Mask strength»: с нулевой
     /// силой маска ничего не ограничивает, а без фигуры не показывает ничего.
     pub presence: f32,
@@ -259,6 +293,8 @@ pub struct Mask {
     poses: Vec<Contour>,
     /// Предмет, за которым маска едет.
     follow: Option<Follow>,
+    /// Предмет, который вырезан; только у фигуры [`MaskShape::Object`].
+    object: Option<MaskObject>,
 }
 
 impl Mask {
@@ -272,6 +308,7 @@ impl Mask {
             keyframes: MaskKeyframes::default(),
             poses: Vec::new(),
             follow: None,
+            object: template.object,
         }
     }
 
@@ -312,6 +349,19 @@ impl Mask {
 
     pub const fn follow(&self) -> Option<&Follow> {
         self.follow.as_ref()
+    }
+
+    pub const fn object(&self) -> Option<&MaskObject> {
+        self.object.as_ref()
+    }
+
+    /// Меняет предмет или его край. `false` — это маска другого вида или предмет не назван.
+    pub(crate) fn set_object(&mut self, object: MaskObject) -> bool {
+        let is_possible = self.shape == MaskShape::Object && object.is_named();
+        if is_possible {
+            self.object = Some(object);
+        }
+        is_possible
     }
 
     pub(crate) fn set_follow(&mut self, follow: Option<Follow>) {
@@ -395,6 +445,7 @@ impl Mask {
             settings: self.settings,
             values,
             contour: self.contour_at(at),
+            object: self.object.clone(),
             presence: 1.0,
         }
     }

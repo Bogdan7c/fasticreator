@@ -705,6 +705,77 @@ fn effect_layers_survive_round_trip() {
     assert_eq!(streams, [MediaKind::Video, MediaKind::Audio]);
 }
 
+/// Вырезанный предмет возвращается со всеми точками, а без единой точки — отказ.
+#[test]
+fn a_cut_out_object_survives_round_trip() {
+    use crate::model::{
+        mask::{ClueSide, MaskObject, MaskOwner, MaskTemplate, ObjectClue, ObjectEdge},
+        project::MaskEdit,
+    };
+    let clue = |x, side| ObjectClue { at: [x, 0.5], side };
+    let object = MaskObject {
+        shown_at: Time::try_from_secs_f64(1.25).unwrap(),
+        frame: Some([0.1, 0.2, 0.8, 0.9]),
+        clues: vec![clue(0.4, ClueSide::Object), clue(0.7, ClueSide::Extra)],
+        reading: Some(2),
+        edge: ObjectEdge::Hair,
+    };
+    let mut project = fixture_project(FixtureId::Demo);
+    let clips = project.tracks().iter().flat_map(|track| track.clips());
+    let is_footage = |clip: &&crate::model::project::Clip| {
+        clip.stream() == MediaKind::Video
+            && matches!(clip.content(), crate::model::project::ClipContent::Media(_))
+    };
+    let clip = clips.clone().find(is_footage).unwrap().id();
+    let title = clips
+        .clone()
+        .find(|clip| {
+            matches!(
+                clip.content(),
+                crate::model::project::ClipContent::Text { .. }
+            )
+        })
+        .map(|clip| clip.id());
+    let owner = MaskOwner::Clip;
+    let add = |object: MaskObject| MaskEdit::Add {
+        owner,
+        template: MaskTemplate::cut_out(object),
+    };
+    project.edit_clip_mask(clip, add(object.clone())).unwrap();
+    // Из титра вырезать нечего, и предмет обязан быть назван.
+    if let Some(title) = title {
+        assert!(project.edit_clip_mask(title, add(object.clone())).is_err());
+    }
+    let nameless = MaskObject {
+        frame: None,
+        clues: vec![clue(0.7, ClueSide::Extra)],
+        ..object.clone()
+    };
+    assert!(project.edit_clip_mask(clip, add(nameless)).is_err());
+    let mask = project.clip(clip).unwrap().masks().masks()[0].id();
+    let sharper = MaskObject {
+        edge: ObjectEdge::Hard,
+        ..object
+    };
+    let edit = MaskEdit::Object {
+        mask,
+        object: sharper.clone(),
+    };
+    project.edit_clip_mask(clip, edit).unwrap();
+    let bytes = encode(&project).unwrap();
+    let read = decode(&bytes).unwrap();
+    assert_eq!(read, project);
+    let known = &read.clip(clip).unwrap().masks().masks()[0];
+    assert_eq!(known.object(), Some(&sharper));
+    let text = String::from_utf8(bytes).unwrap();
+    let broken = text.replace("\"object\": {", "\"object_\": {");
+    assert_ne!(broken, text);
+    assert!(matches!(
+        decode(broken.as_bytes()),
+        Err(crate::project_file::LoadError::BrokenMask { .. })
+    ));
+}
+
 /// Маски и режимы возвращаются целиком, вместе с позами контура.
 #[test]
 fn masks_and_blend_modes_survive_round_trip() {

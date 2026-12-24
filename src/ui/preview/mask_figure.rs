@@ -115,8 +115,8 @@ impl MaskFigure<'_> {
                 self.value(MaskParameter::Width) / 2.0,
                 self.value(MaskParameter::Height) / 2.0,
             ),
-            // У маски по цвету места нет: в просмотре её правят щелчком по цвету.
-            MaskShape::Line | MaskShape::Color => MaskVector::ZERO,
+            // У маски по цвету и у предмета своего места нет: в просмотре их правят иначе.
+            MaskShape::Line | MaskShape::Color | MaskShape::Object => MaskVector::ZERO,
             MaskShape::Contour => {
                 let start = Bounds {
                     min: MaskVector::new(f32::MAX, f32::MAX),
@@ -203,7 +203,7 @@ impl MaskFigure<'_> {
                 }
             }
             MaskShape::Line => {}
-            MaskShape::Color => return handles,
+            MaskShape::Color | MaskShape::Object => return handles,
         }
         let rotate = if self.look.shape == MaskShape::Line {
             self.beyond(MaskVector::ZERO, MaskVector::new(1.0, 0.0), LINE_ARM)
@@ -282,7 +282,7 @@ impl MaskFigure<'_> {
                 })
                 .collect(),
             MaskShape::Rectangle => self.rounded_rectangle(half, by),
-            MaskShape::Color => Vec::new(),
+            MaskShape::Color | MaskShape::Object => Vec::new(),
             MaskShape::Contour => {
                 let sides = 0..self.look.contour.points().len();
                 sides.flat_map(|side| self.side_places(side)).collect()
@@ -340,7 +340,7 @@ impl MaskFigure<'_> {
                 }
                 contains(&outline, pointer).then_some(MaskHit::Grip(MaskGrip::Body))
             }
-            MaskShape::Color => None,
+            MaskShape::Color | MaskShape::Object => None,
             MaskShape::Line => {
                 let near = distance_to_segment(pointer, outline[0], outline[1]).0 <= EDGE_RADIUS;
                 near.then_some(MaskHit::Grip(MaskGrip::Body))

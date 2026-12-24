@@ -66,10 +66,9 @@ impl MaskParameter {
     pub const fn belongs_to(self, shape: MaskShape) -> bool {
         match self {
             Self::Feather | Self::Opacity => true,
-            // У маски по цвету нет ни места, ни края, который можно отодвинуть.
-            Self::PositionX | Self::PositionY | Self::Rotation | Self::Expansion => {
-                !matches!(shape, MaskShape::Color)
-            }
+            Self::PositionX | Self::PositionY | Self::Rotation => shape.has_place(),
+            // У маски по цвету нет края, который можно отодвинуть.
+            Self::Expansion => !matches!(shape, MaskShape::Color),
             Self::Width | Self::Height => {
                 matches!(shape, MaskShape::Ellipse | MaskShape::Rectangle)
             }

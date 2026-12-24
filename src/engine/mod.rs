@@ -5,6 +5,7 @@
 pub(crate) mod automation;
 pub(crate) mod cache_care;
 pub(crate) mod cache_folder;
+pub(crate) mod cutouts;
 pub(crate) mod effect_permits;
 mod effects;
 #[cfg(test)]

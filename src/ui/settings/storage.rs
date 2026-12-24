@@ -157,6 +157,7 @@ fn folder_buttons(
 fn color_of(kind: CacheKind, theme: &AppTheme) -> Color32 {
     match kind {
         CacheKind::CleanVoices => theme.text_primary,
+        CacheKind::Cutouts => theme.accent,
         CacheKind::Covers => theme.slider_fill,
         CacheKind::CameraMotion => theme.text_secondary,
         CacheKind::Edges => theme.switch_off,

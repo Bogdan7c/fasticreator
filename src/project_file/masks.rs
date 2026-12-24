@@ -8,9 +8,11 @@ use super::{
 use crate::model::{
     ids::MaskId,
     mask::{
-        Contour, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskOwner, MaskParameter,
-        MaskSettings, MaskShape, MaskStack, MaskTemplate, MaskValues, MaskVector,
+        ClueSide, Contour, ContourPoint, Mask, MaskAnchor, MaskObject, MaskOperation, MaskOwner,
+        MaskParameter, MaskSettings, MaskShape, MaskStack, MaskTemplate, MaskValues, MaskVector,
+        ObjectClue, ObjectEdge,
     },
+    time::Time,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -42,11 +44,41 @@ pub struct MaskFile {
     /// Предмет, за которым маска едет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowFile>,
+    /// Предмет, который вырезан.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<MaskObjectFile>,
+}
+
+/// Как человек показал предмет. Место — в долях сторон кадра файла.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MaskObjectFile {
+    /// Время исходника, как и у самого клипа.
+    pub shown_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f32; 2]>,
+    /// Точки того, чего в маске быть не должно.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<[f32; 2]>,
+    /// Какое из прочтений сети выбрано.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<u8>,
+    pub edge: ObjectEdgeFile,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectEdgeFile {
+    Hard,
+    Soft,
+    Hair,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MaskShapeFile {
+    Object,
     Ellipse,
     Rectangle,
     Line,
@@ -75,6 +107,7 @@ fn mask_file(mask: &Mask) -> MaskFile {
     MaskFile {
         id: mask.id().value(),
         shape: match mask.shape() {
+            MaskShape::Object => MaskShapeFile::Object,
             MaskShape::Ellipse => MaskShapeFile::Ellipse,
             MaskShape::Rectangle => MaskShapeFile::Rectangle,
             MaskShape::Line => MaskShapeFile::Line,
@@ -99,6 +132,49 @@ fn mask_file(mask: &Mask) -> MaskFile {
         animation: mask_animation_file(mask.keyframes()),
         poses: mask.poses().iter().map(contour_file).collect(),
         follow: mask.follow().map(follow_file),
+        object: mask.object().map(object_file),
+    }
+}
+
+fn object_file(object: &MaskObject) -> MaskObjectFile {
+    let points = |side| {
+        let own = object.clues.iter().filter(move |clue| clue.side == side);
+        own.map(|clue| clue.at).collect()
+    };
+    MaskObjectFile {
+        shown_at: object.shown_at.ticks(),
+        frame: object.frame,
+        points: points(ClueSide::Object),
+        extra: points(ClueSide::Extra),
+        reading: object.reading,
+        edge: match object.edge {
+            ObjectEdge::Hard => ObjectEdgeFile::Hard,
+            ObjectEdge::Soft => ObjectEdgeFile::Soft,
+            ObjectEdge::Hair => ObjectEdgeFile::Hair,
+        },
+    }
+}
+
+fn object_of(file: &MaskObjectFile) -> MaskObject {
+    let clues = |points: &[[f32; 2]], side| -> Vec<ObjectClue> {
+        let points = points.iter();
+        points.map(|at| ObjectClue { at: *at, side }).collect()
+    };
+    MaskObject {
+        shown_at: Time::from_ticks(file.shown_at),
+        frame: file.frame,
+        // Порядок точек на ответ сети не влияет.
+        clues: [
+            clues(&file.points, ClueSide::Object),
+            clues(&file.extra, ClueSide::Extra),
+        ]
+        .concat(),
+        reading: file.reading,
+        edge: match file.edge {
+            ObjectEdgeFile::Hard => ObjectEdge::Hard,
+            ObjectEdgeFile::Soft => ObjectEdge::Soft,
+            ObjectEdgeFile::Hair => ObjectEdge::Hair,
+        },
     }
 }
 
@@ -128,6 +204,7 @@ pub(super) fn masks_of(files: &[MaskFile], owner: MaskOwner) -> Result<MaskStack
 
 fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
     let shape = match file.shape {
+        MaskShapeFile::Object => MaskShape::Object,
         MaskShapeFile::Ellipse => MaskShape::Ellipse,
         MaskShapeFile::Rectangle => MaskShape::Rectangle,
         MaskShapeFile::Line => MaskShape::Line,
@@ -144,9 +221,11 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
     }
     let contour = match shape {
         MaskShape::Contour => contour_of(&file.contour).ok_or_else(broken)?,
-        MaskShape::Ellipse | MaskShape::Rectangle | MaskShape::Line | MaskShape::Color => {
-            Contour::default()
-        }
+        MaskShape::Object
+        | MaskShape::Ellipse
+        | MaskShape::Rectangle
+        | MaskShape::Line
+        | MaskShape::Color => Contour::default(),
     };
     let poses: Option<Vec<_>> = file.poses.iter().map(contour_of).collect();
     let template = MaskTemplate {
@@ -167,7 +246,11 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
         },
         values,
         contour,
+        object: file.object.as_ref().map(object_of),
     };
+    if shape == MaskShape::Object && !template.is_complete() {
+        return Err(broken());
+    }
     let mut mask = Mask::restored(
         MaskId::from_value(file.id),
         template,
