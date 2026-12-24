@@ -136,8 +136,21 @@ pub(super) struct Placement {
 
 impl Placement {
     /// `None` — после кадрирования или масштаба не осталось ни одного пикселя.
+    #[cfg(test)]
     pub(super) fn new(
         source: (f64, f64),
+        style: &VisualStyle,
+        project: PixelSize,
+        output: PixelSize,
+    ) -> Option<Self> {
+        Self::of_sharper(source, 1.0, style, project, output)
+    }
+
+    /// Место картинки размером `source`, в которой точек по каждой стороне в `sharpness` раз больше: у материала с
+    /// прибавленными деталями размер на холсте прежний, а приближать его можно дальше.
+    pub(super) fn of_sharper(
+        source: (f64, f64),
+        sharpness: f64,
         style: &VisualStyle,
         project: PixelSize,
         output: PixelSize,
@@ -158,10 +171,10 @@ impl Placement {
         if visible[2] <= visible[0] || visible[3] <= visible[1] || size.0 <= 0.0 || size.1 <= 0.0 {
             return None;
         }
-        // Проявлять крупнее исходника бессмысленно: деталей не прибавится.
+        // Проявлять крупнее, чем есть точек, бессмысленно: деталей не прибавится.
         let on_screen = f64::from(output.width) / project.0;
         let ratio = (largest_growth(style, project) * fit * on_screen)
-            .min(1.0)
+            .min(sharpness.max(1.0))
             .min(MAX_SIDE / source.0.max(source.1));
         let picture_size = PixelSize {
             width: (source.0 * ratio).round().max(1.0) as u32,
@@ -318,6 +331,24 @@ mod tests {
         assert_eq!(wide.picture_size, PROJECT);
         let tall = Placement::new((1080.0, 1920.0), &style, PROJECT, PROJECT).unwrap();
         close(canvas_point(&tall, 0.0, 0.0), (-0.316_406, 1.0));
+    }
+
+    /// Приближённый клип с прибавленными деталями проявляют крупнее: иначе они пропали бы.
+    #[test]
+    fn a_sharper_picture_is_drawn_larger_only_when_it_is_close() {
+        let near = VisualStyle {
+            scale_x: 2.0,
+            scale_y: 2.0,
+            ..VisualStyle::default()
+        };
+        let size = (1920.0, 1080.0);
+        let width = |sharpness, style: &VisualStyle| {
+            let placement = Placement::of_sharper(size, sharpness, style, PROJECT, PROJECT);
+            placement.unwrap().picture_size.width
+        };
+        assert_eq!(width(1.0, &near), 1920);
+        assert_eq!(width(2.0, &near), 3840);
+        assert_eq!(width(2.0, &VisualStyle::default()), PROJECT.width);
     }
 
     #[test]

@@ -69,7 +69,7 @@ fn shown_by(source: MediaSegment, length: f64) -> Timeline {
 
 fn cleaned(file: PathBuf, start: f64, percent: u8, shelf: &CleanShelf) -> MediaSegment {
     let mut source = segment(file, start);
-    source.noise = Some(NoiseCleaning {
+    source.retouch.noise = Some(NoiseCleaning {
         shelf: shelf.clone(),
         percent,
     });
@@ -80,7 +80,7 @@ fn cleaned(file: PathBuf, start: f64, percent: u8, shelf: &CleanShelf) -> MediaS
 fn make_all(shelf: &CleanShelf, timeline: &Timeline) -> usize {
     let needs = timeline.footage_to_clean(range(0.0, 10.0));
     let mut count = 0;
-    while let Some(part) = shelf.lacking(&needs, MediaTime::ZERO, |_| false) {
+    while let Some(part) = shelf.lacking(&needs, MediaTime::ZERO, |_| true) {
         let cancel = AtomicBool::new(false);
         let mut shares = Vec::new();
         clean_part(&gpu(), shelf, &part, &plain_film, &cancel, &mut |share| {
@@ -167,9 +167,9 @@ fn a_trimmed_or_slowed_clip_reuses_what_is_clean() {
     };
     source.frames = FrameFill::Smooth(smooth.clone());
     let need = &both.frames_to_smooth(range(0.0, 5.0))[0];
-    assert_eq!(need.clean.unwrap().percent, 80);
+    assert_eq!(need.retouch.clean.unwrap().percent, 80);
     let part = smooth.lacking(std::slice::from_ref(need), MediaTime::ZERO, |_| true);
-    assert_eq!(part.unwrap().clean, need.clean);
+    assert_eq!(part.unwrap().retouch, need.retouch);
 }
 
 /// Отменённая работа не оставляет ни куска, ни мусора.

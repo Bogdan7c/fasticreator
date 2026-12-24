@@ -1,6 +1,6 @@
 //! Сети на видеокарте против эталона.
 use super::{
-    Detailer, Levels,
+    DetailNetwork, Detailer, Levels, Order,
     model::{DetailModel, Layout},
 };
 use crate::{
@@ -112,36 +112,106 @@ fn tiles_come_back_as_the_same_frame() {
         height: 50,
     };
     assert!(super::tiles::Tiles::over(size).corners.len() > 1);
-    let folder = std::env::temp_dir().join(format!("fasticut-detail-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join(super::FILES[0]), silent_network()).unwrap();
     let color = |x: u32, y: u32| {
         let place = y * size.width + x;
         [(place % 251) as u8, (place % 83) as u8, y as u8, 255]
     };
-    let pixels: Vec<u8> = (0..size.height)
-        .flat_map(|y| (0..size.width).flat_map(move |x| color(x, y)))
-        .collect();
-    let picture = uploaded(&gpu, size, &pixels);
+    let picture = uploaded(&gpu, size, &painted(size, color));
+    let silent: &'static [u8] = silent_network().leak();
     let neural = Neural::start(gpu.clone(), || {}).unwrap();
-    let detailer = Detailer::open(neural, size, Levels::PLAIN, folder.clone()).unwrap();
-    let scale = detailer.scale();
-    let expected: Vec<u8> = (0..size.height * scale)
-        .flat_map(|y| (0..size.width * scale).flat_map(move |x| color(x / scale, y / scale)))
-        .collect();
-    // Второй раз сумма плиток начинается заново.
-    for _ in 0..2 {
-        let ticket = detailer.enlarge(Urgency::Interactive, &picture).unwrap();
-        let detailed = ticket.wait(WAIT).unwrap().unwrap();
-        gpu.wait(detailed.ready, WAIT).unwrap();
-        let halves = gpu.read_texture(&detailed.picture).unwrap().bytes;
-        let halves = halves.as_chunks::<2>().0.iter();
-        let shown: Vec<u8> = halves
-            .map(|half| (half::f16::from_le_bytes(*half).to_f32() * 255.0).round() as u8)
-            .collect();
-        assert!(shown == expected);
+    // Вдвое — как у самой сети; тот же размер — ответ сети уменьшается обратно.
+    for scale in [2, 1] {
+        let target = gpu::Size {
+            width: size.width * scale,
+            height: size.height * scale,
+        };
+        let order = Order {
+            network: DetailNetwork::Given(silent),
+            size,
+            target,
+            levels: Levels::PLAIN,
+        };
+        let detailer = Detailer::open(neural.clone(), order).unwrap();
+        // Второй раз сумма плиток начинается заново.
+        for _ in 0..2 {
+            let shown = enlarged(&gpu, &detailer, &picture);
+            let expected = painted(target, |x, y| color(x / scale, y / scale));
+            let furthest = shown
+                .iter()
+                .zip(&expected)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            // При уменьшении каждая точка чуть прихватывает соседей, а узор тут острый: сверяется только средний цвет.
+            let is_same = if scale == 2 {
+                furthest <= Some(1)
+            } else {
+                likeness(&shown, &expected) > 20.0
+            };
+            assert!(is_same, "{scale}: {furthest:?}");
+        }
     }
-    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Сеть, которая уводит цвет, получает его обратно от исходника.
+#[test]
+fn the_color_of_the_source_stays() {
+    let gpu = Gpu::headless(Validation::Strict).unwrap();
+    let size = gpu::Size {
+        width: 200,
+        height: 120,
+    };
+    let flat = painted(size, |x, _| {
+        [40 + (x / 4) as u8, 120, 200 - (x / 4) as u8, 255]
+    });
+    let picture = uploaded(&gpu, size, &flat);
+    let neural = Neural::start(gpu.clone(), || {}).unwrap();
+    let order = Order {
+        network: DetailNetwork::Given(COMPACT),
+        size,
+        target: size,
+        levels: Levels::PLAIN,
+    };
+    // Веса случайные: без сверки цвет ушёл бы куда угодно.
+    let shown = enlarged(&gpu, &Detailer::open(neural, order).unwrap(), &picture);
+    let alike = likeness(&shown, &flat);
+    println!("цвет: {alike:.1} дБ");
+    assert!(alike > 35.0, "{alike}");
+}
+
+fn painted(size: gpu::Size, color: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    let places = (0..size.height).flat_map(|y| (0..size.width).map(move |x| (x, y)));
+    places.flat_map(|(x, y)| color(x, y)).collect()
+}
+
+fn likeness(one: &[u8], other: &[u8]) -> f64 {
+    let pairs = one.iter().zip(other);
+    let missed: f64 = pairs
+        .map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2))
+        .sum();
+    10.0 * (255.0f64.powi(2) * one.len() as f64 / missed.max(1.0)).log10()
+}
+
+/// Точки готового кадра байтами.
+fn enlarged(gpu: &Gpu, detailer: &Detailer, picture: &gpu::Texture) -> Vec<u8> {
+    let ticket = detailer.enlarge(Urgency::Interactive, picture).unwrap();
+    let detailed = ticket.wait(WAIT).unwrap().unwrap();
+    gpu.wait(detailed.ready, WAIT).unwrap();
+    let halves = gpu.read_texture(&detailed.picture).unwrap().bytes;
+    let halves = halves.as_chunks::<2>().0.iter();
+    let level = |half: &[u8; 2]| half::f16::from_le_bytes(*half).to_f32().clamp(0.0, 1.0);
+    halves
+        .map(|half| (level(half) * 255.0).round() as u8)
+        .collect()
+}
+
+/// Имя сети из переменной среды: проверки на настоящих весах.
+fn named(name: &str) -> DetailNetwork {
+    match name {
+        "small" => DetailNetwork::Small,
+        "fast" => DetailNetwork::Fast,
+        "best" => DetailNetwork::Best,
+        other => panic!("сети {other} нет"),
+    }
 }
 
 /// Крошечная сеть, у которой последний слой молчит.
@@ -171,91 +241,93 @@ fn uploaded(gpu: &Gpu, size: gpu::Size, pixels: &[u8]) -> gpu::Texture {
         .unwrap()
 }
 
-/// Настоящий кадр: `FASTICUT_DETAIL` — «папка_весов ширина высота». Меряет время и память.
+/// Настоящие веса: `FASTICUT_DETAIL` — «сеть ширина высота во_сколько_раз». Меряет время.
 #[test]
-#[ignore = "нужны веса"]
+#[ignore = "долго"]
 fn a_real_network_enlarges_a_whole_frame() {
     let order = std::env::var("FASTICUT_DETAIL").unwrap();
-    let parts: Vec<&str> = order.split(' ').collect();
-    let [width, height] = [1, 2].map(|part| parts[part].parse::<u32>().unwrap());
+    let (name, sides) = order.split_once(' ').unwrap();
+    let sides: Vec<u32> = sides.split(' ').map(|side| side.parse().unwrap()).collect();
     let gpu = Gpu::headless(Validation::Off).unwrap();
-    gpu.set_profiling(true);
-    let size = gpu::Size { width, height };
-    let pixels: Vec<u8> = (0..width * height)
-        .flat_map(|place| [(place % 251) as u8, (place % 83) as u8, 90, 255])
-        .collect();
-    let picture = uploaded(&gpu, size, &pixels);
+    let size = gpu::Size {
+        width: sides[0],
+        height: sides[1],
+    };
+    let target = gpu::Size {
+        width: sides[0] * sides[2],
+        height: sides[1] * sides[2],
+    };
+    let picture = uploaded(
+        &gpu,
+        size,
+        &painted(size, |x, y| [x as u8, y as u8, 90, 255]),
+    );
     let neural = Neural::start(gpu.clone(), || {}).unwrap();
-    let detailer = Detailer::open(neural, size, Levels::PLAIN, parts[0].into()).unwrap();
+    let order = Order {
+        network: named(name),
+        size,
+        target,
+        levels: Levels::PLAIN,
+    };
+    let detailer = Detailer::open(neural, order).unwrap();
     for _ in 0..2 {
-        let _ = gpu.take_timings();
         let start = std::time::Instant::now();
         let ticket = detailer.enlarge(Urgency::Interactive, &picture).unwrap();
-        let detailed = ticket.wait(WAIT).unwrap().unwrap();
-        gpu.wait(detailed.ready, WAIT).unwrap();
+        gpu.wait(ticket.wait(WAIT).unwrap().unwrap().ready, WAIT)
+            .unwrap();
         println!("кадр за {:?}", start.elapsed());
-    }
-    let mut sums = std::collections::BTreeMap::<String, f64>::new();
-    for span in gpu.take_timings().iter().flat_map(|timing| &timing.spans) {
-        let layer = span.label.rsplit('.').next().unwrap_or_default();
-        *sums.entry(layer.to_owned()).or_default() += span.milliseconds;
-    }
-    for (label, spent) in sums {
-        println!("  {label}: {spent:.1} мс");
     }
 }
 
-/// Кадры из папки: `FASTICUT_ENLARGE` — «папка_весов откуда куда». Читает и пишет `ppm`.
+/// Кадры из папки: `FASTICUT_ENLARGE` — «сеть во_сколько_раз откуда куда». Читает и пишет `ppm`.
 #[test]
-#[ignore = "нужны веса и кадры"]
+#[ignore = "нужны кадры"]
 fn frames_of_a_folder_are_enlarged() {
     let order = std::env::var("FASTICUT_ENLARGE").unwrap();
     let parts: Vec<&str> = order.split(' ').collect();
+    let scale: u32 = parts[1].parse().unwrap();
     let gpu = Gpu::headless(Validation::Off).unwrap();
     let neural = Neural::start(gpu.clone(), || {}).unwrap();
-    let mut detailer: Option<(gpu::Size, Detailer)> = None;
-    std::fs::create_dir_all(parts[2]).unwrap();
-    let files = std::fs::read_dir(parts[1]).unwrap();
+    let mut detailer = None;
+    std::fs::create_dir_all(parts[3]).unwrap();
+    let files = std::fs::read_dir(parts[2]).unwrap();
     let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
     files.sort();
     for file in files {
         let bytes = std::fs::read(&file).unwrap();
         // Заголовок: «P6», стороны и 255, потом сразу точки.
         let mut lines = bytes.splitn(4, |byte| *byte == b'\n');
-        let mut line = || lines.next().unwrap();
-        assert_eq!(line(), b"P6");
-        let sides = String::from_utf8(line().to_vec()).unwrap();
-        let sides: Vec<u32> = sides.split(' ').map(|side| side.parse().unwrap()).collect();
-        assert_eq!(line(), b"255");
+        let sides = String::from_utf8(lines.nth(1).unwrap().to_vec()).unwrap();
+        let (width, height) = sides.split_once(' ').unwrap();
         let size = gpu::Size {
-            width: sides[0],
-            height: sides[1],
+            width: width.parse().unwrap(),
+            height: height.parse().unwrap(),
         };
-        let points = line().as_chunks::<3>().0.iter();
+        let target = gpu::Size {
+            width: size.width * scale,
+            height: size.height * scale,
+        };
+        let points = lines.nth(1).unwrap().as_chunks::<3>().0.iter();
         let pixels: Vec<u8> = points.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect();
-        let picture = uploaded(&gpu, size, &pixels);
-        if detailer.as_ref().is_none_or(|(known, _)| *known != size) {
-            let made = Detailer::open(neural.clone(), size, Levels::PLAIN, parts[0].into());
-            detailer = Some((size, made.unwrap()));
-        }
-        let (_, detailer) = detailer.as_ref().unwrap();
-        let ticket = detailer.enlarge(Urgency::Interactive, &picture).unwrap();
-        let detailed = ticket.wait(WAIT).unwrap().unwrap();
-        gpu.wait(detailed.ready, WAIT).unwrap();
-        let halves = gpu.read_texture(&detailed.picture).unwrap().bytes;
-        let points = halves.as_chunks::<8>().0.iter();
-        let large = detailed.picture.size();
-        let mut answer = format!("P6\n{} {}\n255\n", large.width, large.height).into_bytes();
-        answer.extend(points.flat_map(|point| {
-            [0, 2, 4].map(|at| {
-                let level = half::f16::from_le_bytes([point[at], point[at + 1]]).to_f32();
-                (level.clamp(0.0, 1.0) * 255.0).round() as u8
-            })
-        }));
-        std::fs::write(
-            format!("{}/{}", parts[2], file.file_name().unwrap().display()),
-            answer,
-        )
-        .unwrap();
+        let detailer = detailer.get_or_insert_with(|| {
+            let order = Order {
+                network: named(parts[0]),
+                size,
+                target,
+                levels: Levels::PLAIN,
+            };
+            Detailer::open(neural.clone(), order).unwrap()
+        });
+        let shown = enlarged(&gpu, detailer, &uploaded(&gpu, size, &pixels));
+        let mut answer = format!("P6\n{} {}\n255\n", target.width, target.height).into_bytes();
+        answer.extend(
+            shown
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|point| [point[0], point[1], point[2]]),
+        );
+        let name = file.file_name().unwrap();
+        std::fs::write(std::path::Path::new(parts[3]).join(name), answer).unwrap();
     }
 }

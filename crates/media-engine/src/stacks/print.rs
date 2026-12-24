@@ -13,6 +13,7 @@ use crate::{
     render::{active_transition, wanted_by},
     steady::SteadyFrame,
     time::{MediaRange, MediaTime},
+    timeline::Retouch,
     timeline::{
         Cutout, Effects, Mask, MaskedEffect, Material, MediaSegment, TextContent, TextCount,
         Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
@@ -170,7 +171,7 @@ impl Printer {
             pitch: _,
             frames,
             profile,
-            noise: _,
+            retouch: _,
         } = segment;
         note(mark, &(segment.source_time(passed), profile));
         if frames.looks_around() {
@@ -181,13 +182,14 @@ impl Printer {
             Material::File(path) => {
                 let file = self.file(path);
                 mark.add(&file.to_le_bytes());
-                if let Some(noise) = segment.cleaning() {
-                    // Пока чистый материал не готов, в кадре оригинал.
+                let retouch = segment.retouched();
+                if retouch != Retouch::default() {
+                    // Пока улучшенный материал не готов, в кадре прежний.
                     let next = passed.saturating_add(self.frame);
                     let [one, other] = [passed, next].map(|at| segment.source_time(at));
                     let used = MediaRange::new(one.min(other), one.max(other));
-                    let is_ready = noise.is_ready(path, used);
-                    note(mark, &("noise", noise.mark(), is_ready));
+                    let is_ready = retouch.is_ready(path, used);
+                    note(mark, &("retouch", retouch.mark(), is_ready));
                     self.is_waiting |= !is_ready;
                 }
             }
@@ -220,7 +222,7 @@ impl Printer {
             return;
         };
         if let Some((shelf, wanted)) = wanted_by(clip, segment, passed, self.frame) {
-            let is_ready = shelf.has(file, segment.clean_mark(), wanted);
+            let is_ready = shelf.has(file, segment.retouched().mark(), wanted);
             note(mark, &("smooth", wanted, is_ready));
             self.is_waiting |= !is_ready;
         }

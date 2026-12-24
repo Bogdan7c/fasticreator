@@ -9,12 +9,16 @@ use super::{
     *,
 };
 use crate::{
+    copies::CopyShelf,
+    denoise::NoiseLook,
+    detail::DetailLook,
     films::tests as films,
     render::{FrameRenderer, OriginalFrame, PACKING, RenderPace},
     test_support::*,
     timeline::{
         FrameFill, MediaSegment, PixelSize, PlaybackSpeed, Timeline, VisualContent, VisualStyle,
     },
+    timeline::{Retouch, RetouchShelves},
 };
 use neural::Neural;
 use std::{path::Path, sync::atomic::AtomicBool};
@@ -81,11 +85,6 @@ fn shown_by(source: MediaSegment) -> Timeline {
     timeline
 }
 
-/// Полка чистого материала, на которой ничего нет.
-fn no_clean() -> crate::denoise::CleanShelf {
-    crate::denoise::CleanShelf::open("/nonexistent".into(), crate::denoise::NoiseLook::default())
-}
-
 /// Рисует всё, чего не хватает монтажу, и говорит, сколько кусков понадобилось.
 fn make_all(shelf: &SmoothShelf, timeline: &Timeline) -> usize {
     let gpu = gpu();
@@ -97,7 +96,13 @@ fn make_all(shelf: &SmoothShelf, timeline: &Timeline) -> usize {
         paint_part(
             &gpu,
             &neural,
-            (shelf, &no_clean()),
+            (
+                shelf,
+                RetouchShelves {
+                    clean: &CopyShelf::open("/nonexistent".into(), NoiseLook::default()),
+                    detail: &CopyShelf::open("/nonexistent".into(), DetailLook::default()),
+                },
+            ),
             &part,
             &films::plain_film,
             &cancel,
@@ -223,7 +228,7 @@ fn nothing_is_drawn_across_a_cut() {
     let look = SmoothLook::default();
     let is_real = |look: SmoothLook, frame: f64| {
         let at = seconds(frame / 30.0);
-        let mut strip = Strip::open(&gpu(), &file, None, look, at, 3840).unwrap();
+        let mut strip = Strip::open(&gpu(), &file, Retouch::default(), look, at, 3840).unwrap();
         match strip.spot(at, 1, 0.0).unwrap() {
             Spot::Real(from, _) => Some((from.as_secs_f64() * 30.0).round() as u32),
             Spot::Between(..) => None,
@@ -252,7 +257,7 @@ fn repeated_frames_are_skipped_but_a_real_stop_stays() {
     let file = gliding("glide-twice.nut", 30, &place);
     let share_at = |look: SmoothLook, frame: f64| {
         let at = seconds(frame / 30.0);
-        let mut strip = Strip::open(&gpu(), &file, None, look, at, 3840).unwrap();
+        let mut strip = Strip::open(&gpu(), &file, Retouch::default(), look, at, 3840).unwrap();
         match strip.spot(at, 1, 0.0).unwrap() {
             Spot::Real(from, _) => Err((from.as_secs_f64() * 30.0).round() as u32),
             Spot::Between(_, share) => Ok((share * 100.0).round() as u32),
@@ -420,7 +425,7 @@ fn cuts_and_repeats_of_a_real_file() {
     let mut strip = Strip::open(
         &gpu(),
         file,
-        None,
+        Retouch::default(),
         SmoothLook::default(),
         MediaTime::ZERO,
         1920,

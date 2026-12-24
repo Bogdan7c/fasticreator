@@ -11,6 +11,7 @@ pub mod copies;
 pub mod cutouts;
 mod decode;
 pub mod denoise;
+pub mod detail;
 pub mod effect_cost;
 pub mod error;
 pub mod export;

@@ -1,34 +1,67 @@
-//! Чистит кусок файла и пишет его в ролик.
+//! Пишет копию куска файла, успокоенную по соседним кадрам. Чистый материал — это сам файл, успокоенный так; а детали
+//! сначала дорисовывает сеть, и дрожь между её кадрами убирают тем же способом.
 //!
 //! ВНИМАНИЕ: только в отдельном свежем процессе, один кусок на процесс: здесь работает кодер видеокарты, см.
 //! [`crate::films`].
 use super::{
-    CleanPart, CleanShelf,
+    CleanPart, CleanShelf, NoiseLook,
     cleaner::{Cleaner, Seen},
     curve::NoiseCurve,
 };
 use crate::{
-    copies::{About, FILM, Unfinished},
+    copies::{About, CopyLook, CopyPart, CopyShelf, FILM, Unfinished},
     error::{EngineError, Result},
     films::{Film, FilmRecipe, FilmWriter, OpenFilm},
     render::{FootageFrame, FrameRenderer, OriginalFrame, RenderPace, fitted},
-    time::MediaTime,
+    time::{MediaRange, MediaTime},
     timeline::PixelSize,
 };
-use gpu::{Buffer, Gpu};
+use gpu::{Buffer, Gpu, Texture};
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 /// Крупнее этого готовые кадры не бывают: дальше кодеры видеокарт отказываются.
-const LONGEST_SIDE: u32 = 3840;
+pub(crate) const LONGEST_SIDE: u32 = 3840;
 /// Частота кадров, если в куске кадр всего один.
 const USUAL_RATE: f64 = 30.0;
 /// Через столько кадров шум меряют заново: в помещении и на улице он разный.
 const MEASURED_EVERY: usize = 8;
 /// Насколько новый замер меняет прежний. Сила чистки обязана меняться плавно, иначе зерно мигает.
 const NEWS: f32 = 0.35;
+
+/// Как из кадра файла получается картинка копии.
+pub(crate) trait Developer {
+    /// Размер готовых кадров. `original` — размер кадра в файле.
+    fn size(&self, original: PixelSize) -> PixelSize;
+
+    /// Картинка кадра с числами, уложенными для копии. `renderer` читает файл.
+    fn develop(
+        &mut self,
+        renderer: &mut FrameRenderer,
+        frame: &FootageFrame,
+        size: PixelSize,
+    ) -> Result<Texture>;
+}
+
+/// Кадр как снят.
+struct AsFilmed;
+
+impl Developer for AsFilmed {
+    fn size(&self, original: PixelSize) -> PixelSize {
+        fitted(original, LONGEST_SIDE)
+    }
+
+    fn develop(
+        &mut self,
+        renderer: &mut FrameRenderer,
+        frame: &FootageFrame,
+        size: PixelSize,
+    ) -> Result<Texture> {
+        renderer.packed_picture(frame, size)
+    }
+}
 
 /// Чистит кусок файла и кладёт его на полку.
 pub fn make_clean(
@@ -55,6 +88,27 @@ pub(super) fn clean_part(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<()> {
+    let reach = part.look.limited().neighbours;
+    print_part(
+        gpu,
+        (shelf, part),
+        (&mut AsFilmed, reach),
+        open,
+        cancel,
+        progress,
+    )
+}
+
+/// Пишет кусок копии и кладёт его на полку. `reach` — по скольким соседям с каждой стороны успокаивать картинку, ноль
+/// — не успокаивать.
+pub(crate) fn print_part<L: CopyLook>(
+    gpu: &Gpu,
+    (shelf, part): (&CopyShelf<L>, &CopyPart<L>),
+    (developer, reach): (&mut dyn Developer, u32),
+    open: OpenFilm<'_>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<()> {
     if shelf.has(part) {
         return Ok(());
     }
@@ -64,7 +118,7 @@ pub(super) fn clean_part(
     let unfinished = Unfinished::beside(target)?;
     let span = part.span();
     // Читатель открыт раньше кодера и закрывается последним: иначе видеоблок виснет.
-    let mut ribbon = Ribbon::open(gpu, part)?;
+    let mut ribbon = Ribbon::open(gpu, &part.source, span, developer, reach)?;
     let film = unfinished.path().join(FILM);
     let mut writer = open(&film, ribbon.size, ribbon.rate())?;
     let mut noise = None;
@@ -117,7 +171,8 @@ struct Shot {
 struct Ribbon<'a> {
     gpu: &'a Gpu,
     renderer: FrameRenderer,
-    part: &'a CleanPart,
+    source: &'a Path,
+    developer: &'a mut dyn Developer,
     size: PixelSize,
     original: OriginalFrame,
     cleaner: Cleaner,
@@ -129,40 +184,48 @@ struct Ribbon<'a> {
 }
 
 impl<'a> Ribbon<'a> {
-    fn open(gpu: &'a Gpu, part: &'a CleanPart) -> Result<Self> {
-        let start = part.span().start;
+    fn open(
+        gpu: &'a Gpu,
+        source: &'a Path,
+        span: MediaRange,
+        developer: &'a mut dyn Developer,
+        reach: u32,
+    ) -> Result<Self> {
+        let start = span.start;
         let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
         // Кадр, который виден в начале куска, мог начаться раньше.
-        let first = renderer.footage_frame(&part.source, start)?;
+        let first = renderer.footage_frame(source, start)?;
         let Some(original) = first.original else {
             return Err(EngineError::InvalidRequest(
                 "у файла есть прозрачность, а чистый материал её не хранит".into(),
             ));
         };
-        let reach = part.look.limited().neighbours as usize;
         // Соседи нужны и до начала куска, а читается файл только вперёд.
         let own = first.from;
         let length = first.until.map_or(0, |until| until.ticks() - own.ticks());
-        let before = own.ticks() - length * reach as i64;
+        let before = own.ticks() - length * i64::from(reach);
         let before = MediaTime::from_ticks(before.max(0));
         let mut frame = if before < own {
-            renderer.footage_frame(&part.source, before)?
+            renderer.footage_frame(source, before)?
         } else {
             first
         };
-        let size = fitted(original.size(), LONGEST_SIDE);
-        let cleaner = Cleaner::new(gpu, size, part.look)?;
+        let size = developer.size(original.size());
+        // Без соседей чистить нечем, и картинка пройдёт как есть.
+        let look = NoiseLook { neighbours: reach };
+        let cleaner = Cleaner::new(gpu, size, look.limited())?;
         let mut ribbon = Self {
             gpu,
             renderer,
-            part,
+            source,
+            developer,
             size,
             original,
             cleaner,
             seen: Vec::new(),
             shots: Vec::new(),
             own: 0,
-            reach,
+            reach: reach as usize,
             has_ended: false,
         };
         // До самого кадра, с которого начинается кусок.
@@ -172,7 +235,7 @@ impl<'a> Ribbon<'a> {
             let Some(next) = next.filter(|_| from < own) else {
                 break;
             };
-            frame = ribbon.renderer.footage_frame(&part.source, next)?;
+            frame = ribbon.renderer.footage_frame(source, next)?;
             if frame.from <= from {
                 break;
             }
@@ -183,7 +246,9 @@ impl<'a> Ribbon<'a> {
     }
 
     fn take(&mut self, frame: &FootageFrame) -> Result<()> {
-        let picture = self.renderer.packed_picture(frame, self.size)?;
+        let picture = self
+            .developer
+            .develop(&mut self.renderer, frame, self.size)?;
         self.seen.push(self.cleaner.see(&picture)?);
         self.shots.push(Shot {
             from: frame.from,
@@ -204,7 +269,7 @@ impl<'a> Ribbon<'a> {
                 self.has_ended = true;
                 break;
             };
-            let frame = self.renderer.footage_frame(&self.part.source, next)?;
+            let frame = self.renderer.footage_frame(self.source, next)?;
             if frame.from <= from {
                 self.has_ended = true;
                 break;
@@ -238,6 +303,9 @@ impl<'a> Ribbon<'a> {
 
     /// Меряет шум возле своего кадра. `before` — что намерили раньше: оно и остаётся, если судить не по чему.
     fn measured(&self, before: Option<Noise>) -> Result<Option<Noise>> {
+        if self.reach == 0 {
+            return Ok(None);
+        }
         let mut found: Option<NoiseCurve> = None;
         // Если между одной парой кадров стоит склейка, вторая пара её не видит, и разница у неё меньше.
         for first in [self.own.checked_sub(1), Some(self.own)] {
@@ -260,10 +328,10 @@ impl<'a> Ribbon<'a> {
         Ok(Some(Noise { curve, table }))
     }
 
-    fn cleaned(&self, noise: Option<&Noise>) -> Result<gpu::Texture> {
+    fn cleaned(&self, noise: Option<&Noise>) -> Result<Texture> {
         match noise {
             Some(noise) => self.cleaner.clean(&self.seen, self.own, &noise.table),
-            // Судить о шуме не по чему: кадр один или слишком мелкий.
+            // Успокаивать не просили или судить не по чему: кадр один или слишком мелкий.
             None => Ok(self.seen[self.own].picture().clone()),
         }
     }

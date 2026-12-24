@@ -11,11 +11,8 @@ mod layers;
 mod model;
 mod tiles;
 
-pub use detailer::{Detailed, Detailer, Levels};
-pub use model::DetailModel;
-
-/// Файл весов в папке модели.
-const FILES: [&str; 1] = ["weights.safetensors"];
+pub use detailer::{Detailed, Detailer, Levels, Order};
+pub use model::{DetailModel, DetailNetwork};
 
 #[cfg(test)]
 mod tests;

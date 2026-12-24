@@ -55,6 +55,10 @@ fn noisy(clean: &[[f32; 3]], strength: f32, dice: &mut Dice) -> Vec<[f32; 3]> {
 }
 
 fn uploaded(gpu: &Gpu, points: &[[f32; 3]]) -> Texture {
+    uploaded_as(gpu, SIZE.into(), points)
+}
+
+fn uploaded_as(gpu: &Gpu, size: gpu::Size, points: &[[f32; 3]]) -> Texture {
     let (gain, shift) = PACKING;
     let packed = |level: f32| half::f16::from_f64(f64::from(level) * gain + shift);
     let bytes: Vec<u8> = points
@@ -62,15 +66,9 @@ fn uploaded(gpu: &Gpu, points: &[[f32; 3]]) -> Texture {
         .flat_map(|[r, g, b]| [packed(*r), packed(*g), packed(*b), half::f16::ONE])
         .flat_map(half::f16::to_le_bytes)
         .collect();
-    let row = SIZE.width as usize * 8;
-    gpu.upload_texture(
-        Purpose::Source,
-        SIZE.into(),
-        Format::Rgba16Float,
-        &bytes,
-        row,
-    )
-    .unwrap()
+    let row = size.width as usize * 8;
+    gpu.upload_texture(Purpose::Source, size, Format::Rgba16Float, &bytes, row)
+        .unwrap()
 }
 
 fn numbers(gpu: &Gpu, picture: &Texture) -> Vec<[f32; 3]> {
@@ -233,5 +231,74 @@ fn a_real_film_against_the_truth() {
     );
     for (label, spent) in sums {
         println!("  {label}: {spent:.1} мс");
+    }
+}
+
+/// Кадры из папки через чистку: `FASTICUT_CALM` — «откуда куда». Читает и пишет `ppm`.
+#[test]
+#[ignore = "нужны кадры"]
+fn frames_of_a_folder_are_calmed() {
+    let order = std::env::var("FASTICUT_CALM").unwrap();
+    let (from, to) = order.split_once(' ').unwrap();
+    std::fs::create_dir_all(to).unwrap();
+    let files = std::fs::read_dir(from).unwrap();
+    let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+    files.sort();
+    let gpu = Gpu::headless(gpu::Validation::Off).unwrap();
+    let look = NoiseLook::default();
+    let reach = look.neighbours as usize;
+    let mut cleaner: Option<Cleaner> = None;
+    let mut sides = gpu::Size {
+        width: 0,
+        height: 0,
+    };
+    let mut ribbon = Vec::new();
+    for file in &files {
+        let bytes = std::fs::read(file).unwrap();
+        let mut lines = bytes.splitn(4, |byte| *byte == b'\n');
+        let header = String::from_utf8(lines.nth(1).unwrap().to_vec()).unwrap();
+        let (width, height) = header.split_once(' ').unwrap();
+        sides = gpu::Size {
+            width: width.parse().unwrap(),
+            height: height.parse().unwrap(),
+        };
+        let points = lines.nth(1).unwrap().as_chunks::<3>().0.iter();
+        let points: Vec<_> = points
+            .map(|point| point.map(|level| f32::from(level) / 255.0))
+            .collect();
+        let cleaner = cleaner.get_or_insert_with(|| {
+            let size = PixelSize {
+                width: sides.width,
+                height: sides.height,
+            };
+            Cleaner::new(&gpu, size, look).unwrap()
+        });
+        ribbon.push(cleaner.see(&uploaded_as(&gpu, sides, &points)).unwrap());
+    }
+    let cleaner = cleaner.unwrap();
+    let middle = ribbon.len() / 2;
+    let curve = curve_of(&cleaner, &ribbon[middle], &ribbon[middle + 1]);
+    println!(
+        "шум: {:?}",
+        curve
+            .steps()
+            .iter()
+            .map(|step| step[0].sqrt())
+            .collect::<Vec<_>>()
+    );
+    let curve = curve.upload(&gpu).unwrap();
+    for (at, file) in files.iter().enumerate() {
+        let first = at.saturating_sub(reach);
+        let near = &ribbon[first..(at + reach + 1).min(ribbon.len())];
+        let picture = cleaner.clean(near, at - first, &curve).unwrap();
+        let mut bytes = format!("P6\n{} {}\n255\n", sides.width, sides.height).into_bytes();
+        let levels = numbers(&gpu, &picture);
+        let levels = levels.as_flattened().iter();
+        bytes.extend(levels.map(|level| (level.clamp(0.0, 1.0) * 255.0).round() as u8));
+        std::fs::write(
+            std::path::Path::new(to).join(file.file_name().unwrap()),
+            bytes,
+        )
+        .unwrap();
     }
 }

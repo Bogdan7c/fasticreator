@@ -8,6 +8,7 @@ mod cutout;
 mod gain_curve;
 mod look;
 mod pace;
+mod retouch;
 mod sound;
 mod text;
 mod veil;
@@ -23,6 +24,7 @@ pub use look::{
 };
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
+pub use retouch::{Retouch, RetouchMark, RetouchShelves};
 pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use text::{
     PlateShape, TextAlignment, TextContent, TextCount, TextFill, TextFont, TextGlow, TextGradient,

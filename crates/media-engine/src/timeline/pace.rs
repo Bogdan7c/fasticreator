@@ -1,10 +1,6 @@
 //! Ход клипа по материалу: одна скорость на весь клип или меняющаяся по ходу.
-use super::{Material, PlaybackSpeed};
-use crate::{
-    denoise::{CleanMark, NoiseCleaning},
-    smooth::SmoothShelf,
-    time::MediaTime,
-};
+use super::{Material, PlaybackSpeed, Retouch};
+use crate::{smooth::SmoothShelf, time::MediaTime};
 use std::sync::Arc;
 
 /// Отрезок клипа, на котором материал идёт с одной скоростью. Плавный разгон — лесенка из
@@ -97,8 +93,8 @@ pub struct MediaSegment {
     pub frames: FrameFill,
     /// Профиль съёмки, который назвал владелец. `None` — верить пометкам файла.
     pub profile: Option<color::Profile>,
-    /// Чистка шума. `None` — картинка как снята.
-    pub noise: Option<NoiseCleaning>,
+    /// Что сделать с картинкой файла до монтажа.
+    pub retouch: Box<Retouch>,
 }
 
 impl MediaSegment {
@@ -111,18 +107,8 @@ impl MediaSegment {
             pitch: Pitch::default(),
             frames: FrameFill::default(),
             profile: None,
-            noise: None,
+            retouch: Box::default(),
         }
-    }
-
-    /// Как чистить картинку от шума. `None` — не чистить.
-    pub(crate) fn cleaning(&self) -> Option<&NoiseCleaning> {
-        self.noise.as_ref().filter(|noise| noise.percent > 0)
-    }
-
-    /// То же без полки: чем один вычищенный материал отличается от другого.
-    pub(crate) fn clean_mark(&self) -> Option<CleanMark> {
-        self.cleaning().map(NoiseCleaning::mark)
     }
 
     /// Момент исходника для сдвига от начала клипа. Сдвиг бывает отрицательным:

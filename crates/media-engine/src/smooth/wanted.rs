@@ -1,10 +1,10 @@
 //! Какие моменты файлов нужны монтажу.
 use super::Wanted;
 use crate::{
-    denoise::CleanMark,
     time::{MediaRange, MediaTime},
     timeline::{
-        FrameFill, Material, MediaSegment, Timeline, VisualClip, VisualContent, VisualTrack,
+        FrameFill, Material, MediaSegment, RetouchMark, Timeline, VisualClip, VisualContent,
+        VisualTrack,
     },
 };
 use std::{collections::HashSet, path::PathBuf};
@@ -18,8 +18,8 @@ pub struct SmoothNeed {
     /// Номер клипа. У содержимого составного клипа — свой.
     pub clip: u64,
     pub source: PathBuf,
-    /// Чистка шума: рисуют уже по чистому.
-    pub clean: Option<CleanMark>,
+    /// Ретушь: рисуют уже по готовому материалу.
+    pub retouch: RetouchMark,
     pub frames: Vec<Wanted>,
     /// Где в открытом монтаже это видно: ближнее к плейхеду нужнее.
     pub shown: MediaRange,
@@ -91,7 +91,7 @@ impl Timeline {
                             needs.push(SmoothNeed {
                                 clip: clip.id,
                                 source: source.clone(),
-                                clean: segment.clean_mark(),
+                                retouch: segment.retouched().mark(),
                                 frames,
                                 shown,
                             });

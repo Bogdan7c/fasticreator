@@ -1,5 +1,5 @@
 //! Плавный кадр: на месте недостающего кадра файла стоит нарисованный.
-use super::{FrameRenderer, clean::ClipPictures, readers::Reading};
+use super::{FrameRenderer, readers::Reading, retouch::ClipPictures};
 use crate::{
     decode::stream::Footage,
     error::Result,
@@ -50,10 +50,10 @@ impl FrameRenderer {
             blended: true,
             footage: Footage::Imported,
         };
-        let noise = segment.cleaning();
-        match shelf.frame(file, segment.clean_mark(), wanted) {
+        let retouch = segment.retouched();
+        match shelf.frame(file, retouch.mark(), wanted) {
             None => Ok(None),
-            Some(Shown::Real(from)) => self.clip_pictures(path, file, noise, from, reading),
+            Some(Shown::Real(from)) => self.clip_pictures(path, file, &retouch, from, reading),
             Some(Shown::Drawn(drawn)) => {
                 let shown = self.drawn_picture(path, &drawn, wanted, reading);
                 if let Err(error) = &shown {
@@ -98,7 +98,7 @@ impl FrameRenderer {
             return;
         };
         let shown = wanted_by(clip, segment, offset, frame)
-            .and_then(|(shelf, wanted)| shelf.frame(file, segment.clean_mark(), wanted));
+            .and_then(|(shelf, wanted)| shelf.frame(file, segment.retouched().mark(), wanted));
         let Some(Shown::Drawn(drawn)) = shown else {
             return;
         };

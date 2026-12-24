@@ -14,10 +14,10 @@ use super::{
 };
 use crate::{
     decode::stream::{DecodePath, Footage},
-    denoise::NoiseCleaning,
     error::Result,
     steady::Steadied,
     time::MediaTime,
+    timeline::Retouch,
     timeline::{MediaSegment, PixelSize},
 };
 use gpu::{Graph, Image, Load};
@@ -126,7 +126,7 @@ impl FrameRenderer {
         &mut self,
         clip: &[u64],
         file: &Path,
-        noise: Option<&NoiseCleaning>,
+        retouch: &Retouch,
         shutter: &Shutter,
         backward: bool,
     ) -> Result<Option<(Exposed, DecodePath)>> {
@@ -135,7 +135,7 @@ impl FrameRenderer {
             blended: true,
             footage: Footage::Imported,
         };
-        let Some(first) = self.clip_pictures(clip, file, noise, shutter.opens, blended)? else {
+        let Some(first) = self.clip_pictures(clip, file, retouch, shutter.opens, blended)? else {
             return Ok(None);
         };
         let path = first.decode_path;
@@ -148,8 +148,8 @@ impl FrameRenderer {
         let parts = weights(&moments.iter().map(|(_, share)| *share).collect::<Vec<_>>());
         let mut pictures = Vec::new();
         for ((at, _), part) in moments.into_iter().zip(parts) {
-            if let Some(shown) = self.clip_pictures(clip, file, noise, at, blended)? {
-                // Кадр и сам бывает смесью чистого с оригиналом.
+            if let Some(shown) = self.clip_pictures(clip, file, retouch, at, blended)? {
+                // Кадр и сам бывает смесью отретушированного с оригиналом.
                 let own = weights(
                     &shown
                         .pictures

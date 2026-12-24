@@ -2,17 +2,42 @@
 //!
 //! - **Compact** (Real-ESRGAN): десятки одинаковых свёрток подряд, маленькая и быстрая.
 //! - **RealPLKSR**: блоки с большим окном 17 × 17, вчетверо-вшестеро больше счёта.
-use super::{FILES, layers::After};
+use super::layers::After;
 use crate::{
     error::Result,
     kernel::Kernel,
     network::{Network, NetworkBuilder, Shape, TensorId},
     picture::Grid,
     shelf::Model,
-    weights::{Weights, open_files},
+    weights::Weights,
 };
 use gpu::Gpu;
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
+
+/// Какой сетью работать. Веса лежат прямо в программе, лицензии — рядом с ними.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DetailNetwork {
+    /// Учёна увеличивать вдвое, самая лёгкая.
+    Small,
+    /// Учёна увеличивать вчетверо.
+    Fast,
+    /// Вчетверо, самая правдивая и раз в семь дороже.
+    Best,
+    #[cfg(test)]
+    Given(&'static [u8]),
+}
+
+impl DetailNetwork {
+    fn weights(self) -> &'static [u8] {
+        match self {
+            Self::Small => include_bytes!("../../models/detail/small.safetensors"),
+            Self::Fast => include_bytes!("../../models/detail/fast.safetensors"),
+            Self::Best => include_bytes!("../../models/detail/best.safetensors"),
+            #[cfg(test)]
+            Self::Given(weights) => weights,
+        }
+    }
+}
 
 /// Как лежит ответ сети.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,16 +83,15 @@ impl DetailModel {
 }
 
 impl Model for DetailModel {
-    /// Папка с весами и стороны плитки.
-    type Key = (PathBuf, [u32; 2]);
+    /// Какая сеть и стороны плитки.
+    type Key = (DetailNetwork, [u32; 2]);
 
-    fn load(gpu: &Gpu, (folder, [width, height]): &Self::Key) -> Result<Self> {
-        let [file] = open_files(folder, FILES)?;
+    fn load(gpu: &Gpu, (network, [width, height]): &Self::Key) -> Result<Self> {
         let grid = Grid {
             width: *width,
             height: *height,
         };
-        Self::build(gpu, &Weights::read(&file)?, grid)
+        Self::build(gpu, &Weights::read(network.weights())?, grid)
     }
 
     fn bytes(&self) -> u64 {

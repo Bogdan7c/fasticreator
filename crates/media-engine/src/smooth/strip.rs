@@ -2,11 +2,10 @@
 //! нечего, а повторённый кадр — не остановка, а дыра.
 use super::SmoothLook;
 use crate::{
-    denoise::NoiseCleaning,
     error::{EngineError, Result},
     render::{FrameRenderer, OriginalFrame, RenderPace, fitted},
     time::MediaTime,
-    timeline::PixelSize,
+    timeline::{PixelSize, Retouch},
 };
 use gpu::{Buffer, ComputePipeline, ComputeSpec, Dispatch, Gpu, Purpose, Slice, Texture};
 use std::{
@@ -56,7 +55,7 @@ pub(super) struct Strip {
     gpu: Gpu,
     renderer: FrameRenderer,
     file: PathBuf,
-    noise: Option<NoiseCleaning>,
+    retouch: Retouch,
     size: PixelSize,
     original: OriginalFrame,
     look: SmoothLook,
@@ -75,7 +74,7 @@ impl Strip {
     pub(super) fn open(
         gpu: &Gpu,
         file: &Path,
-        noise: Option<NoiseCleaning>,
+        retouch: Retouch,
         look: SmoothLook,
         at: MediaTime,
         longest: u32,
@@ -96,8 +95,13 @@ impl Strip {
                 "у файла есть прозрачность, а плавные кадры её не хранят".into(),
             ));
         };
-        let size = fitted(original.size(), longest);
-        let picture = renderer.packed_clean(file, &frame, noise.as_ref(), size)?;
+        // Улучшенный материал крупнее самого файла, и терять прибавленное незачем.
+        let size = match &retouch.detail {
+            Some(detail) => detail.shelf.look().target(original.size()),
+            None => original.size(),
+        };
+        let size = fitted(size, longest);
+        let picture = renderer.packed_retouched(file, &frame, &retouch, size)?;
         let mut judge = Judge::new(gpu)?;
         // Сравнение с самим собой запоминает клетки первого кадра.
         judge.compare(gpu, [&picture, &picture])?;
@@ -105,7 +109,7 @@ impl Strip {
             gpu: gpu.clone(),
             renderer,
             file: file.to_owned(),
-            noise,
+            retouch,
             size,
             original,
             look,
@@ -205,9 +209,8 @@ impl Strip {
             self.last_from = frame.from;
             self.next = frame.until;
             let picture = {
-                let noise = self.noise.as_ref();
                 self.renderer
-                    .packed_clean(&self.file, &frame, noise, self.size)?
+                    .packed_retouched(&self.file, &frame, &self.retouch, self.size)?
             };
             let Some(last) = self.taken.back() else {
                 return Ok(());

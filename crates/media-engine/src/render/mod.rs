@@ -1,7 +1,6 @@
 //! Сборка кадра таймлайна на видеокарте. Один и тот же код рисует превью и экспорт,
 //! поэтому готовый файл не может отличаться от того, что было на экране.
 mod catalog;
-mod clean;
 mod clean_color;
 mod color_mask;
 mod colour;
@@ -20,6 +19,7 @@ mod output;
 mod passes;
 mod proxy;
 mod readers;
+mod retouch;
 pub(crate) mod rim;
 mod sample;
 mod settle;
@@ -158,6 +158,18 @@ impl ClipPicture<'_> {
                 f64::from(montage.canvas.width),
                 f64::from(montage.canvas.height),
             ),
+        }
+    }
+
+    /// Во сколько раз картинка подробнее своего размера.
+    fn sharpness(&self) -> f64 {
+        match self {
+            Self::Decoded(picture) => picture.sharpness(),
+            Self::Exposed(pictures) => pictures
+                .iter()
+                .map(|(picture, _)| picture.sharpness())
+                .fold(1.0, f64::max),
+            Self::Text(_) | Self::Montage(..) => 1.0,
         }
     }
 
@@ -401,15 +413,15 @@ impl FrameRenderer {
                         blended: segment.frames.looks_around(),
                         footage: Footage::Imported,
                     };
-                    let noise = segment.cleaning();
+                    let retouch = segment.retouched();
                     let first = segment.source_time(offset);
-                    // Чистому кадру оригинал не нужен, если зерна не оставили.
-                    if !self.open_clean_ahead(&path, file, noise, first, reading) {
+                    // Готовому кадру оригинал не нужен, если от него ничего не оставили.
+                    if !self.open_retouched_ahead(&path, file, &retouch, first, reading) {
                         self.open_ahead(&path, file, first, reading);
                     }
-                    // Клип уже идёт: следующий кусок чистого материала открывается до стыка.
+                    // Клип уже идёт: следующий кусок готового материала открывается до стыка.
                     let now = segment.source_time(at.saturating_sub(clip.range.start));
-                    self.open_clean_ahead(&path, file, noise, now, reading);
+                    self.open_retouched_ahead(&path, file, &retouch, now, reading);
                     let frame = timeline.frame_rate.frame_start(1);
                     self.open_smooth_ahead(&path, file, clip, [offset, frame], reading);
                 }
@@ -563,7 +575,9 @@ impl FrameRenderer {
         };
         let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
         let source_size = source.display_size(assembly.scene.timeline.canvas);
-        let Some(placement) = Placement::new(source_size, &style, project, output) else {
+        let Some(placement) =
+            Placement::of_sharper(source_size, source.sharpness(), &style, project, output)
+        else {
             return Ok(canvas);
         };
         let moments = source.moments();
@@ -811,7 +825,7 @@ impl FrameRenderer {
                         return Ok(Some(ClipPicture::Montage(segment, montage)));
                     }
                 };
-                let noise = segment.cleaning();
+                let retouch = segment.retouched();
                 let offset = assembly.scene.at.saturating_sub(clip.range.start);
                 let path = assembly.path_to(clip.id);
                 let backward = assembly.scene.backward != segment.pace.is_backward();
@@ -825,7 +839,7 @@ impl FrameRenderer {
                         // Ещё не нарисовано или рисовать не просили.
                         None => {
                             let shutter = Shutter::new(segment, offset, frame);
-                            self.exposed_pictures(&path, file, noise, &shutter, backward)?
+                            self.exposed_pictures(&path, file, &retouch, &shutter, backward)?
                         }
                     }
                 } else {
@@ -835,7 +849,7 @@ impl FrameRenderer {
                         blended,
                         footage: Footage::Imported,
                     };
-                    self.clip_pictures(&path, file, noise, at, reading)?
+                    self.clip_pictures(&path, file, &retouch, at, reading)?
                         .map(|shown| (shown.pictures, shown.decode_path))
                 };
                 let Some((pictures, path)) = source else {

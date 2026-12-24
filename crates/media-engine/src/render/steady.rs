@@ -37,7 +37,7 @@ pub(super) fn develop(
         return Ok(from_source(graph, size));
     };
     // Приближённую картинку проявляем крупнее: подробности в файле есть.
-    let larger = closer(size, source.display_size(), steadied.zoom());
+    let larger = closer(size, source.detailed_size(), steadied.zoom());
     // Шкала глаза: в свете резкость оставила бы тёмную кайму вокруг ярких мест.
     let picture = from_source(graph, larger).settle_as(passes, graph, Space::Grade)?;
     let edges = rim.zip(frame.rim.as_ref());

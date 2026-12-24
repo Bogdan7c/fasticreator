@@ -30,8 +30,8 @@ pub use wanted::SmoothNeed;
 pub(crate) use shelf::{DrawnFrame, Shown};
 
 use crate::{
-    denoise::CleanMark,
     time::{MediaTime, TICKS_PER_SECOND},
+    timeline::RetouchMark,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -139,8 +139,8 @@ impl Wanted {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SmoothPart {
     pub source: PathBuf,
-    /// Чистка шума: рисуют уже по чистому материалу.
-    pub clean: Option<CleanMark>,
+    /// Ретушь: рисуют уже по готовому материалу.
+    pub retouch: RetouchMark,
     pub look: SmoothLook,
     pub frames: Vec<Wanted>,
 }

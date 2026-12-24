@@ -10,10 +10,10 @@ use super::{
 };
 use crate::{
     copies::Unfinished,
-    denoise::{CleanShelf, NoiseCleaning},
     error::{EngineError, Result},
     films::{Film, FilmRecipe, FilmWriter, OpenFilm},
     time::MediaTime,
+    timeline::RetouchShelves,
 };
 use gpu::{Gpu, Submission, Texture};
 use neural::{
@@ -36,11 +36,11 @@ const SAMPLES_PER_FRAME: f64 = 4.0;
 /// По этой частоте кодер считает битрейт. Кадры ролика стоят не по времени, поэтому она условная.
 const FRAME_RATE: f64 = 30.0;
 
-/// Рисует кадры куска и кладёт их на полку. Вторая полка — чистый материал, если его просили.
+/// Рисует кадры куска и кладёт их на полку. Рисуют по отретушированному материалу, если его просили.
 pub fn make_smooth(
     gpu: &Gpu,
     neural: &Neural,
-    shelves: (&SmoothShelf, &CleanShelf),
+    shelves: (&SmoothShelf, RetouchShelves<'_>),
     part: &SmoothPart,
     recipe: &FilmRecipe,
     cancel: &AtomicBool,
@@ -57,7 +57,7 @@ pub fn make_smooth(
 pub(super) fn paint_part(
     gpu: &Gpu,
     neural: &Neural,
-    (shelf, clean): (&SmoothShelf, &CleanShelf),
+    (shelf, ready): (&SmoothShelf, RetouchShelves<'_>),
     part: &SmoothPart,
     open: OpenFilm<'_>,
     cancel: &AtomicBool,
@@ -75,11 +75,11 @@ pub(super) fn paint_part(
     order.sort_by_key(|wanted| wanted.opens());
     let first = order.first().ok_or(EngineError::NothingToTrack)?;
     // Читатель открыт раньше кодера и закрывается последним: иначе видеоблок виснет.
-    let noise = part.clean.map(|mark| NoiseCleaning::marked(clean, mark));
+    let retouch = ready.retouch(part.retouch);
     let strip = Strip::open(
         gpu,
         &part.source,
-        noise,
+        retouch,
         part.look,
         first.opens(),
         LONGEST_SIDE,

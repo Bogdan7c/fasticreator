@@ -324,6 +324,22 @@ impl SourcePicture {
         self.oriented(self.original.unwrap_or(self.visible))
     }
 
+    /// Сколько точек есть на самом деле: у улучшенного материала их больше, чем в исходном кадре, у лёгкой копии меньше.
+    pub(super) fn stored_size(&self) -> (f64, f64) {
+        self.oriented(self.visible)
+    }
+
+    /// Размер исходного кадра, а если точек больше, то сколько их есть.
+    pub(super) fn detailed_size(&self) -> (f64, f64) {
+        let (width, height) = self.display_size();
+        (width * self.sharpness(), height * self.sharpness())
+    }
+
+    /// Во сколько раз подробнее исходного кадра. Меньше единицы не бывает: лёгкую копию рисуют в полном размере.
+    pub(super) fn sharpness(&self) -> f64 {
+        (self.stored_size().0 / self.display_size().0.max(1.0)).max(1.0)
+    }
+
     fn oriented(&self, size: PixelSize) -> (f64, f64) {
         let width = f64::from(size.width) * self.presentation.pixel_aspect;
         let height = f64::from(size.height);

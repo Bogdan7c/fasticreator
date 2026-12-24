@@ -43,7 +43,7 @@ pub(super) struct FilePicture {
 
 /// Кадр исходника, который переписывают в копию.
 pub(crate) struct FootageFrame {
-    picture: SourcePicture,
+    pub(super) picture: SourcePicture,
     pub(crate) from: MediaTime,
     pub(crate) until: Option<MediaTime>,
     /// `None` — у кадра есть прозрачность.
@@ -180,23 +180,8 @@ impl FrameRenderer {
         self.packed_pictures(&[(frame.picture.clone().packed(), 1.0)], size)
     }
 
-    /// То же, но к кадру примешан чистый: `share` — сколько от чистого взять.
-    pub(super) fn packed_mix(
-        &mut self,
-        frame: &FootageFrame,
-        clean: SourcePicture,
-        share: f32,
-        size: PixelSize,
-    ) -> Result<Texture> {
-        let own = frame.picture.clone().packed();
-        if share >= 1.0 {
-            return self.packed_pictures(&[(clean, 1.0)], size);
-        }
-        self.packed_pictures(&[(own, 1.0), (clean, share)], size)
-    }
-
     /// Каждая следующая картинка ложится поверх прошлых со своей долей.
-    fn packed_pictures(
+    pub(super) fn packed_pictures(
         &mut self,
         pictures: &[(SourcePicture, f32)],
         size: PixelSize,
@@ -211,7 +196,7 @@ impl FrameRenderer {
                 graph.keep(surface);
             }
             // Одна выборка посреди четырёх точек усредняет их точно. Мельче — вторым таким же шагом.
-            let (width, _) = packed.display_size();
+            let (width, _) = packed.stored_size();
             let is_far = width > f64::from(size.width) * 2.0 + 4.0;
             let step = if is_far {
                 PixelSize {

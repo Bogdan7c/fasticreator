@@ -23,6 +23,7 @@ mod tests;
 mod wanted;
 
 pub use make::make_clean;
+pub(crate) use make::{Developer, LONGEST_SIDE, print_part};
 pub use wanted::{CleanMark, CleanNeed, NoiseCleaning};
 
 use crate::{
