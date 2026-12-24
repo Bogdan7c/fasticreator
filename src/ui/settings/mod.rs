@@ -51,6 +51,7 @@ pub enum SettingsAction {
     ToggleAutosave,
     ToggleHoverPreviews,
     ToggleKeepMusic,
+    ToggleRoundPaths,
     SetTracking(TrackingSettings),
     SetObjectMasks(ObjectMaskSettings),
     SetDetail(DetailSettings),

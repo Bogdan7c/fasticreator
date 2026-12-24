@@ -11,6 +11,12 @@ pub trait KeyValue: Clone + PartialEq {
     /// Значение на пути от этого к `next`. То, что нельзя смешать, держится до следующего ключа.
     fn blended(&self, next: &Self, progress: f32) -> Self;
 
+    /// Значения вокруг нового ключа, поставленного на пути от этого к `next`: этого, самого
+    /// ключа и следующего. Ход от этого не меняется.
+    fn divided(&self, next: &Self, progress: f32) -> [Self; 3] {
+        [self.clone(), self.blended(next, progress), next.clone()]
+    }
+
     /// Ближайшее значение, которое принимает `knob`. `None` — оно другого вида или не число.
     fn within(&self, knob: &Knob) -> Option<Self>;
 }
@@ -88,6 +94,11 @@ impl<V: KeyValue> KeyframeTrack<V> {
 
     pub fn keys(&self) -> &[Keyframe<V>] {
         &self.keys
+    }
+
+    /// Сами ключи под правку. Порядок времени обязан сохранить тот, кто правит.
+    pub(super) fn keys_mut(&mut self) -> &mut [Keyframe<V>] {
+        &mut self.keys
     }
 
     pub fn is_animated(&self) -> bool {
@@ -189,13 +200,27 @@ impl<V: KeyValue> KeyframeTrack<V> {
     /// Ставит ключ там, где ручка и так проходит в момент `at`: на картинке ничего не меняется.
     /// `false` — ключ там уже стоит, или проходить нечему.
     pub fn mark(&mut self, at: Time) -> Result<bool, KeyframeError> {
-        if self.key_at(at).is_some() {
+        let Err(next) = self.position(at) else {
             return Ok(false);
-        }
+        };
         let Some(value) = self.evaluate(at) else {
             return Ok(false);
         };
-        self.upsert(at, value)?;
+        let around = next.checked_sub(1).zip(self.keys.get(next));
+        let divided = around.map(|(previous, following)| {
+            let start = &self.keys[previous];
+            let progress = start.easing.progress(share(start, following, at));
+            let parts = start.value.divided(&following.value, progress as f32);
+            (previous, parts)
+        });
+        match divided {
+            Some((previous, [before, middle, after])) => {
+                self.upsert(at, middle)?;
+                self.keys[previous].value = before;
+                self.keys[next + 1].value = after;
+            }
+            None => self.upsert(at, value)?,
+        }
         Ok(true)
     }
 
@@ -219,16 +244,16 @@ impl<V: KeyValue> KeyframeTrack<V> {
     }
 
     /// Дорожка отрезка `[start, end]` с нулём в `start`: видимый ход не меняется.
-    fn window(&self, start: Time, end: Time) -> Self {
+    pub(super) fn window(&self, start: Time, end: Time) -> Self {
         let Some(value) = self.evaluate(start) else {
             return self.clone();
         };
         let mut cut = self.clone();
         for edge in [start, end] {
             let inside = cut.previous(edge).is_some() && cut.next(edge).is_some();
-            if let (true, Some(value)) = (inside, cut.evaluate(edge)) {
+            if inside {
                 // Время взято между двумя ключами, а значение посчитано по ним: отказа не бывает.
-                let _ = cut.upsert(edge, value);
+                let _ = cut.mark(edge);
             }
         }
         cut.keys.retain(|key| key.at >= start && key.at <= end);
@@ -262,16 +287,22 @@ impl<V: KeyValue> KeyframeTrack<V> {
     pub(crate) fn with_moments_of(&self, other: &Self) -> Self {
         let mut denser = self.clone();
         for key in &other.keys {
-            if let Some(value) = self.evaluate(key.at) {
-                // Момент взят у готового ключа, а значение посчитано по дорожке: отказа не бывает.
-                let _ = denser.upsert(key.at, value);
-            }
+            // Момент взят у готового ключа, а значение посчитано по дорожке: отказа не бывает.
+            let _ = denser.mark(key.at);
         }
         denser
     }
 
     /// Переставляет ключи на новое время. Порядок перестановка сохраняет.
-    fn retime(&mut self, moved: &impl Fn(Time) -> Time) {
+    pub(super) fn validate_duration(&self, duration: Time) -> Result<(), KeyframeError> {
+        // Ключи стоят по порядку: достаточно последнего.
+        match self.keys.last() {
+            Some(key) if key.at > duration => Err(KeyframeError::OutsideClip),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn retime(&mut self, moved: &impl Fn(Time) -> Time) {
         let mut retimed: Vec<Keyframe<V>> = Vec::with_capacity(self.keys.len());
         for mut key in self.keys.drain(..) {
             key.at = moved(key.at);
@@ -282,7 +313,7 @@ impl<V: KeyValue> KeyframeTrack<V> {
         self.keys = retimed;
     }
 
-    fn shift_right(&mut self, amount: Time) {
+    pub(super) fn shift_right(&mut self, amount: Time) {
         for key in &mut self.keys {
             key.at = Time::from_ticks(key.at.ticks().saturating_add(amount.ticks()));
         }
@@ -373,11 +404,8 @@ impl<K: Ord + Copy, V: KeyValue> ParameterTracks<K, V> {
 
     /// Каждый ключ принадлежит отрезку владельца.
     pub(crate) fn validate_duration(&self, duration: Time) -> Result<(), KeyframeError> {
-        let outside = |track: &KeyframeTrack<V>| track.keys().iter().any(|key| key.at > duration);
-        if self.0.values().any(outside) {
-            return Err(KeyframeError::OutsideClip);
-        }
-        Ok(())
+        let mut tracks = self.0.values();
+        tracks.try_for_each(|track| track.validate_duration(duration))
     }
 
     /// Набор для отрезка `[start, end]` с нулём в `start`.

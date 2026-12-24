@@ -7,20 +7,31 @@
 //! | --- | --- |
 //! | `curve` | Плавность между двумя ключами |
 //! | `settled` | Значение ручки в нужный момент: своё или из ключей, в её пределах |
+//! | `path`, `path_point` | Путь клипа по кадру: форма линии отдельно от скорости |
+//! | `axes` | Место одной ручкой или двумя и перевод между ними |
+//! | `clip_keys` | Ключи вида клипа: числовые ручки вместе с путём |
 //! | `any` | Дорожка, о значениях которой спрашивающий ничего не знает |
 //! | `track` | Ключи одной ручки: правка, вычисление, разрез вместе с клипом |
 mod any;
+mod axes;
+mod clip_keys;
 mod curve;
+mod fit;
+mod path;
+mod path_point;
 mod settled;
 mod track;
 
 pub(crate) use any::TrackEdit;
 pub use any::{ShownKey, TrackRef};
+pub use clip_keys::ClipKeyframes;
 pub use curve::{Curve, CurveHandle, Easing, EasingPreset};
+pub use path::{MotionPath, OtherWhisker};
+pub use path_point::{Bend, PathPoint, Whisker};
 pub use settled::settled;
 pub use track::{KeyValue, Keyframe, KeyframeTrack, ParameterTracks};
 
-use property::Id;
+use property::{Id, Knob};
 
 use crate::model::{
     clip_style::{ClipStyle, CropEdge, CropInsets},
@@ -28,7 +39,6 @@ use crate::model::{
     knobs::{self, Number},
     mask::MaskParameter,
     text::TextParameter,
-    time::Time,
 };
 
 /// Анимируемое свойство вида клипа. Порядок — порядок показа.
@@ -66,6 +76,9 @@ impl StyleParameter {
         Self::CropBottom,
         Self::Volume,
     ];
+
+    /// Две оси места. Пока их не развели, вместо них анимируется путь.
+    pub const PLACE: [Self; 2] = [Self::PositionX, Self::PositionY];
 
     const fn crop_edge(self) -> Option<CropEdge> {
         match self {
@@ -173,6 +186,8 @@ impl CropEdges {
 /// Адрес любой анимируемой ручки внутри клипа.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum KeyframeParameter {
+    /// Место клипа одной ручкой: её ключи — точки пути.
+    Position,
     Style(StyleParameter),
     /// Ручка одного эффекта клипа; `key` — её постоянное имя.
     Effect {
@@ -190,11 +205,12 @@ pub enum KeyframeParameter {
 
 impl KeyframeParameter {
     /// Описание ручки клипа, маски или титра. Ручки эффекта описывает сам эффект.
-    pub fn described(self) -> Option<&'static Number> {
+    pub fn knob(self) -> Option<&'static Knob> {
         match self {
-            Self::Style(parameter) => Some(parameter.described()),
-            Self::Mask { parameter, .. } => Some(parameter.described()),
-            Self::Text(parameter) => Some(parameter.described()),
+            Self::Style(parameter) => Some(parameter.described().knob()),
+            Self::Mask { parameter, .. } => Some(parameter.described().knob()),
+            Self::Text(parameter) => Some(parameter.described().knob()),
+            Self::Position => Some(&knobs::POSITION),
             Self::Effect { .. } => None,
         }
     }
@@ -223,35 +239,10 @@ pub enum KeyframeError {
     ParameterNotAnimated,
 }
 
-/// Ключи вида клипа.
-pub type ClipKeyframes = ParameterTracks<StyleParameter>;
-
-impl ClipKeyframes {
-    /// Вид клипа в момент `at`: постоянные свойства и значения анимированных.
-    pub fn evaluate_style(&self, constant: &ClipStyle, at: Time) -> ClipStyle {
-        let mut style = constant.clone();
-        // Края подрезки ставятся вместе: по одному они упирались бы в прежнее место соседа.
-        let mut crop = None;
-        for (parameter, track) in self.iter() {
-            let own = parameter.read(constant);
-            let value = settled(parameter.described().knob(), &own, Some(track), at);
-            match parameter.crop_edge() {
-                Some(edge) => crop
-                    .get_or_insert_with(|| CropEdges::of(constant))
-                    .set(edge, value / PERCENT),
-                None => parameter.write(&mut style, value),
-            }
-        }
-        if let Some(crop) = crop {
-            style.set_crop(crop.insets());
-        }
-        style
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::time::Time;
 
     /// Каждое свойство читается и пишется своё: перепутанные поля сломали бы анимацию молча.
     #[test]
@@ -275,8 +266,10 @@ mod tests {
             (StyleParameter::Scale, 50.0),
             (StyleParameter::CropLeft, 30.0),
         ] {
-            keys.upsert(parameter, Time::ZERO, 0.0).unwrap();
-            keys.upsert(parameter, second, value).unwrap();
+            keys.numbers_mut()
+                .upsert(parameter, Time::ZERO, 0.0)
+                .unwrap();
+            keys.numbers_mut().upsert(parameter, second, value).unwrap();
         }
         let constant = ClipStyle {
             pos_x: 12.0,
@@ -297,8 +290,8 @@ mod tests {
             (StyleParameter::CropLeft, 0.0, 80.0),
             (StyleParameter::CropRight, 90.0, 10.0),
         ] {
-            keys.upsert(edge, Time::ZERO, from).unwrap();
-            keys.upsert(edge, second, to).unwrap();
+            keys.numbers_mut().upsert(edge, Time::ZERO, from).unwrap();
+            keys.numbers_mut().upsert(edge, second, to).unwrap();
         }
         let mut constant = ClipStyle::default();
         constant.set_crop(CropInsets::new(0.0, 0.9, 0.0, 0.0));

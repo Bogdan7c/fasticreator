@@ -5,7 +5,7 @@
 
 // Импортируем вывод и разбор: схему читает и пишет serde.
 use super::detail::DetailCareFile;
-use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile};
+use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::masks::MaskFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
@@ -21,7 +21,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 22;
+pub const FORMAT_VERSION: u32 = 23;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -271,6 +271,9 @@ pub struct ClipFile {
     /// Анимация вида: только те свойства, у которых есть ключи.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animation: Vec<AnimatedParameterFile>,
+    /// Путь клипа по кадру.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<PathKeyFile>,
     /// Ключи прежних версий: читаются, но больше не пишутся.
     #[serde(default, skip_serializing)]
     pub keyframes: LegacyKeyframesFile,
@@ -522,6 +525,12 @@ pub struct StyleFile {
     pub pos_x: f32,
     // Смещение по вертикали в процентах кадра.
     pub pos_y: f32,
+    /// Точка, вокруг которой клип растёт и вертится; у середины записи нет.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub pivot: [f32; 2],
+    /// Место анимируется двумя отдельными ручками.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub separate_axes: bool,
     // Поворот в градусах.
     pub rotation: f32,
     // Непрозрачность в процентах.

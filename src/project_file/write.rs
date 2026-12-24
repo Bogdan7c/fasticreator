@@ -27,7 +27,7 @@ use crate::model::time::TimeRange;
 use super::compounds::{MontageFile, compound_files, montage_file};
 use super::effects::{copy_files, effect_file, effect_kind_file, folder_file};
 use super::error::WriteError;
-use super::keyframes::{LegacyKeyframesFile, style_animation_file};
+use super::keyframes::{LegacyKeyframesFile, path_file, style_animation_file};
 use super::luts::lut_files;
 use super::masks::masks_file;
 // Импортируем структуры файла и его константы.
@@ -291,6 +291,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         style: style_file(clip.style()),
         // Дорожки пишутся отдельно от постоянного style и сохраняют точные тики.
         animation: style_animation_file(clip.keyframes()),
+        path: path_file(clip.keyframes().path()),
         keyframes: LegacyKeyframesFile::default(),
         // Effects/filters сохраняют порядок, ID и enabled-state.
         effects: clip.effects().instances().iter().map(effect_file).collect(),
@@ -346,6 +347,8 @@ fn style_file(style: &ClipStyle) -> StyleFile {
         pos_x: style.pos_x,
         // Смещение по вертикали.
         pos_y: style.pos_y,
+        pivot: [style.pivot.x, style.pivot.y],
+        separate_axes: style.separate_axes,
         // Поворот в градусах.
         rotation: style.rotation,
         // Непрозрачность.

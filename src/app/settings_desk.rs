@@ -1,5 +1,6 @@
 //! Окно настроек: исполняет его просьбы и присматривает за кешем.
 use super::{EditorApp, file_dialogs::FilePurpose};
+use crate::model::keyframe::Bend;
 use crate::{
     engine::{
         cache_care::Allowance,
@@ -59,6 +60,15 @@ impl EditorApp {
         self.fit_cache();
     }
 
+    /// Инструменты кадра узнают, как проходить новые точки пути.
+    pub(super) fn follow_path_settings(&mut self) {
+        self.state.canvas.new_point_bend = if self.workspace.settings().round_paths {
+            Bend::Smooth
+        } else {
+            Bend::Corner
+        };
+    }
+
     fn apply_setting(&mut self, action: SettingsAction, context: &egui::Context) {
         match action {
             SettingsAction::Workspace(action) => {
@@ -73,6 +83,10 @@ impl EditorApp {
                 self.state.library.hover_previews = self.workspace.settings().hover_previews;
             }
             SettingsAction::ToggleKeepMusic => self.workspace.toggle_keep_music(),
+            SettingsAction::ToggleRoundPaths => {
+                self.workspace.toggle_round_paths();
+                self.follow_path_settings();
+            }
             SettingsAction::SetTracking(tracking) => {
                 self.tracking_network.follow_settings(&tracking);
                 self.workspace.set_tracking(tracking);

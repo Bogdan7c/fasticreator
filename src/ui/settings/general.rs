@@ -53,4 +53,12 @@ pub(super) fn show(
         config,
         "Cutting words out of the text leaves the music under them playing on.",
     );
+    if switch(ui, config, "Round motion paths", settings.round_paths) {
+        actions.push(SettingsAction::ToggleRoundPaths);
+    }
+    hint(
+        ui,
+        config,
+        "A clip passes new points of its path in a curve. Off: it turns at a corner.",
+    );
 }

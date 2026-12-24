@@ -3,7 +3,7 @@
 //! У вида клипа, масок и титров значение ключа — число, а у ручки эффекта ещё и цвет, место в
 //! кадре или вариант списка. Таймлайну и меню ключей важны время и плавность, поэтому они
 //! работают с любой дорожкой одинаково.
-use super::{Easing, KeyValue, Keyframe, KeyframeError, KeyframeTrack};
+use super::{Easing, KeyValue, Keyframe, KeyframeError, KeyframeTrack, PathPoint};
 use crate::model::time::Time;
 use property::KnobValue;
 
@@ -14,6 +14,7 @@ pub type ShownKey = Keyframe<Option<f32>>;
 pub enum TrackRef<'a> {
     Numbers(&'a KeyframeTrack),
     Knob(&'a KeyframeTrack<KnobValue>),
+    Path(&'a KeyframeTrack<PathPoint>),
 }
 
 /// Одно и то же действие с дорожкой любого вида.
@@ -26,6 +27,10 @@ macro_rules! with_track {
             }
             Self::Knob($track) => {
                 let $shown = |key: &Keyframe<KnobValue>| shown(key, KnobValue::number);
+                $action
+            }
+            Self::Path($track) => {
+                let $shown = |key: &Keyframe<PathPoint>| shown(key, |_| None);
                 $action
             }
         }
@@ -70,6 +75,7 @@ impl TrackRef<'_> {
         match self {
             Self::Numbers(track) => track.evaluate(at).map(KnobValue::Number),
             Self::Knob(track) => track.evaluate(at),
+            Self::Path(track) => track.evaluate(at).map(|point| point.place().into()),
         }
     }
 }

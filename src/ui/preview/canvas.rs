@@ -29,7 +29,11 @@ use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPo
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
 
-use super::{aim_canvas, color_canvas, mask_canvas, title_canvas, track_canvas};
+use super::{
+    aim_canvas, color_canvas, mask_canvas, path_canvas, pivot_canvas,
+    title_canvas::{self, TypingPlace},
+    track_canvas,
+};
 use crate::editor::follow_edit::commands_for_shown_look;
 use crate::editor::style_edit::EditMoment;
 use projection::Projection;
@@ -136,10 +140,11 @@ pub(super) struct ObjectGeometry {
 impl ObjectGeometry {
     // Собираем объект из document-owned style и настоящего размера проекта.
     pub(super) fn from_style(style: &ClipStyle, frame: FrameSize) -> Self {
+        let middle = style.middle();
         Self {
             center: ProjectPoint {
-                x: style.pos_x,
-                y: style.pos_y,
+                x: middle.x,
+                y: middle.y,
             },
             half_size: Vec2::new(
                 frame.width() as f32 * style.scale_x() / 200.0,
@@ -271,7 +276,19 @@ pub(super) fn show(
     if response.contains_pointer()
         && ui.input(|input| input.pointer.button_double_clicked(PointerButton::Primary))
         && let Some(pointer) = response.ctx.pointer_interact_pos()
-        && title_canvas::start(ui, viewport, state, document, pointer)
+        && title_canvas::start(
+            ui,
+            viewport,
+            state,
+            document,
+            pointer,
+            // Щелчок по линии пути ставит на ней точку: печатают тогда только по буквам.
+            if path_canvas::is_under_hand(ui, state, document) {
+                TypingPlace::Letters
+            } else {
+                TypingPlace::WholeFrame
+            },
+        )
     {
         state.canvas.finish_pointer_gesture();
         actions.push(EditorAction::CommitGesture);
@@ -327,6 +344,21 @@ pub(super) fn show(
             Stroke::new(1.5, config.theme.overlay_text),
         );
     }
+    // Путь и точка вращения стоят поверх рамки: пока рука на них, сам клип не двигается.
+    if state.canvas.mode() == CanvasMode::Transform {
+        let stage = path_canvas::Stage {
+            painter: &painter,
+            area: frame_area,
+            viewport,
+            clip: target.clip,
+            sights: &sights,
+            at,
+            document,
+            config,
+        };
+        actions.extend(path_canvas::show(ui, &stage, state));
+        actions.extend(pivot_canvas::show(ui, &stage, state));
+    }
     // Этот интерактивный rect держит pointer capture на всё время drag, даже когда курсор вышел за handle.
     // Показать курсор только для допустимого действия; клик мимо handles и тела не создаёт transform.
     set_cursor_for_hit(
@@ -350,6 +382,8 @@ pub(super) fn show(
             pointer,
         )
     {
+        // Рука взяла сам клип: дальше Delete относится к нему, а не к точке пути.
+        state.timeline.clear_keyframe_selection();
         let gesture = CanvasGesture {
             clip: target.clip.id(),
             operation,
@@ -456,6 +490,11 @@ pub(super) fn overlay_button(
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, accessible_name));
     response
+}
+
+/// Имя того, что нарисовано поверх кадра: по нему его находят программа чтения с экрана и тесты.
+pub(super) fn overlay_name(response: &egui::Response, name: &str) {
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, name));
 }
 
 // Рисуем рамку transform, crop guide и заметную synthetic фигуру, зависящую от того же mapping.
@@ -728,7 +767,8 @@ fn update_drag(
         commands_for_shown_look(
             target.clip,
             &document.sights_of(target.clip.id()),
-            EditMoment::new(document, document.shown_time(state.player.playhead())),
+            EditMoment::new(document, document.shown_time(state.player.playhead()))
+                .bending(state.canvas.new_point_bend),
             &next_style,
         )
         .into_iter()
@@ -765,6 +805,15 @@ pub(super) fn clip_in_sight(
     (is_open && clip.timeline().contains(playhead)).then_some(clip)
 }
 
+/// Короче этой доли половины кадра плечо от точки вращения до угла масштаб уже не меряет: малое
+/// движение руки меняло бы размер в разы.
+const MEASURABLE_ARM: f32 = 0.2;
+
+/// Стрелка от точки вращения клипа к указателю.
+fn from_pivot(style: &ClipStyle, pointer: ProjectPoint) -> MaskVector {
+    MaskVector::new(pointer.x, pointer.y).minus(style.pivot_place())
+}
+
 // Применяем одну pointer-операцию к start style в координатах проекта.
 fn style_after_drag(
     start: &ClipStyle,
@@ -779,26 +828,43 @@ fn style_after_drag(
             next.pos_x += current_pointer.x - start_pointer.x;
             next.pos_y += current_pointer.y - start_pointer.y;
         }
-        CanvasOperation::Scale { .. } => {
-            let geometry = ObjectGeometry::from_style(start, frame);
-            let current_local = geometry.project_to_local(current_pointer);
-            let width_scale = (current_local.x.abs() * 200.0 / frame.width() as f32).max(10.0);
-            let height_scale = (current_local.y.abs() * 200.0 / frame.height() as f32).max(10.0);
+        CanvasOperation::Scale {
+            horizontal,
+            vertical,
+        } => {
+            // Клип растёт от своей точки вращения: сама она стоит, а угол идёт за рукой.
+            let reach = from_pivot(start, current_pointer).turned(-start.rotation);
+            let half = Vec2::new(frame.width() as f32, frame.height() as f32) * 0.5;
+            let corner = MaskVector::new(
+                f32::from(horizontal) * half.x - start.pivot.x,
+                f32::from(vertical) * half.y - start.pivot.y,
+            );
+            // Когда точка стоит почти на самой стороне, по этой оси масштаб уже не измерить.
+            let along = |reach: f32, corner: f32, half: f32| {
+                (corner.abs() >= half * MEASURABLE_ARM).then(|| (reach / corner).abs() * 100.0)
+            };
+            let width_scale = along(reach.x, corner.x, half.x);
+            let height_scale = along(reach.y, corner.y, half.y);
             if start.uniform_scale {
                 // Uniform scale берёт общую величину, поэтому угловой drag сохраняет пропорции.
-                let uniform = width_scale.max(height_scale);
-                next.set_scale_axes(uniform, uniform);
+                let axes = [width_scale, height_scale].into_iter().flatten();
+                if let Some(uniform) = axes.reduce(f32::max) {
+                    next.set_scale_axes(uniform, uniform);
+                }
             } else {
                 // В независимом режиме обе оси следуют локальной геометрии, а не screen axes.
-                next.set_scale_axes(width_scale, height_scale);
+                next.set_scale_axes(
+                    width_scale.unwrap_or(start.scale_x()),
+                    height_scale.unwrap_or(start.scale_y()),
+                );
             }
         }
         CanvasOperation::Rotate => {
-            let geometry = ObjectGeometry::from_style(start, frame);
-            let origin_local = geometry.project_to_local(start_pointer);
-            let current_local = geometry.project_to_local(current_pointer);
-            let delta =
-                current_local.y.atan2(current_local.x) - origin_local.y.atan2(origin_local.x);
+            let angle = |pointer| {
+                let arm = from_pivot(start, pointer);
+                arm.y.atan2(arm.x)
+            };
+            let delta = angle(current_pointer) - angle(start_pointer);
             next.rotation = start.rotation + delta.to_degrees();
         }
         CanvasOperation::Crop {

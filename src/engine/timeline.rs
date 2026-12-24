@@ -857,12 +857,12 @@ impl StyleSource for ClipLook {
     fn visual_at(&self, at: MediaTime) -> VisualStyle {
         let shown_at = to_project_time(at);
         let style = self.0.shown_style_at(shown_at);
-        let crop = style.crop();
+        let (crop, middle) = (style.crop(), style.middle());
         VisualStyle {
             scale_x: f64::from(style.scale_x()) / 100.0,
             scale_y: f64::from(style.scale_y()) / 100.0,
-            offset_x: f64::from(style.pos_x),
-            offset_y: f64::from(style.pos_y),
+            offset_x: f64::from(middle.x),
+            offset_y: f64::from(middle.y),
             rotation_degrees: f64::from(style.rotation),
             opacity: f64::from(style.opacity) / 100.0 * f64::from(self.fade_at(at)),
             crop: Crop {

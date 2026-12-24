@@ -5,6 +5,7 @@
 
 use super::blend::show_blend_mode;
 use super::masks::{MaskPanel, show_clip_masks};
+use super::place::{axis_rows, pivot_row, position_row};
 use super::tracks::{self, TrackPanel};
 use crate::state::effect_choice::EffectChoice;
 use egui::{Button, Ui};
@@ -265,6 +266,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         mask,
         title,
         hand,
+        pivot,
         track,
         effect,
         effect_list,
@@ -293,6 +295,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         mask,
         title,
         hand,
+        pivot,
         track,
         effect,
         effect_list,
@@ -448,21 +451,18 @@ fn show_transform(
         }
     }
 
-    // Ползунок доходит до краёв настоящего кадра, каким бы он ни был.
-    let halves = [
-        (StyleParameter::PositionX, frame.width() as f32 / 2.0),
-        (StyleParameter::PositionY, frame.height() as f32 / 2.0),
-    ];
-    for (parameter, half) in halves {
-        let mut spec = clip_spec(parameter);
-        spec.range = -half..=half;
-        show_clip_number(ui, config, selection, parameter, spec, availability, edits);
+    let is_apart = selection.style_value(|style| style.separate_axes);
+    if is_apart.single() == Some(&true) {
+        axis_rows(ui, config, selection, frame, availability, edits);
+    } else {
+        position_row(ui, config, selection, availability, edits);
     }
     let (parameter, spec) = (
         StyleParameter::Rotation,
         clip_spec(StyleParameter::Rotation),
     );
     show_clip_number(ui, config, selection, parameter, spec, availability, edits);
+    pivot_row(ui, config, selection, availability, edits);
     show_alignment(ui, config, selection, frame, availability, edits);
 }
 
@@ -520,13 +520,13 @@ fn show_alignment(
 }
 
 /// Строка числа клипа по его описанию.
-fn clip_spec(parameter: StyleParameter) -> NumberRowSpec<'static> {
+pub(super) fn clip_spec(parameter: StyleParameter) -> NumberRowSpec<'static> {
     let home = Home::At(parameter.read(&ClipStyle::default()));
     NumberRowSpec::of(parameter.described(), home)
 }
 
 /// Число клипа вместе с ключами.
-fn show_clip_number(
+pub(super) fn show_clip_number(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
@@ -712,4 +712,6 @@ fn reset_transform(style: &mut ClipStyle) {
     style.pos_x = default.pos_x;
     style.pos_y = default.pos_y;
     style.rotation = default.rotation;
+    style.pivot = default.pivot;
+    style.separate_axes = default.separate_axes;
 }

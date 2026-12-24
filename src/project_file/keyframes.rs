@@ -11,10 +11,10 @@ use crate::model::{
     clip_style::ClipStyle,
     creative::EffectKeyframes,
     keyframe::{
-        ClipKeyframes, Curve, CurveHandle, Easing, EasingPreset, Keyframe, KeyframeError,
-        KeyframeTrack, ParameterTracks, StyleParameter,
+        Bend, ClipKeyframes, Curve, CurveHandle, Easing, EasingPreset, Keyframe, KeyframeError,
+        KeyframeTrack, MotionPath, ParameterTracks, PathPoint, StyleParameter, Whisker,
     },
-    mask::{MaskKeyframes, MaskParameter, MaskShape},
+    mask::{MaskKeyframes, MaskParameter, MaskShape, MaskVector},
     text::{TextKeyframes, TextParameter},
     time::Time,
 };
@@ -47,7 +47,9 @@ pub enum EasingFile {
 }
 
 pub(super) fn style_animation_file(keyframes: &ClipKeyframes) -> Vec<AnimatedParameterFile> {
-    animation_file(keyframes, |parameter| parameter.described().key())
+    animation_file(keyframes.iter(), |parameter: StyleParameter| {
+        parameter.described().key()
+    })
 }
 
 /// Ключи всех ручек эффекта, в том числе тех, которых в нынешней его версии нет.
@@ -70,19 +72,18 @@ pub(super) fn effect_animation_file(
 }
 
 pub(super) fn mask_animation_file(keyframes: &MaskKeyframes) -> Vec<AnimatedParameterFile> {
-    animation_file(keyframes, MaskParameter::key)
+    animation_file(keyframes.iter(), MaskParameter::key)
 }
 
 pub(super) fn text_animation_file(keyframes: &TextKeyframes) -> Vec<AnimatedParameterFile> {
-    animation_file(keyframes, TextParameter::key)
+    animation_file(keyframes.iter(), TextParameter::key)
 }
 
-fn animation_file<K: Ord + Copy>(
-    tracks: &ParameterTracks<K>,
+fn animation_file<'a, K: Copy>(
+    tracks: impl Iterator<Item = (K, &'a KeyframeTrack)>,
     name: impl Fn(K) -> &'static str,
 ) -> Vec<AnimatedParameterFile> {
     tracks
-        .iter()
         .map(|(parameter, track)| AnimatedParameterFile {
             parameter: name(parameter).to_owned(),
             keys: track.keys().iter().map(key_file).collect(),
@@ -108,13 +109,89 @@ pub(super) fn easing_file(easing: Easing) -> Option<EasingFile> {
     (easing != Easing::default()).then_some(file)
 }
 
+/// Ключ пути: место и то, как через него идёт линия.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PathKeyFile {
+    pub at_ticks: i64,
+    pub place: [f32; 2],
+    #[serde(default, skip_serializing_if = "is_smooth")]
+    pub bend: BendFile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easing: Option<EasingFile>,
+}
+
+/// Усы пишутся, только когда их поставила рука: плавная точка находит их сама.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BendFile {
+    #[default]
+    Smooth,
+    Corner,
+    Free {
+        arriving: [f32; 2],
+        leaving: [f32; 2],
+    },
+}
+
+fn is_smooth(bend: &BendFile) -> bool {
+    *bend == BendFile::Smooth
+}
+
+pub(super) fn path_file(path: &MotionPath) -> Vec<PathKeyFile> {
+    let pair = |vector: MaskVector| [vector.x, vector.y];
+    let keys = path.track().keys().iter();
+    keys.map(|key| PathKeyFile {
+        at_ticks: key.at.ticks(),
+        place: pair(key.value.place()),
+        bend: match key.value.bend() {
+            Bend::Smooth => BendFile::Smooth,
+            Bend::Corner => BendFile::Corner,
+            Bend::Free => BendFile::Free {
+                arriving: pair(key.value.whisker(Whisker::Arriving)),
+                leaving: pair(key.value.whisker(Whisker::Leaving)),
+            },
+        },
+        easing: easing_file(key.easing),
+    })
+    .collect()
+}
+
+fn path_of(file: &[PathKeyFile]) -> Result<MotionPath, LoadError> {
+    let vector = |[x, y]: [f32; 2]| MaskVector::new(x, y);
+    let key = |key: &PathKeyFile| {
+        let place = vector(key.place);
+        Ok(Keyframe {
+            at: Time::from_ticks(key.at_ticks),
+            value: match key.bend {
+                BendFile::Smooth => PathPoint::new(place, Bend::Smooth),
+                BendFile::Corner => PathPoint::new(place, Bend::Corner),
+                BendFile::Free { arriving, leaving } => {
+                    PathPoint::free(place, vector(arriving), vector(leaving))
+                }
+            },
+            easing: easing_of(key.easing)?,
+        })
+    };
+    let keys: Result<Vec<_>, LoadError> = file.iter().map(key).collect();
+    let track = KeyframeTrack::from_keys(keys?).map_err(LoadError::Keyframe)?;
+    Ok(MotionPath::new(track))
+}
+
+/// Ключи вида клипа. Путь вместе с ключами одной оси бывает только в испорченном файле: тогда
+/// действует путь.
 pub(super) fn style_animation_of(
-    file: &[AnimatedParameterFile],
+    numbers: &[AnimatedParameterFile],
+    path: &[PathKeyFile],
 ) -> Result<ClipKeyframes, LoadError> {
-    animation_of(file, |name| {
+    let path = path_of(path)?;
+    let mut numbers = animation_of(numbers, |name| {
         let mut parameters = StyleParameter::ALL.into_iter();
         parameters.find(|parameter| parameter.described().key() == name)
-    })
+    })?;
+    if path.is_animated() {
+        numbers.retain(|parameter: StyleParameter| !StyleParameter::PLACE.contains(&parameter));
+    }
+    Ok(ClipKeyframes::new(numbers, path))
 }
 
 /// Ключи ручек эффекта. Ручки, которой у эффекта нет, в списке тоже остаются: эффект или его
@@ -241,7 +318,8 @@ pub(super) fn legacy_animation_of(
         .into_iter()
         .map(|(parameter, track)| Ok((parameter, legacy_track(track, parameter.read(constant))?)))
         .collect();
-    Ok(ParameterTracks::from_tracks(tracks?))
+    let numbers = ParameterTracks::from_tracks(tracks?);
+    Ok(ClipKeyframes::new(numbers, MotionPath::default()))
 }
 
 fn legacy_track(file: &LegacyTrackFile, constant: f32) -> Result<KeyframeTrack, LoadError> {
@@ -323,6 +401,6 @@ mod tests {
             parameter: "opacity".into(),
             keys: vec![key],
         }];
-        assert!(style_animation_of(&file).is_err());
+        assert!(style_animation_of(&file, &[]).is_err());
     }
 }

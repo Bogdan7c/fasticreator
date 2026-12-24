@@ -3,6 +3,7 @@
 
 // Импортируем размер проекта: выравнивание обязано считать реальные границы кадра.
 use crate::model::keyframe::StyleParameter;
+use crate::model::mask::MaskVector;
 use crate::model::{blend::BlendMode, detail::DetailCare, settings::FrameSize};
 
 // Максимальная доля объекта, которую разрешено убрать с одной пары противоположных краёв.
@@ -158,6 +159,12 @@ pub struct ClipStyle {
     pub pos_x: f32,
     // Вертикальная позиция клипа в пикселях кадра проекта.
     pub pos_y: f32,
+    /// Точка, вокруг которой клип растёт и вертится: от его середины, в пикселях проекта, пока клип
+    /// не увеличен и не повёрнут. Место клипа от неё не зависит: оно говорит, где середина стоит в
+    /// покое, поэтому сдвиг точки сам по себе картинку не трогает.
+    pub pivot: MaskVector,
+    /// Место анимируется двумя отдельными ручками, а не одним путём.
+    pub separate_axes: bool,
     // Поворот клипа в градусах.
     pub rotation: f32,
     // Прозрачность клипа в процентах.
@@ -194,6 +201,12 @@ impl ClipStyle {
             scale_y: pick(&self.scale_y, &before.scale_y, &after.scale_y),
             pos_x: pick(&self.pos_x, &before.pos_x, &after.pos_x),
             pos_y: pick(&self.pos_y, &before.pos_y, &after.pos_y),
+            pivot: pick(&self.pivot, &before.pivot, &after.pivot),
+            separate_axes: pick(
+                &self.separate_axes,
+                &before.separate_axes,
+                &after.separate_axes,
+            ),
             rotation: pick(&self.rotation, &before.rotation, &after.rotation),
             opacity: pick(&self.opacity, &before.opacity, &after.opacity),
             uniform_scale: pick(
@@ -213,6 +226,47 @@ impl ClipStyle {
                 &after.auto_reframe,
             ),
         }
+    }
+
+    /// Где в кадре точка, вокруг которой клип растёт и вертится. Сама она при этом неподвижна.
+    pub fn pivot_place(&self) -> MaskVector {
+        MaskVector::new(self.pos_x, self.pos_y).plus(self.pivot)
+    }
+
+    /// Ставит эту точку в `place`: клип едет вместе с ней.
+    pub fn put_pivot(&mut self, place: MaskVector) {
+        let corner = place.minus(self.pivot);
+        (self.pos_x, self.pos_y) = (corner.x, corner.y);
+    }
+
+    /// Где на экране середина клипа. С точкой вращения в стороне это не то же, что его место.
+    pub fn middle(&self) -> MaskVector {
+        self.pivot_place().minus(self.grown_pivot())
+    }
+
+    /// Ставит середину клипа в `place`.
+    pub fn put_middle(&mut self, place: MaskVector) {
+        self.put_pivot(place.plus(self.grown_pivot()));
+    }
+
+    /// Где на экране точка клипа `place`, заданная от его середины, пока он не увеличен и не повёрнут.
+    pub fn on_frame(&self, place: MaskVector) -> MaskVector {
+        self.middle().plus(self.grown(place))
+    }
+
+    /// И обратно: какая точка клипа стоит на экране в `place`.
+    pub fn untouched(&self, place: MaskVector) -> MaskVector {
+        let MaskVector { x, y } = place.minus(self.middle()).turned(-self.rotation);
+        MaskVector::new(x * 100.0 / self.scale_x(), y * 100.0 / self.scale_y())
+    }
+
+    fn grown_pivot(&self) -> MaskVector {
+        self.grown(self.pivot)
+    }
+
+    fn grown(&self, MaskVector { x, y }: MaskVector) -> MaskVector {
+        let grown = MaskVector::new(x * self.scale_x() / 100.0, y * self.scale_y() / 100.0);
+        grown.turned(self.rotation)
     }
 
     // Возвращаем фактический масштаб по X в процентах.
@@ -283,6 +337,7 @@ impl ClipStyle {
 
     // Считаем axis-aligned bounds повернутого объекта в координатах проекта.
     fn transformed_bounds(&self, frame: FrameSize) -> TransformBounds {
+        let middle = self.middle();
         // Полуразмер по X уже учитывает независимый масштаб.
         let half_width = frame.width() as f32 * self.scale_x() / 200.0;
         // Полуразмер по Y уже учитывает независимый масштаб.
@@ -301,10 +356,7 @@ impl ClipStyle {
             (-half_width, half_height),
         ] {
             // Поворачиваем локальную вершину и переносим её в позицию объекта.
-            bounds.include(
-                self.pos_x + x * cos - y * sin,
-                self.pos_y + x * sin + y * cos,
-            );
+            bounds.include(middle.x + x * cos - y * sin, middle.y + x * sin + y * cos);
         }
         // Все четыре вершины обработаны.
         bounds
@@ -366,6 +418,9 @@ impl Default for ClipStyle {
             // Позиция в центре кадра.
             pos_x: 0.0,
             pos_y: 0.0,
+            // Без поворота.
+            pivot: MaskVector::ZERO,
+            separate_axes: false,
             // Без поворота.
             rotation: 0.0,
             // Полная непрозрачность.

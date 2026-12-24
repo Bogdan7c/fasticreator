@@ -185,6 +185,15 @@ fn grown(area: LetterRect, by: f32) -> LetterRect {
     }
 }
 
+/// Куда нужно попасть, чтобы начать печатать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TypingPlace {
+    /// Только на сами буквы: рядом под рукой что-то ещё.
+    Letters,
+    /// Куда угодно в кадр титра.
+    WholeFrame,
+}
+
 /// Начинает набор в титре под указателем: выделен весь текст, первая буква его заменит.
 /// `false` — титра там нет.
 pub(super) fn start(
@@ -193,6 +202,7 @@ pub(super) fn start(
     state: &mut UiState,
     document: &Project,
     pointer: Pos2,
+    place: TypingPlace,
 ) -> bool {
     if state.canvas.mode() != CanvasMode::Transform || state.player.is_playing() {
         return false;
@@ -218,7 +228,9 @@ pub(super) fn start(
         return false;
     };
     let project = title.viewport.viewport_to_project(pointer);
-    if !title.has_letters_at(pointer) && !title.geometry.contains_project_point(project) {
+    let is_inside =
+        place == TypingPlace::WholeFrame && title.geometry.contains_project_point(project);
+    if !title.has_letters_at(pointer) && !is_inside {
         return false;
     }
     state.select_clip(title.clip);

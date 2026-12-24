@@ -43,3 +43,4 @@ The media renderer is intentionally unchanged. The overlay draws a cyan/orange/w
 - Accent lines have a dark backing (`paint_line`): accent alone is lost on a picture of the same colour.
 - A colour mask has no figure: `preview/color_mask_canvas.rs` takes colours with the mouse (click, drag widens, Shift adds). Both tools that take a colour from the picture own a `state/color_eye.rs::ColorEye`; `UiState::color_eye` gives the active one, the GPU answers through `scope_desk`. The answer may come after the button is released (`ColorPick` lives until then). Shared mouse area and ring: `preview/pick_ring.rs`.
 - Tests: `app/mask_tests.rs`, `app/color_mask_tests.rs`, `preview/mask_figure_tests.rs`, goldens `mask-shape`, `mask-contour`, `blend-list`.
+- Scale and Rotate gestures go around `ClipStyle::pivot_place()`; the frame itself is drawn from `style.middle()`. Path and pivot overlays: `mem:motion-path`.

@@ -7,11 +7,11 @@ use super::{
 };
 use crate::{
     editor::{EditorAction, EditorCommand},
-    engine::{surface_finding::SurfaceFinding, titles, to_media_time},
+    engine::{self, surface_finding::SurfaceFinding, to_media_time},
     model::{
         ids::ClipId,
         mask::MaskVector,
-        project::{ClipContent, LaidArea, Laying, PictureSpot, TrackFor, TrackingEdit},
+        project::{LaidArea, Laying, PictureSpot, TrackFor, TrackingEdit},
         time::Time,
         tracking::{Corners, FitEdit, WhenHidden},
     },
@@ -236,12 +236,7 @@ impl EditorApp {
     /// Прямоугольник, который видно у клипа, пока его ручки не тронуты. `None` — пустой титр.
     pub(super) fn laid_area(&self, clip: ClipId, at: Time) -> Option<LaidArea> {
         let document = self.controller.document();
-        let known = document.clip(clip)?;
-        if let ClipContent::Text { .. } = known.content() {
-            let frame = document.settings().frame_size();
-            return titles::letters_area(known, at, frame);
-        }
-        document.untouched_area(clip)
+        engine::untouched_area(document, document.clip(clip)?, at)
     }
 
     /// Кнопки «Fit inside» и «Fill»: клип встаёт на поверхность, за которой уже едет.

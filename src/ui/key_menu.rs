@@ -2,8 +2,10 @@
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::keyframe::{Easing, EasingPreset, KeyframeParameter, ShownKey};
-use crate::model::project::Clip;
+use crate::model::keyframe::{
+    Bend, Easing, EasingPreset, KeyframeParameter, ShownKey, StyleParameter,
+};
+use crate::model::project::{Clip, PathEdit, PlaceAxes};
 use crate::model::time::Time;
 use crate::widgets::curve_editor::curve_editor;
 use crate::widgets::menu::{MENU_WIDTH, menu_header, menu_marked_row, menu_row, menu_separator};
@@ -82,6 +84,7 @@ impl<'a> KeyMenu<'a> {
     fn rows(self, menu: &mut Ui, config: &AppConfig, actions: &mut Vec<EditorAction>) {
         let title = self.clip.parameter_label(self.parameter);
         menu_header(menu, &title.unwrap_or_default(), config);
+        self.path_rows(menu, config, actions);
         if let Some((from, _)) = self.segment {
             self.easing_rows(menu, from, config, actions);
             menu_separator(menu, config);
@@ -106,6 +109,48 @@ impl<'a> KeyMenu<'a> {
             }));
             menu.close();
         }
+    }
+
+    /// То, что есть только у места клипа: изгиб пути, ровная скорость и раздельные оси.
+    fn path_rows(self, menu: &mut Ui, config: &AppConfig, actions: &mut Vec<EditorAction>) {
+        let clip = self.clip.id();
+        let axes = |axes| EditorCommand::SetClipPlaceAxes { clip, axes };
+        let mut chosen = None;
+        match self.parameter {
+            KeyframeParameter::Position => {
+                let track = self.clip.keyframes().path().track();
+                if let Some(key) = self.key.and_then(|key| track.key_at(key.at)) {
+                    for (bend, label) in [(Bend::Smooth, "Curve"), (Bend::Corner, "Corner")] {
+                        let marked = key.value.bend() == bend;
+                        if menu_marked_row(menu, label, marked, config).clicked() && !marked {
+                            let edit = PathEdit::Bend { at: key.at, bend };
+                            chosen = Some(EditorCommand::EditClipPath { clip, edit });
+                        }
+                    }
+                }
+                // Скорость выравнивают между ключами: у двух ключей она и так одна.
+                if track.keys().len() > 2
+                    && menu_row(menu, "Same speed all the way", config).clicked()
+                {
+                    let edit = PathEdit::EvenOut;
+                    chosen = Some(EditorCommand::EditClipPath { clip, edit });
+                }
+                if menu_row(menu, "Separate X and Y", config).clicked() {
+                    chosen = Some(axes(PlaceAxes::Apart));
+                }
+            }
+            KeyframeParameter::Style(StyleParameter::PositionX | StyleParameter::PositionY) => {
+                if menu_row(menu, "Join X and Y", config).clicked() {
+                    chosen = Some(axes(PlaceAxes::Together));
+                }
+            }
+            _ => return,
+        }
+        if let Some(command) = chosen {
+            actions.push(EditorAction::Command(command));
+            menu.close();
+        }
+        menu_separator(menu, config);
     }
 
     fn easing_rows(

@@ -51,7 +51,7 @@ fn button(window: &mut Window, at: Pos2, pressed: bool) {
     window.harness.step();
 }
 
-fn drag(window: &mut Window, from: Pos2, by: Vec2) {
+pub(super) fn drag(window: &mut Window, from: Pos2, by: Vec2) {
     window.harness.event(Event::PointerMoved(from));
     window.harness.step();
     button(window, from, true);

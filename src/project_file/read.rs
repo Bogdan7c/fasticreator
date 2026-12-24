@@ -15,6 +15,8 @@ use super::steadiness::steadiness_of;
 use super::text::text_presentation_of;
 use super::tracking::{follow_of, object_of};
 use crate::model::blend::BlendMode;
+use crate::model::keyframe::StyleParameter;
+use crate::model::mask::MaskVector;
 use crate::model::project::{ClipFades, ClipMotion};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
@@ -399,12 +401,16 @@ fn track_kind_of(kind: TrackKindFile) -> TrackKind {
 fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
     // Диапазон нужен и для проверки clip-local ключей: дальше он переносится без пересчёта.
     let timeline = range_of(file.timeline)?;
-    let style = style_of(&file.style);
-    let keyframes = if file.animation.is_empty() {
+    let mut style = style_of(&file.style);
+    let keyframes = if file.animation.is_empty() && file.path.is_empty() {
         legacy_animation_of(&file.keyframes, &style)?
     } else {
-        style_animation_of(&file.animation)?
+        style_animation_of(&file.animation, &file.path)?
     };
+    // До появления пути оси всегда жили порознь: их ключи остаются на своих местах.
+    let has_axis_keys = |parameter: &StyleParameter| keyframes.track(*parameter).is_some();
+    style.separate_axes |= StyleParameter::PLACE.iter().any(has_axis_keys);
+    style.separate_axes &= !keyframes.path().is_animated();
     keyframes
         .validate_duration(timeline.duration())
         .map_err(LoadError::Keyframe)?;
@@ -528,6 +534,7 @@ pub(super) fn rational_of(file: RationalFile) -> Result<Rational, LoadError> {
 
 // Читаем свойства клипа.
 fn style_of(file: &StyleFile) -> ClipStyle {
+    let finite = |part: f32| if part.is_finite() { part } else { 0.0 };
     // Собираем legacy-свойства вместе с выбранной анимацией появления.
     let mut style = ClipStyle {
         // Масштаб объекта.
@@ -536,6 +543,8 @@ fn style_of(file: &StyleFile) -> ClipStyle {
         pos_x: file.pos_x,
         // Смещение по вертикали.
         pos_y: file.pos_y,
+        pivot: MaskVector::new(finite(file.pivot[0]), finite(file.pivot[1])),
+        separate_axes: file.separate_axes,
         // Поворот в градусах.
         rotation: file.rotation,
         // Непрозрачность.

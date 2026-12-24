@@ -93,7 +93,8 @@ fn keys_of_the_title_survive_the_switch() {
     let title = scene.title;
     let clip = scene.project.editable_clip_mut(title).unwrap();
     let keys = &mut clip.keyframes;
-    keys.upsert(StyleParameter::PositionX, seconds(1.0), 40.0)
+    keys.numbers_mut()
+        .upsert(StyleParameter::PositionX, seconds(1.0), 40.0)
         .unwrap();
     let known = *scene.project.clip(title).unwrap().follow().unwrap();
     switch(&mut scene, 3.0, |follow| follow.surface = true);

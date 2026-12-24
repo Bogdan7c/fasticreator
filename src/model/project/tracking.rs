@@ -400,7 +400,7 @@ impl Clip {
         let mut style = self.style.clone();
         for parameter in PLACE_KNOBS {
             // У анимированной ручки одного значения нет: она остаётся при своих ключах.
-            if self.keyframes.track(parameter).is_none() {
+            if !self.keyframes.drives(parameter) {
                 parameter.write(&mut style, parameter.read(&shown));
             }
         }
@@ -409,7 +409,7 @@ impl Clip {
 
     /// Есть ли ключи у места, размера или поворота.
     fn has_place_keys(&self) -> bool {
-        let is_keyed = |parameter: &StyleParameter| self.keyframes.track(*parameter).is_some();
+        let is_keyed = |parameter: &StyleParameter| self.keyframes.drives(*parameter);
         PLACE_KNOBS.iter().any(is_keyed)
     }
 

@@ -9,6 +9,21 @@ pub static CLIP: LazyLock<[Number; 11]> = LazyLock::new(|| read(include_str!("cl
 pub static MASK: LazyLock<[Number; 20]> = LazyLock::new(|| read(include_str!("mask.toml")));
 pub static TITLE: LazyLock<[Number; 20]> = LazyLock::new(|| read(include_str!("title.toml")));
 
+/// Место клипа одной ручкой.
+pub static POSITION: LazyLock<Knob> = LazyLock::new(|| {
+    #[expect(
+        clippy::expect_used,
+        reason = "описание встроено в программу и проверено тестом"
+    )]
+    let knobs = description::read_list(include_str!("place.toml")).expect("место описано верно");
+    #[expect(
+        clippy::expect_used,
+        reason = "описание встроено в программу и проверено тестом"
+    )]
+    let position = knobs.into_iter().next().expect("ручка в файле есть");
+    position
+});
+
 /// Описание одной числовой ручки.
 #[derive(Debug)]
 pub struct Number {
@@ -87,6 +102,7 @@ mod tests {
                 assert_eq!(number.key(), key);
             }
         }
+        assert_eq!(POSITION.id().as_str(), "position");
         check(&StyleParameter::ALL, &*CLIP);
         check(&MaskParameter::ALL, &*MASK);
         check(&TextParameter::ALL, &*TITLE);

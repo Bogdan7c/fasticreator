@@ -21,7 +21,7 @@ impl MaskPlane {
                 // Клип нулевого размера не виден, но делить на ноль всё равно нельзя.
                 let scale = |percent: f32| (percent / 100.0).max(f32::EPSILON);
                 Self {
-                    center: MaskVector::new(clip.pos_x, clip.pos_y),
+                    center: clip.middle(),
                     scale: MaskVector::new(scale(clip.scale_x()), scale(clip.scale_y())),
                     rotation: clip.rotation,
                     sin,

@@ -7,6 +7,9 @@
 use crate::model::ids::ClipId;
 // Импортируем снимок transform: каждый шаг вычисляется от начала drag, без накопления ошибки.
 use crate::model::clip_style::ClipStyle;
+use crate::model::keyframe::{Bend, Whisker};
+use crate::model::mask::MaskVector;
+use crate::model::time::Time;
 
 // Режим инструмента preview: обычное transform-редактирование или отдельная crop-сессия.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -72,9 +75,61 @@ pub struct CanvasState {
     gesture: Option<CanvasGesture>,
     /// Клип, который сейчас обрезают.
     crop_subject: Option<ClipId>,
+    /// Как путь проходит через новые точки: выбор человека из настроек.
+    pub new_point_bend: Bend,
+    /// Что сейчас тянут на пути или точка вращения.
+    path_grip: Option<PathGrip>,
+    /// Клип, у которого точку вращения попросили показать на кадре.
+    pivot_subject: Option<ClipId>,
+}
+
+/// За что держат путь.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PathHold {
+    /// За ключ, который стоит в этот момент клипа.
+    Point(Time),
+    Whisker(Time, Whisker),
+    /// За саму линию: едет весь путь.
+    Line,
+    /// За точку вращения клипа.
+    Pivot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PathGrip {
+    pub clip: ClipId,
+    pub hold: PathHold,
+    /// На сколько то, что держат, отстояло от указателя при нажатии. У линии — где указатель был
+    /// в прошлый раз.
+    pub offset: MaskVector,
 }
 
 impl CanvasState {
+    pub const fn path_grip(&self) -> Option<PathGrip> {
+        self.path_grip
+    }
+
+    pub fn hold_path(&mut self, grip: PathGrip) {
+        self.path_grip = Some(grip);
+    }
+
+    pub fn release_path(&mut self) {
+        self.path_grip = None;
+    }
+
+    /// Просили ли показать точку вращения этого клипа.
+    pub fn shows_pivot_of(&self, clip: ClipId) -> bool {
+        self.pivot_subject == Some(clip)
+    }
+
+    pub const fn pivot_subject(&self) -> Option<ClipId> {
+        self.pivot_subject
+    }
+
+    pub fn show_pivot_of(&mut self, clip: Option<ClipId>) {
+        self.pivot_subject = clip;
+    }
+
     // Читаем режим canvas без выдачи изменяемого доступа к его полям.
     pub const fn mode(&self) -> CanvasMode {
         self.mode
@@ -121,6 +176,8 @@ impl CanvasState {
     // Полностью сбрасываем временный canvas при замене документа.
     pub fn reset(&mut self) {
         self.finish_crop_mode();
+        self.release_path();
+        self.pivot_subject = None;
     }
 }
 

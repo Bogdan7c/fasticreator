@@ -40,10 +40,11 @@ pub(super) fn keyframe_controls(
     edits: &mut Edits,
 ) {
     let parameter = parameter.into();
-    // Строки ручек эффекта поясняют себя сами: у них бывают и другие редакторы.
-    if let Some(described) = parameter.described() {
+    // Строки ручек эффекта и места поясняют себя сами: у них есть и другие действия.
+    let is_place = parameter == KeyframeParameter::Position;
+    if let Some(knob) = parameter.knob().filter(|_| !is_place) {
         let left = ui.max_rect().left();
-        explain(ui, described.knob(), Pos2::new(left, slot.center().y));
+        explain(ui, knob, Pos2::new(left, slot.center().y));
     }
     // У нескольких клипов разные шкалы времени, поэтому общего ключа у них нет.
     let Some(clip) = selection.single_clip() else {
@@ -95,15 +96,9 @@ pub(super) fn keyframe_controls(
                 parameter,
                 at,
             }),
-            KeyEdit::Add => {
-                clip.parameter_at(parameter, playhead)
-                    .map(|value| EditorCommand::SetClipKeyframe {
-                        clip: clip.id(),
-                        parameter,
-                        at,
-                        value,
-                    })
-            }
+            KeyEdit::Add => clip
+                .parameter_at(parameter, playhead)
+                .map(|value| selection.moment().key(clip, parameter, value)),
         });
     }
     if let Some(menu) = KeyMenu::of_key(clip, parameter, at, playhead)

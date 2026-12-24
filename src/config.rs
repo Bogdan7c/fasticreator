@@ -52,6 +52,23 @@ pub struct LayoutConfig {
     pub library_thumbnail_long_edge: u32,
     /// Ширина плитки эффекта в точках: вдвое больше места на панели, для чётких экранов.
     pub effect_tile_width: u32,
+    pub motion_path: MotionPathLayout,
+}
+
+/// Путь клипа и точка его вращения поверх кадра. Всё в точках окна: от увеличения кадра размер
+/// ручек не зависит.
+#[derive(Debug, Clone)]
+pub struct MotionPathLayout {
+    pub line_width: f32,
+    /// Насколько далеко от линии её ещё можно схватить.
+    pub line_reach: f32,
+    /// То же у точки, уса и точки вращения: область захвата больше того, что нарисовано.
+    pub point_reach: f32,
+    pub whisker_radius: f32,
+    pub frame_dot_radius: f32,
+    /// Точки кадров теснее этого не показываются: скорость по ним уже не прочесть.
+    pub frame_dot_gap: f32,
+    pub pivot_radius: f32,
 }
 
 /// Геометрия общих рисованных элементов, в egui points (не системных пикселях).
@@ -188,6 +205,15 @@ impl Default for LayoutConfig {
             // Thumbnail остаётся достаточно чёткой для сетки, но не растёт до размера project output.
             library_thumbnail_long_edge: 320,
             effect_tile_width: 224,
+            motion_path: MotionPathLayout {
+                line_width: 1.5,
+                line_reach: 6.0,
+                point_reach: 11.0,
+                whisker_radius: 3.5,
+                frame_dot_radius: 1.2,
+                frame_dot_gap: 5.0,
+                pivot_radius: 5.0,
+            },
         }
     }
 }

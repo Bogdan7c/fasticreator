@@ -763,6 +763,31 @@ fn run_command(
             .set_clip_keyframe(clip, parameter, at, value)
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::SetClipPathPoint {
+            clip,
+            at,
+            place,
+            bend,
+        } => document
+            .set_clip_path_point(clip, at, place, bend)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::EditClipPath { clip, edit } => document
+            .edit_clip_path(clip, edit)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::SetClipPlaceAxes { clip, axes } => document
+            .set_clip_place_axes(clip, axes)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::SetClipPivot {
+            clip,
+            pivot,
+            seen_at,
+        } => document
+            .set_clip_pivot(clip, pivot, seen_at)
+            .map(|outcome| edited(outcome, DocumentChange::ClipStyleChanged { clip }))
+            .map_err(CommandError::Clip),
         // Удаление адресует только выбранный ключ и сохраняет остальные дорожки.
         EditorCommand::DeleteClipKeyframe {
             clip,

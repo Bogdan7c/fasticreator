@@ -1,0 +1,10 @@
+# Место клипа. Обычно это одна ручка с путём по кадру; развести её на оси можно отдельно, тогда
+# действуют `position_x` и `position_y` из `clip.toml`.
+
+[[knob]]
+id = "position"
+name = "Position"
+about = "Where the clip stands, counted from the middle of the frame: right and down are positive"
+type = "vector2"
+default = [0, 0]
+limits = [-100000, 100000]

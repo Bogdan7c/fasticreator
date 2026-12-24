@@ -126,6 +126,7 @@ fn keys_stay_and_an_empty_or_unattached_clip_is_refused() {
 
     let clip = scene.project.editable_clip_mut(title).unwrap();
     clip.keyframes
+        .numbers_mut()
         .upsert(StyleParameter::PositionX, seconds(0.0), 77.0)
         .unwrap();
     lay(&mut scene, Laying::Fill, AREA).unwrap();

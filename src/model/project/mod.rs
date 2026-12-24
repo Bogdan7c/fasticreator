@@ -78,6 +78,7 @@ mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
 mod lay;
+mod path_edit;
 mod picture_spot;
 mod shared_effects;
 mod sights;
@@ -116,6 +117,7 @@ pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 pub use motion::{ClipMotion, SpeedStretch};
 pub use operations::GapPolicy;
+pub use path_edit::{PathEdit, PlaceAxes};
 pub use picture_spot::PictureSpot;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;

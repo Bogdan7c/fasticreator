@@ -1,6 +1,8 @@
 //! Замкнутый контур маски: точки с ручками изгиба.
 
 /// Место или направление в пикселях проекта; ось Y направлена вниз.
+use property::KnobValue;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MaskVector {
     pub x: f32,
@@ -37,12 +39,22 @@ impl MaskVector {
         Self::new(cos * self.x - sin * self.y, sin * self.x + cos * self.y)
     }
 
+    pub fn dot(self, other: Self) -> f32 {
+        self.x * other.x + self.y * other.y
+    }
+
     pub fn length(self) -> f32 {
         self.x.hypot(self.y)
     }
 
     fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
+    }
+}
+
+impl From<MaskVector> for KnobValue {
+    fn from(place: MaskVector) -> Self {
+        Self::Vector2([place.x, place.y])
     }
 }
 

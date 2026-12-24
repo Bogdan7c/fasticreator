@@ -313,6 +313,7 @@ impl EditorApp {
         let mut app = Self::build(config, document, store, services);
         app.fonts = FontShelf::system();
         app.state.library.hover_previews = app.workspace.settings().hover_previews;
+        app.follow_path_settings();
         let favorites = app.workspace.settings().favorite_effects.iter();
         app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
@@ -1944,6 +1945,8 @@ mod keyframe_tests;
 mod knob_tests;
 #[cfg(test)]
 mod mask_tests;
+#[cfg(test)]
+mod path_tests;
 // Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
 #[cfg(test)]
 mod compound_tests;

@@ -63,13 +63,19 @@ impl Project {
             VolumeLine::Level(volume) => {
                 changed.style.volume = volume.percent();
                 let volume = StyleParameter::Volume;
-                changed.keyframes.replace(volume, KeyframeTrack::default());
+                changed
+                    .keyframes
+                    .numbers_mut()
+                    .replace(volume, KeyframeTrack::default());
             }
             VolumeLine::Keys(track) => {
                 if !track.is_animated() {
                     return Err(ClipOpError::Keyframe(KeyframeError::KeyNotFound));
                 }
-                changed.keyframes.replace(StyleParameter::Volume, track);
+                changed
+                    .keyframes
+                    .numbers_mut()
+                    .replace(StyleParameter::Volume, track);
                 changed
                     .keyframes
                     .validate_duration(changed.duration())

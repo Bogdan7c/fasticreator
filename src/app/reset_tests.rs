@@ -219,13 +219,13 @@ fn properties_of_the_clip_are_reset_one_by_one() {
         let clip = window.harness.state().document().clip(clip).unwrap();
         clip.style().clone()
     };
-    window.click("Reset Position X");
+    window.click("Reset Position");
     let after = look(&window);
     assert_eq!((after.pos_x, after.rotation), (0.0, 30.0), "только своё");
     window.click("Reset Rotation");
     window.click("Reset Opacity");
     assert_eq!(look(&window), ClipStyle::default());
-    for label in ["Reset Position X", "Reset Rotation", "Reset Opacity"] {
+    for label in ["Reset Position", "Reset Rotation", "Reset Opacity"] {
         assert!(!is_shown(&window, label), "{label}");
     }
 }

@@ -15,7 +15,8 @@ use crate::model::steadiness::Steadiness;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, Joint};
 use crate::model::effect_name::EffectName;
-use crate::model::keyframe::{Easing, KeyframeParameter};
+use crate::model::keyframe::{Bend, Easing, KeyframeParameter};
+use crate::model::mask::MaskVector;
 use crate::model::project::ShareTarget;
 use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
@@ -28,8 +29,8 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // скорость, состояние дорожки.
 use crate::model::project::{
     Caption, CaptionDress, CaptionEdit, ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec,
-    CutPlace, FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, SourceEdit,
-    TakePlace, TrackEffectChange, TrackState, TrackingEdit, VolumeLine,
+    CutPlace, FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, PathEdit, PlaceAxes,
+    SourceEdit, TakePlace, TrackEffectChange, TrackState, TrackingEdit, VolumeLine,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -250,6 +251,31 @@ pub enum EditorCommand {
         at: Time,
         // Значение ручки в точке ключа.
         value: KnobValue,
+    },
+    /// Поставить клип в момент `at` в место `place`: добавить или обновить точку его пути.
+    SetClipPathPoint {
+        clip: ClipId,
+        at: Time,
+        place: MaskVector,
+        /// Как путь пройдёт через новую точку. У прежней изгиб остаётся своим.
+        bend: Bend,
+    },
+    /// Поправить сам путь: его изгиб, место целиком или скорость.
+    EditClipPath {
+        clip: ClipId,
+        edit: PathEdit,
+    },
+    /// Собрать место клипа в одну ручку или развести на две.
+    SetClipPlaceAxes {
+        clip: ClipId,
+        axes: PlaceAxes,
+    },
+    /// Перенести точку, вокруг которой клип растёт и вертится. Картинка в момент `seen_at` не
+    /// двигается.
+    SetClipPivot {
+        clip: ClipId,
+        pivot: MaskVector,
+        seen_at: Time,
     },
     // Удалить один ключ. После последнего ручка остаётся на его значении.
     DeleteClipKeyframe {

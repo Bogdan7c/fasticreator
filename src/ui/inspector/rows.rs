@@ -6,7 +6,7 @@ use super::live_preview::LivePreview;
 use super::masks::MaskRequest;
 use super::selection_view::PropertyValue;
 use super::titles::TitleRequest;
-use super::{HandRequest, TrackRequest};
+use super::{HandRequest, PivotRequest, TrackRequest};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::knobs::Number;
@@ -107,6 +107,7 @@ pub(super) struct Edits {
     pub(super) mask: Option<MaskRequest>,
     pub(super) title: Option<TitleRequest>,
     pub(super) hand: Option<HandRequest>,
+    pub(super) pivot: Option<PivotRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub(super) effect: Option<(EffectSubject, EffectAction)>,
     pub(super) effect_list: Option<EffectListRequest>,

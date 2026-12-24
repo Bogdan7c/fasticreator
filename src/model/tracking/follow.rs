@@ -208,10 +208,10 @@ impl Carry {
             return style.clone();
         }
         let (growth, turn) = self.own_change(way);
-        let place = self.moved(MaskVector::new(style.pos_x, style.pos_y), way);
+        let place = self.moved(style.pivot_place(), way);
         let mut changed = style.clone();
-        changed.pos_x = place.x;
-        changed.pos_y = place.y;
+        // Точка вращения едет за предметом, а растёт и вертится клип вокруг неё.
+        changed.put_pivot(place);
         changed.scale *= growth;
         changed.scale_y *= growth;
         changed.rotation += turn;
@@ -222,13 +222,14 @@ impl Carry {
     /// поворот середины сохраняются.
     pub fn released_style(&self, own: &ClipStyle) -> ClipStyle {
         let mut released = self.change_style(own, Way::ToScreen);
-        let place = MaskVector::new(own.pos_x, own.pos_y);
-        let near = self.laid.and_then(|laid| surface::flattened(&laid, place));
+        let near = self
+            .laid
+            .and_then(|laid| surface::flattened(&laid, own.middle()));
         if let Some(near) = near {
-            (released.pos_x, released.pos_y) = (near.place.x, near.place.y);
             released.scale *= near.scale;
             released.scale_y *= near.scale;
             released.rotation += near.rotation;
+            released.put_middle(near.place);
         }
         released
     }

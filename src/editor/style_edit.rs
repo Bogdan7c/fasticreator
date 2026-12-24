@@ -7,7 +7,8 @@
 use super::EditorCommand;
 use crate::model::clip_style::ClipStyle;
 use crate::model::ids::EffectId;
-use crate::model::keyframe::{KeyframeParameter, StyleParameter, restore_parameters};
+use crate::model::keyframe::{Bend, KeyframeParameter, StyleParameter, restore_parameters};
+use crate::model::mask::MaskVector;
 use crate::model::project::{Clip, Project};
 use crate::model::time::Time;
 use effect_catalog::KnobValues;
@@ -18,6 +19,8 @@ use property::{Id, KnobValue};
 pub struct EditMoment {
     at: Time,
     frame: Time,
+    /// Как путь проходит через точку, которую ставит правка.
+    bend: Bend,
 }
 
 impl EditMoment {
@@ -25,6 +28,31 @@ impl EditMoment {
         Self {
             at,
             frame: project.settings().frame_rate().frame_duration(),
+            bend: Bend::default(),
+        }
+    }
+
+    /// То же, но новые точки пути проходятся изгибом `bend`.
+    pub const fn bending(self, bend: Bend) -> Self {
+        Self { bend, ..self }
+    }
+
+    /// Команда, которая ставит ключ ручки `parameter` на значение `value`.
+    pub fn key(self, clip: &Clip, parameter: KeyframeParameter, value: KnobValue) -> EditorCommand {
+        let (at, clip) = (self.key_time(clip, parameter), clip.id());
+        if let (KeyframeParameter::Position, Some(&[x, y])) = (parameter, value.vector()) {
+            return EditorCommand::SetClipPathPoint {
+                clip,
+                at,
+                place: MaskVector::new(x, y),
+                bend: self.bend,
+            };
+        }
+        EditorCommand::SetClipKeyframe {
+            clip,
+            parameter,
+            at,
+            value,
         }
     }
 
@@ -58,9 +86,13 @@ pub fn commands_for_look(
 ) -> Vec<EditorCommand> {
     let shown = clip.evaluated_style_at(moment.at);
     let animated: Vec<StyleParameter> = clip.animated_style_parameters().collect();
+    let has_path = clip.keyframes().path().is_animated();
     // В постоянном виде анимированное свойство остаётся прежним: ключи говорят за него.
     let mut constant = wanted.clone();
     restore_parameters(&mut constant, clip.style(), animated.iter().copied());
+    if has_path {
+        restore_parameters(&mut constant, clip.style(), StyleParameter::PLACE);
+    }
     let mut commands = Vec::new();
     if constant != *clip.style() {
         commands.push(EditorCommand::SetClipStyle {
@@ -71,12 +103,15 @@ pub fn commands_for_look(
     let changed = animated
         .into_iter()
         .filter(|parameter| parameter.read(wanted) != parameter.read(&shown));
-    commands.extend(changed.map(|parameter| EditorCommand::SetClipKeyframe {
-        clip: clip.id(),
-        parameter: parameter.into(),
-        at: moment.key_time(clip, parameter.into()),
-        value: parameter.read(wanted).into(),
+    commands.extend(changed.map(|parameter| {
+        let value = parameter.read(wanted).into();
+        moment.key(clip, parameter.into(), value)
     }));
+    let place = |style: &ClipStyle| MaskVector::new(style.pos_x, style.pos_y);
+    if has_path && place(wanted) != place(&shown) {
+        let position = KeyframeParameter::Position;
+        commands.push(moment.key(clip, position, place(wanted).into()));
+    }
     commands
 }
 
@@ -194,6 +229,14 @@ pub fn commands_for_reset(
             value: parameter.read(initial).into(),
         })
         .collect();
+    let is_place = |parameter: &StyleParameter| StyleParameter::PLACE.contains(parameter);
+    if clip.keyframes().path().is_animated() && parameters.iter().any(is_place) {
+        commands.push(EditorCommand::StopClipAnimation {
+            clip: clip.id(),
+            parameter: KeyframeParameter::Position,
+            value: MaskVector::new(initial.pos_x, initial.pos_y).into(),
+        });
+    }
     if initial != clip.style() {
         commands.push(EditorCommand::SetClipStyle {
             clip: clip.id(),

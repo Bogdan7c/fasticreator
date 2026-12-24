@@ -194,6 +194,9 @@ pub struct WorkspaceSettings {
     /// Оставлять ли музыку целой, когда слова вырезают по тексту. Без ключа — оставлять.
     #[serde(default = "default_keep_music")]
     pub keep_music: bool,
+    /// Проходит ли путь клипа через новые точки плавно, а не углом. Без ключа — плавно.
+    #[serde(default = "default_round_paths")]
+    pub round_paths: bool,
     /// Какие паузы предлагать укоротить.
     #[serde(default)]
     pub gaps: GapSettings,
@@ -326,6 +329,7 @@ impl WorkspaceSettings {
             favorite_effects: Vec::new(),
             speech_model: None,
             keep_music: default_keep_music(),
+            round_paths: default_round_paths(),
             gaps: GapSettings::default(),
             scopes: ScopeSettings::default(),
             tracking: TrackingSettings::default(),
@@ -478,6 +482,10 @@ impl WorkspaceSettings {
 fn is_valid_optional_size(size: Option<f32>) -> bool {
     // Нечисловые значения и бесконечность отвергаются: они ломают расчёт пределов.
     size.is_none_or(|value| value.is_finite() && value > 0.0)
+}
+
+const fn default_round_paths() -> bool {
+    true
 }
 
 const fn default_keep_music() -> bool {

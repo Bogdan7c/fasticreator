@@ -59,7 +59,7 @@ impl Project {
         let target = self.editable_clip_mut(clip)?;
         let laid = laid_style(&target.style, &place, laying, area);
         let mut style = target.style.clone();
-        let is_free = |parameter| target.keyframes.track(parameter).is_none();
+        let is_free = |parameter| !target.keyframes.drives(parameter);
         // Сначала замок пропорций: пока он закрыт, высота повторяла бы ширину.
         if is_free(StyleParameter::Scale) && is_free(StyleParameter::ScaleY) {
             style.uniform_scale = laid.uniform_scale;
@@ -113,8 +113,7 @@ fn laid_style(own: &ClipStyle, place: &Outline, laying: Laying, area: LaidArea) 
         area.center.x * laid.scale_x() / 100.0,
         area.center.y * laid.scale_y() / 100.0,
     );
-    let middle = place.center.minus(aside.turned(place.rotation));
-    (laid.pos_x, laid.pos_y) = (middle.x, middle.y);
+    laid.put_middle(place.center.minus(aside.turned(place.rotation)));
     laid
 }
 

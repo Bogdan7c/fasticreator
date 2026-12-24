@@ -281,6 +281,12 @@ impl Workspace {
         self.pending_at = Some(0.0);
     }
 
+    /// Выбор «путь идёт плавно» переживает перезапуск.
+    pub fn toggle_round_paths(&mut self) {
+        self.settings.round_paths = !self.settings.round_paths;
+        self.pending_at = Some(0.0);
+    }
+
     /// Правила поиска пауз переживают перезапуск. Запись ждёт, пока поле перестанут тянуть.
     pub fn set_gap_rules(&mut self, rules: GapRules) {
         self.settings.gaps = rules.into();
@@ -478,6 +484,7 @@ impl Workspace {
             favorite_effects: std::mem::take(&mut self.settings.favorite_effects),
             speech_model: self.settings.speech_model.take(),
             keep_music: self.settings.keep_music,
+            round_paths: self.settings.round_paths,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
             smooth_motion: self.settings.smooth_motion,

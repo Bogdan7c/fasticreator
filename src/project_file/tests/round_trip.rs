@@ -10,7 +10,11 @@ use crate::model::fixtures::FixtureId;
 use crate::editor::{DocumentOrigin, EditorCommand, EditorController};
 use crate::model::clip_style::CropInsets;
 use crate::model::creative::EffectKind;
-use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
+use crate::model::keyframe::{
+    Bend, Curve, CurveHandle, Easing, KeyframeParameter, OtherWhisker, StyleParameter, Whisker,
+};
+use crate::model::mask::MaskVector;
+use crate::model::project::{PathEdit, PlaceAxes};
 use crate::model::text::{
     SubtitleOrigin, TextAlignment, TextColor, TextEdit, TextKind, TextStyle, whole_style,
 };
@@ -110,6 +114,45 @@ fn animation_survives_round_trip() {
     }
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);
+}
+
+/// Путь со всеми видами точек, точка вращения и раздельные оси возвращаются такими же.
+#[test]
+fn the_path_and_the_pivot_survive_round_trip() {
+    let mut project = fixture_project(FixtureId::Demo);
+    let clip = project.tracks()[2].clips()[0].id();
+    let place = MaskVector::new;
+    let moments = [0.0, 0.5, 1.0].map(|at| Time::try_from_secs_f64(at).unwrap());
+    let points = [
+        (place(-300.0, 0.0), Bend::Smooth),
+        (place(0.0, -250.5), Bend::Smooth),
+        (place(300.0, 20.0), Bend::Corner),
+    ];
+    for (at, (place, bend)) in moments.into_iter().zip(points) {
+        project.set_clip_path_point(clip, at, place, bend).unwrap();
+    }
+    let edit = PathEdit::Pull {
+        at: moments[1],
+        side: Whisker::Leaving,
+        tip: place(80.0, -40.0),
+        other: OtherWhisker::Stays,
+    };
+    project.edit_clip_path(clip, edit).unwrap();
+    project
+        .set_clip_keyframe_easing(clip, KeyframeParameter::Position, moments[0], Easing::Hold)
+        .unwrap();
+    let pivot = place(10.0, 500.0);
+    project.set_clip_pivot(clip, pivot, moments[1]).unwrap();
+    let restored = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(restored, project);
+    let known = restored.clip(clip).unwrap();
+    assert_eq!(known.keyframes().path().track().keys().len(), 3);
+    assert_eq!(known.style().pivot, pivot);
+
+    project.set_clip_place_axes(clip, PlaceAxes::Apart).unwrap();
+    let restored = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(restored, project);
+    assert!(restored.clip(clip).unwrap().style().separate_axes);
 }
 
 // Проверяем, что отредактированный inspector text — содержимое файла, а не временная строка UI.

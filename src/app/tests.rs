@@ -977,8 +977,8 @@ pub(super) fn number_field_centers(
     centers
         .into_iter()
         .filter(|rect| {
-            // Размер поля значения отсекает строку поиска и другие поля ввода.
-            (rect.width() - FIELD_WIDTH).abs() < 0.5 && (rect.height() - FIELD_HEIGHT).abs() < 0.5
+            // Высота отсекает строку поиска и другие поля ввода; два поля места шире обычных.
+            rect.width() > FIELD_WIDTH - 0.5 && (rect.height() - FIELD_HEIGHT).abs() < 0.5
                 // Поле должно стоять в правой панели свойств.
                 && rect.center().x >= inspector_left
         })
@@ -1046,7 +1046,7 @@ fn numeric_field_typing_changes_the_document_once() {
     let context = Context::default();
     // Первый кадр раскладывает панели и рисует числовые поля.
     let first_frame = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
-    // Поля идут в порядке отрисовки: масштаб, положение X, положение Y, поворот.
+    // Поля идут в порядке отрисовки: масштаб, место X и Y в одной строке, поворот.
     let fields = number_field_centers(&first_frame.shapes, &app.config);
     // Строка положения рисует два поля: масштаб выше, поворот ниже.
     assert!(fields.len() >= 2, "инспектор рисует поля положения по осям");

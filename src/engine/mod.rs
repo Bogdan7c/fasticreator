@@ -5,6 +5,7 @@
 pub(crate) mod automation;
 pub(crate) mod cache_care;
 pub(crate) mod cache_folder;
+mod clip_area;
 pub(crate) mod cutout_making;
 pub(crate) mod cutouts;
 pub(crate) mod detail_pace;
@@ -36,5 +37,6 @@ pub(crate) mod titles;
 pub(crate) mod veil_making;
 pub(crate) mod voice_cleaning;
 
+pub(crate) use clip_area::{untouched_area, visible_area};
 pub(crate) use frame_look::{FrameLook, ToolInput, Unapplied, layers_above};
 pub(crate) use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};

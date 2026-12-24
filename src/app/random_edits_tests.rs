@@ -22,12 +22,14 @@ use crate::engine::shelves::Shelves;
 use crate::model::creative::{EffectInstance, EffectKind};
 use crate::model::effects::BuiltInEffect;
 use crate::model::ids::ClipId;
-use crate::model::keyframe::{Curve, CurveHandle, Easing, KeyframeParameter, StyleParameter};
+use crate::model::keyframe::{
+    Bend, Curve, CurveHandle, Easing, KeyframeParameter, OtherWhisker, StyleParameter, Whisker,
+};
 use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{
-    Clip, ClipEdge, ClipFades, ClipPace, Material, Project, SequenceId, SourceEdit, Speed,
-    TakePlace, Track, TrackEffectChange, TrackKind, TrackState,
+    Clip, ClipEdge, ClipFades, ClipPace, Material, PathEdit, PlaceAxes, Project, SequenceId,
+    SourceEdit, Speed, TakePlace, Track, TrackEffectChange, TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
@@ -278,11 +280,53 @@ fn edit_mask(window: &mut Window, dice: &mut Dice, clip: ClipId) -> String {
     told
 }
 
+/// Путь по кадру и точка вращения. Отказ — тоже исход: у клипа может не быть ни точек, ни пути.
+fn edit_path(dice: &mut Dice, clip: ClipId) -> EditorCommand {
+    let place =
+        |dice: &mut Dice| MaskVector::new(dice.between(-900.0, 900.0), dice.between(-500.0, 500.0));
+    let at = seconds(dice.roll(4) as f64);
+    let bend = dice.pick(&[Bend::Smooth, Bend::Corner]);
+    match dice.roll(9) {
+        0 => EditorCommand::SetClipPivot {
+            clip,
+            pivot: place(dice),
+            seen_at: at,
+        },
+        1 => EditorCommand::SetClipPlaceAxes {
+            clip,
+            axes: dice.pick(&[PlaceAxes::Apart, PlaceAxes::Together]),
+        },
+        2 => {
+            let edit = dice.pick(&[PathEdit::EvenOut, PathEdit::Mark { at }]);
+            EditorCommand::EditClipPath { clip, edit }
+        }
+        3 => {
+            let edit = PathEdit::Bend { at, bend };
+            EditorCommand::EditClipPath { clip, edit }
+        }
+        4 => {
+            let edit = PathEdit::Pull {
+                at,
+                side: dice.pick(&Whisker::BOTH),
+                tip: place(dice),
+                other: dice.pick(&[OtherWhisker::Follows, OtherWhisker::Stays]),
+            };
+            EditorCommand::EditClipPath { clip, edit }
+        }
+        _ => EditorCommand::SetClipPathPoint {
+            clip,
+            at,
+            place: place(dice),
+            bend,
+        },
+    }
+}
+
 /// Правки, после которых пары и сетка кадров уже не обязаны сохраняться.
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(18), chosen) {
+    let command = match (dice.roll(22), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -306,6 +350,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         },
         (9, Some(clip)) => return animate_effect(window, dice, clip),
         (11..=13, Some(clip)) => return edit_mask(window, dice, clip),
+        (18..=21, Some(clip)) => edit_path(dice, clip),
         (14.., _) => return titles::edit_title(window, dice),
         (10, Some(clip)) => {
             let found = window.app().document().clip(clip).and_then(|clip| {

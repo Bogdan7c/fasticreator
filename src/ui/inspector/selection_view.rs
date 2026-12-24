@@ -9,7 +9,7 @@ use crate::editor::style_edit::{EditMoment, commands_for_look, commands_for_rese
 use crate::model::clip_style::ClipStyle;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, MediaId};
-use crate::model::keyframe::StyleParameter;
+use crate::model::keyframe::{Bend, StyleParameter};
 use crate::model::media::MediaKind;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipPace, GapPolicy, LinkPolicy, Project, Speed,
@@ -98,6 +98,8 @@ pub(crate) struct InspectorSelection<'project> {
     /// Что делают соседи, когда правка меняет длину клипа.
     gap: GapPolicy,
     links: LinkPolicy,
+    /// Клип, у которого точка вращения показана на кадре.
+    pivot_subject: Option<ClipId>,
 }
 
 impl<'project> InspectorSelection<'project> {
@@ -139,6 +141,19 @@ impl<'project> InspectorSelection<'project> {
         self
     }
 
+    /// Как проходить новые точки пути и у какого клипа точка вращения показана на кадре.
+    pub(crate) fn with_path_tools(mut self, bend: Bend, pivot: Option<ClipId>) -> Self {
+        self.moment = self.moment.bending(bend);
+        self.pivot_subject = pivot;
+        self
+    }
+
+    /// Просили ли показать точку вращения единственного выбранного клипа на кадре.
+    pub(crate) fn pivot_on_picture(&self) -> bool {
+        let clip = self.single_clip().map(Clip::id);
+        clip.is_some() && clip == self.pivot_subject
+    }
+
     fn from_items(
         project: &'project Project,
         items: Vec<SelectionItem<'project>>,
@@ -159,6 +174,7 @@ impl<'project> InspectorSelection<'project> {
             moment,
             gap: GapPolicy::Keep,
             links: LinkPolicy::PreserveLinks,
+            pivot_subject: None,
         }
     }
 
@@ -169,8 +185,9 @@ impl<'project> InspectorSelection<'project> {
             .items
             .iter()
             .filter(|item| item.clip.accepts_effects_on(target));
-        Self::from_items(self.document, items.copied().collect(), self.moment)
-            .with_document_before_drag(self.before_drag)
+        let mut part = Self::from_items(self.document, items.copied().collect(), self.moment);
+        part.pivot_subject = self.pivot_subject;
+        part.with_document_before_drag(self.before_drag)
             .with_policies(self.gap, self.links)
     }
 

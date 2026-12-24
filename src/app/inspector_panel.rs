@@ -7,7 +7,7 @@
 use super::EditorApp;
 use super::panel_chrome::PanelMargins;
 use crate::state::player::TransportAction;
-use crate::ui::inspector::{self, InspectorOutcome};
+use crate::ui::inspector::{self, InspectorOutcome, PivotRequest};
 use crate::widgets::chrome::panel_surface_frame;
 use crate::workspace::{PanelId, PanelSlot};
 use egui::{Panel, Rect, Ui, UiBuilder};
@@ -79,6 +79,11 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
     }
     if let Some(request) = outcome.hand {
         app.follow_hand_request(request);
+    }
+    match outcome.pivot {
+        Some(PivotRequest::Show(clip)) => app.state.canvas.show_pivot_of(Some(clip)),
+        Some(PivotRequest::Hide) => app.state.canvas.show_pivot_of(None),
+        None => {}
     }
     if let Some(request) = outcome.track {
         app.follow_track_request(request);

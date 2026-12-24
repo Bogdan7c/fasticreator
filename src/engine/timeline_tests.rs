@@ -287,6 +287,45 @@ fn style_reaches_the_engine_in_its_units_and_follows_keyframes() {
     assert_eq!(middle.offset_x, 120.0);
 }
 
+/// Движок ведёт клип по дуге, а не по прямой, и растит его от точки вращения.
+#[test]
+fn the_picture_flies_along_its_path_and_grows_from_its_pivot() {
+    use crate::model::keyframe::{Bend, StyleParameter};
+    use crate::model::mask::MaskVector;
+    let mut montage = montage();
+    let clip = montage.add(MediaKind::Video, range(0.0, 4.0), 0.0);
+    let project = &mut montage.project;
+    for (at, x, y) in [(0.0, -400.0, 0.0), (2.0, 0.0, -300.0), (4.0, 400.0, 0.0)] {
+        let place = MaskVector::new(x, y);
+        project
+            .set_clip_path_point(clip, seconds(at), place, Bend::Smooth)
+            .unwrap();
+    }
+    let offset_at = |montage: &Montage, at: f64| {
+        let timeline = montage.build();
+        let look = &timeline.visual_tracks[0].clips[0].style;
+        let look = look.visual_at(to_media_time(seconds(at)));
+        (look.offset_x, look.offset_y)
+    };
+    let (across, up) = offset_at(&montage, 1.0);
+    assert!(
+        across < -150.0 && up < -165.0,
+        "дуга выше прямой: {across}, {up}"
+    );
+    assert!((offset_at(&montage, 2.0).1 + 300.0).abs() < 0.01);
+
+    // Низ кадра стоит на месте, а середина поднимается: клип вырос вдвое от нижнего края.
+    let foot = MaskVector::new(0.0, 540.0);
+    let project = &mut montage.project;
+    project.set_clip_pivot(clip, foot, seconds(2.0)).unwrap();
+    assert!((offset_at(&montage, 2.0).1 + 300.0).abs() < 0.01);
+    let project = &mut montage.project;
+    project
+        .set_clip_keyframe(clip, StyleParameter::Scale.into(), seconds(2.0), 200.0)
+        .unwrap();
+    assert!((offset_at(&montage, 2.0).1 + 840.0).abs() < 0.01);
+}
+
 #[test]
 fn transition_is_centred_on_the_cut_and_overlaps_the_sound() {
     let mut montage = montage();

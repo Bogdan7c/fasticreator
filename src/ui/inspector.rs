@@ -28,6 +28,7 @@ mod object_fixes;
 mod object_mask;
 /// Открытая коррекция для руки на кадре.
 mod open_correction;
+mod place;
 mod rows;
 mod sections;
 /// Ручки-кривые, градиенты и сетки.
@@ -77,6 +78,7 @@ pub struct InspectorOutcome {
     /// Действие, общее с меню и клавиатурой.
     pub request: Option<EditorActionRequest>,
     pub hand: Option<HandRequest>,
+    pub pivot: Option<PivotRequest>,
     pub track: Option<TrackRequest>,
     /// Прибор для ручки, которую начали крутить.
     pub scope: Option<ScopeKind>,
@@ -115,6 +117,13 @@ pub enum RepairWay {
     /// Провести ровно между хорошими местами вокруг.
     Glide,
     /// Считать, что предмета здесь не видно.
+    Hide,
+}
+
+/// Показать на кадре точку, вокруг которой вертится клип, или убрать её.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PivotRequest {
+    Show(ClipId),
     Hide,
 }
 
@@ -177,6 +186,7 @@ pub fn show(
     let links = LinkPolicy::of(state.timeline.linked_tracks);
     let selection =
         selection_view::InspectorSelection::from_project(project, state.selection(), at)
+            .with_path_tools(state.canvas.new_point_bend, state.canvas.pivot_subject())
             .with_document_before_drag(before_drag)
             .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links);
     // Секции возвращают намерения, а не меняют Project во время рисования.
