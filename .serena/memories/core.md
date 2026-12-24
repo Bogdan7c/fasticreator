@@ -20,6 +20,7 @@ Owner decisions (binding):
 - `crates/neural` neural networks on `crates/gpu` (voice cleanup first): `mem:neural`.
 - Object tracking and things that follow objects: `mem:tracking`.
 - Stabilization of filmed clips: `mem:stabilization`.
+- Settings window, disk cache care, planned render cache: `mem:settings-cache`.
 - Compound clips (nested montages, `SequenceId`, `Material`): `mem:compound-clips`.
 - Titles (letters, fonts, styles, typing on the frame): `mem:titles`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.

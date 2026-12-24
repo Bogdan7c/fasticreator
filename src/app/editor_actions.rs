@@ -26,6 +26,7 @@ impl EditorApp {
             || self.close == super::close::CloseState::AsksAboutExport
             || self.export_ui.is_open()
             || self.state.shortcuts_open()
+            || self.state.settings.is_open()
             || self.state.effect_source.is_some()
     }
 
@@ -148,6 +149,7 @@ impl EditorApp {
             EditorActionRequest::OpenProject => {
                 self.apply_file_choice(FileMenuChoice::Open, context.input(|input| input.time))
             }
+            EditorActionRequest::OpenSettings => self.open_settings(),
             EditorActionRequest::Quit => self.request_close(),
             EditorActionRequest::Undo => self.apply_actions(vec![EditorAction::Undo]),
             EditorActionRequest::Redo => self.apply_actions(vec![EditorAction::Redo]),

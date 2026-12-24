@@ -1,7 +1,6 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::{ExportTask, HelperMessage, to_line};
 use super::request::{ExportCodec, ExportContainer};
-use crate::config::MediaConfig;
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::engine::{
     automation::{SoundAutomation, listen_to},
@@ -196,7 +195,8 @@ fn steady_paths(
     let wanted = orders.iter();
     let wanted = wanted.filter_map(|order| Some((*order, need_of(project, order)?)));
     let (orders, needs): (Vec<_>, Vec<_>) = wanted.unzip();
-    let shelf = steady_shelf(MediaConfig::default().camera_motion_limit);
+    // За пределом следит окно редактора: помощник про него не знает.
+    let shelf = steady_shelf(u64::MAX);
     let ready = steady_now(gpu, &shelf, &needs, cancel, progress)?;
     let ready = orders.into_iter().zip(ready);
     Ok(ready

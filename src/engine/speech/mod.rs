@@ -8,7 +8,7 @@ mod montage;
 
 pub(crate) use montage::SpokenMontage;
 
-use super::cache_folder::cache_folder;
+use super::{cache_care::CacheKind, cache_folder::cache_folder};
 use media_engine::{
     Neural,
     error::EngineError,
@@ -16,7 +16,7 @@ use media_engine::{
 };
 use std::path::PathBuf;
 
-const TEXTS_FOLDER: &str = "transcripts";
+const TEXTS_FOLDER: &str = CacheKind::Transcripts.folder();
 
 /// Тот, кто слушает речь открытого монтажа.
 pub(crate) trait SpeechListening {

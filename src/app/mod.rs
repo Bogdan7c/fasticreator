@@ -13,6 +13,7 @@ use egui::{Key, Modifiers, ViewportCommand};
 use crate::config::{AppConfig, AppTheme};
 use crate::editor::CompoundEdit;
 use crate::effect_presets::EffectPresets;
+use crate::engine::{cache_care::CacheCare, cache_folder::choose_cache_home};
 use crate::model::project::SequenceId;
 use crate::state::effect_note::EffectSubject;
 use crate::state::sequence::SequenceTrail;
@@ -106,6 +107,7 @@ mod color_probe;
 pub(crate) mod lut_file;
 mod mask_actions;
 mod preview;
+mod settings_desk;
 mod steadiness;
 mod surface_desk;
 mod title_actions;
@@ -242,6 +244,11 @@ pub struct EditorApp {
     applied_theme: Option<ThemeMode>,
     /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
     actions_after_typing: Vec<EditorActionRequest>,
+    cache_care: CacheCare,
+    /// Когда в последний раз смотрели, умещается ли кеш в предел.
+    cache_checked_at: Option<f64>,
+    /// Владелец попросил очистить кеш, и ответа ещё нет.
+    is_clearing_cache: bool,
 }
 
 impl EditorApp {
@@ -262,7 +269,10 @@ impl EditorApp {
         let document = fixture.into_project();
         // Собираем приложение из выбранного документа, места настроек и движка.
         let wake = gpu.wake.clone();
-        let services = EngineServices::on_gpu(gpu, &config)?;
+        // Движок открывает кеш сразу, поэтому место выбирают раньше него.
+        let storage = store.load(&config.layout).into_settings().storage;
+        choose_cache_home(storage.folder.clone());
+        let services = EngineServices::on_gpu(gpu, &config, storage.limit())?;
         let settings_folder = store.folder();
         let mut app = Self::build(config, document, store, services);
         app.fonts = FontShelf::system();
@@ -439,6 +449,9 @@ impl EditorApp {
             // Тема ещё не отдана контексту: это случится в первом кадре.
             applied_theme: None,
             actions_after_typing: Vec::new(),
+            cache_care: services.cache_care,
+            cache_checked_at: None,
+            is_clearing_cache: false,
         }
     }
     // Открываем другой проект: документ, история и медиасессия начинаются заново.
@@ -645,6 +658,7 @@ impl EditorApp {
         self.follow_tracking(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());
+        self.follow_cache(frame_time);
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
         self.follow_mask_wish();
@@ -688,6 +702,7 @@ impl EditorApp {
         self.show_export_close_question(ui);
         // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
         self.show_shortcuts_dialog(ui);
+        self.show_settings(ui);
         self.show_effect_source(ui);
         self.show_dialog_wait(ui);
         self.show_drop_hint(ui);
@@ -939,6 +954,7 @@ impl EditorApp {
                         .notify("Autosave starts after you save the project once.");
                 }
             }
+            FileMenuChoice::OpenSettings => self.open_settings(),
         }
         // Применяем последствия выбора в этом же кадре.
         self.flush_save_events();

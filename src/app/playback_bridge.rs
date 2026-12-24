@@ -182,6 +182,16 @@ impl PlaybackBridge {
         self.unreported.clear();
     }
 
+    /// Кеш очистили: нужное проекту просим заново, с чистого листа.
+    pub(super) fn forget_ready_work(&mut self) {
+        self.voices.want(Vec::new());
+        self.veils.want(Vec::new());
+        self.steady.want(Vec::new());
+        self.shelves.steadied = ReadyPaths::default();
+        self.steady_seen = None;
+        self.loaded = None;
+    }
+
     /// Просит пути камеры для этой версии документа. Отдаёт готовые, если с прошлого раза что-то
     /// могло измениться.
     fn steady_pictures(

@@ -4,7 +4,7 @@ use super::{
     helper::TrialTask,
     records::{Record, Records},
 };
-use crate::engine::cache_folder::cache_folder;
+use crate::engine::cache_folder::{cache_folder, share_cache_home};
 use effect_catalog::Effect;
 use media_engine::Gpu;
 use std::{
@@ -72,7 +72,7 @@ impl HelperJudge {
 
     fn run_helper(&self, effect: &Effect) -> std::io::Result<()> {
         let task = serde_json::to_vec(&TrialTask::new(effect, self.records.clone()))?;
-        let mut child = Command::new(&self.program)
+        let mut child = share_cache_home(&mut Command::new(&self.program))
             .args(&self.arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

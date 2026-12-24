@@ -1,4 +1,4 @@
-//! Как искать предметы: раздел `[tracking]` файла настроек. Меняют его пока руками.
+//! Как искать предметы: раздел `[tracking]` файла настроек.
 use media_engine::tracking::LookPace;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;

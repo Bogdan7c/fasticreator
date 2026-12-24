@@ -35,6 +35,8 @@ pub enum FileMenuChoice {
     SaveAs,
     // Включить или выключить автоматическое сохранение.
     ToggleAutosave,
+    /// Открыть настройки редактора.
+    OpenSettings,
 }
 
 fn keys(action: EditorActionRequest) -> String {
@@ -116,6 +118,16 @@ pub fn show(
         if menu_switch_row(ui, "Autosave", autosave, config).clicked() {
             // Запоминаем выбранный пункт.
             choice = Some(FileMenuChoice::ToggleAutosave);
+        }
+        if menu_hint_row(
+            ui,
+            "Settings…",
+            &keys(EditorActionRequest::OpenSettings),
+            config,
+        )
+        .clicked()
+        {
+            choice = Some(FileMenuChoice::OpenSettings);
         }
         if choice.is_some_and(|choice| choice != FileMenuChoice::ToggleAutosave) {
             ui.close();

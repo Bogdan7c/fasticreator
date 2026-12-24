@@ -6,6 +6,7 @@ use super::effect_note::{EffectNote, EffectSubject};
 use super::effect_source::EffectSource;
 use super::scopes::ScopesState;
 use super::sequence::SequenceTrail;
+use super::settings_window::SettingsWindow;
 use super::speech_selection::SpeechSelection;
 use super::steadiness::SteadyView;
 use super::transcript::TranscriptView;
@@ -103,6 +104,8 @@ pub struct UiState {
     pub speech_selection: SpeechSelection,
     /// Цветовые приборы.
     pub scopes: ScopesState,
+    /// Окно настроек редактора.
+    pub settings: SettingsWindow,
     /// Шторка сравнения в плеере.
     pub compare: CompareView,
     /// Идущая запись голоса.

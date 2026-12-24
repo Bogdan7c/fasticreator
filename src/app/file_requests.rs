@@ -29,6 +29,7 @@ impl EditorApp {
             FilePurpose::Font(target) => self.import_font(target, first),
             FilePurpose::ExportVideo { .. } => self.export_ui.set_output(first),
             FilePurpose::ExportEffect { id, files } => self.export_effect(id, &files, first),
+            FilePurpose::CacheFolder => self.choose_cache_folder(first),
             FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first),
             // Файлы проекта разбирает сам поток записи.
             FilePurpose::OpenProject | FilePurpose::SaveProject { .. } => {}

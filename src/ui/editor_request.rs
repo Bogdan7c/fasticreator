@@ -38,6 +38,7 @@ pub enum EditorActionRequest {
     ImportMedia,
     ExportVideo,
     OpenProject,
+    OpenSettings,
     /// Закрыть редактор: сначала вопросы об экспорте и несохранённых правках.
     Quit,
     Undo,
@@ -266,6 +267,7 @@ pub const SHORTCUTS: &[Shortcut] = {
             &[(CTRL_SHIFT, Key::S)],
         ),
         Shortcut::new(Do::OpenProject, "Open project", PROJECT, &[(CTRL, Key::O)]),
+        Shortcut::new(Do::OpenSettings, "Settings", PROJECT, &[(CTRL, Key::Comma)]),
         Shortcut::new(Do::Quit, "Quit", PROJECT, &[(CTRL, Key::Q)]),
         Shortcut::new(Do::Undo, "Undo", PROJECT, &[(CTRL, Key::Z)]),
         Shortcut::new(

@@ -9,6 +9,8 @@ use crate::{
     config::AppConfig,
     effect_trial::{EffectTrials, HelperJudge},
     engine::{
+        cache_care::CacheCare,
+        cache_folder::cache_home,
         models::{ModelLibrary, StoredModels},
         object_tracking::{GpuObjectTracking, ObjectTracking},
         playback::{EnginePlayback, PlaybackDevice},
@@ -40,6 +42,7 @@ pub(super) struct EngineServices {
     pub(super) veils: Box<dyn VeilMaking>,
     pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
+    pub(super) cache_care: CacheCare,
     pub(super) tracker: Box<dyn ObjectTracking>,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) trials: EffectTrials,
@@ -74,8 +77,9 @@ pub(super) struct EngineServices {
 }
 
 impl EngineServices {
-    /// Настоящий движок на видеокарте окна.
-    pub(super) fn on_gpu(gpu: GpuSession, config: &AppConfig) -> Result<Self> {
+    /// Настоящий движок на видеокарте окна. `cache_limit` — сколько байт можно занять всему кешу:
+    /// общий предел держит [`CacheCare`], а каждая полка не растёт дальше него сама.
+    pub(super) fn on_gpu(gpu: GpuSession, config: &AppConfig, cache_limit: u64) -> Result<Self> {
         let settings = ProviderSettings {
             still_duration: Time::try_from_secs_f64(config.media.still_duration.as_secs_f64())
                 .map_err(|error| {
@@ -92,8 +96,7 @@ impl EngineServices {
         let neural = media_engine::Neural::start(gpu.gpu.clone(), || {})
             .context("Не удалось запустить поток нейросетей")?;
         let wake = gpu.wake.clone();
-        let limit = config.media.clean_voice_limit;
-        let voices = GpuVoiceCleaning::new(neural.clone(), limit, move || wake())
+        let voices = GpuVoiceCleaning::new(neural.clone(), cache_limit, move || wake())
             .context("Не удалось запустить очистку голоса")?;
         let wake = gpu.wake.clone();
         let speech = GpuSpeech::new(neural.clone(), move || wake())
@@ -104,11 +107,10 @@ impl EngineServices {
         let models = StoredModels::new(data_folder, move || wake())
             .context("Не прочитан каталог моделей")?;
         let wake = gpu.wake.clone();
-        let limit = config.media.veil_limit;
-        let veils = GpuVeilMaking::new(gpu.gpu.clone(), limit, move || wake())
+        let veils = GpuVeilMaking::new(gpu.gpu.clone(), cache_limit, move || wake())
             .context("Не удалось запустить счёт накидок")?;
         let wake = gpu.wake.clone();
-        let shelf = steady_shelf(config.media.camera_motion_limit);
+        let shelf = steady_shelf(cache_limit);
         let steady = GpuSteadyMaking::new(gpu.gpu.clone(), shelf, move || wake())
             .context("Не удалось запустить стабилизацию")?;
         let wake = gpu.wake.clone();
@@ -126,6 +128,9 @@ impl EngineServices {
         let painter = Box::new(GpuTilePainter::new(gpu.gpu.clone(), tile));
         let effect_tiles = EffectTiles::start(painter, gpu.wake.clone())
             .context("Не удалось запустить рисование плиток")?;
+        let wake = gpu.wake.clone();
+        let cache_care = CacheCare::start(cache_home().clone(), move || wake())
+            .context("Не удалось запустить уход за кешем")?;
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
@@ -140,6 +145,7 @@ impl EngineServices {
             veils: Box::new(veils),
             steady: Box::new(steady),
             shelves: Shelves::of_system(),
+            cache_care,
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
             trials,
@@ -208,6 +214,7 @@ impl EngineServices {
             veils: Box::new(veils.clone()),
             steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
+            cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),
             trials,

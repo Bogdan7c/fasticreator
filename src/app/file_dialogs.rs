@@ -30,6 +30,8 @@ pub enum FilePurpose {
     Lut(EffectDestination),
     /// Шрифт для этих титров.
     Font(FontTarget),
+    /// Где держать кеш.
+    CacheFolder,
     /// Куда записать готовое видео.
     ExportVideo {
         suggested: PathBuf,
@@ -133,7 +135,9 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
         FilePurpose::ExportVideo { suggested } => {
             picker.pick_video_to_save(suggested).into_iter().collect()
         }
-        FilePurpose::ExportEffect { .. } => picker.pick_folder().into_iter().collect(),
+        FilePurpose::CacheFolder | FilePurpose::ExportEffect { .. } => {
+            picker.pick_folder().into_iter().collect()
+        }
         FilePurpose::ExportSubtitles { suggested } => picker
             .pick_subtitles_to_save(suggested)
             .into_iter()

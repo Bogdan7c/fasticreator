@@ -19,6 +19,7 @@ pub mod scopes;
 // Подмодуль настроек рабочего пространства: поля файла и их значения по умолчанию.
 pub mod settings;
 // Подмодуль файла настроек: чтение, проверка и безопасная запись.
+pub mod storage;
 pub mod store;
 // Как искать предметы.
 pub mod tracking;
@@ -38,7 +39,8 @@ pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 // Отдаём наружу настройки, имена панелей и масштаб интерфейса.
 pub use settings::{PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
-pub use tracking::TrackingSettings;
+pub use storage::StorageSettings;
+pub use tracking::{NetworkUse, TrackingSettings};
 
 pub use store::{LoadOutcome, WorkspaceError, WorkspaceStore};
 
@@ -270,6 +272,18 @@ impl Workspace {
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
     }
 
+    /// Как искать предметы. Запись ждёт, пока поле перестанут тянуть.
+    pub fn set_tracking(&mut self, tracking: TrackingSettings) {
+        self.settings.tracking = tracking;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
+    /// Где лежит кеш и сколько ему можно занять.
+    pub fn set_storage(&mut self, storage: StorageSettings) {
+        self.settings.storage = storage;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
     // Заставляем авто-панели следовать за планом: egui помнит размер панели между кадрами и
     // игнорирует `default_size`, поэтому без этого авто-панель не менялась бы вместе с окном,
     // а `observe_size` принял бы её старый размер за правку пользователя.
@@ -411,6 +425,7 @@ impl Workspace {
             keep_music: self.settings.keep_music,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
+            storage: std::mem::take(&mut self.settings.storage),
             // Библиотека возвращается на место, а выбор приборов остаётся.
             scopes: scopes::ScopeSettings {
                 open: false,

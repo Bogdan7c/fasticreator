@@ -100,6 +100,17 @@ pub enum LoadOutcome {
     },
 }
 
+impl LoadOutcome {
+    /// Настройки, с которыми пойдёт работа, каким бы ни был файл.
+    pub fn into_settings(self) -> WorkspaceSettings {
+        match self {
+            Self::Missing(settings) | Self::Loaded(settings) | Self::Rejected { settings, .. } => {
+                settings
+            }
+        }
+    }
+}
+
 // Место файла настроек рабочего пространства.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceStore {

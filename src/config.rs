@@ -249,6 +249,8 @@ pub struct BackgroundProgressConfig {
     pub effect_folder_interval: std::time::Duration,
     /// Сколько мышь стоит на плитке эффекта, прежде чем он появится в просмотре.
     pub hover_preview_delay: std::time::Duration,
+    /// Как часто смотреть, умещается ли кеш в свой предел.
+    pub cache_check_interval: std::time::Duration,
 }
 
 impl Default for BackgroundProgressConfig {
@@ -261,6 +263,7 @@ impl Default for BackgroundProgressConfig {
             surface_settle: std::time::Duration::from_millis(250),
             effect_folder_interval: std::time::Duration::from_millis(300),
             hover_preview_delay: std::time::Duration::from_millis(250),
+            cache_check_interval: std::time::Duration::from_secs(300),
         }
     }
 }
@@ -272,12 +275,6 @@ pub struct MediaConfig {
     pub still_duration: std::time::Duration,
     /// Длина стоп-кадра, вставленного на месте курсора.
     pub freeze_duration: std::time::Duration,
-    /// Сколько байт на диске может занимать очищенный голос. Час стерео — около 1,4 ГБ.
-    pub clean_voice_limit: u64,
-    /// Сколько байт на диске могут занимать накидки. Минута с рукой в кадре — около 10 МБ.
-    pub veil_limit: u64,
-    /// Сколько байт на диске могут занимать замеры тряски. Десять минут съёмки — около 15 МБ.
-    pub camera_motion_limit: u64,
 }
 
 impl Default for MediaConfig {
@@ -285,9 +282,6 @@ impl Default for MediaConfig {
         Self {
             still_duration: std::time::Duration::from_secs(5),
             freeze_duration: std::time::Duration::from_secs(2),
-            clean_voice_limit: 10 << 30,
-            veil_limit: 1 << 30,
-            camera_motion_limit: 1 << 30,
         }
     }
 }

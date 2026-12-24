@@ -1,0 +1,112 @@
+//! Окно настроек в настоящем окне редактора: открыть, поменять, увидеть последствия.
+use super::super::editing_tests::Window;
+use crate::{
+    engine::cache_care::{CacheCare, CacheKind},
+    state::settings_window::SettingsPage,
+    theme::ThemeChoice,
+    ui::editor_request::EditorActionRequest,
+    workspace::NetworkUse,
+};
+use egui::{Key, Modifiers, accesskit::Role};
+use egui_kittest::kittest::Queryable as _;
+use std::time::Duration;
+
+fn opened() -> Window {
+    let mut window = Window::new();
+    window.press(Modifiers::CTRL, Key::Comma);
+    window.settle();
+    assert!(window.app().state.settings.is_open());
+    window
+}
+
+/// Щёлкает по тумблеру, а не по подписи с тем же именем.
+fn flip(window: &mut Window, label: &str) {
+    let switch = window.harness.get_by_role_and_label(Role::CheckBox, label);
+    switch.click();
+    window.settle();
+}
+
+#[test]
+fn settings_open_with_a_key_and_change_the_editor_at_once() {
+    let mut window = opened();
+    window.click("Light");
+    assert_eq!(
+        window.app().workspace().settings().theme,
+        ThemeChoice::Light
+    );
+    flip(&mut window, "Autosave");
+    let autosave = window.app().workspace().settings().autosave;
+    assert_eq!(window.app().save.autosave_enabled(), autosave);
+
+    window.click("Playback");
+    let before = window.app().workspace().settings().pause_on_scrub();
+    flip(&mut window, "Pause while scrubbing");
+    assert_ne!(window.app().workspace().settings().pause_on_scrub(), before);
+
+    window.click("Tracking");
+    window.click("Every frame");
+    let tracking = window.app().workspace().settings().tracking.clone();
+    assert_eq!(tracking.network, NetworkUse::EveryFrame);
+
+    // Пока окно открыто, монтаж под ним клавиш не слышит.
+    let clips = window.app().document().tracks().len();
+    window.press(Modifiers::CTRL, Key::A);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(window.app().document().tracks().len(), clips);
+    window.press(Modifiers::NONE, Key::Escape);
+    assert!(!window.app().state.settings.is_open());
+}
+
+#[test]
+fn the_storage_page_shows_and_clears_what_is_on_disk() {
+    let home = std::env::temp_dir().join(format!("fasticut-settings-{}", std::process::id()));
+    let covers = home.join(CacheKind::Covers.folder());
+    std::fs::create_dir_all(&covers).unwrap();
+    let file = covers.join("00000000000000aa");
+    std::fs::write(&file, vec![0; 2_500_000]).unwrap();
+    let mut window = Window::new();
+    window.app().cache_care = CacheCare::start(home.clone(), || {}).unwrap();
+    let context = window.harness.ctx.clone();
+    let open = EditorActionRequest::OpenSettings;
+    window.app().invoke_editor_action(open, &context);
+    window.app().state.settings.page = SettingsPage::Storage;
+    let wait = |window: &mut Window, bytes: u64| {
+        for _ in 0..200 {
+            window.settle();
+            let known = window.app().state.settings.cache;
+            if known.is_some_and(|usage| usage.whole() == bytes) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("диск так и не обошли");
+    };
+    wait(&mut window, 2_500_000);
+    window.harness.get_by_label("2.5 MB");
+    // Очистить можно только то, что есть: остальные кнопки выключены.
+    window.click("Clear");
+    wait(&mut window, 0);
+    assert!(!file.exists());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn a_chosen_folder_gets_its_own_corner_and_waits_for_a_restart() {
+    let home = std::env::temp_dir().join(format!("fasticut-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut window = opened();
+    window.app().state.settings.page = SettingsPage::Storage;
+    window.app().choose_cache_folder(&home);
+    let chosen = home.join("fasticut-cache");
+    let folder = window.app().workspace().settings().storage.folder.clone();
+    assert_eq!(folder.as_deref(), Some(chosen.as_path()));
+    assert!(chosen.is_dir());
+    // Ту же папку выбрали ещё раз: матрёшки не выходит.
+    window.app().choose_cache_folder(&chosen);
+    let folder = window.app().workspace().settings().storage.folder.clone();
+    assert_eq!(folder.as_deref(), Some(chosen.as_path()));
+    window.settle();
+    window.click("Use the usual folder");
+    assert_eq!(window.app().workspace().settings().storage.folder, None);
+    std::fs::remove_dir_all(home).unwrap();
+}

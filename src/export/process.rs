@@ -1,6 +1,7 @@
 //! Сторона редактора: запускает помощника, пересказывает его сообщения и убирает за ним.
 use super::protocol::{ExportTask, HELPER_FLAG, HelperMessage, to_line};
 use super::queue::{ExportRun, ExportRunner, ExportSnapshot, RunEvent};
+use crate::engine::cache_folder::share_cache_home;
 use media_engine::{export::unfinished_path, playback::Wake};
 use std::{
     ffi::OsString,
@@ -45,7 +46,7 @@ impl ExportRunner for HelperProcess {
     fn start(&mut self, snapshot: &ExportSnapshot) -> Result<Box<dyn ExportRun>, String> {
         let task = to_line(&ExportTask::new(snapshot)?)?;
         let cannot_start = |error: std::io::Error| format!("Cannot start the exporter: {error}");
-        let mut child = Command::new(&self.program)
+        let mut child = share_cache_home(&mut Command::new(&self.program))
             .args(&self.arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

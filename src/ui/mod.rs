@@ -30,6 +30,8 @@ pub mod export;
 // Модальная таблица реальных editor shortcuts.
 pub(crate) mod effect_menu;
 pub mod effect_source;
+/// Окно настроек редактора.
+pub mod settings;
 pub mod shortcuts;
 // Запросы монтажа и их горячие клавиши.
 pub(crate) mod editor_request;

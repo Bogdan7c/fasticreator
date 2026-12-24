@@ -1,6 +1,6 @@
 //! Где лежит то, что движок посчитал впрок: очищенный звук и накидки. Всё это кеш: его можно
 //! удалить, и он посчитается снова.
-use super::{cache_folder::cache_folder, steady_making::ReadyPaths};
+use super::{cache_care::CacheKind, cache_folder::cache_folder, steady_making::ReadyPaths};
 use media_engine::{
     steady::SteadyShelf,
     timeline::{VeilShelf, VoiceShelf},
@@ -8,9 +8,9 @@ use media_engine::{
 #[cfg(test)]
 use std::path::Path;
 
-const VOICES_FOLDER: &str = "clean-voices";
-const VEILS_FOLDER: &str = "veils";
-const STEADY_FOLDER: &str = "camera-motion";
+const VOICES_FOLDER: &str = CacheKind::CleanVoices.folder();
+const VEILS_FOLDER: &str = CacheKind::Covers.folder();
+const STEADY_FOLDER: &str = CacheKind::CameraMotion.folder();
 
 #[derive(Clone, Debug)]
 pub(crate) struct Shelves {
