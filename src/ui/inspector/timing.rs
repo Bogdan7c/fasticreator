@@ -258,7 +258,7 @@ fn show_frames(
         });
     });
     row.response.on_hover_text(
-        "Repeat holds each frame. Blend mixes neighbours. Smooth draws the frames the camera missed.",
+        "Repeat holds each frame. Blend mixes neighbors. Smooth draws the frames the camera missed.",
     );
     if let Some(frames) = wanted.filter(|_| wanted != known) {
         let change = |rendering: &mut SpeedRendering| rendering.frames = frames;
@@ -282,7 +282,7 @@ fn show_prepared(ui: &mut Ui, config: &AppConfig, prepared: PreparedView) {
             "Background rendering is off, so smooth frames are drawn on export.".to_owned()
         }
         PreparedView::Failed => {
-            "Smooth frames cannot be drawn for this file, so neighbours are mixed.".to_owned()
+            "Smooth frames cannot be drawn for this file, so neighbors are mixed.".to_owned()
         }
     };
     ui.colored_label(config.theme.text_secondary, text);

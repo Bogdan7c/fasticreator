@@ -86,7 +86,7 @@ fn noise_switch(
 ) -> bool {
     const LABEL: &str = "Remove noise";
     const HINT: &str =
-        "Compares neighbouring frames and keeps what they share. The file stays untouched.";
+        "Compares neighboring frames and keeps what they share. The file stays untouched.";
     let is_on = selection.clips().all(|clip| clip.style().denoise > 0);
     ui.horizontal(|row| {
         label_column(row, LABEL, config);

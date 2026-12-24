@@ -147,7 +147,7 @@ fn a_file_that_cannot_be_smoothed_is_left_alone() {
     window.settle();
     window
         .harness
-        .get_by_label("Smooth frames cannot be drawn for this file, so neighbours are mixed.");
+        .get_by_label("Smooth frames cannot be drawn for this file, so neighbors are mixed.");
     // Передумали: рисовать больше нечего.
     window.click("Repeat");
     assert!(

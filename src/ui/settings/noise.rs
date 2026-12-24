@@ -14,13 +14,13 @@ pub(super) fn show(
 ) {
     let current = view.settings.noise;
     let mut wanted = current;
-    row(ui, config, "Neighbouring frames", |knob| {
+    row(ui, config, "Neighboring frames", |knob| {
         let limits = NoiseSettings::FRAMES;
         let frames = &mut wanted.frames;
         number(
             knob,
             config,
-            "Neighbouring frames",
+            "Neighboring frames",
             " each side",
             limits,
             frames,
