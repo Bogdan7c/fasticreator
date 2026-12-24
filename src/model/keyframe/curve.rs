@@ -125,6 +125,14 @@ impl Easing {
         }
     }
 
+    /// Во сколько раз быстрее ровного хода значение идёт в доле времени `time`.
+    pub fn pace(self, time: f64) -> f64 {
+        match self {
+            Self::Hold => 0.0,
+            Self::Curve(curve) => curve.pace(time),
+        }
+    }
+
     /// Делит ход в доле времени `time`: обе части повторяют его точно.
     pub(super) fn split(self, time: f64) -> (Self, Self) {
         match self {
@@ -141,6 +149,23 @@ impl Easing {
 const SEARCH_STEPS: u32 = 32;
 
 impl Curve {
+    /// Ровный ход.
+    pub const STRAIGHT: Self = Self {
+        start: STRAIGHT_START,
+        finish: STRAIGHT_FINISH,
+    };
+
+    fn pace(self, time: f64) -> f64 {
+        if self.is_straight() {
+            return 1.0;
+        }
+        let at = self.position_at(time);
+        let way = bezier_slope(self.start.value, self.finish.value, at);
+        // У отвесной кривой скорость бесконечна: показать можно лишь очень большую.
+        let spent = bezier_slope(self.start.time, self.finish.time, at).max(STEEPEST);
+        way / spent
+    }
+
     fn is_straight(self) -> bool {
         self.start.is_straight() && self.finish.is_straight()
     }
@@ -194,6 +219,15 @@ fn bezier(first: f32, second: f32, at: f64) -> f64 {
     3.0 * rest * rest * at * f64::from(first)
         + 3.0 * rest * at * at * f64::from(second)
         + at * at * at
+}
+
+/// Почти отвесный ход: делить на ноль нельзя.
+const STEEPEST: f64 = 0.01;
+
+/// Наклон той же кривой.
+fn bezier_slope(first: f32, second: f32, at: f64) -> f64 {
+    let (first, second, rest) = (f64::from(first), f64::from(second), 1.0 - at);
+    3.0 * rest * rest * first + 6.0 * rest * at * (second - first) + 3.0 * at * at * (1.0 - second)
 }
 
 /// Управляющие точки обеих половин по одной оси, каждая в долях своей половины.

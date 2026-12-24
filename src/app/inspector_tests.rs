@@ -10,7 +10,7 @@ use crate::model::keyframe::StyleParameter;
 use crate::model::project::GapPolicy;
 use crate::model::project::Speed;
 use crate::model::project::{ClipContent, TrackState};
-use crate::state::timeline::KeyframeSelection;
+use crate::state::key_desk::KeyframeSelection;
 use crate::test_support::fixture_project;
 
 use crate::model::time::Time;
@@ -412,8 +412,8 @@ fn delete_removes_the_selected_keyframe_before_the_clip() {
         .unwrap();
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
     app.state.select_clip(clip);
-    app.state.timeline.toggle_keyframe_lanes();
-    app.state.timeline.select_keyframe(KeyframeSelection {
+    app.state.timeline.keys.toggle();
+    app.state.timeline.keys.select(KeyframeSelection {
         clip,
         parameter,
         at: Time::ZERO,

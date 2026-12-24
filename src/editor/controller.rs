@@ -690,6 +690,10 @@ fn run_command(
             .edit_clip_motion(clip, edit)
             .map(|outcome| edited(outcome, DocumentChange::ClipMotionsChanged))
             .map_err(CommandError::Clip),
+        EditorCommand::SetClipEnds { clip, ends } => document
+            .set_clip_ends(clip, ends)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
         EditorCommand::SetClipVoiceCare { clip, care } => document
             .set_clip_voice_care(clip, care)
             .map(|outcome| edited(outcome, DocumentChange::ClipVolumeChanged))
@@ -802,13 +806,8 @@ fn run_command(
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
         // Перенос не допускает дубликатов: ошибка приходит наверх без частичной правки.
-        EditorCommand::MoveClipKeyframe {
-            clip,
-            parameter,
-            from,
-            to,
-        } => document
-            .move_clip_keyframe(clip, parameter, from, to)
+        EditorCommand::MoveClipKeyframes { clip, keys, by } => document
+            .move_clip_keyframes(clip, &keys, by)
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
         EditorCommand::SetClipKeyframeEasing {

@@ -218,11 +218,11 @@ fn show_tools(
         row,
         TimelineIconKind::Keyframes,
         "Show keyframe lanes",
-        Selection::of(state.timeline.keyframe_lanes_expanded()),
+        Selection::of(state.timeline.keys.is_open()),
         Availability::enabled(),
         config,
     ) {
-        state.timeline.toggle_keyframe_lanes();
+        state.timeline.keys.toggle();
     }
 }
 

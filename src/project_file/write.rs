@@ -3,6 +3,7 @@
 //! сериализации не может испортить уже записанный файл.
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
+use super::schema::{ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
 use super::speed::speed_points_file;
 use super::steadiness::steadiness_file;
@@ -13,6 +14,8 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::creative::Transition;
 use crate::model::ids::ClipId;
 use crate::model::project::ClipMotion;
+use crate::model::project::{ClipEnds, EndMarks};
+use crate::model::settings::KeepEnds;
 use crate::model::sound_care::{RoleChoice, SoundRole};
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
@@ -118,6 +121,24 @@ fn settings_file(settings: ProjectSettings) -> SettingsFile {
         },
         // Качество preview — настоящее свойство проекта, а не состояние панели.
         preview_quality: preview_quality_file(settings.preview_quality()),
+        keep_ends: match settings.keep_ends() {
+            KeepEnds::Graphics => KeepEndsFile::Graphics,
+            KeepEnds::Everything => KeepEndsFile::Everything,
+            KeepEnds::Nothing => KeepEndsFile::Nothing,
+        },
+    }
+}
+
+/// `None` — клип ведёт себя, как принято в проекте.
+fn clip_ends_file(ends: ClipEnds) -> Option<ClipEndsFile> {
+    match ends {
+        ClipEnds::ByKind => None,
+        ClipEnds::Loose => Some(ClipEndsFile::Loose),
+        ClipEnds::Kept(EndMarks::Auto) => Some(ClipEndsFile::Auto),
+        ClipEnds::Kept(EndMarks::Placed(lengths)) => Some(ClipEndsFile::Placed {
+            entrance_ticks: lengths.entrance.ticks(),
+            exit_ticks: lengths.exit.ticks(),
+        }),
     }
 }
 
@@ -294,6 +315,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         // Дорожки пишутся отдельно от постоянного style и сохраняют точные тики.
         animation: style_animation_file(clip.keyframes()),
         path: path_file(clip.keyframes().path()),
+        ends: clip_ends_file(clip.ends()),
         keyframes: LegacyKeyframesFile::default(),
         // Effects/filters сохраняют порядок, ID и enabled-state.
         effects: clip.effects().instances().iter().map(effect_file).collect(),
@@ -505,6 +527,7 @@ mod tests {
                         speed_rendering: Default::default(),
                         motion: Default::default(),
                         motions: Default::default(),
+                        ends: Default::default(),
                         enabled: true,
                         fades: Default::default(),
                         voice_care: Default::default(),

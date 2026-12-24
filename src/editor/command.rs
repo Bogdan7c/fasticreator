@@ -4,6 +4,7 @@
 //! лежит клип и в каком поле хранится значение. Объекты адресуются устойчивыми идентификаторами,
 //! поэтому команда, собранная до изменения документа, не попадёт «в соседний» объект.
 
+use crate::model::project::ClipEnds;
 use effect_catalog::Effect;
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use crate::model::steadiness::Steadiness;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, Joint};
 use crate::model::effect_name::EffectName;
-use crate::model::keyframe::{Bend, Easing, KeyframeParameter};
+use crate::model::keyframe::{Bend, Easing, KeyframeParameter, TimeShift};
 use crate::model::mask::MaskVector;
 use crate::model::project::ShareTarget;
 use crate::model::text::TextEdit;
@@ -173,6 +174,11 @@ pub enum EditorCommand {
         clip: ClipId,
         edit: MotionEdit,
     },
+    /// Держатся ли ключи появления и ухода за края клипа.
+    SetClipEnds {
+        clip: ClipId,
+        ends: ClipEnds,
+    },
     /// Насколько ровным сделать голос клипа.
     SetClipVoiceCare {
         clip: ClipId,
@@ -289,12 +295,11 @@ pub enum EditorCommand {
         parameter: KeyframeParameter,
         at: Time,
     },
-    // Передвинуть ключ по локальной шкале; занятая позиция отказывается моделью.
-    MoveClipKeyframe {
+    /// Сдвинуть несколько ключей разом; занятое место отказывается моделью.
+    MoveClipKeyframes {
         clip: ClipId,
-        parameter: KeyframeParameter,
-        from: Time,
-        to: Time,
+        keys: Vec<(KeyframeParameter, Time)>,
+        by: TimeShift,
     },
     /// Изменить плавность хода от ключа к следующему.
     SetClipKeyframeEasing {

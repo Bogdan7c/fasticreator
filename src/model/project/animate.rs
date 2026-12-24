@@ -4,7 +4,9 @@ use crate::model::{
     creative::{EffectKind, Joint},
     effects::EffectTarget,
     ids::{ClipId, MotionId},
-    motion::{ClipMotions, Edge, Motion, MotionKind, MotionPlace, MovePreset, Subject},
+    keyframe::StyleParameter,
+    motion::{Actor, ClipMotions, Edge, Motion, MotionKind, MotionPlace, MovePreset, Subject},
+    settings::FrameSize,
     time::Time,
 };
 use effect_catalog::Role;
@@ -47,6 +49,32 @@ impl Clip {
             ClipContent::Text { .. } => Subject::Letters,
             ClipContent::Media(_) | ClipContent::Compound(_) => Subject::Picture,
             ClipContent::Adjustment => Subject::Layer,
+        })
+    }
+
+    /// Значение ручки вида вместе с движениями клипа. `own` — то, что задали ключи в момент `local`.
+    /// `None` — движения эту ручку не трогают.
+    pub fn moved_value(
+        &self,
+        parameter: StyleParameter,
+        local: Time,
+        own: f32,
+        frame: FrameSize,
+    ) -> Option<f32> {
+        // Титр движется по буквам: одного числа у него нет.
+        let subject = self.motion_subject()?;
+        if subject == Subject::Letters || !self.motions.poses_something() {
+            return None;
+        }
+        let actor = Actor::new(subject, frame);
+        let pose = self.motions.pose_at(local, self.duration(), actor);
+        Some(match parameter {
+            StyleParameter::PositionX => own + pose.x / 100.0 * frame.width() as f32,
+            StyleParameter::PositionY => own + pose.y / 100.0 * frame.height() as f32,
+            StyleParameter::Scale | StyleParameter::ScaleY => own * pose.scale / 100.0,
+            StyleParameter::Rotation => own + pose.rotation,
+            StyleParameter::Opacity => own * pose.opacity / 100.0,
+            _ => return None,
         })
     }
 

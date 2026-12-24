@@ -8,14 +8,17 @@ use crate::model::{
     ids::ClipId,
     keyframe::{
         Bend, ClipKeyframes, Easing, KeyframeError, KeyframeParameter, KeyframeTrack,
-        StyleParameter, TrackEdit, TrackRef,
+        StyleParameter, TimeShift, TrackEdit, TrackRef,
     },
     knobs,
     mask::{MaskOwner, MaskVector},
     text::{TextKeyframes, TextPresentation},
     time::Time,
 };
-use property::KnobValue;
+use property::{Knob, KnobKind, KnobValue};
+
+/// Место клипа измеряется в точках кадра проекта.
+const PIXELS: &str = "px";
 
 impl Clip {
     /// Момент проекта в шкале клипа; за краями — ближайший край.
@@ -169,6 +172,24 @@ impl Clip {
         }
     }
 
+    /// В чём измеряется ручка.
+    pub fn parameter_unit(&self, parameter: KeyframeParameter) -> &'static str {
+        let number = match parameter {
+            KeyframeParameter::Position => return PIXELS,
+            KeyframeParameter::Style(parameter) => parameter.described().number(),
+            KeyframeParameter::Mask { parameter, .. } => parameter.described().number(),
+            KeyframeParameter::Text(parameter) => parameter.described().number(),
+            KeyframeParameter::Effect { effect, key } => {
+                let knob = self.effects.instance(effect).and_then(|it| it.knob(key));
+                return match knob.map(Knob::kind) {
+                    Some(KnobKind::Number(number)) => number.unit().suffix(),
+                    _ => "",
+                };
+            }
+        };
+        number.unit().suffix()
+    }
+
     /// Оставляет анимацию отрезка `[start, end]` шкалы клипа; его начало станет нулём.
     pub(super) fn keep_animation(&mut self, start: Time, end: Time) {
         self.keyframes = self.keyframes.window(start, end);
@@ -193,10 +214,15 @@ impl Clip {
                 .local_time(after.timeline_time_of(source))
                 .clamp(Time::ZERO, duration)
         };
-        self.keyframes.retime(&moved);
-        self.effects.change_keyframes(|keys| keys.retime(&moved));
-        self.change_mask_animation(|mask| mask.retime_animation(&moved));
-        self.change_text_animation(|keys| keys.retime(&moved));
+        self.retime_animation(&moved);
+    }
+
+    /// Ставит каждый ключ клипа на новое время.
+    pub(super) fn retime_animation(&mut self, moved: &impl Fn(Time) -> Time) {
+        self.keyframes.retime(moved);
+        self.effects.change_keyframes(|keys| keys.retime(moved));
+        self.change_mask_animation(|mask| mask.retime_animation(moved));
+        self.change_text_animation(|keys| keys.retime(moved));
     }
 
     /// Клип вырос влево: прежние ключи остаются на своих кадрах.
@@ -220,7 +246,7 @@ impl Clip {
     }
 
     /// Слова титра остаются на своём звуке, когда начало клипа уходит от него.
-    fn shift_words(&mut self, by: Time) {
+    pub(super) fn shift_words(&mut self, by: Time) {
         if let Some(text) = &mut self.text_presentation {
             text.words_mut().shift(by);
         }
@@ -444,19 +470,29 @@ impl Project {
         })
     }
 
-    /// Переносит ключ вместе с его плавностью. На занятое место не встаёт.
-    pub fn move_clip_keyframe(
+    /// Сдвигает ключи разных ручек разом. Все они остаются внутри клипа и не встают на чужие места,
+    /// иначе не сдвигается ни один.
+    pub fn move_clip_keyframes(
         &mut self,
         clip: ClipId,
-        parameter: KeyframeParameter,
-        from: Time,
-        to: Time,
+        keys: &[(KeyframeParameter, Time)],
+        by: TimeShift,
     ) -> Result<EditOutcome, ClipOpError> {
         self.edit_animation(clip, |clip| {
-            if to > clip.duration() {
-                return Err(KeyframeError::OutsideClip);
+            let mut moved: Vec<KeyframeParameter> = keys.iter().map(|(one, _)| *one).collect();
+            moved.sort_unstable();
+            moved.dedup();
+            for (_, at) in keys {
+                if by.applied_to(*at) > clip.duration() {
+                    return Err(KeyframeError::OutsideClip);
+                }
             }
-            clip.change_track(parameter, TrackEdit::Move { from, to })
+            for parameter in moved {
+                let own = keys.iter().filter(|(one, _)| *one == parameter);
+                let own: Vec<Time> = own.map(|(_, at)| *at).collect();
+                clip.change_track(parameter, TrackEdit::Shift { keys: &own, by })?;
+            }
+            Ok(())
         })
     }
 

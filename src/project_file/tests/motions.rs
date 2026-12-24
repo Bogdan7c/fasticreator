@@ -7,7 +7,10 @@ use crate::{
             Cycle, CycleKind, Edge, MotionKind, MotionParameter, MoveOrder, MovePreset, Subject,
             TextUnit, TravelPreset,
         },
-        project::{ClipSpec, LinkPolicy, MotionEdit, Project, TrackKind},
+        project::{
+            ClipEnds, ClipSpec, EndLengths, EndMarks, LinkPolicy, MotionEdit, Project, TrackKind,
+        },
+        settings::KeepEnds,
         time::{Time, TimeRange},
     },
     project_file::{read::decode, write::encode},
@@ -95,6 +98,29 @@ fn every_motion_survives_the_file() {
         .unwrap();
     let added = opened.clip(clip).unwrap().motions().as_slice().last();
     assert!(known.get(added.unwrap().id()).is_none());
+}
+
+/// Как клип держит края, хранит и он сам, и проект.
+#[test]
+fn kept_ends_survive_the_file() {
+    let (mut project, clip) = moving();
+    let settings = project.settings().with_keep_ends(KeepEnds::Everything);
+    project.set_settings(settings);
+    let placed = EndMarks::Placed(EndLengths {
+        entrance: seconds(1.0),
+        exit: seconds(0.5),
+    });
+    for ends in [
+        ClipEnds::ByKind,
+        ClipEnds::Loose,
+        ClipEnds::Kept(EndMarks::Auto),
+        ClipEnds::Kept(placed),
+    ] {
+        project.set_clip_ends(clip, ends).unwrap();
+        let opened = decode(&encode(&project).unwrap()).unwrap();
+        assert_eq!(opened.clip(clip).unwrap().ends(), ends);
+        assert_eq!(opened.settings(), project.settings());
+    }
 }
 
 #[test]

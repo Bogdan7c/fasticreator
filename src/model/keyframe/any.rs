@@ -3,6 +3,7 @@
 //! У вида клипа, масок и титров значение ключа — число, а у ручки эффекта ещё и цвет, место в
 //! кадре или вариант списка. Таймлайну и меню ключей важны время и плавность, поэтому они
 //! работают с любой дорожкой одинаково.
+use super::TimeShift;
 use super::{Easing, KeyValue, Keyframe, KeyframeError, KeyframeTrack, PathPoint};
 use crate::model::time::Time;
 use property::KnobValue;
@@ -82,11 +83,12 @@ impl TrackRef<'_> {
 
 /// Правка ключей, которой их значения безразличны.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum TrackEdit {
+pub(crate) enum TrackEdit<'a> {
     Remove(Time),
-    Move {
-        from: Time,
-        to: Time,
+    /// Сдвинуть названные ключи разом.
+    Shift {
+        keys: &'a [Time],
+        by: TimeShift,
     },
     Ease {
         at: Time,
@@ -96,14 +98,14 @@ pub(crate) enum TrackEdit {
     Clear,
 }
 
-impl TrackEdit {
+impl TrackEdit<'_> {
     pub(crate) fn apply<V: KeyValue>(
         self,
         track: &mut KeyframeTrack<V>,
     ) -> Result<(), KeyframeError> {
         match self {
             Self::Remove(at) => track.remove(at).map(|_| ()),
-            Self::Move { from, to } => track.move_key(from, to),
+            Self::Shift { keys, by } => track.shift_keys(keys, by),
             Self::Ease { at, easing } => track.set_easing(at, easing),
             Self::Clear => {
                 *track = KeyframeTrack::default();

@@ -3,6 +3,8 @@ use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::model::keyframe::Bend;
 use crate::model::motion::MotionParameter;
 use crate::model::time::Time;
+use crate::state::key_desk::{CurveKind, KeyView};
+use crate::workspace::KeyPanelSettings;
 use crate::{
     engine::{
         cache_care::Allowance,
@@ -60,6 +62,32 @@ impl EditorApp {
         self.state.settings.open();
         // Пока окно было закрыто, кеш мог вырасти.
         self.fit_cache();
+    }
+
+    /// Панель ключей открывается такой, какой её оставили.
+    pub(super) fn restore_key_panel(&mut self) {
+        let known = self.workspace.settings().key_panel;
+        let desk = &mut self.state.timeline.keys;
+        if known.curves {
+            desk.view = KeyView::Curves;
+        }
+        if known.speed {
+            desk.curve = CurveKind::Speed;
+        }
+        desk.curves_height = known.height.filter(|height| height.is_finite());
+    }
+
+    /// Запоминает вид панели ключей, если его сменили.
+    pub(super) fn remember_key_panel(&mut self) {
+        let desk = &self.state.timeline.keys;
+        let shown = KeyPanelSettings {
+            curves: desk.view == KeyView::Curves,
+            speed: desk.curve == CurveKind::Speed,
+            height: desk.curves_height,
+        };
+        if shown != self.workspace.settings().key_panel {
+            self.workspace.set_key_panel(shown);
+        }
     }
 
     /// Раздел Animate узнаёт, сколько длятся новые движения. Нелепое число из файла прижато.

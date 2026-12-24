@@ -6,6 +6,7 @@ use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::model::settings::FrameRate;
 
 // Подмодуль корневого UI-состояния приложения.
+pub mod key_desk;
 pub mod ui_state;
 // Реэкспорт корневого состояния для удобных путей `state::UiState`.
 pub use ui_state::{EditorInputZone, UiState};

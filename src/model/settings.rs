@@ -380,6 +380,31 @@ impl FrameAspectPreset {
     }
 }
 
+/// У каких клипов ключи появления и ухода держатся за края, когда меняется длина клипа. У
+/// отдельного клипа это можно решить иначе.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum KeepEnds {
+    /// У титров, фото, стоп-кадров и слоёв.
+    #[default]
+    Graphics,
+    /// И у съёмки тоже.
+    Everything,
+    /// Ключи всегда остаются на своих кадрах.
+    Nothing,
+}
+
+impl KeepEnds {
+    pub const ALL: [Self; 3] = [Self::Graphics, Self::Everything, Self::Nothing];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Graphics => "Titles and photos",
+            Self::Everything => "All clips",
+            Self::Nothing => "Never",
+        }
+    }
+}
+
 // Настройки проекта: то, что определяет координаты кадра, кадровую сетку и звук.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProjectSettings {
@@ -391,6 +416,7 @@ pub struct ProjectSettings {
     audio: AudioSettings,
     // Качество кадров preview: сохраняется вместе с проектом и влияет на запрос медиасервису.
     preview_quality: PreviewQuality,
+    keep_ends: KeepEnds,
 }
 
 // Настройки по умолчанию: 1920×1080, 30 кадров в секунду, 48 кГц стерео.
@@ -407,6 +433,7 @@ impl Default for ProjectSettings {
             audio: DEFAULT_AUDIO_SETTINGS,
             // Полное качество preview сохраняет текущий вид нового проекта без сюрпризов.
             preview_quality: PreviewQuality::Full,
+            keep_ends: KeepEnds::default(),
         }
     }
 }
@@ -449,7 +476,17 @@ impl ProjectSettings {
             audio,
             // Новые проекты и старый конструктор начинают с полного качества preview.
             preview_quality: PreviewQuality::Full,
+            keep_ends: KeepEnds::default(),
         }
+    }
+
+    /// У каких клипов появление и уход держатся за края.
+    pub const fn keep_ends(self) -> KeepEnds {
+        self.keep_ends
+    }
+
+    pub const fn with_keep_ends(self, keep_ends: KeepEnds) -> Self {
+        Self { keep_ends, ..self }
     }
 
     // Отдаём размер кадра проекта.
@@ -489,22 +526,15 @@ impl ProjectSettings {
 
     pub const fn with_frame_size(self, frame_size: FrameSize) -> Self {
         // Заменяем только геометрию кадра, сохраняя частоту, звук и качество preview.
-        Self {
-            frame_size,
-            frame_rate: self.frame_rate,
-            audio: self.audio,
-            preview_quality: self.preview_quality,
-        }
+        Self { frame_size, ..self }
     }
 
     // Собираем копию настроек с другим качеством preview.
     pub const fn with_preview_quality(self, preview_quality: PreviewQuality) -> Self {
         // Заменяем только качество preview, не меняя геометрию и параметры аудио.
         Self {
-            frame_size: self.frame_size,
-            frame_rate: self.frame_rate,
-            audio: self.audio,
             preview_quality,
+            ..self
         }
     }
 

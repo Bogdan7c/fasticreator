@@ -67,6 +67,8 @@ impl Clip {
         same.source_start = self.source_start;
         same.fades = self.fades;
         same.motions = self.motions.clone();
+        // Шов без ключей, а без ключей и отметки краёв ничего не значат.
+        same.ends = self.ends;
         self.cut_before(next) == Some(Time::ZERO)
             && self.fades().fade_out() == Time::ZERO
             && next.fades().fade_in() == Time::ZERO

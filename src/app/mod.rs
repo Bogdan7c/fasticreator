@@ -317,6 +317,7 @@ impl EditorApp {
         app.state.library.hover_previews = app.workspace.settings().hover_previews;
         app.follow_path_settings();
         app.follow_motion_settings();
+        app.restore_key_panel();
         let favorites = app.workspace.settings().favorite_effects.iter();
         app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
@@ -724,6 +725,7 @@ impl EditorApp {
         self.follow_sound_balance(ui.ctx());
         self.follow_effect_trials();
         self.follow_effect_tiles(ui.ctx());
+        self.remember_key_panel();
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
@@ -1982,6 +1984,8 @@ mod edit_modes_tests;
 #[cfg(test)]
 mod link_tests;
 // Маркеры линейки шага 11: постановка, выбор, перетаскивание и удаление.
+#[cfg(test)]
+mod curve_tests;
 #[cfg(test)]
 mod marker_tests;
 #[cfg(test)]

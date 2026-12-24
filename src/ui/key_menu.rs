@@ -58,9 +58,21 @@ impl<'a> KeyMenu<'a> {
         })
     }
 
-    /// Показывает меню у `response`. Выбор плавности его не закрывает: видно, как меняется ход.
     pub fn show(
         self,
+        response: &Response,
+        button: MenuButton,
+        config: &AppConfig,
+        actions: &mut Vec<EditorAction>,
+    ) {
+        self.show_for(&[], response, button, config, actions);
+    }
+
+    /// Показывает меню у `response`. Выбор плавности его не закрывает: видно, как меняется ход.
+    /// Если ключ меню есть среди `selected`, правки достаются им всем.
+    pub fn show_for(
+        self,
+        selected: &[(KeyframeParameter, Time)],
         response: &Response,
         button: MenuButton,
         config: &AppConfig,
@@ -77,26 +89,50 @@ impl<'a> KeyMenu<'a> {
             .show(|menu| {
                 menu.set_min_width(MENU_WIDTH);
                 menu.spacing_mut().item_spacing.y = 2.0;
-                self.rows(menu, config, actions);
+                self.rows(selected, menu, config, actions);
             });
     }
 
-    fn rows(self, menu: &mut Ui, config: &AppConfig, actions: &mut Vec<EditorAction>) {
+    /// Ключи, которым достаётся правка: выбранные вместе с этим или он один.
+    fn addressees(self, selected: &[(KeyframeParameter, Time)]) -> Vec<(KeyframeParameter, Time)> {
+        let own = self.key.map(|key| (self.parameter, key.at));
+        match own {
+            Some(own) if selected.contains(&own) => selected.to_vec(),
+            own => own.into_iter().collect(),
+        }
+    }
+
+    fn rows(
+        self,
+        selected: &[(KeyframeParameter, Time)],
+        menu: &mut Ui,
+        config: &AppConfig,
+        actions: &mut Vec<EditorAction>,
+    ) {
+        let keys = self.addressees(selected);
+        let clip = self.clip.id();
         let title = self.clip.parameter_label(self.parameter);
         menu_header(menu, &title.unwrap_or_default(), config);
         self.path_rows(menu, config, actions);
         if let Some((from, _)) = self.segment {
-            self.easing_rows(menu, from, config, actions);
+            self.easing_rows(menu, from, &keys, config, actions);
             menu_separator(menu, config);
         }
-        if let Some(key) = self.key
-            && menu_row(menu, "Delete keyframe", config).clicked()
-        {
-            actions.push(EditorAction::Command(EditorCommand::DeleteClipKeyframe {
-                clip: self.clip.id(),
-                parameter: self.parameter,
-                at: key.at,
-            }));
+        let label = if keys.len() > 1 {
+            "Delete selected keyframes"
+        } else {
+            "Delete keyframe"
+        };
+        if !keys.is_empty() && menu_row(menu, label, config).clicked() {
+            let parts = keys
+                .iter()
+                .map(|(parameter, at)| EditorCommand::DeleteClipKeyframe {
+                    clip,
+                    parameter: *parameter,
+                    at: *at,
+                });
+            let group = EditorCommand::Group(parts.collect());
+            actions.push(EditorAction::Command(group));
             menu.close();
         }
         if menu_row(menu, "Remove all keyframes", config).clicked()
@@ -157,16 +193,26 @@ impl<'a> KeyMenu<'a> {
         self,
         menu: &mut Ui,
         from: ShownKey,
+        keys: &[(KeyframeParameter, Time)],
         config: &AppConfig,
         actions: &mut Vec<EditorAction>,
     ) {
+        // У одного ключа меню правит показанный отрезок: у последнего ключа это ход к нему.
+        let starts = if keys.len() > 1 {
+            keys.to_vec()
+        } else {
+            vec![(self.parameter, from.at)]
+        };
         let command = |easing: Easing| {
-            EditorAction::Command(EditorCommand::SetClipKeyframeEasing {
-                clip: self.clip.id(),
-                parameter: self.parameter,
-                at: from.at,
-                easing,
-            })
+            let parts = starts
+                .iter()
+                .map(|(parameter, at)| EditorCommand::SetClipKeyframeEasing {
+                    clip: self.clip.id(),
+                    parameter: *parameter,
+                    at: *at,
+                    easing,
+                });
+            EditorAction::Command(EditorCommand::Group(parts.collect()))
         };
         let current = from.easing.preset();
         for preset in EasingPreset::ALL {

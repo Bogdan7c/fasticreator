@@ -9,7 +9,7 @@ use crate::config::AppConfig;
 use crate::export::{ExportJobId, ExportPhase, ExportQueue, ExportRequest, ExportValidationError};
 use crate::library::{ImportId, ImportQueue};
 use crate::model::project::Project;
-use crate::model::settings::ProjectSettings;
+use crate::model::settings::{KeepEnds, ProjectSettings};
 use crate::model::time::TimeRange;
 use crate::theme::fonts;
 use crate::theme::shape::CARD_RADIUS;
@@ -17,7 +17,7 @@ use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::Availability;
 use crate::widgets::dialog::dialog;
 use draft::{ExportDraft, refusal_text};
-use egui::{CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
+use egui::{ComboBox, CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
 use std::path::{Path, PathBuf};
 
 const DIALOG_WIDTH: f32 = 530.0;
@@ -184,6 +184,21 @@ fn project_settings(
         row.colored_label(secondary, "Hz");
         form::text_field(row, &mut state.draft.channels, 36.0);
         row.colored_label(secondary, "channels");
+    });
+    form::row(ui, "Keep ends", config, |row| {
+        let current = state.draft.keep_ends;
+        let mut shown = current.unwrap_or(project.settings().keep_ends());
+        ComboBox::from_id_salt("keep-ends")
+            .selected_text(shown.label())
+            .show_ui(row, |list| {
+                for choice in KeepEnds::ALL {
+                    list.selectable_value(&mut shown, choice, choice.label());
+                }
+            });
+        if shown != current.unwrap_or(project.settings().keep_ends()) {
+            state.draft.keep_ends = Some(shown);
+        }
+        row.colored_label(secondary, "Entrance and exit keep their speed when trimmed");
     });
     ui.horizontal_wrapped(|row| {
         row.colored_label(

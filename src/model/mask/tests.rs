@@ -1,6 +1,6 @@
 //! Форма контура во времени и смена привязки.
 use super::*;
-use crate::model::keyframe::{Curve, CurveHandle, Easing};
+use crate::model::keyframe::{Curve, CurveHandle, Easing, TimeShift};
 
 fn secs(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -54,8 +54,10 @@ fn the_shape_flows_between_its_poses_in_any_order_of_editing() {
 fn moving_and_removing_keys_carries_the_poses_along() {
     let mut mask = animated(&[(0.0, 10.0), (2.0, 30.0), (4.0, 50.0)]);
     let path = MaskParameter::Path;
-    mask.change_track(path, |track| track.move_key(secs(0.0), secs(6.0)))
-        .unwrap();
+    mask.change_track(path, |track| {
+        track.shift_keys(&[secs(0.0)], TimeShift::between(secs(0.0), secs(6.0)))
+    })
+    .unwrap();
     check(&mask);
     assert_eq!((size(&mask, 2.0), size(&mask, 6.0)), (30.0, 10.0));
     mask.change_track(path, |track| track.remove(secs(4.0)).map(|_| ()))

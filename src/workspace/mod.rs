@@ -46,7 +46,7 @@ mod branding_tests;
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 // Отдаём наружу настройки, имена панелей и масштаб интерфейса.
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
-pub use settings::{PanelId, UiScale, WorkspaceSettings};
+pub use settings::{KeyPanelSettings, PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use detail::DetailSettings;
 pub use noise::NoiseSettings;
@@ -287,6 +287,12 @@ impl Workspace {
         self.pending_at = Some(0.0);
     }
 
+    /// Вид панели ключей. Запись ждёт, пока её перестанут тянуть.
+    pub fn set_key_panel(&mut self, panel: KeyPanelSettings) {
+        self.settings.key_panel = panel;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
     /// Длина новых появлений и уходов. Запись ждёт, пока поле перестанут тянуть.
     pub fn set_motion_seconds(&mut self, seconds: Option<f32>) {
         self.settings.motion_seconds = seconds;
@@ -492,6 +498,7 @@ impl Workspace {
             keep_music: self.settings.keep_music,
             round_paths: self.settings.round_paths,
             motion_seconds: self.settings.motion_seconds,
+            key_panel: self.settings.key_panel,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
             smooth_motion: self.settings.smooth_motion,

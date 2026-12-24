@@ -10,6 +10,7 @@
 //! | `path`, `path_point` | Путь клипа по кадру: форма линии отдельно от скорости |
 //! | `axes` | Место одной ручкой или двумя и перевод между ними |
 //! | `clip_keys` | Ключи вида клипа: числовые ручки вместе с путём |
+//! | `graph` | Ход ручки как график: высота, скорость, усы |
 //! | `any` | Дорожка, о значениях которой спрашивающий ничего не знает |
 //! | `track` | Ключи одной ручки: правка, вычисление, разрез вместе с клипом |
 mod any;
@@ -17,6 +18,7 @@ mod axes;
 mod clip_keys;
 mod curve;
 mod fit;
+mod graph;
 mod path;
 mod path_point;
 mod settled;
@@ -26,10 +28,11 @@ pub(crate) use any::TrackEdit;
 pub use any::{ShownKey, TrackRef};
 pub use clip_keys::ClipKeyframes;
 pub use curve::{Curve, CurveHandle, Easing, EasingPreset};
+pub use graph::{Graph, Height, OtherHandle, Pull, Tip};
 pub use path::{MotionPath, OtherWhisker};
 pub use path_point::{Bend, PathPoint, Whisker};
 pub use settled::settled;
-pub use track::{KeyValue, Keyframe, KeyframeTrack, ParameterTracks};
+pub use track::{KeyValue, Keyframe, KeyframeTrack, ParameterTracks, TimeShift};
 
 use property::{Id, Knob};
 

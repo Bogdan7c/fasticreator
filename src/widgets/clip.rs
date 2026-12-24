@@ -125,12 +125,8 @@ const HATCH_STEP: f32 = 7.0;
 /// Уже этого имя движения уже не помещается.
 const NAMED_ZONE: f32 = 34.0;
 
-/// Заштрихованный край: здесь идёт движение, и от подрезки клипа его длина не меняется.
-fn paint_zone(painter: &Painter, body: Rect, edge: Edge, width: f32, name: &str, theme: &AppTheme) {
-    let zone = match edge {
-        Edge::In => body.with_max_x(body.left() + width),
-        Edge::Out => body.with_min_x(body.right() - width),
-    };
+/// Штриховка: место, длина которого не зависит от длины клипа.
+pub fn paint_hatch(painter: &Painter, zone: Rect, theme: &AppTheme) {
     let shown = zone.intersect(painter.clip_rect());
     if !shown.is_positive() {
         return;
@@ -147,6 +143,16 @@ fn paint_zone(painter: &Painter, body: Rect, edge: Edge, width: f32, name: &str,
         painter.line_segment([foot, head], stroke);
         x += HATCH_STEP;
     }
+}
+
+/// Заштрихованный край: здесь идёт движение, и от подрезки клипа его длина не меняется.
+fn paint_zone(painter: &Painter, body: Rect, edge: Edge, width: f32, name: &str, theme: &AppTheme) {
+    let zone = match edge {
+        Edge::In => body.with_max_x(body.left() + width),
+        Edge::Out => body.with_min_x(body.right() - width),
+    };
+    paint_hatch(painter, zone, theme);
+    let painter = painter.with_clip_rect(zone.intersect(painter.clip_rect()));
     let border = match edge {
         Edge::In => zone.right(),
         Edge::Out => zone.left(),

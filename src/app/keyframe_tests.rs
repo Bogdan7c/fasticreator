@@ -135,7 +135,7 @@ fn with_lanes() -> (Window, ClipId, KeyframeParameter) {
         };
         command(&mut window, set);
     }
-    window.app().state.timeline.toggle_keyframe_lanes();
+    window.app().state.timeline.keys.toggle();
     window.settle();
     (window, clip, radius)
 }

@@ -17,7 +17,7 @@ use crate::{
     state::{
         UiState,
         canvas::{PathGrip, PathHold, ProjectPoint},
-        timeline::KeyframeSelection,
+        key_desk::KeyframeSelection,
     },
     ui::key_menu::{KeyMenu, MenuButton},
     widgets::diamond::{DiamondFill, paint_diamond},
@@ -130,7 +130,7 @@ pub(super) fn is_under_hand(ui: &Ui, state: &UiState, document: &Project) -> boo
 
 /// Выбранная точка пути: на кадре и на дорожке ключей она одна и та же.
 fn selected_point(clip: &Clip, state: &UiState) -> Option<Time> {
-    let selection = state.timeline.keyframe_selection()?;
+    let selection = state.timeline.keys.last_selected()?;
     let is_own = selection.clip == clip.id() && selection.parameter == KeyframeParameter::Position;
     let is_there = clip
         .keyframes()
@@ -445,7 +445,7 @@ fn shown_whisker(point: &PathPoint, neighbour: &PathPoint, side: Whisker) -> Mas
 }
 
 fn select(stage: &Stage<'_>, state: &mut UiState, at: Time) {
-    state.timeline.select_keyframe(KeyframeSelection {
+    state.timeline.keys.select(KeyframeSelection {
         clip: stage.clip.id(),
         parameter: KeyframeParameter::Position,
         at,

@@ -11,6 +11,7 @@ use super::luts::luts_of;
 use super::masks::masks_of;
 use super::motions::motions_of;
 use super::schema::ClipMotionFile;
+use super::schema::{ClipEndsFile, KeepEndsFile};
 use super::speed::speed_curve_of;
 use super::steadiness::steadiness_of;
 use super::text::text_presentation_of;
@@ -18,7 +19,9 @@ use super::tracking::{follow_of, object_of};
 use crate::model::blend::BlendMode;
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
+use crate::model::project::{ClipEnds, EndLengths, EndMarks};
 use crate::model::project::{ClipFades, ClipMotion};
+use crate::model::settings::KeepEnds;
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::source_color::SourceColor;
@@ -251,7 +254,29 @@ fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
         .with_ceiling(Volume::from_db(file.audio.ceiling_db));
     // Собираем проверенные настройки.
     Ok(ProjectSettings::new(frame_size, frame_rate, audio)
-        .with_preview_quality(preview_quality_of(file.preview_quality)))
+        .with_preview_quality(preview_quality_of(file.preview_quality))
+        .with_keep_ends(match file.keep_ends {
+            KeepEndsFile::Graphics => KeepEnds::Graphics,
+            KeepEndsFile::Everything => KeepEnds::Everything,
+            KeepEndsFile::Nothing => KeepEnds::Nothing,
+        }))
+}
+
+fn clip_ends_of(file: Option<ClipEndsFile>) -> ClipEnds {
+    // Отрицательная длина отметки увела бы ключи за край клипа.
+    let length = |ticks: i64| Time::from_ticks(ticks.max(0));
+    match file {
+        None => ClipEnds::ByKind,
+        Some(ClipEndsFile::Loose) => ClipEnds::Loose,
+        Some(ClipEndsFile::Auto) => ClipEnds::Kept(EndMarks::Auto),
+        Some(ClipEndsFile::Placed {
+            entrance_ticks,
+            exit_ticks,
+        }) => ClipEnds::Kept(EndMarks::Placed(EndLengths {
+            entrance: length(entrance_ticks),
+            exit: length(exit_ticks),
+        })),
+    }
 }
 
 // Переводим качество preview файла в режим модели.
@@ -450,6 +475,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
             Time::from_ticks(file.fades.out_ticks),
         ),
         motions: motions_of(&file.motions, shelf)?,
+        ends: clip_ends_of(file.ends),
         // Свойства клипа из инспектора.
         style,
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.

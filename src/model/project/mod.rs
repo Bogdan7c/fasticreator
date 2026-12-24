@@ -45,6 +45,7 @@ use crate::model::tracking::{Follow, TrackedObjects};
 // Подмодуль монтажных команд: единственные места, где документ меняется.
 mod adjustment;
 mod editing;
+mod ends;
 // Производный индекс интервалов принадлежит дорожке и учитывает перекрытия клипов.
 mod clip_intervals;
 /// Составные клипы: монтаж внутри монтажа.
@@ -113,6 +114,7 @@ pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::{
     Compound, CompoundOpError, FoldedPicture, LostOnUnfold, MontageView, SequenceId,
 };
+pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind};
 pub use lay::{LaidArea, Laying};
 pub use magnetic_move::{LiftPlan, MagneticMove};
@@ -547,6 +549,8 @@ pub struct Clip {
     fades: ClipFades,
     /// Движения картинки без ключей.
     motions: ClipMotions,
+    /// Держатся ли ключи появления и ухода за края клипа.
+    ends: ClipEnds,
     voice_care: VoiceCare,
     // Внешний вид клипа, который крутит инспектор.
     style: ClipStyle,
@@ -596,6 +600,7 @@ impl Clip {
             speed_rendering: SpeedRendering::default(),
             motion: ClipMotion::Forward,
             enabled: true,
+            ends: ClipEnds::default(),
             fades: ClipFades::default(),
             motions: ClipMotions::new(motions),
             voice_care: VoiceCare::default(),

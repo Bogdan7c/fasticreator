@@ -227,7 +227,7 @@ impl Span {
         }
     }
 
-    pub(super) fn length(&self) -> f32 {
+    pub fn length(&self) -> f32 {
         let [start, .., end] = self.0;
         if self.is_line() {
             end.minus(start).length()

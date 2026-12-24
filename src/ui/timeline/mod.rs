@@ -193,8 +193,8 @@ pub fn show(
     }
     // Keyframe drag открывает тот же document gesture, но хранит свой адрес отдельно от clip drag.
     // Если gesture закрыли Escape, сменой проекта или потерей фокуса, stale ключ нельзя оставлять.
-    if state.timeline.keyframe_drag_active() && !document_gesture.is_open() {
-        state.timeline.cancel_keyframe_drag();
+    if state.timeline.keys.drag().is_some() && !document_gesture.is_open() {
+        state.timeline.keys.cancel_drag();
     }
     if state.timeline.speed_line.drag().is_some() && !document_gesture.is_open() {
         state.timeline.speed_line.release();
@@ -227,12 +227,12 @@ pub fn show(
         PanelHeights {
             toolbar: config.layout.timeline_toolbar_height,
             path: path_bar::height(state),
-            keyframes: keyframes::area_height(state),
+            keyframes: keyframes::area_height(state, config),
         },
     );
     // Щелчок по дорожкам или линейке — уже не про ключ: следующий Delete удалит клип, а не его.
     if ui.rect_contains_pointer(sections.body) && ui.input(|input| input.pointer.any_pressed()) {
-        state.timeline.clear_keyframe_selection();
+        state.timeline.keys.clear_selection();
     }
     // Рабочий диапазон проекта нужен линейке, прокрутке, вписыванию и плейхеду.
     // Перетаскивание укорачивает проект, и вид, прижатый к его концу, уезжал бы под рукой.
@@ -298,8 +298,7 @@ pub fn show(
     actions.extend(keyframes::show(
         ui,
         sections.keyframes,
-        frame,
-        view,
+        (frame, view),
         state,
         config,
         document,

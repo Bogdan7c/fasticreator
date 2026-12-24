@@ -5,8 +5,8 @@
 // Импортируем точное время документа и отрезок времени, который может быть пустым.
 use super::time_selection::TimeSelection;
 use crate::model::ids::ClipId;
-use crate::model::keyframe::KeyframeParameter;
 use crate::model::time::{Time, TimeSpan};
+use crate::state::key_desk::KeyDesk;
 // Импортируем состояние активного жеста и рамки выделения: они принадлежат таймлайну.
 use super::drag::{Marquee, TimelineDrag};
 use super::sound_drag::SoundHand;
@@ -38,35 +38,6 @@ pub enum TimelineTool {
     Split,
     /// Точная подрезка: склейки, материал внутри клипа и клип между соседями.
     Trim,
-}
-
-/// Выбранный ключ адресуется clip id, параметром и локальным временем, а не позицией в Vec.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyframeSelection {
-    pub clip: ClipId,
-    pub parameter: KeyframeParameter,
-    pub at: Time,
-}
-
-/// Перетаскивание ключа: откуда его взяли и где он стоит сейчас.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyframeDrag {
-    /// Адрес ключа на момент нажатия: от него документ считает каждый кадр.
-    pub selection: KeyframeSelection,
-    /// Время таймлайна под указателем в момент нажатия.
-    pub pressed_at: Time,
-    /// Где ключ показан: здесь его ищут в документе и здесь он подсвечен.
-    pub shown_at: Time,
-}
-
-impl KeyframeDrag {
-    /// Тот ли это ключ, который сейчас ведёт рука.
-    pub fn holds(&self, key: KeyframeSelection) -> bool {
-        KeyframeSelection {
-            at: self.shown_at,
-            ..self.selection
-        } == key
-    }
 }
 
 // Состояние таймлайна как единая область ответственности.
@@ -103,12 +74,8 @@ pub struct TimelineState {
     drag: Option<TimelineDrag>,
     // Рамка выделения, нарисованная по пустому месту таймлайна.
     marquee: Option<Marquee>,
-    // Раскрыты ли keyframe-lanes внутри панели timeline.
-    keyframe_lanes_expanded: bool,
-    // Последний выбранный ключ: нужен переходам к соседям и не попадает в файл проекта.
-    keyframe_selection: Option<KeyframeSelection>,
-    // Незавершённое перетаскивание ключа без промежуточных document writes.
-    keyframe_drag: Option<KeyframeDrag>,
+    /// Панель ключей.
+    pub keys: KeyDesk,
     pub speed_line: SpeedLine,
     /// Клип, под которым стоят полоски отслеженных предметов.
     lanes_owner: Option<ClipId>,
@@ -146,11 +113,7 @@ impl Default for TimelineState {
             // Рамки выделения в покое нет.
             marquee: None,
             // Lanes раскрываются явно, чтобы не отнимать высоту у монтажа без запроса.
-            keyframe_lanes_expanded: false,
-            // Выбранного ключа в новом UI нет.
-            keyframe_selection: None,
-            // Drag ключа начинается только на diamond lane.
-            keyframe_drag: None,
+            keys: KeyDesk::default(),
             speed_line: SpeedLine::default(),
             lanes_owner: None,
             sound_hand: SoundHand::default(),
@@ -384,16 +347,6 @@ impl TimelineState {
         self.preview_axis = !self.preview_axis;
     }
 
-    /// Раскрывает или скрывает keyframe-lanes, не меняя документный проект.
-    pub fn toggle_keyframe_lanes(&mut self) {
-        self.keyframe_lanes_expanded = !self.keyframe_lanes_expanded;
-    }
-
-    /// Проверяет, нужно ли panel layout выделить высоту под lanes.
-    pub const fn keyframe_lanes_expanded(&self) -> bool {
-        self.keyframe_lanes_expanded
-    }
-
     pub const fn lanes_owner(&self) -> Option<ClipId> {
         self.lanes_owner
     }
@@ -402,69 +355,6 @@ impl TimelineState {
     /// который уже тянут, иначе попал бы не на ту дорожку.
     pub const fn show_lanes_of(&mut self, clip: Option<ClipId>) {
         self.lanes_owner = clip;
-    }
-
-    /// Запоминает выбранный ключ устойчивым адресом, пригодным после пересортировки дорожки.
-    pub fn select_keyframe(&mut self, selection: KeyframeSelection) {
-        self.keyframe_selection = Some(selection);
-    }
-
-    /// Отдаёт выбранный keyframe без возможности изменить UI state напрямую.
-    pub const fn keyframe_selection(&self) -> Option<KeyframeSelection> {
-        self.keyframe_selection
-    }
-
-    /// Забывает выбранный ключ: пользователь занялся клипами.
-    pub fn clear_keyframe_selection(&mut self) {
-        self.keyframe_selection = None;
-    }
-
-    /// Начинает drag ключа, если другой drag ещё не удерживает его адрес.
-    pub fn begin_keyframe_drag(&mut self, selection: KeyframeSelection, pressed_at: Time) -> bool {
-        if self.keyframe_drag.is_some() {
-            return false;
-        }
-        self.keyframe_drag = Some(KeyframeDrag {
-            selection,
-            pressed_at,
-            shown_at: selection.at,
-        });
-        self.select_keyframe(selection);
-        true
-    }
-
-    pub const fn keyframe_drag(&self) -> Option<KeyframeDrag> {
-        self.keyframe_drag
-    }
-
-    /// Ключ под рукой показан на новом месте: выделение идёт за ним.
-    pub fn show_dragged_keyframe_at(&mut self, at: Time) {
-        if let Some(drag) = &mut self.keyframe_drag {
-            drag.shown_at = at;
-            self.keyframe_selection = Some(KeyframeSelection {
-                at,
-                ..drag.selection
-            });
-        }
-    }
-
-    /// Рука отпустила ключ: он остаётся там, где показан.
-    pub fn end_keyframe_drag(&mut self) {
-        self.keyframe_drag = None;
-    }
-
-    /// Проверяет, удерживает ли timeline незавершённый drag ключа.
-    pub const fn keyframe_drag_active(&self) -> bool {
-        self.keyframe_drag.is_some()
-    }
-
-    /// Сбрасывает только drag ключа, когда документный gesture уже закрыт внешним событием.
-    ///
-    /// Документ вернул ключ на прежнее место, и выделение возвращается к нему же.
-    pub fn cancel_keyframe_drag(&mut self) {
-        if let Some(drag) = self.keyframe_drag.take() {
-            self.keyframe_selection = Some(drag.selection);
-        }
     }
 
     // Отдаём активный жест перетаскивания.
@@ -531,7 +421,7 @@ impl TimelineState {
         // Любое из этого означает, что таймлайн занят вводом.
         self.drag.is_some()
             || self.marquee.is_some()
-            || self.keyframe_drag.is_some()
+            || self.keys.drag().is_some()
             || self.sound_hand.moves_in_time()
     }
 
@@ -548,8 +438,7 @@ impl TimelineState {
         self.marquee = None;
         self.speed_line.release();
         self.sound_hand.release();
-        // Незавершённый keyframe drag не оставляет stale адрес после потери фокуса.
-        self.keyframe_drag = None;
+        self.keys.end_drag();
     }
 }
 
@@ -709,25 +598,6 @@ mod tests {
         assert!(visible.start() <= playhead && playhead <= visible.end());
         // Начало действительно сдвинулось вперёд от стартового нуля.
         assert!(state.view(project, WIDTH).visible_start() > Time::ZERO);
-    }
-
-    // Keyframe drag хранит адрес только пока ему соответствует открытый document gesture.
-    #[test]
-    fn keyframe_drag_can_be_cancelled_without_touching_keyframe_selection() {
-        let mut state = state();
-        let selection = KeyframeSelection {
-            clip: ClipId::from_value(42),
-            parameter: crate::model::keyframe::StyleParameter::Opacity.into(),
-            at: secs(1.0),
-        };
-        state.select_keyframe(selection);
-        assert!(state.begin_keyframe_drag(selection, secs(1.0)));
-        assert!(state.keyframe_drag_active());
-
-        state.cancel_keyframe_drag();
-
-        assert!(!state.keyframe_drag_active());
-        assert_eq!(state.keyframe_selection(), Some(selection));
     }
 
     // Проверяем выдуманный ввод: состояние остаётся согласованным.

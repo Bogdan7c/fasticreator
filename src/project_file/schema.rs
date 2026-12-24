@@ -22,7 +22,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 24;
+pub const FORMAT_VERSION: u32 = 25;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -66,6 +66,9 @@ pub struct SettingsFile {
     // Качество preview: старые файлы получают Full через значение по умолчанию.
     #[serde(default)]
     pub preview_quality: PreviewQualityFile,
+    /// У каких клипов ключи держатся за края.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub keep_ends: KeepEndsFile,
 }
 
 // Размер кадра проекта в файле.
@@ -111,6 +114,28 @@ pub enum PreviewQualityFile {
     // Полный кадр: старые файлы без поля `preview_quality` получают именно этот режим.
     #[default]
     Full,
+}
+
+/// У каких клипов ключи появления и ухода держатся за края.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepEndsFile {
+    #[default]
+    Graphics,
+    Everything,
+    Nothing,
+}
+
+/// То же для одного клипа, если он не как все.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipEndsFile {
+    Loose,
+    Auto,
+    Placed {
+        entrance_ticks: i64,
+        exit_ticks: i64,
+    },
 }
 
 // Медиаисточник в файле.
@@ -278,6 +303,8 @@ pub struct ClipFile {
     /// Путь клипа по кадру.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<PathKeyFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<ClipEndsFile>,
     /// Ключи прежних версий: читаются, но больше не пишутся.
     #[serde(default, skip_serializing)]
     pub keyframes: LegacyKeyframesFile,
@@ -699,6 +726,7 @@ mod tests {
                     },
                     // Сохраняем полное качество по умолчанию: старые файлы читаются тем же режимом.
                     preview_quality: PreviewQualityFile::Full,
+                    keep_ends: KeepEndsFile::Graphics,
                 },
                 // Источников нет.
                 sources: Vec::new(),

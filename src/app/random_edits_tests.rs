@@ -25,14 +25,16 @@ use crate::model::creative::{EffectInstance, EffectKind};
 use crate::model::effects::BuiltInEffect;
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{
-    Bend, Curve, CurveHandle, Easing, KeyframeParameter, OtherWhisker, StyleParameter, Whisker,
+    Bend, Curve, CurveHandle, Easing, KeyframeParameter, OtherWhisker, StyleParameter, TimeShift,
+    Whisker,
 };
 use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::motion::Edge;
 use crate::model::project::{
-    Clip, ClipEdge, ClipFades, ClipPace, Material, MotionEdit, PathEdit, PlaceAxes, Project,
-    SequenceId, SourceEdit, Speed, TakePlace, Track, TrackEffectChange, TrackKind, TrackState,
+    Clip, ClipEdge, ClipEnds, ClipFades, ClipPace, EndLengths, EndMarks, Material, MotionEdit,
+    PathEdit, PlaceAxes, Project, SequenceId, SourceEdit, Speed, TakePlace, Track,
+    TrackEffectChange, TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
@@ -329,7 +331,7 @@ fn edit_path(dice: &mut Dice, clip: ClipId) -> EditorCommand {
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(26), chosen) {
+    let command = match (dice.roll(29), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -355,6 +357,19 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         (11..=13, Some(clip)) => return edit_mask(window, dice, clip),
         (18..=21, Some(clip)) => edit_path(dice, clip),
         (22..=25, Some(clip)) => motions::edit_motion(window.app(), dice, clip),
+        (26, Some(clip)) => EditorCommand::SetClipEnds {
+            clip,
+            ends: dice.pick(&[
+                ClipEnds::ByKind,
+                ClipEnds::Loose,
+                ClipEnds::Kept(EndMarks::Auto),
+                ClipEnds::Kept(EndMarks::Placed(EndLengths {
+                    entrance: seconds(0.7),
+                    exit: seconds(1.3),
+                })),
+            ]),
+        },
+        (27 | 28, Some(clip)) => shift_keys(window, dice, clip),
         (14.., _) => return titles::edit_title(window, dice),
         (10, Some(clip)) => {
             let found = window.app().document().clip(clip).and_then(|clip| {
@@ -397,6 +412,22 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         .apply_actions(vec![EditorAction::Command(command)]);
     window.settle();
     told
+}
+
+/// Двигает разом все ключи клипа: и в пределах, и за край, где документ обязан отказать целиком.
+fn shift_keys(window: &mut Window, dice: &mut Dice, clip: ClipId) -> EditorCommand {
+    let found = window.app().document().clip(clip).unwrap();
+    let tracks = found.animated_parameters().into_iter().map(|parameter| {
+        let keys = found.keyframe_track(parameter).unwrap().keys();
+        (parameter, keys)
+    });
+    let keys = tracks.flat_map(|(one, keys)| keys.into_iter().map(move |key| (one, key.at)));
+    let (from, to) = (dice.between(0.0, 1.0), dice.between(0.0, 1.0));
+    EditorCommand::MoveClipKeyframes {
+        clip,
+        keys: keys.collect(),
+        by: TimeShift::between(seconds(f64::from(from)), seconds(f64::from(to))),
+    }
 }
 
 /// Свернуть, развернуть, войти, выйти, отделить копию или поставить ещё одну.
@@ -1050,7 +1081,7 @@ fn a_keyframe_follows_the_hand() {
     });
     window.app().apply_actions(keys.to_vec());
     window.app().state.select_clip(clip);
-    window.app().state.timeline.toggle_keyframe_lanes();
+    window.app().state.timeline.keys.toggle();
     window.settle();
     let before = window.app().document().clone();
     let place = |window: &Window, at: &str| {

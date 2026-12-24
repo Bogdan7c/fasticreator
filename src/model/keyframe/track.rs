@@ -52,6 +52,24 @@ impl KeyValue for KnobValue {
     }
 }
 
+/// На сколько сдвинуть ключи: вправо или влево.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TimeShift(i64);
+
+impl TimeShift {
+    pub const fn between(from: Time, to: Time) -> Self {
+        Self(to.ticks().saturating_sub(from.ticks()))
+    }
+
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn applied_to(self, at: Time) -> Time {
+        Time::from_ticks(at.ticks().saturating_add(self.0))
+    }
+}
+
 /// Один ключ. Время — от левого края клипа.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Keyframe<V = f32> {
@@ -176,24 +194,19 @@ impl<V: KeyValue> KeyframeTrack<V> {
         Ok(self.keys.remove(index))
     }
 
-    /// Переносит ключ вместе с его плавностью. Занятое место отклоняется, ключи остаются прежними.
-    pub fn move_key(&mut self, from: Time, to: Time) -> Result<(), KeyframeError> {
-        if to.is_negative() {
-            return Err(KeyframeError::NegativeTime);
+    /// Сдвигает названные ключи разом, вместе с плавностью. Место, занятое другим ключом,
+    /// отклоняется, и ничего не меняется.
+    pub(crate) fn shift_keys(
+        &mut self,
+        moved: &[Time],
+        by: TimeShift,
+    ) -> Result<(), KeyframeError> {
+        let mut keys = self.keys.clone();
+        for at in moved {
+            let index = self.position(*at).map_err(|_| KeyframeError::KeyNotFound)?;
+            keys[index].at = by.applied_to(*at);
         }
-        let index = self
-            .position(from)
-            .map_err(|_| KeyframeError::KeyNotFound)?;
-        if from == to {
-            return Ok(());
-        }
-        if self.key_at(to).is_some() {
-            return Err(KeyframeError::PositionTaken);
-        }
-        let mut key = self.keys.remove(index);
-        key.at = to;
-        let place = self.position(to).unwrap_or_else(|place| place);
-        self.keys.insert(place, key);
+        *self = Self::from_keys(keys)?;
         Ok(())
     }
 
@@ -560,16 +573,18 @@ mod tests {
         ]);
         let before = track.clone();
         assert_eq!(
-            track.move_key(Time::ZERO, secs(1.0)),
+            track.shift_keys(&[Time::ZERO], TimeShift::between(Time::ZERO, secs(1.0))),
             Err(KeyframeError::PositionTaken)
         );
         assert_eq!(track, before);
-        track.move_key(Time::ZERO, secs(2.0)).unwrap();
+        track
+            .shift_keys(&[Time::ZERO], TimeShift::between(Time::ZERO, secs(2.0)))
+            .unwrap();
         let moved = track.keys()[1];
         assert_eq!((moved.at, moved.value), (secs(2.0), 10.0));
         assert_eq!(moved.easing.preset(), Some(EasingPreset::SmoothStart));
         assert_eq!(
-            track.move_key(secs(9.0), secs(3.0)),
+            track.shift_keys(&[secs(9.0)], TimeShift::between(secs(9.0), secs(3.0))),
             Err(KeyframeError::KeyNotFound)
         );
     }

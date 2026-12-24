@@ -40,6 +40,25 @@ pub const LEGACY_PIXEL_SIZES_VERSION: u32 = 1;
 
 // Масштаб интерфейса: насколько крупно рисуется всё окно.
 // Системный масштаб оставляет решение операционной системе, остальные значения его увеличивают.
+/// Панель ключей такой, какой её оставили.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyPanelSettings {
+    /// График вместо рядов.
+    pub curves: bool,
+    /// На графике скорость, а не значение.
+    pub speed: bool,
+    /// Высота графика. Без ключа — обычная.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+}
+
+impl KeyPanelSettings {
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 // Имена значений совпадают с тем, что человек пишет в файле настроек.
 pub enum UiScale {
@@ -197,6 +216,9 @@ pub struct WorkspaceSettings {
     /// Проходит ли путь клипа через новые точки плавно, а не углом. Без ключа — плавно.
     #[serde(default = "default_round_paths")]
     pub round_paths: bool,
+    /// Что показывает панель ключей и какой она высоты.
+    #[serde(default, skip_serializing_if = "KeyPanelSettings::is_usual")]
+    pub key_panel: KeyPanelSettings,
     /// Сколько секунд длятся новые появления и уходы. Без ключа у каждого движения длина своя.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_seconds: Option<f32>,
@@ -334,6 +356,7 @@ impl WorkspaceSettings {
             keep_music: default_keep_music(),
             round_paths: default_round_paths(),
             motion_seconds: None,
+            key_panel: KeyPanelSettings::default(),
             gaps: GapSettings::default(),
             scopes: ScopeSettings::default(),
             tracking: TrackingSettings::default(),

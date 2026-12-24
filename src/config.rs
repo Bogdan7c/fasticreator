@@ -53,6 +53,22 @@ pub struct LayoutConfig {
     /// Ширина плитки эффекта в точках: вдвое больше места на панели, для чётких экранов.
     pub effect_tile_width: u32,
     pub motion_path: MotionPathLayout,
+    pub curves: CurvesLayout,
+}
+
+/// График анимации под тулбаром таймлайна.
+#[derive(Debug, Clone)]
+pub struct CurvesLayout {
+    /// Высота, пока её не меняли, и наименьшая.
+    pub height: f32,
+    pub least_height: f32,
+    /// Пустое поле сверху и снизу: крайние ключи и усы видны целиком.
+    pub margin: f32,
+    /// С какого расстояния мышь попадает по кривой, ключу и усу.
+    pub reach: f32,
+    /// С какого расстояния ус и ключ прилипают к ровному месту.
+    pub magnet: f32,
+    pub tip_radius: f32,
 }
 
 /// Путь клипа и точка его вращения поверх кадра. Всё в точках окна: от увеличения кадра размер
@@ -213,6 +229,14 @@ impl Default for LayoutConfig {
                 frame_dot_radius: 1.2,
                 frame_dot_gap: 5.0,
                 pivot_radius: 5.0,
+            },
+            curves: CurvesLayout {
+                height: 200.0,
+                least_height: 90.0,
+                margin: 16.0,
+                reach: 7.0,
+                magnet: 6.0,
+                tip_radius: 4.0,
             },
         }
     }

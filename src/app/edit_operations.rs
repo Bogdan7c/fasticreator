@@ -17,8 +17,9 @@ use crate::model::project::{
     Material, SourceEdit,
 };
 use crate::model::time::Time;
+use crate::state::key_desk::KeyframeSelection;
 use crate::state::player::TransportAction;
-use crate::state::timeline::{KeyframeSelection, TimelineTool};
+use crate::state::timeline::TimelineTool;
 use crate::ui::editor_request::EditPoint;
 use crate::ui::notices::clip_error_text;
 
@@ -36,13 +37,17 @@ impl EditorApp {
     /// Удаляет выделенное: переход, клипы, маркер или отрезок времени.
     /// Удаляет самое мелкое из выделенного: ключ, переход, маркер, отрезок и только потом клипы.
     pub(super) fn delete_selection(&mut self, gap: GapPolicy) {
-        if let Some(key) = self.selected_keyframe() {
-            self.state.timeline.clear_keyframe_selection();
-            self.apply_command(EditorCommand::DeleteClipKeyframe {
-                clip: key.clip,
-                parameter: key.parameter,
-                at: key.at,
-            });
+        let keys = self.selected_keyframes();
+        if !keys.is_empty() {
+            self.state.timeline.keys.clear_selection();
+            let parts = keys
+                .into_iter()
+                .map(|key| EditorCommand::DeleteClipKeyframe {
+                    clip: key.clip,
+                    parameter: key.parameter,
+                    at: key.at,
+                });
+            self.apply_command(EditorCommand::Group(parts.collect()));
             return;
         }
         if let Some(transition) = self.state.selection().transition() {
@@ -69,20 +74,20 @@ impl EditorApp {
         });
     }
 
-    /// Ключ, выделенный на раскрытой дорожке. После отмены или смены выделения его адрес
-    /// может указывать в пустоту или на чужой клип: такой ключ выделенным не считается.
-    fn selected_keyframe(&self) -> Option<KeyframeSelection> {
-        let key = self.state.timeline.keyframe_selection()?;
-        let clip = self
-            .controller
-            .document()
-            .sole_subject(self.state.selection().clips())?;
-        let is_shown = self.state.timeline.keyframe_lanes_expanded()
-            && clip.id() == key.clip
-            && clip
-                .keyframe_track(key.parameter)
-                .is_some_and(|track| track.key_at(key.at).is_some());
-        is_shown.then_some(key)
+    /// Ключи, выделенные в раскрытой панели. После отмены или смены выделения адрес может указывать
+    /// в пустоту или на чужой клип: такой ключ выделенным не считается.
+    pub(super) fn selected_keyframes(&self) -> Vec<KeyframeSelection> {
+        let desk = &self.state.timeline.keys;
+        let document = self.controller.document();
+        let clip = document.sole_subject(self.state.selection().clips());
+        let Some(clip) = clip.filter(|_| desk.is_open()) else {
+            return Vec::new();
+        };
+        let is_there = |key: &&KeyframeSelection| {
+            let track = clip.keyframe_track(key.parameter);
+            clip.id() == key.clip && track.is_some_and(|track| track.key_at(key.at).is_some())
+        };
+        desk.selected().iter().filter(is_there).copied().collect()
     }
 
     pub(super) fn split_at_playhead(&mut self) {

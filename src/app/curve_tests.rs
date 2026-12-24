@@ -1,0 +1,307 @@
+//! График анимации в живом окне: ключи и усы под мышью доходят до документа.
+use super::editing_tests::{Window, seconds};
+use crate::{
+    editor::{DocumentOrigin, EditorAction, EditorCommand},
+    model::{
+        ids::ClipId,
+        keyframe::{Easing, KeyframeParameter, StyleParameter},
+        project::{ClipEnds, ClipSpec, EndMarks, Project, TrackKind},
+        time::{Time, TimeRange},
+    },
+    state::key_desk::{CurveKind, KeyView},
+};
+use egui::{Key, Modifiers, Pos2, Vec2, accesskit::Role};
+use egui_kittest::kittest::Queryable as _;
+
+const SCALE: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Scale);
+const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
+
+/// Титр на восемь секунд с ключами размера и видимости; панель открыта на графике.
+fn window() -> (Window, ClipId) {
+    let mut window = Window::new();
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, seconds(8.0)).unwrap();
+    let clip = project
+        .add_clip(track, ClipSpec::text("title", "Раз", range))
+        .unwrap();
+    for (at, value) in [(0.0, 50.0), (2.0, 100.0), (6.0, 100.0), (8.0, 50.0)] {
+        project
+            .set_clip_keyframe(clip, SCALE, seconds(at), value)
+            .unwrap();
+    }
+    for (at, value) in [(1.0, 0.0), (3.0, 90.0)] {
+        project
+            .set_clip_keyframe(clip, OPACITY, seconds(at), value)
+            .unwrap();
+    }
+    let app = window.app();
+    app.replace_document(project, DocumentOrigin::New);
+    app.state.select_clip(clip);
+    let desk = &mut app.state.timeline.keys;
+    desk.toggle();
+    desk.view = KeyView::Curves;
+    window.settle();
+    (window, clip)
+}
+
+fn keys(window: &mut Window, clip: ClipId, parameter: KeyframeParameter) -> Vec<(f64, f32)> {
+    let clip = window.app().document().clip(clip).unwrap();
+    let keys = clip.keyframe_track(parameter).unwrap().keys();
+    let told = keys.iter().map(|key| {
+        let at = (key.at.as_secs_f64() * 100.0).round() / 100.0;
+        (at, key.value.unwrap().round())
+    });
+    told.collect()
+}
+
+fn easing(window: &mut Window, clip: ClipId, at: f64) -> Easing {
+    let clip = window.app().document().clip(clip).unwrap();
+    let track = clip.keyframe_track(SCALE).unwrap();
+    track.key_at(seconds(at)).unwrap().easing
+}
+
+fn key_at(window: &Window, name: &str, at: f64) -> Pos2 {
+    let label = format!("Curve key: {name} at {at:.2} s");
+    window.harness.get_by_label(&label).rect().center()
+}
+
+fn drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) {
+    window.harness.hover_at(from);
+    window.settle();
+    window
+        .harness
+        .event(egui::Event::ModifiersChanged(modifiers));
+    window.harness.drag_at(from);
+    window.settle();
+    for step in 1..=4 {
+        window
+            .harness
+            .hover_at(from + (to - from) * step as f32 / 4.0);
+        window.settle();
+    }
+    window.harness.drop_at(to);
+    window.settle();
+    window
+        .harness
+        .event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    window.settle();
+}
+
+fn click(window: &mut Window, at: Pos2) {
+    window.click_at(at, egui::PointerButton::Primary, Modifiers::NONE);
+}
+
+#[test]
+fn a_key_is_dragged_in_time_and_value_at_once_and_undone_at_once() {
+    let (mut window, clip) = window();
+    let before = keys(&mut window, clip, SCALE);
+    let (from, next) = (key_at(&window, "Scale", 2.0), key_at(&window, "Scale", 6.0));
+    let second = (next.x - from.x) / 4.0;
+    let to = from + Vec2::new(second, 30.0);
+    drag(&mut window, from, to, Modifiers::NONE);
+    let after = keys(&mut window, clip, SCALE);
+    assert!((after[1].0 - 3.0).abs() < 0.05, "{after:?}");
+    assert!(after[1].1 < 95.0 && after[1].1 > 50.0, "{after:?}");
+    assert_eq!(
+        [after[0], after[2], after[3]],
+        [before[0], before[2], before[3]]
+    );
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(keys(&mut window, clip, SCALE), before);
+
+    // С Shift рука ведёт ключ вдоль одной оси.
+    drag(&mut window, from, to, Modifiers::SHIFT);
+    assert_eq!(keys(&mut window, clip, SCALE)[1].1, 100.0);
+}
+
+/// Главная жалоба соседей: ус, который тянут вбок, не должен поднять значение выше ключа.
+#[test]
+fn a_handle_stays_level_unless_it_is_pulled_away() {
+    let (mut window, clip) = window();
+    let key = key_at(&window, "Scale", 2.0);
+    click(&mut window, key);
+    let handle = window
+        .harness
+        .get_by_label("Curve handle in")
+        .rect()
+        .center();
+    // Ус стоит на прямой ниже ключа: ведём его на высоту ключа с дрожью в четыре точки.
+    let to = Pos2::new(handle.x - 10.0, key.y + 4.0);
+    drag(&mut window, handle, to, Modifiers::NONE);
+    let Easing::Curve(curve) = easing(&mut window, clip, 0.0) else {
+        panic!("ход стал скачком");
+    };
+    assert!((curve.finish.value() - 1.0).abs() < 1e-5, "{curve:?}");
+    // Shift держит ус ровно, куда бы ни ушла рука.
+    let handle = window
+        .harness
+        .get_by_label("Curve handle in")
+        .rect()
+        .center();
+    let far = handle + Vec2::new(-8.0, 50.0);
+    drag(&mut window, handle, far, Modifiers::SHIFT);
+    let Easing::Curve(level) = easing(&mut window, clip, 0.0) else {
+        panic!("ход стал скачком");
+    };
+    assert!((level.finish.value() - 1.0).abs() < 1e-5, "{level:?}");
+    assert!(level.finish.time() < curve.finish.time());
+}
+
+#[test]
+fn a_frame_selects_keys_and_they_move_and_disappear_together() {
+    let (mut window, clip) = window();
+    let (first, last) = (key_at(&window, "Scale", 2.0), key_at(&window, "Scale", 6.0));
+    let margin = Vec2::new(14.0, 12.0);
+    drag(&mut window, first - margin, last + margin, Modifiers::NONE);
+    assert_eq!(window.app().state.timeline.keys.selected().len(), 2);
+    let second = (last.x - first.x) / 4.0;
+    drag(
+        &mut window,
+        first,
+        first + Vec2::new(second, 0.0),
+        Modifiers::NONE,
+    );
+    let moved: Vec<f64> = keys(&mut window, clip, SCALE)
+        .iter()
+        .map(|key| key.0)
+        .collect();
+    assert!(
+        (moved[1] - 3.0).abs() < 0.05 && (moved[2] - 7.0).abs() < 0.05,
+        "{moved:?}"
+    );
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(keys(&mut window, clip, SCALE).len(), 2);
+    assert!(window.app().document().clip(clip).is_some(), "клип остался");
+}
+
+/// Плавность из меню и поля «In» и «Out» достаются всем выбранным ключам.
+#[test]
+fn easing_goes_to_every_selected_key() {
+    let (mut window, clip) = window();
+    let (first, last) = (key_at(&window, "Scale", 0.0), key_at(&window, "Scale", 6.0));
+    click(&mut window, first);
+    let adds = Modifiers::CTRL | Modifiers::COMMAND;
+    window.click_at(last, egui::PointerButton::Primary, adds);
+    assert_eq!(window.app().state.timeline.keys.selected().len(), 2);
+    window.harness.event(egui::Event::PointerMoved(last));
+    window.settle();
+    window
+        .harness
+        .get_by_label("Curve key: Scale at 6.00 s")
+        .click_secondary();
+    window.settle();
+    window.click("Smooth start and finish");
+    let both = crate::model::keyframe::EasingPreset::SmoothBoth.easing();
+    assert_eq!(easing(&mut window, clip, 0.0), both);
+    assert_eq!(easing(&mut window, clip, 6.0), both);
+    assert_ne!(
+        easing(&mut window, clip, 2.0),
+        both,
+        "невыбранный остался прежним"
+    );
+}
+
+#[test]
+fn another_curve_is_taken_by_its_name_and_the_speed_is_shown_apart() {
+    let (mut window, clip) = window();
+    window.click("Curve: Opacity");
+    assert_eq!(window.app().state.timeline.keys.active, Some(OPACITY));
+    let from = key_at(&window, "Opacity", 1.0);
+    drag(
+        &mut window,
+        from,
+        from + Vec2::new(0.0, -30.0),
+        Modifiers::NONE,
+    );
+    assert!(keys(&mut window, clip, OPACITY)[0].1 > 10.0);
+
+    // На графике скорости ключ едет только по времени.
+    window.app().state.timeline.keys.curve = CurveKind::Speed;
+    window.settle();
+    let before = keys(&mut window, clip, OPACITY);
+    let from = key_at(&window, "Opacity", 3.0);
+    drag(
+        &mut window,
+        from,
+        from + Vec2::new(0.0, -40.0),
+        Modifiers::NONE,
+    );
+    assert_eq!(keys(&mut window, clip, OPACITY), before);
+    // А его ус меняет скорость: положили на ноль — значение тормозит в ключ.
+    click(&mut window, from);
+    let handle = window
+        .harness
+        .get_by_label("Curve handle in")
+        .rect()
+        .center();
+    let zero = Pos2::new(handle.x, handle.y + 400.0);
+    drag(&mut window, handle, zero, Modifiers::NONE);
+    assert_eq!(keys(&mut window, clip, OPACITY), before);
+}
+
+/// Переключатель краёв и подрезка мышью: появление титра держится за начало, уход — за конец.
+#[test]
+fn the_ends_switch_decides_what_a_trim_does() {
+    let (mut window, clip) = window();
+    let trim = |window: &mut Window, at: f64| {
+        let edge = crate::model::project::ClipEdge::End;
+        let at = seconds(at);
+        let command = EditorCommand::TrimClip { clip, edge, at };
+        window
+            .app()
+            .apply_actions(vec![EditorAction::Command(command)]);
+        window.settle();
+    };
+    trim(&mut window, 12.0);
+    let moments = |window: &mut Window| -> Vec<f64> {
+        keys(window, clip, SCALE).iter().map(|key| key.0).collect()
+    };
+    assert_eq!(moments(&mut window), [0.0, 2.0, 10.0, 12.0]);
+    let toggle = |window: &mut Window| {
+        let role = Role::CheckBox;
+        window
+            .harness
+            .get_by_role_and_label(role, "Keep ends")
+            .click();
+        window.settle();
+    };
+    toggle(&mut window);
+    let ends = |window: &mut Window| window.app().document().clip(clip).unwrap().ends();
+    assert_eq!(ends(&mut window), ClipEnds::Loose);
+    trim(&mut window, 16.0);
+    assert_eq!(moments(&mut window), [0.0, 2.0, 10.0, 12.0]);
+    toggle(&mut window);
+    assert_eq!(ends(&mut window), ClipEnds::Kept(EndMarks::Auto));
+}
+
+/// Панель помнит свой вид между запусками.
+#[test]
+fn the_panel_is_remembered() {
+    let (mut window, _) = window();
+    window.app().state.timeline.keys.curves_height = Some(260.0);
+    window.settle();
+    let kept = window.app().workspace.settings().key_panel;
+    assert!(kept.curves && kept.height == Some(260.0));
+}
+
+/// Открытая панель сразу стоит на месте: таймлайн не подрастает под неё с каждым кадром.
+#[test]
+fn the_panel_does_not_creep() {
+    let (mut window, _) = window();
+    for view in [KeyView::Curves, KeyView::Keys] {
+        window.app().state.timeline.keys.view = view;
+        window.settle();
+        let place = |window: &Window| {
+            window
+                .harness
+                .get_by_role_and_label(Role::CheckBox, "Keep ends")
+                .rect()
+        };
+        let before = place(&window);
+        for _ in 0..5 {
+            window.settle();
+        }
+        assert_eq!(place(&window), before, "{view:?}");
+    }
+}

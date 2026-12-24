@@ -4,7 +4,7 @@
 //! вторая — его конец. Точку можно вывести за край: тогда значение проскочит цель и вернётся.
 
 use crate::config::AppConfig;
-use crate::model::keyframe::{Curve, CurveHandle, Easing, EasingPreset};
+use crate::model::keyframe::{Curve, CurveHandle, Easing};
 use egui::{Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType};
 
 const HEIGHT: f32 = 148.0;
@@ -40,7 +40,7 @@ pub fn curve_editor(ui: &mut Ui, easing: Easing, width: f32, config: &AppConfig)
 
     let curve = match easing {
         Easing::Curve(curve) => curve,
-        Easing::Hold => straight(),
+        Easing::Hold => Curve::STRAIGHT,
     };
     let points = (0..=CURVE_POINTS).map(|step| {
         let time = step as f32 / CURVE_POINTS as f32;
@@ -82,13 +82,6 @@ pub fn curve_editor(ui: &mut Ui, easing: Easing, width: f32, config: &AppConfig)
         changed: (next != curve).then_some(Easing::Curve(next)),
         start,
         finish,
-    }
-}
-
-fn straight() -> Curve {
-    match EasingPreset::Linear.easing() {
-        Easing::Curve(curve) => curve,
-        Easing::Hold => unreachable!("ровный ход — кривая"),
     }
 }
 

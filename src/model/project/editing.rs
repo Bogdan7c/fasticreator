@@ -21,6 +21,7 @@ use crate::model::settings::ProjectSettings;
 use crate::model::time::{Time, TimeRange};
 
 // Импортируем типы владельца документа из родительского модуля.
+use super::ends::start_shift;
 use super::{
     Clip, ClipContent, ClipEdge, ClipFades, ClipMotion, ClipOpError, ClipSpec, EditOutcome,
     Placement, Project, SpeedCurve, Track, TrackKind, TrackState,
@@ -64,6 +65,40 @@ impl Clip {
         self.timeline = TimeRange::assume(self.timeline.start(), end);
         // Ключи и маски остаются на своих кадрах, а не на своих секундах.
         self.follow_picture(&before);
+    }
+
+    /// Ключи остаются на своих кадрах, а край клипа ушёл с `old_timeline` на `timeline`.
+    fn follow_trimmed_edge(
+        &mut self,
+        edge: ClipEdge,
+        old_timeline: TimeRange,
+        timeline: TimeRange,
+    ) {
+        // Локальные ключи следуют за видимой частью clip-local шкалы. При left-trim
+        // новый ноль получает наблюдаемое значение старой границы; при right-trim
+        // сохраняется значение нового конца, а ключи дальше него исчезают.
+        match edge {
+            ClipEdge::Start => {
+                let removed = Time::from_ticks(
+                    timeline
+                        .start()
+                        .ticks()
+                        .saturating_sub(old_timeline.start().ticks()),
+                );
+                if removed >= Time::ZERO {
+                    self.keep_animation(removed, old_timeline.duration());
+                } else {
+                    // Расширение влево добавляет постоянный участок: прежние ключи сдвигаются вправо.
+                    let extension = Time::from_ticks(removed.ticks().saturating_neg());
+                    self.shift_animation(extension);
+                }
+            }
+            ClipEdge::End => {
+                if timeline.duration() < old_timeline.duration() {
+                    self.keep_animation(Time::ZERO, timeline.duration());
+                }
+            }
+        }
     }
 
     // Заменяем геометрию клипа после обрезки края: диапазон и точка входа меняются вместе.
@@ -456,6 +491,7 @@ impl Project {
         left.fades = left_fades;
         left.keep_animation(Time::ZERO, local_at);
         left.motions.divide(&mut right.motions, local_at);
+        left.divide_ends(&mut right);
         // Запоминаем идентификатор правой части до вставки в список.
         let right_id = right.id();
         // Между частями могут начинаться другие клипы оверлея: вставка сохраняет
@@ -575,6 +611,7 @@ impl Project {
                 clip.timeline(),
             )
         };
+        let habit = self.settings.keep_ends();
         // Геометрия посчитана и проверена: можно писать в документ.
         let track = &mut self.tracks[track_index];
         // Позиция клипа в дорожке нужна для записи.
@@ -587,33 +624,15 @@ impl Project {
         if clip.timeline() == timeline && clip.source_start() == source_start {
             return Ok(EditOutcome::Unchanged);
         }
-        // Локальные ключи следуют за видимой частью clip-local шкалы. При left-trim
-        // новый ноль получает наблюдаемое значение старой границы; при right-trim
-        // сохраняется значение нового конца, а ключи дальше него исчезают.
-        match edge {
-            ClipEdge::Start => {
-                let removed = Time::from_ticks(
-                    timeline
-                        .start()
-                        .ticks()
-                        .saturating_sub(old_timeline.start().ticks()),
-                );
-                if removed >= Time::ZERO {
-                    clip.keep_animation(removed, old_timeline.duration());
-                } else {
-                    // Расширение влево добавляет постоянный участок: прежние ключи сдвигаются вправо.
-                    let extension = Time::from_ticks(removed.ticks().saturating_neg());
-                    clip.shift_animation(extension);
-                }
-            }
-            ClipEdge::End => {
-                if timeline.duration() < old_timeline.duration() {
-                    clip.keep_animation(Time::ZERO, timeline.duration());
-                }
-            }
+        if let Some(ends) = clip.kept_ends(habit) {
+            let by = start_shift(edge, old_timeline.start(), timeline.start());
+            clip.set_geometry(timeline, source_start);
+            clip.stretch_between_ends(ends, old_timeline.duration());
+            clip.shift_words(by);
+        } else {
+            clip.follow_trimmed_edge(edge, old_timeline, timeline);
+            clip.set_geometry(timeline, source_start);
         }
-        // Записываем новую геометрию края.
-        clip.set_geometry(timeline, source_start);
         // На оверлее левый край может пересечь начала соседей. Список и индекс
         // должны отражать новые интервалы до любого следующего чтения.
         track.reorder_after_clip_geometry_change();

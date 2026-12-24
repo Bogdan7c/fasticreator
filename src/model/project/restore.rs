@@ -6,6 +6,7 @@
 //! Частично разобранное описание документом не становится: при первой ошибке возвращается отказ.
 
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
+use super::ClipEnds;
 use crate::model::mask::MaskStack;
 use crate::model::motion::ClipMotions;
 use crate::model::sound_care::VoiceCare;
@@ -100,6 +101,7 @@ pub struct ClipRestore {
     /// Плавное появление и исчезновение.
     pub fades: ClipFades,
     pub motions: ClipMotions,
+    pub ends: ClipEnds,
     pub voice_care: VoiceCare,
     pub steadiness: Option<Steadiness>,
     // Внешний вид клипа: свойства инспектора.
@@ -424,6 +426,7 @@ impl Project {
                 };
                 // Собираем клип из описания.
                 let mut built = Clip {
+                    ends: clip.ends,
                     // Идентификатор остаётся тем, что был записан в файле.
                     id: clip.id,
                     // Подпись клипа.
@@ -643,6 +646,7 @@ mod tests {
     fn clip_restore(id: u64, source: u64, start_secs: f64, end_secs: f64) -> ClipRestore {
         // Собираем описание медиаклипа.
         ClipRestore {
+            ends: Default::default(),
             // Номер клипа приходит из файла.
             id: ClipId::from_value(id),
             // Подпись клипа.
