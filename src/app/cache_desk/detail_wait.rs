@@ -67,12 +67,20 @@ impl EditorApp {
             let Job::Detail(part, _) = &running.job else {
                 return None;
             };
-            Some((part.look.quality, f64::from(running.progress)))
+            Some((part.clone(), running.watch.timing(), running.progress))
         });
+        // Первый же кусок говорит о скорости ещё до того, как кончится.
+        if let Some((part, Some(timing), _)) = &begun
+            && let Some(effort) = self.detail_effort(&part.source, part.look)
+        {
+            let pace = &mut self.detail_wait.pace;
+            pace.guess(effort, timing.work, timing.start);
+        }
         let wait = |place: usize| {
             let Left { effort, parts } = left[place];
-            let done = begun.filter(|(quality, _)| *quality == DetailQuality::ALL[place]);
-            let done = done.map_or(0.0, |(_, done)| done);
+            let own = begun.as_ref();
+            let own = own.filter(|(part, ..)| part.look.quality == DetailQuality::ALL[place]);
+            let done = own.map_or(0.0, |(.., progress)| f64::from(*progress));
             self.detail_wait
                 .pace
                 .wait(effort, (f64::from(parts) - done).max(0.0))
@@ -118,7 +126,7 @@ impl EditorApp {
         Some(left)
     }
 
-    /// Труд одного куска: в нём секунда файла.
+    /// Труд одного куска.
     fn detail_effort(&self, file: &Path, look: DetailLook) -> Option<f64> {
         let document = self.controller.document();
         let source = document
@@ -130,6 +138,6 @@ impl EditorApp {
             width: size.width(),
             height: size.height(),
         };
-        Some(look.effort(original) * source.frame_rate()?.ratio().as_f64())
+        Some(look.effort(original, source.frame_rate()?.ratio().as_f64()))
     }
 }

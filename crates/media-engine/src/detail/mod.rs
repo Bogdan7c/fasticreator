@@ -127,7 +127,9 @@ impl Default for DetailLook {
         Self {
             size: DetailSize::default(),
             quality: DetailQuality::default(),
-            calm: NoiseLook::default().neighbours,
+            // С двумя соседями дрожь такая же, как у настоящего видео, а каждый следующий стоит ещё двух кадров сети на
+            // кусок.
+            calm: 2,
             longest: LONGEST_SIDE,
             clean: None,
         }
@@ -157,12 +159,18 @@ impl DetailLook {
         fitted(large, self.longest.max(own))
     }
 
-    /// Сколько труда стоит один кадр: миллион точек самой лёгкой сети — единица. По времени одной работы так узнают,
-    /// сколько займёт другая.
-    pub fn effort(self, original: PixelSize) -> f64 {
-        let target = self.target(original);
-        let own = fitted(original, target.width.max(target.height));
-        let megapixels = f64::from(own.width) * f64::from(own.height) / 1e6;
+    /// Сколько труда стоит один кусок: миллион точек самой лёгкой сети — единица. По времени одной работы так узнают,
+    /// сколько займёт другая. `frame_rate` — кадров в секунде файла.
+    pub fn effort(self, original: PixelSize, frame_rate: f64) -> f64 {
+        // Чтобы успокоить крайние кадры куска, рисуют и их соседей снаружи.
+        let frames =
+            <Self as CopyLook>::PART.as_secs_f64() * frame_rate + 2.0 * f64::from(self.calm);
+        frames * self.frame_effort(original)
+    }
+
+    fn frame_effort(self, original: PixelSize) -> f64 {
+        let fed = self.fed(original);
+        let megapixels = f64::from(fed.width) * f64::from(fed.height) / 1e6;
         // Во сколько раз одна сеть тяжелее другой, зависит от её устройства, а не от вкуса: это замеры на 720p и 1080p.
         let weight = match self.network(original) {
             DetailNetwork::Small => 1.0,
@@ -170,6 +178,14 @@ impl DetailLook {
             DetailNetwork::Best => 14.5,
         };
         megapixels * weight
+    }
+
+    /// Какого размера кадр показать сети. Она всегда увеличивает хотя бы вдвое: нарисованное при том же размере съело бы
+    /// обратное уменьшение. Поэтому крупный кадр сначала уменьшают, и сеть рисует его мелочь заново. Так мыльный и
+    /// пережатый кадр становится резким, как настоящий, а считается это вчетверо быстрее.
+    pub(crate) fn fed(self, original: PixelSize) -> PixelSize {
+        let target = self.target(original);
+        fitted(original, target.width.max(target.height).div_ceil(2))
     }
 
     /// Сеть для кадров такого размера. Сеть, учённая увеличивать вдвое, правдивее и легче, поэтому вчетверо зовут,
@@ -264,10 +280,18 @@ mod tests {
             ..DetailLook::default()
         };
         let hd = size(1280, 720);
-        let ratio = best.effort(hd) / DetailLook::default().effort(hd);
+        let ratio = best.effort(hd, 30.0) / DetailLook::default().effort(hd, 30.0);
         assert!((10.0..20.0).contains(&ratio), "{ratio}");
-        let full = DetailLook::default().effort(size(1920, 1080));
-        assert!((full / DetailLook::default().effort(hd) - 2.25).abs() < 0.01);
+        let full = DetailLook::default().effort(size(1920, 1080), 30.0);
+        // При прежнем размере сеть видит кадр уменьшенным вдвое.
+        let same = DetailLook {
+            size: DetailSize::Same,
+            ..DetailLook::default()
+        };
+        assert_eq!(same.fed(size(1920, 1080)), size(960, 540));
+        assert_eq!(best.fed(hd), hd);
+        assert!((full / same.effort(size(1920, 1080), 30.0) - 4.0).abs() < 0.01);
+        assert!((full / DetailLook::default().effort(hd, 30.0) - 2.25).abs() < 0.01);
     }
 
     #[test]

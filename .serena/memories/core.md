@@ -22,6 +22,7 @@ Owner decisions (binding):
 - Object masks (people and things cut out by networks): `mem:object-masks`.
 - Stabilization of filmed clips: `mem:stabilization`.
 - Noise removal, per-frame file copies (`CopyShelf`): `mem:noise`.
+- Restore detail / upscale by networks, retouch order, waiting time: `mem:detail`.
 - Smooth motion (frames drawn between real ones, motion blur): `mem:smooth-motion`.
 - Settings window, disk cache care, planned render cache: `mem:settings-cache`.
 - Compound clips (nested montages, `SequenceId`, `Material`): `mem:compound-clips`.

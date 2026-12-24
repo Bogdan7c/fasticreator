@@ -118,7 +118,7 @@ pub(crate) fn print_part<L: CopyLook>(
     let unfinished = Unfinished::beside(target)?;
     let span = part.span();
     // Читатель открыт раньше кодера и закрывается последним: иначе видеоблок виснет.
-    let mut ribbon = Ribbon::open(gpu, &part.source, span, developer, reach)?;
+    let mut ribbon = Ribbon::open(gpu, &part.source, span, (developer, reach), progress)?;
     let film = unfinished.path().join(FILM);
     let mut writer = open(&film, ribbon.size, ribbon.rate())?;
     let mut noise = None;
@@ -133,9 +133,6 @@ pub(crate) fn print_part<L: CopyLook>(
         writer.add(&ribbon.cleaned(noise.as_ref())?)?;
         let own = ribbon.own();
         starts.push(own.from.ticks());
-        let passed = own.from.max(span.start).saturating_sub(span.start);
-        let share = passed.as_secs_f64() / span.duration().as_secs_f64();
-        progress(share.clamp(0.0, 1.0) as f32);
         let until = own.until;
         match until {
             None => break None,
@@ -181,6 +178,11 @@ struct Ribbon<'a> {
     own: usize,
     reach: usize,
     has_ended: bool,
+    /// Сколько кадров уже проявлено.
+    developed: u32,
+    /// Кому рассказывать, как идут дела. Время уходит на проявку, а не на запись, поэтому считают проявленные кадры.
+    progress: &'a mut dyn FnMut(f32),
+    span: MediaRange,
 }
 
 impl<'a> Ribbon<'a> {
@@ -188,8 +190,8 @@ impl<'a> Ribbon<'a> {
         gpu: &'a Gpu,
         source: &'a Path,
         span: MediaRange,
-        developer: &'a mut dyn Developer,
-        reach: u32,
+        (developer, reach): (&'a mut dyn Developer, u32),
+        progress: &'a mut dyn FnMut(f32),
     ) -> Result<Self> {
         let start = span.start;
         let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
@@ -227,6 +229,9 @@ impl<'a> Ribbon<'a> {
             own: 0,
             reach: reach as usize,
             has_ended: false,
+            developed: 0,
+            progress,
+            span,
         };
         // До самого кадра, с которого начинается кусок.
         loop {
@@ -254,6 +259,13 @@ impl<'a> Ribbon<'a> {
             from: frame.from,
             until: frame.until,
         });
+        self.developed += 1;
+        let length = frame.until.map_or(1.0 / USUAL_RATE, |until| {
+            until.saturating_sub(frame.from).as_secs_f64().max(1e-3)
+        });
+        // Соседей проявляют и до куска, и после него.
+        let whole = self.span.duration().as_secs_f64() / length + 2.0 * self.reach as f64;
+        (self.progress)((f64::from(self.developed) / whole).min(1.0) as f32);
         Ok(())
     }
 

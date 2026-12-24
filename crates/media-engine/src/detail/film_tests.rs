@@ -20,12 +20,24 @@ const SIZE: PixelSize = PixelSize {
 /// Ровные цветные плитки с острыми краями едут по две точки за кадр. Файл вдвое меньше холста, поэтому края в нём
 /// мягкие.
 fn small_film() -> PathBuf {
+    tiles("detail-tiles.nut", "scale=160:90:flags=area")
+}
+
+/// То же в полном размере, но мыльное: точек много, а деталей вдвое меньше.
+fn soft_film() -> PathBuf {
+    tiles(
+        "detail-soft.nut",
+        "scale=160:90:flags=area,scale=320:180:flags=bilinear",
+    )
+}
+
+fn tiles(name: &str, spoil: &str) -> PathBuf {
     let light = "60+120*mod(floor((X+4*N)/40)+floor(Y/36)\\,2)";
     media(
-        "detail-tiles.nut",
+        name,
         &format!(
             "-f lavfi -i color=black:s=320x180:r=30:d=2,format=yuv420p,geq=lum='{light}':cb=108:cr=150,\
-scale=160:90:flags=area -c:v ffv1 -g 30 -color_range tv -colorspace bt709"
+{spoil} -c:v ffv1 -g 30 -color_range tv -colorspace bt709"
         ),
     )
 }
@@ -155,6 +167,25 @@ fn an_enlarged_clip_becomes_sharper_and_keeps_its_place_and_color() {
     // Ноль — выключено.
     let none = shown_by(detailed(file, 0, &shelf));
     assert!(none.footage_to_detail(range(0.0, 2.0)).is_empty());
+}
+
+#[test]
+fn a_soft_clip_becomes_sharper_at_the_same_size() {
+    let folder = Folder::new("same");
+    let shelf = folder.shelf(DetailLook {
+        size: DetailSize::Same,
+        ..DetailLook::default()
+    });
+    let file = soft_film();
+    let clear = shown_by(detailed(file.clone(), 100, &shelf));
+    let before = picture(&shown_by(segment(file, 0.0)), 20);
+    make_all(&folder, &shelf, &clear);
+    let after = picture(&clear, 20);
+    let alike = likeness(&before, &after);
+    let steps = [steepest(&before), steepest(&after)];
+    println!("тот же размер: сходство {alike:.1} дБ, перепад {steps:?}");
+    assert!(alike > 22.0, "{alike:.1}");
+    assert!(steps[1] * 10 > steps[0] * 13, "{steps:?}");
 }
 
 /// Плавные кадры рисуют по улучшенному, а улучшают по чистому: каждому сочетанию нужны свои копии.

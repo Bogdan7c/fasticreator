@@ -7,7 +7,7 @@ use crate::{
     denoise::{CleanShelf, Developer, NoiseCleaning, print_part},
     error::{EngineError, Result},
     films::{Film, FilmRecipe, FilmWriter, OpenFilm},
-    render::{FootageFrame, FrameRenderer, PACKING, fitted},
+    render::{FootageFrame, FrameRenderer, PACKING},
     timeline::{PixelSize, Retouch},
 };
 use gpu::{Gpu, Texture};
@@ -98,8 +98,7 @@ impl Developer for Artist<'_> {
             Some((own, detailer)) => (*own, detailer),
             None => {
                 let original = frame.original.map_or(target, |original| original.size());
-                // Крупнее готового кадра исходник сети не нужен: лишнее всё равно уменьшится.
-                let own = fitted(original, target.width.max(target.height));
+                let own = self.look.fed(original);
                 let (gain, shift) = PACKING;
                 let order = Order {
                     network: self.look.network(original),

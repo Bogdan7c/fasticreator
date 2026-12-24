@@ -51,7 +51,7 @@ pub(super) fn show(
         return;
     }
     let size = selection.clip_value(|clip| clip.style().detail.size);
-    let hint = "How many times more pixels the picture gets. Its size on the canvas stays the same, so you can zoom in further.";
+    let hint = "How many times more pixels the picture gets. Same only makes it sharper. The size on the canvas never changes, so more pixels let you zoom in further.";
     let known = size.single().copied();
     if let Some(size) = choice(
         ui,

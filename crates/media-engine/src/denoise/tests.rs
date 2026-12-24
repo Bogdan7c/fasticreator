@@ -234,18 +234,20 @@ fn a_real_film_against_the_truth() {
     }
 }
 
-/// Кадры из папки через чистку: `FASTICUT_CALM` — «откуда куда». Читает и пишет `ppm`.
+/// Кадры из папки через чистку: `FASTICUT_CALM` — «откуда куда соседей». Читает и пишет `ppm`.
 #[test]
 #[ignore = "нужны кадры"]
 fn frames_of_a_folder_are_calmed() {
     let order = std::env::var("FASTICUT_CALM").unwrap();
-    let (from, to) = order.split_once(' ').unwrap();
+    let mut words = order.split(' ');
+    let (from, to) = (words.next().unwrap(), words.next().unwrap());
+    let neighbours = words.next().unwrap().parse().unwrap();
     std::fs::create_dir_all(to).unwrap();
     let files = std::fs::read_dir(from).unwrap();
     let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
     files.sort();
     let gpu = Gpu::headless(gpu::Validation::Off).unwrap();
-    let look = NoiseLook::default();
+    let look = NoiseLook { neighbours };
     let reach = look.neighbours as usize;
     let mut cleaner: Option<Cleaner> = None;
     let mut sides = gpu::Size {

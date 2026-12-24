@@ -17,7 +17,7 @@ struct Record {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-struct Measured {
+pub(crate) struct Measured {
     /// Секунд на единицу труда, см. `DetailLook::effort`.
     work: f64,
     /// Секунд на запуск каждого куска.
@@ -54,19 +54,32 @@ impl DetailPace {
 
     /// Запоминает, сколько занял кусок: сам труд `effort` и запуск.
     pub(crate) fn learn(&mut self, effort: f64, work: Duration, start: Duration) {
+        let Some(measured) = self.guess(effort, work, start) else {
+            return;
+        };
+        if let Err(error) = self.write(measured) {
+            // До перезапуска замер всё равно известен.
+            eprintln!("Скорость прибавления деталей не записана: {error}");
+        }
+    }
+
+    /// То же по куску, который ещё не кончился: на диск такой замер не пишут.
+    pub(crate) fn guess(
+        &mut self,
+        effort: f64,
+        work: Duration,
+        start: Duration,
+    ) -> Option<Measured> {
         let seconds = work.as_secs_f64() / effort;
         if !seconds.is_finite() || seconds <= 0.0 {
-            return;
+            return None;
         }
         let measured = Measured {
             work: seconds,
             start: start.as_secs_f64(),
         };
         self.measured = Some(measured);
-        if let Err(error) = self.write(measured) {
-            // До перезапуска замер всё равно известен.
-            eprintln!("Скорость прибавления деталей не записана: {error}");
-        }
+        Some(measured)
     }
 
     /// Сколько займут `parts` кусков, в каждом труд `effort`.

@@ -58,7 +58,7 @@ pub(super) fn show(
             knob,
             config,
             "Calm flicker",
-            " frames each side",
+            " frames",
             limits,
             &mut wanted.calm,
         );
@@ -66,7 +66,7 @@ pub(super) fn show(
     hint(
         ui,
         config,
-        "New detail trembles a little from frame to frame. Neighboring frames calm it. 0 leaves it as drawn.",
+        "New detail trembles a little from frame to frame. This many frames on each side calm it. 0 leaves it as drawn.",
     );
     row(ui, config, "Longest side", |knob| {
         let limits = DetailSettings::SIDES;
