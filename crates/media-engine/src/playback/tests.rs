@@ -331,3 +331,32 @@ fn a_light_frame_on_pause_gives_way_to_the_exact_one() {
     std::thread::sleep(patience * 3);
     assert!(player.poll().frame.is_none(), "владелец выбрал лёгкий кадр");
 }
+
+/// Последний кадр проигрывания остаётся на экране, и второй раз его никто не просит.
+#[test]
+fn a_light_frame_at_the_end_of_the_montage_is_sharpened_too() {
+    use crate::proxies::tests::{Folder, put_film};
+    let folder = Folder::new("end");
+    let shelf = folder.shelf();
+    put_film(&shelf, &counter(), &quadrants(), 0, &[0.0], None);
+    let player = player(counter_timeline());
+    player.draw_from(PictureSources {
+        frames: ReadyFrames::Ignored,
+        proxies: Some(shelf),
+        stills: Stills::ExactAfter(Duration::from_millis(60)),
+    });
+    player.seek(seconds(5.6));
+    player.play(1.0);
+    let mut last = None;
+    wait_for(&player, |status| {
+        last = status.frame.clone().or(last.take());
+        (status.phase == PlaybackPhase::Ended).then_some(())
+    });
+    let mut last = last.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while last.is_rough && Instant::now() < deadline {
+        last = player.poll().frame.unwrap_or(last);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!last.is_rough, "кадр остался облегчённым");
+}

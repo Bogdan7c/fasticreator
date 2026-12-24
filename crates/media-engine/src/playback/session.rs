@@ -74,7 +74,7 @@ pub(super) struct Session {
     pub(super) timeline: Arc<Timeline>,
     views: Vec<SideView>,
     sources: PictureSources,
-    /// С какого времени на паузе висит облегчённый кадр.
+    /// С какого времени на экране облегчённый кадр.
     rough_since: Option<Instant>,
     pub(super) pace: PaceLog,
     output: PixelSize,
@@ -482,6 +482,9 @@ impl Session {
             while self.ready.front().is_some_and(due) {
                 self.fresh = self.ready.pop_front();
                 self.shown = self.fresh.as_ref().map(|frame| (self.content, frame.at));
+                // Если пауза застанет именно его, новый кадр просить не станут: уточнят этот.
+                let is_rough = self.fresh.as_ref().is_some_and(|frame| frame.is_rough);
+                self.rough_since = is_rough.then_some(now);
             }
         }
         self.fresh.take()

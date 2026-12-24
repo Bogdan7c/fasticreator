@@ -69,7 +69,8 @@ fn explain(
     let Some(readiness) = response.hover_pos().and_then(|at| readiness_at(at.x)) else {
         return;
     };
-    response.on_hover_text(match readiness {
+    // Полоса тянется во всю ширину: подсказка нужна там, куда смотрят, а не у её начала.
+    response.on_hover_text_at_pointer(match readiness {
         Readiness::Ready => "Ready: plays from disk".to_owned(),
         Readiness::Waiting if strip.is_stuck => {
             "The cache is full. Give it more space in Settings › Storage".to_owned()
