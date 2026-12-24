@@ -1,5 +1,6 @@
-//! Числовые ручки титра. Каждую можно анимировать.
+//! Числовые ручки титра. Каждую можно анимировать. Описания — `knobs/title.toml`.
 use super::style::{TextInk, TextLayer, TextStyle};
+use crate::model::knobs::{self, Number};
 
 /// Порядок — порядок показа.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -26,14 +27,6 @@ pub enum TextParameter {
     SpokenOpacity,
 }
 
-/// Что показать рядом с числом.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextUnitLabel {
-    Pixels,
-    Percent,
-    Degrees,
-}
-
 impl TextParameter {
     pub const ALL: [Self; 20] = [
         Self::Size,
@@ -58,95 +51,21 @@ impl TextParameter {
         Self::SpokenOpacity,
     ];
 
-    /// Подпись вне своего раздела: в списке ключей и на графике.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Size => "Text size",
-            Self::LetterSpacing => "Letter spacing",
-            Self::LineSpacing => "Line spacing",
-            Self::FillOpacity => "Text opacity",
-            Self::Blur => "Text blur",
-            Self::GradientAngle => "Gradient angle",
-            Self::OutlineWidth => "Outline width",
-            Self::OutlineOpacity => "Outline opacity",
-            Self::GlowRadius => "Glow radius",
-            Self::GlowOpacity => "Glow opacity",
-            Self::ShadowDistance => "Shadow distance",
-            Self::ShadowAngle => "Shadow angle",
-            Self::ShadowBlur => "Shadow blur",
-            Self::ShadowOpacity => "Shadow opacity",
-            Self::PlatePadding => "Background padding",
-            Self::PlateRoundness => "Background roundness",
-            Self::PlateOpacity => "Background opacity",
-            Self::SpokenPadding => "Spoken word padding",
-            Self::SpokenRoundness => "Spoken word roundness",
-            Self::SpokenOpacity => "Spoken word opacity",
-        }
+    /// Название, единица, ход ползунка и пределы. Название — для списка ключей и графика: внутри
+    /// своего раздела ручка подписана короче.
+    pub fn described(self) -> &'static Number {
+        &knobs::TITLE[self as usize]
     }
 
-    /// Имя в файле проекта. Менять нельзя: старые проекты потеряют значение.
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Size => "size",
-            Self::LetterSpacing => "letter_spacing",
-            Self::LineSpacing => "line_spacing",
-            Self::FillOpacity => "fill_opacity",
-            Self::Blur => "blur",
-            Self::GradientAngle => "gradient_angle",
-            Self::OutlineWidth => "outline_width",
-            Self::OutlineOpacity => "outline_opacity",
-            Self::GlowRadius => "glow_radius",
-            Self::GlowOpacity => "glow_opacity",
-            Self::ShadowDistance => "shadow_distance",
-            Self::ShadowAngle => "shadow_angle",
-            Self::ShadowBlur => "shadow_blur",
-            Self::ShadowOpacity => "shadow_opacity",
-            Self::PlatePadding => "plate_padding",
-            Self::PlateRoundness => "plate_roundness",
-            Self::PlateOpacity => "plate_opacity",
-            Self::SpokenPadding => "spoken_padding",
-            Self::SpokenRoundness => "spoken_roundness",
-            Self::SpokenOpacity => "spoken_opacity",
-        }
+    /// Имя в файле проекта.
+    pub fn key(self) -> &'static str {
+        self.described().key()
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|parameter| parameter.key() == key)
-    }
-
-    pub const fn unit(self) -> TextUnitLabel {
-        match self {
-            Self::Size => TextUnitLabel::Pixels,
-            Self::GradientAngle | Self::ShadowAngle => TextUnitLabel::Degrees,
-            _ => TextUnitLabel::Percent,
-        }
-    }
-
-    /// Наименьшее и наибольшее значение.
-    pub const fn limits(self) -> (f32, f32) {
-        match self {
-            Self::Size => (4.0, 2000.0),
-            Self::LetterSpacing => (-20.0, 200.0),
-            Self::LineSpacing => (40.0, 400.0),
-            Self::GradientAngle | Self::ShadowAngle => (-360.0, 360.0),
-            Self::OutlineWidth => (0.0, 50.0),
-            Self::GlowRadius => (0.0, 300.0),
-            Self::Blur
-            | Self::ShadowDistance
-            | Self::ShadowBlur
-            | Self::PlatePadding
-            | Self::SpokenPadding => (0.0, 200.0),
-            Self::FillOpacity
-            | Self::OutlineOpacity
-            | Self::GlowOpacity
-            | Self::ShadowOpacity
-            | Self::PlateRoundness
-            | Self::PlateOpacity
-            | Self::SpokenRoundness
-            | Self::SpokenOpacity => (0.0, 100.0),
-        }
     }
 
     /// Часть оформления, без которой ручка ни на что не влияет.
@@ -239,8 +158,7 @@ impl TextParameter {
 
     /// Записывает значение, прижимая его к допустимым пределам.
     pub fn write(self, style: &mut TextStyle, value: f32) {
-        let (least, most) = self.limits();
-        let value = value.clamp(least, most);
+        let value = self.described().limits().clamp(value);
         if let Some(ink) = self.ink() {
             let color = style.look.ink(ink).with_opacity(value);
             style.look.set_ink(ink, color);

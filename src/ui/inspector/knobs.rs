@@ -8,8 +8,8 @@ use super::color_tools;
 use super::keys::keyframe_controls;
 use super::knob_owner::KnobOwner;
 use super::rows::{
-    Edits, FIELD_WIDTH, Home, LABEL_WIDTH, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, TypedRange,
-    combo_row, key_slot, label_column, number_row_on, reset_beside,
+    Edits, FIELD_WIDTH, Home, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, combo_row, explain,
+    key_slot, label_column, number_row_on, reset_beside,
 };
 use super::selection_view::PropertyValue;
 use super::shape_knobs::{curve_row, gradient_row, grid_row};
@@ -19,8 +19,7 @@ use crate::config::AppConfig;
 use crate::model::keyframe::KeyframeParameter;
 use crate::theme::fonts;
 use crate::widgets::chrome::{
-    IconButtonSpec, SliderScale, SliderTrack, icon_button_with, report_button_accessibility,
-    toggle_switch_with,
+    IconButtonSpec, SliderTrack, icon_button_with, report_button_accessibility, toggle_switch_with,
 };
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
@@ -248,15 +247,6 @@ const fn resets_in_title(kind: &KnobKind) -> bool {
     )
 }
 
-/// Подсказка над названием ручки: что изменится на картинке.
-fn explain(ui: &Ui, knob: &Knob, left_middle: Pos2) {
-    let center = left_middle + Vec2::new(LABEL_WIDTH / 2.0, 0.0);
-    let place = Rect::from_center_size(center, Vec2::new(LABEL_WIDTH, ROW_HEIGHT));
-    let id = ui.make_persistent_id(("knob-about", knob.id().as_str()));
-    ui.interact(place, id, Sense::hover())
-        .on_hover_text(knob.about());
-}
-
 fn number_knob(
     ui: &mut Ui,
     panel: &KnobPanel<'_>,
@@ -268,19 +258,8 @@ fn number_knob(
     if number.precision() == Precision::Seed {
         return seed_row(ui, panel, knob, number, value, edits);
     }
-    let (slider, limits) = (number.slider(), number.limits());
-    let spec = NumberRowSpec {
-        label: knob.name(),
-        id_salt: knob.id().as_str(),
-        range: slider.least..=slider.most,
-        typed: TypedRange::Wider(limits.least..=limits.most),
-        suffix: number.unit().suffix(),
-        decimals: number.decimals(),
-        step: f64::from(number.step()),
-        scale: SliderScale::Linear,
-        // Сброс у ручек любого вида один, его рисует `show_knob`.
-        home: Home::Absent,
-    };
+    // Сброс у ручек любого вида один, его рисует `show_knob`.
+    let spec = NumberRowSpec::described(knob, number, Home::Absent);
     let shown = PropertyValue::Single(value);
     let availability = panel.availability;
     let track = number.colors().map_or(SliderTrack::Filled, |ends| {

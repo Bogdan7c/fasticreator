@@ -1,6 +1,7 @@
 //! Громкость клипа целиком: одно число или ход по ключам.
 use super::{Clip, ClipOpError, EditOutcome, Project};
 use crate::model::ids::ClipId;
+use crate::model::keyframe::settled;
 use crate::model::keyframe::{KeyframeError, KeyframeTrack, StyleParameter};
 use crate::model::sound_mix::Volume;
 use crate::model::time::Time;
@@ -43,12 +44,9 @@ impl Clip {
     /// и затуханием. Ровно это слышно, и ровно это показывает форма волны.
     pub fn loudness_at(&self, local: Time) -> f32 {
         let volume = StyleParameter::Volume;
-        let percent = self
-            .keyframes
-            .track(volume)
-            .and_then(|track| track.evaluate(local))
-            .unwrap_or(self.style.volume);
-        (percent / 100.0).max(0.0) * self.fades().level_at(local, self.duration())
+        let track = self.keyframes.track(volume);
+        let percent = settled(volume.described().knob(), &self.style.volume, track, local);
+        percent / 100.0 * self.fades().level_at(local, self.duration())
     }
 }
 

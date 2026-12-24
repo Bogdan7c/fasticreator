@@ -15,7 +15,7 @@ use crate::{
         keyframe::KeyframeParameter,
         text::{
             PART_SIZE_LIMITS, PartStyle, TextAlignment, TextColor, TextEdit, TextInk, TextMotion,
-            TextParameter, TextRange, TextStyle, TextUnitLabel,
+            TextParameter, TextRange, TextStyle,
         },
     },
     widgets::{
@@ -114,22 +114,16 @@ impl TitleRows<'_, '_> {
     /// Ползунок с числом и ключами. `label` короче общей подписи ручки: раздел уже назван.
     pub(super) fn knob(&mut self, ui: &mut Ui, parameter: TextParameter, label: &'static str) {
         let shown = self.selection.title_style(|style| parameter.read(style));
-        let spec = NumberRowSpec {
+        let described = parameter.described();
+        let home = Home::At(parameter.read(&self.usual));
+        let mut spec = NumberRowSpec {
             label,
-            id_salt: parameter.key(),
-            range: slider_range(parameter),
-            typed: TypedRange::AsSlider,
-            suffix: match parameter.unit() {
-                // Кегль без единицы: рядом с ним стоит подпись «Font size».
-                TextUnitLabel::Pixels => "",
-                TextUnitLabel::Percent => "%",
-                TextUnitLabel::Degrees => "°",
-            },
-            decimals: 0,
-            step: 1.0,
-            scale: SliderScale::Linear,
-            home: Home::At(parameter.read(&self.usual)),
+            ..NumberRowSpec::of(described, home)
         };
+        if parameter == TextParameter::Size {
+            // Кегль без единицы: рядом с ним стоит подпись «Font size».
+            spec.suffix = "";
+        }
         let row = number_row(
             ui,
             self.config,
@@ -227,18 +221,6 @@ impl TitleRows<'_, '_> {
             .inner
         })
         .inner
-    }
-}
-
-/// Документ разрешает гораздо больше, чем удобно водить ползунком.
-fn slider_range(parameter: TextParameter) -> std::ops::RangeInclusive<f32> {
-    let (least, most) = parameter.limits();
-    match parameter {
-        TextParameter::Size => 8.0..=400.0,
-        TextParameter::GradientAngle | TextParameter::ShadowAngle => -180.0..=180.0,
-        TextParameter::LetterSpacing | TextParameter::Blur => least..=100.0,
-        TextParameter::LineSpacing => least..=200.0,
-        _ => least..=most.min(100.0),
     }
 }
 

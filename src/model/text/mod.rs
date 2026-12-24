@@ -21,7 +21,7 @@ pub use edit::{FontChange, PART_SIZE_LIMITS, TextEdit, TextEditError, TextRange}
 pub use motion::{
     CycleKind, MoveOrder, MovePreset, TextCycle, TextMotion, TextMove, TextPose, TextUnit,
 };
-pub use parameter::{TextParameter, TextUnitLabel};
+pub use parameter::TextParameter;
 pub use parts::{PartStyle, TextPart, TextParts, text_edit};
 pub(crate) use speech::shared_by_letters;
 pub use speech::{WordTime, WordTimes, words_of};
@@ -34,6 +34,7 @@ pub use style::{
 pub(crate) use template::whole_style;
 pub use template::{TextTemplate, ready_templates};
 
+use crate::model::keyframe::settled;
 use crate::model::{keyframe::ParameterTracks, settings::FrameSize, time::Time};
 
 /// Происхождение субтитра — факт документа, а не подпись панели.
@@ -169,13 +170,18 @@ impl TextPresentation {
         &mut self.keyframes
     }
 
+    /// Меняется ли сам стиль со временем. Движение букв — отдельно: его даёт [`Self::motion`].
+    pub fn changes_over_time(&self) -> bool {
+        self.keyframes.is_animated()
+    }
+
     /// Стиль в момент `local` шкалы клипа.
     pub fn style_at(&self, local: Time) -> TextStyle {
         let mut style = self.style.clone();
         for (parameter, track) in self.keyframes.iter() {
-            if let Some(value) = track.evaluate(local) {
-                parameter.write(&mut style, value);
-            }
+            let own = parameter.read(&self.style);
+            let value = settled(parameter.described().knob(), &own, Some(track), local);
+            parameter.write(&mut style, value);
         }
         style
     }

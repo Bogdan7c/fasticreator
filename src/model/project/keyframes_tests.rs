@@ -1,8 +1,14 @@
 //! Анимация любой ручки клипа и её судьба при правках самого клипа.
-use super::super::{ClipEdge, Speed, TrackState};
+use super::super::{ClipEdge, ClipSpec, MaskEdit, Speed, TrackKind, TrackState};
 use super::*;
 use crate::model::{
-    creative::EffectKind, effects::BuiltInEffect, fixtures::FixtureId, keyframe::EasingPreset,
+    creative::EffectKind,
+    effects::BuiltInEffect,
+    fixtures::FixtureId,
+    keyframe::{Curve, CurveHandle, EasingPreset},
+    mask::{MaskParameter, MaskShape, MaskTemplate},
+    text::TextParameter,
+    time::TimeRange,
 };
 use crate::test_support::{fixture_project, knob, tuned};
 
@@ -243,4 +249,84 @@ fn replacing_the_effect_drops_keys_of_the_old_one() {
     let other = kind(BuiltInEffect::Tint, "strength", 5.0);
     project.set_clip_effect_kind(id, effect, other).unwrap();
     assert!(project.clip(id).unwrap().keyframe_track(radius).is_none());
+}
+
+/// Кривая с проскоком уводит ход ключей за предел, а сама ручка за него не выходит. Правило одно
+/// для клипа, эффекта, маски и титра: считает их одно и то же место.
+#[test]
+fn no_kind_of_knob_leaves_its_limits_on_the_way() {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let clip = project
+        .add_clip(track, ClipSpec::text("Limits", "Limits", range))
+        .unwrap();
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
+    let effect = project.add_clip_effect(clip, blur).unwrap();
+    let template = MaskTemplate::centered(MaskShape::Ellipse, (200.0, 200.0));
+    project
+        .edit_clip_mask(
+            clip,
+            MaskEdit::Add {
+                owner: MaskOwner::Clip,
+                template,
+            },
+        )
+        .unwrap();
+    let mask = project
+        .clip(clip)
+        .unwrap()
+        .all_masks()
+        .next()
+        .unwrap()
+        .1
+        .id();
+    let end = project.clip(clip).unwrap().duration();
+    // Предел сверху у каждой ручки свой; ноль — предел снизу у всех четырёх.
+    let knobs = [
+        (StyleParameter::Opacity.into(), 100.0),
+        (
+            KeyframeParameter::Effect {
+                effect,
+                key: knob("radius"),
+            },
+            1_000.0,
+        ),
+        (
+            KeyframeParameter::Mask {
+                mask,
+                parameter: MaskParameter::Feather,
+            },
+            2_000.0,
+        ),
+        (KeyframeParameter::Text(TextParameter::Blur), 200.0),
+    ];
+    let far = |time, value| CurveHandle::new(time, value).unwrap();
+    let overshoot = Easing::Curve(Curve {
+        start: far(0.3, -0.8),
+        finish: far(0.7, 1.8),
+    });
+    for (parameter, most) in knobs {
+        project
+            .set_clip_keyframe(clip, parameter, Time::ZERO, 0.0)
+            .unwrap();
+        project
+            .set_clip_keyframe(clip, parameter, end, most)
+            .unwrap();
+        project
+            .set_clip_keyframe_easing(clip, parameter, Time::ZERO, overshoot)
+            .unwrap();
+        let clip = project.clip(clip).unwrap();
+        let shown: Vec<f32> = (0..=40)
+            .map(|step| Time::from_ticks(end.ticks() * step / 40))
+            .map(|at| clip.parameter_at(parameter, at).unwrap().number().unwrap())
+            .collect();
+        assert!(
+            shown.iter().all(|value| (0.0..=most).contains(value)),
+            "{parameter:?}: {shown:?}"
+        );
+        // Кривая и правда упёрлась в оба предела, а не прошла внутри.
+        let touches = |edge: f32| shown[1..40].contains(&edge);
+        assert!(touches(0.0) && touches(most), "{parameter:?}: {shown:?}");
+    }
 }

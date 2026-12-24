@@ -16,7 +16,7 @@ Owner decisions (binding):
 - `src/media` background file work boundary (analysis, thumbnails, waveform): `mem:media-services`; library and import: `mem:library-media`.
 - `src/app` composes everything: `services.rs` builds the engine, `playback_bridge.rs` playback, `presentation.rs`/`filmstrip.rs` textures, `edit_operations.rs`/`creative_actions.rs` execute requests, `save_flow.rs` files (`mem:project-file`).
 - `src/ui` panels return typed actions, never mutate the document. Control rules: `mem:conventions`. Inspector `mem:contextual-inspector`, canvas `mem:canvas-transforms`, layout `mem:workspace-layout`, timeline `mem:timeline-geometry`, `mem:timeline-interaction`, `mem:snapping-links-markers`, viewport caches `mem:viewport-caches`.
-- `crates/gpu` Vulkan device, frame graph, canvas pool, window output; `src/painter` draws egui with it: `mem:gpu`. Picture effects and pass fusion: `mem:effects-fusion`. Effect descriptions and knobs, `crates/effect-catalog`: `mem:effect-catalog`. Colour spaces, `crates/color`, highlights: `mem:color`. Scopes: `mem:scopes`.
+- `crates/gpu` Vulkan device, frame graph, canvas pool, window output; `src/painter` draws egui with it: `mem:gpu`. Picture effects and pass fusion: `mem:effects-fusion`. Knobs of any owner (description, value, limits, links), `crates/property`: `mem:properties`. Effect descriptions, `crates/effect-catalog`: `mem:effect-catalog`. Colour spaces, `crates/color`, highlights: `mem:color`. Scopes: `mem:scopes`.
 - `crates/neural` neural networks on `crates/gpu` (voice cleanup first): `mem:neural`.
 - Object tracking and things that follow objects: `mem:tracking`.
 - Object masks (people and things cut out by networks): `mem:object-masks`.
@@ -39,7 +39,7 @@ Owner decisions (binding):
 - A clip's stream must exist in its source and match the track kind. Sources without sound, without picture and still images are normal.
 - Document change that does not affect output (markers, selection, names) must not touch playback.
 - One gesture or command = one history entry; no-op creates none.
-- File `.fcut` versions 1–9 (the lowest that fits the content is written); new optional fields are written only when non-default, old `.ocut` files stay readable (owner has a real one).
+- File `.fcut` (current version: `FORMAT_VERSION` in `src/project_file`; the lowest that fits the content is written); new optional fields are written only when non-default, old `.ocut` files stay readable (owner has a real one).
 - UI strings English, no third-party trademarks (test in `config`); code comments Russian for non-obvious logic.
 - No buttons without an action.
 

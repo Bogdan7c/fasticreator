@@ -1,5 +1,6 @@
-//! Числовые ручки маски: имена, пределы и значения.
+//! Числовые ручки маски: у какой фигуры какие есть и их значения. Описания — `knobs/mask.toml`.
 use super::{MaskOwner, MaskShape};
+use crate::model::knobs::{self, Number};
 
 /// Дуга, в которую попадает любой оттенок.
 pub const WHOLE_CIRCLE: f32 = 360.0;
@@ -34,14 +35,6 @@ pub enum MaskParameter {
     Feather,
     Expansion,
     Opacity,
-}
-
-/// Что показать рядом с числом.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MaskUnit {
-    Pixels,
-    Percent,
-    Degrees,
 }
 
 impl MaskParameter {
@@ -100,55 +93,14 @@ impl MaskParameter {
         }
     }
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::PositionX => "Mask X",
-            Self::PositionY => "Mask Y",
-            Self::Width => "Width",
-            Self::Height => "Height",
-            Self::Scale => "Mask scale",
-            Self::Rotation => "Mask angle",
-            Self::Roundness => "Roundness",
-            Self::Path => "Path",
-            Self::Hue => "Hue",
-            Self::HueWidth => "Hue range",
-            Self::SaturationFrom => "Min saturation",
-            Self::SaturationTo => "Max saturation",
-            Self::BrightnessFrom => "Darkest",
-            Self::BrightnessTo => "Brightest",
-            Self::Softness => "Softness",
-            Self::CalmEdge => "Calm edge",
-            Self::CleanColor => "Clean color",
-            Self::Feather => "Feather",
-            Self::Expansion => "Expansion",
-            Self::Opacity => "Mask strength",
-        }
+    /// Название, единица, ход ползунка и пределы.
+    pub fn described(self) -> &'static Number {
+        &knobs::MASK[self as usize]
     }
 
-    /// Имя в файле проекта. Менять нельзя: старые проекты потеряют значение.
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::PositionX => "position_x",
-            Self::PositionY => "position_y",
-            Self::Width => "width",
-            Self::Height => "height",
-            Self::Scale => "scale",
-            Self::Rotation => "rotation",
-            Self::Roundness => "roundness",
-            Self::Path => "path",
-            Self::Hue => "hue",
-            Self::HueWidth => "hue_width",
-            Self::SaturationFrom => "saturation_from",
-            Self::SaturationTo => "saturation_to",
-            Self::BrightnessFrom => "brightness_from",
-            Self::BrightnessTo => "brightness_to",
-            Self::Softness => "softness",
-            Self::CalmEdge => "calm_edge",
-            Self::CleanColor => "clean_color",
-            Self::Feather => "feather",
-            Self::Expansion => "expansion",
-            Self::Opacity => "opacity",
-        }
+    /// Имя в файле проекта.
+    pub fn key(self) -> &'static str {
+        self.described().key()
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
@@ -157,81 +109,8 @@ impl MaskParameter {
             .find(|parameter| parameter.key() == key)
     }
 
-    pub const fn unit(self) -> MaskUnit {
-        match self {
-            Self::Scale
-            | Self::Roundness
-            | Self::Opacity
-            | Self::SaturationFrom
-            | Self::SaturationTo
-            | Self::BrightnessFrom
-            | Self::BrightnessTo
-            | Self::Softness
-            | Self::CalmEdge
-            | Self::CleanColor => MaskUnit::Percent,
-            Self::Rotation | Self::Hue | Self::HueWidth => MaskUnit::Degrees,
-            Self::PositionX
-            | Self::PositionY
-            | Self::Width
-            | Self::Height
-            | Self::Path
-            | Self::Feather
-            | Self::Expansion => MaskUnit::Pixels,
-        }
-    }
-
-    /// Пределы значения. Границы щедрые: маска вправе уходить далеко за кадр.
-    pub const fn limits(self) -> (f32, f32) {
-        match self {
-            Self::PositionX | Self::PositionY => (-20_000.0, 20_000.0),
-            Self::Width | Self::Height => (1.0, 40_000.0),
-            Self::Scale => (1.0, 1_000.0),
-            Self::Rotation => (-3_600.0, 3_600.0),
-            Self::Roundness
-            | Self::Opacity
-            | Self::SaturationFrom
-            | Self::SaturationTo
-            | Self::BrightnessFrom
-            | Self::BrightnessTo
-            | Self::Softness
-            | Self::CalmEdge
-            | Self::CleanColor => (0.0, 100.0),
-            // Анимация вправе идти через красный: круг продолжается в обе стороны.
-            Self::Hue => (-360.0, 720.0),
-            Self::HueWidth => (0.0, WHOLE_CIRCLE),
-            Self::Path => (0.0, f32::MAX),
-            Self::Feather => (0.0, 2_000.0),
-            Self::Expansion => (-2_000.0, 2_000.0),
-        }
-    }
-
     pub fn clamp(self, value: f32) -> f32 {
-        let (min, max) = self.limits();
-        value.clamp(min, max)
-    }
-
-    const fn default_value(self) -> f32 {
-        match self {
-            Self::Scale
-            | Self::Opacity
-            | Self::SaturationTo
-            | Self::BrightnessTo
-            | Self::CalmEdge
-            | Self::CleanColor => 100.0,
-            Self::HueWidth => WHOLE_CIRCLE,
-            Self::Softness => 20.0,
-            Self::Width | Self::Height => 400.0,
-            Self::PositionX
-            | Self::PositionY
-            | Self::Rotation
-            | Self::Roundness
-            | Self::Path
-            | Self::Hue
-            | Self::SaturationFrom
-            | Self::BrightnessFrom
-            | Self::Feather
-            | Self::Expansion => 0.0,
-        }
+        self.described().limits().clamp(value)
     }
 }
 
@@ -241,7 +120,8 @@ pub struct MaskValues([f32; MaskParameter::ALL.len()]);
 
 impl Default for MaskValues {
     fn default() -> Self {
-        Self(MaskParameter::ALL.map(MaskParameter::default_value))
+        let knobs = &*knobs::MASK;
+        Self(MaskParameter::ALL.map(|parameter| knobs[parameter as usize].number().default()))
     }
 }
 

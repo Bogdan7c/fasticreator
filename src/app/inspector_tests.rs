@@ -446,6 +446,30 @@ fn moving_to_another_field_keeps_the_typed_number() {
     }
 }
 
+/// Ползунок ходит в удобных пределах, а набрать можно всё, что допускает описание ручки.
+#[test]
+fn a_typed_number_may_go_past_the_slider_but_not_past_the_limit() {
+    for (typed, expected) in [("350", 350.0), ("90000", 2_000.0)] {
+        let mut app = EditorApp::for_tests(AppConfig::default());
+        let clip = app.document().tracks()[2].clips()[0].id();
+        app.state.select_clip(clip);
+        let context = Context::default();
+        let first = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0));
+        let scale = number_field_centers(&first.shapes, &app.config)[0];
+        open_number_field(&context, &mut app, scale, 0.1);
+        let _ = run_frame(&context, &mut app, text_input(typed), 0.2);
+        let _ = run_frame(&context, &mut app, key_press(Key::Enter), 0.3);
+        let shown = app.document().clip(clip).unwrap().style().scale_x();
+        assert_eq!(shown, expected, "набрано {typed}");
+        // Показ большого числа сам его не прижимает к ползунку.
+        let _ = run_frame(&context, &mut app, Vec::new(), 1.0);
+        assert_eq!(
+            app.document().clip(clip).unwrap().style().scale_x(),
+            expected
+        );
+    }
+}
+
 /// Escape отменяет набор насовсем: следующий щелчок начинает с настоящего значения.
 #[test]
 fn escape_forgets_the_typed_number() {

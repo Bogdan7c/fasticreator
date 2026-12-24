@@ -76,13 +76,17 @@ pub fn dragged_line(
 
 /// Новая точка на линии. Сам звук от неё не меняется. `None` — точка там уже стоит.
 pub fn with_point_at(line: &VolumeLine, at: Time) -> Option<VolumeLine> {
-    let mut track = match line {
-        VolumeLine::Level(_) => KeyframeTrack::default(),
-        VolumeLine::Keys(track) if track.key_at(at).is_some() => return None,
-        VolumeLine::Keys(track) => track.clone(),
+    let track = match line {
+        VolumeLine::Level(volume) => {
+            let mut track = KeyframeTrack::default();
+            track.upsert(at, volume.percent()).ok()?;
+            track
+        }
+        VolumeLine::Keys(keys) => {
+            let mut track = keys.clone();
+            track.mark(at).ok()?.then_some(track)?
+        }
     };
-    let value = track.evaluate(at).unwrap_or_else(|| line.at(at).percent());
-    track.upsert(at, value).ok()?;
     Some(VolumeLine::Keys(track))
 }
 

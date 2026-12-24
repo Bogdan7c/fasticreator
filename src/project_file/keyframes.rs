@@ -46,25 +46,8 @@ pub enum EasingFile {
     Curve([[f32; 2]; 2]),
 }
 
-/// Имя свойства в файле. Менять нельзя: старые проекты потеряют анимацию.
-const fn style_key(parameter: StyleParameter) -> &'static str {
-    match parameter {
-        StyleParameter::PositionX => "position_x",
-        StyleParameter::PositionY => "position_y",
-        StyleParameter::Scale => "scale",
-        StyleParameter::ScaleY => "scale_y",
-        StyleParameter::Rotation => "rotation",
-        StyleParameter::Opacity => "opacity",
-        StyleParameter::CropLeft => "crop_left",
-        StyleParameter::CropRight => "crop_right",
-        StyleParameter::CropTop => "crop_top",
-        StyleParameter::CropBottom => "crop_bottom",
-        StyleParameter::Volume => "volume",
-    }
-}
-
 pub(super) fn style_animation_file(keyframes: &ClipKeyframes) -> Vec<AnimatedParameterFile> {
-    animation_file(keyframes, style_key)
+    animation_file(keyframes, |parameter| parameter.described().key())
 }
 
 /// Ключи всех ручек эффекта, в том числе тех, которых в нынешней его версии нет.
@@ -130,7 +113,7 @@ pub(super) fn style_animation_of(
 ) -> Result<ClipKeyframes, LoadError> {
     animation_of(file, |name| {
         let mut parameters = StyleParameter::ALL.into_iter();
-        parameters.find(|parameter| style_key(*parameter) == name)
+        parameters.find(|parameter| parameter.described().key() == name)
     })
 }
 
@@ -291,6 +274,7 @@ fn legacy_track(file: &LegacyTrackFile, constant: f32) -> Result<KeyframeTrack, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::keyframe::settled;
 
     fn legacy(interpolation: &str) -> KeyframeTrack {
         let file = serde_json::json!({"opacity": {
@@ -305,7 +289,9 @@ mod tests {
     #[test]
     fn animation_of_an_old_project_looks_the_same() {
         let shown = |track: &KeyframeTrack| {
-            [0, 99, 100, 150, 200, 900].map(|at| track.evaluate(Time::from_ticks(at)).unwrap())
+            let knob = StyleParameter::Opacity.described().knob();
+            [0, 99, 100, 150, 200, 900]
+                .map(|at| settled(knob, &0.0, Some(track), Time::from_ticks(at)))
         };
         assert_eq!(
             shown(&legacy("linear")),
@@ -319,8 +305,10 @@ mod tests {
 
     #[test]
     fn every_property_has_its_own_name_in_the_file() {
-        let names: std::collections::BTreeSet<_> =
-            StyleParameter::ALL.into_iter().map(style_key).collect();
+        let names: std::collections::BTreeSet<_> = StyleParameter::ALL
+            .map(|it| it.described().key())
+            .into_iter()
+            .collect();
         assert_eq!(names.len(), StyleParameter::ALL.len());
     }
 

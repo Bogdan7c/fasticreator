@@ -52,11 +52,6 @@ impl<'clip> Moment<'clip> {
     }
 }
 
-/// Меняются ли маски со временем: по своим ключам или вслед за предметом.
-pub(super) fn is_moving(stack: &MaskStack) -> bool {
-    stack.is_animated() || stack.follows_object()
-}
-
 /// Эффект изображения вместе с его масками.
 pub(super) fn masked_effect(
     instance: &EffectInstance,
@@ -70,7 +65,7 @@ pub(super) fn masked_effect(
 }
 
 pub(super) fn clip_masks(clip: &PlaybackClip, footage: Option<Footage>) -> Effects<engine::Mask> {
-    if is_moving(clip.masks()) {
+    if clip.masks().changes_over_time() {
         let clip = clip.clone();
         Effects::Animated(Arc::new(AnimatedMasks { clip, footage }))
     } else {

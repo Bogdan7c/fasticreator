@@ -9,6 +9,7 @@ use super::titles::TitleRequest;
 use super::{HandRequest, TrackRequest};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::knobs::Number;
 use crate::model::time::{Time, TimeRange};
 use crate::state::effect_note::{EffectAction, EffectSubject};
 use crate::theme::fonts;
@@ -21,7 +22,10 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
 use crate::workspace::scopes::ScopeKind;
-use egui::{Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Ui, UiBuilder, Vec2};
+use egui::{
+    Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Sense, Ui, UiBuilder, Vec2,
+};
+use property::{Knob, NumberKnob};
 use std::ops::RangeInclusive;
 
 /// Подписи занимают столбец одной ширины: ползунки соседних строк стоят друг под другом.
@@ -60,6 +64,15 @@ pub(super) fn label_column(ui: &mut Ui, label: &str, config: &AppConfig) {
             column.add(Label::new(text).truncate().selectable(false));
         },
     );
+}
+
+/// Подсказка над названием ручки: что изменится на картинке.
+pub(super) fn explain(ui: &Ui, knob: &Knob, left_middle: Pos2) {
+    let center = left_middle + Vec2::new(LABEL_WIDTH / 2.0, 0.0);
+    let place = Rect::from_center_size(center, Vec2::new(LABEL_WIDTH, ROW_HEIGHT));
+    let id = ui.make_persistent_id(("knob-about", knob.id().as_str()));
+    ui.interact(place, id, Sense::hover())
+        .on_hover_text(knob.about());
 }
 
 /// События gesture из всех числовых контролов текущего кадра.
@@ -159,6 +172,31 @@ pub(super) struct NumberRowSpec<'a> {
     pub(super) step: f64,
     pub(super) scale: SliderScale,
     pub(super) home: Home,
+}
+
+impl NumberRowSpec<'static> {
+    /// Строка ручки клипа, маски или титра.
+    pub(super) fn of(described: &'static Number, home: Home) -> Self {
+        Self::described(described.knob(), described.number(), home)
+    }
+}
+
+impl<'a> NumberRowSpec<'a> {
+    /// Всё, кроме исходного числа, взято из описания ручки.
+    pub(super) fn described(knob: &'a Knob, number: &NumberKnob, home: Home) -> Self {
+        let (slider, limits) = (number.slider(), number.limits());
+        Self {
+            label: knob.name(),
+            id_salt: knob.id().as_str(),
+            range: slider.least..=slider.most,
+            typed: TypedRange::Wider(limits.least..=limits.most),
+            suffix: number.unit().suffix(),
+            decimals: number.decimals(),
+            step: f64::from(number.step()),
+            scale: SliderScale::Linear,
+            home,
+        }
+    }
 }
 
 impl NumberRowSpec<'_> {

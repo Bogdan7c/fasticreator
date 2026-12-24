@@ -14,7 +14,7 @@ use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
-use crate::model::clip_style::{ClipStyle, CropEdge, ObjectAlignment};
+use crate::model::clip_style::{ClipStyle, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::keyframe::StyleParameter;
@@ -45,18 +45,6 @@ use super::{
 };
 use crate::state::enhance::EnhanceView;
 
-/// Ограничение позиции определяется размером проекта, а не магической константой панели.
-const POSITION_STEP: f64 = 1.0;
-/// Допустимый диапазон вращения в градусах.
-const ROTATION_MIN: f64 = -180.0;
-const ROTATION_MAX: f64 = 180.0;
-/// Поворот хранит десятые градуса и показывает их без скрытого округления.
-const ROTATION_STEP: f64 = 0.1;
-const ROTATION_DECIMALS: u8 = 1;
-/// Opacity и volume — проценты уровня клипа, не параметры мониторинга.
-const PERCENT_MIN: f32 = 0.0;
-/// Crop оставляет минимум видимой области: окончательную пару границ нормализует модель.
-const CROP_MAX_PERCENT: f64 = 95.0;
 pub(super) const SWITCH_INSET: f32 = 6.0;
 
 /// Что инспектору нужно знать об инструментах окна, кроме самих клипов.
@@ -408,41 +396,19 @@ fn show_transform(
     }
 
     let uniform = selection.style_value(|style| style.uniform_scale);
-    let scale_x = selection.style_value(ClipStyle::scale_x);
     let scale_label = if uniform.single() == Some(&true) {
         "Scale"
     } else {
         "Scale X"
     };
-    let row = number_row(
-        ui,
-        config,
-        NumberRowSpec {
-            label: scale_label,
-            id_salt: "scale-x",
-            range: 10.0..=200.0,
-            typed: TypedRange::AsSlider,
-            suffix: "%",
-            decimals: 0,
-            step: 1.0,
-            scale: SliderScale::Linear,
-            home: Home::At(ClipStyle::default().scale_x()),
-        },
-        scale_x,
-        availability,
-        &mut edits.drag,
-    );
-    if let Some(value) = row.value {
-        push_style_command(selection, edits, |style| {
-            style.set_scale_axes(value, style.scale_y());
-        });
-    }
-    keyframe_controls(
+    let mut spec = clip_spec(StyleParameter::Scale);
+    spec.label = scale_label;
+    show_clip_number(
         ui,
         config,
         selection,
         StyleParameter::Scale,
-        row.key_slot,
+        spec,
         availability,
         edits,
     );
@@ -468,26 +434,9 @@ fn show_transform(
                 }
             });
             if !on {
-                let scale_y = selection.style_value(ClipStyle::scale_y);
-                let spec = NumberRowSpec {
-                    label: "Scale Y",
-                    id_salt: "scale-y",
-                    range: 10.0..=200.0,
-                    typed: TypedRange::AsSlider,
-                    suffix: "%",
-                    decimals: 0,
-                    step: 1.0,
-                    scale: SliderScale::Linear,
-                    home: Home::At(ClipStyle::default().scale_y()),
-                };
-                let row = number_row(ui, config, spec, scale_y, availability, &mut edits.drag);
-                if let Some(value) = row.value {
-                    push_style_command(selection, edits, |style| {
-                        style.set_scale_axes(style.scale_x(), value);
-                    });
-                }
-                let (slot, parameter) = (row.key_slot, StyleParameter::ScaleY);
-                keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
+                let spec = clip_spec(StyleParameter::ScaleY);
+                let parameter = StyleParameter::ScaleY;
+                show_clip_number(ui, config, selection, parameter, spec, availability, edits);
             }
         }
         PropertyValue::Mixed => {
@@ -499,65 +448,21 @@ fn show_transform(
         }
     }
 
-    let half_width = frame.width() as f32 / 2.0;
-    let half_height = frame.height() as f32 / 2.0;
-    show_position_axis(
-        ui,
-        config,
-        selection,
-        "Position X",
-        "position-x",
-        StyleParameter::PositionX,
-        half_width,
-        |style| style.pos_x,
-        |style, value| style.pos_x = value,
-        availability,
-        edits,
-    );
-    show_position_axis(
-        ui,
-        config,
-        selection,
-        "Position Y",
-        "position-y",
-        StyleParameter::PositionY,
-        half_height,
-        |style| style.pos_y,
-        |style, value| style.pos_y = value,
-        availability,
-        edits,
-    );
-    let rotation = selection.style_value(|style| style.rotation);
-    let row = number_row(
-        ui,
-        config,
-        NumberRowSpec {
-            label: "Rotation",
-            id_salt: "rotation",
-            range: ROTATION_MIN as f32..=ROTATION_MAX as f32,
-            typed: TypedRange::AsSlider,
-            suffix: "°",
-            decimals: ROTATION_DECIMALS,
-            step: ROTATION_STEP,
-            scale: SliderScale::Linear,
-            home: Home::At(ClipStyle::default().rotation),
-        },
-        rotation,
-        availability,
-        &mut edits.drag,
-    );
-    if let Some(value) = row.value {
-        push_style_command(selection, edits, |style| style.rotation = value);
+    // Ползунок доходит до краёв настоящего кадра, каким бы он ни был.
+    let halves = [
+        (StyleParameter::PositionX, frame.width() as f32 / 2.0),
+        (StyleParameter::PositionY, frame.height() as f32 / 2.0),
+    ];
+    for (parameter, half) in halves {
+        let mut spec = clip_spec(parameter);
+        spec.range = -half..=half;
+        show_clip_number(ui, config, selection, parameter, spec, availability, edits);
     }
-    keyframe_controls(
-        ui,
-        config,
-        selection,
+    let (parameter, spec) = (
         StyleParameter::Rotation,
-        row.key_slot,
-        availability,
-        edits,
+        clip_spec(StyleParameter::Rotation),
     );
+    show_clip_number(ui, config, selection, parameter, spec, availability, edits);
     show_alignment(ui, config, selection, frame, availability, edits);
 }
 
@@ -614,51 +519,29 @@ fn show_alignment(
     });
 }
 
-/// Отобразить одну позиционную ось, для которой размер project frame задаёт диапазон.
-#[allow(clippy::too_many_arguments)]
-fn show_position_axis(
+/// Строка числа клипа по его описанию.
+fn clip_spec(parameter: StyleParameter) -> NumberRowSpec<'static> {
+    let home = Home::At(parameter.read(&ClipStyle::default()));
+    NumberRowSpec::of(parameter.described(), home)
+}
+
+/// Число клипа вместе с ключами.
+fn show_clip_number(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    label: &'static str,
-    id_salt: &'static str,
     parameter: StyleParameter,
-    extent: f32,
-    read: impl Fn(&ClipStyle) -> f32 + Copy,
-    write: impl Fn(&mut ClipStyle, f32) + Copy,
+    spec: NumberRowSpec<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let row = number_row(
-        ui,
-        config,
-        NumberRowSpec {
-            label,
-            id_salt,
-            range: -extent..=extent,
-            typed: TypedRange::AsSlider,
-            suffix: "px",
-            decimals: 0,
-            step: POSITION_STEP,
-            scale: SliderScale::Linear,
-            home: Home::At(read(&ClipStyle::default())),
-        },
-        selection.style_value(read),
-        availability,
-        &mut edits.drag,
-    );
+    let shown = selection.style_value(|style| parameter.read(style));
+    let row = number_row(ui, config, spec, shown, availability, &mut edits.drag);
     if let Some(value) = row.value {
-        push_style_command(selection, edits, |style| write(style, value));
+        push_style_command(selection, edits, |style| parameter.write(style, value));
     }
-    keyframe_controls(
-        ui,
-        config,
-        selection,
-        parameter,
-        row.key_slot,
-        availability,
-        edits,
-    );
+    let slot = row.key_slot;
+    keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
 }
 
 /// Crop доступен только видео/image: аудио- и text-клипам эта геометрия бессмысленна.
@@ -670,41 +553,28 @@ fn show_crop(
     edits: &mut Edits,
 ) {
     let edges = [
-        (CropEdge::Left, StyleParameter::CropLeft, "crop-left"),
-        (CropEdge::Right, StyleParameter::CropRight, "crop-right"),
-        (CropEdge::Top, StyleParameter::CropTop, "crop-top"),
-        (CropEdge::Bottom, StyleParameter::CropBottom, "crop-bottom"),
+        StyleParameter::CropLeft,
+        StyleParameter::CropRight,
+        StyleParameter::CropTop,
+        StyleParameter::CropBottom,
     ];
     if section_header(ui, config, "Crop", Some("Reset Crop"), availability) {
-        let parameters = edges.map(|(_, parameter, _)| parameter);
         edits
             .commands
-            .extend(selection.reset_style(&parameters, |style| {
+            .extend(selection.reset_style(&edges, |style| {
                 style.set_crop(ClipStyle::default().crop());
             }));
     }
-    for (edge, parameter, id_salt) in edges {
-        let spec = NumberRowSpec {
-            label: parameter.label(),
-            id_salt,
-            range: 0.0..=CROP_MAX_PERCENT as f32,
-            typed: TypedRange::AsSlider,
-            suffix: "%",
-            decimals: 0,
-            step: 1.0,
-            scale: SliderScale::Linear,
-            home: Home::At(parameter.read(&ClipStyle::default())),
-        };
-        // Модель хранит долю, а человек видит проценты.
-        let value = selection.style_value(|style| parameter.read(style));
-        let row = number_row(ui, config, spec, value, availability, &mut edits.drag);
-        if let Some(value) = row.value {
-            push_style_command(selection, edits, |style| {
-                style.set_crop(style.crop().with_edge(edge, value / 100.0));
-            });
-        }
-        let slot = row.key_slot;
-        keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
+    for edge in edges {
+        show_clip_number(
+            ui,
+            config,
+            selection,
+            edge,
+            clip_spec(edge),
+            availability,
+            edits,
+        );
     }
 }
 
@@ -731,36 +601,10 @@ fn show_opacity(
                 style.blend = default.blend;
             }));
     }
-    let row = number_row(
-        ui,
-        config,
-        NumberRowSpec {
-            label,
-            id_salt: "opacity",
-            range: PERCENT_MIN..=100.0,
-            typed: TypedRange::AsSlider,
-            suffix: "%",
-            decimals: 0,
-            step: 1.0,
-            scale: SliderScale::Linear,
-            home: Home::At(ClipStyle::default().opacity),
-        },
-        selection.style_value(|style| style.opacity),
-        availability,
-        &mut edits.drag,
-    );
-    if let Some(value) = row.value {
-        push_style_command(selection, edits, |style| style.opacity = value);
-    }
-    keyframe_controls(
-        ui,
-        config,
-        selection,
-        StyleParameter::Opacity,
-        row.key_slot,
-        availability,
-        edits,
-    );
+    let mut spec = clip_spec(StyleParameter::Opacity);
+    spec.label = label;
+    let parameter = StyleParameter::Opacity;
+    show_clip_number(ui, config, selection, parameter, spec, availability, edits);
     show_blend_mode(ui, config, selection, availability, edits);
 }
 

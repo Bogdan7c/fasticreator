@@ -1,0 +1,197 @@
+# Числовые ручки маски. Порядок — порядок показа и порядок `MaskParameter`.
+# Пределы щедрые: маска вправе уходить далеко за кадр. Имена (`id`) стоят в файлах проектов.
+
+[[knob]]
+id = "position_x"
+name = "Mask X"
+about = "Where the mask stands, left to right"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [-2000, 2000]
+limits = [-20000, 20000]
+
+[[knob]]
+id = "position_y"
+name = "Mask Y"
+about = "Where the mask stands, top to bottom"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [-2000, 2000]
+limits = [-20000, 20000]
+
+[[knob]]
+id = "width"
+name = "Width"
+about = "How wide the mask is"
+type = "float"
+unit = "pixels"
+default = 400
+slider = [1, 4000]
+limits = [1, 40000]
+
+[[knob]]
+id = "height"
+name = "Height"
+about = "How tall the mask is"
+type = "float"
+unit = "pixels"
+default = 400
+slider = [1, 4000]
+limits = [1, 40000]
+
+[[knob]]
+id = "scale"
+name = "Mask scale"
+about = "Grows or shrinks the outline as a whole"
+type = "float"
+unit = "percent"
+default = 100
+slider = [1, 400]
+limits = [1, 1000]
+
+[[knob]]
+id = "rotation"
+name = "Mask angle"
+about = "Turns the mask around its middle"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-3600, 3600]
+
+[[knob]]
+id = "roundness"
+name = "Roundness"
+about = "Rounds the corners; at 100 % the short sides become half circles"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+
+[[knob]]
+id = "path"
+name = "Path"
+about = "The shape of the outline: its points are moved right on the picture"
+type = "float"
+default = 0
+slider = [0, 100]
+limits = [0, 16777216]
+
+[[knob]]
+id = "hue"
+name = "Hue"
+about = "Which color the mask picks"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [0, 360]
+limits = [-360, 720]
+scope = "vectorscope"
+
+[[knob]]
+id = "hue_width"
+name = "Hue range"
+about = "How many neighboring colors it takes along; the full circle also takes gray"
+type = "float"
+unit = "degrees"
+default = 360
+slider = [0, 360]
+scope = "vectorscope"
+
+[[knob]]
+id = "saturation_from"
+name = "Min saturation"
+about = "Paler colors than this stay outside the mask"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+scope = "vectorscope"
+
+[[knob]]
+id = "saturation_to"
+name = "Max saturation"
+about = "Richer colors than this stay outside the mask"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+scope = "vectorscope"
+
+[[knob]]
+id = "brightness_from"
+name = "Darkest"
+about = "Darker areas than this stay outside the mask"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+scope = "waveform"
+
+[[knob]]
+id = "brightness_to"
+name = "Brightest"
+about = "Brighter areas than this stay outside the mask"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+scope = "waveform"
+
+[[knob]]
+id = "softness"
+name = "Softness"
+about = "How gently the mask lets go of neighboring colors"
+type = "float"
+unit = "percent"
+default = 20
+slider = [0, 100]
+
+[[knob]]
+id = "calm_edge"
+name = "Calm edge"
+about = "Removes flicker of the edge by comparing it with the neighboring frames"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+
+[[knob]]
+id = "clean_color"
+name = "Clean color"
+about = "Removes the color of the old background from hair and soft edges"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+
+[[knob]]
+id = "feather"
+name = "Feather"
+about = "Blurs the edge of the mask"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [0, 500]
+limits = [0, 2000]
+
+[[knob]]
+id = "expansion"
+name = "Expansion"
+about = "Moves the edge outward, or inward below zero"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [-500, 500]
+limits = [-2000, 2000]
+
+[[knob]]
+id = "opacity"
+name = "Mask strength"
+about = "How strongly the mask acts: at 0 % it is as if it were off"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]

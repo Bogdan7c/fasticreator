@@ -286,7 +286,13 @@ impl NumberKnob {
         (0..MOST).find(is_visible).unwrap_or(MOST)
     }
 
-    fn accepted(&self, number: f32) -> f32 {
+    /// Заводское значение.
+    pub const fn default(&self) -> f32 {
+        self.default
+    }
+
+    /// Ближайшее число, которое ручка принимает.
+    pub fn accepted(&self, number: f32) -> f32 {
         let number = match self.precision {
             Precision::Fractional => number,
             // Пределы целой ручки сами целые, поэтому округлённое за них не выйдет.

@@ -1,7 +1,7 @@
 //! Ключевые кадры рядом со своей ручкой: ромбик ставит и убирает ключ на курсоре, стрелки по
 //! бокам ведут курсор к соседним ключам, правая кнопка открывает плавность.
 
-use super::rows::Edits;
+use super::rows::{Edits, explain};
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
@@ -40,6 +40,11 @@ pub(super) fn keyframe_controls(
     edits: &mut Edits,
 ) {
     let parameter = parameter.into();
+    // Строки ручек эффекта поясняют себя сами: у них бывают и другие редакторы.
+    if let Some(described) = parameter.described() {
+        let left = ui.max_rect().left();
+        explain(ui, described.knob(), Pos2::new(left, slot.center().y));
+    }
     // У нескольких клипов разные шкалы времени, поэтому общего ключа у них нет.
     let Some(clip) = selection.single_clip() else {
         return;

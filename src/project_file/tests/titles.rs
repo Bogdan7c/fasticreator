@@ -9,6 +9,7 @@ use crate::{
     },
     project_file::{LoadError, read::decode, write::encode},
 };
+use property::Span;
 use serde_json::{Value, json};
 
 fn seconds(value: f64) -> Time {
@@ -42,7 +43,7 @@ fn unusual_style() -> TextStyle {
         style.look.set_ink(TextInk::Layer(layer), color);
     }
     for (index, parameter) in TextParameter::ALL.into_iter().enumerate() {
-        let (least, most) = parameter.limits();
+        let Span { least, most } = parameter.described().limits();
         let share = 0.03 * (index + 1) as f32;
         parameter.write(&mut style, least + (most - least) * share);
     }

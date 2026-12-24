@@ -17,6 +17,7 @@ pub use stack::{
 use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, FolderId, TransitionId};
+use crate::model::keyframe::settled;
 use crate::model::keyframe::{Easing, KeyframeError, ParameterTracks, TrackEdit};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
@@ -322,14 +323,17 @@ impl EffectInstance {
         self.kind.settings()?.effect().knob(key)
     }
 
+    /// Меняются ли ручки эффекта со временем. Нет — достаточно посчитать их один раз.
+    pub fn changes_over_time(&self) -> bool {
+        self.keyframes.is_animated()
+    }
+
     /// Значение ручки в момент `at` от начала клипа. `None` — такой ручки нет.
     pub fn value_at(&self, key: Id, at: Time) -> Option<KnobValue> {
         let settings = self.kind.settings()?;
         let knob = settings.effect().knob(key)?;
-        let animated = self.keyframes.track(key);
-        // Плавная кривая вправе проскочить цель; за предел ручки эффект не выходит.
-        let shown = animated.and_then(|track| knob.accepted(&track.evaluate(at)?));
-        shown.or_else(|| settings.value(key).cloned())
+        let own = settings.value(key)?;
+        Some(settled(knob, own, self.keyframes.track(key), at))
     }
 
     /// Все ручки со значениями на момент `at` от начала клипа. `None` — описания эффекта нет.

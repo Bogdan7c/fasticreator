@@ -999,7 +999,10 @@ fn a_keyframe_follows_the_hand() {
     window.settle();
     let before = window.app().document().clone();
     let place = |window: &Window, at: &str| {
-        let label = format!("Keyframe: {} at {at} s", parameter.label());
+        let label = format!(
+            "Keyframe: {} at {at} s",
+            parameter.described().knob().name()
+        );
         window.harness.get_by_label(&label).rect().center()
     };
     let times = |window: &mut Window| -> Vec<f64> {

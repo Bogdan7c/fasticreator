@@ -30,6 +30,8 @@ pub mod effect_name;
 pub mod effects;
 // Подмодуль keyframe-анимации: типизированные дорожки и единый расчёт значений.
 pub mod keyframe;
+// Описания числовых ручек: названия, единицы и пределы.
+pub mod knobs;
 // Маски клипов и эффектов.
 pub mod mask;
 

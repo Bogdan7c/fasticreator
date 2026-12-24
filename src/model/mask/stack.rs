@@ -76,8 +76,10 @@ impl MaskStack {
         self.masks.iter().any(|mask| mask.follow.is_some())
     }
 
-    pub fn is_animated(&self) -> bool {
-        self.masks.iter().any(|mask| mask.keyframes.is_animated())
+    /// Меняются ли маски со временем: по ключам или вслед за предметом. Нет — достаточно посчитать
+    /// их один раз.
+    pub fn changes_over_time(&self) -> bool {
+        self.follows_object() || self.masks.iter().any(|mask| mask.keyframes.is_animated())
     }
 
     /// Правит анимацию каждой маски: клип изменил свой отрезок или длину.

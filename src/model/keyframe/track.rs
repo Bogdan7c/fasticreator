@@ -1,7 +1,7 @@
 //! Дорожка ключей одной ручки и набор дорожек, который едет вместе со своим владельцем.
 use super::{KeyframeError, curve::Easing};
 use crate::model::time::Time;
-use property::KnobValue;
+use property::{Knob, KnobKind, KnobValue};
 use std::collections::BTreeMap;
 
 /// Значение, которое бывает у ключа: число или то, что хранит ручка эффекта.
@@ -10,6 +10,9 @@ pub trait KeyValue: Clone + PartialEq {
 
     /// Значение на пути от этого к `next`. То, что нельзя смешать, держится до следующего ключа.
     fn blended(&self, next: &Self, progress: f32) -> Self;
+
+    /// Ближайшее значение, которое принимает `knob`. `None` — оно другого вида или не число.
+    fn within(&self, knob: &Knob) -> Option<Self>;
 }
 
 impl KeyValue for f32 {
@@ -20,6 +23,13 @@ impl KeyValue for f32 {
     fn blended(&self, next: &Self, progress: f32) -> Self {
         self + (next - self) * progress
     }
+
+    fn within(&self, knob: &Knob) -> Option<Self> {
+        match knob.kind() {
+            KnobKind::Number(number) if self.is_finite() => Some(number.accepted(*self)),
+            _ => None,
+        }
+    }
 }
 
 impl KeyValue for KnobValue {
@@ -29,6 +39,10 @@ impl KeyValue for KnobValue {
 
     fn blended(&self, next: &Self, progress: f32) -> Self {
         Self::blended(self, next, progress)
+    }
+
+    fn within(&self, knob: &Knob) -> Option<Self> {
+        knob.accepted(self)
     }
 }
 
@@ -172,8 +186,24 @@ impl<V: KeyValue> KeyframeTrack<V> {
         Ok(())
     }
 
-    /// Значение ручки в момент `at`. `None` — ручка не анимирована.
-    pub fn evaluate(&self, at: Time) -> Option<V> {
+    /// Ставит ключ там, где ручка и так проходит в момент `at`: на картинке ничего не меняется.
+    /// `false` — ключ там уже стоит, или проходить нечему.
+    pub fn mark(&mut self, at: Time) -> Result<bool, KeyframeError> {
+        if self.key_at(at).is_some() {
+            return Ok(false);
+        }
+        let Some(value) = self.evaluate(at) else {
+            return Ok(false);
+        };
+        self.upsert(at, value)?;
+        Ok(true)
+    }
+
+    /// Ход самих ключей в момент `at`. `None` — ключей нет.
+    ///
+    /// Это ещё не значение ручки: его вместе с пределами даёт [`super::settled`]. Поэтому снаружи
+    /// модели хода ключей не видно — иначе просмотр и экспорт могли бы разойтись.
+    pub(in crate::model) fn evaluate(&self, at: Time) -> Option<V> {
         let next = match self.position(at) {
             Ok(index) => return Some(self.keys[index].value.clone()),
             Err(index) => index,

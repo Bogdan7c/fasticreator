@@ -8,11 +8,12 @@ use super::network::{NetworkAnswer, network_rows};
 use super::object_fixes::{fix_rows, title_row};
 use super::object_mask::{object_rows, progress_note};
 use super::rows::{
-    Edits, HeaderButton, Home, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, key_slot,
+    Edits, HeaderButton, Home, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, key_slot,
     label_column, number_row_on, section_header_with,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
 use super::tracks::TrackPanel;
+use super::wheels::scope_kind;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
 use crate::editor::mask_edit::{MaskChange, commands_for_mask};
@@ -20,7 +21,7 @@ use crate::model::ids::{ClipId, MaskId};
 use crate::model::keyframe::KeyframeParameter;
 use crate::model::mask::{
     Mask, MaskAnchor, MaskOperation, MaskOwner, MaskParameter, MaskSettings, MaskShape, MaskStack,
-    MaskTemplate, MaskUnit, WHOLE_CIRCLE,
+    MaskTemplate,
 };
 use crate::model::project::{Clip, Follower, MaskEdit};
 use crate::model::settings::FrameSize;
@@ -28,21 +29,18 @@ use crate::state::object_search::CutoutsView;
 use crate::state::track_tool::NetworkView;
 use crate::state::{mask_tool::MaskTool, object_fix::FixTool};
 use crate::ui::notices;
+use crate::widgets::chrome::SliderTrack;
 use crate::widgets::chrome::toggle_switch_with;
-use crate::widgets::chrome::{SliderScale, SliderTrack};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::{MENU_WIDTH, menu_row};
 use crate::widgets::segmented::{self, segmented};
-use crate::workspace::scopes::ScopeKind;
 use egui::{Align, Layout, Popup, Response, Ui, Vec2};
 
 /// Маски эффекта сдвинуты вправо: видно, что они принадлежат ему, а не клипу.
 const EFFECT_INDENT: f32 = 10.0;
 /// Дорожки ползунков начинаются чуть правее своей рамки: тумблер стоит с ними в ряд.
 const SWITCH_INSET: f32 = 6.0;
-/// Самое большое значение на ползунке мягкости и расширения; рукой в кадре можно и больше.
-const LARGEST_EDGE: f32 = 500.0;
 
 /// Что инспектор просит у инструмента маски.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -443,7 +441,7 @@ fn mask_knobs(
                 continue;
             };
             let home = mask.shape().usual_value(knob, frame);
-            let spec = knob_row(knob, home.map_or(Home::Absent, Home::At));
+            let spec = NumberRowSpec::of(knob.described(), home.map_or(Home::Absent, Home::At));
             let shown = PropertyValue::Single(shown);
             let track = if knob == MaskParameter::Hue {
                 SliderTrack::Hues
@@ -451,14 +449,10 @@ fn mask_knobs(
                 SliderTrack::Filled
             };
             let drag = &mut edits.drag;
-            let drawn =
-                ui.scope(|ui| number_row_on(ui, config, spec, track, shown, availability, drag));
-            if let Some(hint) = hint_of(knob) {
-                drawn.response.on_hover_text(hint);
-            }
-            let row = drawn.inner;
+            let row = number_row_on(ui, config, spec, track, shown, availability, drag);
             if row.is_dragged {
-                edits.scope = scope_of(knob).or(edits.scope);
+                let scope = knob.described().knob().scope();
+                edits.scope = scope.map(scope_kind).or(edits.scope);
             }
             if let Some(value) = row.value {
                 let change = MaskChange::value(knob, value);
@@ -475,78 +469,13 @@ fn mask_knobs(
 fn path_row(ui: &mut Ui, config: &AppConfig, mask: &Mask) -> egui::Rect {
     ui.horizontal(|row| {
         row.set_width(row.available_width());
-        label_column(row, MaskParameter::Path.label(), config);
+        label_column(row, MaskParameter::Path.described().knob().name(), config);
         row.add_space(SWITCH_INSET);
         let count = mask.contour().points().len();
         row.colored_label(config.theme.text_secondary, format!("{count} points"));
         key_slot(row.max_rect().right(), row.min_rect().center().y)
     })
     .inner
-}
-
-/// Что делает ручка, если по имени этого не понять.
-const fn hint_of(knob: MaskParameter) -> Option<&'static str> {
-    match knob {
-        MaskParameter::CalmEdge => {
-            Some("Removes flicker of the edge by comparing it with the neighboring frames")
-        }
-        MaskParameter::CleanColor => {
-            Some("Removes the color of the old background from hair and soft edges")
-        }
-        _ => None,
-    }
-}
-
-/// Прибор, на котором видно, что выбирает ручка.
-const fn scope_of(knob: MaskParameter) -> Option<ScopeKind> {
-    match knob {
-        MaskParameter::Hue
-        | MaskParameter::HueWidth
-        | MaskParameter::SaturationFrom
-        | MaskParameter::SaturationTo => Some(ScopeKind::Vectorscope),
-        MaskParameter::BrightnessFrom | MaskParameter::BrightnessTo => Some(ScopeKind::Waveform),
-        _ => None,
-    }
-}
-
-fn knob_row(knob: MaskParameter, home: Home) -> NumberRowSpec<'static> {
-    let (least, most) = knob.limits();
-    // Документ разрешает гораздо больше, чем удобно водить ползунком.
-    let range = match knob {
-        MaskParameter::PositionX | MaskParameter::PositionY => -2_000.0..=2_000.0,
-        MaskParameter::Width | MaskParameter::Height => least..=4_000.0,
-        MaskParameter::Scale => least..=400.0,
-        MaskParameter::Rotation => -180.0..=180.0,
-        MaskParameter::Feather => least..=LARGEST_EDGE,
-        MaskParameter::Expansion => -LARGEST_EDGE..=LARGEST_EDGE,
-        MaskParameter::Hue => 0.0..=WHOLE_CIRCLE,
-        MaskParameter::Roundness
-        | MaskParameter::Opacity
-        | MaskParameter::Path
-        | MaskParameter::HueWidth
-        | MaskParameter::SaturationFrom
-        | MaskParameter::SaturationTo
-        | MaskParameter::BrightnessFrom
-        | MaskParameter::BrightnessTo
-        | MaskParameter::Softness
-        | MaskParameter::CalmEdge
-        | MaskParameter::CleanColor => least..=most,
-    };
-    NumberRowSpec {
-        label: knob.label(),
-        id_salt: knob.key(),
-        range,
-        typed: TypedRange::AsSlider,
-        suffix: match knob.unit() {
-            MaskUnit::Pixels => "px",
-            MaskUnit::Percent => "%",
-            MaskUnit::Degrees => "°",
-        },
-        decimals: 0,
-        step: 1.0,
-        scale: SliderScale::Linear,
-        home,
-    }
 }
 
 fn push(edits: &mut Edits, clip: ClipId, edit: MaskEdit) {

@@ -23,10 +23,11 @@ pub use object::{
     ClueSide, FixAction, FixFigure, FixStroke, MaskObject, ObjectClue, ObjectEdge, ObjectFix,
     SeenCells,
 };
-pub use parameter::{MaskParameter, MaskUnit, MaskValues, WHOLE_CIRCLE};
+pub use parameter::{MaskParameter, MaskValues, WHOLE_CIRCLE};
 pub use plane::MaskPlane;
 pub use stack::MaskStack;
 
+use crate::model::keyframe::settled;
 use anchor::AnchorChange;
 
 use crate::model::{
@@ -186,7 +187,7 @@ impl MaskTemplate {
 
     /// Вся картинка, сколько бы места она ни занимала. `share` — насколько она видна сквозь остальные маски.
     pub fn whole_picture(share: f32) -> Self {
-        let (_, most) = MaskParameter::Width.limits();
+        let most = MaskParameter::Width.described().limits().most;
         let mut template = Self::centered(MaskShape::Rectangle, (most, most));
         template.values = template.values.with(MaskParameter::Opacity, share * 100.0);
         template
@@ -419,10 +420,9 @@ impl Mask {
         if !parameter.belongs_to(self.shape) {
             return None;
         }
-        let animated = self.keyframes.track(parameter);
-        let value = animated.and_then(|track| track.evaluate(at));
-        // Плавная кривая вправе проскочить цель, но не предел ручки.
-        Some(value.map_or(self.values.get(parameter), |value| parameter.clamp(value)))
+        let own = self.values.get(parameter);
+        let track = self.keyframes.track(parameter);
+        Some(settled(parameter.described().knob(), &own, track, at))
     }
 
     /// Форма контура в момент `at` от начала клипа.

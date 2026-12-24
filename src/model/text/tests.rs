@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{keyframe::KeyframeTrack, settings::FrameSize};
+use property::Span;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -8,7 +9,7 @@ fn seconds(value: f64) -> Time {
 #[test]
 fn every_knob_keeps_what_is_written_and_respects_its_limits() {
     for parameter in TextParameter::ALL {
-        let (least, most) = parameter.limits();
+        let Span { least, most } = parameter.described().limits();
         let mut style = TextStyle::default();
         for value in [least, most, least + (most - least) * 0.4] {
             parameter.write(&mut style, value);

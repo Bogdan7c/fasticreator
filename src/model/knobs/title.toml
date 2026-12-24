@@ -1,0 +1,195 @@
+# Числовые ручки титра. Порядок — порядок показа и порядок `TextParameter`.
+# Размеры, кроме кегля, — доли кегля: титр растёт целиком. Имена (`id`) стоят в файлах проектов.
+# `default` повторяет вид нового титра: `TextStyle::default`.
+
+[[knob]]
+id = "size"
+name = "Text size"
+about = "How large the letters are"
+type = "float"
+unit = "pixels"
+default = 48
+slider = [8, 400]
+limits = [4, 2000]
+
+[[knob]]
+id = "letter_spacing"
+name = "Letter spacing"
+about = "Space between letters"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-20, 100]
+limits = [-20, 200]
+
+[[knob]]
+id = "line_spacing"
+name = "Line spacing"
+about = "Distance from one line to the next"
+type = "float"
+unit = "percent"
+default = 100
+slider = [40, 200]
+limits = [40, 400]
+
+[[knob]]
+id = "fill_opacity"
+name = "Text opacity"
+about = "How solid the letters are"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+
+[[knob]]
+id = "blur"
+name = "Text blur"
+about = "Softens the letters together with their outline"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 200]
+
+[[knob]]
+id = "gradient_angle"
+name = "Gradient angle"
+about = "Which way the colors flow across the letters"
+type = "float"
+unit = "degrees"
+default = 90
+slider = [-180, 180]
+limits = [-360, 360]
+
+[[knob]]
+id = "outline_width"
+name = "Outline width"
+about = "How thick the line around the letters is"
+type = "float"
+unit = "percent"
+default = 6
+slider = [0, 50]
+step = 1
+
+[[knob]]
+id = "outline_opacity"
+name = "Outline opacity"
+about = "How solid the outline is"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+
+[[knob]]
+id = "glow_radius"
+name = "Glow radius"
+about = "How far the glow spreads"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]
+limits = [0, 300]
+
+[[knob]]
+id = "glow_opacity"
+name = "Glow opacity"
+about = "How bright the glow is"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+
+[[knob]]
+id = "shadow_distance"
+name = "Shadow distance"
+about = "How far the shadow falls from the letters"
+type = "float"
+unit = "percent"
+default = 8
+slider = [0, 100]
+limits = [0, 200]
+
+[[knob]]
+id = "shadow_angle"
+name = "Shadow angle"
+about = "Which way the shadow falls"
+type = "float"
+unit = "degrees"
+default = 45
+slider = [-180, 180]
+limits = [-360, 360]
+
+[[knob]]
+id = "shadow_blur"
+name = "Shadow blur"
+about = "How soft the shadow is"
+type = "float"
+unit = "percent"
+default = 12
+slider = [0, 100]
+limits = [0, 200]
+
+[[knob]]
+id = "shadow_opacity"
+name = "Shadow opacity"
+about = "How dark the shadow is"
+type = "float"
+unit = "percent"
+default = 65.1
+slider = [0, 100]
+
+[[knob]]
+id = "plate_padding"
+name = "Background padding"
+about = "Space between the letters and the edge of the background"
+type = "float"
+unit = "percent"
+default = 25
+slider = [0, 100]
+limits = [0, 200]
+
+[[knob]]
+id = "plate_roundness"
+name = "Background roundness"
+about = "Rounds the corners of the background"
+type = "float"
+unit = "percent"
+default = 35
+slider = [0, 100]
+
+[[knob]]
+id = "plate_opacity"
+name = "Background opacity"
+about = "How solid the background is"
+type = "float"
+unit = "percent"
+default = 69.8
+slider = [0, 100]
+
+[[knob]]
+id = "spoken_padding"
+name = "Spoken word padding"
+about = "Space around the word that is being spoken"
+type = "float"
+unit = "percent"
+default = 14
+slider = [0, 100]
+limits = [0, 200]
+
+[[knob]]
+id = "spoken_roundness"
+name = "Spoken word roundness"
+about = "Rounds the corners of the highlight"
+type = "float"
+unit = "percent"
+default = 35
+slider = [0, 100]
+
+[[knob]]
+id = "spoken_opacity"
+name = "Spoken word opacity"
+about = "How solid the highlight is"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]

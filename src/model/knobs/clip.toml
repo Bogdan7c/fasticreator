@@ -1,0 +1,113 @@
+# Ручки вида клипа. Порядок — порядок показа и порядок `StyleParameter`.
+# `slider` — удобный ход ползунка, `limits` — насколько далеко можно уйти числом, мышью или анимацией.
+# Имена (`id`) стоят в файлах проектов: менять их нельзя.
+
+[[knob]]
+id = "position_x"
+name = "Position X"
+about = "Where the clip stands, left to right, counted from the middle of the frame"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [-960, 960]
+limits = [-100000, 100000]
+
+[[knob]]
+id = "position_y"
+name = "Position Y"
+about = "Where the clip stands, top to bottom, counted from the middle of the frame"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [-540, 540]
+limits = [-100000, 100000]
+
+[[knob]]
+id = "scale"
+name = "Scale"
+about = "How large the clip is: 100 % fits the frame"
+type = "float"
+unit = "percent"
+default = 100
+slider = [10, 200]
+limits = [10, 2000]
+
+[[knob]]
+id = "scale_y"
+name = "Scale Y"
+about = "How tall the clip is when its proportions are unlocked"
+type = "float"
+unit = "percent"
+default = 100
+slider = [10, 200]
+limits = [10, 2000]
+
+[[knob]]
+id = "rotation"
+name = "Rotation"
+about = "Turns the clip around its middle; more than 360° makes several turns"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-36000, 36000]
+step = 0.1
+
+[[knob]]
+id = "opacity"
+name = "Opacity"
+about = "How solid the clip is over what lies below"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+
+[[knob]]
+id = "crop_left"
+name = "Crop left"
+about = "Cuts the picture from the left edge"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 95]
+step = 1
+
+[[knob]]
+id = "crop_right"
+name = "Crop right"
+about = "Cuts the picture from the right edge"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 95]
+step = 1
+
+[[knob]]
+id = "crop_top"
+name = "Crop top"
+about = "Cuts the picture from the top edge"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 95]
+step = 1
+
+[[knob]]
+id = "crop_bottom"
+name = "Crop bottom"
+about = "Cuts the picture from the bottom edge"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 95]
+step = 1
+
+[[knob]]
+id = "volume"
+name = "Volume"
+about = "How loud the clip is: 100 % is the level it was recorded at"
+type = "float"
+unit = "percent"
+default = 100
+# 400 % — это +12 dB, верх шкалы громкости. Инспектор показывает децибелы.
+slider = [0, 400]

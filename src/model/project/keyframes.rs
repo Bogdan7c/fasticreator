@@ -133,7 +133,9 @@ impl Clip {
     /// Название ручки для пользователя; у ручки эффекта — вместе с названием эффекта.
     pub fn parameter_label(&self, parameter: KeyframeParameter) -> Option<String> {
         match parameter {
-            KeyframeParameter::Style(parameter) => Some(parameter.label().to_owned()),
+            KeyframeParameter::Style(parameter) => {
+                Some(parameter.described().knob().name().to_owned())
+            }
             KeyframeParameter::Effect { effect, key } => {
                 let instance = self.effects.instance(effect)?;
                 let knob = instance.knob(key)?;
@@ -141,12 +143,12 @@ impl Clip {
             }
             KeyframeParameter::Mask { mask, parameter } => {
                 let shape = self.mask(mask)?.shape().label();
-                Some(format!("{shape}: {}", parameter.label()))
+                Some(format!("{shape}: {}", parameter.described().knob().name()))
             }
             KeyframeParameter::Text(parameter) => self
                 .text_presentation
                 .is_some()
-                .then(|| parameter.label().to_owned()),
+                .then(|| parameter.described().knob().name().to_owned()),
         }
     }
 
@@ -252,9 +254,8 @@ impl Clip {
                 .ok_or(KeyframeError::ParameterNotAnimated)?
                 .upsert_key(parameter, at, value),
             KeyframeParameter::Text(parameter) => {
-                let (least, most) = parameter.limits();
                 // `NaN` проходит сквозь `clamp`, и его отклонит сама дорожка.
-                let value = value.clamp(least, most);
+                let value = parameter.described().limits().clamp(value);
                 self.text_keyframes()?.upsert(parameter, at, value)
             }
         }

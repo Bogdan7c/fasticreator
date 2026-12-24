@@ -4,7 +4,7 @@
 use super::{
     cutouts::Footage,
     effect_permits::EffectPermits,
-    masks::{Moment, is_moving, masked_effect, masks_at},
+    masks::{Moment, masked_effect, masks_at},
     plan::track::PlaybackClip,
     timeline::{clip_effects, to_media_time, to_project_time},
 };
@@ -251,7 +251,7 @@ fn reach(
             }),
         ),
     };
-    if is_moving(&place.masks) || matches!(place.before, Effects::Animated(_)) {
+    if place.masks.changes_over_time() || matches!(place.before, Effects::Animated(_)) {
         Effects::Animated(Arc::new(place))
     } else {
         Effects::Constant(place.effects_at(to_media_time(place.clip.timeline().start())))

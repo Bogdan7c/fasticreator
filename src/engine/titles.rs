@@ -26,7 +26,7 @@ pub(crate) fn text_content(text: &str, clip: &PlaybackClip) -> TextContent {
     let presentation = clip.text_presentation().unwrap_or(&plain);
     let source = || Arc::new(TitleSource(clip.clone()));
     TextContent {
-        look: if presentation.keyframes().is_animated() {
+        look: if presentation.changes_over_time() {
             TextLooks::Animated(source())
         } else {
             TextLooks::Constant(engine_look(presentation.style()))

@@ -6,15 +6,18 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `curve` | Плавность между двумя ключами |
+//! | `settled` | Значение ручки в нужный момент: своё или из ключей, в её пределах |
 //! | `any` | Дорожка, о значениях которой спрашивающий ничего не знает |
 //! | `track` | Ключи одной ручки: правка, вычисление, разрез вместе с клипом |
 mod any;
 mod curve;
+mod settled;
 mod track;
 
 pub(crate) use any::TrackEdit;
 pub use any::{ShownKey, TrackRef};
 pub use curve::{Curve, CurveHandle, Easing, EasingPreset};
+pub use settled::settled;
 pub use track::{KeyValue, Keyframe, KeyframeTrack, ParameterTracks};
 
 use property::Id;
@@ -22,6 +25,7 @@ use property::Id;
 use crate::model::{
     clip_style::{ClipStyle, CropEdge, CropInsets},
     ids::{EffectId, MaskId},
+    knobs::{self, Number},
     mask::MaskParameter,
     text::TextParameter,
     time::Time,
@@ -108,20 +112,9 @@ impl StyleParameter {
         }
     }
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::PositionX => "Position X",
-            Self::PositionY => "Position Y",
-            Self::Scale => "Scale",
-            Self::ScaleY => "Scale Y",
-            Self::Rotation => "Rotation",
-            Self::Opacity => "Opacity",
-            Self::CropLeft => "Crop left",
-            Self::CropRight => "Crop right",
-            Self::CropTop => "Crop top",
-            Self::CropBottom => "Crop bottom",
-            Self::Volume => "Volume",
-        }
+    /// Название, единица, ход ползунка и пределы.
+    pub fn described(self) -> &'static Number {
+        &knobs::CLIP[self as usize]
     }
 }
 
@@ -195,6 +188,18 @@ pub enum KeyframeParameter {
     Text(TextParameter),
 }
 
+impl KeyframeParameter {
+    /// Описание ручки клипа, маски или титра. Ручки эффекта описывает сам эффект.
+    pub fn described(self) -> Option<&'static Number> {
+        match self {
+            Self::Style(parameter) => Some(parameter.described()),
+            Self::Mask { parameter, .. } => Some(parameter.described()),
+            Self::Text(parameter) => Some(parameter.described()),
+            Self::Effect { .. } => None,
+        }
+    }
+}
+
 impl From<StyleParameter> for KeyframeParameter {
     fn from(parameter: StyleParameter) -> Self {
         Self::Style(parameter)
@@ -228,9 +233,8 @@ impl ClipKeyframes {
         // Края подрезки ставятся вместе: по одному они упирались бы в прежнее место соседа.
         let mut crop = None;
         for (parameter, track) in self.iter() {
-            let Some(value) = track.evaluate(at) else {
-                continue;
-            };
+            let own = parameter.read(constant);
+            let value = settled(parameter.described().knob(), &own, Some(track), at);
             match parameter.crop_edge() {
                 Some(edge) => crop
                     .get_or_insert_with(|| CropEdges::of(constant))
