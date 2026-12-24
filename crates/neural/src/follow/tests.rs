@@ -1,8 +1,9 @@
 //! Сеть на видеокарте против исходной программы.
-use super::question::Question;
 use super::{
-    Cutout, FILES, FollowModel, Follower, Lookout, Prompt, Silhouette, StudiedPicture, Verdict,
+    Clue, Cutout, FILES, FollowModel, Follower, Hint, Lookout, Prompt, Side, Silhouette,
+    StudiedPicture, Verdict,
 };
+use super::{hint::Reading, question::Question};
 use crate::{
     engine::{Neural, Urgency},
     session::{Input, Session},
@@ -251,6 +252,38 @@ fn nothing_is_followed_before_it_is_shown() {
     assert!(ask(0, Prompt::Box(BOX)).is_ok());
 }
 
+/// Трекер ведёт ровно то прочтение, которое подсветилось под мышью.
+#[test]
+fn the_tracker_takes_the_reading_a_person_has_seen() {
+    let gpu = Gpu::headless(Validation::Strict).unwrap();
+    let model = Arc::new(FollowModel::build(&gpu, REFERENCE).unwrap());
+    let side = TINY / 4;
+    let known_shapes = known(REFERENCE, "test.cutouts");
+    let answers = known_shapes.chunks_exact((side * side) as usize);
+    let mut areas = Vec::new();
+    for (answer, known) in (1..).zip(answers) {
+        let mut follower = Follower::new(&gpu, model.clone()).unwrap();
+        let hint = Hint::point(POINT).read_as(Reading(answer));
+        let watched = watch(&gpu, &mut follower, &picture(TINY, 0), Prompt::Hint(hint));
+        assert!(watched.verdict.is_seen);
+        let overlap = overlap(known, &watched.shape);
+        assert!(
+            overlap > 0.98,
+            "ответ {answer}: очертания совпали на {overlap}"
+        );
+        areas.push(watched.shape.iter().filter(|share| **share > 0.0).count());
+        // И узнаёт его дальше.
+        let next = watch(&gpu, &mut follower, &picture(TINY, 1), Prompt::Same);
+        assert!(next.silhouette.is_sound());
+    }
+    assert!(
+        areas.iter().any(|area| *area != areas[0]),
+        "ответы разные: {areas:?}"
+    );
+    gpu.wait_idle(WAIT).unwrap();
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+}
+
 /// Кадр проходит весь путь: из текстуры через очередь до ответа.
 #[test]
 fn a_picture_from_video_memory_is_looked_at_through_the_queue() {
@@ -302,7 +335,7 @@ fn every_reading_of_a_point_matches_the_original_program() {
             .unwrap();
     }
     for portion in 0..model.decide.network.portions() {
-        Question::pointed(POINT, TINY)
+        Question::hinted(&Hint::point(POINT), TINY)
             .ask(
                 &mut computation,
                 portion,
@@ -366,13 +399,29 @@ fn a_studied_picture_answers_about_any_point_through_the_queue() {
     };
     let studied = study(&folder).unwrap();
     let ask = |at| -> Vec<Cutout> {
-        let ticket = studied.ask(Urgency::Interactive, at);
+        let ticket = studied.ask(Urgency::Interactive, Hint::point(at));
         ticket.wait(WAIT).unwrap().unwrap()
     };
     let first = ask([0.2, 0.3]);
     assert_eq!(first.len(), 3);
     assert_ne!(ask([0.8, 0.7]), first);
     assert_eq!(ask([0.2, 0.3]), first);
+
+    // Рамка и лишняя точка: ясный ответ первый, и лишняя точка его меняет.
+    let framed = |clues: &[Clue]| -> Vec<Cutout> {
+        let hint = Hint::new(Some(BOX), clues).unwrap();
+        let ticket = studied.ask(Urgency::Interactive, hint);
+        ticket.wait(WAIT).unwrap().unwrap()
+    };
+    let (whole, without) = (
+        framed(&[]),
+        framed(&[Clue {
+            at: [0.3, 0.4],
+            side: Side::Extra,
+        }]),
+    );
+    assert_eq!((whole.len(), without.len()), (4, 4));
+    assert_ne!(whole[0], without[0]);
     assert!(study(&folder.join("нет")).is_err());
     gpu.wait_idle(WAIT).unwrap();
     assert_eq!(gpu.complaints(), Vec::<String>::new());

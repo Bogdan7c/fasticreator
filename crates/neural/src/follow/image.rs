@@ -47,6 +47,9 @@ impl Image {
         let seen = gather(&mut network, weights, stages, sizes)?;
         let (_, nothing) = weights.floats::<3>("no_memory_embedding")?;
         let fresh = network.add_table("follow.fresh", seen.coarse, &nothing)?;
+        for answer in [seen.fine, seen.middle, seen.coarse] {
+            network.answer(answer);
+        }
         Ok(Self {
             network: Arc::new(network.finish(gpu)?),
             picture,

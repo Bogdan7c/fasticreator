@@ -1,6 +1,7 @@
-//! Вопрос к сети «что здесь?»: рамка, точка или ничего, если предмет она уже помнит.
+//! Вопрос к сети «что здесь?»: рамка, точки или ничего, если предмет она уже помнит.
 use super::{
     decide::{Decide, POINT, POINTS},
+    hint::{Hint, Reading, Side},
     image::Image,
 };
 use crate::{
@@ -11,6 +12,7 @@ use gpu::{Computation, Slice};
 
 /// Виды точек подсказки, как их знает сеть.
 const EMPTY: f32 = -1.0;
+const OUTSIDE: f32 = 0.0;
 const INSIDE: f32 = 1.0;
 const TOP_LEFT: f32 = 2.0;
 const BOTTOM_RIGHT: f32 = 3.0;
@@ -21,31 +23,37 @@ pub(super) struct Question {
     points: [[f32; POINT as usize]; POINTS as usize],
     /// Можно ли понять вопрос по-разному: тогда сеть выбирает из нескольких ответов.
     is_vague: bool,
+    /// Ответ, который выбрал человек.
+    reading: Option<Reading>,
     /// Сколько точек сеть видит, считая пустую: она закрывает список.
     known: u32,
 }
 
 impl Question {
-    /// Предмет в рамке: левый, верхний, правый и нижний край в долях кадра.
-    pub(super) fn framed([left, top, right, bottom]: [f32; 4], picture: u32) -> Self {
-        let corner = |x, y, kind| point([x, y], kind, picture);
-        Self {
-            points: [
-                corner(left, top, TOP_LEFT),
-                corner(right, bottom, BOTTOM_RIGHT),
-                NOTHING,
-            ],
-            is_vague: false,
-            known: 3,
+    /// Предмет, который показал человек.
+    pub(super) fn hinted(hint: &Hint, picture: u32) -> Self {
+        let corners = hint.frame().map(|[left, top, right, bottom]| {
+            [([left, top], TOP_LEFT), ([right, bottom], BOTTOM_RIGHT)]
+        });
+        let clues = hint.clues().map(|clue| {
+            let kind = match clue.side {
+                Side::Object => INSIDE,
+                Side::Extra => OUTSIDE,
+            };
+            (clue.at, kind)
+        });
+        let mut points = [NOTHING; POINTS as usize];
+        let mut known = 1;
+        let shown = corners.into_iter().flatten().chain(clues);
+        for (place, (at, kind)) in points.iter_mut().zip(shown) {
+            *place = point(at, kind, picture);
+            known += 1;
         }
-    }
-
-    /// Предмет под точкой, в долях кадра. Это может быть и вещь целиком, и её часть.
-    pub(super) fn pointed(at: [f32; 2], picture: u32) -> Self {
         Self {
-            points: [point(at, INSIDE, picture), NOTHING, NOTHING],
-            is_vague: true,
-            known: 2,
+            points,
+            is_vague: hint.is_vague(),
+            reading: hint.reading(),
+            known,
         }
     }
 
@@ -54,6 +62,7 @@ impl Question {
         Self {
             points: [NOTHING; POINTS as usize],
             is_vague: true,
+            reading: None,
             known: 2,
         }
     }
@@ -73,6 +82,7 @@ impl Question {
         let rules = [
             f32::from(self.is_vague),
             Decide::open_tokens(self.known) as f32,
+            self.reading.map_or(-1.0, |Reading(number)| number.into()),
         ];
         let inputs = [
             (decide.recalled, Input::Buffer(recalled)),

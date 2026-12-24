@@ -54,8 +54,14 @@ impl Session {
     }
 
     /// Новые ряды этих чисел внутри буфера. Спрашивать можно только входы сети и её ответы:
-    /// буферы остальных чисел переходят от операции к операции.
+    /// буферы остальных чисел переходят от операции к операции. Ответ, который читает и сама сеть, помечают
+    /// при сборке: [`NetworkBuilder::answer`](crate::NetworkBuilder::answer).
     pub fn rows(&self, tensor: TensorId) -> Slice<'_> {
+        debug_assert!(
+            self.network.is_answer(tensor),
+            "{}: этот буфер достаётся другим числам",
+            self.network.name
+        );
         let (index, Storage { width, history }) = self.network.storage(tensor);
         Slice {
             buffer: &self.storages[index],

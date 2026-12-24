@@ -16,6 +16,12 @@ fn main() {
         token = 0u;
         if sum.y == 0.0 || sum.x / sum.y >= STEADY { best = 0u; }
     }
+    // Человек уже видел ответы и выбрал сам.
+    let chosen = rules[rules_start + 2u];
+    if chosen >= 0.0 {
+        best = min(u32(chosen), ANSWERS - 1u);
+        token = best;
+    }
     let seen = presence[presence_start];
     result[result_start] = f32(best);
     result[result_start + 1u] = f32(token);

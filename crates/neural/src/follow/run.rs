@@ -1,5 +1,5 @@
 //! Связать четыре сети и хранить память о предмете между кадрами.
-use super::{decide::VERDICT, model::FollowModel, question::Question, recall::POINTERS};
+use super::{Hint, decide::VERDICT, model::FollowModel, question::Question, recall::POINTERS};
 use crate::{
     error::{NeuralError, Result},
     network::Network,
@@ -14,6 +14,8 @@ pub enum Prompt {
     /// Предмет в этой рамке: левый, верхний, правый и нижний край в долях кадра. Всё, что
     /// помнилось раньше, забывается.
     Box([f32; 4]),
+    /// Предмет, который показал человек. Прошлое тоже забывается.
+    Hint(Hint),
     /// Найди его сам.
     Same,
 }
@@ -26,6 +28,17 @@ pub struct Verdict {
     pub quality: f32,
     /// Есть ли предмет в кадре: больше нуля — есть, и чем больше, тем увереннее.
     pub presence: f32,
+}
+
+impl Prompt {
+    /// Предмет показывают, а не ищут по памяти.
+    const fn hint(self) -> Option<Hint> {
+        match self {
+            Self::Box(sides) => Some(Hint::framed(sides)),
+            Self::Hint(hint) => Some(hint),
+            Self::Same => None,
+        }
+    }
 }
 
 impl Verdict {
@@ -105,10 +118,10 @@ impl Follower {
 
     fn parts(&self, prompt: Prompt) -> impl Iterator<Item = (Part, usize)> + use<> {
         let model = &self.model;
-        let recall = match prompt {
+        let recall = match prompt.hint() {
             // Вспоминать ещё нечего.
-            Prompt::Box(_) => 0,
-            Prompt::Same => model.recall.network.portions(),
+            Some(_) => 0,
+            None => model.recall.network.portions(),
         };
         [
             (Part::Image, model.image.network.portions()),
@@ -195,12 +208,12 @@ impl Follower {
         prompt: Prompt,
     ) -> Result<()> {
         let picture = self.model.sizes.picture;
-        let (question, recalled) = match prompt {
-            Prompt::Box(sides) => (
-                Question::framed(sides, picture),
+        let (question, recalled) = match prompt.hint() {
+            Some(hint) => (
+                Question::hinted(&hint, picture),
                 self.image.rows(self.model.image.fresh),
             ),
-            Prompt::Same => (
+            None => (
                 Question::remembered(),
                 self.recall.rows(self.model.recall.recalled),
             ),
@@ -221,7 +234,7 @@ impl Follower {
         prompt: Prompt,
     ) -> Result<()> {
         let part = &self.model.remember;
-        let is_told = matches!(prompt, Prompt::Box(_));
+        let is_told = prompt.hint().is_some();
         let told = [f32::from(is_told)];
         let seen = self.image.rows(self.model.image.seen.coarse);
         let inputs = [

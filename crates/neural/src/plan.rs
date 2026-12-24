@@ -17,6 +17,8 @@ pub(crate) struct Plan {
     pub(crate) slots: Vec<usize>,
     /// Размер каждого буфера.
     pub(crate) sizes: Vec<u64>,
+    /// Переходит ли буфер этих чисел к другим: после прогона в нём может лежать что угодно.
+    pub(crate) is_passed_on: Vec<bool>,
 }
 
 impl Plan {
@@ -24,6 +26,7 @@ impl Plan {
         let mut plan = Self {
             slots: vec![0; usages.len()],
             sizes: Vec::new(),
+            is_passed_on: usages.iter().map(|usage| usage.life.is_some()).collect(),
         };
         let mut shared = Vec::new();
         for (index, usage) in usages.iter().enumerate() {

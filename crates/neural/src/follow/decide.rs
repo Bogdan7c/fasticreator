@@ -1,5 +1,5 @@
 //! Решить, где предмет: метки предмета и точки кадра по очереди смотрят друг на друга.
-use super::{places::directed, silhouette::POINTS_IN_NUMBER, sizes::Sizes};
+use super::{hint::MOST_CLUES, places::directed, silhouette::POINTS_IN_NUMBER, sizes::Sizes};
 use crate::{
     attention::{Gaze, Openness},
     error::Result,
@@ -12,8 +12,8 @@ use crate::{
 use gpu::Gpu;
 use std::sync::Arc;
 
-/// Точек в подсказке: два угла рамки и пустая.
-pub(super) const POINTS: u32 = 3;
+/// Точек в подсказке: два угла рамки, точки человека и пустая.
+pub(super) const POINTS: u32 = 2 + MOST_CLUES as u32 + 1;
 /// Чисел у точки: столбец и строка в долях кадра, вид и пустое.
 pub(super) const POINT: u32 = 4;
 /// Сколько ответов сеть предлагает: первый — на ясный вопрос, остальные — на расплывчатый.
@@ -33,7 +33,8 @@ pub(super) struct Decide {
     pub(super) fine: TensorId,
     pub(super) middle: TensorId,
     pub(super) points: TensorId,
-    /// Расплывчат ли вопрос (0 или 1) и сколько меток вместе с точками.
+    /// Расплывчат ли вопрос (0 или 1), сколько меток вместе с точками и какой ответ выбрал человек:
+    /// меньше нуля — пусть решает сеть.
     pub(super) rules: TensorId,
     /// Предмет: насколько каждая точка ему принадлежит. Больше нуля — принадлежит.
     pub(super) shape: TensorId,
@@ -60,7 +61,7 @@ impl Decide {
         let middle = input(&mut network, coarse.doubled().places(), width / 4);
         let fine = input(&mut network, sizes.fine().places(), width / 8);
         let points = input(&mut network, POINTS, POINT);
-        let rules = network.tensor(Shape::flat(2));
+        let rules = network.tensor(Shape::flat(3));
 
         let tokens = tokens(&mut network, weights, points, width)?;
         let (tokens, picture) = discuss(&mut network, weights, tokens, recalled, rules, sizes)?;
@@ -71,6 +72,9 @@ impl Decide {
         let silhouette = pack(&mut network, "follow.silhouette", shape);
         let silhouettes = pack(&mut network, "follow.silhouettes", answers);
         let pointer = pick_pointer(&mut network, weights, tokens, verdict, width)?;
+        for answer in [shape, verdict, qualities] {
+            network.answer(answer);
+        }
         Ok(Self {
             network: Arc::new(network.finish(gpu)?),
             recalled,

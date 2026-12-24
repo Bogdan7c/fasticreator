@@ -1,6 +1,6 @@
 //! Что лежит под точкой кадра. Кадр сеть разглядывает один раз, а потом каждый вопрос о нём
 //! стоит нескольких миллисекунд: на этом держится подсветка под мышью.
-use super::{FollowModel, Silhouette, decide::ANSWERS, question::Question};
+use super::{FollowModel, Hint, Reading, Silhouette, decide::ANSWERS, question::Question};
 use crate::{
     engine::{Desk, Job, Neural, Step, Ticket, Urgency},
     error::{NeuralError, Result},
@@ -18,12 +18,14 @@ use std::{
 /// Дольше исправная видеокарта последнюю порцию не считает.
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// Один из ответов на вопрос, что под точкой.
+/// Один из ответов на вопрос, что здесь показано.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cutout {
     pub silhouette: Silhouette,
     /// Насколько сеть уверена в очертаниях, от нуля до единицы.
     pub quality: f32,
+    /// По нему трекер поведёт именно этот предмет: [`Hint::read_as`].
+    pub reading: Reading,
 }
 
 /// Кадр, который сеть уже разглядела.
@@ -58,12 +60,12 @@ impl StudiedPicture {
         neural.run(urgency, job)
     }
 
-    /// Спрашивает, что под точкой, заданной в долях сторон кадра. Ответы — от разных прочтений
-    /// вопроса: вся вещь, её часть, часть части; порядок задаёт сеть.
-    pub fn ask(&self, urgency: Urgency, at: [f32; 2]) -> Ticket<Vec<Cutout>> {
+    /// Спрашивает, что показано. У одной точки три прочтения: вся вещь, её часть, часть части, порядок
+    /// задаёт сеть. У рамки и нескольких точек есть ясный ответ, он первый, а за ним те же три.
+    pub fn ask(&self, urgency: Urgency, hint: Hint) -> Ticket<Vec<Cutout>> {
         let job = Ask {
             eyes: self.eyes.clone(),
-            at,
+            hint,
             portion: 0,
             answer: None,
         };
@@ -151,10 +153,10 @@ impl Job for Study {
     }
 }
 
-/// Спросить об одной точке.
+/// Спросить об одной подсказке.
 struct Ask {
     eyes: Arc<Mutex<Eyes>>,
-    at: [f32; 2],
+    hint: Hint,
     portion: usize,
     answer: Option<Answer>,
 }
@@ -172,7 +174,7 @@ impl Job for Ask {
 
     fn step(&mut self, desk: &Desk) -> Result<Step<Vec<Cutout>>> {
         if let Some(answer) = self.answer.take() {
-            return answer.read(desk.gpu()).map(Step::Done);
+            return answer.read(desk.gpu(), self.hint).map(Step::Done);
         }
         // Память одного вопроса следующий пишет заново, поэтому брошенный на полпути не мешает.
         let mut eyes = self.eyes.lock().unwrap_or_else(PoisonError::into_inner);
@@ -182,7 +184,7 @@ impl Job for Ask {
             decide,
         } = &mut *eyes;
         let mut computation = desk.gpu().computation()?;
-        Question::pointed(self.at, model.sizes.picture).ask(
+        Question::hinted(&self.hint, model.sizes.picture).ask(
             &mut computation,
             self.portion,
             (&model.decide, decide),
@@ -218,7 +220,7 @@ impl Job for Ask {
 }
 
 impl Answer {
-    fn read(&self, gpu: &Gpu) -> Result<Vec<Cutout>> {
+    fn read(&self, gpu: &Gpu, hint: Hint) -> Result<Vec<Cutout>> {
         let silhouettes = self.silhouettes.read(gpu, self.submission, PATIENCE)?;
         let qualities = self.qualities.read(gpu, self.submission, PATIENCE)?;
         let silhouettes: &[f32] = bytemuck::cast_slice(silhouettes);
@@ -226,12 +228,14 @@ impl Answer {
         let cutouts = silhouettes
             .chunks_exact(one)
             .zip(bytemuck::cast_slice::<_, f32>(qualities))
-            // Первый ответ сеть даёт на ясный вопрос, а точка им не бывает.
-            .skip(1)
-            .map(|(numbers, quality)| {
+            .zip((0..).map(Reading))
+            // Первый ответ сеть даёт на ясный вопрос, а одна точка им не бывает.
+            .skip(usize::from(hint.is_vague()))
+            .map(|((numbers, quality), reading)| {
                 Some(Cutout {
                     silhouette: Silhouette::read(self.side, numbers)?,
                     quality: *quality,
+                    reading,
                 })
             });
         let cutouts: Option<Vec<_>> = cutouts.collect();

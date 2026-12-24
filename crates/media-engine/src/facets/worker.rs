@@ -16,7 +16,7 @@ use crate::{
 use gpu::{Gpu, Texture};
 use neural::{
     Neural, NeuralError, Ticket, Urgency,
-    follow::StudiedPicture,
+    follow::{Hint, StudiedPicture},
     relief::{Relief, Surveyor},
 };
 use projection::{Point, Quad};
@@ -321,7 +321,10 @@ impl Worker<'_> {
         let at = shared(at, scene.aspect);
         let cutouts = match &frame.things {
             Some(things) => {
-                let ticket = things.ask(Urgency::Interactive, at.map(|share| share as f32));
+                let ticket = things.ask(
+                    Urgency::Interactive,
+                    Hint::point(at.map(|share| share as f32)),
+                );
                 self.awaited(&ticket, order)?
             }
             None => Vec::new(),

@@ -246,6 +246,11 @@ impl Network {
         self.portions[number]..end.copied().unwrap_or(self.operations.len())
     }
 
+    /// Можно ли читать эти числа снаружи: их буфер ни к кому не переходит.
+    pub(crate) fn is_answer(&self, tensor: TensorId) -> bool {
+        !self.plan.is_passed_on[self.tensors[tensor.0].storage]
+    }
+
     /// Рабочий буфер этих чисел и как они в нём лежат.
     pub(crate) fn storage(&self, tensor: TensorId) -> (usize, Storage) {
         let index = self.tensors[tensor.0].storage;
@@ -276,6 +281,8 @@ pub struct NetworkBuilder<'w> {
     states: Vec<Beginning>,
     operations: Vec<Operation>,
     portions: Vec<usize>,
+    /// Хранилища ответов, которые внутри сети кто-то ещё и читает.
+    answers: Vec<usize>,
 }
 
 impl<'w> NetworkBuilder<'w> {
@@ -290,6 +297,7 @@ impl<'w> NetworkBuilder<'w> {
             states: Vec::new(),
             operations: Vec::new(),
             portions: vec![0],
+            answers: Vec::new(),
         }
     }
 
@@ -338,6 +346,12 @@ impl<'w> NetworkBuilder<'w> {
 
     pub fn shape(&self, tensor: TensorId) -> Shape {
         self.tensors[tensor.0].shape
+    }
+
+    /// Эти числа — ответ сети: после прогона их прочтут снаружи, поэтому буфер останется за ними. Вызывать
+    /// нужно, только если их читает и сама сеть: числа, которые никто внутри не читает, и так остаются.
+    pub fn answer(&mut self, tensor: TensorId) {
+        self.answers.push(self.tensors[tensor.0].storage);
     }
 
     /// Хранить столько рядов прошлого прогона: операция будет заглядывать назад.
@@ -467,12 +481,14 @@ impl<'w> NetworkBuilder<'w> {
             .storages
             .iter()
             .zip(lives)
-            .map(|(storage, life)| Usage {
+            .enumerate()
+            .map(|(index, (storage, life))| Usage {
                 bytes: u64::from(storage.width) * u64::from(storage.history + self.steps) * 4,
                 life: life
                     .written
                     .zip(life.read)
                     .filter(|(written, read)| written < read && storage.history == 0)
+                    .filter(|_| !self.answers.contains(&index))
                     .map(|(written, _)| (written, life.touched)),
             })
             .collect();

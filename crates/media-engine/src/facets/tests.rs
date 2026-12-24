@@ -15,7 +15,7 @@ use crate::{
 use gpu::{Format, Purpose, Size};
 use neural::{
     Neural,
-    follow::{Cutout, Silhouette},
+    follow::{Cutout, Reading, Silhouette},
     relief::{Relief, Spot},
 };
 use std::{
@@ -113,6 +113,7 @@ fn cutout(rule: impl Fn(Point) -> bool) -> Cutout {
     Cutout {
         silhouette: Silhouette::read(SIDE, &numbers).unwrap(),
         quality: 0.9,
+        reading: Reading::from_number(1).unwrap(),
     }
 }
 
