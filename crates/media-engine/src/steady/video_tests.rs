@@ -43,42 +43,107 @@ pub(super) fn camera(frame: usize, pan: f64) -> Projection {
     Projection::between(&Quad(seen), &frame).unwrap()
 }
 
+/// Что снято и как испорчено.
+#[derive(Clone, Default)]
+pub(super) struct World {
+    /// Кто проходит перед камерой: места в кадре, как их пишут для `overlay`.
+    pub(super) walkers: Vec<String>,
+    /// Ширина и рост прохожего. `None` — человек у самой камеры.
+    pub(super) stature: Option<&'static str>,
+    /// Где на стене есть узор, условием `geq`. `None` — везде.
+    pub(super) bare: Option<String>,
+    /// Затвор открыт половину кадра.
+    pub(super) blurred: bool,
+    /// Что происходит с готовым кадром: темнота, шум, вспышки.
+    pub(super) finish: String,
+    /// Чем сжат ролик, словами FFmpeg. Пусто — без потерь.
+    pub(super) coder: &'static str,
+}
+
+/// Во сколько раз чаще снято то, что потом смажется.
+const SHUTTER: usize = 8;
+
 /// `over` — кто проходит перед камерой.
 pub(super) fn film(name: &str, pan: f64, over: &str) -> PathBuf {
+    let world = World {
+        walkers: vec![over.to_owned()],
+        ..World::default()
+    };
+    film_of(name, pan, &world)
+}
+
+pub(super) fn film_of(name: &str, pan: f64, world: &World) -> PathBuf {
     let [width, height] = PATTERN;
+    let pace = if world.blurred { SHUTTER } else { 1 };
+    // Смаз складывают из кадров вокруг середины выдержки, чтобы место кадра осталось тем же.
+    let late = if world.blurred { SHUTTER / 4 } else { 0 };
+    let now = format!("((on-1-{late})/{pace})");
     // Фильтр называет углы строками: сначала верхние, потом нижние.
     let places = [0, 1, 3, 2].into_iter().enumerate();
     let places: Vec<String> = places
         .flat_map(|(place, index)| {
+            let now = now.clone();
             [0, 1].map(|axis| {
                 let (speed, sway) = SWAYS[index][axis];
                 let along = if axis == 0 { pan } else { 0.0 };
                 format!(
-                    "{}{place}={}+{along}*(on-1)+{sway}*sin({speed}*(on-1))",
+                    "{}{place}={}+{along}*{now}+{sway}*sin({speed}*{now})",
                     ["x", "y"][axis],
                     SEEN.0[index][axis]
                 )
             })
         })
         .collect();
-    let noise = |size: &str, seed: u32| {
+    let noise = |size: &str, seed: usize| {
         format!(
-            "color=gray:s={size}:r=30:d=3,format=gray,noise=c0s=100:c0_seed={seed},\
-gblur=sigma=3,eq=contrast=5"
+            "color=gray:s={size}:r={}:d=3,format=gray,noise=c0s=100:c0_seed={seed},\
+gblur=sigma=3,eq=contrast=5",
+            30 * pace
         )
     };
-    let graph = format!(
-        "{},perspective={}:sense=source:eval=frame:interpolation=cubic,\
-scale=640:360:flags=area,format=gbrp[world];{},format=gbrp[walker];[world][walker]overlay={over}:\
-format=gbrp,scale=out_color_matrix=bt709,format=yuv420p",
+    let bare = world.bare.as_ref().map_or(String::new(), |bare| {
+        format!(",geq=lum='if({bare},lum(X,Y),128)'")
+    });
+    let shutter = if world.blurred {
+        let half = SHUTTER / 2;
+        format!(
+            ",tmix=frames={half},select='eq(mod(n,{SHUTTER}),{})',setpts=N/(30*TB)",
+            half - 1
+        )
+    } else {
+        String::new()
+    };
+    let mut graph = format!(
+        "{}{bare},perspective={}:sense=source:eval=frame:interpolation=cubic,\
+scale=640:360:flags=area,format=gbrp{shutter}[world0]",
         noise(&format!("{width}x{height}"), 3),
         places.join(":"),
-        noise("220x330", 8),
     );
+    for (number, over) in world.walkers.iter().enumerate() {
+        graph += &format!(
+            ";{}{},format=gbrp[walker{number}];[world{number}][walker{number}]overlay={over}:\
+format=gbrp[world{}]",
+            noise(world.stature.unwrap_or("220x330"), 8 + number),
+            if world.blurred { ",fps=30" } else { "" },
+            number + 1
+        );
+    }
+    let finish = match world.finish.as_str() {
+        "" => String::new(),
+        finish => format!("{finish},"),
+    };
+    graph += &format!(
+        ";[world{}]{finish}scale=out_color_matrix=bt709,format=yuv420p",
+        world.walkers.len()
+    );
+    let coder = match world.coder {
+        "" => "-c:v ffv1",
+        coder => coder,
+    };
     media(
         name,
         &format!(
-            "-filter_complex {graph} -t 3 -c:v ffv1 -g 1 \
+            "-filter_complex {graph} -t 3 {coder} -g 1 -r 30 \
 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"
         ),
     )
@@ -100,7 +165,7 @@ pub(super) fn moment(frame: usize) -> MediaTime {
 }
 
 /// Где на выправленном кадре стоят несколько точек узора, в пикселях картинки шириной 640.
-fn shown(steadied: &Steadied, pan: f64, frame: usize) -> Vec<[f64; 2]> {
+pub(super) fn shown(steadied: &Steadied, pan: f64, frame: usize) -> Vec<[f64; 2]> {
     let camera = camera(frame, pan);
     let points = [
         [400.0, 220.0],

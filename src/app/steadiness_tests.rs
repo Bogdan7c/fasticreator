@@ -62,6 +62,17 @@ fn a_clip_is_steadied_from_the_inspector_and_the_player_gets_the_answer() {
         .harness
         .get_by_label("Zoomed in 8% to hide the edges");
 
+    // Часть клипа тёмная: об этом говорится прямо, а остальное выправлено.
+    let dark = Steadied::shifted([0.05, 0.0], 1.08, None).with_unseen(0.222);
+    reply(&mut window, SteadyProgress::Ready(Arc::new(dark)));
+    let warning = "Nothing to hold on to in 22% of the clip, so the camera is guessed there.";
+    window.harness.get_by_label(warning);
+    window
+        .harness
+        .get_by_label("Zoomed in 8% to hide the edges");
+    reply(&mut window, ready(1.08, None));
+    assert!(window.harness.query_by_label(warning).is_none());
+
     window.click("Tripod");
     assert_eq!(
         steadiness(&window, clip).unwrap().mode(),

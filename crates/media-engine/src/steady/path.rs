@@ -156,6 +156,8 @@ pub(super) fn solve_with_edges(
             .collect(),
         zoom,
         hold_zoom,
+        unseen: poses.iter().filter(|pose| !pose.is_sure).count() as f64
+            / poses.len().max(1) as f64,
     }
 }
 

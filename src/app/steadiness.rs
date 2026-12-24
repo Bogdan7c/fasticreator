@@ -22,6 +22,7 @@ impl EditorApp {
             Some(SteadyProgress::Ready(steadied)) => SteadyView::Ready {
                 zoom: steadied.zoom() as f32,
                 holding: Holding::of(steadied.hold_zoom()),
+                unseen: (steadied.unseen() * 100.0).round() as f32,
             },
             Some(SteadyProgress::Failed(error)) => {
                 SteadyView::Failed(notices::steady_error_text(&error))

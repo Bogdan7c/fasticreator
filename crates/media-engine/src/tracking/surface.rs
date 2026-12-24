@@ -231,6 +231,20 @@ impl Surface {
     }
 }
 
+/// Как точки кадра переехали вместе с наклоном камеры. Обычное движение его не знает, и края
+/// неподвижного фона с ним расходятся. `motion` — это движение, `size` — стороны кадра. `None` —
+/// точек мало или наклон по ним не сложился.
+pub(crate) fn lean_of_camera(
+    pairs: &[Pair],
+    motion: &Motion,
+    size: [f64; 2],
+    tolerance: f64,
+) -> Option<Projection> {
+    let [width, height] = size;
+    let frame = Quad([[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]]);
+    fit(pairs, &motion.projection(), &frame, tolerance).map(|fit| fit.plane)
+}
+
 struct Fit {
     plane: Projection,
     agreed: usize,

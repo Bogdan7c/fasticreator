@@ -10,6 +10,8 @@ struct Params {
     base: vec2u,
     // С какого размера начинать.
     coarsest: u32,
+    // И каким кончить: мельче узор уже тонет в зерне.
+    finest: u32,
     // Ожидаемое движение предмета вместе с наклоном к камере: место, умноженное на глубину, и
     // сама глубина. Четвёртое число строки пустое.
     across: vec4f,
@@ -71,7 +73,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var likeness = 0.0;
     // Узор окна: наклон яркости и сама яркость.
     var pattern: array<vec3f, POINTS>;
-    for (var passed = 0u; passed <= params.coarsest; passed++) {
+    for (var passed = 0u; passed <= params.coarsest - params.finest; passed++) {
         let number = params.coarsest - passed;
         let level = level_of(params.base, number);
         let scale = 1.0 / f32(1u << number);
@@ -131,6 +133,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         }
         at = place / scale;
     }
-    let inside = all(at >= vec2f(EDGE)) && all(at <= vec2f(params.base) - f32(EDGE));
+    let edge = f32(u32(EDGE) << params.finest);
+    let inside = all(at >= vec2f(edge)) && all(at <= vec2f(params.base) - edge);
     found[id.x] = vec4f(at, likeness, select(0.0, 1.0, inside));
 }

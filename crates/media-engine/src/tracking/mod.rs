@@ -19,7 +19,7 @@ mod guide_tests;
 pub(crate) mod motion;
 #[cfg(test)]
 pub(crate) mod steady_tests;
-mod surface;
+pub(crate) mod surface;
 #[cfg(test)]
 mod surface_video_tests;
 #[cfg(test)]

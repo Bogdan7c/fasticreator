@@ -329,7 +329,19 @@ fn show_state(
             return note(ui, format!("Studying the camera… {percent:.0}%"));
         }
         SteadyView::Failed(reason) => return note(ui, reason.clone()),
-        SteadyView::Ready { zoom, holding } => {
+        SteadyView::Ready {
+            zoom,
+            holding,
+            unseen,
+        } => {
+            if *unseen >= 1.0 {
+                note(
+                    ui,
+                    format!(
+                        "Nothing to hold on to in {unseen:.0}% of the clip, so the camera is guessed there."
+                    ),
+                );
+            }
             if *holding == Holding::Held {
                 let percent = (zoom - 1.0) * 100.0;
                 return note(ui, format!("Zoomed in {percent:.0}% to hide the edges"));

@@ -3,7 +3,7 @@ use super::{
     Trust,
     eye::{Area, Eye, Found, GRID, Memory, Pyramid, Reach},
     guide::{Confidence, Guide, Opinion, Shape},
-    motion::{Motion, Pair, agree},
+    motion::{Motion, Pair, Whose, agree},
     surface::{Flat, Surface},
 };
 use crate::error::{EngineError, Result};
@@ -459,7 +459,7 @@ impl Follower {
         let (pairs, numbers, looked_for) = look.recognized(&found);
         // На крупном предмете перспектива сильнее раздвигает точки.
         let tolerance = (1.0 + side * 0.006).min(5.0);
-        let Some(agreement) = agree(&pairs, &expected, tolerance) else {
+        let Some(agreement) = agree(&pairs, &expected, tolerance, Whose::Object) else {
             return Ok(None);
         };
         let motion = look.motion.then(&agreement.motion);

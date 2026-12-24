@@ -11,6 +11,21 @@ pub(crate) const GRID: usize = 20;
 const POINTS: usize = GRID * GRID;
 /// Ближе к краю кадра окно вокруг точки уже не помещается.
 const EDGE: u32 = 5;
+/// Слабее этого узор чистой картинки неотличим от следов сжатия.
+const FAINTEST: f32 = 0.0002;
+/// А этого — от округления яркости, как мелко ни смотри.
+const FAINTEST_OF_ALL: f32 = 0.000_01;
+/// Какой узор рисует одно зерно на картинке каждого размера, в квадратах измеренного размаха: сильнее
+/// бывает в одном окне из тысячи. На мелких картинках соседние точки зерна похожи друг на друга,
+/// поэтому числа растут. Это свойство весов уменьшения, а не вкус. Редкие ложные точки поиску не
+/// мешают: вместе они не едут.
+const DRAWN_BY_GRAIN: [f32; 4] = [45.0, 125.0, 175.0, 180.0];
+/// Точнее этого, в пикселях той картинки, на которой смотрят, место не узнать и без зерна.
+const FINEST_PLACE: f64 = 0.1;
+/// Зерно любого файла не слабее округления яркости до восьми бит.
+const ROUNDING: f32 = 0.0012;
+/// Меньше точек — узор есть не везде.
+const SPARSE: usize = POINTS / 4;
 /// Размеров картинки, от полного до уменьшенного в 32 раза.
 const LEVELS: u32 = 6;
 /// Предмет на самой мелкой картинке не должен стать меньше этого: окно накрыло бы один фон.
@@ -21,6 +36,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct Shaders {
     luma: ComputePipeline,
     shrink: ComputePipeline,
+    grain: ComputePipeline,
     pick: ComputePipeline,
     follow: ComputePipeline,
 }
@@ -39,6 +55,7 @@ impl Shaders {
         Ok(Self {
             luma: build("tracking/luma", include_str!("shaders/luma.wgsl"))?,
             shrink: build("tracking/shrink", include_str!("shaders/shrink.wgsl"))?,
+            grain: build("tracking/grain", include_str!("shaders/grain.wgsl"))?,
             pick: build("tracking/pick", include_str!("shaders/pick.wgsl"))?,
             follow: build("tracking/follow", include_str!("shaders/follow.wgsl"))?,
         })
@@ -139,6 +156,95 @@ pub(crate) struct Memory {
     points: Buffer,
     /// Места приметных точек. `None` — в клетке нет ничего приметного.
     pub(crate) places: Vec<Option<[f64; 2]>>,
+    sight: Sight,
+}
+
+/// На картинке какого размера узор виднее всего.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Sight {
+    /// Ноль — полный размер, каждый следующий вдвое меньше.
+    level: u32,
+    /// Слабее этого узор неотличим от зерна.
+    faintest: f32,
+    /// Размах зерна на этой картинке.
+    grain: f32,
+    /// Одно и то же место из-за зерна каждый раз выглядит немного иначе, и это прощают.
+    pub(crate) forgives_grain: bool,
+}
+
+impl Sight {
+    /// Чистая картинка: смотрят в полном размере.
+    const CLEAR: Self = Self {
+        level: 0,
+        faintest: FAINTEST,
+        grain: 0.0,
+        forgives_grain: false,
+    };
+}
+
+impl Memory {
+    pub(crate) const fn sight(&self) -> Sight {
+        self.sight
+    }
+}
+
+/// Приметные точки кадра на картинке одного размера.
+struct Picked {
+    points: Buffer,
+    places: Vec<Option<[f64; 2]>>,
+    /// Насколько силён узор каждой точки. Ноль — точки нет.
+    strengths: Vec<f32>,
+    sight: Sight,
+}
+
+impl Picked {
+    fn count(&self) -> usize {
+        self.places.iter().flatten().count()
+    }
+
+    /// Насколько точно все точки вместе скажут, куда сдвинулся кадр. На мелкой картинке зерно слабее
+    /// и точек больше, но каждая грубее; побеждает размер, где выигрыш больше потери.
+    fn sharpness(&self) -> f64 {
+        let grain = f64::from(self.sight.grain.max(ROUNDING));
+        let pixel = f64::from(1u32 << self.sight.level);
+        let found = self.strengths.iter().filter(|strength| **strength > 0.0);
+        found
+            .map(|strength| {
+                let blur = grain * grain / f64::from(*strength) + FINEST_PLACE * FINEST_PLACE;
+                1.0 / (blur * pixel * pixel)
+            })
+            .sum()
+    }
+
+    /// Прямоугольник вокруг найденных точек с запасом в клетку. `None` — точек нет.
+    fn area_of_places(&self, size: [f64; 2]) -> Option<Area> {
+        let mut places = self.places.iter().flatten();
+        let first = *places.next()?;
+        let (low, high) = places.fold((first, first), |(low, high), place| {
+            (
+                [0, 1].map(|axis| low[axis].min(place[axis])),
+                [0, 1].map(|axis| high[axis].max(place[axis])),
+            )
+        });
+        let spare = size.map(|side| side / GRID as f64);
+        let edge = |axis: usize, place: f64| place.clamp(0.0, size[axis]);
+        let low = [0, 1].map(|axis| edge(axis, low[axis] - spare[axis]));
+        let high = [0, 1].map(|axis| edge(axis, high[axis] + spare[axis]));
+        Some(Area {
+            center: [0, 1].map(|axis| f64::midpoint(low[axis], high[axis])),
+            across: [(high[0] - low[0]) / 2.0, 0.0],
+            down: [0.0, (high[1] - low[1]) / 2.0],
+        })
+    }
+
+    fn into_memory(self, pyramid: Pyramid) -> Memory {
+        Memory {
+            pyramid,
+            points: self.points,
+            places: self.places,
+            sight: self.sight,
+        }
+    }
 }
 
 /// Где нашлась точка.
@@ -210,6 +316,109 @@ impl Eye {
 
     /// Запоминает вид предмета: выбирает на нём приметные точки.
     pub(crate) fn memorize(&self, pyramid: Pyramid, area: &Area, reach: Reach) -> Result<Memory> {
+        let picked = self.pick(&pyramid, area, reach, Sight::CLEAR)?;
+        Ok(picked.into_memory(pyramid))
+    }
+
+    /// Смотрит на тот же запомненный кадр терпимее: сначала прощает зерно, потом берёт картинку всё
+    /// мельче, где оно слабее. Точность при этом падает, поэтому просят об этом, только когда кадр
+    /// иначе не узнать. `false` — терпимее некуда.
+    pub(crate) fn look_past_grain(
+        &self,
+        memory: &mut Memory,
+        area: &Area,
+        reach: Reach,
+    ) -> Result<bool> {
+        let finest = if memory.sight.forgives_grain {
+            memory.sight.level as usize + 1
+        } else {
+            0
+        };
+        let Some(picked) = self.pick_in_grain(&memory.pyramid, area, reach, finest)? else {
+            return Ok(false);
+        };
+        memory.points = picked.points;
+        memory.places = picked.places;
+        memory.sight = picked.sight;
+        Ok(true)
+    }
+
+    /// Приметные точки там, где место кадра видно точнее всего. Размеры крупнее `finest` не смотрят.
+    /// `None` — таких мелких картинок нет.
+    fn pick_in_grain(
+        &self,
+        pyramid: &Pyramid,
+        area: &Area,
+        reach: Reach,
+        finest: usize,
+    ) -> Result<Option<Picked>> {
+        let best = self.sharpest(pyramid, area, reach, finest)?;
+        // Узор занимает одно место, а вокруг пусто: сетку стягивают к нему, и точек становится
+        // больше.
+        if let Some(sparse) = best.as_ref().filter(|best| best.count() < SPARSE)
+            && let Some(narrow) = sparse.area_of_places(self.size())
+        {
+            let closer = self.pick(pyramid, &narrow, reach, sparse.sight)?;
+            if closer.count() > sparse.count() {
+                return Ok(Some(closer));
+            }
+        }
+        Ok(best)
+    }
+
+    /// Точки на картинке того размера, который точнее скажет, куда сдвинулся кадр.
+    fn sharpest(
+        &self,
+        pyramid: &Pyramid,
+        area: &Area,
+        reach: Reach,
+        finest: usize,
+    ) -> Result<Option<Picked>> {
+        let mut best: Option<Picked> = None;
+        for (level, drawn) in (0..).zip(DRAWN_BY_GRAIN).skip(finest) {
+            let grain = self.grain(pyramid, level)?;
+            let sight = Sight {
+                level,
+                faintest: (drawn * grain * grain).max(FAINTEST_OF_ALL),
+                grain,
+                forgives_grain: true,
+            };
+            let picked = self.pick(pyramid, area, reach, sight)?;
+            let is_better = best
+                .as_ref()
+                .is_none_or(|best| picked.sharpness() > best.sharpness());
+            if is_better {
+                best = Some(picked);
+            }
+        }
+        Ok(best)
+    }
+
+    /// Размах зерна на картинке этого размера. Берут самую спокойную четверть кадра: в остальной
+    /// за зерно сошёл бы мелкий узор.
+    fn grain(&self, pyramid: &Pyramid, level: u32) -> Result<f32> {
+        let cells = self
+            .gpu
+            .create_storage(Purpose::Table, POINTS as u64 * 16)?;
+        let mut parameters = words(&self.size);
+        parameters.extend(words(&[level, 0]));
+        let groups = (GRID as u32).div_ceil(4);
+        let answer = self.answer(
+            &Dispatch {
+                pipeline: &self.shaders.grain,
+                textures: &[],
+                buffers: &[&pyramid.0, &cells],
+                parameters: &parameters,
+                groups: [groups, groups, 1],
+            },
+            &cells,
+        )?;
+        let mut sizes: Vec<f32> = answer.into_iter().map(|[size, ..]| size).collect();
+        sizes.sort_by(f32::total_cmp);
+        Ok(sizes.get(sizes.len() / 4).copied().unwrap_or_default())
+    }
+
+    fn pick(&self, pyramid: &Pyramid, area: &Area, reach: Reach, sight: Sight) -> Result<Picked> {
         let points = self
             .gpu
             .create_storage(Purpose::Table, POINTS as u64 * 16)?;
@@ -217,7 +426,11 @@ impl Eye {
         for pair in [area.center, area.across, area.down] {
             parameters.extend(numbers(pair));
         }
-        parameters.extend(numbers([f64::from(reach.farthest()), 0.0]));
+        parameters.extend(numbers([
+            f64::from(reach.farthest()),
+            f64::from(sight.faintest),
+        ]));
+        parameters.extend(words(&[sight.level, 0]));
         let groups = (GRID as u32).div_ceil(4);
         let bytes = self.answer(
             &Dispatch {
@@ -229,14 +442,16 @@ impl Eye {
             },
             &points,
         )?;
+        let strengths = bytes.iter().map(|[_, _, score, _]| *score).collect();
         let places = bytes
             .into_iter()
             .map(|[x, y, score, _]| (score > 0.0).then_some([f64::from(x), f64::from(y)]))
             .collect();
-        Ok(Memory {
-            pyramid,
+        Ok(Picked {
+            strengths,
             points,
             places,
+            sight,
         })
     }
 
@@ -255,7 +470,8 @@ impl Eye {
             .gpu
             .create_storage(Purpose::Table, POINTS as u64 * 16)?;
         let mut parameters = words(&self.size);
-        parameters.extend(words(&[coarsest_level(side), 0]));
+        let finest = memory.sight.level;
+        parameters.extend(words(&[coarsest_level(side).max(finest), finest]));
         for [x, y, whole] in expected.rows() {
             parameters.extend(numbers([x, y]));
             parameters.extend(numbers([whole, 0.0]));

@@ -34,7 +34,7 @@ use std::{
 };
 
 /// Растёт, когда тот же файл должен дать другие края.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const PART: MediaTime = MediaTime::from_ticks(10 * TICKS_PER_SECOND);
 /// Дальше этого, в секундах, соседей не ищем: предметы успевают разойтись.
 const FARTHEST: f64 = 1.2;

@@ -173,29 +173,30 @@ impl Motion {
         })
     }
 
-    /// Движение с наименьшей суммой квадратов промахов.
-    fn nearest(pairs: impl Iterator<Item = Pair> + Clone) -> Option<Self> {
-        let count = pairs.clone().count() as f64;
-        if count < 2.0 {
+    /// Движение с наименьшей суммой квадратов промахов. У каждой точки свой вес.
+    fn nearest(pairs: impl Iterator<Item = (Pair, f64)> + Clone) -> Option<Self> {
+        let whole: f64 = pairs.clone().map(|(_, weight)| weight).sum();
+        if pairs.clone().count() < 2 || whole <= 0.0 {
             return None;
         }
         let middle = |pick: fn(&Pair) -> [f64; 2]| {
-            let sum = pairs.clone().fold([0.0; 2], |sum, pair| {
+            let sum = pairs.clone().fold([0.0; 2], |sum, (pair, weight)| {
                 let point = pick(&pair);
-                [sum[0] + point[0], sum[1] + point[1]]
+                [sum[0] + point[0] * weight, sum[1] + point[1] * weight]
             });
-            sum.map(|part| part / count)
+            sum.map(|part| part / whole)
         };
         let (from, to) = (middle(|pair| pair.before), middle(|pair| pair.after));
         let (mut along, mut across, mut length) = (0.0, 0.0, 0.0);
-        for pair in pairs {
+        for (pair, weight) in pairs {
             let [x, y] = apart(from, pair.before);
             let [u, v] = apart(to, pair.after);
-            along += x * u + y * v;
-            across += x * v - y * u;
-            length += x * x + y * y;
+            along += (x * u + y * v) * weight;
+            across += (x * v - y * u) * weight;
+            length += (x * x + y * y) * weight;
         }
-        if length < 1.0 {
+        // Все точки слились в одну: поворот по ним не узнать.
+        if length / whole < 1e-3 {
             return None;
         }
         let turned = Self {
@@ -220,10 +221,78 @@ fn apart(from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
     [to[0] - from[0], to[1] - from[1]]
 }
 
+/// Чьё движение ищут.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Whose<'a> {
+    /// Предмета: он занимает почти всю область, где ищут точки.
+    Object,
+    /// Самой камеры. Прохожих перед ней может быть больше, чем фона, но прохожий занимает одно
+    /// место, а фон виден по всему кадру.
+    Camera {
+        /// Насколько верить каждой точке: те, что раньше ехали сами по себе, весят меньше.
+        trust: &'a [f64],
+        /// Стороны кадра.
+        size: [f64; 2],
+    },
+}
+
+/// Меньше этой доли кадра точки занимать не могут: стена с одной картиной — тоже фон.
+const LEAST_BREADTH: f64 = 0.15;
+
+impl Whose<'_> {
+    fn trust(self, number: usize) -> f64 {
+        match self {
+            Self::Object => 1.0,
+            Self::Camera { trust, .. } => trust.get(number).copied().unwrap_or(1.0),
+        }
+    }
+
+    /// Насколько широко по кадру разошлись согласные точки: единица — ровно по всему.
+    fn breadth(self, spread: &Spread) -> f64 {
+        let Self::Camera { size, .. } = self else {
+            return 1.0;
+        };
+        // У точек, рассыпанных по отрезку ровно, разброс — двенадцатая часть квадрата длины.
+        let share = |axis: usize| (spread.of(axis) * 12.0).sqrt() / size[axis];
+        (share(0) * share(1)).sqrt().clamp(LEAST_BREADTH, 1.0)
+    }
+}
+
+/// Разброс точек, у каждой из которых свой вес.
+#[derive(Default)]
+struct Spread {
+    whole: f64,
+    sum: [f64; 2],
+    square: [f64; 2],
+}
+
+impl Spread {
+    fn add(&mut self, point: [f64; 2], weight: f64) {
+        self.whole += weight;
+        for (axis, place) in point.into_iter().enumerate() {
+            self.sum[axis] += place * weight;
+            self.square[axis] += place * place * weight;
+        }
+    }
+
+    fn of(&self, axis: usize) -> f64 {
+        if self.whole <= 0.0 {
+            return 0.0;
+        }
+        let middle = self.sum[axis] / self.whole;
+        (self.square[axis] / self.whole - middle * middle).max(0.0)
+    }
+}
+
 /// Находит движение, с которым согласно больше всего точек: остальные — фон, блики и ошибки.
 /// `tolerance` — на сколько пикселей согласная точка вправе промахнуться. Ответ для одних и тех же
 /// точек всегда один и тот же, иначе повторный трекинг давал бы другой путь.
-pub(crate) fn agree(pairs: &[Pair], expected: &Motion, tolerance: f64) -> Option<Agreement> {
+pub(crate) fn agree(
+    pairs: &[Pair],
+    expected: &Motion,
+    tolerance: f64,
+    whose: Whose<'_>,
+) -> Option<Agreement> {
     if pairs.len() < LEAST_POINTS {
         return None;
     }
@@ -234,12 +303,16 @@ pub(crate) fn agree(pairs: &[Pair], expected: &Motion, tolerance: f64) -> Option
         Motion::through(&pairs[first], &pairs[second])
     });
     // Меру берём мягкой: внутри допуска близкая точка весит больше дальней.
+    let weight = |motion: &Motion, number: usize| -> f64 {
+        let share = motion.miss(&pairs[number]) / tolerance;
+        (1.0 - share * share).max(0.0) * whose.trust(number)
+    };
     let support = |motion: &Motion| -> f64 {
-        let shares = pairs.iter().map(|pair| {
-            let share = motion.miss(pair) / tolerance;
-            (1.0 - share * share).max(0.0)
-        });
-        shares.sum()
+        let mut spread = Spread::default();
+        for (number, pair) in pairs.iter().enumerate() {
+            spread.add(pair.after, weight(motion, number));
+        }
+        spread.whole * whose.breadth(&spread)
     };
     let mut best = (support(expected), *expected);
     for guess in guesses {
@@ -261,7 +334,15 @@ pub(crate) fn agree(pairs: &[Pair], expected: &Motion, tolerance: f64) -> Option
         if agreed.len() < LEAST_POINTS {
             return None;
         }
-        motion = Motion::nearest(agreed.iter().map(|number| pairs[*number]))?;
+        let near = agreed.iter().map(|number| {
+            let share = match whose {
+                Whose::Object => 1.0,
+                // Медленный прохожий ещё в допуске, но чем он дальше, тем меньше тянет за собой.
+                Whose::Camera { .. } => weight(&motion, *number).powi(2),
+            };
+            (pairs[*number], share)
+        });
+        motion = Motion::nearest(near)?;
         agreed = agreed_with(&motion);
     }
     (agreed.len() >= LEAST_POINTS).then_some(Agreement { motion, agreed })
@@ -331,12 +412,12 @@ mod tests {
                 }
             })
             .collect();
-        let found = agree(&pairs, &Motion::STILL, 1.5).unwrap();
+        let found = agree(&pairs, &Motion::STILL, 1.5, Whose::Object).unwrap();
         assert!((found.motion.scale() - 1.05).abs() < 1e-3);
         assert!((found.motion.rotation_degrees() - 4.0).abs() < 0.05);
         assert!((58..=66).contains(&found.agreed.len()), "{found:?}");
         assert_eq!(
-            agree(&pairs, &Motion::STILL, 1.5).unwrap(),
+            agree(&pairs, &Motion::STILL, 1.5, Whose::Object).unwrap(),
             found,
             "повтор даёт то же"
         );
@@ -351,7 +432,7 @@ mod tests {
                 after: point,
             })
             .collect();
-        assert_eq!(agree(&pairs, &Motion::STILL, 1.5), None);
+        assert_eq!(agree(&pairs, &Motion::STILL, 1.5, Whose::Object), None);
         // Точек много, но каждая сама по себе.
         let mut dice = Dice(5);
         let scattered: Vec<Pair> = cloud(40)
@@ -361,7 +442,7 @@ mod tests {
                 after: [dice.below(900) as f64, dice.below(900) as f64],
             })
             .collect();
-        let found = agree(&scattered, &Motion::STILL, 1.5);
+        let found = agree(&scattered, &Motion::STILL, 1.5, Whose::Object);
         assert!(found.is_none_or(|found| found.agreed.len() < 9));
     }
 }

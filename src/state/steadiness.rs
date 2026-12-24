@@ -13,6 +13,8 @@ pub enum SteadyView {
         zoom: f32,
         /// Стоит ли кадр, если об этом просили.
         holding: Holding,
+        /// На скольких процентах клипа держаться не за что.
+        unseen: f32,
     },
     Failed(String),
 }

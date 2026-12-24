@@ -16,6 +16,8 @@
 //! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
 mod edges;
 mod grid;
+#[cfg(test)]
+mod hard_tests;
 mod path;
 mod reach;
 mod record;
@@ -118,6 +120,7 @@ pub struct Steadied {
     frames: Vec<SteadyFrame>,
     zoom: f64,
     hold_zoom: Option<f64>,
+    unseen: f64,
 }
 
 impl Steadied {
@@ -135,7 +138,16 @@ impl Steadied {
             frames: vec![frame],
             zoom,
             hold_zoom,
+            unseen: 0.0,
         }
+    }
+
+    /// Тот же ответ, но на такой доле кадров держаться было не за что.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub const fn with_unseen(mut self, share: f64) -> Self {
+        self.unseen = share;
+        self
     }
 
     /// Во сколько раз приближена картинка, чтобы не было видно краёв.
@@ -155,6 +167,12 @@ impl Steadied {
     /// `None` — вышло то, о чём просили. Очень большое — не поможет никакое.
     pub const fn hold_zoom(&self) -> Option<f64> {
         self.hold_zoom
+    }
+
+    /// На какой доле кадров держаться было не за что: темнота, голая стена, сильный смаз. Путь камеры
+    /// там угадан по соседним кадрам.
+    pub const fn unseen(&self) -> f64 {
+        self.unseen
     }
 
     const fn is_empty(&self) -> bool {

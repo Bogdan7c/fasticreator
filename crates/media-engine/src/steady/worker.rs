@@ -483,7 +483,8 @@ pub(super) fn measure(
         watcher.see(frame.from, &frame.picture)
     })?;
     let poses = watcher.finish()?;
-    if poses.is_empty() {
+    // Ни одного кадра, на котором было бы за что зацепиться.
+    if !poses.iter().any(|pose| pose.is_sure) {
         return Err(EngineError::NothingToTrack);
     }
     Ok(Record {
