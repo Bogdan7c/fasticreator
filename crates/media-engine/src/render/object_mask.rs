@@ -239,7 +239,19 @@ impl ObjectCache {
                 });
             }
         }
-        Ok(mixed.map(|(image, _)| image))
+        if let Some((image, _)) = mixed {
+            return Ok(Some(image));
+        }
+        // Правка ещё считается. Без прежней маски клип мигнул бы целиком.
+        let moment = heaviest(moments);
+        for cutout in object.takes.stand_ins(moment) {
+            if let Some(known) = self.known(&cutout)?
+                && let Some((image, _)) = known.picture(passes, graph, moment, object.quiet)?
+            {
+                return Ok(Some(image));
+            }
+        }
+        Ok(None)
     }
 
     /// `None` — исходника нет, и вырезать не из чего.

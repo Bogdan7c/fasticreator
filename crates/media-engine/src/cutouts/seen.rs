@@ -50,26 +50,36 @@ fn seen(
     moment: MediaTime,
     choose: impl Fn(Films) -> Option<std::path::PathBuf>,
 ) -> Option<SeenShape> {
+    let frame = |cutout: &Cutout| {
+        let path = Films::of(cutout).ok().and_then(&choose)?;
+        let film = OpenFilm::open(&path)?;
+        film.seen_at(moment).zip(film.cover_at(moment))
+    };
     let mut shown = None;
     let mut sum = vec![0.0_f32; (SIDE * SIDE) as usize];
     let mut whole = 0.0;
-    for (cutout, share) in takes.at(moment) {
-        let film = Films::of(cutout).ok().and_then(&choose);
-        let film = film.as_deref().and_then(OpenFilm::open);
-        // Пока один из двух показов считается, виден другой: так же поступает и рендер.
-        let found = film.and_then(|film| film.seen_at(moment).zip(film.cover_at(moment)));
-        let Some((seen, cover)) = found else {
-            continue;
-        };
+    let mut add = |(seen, cover): (MediaRange, Cover), share: f32| {
         shown = Some(seen);
         whole += share;
         for (sum, own) in sum.iter_mut().zip(shrunk(&cover)) {
             *sum += share * own;
         }
+    };
+    // Пока один из двух показов считается, виден другой: так же поступает и рендер.
+    for (cutout, share) in takes.at(moment) {
+        if let Some(found) = frame(cutout) {
+            add(found, share);
+        }
     }
-    let shown = shown.filter(|_| whole > 0.0)?;
+    if whole <= 0.0 {
+        // Не готов ни один: на экране стоит то, что было до правки.
+        let stand_ins = takes.stand_ins(moment);
+        let found = stand_ins.iter().find_map(|cutout| frame(cutout))?;
+        (shown, whole) = (Some(found.0), 1.0);
+        sum = shrunk(&found.1);
+    }
     Some(SeenShape {
-        seen: shown,
+        seen: shown?,
         side: SIDE,
         shares: sum.iter().map(|sum| (sum / whole).round() as u8).collect(),
     })

@@ -46,23 +46,17 @@ impl Footage {
     /// Заказ на вырезанный предмет: показ человека и все правки, каждая на своём кадре. `None` — подсказка из файла
     /// проекта испорчена: предмета она не называет.
     pub(super) fn takes(&self, object: &MaskObject) -> Option<Takes> {
-        let shown = Start::Hint(hint_of(object)?);
-        let mut takes: Vec<_> = object
-            .fixes
-            .iter()
-            .map(|fix| {
-                self.take(
-                    object.edge,
-                    fix.at,
-                    Start::Fixed(Arc::new(fixed_shape(fix))),
-                )
-            })
+        let take = |at, start| Arc::new(self.take(object.edge, at, start));
+        let shown = take(object.shown_at, Start::Hint(hint_of(object)?));
+        let fixes = object.fixes.iter();
+        let mut takes: Vec<_> = fixes
+            .map(|fix| take(fix.at, Start::Fixed(Arc::new(fixed_shape(fix)))))
             .collect();
         // Кадр показа поправили — значит, правда теперь в правке.
         if !object.is_shown_frame_fixed() {
-            takes.push(self.take(object.edge, object.shown_at, shown));
+            takes.push(shown.clone());
         }
-        Takes::new(takes.into_iter().map(Arc::new).collect())
+        Some(Takes::new(takes)?.picked_as(shown))
     }
 
     fn take(&self, edge: ObjectEdge, at: Time, start: Start) -> Cutout {

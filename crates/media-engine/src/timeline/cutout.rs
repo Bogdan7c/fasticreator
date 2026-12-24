@@ -127,17 +127,58 @@ pub struct Cutout {
 /// ведут в обе стороны до соседних, а между двумя форма плавно переходит от одного к другому. Поэтому правка не
 /// трогает ничего за соседними показами. Копия дешёвая.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Takes(Arc<[Arc<Cutout>]>);
+pub struct Takes {
+    /// По порядку времени файла.
+    takes: Arc<[Arc<Cutout>]>,
+    /// Предмет, каким его выбрали до всех правок. Его маска бывает готова раньше остальных.
+    first: Option<Arc<Cutout>>,
+}
 
 impl Takes {
     /// `None` — показов нет.
     pub fn new(mut takes: Vec<Arc<Cutout>>) -> Option<Self> {
         takes.sort_by_key(|take| take.at);
-        (!takes.is_empty()).then(|| Self(takes.into()))
+        (!takes.is_empty()).then(|| Self {
+            takes: takes.into(),
+            first: None,
+        })
+    }
+
+    /// Тот же предмет вместе с тем, каким он был до правок.
+    pub fn picked_as(self, first: Arc<Cutout>) -> Self {
+        Self {
+            first: Some(first),
+            ..self
+        }
+    }
+
+    /// Чем заменить показ, пока он считается: он же без последних мазков, соседний показ или предмет до всех правок.
+    /// Человек только что видел именно это. Самый похожий первый.
+    pub(crate) fn stand_ins(&self, moment: MediaTime) -> Vec<Arc<Cutout>> {
+        let mut stand_ins = Vec::new();
+        if let Some(main) = self.main_at(moment)
+            && let Start::Fixed(fixed) = &main.start
+        {
+            for count in (1..fixed.marks.len()).rev() {
+                let before = FixedShape {
+                    marks: fixed.marks[..count].to_vec(),
+                    ..FixedShape::clone(fixed)
+                };
+                stand_ins.push(Arc::new(Cutout {
+                    start: Start::Fixed(Arc::new(before)),
+                    ..Cutout::clone(main)
+                }));
+            }
+        }
+        stand_ins.extend(self.first.clone());
+        let mut others: Vec<_> = self.takes.iter().collect();
+        others.sort_by_key(|take| (take.at.ticks() - moment.ticks()).abs());
+        stand_ins.extend(others.into_iter().cloned());
+        stand_ins
     }
 
     pub fn all(&self) -> &[Arc<Cutout>] {
-        &self.0
+        &self.takes
     }
 
     /// Показ, который в этот момент файла виден лучше всех.
@@ -153,9 +194,12 @@ impl Takes {
 
     /// Какие показы видны в этот момент файла и с какой долей. Их один или два, вместе — единица.
     pub(crate) fn at(&self, moment: MediaTime) -> impl Iterator<Item = (&Arc<Cutout>, f32)> {
-        let after = self.0.partition_point(|take| take.at <= moment);
+        let after = self.takes.partition_point(|take| take.at <= moment);
         let (before, after) = (after.checked_sub(1), after);
-        let (first, second) = match (before.map(|place| &self.0[place]), self.0.get(after)) {
+        let (first, second) = match (
+            before.map(|place| &self.takes[place]),
+            self.takes.get(after),
+        ) {
             (Some(before), Some(after)) => {
                 let whole = after.at.saturating_sub(before.at).ticks() as f64;
                 let share = moment.saturating_sub(before.at).ticks() as f64 / whole;
@@ -178,14 +222,17 @@ impl Takes {
         span: MediaRange,
         spare: MediaTime,
     ) -> impl Iterator<Item = (Arc<Cutout>, MediaRange)> {
-        let limit = |place: Option<usize>| place.and_then(|place| self.0.get(place));
-        self.0.iter().enumerate().filter_map(move |(place, take)| {
-            let start = limit(place.checked_sub(1)).map(|it| it.at.saturating_sub(spare));
-            let end = limit(Some(place + 1)).map(|it| it.at.saturating_add(spare));
-            let start = start.map_or(span.start, |start| start.max(span.start));
-            let end = end.map_or(span.end, |end| end.min(span.end));
-            (start < end).then(|| (take.clone(), MediaRange::new(start, end)))
-        })
+        let limit = |place: Option<usize>| place.and_then(|place| self.takes.get(place));
+        self.takes
+            .iter()
+            .enumerate()
+            .filter_map(move |(place, take)| {
+                let start = limit(place.checked_sub(1)).map(|it| it.at.saturating_sub(spare));
+                let end = limit(Some(place + 1)).map(|it| it.at.saturating_add(spare));
+                let start = start.map_or(span.start, |start| start.max(span.start));
+                let end = end.map_or(span.end, |end| end.min(span.end));
+                (start < end).then(|| (take.clone(), MediaRange::new(start, end)))
+            })
     }
 }
 

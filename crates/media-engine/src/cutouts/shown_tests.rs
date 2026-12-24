@@ -726,6 +726,53 @@ fn the_color_of_the_ground_leaves_the_clip_before_its_effects() {
     assert!(clean[1] < dirty[1] && clean[0] > dirty[0] + 40, "{clean:?}");
 }
 
+/// Пока правка считается, видно то же, что и до неё, а не весь клип.
+#[test]
+fn the_mask_before_the_last_stroke_stays_until_the_new_one_is_ready() {
+    let shelf = Shelf::new("stand-in");
+    let picked = cutout(&shelf, solid("FFFFFF"));
+    let mark = Mark {
+        does: Does::Add,
+        figure: Figure::Stroke { reach: 0.1 },
+        points: vec![[0.5; 2]],
+    };
+    let fixed = |count: usize| {
+        let shape = FixedShape {
+            side: 4,
+            shares: vec![0; 16],
+            marks: vec![mark.clone(); count],
+        };
+        Arc::new(Cutout {
+            start: Start::Fixed(Arc::new(shape)),
+            ..Cutout::clone(&picked)
+        })
+    };
+    let mut renderer = renderer();
+    let mut sides = |takes: &Takes| {
+        let mut mask = object(&picked);
+        if let MaskShape::Object(object) = &mut mask.shape {
+            object.takes = takes.clone();
+        }
+        let clip = shown(&picked, vec![mask], VisualStyle::default());
+        let pixels = shoot(&mut renderer, &timeline(vec![vec![clip]]), seconds(0.5));
+        [0.25, 0.75].map(|x| pixels.at(x, 0.5)[0] > 128)
+    };
+    let takes = |count| {
+        let takes = Takes::new(vec![fixed(count)]).unwrap();
+        takes.picked_as(picked.clone())
+    };
+    assert_eq!(sides(&takes(1)), [true, true], "ещё не готово ничего");
+    still(&picked, &left_half());
+    assert_eq!(sides(&takes(1)), [true, false], "видно выбранный предмет");
+    let seen = super::edge_at(&takes(1), seconds(0.5)).unwrap();
+    let last = seen.shares[seen.shares.len() - 1];
+    assert_eq!((seen.shares[0], last), (255, 0));
+    still(&fixed(1), &cover(|x, _| x > 0.5));
+    assert_eq!(sides(&takes(2)), [false, true], "видно первый мазок");
+    still(&fixed(2), &cover(|_, _| false));
+    assert_eq!(sides(&takes(2)), [false, false]);
+}
+
 /// Между двумя правками форма плавно переходит от одной к другой, а за ними каждая видна сама.
 #[test]
 fn the_shape_flows_from_one_fix_to_the_next() {

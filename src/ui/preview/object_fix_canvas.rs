@@ -1,5 +1,5 @@
 //! Правка вырезанного предмета прямо на картинке: кисть и край, который тянут за линию.
-use super::{hint, track_canvas::Brush};
+use super::{hint, object_canvas::hand_modifiers, track_canvas::Brush};
 use crate::{
     model::{
         mask::{FixAction, FixFigure, FixStroke},
@@ -7,15 +7,14 @@ use crate::{
     },
     state::object_fix::{FixTool, ObjectFixing, Snapping},
 };
-use egui::{
-    CursorIcon, Event, MouseWheelUnit, Pos2, Rect, Response, Shape, Stroke, Ui, epaint::PathShape,
-    epaint::PathStroke,
-};
+use egui::{CursorIcon, Event, Mesh, MouseWheelUnit, Pos2, Rect, Response, Shape, Stroke, Ui};
 
 /// С такого расстояния на экране ещё берутся за край.
 const GRAB: f32 = 14.0;
 /// Плотность мазка: картинка под ним должна быть видна.
 const PAINT: f32 = 0.35;
+/// Высота полоски, которыми закрашен мазок.
+const STRIP: f32 = 2.0;
 /// Столько точек прокрутки меняют кисть на один шаг.
 const SCROLL_STEP: f32 = 40.0;
 
@@ -116,7 +115,7 @@ fn pull(ui: &Ui, response: &Response, easel: &Easel<'_>, fixing: &mut ObjectFixi
         easel.ring(pull.line(), false);
         ui.set_cursor_icon(CursorIcon::Grabbing);
         if !is_down {
-            let is_exact = ui.input(|input| input.modifiers.alt);
+            let is_exact = ui.input(hand_modifiers).alt;
             fixing.finish(if is_exact {
                 Snapping::Off
             } else {
@@ -147,6 +146,37 @@ fn resize_brush(ui: &Ui, response: &Response, fixing: &mut ObjectFixing) {
         notches.sum::<f32>()
     });
     fixing.resize(steps);
+}
+
+/// Какие отрезки строки `y` накрывает мазок: по одному от каждого колена, соседние слиты.
+fn covered(path: &[Pos2], reach: f32, y: f32) -> Vec<[f32; 2]> {
+    let ends = path.windows(2).map(|pair| [pair[0], pair[1]]);
+    let tap = path.first().filter(|_| path.len() == 1);
+    let mut spans: Vec<[f32; 2]> = ends
+        .chain(tap.map(|at| [*at, *at]))
+        .filter_map(|[from, to]| {
+            // Места вдоль колена стоят чаще, чем его полуширина: отрезок строки выходит сплошным.
+            let steps = (from.distance(to) / (reach * 0.25).max(0.5))
+                .ceil()
+                .max(1.0) as u32;
+            let places = (0..=steps).map(|step| from.lerp(to, step as f32 / steps as f32));
+            places
+                .filter_map(|at| {
+                    let half = (reach * reach - (at.y - y).powi(2)).max(0.0).sqrt();
+                    (half > 0.0).then_some([at.x - half, at.x + half])
+                })
+                .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+        })
+        .collect();
+    spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut merged: Vec<[f32; 2]> = Vec::new();
+    for span in spans {
+        match merged.last_mut() {
+            Some(last) if span[0] <= last[1] => last[1] = last[1].max(span[1]),
+            _ => merged.push(span),
+        }
+    }
+    merged
 }
 
 /// Кадр файла на экране.
@@ -182,23 +212,27 @@ impl Easel<'_> {
         };
         let color = color.gamma_multiply(PAINT);
         let path: Vec<Pos2> = points.iter().map(|at| self.on_screen(*at)).collect();
-        let Some(first) = path.first() else {
+        if path.is_empty() {
             return;
-        };
+        }
         let Some(reach) = reach.map(|reach| reach * self.pixels_per_height()) else {
             // Место между двумя линиями невыпуклое, поэтому красим его линией: оно узкое.
             let line = Stroke::new(3.0, color);
             self.brush.painter.add(Shape::closed_line(path, line));
             return;
         };
-        if path.len() == 1 {
-            self.brush.painter.circle_filled(*first, reach, color);
-            return;
+        // Полупрозрачная толстая линия темнела бы там, где находит сама на себя, поэтому красим полосками.
+        let around = Rect::from_points(&path).expand(reach);
+        let mut mesh = Mesh::default();
+        let rows = (around.height() / STRIP).ceil() as u32;
+        for row in 0..rows {
+            let top = around.top() + row as f32 * STRIP;
+            for [left, right] in covered(&path, reach, top + STRIP / 2.0) {
+                let strip = Rect::from_x_y_ranges(left..=right, top..=top + STRIP);
+                mesh.add_colored_rect(strip, color);
+            }
         }
-        self.brush.painter.add(Shape::Path(PathShape::line(
-            path,
-            PathStroke::new(2.0 * reach, color),
-        )));
+        self.brush.painter.add(mesh);
     }
 
     fn circle(&self, at: Pos2) {
@@ -228,5 +262,24 @@ impl Easel<'_> {
         let points = rings.iter().flatten().map(|point| self.on_screen(*point));
         let near = points.min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))?;
         (near.distance(at) <= GRAB).then_some(near)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stroke_covers_every_row_once() {
+        let at = |x: f32, y: f32| Pos2::new(x, y);
+        let tap = covered(&[at(50.0, 50.0)], 10.0, 50.0);
+        assert_eq!(tap, [[40.0, 60.0]]);
+        assert!(covered(&[at(50.0, 50.0)], 10.0, 61.0).is_empty());
+        // Галочка: внизу колена слиты, наверху между ними пусто.
+        let check = [at(0.0, 0.0), at(50.0, 100.0), at(100.0, 0.0)];
+        assert_eq!(covered(&check, 10.0, 95.0).len(), 1);
+        let top = covered(&check, 10.0, 5.0);
+        assert_eq!(top.len(), 2);
+        assert!(top[0][1] < top[1][0]);
     }
 }

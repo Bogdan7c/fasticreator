@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     app::{
-        editing_tests::Window,
+        editing_tests::{PRIMARY, Window},
         object_desk::tests::{
             click, hover, is_shown, middle, objects, press, ready, start_picking, wait,
         },
@@ -83,10 +83,17 @@ fn drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) {
         window.harness.event(Event::PointerMoved(at));
         window.harness.step();
     }
-    press(window, to, false, modifiers);
-    window
-        .harness
-        .event(Event::ModifiersChanged(Modifiers::NONE));
+    // Клавишу отпускают вместе с кнопкой, в одном кадре окна.
+    let release = Event::PointerButton {
+        pos: to,
+        button: PRIMARY,
+        pressed: false,
+        modifiers,
+    };
+    let input = window.harness.input_mut();
+    input
+        .events
+        .extend([release, Event::ModifiersChanged(Modifiers::NONE)]);
     wait(window);
 }
 

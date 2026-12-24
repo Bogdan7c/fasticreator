@@ -118,7 +118,7 @@ pub(super) fn refine(
 }
 
 /// Клавиши, с которыми щёлкнули. У самого щелчка они точнее, чем у кадра окна: к его концу клавишу могли отпустить.
-fn hand_modifiers(input: &InputState) -> Modifiers {
+pub(super) fn hand_modifiers(input: &InputState) -> Modifiers {
     let clicks = input.events.iter().rev();
     let mut clicks = clicks.filter_map(|event| match event {
         Event::PointerButton { modifiers, .. } => Some(*modifiers),
