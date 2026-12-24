@@ -105,7 +105,7 @@ fn a_trembling_pan_becomes_smooth_and_keeps_going() {
 fn a_tripod_stands_still_or_says_that_it_cannot() {
     let poses = filmed(150, 0.0);
     let steadied = solve(&poses, ASPECT, &wish(Hold::Tripod, 1.2));
-    assert!(steadied.is_held() && is_covered(&steadied));
+    assert!(steadied.hold_zoom().is_none() && is_covered(&steadied));
     let calm = shown(&poses, &steadied, [0.2, -0.1]);
     for place in &calm {
         let [x, y] = [0, 1].map(|axis| place[axis] - calm[0][axis]);
@@ -114,8 +114,20 @@ fn a_tripod_stands_still_or_says_that_it_cannot() {
     // Камера прошла целую ширину кадра: стоять ей не на чем.
     let gone = filmed(150, 0.2);
     let steadied = solve(&gone, ASPECT, &wish(Hold::Tripod, 1.2));
-    assert!(!steadied.is_held() && is_covered(&steadied));
-    assert!(steadied.zoom() <= 1.2 * 1.01);
+    assert!(is_covered(&steadied) && steadied.zoom() <= 1.2 * 1.01);
+    assert!(steadied.hold_zoom().is_some_and(|zoom| zoom > 5.0));
+}
+
+#[test]
+fn a_tripod_names_the_zoom_that_is_enough() {
+    let poses = filmed(150, 0.0);
+    let tight = solve(&poses, ASPECT, &wish(Hold::Tripod, 1.005));
+    let needed = tight.hold_zoom().expect("столько мало");
+    assert!(needed > 1.005 && needed < 1.2, "{needed}");
+    let almost = solve(&poses, ASPECT, &wish(Hold::Tripod, needed - 0.001));
+    assert!(almost.hold_zoom().is_some());
+    let enough = solve(&poses, ASPECT, &wish(Hold::Tripod, needed));
+    assert!(enough.hold_zoom().is_none());
 }
 
 #[test]

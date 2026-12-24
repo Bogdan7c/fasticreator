@@ -25,8 +25,8 @@ fn wanted(window: &mut Window) -> Vec<SteadyNeed> {
     window.app().fake_steady.state().wanted.clone()
 }
 
-fn ready(zoom: f64, is_held: bool) -> SteadyProgress {
-    SteadyProgress::Ready(Arc::new(Steadied::shifted([0.05, 0.0], zoom, is_held)))
+fn ready(zoom: f64, hold_zoom: Option<f64>) -> SteadyProgress {
+    SteadyProgress::Ready(Arc::new(Steadied::shifted([0.05, 0.0], zoom, hold_zoom)))
 }
 
 fn reply(window: &mut Window, progress: SteadyProgress) {
@@ -56,7 +56,7 @@ fn a_clip_is_steadied_from_the_inspector_and_the_player_gets_the_answer() {
         state.timeline.visual_tracks[0].clips[0].steady.clone()
     };
     assert!(steady(&mut window).is_none(), "пока виден снятый кадр");
-    reply(&mut window, ready(1.08, true));
+    reply(&mut window, ready(1.08, None));
     assert!(steady(&mut window).is_some(), "ответ дошёл до плеера сам");
     window
         .harness
@@ -68,9 +68,17 @@ fn a_clip_is_steadied_from_the_inspector_and_the_player_gets_the_answer() {
         SteadyMode::Tripod
     );
     assert_eq!(wanted(&mut window)[0].wish.hold, Hold::Tripod);
-    reply(&mut window, ready(1.15, false));
+    // Не хватило приближения: сколько нужно, известно, и поставить его можно одной кнопкой.
+    reply(&mut window, ready(1.15, Some(1.431)));
+    window
+        .harness
+        .get_by_label("The camera moves too far to stand still, so it glides.");
+    window.click("Zoom in 44% to hold");
+    assert_eq!(steadiness(&window, clip).unwrap().most_zoom(), 44.0);
+    window.press(Modifiers::CTRL, Key::Z);
+    reply(&mut window, ready(1.15, Some(2.0)));
     window.harness.get_by_label(
-        "The camera moves too far to stand still, so it glides. Raise Max zoom or trim the clip.",
+        "The camera moves too far to stand still, so it glides. Trim the clip or choose Smooth.",
     );
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(
@@ -125,7 +133,7 @@ fn an_object_is_drawn_and_held_in_one_go() {
         shown.pose_at(seconds(1.0)).place.x
     };
     let before = middle(&window);
-    reply(&mut window, ready(1.0, true));
+    reply(&mut window, ready(1.0, None));
     let width = {
         let document = window.harness.state().document();
         document.settings().frame_size().width() as f32

@@ -12,7 +12,7 @@ use crate::{
         project::{Clip, Follower, TrackFor},
         steadiness::{Steadiness, SteadyMode},
     },
-    state::steadiness::SteadyView,
+    state::steadiness::{Holding, SteadyView},
     widgets::{
         chrome::SliderScale,
         control::Availability,
@@ -20,7 +20,7 @@ use crate::{
         segmented::segmented,
     },
 };
-use egui::Ui;
+use egui::{Button, Ui};
 
 const GAP: f32 = 4.0;
 const HINT: &str = "Smooth: the camera glides. Tripod: it stands still. \
@@ -88,9 +88,7 @@ pub(super) fn show(
         return;
     }
     knobs(ui, config, selection, current, availability, edits);
-    if let Some(text) = note(view, current) {
-        ui.colored_label(config.theme.text_secondary, text);
-    }
+    show_state(ui, config, selection, view, current, availability, edits);
 }
 
 fn choose(ui: &mut Ui, config: &AppConfig, current: Choice, availability: Availability) -> Choice {
@@ -249,23 +247,45 @@ fn knobs(
     }
 }
 
-/// `None` — сказать нечего.
-fn note(view: &SteadyView, current: Choice) -> Option<String> {
-    Some(match view {
-        SteadyView::Absent => return None,
+/// Чем кончилась работа, и кнопка, если делу поможет приближение побольше.
+fn show_state(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    view: &SteadyView,
+    current: Choice,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let note = |ui: &mut Ui, text: String| {
+        ui.colored_label(config.theme.text_secondary, text);
+    };
+    let holding = match view {
+        SteadyView::Absent => return,
         SteadyView::Working(share) => {
-            format!("Studying the camera… {:.0}%", (share * 100.0).floor())
+            let percent = (share * 100.0).floor();
+            return note(ui, format!("Studying the camera… {percent:.0}%"));
         }
-        SteadyView::Failed(reason) => reason.clone(),
-        SteadyView::Ready { is_held: false, .. } => match current {
-            Choice::Object => {
-                "The object moves too far to hold it, so the frame follows it. Raise Max zoom or trim the clip."
+        SteadyView::Failed(reason) => return note(ui, reason.clone()),
+        SteadyView::Ready { zoom, holding } => {
+            if *holding == Holding::Held {
+                let percent = (zoom - 1.0) * 100.0;
+                return note(ui, format!("Zoomed in {percent:.0}% to hide the edges"));
             }
-            _ => "The camera moves too far to stand still, so it glides. Raise Max zoom or trim the clip.",
+            *holding
         }
-        .to_owned(),
-        SteadyView::Ready { zoom, .. } => {
-            format!("Zoomed in {:.0}% to hide the edges", (zoom - 1.0) * 100.0)
-        }
-    })
+    };
+    let trouble = match current {
+        Choice::Object => "The object moves too far to hold it, so the frame follows it.",
+        _ => "The camera moves too far to stand still, so it glides.",
+    };
+    let Holding::Needs(percent) = holding else {
+        return note(ui, format!("{trouble} Trim the clip or choose Smooth."));
+    };
+    note(ui, trouble.to_owned());
+    let button = Button::new(format!("Zoom in {percent:.0}% to hold"));
+    if ui.add_enabled(availability.is_enabled(), button).clicked() {
+        let change = |clip: &Clip| Some(known(clip).with_most_zoom(percent));
+        edits.commands.extend(selection.change_steadiness(change));
+    }
 }

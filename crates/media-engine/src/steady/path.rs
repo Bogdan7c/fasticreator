@@ -89,24 +89,24 @@ pub(super) fn solve(poses: &[Pose], aspect: f64, wish: &SteadyWish) -> Steadied 
     let most_zoom = wish.most_zoom.max(1.0);
     let bends = calm_bends(poses);
     let mut turns = Vec::with_capacity(poses.len());
-    let mut is_held = true;
+    let mut hold_zoom = None;
     for poses in poses.chunk_by(|a, b| a.scene == b.scene) {
         let bends = &bends[turns.len()..][..poses.len()];
         let scene = Scene { poses, aspect };
-        let still = match wish.hold {
-            Hold::Tripod => scene.still(bends, most_zoom),
-            Hold::Smooth { .. } => None,
-        };
-        turns.extend(still.unwrap_or_else(|| {
-            let window = match wish.hold {
-                Hold::Smooth { window } => window.max(0.0),
-                Hold::Tripod => {
-                    is_held = false;
-                    INSTEAD_OF_TRIPOD
+        let window = match wish.hold {
+            Hold::Smooth { window } => window.max(0.0),
+            Hold::Tripod => {
+                let (still, needed) = scene.still(bends);
+                if needed <= most_zoom {
+                    turns.extend(still);
+                    continue;
                 }
-            };
-            scene.smooth(bends, window, most_zoom)
-        }));
+                let most: f64 = hold_zoom.unwrap_or(1.0);
+                hold_zoom = Some(most.max(needed));
+                INSTEAD_OF_TRIPOD
+            }
+        };
+        turns.extend(scene.smooth(bends, window, most_zoom));
     }
     let needs = turns.iter().zip(&bends);
     let zoom = needs.fold(1.0, |most: f64, (turn, bends)| {
@@ -126,7 +126,7 @@ pub(super) fn solve(poses: &[Pose], aspect: f64, wish: &SteadyWish) -> Steadied 
             })
             .collect(),
         zoom,
-        is_held,
+        hold_zoom,
     }
 }
 
@@ -141,8 +141,9 @@ impl Scene<'_> {
         Lean::of(&back.then(&self.poses[to].motion))
     }
 
-    /// Все кадры стоят как один. `None` — для этого пришлось бы приблизить сильнее, чем можно.
-    fn still(&self, bends: &[Bends], most_zoom: f64) -> Option<Vec<Motion>> {
+    /// Все кадры стоят как один, и приближение, которое для этого нужно. Бесконечность — камера
+    /// ушла так далеко, что не поможет никакое.
+    fn still(&self, bends: &[Bends]) -> (Vec<Motion>, f64) {
         let leans: Vec<Lean> = (0..self.poses.len())
             .map(|to| self.between(0, to))
             .collect();
@@ -154,11 +155,13 @@ impl Scene<'_> {
             let to_first = pose.motion.back()?.then(&self.poses[0].motion);
             Some(to_first.then(&middle))
         });
-        let turns: Vec<Motion> = turns.collect::<Option<_>>()?;
-        let mut needs = turns.iter().zip(bends);
-        needs
-            .all(|(turn, bends)| needed_zoom(turn, bends, self.aspect) <= most_zoom)
-            .then_some(turns)
+        let Some(turns) = turns.collect::<Option<Vec<_>>>() else {
+            return (Vec::new(), f64::INFINITY);
+        };
+        let needs = turns.iter().zip(bends);
+        let needs = needs.map(|(turn, bends)| needed_zoom(turn, bends, self.aspect));
+        let most = needs.fold(1.0, f64::max);
+        (turns, most)
     }
 
     fn smooth(&self, bends: &[Bends], window: f64, most_zoom: f64) -> Vec<Motion> {

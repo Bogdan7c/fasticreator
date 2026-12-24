@@ -144,7 +144,7 @@ fn wander(steadied: &Steadied) -> f64 {
 #[test]
 fn a_shaking_camera_is_put_on_a_tripod() {
     let steadied = steady(film("steady-shake.mkv", 0.0, NOBODY), Hold::Tripod);
-    assert!(steadied.is_held());
+    assert!(steadied.hold_zoom().is_none());
     let wander = wander(&steadied);
     println!(
         "штатив: уход {wander:.2} пикселя, приближение {:.3}",
@@ -160,7 +160,7 @@ fn a_person_who_walks_by_does_not_carry_the_camera_away() {
     let steadied = steady(film("steady-walker.mkv", 0.0, walker), Hold::Tripod);
     let wander = wander(&steadied);
     println!("прохожий: уход {wander:.2} пикселя");
-    assert!(steadied.is_held() && wander < 1.6, "{wander}");
+    assert!(steadied.hold_zoom().is_none() && wander < 1.6, "{wander}");
 }
 
 #[test]
@@ -292,14 +292,14 @@ fn an_object_can_be_held_instead_of_the_camera() {
     let needs = [need(1.3), need(1.01)];
     let ready = steady_now(&gpu(), &shelf, &needs, &never, &mut |_| {}).unwrap();
     let [held, loose] = [0, 1].map(|number| ready[number].clone().unwrap());
-    assert!(held.is_held());
+    assert!(held.hold_zoom().is_none());
     let home = held.place(moment(0), place(0));
     for frame in 0..FRAMES {
         let now = held.place(moment(frame), place(frame));
         assert!((now[0] - home[0]).hypot(now[1] - home[1]) < 1e-9, "{frame}");
     }
     // Предмет уходит дальше, чем разрешено обрезать: держать его намертво нельзя.
-    assert!(!loose.is_held() && loose.zoom() <= 1.01 * 1.0021);
+    assert!(loose.hold_zoom().is_some() && loose.zoom() <= 1.01 * 1.0021);
 }
 
 #[test]

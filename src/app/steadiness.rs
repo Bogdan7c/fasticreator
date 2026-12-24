@@ -1,6 +1,9 @@
 //! Ход стабилизации глазами окна.
 use super::EditorApp;
-use crate::{state::steadiness::SteadyView, ui::notices};
+use crate::{
+    state::steadiness::{Holding, SteadyView},
+    ui::notices,
+};
 use media_engine::steady::SteadyProgress;
 
 impl EditorApp {
@@ -18,7 +21,7 @@ impl EditorApp {
             }
             Some(SteadyProgress::Ready(steadied)) => SteadyView::Ready {
                 zoom: steadied.zoom() as f32,
-                is_held: steadied.is_held(),
+                holding: Holding::of(steadied.hold_zoom()),
             },
             Some(SteadyProgress::Failed(error)) => {
                 SteadyView::Failed(notices::steady_error_text(&error))

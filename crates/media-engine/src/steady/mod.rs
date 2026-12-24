@@ -102,13 +102,13 @@ pub struct Steadied {
     aspect: f64,
     frames: Vec<SteadyFrame>,
     zoom: f64,
-    is_held: bool,
+    hold_zoom: Option<f64>,
 }
 
 impl Steadied {
     /// Ответ для проверок окна: весь отрезок сдвинут одинаково и ровно.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn shifted(by: [f64; 2], zoom: f64, is_held: bool) -> Self {
+    pub fn shifted(by: [f64; 2], zoom: f64, hold_zoom: Option<f64>) -> Self {
         let frame = SteadyFrame {
             from: MediaTime::ZERO,
             turn: Motion::shift(by).then(&Motion::from_parts(zoom, 0.0, [0.0; 2])),
@@ -118,7 +118,7 @@ impl Steadied {
             aspect: 9.0 / 16.0,
             frames: vec![frame],
             zoom,
-            is_held,
+            hold_zoom,
         }
     }
 
@@ -135,10 +135,10 @@ impl Steadied {
         })
     }
 
-    /// Удалось ли сделать то, о чём просили. `false` — камера ушла слишком далеко, чтобы стоять на
-    /// месте, и вместо этого движется плавно.
-    pub const fn is_held(&self) -> bool {
-        self.is_held
+    /// Какого приближения не хватило, чтобы кадр стоял на месте: пока его нет, камера плывёт.
+    /// `None` — вышло то, о чём просили. Очень большое — не поможет никакое.
+    pub const fn hold_zoom(&self) -> Option<f64> {
+        self.hold_zoom
     }
 
     const fn is_empty(&self) -> bool {
