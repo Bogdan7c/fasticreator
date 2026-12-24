@@ -35,6 +35,27 @@ impl PictureSpot {
         })
     }
 
+    /// Точка кадра проекта в долях сторон картинки. `None` — мимо картинки.
+    pub fn share_at(&self, place: MaskVector) -> Option<[f32; 2]> {
+        self.on_picture(place).map(|place| self.share_of(place))
+    }
+
+    /// То же, но точка мимо картинки встаёт на её край.
+    pub fn share_near(&self, place: MaskVector) -> [f32; 2] {
+        let place = self.pose_on_picture(place).place;
+        self.share_of(place).map(|share| share.clamp(0.0, 1.0))
+    }
+
+    fn share_of(&self, place: MaskVector) -> [f32; 2] {
+        [place.x + 0.5, place.y / self.aspect + 0.5]
+    }
+
+    /// Где на кадре проекта точка, заданная в долях сторон картинки.
+    pub fn place_of(&self, [x, y]: [f32; 2]) -> MaskVector {
+        let place = MaskVector::new(x - 0.5, (y - 0.5) * self.aspect);
+        self.on_frame(Corners([place; 4])).0[0]
+    }
+
     /// Углы на картинке — в кадре проекта.
     pub fn on_frame(&self, corners: Corners) -> Corners {
         self.shown.corners_to_frame(corners)
@@ -85,6 +106,13 @@ impl Project {
             .filter(|clip| clip.timeline().contains(at))
             .filter_map(|clip| self.picture_spot(clip, at))
             .collect()
+    }
+
+    /// Картинка самого клипа в момент `at`. `None` — клипа там нет или у него нет своего файла.
+    pub fn own_picture(&self, clip: ClipId, at: Time) -> Option<PictureSpot> {
+        let clip = self.clip(clip)?;
+        let is_shown = clip.timeline().contains(at);
+        self.picture_spot(clip, at).filter(|_| is_shown)
     }
 
     /// Картинка, на которой предмет видно рядом с выделенным клипом.

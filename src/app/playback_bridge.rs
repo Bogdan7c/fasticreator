@@ -48,7 +48,7 @@ use media_engine::{
     playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
     render::LayerIssue,
     time::MediaTime,
-    timeline::{Cutout, CutoutNeed, PixelSize, Timeline},
+    timeline::{Cutout, PixelSize, Timeline},
 };
 use media_engine::{
     steady::{EdgePart, SteadyProgress},
@@ -677,12 +677,6 @@ impl PlaybackBridge {
     /// Как идёт работа над маской. `None` — о ней не просили.
     pub(super) fn cutout_progress(&self, cutout: &Cutout) -> Option<CutoutProgress> {
         self.cutouts.progress(cutout)
-    }
-
-    /// Вырезанные предметы монтажа, который сейчас открыт.
-    pub(super) fn cutouts_in_use(&self) -> Vec<CutoutNeed> {
-        let built = self.built.as_ref();
-        built.map_or_else(Vec::new, |(timeline, _)| timeline.cutouts_to_make())
     }
 
     /// Готовы ли накидки клипа. `None`: клип о них не просил.

@@ -8,6 +8,7 @@ use crate::{
 };
 use egui::{Key, Modifiers};
 
+const PICKING_OUT_OF_SIGHT: &str = "Move the playhead over the clip to pick an object.";
 const DRAWING_OUT_OF_SIGHT: &str = "Move the playhead over the clip to draw its mask.";
 
 impl EditorApp {
@@ -20,6 +21,11 @@ impl EditorApp {
             MaskRequest::Open(mask) => self.state.mask_tool.edit(mask),
             MaskRequest::Close => self.state.mask_tool.close(),
             MaskRequest::Draw { clip, owner } => self.start_mask_drawing(clip, owner),
+            MaskRequest::ShowObject { clip, owner } => self.start_showing_object(clip, owner),
+            MaskRequest::CutOut => self.cut_out_now(),
+            MaskRequest::Retry(mask) => self.retry_cutout(mask),
+            MaskRequest::FetchNetworks => self.fetch_object_networks(),
+            MaskRequest::StopFetching => self.stop_fetching_object_networks(),
         }
     }
 
@@ -27,6 +33,15 @@ impl EditorApp {
         // Рисовать вслепую нельзя: контур ставят по картинке.
         match self.out_of_sight(clip, DRAWING_OUT_OF_SIGHT) {
             None => self.state.mask_tool.draw(clip, owner),
+            Some(reason) => self.state.notify(reason),
+        }
+    }
+
+    fn start_showing_object(&mut self, clip: ClipId, owner: MaskOwner) {
+        // Модель могли положить в папку мимо программы.
+        self.look_for_object_networks();
+        match self.out_of_sight(clip, PICKING_OUT_OF_SIGHT) {
+            None => self.state.mask_tool.show_object(clip, owner),
             Some(reason) => self.state.notify(reason),
         }
     }

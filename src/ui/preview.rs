@@ -19,6 +19,7 @@ mod hint;
 /// Ручки маски и рисование контура.
 mod mask_canvas;
 mod mask_figure;
+mod object_canvas;
 mod originals;
 mod pick_ring;
 mod step_back;

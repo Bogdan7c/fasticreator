@@ -109,6 +109,7 @@ mod color_probe;
 pub(crate) mod lut_file;
 mod mask_actions;
 mod model_pair;
+mod object_desk;
 mod preview;
 mod settings_desk;
 mod steadiness;
@@ -161,6 +162,7 @@ pub struct EditorApp {
     /// Поиски предметов, за которыми поедут титры и маски.
     tracking: tracking_desk::TrackingDesk,
     tracking_network: tracking_network::TrackingNetwork,
+    objects: object_desk::ObjectDesk,
     surfaces: surface_desk::SurfaceDesk,
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
@@ -175,6 +177,10 @@ pub struct EditorApp {
     fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
     fake_veils: crate::engine::veil_making::fake::FakeVeilMaking,
+    #[cfg(test)]
+    fake_cutouts: crate::engine::cutout_making::fake::FakeCutoutMaking,
+    #[cfg(test)]
+    fake_objects: crate::engine::object_finding::fake::FakeObjectFinding,
     #[cfg(test)]
     fake_steady: crate::engine::steady_making::fake::FakeSteadyMaking,
     #[cfg(test)]
@@ -383,6 +389,12 @@ impl EditorApp {
                 services.tracking_models,
                 workspace.settings().tracking.model.as_deref(),
             ),
+            objects: object_desk::ObjectDesk::new(
+                services.objects,
+                services.cutout_models,
+                workspace.settings().tracking.model.as_deref(),
+                workspace.settings().object_masks.model.as_deref(),
+            ),
             surfaces: surface_desk::SurfaceDesk::new(services.surfaces),
             transcript: transcript::TranscriptDesk::new(
                 services.speech,
@@ -401,6 +413,10 @@ impl EditorApp {
             fake_surfaces: services.fake_surfaces,
             #[cfg(test)]
             fake_veils: services.fake_veils,
+            #[cfg(test)]
+            fake_cutouts: services.fake_cutouts,
+            #[cfg(test)]
+            fake_objects: services.fake_objects,
             #[cfg(test)]
             fake_steady: services.fake_steady,
             #[cfg(test)]
@@ -685,6 +701,7 @@ impl EditorApp {
         self.follow_cache_making(ui.ctx(), frame_time);
         self.follow_tracking_network(ui.ctx());
         self.follow_surfaces(ui.ctx());
+        self.follow_objects(ui.ctx());
         self.follow_tracking(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());

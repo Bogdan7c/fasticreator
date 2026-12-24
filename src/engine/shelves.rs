@@ -1,13 +1,16 @@
 //! Где лежит то, что движок посчитал впрок: очищенный звук и накидки. Всё это кеш: его можно
 //! удалить, и он посчитается снова.
 use super::{
-    cache_care::CacheKind, cache_folder::cache_folder, cutouts::CutoutRecipe,
+    cache_care::CacheKind,
+    cache_folder::cache_folder,
+    cutouts::{CutoutRecipe, Footage},
     steady_making::ReadyPaths,
 };
+use crate::model::{mask::MaskObject, media::MediaSource};
 use media_engine::{
     proxies::{ProxyScale, ProxyShelf},
     steady::SteadyShelf,
-    timeline::{CutoutShelf, VeilShelf, VoiceShelf},
+    timeline::{Cutout, CutoutShelf, VeilShelf, VoiceShelf},
 };
 #[cfg(test)]
 use std::path::Path;
@@ -41,6 +44,18 @@ impl Shelves {
             recipe: Arc::default(),
             steadied: ReadyPaths::default(),
         }
+    }
+
+    /// Заказ движку на вырезанный предмет. `None` — у исходника нет файла или предмет не назван.
+    pub(crate) fn cutout(&self, source: &MediaSource, object: &MaskObject) -> Option<Cutout> {
+        let footage = Footage {
+            source: source.asset_path()?.into(),
+            profile: source.color().profile(),
+            recipe: self.recipe.clone(),
+            shelf: self.cutouts.clone(),
+        };
+        let mask = footage.cut_out(object)?;
+        Some(Arc::unwrap_or_clone(mask.cutout))
     }
 
     /// Все полки в одной папке.

@@ -301,7 +301,7 @@ fn closed(corners: &[Pos2; 4]) -> Vec<Pos2> {
 
 pub(super) struct Brush<'a> {
     pub(super) painter: Painter,
-    viewport: ViewportTransform,
+    pub(super) viewport: ViewportTransform,
     pub(super) config: &'a AppConfig,
 }
 
@@ -364,7 +364,12 @@ impl Brush<'_> {
         self.painter.extend(dashes);
     }
 
-    fn frame(&self, area: Rect) {
+    /// Линия вокруг предмета, который возьмёт щелчок.
+    pub(super) fn contour(&self, path: Vec<Pos2>) {
+        self.line(path, LINE);
+    }
+
+    pub(super) fn frame(&self, area: Rect) {
         let theme = &self.config.theme;
         let shade = Stroke::new(
             LINE + 2.0 * SHADE_WIDTH,

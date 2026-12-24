@@ -22,6 +22,8 @@ mod live_preview;
 mod lut;
 mod masks;
 mod name_field;
+mod network;
+mod object_mask;
 /// Открытая коррекция для руки на кадре.
 mod open_correction;
 mod rows;
@@ -183,6 +185,7 @@ pub fn show(
     };
     let masks = masks::MaskPanel {
         tool: &state.mask_tool,
+        cutouts: &state.cutouts,
         frame: project.settings().frame_size(),
         tracks: tracks::TrackPanel {
             tool: &state.track_tool,

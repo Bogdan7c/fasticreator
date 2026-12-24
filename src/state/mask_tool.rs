@@ -2,7 +2,7 @@
 //!
 //! Недорисованный контур в документ не попадает: до замыкания это не маска, и отмена с
 //! автосохранением не должны его видеть.
-use super::color_eye::ColorEye;
+use super::{color_eye::ColorEye, object_search::ObjectSearch};
 use crate::{
     editor::color_pick::PickMode,
     model::{
@@ -138,6 +138,11 @@ enum Mode {
     Idle,
     Editing(MaskId),
     Drawing(ContourDraft),
+    /// Человек показывает предмет, который надо вырезать.
+    Showing {
+        clip: ClipId,
+        owner: MaskOwner,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -147,6 +152,8 @@ pub struct MaskTool {
     /// Узнаёт цвет под указателем для маски по цвету.
     pub eye: ColorEye,
     pick: Option<ColorPick>,
+    /// Предмет под рукой для маски-предмета.
+    pub search: ObjectSearch,
     /// Место маски по цвету на кадре не показывать: видно только саму правку.
     hides_place: bool,
     /// Последним трогали плеер или инспектор: Delete относится к открытой маске, а не к клипу.
@@ -177,6 +184,23 @@ impl MaskTool {
         };
     }
 
+    /// Начинает новую маску: предмет выбирают прямо на картинке.
+    pub fn show_object(&mut self, clip: ClipId, owner: MaskOwner) {
+        *self = Self {
+            mode: Mode::Showing { clip, owner },
+            owns_delete: true,
+            ..Self::default()
+        };
+    }
+
+    /// Чей предмет сейчас показывают.
+    pub const fn showing(&self) -> Option<(ClipId, MaskOwner)> {
+        match self.mode {
+            Mode::Showing { clip, owner } => Some((clip, owner)),
+            Mode::Idle | Mode::Editing(_) | Mode::Drawing(_) => None,
+        }
+    }
+
     pub fn close(&mut self) {
         *self = Self::default();
     }
@@ -188,21 +212,21 @@ impl MaskTool {
     pub const fn edited(&self) -> Option<MaskId> {
         match self.mode {
             Mode::Editing(mask) => Some(mask),
-            Mode::Idle | Mode::Drawing(_) => None,
+            Mode::Idle | Mode::Drawing(_) | Mode::Showing { .. } => None,
         }
     }
 
     pub const fn draft(&self) -> Option<&ContourDraft> {
         match &self.mode {
             Mode::Drawing(draft) => Some(draft),
-            Mode::Idle | Mode::Editing(_) => None,
+            Mode::Idle | Mode::Editing(_) | Mode::Showing { .. } => None,
         }
     }
 
     pub const fn draft_mut(&mut self) -> Option<&mut ContourDraft> {
         match &mut self.mode {
             Mode::Drawing(draft) => Some(draft),
-            Mode::Idle | Mode::Editing(_) => None,
+            Mode::Idle | Mode::Editing(_) | Mode::Showing { .. } => None,
         }
     }
 

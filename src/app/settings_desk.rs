@@ -73,6 +73,7 @@ impl EditorApp {
             }
             SettingsAction::ToggleKeepMusic => self.workspace.toggle_keep_music(),
             SettingsAction::SetTracking(tracking) => self.workspace.set_tracking(tracking),
+            SettingsAction::SetObjectMasks(masks) => self.workspace.set_object_masks(masks),
             SettingsAction::SetRenderCache(settings) => self.workspace.set_render_cache(settings),
             SettingsAction::MeasureFormats => self.cache_desk.measure_formats(),
             SettingsAction::Track(request) => self.follow_track_request(request),

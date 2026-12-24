@@ -5,7 +5,7 @@ use crate::{
     state::settings_window::SettingsPage,
     theme::ThemeChoice,
     ui::editor_request::EditorActionRequest,
-    workspace::NetworkUse,
+    workspace::{CutoutOrder, NetworkUse},
 };
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
@@ -47,6 +47,17 @@ fn settings_open_with_a_key_and_change_the_editor_at_once() {
     window.click("Every frame");
     let tracking = window.app().workspace().settings().tracking.clone();
     assert_eq!(tracking.network, NetworkUse::EveryFrame);
+
+    window.click("Object masks");
+    flip(&mut window, "Start after picking");
+    window.click("Shape first");
+    window.click("2160p");
+    let masks = window.app().workspace().settings().object_masks.clone();
+    assert!(!masks.start_at_once);
+    assert_eq!(
+        (masks.order, masks.edge_size),
+        (CutoutOrder::ShapeFirst, 2160)
+    );
 
     // Пока окно открыто, монтаж под ним клавиш не слышит.
     let clips = window.app().document().tracks().len();

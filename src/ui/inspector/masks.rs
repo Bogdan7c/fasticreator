@@ -4,6 +4,8 @@
 use super::creative::small_button;
 use super::follow::FollowSubject;
 use super::keys::keyframe_controls;
+use super::network::{NetworkAnswer, network_rows};
+use super::object_mask::object_rows;
 use super::rows::{
     Edits, HeaderButton, Home, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, key_slot,
     label_column, number_row_on, section_header_with,
@@ -22,6 +24,9 @@ use crate::model::mask::{
 use crate::model::project::{Clip, Follower, MaskEdit};
 use crate::model::settings::FrameSize;
 use crate::state::mask_tool::MaskTool;
+use crate::state::object_search::CutoutsView;
+use crate::state::track_tool::NetworkView;
+use crate::ui::notices;
 use crate::widgets::chrome::toggle_switch_with;
 use crate::widgets::chrome::{SliderScale, SliderTrack};
 use crate::widgets::control::{Availability, Selection};
@@ -47,6 +52,17 @@ pub enum MaskRequest {
         clip: ClipId,
         owner: MaskOwner,
     },
+    /// Дать показать предмет, который надо вырезать.
+    ShowObject {
+        clip: ClipId,
+        owner: MaskOwner,
+    },
+    /// Считать маски сейчас.
+    CutOut,
+    /// Попробовать вырезать ещё раз.
+    Retry(MaskId),
+    FetchNetworks,
+    StopFetching,
     /// Показать на кадре, что попало в маску по цвету, или спрятать.
     ShowPlace(bool),
 }
@@ -55,6 +71,7 @@ pub enum MaskRequest {
 #[derive(Clone, Copy)]
 pub(super) struct MaskPanel<'a> {
     pub tool: &'a MaskTool,
+    pub cutouts: &'a CutoutsView,
     pub frame: FrameSize,
     pub tracks: TrackPanel<'a>,
 }
@@ -101,7 +118,8 @@ pub(super) fn show_effect_masks(
 ) {
     let clip = selection.single_clip();
     let stack = clip.and_then(|clip| clip.masks_of(owner));
-    if stack.is_none_or(|stack| stack.masks().is_empty()) {
+    let is_showing = clip.is_some_and(|clip| panel.tool.showing() == Some((clip.id(), owner)));
+    if stack.is_none_or(|stack| stack.masks().is_empty() && !is_showing) {
         return;
     }
     ui.horizontal(|row| {
@@ -124,15 +142,21 @@ pub(super) fn add_mask_menu(
     Popup::menu(button).show(|menu| {
         menu.set_min_width(MENU_WIDTH);
         menu.spacing_mut().item_spacing.y = 2.0;
-        let shapes = MaskShape::ALL.into_iter();
-        // Предмет показывают на картинке: эта строка появится вместе с инструментом.
-        for shape in shapes.filter(|it| it.fits(owner) && *it != MaskShape::Object) {
+        // Вырезать можно только из файла: у титра, слоя и составного клипа своей съёмки нет.
+        let has_footage = clip.media_source().is_some();
+        let fits =
+            |shape: &MaskShape| shape.fits(owner) && (*shape != MaskShape::Object || has_footage);
+        for shape in MaskShape::ALL.into_iter().filter(fits) {
             if !menu_row(menu, shape.label(), config).clicked() {
                 continue;
             }
+            let own = clip.id();
             if shape == MaskShape::Contour {
-                let clip = clip.id();
-                edits.mask = Some(MaskRequest::Draw { clip, owner });
+                edits.mask = Some(MaskRequest::Draw { clip: own, owner });
+                continue;
+            }
+            if shape == MaskShape::Object {
+                edits.mask = Some(MaskRequest::ShowObject { clip: own, owner });
                 continue;
             }
             let frame = (panel.frame.width() as f32, panel.frame.height() as f32);
@@ -158,6 +182,11 @@ fn show_masks(
     let Some((clip, stack)) = clip.and_then(|clip| Some((clip, clip.masks_of(owner)?))) else {
         return;
     };
+    let is_cut_out = |mask: &Mask| mask.shape() == MaskShape::Object;
+    let is_showing = panel.tool.showing() == Some((clip.id(), owner));
+    if is_showing || stack.masks().iter().any(is_cut_out) {
+        object_networks(ui, config, &panel.cutouts.network, edits);
+    }
     for mask in stack.masks() {
         let is_open = panel.tool.edited() == Some(mask.id());
         let shown = ui.push_id(("mask", mask.id().value()), |ui| {
@@ -170,6 +199,15 @@ fn show_masks(
                     selection,
                     panel.tracks,
                     mask,
+                    availability,
+                    edits,
+                );
+                object_rows(
+                    ui,
+                    config,
+                    clip.id(),
+                    mask,
+                    panel.cutouts,
                     availability,
                     edits,
                 );
@@ -195,6 +233,16 @@ fn show_masks(
         if is_open && just_opened(ui, mask.id()) {
             shown.response.scroll_to_me(None);
         }
+    }
+}
+
+/// Без сетей предмет не вырезать: здесь их предлагают скачать.
+fn object_networks(ui: &mut Ui, config: &AppConfig, network: &NetworkView, edits: &mut Edits) {
+    let offer = notices::object_model_offer;
+    match network_rows(ui, config, network, offer) {
+        Some(NetworkAnswer::Fetch) => edits.mask = Some(MaskRequest::FetchNetworks),
+        Some(NetworkAnswer::Stop) => edits.mask = Some(MaskRequest::StopFetching),
+        None => {}
     }
 }
 
@@ -287,7 +335,7 @@ fn mask_settings(
     }
     // Слой сам стоит в кадре: приклеиться там не к чему. У цвета места в кадре нет вовсе.
     let is_fixed = settings.anchor == MaskAnchor::Frame;
-    let has_place = !clip.is_adjustment() && mask.shape() != MaskShape::Color;
+    let has_place = !clip.is_adjustment() && mask.shape().has_place();
     if has_place && switch_row(ui, config, "Fixed in frame", is_fixed, availability) {
         settings.anchor = if is_fixed {
             MaskAnchor::Clip

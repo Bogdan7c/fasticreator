@@ -453,6 +453,15 @@ pub(crate) fn veil_error_text(error: &EngineError) -> String {
     }
 }
 
+pub(crate) fn cutout_error_text(error: &EngineError) -> String {
+    match error {
+        EngineError::NothingToTrack => {
+            "The object was not found on the frame where it was picked.".to_owned()
+        }
+        _ => engine_error_text(error),
+    }
+}
+
 pub(crate) fn steady_error_text(error: &EngineError) -> String {
     match error {
         EngineError::NothingToTrack => "There is nothing to hold on to in this clip.".to_owned(),

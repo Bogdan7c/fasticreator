@@ -11,7 +11,9 @@ use super::{
         BendRule, DragRule, MaskFigure, MaskHit, SidePlace, dragged, from_screen, to_screen,
         toggled_corner,
     },
+    object_canvas,
     pick_ring::PickArea,
+    track_canvas::Brush,
 };
 use crate::{
     config::AppConfig,
@@ -65,15 +67,15 @@ pub(super) fn show(
         state.mask_tool.close();
         return None;
     };
-    let is_drawing = state.mask_tool.draft().is_some();
-    let (label, name) = if is_drawing {
+    let is_new = state.mask_tool.draft().is_some() || state.mask_tool.showing().is_some();
+    let (label, name) = if is_new {
         ("Cancel", "Cancel mask")
     } else {
         ("Done", "Finish mask")
     };
     let controls = placement.controls;
     let button = controls.with_min_x(controls.right() - CROP_BUTTON_WIDTH);
-    if overlay_button(ui, button, label, name, !is_drawing, config).clicked() {
+    if overlay_button(ui, button, label, name, !is_new, config).clicked() {
         state.mask_tool.close();
         return Some(Vec::new());
     }
@@ -115,8 +117,24 @@ pub(super) fn show(
                         color_mask_canvas::follow(ui, &stage.response, area, tool, &edited, config);
                     stage.actions.extend(actions);
                 }
+                Some(mask) if mask.shape() == MaskShape::Object => {
+                    let search = &mut state.mask_tool.search;
+                    object_canvas::refine(ui, &stage.response, &stage.brush(), stage.area, search);
+                }
                 Some(_) | None => stage.edit(ui, state, clip, id, moment),
             },
+            None if state.mask_tool.showing().is_some() => {
+                let network = &state.cutouts.network;
+                let search = &mut state.mask_tool.search;
+                object_canvas::point_out(
+                    ui,
+                    &stage.response,
+                    &stage.brush(),
+                    stage.area,
+                    search,
+                    network,
+                );
+            }
             None => stage.draw(ui, state, clip, moment),
         }
     }
@@ -128,10 +146,13 @@ fn owner_of_tool<'a>(state: &UiState, document: &'a Project) -> Option<&'a Clip>
     let clip = document.sole_subject(state.selection().clips())?;
     let tool = &state.mask_tool;
     let edited = tool.edited().is_some_and(|mask| clip.mask(mask).is_some());
+    let shown = tool
+        .showing()
+        .is_some_and(|(shown, owner)| shown == clip.id() && clip.masks_of(owner).is_some());
     let drawn = tool
         .draft()
         .is_some_and(|draft| draft.clip() == clip.id() && clip.masks_of(draft.owner()).is_some());
-    (edited || drawn).then_some(clip)
+    (edited || drawn || shown).then_some(clip)
 }
 
 /// Кадр просмотра, в котором рисуют и правят маску.
@@ -147,6 +168,15 @@ struct Stage<'a> {
 }
 
 impl Stage<'_> {
+    /// Кисть для подсветки предметов: она рисует в координатах кадра проекта.
+    fn brush(&self) -> Brush<'_> {
+        Brush {
+            painter: self.painter.clone(),
+            viewport: self.viewport,
+            config: self.config,
+        }
+    }
+
     /// Экран в тех координатах, где стоит маска: приклеенная к клипу лежит вместе с ним.
     fn view_of(&self, anchor: MaskAnchor, clip: &Clip, moment: EditMoment) -> ViewportTransform {
         match anchor {

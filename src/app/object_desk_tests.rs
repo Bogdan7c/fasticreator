@@ -1,0 +1,347 @@
+#![allow(clippy::unwrap_used)]
+//! Предмет под рукой в настоящем окне: подсветка, щелчок, рамка, поправки и ход счёта.
+use super::{
+    super::{
+        editing_tests::{PRIMARY, Window},
+        tracking_desk::tests::opened,
+    },
+    *,
+};
+use crate::{
+    export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent},
+    model::{mask::ClueSide, time::TimeRange},
+    test_support::TempDir,
+    workspace::CutoutOrder,
+};
+use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
+use egui_kittest::kittest::{By, Queryable as _};
+use media_engine::cutouts::MakingOrder;
+use model_store::Presence;
+
+const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
+
+/// Видеоклип выделен, сети на диске, под любой точкой — вещь и её часть.
+fn ready() -> (Window, ClipId) {
+    let (mut window, clip) = opened();
+    for model in MODELS {
+        window.app().fake_models.put(model, Presence::Ready);
+    }
+    window.app().look_for_object_networks();
+    window.app().fake_objects.will_find(&[0.2, 0.6], 1);
+    // Не первый кадр: так видно, что маска берётся с того места, где стоит плеер.
+    window.seek(4.0);
+    (window, clip)
+}
+
+fn wait(window: &mut Window) {
+    // Плеер должен постоять на кадре, иначе разглядывать его рано.
+    for _ in 0..40 {
+        window.harness.step();
+    }
+}
+
+fn is_shown(window: &Window, text: &str) -> bool {
+    let text = By::new().label_contains(text);
+    window.harness.query(text).is_some()
+}
+
+fn start_picking(window: &mut Window) {
+    window.click("Add mask");
+    // Такое же слово есть у стабилизации: нужна строка меню, она рядом с прямоугольником.
+    let neighbour = window.harness.get_by_label("Rectangle").rect().center();
+    let rows = window.harness.get_all_by_label("Object");
+    let row = rows.min_by(|a, b| {
+        let away = |rect: egui::Rect| rect.center().distance(neighbour);
+        away(a.rect()).total_cmp(&away(b.rect()))
+    });
+    row.unwrap().click();
+    window.settle();
+}
+
+fn middle(window: &Window) -> Pos2 {
+    window
+        .harness
+        .get_by_label("Mask on the frame")
+        .rect()
+        .center()
+}
+
+fn hover(window: &mut Window, at: Pos2) {
+    window.harness.event(Event::PointerMoved(at));
+    wait(window);
+}
+
+fn press(window: &mut Window, pos: Pos2, pressed: bool, modifiers: Modifiers) {
+    window.harness.event(Event::PointerButton {
+        pos,
+        button: PRIMARY,
+        pressed,
+        modifiers,
+    });
+    window.harness.step();
+}
+
+fn click(window: &mut Window, at: Pos2, modifiers: Modifiers) {
+    window.harness.event(Event::ModifiersChanged(modifiers));
+    window.harness.event(Event::PointerMoved(at));
+    window.harness.step();
+    press(window, at, true, modifiers);
+    press(window, at, false, modifiers);
+    window
+        .harness
+        .event(Event::ModifiersChanged(Modifiers::NONE));
+    wait(window);
+}
+
+fn objects(window: &Window, clip: ClipId) -> Vec<MaskObject> {
+    let document = window.harness.state().controller.document();
+    let masks = document.clip(clip).unwrap().masks().masks().iter();
+    masks.filter_map(|mask| mask.object().cloned()).collect()
+}
+
+#[test]
+fn a_click_cuts_the_object_out_of_the_whole_clip() {
+    let (mut window, clip) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    hover(&mut window, at);
+    let lit = window
+        .app()
+        .state
+        .mask_tool
+        .search
+        .current()
+        .cloned()
+        .unwrap();
+    assert_eq!(lit.reading, 2, "подсвечена вещь целиком");
+    assert!(!lit.outline.is_empty() && !lit.filling.is_empty());
+    click(&mut window, at, Modifiers::NONE);
+    let object = objects(&window, clip).remove(0);
+    assert_eq!((object.reading, object.clues.len()), (Some(2), 1));
+    let place = object.clues[0].at;
+    assert!(
+        place.iter().all(|side| (side - 0.5).abs() < 0.02),
+        "{place:?}"
+    );
+    // Маска открыта, а счёт уже идёт, и на весь клип.
+    assert!(window.app().state.mask_tool.edited().is_some());
+    let need = {
+        let state = window.app().fake_cutouts.state();
+        assert_eq!((state.wanted.len(), state.order), (1, MakingOrder::Whole));
+        state.wanted[0].clone()
+    };
+    let length = window.harness.state().controller.document();
+    let length = length.clip(clip).unwrap().duration();
+    assert!(need.span.duration().ticks() >= length.ticks());
+    assert!(is_shown(&window, "Cutting out… 0%"));
+    window.app().fake_cutouts.state().progress = Some(CutoutProgress::Working(0.426));
+    window.settle();
+    assert!(is_shown(&window, "Cutting out… 42%"));
+    window.app().fake_cutouts.state().progress = Some(CutoutProgress::Ready);
+    window.settle();
+    assert!(!is_shown(&window, "Cutting out"));
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(objects(&window, clip), vec![]);
+    window.settle();
+    assert_eq!(
+        window.app().fake_cutouts.state().wanted,
+        vec![],
+        "отменённое не считают"
+    );
+}
+
+#[test]
+fn the_wheel_picks_a_part_and_a_drag_draws_a_box() {
+    let (mut window, clip) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    hover(&mut window, at);
+    window.harness.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: Vec2::new(0.0, -1.0),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    window.harness.step();
+    click(&mut window, at, Modifiers::NONE);
+    assert_eq!(objects(&window, clip)[0].reading, Some(1));
+
+    start_picking(&mut window);
+    let corner = at - Vec2::new(60.0, 40.0);
+    window.harness.event(Event::PointerMoved(corner));
+    window.harness.step();
+    press(&mut window, corner, true, Modifiers::NONE);
+    window
+        .harness
+        .event(Event::PointerMoved(at + Vec2::new(60.0, 40.0)));
+    window.harness.step();
+    press(
+        &mut window,
+        at + Vec2::new(60.0, 40.0),
+        false,
+        Modifiers::NONE,
+    );
+    wait(&mut window);
+    let boxed = objects(&window, clip).remove(1);
+    let [left, top, right, bottom] = boxed.frame.unwrap();
+    assert!(left < 0.5 && top < 0.5 && right > 0.5 && bottom > 0.5);
+    assert!(boxed.clues.is_empty());
+}
+
+#[test]
+fn shift_adds_alt_removes_and_another_frame_refuses() {
+    let (mut window, clip) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    let sides = |window: &Window| -> Vec<ClueSide> {
+        let object = objects(window, clip).remove(0);
+        object.clues.iter().map(|clue| clue.side).collect()
+    };
+    click(&mut window, at + Vec2::new(30.0, 0.0), Modifiers::SHIFT);
+    assert_eq!(sides(&window), [ClueSide::Object; 2]);
+    click(&mut window, at - Vec2::new(30.0, 0.0), Modifiers::ALT);
+    assert_eq!(sides(&window)[2], ClueSide::Extra);
+    // Простой щелчок по готовой маске ничего не меняет.
+    click(&mut window, at + Vec2::new(0.0, 30.0), Modifiers::NONE);
+    assert_eq!(sides(&window).len(), 3);
+    window.seek(4.5);
+    wait(&mut window);
+    click(&mut window, at + Vec2::new(30.0, 10.0), Modifiers::SHIFT);
+    assert_eq!(
+        sides(&window).len(),
+        3,
+        "точка с другого кадра легла бы не туда"
+    );
+}
+
+#[test]
+fn nothing_under_the_hand_adds_nothing() {
+    let (mut window, clip) = ready();
+    window.app().fake_objects.will_find(&[], 0);
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    assert_eq!(objects(&window, clip), vec![]);
+    assert!(
+        window.app().state.mask_tool.showing().is_some(),
+        "можно попробовать ещё"
+    );
+    window.press(Modifiers::NONE, Key::Escape);
+    wait(&mut window);
+    assert!(!window.app().state.mask_tool.is_open());
+    assert_eq!(
+        window.app().fake_objects.state().order,
+        None,
+        "память кадра свободна"
+    );
+}
+
+#[test]
+fn another_edge_asks_for_another_mask_of_the_same_object() {
+    let (mut window, clip) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    let before = window.app().fake_cutouts.state().wanted[0].cutout.clone();
+    window.click("Hair");
+    window.settle();
+    assert_eq!(objects(&window, clip)[0].edge, ObjectEdge::Hair);
+    let after = window.app().fake_cutouts.state().wanted[0].cutout.clone();
+    assert_eq!((&after.hint, after.at), (&before.hint, before.at));
+    assert_ne!(after.edge, before.edge);
+    window.app().fake_cutouts.state().progress = Some(CutoutProgress::Failed(
+        media_engine::error::EngineError::NothingToTrack,
+    ));
+    window.settle();
+    assert!(is_shown(&window, "The object was not found"));
+    window.click("Try again");
+    window.settle();
+    assert_eq!(window.app().fake_cutouts.state().retried, 1);
+}
+
+#[test]
+fn without_networks_the_window_offers_them_and_downloads_nothing_itself() {
+    let (mut window, clip) = opened();
+    start_picking(&mut window);
+    assert!(is_shown(&window, "Object masks cut people and things"));
+    assert!(window.app().fake_models.download().is_none());
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    assert_eq!(objects(&window, clip), vec![]);
+    assert!(window.app().fake_cutouts.state().wanted.is_empty());
+}
+
+#[test]
+fn the_settings_decide_when_and_how_the_work_goes() {
+    let (mut window, _) = ready();
+    let settings = ObjectMaskSettings {
+        start_at_once: false,
+        order: CutoutOrder::ShapeFirst,
+        edge_size: 720,
+        ..ObjectMaskSettings::default()
+    };
+    window.app().workspace.set_object_masks(settings.clone());
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    assert!(window.app().fake_cutouts.state().wanted.is_empty());
+    window.click("Cut out");
+    window.settle();
+    let detail = {
+        let state = window.app().fake_cutouts.state();
+        assert_eq!(state.order, MakingOrder::RoughFirst);
+        state.wanted[0].cutout.edge.as_ref().unwrap().detail
+    };
+    assert_eq!(detail, 720);
+    // Другая подробность — другая маска.
+    window.app().workspace.set_object_masks(ObjectMaskSettings {
+        edge_size: 1440,
+        ..settings
+    });
+    window.settle();
+    let state = window.app().fake_cutouts.state();
+    assert_eq!(state.wanted[0].cutout.edge.as_ref().unwrap().detail, 1440);
+}
+
+/// Писать в плёнку может кто-то один: пока идёт экспорт, это его помощник.
+#[test]
+fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
+    let (mut window, _) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    let wanted = window.app().fake_cutouts.state().wanted.clone();
+    assert_eq!(wanted.len(), 1);
+    let document = window.app().document().clone();
+    let folder = TempDir::new("object-export");
+    let request = ExportRequest {
+        output: folder.path().join("film.mp4"),
+        range: TimeRange::new(Time::ZERO, document.content_duration()).unwrap(),
+        frame_size: document.settings().frame_size(),
+        frame_rate: document.settings().frame_rate(),
+        format: ExportFormat::ALL[0],
+        quality: ExportQuality::Standard,
+        audio: ExportAudio::Muted,
+    };
+    window.app().start_export(request);
+    window.settle();
+    assert!(window.app().fake_cutouts.state().wanted.is_empty());
+    let recipe = {
+        let script = window.app().fake_exports.0.borrow();
+        script.started[0].recipe().clone()
+    };
+    let edge = wanted[0].cutout.edge.as_ref().unwrap();
+    assert_eq!(
+        (&recipe.follower, &recipe.edge),
+        (&wanted[0].cutout.follower, &edge.model)
+    );
+    assert_eq!(recipe.detail, edge.detail);
+    window.app().fake_exports.send(RunEvent::Finished);
+    window.settle();
+    assert_eq!(
+        window.app().fake_cutouts.state().wanted,
+        wanted,
+        "окно досчитывает своё"
+    );
+}

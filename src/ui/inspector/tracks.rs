@@ -2,6 +2,7 @@
 use super::{
     TrackRequest,
     creative::small_button,
+    network::{NetworkAnswer, network_rows},
     rows::{Edits, HeaderButton, TALL_ROW_HEIGHT, label_column, section_header_with},
     selection_view::InspectorSelection,
 };
@@ -13,19 +14,13 @@ use crate::{
         project::{Project, TrackFor, TrackingEdit},
         tracking::TrackedObject,
     },
-    state::track_tool::{NetworkView, Search, TrackTool},
+    state::track_tool::{Search, TrackTool},
     ui::notices,
-    widgets::{
-        button::{ButtonLook, labelled_button},
-        control::Availability,
-        icons::IconKind,
-    },
+    widgets::{control::Availability, icons::IconKind},
 };
 use egui::{Align, Key, Layout, TextEdit, Ui, Vec2};
 
 const NAME_HEIGHT: f32 = 22.0;
-/// Просвет вокруг кнопки скачивания.
-const NETWORK_GAP: f32 = 6.0;
 
 /// Что нужно знать о слежении разделам клипа и масок.
 #[derive(Clone, Copy)]
@@ -55,7 +50,12 @@ pub(super) fn show(
     if added.is_some_and(|button| button.clicked()) {
         edits.track = Some(TrackRequest::Draw(TrackFor::Clip(clip.id())));
     }
-    network_rows(ui, config, &panel.tool.network, edits);
+    let offer = notices::tracking_model_offer;
+    match network_rows(ui, config, &panel.tool.network, offer) {
+        Some(NetworkAnswer::Fetch) => edits.track = Some(TrackRequest::FetchNetwork),
+        Some(NetworkAnswer::Stop) => edits.track = Some(TrackRequest::StopFetching),
+        None => {}
+    }
     for search in panel.tool.searches.iter().filter(|it| it.clip == clip.id()) {
         search_row(ui, config, search, edits);
     }
@@ -67,49 +67,6 @@ pub(super) fn show(
         ui.push_id(("object", object.id().value()), |ui| {
             object_row(ui, config, panel, object, availability, edits);
         });
-    }
-}
-
-/// Предложение скачать нейросеть и ход скачивания. Без неё предметы тоже ищутся, но спрятавшийся
-/// находится хуже.
-fn network_rows(ui: &mut Ui, config: &AppConfig, network: &NetworkView, edits: &mut Edits) {
-    let secondary = config.theme.text_secondary;
-    let ready = Availability::enabled();
-    match network {
-        NetworkView::Settled => {}
-        NetworkView::Missing {
-            bytes,
-            is_partial,
-            failure,
-        } => {
-            let text = failure
-                .clone()
-                .unwrap_or_else(|| notices::tracking_model_offer(*bytes));
-            ui.colored_label(secondary, text);
-            ui.add_space(NETWORK_GAP);
-            let label = if *is_partial {
-                "Resume download"
-            } else {
-                "Download"
-            };
-            if labelled_button(ui, None, label, ButtonLook::Raised, ready, config).clicked() {
-                edits.track = Some(TrackRequest::FetchNetwork);
-            }
-            ui.add_space(NETWORK_GAP);
-        }
-        NetworkView::Downloading { done, total } => {
-            let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
-            ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
-                let text = notices::downloaded_text(*done, *total);
-                row.colored_label(secondary, format!("Downloading… {text}"));
-                row.with_layout(Layout::right_to_left(Align::Center), |end| {
-                    end.add_space(4.0);
-                    if small_button(end, IconKind::Close, "Stop download", ready, config) {
-                        edits.track = Some(TrackRequest::StopFetching);
-                    }
-                });
-            });
-        }
     }
 }
 

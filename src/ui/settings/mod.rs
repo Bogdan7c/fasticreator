@@ -3,6 +3,7 @@
 //! Окно ничего не меняет само: оно показывает настройки и возвращает просьбы. Файл настроек
 //! принадлежит `workspace`, кеш — `engine::cache_care`.
 mod general;
+mod object_masks;
 mod playback;
 mod proxies;
 mod render_cache;
@@ -21,8 +22,8 @@ use crate::{
     ui::inspector::TrackRequest,
     widgets::dialog::dialog,
     workspace::{
-        OriginalsSettings, ProxySettings, RenderCacheSettings, StorageSettings, TrackingSettings,
-        WorkspaceAction, WorkspaceSettings,
+        ObjectMaskSettings, OriginalsSettings, ProxySettings, RenderCacheSettings, StorageSettings,
+        TrackingSettings, WorkspaceAction, WorkspaceSettings,
     },
 };
 use egui::{
@@ -45,6 +46,7 @@ pub enum SettingsAction {
     ToggleHoverPreviews,
     ToggleKeepMusic,
     SetTracking(TrackingSettings),
+    SetObjectMasks(ObjectMaskSettings),
     Track(TrackRequest),
     SetRenderCache(RenderCacheSettings),
     /// Пробовать все форматы заново.
@@ -112,6 +114,9 @@ pub fn show(
                 }
                 SettingsPage::Proxies => proxies::show(list, config, view, &mut actions),
                 SettingsPage::Tracking => tracking::show(list, config, view, &mut actions),
+                SettingsPage::ObjectMasks => {
+                    object_masks::show(list, config, view, &mut actions);
+                }
                 SettingsPage::Storage => {
                     storage::show(list, config, view, window.cache, &mut actions);
                 }

@@ -31,6 +31,14 @@ pub(crate) fn tracking_model_offer(bytes: u64) -> String {
     )
 }
 
+pub(crate) fn object_model_offer(bytes: u64) -> String {
+    format!(
+        "Object masks cut people and things out of the whole clip, hair included. \
+         The networks are downloaded once ({}), then they work offline.",
+        size_text(bytes)
+    )
+}
+
 /// Распознавать уже есть чем, не хватает модели, которая ставит слова на места.
 pub(crate) fn word_model_downloads_once(bytes: u64) -> String {
     format!(

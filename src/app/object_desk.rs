@@ -1,0 +1,491 @@
+//! Вырезание предметов: какой кадр разглядеть, что показать под рукой, что сделать с выбранным и как идёт счёт.
+use super::{
+    EditorApp,
+    model_pair::{ModelPair, chosen},
+};
+use crate::{
+    editor::{EditorAction, EditorCommand},
+    engine::{
+        cutouts::{CutoutRecipe, hint_of},
+        models::ModelLibrary,
+        object_finding::ObjectFinding,
+        to_media_time,
+    },
+    model::{
+        ids::{ClipId, MaskId},
+        mask::{Mask, MaskObject, MaskOwner, MaskTemplate, MaskVector, ObjectClue, ObjectEdge},
+        project::{MaskEdit, PictureSpot},
+        time::Time,
+    },
+    state::{
+        object_search::{CutoutView, FoundObject, ObjectsHere, PickedObject, Pointing},
+        surface_search::SurfacePhase,
+        track_tool::NetworkView,
+    },
+    ui::notices,
+    workspace::ObjectMaskSettings,
+};
+use media_engine::{
+    cutouts::{Answer, Candidate, CutoutProgress, SceneOrder, outline_of},
+    facets::Study,
+    timeline::Cutout,
+};
+
+const NOTHING_HERE: &str = "Nothing to cut out here. Drag a box around the object instead.";
+const OTHER_FRAME: &str = "Add and remove on the frame where the object was picked.";
+
+/// Места моделей в паре: та, что держит предмет, и та, что рисует край.
+const HOLDER: usize = 0;
+const EDGE: usize = 1;
+
+pub(super) struct ObjectDesk {
+    finder: Box<dyn ObjectFinding>,
+    networks: ModelPair,
+    /// Кадр, на котором стоит плеер, и когда он туда встал.
+    still: Option<(Time, f64)>,
+    /// Последний вопрос: рука и та же просьба на языке документа.
+    asked: Option<(Pointing, MaskObject)>,
+    /// Человек попросил считать, хотя сразу после щелчка это выключено.
+    is_asked_to_work: bool,
+}
+
+impl ObjectDesk {
+    pub(super) fn new(
+        finder: Box<dyn ObjectFinding>,
+        models: Box<dyn ModelLibrary>,
+        holder: Option<&str>,
+        edge: Option<&str>,
+    ) -> Self {
+        let catalogue = models.catalogue();
+        let wanted = [
+            chosen(&catalogue.tracking, holder).clone(),
+            chosen(&catalogue.matting, edge).clone(),
+        ];
+        Self {
+            finder,
+            networks: ModelPair::new(models, wanted),
+            still: None,
+            asked: None,
+            is_asked_to_work: false,
+        }
+    }
+
+    fn recipe(&self, settings: &ObjectMaskSettings) -> CutoutRecipe {
+        let [soft_reach, hair_reach] = settings.bands();
+        CutoutRecipe {
+            follower: self.networks.place(HOLDER),
+            edge: self.networks.place(EDGE),
+            detail: settings.edge_size(),
+            soft_reach,
+            hair_reach,
+            hardness: settings.hardness(),
+        }
+    }
+
+    fn rest(&mut self) {
+        self.finder.look(None);
+        self.asked = None;
+    }
+}
+
+impl EditorApp {
+    /// Раз в кадр: двигает счёт масок и поиск под рукой.
+    pub(super) fn follow_objects(&mut self, context: &egui::Context) {
+        if self.objects.networks.follow_download() {
+            // Те же модели нужны и слежению.
+            self.tracking_network.look_at_disk();
+        }
+        let network = self.objects.networks.view();
+        if matches!(network, NetworkView::Downloading { .. }) {
+            context.request_repaint_after(self.config.background.tracking_interval);
+        }
+        self.state.cutouts.network = network;
+        self.drive_cutouts(context);
+        self.search_under_hand(context);
+    }
+
+    pub(super) fn fetch_object_networks(&mut self) {
+        self.objects.networks.fetch();
+    }
+
+    pub(super) fn stop_fetching_object_networks(&mut self) {
+        self.objects.networks.stop_fetching();
+    }
+
+    /// Кнопка «Cut out»: сразу после щелчка считать не велено, а теперь можно.
+    pub(super) fn cut_out_now(&mut self) {
+        self.objects.is_asked_to_work = true;
+    }
+
+    /// Модель могли положить или убрать мимо программы.
+    pub(super) fn look_for_object_networks(&mut self) {
+        self.objects.networks.look_at_disk();
+    }
+
+    fn drive_cutouts(&mut self, context: &egui::Context) {
+        let settings = self.workspace.settings().object_masks.clone();
+        self.playback
+            .set_cutout_recipe(self.objects.recipe(&settings));
+        let may_work = settings.start_at_once || self.objects.is_asked_to_work;
+        // Писать в плёнку может кто-то один, а экспорт досчитывает нужное сам.
+        let is_possible = self.objects.networks.is_whole() && !self.exports.has_work();
+        let order = (may_work && is_possible).then(|| settings.order.making());
+        self.playback.allow_cutouts(order);
+        // Кадр, которого ждут глаза, рисуется той же видеокартой.
+        let is_busy = self.playback.is_running() || self.playback.awaits_frame();
+        self.playback.hold_cutouts(is_busy);
+        self.show_cutouts(context);
+    }
+
+    /// Рассказывает окну, как идут маски выделенного клипа.
+    fn show_cutouts(&mut self, context: &egui::Context) {
+        self.state.cutouts.masks.clear();
+        let document = self.controller.document();
+        let selected = document.sole_subject(self.state.selection().clips());
+        let Some(clip) = selected.map(|clip| clip.id()) else {
+            return;
+        };
+        let masks: Vec<_> = self.cutouts_of(clip);
+        let mut is_working = false;
+        for (mask, cutout) in masks {
+            let view = match self.playback.cutout_progress(&cutout) {
+                None => CutoutView::Waiting,
+                Some(CutoutProgress::Working(share)) => {
+                    is_working = true;
+                    CutoutView::Working(share)
+                }
+                Some(CutoutProgress::Ready) => CutoutView::Ready,
+                Some(CutoutProgress::Failed(error)) => {
+                    CutoutView::Failed(notices::cutout_error_text(&error))
+                }
+            };
+            self.state.cutouts.masks.insert(mask, view);
+        }
+        if is_working {
+            context.request_repaint_after(self.config.background.tracking_interval);
+        }
+    }
+
+    /// Маски-предметы клипа вместе с заказом движку.
+    fn cutouts_of(&self, clip: ClipId) -> Vec<(MaskId, Cutout)> {
+        let document = self.controller.document();
+        let Some(known) = document.clip(clip) else {
+            return Vec::new();
+        };
+        let source = known
+            .media_source()
+            .and_then(|id| document.media_source(id));
+        let Some(source) = source else {
+            return Vec::new();
+        };
+        let shelves = self.playback.shelves();
+        let masks = known.all_masks().filter_map(|(_, mask)| {
+            let cutout = shelves.cutout(source, mask.object()?)?;
+            Some((mask.id(), cutout))
+        });
+        masks.collect()
+    }
+
+    pub(super) fn retry_cutout(&mut self, mask: MaskId) {
+        let document = self.controller.document();
+        let selected = document.sole_subject(self.state.selection().clips());
+        let Some(clip) = selected.map(|clip| clip.id()) else {
+            return;
+        };
+        for (_, cutout) in self.cutouts_of(clip).iter().filter(|(id, _)| *id == mask) {
+            self.playback.retry_cutout(cutout);
+        }
+    }
+
+    fn search_under_hand(&mut self, context: &egui::Context) {
+        let Some(target) = self.object_target() else {
+            self.objects.rest();
+            self.objects.still = None;
+            return;
+        };
+        let at = self.shown_moment();
+        let now = context.input(|input| input.time);
+        let settle = self.config.background.surface_settle;
+        if self.objects.still.is_none_or(|(known, _)| known != at) {
+            self.objects.still = Some((at, now));
+            self.objects.asked = None;
+            self.state.mask_tool.search.answer(None);
+        }
+        let since = self.objects.still.map_or(now, |(_, since)| since);
+        // Пока плеер едет, каждый кадр отменял бы разбор прошлого.
+        let is_moving = self.state.player.is_playing() || now - since < settle.as_secs_f64();
+        let document = self.controller.document();
+        let spot = document.own_picture(target.clip, at);
+        let order = spot.as_ref().and_then(|spot| self.scene_order(spot));
+        let (Some(spot), Some(order)) = (spot, order) else {
+            self.objects.rest();
+            let search = &mut self.state.mask_tool.search;
+            search.phase = SurfacePhase::Off;
+            search.answer(None);
+            search.give_up();
+            return;
+        };
+        if is_moving {
+            self.state.mask_tool.search.phase = SurfacePhase::Looking { share: 0.0 };
+            context.request_repaint_after(settle);
+            return;
+        }
+        self.objects.finder.look(Some(order));
+        self.ask_about_hand(&target, &spot);
+        self.show_found(&spot);
+        self.take_picked_object(&target, &spot);
+    }
+
+    /// Чем занят инструмент: новый предмет или поправка вырезанного.
+    fn object_target(&self) -> Option<Target> {
+        let tool = &self.state.mask_tool;
+        if let Some((clip, owner)) = tool.showing() {
+            return Some(Target {
+                clip,
+                kind: TargetKind::New(owner),
+            });
+        }
+        let document = self.controller.document();
+        let clip = document.sole_subject(self.state.selection().clips())?;
+        let mask = clip.mask(tool.edited()?)?;
+        // Кадр разглядывают, только когда о нём спрашивают: у простоя цена — видеопамять.
+        let is_asked = tool.search.hand().is_some();
+        mask.object().filter(|_| is_asked).map(|_| Target {
+            clip: clip.id(),
+            kind: TargetKind::Known(Box::new(mask.clone())),
+        })
+    }
+
+    fn scene_order(&self, spot: &PictureSpot) -> Option<SceneOrder> {
+        let source = self.controller.document().media_source(spot.source)?;
+        Some(SceneOrder {
+            file: source.asset_path()?.into(),
+            profile: source.color().profile(),
+            at: to_media_time(spot.moment),
+            follower: self.objects.networks.folder(HOLDER)?,
+        })
+    }
+
+    fn ask_about_hand(&mut self, target: &Target, spot: &PictureSpot) {
+        let Some(hand) = self.state.mask_tool.search.hand() else {
+            return;
+        };
+        if self
+            .objects
+            .asked
+            .as_ref()
+            .is_some_and(|(known, _)| *known == hand)
+        {
+            return;
+        }
+        let Some(place) = spot.share_at(hand.at) else {
+            // Рука мимо картинки: спрашивать не о чем.
+            self.state.mask_tool.search.answer(Some(ObjectsHere {
+                asked: hand,
+                found: Vec::new(),
+                likely: 0,
+            }));
+            return;
+        };
+        let clue = ObjectClue {
+            at: place,
+            side: hand.side,
+        };
+        let object = match &target.kind {
+            TargetKind::New(_) => MaskObject {
+                shown_at: spot.moment,
+                frame: None,
+                clues: vec![clue],
+                reading: None,
+                edge: ObjectEdge::default(),
+            },
+            TargetKind::Known(mask) => {
+                let Some(known) = mask.object() else {
+                    return;
+                };
+                if !self.is_same_frame(known.shown_at, spot.moment) {
+                    self.refuse_other_frame();
+                    return;
+                }
+                let mut object = known.clone();
+                object.clues.push(clue);
+                // Вопрос стал другим, и прежний номер ответа ничего не значит.
+                object.reading = None;
+                object
+            }
+        };
+        if let Some(hint) = hint_of(&object) {
+            self.objects.finder.ask(hint);
+            self.objects.asked = Some((hand, object));
+        }
+    }
+
+    /// Точка относится к кадру, где показали предмет: на другом она лежала бы на чужом месте.
+    fn refuse_other_frame(&mut self) {
+        let search = &mut self.state.mask_tool.search;
+        let hand = search.hand();
+        search.answer(hand.map(|asked| ObjectsHere {
+            asked,
+            found: Vec::new(),
+            likely: 0,
+        }));
+        if search.take_picked().is_some() {
+            self.state.notify(OTHER_FRAME);
+        }
+    }
+
+    fn is_same_frame(&self, a: Time, b: Time) -> bool {
+        let rate = self.controller.document().settings().frame_rate();
+        let apart = (a.ticks() - b.ticks()).abs();
+        apart < rate.frame_duration().ticks()
+    }
+
+    fn show_found(&mut self, spot: &PictureSpot) {
+        let view = self.objects.finder.view();
+        let search = &mut self.state.mask_tool.search;
+        search.phase = match view.study {
+            Study::Idle => SurfacePhase::Off,
+            Study::Looking { share } => SurfacePhase::Looking { share },
+            Study::Ready => SurfacePhase::Ready,
+            // Почему — движок уже записал.
+            Study::Failed(_) => SurfacePhase::Failed,
+        };
+        if search.phase == SurfacePhase::Failed {
+            search.give_up();
+        }
+        let Some((hand, object)) = &self.objects.asked else {
+            return;
+        };
+        // Пока ответа о новой точке нет, видна прежняя подсветка: так она не мигает.
+        let Some(Answer { found, likely, .. }) = view
+            .under
+            .filter(|answer| Some(answer.hint) == hint_of(object))
+        else {
+            return;
+        };
+        let is_shown = self.state.mask_tool.search.has_answer_about(*hand);
+        if is_shown {
+            return;
+        }
+        let found = found.iter().map(|candidate| on_frame(candidate, spot));
+        self.state.mask_tool.search.answer(Some(ObjectsHere {
+            asked: *hand,
+            found: found.collect(),
+            likely,
+        }));
+    }
+
+    fn take_picked_object(&mut self, target: &Target, spot: &PictureSpot) {
+        if self.controller.gesture_active() {
+            return;
+        }
+        let Some(picked) = self.state.mask_tool.search.take_picked() else {
+            return;
+        };
+        let object = match (picked, &self.objects.asked) {
+            (PickedObject::Point(hand, Some(reading)), Some((asked, object))) if hand == *asked => {
+                let mut object = object.clone();
+                // У одной точки прочтений несколько, и выбрано то, что подсвечено.
+                object.reading = Some(reading);
+                Some(object)
+            }
+            (PickedObject::Box(from, to), _) => boxed(spot, from, to),
+            _ => None,
+        };
+        let Some(object) = object else {
+            self.state.notify(NOTHING_HERE);
+            return;
+        };
+        let edit = match &target.kind {
+            TargetKind::New(owner) => {
+                let document = self.controller.document();
+                let stack = document
+                    .clip(target.clip)
+                    .and_then(|clip| clip.masks_of(*owner));
+                let template = MaskTemplate::cut_out(object);
+                let template = match stack {
+                    Some(stack) => template.joining(stack),
+                    None => template,
+                };
+                self.state.mask_tool.close();
+                MaskEdit::Add {
+                    owner: *owner,
+                    template,
+                }
+            }
+            TargetKind::Known(mask) => MaskEdit::Object {
+                mask: mask.id(),
+                object,
+            },
+        };
+        self.objects.asked = None;
+        let clip = target.clip;
+        let command = EditorCommand::EditClipMask { clip, edit };
+        self.apply_actions(vec![EditorAction::Command(command)]);
+    }
+}
+
+struct Target {
+    clip: ClipId,
+    kind: TargetKind,
+}
+
+enum TargetKind {
+    New(MaskOwner),
+    Known(Box<Mask>),
+}
+
+/// Предмет в протянутой рамке. `None` — она мимо картинки.
+fn boxed(spot: &PictureSpot, from: MaskVector, to: MaskVector) -> Option<MaskObject> {
+    let [a, b] = [from, to].map(|corner| spot.share_near(corner));
+    let frame = [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+    ];
+    let is_visible = frame[2] - frame[0] > 0.0 && frame[3] - frame[1] > 0.0;
+    is_visible.then(|| MaskObject {
+        shown_at: spot.moment,
+        frame: Some(frame),
+        clues: Vec::new(),
+        reading: None,
+        edge: ObjectEdge::default(),
+    })
+}
+
+/// Найденный предмет на кадре проекта: линия вокруг него и заливка полосками по строкам клеток.
+fn on_frame(candidate: &Candidate, spot: &PictureSpot) -> FoundObject {
+    let silhouette = &candidate.silhouette;
+    let outline = outline_of(silhouette)
+        .into_iter()
+        .map(|points| points.into_iter().map(|at| spot.place_of(at)).collect());
+    let side = silhouette.side();
+    let share = |cell: u32| cell as f32 / side as f32;
+    let mut filling = Vec::new();
+    for row in 0..side {
+        let mut start = None;
+        for column in 0..=side {
+            match (start, silhouette.has_cell(column, row)) {
+                (None, true) => start = Some(column),
+                (Some(first), false) => {
+                    let (left, right) = (share(first), share(column));
+                    let (top, bottom) = (share(row), share(row + 1));
+                    let corners = [[left, top], [right, top], [right, bottom], [left, bottom]];
+                    filling.push(corners.map(|at| spot.place_of(at)));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    FoundObject {
+        reading: candidate.reading.number(),
+        outline: outline.collect(),
+        filling,
+    }
+}
+
+#[cfg(test)]
+#[path = "object_desk_tests.rs"]
+mod tests;
