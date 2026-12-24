@@ -19,6 +19,7 @@ Owner decisions (binding):
 - `crates/gpu` Vulkan device, frame graph, canvas pool, window output; `src/painter` draws egui with it: `mem:gpu`. Picture effects and pass fusion: `mem:effects-fusion`. Effect descriptions and knobs, `crates/effect-catalog`: `mem:effect-catalog`. Colour spaces, `crates/color`, highlights: `mem:color`. Scopes: `mem:scopes`.
 - `crates/neural` neural networks on `crates/gpu` (voice cleanup first): `mem:neural`.
 - Object tracking and things that follow objects: `mem:tracking`.
+- Object masks (people and things cut out by networks): `mem:object-masks`.
 - Stabilization of filmed clips: `mem:stabilization`.
 - Settings window, disk cache care, planned render cache: `mem:settings-cache`.
 - Compound clips (nested montages, `SequenceId`, `Material`): `mem:compound-clips`.

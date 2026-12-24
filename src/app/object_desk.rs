@@ -154,6 +154,9 @@ impl EditorApp {
                 self.playback.cutouts_mut().put_first(cutout.clone());
             }
             let view = match self.playback.cutouts().progress(&cutout) {
+                // Считать нечем: об этом говорит предложение скачать сети.
+                None if !self.objects.networks.is_whole() => continue,
+                None if self.exports.has_work() => CutoutView::Paused,
                 None => CutoutView::Waiting,
                 Some(CutoutProgress::Working(share)) => {
                     is_working = true;

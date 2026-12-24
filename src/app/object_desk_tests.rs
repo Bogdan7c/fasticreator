@@ -332,6 +332,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
     window.app().start_export(request);
     window.settle();
     assert!(window.app().fake_cutouts.state().wanted.is_empty());
+    assert!(is_shown(&window, "Continues after the export"));
     let recipe = {
         let script = window.app().fake_exports.0.borrow();
         script.started[0].recipe().clone()
@@ -344,6 +345,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
     assert_eq!(recipe.detail, edge.detail);
     window.app().fake_exports.send(RunEvent::Finished);
     window.settle();
+    assert!(!is_shown(&window, "Continues after the export"));
     assert_eq!(
         window.app().fake_cutouts.state().wanted,
         wanted,

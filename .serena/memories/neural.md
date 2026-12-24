@@ -59,14 +59,14 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - Weights: HF `yonigozlan/EdgeTAM-hf` @ c266ce53b3fc00f0f495b583f6a116c4e57f53bb, model.safetensors, sha256 8858f8e4757b0b96dab8763f296ecffd845efbbbf698f64163cfa20a63d5fff4, equal to Meta's edgetam.pt.
 - Accuracy limit is f16 weights (Meta's own program with f16 weights deviates more). 140 ms per frame on the 780M; attention groups of 8 queries are fastest (16 and 32 are slower).
 - Tests: `follow::tests` (tiny random model in `models/follow/reference.safetensors`), ignored real-model test via env vars.
-- `follow/pick.rs::StudiedPicture`: one frame studied once, then `ask(point)` runs only the last network (three cutouts); `question.rs` holds box/point/remembered prompts.
+- `follow/pick.rs::StudiedPicture`: one frame studied once, then `ask(hint)` runs only the last network: three readings of a lone point, one answer to a box or several clues; `question.rs` holds the prompts and plays the clues round by round, feeding the previous mask back (`prompt_encoder.mask_embed`, checked against the original program).
 
 ## Relief of a frame (MoGe-2 ViT-S, `neural::relief`)
 - `Surveyor::survey(texture)` -> `Relief` (normal, place up to a depth shift, solid or not) on an 8x-tokens grid. Network is built per frame shape (`Tiles`); the last levels are folded into one convolution (`Kernel::after_doubling`). 65 portions, about 2 s on the 780M, 67+ dB from the original.
 - Weights are a PyTorch `.pt`: `checkpoint.rs` parses it without executing anything. Licence CC BY-NC-SA 4.0 (owner accepted non-commercial models). Catalogue section `[[surfaces]]`; `app/tracking_network.rs` downloads both models as one.
 
 ## Soft edge (ViTMatte-S, `neural::matte`)
-- `MatteModel`: 512x512 piece + hint (0 / 0.5 / 1) -> share of the object, first of four numbers per point. Sizes come from the weights (`rel_pos` lengths). HF file is used as is: `hustvl/vitmatte-small-composition-1k` @ 6a58ad7646403c1df626fbd746900aec7361ea1d, model.safetensors, sha256 bda9289db1bb6762d978b42d1c62ae3f34daf7497171a347a1d09657efd788cb. Not in the catalogue yet; no `Job` yet.
+- `MatteModel`: 512x512 piece + hint (0 / 0.5 / 1) -> share of the object, first of four numbers per point. Sizes come from the weights (`rel_pos` lengths). HF file is used as is: `hustvl/vitmatte-small-composition-1k` @ 6a58ad7646403c1df626fbd746900aec7361ea1d, model.safetensors, sha256 bda9289db1bb6762d978b42d1c62ae3f34daf7497171a347a1d09657efd788cb. Catalogue section `[[matting]]`; used by `mem:object-masks` through `Retoucher`.
 - New layers: `area.rs::attend_area` (windowed attention with relative positions, padding keys = bias), `rise.rs::rise` (bilinear x2 + concat + 3x3 conv without the big picture). `stretch.rs` = position table resize, shared with `relief`.
 - `rise` walks place-first per output (weights bigger than the cache); the same order in `picture_conv` is 4x SLOWER for MoGe-2. Measure before reordering loops.
 - 112 ms per piece on the 780M. Plan and trial numbers: `docs/masks.md`.

@@ -84,6 +84,9 @@ fn progress_row(
             let text = format!("Cutting out… {:.0}%", (share * 100.0).floor());
             ui.colored_label(secondary, text);
         }
+        Some(CutoutView::Paused) => {
+            ui.colored_label(secondary, "Continues after the export");
+        }
         Some(CutoutView::Waiting) => {
             let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
             ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
