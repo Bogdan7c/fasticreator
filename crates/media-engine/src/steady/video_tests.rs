@@ -9,8 +9,8 @@ use crate::{
 use projection::{Projection, Quad};
 use std::sync::atomic::AtomicBool;
 
-pub(super) const FRAMES: usize = 90;
-pub(super) const RATE: f64 = 30.0;
+pub(crate) const FRAMES: usize = 90;
+pub(crate) const RATE: f64 = 30.0;
 /// Узор крупнее кадра, и камера смотрит на его середину.
 const PATTERN: [f64; 2] = [1280.0, 720.0];
 const SEEN: Quad = Quad([
@@ -64,7 +64,7 @@ pub(super) struct World {
 const SHUTTER: usize = 8;
 
 /// `over` — кто проходит перед камерой.
-pub(super) fn film(name: &str, pan: f64, over: &str) -> PathBuf {
+pub(crate) fn film(name: &str, pan: f64, over: &str) -> PathBuf {
     let world = World {
         walkers: vec![over.to_owned()],
         ..World::default()
@@ -149,9 +149,9 @@ format=gbrp[world{}]",
     )
 }
 
-pub(super) const NOBODY: &str = "x=-400:y=0";
+pub(crate) const NOBODY: &str = "x=-400:y=0";
 
-pub(super) fn filmed(source: PathBuf) -> Filmed {
+pub(crate) fn filmed(source: PathBuf) -> Filmed {
     Filmed {
         source,
         profile: None,
@@ -160,7 +160,7 @@ pub(super) fn filmed(source: PathBuf) -> Filmed {
 }
 
 /// Середина кадра: ближе к краю отметку файла не спутать с соседней.
-pub(super) fn moment(frame: usize) -> MediaTime {
+pub(crate) fn moment(frame: usize) -> MediaTime {
     seconds((frame as f64 + 0.5) / RATE)
 }
 

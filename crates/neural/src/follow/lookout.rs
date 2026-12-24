@@ -10,7 +10,7 @@ use crate::{
 use gpu::{Buffer, Download, Gpu, Slice, Submission, Texture};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -70,6 +70,35 @@ impl Lookout {
             answer: None,
         };
         Ok(self.neural.run(urgency, job))
+    }
+}
+
+impl Lookout {
+    /// Сколько клеток в стороне [`Self::shape`].
+    pub fn shape_side(&self) -> u32 {
+        self.lock().shape_side()
+    }
+
+    /// Насколько каждая клетка кадра принадлежит предмету, строка за строкой: 128 и больше — предмет. Это форма
+    /// с последнего [`Self::look`]; спрашивают её, дождавшись ответа. Ждёт видеокарту.
+    pub fn shape(&self) -> Result<Vec<u8>> {
+        let follower = self.lock();
+        let side = follower.shape_side();
+        let mut computation = self.gpu.computation()?;
+        let shape = computation.download(follower.shape(), u64::from(side * side) * 4)?;
+        let submission = computation.submit()?;
+        let numbers: &[f32] = bytemuck::cast_slice(shape.read(&self.gpu, submission, PATIENCE)?);
+        // Сеть отвечает числом без границ; в долю его превращает та же кривая, на которой она училась.
+        let share = |number: &f32| 1.0 / (1.0 + (-number).exp());
+        Ok(numbers
+            .iter()
+            .map(|number| (share(number) * 255.0).round() as u8)
+            .collect())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Follower> {
+        // Память, брошенную на полпути, сотрёт следующая рамка.
+        self.follower.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

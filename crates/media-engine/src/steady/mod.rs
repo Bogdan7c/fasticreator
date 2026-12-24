@@ -27,7 +27,7 @@ mod rim_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod video_tests;
+pub(crate) mod video_tests;
 mod watch;
 mod worker;
 

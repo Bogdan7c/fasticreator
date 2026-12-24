@@ -1,6 +1,7 @@
 //! Как клип ложится на то, что под ним: режим наложения и маски.
-use super::{Effects, VideoEffect};
+use super::{Cutout, Effects, VideoEffect};
 use crate::color_range::ColorRange;
+use std::sync::Arc;
 
 /// Как цвет слоя смешивается с цветом под ним.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -47,6 +48,15 @@ impl Mask {
     pub(crate) const fn reads_picture(&self) -> bool {
         matches!(self.shape, MaskShape::Color(_))
     }
+
+    pub(crate) const fn is_object(&self) -> bool {
+        matches!(self.shape, MaskShape::Object(_))
+    }
+
+    /// Меняется ли маска вместе с картинкой: запоминать такую незачем.
+    pub(crate) const fn is_live(&self) -> bool {
+        matches!(self.shape, MaskShape::Color(_) | MaskShape::Object(_))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +76,17 @@ pub enum MaskShape {
     /// Точки такого цвета, где бы они ни были. Цвет берётся у картинки перед эффектом, поэтому у
     /// маски самого клипа такой фигуры нет: рендер её пропустит.
     Color(ColorRange),
+    /// Предмет, который вырезала сеть. Живёт на картинке клипа и движется вместе с ней: своего места, поворота
+    /// и отсчёта от кадра у него нет.
+    Object(ObjectMask),
+}
+
+/// Вырезанный предмет и то, каким показать его край.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectMask {
+    pub cutout: Arc<Cutout>,
+    /// 0.0 — край как увидела сеть, ближе к единице — всё резче.
+    pub crispness: f64,
 }
 
 /// Точка контура. Ручки изгиба отсчитываются от самой точки.
@@ -103,6 +124,18 @@ pub struct MaskedEffect {
     pub effect: VideoEffect,
     /// Без масок эффект действует везде.
     pub masks: Vec<Mask>,
+}
+
+impl MaskedEffect {
+    /// Обходит эффект и всё, что идёт с ним бок о бок.
+    pub(crate) fn each(&self, visit: &mut dyn FnMut(&Self)) {
+        visit(self);
+        if let VideoEffect::SideBySide(members) = &self.effect {
+            for member in members {
+                member.each(visit);
+            }
+        }
+    }
 }
 
 impl From<VideoEffect> for MaskedEffect {

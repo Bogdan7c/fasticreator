@@ -8,6 +8,7 @@ use super::{
     layers::blend_number,
     lut::LutCache,
     mask::{self, MaskCache},
+    object_mask::Objects,
     passes::Passes,
 };
 use crate::{
@@ -55,6 +56,8 @@ pub(super) struct Ground {
     /// Сколько её пикселей приходится на пиксель проекта.
     pub(super) pixels_per_unit: f64,
     pub(super) space: MaskSpace,
+    /// Вырезанные предметы клипа.
+    pub(super) objects: Objects,
 }
 
 /// Добавляет в цепочку эффекты по порядку.
@@ -69,6 +72,10 @@ pub(super) fn apply(
         if mix <= 0.0 {
             continue;
         }
+        // Правка, которая должна лечь на один предмет, без него легла бы на весь кадр.
+        if ground.objects.awaits(masks) {
+            continue;
+        }
         let size = chain.size();
         // Маске по цвету нужна картинка перед эффектом.
         let source = if masks.iter().any(Mask::reads_picture) {
@@ -81,6 +88,7 @@ pub(super) fn apply(
             size,
             source,
             pixels_per_unit: ground.pixels_per_unit,
+            objects: &ground.objects,
         };
         let mask = tools
             .masks

@@ -4,6 +4,7 @@
 //! с ключевыми кадрами движок спрашивает через [`StyleSource`], поэтому правило
 //! интерполяции остаётся в одном месте — в модели документа.
 mod cleaning;
+mod cutout;
 mod gain_curve;
 mod look;
 mod pace;
@@ -12,8 +13,12 @@ mod text;
 mod veil;
 
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
+pub(crate) use cutout::cutouts_of;
+pub use cutout::{Cutout, CutoutNeed, CutoutShelf, EdgeCare};
 pub use gain_curve::{GainCurve, GainPoint};
-pub use look::{BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect};
+pub use look::{
+    BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
+};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use text::{

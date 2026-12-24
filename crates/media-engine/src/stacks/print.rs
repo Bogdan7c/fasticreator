@@ -8,14 +8,15 @@
 //! Время берётся от начала клипа: сам по себе момент монтажа на картинку не влияет.
 use super::{StackGrid, StackPrint};
 use crate::{
+    cutouts::{Films, OpenFilm},
     fingerprint::Fingerprint,
     render::active_transition,
     steady::SteadyFrame,
     time::MediaTime,
     timeline::{
-        Effects, FrameFill, Mask, MaskedEffect, Material, MediaSegment, TextContent, TextCount,
-        Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
-        VisualTrack,
+        Cutout, Effects, FrameFill, Mask, MaskedEffect, Material, MediaSegment, TextContent,
+        TextCount, Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
+        VisualTrack, cutouts_of,
     },
     veils,
 };
@@ -34,8 +35,10 @@ const VERSION: u32 = 1;
 pub(crate) struct Printer {
     files: HashMap<PathBuf, u64>,
     veils: HashMap<*const Veil, String>,
-    /// Встретилась ли накидка, которой ещё нет на диске.
-    awaits_veil: bool,
+    /// Плёнки с масками предметов: те, что покажут, когда всё готово.
+    cutouts: HashMap<*const Cutout, Option<OpenFilm>>,
+    /// Встретилось ли то, чего ещё нет на диске: накидка или маска предмета.
+    is_waiting: bool,
 }
 
 /// Текст, который сразу уходит в отпечаток.
@@ -72,8 +75,8 @@ impl Printer {
     }
 
     /// Ждали ли чего-то куски, опрошенные с прошлого раза.
-    pub(super) fn takes_wait(&mut self) -> bool {
-        std::mem::take(&mut self.awaits_veil)
+    pub(crate) fn takes_wait(&mut self) -> bool {
+        std::mem::take(&mut self.is_waiting)
     }
 
     fn track(&mut self, mark: &mut Fingerprint, track: &VisualTrack, at: MediaTime, frame: usize) {
@@ -136,6 +139,9 @@ impl Printer {
             effect_print(mark, effect);
         }
         masks_print(mark, masks, at);
+        if let VisualContent::Media(segment) = content {
+            self.cutouts(mark, clip, segment, at);
+        }
         if let Some((veil, sight)) = veil.as_ref().zip(style.veil)
             && (sight.hides || sight.settles)
         {
@@ -196,6 +202,29 @@ impl Printer {
         number
     }
 
+    /// Готовы ли на этом кадре вырезанные предметы: без них клип виден целиком.
+    fn cutouts(
+        &mut self,
+        mark: &mut Fingerprint,
+        clip: &VisualClip,
+        segment: &MediaSegment,
+        at: MediaTime,
+    ) {
+        let moment = segment.source_time(at.saturating_sub(clip.range.start));
+        for cutout in cutouts_of(clip) {
+            let known = self.cutouts.entry(Arc::as_ptr(&cutout));
+            let film = known.or_insert_with(|| {
+                let films = Films::of(&cutout).ok()?;
+                OpenFilm::open(&films.fine.unwrap_or(films.rough))
+            });
+            let is_ready = film
+                .as_ref()
+                .is_some_and(|film| film.frame_at(moment).is_some());
+            note(mark, &("cutout", is_ready));
+            self.is_waiting |= !is_ready;
+        }
+    }
+
     /// Имя накидки и то, готова ли она: без неё слой ничем не закрыт.
     fn veil(&mut self, veil: &Arc<Veil>) -> String {
         const NOT_READY: &str = "not ready";
@@ -204,7 +233,7 @@ impl Printer {
             Some(file) => file.display().to_string(),
             None => NOT_READY.to_owned(),
         });
-        self.awaits_veil |= name == NOT_READY;
+        self.is_waiting |= name == NOT_READY;
         name.clone()
     }
 }

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    render::study::{StudyDirection, StudyReader},
+    render::study::{StudyDirection, StudyFit, StudyReader},
     tracking::motion::Motion,
     veils::tidy,
 };
@@ -469,7 +469,7 @@ pub(super) fn measure(
         filmed.profile,
         StudyDirection::Later,
         filmed.span.start,
-        LONGEST_SIDE,
+        StudyFit::Longest(LONGEST_SIDE),
     )?;
     let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
     let size = reader.size();

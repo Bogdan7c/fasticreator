@@ -11,6 +11,7 @@ mod layers;
 mod letters;
 mod lut;
 mod mask;
+mod object_mask;
 mod opener;
 mod output;
 mod passes;
@@ -157,6 +158,18 @@ impl ClipPicture<'_> {
             ),
         }
     }
+
+    /// Какие кадры файла показаны и с какой долей. У того, что снято не камерой, их нет.
+    fn moments(&self) -> object_mask::Moments {
+        match self {
+            Self::Decoded(picture) => vec![(picture.from(), 1.0)],
+            Self::Exposed(pictures) => pictures
+                .iter()
+                .map(|(picture, share)| (picture.from(), *share))
+                .collect(),
+            Self::Text(_) | Self::Montage(..) => Vec::new(),
+        }
+    }
 }
 
 /// Рисует кадры таймлайна. Хранит открытые файлы, поэтому живёт дольше одного кадра.
@@ -164,6 +177,7 @@ pub struct FrameRenderer {
     passes: Passes,
     luts: lut::LutCache,
     masks: mask::MaskCache,
+    objects: object_mask::ObjectCache,
     veils: veil::VeilCache,
     texts: letters::TextCache,
     readers: HashMap<ClipPath, OpenReader>,
@@ -232,6 +246,7 @@ impl FrameRenderer {
             passes: Passes::new(gpu, shaders, pace),
             luts: lut::LutCache::default(),
             masks: mask::MaskCache::default(),
+            objects: object_mask::ObjectCache::default(),
             veils: veil::VeilCache::default(),
             texts: letters::TextCache::default(),
             readers: HashMap::new(),
@@ -335,6 +350,7 @@ impl FrameRenderer {
         if changed {
             // Готовые маски и титры нарисованы прежним шейдером.
             self.masks.clear();
+            self.objects.clear();
             self.texts.clear();
         }
         changed
@@ -393,6 +409,7 @@ impl FrameRenderer {
     pub fn close_sources(&mut self) {
         self.readers.clear();
         self.masks.clear();
+        self.objects.clear();
         self.veils.clear();
         self.texts.clear();
         self.canvases.clear();
@@ -421,6 +438,7 @@ impl FrameRenderer {
         self.adopt_opened();
         self.is_rough = false;
         self.masks.begin_frame();
+        self.objects.begin_frame();
         self.texts.begin_frame();
         Assembly {
             scene: Scene {
@@ -536,6 +554,7 @@ impl FrameRenderer {
         let Some(placement) = Placement::new(source_size, &style, project, output) else {
             return Ok(canvas);
         };
+        let moments = source.moments();
         let (mut chain, pixels_per_unit) = match source {
             ClipPicture::Decoded(source) => {
                 let size = placement.picture_size;
@@ -600,14 +619,24 @@ impl FrameRenderer {
                 )
             }
         };
+        let sides = geometry::own_sides(source_size, project);
+        let objects = self.objects.prepare(
+            &mut self.passes,
+            &mut assembly.graph,
+            &object_mask::needed(clip, assembly.scene.at),
+            &moments,
+            clip.steady.as_deref(),
+            (sides, placement.picture_size),
+        )?;
         let ground = effects::Ground {
             pixels_per_unit,
             space: MaskSpace::on_picture(source_size, &style, project),
+            objects,
         };
         self.apply_effects(assembly, &mut chain, clip, &ground)?;
         let picture = self.finish_chain(assembly, clip, chain)?;
         let space = MaskSpace::on_canvas(&style, project);
-        let mut mask = self.clip_mask(assembly, clip, &space)?;
+        let mut mask = self.clip_mask(assembly, clip, &space, &ground.objects)?;
         let watched = clip.veil.as_ref().zip(style.veil.as_ref());
         let mut layer = Layer::placed(picture, &placement, style.opacity, mask, output);
         if let Some((veil, sight)) = watched.filter(|(_, sight)| sight.settles) {
@@ -673,16 +702,24 @@ impl FrameRenderer {
         assembly: &mut Assembly<'_>,
         clip: &VisualClip,
         space: &MaskSpace,
+        objects: &object_mask::Objects,
     ) -> Result<Option<Image>> {
+        let masks = clip.masks.at(assembly.scene.at);
+        // Пока предмет не вырезан, клип виден целиком.
+        if objects.awaits(&masks) {
+            return Ok(None);
+        }
         self.masks.picture(
             &mut self.passes,
             &mut assembly.graph,
-            &clip.masks.at(assembly.scene.at),
+            &masks,
             &mask::Place {
                 space,
                 size: assembly.scene.output,
                 source: None,
-                pixels_per_unit: 1.0,
+                pixels_per_unit: f64::from(assembly.scene.output.width)
+                    / f64::from(assembly.scene.timeline.canvas.width.max(1)),
+                objects,
             },
         )
     }
@@ -705,6 +742,8 @@ impl FrameRenderer {
             pixels_per_unit: f64::from(assembly.scene.output.width)
                 / f64::from(project.width.max(1)),
             space: MaskSpace::whole_frame(project),
+            // Своей картинки у слоя нет, и вырезать не из чего.
+            objects: object_mask::Objects::default(),
         };
         let below = Picture::on_screen(canvas);
         let mut chain = Chain::over(below, assembly.scene.output);
@@ -712,7 +751,7 @@ impl FrameRenderer {
         let plain = clip.blend == BlendMode::Normal;
         // Без эффектов слою нечего показать, но режим смешает картинку с ней самой.
         if !(plain && chain.is_still(below)) {
-            let mask = self.clip_mask(assembly, clip, &ground.space)?;
+            let mask = self.clip_mask(assembly, clip, &ground.space, &ground.objects)?;
             if !plain || mask.is_some() || style.opacity < 1.0 {
                 let step = effects::strength(below, mask, style.opacity, clip.blend);
                 chain.push(&mut self.passes, &mut assembly.graph, step)?;

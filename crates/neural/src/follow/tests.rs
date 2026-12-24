@@ -310,6 +310,10 @@ fn a_picture_from_video_memory_is_looked_at_through_the_queue() {
     assert!(look(Prompt::Same).is_err(), "предмет ещё не показали");
     let first = look(Prompt::Box(BOX)).unwrap();
     assert!(first.verdict.is_seen && first.silhouette.extent().is_some());
+    let (side, shape) = (lookout.shape_side(), lookout.shape().unwrap());
+    let inside = shape.iter().filter(|share| **share > 127).count() as f64;
+    let area = first.silhouette.extent().unwrap().area;
+    assert!((inside / f64::from(side * side) - area).abs() < 1e-9);
     assert!(look(Prompt::Same).is_ok());
     // Та же рамка на том же кадре: прежняя память ответ не меняет.
     assert_eq!(look(Prompt::Box(BOX)).unwrap(), first);

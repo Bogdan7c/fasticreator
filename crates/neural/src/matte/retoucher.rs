@@ -33,25 +33,14 @@ const GROUP: u32 = 8;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Band(pub f32);
 
-/// Грубая форма предмета на весь кадр: больше нуля — предмет.
-#[derive(Clone)]
-pub struct Rough {
-    pub shape: Arc<Buffer>,
-    /// Запись, после которой форма готова. `None` — уже готова.
-    pub ready: Option<Submission>,
-}
-
-/// Готовая маска: по числу на точку, строка за строкой. Единица — предмет, ноль — фон.
-#[derive(Clone)]
+/// Готовая маска: байт на точку, строка за строкой. 255 — предмет, 0 — фон.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Matte {
-    pub shares: Arc<Buffer>,
     pub size: Size,
-    /// Запись, после которой маска готова.
-    pub ready: Submission,
+    pub points: Vec<u8>,
 }
 
-/// Рисует край кадр за кадром. Следующий кадр показывают, когда маска прошлого уже использована: место у
-/// них одно.
+/// Рисует край кадр за кадром. Следующий кадр показывают после ответа на прошлый: место у них одно.
 pub struct Retoucher {
     gpu: Gpu,
     neural: Neural,
@@ -78,12 +67,13 @@ impl Retoucher {
         })
     }
 
-    /// Отправляет кадр и не ждёт. Брошенный талон отменяет счёт.
+    /// Отправляет кадр и не ждёт. `rough` — грубая форма квадратом на весь кадр, строка за строкой: 128 и
+    /// больше — предмет. Брошенный талон отменяет счёт.
     pub fn retouch(
         &self,
         urgency: Urgency,
         picture: &Texture,
-        rough: Rough,
+        rough: &[u8],
         band: Band,
     ) -> Result<Ticket<Matte>> {
         let shown = self
@@ -93,7 +83,10 @@ impl Retoucher {
             table: self.table.clone(),
             points: self.retina.points().clone(),
             shown,
-            rough,
+            rough: rough
+                .iter()
+                .map(|share| f32::from(*share) - 127.5)
+                .collect(),
             band,
             stage: Stage::Start,
         };
@@ -111,10 +104,11 @@ struct Table {
     settle: ComputePipeline,
     size: Size,
     side: u32,
+    rough: Buffer,
     cells: Buffer,
     piece: Buffer,
     sums: Buffer,
-    shares: Arc<Buffer>,
+    matte: Buffer,
 }
 
 impl Table {
@@ -123,8 +117,10 @@ impl Table {
         let build = |label: &str, text: &str| {
             let wgsl = format!(
                 "const SIDE = {side}u;\nconst WIDTH = {}u;\nconst HEIGHT = {}u;\n\
-                 const PIECE = {piece}u;\nconst MARGIN = {MARGIN}u;\n{text}",
-                size.width, size.height
+                 const PIECE = {piece}u;\nconst ROW = {}u;\nconst MARGIN = {MARGIN}u;\n{text}",
+                size.width,
+                size.height,
+                row_words(size)
             );
             gpu.create_compute_pipeline(&ComputeSpec {
                 label,
@@ -134,13 +130,14 @@ impl Table {
         };
         const CELLS: &str = include_str!("shaders/cells.wgsl");
         let points = u64::from(size.width) * u64::from(size.height);
-        let [cells, own, sums, shares] = [
+        let [rough, cells, own, sums, matte] = [
+            u64::from(side * side) * 4,
             u64::from(side * side / 16) * 4,
             u64::from(piece * piece) * 16,
             points * 8,
-            points * 4,
+            u64::from(row_words(size)) * u64::from(size.height) * 4,
         ];
-        gpu.make_room(cells + own + sums + shares)?;
+        gpu.make_room(rough + cells + own + sums + matte)?;
         let storage = |bytes| gpu.create_storage(Purpose::Tensor, bytes);
         Ok(Self {
             session: Session::new(gpu, model.network().clone())?,
@@ -157,21 +154,34 @@ impl Table {
             )?,
             size,
             side,
+            rough: storage(rough)?,
             cells: storage(cells)?,
             piece: storage(own)?,
             sums: storage(sums)?,
-            shares: Arc::new(storage(shares)?),
+            matte: storage(matte)?,
         })
     }
 
-    /// Групп на весь кадр.
-    const fn groups(&self) -> [u32; 3] {
-        [
-            self.size.width.div_ceil(GROUP),
-            self.size.height.div_ceil(GROUP),
-            1,
-        ]
+    /// Точки маски без хвостов: строки в видеопамяти дополнены до целого числа.
+    fn points(&self, words: &[u8]) -> Matte {
+        let rows = words.chunks_exact(row_words(self.size) as usize * 4);
+        Matte {
+            size: self.size,
+            points: rows
+                .flat_map(|row| &row[..self.size.width as usize])
+                .copied()
+                .collect(),
+        }
     }
+}
+
+/// Сколько чисел занимает строка маски: в каждом четыре точки.
+const fn row_words(size: Size) -> u32 {
+    size.width.div_ceil(4)
+}
+
+const fn whole(buffer: &Buffer) -> Slice<'_> {
+    Slice { buffer, offset: 0 }
 }
 
 struct Prepare {
@@ -202,7 +212,7 @@ struct Retouch {
     points: Arc<Buffer>,
     /// Запись, которая готовит кадр.
     shown: Submission,
-    rough: Rough,
+    rough: Vec<f32>,
     band: Band,
     stage: Stage,
 }
@@ -216,7 +226,7 @@ enum Stage {
         piece: usize,
         portion: usize,
     },
-    Ready(Submission),
+    Ready(Download, Submission),
 }
 
 impl Job for Retouch {
@@ -243,11 +253,10 @@ impl Job for Retouch {
                 piece,
                 portion,
             } => self.count(&mut table, desk, corners, piece, portion),
-            Stage::Ready(ready) => Ok(Step::Done(Matte {
-                shares: table.shares.clone(),
-                size: table.size,
-                ready,
-            })),
+            Stage::Ready(matte, submission) => {
+                let words = matte.read(desk.gpu(), submission, PATIENCE)?;
+                Ok(Step::Done(table.points(words)))
+            }
         }
     }
 }
@@ -256,10 +265,15 @@ impl Retouch {
     /// Находит на грубой форме край.
     fn plan(&mut self, table: &Table, desk: &Desk) -> Result<Step<Matte>> {
         let mut computation = desk.gpu().computation()?;
-        if let Some(ready) = self.rough.ready {
-            computation.after(ready);
-        }
         computation.after(self.shown);
+        let shape: &[u8] = bytemuck::cast_slice(&self.rough);
+        if shape.len() as u64 != table.rough.size() {
+            return Err(NeuralError::Network {
+                network: "matte".into(),
+                reason: format!("в грубой форме {} точек", self.rough.len()),
+            });
+        }
+        computation.write(whole(&table.rough), shape)?;
         let Size { width, height } = table.size;
         // Полоса одинаковой ширины во все стороны, а клетки вытянуты вместе с кадром.
         let reach = self.band.0.max(0.0) * width.min(height) as f32 * table.side as f32;
@@ -267,16 +281,12 @@ impl Retouch {
         computation.dispatch(&Dispatch {
             pipeline: &table.hint,
             textures: &[],
-            buffers: &[&self.rough.shape, &table.cells],
+            buffers: &[&table.rough, &table.cells],
             parameters: bytemuck::cast_slice(&reach),
             groups: [(table.side * table.side / 16).div_ceil(64), 1, 1],
         })?;
         computation.clear(&table.sums);
-        let whole = Slice {
-            buffer: &table.cells,
-            offset: 0,
-        };
-        let cells = computation.download(whole, table.cells.size())?;
+        let cells = computation.download(whole(&table.cells), table.cells.size())?;
         let submission = computation.submit()?;
         self.stage = Stage::Planning(cells, submission);
         Ok(Step::Working {
@@ -304,25 +314,24 @@ impl Retouch {
             computation.dispatch(&Dispatch {
                 pipeline: &table.settle,
                 textures: &[],
-                buffers: &[&table.sums, &table.cells, &table.shares],
+                buffers: &[&table.sums, &table.cells, &table.matte],
                 parameters: &[],
-                groups: table.groups(),
+                groups: [
+                    row_words(table.size).div_ceil(GROUP),
+                    table.size.height.div_ceil(GROUP),
+                    1,
+                ],
             })?;
+            let matte = computation.download(whole(&table.matte), table.matte.size())?;
             let submission = computation.submit()?;
-            self.stage = Stage::Ready(submission);
+            self.stage = Stage::Ready(matte, submission);
             return Ok(Step::Working {
                 submission,
                 progress: 1.0,
             });
         };
         let parameters: &[u8] = bytemuck::cast_slice(corner);
-        let input = [(
-            table.model.picture(),
-            Input::Buffer(Slice {
-                buffer: &table.piece,
-                offset: 0,
-            }),
-        )];
+        let input = [(table.model.picture(), Input::Buffer(whole(&table.piece)))];
         if portion == 0 {
             computation.dispatch(&Dispatch {
                 pipeline: &table.gather,

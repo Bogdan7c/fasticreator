@@ -115,6 +115,11 @@ fn fitted(source: (f64, f64), project: (f64, f64)) -> (f64, f64) {
     (source.0 * fit, source.1 * fit)
 }
 
+/// Стороны картинки в кадре проекта, пока клип не двигали.
+pub(super) fn own_sides(source: (f64, f64), project: PixelSize) -> (f64, f64) {
+    fitted(source, sides(project))
+}
+
 /// Положение картинки на холсте.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Placement {

@@ -1,0 +1,65 @@
+//! Предмет, вырезанный во всём клипе: насколько каждая точка каждого кадра ему принадлежит.
+//!
+//! Работа идёт в два слоя, и у каждого своя плёнка на диске. Трекер даёт грубую форму, а сеть мягкого края
+//! уточняет её полосу. Поэтому смена края не требует следить за предметом заново, а прерванная работа
+//! продолжается с готовых кадров.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | `film` | Кадры маски на диске; дописываются, пока их уже смотрят |
+//! | `scouts` | Кто смотрит на кадр: трекер и сеть края |
+//! | `walk` | Файл в обе стороны от кадра, где показали предмет |
+//! | `making` | Два слоя вместе: чего не хватает, то и считается |
+//! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
+mod film;
+mod making;
+mod scouts;
+#[cfg(test)]
+mod shown_tests;
+#[cfg(test)]
+mod tests;
+mod walk;
+mod worker;
+
+pub(crate) use film::{Cover, OpenFilm};
+pub use making::MakingOrder;
+pub use worker::{CutoutMaker, CutoutProgress, make_now, missing};
+
+use crate::{error::Result, fingerprint::Fingerprint, timeline::Cutout};
+use std::path::PathBuf;
+
+/// Растёт, когда та же подсказка должна дать другую форму.
+const SHAPE_VERSION: u32 = 1;
+/// Растёт, когда та же форма должна дать другой край.
+const EDGE_VERSION: u32 = 1;
+
+/// Где лежат плёнки одного предмета.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Films {
+    pub(crate) rough: PathBuf,
+    /// `None` — мягкий край не заказан.
+    pub(crate) fine: Option<PathBuf>,
+}
+
+impl Films {
+    /// Имена зависят от исходника, подсказки и сетей: после любой перемены прежняя плёнка перестаёт находиться
+    /// и со временем удаляется.
+    pub(crate) fn of(cutout: &Cutout) -> Result<Self> {
+        let mut mark = Fingerprint::of_file(&cutout.source)?;
+        mark.add(&SHAPE_VERSION.to_le_bytes());
+        mark.add(format!("{:?}", cutout.profile).as_bytes());
+        mark.add(&cutout.at.ticks().to_le_bytes());
+        mark.add(format!("{:?}", cutout.hint).as_bytes());
+        mark.add(cutout.follower.as_os_str().as_encoded_bytes());
+        let folder = cutout.shelf.folder();
+        let rough = folder.join(mark.name());
+        let fine = cutout.edge.as_ref().map(|edge| {
+            mark.add(&EDGE_VERSION.to_le_bytes());
+            mark.add(edge.model.as_os_str().as_encoded_bytes());
+            mark.add(&edge.band.0.to_le_bytes());
+            mark.add(&edge.detail.to_le_bytes());
+            folder.join(mark.name())
+        });
+        Ok(Self { rough, fine })
+    }
+}

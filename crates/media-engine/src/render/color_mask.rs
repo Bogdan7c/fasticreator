@@ -43,7 +43,7 @@ pub(super) fn draw(
         Space::Screen => 2.0,
     };
     let film = f32::from(u8::from(tone.is_film()));
-    let mut parameters = Parameters {
+    let parameters = Parameters {
         range: picked.range.numbers(),
         tone: [
             tone.peak() as f32,
@@ -54,34 +54,49 @@ pub(super) fn draw(
         reach: [0.0; 4],
     };
     let sharp = graph.canvas(size.into(), MASK_FORMAT);
-    let mut pass = |graph: &mut Graph, shader, from, target, parameters: &Parameters| {
-        let request = MaskRequest {
-            shader,
-            target,
-            previous: from,
-            field: from,
-            parameters: bytemuck::bytes_of(parameters),
-        };
-        passes.add_mask(graph, request)
+    let request = MaskRequest {
+        shader: Shader::ColorRange,
+        target: sharp,
+        previous: picked.source.image,
+        field: picked.source.image,
+        parameters: bytemuck::bytes_of(&parameters),
     };
-    pass(
-        graph,
-        Shader::ColorRange,
-        picked.source.image,
-        sharp,
-        &parameters,
-    )?;
-    if picked.softness < 0.5 {
+    passes.add_mask(graph, request)?;
+    soften(passes, graph, sharp, picked.softness, size)
+}
+
+/// Размывает край маски размера `size`. `softness` — радиус в её точках. Мягкая может оказаться меньше: её
+/// растянет тот, кто читает.
+pub(super) fn soften(
+    passes: &mut Passes,
+    graph: &mut Graph,
+    sharp: Image,
+    softness: f64,
+    size: PixelSize,
+) -> Result<Image> {
+    if softness < 0.5 {
         return Ok(sharp);
     }
-    let shrink = (picked.softness / STEPS).floor().clamp(1.0, MOST_SHRUNK) as u32;
+    let shrink = (softness / STEPS).floor().clamp(1.0, MOST_SHRUNK) as u32;
     let small = Size::new(size.width.div_ceil(shrink), size.height.div_ceil(shrink));
-    let reach = |side: u32| (picked.softness / f64::from(side.max(1))) as f32;
+    let reach = |side: u32| (softness / f64::from(side.max(1))) as f32;
     let mut picture = sharp;
-    for along in [[reach(size.width), 0.0], [0.0, reach(size.height)]] {
-        parameters.reach = [along[0], along[1], 0.0, 0.0];
+    for [x, y] in [[reach(size.width), 0.0], [0.0, reach(size.height)]] {
+        // Диапазон цвета размытию не нужен, но место в параметрах у них общее.
+        let parameters = Parameters {
+            range: [[0.0; 4]; 2],
+            tone: [0.0; 4],
+            reach: [x, y, 0.0, 0.0],
+        };
         let target = graph.canvas(small, MASK_FORMAT);
-        pass(graph, Shader::Soften, picture, target, &parameters)?;
+        let request = MaskRequest {
+            shader: Shader::Soften,
+            target,
+            previous: picture,
+            field: picture,
+            parameters: bytemuck::bytes_of(&parameters),
+        };
+        passes.add_mask(graph, request)?;
         picture = target;
     }
     Ok(picture)

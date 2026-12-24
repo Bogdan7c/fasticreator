@@ -9,6 +9,7 @@ use crate::{
         geometry::MaskSpace,
         lut::LutCache,
         mask::MaskCache,
+        object_mask::Objects,
         passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT},
     },
     test_support::gpu,
@@ -147,6 +148,7 @@ pub(super) fn apply(
     let ground = effects::Ground {
         pixels_per_unit: 1.0,
         space: MaskSpace::whole_frame(SIZE),
+        objects: Objects::default(),
     };
     effects::apply(chain, &mut tools, &list, &ground).unwrap();
 }

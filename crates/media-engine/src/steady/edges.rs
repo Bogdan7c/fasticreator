@@ -15,7 +15,7 @@ use crate::{
     fingerprint::Fingerprint,
     render::{
         rim::Ladder,
-        study::{StudyDirection, StudyReader},
+        study::{StudyDirection, StudyFit, StudyReader},
     },
     time::{MediaRange, MediaTime, TICKS_PER_SECOND},
     timeline::PixelSize,
@@ -315,7 +315,7 @@ fn film_edges(
         part.profile,
         StudyDirection::Later,
         span.start,
-        MEASURED_SIDE,
+        StudyFit::Longest(MEASURED_SIDE),
     )?;
     let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
     let poses = poses(gpu, &mut reader, span, &mut |share| {

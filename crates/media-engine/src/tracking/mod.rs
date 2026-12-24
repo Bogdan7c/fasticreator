@@ -31,7 +31,7 @@ pub use worker::{Tracker, TrackingProgress};
 
 use crate::{
     error::Result,
-    render::study::{StudyDirection, StudyReader},
+    render::study::{StudyDirection, StudyFit, StudyReader},
     time::{MediaRange, MediaTime},
     timeline::PixelSize,
 };
@@ -192,7 +192,7 @@ fn track_one_way(
         order.profile,
         direction,
         start,
-        LONGEST_SIDE,
+        StudyFit::Longest(LONGEST_SIDE),
     )?;
     let mut reader = opened.ok_or(NothingToTrack)?;
     let size = reader.size();

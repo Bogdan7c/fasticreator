@@ -13,7 +13,7 @@ use crate::{
     films::FilmStyle,
     render::{
         FrameRenderer, RenderPace,
-        study::{StudyDirection, StudyReader},
+        study::{StudyDirection, StudyFit, StudyReader},
     },
     test_support::{
         CANVAS, Pixels, assert_color, clip, gpu, media, range, read_pixels, seconds, segment,
@@ -41,7 +41,7 @@ fn shots(source: PathBuf, step: usize) -> (RimPainter, Vec<(Seen, Texture)>) {
         None,
         StudyDirection::Later,
         MediaTime::ZERO,
-        640,
+        StudyFit::Longest(640),
     )
     .unwrap()
     .unwrap();
@@ -298,7 +298,7 @@ color_trc=smpte2084 -c:v ffv1 -g 1 -pix_fmt yuv420p10le -colorspace bt2020nc \
         None,
         StudyDirection::Later,
         MediaTime::ZERO,
-        640,
+        StudyFit::Longest(640),
     );
     let size = reader.as_ref().unwrap().as_ref().unwrap().size();
     let coded = reader.as_mut().unwrap().as_mut().unwrap();

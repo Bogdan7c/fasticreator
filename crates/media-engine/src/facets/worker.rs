@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    render::study::{StudyDirection, StudyReader},
+    render::study::{StudyDirection, StudyFit, StudyReader},
 };
 use gpu::{Gpu, Texture};
 use neural::{
@@ -245,7 +245,7 @@ impl Worker<'_> {
             order.profile,
             StudyDirection::Later,
             order.at,
-            LONGEST_SIDE,
+            StudyFit::Longest(LONGEST_SIDE),
         )?;
         let mut reader = opened.ok_or(EngineError::NothingToTrack)?;
         let frame = reader.frame(order.at)?.ok_or(EngineError::NothingToTrack)?;

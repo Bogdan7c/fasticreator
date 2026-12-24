@@ -6,7 +6,8 @@ const ELLIPSE = 0.0;
 const RECTANGLE = 1.0;
 const LINE = 2.0;
 const CONTOUR = 3.0;
-const COLOR = 4.0;
+// Готовая маска в `field`: по цвету или вырезанный предмет.
+const READY = 4.0;
 
 const SUBTRACT = 1.0;
 const INTERSECT = 2.0;
@@ -31,7 +32,7 @@ struct Params {
 }
 
 @group(0) @binding(0) var previous: texture_2d<f32>;
-// Грубая карта расстояний до контура, а у маски по цвету — она сама. Остальным не нужна.
+// Грубая карта расстояний до контура, а у маски по цвету и вырезанного предмета — они сами. Остальным не нужна.
 @group(0) @binding(1) var field: texture_2d<f32>;
 @group(0) @binding(2) var linear_sampler: sampler;
 @group(0) @binding(3) var<storage, read> params: Params;
@@ -117,7 +118,7 @@ fn distance_to_edge(point: vec2f, uv: vec2f) -> f32 {
 
 // Насколько точка внутри фигуры, от 0 до 1.
 fn inside(uv: vec2f) -> f32 {
-    if params.shape.w == COLOR { return look(field, uv).r; }
+    if params.shape.w == READY { return look(field, uv).r; }
     // Край не бывает резче точки картинки, иначе на нём видны ступеньки.
     let softness = max(params.edge.x, pixel_size(uv));
     let outside = (distance_to_edge(shape_point(uv), uv) - params.edge.y) / softness + 0.5;

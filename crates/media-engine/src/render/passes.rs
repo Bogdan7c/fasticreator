@@ -55,8 +55,10 @@ pub(super) enum Shader {
     ContourField,
     /// Маска по цвету картинки.
     ColorRange,
-    /// Мягкий край маски по цвету.
+    /// Мягкий край маски по цвету и вырезанного предмета.
     Soften,
+    /// Вырезанный предмет на своём месте.
+    ObjectMask,
     Dissolve,
     /// Маска без того, что закрывает поверхность.
     Veil,
@@ -96,6 +98,7 @@ impl Shader {
             Self::ColorRange | Self::Soften => {
                 ("color_mask.wgsl", include_str!("shaders/color_mask.wgsl"))
             }
+            Self::ObjectMask => ("object_mask.wgsl", include_str!("shaders/object_mask.wgsl")),
             Self::Dissolve => ("dissolve.wgsl", include_str!("shaders/dissolve.wgsl")),
             Self::Veil => ("veil.wgsl", include_str!("shaders/veil.wgsl")),
             Self::Steady => ("steady.wgsl", include_str!("shaders/steady.wgsl")),
@@ -123,6 +126,7 @@ impl Shader {
             Self::ContourField => ("fullscreen", "contour_field"),
             Self::ColorRange => ("fullscreen", "color_range"),
             Self::Soften => ("fullscreen", "soften"),
+            Self::ObjectMask => ("fullscreen", "object_mask"),
             Self::Dissolve => ("fullscreen", "dissolve"),
             Self::Veil => ("fullscreen", "veil"),
             Self::Steady => ("fullscreen", "steady"),
@@ -168,6 +172,7 @@ impl Shader {
         match self {
             Self::Mask
             | Self::ContourField
+            | Self::ObjectMask
             | Self::GlyphSheet
             | Self::Letters
             | Self::LettersUnited => None,

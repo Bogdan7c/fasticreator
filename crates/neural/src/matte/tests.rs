@@ -1,14 +1,13 @@
 //! Сеть на видеокарте против исходной программы.
-use super::{Band, FILES, MatteModel, Retoucher, Rough};
+use super::{Band, FILES, MatteModel, Retoucher};
 use crate::{
     engine::{Neural, Urgency},
     session::{Input, Session},
     weights::Weights,
 };
-use gpu::{Format, Gpu, Purpose, Size, Slice, Validation};
+use gpu::{Format, Gpu, Purpose, Size, Validation};
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -134,15 +133,12 @@ impl Drop for Folder {
 }
 
 const FRAME: Size = Size {
-    width: 160,
+    // Не делится на четыре: строка в видеопамяти длиннее, чем в кадре.
+    width: 158,
     height: 96,
 };
 /// Клеток по стороне грубой формы.
 const CELLS: u32 = 64;
-
-fn whole(buffer: &gpu::Buffer) -> Slice<'_> {
-    Slice { buffer, offset: 0 }
-}
 
 /// Маска кадра, на котором предмет занимает `is_object`, по точкам.
 fn retouched(
@@ -150,44 +146,29 @@ fn retouched(
     retoucher: &Retoucher,
     band: Band,
     is_object: impl Fn(u32, u32) -> bool,
-) -> Vec<f32> {
+) -> Vec<u8> {
     let places = 0..FRAME.width * FRAME.height;
     let pixels: Vec<u8> = places
-        .flat_map(|place| [place as u8, (place / 160 * 2) as u8, 90, 255])
+        .flat_map(|place| [place as u8, (place / 158 * 2) as u8, 90, 255])
         .collect();
     let row = FRAME.width as usize * 4;
     let picture = gpu
         .upload_texture(Purpose::Source, FRAME, Format::Rgba8, &pixels, row)
         .unwrap();
-    let cells = (0..CELLS * CELLS).map(|place| {
-        if is_object(place % CELLS, place / CELLS) {
-            3.0_f32
-        } else {
-            -3.0
-        }
-    });
-    let numbers: Vec<f32> = cells.collect();
-    let shape = gpu.create_storage(Purpose::Tensor, numbers.len() as u64 * 4);
-    let shape = Arc::new(shape.unwrap());
-    let mut computation = gpu.computation().unwrap();
-    computation
-        .write(whole(&shape), bytemuck::cast_slice(&numbers))
-        .unwrap();
-    let rough = Rough {
-        ready: Some(computation.submit().unwrap()),
-        shape,
-    };
-    let ticket = retoucher
-        .retouch(Urgency::Interactive, &picture, rough, band)
-        .unwrap();
-    let matte = ticket.wait(WAIT).unwrap().unwrap();
+    let rough: Vec<u8> = (0..CELLS * CELLS)
+        .map(|place| {
+            if is_object(place % CELLS, place / CELLS) {
+                230
+            } else {
+                20
+            }
+        })
+        .collect();
+    let ticket = retoucher.retouch(Urgency::Interactive, &picture, &rough, band);
+    let matte = ticket.unwrap().wait(WAIT).unwrap().unwrap();
     assert_eq!(matte.size, FRAME);
-    let mut computation = gpu.computation().unwrap();
-    computation.after(matte.ready);
-    let bytes = matte.shares.size();
-    let answer = computation.download(whole(&matte.shares), bytes).unwrap();
-    let submission = computation.submit().unwrap();
-    bytemuck::cast_slice(answer.read(gpu, submission, WAIT).unwrap()).to_vec()
+    assert_eq!(matte.points.len(), (FRAME.width * FRAME.height) as usize);
+    matte.points
 }
 
 #[test]
@@ -204,20 +185,20 @@ fn a_whole_frame_gets_a_soft_edge_only_where_the_rough_shape_ends() {
     // Полоса — десятая доля высоты в каждую сторону, и клетка запаса.
     let reach = 10 + 3;
     for y in 0..FRAME.height {
-        assert!((0..edge - reach).all(|x| at(x, y) == 1.0), "строка {y}");
+        assert!((0..edge - reach).all(|x| at(x, y) == 255), "строка {y}");
         assert!(
-            (edge + reach..FRAME.width).all(|x| at(x, y) == 0.0),
+            (edge + reach..FRAME.width).all(|x| at(x, y) == 0),
             "строка {y}"
         );
     }
-    let soft = |x: &u32| (0..FRAME.height).any(|y| (0.001..0.999).contains(&at(*x, y)));
+    let soft = |x: &u32| (0..FRAME.height).any(|y| (1..255).contains(&at(*x, y)));
     assert!((edge - 6..edge + 6).all(|x| soft(&x)), "у края решает сеть");
 
     // Следующий кадр не помнит прошлого: предмета нет, и маска пуста, хотя куски уже считались.
     let empty = retouched(&gpu, &retoucher, band, |_, _| false);
-    assert!(empty.iter().all(|share| *share == 0.0));
+    assert!(empty.iter().all(|share| *share == 0));
     let full = retouched(&gpu, &retoucher, band, |_, _| true);
-    assert!(full.iter().all(|share| *share == 1.0));
+    assert!(full.iter().all(|share| *share == 255));
 }
 
 #[test]

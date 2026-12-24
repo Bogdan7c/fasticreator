@@ -74,6 +74,23 @@ impl Silhouette {
         f64::from(fitting) / f64::from(count.max(1))
     }
 
+    /// Рамка вокруг предмета: левый, верхний, правый и нижний край в долях кадра. `None` — предмета нет.
+    pub fn bounds(&self) -> Option<[f32; 4]> {
+        let mut sides = [u32::MAX, u32::MAX, 0, 0];
+        for row in 0..self.side {
+            for column in (0..self.side).filter(|column| self.has(*column, row)) {
+                let [left, top, right, bottom] = sides;
+                sides = [
+                    left.min(column),
+                    top.min(row),
+                    right.max(column + 1),
+                    bottom.max(row + 1),
+                ];
+            }
+        }
+        (sides[2] > 0).then(|| sides.map(|side| side as f32 / self.side as f32))
+    }
+
     /// `None` — предмету не принадлежит ни одна точка.
     pub fn extent(&self) -> Option<Extent> {
         let mut sums = [0_u64; 2];
@@ -107,6 +124,7 @@ mod tests {
         let extent = shape.extent().unwrap();
         assert_eq!(extent.center, [3.0 / 8.0, 6.0 / 8.0]);
         assert_eq!(extent.area, 8.0 / 64.0);
+        assert_eq!(shape.bounds(), Some([0.25, 0.5, 0.5, 1.0]));
         assert_eq!(shape.share_where(|[_, y]| y < 0.75), 0.5);
         assert!(shape.contains([0.3, 0.6]) && !shape.contains([0.6, 0.6]));
         assert!(!shape.contains([-0.1, 0.6]) && !shape.contains([0.3, 1.0]));
@@ -116,6 +134,7 @@ mod tests {
     fn nothing_has_no_place() {
         let empty = Silhouette::read(8, &[0.0; 4]).unwrap();
         assert_eq!(empty.extent(), None);
+        assert_eq!(empty.bounds(), None);
         assert_eq!(Silhouette::read(8, &[0.0; 5]), None);
     }
 

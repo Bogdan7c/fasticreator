@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    render::study::{StudyDirection, StudyReader},
+    render::study::{StudyDirection, StudyFit, StudyReader},
     timeline::{Veil, VeilFrame, VeilNeed},
 };
 use gpu::Gpu;
@@ -344,7 +344,7 @@ fn open(gpu: &Gpu, veil: &Veil) -> Result<StudyReader> {
         veil.profile,
         StudyDirection::Later,
         first.from,
-        LONGEST_SIDE,
+        StudyFit::Longest(LONGEST_SIDE),
     )?;
     opened.ok_or(EngineError::NothingToTrack)
 }

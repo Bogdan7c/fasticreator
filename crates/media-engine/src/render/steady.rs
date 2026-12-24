@@ -13,7 +13,7 @@ use crate::{
     steady::{COLUMNS, MOST_BEND, ROWS, Steadied, SteadyFrame},
     timeline::PixelSize,
 };
-use gpu::{Format, Gpu, Graph, Load, Purpose, Size, Texture};
+use gpu::{Format, Gpu, Graph, Image, Load, Purpose, Size, Texture};
 
 /// Проявляет кадр и сразу выправляет его. `size` — размер готовой картинки, `rim` — достроенные
 /// края этого же кадра, если они есть.
@@ -43,31 +43,57 @@ pub(super) fn develop(
         }
         None => (picture, [1.0; 2]),
     };
-    let table = bends_texture(passes.gpu(), frame)?;
-    let second = Some(graph.external(&table));
-    let target = canvas(graph, size);
-    let mut slots = EMPTY_SLOTS;
-    // Кадр, сжатый в точку, выправить нельзя; путь такого не строит.
-    if let Some(back) = frame.turn.back() {
-        slots[..3].copy_from_slice(&shader_rows(&back.projection()));
-    }
-    let aspect = steadied.aspect();
-    slots[3] = [aspect, MOST_BEND, growth[0], growth[1]].map(|number| number as f32);
-    let request = PassRequest {
-        label: "Steady",
-        shader: Shader::Steady,
-        target,
-        load: Load::Clear(TRANSPARENT),
-        first: picture.image,
-        second,
-        slots: &slots,
+    let still = Still {
+        frame,
+        aspect: steadied.aspect(),
+        growth,
     };
-    passes.add(graph, request)?;
+    let target = lay(passes, graph, picture.image, &still, size)?;
     let steady = Picture {
         image: target,
         ..picture
     };
     Ok(Chain::over(steady, size))
+}
+
+/// Как выправить один кадр.
+pub(super) struct Still<'a> {
+    pub(super) frame: &'a SteadyFrame,
+    /// Высота картинки в долях ширины.
+    pub(super) aspect: f64,
+    /// Во сколько раз достроенная по краям картинка больше самого кадра.
+    pub(super) growth: [f64; 2],
+}
+
+/// Выправляет любую картинку кадра: его самого или маску к нему.
+pub(super) fn lay(
+    passes: &mut Passes,
+    graph: &mut Graph,
+    picture: Image,
+    still: &Still<'_>,
+    size: PixelSize,
+) -> Result<Image> {
+    let table = bends_texture(passes.gpu(), still.frame)?;
+    let second = Some(graph.external(&table));
+    let target = canvas(graph, size);
+    let mut slots = EMPTY_SLOTS;
+    // Кадр, сжатый в точку, выправить нельзя; путь такого не строит.
+    if let Some(back) = still.frame.turn.back() {
+        slots[..3].copy_from_slice(&shader_rows(&back.projection()));
+    }
+    let [across, down] = still.growth;
+    slots[3] = [still.aspect, MOST_BEND, across, down].map(|number| number as f32);
+    let request = PassRequest {
+        label: "Steady",
+        shader: Shader::Steady,
+        target,
+        load: Load::Clear(TRANSPARENT),
+        first: picture,
+        second,
+        slots: &slots,
+    };
+    passes.add(graph, request)?;
+    Ok(target)
 }
 
 /// Размер, в котором проявить приближённую картинку. Крупнее исходника подробностей нет.

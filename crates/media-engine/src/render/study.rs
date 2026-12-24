@@ -45,9 +45,22 @@ pub(crate) struct StudyReader {
     native: (f64, f64),
 }
 
-/// Картинка, вписанная в квадрат. Крупнее, чем есть, она не станет.
-fn fitted((width, height): (f64, f64), longest_side: u32) -> PixelSize {
-    let fit = (f64::from(longest_side) / width.max(height)).min(1.0);
+/// В каком размере показывать кадры.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StudyFit {
+    /// Длинная сторона не больше этой.
+    Longest(u32),
+    /// Короткая сторона не больше этой: так размер называют люди, «1080p».
+    Shortest(u32),
+}
+
+/// Уменьшенная картинка. Крупнее, чем есть, она не станет.
+fn fitted((width, height): (f64, f64), fit: StudyFit) -> PixelSize {
+    let fit = match fit {
+        StudyFit::Longest(side) => f64::from(side) / width.max(height),
+        StudyFit::Shortest(side) => f64::from(side) / width.min(height),
+    };
+    let fit = fit.min(1.0);
     let side = |length: f64| ((length * fit).round() as u32).max(1);
     PixelSize {
         width: side(width),
@@ -56,15 +69,14 @@ fn fitted((width, height): (f64, f64), longest_side: u32) -> PixelSize {
 }
 
 impl StudyReader {
-    /// Открывает файл на кадре, который виден в момент `start`. Длинная сторона картинок не
-    /// больше `longest_side`. `None` — картинки в файле нет.
+    /// Открывает файл на кадре, который виден в момент `start`. `None` — картинки в файле нет.
     pub(crate) fn open(
         gpu: Gpu,
         file: PathBuf,
         profile: Option<Profile>,
         direction: StudyDirection,
         start: MediaTime,
-        longest_side: u32,
+        fit: StudyFit,
     ) -> Result<Option<Self>> {
         let mut renderer = FrameRenderer::new(gpu, RenderPace::Offline);
         let reading = Reading {
@@ -76,7 +88,7 @@ impl StudyReader {
             return Ok(None);
         };
         let native = first.display_size();
-        let size = fitted(native, longest_side);
+        let size = fitted(native, fit);
         let segment = MediaSegment {
             pace: PlaybackSpeed {
                 numerator: match direction {
@@ -107,7 +119,7 @@ impl StudyReader {
 
     /// Размер картинки файла, если длинная сторона не больше `longest_side`.
     pub(crate) fn native_size(&self, longest_side: u32) -> PixelSize {
-        fitted(self.native, longest_side)
+        fitted(self.native, StudyFit::Longest(longest_side))
     }
 
     /// Показывает подряд все кадры отрезка. Файл, который кончился раньше, проходит до конца.

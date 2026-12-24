@@ -6,6 +6,7 @@ use super::{
     color_mask,
     colour::Picture,
     geometry::{self, MaskSpace},
+    object_mask::Objects,
     passes::{MaskRequest, Passes, Shader},
 };
 use crate::{
@@ -43,6 +44,8 @@ pub(super) struct Place<'a> {
     pub(super) source: Option<Picture>,
     /// Сколько пикселей маски приходится на пиксель проекта.
     pub(super) pixels_per_unit: f64,
+    /// Вырезанные предметы этой картинки.
+    pub(super) objects: &'a Objects,
 }
 
 /// Всё, от чего зависит картинка маски.
@@ -107,8 +110,8 @@ impl MaskCache {
         if key.masks.is_empty() {
             return Ok(None);
         }
-        // Картинка под маской по цвету каждый кадр новая: запоминать нечего.
-        if key.masks.iter().any(Mask::reads_picture) {
+        // Картинка под маской по цвету каждый кадр новая, и предмет каждый кадр другой: запоминать нечего.
+        if key.masks.iter().any(Mask::is_live) {
             let target = graph.canvas(key.size.into(), MASK_FORMAT);
             draw(passes, graph, &key, place, target)?;
             return Ok(Some(target));
@@ -142,7 +145,10 @@ fn limits(mask: &Mask, place: &Place<'_>) -> bool {
     let closed = match &mask.shape {
         MaskShape::Color(_) => place.source.is_some(),
         MaskShape::Contour(points) => points.len() >= 3,
-        MaskShape::Ellipse { .. } | MaskShape::Rectangle { .. } | MaskShape::Line => true,
+        MaskShape::Ellipse { .. }
+        | MaskShape::Rectangle { .. }
+        | MaskShape::Line
+        | MaskShape::Object(_) => true,
     };
     closed && mask.opacity > 0.0
 }
@@ -194,6 +200,14 @@ fn draw(
             };
             field = color_mask::draw(passes, graph, &picked, key.size)?;
         }
+        if let MaskShape::Object(object) = &mask.shape {
+            let (space, size) = (&key.space, (key.size, place.pixels_per_unit));
+            let drawn = place
+                .objects
+                .draw(passes, graph, (mask, object), space, size)?;
+            // Список с предметом, который ещё не вырезан, сюда не попадает.
+            field = drawn.unwrap_or(field);
+        }
         let request = MaskRequest {
             shader: Shader::Mask,
             target: next,
@@ -234,7 +248,7 @@ fn parameters(mask: &Mask, space: &MaskSpace, size: PixelSize) -> Parameters {
             }
             [0.0, 0.0, 0.0, 3.0]
         }
-        MaskShape::Color(_) => [0.0, 0.0, 0.0, 4.0],
+        MaskShape::Color(_) | MaskShape::Object(_) => [0.0, 0.0, 0.0, 4.0],
     };
     let edge = [mask.feather.max(0.0), mask.expansion, mask.opacity, 0.0];
     let flag = |on: bool| if on { 1.0 } else { 0.0 };
