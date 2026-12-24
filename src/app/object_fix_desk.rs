@@ -20,6 +20,8 @@ use media_engine::{
 };
 
 const NOT_READY: &str = "Wait until this frame is cut out, then fix it.";
+/// Текст нового титра, как и у титра из библиотеки: его сразу заменяют своим.
+const NEW_TITLE: &str = "Title";
 /// Один щелчок колеса меняет кисть на такую долю её ширины.
 const BRUSH_STEP: f32 = 0.12;
 
@@ -171,6 +173,19 @@ impl EditorApp {
     fn set_object(&mut self, clip: ClipId, mask: MaskId, object: MaskObject) {
         let edit = MaskEdit::Object { mask, object };
         let command = EditorCommand::EditClipMask { clip, edit };
+        self.apply_actions(vec![EditorAction::Command(command)]);
+    }
+
+    /// Титр встаёт за предмет и сразу выделен: его текст уже в инспекторе.
+    pub(super) fn put_title_behind(&mut self, mask: MaskId) {
+        let document = self.controller.document();
+        let selected = document.sole_subject(self.state.selection().clips());
+        let Some(clip) = selected.map(|clip| clip.id()) else {
+            return;
+        };
+        self.state.mask_tool.close();
+        let text = NEW_TITLE.to_owned();
+        let command = EditorCommand::PutTitleBehind { clip, mask, text };
         self.apply_actions(vec![EditorAction::Command(command)]);
     }
 

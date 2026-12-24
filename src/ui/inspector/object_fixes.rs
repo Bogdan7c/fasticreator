@@ -22,6 +22,7 @@ use crate::{
 use egui::{Align, Layout, Ui, Vec2};
 
 const HINT: &str = "Fix what the network got wrong. A fix works until the next fixed frame.";
+const TITLE_HINT: &str = "The object stays in front of the letters";
 const BRUSH_HINT: &str = "Brush width in percent of the frame height";
 const SNAP_HINT: &str =
     "How far from the dragged line the real edge is looked for. 0 leaves the line where you put it";
@@ -95,6 +96,24 @@ pub(super) fn fix_rows(
     }
     if !object.fixes.is_empty() {
         fixed_frames(ui, config, mask, fixing, availability, edits);
+    }
+}
+
+/// Титр за предметом одной кнопкой.
+pub(super) fn title_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    mask: &Mask,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    if mask.object().is_none() {
+        return;
+    }
+    let label = "Put a title behind";
+    let button = labelled_button(ui, None, label, ButtonLook::Raised, availability, config);
+    if button.on_hover_text(TITLE_HINT).clicked() {
+        edits.mask = Some(MaskRequest::PutTitleBehind(mask.id()));
     }
 }
 

@@ -17,7 +17,7 @@ use std::time::SystemTime;
 use crate::model::ids::ClipId;
 use crate::model::project::{
     ClipOpError, ClipPace, CompoundOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit,
-    Material, Project, SequenceId, TrackCleanup, TrackingOutcome,
+    Material, Project, SequenceId, TitleBehind, TrackCleanup, TrackingOutcome,
 };
 use crate::model::steadiness::SteadyPictures;
 
@@ -848,6 +848,18 @@ fn run_command(
             .remove_clip_effect(clip, effect)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::PutTitleBehind { clip, mask, text } => staged(document, |document| {
+            let TitleBehind { title, object } = document.put_title_behind(clip, mask, &text)?;
+            // Титр последним: выделение останется на нём.
+            let placed = object.into_iter().chain([title]);
+            let changes = placed.flat_map(|(track, clip)| {
+                [
+                    DocumentChange::TrackInserted { track },
+                    DocumentChange::ClipInserted { track, clip },
+                ]
+            });
+            Ok(DocumentChange::Group(changes.collect()))
+        }),
         EditorCommand::EditClipMask { clip, edit } => edit_mask(document, clip, edit),
         EditorCommand::EditTracking(edit) => staged(document, |document| {
             document.edit_tracking(edit).map(|outcome| match outcome {

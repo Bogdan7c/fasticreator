@@ -71,6 +71,7 @@ mod volume_line;
 mod link;
 mod magnetic_move;
 mod masks;
+mod title_behind;
 // Подмодуль магнита главной дорожки: сдвиг следующих клипов вместе с правкой.
 mod retime;
 mod ripple;
@@ -123,6 +124,7 @@ pub use shared_effects::ShareTarget;
 pub use sights::{ClipSights, WatchedSurface};
 pub use source_edits::{Material, SourceEdit};
 pub use speech_edit::CutPlace;
+pub use title_behind::TitleBehind;
 pub use track_cleanup::TrackCleanup;
 pub use track_effects::TrackEffectChange;
 pub use track_repair::TrackRepair;

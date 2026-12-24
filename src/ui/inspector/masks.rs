@@ -5,7 +5,7 @@ use super::creative::small_button;
 use super::follow::FollowSubject;
 use super::keys::keyframe_controls;
 use super::network::{NetworkAnswer, network_rows};
-use super::object_fixes::fix_rows;
+use super::object_fixes::{fix_rows, title_row};
 use super::object_mask::object_rows;
 use super::rows::{
     Edits, HeaderButton, Home, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, key_slot,
@@ -64,6 +64,8 @@ pub enum MaskRequest {
     Retry(MaskId),
     FetchNetworks,
     StopFetching,
+    /// Положить титр за вырезанный предмет.
+    PutTitleBehind(MaskId),
     /// Взять инструмент правки или положить его.
     TakeFixTool(Option<FixTool>),
     /// Ширина кисти в процентах высоты кадра.
@@ -222,6 +224,10 @@ fn show_masks(
                     edits,
                 );
                 fix_rows(ui, config, mask, &panel.tool.fixing, availability, edits);
+                // Маска эффекта от клипа ничего не отрезает: за ней титру не спрятаться.
+                if owner == MaskOwner::Clip {
+                    title_row(ui, config, mask, availability, edits);
+                }
                 if mask.shape() == MaskShape::Color {
                     let is_shown = panel.tool.shows_place();
                     let enabled = Availability::enabled();

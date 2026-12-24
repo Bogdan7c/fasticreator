@@ -19,7 +19,9 @@ use crate::model::keyframe::{Easing, KeyframeParameter};
 use crate::model::project::ShareTarget;
 use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
-use crate::model::ids::{ClipId, EffectId, FolderId, MarkerId, MediaId, TrackId, TransitionId};
+use crate::model::ids::{
+    ClipId, EffectId, FolderId, MarkerId, MaskId, MediaId, TrackId, TransitionId,
+};
 // Импортируем описание источника и политику его удаления: импорт и чистка библиотеки.
 use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // Импортируем типы документа, которые команда несёт: край клипа, описание вставки,
@@ -346,6 +348,12 @@ pub enum EditorCommand {
     RemoveClipEffect {
         clip: ClipId,
         effect: EffectId,
+    },
+    /// Кладёт титр за предмет, который вырезает эта маска клипа.
+    PutTitleBehind {
+        clip: ClipId,
+        mask: MaskId,
+        text: String,
     },
     /// Правит маски клипа или его эффектов.
     EditClipMask {

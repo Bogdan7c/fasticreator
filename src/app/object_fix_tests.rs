@@ -258,3 +258,34 @@ fn fixed_frames_are_found_and_taken_back() {
     assert_ne!(object.fixes[0].at, object.shown_at);
     assert!(is_shown(&window, "1 fixed frame"));
 }
+
+/// Одна кнопка — одна запись истории: титр выделен, а предмет остаётся перед буквами.
+#[test]
+fn a_title_goes_behind_the_object_with_one_button() {
+    let (mut window, clip) = cut_out();
+    let count = |window: &mut Window| window.app().document().tracks().len();
+    let before = count(&mut window);
+    window.click("Put a title behind");
+    window.settle();
+    assert_eq!(count(&mut window), before + 2);
+    let title = window.app().state.selection().clips().to_vec();
+    assert_eq!(title.len(), 1);
+    let content = window
+        .app()
+        .document()
+        .clip(title[0])
+        .unwrap()
+        .content()
+        .clone();
+    assert!(matches!(
+        content,
+        crate::model::project::ClipContent::Text { .. }
+    ));
+    assert!(objects(&window, clip).is_empty(), "сам клип стал фоном");
+    // Маска переехала на копию, и посчитанное на диске ей подходит: заказ тот же.
+    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 1);
+    window.press(Modifiers::CTRL, Key::Z);
+    window.settle();
+    assert_eq!(count(&mut window), before);
+    assert_eq!(objects(&window, clip).len(), 1);
+}

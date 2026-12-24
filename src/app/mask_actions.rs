@@ -23,6 +23,7 @@ impl EditorApp {
             MaskRequest::Draw { clip, owner } => self.start_mask_drawing(clip, owner),
             MaskRequest::ShowObject { clip, owner } => self.start_showing_object(clip, owner),
             MaskRequest::CutOut => self.cut_out_now(),
+            MaskRequest::PutTitleBehind(mask) => self.put_title_behind(mask),
             MaskRequest::TakeFixTool(tool) => self.take_fix_tool(tool),
             MaskRequest::SetFixBrush(percent) => self.set_fix_brush(percent),
             MaskRequest::SetEdgeSnapping(percent) => self.set_edge_snapping(percent),
