@@ -14,6 +14,8 @@ const GROUP: u32 = 64;
 pub enum Activation {
     Keep,
     Relu,
+    /// Отрицательное не гаснет совсем, а становится впятеро меньше.
+    LeakyRelu,
     Sigmoid,
     Tanh,
     /// Плавный порог через интеграл ошибок, как в Whisper.
@@ -28,6 +30,7 @@ impl Activation {
         let body = match self {
             Self::Keep | Self::Gelu => "x",
             Self::Relu => "max(x, 0.0)",
+            Self::LeakyRelu => "select(0.2 * x, x, x > 0.0)",
             Self::Sigmoid => "1.0 / (1.0 + exp(-x))",
             // Большие числа tanh переполняют на части драйверов, а ответ уже равен единице.
             Self::Tanh => "tanh(clamp(x, -20.0, 20.0))",

@@ -127,6 +127,19 @@ impl Kernel {
         }
     }
 
+    /// Прибавляет сам вход, когда каждый выход видит все каналы, а выходов столько же.
+    pub(crate) fn join_same(&mut self) -> Result<()> {
+        if self.inputs != self.outputs {
+            return Err(fault("свёртка", "вход и ответ разного размера".into()));
+        }
+        let window = (self.side * self.side) as usize;
+        let row = self.row();
+        for (channel, row) in self.weight.chunks_exact_mut(row).enumerate() {
+            row[channel * window + window / 2] += 1.0;
+        }
+        Ok(())
+    }
+
     /// Два слоя подряд: сначала `first` с любым окном, потом этот, он видит одну точку.
     pub(crate) fn after(&self, first: &Self) -> Result<Self> {
         if self.side != 1 || self.inputs != first.outputs {
