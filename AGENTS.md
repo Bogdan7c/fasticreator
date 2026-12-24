@@ -57,6 +57,23 @@ These rules apply to every part of the project: player-core, render, decoder, wo
 
 9. Before implementing a feature, briefly describe the architecture: which modules own the state, which methods form the boundaries, which invariants must not be broken, and which tests will enforce them.
 
+## "Build it yourself": nothing the user could want to choose is hardcoded
+
+Owner's rule (24.12.2026). The editor is a set of parts the user assembles: every behavior a person may reasonably want different is a setting, with a sensible default, so nobody has to open Settings to get a good result.
+
+1. Before writing a literal, ask whether a user could want another value: thresholds, delays, limits, lengths, sizes, counts, formats, codecs, bitrates, quality steps, model choice, "smart" criteria, what happens automatically, what is remembered. If yes, it is a setting. Offer an open choice instead of a closed list when the engine can do more (for example, any FFmpeg encoder plus its options, not just our eight formats).
+2. Where it goes:
+   - a choice people will make: the Settings window or the panel it belongs to, stored in `workspace.toml` (`src/workspace/*`);
+   - a rare or expert knob: the same file without a control, documented next to the field;
+   - look and geometry: `src/config.rs`, theme palettes and `LayoutConfig`;
+   - a property of the edit itself (frame size, effect values): the project document.
+3. Every setting has a good default, limits (a silly number from the file is clamped, not trusted), a plain-language label, and a test that the setting really changes behavior. "Reset" returns the default.
+4. No dummy controls: a setting appears together with the behavior behind it.
+5. A constant may stay in code only if changing it would break correctness or make no sense to a person: format versions, protocol names, math and color standards, memory safety limits, test data. Such a constant has a comment that says why it is not a setting.
+6. A module receives its settings as a parameter from its owner. Engine crates never read settings files and never keep a second copy of a default.
+
+Reviews (own self-review and any review tool) must list every new literal that breaks this section and propose where it should move. See `REVIEW.md`.
+
 ## Module size and Rust API design rules
 
 1. Do not bloat central modules or crates. For Fastiplayer, this is especially important for `app-egui`, `player-core`, `render-wgpu-video`, `video-frame-contract`, and `video-backend-api`: new logic must go into the module that owns the relevant state and invariants, not the largest or most convenient file.
@@ -77,6 +94,6 @@ The following are prohibited:
 - Putting everything in one function.
 - Using unclear names such as `data`, `temp`, `obj`, or `arr` without context.
 - Silently ignoring errors.
-- Hardcoding configuration.
+- Hardcoding configuration or anything the user could want to choose (see "Build it yourself").
 - Mixing input/output, business logic, and formatting.
 - Writing "magic" code without an explanation.

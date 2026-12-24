@@ -18,6 +18,11 @@
 - English texts shown to the user live in `src/ui/notices.rs`; the domain, model and controller never carry UI copy.
 - A row that must fill the remaining panel area with columns inside it uses `ui.allocate_ui_with_layout(size, layout, ...)`, not `ui.horizontal`: `horizontal` gives the child row a one-line height and clips real content.
 
+## Settings instead of hardcode ("build it yourself", owner's rule 24.12.2026)
+- Anything a person could want different is a setting with a good default; full text in `AGENTS.md`, review checklist in `REVIEW.md`.
+- User settings: `src/workspace/*` (own struct per section, `serde(default, deny_unknown_fields)`, limits as associated constants, clamped on read, listed in `reset_layout`), controls in `src/ui/settings/*`, actions in `ui/settings/mod.rs::SettingsAction`, executed by `app/settings_desk.rs`. Engine crates get values as parameters.
+- A constant left in code carries a comment why it is not a setting.
+
 ## Document model rules
 - Address objects by `ClipId`/`TrackId`/`MediaId`/`MarkerId`/`LinkGroupId`; library cards additionally by `CardKey::{Source, Import}`; never by index, never by name.
 - Time in the document is `Time` (ticks); `as_secs_f64()` only for screen geometry and labels.
