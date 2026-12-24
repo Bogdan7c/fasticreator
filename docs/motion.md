@@ -115,8 +115,8 @@
 
 ## Источники
 
-- Руководство Motion 7.0: https://support.apple.com/guide/motion/welcome/mac. Прочитаны все разделы по оглавлению, ключевые
-  страницы полностью, остальные — начало и названия ручек.
+- Руководство Motion 7.0: https://support.apple.com/guide/motion/welcome/mac. Прочитан по оглавлению, но в
+  основном начало страниц и названия ручек; целиком — только часть ключевых. Картинки и видео руководства не смотрели.
 - Продажи шаблонов: https://videohive.net/category/after-effects-project-files?sort=sales
 - Лицензия Remotion: https://www.remotion.dev/docs/license/pricing
 - Декларативный формат против кода: https://arxiv.org/pdf/2610.32129
