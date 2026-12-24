@@ -24,6 +24,14 @@ impl Light {
         mean: [0.5; 3],
         spread: [0.5; 3],
     };
+
+    /// Чёрное — ноль, белое — `white`.
+    pub(crate) const fn up_to(white: f32) -> Self {
+        Self {
+            mean: [0.0; 3],
+            spread: [1.0 / white; 3],
+        }
+    }
 }
 
 /// Место для одного кадра и шейдер, который его туда кладёт.

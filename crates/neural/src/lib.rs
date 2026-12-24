@@ -19,6 +19,7 @@
 //! | `voice` | Очистка голоса от шума |
 //! | `speech` | Распознавание речи |
 //! | `detail` | Больше точек и деталей в картинке |
+//! | `faces` | Найти лица в кадре |
 //! | `follow` | Найти предмет в кадре и держать его дальше |
 //! | `retina` | Кадр из видеопамяти на вход сети |
 //! | `stretch` | Таблица мест, растянутая на другую сетку |
@@ -40,6 +41,7 @@ mod checkpoint;
 pub mod detail;
 mod engine;
 mod error;
+pub mod faces;
 pub mod follow;
 mod kernel;
 mod layers;
