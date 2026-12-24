@@ -1,6 +1,6 @@
 # Моушен, этап 1: движение. Схема
 
-Ждёт согласия владельца, кода ещё нет. Общий план — `docs/motion.md`, макет — `docs/references/motion/6-stage-one.png`.
+Согласована владельцем 24.12.2026. Общий план — `docs/motion.md`, макет — `docs/references/motion/6-stage-one.png`.
 
 ## Что получит человек
 

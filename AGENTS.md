@@ -74,6 +74,15 @@ Owner's rule (24.12.2026). The editor is a set of parts the user assembles: ever
 
 Reviews (own self-review and any review tool) must list every new literal that breaks this section and propose where it should move. See `REVIEW.md`.
 
+## Low entry, professional depth
+
+Owner's rule (24.12.2026). The editor must not scare a beginner and must satisfy a professional.
+
+1. Complexity grows only when the person asks for it: ready result first, a few knobs next, everything else behind an explicit step (open the graphic, open curves, right click). A feature that adds something to the first level must justify it or remove something else from there.
+2. Before each feature or stage step, research what people hate about it in the leading tools and how those tools solve it. The goal is to be better than all of them, not to copy one.
+3. After each stage and each visible step, check it by hand in the live window (kwin-mcp), not only with tests.
+4. The architecture must not block later growth: anything After Effects or Blender can do may be needed one day. When a decision would close such a door, stop and discuss it with the owner.
+
 ## Neural model licenses
 
 Owner's rule (24.12.2026): the code is free and people may earn money with what they make in the editor. A model used by default must allow commercial use. A non-commercial model may only be an opt-in choice with a plain warning next to it. Do not remove or block such models: a person decides for themselves and may pick any model from the list. Check the license of the weights themselves, not only of the code, and write it in `catalogue.toml`.
