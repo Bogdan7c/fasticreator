@@ -12,10 +12,11 @@ use crate::{
     test_support::{knob, sample_transition_files, write_effect},
     ui::{inspector::LivePreview, timeline::CreativeDrop},
 };
-use effect_catalog::{EffectFiles, KnobValue};
+use effect_catalog::EffectFiles;
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::timeline::{Sides, Transition as EngineTransition};
+use property::KnobValue;
 
 const CURTAIN: &str = "Curtain";
 const MENU: &str = "More effect actions";

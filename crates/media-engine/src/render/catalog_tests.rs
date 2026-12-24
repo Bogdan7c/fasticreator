@@ -11,8 +11,9 @@ use crate::{
     time::MediaTime,
     timeline::{PixelSize, VideoEffect},
 };
-use effect_catalog::{Effect, EffectFiles, Id, KnobValue, Settings};
+use effect_catalog::{Effect, EffectFiles, Settings};
 use gpu::ShaderOrigin;
+use property::{Id, KnobValue};
 use std::{sync::Arc, time::Duration};
 
 const FLARE: &str = include_str!("../../../effect-catalog/samples/anamorphic-flare/effect.toml");

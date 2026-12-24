@@ -9,10 +9,11 @@ use crate::{
     model::{creative::EffectKind, ids::ClipId},
     test_support::knob,
 };
-use effect_catalog::{KnobValue, built_in};
+use effect_catalog::built_in;
 use egui::{Key, Modifiers, PointerButton, Pos2, Rect, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::timeline::VideoEffect;
+use property::KnobValue;
 
 /// Окно, где на выделенном клипе стоит встроенный эффект.
 pub(super) fn window_with(effect: &str) -> (Window, ClipId) {

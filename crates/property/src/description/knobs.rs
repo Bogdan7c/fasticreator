@@ -1,17 +1,16 @@
 //! Ручки из описания: какие поля уместны у каждого вида и согласны ли они между собой.
 use super::{
-    MAX_ABOUT, MAX_KNOBS, MAX_NAME, check_text,
-    error::{DescriptionError, Place, Problem},
+    KnobRules, MAX_ABOUT, MAX_KNOBS, MAX_NAME, check_text,
+    error::{KnobError, ListError, Problem},
     fields::{
         AnimateField, CourseField, KnobFields, OptionFields, ScopeField, SpaceField, UnitField,
     },
     id_of, line_of, shapes, toning,
 };
 use crate::{
-    Choice, ChoiceOption, ColorKnob, ColorSpace, Course, Curve, CurveAxis, CurveKnob, Id,
-    Interpolation, Knob, KnobKind, KnobScope, KnobValue, NumberKnob, Opacity, Precision, Role,
-    Span, Unit, VectorKnob, VectorRole, Visibility,
-    knob::{MIX, PACE, field_of},
+    Choice, ChoiceOption, ColorKnob, ColorSpace, Course, Interpolation, Knob, KnobKind, KnobScope,
+    KnobValue, NumberKnob, Opacity, Precision, Span, Unit, VectorKnob, VectorRole, Visibility,
+    knob::field_of,
 };
 use std::collections::BTreeMap;
 use toml::{Spanned, Value};
@@ -31,86 +30,31 @@ const POINT_LIMITS: Span = Span {
 };
 
 /// Проверяет ручки по порядку: условие показа ссылается только на то, что уже прочитано.
-pub(super) fn read(
+///
+/// `text` — всё описание целиком: по нему считаются номера строк.
+pub fn read(
     text: &str,
-    role: Role,
+    rules: KnobRules<'_>,
     fields: Vec<Spanned<KnobFields>>,
-) -> Result<Vec<Knob>, DescriptionError> {
+) -> Result<Vec<Knob>, ListError> {
     if fields.len() > MAX_KNOBS {
-        let problem = Problem::TooMany { most: MAX_KNOBS };
-        return Err(DescriptionError::new(Place::Field("knob"), problem));
+        return Err(ListError::Whole(Problem::TooMany { most: MAX_KNOBS }));
     }
     let mut knobs: Vec<Knob> = Vec::with_capacity(fields.len());
     for spanned in fields {
         let line = line_of(text, spanned.span().start);
         let fields = spanned.into_inner();
-        let place = Place::Knob {
-            id: fields.id.clone(),
-            line,
-        };
+        let id = fields.id.clone();
         let knob =
-            knob(fields, role, &knobs).map_err(|problem| DescriptionError::new(place, problem))?;
+            knob(fields, rules, &knobs).map_err(|problem| KnobError { id, line, problem })?;
         knobs.push(knob);
     }
     Ok(knobs)
 }
 
-/// Ручка, которая есть у каждого перехода: рендер сам ведёт его по этой кривой.
-pub(super) fn pace(id: Id) -> Knob {
-    Knob {
-        id,
-        name: "Pace".to_owned(),
-        about: "How the transition moves from start to end: a straight line is an even speed"
-            .to_owned(),
-        page: None,
-        group: Some("Timing".to_owned()),
-        kind: KnobKind::Curve(CurveKnob {
-            default: Curve::even(),
-            limits: Span {
-                least: 0.0,
-                most: 1.0,
-            },
-            axis: CurveAxis::Plain,
-            graph: None,
-            color: None,
-        }),
-        interpolation: Interpolation::Never,
-        shown_when: Vec::new(),
-        scope: None,
-    }
-}
-
-/// Ручка, которая есть у каждого эффекта картинки: рендер сам смешивает его с картинкой до него.
-pub(super) fn mix(id: Id) -> Knob {
-    let whole = Span {
-        least: 0.0,
-        most: 100.0,
-    };
-    Knob {
-        id,
-        name: "Mix".to_owned(),
-        about: "How much of the effect is visible over the original picture".to_owned(),
-        page: None,
-        group: None,
-        kind: KnobKind::Number(NumberKnob {
-            precision: Precision::Fractional,
-            default: whole.most,
-            slider: whole,
-            limits: whole,
-            step: 1.0,
-            unit: Unit::Percent,
-            course: Course::Steady,
-            colors: None,
-        }),
-        interpolation: Interpolation::Smooth,
-        shown_when: Vec::new(),
-        scope: None,
-    }
-}
-
-fn knob(mut fields: KnobFields, role: Role, above: &[Knob]) -> Result<Knob, Problem> {
+fn knob(mut fields: KnobFields, rules: KnobRules<'_>, above: &[Knob]) -> Result<Knob, Problem> {
     let id = id_of(&fields.id)?;
-    if matches!(id.as_str(), MIX | PACE) {
+    if rules.reserved.contains(&id.as_str()) {
         return Err(Problem::ReservedId(fields.id));
     }
     // В шейдере `a-b` и `a_b` — одно и то же поле.
@@ -124,7 +68,7 @@ fn knob(mut fields: KnobFields, role: Role, above: &[Knob]) -> Result<Knob, Prob
     for title in titles.into_iter().flatten() {
         check_text(title, MAX_NAME)?;
     }
-    if fields.course.is_some() && role != Role::Cut {
+    if fields.course.is_some() && !rules.may_follow_cut {
         return Err(Problem::CourseWithoutCut);
     }
     let kind = kind(&mut fields)?;
@@ -178,7 +122,7 @@ pub(super) fn required<T>(field: &mut Option<T>, name: &'static str) -> Result<T
     field.take().ok_or(Problem::Missing { field: name })
 }
 
-pub(super) const fn expected(field: &'static str, expected: &'static str) -> Problem {
+pub const fn expected(field: &'static str, expected: &'static str) -> Problem {
     Problem::Expected { field, expected }
 }
 
@@ -411,7 +355,7 @@ fn interpolation(kind: &KnobKind, wanted: Option<AnimateField>) -> Result<Interp
     }
 }
 
-pub(super) fn conditions(
+pub fn conditions(
     fields: BTreeMap<String, Vec<Value>>,
     above: &[Knob],
 ) -> Result<Vec<Visibility>, Problem> {
@@ -461,7 +405,7 @@ fn numbers(value: &Value) -> Option<KnobValue> {
 }
 
 /// Значение готовой ручки, записанное в файле. `None` — такого у неё не бывает.
-pub(super) fn written_value(knob: &Knob, value: &Value) -> Option<KnobValue> {
+pub fn written_value(knob: &Knob, value: &Value) -> Option<KnobValue> {
     let value = match &knob.kind {
         KnobKind::Number(_) => single(value)?.into(),
         KnobKind::Flag { .. } | KnobKind::Choice(_) => discrete(value)?,
@@ -479,7 +423,7 @@ pub(super) fn written_value(knob: &Knob, value: &Value) -> Option<KnobValue> {
 }
 
 /// Число, записанное с точкой или без неё.
-pub(super) fn single(value: &Value) -> Option<f32> {
+pub fn single(value: &Value) -> Option<f32> {
     let number = match value {
         Value::Float(number) => *number as f32,
         Value::Integer(number) => *number as f32,

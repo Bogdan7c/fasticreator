@@ -12,7 +12,8 @@ use super::creative_actions::EffectDestination;
 use super::picker::FilePicker;
 use crate::model::ids::MediaId;
 use crate::ui::inspector::FontTarget;
-use effect_catalog::{EffectFiles, Id};
+use effect_catalog::EffectFiles;
+use property::Id;
 
 /// Для чего спрашивают файл. Возвращается вместе с ответом: к этому времени
 /// выделение и открытые окна могли измениться.

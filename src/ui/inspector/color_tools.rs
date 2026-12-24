@@ -19,8 +19,8 @@ use crate::{
         swatches::{Swatch, swatches},
     },
 };
-use effect_catalog::{Curve, Grid, Knob, KnobKind, KnobValue, RangeKnob};
 use egui::{Align, Color32, Layout, Ui, Vec2};
+use property::{Curve, Grid, Knob, KnobKind, KnobValue, RangeKnob};
 
 const RESET: f32 = 18.0;
 /// На сколько вправо и влево по кругу оттенков смотрят концы ползунка оттенка: туда правка и ведёт.

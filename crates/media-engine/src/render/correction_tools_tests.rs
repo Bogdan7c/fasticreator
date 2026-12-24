@@ -1,7 +1,7 @@
 //! Кривые, диапазоны и сетка цвета внутри правки: что видно на экране.
 use super::correction_tests::{corrected, gray, lift, light, ramp, two_colours};
 use crate::{scopes::chroma, test_support::*};
-use effect_catalog::{Curve, CurveEnds, Grid, KnobValue, WarperKnob};
+use property::{Curve, CurveEnds, Grid, KnobValue, WarperKnob};
 use std::path::PathBuf;
 
 /// Места кирпичного и бирюзового на картинке [`two_colours`].

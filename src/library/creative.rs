@@ -9,7 +9,8 @@ use crate::model::effects::EffectCategory;
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::title_styles::{StylePlace, TitleStyles};
-use effect_catalog::{Effect, EffectTarget, Id, Role, built_in};
+use effect_catalog::{Effect, EffectTarget, Role, built_in};
+use property::Id;
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},

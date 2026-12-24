@@ -16,10 +16,11 @@ use crate::{
     test_support::knob,
     workspace::scopes::Measured,
 };
-use effect_catalog::{Curve, CurveEnds, Grid, KnobValue, built_in};
+use effect_catalog::built_in;
 use egui::{Vec2, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use media_engine::color_range::ColorRange;
+use property::{Curve, CurveEnds, Grid, KnobValue};
 
 const DARK: &str = "version = 2\ntheme = \"dark\"\n";
 const LIGHT: &str = "version = 2\ntheme = \"light\"\n";

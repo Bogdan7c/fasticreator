@@ -15,7 +15,8 @@ pub use luts::{LutKey, MAX_LUTS, OwnLut, OwnLuts};
 pub(crate) use writing::write;
 
 use crate::model::creative::EffectKind;
-use effect_catalog::{Effect, EffectTarget, Id, Role, built_in};
+use effect_catalog::{Effect, EffectTarget, Role, built_in};
+use property::Id;
 use std::{path::PathBuf, sync::Arc};
 
 /// Что не так с эффектом из папки.

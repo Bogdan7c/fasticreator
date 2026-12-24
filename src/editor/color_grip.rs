@@ -3,11 +3,9 @@
 //! Своих настроек у такой правки нет. Рука двигает те же ручки, что стоят на открытой вкладке:
 //! цвет под ней только подсказывает, какую именно. Поэтому правка анимируется, отменяется и
 //! остаётся видна в панели.
-use effect_catalog::{
-    Curve, CurveAxis, CurveEnds, Effect, Grid, Id, Knob, KnobKind, KnobValue, KnobValues,
-    WarperKnob,
-};
+use effect_catalog::{Effect, KnobValues};
 use media_engine::scopes::{chroma, luma};
+use property::{Curve, CurveAxis, CurveEnds, Grid, Id, Knob, KnobKind, KnobValue, WarperKnob};
 
 /// Какой ход руки в точках экрана меняет яркость на ступень.
 const POINTS_PER_STOP: f32 = 120.0;

@@ -3,7 +3,8 @@
 //! Вид значения узнаётся по самой записи, а не по описанию эффекта: файл читается и там, где
 //! этого эффекта нет, и его ручки доживают до возвращения.
 use super::error::LoadError;
-use effect_catalog::{Curve, CurveEnds, Gradient, GradientStop, Grid, Id, KnobValue, KnobValues};
+use effect_catalog::KnobValues;
+use property::{Curve, CurveEnds, Gradient, GradientStop, Grid, Id, KnobValue};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

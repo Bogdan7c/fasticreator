@@ -1,0 +1,20 @@
+# Ручки, которые программа добавляет эффектам сама: их применяет рендер, а не шейдер автора.
+
+# Есть у каждого эффекта картинки.
+[[knob]]
+id = "mix"
+name = "Mix"
+about = "How much of the effect is visible over the original picture"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+
+# Есть у каждого перехода.
+[[knob]]
+id = "pace"
+name = "Pace"
+about = "How the transition moves from start to end: a straight line is an even speed"
+group = "Timing"
+type = "curve"
+animate = "never"

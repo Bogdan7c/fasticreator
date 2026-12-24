@@ -10,7 +10,8 @@ use crate::model::ids::EffectId;
 use crate::model::keyframe::{KeyframeParameter, StyleParameter, restore_parameters};
 use crate::model::project::{Clip, Project};
 use crate::model::time::Time;
-use effect_catalog::{Id, KnobValue, KnobValues};
+use effect_catalog::KnobValues;
+use property::{Id, KnobValue};
 
 /// Кадр проекта, на котором правят ручки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

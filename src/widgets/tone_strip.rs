@@ -1,8 +1,8 @@
 //! Полоска яркости от чёрного до белого с двумя границами: где кончаются тени и начинаются света.
 use super::{chrome::report_button_accessibility, control::Availability, shapes::ShapeEdit};
 use crate::{config::AppConfig, theme::shape::SMALL_RADIUS};
-use effect_catalog::{Span, TonesKnob};
 use egui::{Color32, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2};
+use property::{Span, TonesKnob};
 
 const HEIGHT: f32 = 20.0;
 const BAR_HEIGHT: f32 = 10.0;

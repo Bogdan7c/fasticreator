@@ -23,8 +23,9 @@ use crate::{
     state::{UiState, effect_choice::ChosenEffect},
     workspace::scopes::ScopeKind,
 };
-use effect_catalog::{KnobKind, KnobValues};
+use effect_catalog::KnobValues;
 use egui::Context;
+use property::KnobKind;
 
 /// Правка, вкладка и клипы, с которыми сейчас работает панель.
 pub(in crate::ui) struct OpenCorrection<'a> {

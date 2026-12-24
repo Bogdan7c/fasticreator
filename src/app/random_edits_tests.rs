@@ -47,9 +47,9 @@ use crate::state::timeline::TimelineTool;
 use crate::test_support::{TempDir, lut_named};
 use crate::ui::editor_request::{EditPoint, EditorActionRequest, RangeEdit};
 use color::{LutInput, Profile};
-use effect_catalog::KnobKind;
 use egui::{Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
+use property::KnobKind;
 use std::collections::HashSet;
 
 const DEFAULT_RUNS: u64 = 6;

@@ -21,7 +21,7 @@ use crate::state::speech_selection::WordSpan;
 use crate::title_styles::StylePlace;
 use crate::ui::source_color::ColorChoice;
 use crate::workspace::ProxyWish;
-use effect_catalog::Id;
+use property::Id;
 
 // Импортируем строку очереди импорта.
 use crate::library::ImportId;

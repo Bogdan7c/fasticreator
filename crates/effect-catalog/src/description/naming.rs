@@ -1,12 +1,13 @@
 //! Новое имя для копии эффекта. Меняются только два значения: остальной текст, порядок и
 //! пояснения автора остаются как были.
-use super::{Place, Problem, error::DescriptionError};
-use crate::{EffectFiles, Id};
+use super::{Place, error::DescriptionError};
+use crate::EffectFiles;
+use property::{
+    Id,
+    description::{MAX_NAME, Problem},
+};
 use serde::Deserialize;
 use toml::{Spanned, Value};
-
-/// Длиннее название не прочитает [`crate::Effect::from_files`].
-const MAX_NAME: usize = super::MAX_NAME;
 
 #[derive(Deserialize)]
 struct Names {
@@ -41,7 +42,8 @@ impl EffectFiles {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Effect, Id, built_in};
+    use crate::{Effect, built_in};
+    use property::Id;
 
     #[test]
     fn a_copy_differs_only_in_its_names() {

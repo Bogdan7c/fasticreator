@@ -21,9 +21,8 @@ use crate::model::keyframe::{Easing, KeyframeError, ParameterTracks, TrackEdit};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
-use effect_catalog::{
-    Effect, EffectFiles, Id, Interpolation, Knob, KnobValue, KnobValues, Role, Settings,
-};
+use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings};
+use property::{Id, Interpolation, Knob, KnobValue};
 use std::sync::Arc;
 
 /// Что именно назначено клипу или склейке: переход — такой же эффект, только картинок у него две.

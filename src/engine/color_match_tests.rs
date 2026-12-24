@@ -14,13 +14,13 @@ use crate::{
     },
     test_support::knob,
 };
-use effect_catalog::KnobValue;
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     scopes::{ScopePainter, Tones},
     test_support::{gpu, media},
     timeline::PixelSize,
 };
+use property::KnobValue;
 use std::{
     collections::HashSet,
     sync::Arc,

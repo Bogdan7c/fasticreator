@@ -26,7 +26,8 @@ use crate::model::{
     project::Project,
     time::Time,
 };
-use effect_catalog::{Effect, EffectFiles, Id, KnobValues, Role, Settings, built_in};
+use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings, built_in};
+use property::Id;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Под этим именем хранится то наше, что здесь не прочиталось.

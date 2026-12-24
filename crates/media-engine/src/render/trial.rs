@@ -10,8 +10,9 @@ use super::{
     sample::Sample,
 };
 use crate::{effect_cost::EffectCost, error::EngineError, timeline::PixelSize};
-use effect_catalog::{Effect, Id, Knob, KnobKind, KnobValue, Settings};
+use effect_catalog::{Effect, Settings};
 use gpu::{CanvasPool, Format, Gpu, Graph, Load, Purpose, ShaderOrigin};
+use property::{Id, Knob, KnobKind, KnobValue};
 use std::{sync::Arc, time::Duration};
 
 /// Стороны пробных картинок по порядку. На маленькой видно, не слишком ли дорога точка, а на

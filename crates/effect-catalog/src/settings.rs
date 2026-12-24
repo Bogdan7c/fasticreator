@@ -1,8 +1,9 @@
 //! Эффект вместе с положением его ручек.
 use crate::{
-    Effect, Id, Knob, KnobKind, KnobValue, Pass,
-    knob::{MIX, PACE},
+    Effect, Pass,
+    effect::{MIX, PACE},
 };
+use property::{Id, Knob, KnobKind, KnobValue};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

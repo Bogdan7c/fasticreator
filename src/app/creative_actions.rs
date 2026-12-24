@@ -20,7 +20,8 @@ use crate::title_styles::StylePlace;
 use crate::ui::inspector::EffectListRequest;
 use crate::ui::notices;
 use crate::ui::timeline::{CreativeDrop, layer_range};
-use effect_catalog::{Effect, Id};
+use effect_catalog::Effect;
+use property::Id;
 use std::sync::Arc;
 
 /// Куда кладут эффект из библиотеки.

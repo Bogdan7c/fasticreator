@@ -1,6 +1,6 @@
 //! Пояснения под именем эффекта: проверяется, не успевает за кадром, выключен или устарел.
 use crate::model::ids::{EffectId, TransitionId};
-use effect_catalog::Id;
+use property::Id;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectNote {

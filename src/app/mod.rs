@@ -7,8 +7,8 @@ mod shortened;
 mod sound_keeper;
 mod transcript;
 
-use effect_catalog::Id;
 use egui::{Key, Modifiers, ViewportCommand};
+use property::Id;
 
 use crate::config::{AppConfig, AppTheme};
 use crate::editor::CompoundEdit;

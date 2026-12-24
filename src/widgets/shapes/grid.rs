@@ -5,8 +5,8 @@ use crate::{
     theme::shape::SMALL_RADIUS,
     widgets::{chrome::report_button_accessibility, control::Availability},
 };
-use effect_catalog::{Grid, Span};
 use egui::{Pos2, Rect, Stroke, Ui, Vec2};
+use property::{Grid, Span};
 
 /// Поле вокруг сетки: узел можно вывести за край.
 const MARGIN: f32 = 18.0;

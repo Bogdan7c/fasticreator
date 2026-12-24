@@ -11,8 +11,9 @@ use crate::{
         menu::{menu_header, menu_row},
     },
 };
-use effect_catalog::{Id, KnobValues};
+use effect_catalog::KnobValues;
 use egui::{Rect, Response, Sense, Ui, Vec2};
+use property::Id;
 
 const DELETE_BUTTON: f32 = 20.0;
 

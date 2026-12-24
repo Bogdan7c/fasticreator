@@ -7,11 +7,11 @@ use super::{
     shapes::ShapeEdit,
 };
 use crate::{config::AppConfig, theme::AppTheme};
-use effect_catalog::Span;
 use egui::{
     Color32, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo,
 };
 use media_engine::scopes::with_chroma;
+use property::Span;
 use std::f32::consts::TAU;
 
 /// Ширина места под ползунок яркости.

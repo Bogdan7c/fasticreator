@@ -12,8 +12,8 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::menu::{MENU_WIDTH, ROW_HEIGHT, menu_header, menu_row, menu_switch_row};
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
-use effect_catalog::KnobKind;
 use egui::{Align, Id, Layout, Rect, RichText, Ui, Vec2};
+use property::KnobKind;
 
 const FIELD_WIDTH: f32 = 70.0;
 const ROW_INSET: f32 = 8.0;

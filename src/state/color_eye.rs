@@ -61,7 +61,7 @@ impl ColorEye {
 mod tests {
     use super::*;
     use crate::{engine::Unapplied, model::ids::IdAllocator};
-    use effect_catalog::Id;
+    use property::Id;
 
     #[test]
     fn a_colour_seen_by_another_tool_is_forgotten() {

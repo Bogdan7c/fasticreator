@@ -13,11 +13,9 @@ use crate::{
     error::{EngineError, Result},
     timeline::PixelSize,
 };
-use effect_catalog::{
-    Canvas, ColorKnob, Id, Knob, KnobKind, KnobValue, Opacity, Pass, PassPicture, Settings, Unit,
-    built_in,
-};
+use effect_catalog::{Canvas, Pass, PassPicture, Settings, built_in};
 use gpu::{EmbeddedShader, GpuError, Graph};
+use property::{ColorKnob, Id, Knob, KnobKind, KnobValue, Opacity, Unit};
 use std::{collections::HashMap, sync::Arc};
 
 const SHRINK: EmbeddedShader = EmbeddedShader {

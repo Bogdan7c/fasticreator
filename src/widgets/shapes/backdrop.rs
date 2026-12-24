@@ -1,8 +1,8 @@
 //! Фон графиков цвета: по нему видно, какой цвет стоит под каждой точкой кривой.
 use crate::theme::AppTheme;
-use effect_catalog::CurveAxis;
 use egui::{Color32, Mesh, Painter, Rect, Shape};
 use media_engine::{color_range::chroma_of, scopes::with_chroma};
+use property::CurveAxis;
 use std::sync::LazyLock;
 
 /// Из скольких отрезков сложен круг оттенков.

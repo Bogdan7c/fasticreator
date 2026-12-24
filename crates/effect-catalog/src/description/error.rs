@@ -14,7 +14,8 @@ pub struct DescriptionError {
 }
 
 impl DescriptionError {
-    pub(super) const fn new(place: Place, problem: Problem) -> Self {
+    pub(super) fn new(place: Place, problem: impl Into<Problem>) -> Self {
+        let problem = problem.into();
         Self { place, problem }
     }
 
@@ -56,29 +57,13 @@ impl fmt::Display for Place {
     }
 }
 
+/// Что не так. Всё, что касается самих ручек, проверяет их крейт.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Problem {
-    #[error("{0}")]
-    Syntax(String),
+    #[error(transparent)]
+    Knob(#[from] property::description::Problem),
     #[error("format_version {found} is not supported, this version reads {FORMAT_VERSION}")]
     OtherFormat { found: u32 },
-    #[error("too long, the limit is {most}")]
-    TooLong { most: usize },
-    #[error("too many entries, the limit is {most}")]
-    TooMany { most: usize },
-    #[error("must not be empty")]
-    Empty,
-    #[error("line breaks and control characters are not allowed")]
-    ControlCharacter,
-    #[error(
-        "`{0}` is not a valid id: start with a lowercase latin letter, \
-         then use lowercase letters, digits, `-` and `_`"
-    )]
-    BadId(String),
-    #[error("id `{0}` is already taken")]
-    RepeatedId(String),
-    #[error("id `{0}` is reserved for a knob the program adds itself")]
-    ReservedId(String),
     #[error("an effect that draws needs at least one `[[pass]]`")]
     NoPasses,
     #[error("there is no shader file `{0}` next to effect.toml")]
@@ -89,37 +74,11 @@ pub enum Problem {
     PlannedStage(String),
     #[error("`{0}` cannot be a field of a WGSL structure: use `_` instead of `-`")]
     BadField(String),
-    #[error("`course` is only for effects with `applies_to = \"cut\"`")]
-    CourseWithoutCut,
-    #[error("unknown type `{0}`")]
-    UnknownType(String),
-    #[error("type `{0}` is planned but not supported yet")]
-    PlannedType(String),
-    #[error("`{field}` is required for this type")]
-    Missing { field: &'static str },
-    #[error("`{field}` does not apply to this type")]
-    Excess { field: &'static str },
-    #[error("`{field}` must be {expected}")]
-    Expected {
-        field: &'static str,
-        expected: &'static str,
-    },
-    #[error("`slider` must lie inside `limits`")]
-    SliderOutsideLimits,
-    #[error("`default` must lie inside `slider`")]
-    DefaultOutsideSlider,
-    #[error("`default` must lie inside `limits`")]
-    DefaultOutsideLimits,
-    #[error("`default` must be one of the options")]
-    DefaultNotAnOption,
-    #[error("this type cannot change smoothly, use \"step\" or \"never\"")]
-    CannotBeSmooth,
     #[error("there is no knob `{0}`")]
     UnknownKnob(String),
-    #[error("the condition refers to `{0}`, which must be a knob declared above")]
-    ConditionNotAbove(String),
-    #[error("a condition can only test a boolean or an enum, `{0}` is neither")]
-    ConditionNotDiscrete(String),
-    #[error("the condition tests `{knob}` for a value it never has")]
-    ConditionNeverHolds { knob: String },
+}
+
+/// Поле заполнено не тем: `expected` говорит, чего оно ждёт.
+pub(super) fn expected(field: &'static str, expected: &'static str) -> Problem {
+    property::description::expected(field, expected).into()
 }

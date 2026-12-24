@@ -20,8 +20,8 @@ use crate::{
     },
     workspace::scopes::ScopeKind,
 };
-use effect_catalog::{Knob, KnobKind, KnobScope, KnobValue, TonesKnob, WheelKnob};
 use egui::{Align, Align2, Layout, Rect, Sense, Ui, Vec2};
+use property::{Knob, KnobKind, KnobScope, KnobValue, TonesKnob, WheelKnob};
 
 const DISC: std::ops::RangeInclusive<f32> = 72.0..=132.0;
 /// Просвет между диском и ползунком яркости.

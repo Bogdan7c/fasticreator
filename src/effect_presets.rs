@@ -6,7 +6,8 @@ use crate::{
     personal_file::{KeepError, PersonalFile},
     project_file::knobs::{KnobValuesFile, knob_values_file, knob_values_of},
 };
-use effect_catalog::{Id, KnobValues};
+use effect_catalog::KnobValues;
+use property::Id;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 

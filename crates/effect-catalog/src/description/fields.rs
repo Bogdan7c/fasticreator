@@ -1,4 +1,5 @@
 //! Поля `effect.toml` как они записаны. Смысл проверяют соседние модули.
+use property::description::KnobFields;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use toml::{Spanned, Value};
@@ -73,50 +74,6 @@ pub(super) enum CanvasField {
     Within { knob: String, most: f64 },
 }
 
-/// Поля ручек всех видов сразу: какие из них уместны, зависит от `type`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct KnobFields {
-    pub id: String,
-    pub name: String,
-    pub about: String,
-    #[serde(rename = "type")]
-    pub kind: String,
-    /// Вкладка, на которой стоит ручка.
-    pub page: Option<String>,
-    pub group: Option<String>,
-    pub default: Option<Value>,
-    pub slider: Option<[f64; 2]>,
-    pub limits: Option<[f64; 2]>,
-    pub step: Option<f64>,
-    pub unit: Option<UnitField>,
-    pub options: Option<Vec<OptionFields>>,
-    pub space: Option<SpaceField>,
-    pub opacity: Option<bool>,
-    /// Столбцы и строки сетки.
-    pub size: Option<[usize; 2]>,
-    pub course: Option<CourseField>,
-    /// Цвета концов ползунка.
-    pub colors: Option<[String; 2]>,
-    /// Что отложено у кривой слева направо.
-    pub axis: Option<AxisField>,
-    /// Имя графика: кривые с одним именем рисуются вместе.
-    pub graph: Option<String>,
-    /// Цвет линии кривой.
-    pub color: Option<String>,
-    pub scope: Option<ScopeField>,
-    pub animate: Option<AnimateField>,
-    #[serde(default)]
-    pub show_when: BTreeMap<String, Vec<Value>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct OptionFields {
-    pub id: String,
-    pub name: String,
-}
-
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum TargetField {
@@ -125,55 +82,4 @@ pub(super) enum TargetField {
     Sound,
     /// Склейка двух клипов: эффект — переход.
     Cut,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum UnitField {
-    Percent,
-    Pixels,
-    Degrees,
-    Seconds,
-    Decibels,
-    Hertz,
-    Ratio,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum SpaceField {
-    Light,
-    Grade,
-    Screen,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum CourseField {
-    Steady,
-    Peak,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum AxisField {
-    Tone,
-    Hue,
-    Saturation,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum ScopeField {
-    Waveform,
-    Parade,
-    Vectorscope,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum AnimateField {
-    Smooth,
-    Step,
-    Never,
 }

@@ -366,7 +366,7 @@ pub fn transition(name: &str, knobs: &[(&str, f32)], range: MediaRange) -> Trans
 }
 
 pub fn tuned(name: &str, knobs: &[(&str, f32)]) -> effect_catalog::Settings {
-    let id = |name: &str| effect_catalog::Id::new(name).unwrap();
+    let id = |name: &str| property::Id::new(name).unwrap();
     let known = effect_catalog::built_in::effect(id(name)).unwrap();
     let factory = effect_catalog::Settings::new(Arc::clone(known));
     knobs.iter().fold(factory, |settings, (name, value)| {

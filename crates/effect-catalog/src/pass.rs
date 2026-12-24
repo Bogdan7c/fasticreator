@@ -1,5 +1,6 @@
 //! Проходы эффекта: какие шейдеры, на каких холстах и с какими картинками рисуют его результат.
-use crate::{Fingerprint, Id, KnobValue, Visibility};
+use crate::Fingerprint;
+use property::{Id, KnobValue, Visibility};
 use std::sync::Arc;
 
 /// Один проход. Каждый следующий получает картинку, которую оставил предыдущий.

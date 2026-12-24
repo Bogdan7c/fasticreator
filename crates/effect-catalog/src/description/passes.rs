@@ -1,13 +1,12 @@
 //! Проходы из описания: на месте ли шейдеры и на то ли они ссылаются.
 use super::{
-    error::{DescriptionError, Place, Problem},
+    error::{DescriptionError, Place, Problem, expected},
     fields::{CanvasField, PassFields},
-    id_of,
-    knobs::{conditions, expected, single},
-    line_of,
 };
-use crate::{
-    Canvas, EffectFiles, Id, Knob, KnobKind, KnobValue, Pass, PassPicture, Role, Shader, Unit,
+use crate::{Canvas, EffectFiles, Pass, PassPicture, Role, Shader};
+use property::{
+    Id, Knob, KnobKind, KnobValue, Unit,
+    description::{Problem as KnobProblem, conditions, id_of, line_of, single},
 };
 use std::fmt::Write as _;
 use toml::{Spanned, Value};
@@ -33,7 +32,7 @@ pub(super) fn read(
     knobs: &[Knob],
 ) -> Result<Vec<Pass>, DescriptionError> {
     if fields.len() > MAX_PASSES {
-        let problem = Problem::TooMany { most: MAX_PASSES };
+        let problem = KnobProblem::TooMany { most: MAX_PASSES };
         return Err(DescriptionError::new(Place::Field("pass"), problem));
     }
     let names = option_names(knobs);
@@ -68,11 +67,11 @@ fn pass(
     if let Some(id) = id {
         let is_taken = above.iter().any(|pass| pass.id == Some(id));
         if is_taken || matches!(id.as_str(), ORIGINAL | OUTGOING | INCOMING) {
-            return Err(Problem::RepeatedId(id.as_str().to_owned()));
+            return Err(KnobProblem::RepeatedId(id.as_str().to_owned()).into());
         }
     }
     if fields.with.len() > MAX_PICTURES {
-        return Err(Problem::TooMany { most: MAX_PICTURES });
+        return Err(KnobProblem::TooMany { most: MAX_PICTURES }.into());
     }
     let picture = |name: String| match (role, name.as_str()) {
         (Role::Clip, ORIGINAL) | (Role::Cut, OUTGOING) => Ok(PassPicture::Original),
@@ -94,7 +93,7 @@ fn pass(
             return Err(Problem::BadField(name));
         }
         if knobs.iter().any(|knob| knob.field() == name) {
-            return Err(Problem::RepeatedId(name));
+            return Err(KnobProblem::RepeatedId(name).into());
         }
         values.push((field.as_str(), fixed_value(&value)?));
     }
@@ -117,9 +116,10 @@ fn shader(files: &EffectFiles, effect: Id, file: &str, names: &str) -> Result<Sh
     let text = files.shaders.get(file);
     let text = text.ok_or_else(|| Problem::NoShader(file.to_owned()))?;
     if text.len() > MAX_SHADER_BYTES {
-        return Err(Problem::TooLong {
+        return Err(KnobProblem::TooLong {
             most: MAX_SHADER_BYTES,
-        });
+        }
+        .into());
     }
     // Имена стоят в первой строке автора: номера строк в ошибках остаются верными.
     Ok(Shader::new(
@@ -133,10 +133,10 @@ fn shader(files: &EffectFiles, effect: Id, file: &str, names: &str) -> Result<Sh
 fn option_names(knobs: &[Knob]) -> String {
     let mut names = String::new();
     for knob in knobs {
-        let KnobKind::Choice(choice) = &knob.kind else {
+        let KnobKind::Choice(choice) = knob.kind() else {
             continue;
         };
-        for (number, option) in choice.options.iter().enumerate() {
+        for (number, option) in choice.options().iter().enumerate() {
             let name = format!("{}_{}", knob.field(), option.id.as_str().replace('-', "_"));
             // Запись в строку не бывает неудачной.
             let _ = write!(names, "const {}: f32 = {number}.0; ", name.to_uppercase());
@@ -157,15 +157,15 @@ fn canvas(field: Option<CanvasField>, knobs: &[Knob]) -> Result<Canvas, Problem>
         }
         Some(CanvasField::Within { knob, most }) => {
             const HINT: &str = "`{ knob = \"a knob in pixels\", most = 4 or more }`";
-            let known = knobs.iter().find(|item| item.id.as_str() == knob);
-            let is_length = |item: &&Knob| matches!(&item.kind, KnobKind::Number(number) if number.unit == Unit::Pixels);
+            let known = knobs.iter().find(|item| item.id().as_str() == knob);
+            let is_length = |item: &&Knob| matches!(item.kind(), KnobKind::Number(number) if number.unit() == Unit::Pixels);
             let knob = known.filter(is_length).ok_or(expected("canvas", HINT))?;
             let most = most as f32;
             if !(most.is_finite() && most >= 4.0) {
                 return Err(expected("canvas", HINT));
             }
             Ok(Canvas::Within {
-                knob: knob.id,
+                knob: knob.id(),
                 most,
             })
         }

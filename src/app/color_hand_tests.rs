@@ -7,9 +7,9 @@ use super::super::{
     shape_knob_tests::value,
 };
 use crate::{model::ids::ClipId, workspace::scopes::ScopeKind};
-use effect_catalog::KnobValue;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, accesskit::Role, vec2};
 use egui_kittest::kittest::Queryable as _;
+use property::KnobValue;
 use std::time::{Duration, Instant};
 
 const TAKE: &str = "Edit on the picture: drag a color";

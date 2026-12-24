@@ -5,10 +5,10 @@ use super::{
     shape_knob_tests::{editor, value, window_with},
 };
 use crate::{model::ids::ClipId, test_support::knob, workspace::scopes::ScopeKind};
-use effect_catalog::{CurveEnds, KnobValue};
 use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role, vec2};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::timeline::VideoEffect;
+use property::{CurveEnds, KnobValue};
 
 fn corrected(page: &str) -> (Window, ClipId) {
     let (mut window, clip) = window_with("correction");

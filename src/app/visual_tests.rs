@@ -266,7 +266,7 @@ fn state_gallery(mode: Evidence) {
         UiScale::Percent100,
     );
     selected_video(&mut ui);
-    let blades = effect_catalog::KnobValue::Choice(crate::test_support::knob("blades"));
+    let blades = property::KnobValue::Choice(crate::test_support::knob("blades"));
     let flare = crate::test_support::sample_effect();
     let flare = flare.with_value(crate::test_support::knob("shape"), &blades);
     ui.state_mut()

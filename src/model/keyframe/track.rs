@@ -1,7 +1,7 @@
 //! Дорожка ключей одной ручки и набор дорожек, который едет вместе со своим владельцем.
 use super::{KeyframeError, curve::Easing};
 use crate::model::time::Time;
-use effect_catalog::KnobValue;
+use property::KnobValue;
 use std::collections::BTreeMap;
 
 /// Значение, которое бывает у ключа: число или то, что хранит ручка эффекта.

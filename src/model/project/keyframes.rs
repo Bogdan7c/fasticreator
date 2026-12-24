@@ -14,7 +14,7 @@ use crate::model::{
     text::{TextKeyframes, TextPresentation},
     time::Time,
 };
-use effect_catalog::KnobValue;
+use property::KnobValue;
 
 impl Clip {
     /// Момент проекта в шкале клипа; за краями — ближайший край.

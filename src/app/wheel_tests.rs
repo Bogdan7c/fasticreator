@@ -5,9 +5,9 @@ use super::{
     shape_knob_tests::{editor, value, window_with},
 };
 use crate::{model::ids::ClipId, test_support::knob, workspace::scopes::ScopeKind};
-use effect_catalog::KnobValue;
 use egui::{Event, Key, Modifiers, Vec2, accesskit::Role, vec2};
 use egui_kittest::kittest::Queryable as _;
+use property::KnobValue;
 
 /// В таком окне все четыре круга видны сразу.
 const TALL: Vec2 = vec2(1600.0, 1100.0);

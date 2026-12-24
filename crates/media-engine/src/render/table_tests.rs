@@ -3,7 +3,8 @@ use super::{
     catalog_tests::{answer, draw, failure, id, knob, offline, pixel, single},
     fusion::bench::{Drawn, SIZE},
 };
-use effect_catalog::{Curve, Gradient, GradientStop, Grid, KnobValue, Settings};
+use effect_catalog::Settings;
+use property::{Curve, Gradient, GradientStop, Grid, KnobValue};
 
 /// Ответ шейдера в точке, от нуля до единицы.
 fn level(drawn: &Drawn, [x, y]: [u32; 2], channel: usize) -> f32 {

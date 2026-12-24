@@ -1,157 +1,15 @@
-//! Эффект и его ручки: что они значат, в каких пределах ходят и когда видны.
+//! Ручка: что она значит, в каких пределах ходит и когда видна.
 use crate::{
-    CurveKnob, EffectFiles, Fingerprint, Gradient, Grid, Id, KnobScope, KnobValue, Pass, RangeKnob,
-    Tile, TonesKnob, WarperKnob, WheelKnob,
+    CurveKnob, Gradient, Grid, Id, KnobScope, KnobValue, RangeKnob, TonesKnob, WarperKnob,
+    WheelKnob,
 };
-
-/// Имя ручки, которая есть у каждого эффекта картинки.
-pub(crate) const MIX: &str = "mix";
-
-/// Имя ручки, которая есть у каждого перехода: по этой кривой он идёт от начала к концу.
-pub(crate) const PACE: &str = "pace";
 
 /// Поле структуры `Params`, в которое попадает ручка: в WGSL нет имён с дефисом.
 pub(crate) fn field_of(id: Id) -> String {
     id.as_str().replace('-', "_")
 }
 
-/// Эффект: описание, ручки и проходы.
-#[derive(Debug, Clone)]
-pub struct Effect {
-    pub(crate) id: Id,
-    pub(crate) name: String,
-    pub(crate) about: String,
-    pub(crate) category: String,
-    pub(crate) role: Role,
-    pub(crate) target: EffectTarget,
-    pub(crate) tags: Vec<String>,
-    pub(crate) version: Option<String>,
-    pub(crate) author: Option<String>,
-    pub(crate) license: Option<String>,
-    pub(crate) knobs: Vec<Knob>,
-    pub(crate) passes: Vec<Pass>,
-    pub(crate) tile: Tile,
-    pub(crate) fingerprint: Fingerprint,
-    pub(crate) files: EffectFiles,
-}
-
-impl PartialEq for Effect {
-    fn eq(&self, other: &Self) -> bool {
-        self.fingerprint == other.fingerprint
-    }
-}
-
-impl Effect {
-    pub const fn id(&self) -> Id {
-        self.id
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Что эффект делает, одной-двумя фразами.
-    pub fn about(&self) -> &str {
-        &self.about
-    }
-
-    pub fn category(&self) -> &str {
-        &self.category
-    }
-
-    pub const fn role(&self) -> Role {
-        self.role
-    }
-
-    pub const fn target(&self) -> EffectTarget {
-        self.target
-    }
-
-    pub fn tags(&self) -> &[String] {
-        &self.tags
-    }
-
-    /// Номер для людей. Одинаковые ли это эффекты, по нему судить нельзя.
-    pub fn version(&self) -> Option<&str> {
-        self.version.as_deref()
-    }
-
-    pub fn author(&self) -> Option<&str> {
-        self.author.as_deref()
-    }
-
-    pub fn license(&self) -> Option<&str> {
-        self.license.as_deref()
-    }
-
-    /// Ручки в порядке показа.
-    pub fn knobs(&self) -> &[Knob] {
-        &self.knobs
-    }
-
-    pub fn knob(&self, id: Id) -> Option<&Knob> {
-        self.knobs.iter().find(|knob| knob.id == id)
-    }
-
-    /// Ручка, которую шейдер получает в поле `field` своей структуры `Params`.
-    pub fn knob_of_field(&self, field: &str) -> Option<&Knob> {
-        // Общие ручки применяет рендер: примени их ещё и шейдер, эффект ослаб бы дважды.
-        let is_own = |knob: &&Knob| !matches!(knob.id.as_str(), MIX | PACE);
-        let mut knobs = self.knobs.iter().filter(is_own);
-        knobs.find(|knob| knob.field() == field)
-    }
-
-    /// Проходы по порядку. У эффектов звука и у таблицы цвета их нет.
-    pub fn passes(&self) -> &[Pass] {
-        &self.passes
-    }
-
-    pub const fn fingerprint(&self) -> Fingerprint {
-        self.fingerprint
-    }
-
-    /// Файлы, из которых эффект прочитан.
-    pub const fn files(&self) -> &EffectFiles {
-        &self.files
-    }
-
-    /// Нужна ли сейчас ручка: видна сама и видно то, от чего она зависит. Значение скрытой ручки
-    /// при этом никуда не девается.
-    pub fn is_shown(&self, knob: &Knob, value_of: &impl Fn(&Knob) -> KnobValue) -> bool {
-        self.holds(&knob.shown_when, value_of)
-    }
-
-    pub(crate) fn holds(
-        &self,
-        conditions: &[Visibility],
-        value_of: &impl Fn(&Knob) -> KnobValue,
-    ) -> bool {
-        conditions.iter().all(|condition| {
-            // Описание проверено: ручка из условия есть и стоит выше, поэтому круга не бывает.
-            self.knob(condition.knob).is_some_and(|master| {
-                condition.values.contains(&value_of(master)) && self.is_shown(master, value_of)
-            })
-        })
-    }
-}
-
-/// Куда эффект ставят.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Role {
-    /// На клип, слой или дорожку.
-    Clip,
-    /// На склейку двух клипов: это переход. Он получает обе картинки и долю пройденного пути.
-    Cut,
-}
-
-/// На что действует эффект: от этого зависит, какому клипу его можно назначить.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum EffectTarget {
-    Picture,
-    Sound,
-}
-
-/// Одна ручка эффекта.
+/// Одна ручка: эффекта, клипа, маски или титра.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Knob {
     pub(crate) id: Id,
@@ -378,7 +236,7 @@ pub enum Course {
 
 impl Course {
     /// Доля значения на доле пути `progress`.
-    pub(crate) fn share(self, progress: f32) -> f32 {
+    pub fn share(self, progress: f32) -> f32 {
         match self {
             Self::Steady => 1.0,
             Self::Peak => (std::f32::consts::PI * progress).sin().max(0.0),

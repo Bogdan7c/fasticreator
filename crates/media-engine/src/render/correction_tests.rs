@@ -2,7 +2,7 @@
 use super::catalog_tests::id;
 use super::*;
 use crate::{effect_cost::EffectCost, scopes::chroma, test_support::*, timeline::*};
-use effect_catalog::KnobValue;
+use property::KnobValue;
 use std::path::PathBuf;
 
 /// Серый переход от чёрного слева до белого справа.

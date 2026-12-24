@@ -10,11 +10,11 @@ use crate::theme::shape::CARD_RADIUS;
 use crate::theme::{SampleArt, SceneColors};
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::letter_art;
-use effect_catalog::Id;
 use egui::epaint::RectShape;
 use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, pos2, vec2,
 };
+use property::Id;
 
 pub(super) fn paint(
     painter: &Painter,

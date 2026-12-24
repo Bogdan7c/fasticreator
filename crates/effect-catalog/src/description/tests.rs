@@ -1,7 +1,8 @@
 use super::*;
-use crate::{
-    Canvas, Curve, CurveAxis, CurveEnds, Grid, Interpolation, Knob, KnobKind, KnobScope, KnobValue,
-    PassPicture, Precision, Role, Settings, Unit,
+use crate::{Canvas, PassPicture, Role, Settings};
+use property::{
+    Curve, CurveAxis, CurveEnds, Grid, Id, Interpolation, Knob, KnobKind, KnobScope, KnobValue,
+    Precision, Unit,
 };
 use std::sync::Arc;
 
@@ -132,7 +133,9 @@ fn a_knob_accepts_only_its_own_values() {
 fn a_mistake_is_named_with_its_place() {
     let typo = FLARE.replace("slider = [3, 12]", "sliders = [3, 12]");
     let error = effect(&typo).unwrap_err();
-    assert!(matches!(error.problem(), Problem::Syntax(text) if text.contains("sliders")));
+    assert!(
+        matches!(error.problem(), Problem::Knob(KnobProblem::Syntax(text)) if text.contains("sliders"))
+    );
     assert!(error.line().is_some(), "{error}");
 
     let outside = FLARE.replace("default = 6", "default = 60");
@@ -163,54 +166,60 @@ fn contradictory_knobs_are_refused() {
     let float = "type = \"float\"\ndefault = 1\nslider = [0, 2]\n";
     assert!(with_knob(float).is_ok());
     let cases = [
-        ("type = \"slider\"", Problem::UnknownType("slider".into())),
-        ("type = \"matrix\"", Problem::PlannedType("matrix".into())),
+        (
+            "type = \"slider\"",
+            KnobProblem::UnknownType("slider".into()),
+        ),
+        (
+            "type = \"matrix\"",
+            KnobProblem::PlannedType("matrix".into()),
+        ),
         (
             "type = \"curve\"\ndefault = [[0, 0], [1, 2]]",
-            Problem::DefaultOutsideLimits,
+            KnobProblem::DefaultOutsideLimits,
         ),
         (
             "type = \"grid\"\nsize = [3, 3]\ndefault = 1",
-            Problem::Excess { field: "default" },
+            KnobProblem::Excess { field: "default" },
         ),
         (
             "type = \"float\"\ndefault = 1",
-            Problem::Missing { field: "slider" },
+            KnobProblem::Missing { field: "slider" },
         ),
         (
             "type = \"boolean\"\ndefault = true\nslider = [0, 1]",
-            Problem::Excess { field: "slider" },
+            KnobProblem::Excess { field: "slider" },
         ),
         (
             "type = \"float\"\ndefault = 1\nslider = [0, 2]\nlimits = [1, 5]",
-            Problem::SliderOutsideLimits,
+            KnobProblem::SliderOutsideLimits,
         ),
         (
             "type = \"vector2\"\ndefault = [0, 9]\nlimits = [0, 1]",
-            Problem::DefaultOutsideLimits,
+            KnobProblem::DefaultOutsideLimits,
         ),
         (
             "type = \"boolean\"\ndefault = true\nanimate = \"smooth\"",
-            Problem::CannotBeSmooth,
+            KnobProblem::CannotBeSmooth,
         ),
         (
             "type = \"enum\"\ndefault = \"c\"\n\
              options = [{ id = \"a\", name = \"A\" }, { id = \"b\", name = \"B\" }]",
-            Problem::DefaultNotAnOption,
+            KnobProblem::DefaultNotAnOption,
         ),
         (
             "type = \"boolean\"\ndefault = true\nshow_when = { tested = [true] }",
-            Problem::ConditionNotAbove("tested".into()),
+            KnobProblem::ConditionNotAbove("tested".into()),
         ),
         (
             "type = \"boolean\"\ndefault = true\nshow_when = { switch = [\"on\"] }",
-            Problem::ConditionNeverHolds {
+            KnobProblem::ConditionNeverHolds {
                 knob: "switch".into(),
             },
         ),
     ];
     for (lines, problem) in cases {
-        assert_eq!(refusal(lines), problem, "{lines}");
+        assert_eq!(refusal(lines), Problem::Knob(problem), "{lines}");
     }
     let expected = [
         "type = \"integer\"\ndefault = 1.5\nslider = [0, 2]",
@@ -233,7 +242,7 @@ fn contradictory_knobs_are_refused() {
     ];
     for lines in expected {
         assert!(
-            matches!(refusal(lines), Problem::Expected { .. }),
+            matches!(refusal(lines), Problem::Knob(KnobProblem::Expected { .. })),
             "{lines}"
         );
     }
@@ -313,7 +322,10 @@ fn colour_tools_know_their_place_and_limits() {
         Some(KnobValue::Vector4([0.2, -1.0, 0.5, 1.0]))
     );
     let outside = "type = \"range\"\ndefault = 0.3\nlimits = [0.05, 0.2]";
-    assert_eq!(refusal(outside), Problem::DefaultOutsideLimits);
+    assert_eq!(
+        refusal(outside),
+        Problem::Knob(KnobProblem::DefaultOutsideLimits)
+    );
 
     let warper = read("type = \"warper\"\nsize = [12, 3]");
     let far = Grid::new([12, 3], vec![[9.0, -0.5]; 36]).unwrap();
@@ -328,7 +340,10 @@ fn colour_tools_know_their_place_and_limits() {
 fn a_repeated_knob_is_refused() {
     let repeated = FLARE.replace("id = \"length\"", "id = \"blades\"");
     let error = effect(&repeated).unwrap_err();
-    assert_eq!(error.problem(), &Problem::RepeatedId("blades".into()));
+    assert_eq!(
+        error.problem(),
+        &Problem::Knob(KnobProblem::RepeatedId("blades".into()))
+    );
 }
 
 #[test]
@@ -385,9 +400,12 @@ fn a_wrong_pass_is_named() {
         "canvas = { knob = \"blur-size\", most = 1 }",
     ] {
         let problem = refusal(&pass(canvas));
-        assert!(matches!(problem, Problem::Expected { .. }), "{canvas}");
+        assert!(
+            matches!(problem, Problem::Knob(KnobProblem::Expected { .. })),
+            "{canvas}"
+        );
     }
-    let taken = |name: &str| Problem::RepeatedId(name.to_owned());
+    let taken = |name: &str| Problem::Knob(KnobProblem::RepeatedId(name.to_owned()));
     assert_eq!(
         refusal(&pass("values = { blur_size = 1 }")),
         taken("blur_size")
@@ -411,14 +429,20 @@ fn a_wrong_pass_is_named() {
     let sound = HEAD.replacen("category", "applies_to = \"sound\"\ncategory", 1);
     assert!(effect(&sound).is_ok(), "звук рисовать нечем и незачем");
     let error = effect(&format!("{sound}{glow}")).unwrap_err();
-    assert_eq!(error.problem(), &Problem::Excess { field: "pass" });
+    assert_eq!(
+        error.problem(),
+        &Problem::Knob(KnobProblem::Excess { field: "pass" })
+    );
 }
 
 #[test]
 fn the_name_of_the_common_slider_is_taken() {
     let mine = FLARE.replace("id = \"length\"", "id = \"mix\"");
     let error = effect(&mine).unwrap_err();
-    assert_eq!(error.problem(), &Problem::ReservedId("mix".into()));
+    assert_eq!(
+        error.problem(),
+        &Problem::Knob(KnobProblem::ReservedId("mix".into()))
+    );
 }
 
 #[test]
@@ -448,10 +472,10 @@ fn a_tile_shows_the_effect_at_its_best() {
     let outside = problem("[tile]\nvalues = { radius = 5000 }");
     assert!(matches!(
         outside,
-        Problem::Expected {
+        Problem::Knob(KnobProblem::Expected {
             field: "values",
             ..
-        }
+        })
     ));
 }
 
@@ -498,7 +522,7 @@ fn what_belongs_to_a_transition_is_refused_elsewhere() {
     let problem = |result: Result<Effect, DescriptionError>| result.unwrap_err().problem().clone();
     assert_eq!(
         refusal("type = \"float\"\ndefault = 1\nslider = [0, 2]\ncourse = \"peak\""),
-        Problem::CourseWithoutCut
+        Problem::Knob(KnobProblem::CourseWithoutCut)
     );
     let foreign = |known, name: &str| Problem::PictureNotAbove {
         name: name.to_owned(),
@@ -533,7 +557,7 @@ fn wheels_and_zones_keep_their_shape() {
     let crossed = zones.accepted(&KnobValue::Vector2([2.0, -9.0]));
     assert_eq!(crossed, Some(KnobValue::Vector2([2.0, 2.0])));
 
-    let expected = |field, expected| Problem::Expected { field, expected };
+    let expected = |field, expected| KnobProblem::Expected { field, expected };
     for (lines, problem) in [
         (
             "type = \"wheel\"\nlimits = [1, 3]",
@@ -541,7 +565,7 @@ fn wheels_and_zones_keep_their_shape() {
         ),
         (
             "type = \"wheel\"\nlimits = [-1, 1]\ndefault = [0, 0, 0]",
-            Problem::Excess { field: "default" },
+            KnobProblem::Excess { field: "default" },
         ),
         (
             "type = \"tones\"\nlimits = [-6, 4]\ndefault = [1, -2]",
@@ -552,10 +576,10 @@ fn wheels_and_zones_keep_their_shape() {
         ),
         (
             "type = \"tones\"\nlimits = [-1, 1]\ndefault = [-2, 1]",
-            Problem::DefaultOutsideLimits,
+            KnobProblem::DefaultOutsideLimits,
         ),
     ] {
-        assert_eq!(refusal(lines), problem, "{lines}");
+        assert_eq!(refusal(lines), Problem::Knob(problem), "{lines}");
     }
 }
 
@@ -572,9 +596,9 @@ fn a_slider_may_show_where_it_leads() {
     let problem = refusal(&format!("{number}[\"blue\", \"#ff0000\"]"));
     assert_eq!(
         problem,
-        Problem::Expected {
+        Problem::Knob(KnobProblem::Expected {
             field: "colors",
             expected: hint
-        }
+        })
     );
 }

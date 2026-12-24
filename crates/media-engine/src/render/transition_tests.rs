@@ -13,7 +13,8 @@ use crate::{
     },
     timeline::{Sides, Timeline, Transition, VisualClip, VisualContent, VisualStyle},
 };
-use effect_catalog::{Curve, Effect, EffectFiles, KnobValue, Settings, built_in};
+use effect_catalog::{Effect, EffectFiles, Settings, built_in};
+use property::{Curve, KnobValue};
 use std::{path::PathBuf, sync::Arc};
 
 const RED: [u8; 3] = [255, 0, 0];

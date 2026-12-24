@@ -6,10 +6,10 @@ use super::{
     rows::Edits,
 };
 use crate::widgets::shapes::{CurveView, curve_points, gradient_stops, grid_nodes, selected_stop};
-use effect_catalog::{
+use egui::{Color32, Ui};
+use property::{
     Curve, CurveKnob, Gradient, GradientKnob, Grid, GridKnob, Knob, KnobValue, Opacity,
 };
-use egui::{Color32, Ui};
 
 pub(super) fn curve_row(
     ui: &mut Ui,

@@ -37,14 +37,6 @@ impl Curve {
         is_fitting.then_some(Self { points, ends })
     }
 
-    /// Выход равен входу.
-    pub(crate) fn even() -> Self {
-        Self {
-            points: vec![[0.0, 0.0], [1.0, 1.0]],
-            ends: CurveEnds::Open,
-        }
-    }
-
     /// Прямая от `start` до `end`.
     pub(crate) fn straight(start: f32, end: f32) -> Option<Self> {
         Self::new(vec![[0.0, start], [1.0, end]])

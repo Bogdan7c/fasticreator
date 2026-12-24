@@ -2,7 +2,8 @@
 //!
 //! Что за эффект и какие у него ручки, описано в крейте `effect-catalog`.
 
-use effect_catalog::{Effect, Id, Role, Settings, built_in};
+use effect_catalog::{Effect, Role, Settings, built_in};
+use property::Id;
 use std::sync::{Arc, LazyLock};
 
 pub use effect_catalog::EffectTarget;

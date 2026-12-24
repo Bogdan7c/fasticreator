@@ -6,9 +6,9 @@ use super::super::{
 };
 use super::*;
 use crate::{app::frame_looks::LookPurpose, engine::FrameLook, state::compare::CompareView};
-use effect_catalog::KnobValue;
 use egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable as _;
+use property::KnobValue;
 use std::time::{Duration, Instant};
 
 const WARM: [[u8; 3]; 2] = [[70, 40, 25], [230, 190, 150]];
@@ -114,7 +114,7 @@ fn a_shot_is_matched_to_the_sample_in_one_step() {
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].title(), MATCH_NAME);
     let height = |name: &str, x: f32| {
-        let id = effect_catalog::Id::new(name).unwrap();
+        let id = property::Id::new(name).unwrap();
         let Some(KnobValue::Curve(curve)) = made[0].kind().settings().unwrap().value(id) else {
             panic!("{name} — кривая");
         };

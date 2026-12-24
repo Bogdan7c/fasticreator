@@ -14,6 +14,7 @@ thiserror.workspace = true
 # Математика цвета: пространства, кривые, показ на экране.
 color = { path = "../color" }
 effect-catalog = { path = "../effect-catalog" }
+property = { path = "../property" }
 # Видеокарта: устройство, граф кадра и приём кадров декодера без копирования.
 gpu = { path = "../gpu" }
 # Нейросети на той же видеокарте: очистка голоса.

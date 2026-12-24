@@ -18,7 +18,7 @@ use crate::model::{
     text::{TextKeyframes, TextParameter},
     time::Time,
 };
-use effect_catalog::{Id, KnobValue};
+use property::{Id, KnobValue};
 use serde::{Deserialize, Serialize};
 
 /// Ключи одной ручки.

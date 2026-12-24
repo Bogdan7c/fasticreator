@@ -53,6 +53,8 @@ media-engine = { path = "crates/media-engine" }
 model-store = { path = "crates/model-store" }
 # Плоскость в перспективе: титр лежит на поверхности предмета.
 projection = { path = "crates/projection" }
+# Ручки клипа, масок, титров и эффектов: описание, пределы и вычисление значений.
+property = { path = "crates/property" }
 
 [dev-dependencies]
 # Проверки с настоящей видеокартой и настоящими файлами.
@@ -63,7 +65,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/projection"]
+members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/projection", "crates/property"]
 resolver = "2"
 
 [workspace.package]

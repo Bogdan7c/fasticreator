@@ -17,7 +17,7 @@ pub use any::{ShownKey, TrackRef};
 pub use curve::{Curve, CurveHandle, Easing, EasingPreset};
 pub use track::{KeyValue, Keyframe, KeyframeTrack, ParameterTracks};
 
-use effect_catalog::Id;
+use property::Id;
 
 use crate::model::{
     clip_style::{ClipStyle, CropEdge, CropInsets},

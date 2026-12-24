@@ -27,11 +27,11 @@ use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
 use crate::widgets::segmented::Mark;
-use effect_catalog::{
+use egui::{Align, Color32, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use property::{
     Choice, ColorKnob, Interpolation, Knob, KnobKind, KnobValue, NumberKnob, Opacity, Precision,
     VectorKnob, VectorRole,
 };
-use egui::{Align, Color32, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 /// Имена и постоянные части ID полей вектора.
 const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
@@ -334,7 +334,7 @@ fn choice_row(
     panel: &KnobPanel<'_>,
     knob: &Knob,
     choice: &Choice,
-    current: effect_catalog::Id,
+    current: property::Id,
 ) -> Row {
     let config = panel.config;
     let shown = choice

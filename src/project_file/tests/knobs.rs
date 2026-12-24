@@ -17,7 +17,8 @@ use crate::project_file::{
     write::encode,
 };
 use crate::test_support::{knob, sample_effect, tuned};
-use effect_catalog::{Curve, CurveEnds, Gradient, GradientStop, Grid, KnobValue, KnobValues};
+use effect_catalog::KnobValues;
+use property::{Curve, CurveEnds, Gradient, GradientStop, Grid, KnobValue};
 use serde_json::{Value, json};
 
 /// Слой эффекта на весь монтаж: ему не нужен файл с картинкой.

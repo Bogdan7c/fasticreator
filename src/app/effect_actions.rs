@@ -13,7 +13,8 @@ use crate::{
     },
     ui::{inspector::PresetRequest, notices},
 };
-use effect_catalog::{Effect, EffectFiles, Id};
+use effect_catalog::{Effect, EffectFiles};
+use property::Id;
 use std::{path::Path, sync::Arc};
 
 /// Где стоит эффект.

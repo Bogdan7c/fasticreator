@@ -6,10 +6,10 @@ use crate::model::creative::EffectInstance;
 use crate::model::ids::ClipId;
 use crate::model::keyframe::KeyframeParameter;
 use crate::test_support::{knob, sample_effect};
-use effect_catalog::KnobValue;
 use egui::{Event, Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::timeline::VideoEffect;
+use property::KnobValue;
 
 /// Окно с выделенным клипом, на котором лежит эффект со всеми видами ручек.
 fn flared() -> (Window, ClipId) {

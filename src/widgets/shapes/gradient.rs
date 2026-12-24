@@ -5,8 +5,8 @@ use crate::{
     theme::shape::SMALL_RADIUS,
     widgets::{chrome::report_button_accessibility, control::Availability},
 };
-use effect_catalog::{Gradient, GradientStop};
 use egui::{Color32, Id, Mesh, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, Vec2};
+use property::{Gradient, GradientStop};
 
 const BAR_HEIGHT: f32 = 24.0;
 /// Место под ручками.

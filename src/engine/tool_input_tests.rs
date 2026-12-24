@@ -19,13 +19,13 @@ use crate::{
     },
     test_support::knob,
 };
-use effect_catalog::{Curve, Id, KnobValue};
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     scopes::luma,
     test_support::{gpu, media, read_pixels},
     timeline::PixelSize,
 };
+use property::{Curve, Id, KnobValue};
 use std::{collections::HashSet, sync::Arc};
 
 const FRAME: PixelSize = PixelSize {

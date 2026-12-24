@@ -7,9 +7,9 @@ use crate::{
     theme::{AppTheme, shape::SMALL_RADIUS},
     widgets::{chrome::report_button_accessibility, control::Availability},
 };
-use effect_catalog::{Grid, WarperKnob};
 use egui::{Color32, Mesh, Painter, Pos2, Shape, Stroke, Ui, Vec2};
 use media_engine::scopes::with_chroma;
+use property::{Grid, WarperKnob};
 use std::f32::consts::TAU;
 
 /// Поле вокруг круга: узел можно вывести за край.

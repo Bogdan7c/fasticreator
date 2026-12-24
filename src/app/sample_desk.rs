@@ -307,7 +307,7 @@ impl EditorApp {
         };
         let start = EffectKind::from(BuiltInEffect::Correction);
         let kind = knobs.iter().try_fold(start, |kind, (name, value)| {
-            kind.with_value(effect_catalog::Id::new(name)?, value)
+            kind.with_value(property::Id::new(name)?, value)
         });
         let kind = kind.expect("у встроенной коррекции есть эти ручки");
         let Shot { clip, matched, .. } = measured.shot;

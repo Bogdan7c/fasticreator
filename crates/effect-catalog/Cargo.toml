@@ -9,6 +9,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# Ручки эффекта: описание, значения и пределы.
+property = { path = "../property" }
 # Отпечаток содержимого: по нему узнаётся тот же самый эффект.
 sha2 = "0.11"
 serde = { version = "1", features = ["derive"] }

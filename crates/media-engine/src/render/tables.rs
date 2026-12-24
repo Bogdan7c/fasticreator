@@ -1,7 +1,7 @@
 //! Кривая, градиент и сетка в том виде, в котором их читает `tables.wgsl`.
 use super::fusion::{Table, TableKind};
-use effect_catalog::{ColorSpace, Curve, Gradient, Grid, WarperKnob};
 use gpu::EmbeddedShader;
+use property::{ColorSpace, Curve, Gradient, Grid, WarperKnob};
 
 pub(super) const HELPERS: EmbeddedShader = EmbeddedShader {
     file: "tables.wgsl",

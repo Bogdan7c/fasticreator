@@ -16,7 +16,8 @@ use crate::{
     },
     state::effect_note::EffectSubject,
 };
-use effect_catalog::{Effect, Id, Knob, KnobValue, KnobValues};
+use effect_catalog::{Effect, KnobValues};
+use property::{Id, Knob, KnobValue};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]

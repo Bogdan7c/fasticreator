@@ -306,7 +306,7 @@ mod tests {
             window.harness.state().state.effect_tiles.clone()
         };
         shop.wait("плитки", |window| tiles(window).len() == drawn + 1);
-        let denoise = built_in::effect(effect_catalog::Id::new("denoise").unwrap()).unwrap();
+        let denoise = built_in::effect(property::Id::new("denoise").unwrap()).unwrap();
         let shown = tiles(&shop.window);
         let tile = &shown[&TileKey::Effect(denoise.fingerprint())];
         assert!(matches!(

@@ -13,7 +13,7 @@
 use crate::library::{CardFilter, CardKey, CardSort, CardView, LibraryQuery, LibraryTab};
 use crate::model::project::Material;
 use crate::{model::ids::MediaId, workspace::ProxyWish};
-use effect_catalog::Id;
+use property::Id;
 use std::collections::{BTreeSet, HashMap};
 
 // Состояние библиотеки как единая область ответственности.

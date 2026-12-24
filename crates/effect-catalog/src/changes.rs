@@ -1,5 +1,6 @@
 //! Чем одна версия эффекта отличается от другой — с точки зрения того, кто крутит его ручки.
-use crate::{Effect, Knob};
+use crate::Effect;
+use property::Knob;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Changes<'a> {

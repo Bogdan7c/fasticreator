@@ -4,8 +4,8 @@
 //! правку — остался на том же инструменте.
 use super::{knob_owner::KnobOwner, knobs::KnobPanel};
 use crate::widgets::segmented::{Mark, segmented_with_marks};
-use effect_catalog::{Id, Knob};
 use egui::{Context, Ui, Vec2};
+use property::{Id, Knob};
 
 /// Ручки открытой вкладки и те, что видны на всех. У эффекта без вкладок это все ручки.
 pub(super) fn open_page<'a>(

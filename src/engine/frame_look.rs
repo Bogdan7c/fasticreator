@@ -14,11 +14,11 @@ use crate::model::{
     mask::{MaskShape, MaskStack},
     project::{ClipContent, Project},
 };
-use effect_catalog::Id;
 use media_engine::{
     time::MediaTime,
     timeline::{EffectSource, Effects, MaskedEffect, VideoEffect},
 };
+use property::Id;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

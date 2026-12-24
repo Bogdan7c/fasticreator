@@ -338,8 +338,8 @@ pub(crate) const fn cut(
 }
 
 /// Постоянное имя ручки или варианта.
-pub(crate) fn knob(name: &str) -> effect_catalog::Id {
-    effect_catalog::Id::new(name).expect("имя ручки")
+pub(crate) fn knob(name: &str) -> property::Id {
+    property::Id::new(name).expect("имя ручки")
 }
 
 /// Эффект каталога, у которого одна ручка стоит на `value`.

@@ -37,7 +37,7 @@ use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 // Импортируем точное время: границы и позиции команд — время документа, а не пиксели.
 use crate::model::time::{Time, TimeRange};
-use effect_catalog::KnobValue;
+use property::KnobValue;
 
 // Команда монтажа: одно осмысленное изменение документа.
 // Команды пригодны для истории правок: они сравнимы, клонируемы и не зависят от состояния UI.

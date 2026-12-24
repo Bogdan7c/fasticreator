@@ -5,7 +5,7 @@
 //! работают с любой дорожкой одинаково.
 use super::{Easing, KeyValue, Keyframe, KeyframeError, KeyframeTrack};
 use crate::model::time::Time;
-use effect_catalog::KnobValue;
+use property::KnobValue;
 
 /// Ключ для показа. `None` вместо значения — у него нет высоты: цвет не выше и не ниже другого.
 pub type ShownKey = Keyframe<Option<f32>>;

@@ -1,5 +1,6 @@
 //! Эффекты, которые приходят вместе с программой. Описаны они так же, как любые другие.
-use crate::{Effect, EffectFiles, Id, description::Drawing};
+use crate::{Effect, EffectFiles, Role, description::Drawing};
+use property::{Id, Knob};
 use std::sync::{Arc, LazyLock};
 
 /// Файлы эффекта, вшитые в программу: папка и шейдеры, которые в ней лежат.
@@ -58,6 +59,27 @@ fn files((description, shaders): Folder) -> EffectFiles {
 
 static EFFECTS: LazyLock<Vec<Arc<Effect>>> = LazyLock::new(|| read_all(&FOLDERS));
 static TRANSITIONS: LazyLock<Vec<Arc<Effect>>> = LazyLock::new(|| read_all(&CUTS));
+
+/// Ручки, которые программа добавляет сама: доля эффекта и темп перехода.
+static COMMON: LazyLock<[Knob; 2]> = LazyLock::new(|| {
+    let text = include_str!("../built_in/common.toml");
+    let read = property::description::read_list(text).map(TryInto::try_into);
+    #[expect(
+        clippy::expect_used,
+        reason = "описание встроено в программу и проверено тестом"
+    )]
+    let knobs = read.expect("общие ручки описаны верно").expect("их две");
+    knobs
+});
+
+/// Ручка, которую рендер применяет сам, что бы ни рисовал шейдер.
+pub(crate) fn common_knob(role: Role) -> &'static Knob {
+    let [mix, pace] = &*COMMON;
+    match role {
+        Role::Clip => mix,
+        Role::Cut => pace,
+    }
+}
 
 fn read_all(folders: &[Folder]) -> Vec<Arc<Effect>> {
     let read = |folder: &Folder| match Effect::from_files(files(*folder)) {
@@ -118,7 +140,6 @@ pub fn effect(id: Id) -> Option<&'static Arc<Effect>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Role;
     use std::collections::HashSet;
 
     #[test]
@@ -128,6 +149,8 @@ mod tests {
                 panic!("{error}\n{}", folder.0);
             }
         }
+        let common = [Role::Clip, Role::Cut].map(|role| common_knob(role).id().as_str());
+        assert_eq!(common, [crate::effect::MIX, crate::effect::PACE]);
         assert!(effect(lut().id()).is_none());
         assert_eq!(effect(gaussian_blur().id()), Some(gaussian_blur()));
         let all = effects().iter().chain(transitions());

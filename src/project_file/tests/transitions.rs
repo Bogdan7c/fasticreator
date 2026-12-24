@@ -7,7 +7,8 @@ use crate::model::{
 };
 use crate::project_file::{read::decode, schema::FORMAT_VERSION, write::encode};
 use crate::test_support::{knob, sample_effect, sample_transition_files, transition};
-use effect_catalog::{Curve, Effect, KnobValue};
+use effect_catalog::Effect;
+use property::{Curve, KnobValue};
 use serde_json::{Value, json};
 use std::sync::Arc;
 

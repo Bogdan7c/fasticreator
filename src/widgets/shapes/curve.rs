@@ -5,8 +5,8 @@ use crate::{
     theme::shape::SMALL_RADIUS,
     widgets::{chrome::report_button_accessibility, control::Availability},
 };
-use effect_catalog::{Curve, CurveAxis, CurveEnds, Span};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2};
+use property::{Curve, CurveAxis, CurveEnds, Span};
 
 /// Высота графика «вход — выход» и графика отклонений от середины: таких рядом стоит несколько.
 const HEIGHT: f32 = 148.0;

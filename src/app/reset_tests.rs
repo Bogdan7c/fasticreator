@@ -18,9 +18,10 @@ use crate::{
     },
     test_support::knob,
 };
-use effect_catalog::{Effect, Gradient, Knob, KnobKind, KnobValue, built_in};
+use effect_catalog::{Effect, built_in};
 use egui::{Key, Modifiers, accesskit::Role, vec2};
 use egui_kittest::kittest::Queryable as _;
+use property::{Gradient, Knob, KnobKind, KnobValue};
 use std::sync::Arc;
 
 /// Высоты хватает, чтобы ни одна строка не ушла под прокрутку.
