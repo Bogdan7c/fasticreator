@@ -61,9 +61,15 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 - Tests: `follow::tests` (tiny random model in `models/follow/reference.safetensors`), ignored real-model test via env vars.
 - `follow/pick.rs::StudiedPicture`: one frame studied once, then `ask(hint)` runs only the last network: three readings of a lone point, one answer to a box or several clues; `question.rs` holds the prompts and plays the clues round by round, feeding the previous mask back (`prompt_encoder.mask_embed`, checked against the original program).
 
-## Relief of a frame (MoGe-2 ViT-S, `neural::relief`)
+## Relief of a frame (`neural::relief`, two networks with one answer)
+- `model.rs::Design::{Depth, Relief}` is recognised by the weights file in the folder (`model.safetensors` / `model.pt`). Default: Depth Anything 3 Base (Apache-2.0, catalogue `da3-base`), opt-in: MoGe-2 (`moge-2-vits-normal`, non-commercial). Owner's rule: never remove or block a non-commercial choice, warn next to it; catalogue field `terms` (`any-use` / `non-commercial`), text `notices::model_terms`, setting `[tracking].surfaces`, UI `ui/settings/models.rs`.
+- `relief/eye.rs` = DINOv2 layers shared by both; the class/camera mark stands LAST. DA3 (`relief/depth/`): from layer 4 q/k are normed per head and turned (`attention::Turning`, slowest 100); rows of q/k weights are reordered so that turned pairs stand together, no shader change. Odd layers see all pictures = same place for every tile. Tilt comes from depth: 1/z is linear over a plane (`shaders/depth_answer.wgsl`). Reference `models/depth/reference.py`, real run: env `FASTICUT_DEPTH`, `FASTICUT_DEPTH_ANSWER`. 0.25 s per frame, 62/83 dB. More than about 1300 tiles exceed the group limit of one dispatch.
+- `layout.rs`: `enlarge` (align_corners), `add_axes` (separable place table), `beside` (channel concat). `Lens::packed` = side of the square packed into one input point (1, 2, 4); `Kernel::spread` = transposed convolution without overlap.
+- Comparison numbers on laser planes: `docs/tracking.md`.
+
+### MoGe-2 ViT-S
 - `Surveyor::survey(texture)` -> `Relief` (normal, place up to a depth shift, solid or not) on an 8x-tokens grid. Network is built per frame shape (`Tiles`); the last levels are folded into one convolution (`Kernel::after_doubling`). 65 portions, about 2 s on the 780M, 67+ dB from the original.
-- Weights are a PyTorch `.pt`: `checkpoint.rs` parses it without executing anything. Licence CC BY-NC-SA 4.0 (owner accepted non-commercial models). Catalogue section `[[surfaces]]`; `app/tracking_network.rs` downloads both models as one.
+- Weights are a PyTorch `.pt`: `checkpoint.rs` parses it without executing anything. Licence CC BY-NC-SA 4.0. Catalogue section `[[surfaces]]`; `app/tracking_network.rs` downloads both models as one.
 
 ## Soft edge (ViTMatte-S, `neural::matte`)
 - `MatteModel`: 512x512 piece + hint (0 / 0.5 / 1) -> share of the object, first of four numbers per point. Sizes come from the weights (`rel_pos` lengths). HF file is used as is: `hustvl/vitmatte-small-composition-1k` @ 6a58ad7646403c1df626fbd746900aec7361ea1d, model.safetensors, sha256 bda9289db1bb6762d978b42d1c62ae3f34daf7497171a347a1d09657efd788cb. Catalogue section `[[matting]]`; used by `mem:object-masks` through `Retoucher`.
