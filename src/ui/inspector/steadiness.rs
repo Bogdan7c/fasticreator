@@ -15,7 +15,10 @@ use crate::{
         project::{Clip, Follower, TrackFor},
         steadiness::{EdgeCover, Steadiness, SteadyMode},
     },
-    state::steadiness::{EdgesView, Holding, SteadyView},
+    state::{
+        prepared::PreparedView,
+        steadiness::{Holding, SteadyView},
+    },
     widgets::{
         chrome::{SliderScale, toggle_switch_with},
         control::{Availability, Selection},
@@ -54,7 +57,7 @@ impl Choice {
 /// Что известно о выделенном клипе.
 pub(super) struct StabilizeView<'a> {
     pub(super) answer: &'a SteadyView,
-    pub(super) edges: EdgesView,
+    pub(super) edges: PreparedView,
 }
 
 /// Раздел «Stabilize» снятых клипов.
@@ -295,16 +298,18 @@ fn edges_row(
 }
 
 /// Как идёт достройка краёв: пока она не кончилась, картинка приближена сильнее.
-fn show_edges(ui: &mut Ui, config: &AppConfig, edges: EdgesView) {
+fn show_edges(ui: &mut Ui, config: &AppConfig, edges: PreparedView) {
     let text = match edges {
-        EdgesView::Settled => return,
-        EdgesView::Working(share) => {
+        PreparedView::Settled => return,
+        PreparedView::Working(share) => {
             format!("Filling the edges… {:.0}%", (share * 100.0).floor())
         }
-        EdgesView::OnExport => {
+        PreparedView::OnExport => {
             "Background rendering is off, so the edges are filled on export.".to_owned()
         }
-        EdgesView::Failed => "The edges cannot be filled, so the picture is zoomed in.".to_owned(),
+        PreparedView::Failed => {
+            "The edges cannot be filled, so the picture is zoomed in.".to_owned()
+        }
     };
     ui.colored_label(config.theme.text_secondary, text);
 }

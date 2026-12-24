@@ -52,14 +52,16 @@ impl Wanted {
 
 impl Timeline {
     /// Все кадры, которые ждут клипы с плавным ходом, вместе с содержимым составных клипов.
-    pub fn frames_to_smooth(&self) -> Vec<SmoothNeed> {
+    /// `span` — какой отрезок монтажа покажут: кадры отсчитываются от его начала.
+    pub fn frames_to_smooth(&self, span: MediaRange) -> Vec<SmoothNeed> {
         let mut needs = Vec::new();
-        self.collect_smooth(None, &mut HashSet::new(), &mut needs);
+        self.collect_smooth(span, None, &mut HashSet::new(), &mut needs);
         needs
     }
 
     fn collect_smooth(
         &self,
+        span: MediaRange,
         outer: Option<MediaRange>,
         seen: &mut HashSet<u64>,
         needs: &mut Vec<SmoothNeed>,
@@ -76,10 +78,12 @@ impl Timeline {
                 let shown = outer.unwrap_or(clip.range);
                 match &segment.material {
                     Material::Montage(inner) => {
-                        inner.collect_smooth(Some(shown), seen, needs);
+                        // Составной клип показывают со своего места и своим ходом: нужен он весь.
+                        let whole = MediaRange::new(MediaTime::ZERO, inner.duration);
+                        inner.collect_smooth(whole, Some(shown), seen, needs);
                     }
                     Material::File(source) => {
-                        let frames = self.smooth_frames(track, clip, segment);
+                        let frames = self.smooth_frames(span, track, clip, segment);
                         if !frames.is_empty() {
                             needs.push(SmoothNeed {
                                 clip: clip.id,
@@ -96,6 +100,7 @@ impl Timeline {
 
     fn smooth_frames(
         &self,
+        span: MediaRange,
         track: &VisualTrack,
         clip: &VisualClip,
         segment: &MediaSegment,
@@ -108,13 +113,13 @@ impl Timeline {
         }
         let seen = track.seen_range(clip);
         let rate = self.frame_rate;
-        let first = rate.frame_index(seen.start.max(MediaTime::ZERO));
+        let first = rate.frame_index(seen.start.saturating_sub(span.start).max(MediaTime::ZERO));
         let numbers = first..;
-        let moments = numbers.map(|number| rate.frame_start(number));
+        let moments = numbers.map(|number| span.start.saturating_add(rate.frame_start(number)));
         let frame = rate.frame_start(1);
         let mut frames: Vec<Wanted> = moments
             .skip_while(|at| *at < seen.start)
-            .take_while(|at| *at < seen.end)
+            .take_while(|at| *at < seen.end.min(span.end))
             .map(|at| {
                 let offset = at.saturating_sub(clip.range.start);
                 Wanted::of(segment, offset, frame, shelf.shutter())

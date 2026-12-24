@@ -119,6 +119,20 @@ impl OriginalFrame {
         }
     }
 
+    /// Обычный кадр Full HD для проверок.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) const fn plain() -> Self {
+        Self {
+            width: 1920,
+            height: 1080,
+            quarter_turns: 0,
+            pixel_aspect: 1.0,
+            full_range: false,
+            curve: OriginalCurve::Screen,
+            primaries: OriginalPrimaries::Bt709,
+        }
+    }
+
     /// Числа кадра — тот же сигнал, что показывает экран.
     pub(crate) const fn is_for_screen(self) -> bool {
         matches!(self.curve, OriginalCurve::Screen)

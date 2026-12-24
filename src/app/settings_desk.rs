@@ -77,6 +77,7 @@ impl EditorApp {
                 self.tracking_network.follow_settings(&tracking);
                 self.workspace.set_tracking(tracking);
             }
+            SettingsAction::SetSmoothMotion(motion) => self.workspace.set_smooth_motion(motion),
             SettingsAction::SetObjectMasks(masks) => self.workspace.set_object_masks(masks),
             SettingsAction::SetRenderCache(settings) => self.workspace.set_render_cache(settings),
             SettingsAction::MeasureFormats => self.cache_desk.measure_formats(),
@@ -165,6 +166,7 @@ impl EditorApp {
             self.originals.look_at_disk();
             self.proxies.look_at_disk();
             self.cache_desk.forget();
+            self.smooth.forget();
         }
     }
 }

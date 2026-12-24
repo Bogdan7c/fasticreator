@@ -1,5 +1,5 @@
 //! Задание помощнику.
-use crate::engine::cutouts::CutoutRecipe;
+use crate::engine::{cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe};
 use crate::{
     model::{
         ids::CompoundId,
@@ -11,6 +11,7 @@ use color::Profile;
 use media_engine::{
     films::{FilmFormat, FilmRecipe, FilmStyle},
     proxies::{ProxyPart, ProxyScale},
+    smooth::SmoothPart,
     stacks::{StackOrder, StackPrint},
     steady::EdgePart,
     timeline::PixelSize,
@@ -23,6 +24,8 @@ use std::{path::PathBuf, sync::Arc};
 pub(crate) enum CacheTask {
     /// Края кадров одного куска файла.
     Edges(EdgesTask),
+    /// Плавные кадры одного файла.
+    Smooth { part: SmoothPart, style: FilmStyle },
     /// Замеры и накидки для всего монтажа. `project` — он сам в формате файла проекта.
     Montage {
         project: String,
@@ -60,6 +63,8 @@ pub(crate) struct OpenMontage {
     inside: Option<u64>,
     /// Чем вырезать предметы: с другим рецептом нашлись бы не те маски.
     recipe: CutoutRecipe,
+    /// Как рисовать плавные кадры.
+    smooth: SmoothRecipe,
 }
 
 /// На какую полку класть кадры.
@@ -103,7 +108,7 @@ pub(crate) struct ProxiesInUse {
 
 impl OpenMontage {
     /// Снимок открытого проекта.
-    pub(crate) fn of(project: &Project, recipe: &CutoutRecipe) -> Result<Self, String> {
+    pub(crate) fn of(project: &Project, shelves: &Shelves) -> Result<Self, String> {
         let text = project_file::encode(project)
             .map_err(|error| format!("The project cannot be handed over: {error:?}"))?;
         Ok(Self {
@@ -112,8 +117,13 @@ impl OpenMontage {
                 SequenceId::Root => None,
                 SequenceId::Compound(compound) => Some(compound.value()),
             },
-            recipe: recipe.clone(),
+            recipe: shelves.recipe.as_ref().clone(),
+            smooth: SmoothRecipe::of(&shelves.smooth),
         })
+    }
+
+    pub(super) const fn smooth(&self) -> SmoothRecipe {
+        self.smooth
     }
 
     pub(super) fn recipe(&self) -> Arc<CutoutRecipe> {

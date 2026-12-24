@@ -27,6 +27,7 @@ pub mod storage;
 pub mod store;
 // Как искать предметы.
 pub mod object_masks;
+pub mod smooth;
 pub mod tracking;
 
 // Подмодуль тестов рабочего пространства: собирается только для cargo test.
@@ -48,6 +49,7 @@ pub use settings::{PanelId, UiScale, WorkspaceSettings};
 pub use object_masks::{CutoutOrder, ObjectMaskSettings};
 pub use originals::OriginalsSettings;
 pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize, ProxyWish};
+pub use smooth::SmoothSettings;
 pub use storage::{KeepFor, StorageSettings};
 pub use tracking::{NetworkUse, TrackingSettings};
 
@@ -288,6 +290,12 @@ impl Workspace {
     }
 
     /// Как искать предметы. Запись ждёт, пока поле перестанут тянуть.
+    pub fn set_smooth_motion(&mut self, settings: SmoothSettings) {
+        self.settings.smooth_motion = settings;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
+    /// Как искать предметы. Запись ждёт, пока поле перестанут тянуть.
     pub fn set_tracking(&mut self, tracking: TrackingSettings) {
         self.settings.tracking = tracking;
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
@@ -458,6 +466,7 @@ impl Workspace {
             keep_music: self.settings.keep_music,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
+            smooth_motion: self.settings.smooth_motion,
             object_masks: std::mem::take(&mut self.settings.object_masks),
             storage: std::mem::take(&mut self.settings.storage),
             render_cache: self.settings.render_cache,

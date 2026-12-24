@@ -19,19 +19,6 @@ pub enum SteadyView {
     Failed(String),
 }
 
-/// Что с краями, которых камера не сняла.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub enum EdgesView {
-    /// Всё, что можно было достроить, готово, или об этом не просили.
-    #[default]
-    Settled,
-    /// Готовая доля, от нуля до единицы.
-    Working(f32),
-    /// Фоновый счёт выключен: края достроит экспорт.
-    OnExport,
-    Failed,
-}
-
 /// Вышло ли удержать кадр на месте.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Holding {

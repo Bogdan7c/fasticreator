@@ -20,6 +20,7 @@ use media_engine::{
     cleaning::clean_now,
     error::EngineError,
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
+    smooth::{SmoothNeed, SmoothShelf},
     steady::steady_known,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
@@ -27,6 +28,7 @@ use media_engine::{
 use std::{
     collections::HashSet,
     io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::{
         Arc,
@@ -147,6 +149,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     };
     let mut shelves = Shelves::of_system();
     shelves.recipe = Arc::new(task.recipe.clone());
+    shelves.smooth = task.smooth.shelf();
     let mut prepared = 0.0;
     let (steadied, spent) = prepare(task, &project, control, &mut report)?;
     prepared += spent;
@@ -160,8 +163,14 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
     let permits = permits_now(&HelperJudge::new(&gpu), &project);
-    let timeline = build_timeline(&plan, &offline, &automation, &shelves, &permits);
+    let mut timeline = build_timeline(&plan, &offline, &automation, &shelves, &permits);
     let settings = settings(task);
+    // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
+    timeline.frame_rate = settings.frame_rate;
+    let before = prepared;
+    prepared += draw_smooth(task, &timeline, &settings, &shelves, control, &mut |done| {
+        report(before + done);
+    })?;
     if matches!(settings.sound, SoundTrack::Aac { .. }) {
         let before = prepared;
         clean_voices(&gpu, &timeline, cancel, &mut |done| {
@@ -182,6 +191,8 @@ const CLEANING_SHARE: f64 = 0.2;
 const MONTAGE_SHARE: f64 = 0.2;
 /// И для краёв кадра.
 const EDGES_SHARE: f64 = 0.2;
+/// И для плавных кадров: каждый рисуется дольше, чем пишется.
+const SMOOTH_SHARE: f64 = 0.3;
 
 /// Всё, для чего пришлось бы декодировать до записи: замеры движения, накидки и края. Считают это
 /// другие процессы: в том, где закрывали декодер, кодер подвешивает видеоблок. Отдаёт готовые пути
@@ -240,6 +251,59 @@ fn prepare(
         make(&montage, control, &mut |_| {})?;
     }
     Ok((ready, spent + EDGES_SHARE))
+}
+
+/// Дорисовывает плавные кадры, до которых редактор не дошёл. Рисуют другие процессы: кодер видеокарты терпит
+/// только свежий. Отдаёт долю полосы, которую заняла работа.
+fn draw_smooth(
+    task: &ExportTask,
+    timeline: &Timeline,
+    settings: &ExportSettings,
+    shelves: &Shelves,
+    control: &Control,
+    report: &mut dyn FnMut(f64),
+) -> Result<f64, Stop> {
+    let needs = timeline.frames_to_smooth(settings.range);
+    let shelf = &shelves.smooth;
+    let count = |needs: &[SmoothNeed]| needs.iter().map(|need| need.frames.len()).sum::<usize>();
+    let whole = count(&needs);
+    let ready = |shelf: &SmoothShelf| -> f64 {
+        let shares = needs.iter();
+        let ready = shares.map(|need| f64::from(shelf.share(need)) * need.frames.len() as f64);
+        ready.sum::<f64>()
+    };
+    let start = ready(shelf);
+    let left = (whole as f64 - start).max(1.0);
+    let mut hopeless: Vec<PathBuf> = Vec::new();
+    let mut spent = 0.0;
+    loop {
+        let is_hopeless = |file: &Path| hopeless.iter().any(|known| known == file);
+        let Some(part) = shelf.lacking(&needs, settings.range.start, is_hopeless) else {
+            return Ok(spent);
+        };
+        spent = SMOOTH_SHARE;
+        let done_before = ready(shelf) - start;
+        let size = part.frames.len() as f64;
+        let order = CacheTask::Smooth {
+            part: part.clone(),
+            style: task.prepared,
+        };
+        let outcome = make(&order, control, &mut |done| {
+            report(SMOOTH_SHARE * (done_before + size * f64::from(done)) / left);
+        });
+        match outcome {
+            // Без них соседние кадры смешиваются: так же клип выглядит и в окне.
+            Err(cache_making::Stop::Failed(reason)) => {
+                let file = part.source.display();
+                eprintln!("export: плавные кадры {file} не нарисованы: {reason}");
+                hopeless.push(part.source);
+            }
+            outcome => {
+                outcome?;
+                shelf.look_again();
+            }
+        }
+    }
 }
 
 /// Дочищает голоса, до которых редактор не дошёл. В превью такая минута звучит с шумом, а в

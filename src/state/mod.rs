@@ -51,6 +51,7 @@ pub mod selection;
 pub mod sequence;
 // Подмодуль активного жеста таймлайна: стартовые значения перетаскивания и рамка выделения.
 pub mod drag;
+pub mod prepared;
 pub mod settings_window;
 pub mod sound_drag;
 /// Выделенные слова речи.

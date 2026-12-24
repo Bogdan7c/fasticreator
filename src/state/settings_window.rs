@@ -12,10 +12,11 @@ pub enum SettingsPage {
     Storage,
     Tracking,
     ObjectMasks,
+    SmoothMotion,
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Playback,
         Self::RenderCache,
@@ -23,6 +24,7 @@ impl SettingsPage {
         Self::Storage,
         Self::Tracking,
         Self::ObjectMasks,
+        Self::SmoothMotion,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -33,6 +35,7 @@ impl SettingsPage {
             Self::Proxies => "Proxies",
             Self::Tracking => "Tracking",
             Self::ObjectMasks => "Object masks",
+            Self::SmoothMotion => "Smooth motion",
             Self::Storage => "Storage",
         }
     }

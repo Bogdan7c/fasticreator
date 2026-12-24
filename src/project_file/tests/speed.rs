@@ -61,7 +61,7 @@ fn reopen(file: &Value) -> Result<Project, LoadError> {
 fn a_speed_curve_survives_the_file() {
     let rendering = SpeedRendering {
         pitch: SoundPitch::FollowSpeed,
-        frames: FrameFill::Blend,
+        frames: FrameFill::Smooth,
     };
     let before = project(ramped(), rendering);
     let file = file_of(&before);

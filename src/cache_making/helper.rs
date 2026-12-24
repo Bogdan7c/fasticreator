@@ -13,6 +13,7 @@ use crate::{
         format_trials::{FormatTrials, Verdict},
         recipe_check,
         shelves::{edges_folder, proxy_shelf, steady_shelf},
+        smooth_frames::SmoothRecipe,
         steady_making::{ReadyPaths, needs_of},
     },
     export::protocol::{HelperMessage, to_line},
@@ -25,6 +26,7 @@ use media_engine::{
     error::EngineError,
     films::{FilmFormat, FilmRecipe, FilmStyle, try_format, try_recipe},
     proxies::{file_pace, make_proxy},
+    smooth::{SmoothPart, make_smooth},
     steady::{make_edges, steady_now},
     time::MediaTime,
     veils::make_now,
@@ -160,6 +162,7 @@ fn perform(task: &CacheTask, orders: &Orders) -> Result<(), Failure> {
     };
     match task {
         CacheTask::Edges(edges) => fill_edges(&gpu, edges, orders, &mut report),
+        CacheTask::Smooth { part, style } => draw_smooth(&gpu, part, *style, orders, &mut report),
         CacheTask::Frames(task) => frames::make(&gpu, task, orders, &mut report),
         CacheTask::Weigh(task) => frames::weigh(&gpu, task, orders, &mut report),
         CacheTask::Trial { format } => measure(&gpu, *format),
@@ -193,6 +196,33 @@ fn fill_edges(
         &folder,
         &task.part()?,
         task.style(),
+        cancel,
+        report,
+    )?)
+}
+
+/// Рисует плавные кадры. От выдержки имена готовых кадров не зависят: она уже в самой просьбе.
+fn draw_smooth(
+    gpu: &Gpu,
+    part: &SmoothPart,
+    style: FilmStyle,
+    orders: &Orders,
+    report: &mut dyn FnMut(f32),
+) -> Result<(), Failure> {
+    let recipe = SmoothRecipe {
+        look: part.look,
+        shutter: 0.0,
+    };
+    let neural = Neural::start(gpu.clone(), || {})
+        .map_err(|error| format!("The frames cannot be drawn: {error}"))?;
+    let cancel = &orders.is_cancelled;
+    let shelf = recipe.shelf();
+    Ok(make_smooth(
+        gpu,
+        &neural,
+        &shelf,
+        part,
+        &style.into(),
         cancel,
         report,
     )?)

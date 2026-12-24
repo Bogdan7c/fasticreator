@@ -426,6 +426,7 @@ impl<'plan> Materials<'plan> {
             frames: match rendering.frames {
                 speed_curve::FrameFill::Repeat => FrameFill::Repeat,
                 speed_curve::FrameFill::Blend => FrameFill::Blend,
+                speed_curve::FrameFill::Smooth => FrameFill::Smooth(self.shelves.smooth.clone()),
             },
         })
     }

@@ -74,6 +74,7 @@ mod own_effects;
 mod picker;
 mod proxy_desk;
 mod relink;
+mod smooth_desk;
 pub(crate) mod sound_balance;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
 // Модуль открыт внутри crate: надписи интерфейса объясняют события этого потока.
@@ -224,6 +225,7 @@ pub struct EditorApp {
     originals: originals::OriginalsDesk,
     /// Лёгкие копии тяжёлых файлов.
     proxies: proxy_desk::ProxyDesk,
+    smooth: smooth_desk::SmoothDesk,
     /// Когда открыли проект: нужное ему уборка кеша не трогает.
     project_opened: std::time::SystemTime,
     #[cfg(test)]
@@ -453,6 +455,7 @@ impl EditorApp {
             frames_ahead: services.frames_ahead,
             originals: services.originals,
             proxies: services.proxies,
+            smooth: smooth_desk::SmoothDesk::default(),
             project_opened: std::time::SystemTime::now(),
             #[cfg(test)]
             fake_cache_maker: services.fake_cache_maker,
@@ -507,6 +510,7 @@ impl EditorApp {
     ) {
         self.playback.replace_document();
         self.cache_desk.forget();
+        self.smooth.forget();
         self.frames_ahead.forget_project();
         self.originals.close();
         self.proxies.forget_project();
@@ -876,8 +880,8 @@ impl EditorApp {
         };
         let render_cache = self.workspace.settings().render_cache;
         let prepared = render_cache.style(self.cache_desk.trials());
-        let recipe = self.playback.shelves().recipe.as_ref().clone();
-        match self.exports.submit(request, &project, prepared, recipe) {
+        let shelves = self.playback.shelves();
+        match self.exports.submit(request, &project, prepared, shelves) {
             Ok(_) => {
                 self.export_ui.accept();
                 self.state.notify("Export started.");

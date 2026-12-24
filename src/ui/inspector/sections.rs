@@ -23,7 +23,7 @@ use crate::model::settings::FrameSize;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::Volume;
 use crate::state::effect_note::{EffectNote, EffectSubject};
-use crate::state::steadiness::{EdgesView, SteadyView};
+use crate::state::{prepared::PreparedView, steadiness::SteadyView};
 use crate::theme::fonts;
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
@@ -66,7 +66,8 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) cleaning: &'a voice::CleaningViews,
     /// Как идёт стабилизация.
     pub(crate) steady: &'a SteadyView,
-    pub(crate) steady_edges: EdgesView,
+    pub(crate) steady_edges: PreparedView,
+    pub(crate) smooth_frames: PreparedView,
     pub(crate) effects: &'a EffectLibrary,
     pub(crate) effect_notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(crate) effect_presets: &'a EffectPresets,
@@ -239,7 +240,11 @@ impl ShownTab<'_> {
         let speed = if selection.capabilities().layer {
             None
         } else {
-            timing::show_speed(ui, config, selection, availability, edits)
+            let frames = timing::FrameContext {
+                document: self.panels.tracks.document,
+                prepared: self.panels.smooth_frames,
+            };
+            timing::show_speed(ui, config, selection, frames, availability, edits)
         };
         show_global_reset(ui, selection, availability, edits);
         speed

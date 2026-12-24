@@ -114,6 +114,7 @@ fn timeline_of(gpu: &Gpu, montage: &OpenMontage) -> Result<Timeline, Failure> {
     let shelves = Shelves {
         steadied,
         recipe: montage.recipe(),
+        smooth: montage.smooth().shelf(),
         ..Shelves::of_system()
     };
     let permits = permits_now(&HelperJudge::new(gpu), &project);
@@ -158,7 +159,7 @@ mod tests {
             let known = survey(&project);
             // Второй раз из тех же данных: в отпечатке нет ничего случайного.
             assert_eq!(survey(&project), known, "{id:?}");
-            let handed = OpenMontage::of(&project, &Default::default())
+            let handed = OpenMontage::of(&project, &Shelves::of_system())
                 .unwrap()
                 .project()
                 .unwrap();

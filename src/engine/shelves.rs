@@ -6,9 +6,13 @@ use super::{
     cutouts::{CutoutRecipe, Footage},
     steady_making::ReadyPaths,
 };
-use crate::model::{mask::MaskObject, media::MediaSource};
+use crate::{
+    model::{mask::MaskObject, media::MediaSource},
+    workspace::SmoothSettings,
+};
 use media_engine::{
     proxies::{ProxyScale, ProxyShelf},
+    smooth::SmoothShelf,
     steady::SteadyShelf,
     timeline::{CutoutShelf, Takes, VeilShelf, VoiceShelf},
 };
@@ -21,6 +25,7 @@ const CUTOUTS_FOLDER: &str = CacheKind::Cutouts.folder();
 const VEILS_FOLDER: &str = CacheKind::Covers.folder();
 const STEADY_FOLDER: &str = CacheKind::CameraMotion.folder();
 const EDGES_FOLDER: &str = CacheKind::Edges.folder();
+const SMOOTH_FOLDER: &str = CacheKind::SmoothFrames.folder();
 
 #[derive(Clone, Debug)]
 pub(crate) struct Shelves {
@@ -32,17 +37,21 @@ pub(crate) struct Shelves {
     /// Пути камеры без тряски, готовые к этой сборке монтажа. Сами они на диске не лежат: их
     /// быстро получают из замеров.
     pub(crate) steadied: ReadyPaths,
+    /// Нарисованные плавные кадры и то, как их рисуют.
+    pub(crate) smooth: SmoothShelf,
 }
 
 impl Shelves {
     /// Полки программы.
     pub(crate) fn of_system() -> Self {
+        let usual = SmoothSettings::default();
         Self {
             voices: VoiceShelf::new(cache_folder(VOICES_FOLDER)),
             veils: VeilShelf::new(cache_folder(VEILS_FOLDER)),
             cutouts: CutoutShelf::new(cache_folder(CUTOUTS_FOLDER)),
             recipe: Arc::default(),
             steadied: ReadyPaths::default(),
+            smooth: SmoothShelf::open(smooth_folder(), usual.look(), usual.shutter()),
         }
     }
 
@@ -67,6 +76,11 @@ impl Shelves {
             cutouts: CutoutShelf::new(folder.join(CUTOUTS_FOLDER)),
             recipe: Arc::default(),
             steadied: ReadyPaths::default(),
+            smooth: SmoothShelf::open(
+                folder.join(SMOOTH_FOLDER),
+                SmoothSettings::default().look(),
+                SmoothSettings::default().shutter(),
+            ),
         }
     }
 }
@@ -74,6 +88,11 @@ impl Shelves {
 /// Полка лёгких копий одного размера.
 pub(crate) fn proxy_shelf(scale: ProxyScale) -> ProxyShelf {
     ProxyShelf::open(cache_folder(CacheKind::Proxies.folder()), scale)
+}
+
+/// Где лежат нарисованные плавные кадры.
+pub(crate) fn smooth_folder() -> PathBuf {
+    cache_folder(SMOOTH_FOLDER)
 }
 
 /// Где лежат края кадров, достроенные из соседних.

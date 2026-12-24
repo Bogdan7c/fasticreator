@@ -29,14 +29,37 @@ pub struct SpeedPointFile {
 #[serde(default)]
 pub struct SpeedRenderingFile {
     pub pitch_follows_speed: bool,
-    pub blend_frames: bool,
+    #[serde(skip_serializing_if = "FrameFillFile::is_usual")]
+    pub frames: FrameFillFile,
+}
+
+/// Чем заняты моменты, на которые у файла нет кадра.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameFillFile {
+    #[default]
+    Repeat,
+    Blend,
+    Smooth,
+}
+
+impl FrameFillFile {
+    // Подпись задаёт serde: значение приходит ссылкой.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_usual(&self) -> bool {
+        *self == Self::Repeat
+    }
 }
 
 impl From<SpeedRendering> for SpeedRenderingFile {
     fn from(rendering: SpeedRendering) -> Self {
         Self {
             pitch_follows_speed: rendering.pitch == SoundPitch::FollowSpeed,
-            blend_frames: rendering.frames == FrameFill::Blend,
+            frames: match rendering.frames {
+                FrameFill::Repeat => FrameFillFile::Repeat,
+                FrameFill::Blend => FrameFillFile::Blend,
+                FrameFill::Smooth => FrameFillFile::Smooth,
+            },
         }
     }
 }
@@ -49,10 +72,10 @@ impl From<SpeedRenderingFile> for SpeedRendering {
             } else {
                 SoundPitch::Keep
             },
-            frames: if file.blend_frames {
-                FrameFill::Blend
-            } else {
-                FrameFill::Repeat
+            frames: match file.frames {
+                FrameFillFile::Repeat => FrameFill::Repeat,
+                FrameFillFile::Blend => FrameFill::Blend,
+                FrameFillFile::Smooth => FrameFill::Smooth,
             },
         }
     }

@@ -24,6 +24,8 @@ pub enum CacheKind {
     CameraMotion,
     /// Края кадров из соседних.
     Edges,
+    /// Кадры, нарисованные между кадрами файла.
+    SmoothFrames,
     /// Готовые кадры монтажа.
     Frames,
     /// Кадры для проверки по исходникам.
@@ -34,12 +36,13 @@ pub enum CacheKind {
 }
 
 impl CacheKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::CleanVoices,
         Self::Cutouts,
         Self::Covers,
         Self::CameraMotion,
         Self::Edges,
+        Self::SmoothFrames,
         Self::Frames,
         Self::Originals,
         Self::Proxies,
@@ -54,6 +57,7 @@ impl CacheKind {
             Self::Covers => "veils",
             Self::CameraMotion => "camera-motion",
             Self::Edges => "edges",
+            Self::SmoothFrames => "smooth-frames",
             Self::Frames => "frames",
             Self::Originals => "originals",
             Self::Proxies => "proxies",
@@ -68,6 +72,7 @@ impl CacheKind {
             Self::Covers => "Objects in front of titles",
             Self::CameraMotion => "Camera motion",
             Self::Edges => "Filled edges",
+            Self::SmoothFrames => "Smooth frames",
             Self::Frames => "Rendered frames",
             Self::Originals => "Checks from originals",
             Self::Proxies => "Proxies",

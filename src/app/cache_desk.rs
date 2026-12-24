@@ -8,7 +8,6 @@ use super::{
     frame_desk::{Circumstances, FrameJob, Shown},
     proxy_desk::ProxyJob,
 };
-use crate::engine::cutouts::CutoutRecipe;
 use crate::{
     cache_making::{
         CacheEvent, CacheMaker, CacheRun, CacheTask, FramesShelf, FramesTask, OpenMontage,
@@ -19,11 +18,12 @@ use crate::{
         format_trials::{FormatTrials, Verdict},
         frame_costs::{Footage, SeenAs},
         recipe_check,
+        shelves::Shelves,
     },
     model::project::Project,
     state::{
+        prepared::PreparedView,
         settings_window::{Measuring, RecipeCheck},
-        steadiness::EdgesView,
     },
     workspace::FrameChoice,
 };
@@ -31,6 +31,7 @@ use media_engine::{
     films::{FilmCoder, FilmFormat, FilmRecipe, FilmStyle},
     playback::PaceNews,
     proxies::ProxyPart,
+    smooth::SmoothPart,
     stacks::StackPrint,
     steady::EdgePart,
 };
@@ -62,6 +63,8 @@ struct Running {
 #[derive(Clone, Debug, PartialEq)]
 enum Film {
     Edges(EdgePart),
+    /// Плавные кадры файла: если с одним куском не вышло, не выйдет и с остальными.
+    Smooth(PathBuf),
     Frames(StackPrint),
 }
 
@@ -71,6 +74,7 @@ enum Job {
     /// Проба записи, которую владелец описал сам.
     Check(FilmRecipe),
     Edges(EdgePart, FilmStyle),
+    Smooth(SmoothPart, FilmStyle),
     Frames(FrameJob),
     Proxy(ProxyJob),
 }
@@ -80,6 +84,7 @@ impl Job {
     fn film(&self) -> Option<(Film, FilmFormat)> {
         match self {
             Self::Edges(part, style) => Some((Film::Edges(part.clone()), style.format)),
+            Self::Smooth(part, style) => Some((Film::Smooth(part.source.clone()), style.format)),
             Self::Frames(FrameJob::Render(_, order)) => {
                 Some((Film::Frames(order.print), order.style.format))
             }
@@ -103,7 +108,7 @@ impl Job {
     fn task(
         &self,
         project: &Project,
-        recipe: &CutoutRecipe,
+        shelves: &Shelves,
         proxies: Option<ProxiesInUse>,
     ) -> Result<CacheTask, String> {
         Ok(match self {
@@ -112,6 +117,10 @@ impl Job {
                 recipe: recipe.clone(),
             },
             Self::Edges(part, style) => CacheTask::edges(part, *style),
+            Self::Smooth(part, style) => CacheTask::Smooth {
+                part: part.clone(),
+                style: *style,
+            },
             Self::Proxy(ProxyJob::Weigh { source, from }) => CacheTask::WeighFile {
                 source: source.clone(),
                 from: from.ticks(),
@@ -121,11 +130,11 @@ impl Job {
                 recipe: recipe.clone(),
             },
             Self::Frames(FrameJob::Render(shelf, order)) => {
-                let montage = OpenMontage::of(project, recipe)?;
+                let montage = OpenMontage::of(project, shelves)?;
                 CacheTask::Frames(FramesTask::new(montage, *shelf, order))
             }
             Self::Frames(FrameJob::Weigh { parts, shown }) => CacheTask::Weigh(WeighTask {
-                montage: OpenMontage::of(project, recipe)?,
+                montage: OpenMontage::of(project, shelves)?,
                 parts: parts.clone(),
                 width: shown.size.width,
                 height: shown.size.height,
@@ -147,6 +156,7 @@ enum Permit {
 /// Работа, которая кончилась: её итог лежит на диске.
 enum Done {
     Edges(EdgePart),
+    Smooth(SmoothPart),
     Frames(FramesShelf, StackPrint),
     Weighed {
         parts: Vec<i64>,
@@ -271,6 +281,7 @@ impl CacheDesk {
         Some(match job {
             Job::Trial(_) | Job::Check(_) | Job::Proxy(_) => return None,
             Job::Edges(part, _) => Done::Edges(part),
+            Job::Smooth(part, _) => Done::Smooth(part),
             Job::Frames(FrameJob::Render(shelf, order)) => Done::Frames(shelf, order.print),
             Job::Frames(FrameJob::Weigh { parts, shown }) => Done::Weighed {
                 parts,
@@ -361,6 +372,9 @@ impl CacheDesk {
             Film::Edges(part) => {
                 eprintln!("Края {} не достроены: {reason}", part.source.display());
             }
+            Film::Smooth(source) => {
+                eprintln!("Плавные кадры {} не нарисованы: {reason}", source.display());
+            }
             Film::Frames(print) => eprintln!("Кадры {print:?} не готовы: {reason}"),
         }
         self.suspect(format);
@@ -388,6 +402,17 @@ impl CacheDesk {
         self.has_failed(&Film::Frames(print), format)
     }
 
+    /// Файлы, с которыми плавных кадров не вышло.
+    fn hopeless_files(&self, format: FilmFormat) -> Vec<PathBuf> {
+        let failed = self.failed.iter().filter(|(_, with)| *with == format);
+        failed
+            .filter_map(|(film, _)| match film {
+                Film::Smooth(source) => Some(source.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Место для новой работы: идущей нет, а попросить о чём-то можно.
     fn is_free(&self) -> bool {
         self.running.is_none()
@@ -409,10 +434,10 @@ impl CacheDesk {
         &mut self,
         job: Job,
         project: &Project,
-        recipe: &CutoutRecipe,
+        shelves: &Shelves,
         proxies: Option<ProxiesInUse>,
     ) -> Result<(), Job> {
-        match job.task(project, recipe, proxies) {
+        match job.task(project, shelves, proxies) {
             Ok(task) => {
                 self.running = Some(Running {
                     run: self.maker.start(task),
@@ -430,25 +455,25 @@ impl CacheDesk {
     }
 
     /// Как идут дела с кусками `wanted`: их просит выделенный клип.
-    fn view(&self, lacking: &[EdgePart], wanted: &[EdgePart], outlook: Outlook) -> EdgesView {
+    fn view(&self, lacking: &[EdgePart], wanted: &[EdgePart], outlook: Outlook) -> PreparedView {
         let missing = wanted.iter().filter(|part| lacking.contains(part));
         let (failed, waiting): (Vec<_>, Vec<_>) =
             missing.partition(|part| self.has_failed_edges(part, outlook.format));
         if !failed.is_empty() && self.untried.is_empty() && self.measuring().is_none() {
-            return EdgesView::Failed;
+            return PreparedView::Failed;
         }
         if waiting.is_empty() && failed.is_empty() {
-            return EdgesView::Settled;
+            return PreparedView::Settled;
         }
         let share = self.running.as_ref().map_or(0.0, |running| {
             let is_wanted = matches!(&running.job, Job::Edges(part, _) if waiting.contains(&part));
             if is_wanted { running.progress } else { 0.0 }
         });
         if !outlook.in_background && self.running.is_none() {
-            return EdgesView::OnExport;
+            return PreparedView::OnExport;
         }
         let ready = (wanted.len() - waiting.len() - failed.len()) as f32;
-        EdgesView::Working((ready + share) / wanted.len() as f32)
+        PreparedView::Working((ready + share) / wanted.len() as f32)
     }
 }
 
@@ -470,6 +495,8 @@ impl EditorApp {
         let is_playing = self.playback.is_running();
         self.follow_proxies();
         self.follow_frames(is_playing);
+        let hopeless = self.cache_desk.hopeless_files(style.format);
+        self.follow_smooth(&hopeless);
         let lacking = self.playback.lacking_edges();
         let revision = self.controller.revision();
         let since = match self.cache_desk.calm {
@@ -517,6 +544,7 @@ impl EditorApp {
             in_background: settings.in_background,
         };
         self.state.steady_edges = self.selected_edges(&lacking, outlook);
+        self.state.smooth_frames = self.selected_smooth(&hopeless, outlook);
         self.show_readiness(style);
     }
 
@@ -525,6 +553,10 @@ impl EditorApp {
         match done {
             // Новый путь посчитает поток стабилизации, и он же разбудит окно.
             Done::Edges(part) => self.playback.edges_arrived(&part),
+            Done::Smooth(part) => {
+                self.playback.shelves().smooth.arrived(&part);
+                self.tidy_cache_soon();
+            }
             Done::Frames(FramesShelf::Playback, print) => {
                 self.frames_ahead.shelf().arrived(print);
                 self.tidy_cache_soon();
@@ -598,6 +630,7 @@ impl EditorApp {
             Job::Check(recipe) => self.cache_desk.check_of(recipe).is_some(),
             Job::Proxy(job) => !is_urgent() && self.proxies.still_wants(job),
             Job::Edges(part, _) => lacking.contains(part),
+            Job::Smooth(part, _) => self.smooth.still_wants(part),
             Job::Frames(FrameJob::Render(FramesShelf::Originals, order)) => {
                 self.wants_original(order.print)
             }
@@ -634,6 +667,10 @@ impl EditorApp {
                     .then(|| self.cache_desk.next_edges(lacking, style));
                 edges.flatten()
             })
+            .or_else(|| {
+                let is_time = permit == Permit::Everything && settings.in_background;
+                (is_time || self.checks_originals()).then(|| self.next_smooth(style))?
+            })
             .or_else(|| self.next_original(style).map(Job::Frames))
             .or_else(|| {
                 // Копии раньше кадров: с ними многие куски успевают и сами.
@@ -648,8 +685,8 @@ impl EditorApp {
                 scale: self.proxies.shelf().scale(),
                 without: self.workspace.settings().proxies.never.clone(),
             });
-            let recipe = self.playback.shelves().recipe.clone();
-            let refused = self.cache_desk.start(job, project, &recipe, proxies).err();
+            let shelves = self.playback.shelves();
+            let refused = self.cache_desk.start(job, project, shelves, proxies).err();
             if let Some(Job::Frames(FrameJob::Weigh { parts, shown })) = refused {
                 // Цена так и осталась неизвестной: второй раз не спрашиваем.
                 self.frames_ahead.weighed(&parts, shown.seen());
@@ -662,8 +699,14 @@ impl EditorApp {
         let settings = self.workspace.settings().render_cache;
         self.cache_desk.running.is_some()
             || settings.in_background && self.cache_desk.next_edges(lacking, style).is_some()
+            || settings.in_background && self.next_smooth(style).is_some()
             || self.next_proxy().is_some()
             || self.next_frames(style).is_some()
+    }
+
+    fn next_smooth(&self, style: FilmStyle) -> Option<Job> {
+        let part = self.smooth.lacking().filter(|_| !self.is_cache_full())?;
+        Some(Job::Smooth(part.clone(), style))
     }
 
     fn next_proxy(&self) -> Option<Job> {
@@ -717,12 +760,36 @@ impl EditorApp {
         }
     }
 
-    fn selected_edges(&self, lacking: &[EdgePart], outlook: Outlook) -> EdgesView {
+    /// Как идут дела с плавными кадрами выделенного клипа.
+    fn selected_smooth(&self, hopeless: &[PathBuf], outlook: Outlook) -> PreparedView {
+        let document = self.controller.document();
+        let selected = document.sole_subject(self.state.selection().clips());
+        let state = selected.and_then(|clip| self.smooth.state_of(clip.id()));
+        let Some((source, share, count)) = state.filter(|(_, share, _)| *share < 1.0) else {
+            return PreparedView::Settled;
+        };
+        if hopeless.iter().any(|file| file == source) {
+            return PreparedView::Failed;
+        }
+        let running = self.cache_desk.running.as_ref();
+        if !outlook.in_background && running.is_none() {
+            return PreparedView::OnExport;
+        }
+        let drawing = running.map_or(0.0, |running| match &running.job {
+            Job::Smooth(part, _) if part.source == source => {
+                running.progress * part.frames.len() as f32 / count as f32
+            }
+            _ => 0.0,
+        });
+        PreparedView::Working((share + drawing).min(1.0))
+    }
+
+    fn selected_edges(&self, lacking: &[EdgePart], outlook: Outlook) -> PreparedView {
         let document = self.controller.document();
         let selected = document.sole_subject(self.state.selection().clips());
         let order = selected.and_then(|clip| document.steady_order_of(clip.id()));
         let wanted = order.map(|order| self.playback.edges_of(document, &order));
-        wanted.map_or(EdgesView::Settled, |wanted| {
+        wanted.map_or(PreparedView::Settled, |wanted| {
             self.cache_desk.view(lacking, &wanted, outlook)
         })
     }

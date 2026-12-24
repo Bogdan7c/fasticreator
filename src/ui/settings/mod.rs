@@ -9,6 +9,7 @@ mod playback;
 mod proxies;
 mod render_cache;
 mod rows;
+mod smooth_motion;
 mod storage;
 mod tracking;
 
@@ -23,8 +24,8 @@ use crate::{
     ui::inspector::TrackRequest,
     widgets::dialog::dialog,
     workspace::{
-        ObjectMaskSettings, OriginalsSettings, ProxySettings, RenderCacheSettings, StorageSettings,
-        TrackingSettings, WorkspaceAction, WorkspaceSettings,
+        ObjectMaskSettings, OriginalsSettings, ProxySettings, RenderCacheSettings, SmoothSettings,
+        StorageSettings, TrackingSettings, WorkspaceAction, WorkspaceSettings,
     },
 };
 use egui::{
@@ -49,6 +50,7 @@ pub enum SettingsAction {
     ToggleKeepMusic,
     SetTracking(TrackingSettings),
     SetObjectMasks(ObjectMaskSettings),
+    SetSmoothMotion(SmoothSettings),
     Track(TrackRequest),
     SetRenderCache(RenderCacheSettings),
     /// Пробовать все форматы заново.
@@ -120,6 +122,9 @@ pub fn show(
                 SettingsPage::Tracking => tracking::show(list, config, view, &mut actions),
                 SettingsPage::ObjectMasks => {
                     object_masks::show(list, config, view, &mut actions);
+                }
+                SettingsPage::SmoothMotion => {
+                    smooth_motion::show(list, config, view, &mut actions);
                 }
                 SettingsPage::Storage => {
                     storage::show(list, config, view, window.cache, &mut actions);

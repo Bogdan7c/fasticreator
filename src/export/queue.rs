@@ -2,7 +2,7 @@
 //!
 //! Одновременно работает одна задача: видеоблок у видеокарты один.
 use super::request::{ExportRequest, ExportValidationError};
-use crate::engine::cutouts::CutoutRecipe;
+use crate::engine::{cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe};
 use crate::model::project::Project;
 use media_engine::films::FilmStyle;
 
@@ -37,6 +37,8 @@ pub(crate) struct ExportSnapshot {
     prepared: FilmStyle,
     /// Чем вырезать предметы.
     recipe: CutoutRecipe,
+    /// Как рисовать плавные кадры.
+    smooth: SmoothRecipe,
 }
 
 impl ExportSnapshot {
@@ -54,6 +56,10 @@ impl ExportSnapshot {
 
     pub(crate) const fn recipe(&self) -> &CutoutRecipe {
         &self.recipe
+    }
+
+    pub(crate) const fn smooth(&self) -> SmoothRecipe {
+        self.smooth
     }
 }
 
@@ -130,7 +136,7 @@ impl ExportQueue {
         request: ExportRequest,
         project: &Project,
         prepared: FilmStyle,
-        recipe: CutoutRecipe,
+        shelves: &Shelves,
     ) -> Result<ExportJobId, ExportValidationError> {
         request.validate(project)?;
         request.check_destination(project)?;
@@ -143,7 +149,8 @@ impl ExportQueue {
                 project: project.clone(),
                 request,
                 prepared,
-                recipe,
+                recipe: shelves.recipe.as_ref().clone(),
+                smooth: SmoothRecipe::of(&shelves.smooth),
             },
             phase: ExportPhase::Queued,
         });
@@ -308,6 +315,10 @@ mod tests {
     use super::super::request::tests::{demo, request};
     use super::{fake::FakeRunner, *};
 
+    fn shelves() -> Shelves {
+        Shelves::within(std::env::temp_dir())
+    }
+
     fn queue() -> (ExportQueue, FakeRunner) {
         let runner = FakeRunner::default();
         (ExportQueue::new(Box::new(runner.clone())), runner)
@@ -324,7 +335,7 @@ mod tests {
                 request(&first, "/tmp/a.mp4"),
                 &first,
                 FilmStyle::default(),
-                CutoutRecipe::default(),
+                &shelves(),
             )
             .unwrap();
         queue
@@ -332,7 +343,7 @@ mod tests {
                 request(&first, "/tmp/b.mp4"),
                 &second,
                 FilmStyle::default(),
-                CutoutRecipe::default(),
+                &shelves(),
             )
             .unwrap();
         assert_eq!(queue.poll(), []);
@@ -363,7 +374,7 @@ mod tests {
                 request(&project, "/tmp/a.mp4"),
                 &project,
                 FilmStyle::default(),
-                CutoutRecipe::default(),
+                &shelves(),
             )
             .unwrap();
         let waiting = queue
@@ -371,7 +382,7 @@ mod tests {
                 request(&project, "/tmp/b.mp4"),
                 &project,
                 FilmStyle::default(),
-                CutoutRecipe::default(),
+                &shelves(),
             )
             .unwrap();
         queue.poll();
@@ -406,7 +417,7 @@ mod tests {
                 request(&project, "/tmp/a.mp4"),
                 &project,
                 FilmStyle::default(),
-                CutoutRecipe::default(),
+                &shelves(),
             )
         };
         let first = submit().unwrap();
@@ -417,7 +428,7 @@ mod tests {
                 request(&project, "/tmp/a.mp4"),
                 &project,
                 FilmStyle::default(),
-                CutoutRecipe::default(),
+                &shelves(),
             )
             .unwrap();
         let refused = queue.retry(first);
@@ -436,7 +447,7 @@ mod tests {
                     request(&project, name),
                     &project,
                     FilmStyle::default(),
-                    CutoutRecipe::default(),
+                    &shelves(),
                 )
                 .unwrap();
         }

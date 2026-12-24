@@ -139,6 +139,12 @@ impl SmoothShelf {
         }
     }
 
+    /// Полка в той же папке, но с кадрами, нарисованными иначе.
+    #[must_use]
+    pub fn seen_by(&self, look: SmoothLook, shutter: f32) -> Self {
+        Self::open(self.folder.to_path_buf(), look, shutter)
+    }
+
     pub const fn look(&self) -> SmoothLook {
         self.look
     }
@@ -269,6 +275,26 @@ impl SmoothShelf {
                 .insert(source.to_owned(), folder.clone());
             folder
         })
+    }
+
+    /// Кладёт кусок, в котором рисовать нечего: для проверок окна, где видеокарта не работает.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn keep_unpainted(&self, part: &SmoothPart) -> Result<()> {
+        let frames = part.frames.iter();
+        let about = About {
+            original: OriginalFrame::plain(),
+            frames: frames
+                .map(|wanted| (*wanted, Filled::Real(wanted.at)))
+                .collect(),
+        };
+        let target = self.home_of(part);
+        let target = target.ok_or_else(|| EngineError::SourceMissing(part.source.clone()))?;
+        let unfinished = target.with_extension("part");
+        fs::create_dir_all(&unfinished).map_err(|error| EngineError::Output {
+            path: target,
+            reason: error.to_string(),
+        })?;
+        self.put(part, &about, &unfinished)
     }
 
     /// Папка, в которой окажется кусок. `None` — файла нет на месте.

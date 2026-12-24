@@ -1,20 +1,23 @@
 //! Время клипа в инспекторе: плавное появление, скорость и направление.
 
 use super::rows::{
-    Edits, Home, NumberEditor, NumberRowSpec, TypedRange, label_column, number_row, section_header,
+    Edits, Home, NumberEditor, NumberRowSpec, RIGHT_MARGIN, TypedRange, label_column, number_row,
+    section_header,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
 use super::speed_presets;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
-use crate::model::media::MediaKind;
-use crate::model::project::{Clip, ClipFades, ClipMotion, Speed};
+use crate::model::media::{MediaKind, MediaSource};
+use crate::model::project::{Clip, ClipFades, ClipMotion, Project, Speed};
 use crate::model::speed_curve::{FrameFill, SPEED_RANGE, SoundPitch, SpeedRendering};
 use crate::model::time::Time;
+use crate::state::prepared::PreparedView;
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::toggle_switch_with;
 use crate::widgets::control::{Availability, Selection};
-use egui::Ui;
+use crate::widgets::segmented::{self, segmented};
+use egui::{Align, Layout, Ui, Vec2};
 
 /// Скорость отображается и редактируется с точностью до сотых, поэтому `0.5x` не теряется.
 const SPEED_STEP: f64 = 0.01;
@@ -88,6 +91,7 @@ pub(super) fn show_speed(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
+    frames: FrameContext<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) -> Option<EditorCommand> {
@@ -125,7 +129,8 @@ pub(super) fn show_speed(
     if let Some(preset) = speed_presets::show(ui, config, availability) {
         edits.commands.extend(selection.apply_speed_preset(preset));
     }
-    show_rendering(ui, config, selection, availability, edits);
+    show_frames(ui, config, selection, frames, availability, edits);
+    show_pitch(ui, config, selection, availability, edits);
     let multiplier = row.value?;
     selection.set_overall_speed(match row.edited_with {
         NumberEditor::Slider => near_normal(multiplier),
@@ -144,66 +149,141 @@ fn near_normal(multiplier: f32) -> f32 {
     }
 }
 
-/// Что делать со звуком и кадрами. У обычной скорости выбирать нечего.
-fn show_rendering(
+/// Что делать со звуком. У обычной скорости выбирать нечего.
+fn show_pitch(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
-    if selection
-        .clip_value(|clip| clip.speed().is_normal())
-        .single()
-        == Some(&true)
-    {
+    let has_sound = selection
+        .clips()
+        .any(|clip| clip.stream() == MediaKind::Audio);
+    if !has_sound || !has_unusual_speed(selection) {
         return;
     }
-    let rendering = selection.clip_value(Clip::speed_rendering);
-    let mut switch = |label: &str, hint: &str, on: bool| {
-        ui.horizontal(|row| {
-            label_column(row, label, config);
-            let switch = toggle_switch_with(row, Selection::of(on), label, availability, config);
-            switch.on_hover_text(hint).clicked()
+    let pitch = selection.clip_value(|clip| clip.speed_rendering().pitch);
+    let keeps = pitch.single() == Some(&SoundPitch::Keep);
+    let is_clicked = ui
+        .horizontal(|row| {
+            const LABEL: &str = "Keep pitch";
+            label_column(row, LABEL, config);
+            toggle_switch_with(row, Selection::of(keeps), LABEL, availability, config)
+                .on_hover_text(
+                    "On: voices sound natural. Off: pitch follows speed, like a record player.",
+                )
+                .clicked()
         })
-        .inner
-    };
-    let all = |read: fn(&SpeedRendering) -> bool| rendering.single().is_some_and(read);
-    if selection
-        .clips()
-        .any(|clip| clip.stream() == MediaKind::Audio)
-    {
-        let keeps = all(|rendering| rendering.pitch == SoundPitch::Keep);
-        let hint = "On: voices sound natural. Off: pitch follows speed, like a record player.";
-        if switch("Keep pitch", hint, keeps) {
-            let pitch = if keeps {
-                SoundPitch::FollowSpeed
-            } else {
-                SoundPitch::Keep
-            };
-            let change = |rendering: &mut SpeedRendering| rendering.pitch = pitch;
-            edits
-                .commands
-                .extend(selection.change_speed_rendering(change));
-        }
+        .inner;
+    if is_clicked {
+        let pitch = if keeps {
+            SoundPitch::FollowSpeed
+        } else {
+            SoundPitch::Keep
+        };
+        let change = |rendering: &mut SpeedRendering| rendering.pitch = pitch;
+        edits
+            .commands
+            .extend(selection.change_speed_rendering(change));
     }
+}
+
+fn has_unusual_speed(selection: &InspectorSelection<'_>) -> bool {
+    let is_normal = selection.clip_value(|clip| clip.speed().is_normal());
+    is_normal.single() != Some(&true)
+}
+
+/// Что нужно знать о кадрах клипа.
+#[derive(Clone, Copy)]
+pub(super) struct FrameContext<'a> {
+    pub(super) document: &'a Project,
+    /// Как идёт рисование плавных кадров.
+    pub(super) prepared: PreparedView,
+}
+
+impl FrameContext<'_> {
+    /// Не хватает ли клипу своих кадров, чтобы заполнить кадры проекта: 30 в файле, 60 в проекте.
+    fn lacks_frames(self, clip: &Clip) -> bool {
+        // Частоты вроде 29,97 и 30 — одно и то же.
+        const SAME_RATE: f64 = 0.99;
+        let source = clip
+            .media_source()
+            .and_then(|id| self.document.media_source(id));
+        let own = source.and_then(MediaSource::frame_rate);
+        let wanted = self.document.settings().frame_rate().ratio().as_f64();
+        own.is_some_and(|own| own.ratio().as_f64() < wanted * SAME_RATE)
+    }
+}
+
+/// Чем заполнить моменты, на которые у файла нет кадра. Если такие не встречаются, выбирать нечего.
+fn show_frames(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    context: FrameContext<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
     // Составной клип рисуется заново на каждый кадр: повторять и смешивать в нём нечего.
-    if selection
+    let mut pictures = selection
         .clips()
-        .any(|clip| clip.stream() == MediaKind::Video && clip.compound().is_none())
-    {
-        let blends = all(|rendering| rendering.frames == FrameFill::Blend);
-        let hint = "Mixes neighbouring frames: softer slow motion, motion blur on fast parts.";
-        if switch("Blend frames", hint, blends) {
-            let frames = if blends {
-                FrameFill::Repeat
-            } else {
-                FrameFill::Blend
-            };
-            let change = |rendering: &mut SpeedRendering| rendering.frames = frames;
-            edits
-                .commands
-                .extend(selection.change_speed_rendering(change));
-        }
+        .filter(|clip| clip.stream() == MediaKind::Video && clip.compound().is_none())
+        .peekable();
+    if pictures.peek().is_none() {
+        return;
     }
+    let is_unusual = has_unusual_speed(selection);
+    if !is_unusual && !pictures.any(|clip| context.lacks_frames(clip)) {
+        return;
+    }
+    let known = selection.clip_value(|clip| clip.speed_rendering().frames);
+    let known = known.single().copied();
+    let mut wanted = known;
+    let size = Vec2::new(ui.available_width(), segmented::HEIGHT);
+    let row = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        label_column(row, "Frames", config);
+        let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
+        row.allocate_ui(Vec2::new(width, segmented::HEIGHT), |place| {
+            if !availability.is_enabled() {
+                place.disable();
+            }
+            let mut choices = vec![(Some(FrameFill::Repeat), "Repeat")];
+            // На обычной скорости смешивать нечего: соседний кадр просто стоит дольше.
+            if is_unusual || known == Some(FrameFill::Blend) {
+                choices.push((Some(FrameFill::Blend), "Blend"));
+            }
+            choices.push((Some(FrameFill::Smooth), "Smooth"));
+            segmented(place, &choices, &mut wanted, config);
+        });
+    });
+    row.response.on_hover_text(
+        "Repeat holds each frame. Blend mixes neighbours. Smooth draws the frames the camera missed.",
+    );
+    if let Some(frames) = wanted.filter(|_| wanted != known) {
+        let change = |rendering: &mut SpeedRendering| rendering.frames = frames;
+        edits
+            .commands
+            .extend(selection.change_speed_rendering(change));
+    }
+    if known == Some(FrameFill::Smooth) {
+        show_prepared(ui, config, context.prepared);
+    }
+}
+
+/// Как идёт рисование: пока оно не кончилось, соседние кадры смешиваются.
+fn show_prepared(ui: &mut Ui, config: &AppConfig, prepared: PreparedView) {
+    let text = match prepared {
+        PreparedView::Settled => return,
+        PreparedView::Working(share) => {
+            format!("Drawing smooth frames… {:.0}%", (share * 100.0).floor())
+        }
+        PreparedView::OnExport => {
+            "Background rendering is off, so smooth frames are drawn on export.".to_owned()
+        }
+        PreparedView::Failed => {
+            "Smooth frames cannot be drawn for this file, so neighbours are mixed.".to_owned()
+        }
+    };
+    ui.colored_label(config.theme.text_secondary, text);
 }

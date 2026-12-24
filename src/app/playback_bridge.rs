@@ -9,6 +9,7 @@ use super::{
     shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
 };
 use crate::ui::inspector::LivePreview;
+use crate::workspace::SmoothSettings;
 use crate::{
     editor::DocumentRevision,
     effect_trial::{EffectNews, EffectStanding, EffectTrials, unfamiliar_effects},
@@ -21,6 +22,7 @@ use crate::{
         plan::PlaybackPlan,
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         shelves::Shelves,
+        smooth_frames::SmoothRecipe,
         steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of},
         to_media_time, to_project_time,
         veil_making::VeilMaking,
@@ -47,6 +49,7 @@ use media_engine::{
     error::EngineError,
     playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
     render::LayerIssue,
+    smooth::SmoothShelf,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
@@ -92,6 +95,8 @@ struct Loaded {
     /// Сколько раз прибавлялись вырезанные кадры и чем их вырезали.
     cutouts: u64,
     recipe: Arc<CutoutRecipe>,
+    /// Какие плавные кадры были готовы и как их рисуют.
+    smooth: (SmoothShelf, u64),
     /// Какие пути камеры были готовы.
     steady: SteadyPictures,
     plan: Arc<PlaybackPlan>,
@@ -233,6 +238,7 @@ impl PlaybackBridge {
         self.cutouts.allow(None);
         self.steady.want(Vec::new());
         self.shelves.steadied = ReadyPaths::default();
+        self.shelves.smooth.look_again();
         self.steady_seen = None;
         self.loaded = None;
     }
@@ -344,6 +350,7 @@ impl PlaybackBridge {
             self.end_trial();
         }
         let offline: HashSet<MediaId> = offline.iter().copied().collect();
+        let smooth = (self.shelves.smooth.clone(), self.shelves.smooth.edition());
         let known_trial = self
             .loaded
             .as_ref()
@@ -364,6 +371,7 @@ impl PlaybackBridge {
             && loaded.veils == self.veils.ready_count()
             && loaded.cutouts == self.cutouts.edition()
             && loaded.recipe == self.shelves.recipe
+            && loaded.smooth == smooth
             && loaded.steady == *project.steady_pictures()
             && !sound.has_news()
         {
@@ -393,6 +401,7 @@ impl PlaybackBridge {
             veils: self.veils.ready_count(),
             cutouts: self.cutouts.edition(),
             recipe: self.shelves.recipe.clone(),
+            smooth: smooth.clone(),
             steady: project.steady_pictures().clone(),
             preview: preview.cloned(),
             looks: looks.clone(),
@@ -411,6 +420,7 @@ impl PlaybackBridge {
                     && old.veils == self.veils.ready_count()
                     && old.cutouts == self.cutouts.edition()
                     && old.recipe == self.shelves.recipe
+                    && old.smooth == smooth
                     && old.plan.has_same_playback_as(&plan)
             });
         if same && !sound.has_news() {
@@ -649,6 +659,24 @@ impl PlaybackBridge {
     pub(super) fn set_cutout_recipe(&mut self, recipe: CutoutRecipe) {
         if *self.shelves.recipe != recipe {
             self.shelves.recipe = Arc::new(recipe);
+        }
+    }
+
+    /// Полка в папке проверки: обычная лежит там, куда писать нельзя.
+    #[cfg(test)]
+    pub(super) fn keep_smooth_frames_in(&mut self, folder: std::path::PathBuf) {
+        let recipe = SmoothRecipe::of(&self.shelves.smooth);
+        self.shelves.smooth = SmoothShelf::open(folder, recipe.look, recipe.shutter);
+    }
+
+    /// Как рисовать плавные кадры. Другой взгляд — другие кадры.
+    pub(super) fn set_smooth_look(&mut self, settings: SmoothSettings) {
+        let recipe = SmoothRecipe {
+            look: settings.look(),
+            shutter: settings.shutter(),
+        };
+        if SmoothRecipe::of(&self.shelves.smooth) != recipe {
+            self.shelves.smooth = self.shelves.smooth.seen_by(recipe.look, recipe.shutter);
         }
     }
 

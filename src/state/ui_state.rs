@@ -8,13 +8,13 @@ use super::scopes::ScopesState;
 use super::sequence::SequenceTrail;
 use super::settings_window::SettingsWindow;
 use super::speech_selection::SpeechSelection;
-use super::steadiness::{EdgesView, SteadyView};
 use super::transcript::TranscriptView;
 use super::voice::{VoiceCleaningView, VoiceView};
 use super::{
     canvas::CanvasState, library::LibraryState, mask_tool::MaskTool, player::PlayerState,
     timeline::TimelineState, title_tool::TitleTool,
 };
+use super::{prepared::PreparedView, steadiness::SteadyView};
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
 use crate::state::color_eye::ColorEye;
@@ -92,7 +92,9 @@ pub struct UiState {
     /// Как идёт стабилизация выделенного клипа.
     pub steady: SteadyView,
     /// Что с краями выделенного клипа.
-    pub steady_edges: EdgesView,
+    pub steady_edges: PreparedView,
+    /// Плавные кадры выделенного клипа.
+    pub smooth_frames: PreparedView,
     /// Проверка по исходникам. `None` — показ обычный.
     pub originals: Option<crate::state::originals::OriginalsCheck>,
     pub proxies: crate::state::proxies::ProxiesView,

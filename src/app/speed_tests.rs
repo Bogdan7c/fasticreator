@@ -278,28 +278,35 @@ fn ready_ramps_put_the_main_moment_under_the_playhead() {
 }
 
 #[test]
-fn rendering_switches_appear_with_an_unusual_speed_and_reach_the_document() {
+fn frame_choices_appear_with_an_unusual_speed_and_reach_the_document() {
     let mut window = window_with_line();
-    assert!(window.harness.query_by_label("Blend frames").is_none());
+    assert!(window.harness.query_by_label("Blend").is_none());
     click_in_inspector(&mut window, SpeedPreset::RampDown.label());
-    let role = egui::accesskit::Role::CheckBox;
-    let toggle = |window: &mut Window, label: &str| {
-        window
-            .harness
-            .get_by_role_and_label(role, label)
-            .scroll_to_me();
-        window.settle();
-        window.settle();
-        let switch = window.harness.get_by_role_and_label(role, label).rect();
-        window.click_at(switch.center(), PRIMARY, Modifiers::NONE);
-    };
-    toggle(&mut window, "Blend frames");
-    toggle(&mut window, "Keep pitch");
-    for clip in [picture(&window), sound(&window)] {
-        assert_eq!(clip.speed_rendering().frames, FrameFill::Blend);
-        assert_eq!(clip.speed_rendering().pitch, SoundPitch::FollowSpeed);
+    for (label, frames) in [("Blend", FrameFill::Blend), ("Smooth", FrameFill::Smooth)] {
+        click_in_inspector(&mut window, label);
+        for clip in [picture(&window), sound(&window)] {
+            assert_eq!(clip.speed_rendering().frames, frames);
+        }
     }
-    toggle(&mut window, "Keep pitch");
+    let role = egui::accesskit::Role::CheckBox;
+    let toggle = |window: &mut Window| {
+        let switch = |window: &Window| {
+            let switch = window.harness.get_by_role_and_label(role, "Keep pitch");
+            switch.scroll_to_me();
+            switch.rect()
+        };
+        switch(window);
+        window.settle();
+        window.settle();
+        let place = switch(window).center();
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    };
+    toggle(&mut window);
+    assert_eq!(
+        sound(&window).speed_rendering().pitch,
+        SoundPitch::FollowSpeed
+    );
+    toggle(&mut window);
     assert_eq!(sound(&window).speed_rendering().pitch, SoundPitch::Keep);
 }
 

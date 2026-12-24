@@ -25,6 +25,7 @@ pub(crate) mod provider;
 pub(crate) mod recipe_check;
 pub(crate) mod recorder;
 pub(crate) mod shelves;
+pub(crate) mod smooth_frames;
 pub(crate) mod speech;
 pub(crate) mod steady_making;
 pub(crate) mod surface_finding;

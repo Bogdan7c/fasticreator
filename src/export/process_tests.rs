@@ -25,8 +25,9 @@ fn folder(name: &str) -> PathBuf {
 fn submit(queue: &mut ExportQueue, output: &Path) {
     let project = demo();
     let request = request(&project, output.to_str().unwrap());
+    let shelves = crate::engine::shelves::Shelves::within(std::env::temp_dir());
     queue
-        .submit(request, &project, FilmStyle::default(), Default::default())
+        .submit(request, &project, FilmStyle::default(), &shelves)
         .unwrap();
 }
 

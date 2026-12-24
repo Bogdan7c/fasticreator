@@ -153,7 +153,7 @@ fn plain_film(path: &Path, size: PixelSize) -> crate::error::Result<Box<dyn Film
 fn make_all(shelf: &SmoothShelf, timeline: &Timeline) -> usize {
     let gpu = gpu();
     let neural = Neural::start(gpu.clone(), || {}).unwrap();
-    let needs = timeline.frames_to_smooth();
+    let needs = timeline.frames_to_smooth(range(0.0, 1.0));
     let mut count = 0;
     while let Some(part) = shelf.lacking(&needs, MediaTime::ZERO, |_| false) {
         let cancel = AtomicBool::new(false);
@@ -225,7 +225,7 @@ fn a_slowed_clip_shows_what_a_faster_camera_would_have_seen() {
         (-1, 2),
         &back.shelf(),
     ));
-    let needs = backward.frames_to_smooth();
+    let needs = backward.frames_to_smooth(range(0.0, 1.0));
     assert!(needs[0].frames[1].at < needs[0].frames[0].at);
 }
 
@@ -237,16 +237,20 @@ fn a_trimmed_clip_reuses_what_is_ready() {
     let file = gliding("glide-30.nut", 30, &format!("{PACE}*N"));
     let whole = shown_by(smooth(file.clone(), 0.5, (1, 2), &shelf));
     make_all(&shelf, &whole);
-    let need = &whole.frames_to_smooth()[0];
+    let need = &whole.frames_to_smooth(range(0.0, 1.0))[0];
     assert_eq!(shelf.share(need), 1.0);
     // Клип начался на шесть кадров монтажа позже.
     let trimmed = shown_by(smooth(file.clone(), 0.6, (1, 2), &shelf));
-    let needs = trimmed.frames_to_smooth();
+    let needs = trimmed.frames_to_smooth(range(0.0, 1.0));
     let part = shelf.lacking(&needs, MediaTime::ZERO, |_| false).unwrap();
     assert_eq!(part.frames.len(), 6, "не хватает только нового хвоста");
     // У другой скорости моменты свои.
     let slower = shown_by(smooth(file.clone(), 0.5, (1, 5), &shelf));
-    let part = shelf.lacking(&slower.frames_to_smooth(), MediaTime::ZERO, |_| false);
+    let part = shelf.lacking(
+        &slower.frames_to_smooth(range(0.0, 1.0)),
+        MediaTime::ZERO,
+        |_| false,
+    );
     assert!(part.unwrap().frames.len() > 20);
     // О безнадёжном файле не просят.
     assert!(shelf.lacking(&needs, MediaTime::ZERO, |_| true).is_none());
@@ -396,7 +400,7 @@ fn a_fast_clip_is_smeared_along_its_way() {
     let shelf = folder.shelf();
     let file = gliding("glide-slowly.nut", 30, "4*N");
     let timeline = shown_by(smooth(file, 0.0, (2, 1), &shelf));
-    let needs = timeline.frames_to_smooth();
+    let needs = timeline.frames_to_smooth(range(0.0, 1.0));
     assert!(needs[0].frames.iter().all(|wanted| wanted.is_smeared()));
     make_all(&shelf, &timeline);
     let shown = picture(&timeline, 5);
@@ -412,7 +416,7 @@ fn a_fast_clip_is_smeared_along_its_way() {
     clip.steady = Some(std::sync::Arc::new(crate::steady::Steadied::shifted(
         [0.0; 2], 1.0, None,
     )));
-    assert!(steadied.frames_to_smooth().is_empty());
+    assert!(steadied.frames_to_smooth(range(0.0, 1.0)).is_empty());
 }
 
 /// Испорченный ролик не ломает показ: на месте его кадров видно смешение, а кусок сделают заново.
@@ -422,7 +426,7 @@ fn a_broken_film_is_forgotten_and_made_again() {
     let shelf = folder.shelf();
     let file = gliding("glide-30.nut", 30, &format!("{PACE}*N"));
     let timeline = shown_by(smooth(file.clone(), 0.5, (1, 2), &shelf));
-    let needs = timeline.frames_to_smooth();
+    let needs = timeline.frames_to_smooth(range(0.0, 1.0));
     let part = shelf.lacking(&needs, MediaTime::ZERO, |_| false).unwrap();
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let original = renderer.footage_frame(&file, MediaTime::ZERO).unwrap();
