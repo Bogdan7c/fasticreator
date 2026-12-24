@@ -9,9 +9,10 @@
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use super::{
-    noise::NoiseSettings, object_masks::ObjectMaskSettings, originals::OriginalsSettings,
-    proxies::ProxySettings, render_cache::RenderCacheSettings, scopes::ScopeSettings,
-    smooth::SmoothSettings, storage::StorageSettings, tracking::TrackingSettings,
+    detail::DetailSettings, noise::NoiseSettings, object_masks::ObjectMaskSettings,
+    originals::OriginalsSettings, proxies::ProxySettings, render_cache::RenderCacheSettings,
+    scopes::ScopeSettings, smooth::SmoothSettings, storage::StorageSettings,
+    tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -205,6 +206,9 @@ pub struct WorkspaceSettings {
     /// Чистка шума.
     #[serde(default)]
     pub noise: NoiseSettings,
+    /// Прибавленные детали.
+    #[serde(default)]
+    pub detail: DetailSettings,
     /// Плавные кадры.
     #[serde(default)]
     pub smooth_motion: SmoothSettings,
@@ -326,6 +330,7 @@ impl WorkspaceSettings {
             scopes: ScopeSettings::default(),
             tracking: TrackingSettings::default(),
             noise: NoiseSettings::default(),
+            detail: DetailSettings::default(),
             smooth_motion: SmoothSettings::default(),
             object_masks: ObjectMaskSettings::default(),
             storage: StorageSettings::default(),

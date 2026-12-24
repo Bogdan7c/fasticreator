@@ -30,7 +30,7 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_wit
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 
-use super::enhance::{self, EnhanceView};
+use super::enhance;
 use super::keys::keyframe_controls;
 use super::rows::{
     Edits, Home, NumberRowSpec, TypedRange, label_column, number_row, section_header,
@@ -43,6 +43,7 @@ use super::{
     InspectorOutcome, InspectorPage, compound, creative, follow, info, source_color, steadiness,
     titles, voice,
 };
+use crate::state::enhance::EnhanceView;
 
 /// Ограничение позиции определяется размером проекта, а не магической константой панели.
 const POSITION_STEP: f64 = 1.0;

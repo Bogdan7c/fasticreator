@@ -213,10 +213,7 @@ pub fn show(
         steady: &state.steady,
         steady_edges: state.steady_edges,
         smooth_frames: state.smooth_frames,
-        enhance: enhance::EnhanceView {
-            noise: state.clean_picture,
-            starts_with: state.noise_starts_with,
-        },
+        enhance: state.enhance,
         effects: &state.effects,
         effect_notes: &state.effect_notes,
         effect_presets: &state.effect_presets,

@@ -370,6 +370,7 @@ fn style_file(style: &ClipStyle) -> StyleFile {
         stabilize: style.stabilize,
         // Подавление шума.
         denoise: style.denoise,
+        detail: style.detail.into(),
         // Автоматическое кадрирование.
         auto_reframe: style.auto_reframe,
     }

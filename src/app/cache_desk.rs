@@ -3,7 +3,11 @@
 //! Видеокарта одна, а два кодера разом она не терпит, поэтому помощник в любой миг один. Сначала
 //! идут пробы форматов: от них зависит, чем писать остальное. Кадры считаются, когда правки
 //! стихли. Воспроизведению помощник уступает, а на время экспорта закрывается совсем.
+pub(super) mod detail_wait;
 mod prepared;
+mod stopwatch;
+
+use stopwatch::{Stopwatch, Timing};
 
 use super::{
     EditorApp,
@@ -31,6 +35,7 @@ use crate::{
 };
 use media_engine::{
     denoise::CleanPart,
+    detail::DetailPart,
     films::{FilmCoder, FilmFormat, FilmRecipe, FilmStyle},
     playback::PaceNews,
     proxies::ProxyPart,
@@ -38,7 +43,7 @@ use media_engine::{
     stacks::StackPrint,
     steady::EdgePart,
 };
-use std::{collections::VecDeque, path::PathBuf};
+use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
 pub(super) struct CacheDesk {
     maker: Box<dyn CacheMaker>,
@@ -59,6 +64,7 @@ pub(super) struct CacheDesk {
 struct Running {
     job: Job,
     progress: f32,
+    watch: Stopwatch,
     run: Box<dyn CacheRun>,
 }
 
@@ -68,6 +74,8 @@ enum Film {
     Edges(EdgePart),
     /// Файл без шума: если с одним куском не вышло, не выйдет и с остальными.
     Clean(PathBuf),
+    /// Файл с деталями: то же самое.
+    Detail(PathBuf),
     /// Плавные кадры файла: если с одним куском не вышло, не выйдет и с остальными.
     Smooth(PathBuf),
     Frames(StackPrint),
@@ -80,6 +88,7 @@ enum Job {
     Check(FilmRecipe),
     Edges(EdgePart, FilmStyle),
     Clean(CleanPart, FilmStyle),
+    Detail(DetailPart, FilmStyle),
     Smooth(SmoothPart, FilmStyle),
     Frames(FrameJob),
     Proxy(ProxyJob),
@@ -91,6 +100,7 @@ impl Job {
         match self {
             Self::Edges(part, style) => Some((Film::Edges(part.clone()), style.format)),
             Self::Clean(part, style) => Some((Film::Clean(part.source.clone()), style.format)),
+            Self::Detail(part, style) => Some((Film::Detail(part.source.clone()), style.format)),
             Self::Smooth(part, style) => Some((Film::Smooth(part.source.clone()), style.format)),
             Self::Frames(FrameJob::Render(_, order)) => {
                 Some((Film::Frames(order.print), order.style.format))
@@ -125,6 +135,10 @@ impl Job {
             },
             Self::Edges(part, style) => CacheTask::edges(part, *style),
             Self::Clean(part, style) => CacheTask::Clean {
+                part: part.clone(),
+                style: *style,
+            },
+            Self::Detail(part, style) => CacheTask::Detail {
                 part: part.clone(),
                 style: *style,
             },
@@ -168,6 +182,7 @@ enum Permit {
 enum Done {
     Edges(EdgePart),
     Clean(CleanPart),
+    Detail(DetailPart, Option<Timing>),
     Smooth(SmoothPart),
     Frames(FramesShelf, StackPrint),
     Weighed {
@@ -253,18 +268,27 @@ impl CacheDesk {
         while let Some(running) = &mut self.running {
             match running.run.poll() {
                 None => break,
-                Some(CacheEvent::Progress(done)) => running.progress = done,
+                Some(CacheEvent::Progress(done)) => {
+                    running.progress = done;
+                    running.watch.note(done, Instant::now());
+                }
                 Some(CacheEvent::Ended(outcome)) => {
                     let job = running.job.clone();
+                    let timing = running.watch.timing();
                     self.running = None;
-                    ready.extend(self.finish(job, outcome));
+                    ready.extend(self.finish(job, timing, outcome));
                 }
             }
         }
         ready
     }
 
-    fn finish(&mut self, job: Job, outcome: Result<(), Stop>) -> Option<Done> {
+    fn finish(
+        &mut self,
+        job: Job,
+        timing: Option<Timing>,
+        outcome: Result<(), Stop>,
+    ) -> Option<Done> {
         let job = match job {
             Job::Trial(format) => {
                 self.tried(format, outcome);
@@ -294,6 +318,7 @@ impl CacheDesk {
             Job::Trial(_) | Job::Check(_) | Job::Proxy(_) => return None,
             Job::Edges(part, _) => Done::Edges(part),
             Job::Clean(part, _) => Done::Clean(part),
+            Job::Detail(part, _) => Done::Detail(part, timing),
             Job::Smooth(part, _) => Done::Smooth(part),
             Job::Frames(FrameJob::Render(shelf, order)) => Done::Frames(shelf, order.print),
             Job::Frames(FrameJob::Weigh { parts, shown }) => Done::Weighed {
@@ -388,6 +413,9 @@ impl CacheDesk {
             Film::Clean(source) => {
                 eprintln!("Шум в {} не убран: {reason}", source.display());
             }
+            Film::Detail(source) => {
+                eprintln!("Детали {} не прибавлены: {reason}", source.display());
+            }
             Film::Smooth(source) => {
                 eprintln!("Плавные кадры {} не нарисованы: {reason}", source.display());
             }
@@ -434,6 +462,14 @@ impl CacheDesk {
         })
     }
 
+    /// Файлы, которым не вышло прибавить деталей.
+    fn not_detailed(&self, format: FilmFormat) -> Vec<PathBuf> {
+        self.hopeless(format, |film| match film {
+            Film::Detail(source) => Some(source),
+            _ => None,
+        })
+    }
+
     fn hopeless(&self, format: FilmFormat, file: fn(&Film) -> Option<&PathBuf>) -> Vec<PathBuf> {
         let failed = self.failed.iter().filter(|(_, with)| *with == format);
         failed.filter_map(|(film, _)| file(film).cloned()).collect()
@@ -469,6 +505,7 @@ impl CacheDesk {
                     run: self.maker.start(task),
                     job,
                     progress: 0.0,
+                    watch: Stopwatch::started(Instant::now()),
                 });
                 Ok(())
             }
@@ -523,8 +560,10 @@ impl EditorApp {
         self.follow_frames(is_playing);
         let noisy = self.cache_desk.not_clean(style.format);
         self.follow_clean(&noisy);
+        let plain = self.cache_desk.not_detailed(style.format);
+        self.follow_detail(&plain, &noisy);
         let hopeless = self.cache_desk.not_smooth(style.format);
-        self.follow_smooth(&hopeless, &noisy);
+        self.follow_smooth([&hopeless, &noisy, &plain]);
         let lacking = self.playback.lacking_edges();
         let revision = self.controller.revision();
         let since = match self.cache_desk.calm {
@@ -559,9 +598,9 @@ impl EditorApp {
                         FrameJob::Weigh { .. } | FrameJob::Render(FramesShelf::Playback, _)
                     )
             );
-            running
-                .run
-                .hold(is_playing || is_awaited || gives_way && !is_calm);
+            let is_held = is_playing || is_awaited || gives_way && !is_calm;
+            running.watch.hold(is_held, Instant::now());
+            running.run.hold(is_held);
         }
         if !is_calm && self.has_calm_work(&lacking, style) {
             // Правок больше не будет, а начать всё равно надо.
@@ -573,7 +612,9 @@ impl EditorApp {
         };
         self.state.steady_edges = self.selected_edges(&lacking, outlook);
         self.state.smooth_frames = self.selected_smooth(&hopeless, outlook);
-        self.state.clean_picture = self.selected_clean(&noisy, outlook);
+        self.state.enhance.noise = self.selected_clean(&noisy, outlook);
+        self.state.enhance.detail = self.selected_detail(&plain, outlook);
+        self.state.enhance.detail_waits = self.detail_waits();
         self.show_readiness(style);
     }
 
@@ -584,6 +625,13 @@ impl EditorApp {
             Done::Edges(part) => self.playback.edges_arrived(&part),
             Done::Clean(part) => {
                 self.playback.shelves().clean.arrived(&part);
+                self.tidy_cache_soon();
+            }
+            Done::Detail(part, timing) => {
+                if let Some(timing) = timing {
+                    self.learn_detail_pace(&part, timing);
+                }
+                self.playback.shelves().detail.arrived(&part);
                 self.tidy_cache_soon();
             }
             Done::Smooth(part) => {
@@ -664,6 +712,7 @@ impl EditorApp {
             Job::Proxy(job) => !is_urgent() && self.proxies.still_wants(job),
             Job::Edges(part, _) => lacking.contains(part),
             Job::Clean(part, _) => self.clean.still_wants(part),
+            Job::Detail(part, _) => self.detail.still_wants(part),
             Job::Smooth(part, _) => self.smooth.still_wants(part),
             Job::Frames(FrameJob::Render(FramesShelf::Originals, order)) => {
                 self.wants_original(order.print)
@@ -703,8 +752,7 @@ impl EditorApp {
             })
             .or_else(|| {
                 let is_time = permit == Permit::Everything && settings.in_background;
-                (is_time || self.checks_originals())
-                    .then(|| self.next_clean(style).or_else(|| self.next_smooth(style)))?
+                (is_time || self.checks_originals()).then(|| self.next_enhanced(style))?
             })
             .or_else(|| self.next_original(style).map(Job::Frames))
             .or_else(|| {
@@ -734,20 +782,21 @@ impl EditorApp {
         let settings = self.workspace.settings().render_cache;
         self.cache_desk.running.is_some()
             || settings.in_background && self.cache_desk.next_edges(lacking, style).is_some()
-            || settings.in_background
-                && (self.next_clean(style).is_some() || self.next_smooth(style).is_some())
+            || settings.in_background && self.next_enhanced(style).is_some()
             || self.next_proxy().is_some()
             || self.next_frames(style).is_some()
     }
 
-    fn next_clean(&self, style: FilmStyle) -> Option<Job> {
-        let part = self.clean.lacking().filter(|_| !self.is_cache_full())?;
-        Some(Job::Clean(part.clone(), style))
-    }
-
-    fn next_smooth(&self, style: FilmStyle) -> Option<Job> {
-        let part = self.smooth.lacking().filter(|_| !self.is_cache_full())?;
-        Some(Job::Smooth(part.clone(), style))
+    /// Улучшение материала. Каждый шаг берёт готовое у прошлого: шум, детали, плавные кадры.
+    fn next_enhanced(&self, style: FilmStyle) -> Option<Job> {
+        if self.is_cache_full() {
+            return None;
+        }
+        let clean = self.clean.lacking();
+        let clean = clean.map(|part| Job::Clean(part.clone(), style));
+        clean
+            .or_else(|| Some(Job::Detail(self.detail.lacking()?.clone(), style)))
+            .or_else(|| Some(Job::Smooth(self.smooth.lacking()?.clone(), style)))
     }
 
     fn next_proxy(&self) -> Option<Job> {

@@ -17,7 +17,7 @@ pub use make::make_detailed;
 
 use crate::{
     copies::{CopyLook, CopyNeed, CopyPart, CopyShelf},
-    denoise::{CleanMark, LONGEST_SIDE, NEIGHBOURS, NoiseLook},
+    denoise::{CleanMark, CleanPart, LONGEST_SIDE, NEIGHBOURS, NoiseLook},
     render::fitted,
     time::{MediaRange, MediaTime, TICKS_PER_SECOND},
     timeline::{MediaSegment, PixelSize, Timeline},
@@ -85,6 +85,16 @@ pub struct DetailLook {
 pub type DetailShelf = CopyShelf<DetailLook>;
 /// Кусок улучшенного материала.
 pub type DetailPart = CopyPart<DetailLook>;
+impl DetailPart {
+    /// Чистый материал, по которому делают этот кусок. Чистить не просили — пусто.
+    pub fn made_from(&self) -> Vec<CleanPart> {
+        let clean = self.look.clean;
+        clean.map_or_else(Vec::new, |mark| {
+            CleanPart::covering(&self.source, mark.look, self.span())
+        })
+    }
+}
+
 /// Куски, которых ждёт один клип.
 pub type DetailNeed = CopyNeed<DetailLook>;
 
@@ -145,6 +155,21 @@ impl DetailLook {
         // Предел касается только прибавленного: крупный файл из-за него мельче не станет.
         let own = original.width.max(original.height).min(LONGEST_SIDE);
         fitted(large, self.longest.max(own))
+    }
+
+    /// Сколько труда стоит один кадр: миллион точек самой лёгкой сети — единица. По времени одной работы так узнают,
+    /// сколько займёт другая.
+    pub fn effort(self, original: PixelSize) -> f64 {
+        let target = self.target(original);
+        let own = fitted(original, target.width.max(target.height));
+        let megapixels = f64::from(own.width) * f64::from(own.height) / 1e6;
+        // Во сколько раз одна сеть тяжелее другой, зависит от её устройства, а не от вкуса: это замеры на 720p и 1080p.
+        let weight = match self.network(original) {
+            DetailNetwork::Small => 1.0,
+            DetailNetwork::Fast => 1.9,
+            DetailNetwork::Best => 14.5,
+        };
+        megapixels * weight
     }
 
     /// Сеть для кадров такого размера. Сеть, учённая увеличивать вдвое, правдивее и легче, поэтому вчетверо зовут,
@@ -229,6 +254,20 @@ mod tests {
             look(DetailSize::Double, 3840).target(size(7680, 4320)),
             size(3840, 2160)
         );
+    }
+
+    /// По времени быстрой сети обещают время точной.
+    #[test]
+    fn the_best_network_costs_much_more_and_bigger_files_cost_more() {
+        let best = DetailLook {
+            quality: DetailQuality::Best,
+            ..DetailLook::default()
+        };
+        let hd = size(1280, 720);
+        let ratio = best.effort(hd) / DetailLook::default().effort(hd);
+        assert!((10.0..20.0).contains(&ratio), "{ratio}");
+        let full = DetailLook::default().effort(size(1920, 1080));
+        assert!((full / DetailLook::default().effort(hd) - 2.25).abs() < 0.01);
     }
 
     #[test]

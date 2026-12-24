@@ -12,7 +12,7 @@ use crate::{
         file_paces::{FileNote, FilePaces},
         format_trials::{FormatTrials, Verdict},
         recipe_check,
-        shelves::{clean_shelf, edges_folder, proxy_shelf, steady_shelf},
+        shelves::{clean_shelf, detail_shelf, edges_folder, proxy_shelf, steady_shelf},
         smooth_frames::SmoothRecipe,
         steady_making::{ReadyPaths, needs_of},
     },
@@ -24,12 +24,14 @@ use crate::{
 use media_engine::{
     Gpu, Neural, Validation, cutouts,
     denoise::{NoiseLook, make_clean},
+    detail::{DetailLook, make_detailed},
     error::EngineError,
     films::{FilmFormat, FilmRecipe, FilmStyle, try_format, try_recipe},
     proxies::{file_pace, make_proxy},
     smooth::{SmoothPart, make_smooth},
     steady::{make_edges, steady_now},
     time::MediaTime,
+    timeline::RetouchShelves,
     veils::make_now,
 };
 use std::{
@@ -147,7 +149,7 @@ fn read_task() -> Result<(CacheTask, Arc<Orders>), Failure> {
     Ok((task, orders))
 }
 
-fn perform(task: &CacheTask, orders: &Orders) -> Result<(), Failure> {
+fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
     let mut reported = 0.0;
     let mut report = |done: f32| {
@@ -171,6 +173,20 @@ fn perform(task: &CacheTask, orders: &Orders) -> Result<(), Failure> {
             &orders.is_cancelled,
             &mut report,
         )?),
+        CacheTask::Detail { part, style } => {
+            let shelf = detail_shelf(part.look);
+            // Как чистили, сказано в самой просьбе.
+            let clean = clean_shelf(NoiseLook::default());
+            Ok(make_detailed(
+                &gpu,
+                &neural(&gpu, orders)?,
+                (&shelf, &clean),
+                part,
+                &(*style).into(),
+                &orders.is_cancelled,
+                &mut report,
+            )?)
+        }
         CacheTask::Smooth { part, style } => draw_smooth(&gpu, part, *style, orders, &mut report),
         CacheTask::Frames(task) => frames::make(&gpu, task, orders, &mut report),
         CacheTask::Weigh(task) => frames::weigh(&gpu, task, orders, &mut report),
@@ -210,28 +226,38 @@ fn fill_edges(
     )?)
 }
 
+/// Нейросети помощника. Пока окно просит подождать, они стоят посреди кадра: тяжёлый кадр занял бы видеокарту на
+/// десятки секунд, а человек уже смотрит монтаж.
+fn neural(gpu: &Gpu, orders: &Arc<Orders>) -> Result<Neural, Failure> {
+    let orders = orders.clone();
+    let neural = Neural::start(gpu.clone(), move || orders.wait());
+    Ok(neural.map_err(|error| format!("The frames cannot be drawn: {error}"))?)
+}
+
 /// Рисует плавные кадры. От выдержки имена готовых кадров не зависят: она уже в самой просьбе.
 fn draw_smooth(
     gpu: &Gpu,
     part: &SmoothPart,
     style: FilmStyle,
-    orders: &Orders,
+    orders: &Arc<Orders>,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
     let recipe = SmoothRecipe {
         look: part.look,
         shutter: 0.0,
     };
-    let neural = Neural::start(gpu.clone(), || {})
-        .map_err(|error| format!("The frames cannot be drawn: {error}"))?;
+    let neural = neural(gpu, orders)?;
     let cancel = &orders.is_cancelled;
     let shelf = recipe.shelf();
-    // Как чистили, сказано в самой просьбе.
-    let clean = clean_shelf(NoiseLook::default());
+    // Как ретушировали, сказано в самой просьбе.
+    let retouched = RetouchShelves {
+        clean: &clean_shelf(NoiseLook::default()),
+        detail: &detail_shelf(DetailLook::default()),
+    };
     Ok(make_smooth(
         gpu,
         &neural,
-        (&shelf, &clean),
+        (&shelf, retouched),
         part,
         &style.into(),
         cancel,

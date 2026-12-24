@@ -3,10 +3,9 @@
 use super::EditorApp;
 use crate::{model::ids::ClipId, workspace::SmoothSettings};
 use media_engine::{
-    denoise::{CleanPart, CleanShelf},
     smooth::{SmoothNeed, SmoothPart, SmoothShelf, Wanted},
     time::{MediaRange, MediaTime},
-    timeline::Timeline,
+    timeline::{RetouchShelves, Timeline},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -19,10 +18,10 @@ struct Basis {
     montage: Arc<Timeline>,
     shelf: SmoothShelf,
     edition: u64,
-    /// Сколько файлов уже признали безнадёжными: плавными и чистыми.
-    hopeless: [usize; 2],
-    /// Плавные кадры рисуют по чистому материалу и ждут его.
-    clean: (CleanShelf, u64),
+    /// Сколько файлов уже признали безнадёжными: плавными, чистыми и подробными.
+    hopeless: [usize; 3],
+    /// Плавные кадры рисуют по готовому материалу и ждут его: номера его перемен.
+    retouched: [u64; 2],
 }
 
 #[derive(Default)]
@@ -41,10 +40,10 @@ impl SmoothDesk {
     fn follow(
         &mut self,
         montage: Option<&Arc<Timeline>>,
-        (shelf, clean): (&SmoothShelf, &CleanShelf),
+        (shelf, ready): (&SmoothShelf, RetouchShelves<'_>),
         position: MediaTime,
-        // С какими файлами не выходит: плавных кадров и чистки.
-        [hopeless, noisy]: [&[PathBuf]; 2],
+        // С какими файлами не выходит: плавных кадров, чистки и деталей.
+        [hopeless, noisy, plain]: [&[PathBuf]; 3],
     ) {
         let Some(montage) = montage else { return };
         let edition = shelf.edition();
@@ -52,11 +51,10 @@ impl SmoothDesk {
             .basis
             .as_ref()
             .is_some_and(|basis| Arc::ptr_eq(&basis.montage, montage) && basis.shelf == *shelf);
-        let refused = [hopeless.len(), noisy.len()];
+        let refused = [hopeless.len(), noisy.len(), plain.len()];
+        let retouched = [ready.clean.edition(), ready.detail.edition()];
         let is_same_work = self.basis.as_ref().is_some_and(|basis| {
-            basis.edition == edition
-                && basis.hopeless == refused
-                && basis.clean == (clean.clone(), clean.edition())
+            basis.edition == edition && basis.hopeless == refused && basis.retouched == retouched
         });
         if is_same_montage && is_same_work {
             return;
@@ -72,8 +70,7 @@ impl SmoothDesk {
         }
         self.shares = self.needs.iter().map(|need| shelf.share(need)).collect();
         let can_draw = |need: &SmoothNeed| {
-            !hopeless.contains(&need.source)
-                && (noisy.contains(&need.source) || is_clean(need, clean))
+            !hopeless.contains(&need.source) && is_retouched(need, ready, [noisy, plain])
         };
         self.lacking = shelf.lacking(&self.needs, position, can_draw);
         self.basis = Some(Basis {
@@ -81,7 +78,7 @@ impl SmoothDesk {
             shelf: shelf.clone(),
             edition,
             hopeless: refused,
-            clean: (clean.clone(), clean.edition()),
+            retouched,
         });
     }
 
@@ -118,9 +115,8 @@ impl SmoothDesk {
     }
 }
 
-/// Готов ли чистый материал для всех кадров клипа. Клип, который чистить не просили, ничего не ждёт.
-fn is_clean(need: &SmoothNeed, shelf: &CleanShelf) -> bool {
-    let Some(mark) = need.clean else { return true };
+/// Готов ли материал, по которому рисуют кадры клипа. Клип без ретуши ничего не ждёт.
+fn is_retouched(need: &SmoothNeed, ready: RetouchShelves<'_>, refused: [&[PathBuf]; 2]) -> bool {
     let moments = || need.frames.iter().map(|frame| frame.at);
     let (Some(first), Some(last)) = (moments().min(), moments().max()) else {
         return true;
@@ -129,13 +125,13 @@ fn is_clean(need: &SmoothNeed, shelf: &CleanShelf) -> bool {
         MediaTime::from_ticks(first),
         MediaTime::from_ticks(last + 1),
     );
-    let parts = CleanPart::covering(&need.source, mark.look, used);
-    parts.iter().all(|part| shelf.has(part))
+    ready.is_ready(need.retouch, &need.source, used, refused)
 }
 
 impl EditorApp {
     /// Раз в кадр: какие плавные кадры нужны монтажу на экране.
-    pub(super) fn follow_smooth(&mut self, hopeless: &[PathBuf], noisy: &[PathBuf]) {
+    /// `refused` — с какими файлами не вышло: плавных кадров, чистки и деталей.
+    pub(super) fn follow_smooth(&mut self, refused: [&[PathBuf]; 3]) {
         let settings: SmoothSettings = self.workspace.settings().smooth_motion;
         self.playback.set_smooth_look(settings);
         let montage = self.playback.document_montage().map(|(montage, _)| montage);
@@ -143,10 +139,13 @@ impl EditorApp {
             montage,
             (
                 &self.playback.shelves().smooth,
-                &self.playback.shelves().clean,
+                RetouchShelves {
+                    clean: &self.playback.shelves().clean,
+                    detail: &self.playback.shelves().detail,
+                },
             ),
             self.playback.position(),
-            [hopeless, noisy],
+            refused,
         );
     }
 }

@@ -77,7 +77,7 @@ fn noise_is_removed_when_edits_calm_down_and_smooth_frames_wait_for_it() {
     assert!(window.harness.query_by_label_contains("Removing").is_none());
     smooth::wait(&mut window);
     let drawn = smooth::ordered(&mut window).expect("теперь можно рисовать");
-    assert_eq!(drawn.clean.unwrap().percent, 100);
+    assert_eq!(drawn.retouch.clean.unwrap().percent, 100);
 
     // Отмена возвращает и плавность, и шум; чистить снова не надо.
     let count = window.app().fake_cache_maker.state().started.len();

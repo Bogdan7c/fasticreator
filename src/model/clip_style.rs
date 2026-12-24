@@ -2,7 +2,7 @@
 //! Стиль не знает про время и идентификаторы: скорость и диапазоны живут в самом клипе.
 
 // Импортируем размер проекта: выравнивание обязано считать реальные границы кадра.
-use crate::model::{blend::BlendMode, settings::FrameSize};
+use crate::model::{blend::BlendMode, detail::DetailCare, settings::FrameSize};
 
 // Максимальная доля объекта, которую разрешено убрать с одной пары противоположных краёв.
 // Небольшой остаток гарантирует, что crop никогда не создаёт вырожденную геометрию.
@@ -173,6 +173,8 @@ pub struct ClipStyle {
     pub stabilize: bool,
     /// Сколько шума убрать, в процентах. Ноль — картинка как снята, а остальное возвращает часть зерна.
     pub denoise: u8,
+    /// Какие детали прибавить материалу.
+    pub detail: DetailCare,
     // Автоматический рефрейминг.
     pub auto_reframe: bool,
 }
@@ -203,6 +205,7 @@ impl ClipStyle {
             blend: pick(&self.blend, &before.blend, &after.blend),
             stabilize: pick(&self.stabilize, &before.stabilize, &after.stabilize),
             denoise: pick(&self.denoise, &before.denoise, &after.denoise),
+            detail: pick(&self.detail, &before.detail, &after.detail),
             auto_reframe: pick(
                 &self.auto_reframe,
                 &before.auto_reframe,
@@ -378,6 +381,7 @@ impl Default for ClipStyle {
             // Тяжёлые эффекты выключены.
             stabilize: false,
             denoise: 0,
+            detail: DetailCare::default(),
             auto_reframe: false,
         }
     }

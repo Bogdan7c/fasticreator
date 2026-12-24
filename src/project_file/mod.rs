@@ -32,6 +32,7 @@ pub(crate) mod schema;
 #[cfg(test)]
 mod tests;
 // Подмодуль кодирования документа в байты файла.
+mod detail;
 mod speed;
 mod steadiness;
 pub(crate) mod text;

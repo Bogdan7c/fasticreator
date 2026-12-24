@@ -26,6 +26,17 @@ impl EditorApp {
         })
     }
 
+    /// И с материалом, которому прибавляют детали.
+    pub(super) fn selected_detail(&self, hopeless: &[PathBuf], outlook: Outlook) -> PreparedView {
+        let state = self
+            .selected_clip()
+            .and_then(|clip| self.detail.state_of(clip));
+        self.prepared(state, hopeless, outlook, |job| match job {
+            Job::Detail(part, _) => Some((&part.source, 1)),
+            _ => None,
+        })
+    }
+
     pub(super) fn selected_clip(&self) -> Option<ClipId> {
         let selected = self.state.selection();
         let subject = self.controller.document().sole_subject(selected.clips());

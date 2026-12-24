@@ -2,6 +2,7 @@
 //!
 //! Окно ничего не меняет само: оно показывает настройки и возвращает просьбы. Файл настроек
 //! принадлежит `workspace`, кеш — `engine::cache_care`.
+mod detail;
 mod general;
 mod models;
 mod noise;
@@ -25,8 +26,9 @@ use crate::{
     ui::inspector::TrackRequest,
     widgets::dialog::dialog,
     workspace::{
-        NoiseSettings, ObjectMaskSettings, OriginalsSettings, ProxySettings, RenderCacheSettings,
-        SmoothSettings, StorageSettings, TrackingSettings, WorkspaceAction, WorkspaceSettings,
+        DetailSettings, NoiseSettings, ObjectMaskSettings, OriginalsSettings, ProxySettings,
+        RenderCacheSettings, SmoothSettings, StorageSettings, TrackingSettings, WorkspaceAction,
+        WorkspaceSettings,
     },
 };
 use egui::{
@@ -51,6 +53,7 @@ pub enum SettingsAction {
     ToggleKeepMusic,
     SetTracking(TrackingSettings),
     SetObjectMasks(ObjectMaskSettings),
+    SetDetail(DetailSettings),
     SetNoise(NoiseSettings),
     SetSmoothMotion(SmoothSettings),
     Track(TrackRequest),
@@ -125,6 +128,7 @@ pub fn show(
                 SettingsPage::ObjectMasks => {
                     object_masks::show(list, config, view, &mut actions);
                 }
+                SettingsPage::Detail => detail::show(list, config, view, &mut actions),
                 SettingsPage::Noise => noise::show(list, config, view, &mut actions),
                 SettingsPage::SmoothMotion => {
                     smooth_motion::show(list, config, view, &mut actions);

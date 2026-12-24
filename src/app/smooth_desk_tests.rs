@@ -7,7 +7,7 @@ use crate::{
         ids::ClipId,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},
-        settings::{FrameRate, ProjectSettings},
+        settings::{FrameRate, FrameSize, ProjectSettings},
         speed_curve::FrameFill,
         time::{Time, TimeRange},
     },
@@ -24,6 +24,15 @@ fn seconds(value: f64) -> Time {
 
 /// Окно с выделенным роликом на две секунды: 30 кадров в секунду при 30 в проекте.
 pub(in crate::app) fn opened(folder: &TempDir, speed: f32) -> (Window, ClipId) {
+    opened_file(folder, speed, None)
+}
+
+/// `size` — размер кадра файла, если проверке он важен.
+pub(in crate::app) fn opened_file(
+    folder: &TempDir,
+    speed: f32,
+    size: Option<FrameSize>,
+) -> (Window, ClipId) {
     let mut window = Window::new();
     window.harness.set_size(Vec2::new(1360.0, 1700.0));
     // Что внутри файла, здесь никто не читает: важно, что он есть.
@@ -32,9 +41,12 @@ pub(in crate::app) fn opened(folder: &TempDir, speed: f32) -> (Window, ClipId) {
     let mut project = Project::new(ProjectSettings::default());
     let streams = MediaStreams::only(MediaKind::Video);
     let rate = FrameRate::whole(30).unwrap();
-    let file = MediaSourceSpec::new("street.mp4", streams, seconds(20.0))
+    let mut file = MediaSourceSpec::new("street.mp4", streams, seconds(20.0))
         .with_frame_rate(rate)
         .with_path(path.to_str().unwrap());
+    if let Some(size) = size {
+        file = file.with_video_frame_size(size);
+    }
     let media = project.add_source(file).unwrap();
     let video = project.add_track(TrackKind::Video, "V1");
     let range = TimeRange::new(seconds(0.0), seconds(2.0)).unwrap();

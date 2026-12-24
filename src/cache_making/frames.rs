@@ -12,7 +12,7 @@ use crate::{
         cache_folder::cache_folder,
         frame_costs::{Footage, FrameCosts, SeenAs},
         plan::PlaybackPlan,
-        shelves::{Shelves, clean_shelf, proxy_shelf, steady_shelf},
+        shelves::{Shelves, clean_shelf, detail_shelf, proxy_shelf, steady_shelf},
         steady_making::{ReadyPaths, needs_of},
     },
     project_file::unresolved_sources,
@@ -116,6 +116,7 @@ fn timeline_of(gpu: &Gpu, montage: &OpenMontage) -> Result<Timeline, Failure> {
         recipe: montage.recipe(),
         smooth: montage.smooth().shelf(),
         clean: clean_shelf(montage.noise()),
+        detail: detail_shelf(montage.detail()),
         ..Shelves::of_system()
     };
     let permits = permits_now(&HelperJudge::new(gpu), &project);

@@ -1,4 +1,6 @@
-//! Раздел «Enhance»: спасает картинку, которой не хватило света.
+//! Раздел «Enhance»: спасает картинку, которой не хватило света или точек.
+mod detail;
+
 use super::{
     rows::{Edits, Home, NumberRowSpec, TypedRange, label_column, number_row, section_header},
     selection_view::InspectorSelection,
@@ -9,22 +11,13 @@ use crate::{
         media::MediaKind,
         project::{Clip, Project},
     },
-    state::prepared::PreparedView,
+    state::{enhance::EnhanceView, prepared::PreparedView},
     widgets::{
         chrome::{SliderScale, toggle_switch_with},
         control::{Availability, Selection},
     },
 };
 use egui::Ui;
-
-/// Что разделу нужно знать кроме самих клипов.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct EnhanceView {
-    /// Как идёт чистка выделенного клипа.
-    pub(crate) noise: PreparedView,
-    /// С какой силой чистка включается, в процентах.
-    pub(crate) starts_with: u8,
-}
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -39,27 +32,31 @@ pub(super) fn show(
         return;
     }
     section_header(ui, config, "Enhance", None, availability);
-    let is_on = noise_switch(ui, config, selection, view.starts_with, availability, edits);
-    if !is_on {
-        return;
+    if noise_switch(
+        ui,
+        config,
+        selection,
+        view.noise_strength,
+        availability,
+        edits,
+    ) {
+        noise_rows(ui, config, selection, view, availability, edits);
     }
-    let spec = NumberRowSpec {
-        label: "Noise strength",
-        id_salt: "noise-strength",
-        // До нуля ползунок не доходит: выключает чистку переключатель, и строка не исчезает из-под мыши посреди
-        // протяжки.
-        range: 1.0..=100.0,
-        typed: TypedRange::AsSlider,
-        suffix: "%",
-        decimals: 0,
-        step: 1.0,
-        scale: SliderScale::Linear,
-        home: Home::At(100.0),
-    };
+    detail::show(ui, config, selection, view, availability, edits);
+}
+
+fn noise_rows(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    view: EnhanceView,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let spec = strength_row("Noise strength", "noise-strength");
     let strength = selection.clip_value(|clip| f32::from(clip.style().denoise));
     let row = number_row(ui, config, spec, strength, availability, &mut edits.drag);
-    if let Some(percent) = row.value {
-        let percent = percent.round().clamp(1.0, 100.0) as u8;
+    if let Some(percent) = row.value.map(as_percent) {
         edits
             .commands
             .extend(selection.change_style(|style| style.denoise = percent));
@@ -67,6 +64,26 @@ pub(super) fn show(
     if let Some(text) = state_text(view.noise) {
         ui.colored_label(config.theme.text_secondary, text);
     }
+}
+
+/// Строка силы. До нуля ползунок не доходит: выключает переключатель, и строка не исчезает из-под мыши посреди
+/// протяжки.
+const fn strength_row(label: &'static str, id_salt: &'static str) -> NumberRowSpec<'static> {
+    NumberRowSpec {
+        label,
+        id_salt,
+        range: 1.0..=100.0,
+        typed: TypedRange::AsSlider,
+        suffix: "%",
+        decimals: 0,
+        step: 1.0,
+        scale: SliderScale::Linear,
+        home: Home::At(100.0),
+    }
+}
+
+fn as_percent(value: f32) -> u8 {
+    value.round().clamp(1.0, 100.0) as u8
 }
 
 /// Снято ли это камерой: у титра, картинки и составного клипа своих соседних кадров нет.

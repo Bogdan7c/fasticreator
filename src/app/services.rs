@@ -8,6 +8,7 @@ use super::{
     effect_tiles::{EffectTiles, GpuTilePainter},
     presentation::PictureLoader,
 };
+use crate::engine::detail_pace::DetailPace;
 use crate::engine::format_trials::FormatTrials;
 use crate::{
     cache_making::{CacheMaker, FramesShelf, ProcessMaker},
@@ -57,6 +58,8 @@ pub(super) struct EngineServices {
     pub(super) shelves: Shelves,
     pub(super) cache_care: CacheCare,
     pub(super) format_trials: FormatTrials,
+    /// Как быстро видеокарта прибавляет детали.
+    pub(super) detail_pace: DetailPace,
     pub(super) frames_ahead: FrameDesk,
     pub(super) originals: OriginalsDesk,
     pub(super) proxies: ProxyDesk,
@@ -164,6 +167,7 @@ impl EngineServices {
         let cache_care = CacheCare::start(cache_home().clone(), move || wake())
             .context("Не удалось запустить уход за кешем")?;
         let format_trials = FormatTrials::of_card(&gpu.gpu.card());
+        let detail_pace = DetailPace::of_card(&gpu.gpu.card());
         let surveyor =
             Surveyor::start(gpu.wake.clone()).context("Не удалось запустить разбор монтажа")?;
         let shelf = |shelf: FramesShelf| StackShelf::open(shelf.folder());
@@ -192,6 +196,7 @@ impl EngineServices {
             cache_maker,
             cache_care,
             format_trials,
+            detail_pace,
             frames_ahead,
             originals,
             proxies,
@@ -278,6 +283,7 @@ impl EngineServices {
             cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,
             format_trials: FormatTrials::within("/nonexistent".into(), "test card"),
+            detail_pace: DetailPace::within("/nonexistent".into(), "test card"),
             frames_ahead: FrameDesk::new(
                 Surveying::Absent,
                 StackShelf::open("/nonexistent".into()),

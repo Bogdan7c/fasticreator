@@ -13,6 +13,7 @@ use super::{
     masks::{self, Moment},
     titles,
 };
+use crate::model::detail::{DetailQuality, DetailSize};
 use crate::model::source_color::SourceColor;
 use crate::model::{
     creative::{self, EffectInstance, EffectStack, StackPart},
@@ -27,6 +28,7 @@ use media_engine::timeline::AudioEffect;
 use media_engine::timeline::{Veil, VeilFrame, VeilSight};
 use media_engine::{
     denoise::NoiseCleaning,
+    detail::{self, DetailLook, Detailing},
     time::{FrameRate, MediaRange, MediaTime},
     timeline::*,
 };
@@ -408,6 +410,35 @@ impl<'plan> Materials<'plan> {
         })
     }
 
+    /// Что сделать с картинкой файла до монтажа.
+    fn retouch(&self, clip: &PlaybackClip) -> Retouch {
+        let noise = (clip.style().denoise > 0).then(|| NoiseCleaning {
+            shelf: self.shelves.clean.clone(),
+            percent: clip.style().denoise,
+        });
+        let care = clip.style().detail;
+        let detail = care.is_on().then(|| {
+            let look = DetailLook {
+                size: match care.size {
+                    DetailSize::Same => detail::DetailSize::Same,
+                    DetailSize::Double => detail::DetailSize::Double,
+                    DetailSize::Quadruple => detail::DetailSize::Quadruple,
+                },
+                quality: match care.quality {
+                    DetailQuality::Fast => detail::DetailQuality::Fast,
+                    DetailQuality::Best => detail::DetailQuality::Best,
+                },
+                clean: noise.as_ref().map(NoiseCleaning::mark),
+                ..self.shelves.detail.look()
+            };
+            Detailing {
+                shelf: self.shelves.detail.with_look(look),
+                percent: care.strength,
+            }
+        });
+        Retouch { noise, detail }
+    }
+
     fn segment(&self, clip: &PlaybackClip) -> Option<MediaSegment> {
         // Назад клип начинается с конца своего материала; сам конец ему уже не принадлежит.
         let shown = |source: Time| match clip.motion() {
@@ -418,10 +449,7 @@ impl<'plan> Materials<'plan> {
         Some(MediaSegment {
             material: self.material(clip)?,
             profile: self.profile(clip),
-            noise: (clip.style().denoise > 0).then(|| NoiseCleaning {
-                shelf: self.shelves.clean.clone(),
-                percent: clip.style().denoise,
-            }),
+            retouch: Box::new(self.retouch(clip)),
             source_start: shown(clip.source_time_at(clip.timeline().start())),
             pace: pace(clip, shown),
             pitch: match rendering.pitch {

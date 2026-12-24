@@ -47,6 +47,7 @@ use effect_catalog::Effect;
 use media_engine::{
     cleaning::CleaningProgress,
     denoise::{CleanShelf, NoiseLook},
+    detail::{DetailLook, DetailShelf},
     error::EngineError,
     playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
     render::LayerIssue,
@@ -100,6 +101,8 @@ struct Loaded {
     smooth: (SmoothShelf, u64),
     /// То же с файлами без шума.
     clean: (CleanShelf, u64),
+    /// И с прибавленными деталями.
+    detailed: (DetailShelf, u64),
     /// Какие пути камеры были готовы.
     steady: SteadyPictures,
     plan: Arc<PlaybackPlan>,
@@ -243,6 +246,7 @@ impl PlaybackBridge {
         self.shelves.steadied = ReadyPaths::default();
         self.shelves.smooth.look_again();
         self.shelves.clean.look_again();
+        self.shelves.detail.look_again();
         self.steady_seen = None;
         self.loaded = None;
     }
@@ -356,6 +360,7 @@ impl PlaybackBridge {
         let offline: HashSet<MediaId> = offline.iter().copied().collect();
         let smooth = (self.shelves.smooth.clone(), self.shelves.smooth.edition());
         let clean = (self.shelves.clean.clone(), self.shelves.clean.edition());
+        let detailed = (self.shelves.detail.clone(), self.shelves.detail.edition());
         let known_trial = self
             .loaded
             .as_ref()
@@ -378,6 +383,7 @@ impl PlaybackBridge {
             && loaded.recipe == self.shelves.recipe
             && loaded.smooth == smooth
             && loaded.clean == clean
+            && loaded.detailed == detailed
             && loaded.steady == *project.steady_pictures()
             && !sound.has_news()
         {
@@ -409,6 +415,7 @@ impl PlaybackBridge {
             recipe: self.shelves.recipe.clone(),
             smooth: smooth.clone(),
             clean: clean.clone(),
+            detailed: detailed.clone(),
             steady: project.steady_pictures().clone(),
             preview: preview.cloned(),
             looks: looks.clone(),
@@ -429,6 +436,7 @@ impl PlaybackBridge {
                     && old.recipe == self.shelves.recipe
                     && old.smooth == smooth
                     && old.clean == clean
+                    && old.detailed == detailed
                     && old.plan.has_same_playback_as(&plan)
             });
         if same && !sound.has_news() {
@@ -682,6 +690,19 @@ impl PlaybackBridge {
         if self.shelves.clean.look() != look {
             self.shelves.clean = self.shelves.clean.with_look(look);
         }
+    }
+
+    /// Как прибавлять детали.
+    pub(super) fn set_detail_look(&mut self, look: DetailLook) {
+        if self.shelves.detail.look() != look {
+            self.shelves.detail = self.shelves.detail.with_look(look);
+        }
+    }
+
+    /// То же, что `keep_smooth_frames_in`, для файлов с деталями.
+    #[cfg(test)]
+    pub(super) fn keep_detailed_footage_in(&mut self, folder: std::path::PathBuf) {
+        self.shelves.detail = DetailShelf::open(folder, self.shelves.detail.look());
     }
 
     /// То же, что `keep_smooth_frames_in`, для файлов без шума.

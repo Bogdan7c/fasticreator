@@ -8,10 +8,11 @@ use super::{
 };
 use crate::{
     model::{mask::MaskObject, media::MediaSource},
-    workspace::{NoiseSettings, SmoothSettings},
+    workspace::{DetailSettings, NoiseSettings, SmoothSettings},
 };
 use media_engine::{
     denoise::{CleanShelf, NoiseLook},
+    detail::{DetailLook, DetailShelf},
     proxies::{ProxyScale, ProxyShelf},
     smooth::SmoothShelf,
     steady::SteadyShelf,
@@ -28,6 +29,7 @@ const STEADY_FOLDER: &str = CacheKind::CameraMotion.folder();
 const EDGES_FOLDER: &str = CacheKind::Edges.folder();
 const SMOOTH_FOLDER: &str = CacheKind::SmoothFrames.folder();
 const CLEAN_FOLDER: &str = CacheKind::CleanFootage.folder();
+const DETAIL_FOLDER: &str = CacheKind::DetailedFootage.folder();
 
 #[derive(Clone, Debug)]
 pub(crate) struct Shelves {
@@ -43,6 +45,8 @@ pub(crate) struct Shelves {
     pub(crate) smooth: SmoothShelf,
     /// Файлы без шума и то, как их чистят.
     pub(crate) clean: CleanShelf,
+    /// Файлы с прибавленными деталями. Размер и качество каждый клип выбирает сам.
+    pub(crate) detail: DetailShelf,
 }
 
 impl Shelves {
@@ -57,6 +61,7 @@ impl Shelves {
             steadied: ReadyPaths::default(),
             smooth: SmoothShelf::open(smooth_folder(), usual.look(), usual.shutter()),
             clean: clean_shelf(NoiseSettings::default().look()),
+            detail: detail_shelf(DetailSettings::default().look()),
         }
     }
 
@@ -82,6 +87,7 @@ impl Shelves {
             recipe: Arc::default(),
             steadied: ReadyPaths::default(),
             clean: CleanShelf::open(folder.join(CLEAN_FOLDER), NoiseSettings::default().look()),
+            detail: DetailShelf::open(folder.join(DETAIL_FOLDER), DetailSettings::default().look()),
             smooth: SmoothShelf::open(
                 folder.join(SMOOTH_FOLDER),
                 SmoothSettings::default().look(),
@@ -99,6 +105,11 @@ pub(crate) fn proxy_shelf(scale: ProxyScale) -> ProxyShelf {
 /// Полка файлов, вычищенных так.
 pub(crate) fn clean_shelf(look: NoiseLook) -> CleanShelf {
     CleanShelf::open(cache_folder(CLEAN_FOLDER), look)
+}
+
+/// Полка файлов с прибавленными деталями.
+pub(crate) fn detail_shelf(look: DetailLook) -> DetailShelf {
+    DetailShelf::open(cache_folder(DETAIL_FOLDER), look)
 }
 
 /// Где лежат нарисованные плавные кадры.

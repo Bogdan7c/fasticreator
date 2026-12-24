@@ -1,4 +1,5 @@
 //! Точки скорости в файле: полный круг, номер версии и отказ от испорченных чисел.
+use crate::model::detail::{DetailCare, DetailQuality, DetailSize};
 use crate::model::keyframe::{Curve, CurveHandle, Easing};
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
@@ -121,4 +122,34 @@ fn noise_removal_survives_saving_and_older_files_open_without_it() {
     style["denoise"] = json!(false);
     let opened = reopen(&file).unwrap();
     assert_eq!(opened.clip(clip).unwrap().style().denoise, 0);
+}
+
+/// Детали переживают сохранение, а нелепая сила из файла подрезается.
+#[test]
+fn restored_detail_survives_saving() {
+    let mut made = project(
+        SpeedCurve::new(Speed::NORMAL, Vec::new()).unwrap(),
+        SpeedRendering::default(),
+    );
+    let clip = made.tracks()[0].clips()[0].id();
+    let style = |file: &serde_json::Value| {
+        file["project"]["tracks"][0]["clips"][0]["style"]
+            .get("detail")
+            .cloned()
+    };
+    assert_eq!(style(&file_of(&made)), None, "обычное не пишется");
+    let care = DetailCare {
+        strength: 45,
+        size: DetailSize::Quadruple,
+        quality: DetailQuality::Best,
+    };
+    let mut wanted = made.clip(clip).unwrap().style().clone();
+    wanted.detail = care;
+    made.set_clip_style(clip, wanted).unwrap();
+    let mut file = file_of(&made);
+    let opened = reopen(&file).unwrap();
+    assert_eq!(opened.clip(clip).unwrap().style().detail, care);
+    file["project"]["tracks"][0]["clips"][0]["style"]["detail"]["strength"] = json!(250);
+    let opened = reopen(&file).unwrap();
+    assert_eq!(opened.clip(clip).unwrap().style().detail.strength, 100);
 }

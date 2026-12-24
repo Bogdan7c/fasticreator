@@ -4,7 +4,7 @@
 use super::request::{ExportRequest, ExportValidationError};
 use crate::engine::{cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe};
 use crate::model::project::Project;
-use media_engine::{denoise::NoiseLook, films::FilmStyle};
+use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle};
 
 /// Кто умеет выполнить экспорт. Настоящий исполнитель — процесс-помощник.
 pub(crate) trait ExportRunner {
@@ -41,6 +41,8 @@ pub(crate) struct ExportSnapshot {
     smooth: SmoothRecipe,
     /// Как чистить шум.
     noise: NoiseLook,
+    /// Как прибавлять детали.
+    detail: DetailLook,
 }
 
 impl ExportSnapshot {
@@ -66,6 +68,10 @@ impl ExportSnapshot {
 
     pub(crate) const fn noise(&self) -> NoiseLook {
         self.noise
+    }
+
+    pub(crate) const fn detail(&self) -> DetailLook {
+        self.detail
     }
 }
 
@@ -158,6 +164,7 @@ impl ExportQueue {
                 recipe: shelves.recipe.as_ref().clone(),
                 smooth: SmoothRecipe::of(&shelves.smooth),
                 noise: shelves.clean.look(),
+                detail: shelves.detail.look(),
             },
             phase: ExportPhase::Queued,
         });

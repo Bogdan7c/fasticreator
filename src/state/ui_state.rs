@@ -4,6 +4,7 @@
 // Импортируем подсостояния зон окна.
 use super::effect_note::{EffectNote, EffectSubject};
 use super::effect_source::EffectSource;
+use super::enhance::EnhanceView;
 use super::scopes::ScopesState;
 use super::sequence::SequenceTrail;
 use super::settings_window::SettingsWindow;
@@ -93,10 +94,8 @@ pub struct UiState {
     pub steady: SteadyView,
     /// Что с краями выделенного клипа.
     pub steady_edges: PreparedView,
-    /// Материал выделенного клипа без шума.
-    pub clean_picture: PreparedView,
-    /// С какой силой чистка включается, в процентах.
-    pub noise_starts_with: u8,
+    /// Раздел «Enhance» выделенного клипа.
+    pub enhance: EnhanceView,
     /// Плавные кадры выделенного клипа.
     pub smooth_frames: PreparedView,
     /// Проверка по исходникам. `None` — показ обычный.

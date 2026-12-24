@@ -4,6 +4,7 @@
 //! Имена полей и их смысл — это контракт файла: их читает версия 1.
 
 // Импортируем вывод и разбор: схему читает и пишет serde.
+use super::detail::DetailCareFile;
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::masks::MaskFile;
@@ -551,6 +552,9 @@ pub struct StyleFile {
     /// Сколько шума убрать, в процентах.
     #[serde(rename = "noise_removal", default, skip_serializing_if = "is_zero")]
     pub denoise: u8,
+    /// Какие детали прибавить.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub detail: DetailCareFile,
     // Автоматическое кадрирование.
     pub auto_reframe: bool,
 }

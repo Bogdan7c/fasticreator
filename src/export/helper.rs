@@ -7,7 +7,7 @@ use crate::engine::{
     automation::{SoundAutomation, listen_to},
     build_timeline,
     plan::{MontagePlan, PlaybackPlan},
-    shelves::{Shelves, clean_shelf, steady_shelf},
+    shelves::{Shelves, clean_shelf, detail_shelf, steady_shelf},
     steady_making::{ReadyPaths, needs_of},
 };
 use crate::model::ids::MediaId;
@@ -18,7 +18,7 @@ use crate::ui::notices::engine_error_text;
 use media_engine::{
     Gpu, Neural, Validation,
     cleaning::clean_now,
-    denoise::CleanPart,
+    copies::{CopyLook, CopyNeed, CopyPart, CopyShelf},
     error::EngineError,
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
     smooth::{SmoothNeed, SmoothShelf},
@@ -152,6 +152,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     shelves.recipe = Arc::new(task.recipe.clone());
     shelves.smooth = task.smooth.shelf();
     shelves.clean = clean_shelf(task.noise);
+    shelves.detail = detail_shelf(task.detail);
     let mut prepared = 0.0;
     let (steadied, spent) = prepare(task, &project, control, &mut report)?;
     prepared += spent;
@@ -169,11 +170,26 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let settings = settings(task);
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
     timeline.frame_rate = settings.frame_rate;
-    // Сначала шум: плавные кадры рисуют уже по чистому.
+    // Каждый шаг берёт готовое у прошлого: шум, детали, плавные кадры.
     let before = prepared;
-    prepared += clean_footage(task, &timeline, &settings, &shelves, control, &mut |done| {
-        report(before + done);
-    })?;
+    let needs = timeline.footage_to_clean(settings.range);
+    let style = task.prepared;
+    prepared += make_copies(
+        (&shelves.clean, &needs),
+        |part| CacheTask::Clean { part, style },
+        control,
+        CLEAN_SHARE,
+        &mut |done| report(before + done),
+    )?;
+    let before = prepared;
+    let needs = timeline.footage_to_detail(settings.range);
+    prepared += make_copies(
+        (&shelves.detail, &needs),
+        |part| CacheTask::Detail { part, style },
+        control,
+        DETAIL_SHARE,
+        &mut |done| report(before + done),
+    )?;
     let before = prepared;
     prepared += draw_smooth(task, &timeline, &settings, &shelves, control, &mut |done| {
         report(before + done);
@@ -199,7 +215,9 @@ const MONTAGE_SHARE: f64 = 0.2;
 /// И для краёв кадра.
 const EDGES_SHARE: f64 = 0.2;
 /// И для чистки шума.
-const CLEAN_SHARE: f64 = 0.2;
+const CLEAN_SHARE: f64 = 0.1;
+/// И для деталей: они дольше всего.
+const DETAIL_SHARE: f64 = 0.3;
 /// И для плавных кадров: каждый рисуется дольше, чем пишется.
 const SMOOTH_SHARE: f64 = 0.3;
 
@@ -262,18 +280,16 @@ fn prepare(
     Ok((ready, spent + EDGES_SHARE))
 }
 
-/// Чистит от шума файлы, до которых редактор не дошёл. Отдаёт долю полосы, которую заняла работа.
-fn clean_footage(
-    task: &ExportTask,
-    timeline: &Timeline,
-    settings: &ExportSettings,
-    shelves: &Shelves,
+/// Делает копии файлов, до которых редактор не дошёл: без шума или с деталями. `share` — какая доля полосы на это
+/// отведена. Отдаёт долю, которую работа заняла.
+fn make_copies<L: CopyLook>(
+    (shelf, needs): (&CopyShelf<L>, &[CopyNeed<L>]),
+    order: impl Fn(CopyPart<L>) -> CacheTask,
     control: &Control,
+    share: f64,
     report: &mut dyn FnMut(f64),
 ) -> Result<f64, Stop> {
-    let needs = timeline.footage_to_clean(settings.range);
-    let shelf = &shelves.clean;
-    let mut parts: Vec<&CleanPart> = needs.iter().flat_map(|need| &need.parts).collect();
+    let mut parts: Vec<&CopyPart<L>> = needs.iter().flat_map(|need| &need.parts).collect();
     // Один файл бывает в монтаже много раз.
     let mut known = HashSet::new();
     parts.retain(|part| known.insert(*part) && !shelf.has(part));
@@ -283,24 +299,20 @@ fn clean_footage(
         if hopeless.contains(part.source.as_path()) {
             continue;
         }
-        let order = CacheTask::Clean {
-            part: (*part).clone(),
-            style: task.prepared,
-        };
-        let outcome = make(&order, control, &mut |own| {
-            report(CLEAN_SHARE * (done as f64 + f64::from(own)) / count);
+        let outcome = make(&order((*part).clone()), control, &mut |own| {
+            report(share * (done as f64 + f64::from(own)) / count);
         });
         match outcome {
-            // Клип останется шумным, как и в окне, но ролик будет.
+            // Клип останется таким, каким он виден в окне, но ролик будет.
             Err(cache_making::Stop::Failed(reason)) => {
-                eprintln!("export: шум в {} не убран: {reason}", part.source.display());
+                eprintln!("export: {} не улучшен: {reason}", part.source.display());
                 hopeless.insert(&part.source);
             }
             outcome => outcome?,
         }
     }
     shelf.look_again();
-    Ok(if parts.is_empty() { 0.0 } else { CLEAN_SHARE })
+    Ok(if parts.is_empty() { 0.0 } else { share })
 }
 
 /// Дорисовывает плавные кадры, до которых редактор не дошёл. Рисуют другие процессы: кодер видеокарты терпит
