@@ -441,6 +441,18 @@ impl ClipSpec {
         self
     }
 
+    /// Крупный титр почти во всю ширину кадра: его видно и из-за предмета.
+    pub fn with_text_across(mut self, frame: FrameSize) -> Self {
+        let ClipContent::Text { text } = &self.content else {
+            return self;
+        };
+        let letters = text.chars().count();
+        self.text_presentation = self
+            .text_presentation
+            .map(|text| Box::new(text.across(letters, frame)));
+        self
+    }
+
     // Описываем вручную введённый subtitle: диапазон живёт в клипе, а не в панели.
     pub fn subtitle(name: &str, text: &str, timeline: TimeRange) -> Self {
         Self::text_with_presentation(

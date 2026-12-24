@@ -65,6 +65,12 @@ pub struct TextPresentation {
     words: WordTimes,
 }
 
+/// Какую часть ширины кадра занимает крупный титр.
+const ACROSS: f32 = 0.9;
+/// Средняя ширина заглавной буквы в долях её размера.
+const LETTER_WIDTH: f32 = 0.68;
+/// Крупнее этой доли высоты кадра буквы не делаются.
+const TALLEST: f32 = 0.6;
 /// Во сколько раз буквы нового титра меньше короткой стороны кадра.
 const TITLE_SHARE: u32 = 10;
 /// Субтитр мельче титра: он лежит поверх картинки и не должен её закрывать.
@@ -118,6 +124,14 @@ impl TextPresentation {
             TextKind::Subtitle { .. } => SUBTITLE_SHARE,
         };
         self.style.format.size = (frame.width().min(frame.height()) / share) as f32;
+        self
+    }
+
+    /// Крупный титр: слово из стольких букв занимает почти всю ширину кадра.
+    pub fn across(mut self, letters: usize, frame: FrameSize) -> Self {
+        let wanted = frame.width() as f32 * ACROSS / (letters.max(1) as f32 * LETTER_WIDTH);
+        // Короткое слово упёрлось бы в высоту.
+        self.style.format.size = wanted.min(frame.height() as f32 * TALLEST).round();
         self
     }
 

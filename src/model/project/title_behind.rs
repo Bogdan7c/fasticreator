@@ -40,7 +40,7 @@ impl Project {
             .position(|track| track.clips().iter().any(|own| own.id() == clip))
             .ok_or(ClipOpError::ClipNotFound)?;
         let spec =
-            ClipSpec::text("Title", text, range).with_text_fitted_to(self.settings().frame_size());
+            ClipSpec::text("Title", text, range).with_text_across(self.settings().frame_size());
         let is_backdrop = |track: &Track| {
             let shows = |own: &super::Clip| {
                 own.enabled() && own.start() <= range.start() && range.end() <= own.end()
@@ -83,6 +83,7 @@ mod tests {
         mask::{MaskObject, MaskOwner, MaskTemplate, ObjectEdge},
         media::MediaKind,
         project::{Clip, ClipContent},
+        text::TextPresentation,
     };
     use crate::test_support::fixture_project;
 
@@ -139,6 +140,35 @@ mod tests {
         }
         assert_eq!(object.source_start(), ground.source_start());
         assert!(matches!(title.content(), ClipContent::Text { text } if text == "Dog"));
+    }
+
+    #[test]
+    fn the_letters_are_large_enough_to_be_seen_around_the_object() {
+        let (mut project, clip, mask) = cut_out();
+        let frame = project.settings().frame_size();
+        let size = |project: &Project, clip| {
+            project
+                .clip(clip)
+                .unwrap()
+                .text_presentation()
+                .unwrap()
+                .style()
+                .format
+                .size
+        };
+        let long = project.put_title_behind(clip, mask, "YOUR TITLE").unwrap();
+        let usual = TextPresentation::title()
+            .fitted_to(frame)
+            .style()
+            .format
+            .size;
+        let long = size(&project, long.title.1);
+        assert!(long > usual * 1.5, "{long} против обычных {usual}");
+        // Одна буква не вырастает выше кадра.
+        let (mut project, clip, mask) = cut_out();
+        let short = project.put_title_behind(clip, mask, "I").unwrap();
+        let short = size(&project, short.title.1);
+        assert!(short > long && short < frame.height() as f32);
     }
 
     #[test]
