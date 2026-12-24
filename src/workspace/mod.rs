@@ -45,7 +45,7 @@ pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 pub use settings::{PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use originals::OriginalsSettings;
-pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxyWish};
+pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize, ProxyWish};
 pub use storage::{KeepFor, StorageSettings};
 pub use tracking::{NetworkUse, TrackingSettings};
 

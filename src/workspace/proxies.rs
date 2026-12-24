@@ -22,10 +22,14 @@ pub struct ProxySettings {
     /// Какую долю времени кадра, в процентах, могут занять файлы, которые видны вместе. Выше неё
     /// самые тяжёлые из них получают копии. Остальное время нужно эффектам и сборке кадра.
     pub heavy_percent: u32,
-    /// Во сколько раз сторона копии короче, чем у файла.
+    /// Чем задан размер копии.
+    pub size: ProxySize,
+    /// Во сколько раз сторона копии короче, чем у файла, и короче чего, в точках, длинная сторона не
+    /// бывает. Действуют, когда размер задан долей.
     pub divisor: u32,
-    /// Короче этого, в точках, длинная сторона копии не бывает.
     pub least_side: u32,
+    /// Длинная сторона копии в точках: 1280 — это 1280 × 720. Действует, когда задано разрешение.
+    pub long_side: u32,
     /// Рисовать ли кадр на паузе заново по оригиналам.
     pub sharpen_stills: bool,
     /// Сколько миллисекунд кадр должен простоять до этого.
@@ -59,6 +63,15 @@ pub enum ProxyChoice {
     ByHand,
 }
 
+/// Чем задан размер копии.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxySize {
+    /// Долей исходника.
+    Share,
+    Resolution,
+}
+
 /// Чем задано, сколько места займёт копия.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,13 +92,19 @@ pub enum ProxyWish {
 impl ProxySettings {
     pub const HEAVY_PERCENTS: RangeInclusive<u32> = 5..=100;
     pub const DIVISORS: RangeInclusive<u32> = 1..=8;
-    pub const LEAST_SIDES: RangeInclusive<u32> = 320..=8192;
+    /// Мельче 640 × 360 на картинке уже ничего не разобрать.
+    pub const LONG_SIDES: RangeInclusive<u32> = 640..=8192;
     pub const SHARPEN_AFTER_MS: RangeInclusive<u32> = 50..=5000;
 
     pub fn scale(&self) -> ProxyScale {
-        ProxyScale {
-            divisor: within(self.divisor, &Self::DIVISORS),
-            least_side: within(self.least_side, &Self::LEAST_SIDES),
+        match self.size {
+            ProxySize::Share => ProxyScale::Share {
+                divisor: within(self.divisor, &Self::DIVISORS),
+                least_side: within(self.least_side, &Self::LONG_SIDES),
+            },
+            ProxySize::Resolution => {
+                ProxyScale::LongSide(within(self.long_side, &Self::LONG_SIDES))
+            }
         }
     }
 
@@ -155,8 +174,10 @@ impl Default for ProxySettings {
             in_use: true,
             files: ProxyChoice::Smart,
             heavy_percent: 50,
+            size: ProxySize::Share,
             divisor: 2,
             least_side: 1280,
+            long_side: 1280,
             sharpen_stills: true,
             sharpen_after_ms: 350,
             coder: None,
@@ -191,11 +212,15 @@ mod tests {
         "#;
         let settings = read(text).unwrap();
         assert_eq!(settings.coder, Some(FilmCoder::Processor("dnxhd".into())));
-        let least = ProxyScale {
+        let least = ProxyScale::Share {
             divisor: 1,
-            least_side: 320,
+            least_side: 640,
         };
         assert_eq!(settings.scale(), least);
+        let named = read("size = \"resolution\"\nlong_side = 640").unwrap();
+        assert_eq!(named.scale(), ProxyScale::LongSide(640));
+        let tiny = read("size = \"resolution\"\nlong_side = 2").unwrap();
+        assert_eq!(tiny.scale(), ProxyScale::LongSide(640));
         assert_eq!(
             settings.stills(),
             Stills::ExactAfter(Duration::from_millis(50))

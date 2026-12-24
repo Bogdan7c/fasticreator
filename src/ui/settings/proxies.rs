@@ -14,7 +14,7 @@ use crate::{
         control::Availability,
         segmented::segmented,
     },
-    workspace::{ProxyChoice, ProxyMeasure, ProxySettings},
+    workspace::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize},
 };
 use egui::{ComboBox, Id, PopupCloseBehavior, ScrollArea, TextEdit, Ui, WidgetInfo, WidgetType};
 use media_engine::films::{
@@ -23,6 +23,7 @@ use media_engine::films::{
 };
 
 const COMBO_WIDTH: f32 = 270.0;
+const RESOLUTION_WIDTH: f32 = 130.0;
 const CODER_LIST_WIDTH: f32 = 420.0;
 const CODER_LIST_HEIGHT: f32 = 260.0;
 /// Кадров в минуте пробной съёмки.
@@ -94,23 +95,66 @@ fn which(ui: &mut Ui, config: &AppConfig, wanted: &mut ProxySettings) {
     }
 }
 
+/// Привычные разрешения по длинной стороне. Любое другое набирают в поле рядом.
+const RESOLUTIONS: [(u32, &str); 8] = [
+    (640, "640 × 360"),
+    (854, "854 × 480"),
+    (960, "960 × 540"),
+    (1280, "1280 × 720"),
+    (1920, "1920 × 1080"),
+    (2560, "2560 × 1440"),
+    (3840, "3840 × 2160"),
+    (7680, "7680 × 4320"),
+];
+
 fn size(ui: &mut Ui, config: &AppConfig, wanted: &mut ProxySettings) {
     row(ui, config, "Size", |knob| {
         wide(knob, 300.0, |knob| {
-            let choices = [(1, "Full"), (2, "1/2"), (4, "1/4"), (8, "1/8")];
-            segmented(knob, &choices, &mut wanted.divisor, config);
+            let choices = [
+                (ProxySize::Share, "Part of original"),
+                (ProxySize::Resolution, "Resolution"),
+            ];
+            segmented(knob, &choices, &mut wanted.size, config);
         });
     });
-    const LABEL: &str = "Never smaller than";
-    row(ui, config, LABEL, |knob| {
-        let sides = ProxySettings::LEAST_SIDES;
-        number(knob, config, LABEL, " px", sides, &mut wanted.least_side);
-        knob.colored_label(config.theme.text_secondary, "on the long side");
-    });
+    let sides = ProxySettings::LONG_SIDES;
+    match wanted.size {
+        ProxySize::Share => {
+            row(ui, config, "Part", |knob| {
+                wide(knob, 300.0, |knob| {
+                    let choices = [(1, "Full"), (2, "1/2"), (4, "1/4"), (8, "1/8")];
+                    segmented(knob, &choices, &mut wanted.divisor, config);
+                });
+            });
+            const LABEL: &str = "Never smaller than";
+            row(ui, config, LABEL, |knob| {
+                number(knob, config, LABEL, " px", sides, &mut wanted.least_side);
+                knob.colored_label(config.theme.text_secondary, "on the long side");
+            });
+        }
+        ProxySize::Resolution => {
+            const LABEL: &str = "Long side";
+            row(ui, config, "Resolution", |knob| {
+                let known = RESOLUTIONS
+                    .iter()
+                    .find(|(side, _)| *side == wanted.long_side);
+                ComboBox::from_id_salt("settings_proxy_resolution")
+                    .selected_text(known.map_or("Custom", |(_, name)| name))
+                    .width(RESOLUTION_WIDTH)
+                    .show_ui(knob, |menu| {
+                        for (side, name) in RESOLUTIONS {
+                            menu.selectable_value(&mut wanted.long_side, side, name);
+                        }
+                    });
+                number(knob, config, LABEL, " px", sides, &mut wanted.long_side);
+                knob.colored_label(config.theme.text_secondary, "long side");
+            });
+        }
+    }
     hint(
         ui,
         config,
-        "Used for new proxies. Ready ones of another size are kept as unused files.",
+        "The frame shape stays the same, and small files are never enlarged. Used for new proxies.",
     );
 }
 

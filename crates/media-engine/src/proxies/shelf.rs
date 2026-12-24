@@ -212,8 +212,9 @@ impl ProxyShelf {
         let mut name = Fingerprint::default();
         name.add(&file.to_le_bytes());
         name.add(&VERSION.to_le_bytes());
-        name.add(&part.scale.divisor.to_le_bytes());
-        name.add(&part.scale.least_side.to_le_bytes());
+        for number in part.scale.numbers() {
+            name.add(&number.to_le_bytes());
+        }
         name.add(&part.number.to_le_bytes());
         Some(self.folder.join(name.name()))
     }

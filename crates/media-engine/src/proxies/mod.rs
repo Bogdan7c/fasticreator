@@ -28,20 +28,32 @@ use std::path::{Path, PathBuf};
 /// лишние запуски помощника, длиннее — дольше ждать первый готовый кусок.
 const PART: MediaTime = MediaTime::from_ticks(10 * TICKS_PER_SECOND);
 
-/// Размер копии относительно исходника.
+/// Размер копии. Пропорции кадра всегда те же, и больше самого файла копия не бывает.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ProxyScale {
-    /// Во сколько раз сторона копии короче. Единица — тот же размер, меняется только формат.
-    pub divisor: u32,
-    /// Длинная сторона копии не короче этого, если такая была у самого файла.
-    pub least_side: u32,
+#[serde(rename_all = "snake_case")]
+pub enum ProxyScale {
+    /// Доля исходника.
+    Share {
+        /// Во сколько раз сторона короче. Единица — тот же размер, меняется только формат.
+        divisor: u32,
+        /// Но длинная сторона не короче этого.
+        least_side: u32,
+    },
+    /// Длинная сторона ровно такая: 640 — это 640 × 360, а у снятого стоя 360 × 640.
+    LongSide(u32),
 }
 
 impl ProxyScale {
     /// Размер копии. Стороны чётные: других кодер не берёт.
     pub fn of(self, original: PixelSize) -> PixelSize {
         let longest = original.width.max(original.height).max(1);
-        let wanted = (longest / self.divisor.max(1)).max(self.least_side.min(longest));
+        let wanted = match self {
+            Self::Share {
+                divisor,
+                least_side,
+            } => (longest / divisor.max(1)).max(least_side.min(longest)),
+            Self::LongSide(side) => side.min(longest),
+        };
         let side = |side: u32| {
             let exact = f64::from(side) * f64::from(wanted) / f64::from(longest);
             ((exact / 2.0).round() as u32 * 2).max(2)
@@ -49,6 +61,18 @@ impl ProxyScale {
         PixelSize {
             width: side(original.width),
             height: side(original.height),
+        }
+    }
+
+    /// Числа, по которым различаются имена готовых кусков.
+    const fn numbers(self) -> [u32; 2] {
+        match self {
+            Self::Share {
+                divisor,
+                least_side,
+            } => [divisor, least_side],
+            // Доли с нулём не бывает, поэтому имена не совпадут.
+            Self::LongSide(side) => [0, side],
         }
     }
 }

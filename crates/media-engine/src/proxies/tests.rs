@@ -9,11 +9,15 @@ use crate::{
 };
 use std::sync::atomic::AtomicBool;
 
-const HALF: ProxyScale = ProxyScale {
-    divisor: 2,
-    least_side: 1280,
-};
-const QUARTER: ProxyScale = ProxyScale { divisor: 4, ..HALF };
+const fn share(divisor: u32) -> ProxyScale {
+    ProxyScale::Share {
+        divisor,
+        least_side: 1280,
+    }
+}
+
+const HALF: ProxyScale = share(2);
+const QUARTER: ProxyScale = share(4);
 
 pub(crate) struct Folder(PathBuf);
 
@@ -88,8 +92,22 @@ fn a_copy_is_smaller_but_never_tiny() {
     let quarter = |width, height| QUARTER.of(size(width, height));
     assert_eq!(quarter(8192, 4320), size(2048, 1080));
     assert_eq!(quarter(3840, 2160), size(1280, 720));
-    let same = ProxyScale { divisor: 1, ..HALF };
-    assert_eq!(same.of(size(3840, 2160)), size(3840, 2160));
+    assert_eq!(share(1).of(size(3840, 2160)), size(3840, 2160));
+}
+
+#[test]
+fn a_named_resolution_is_kept_for_any_frame_shape() {
+    let size = |width, height| PixelSize { width, height };
+    let small = ProxyScale::LongSide(640);
+    assert_eq!(small.of(size(3840, 2160)), size(640, 360));
+    assert_eq!(small.of(size(2160, 3840)), size(360, 640), "снято стоя");
+    assert_eq!(small.of(size(8192, 4096)), size(640, 320), "пропорции свои");
+    assert_eq!(small.of(size(320, 180)), size(320, 180), "мелкое не растёт");
+    assert_eq!(
+        ProxyScale::LongSide(1920).of(size(6008, 3168)),
+        size(1920, 1012)
+    );
+    assert_ne!(small.numbers(), ProxyScale::LongSide(960).numbers());
 }
 
 /// Кладёт на полку кусок из готового файла: для проверок, где кодировать нельзя.

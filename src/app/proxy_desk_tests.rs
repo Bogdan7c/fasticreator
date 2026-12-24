@@ -300,6 +300,26 @@ fn only_the_ordinary_player_is_offered_proxies() {
 }
 
 #[test]
+fn a_resolution_from_the_page_reaches_the_helper() {
+    let mut bench = Bench::new("proxies-resolution");
+    bench.wait();
+    bench.weigh(30);
+    bench.window.app().open_settings();
+    bench.window.app().state.settings.page = SettingsPage::Proxies;
+    bench.window.settle();
+    bench.window.click("Resolution");
+    bench.window.harness.get_by_role(Role::ComboBox).click();
+    bench.window.settle();
+    bench.window.click("640 × 360");
+    bench.window.app().state.settings.close();
+    bench.wait();
+    let Some(CacheTask::Proxy { part, .. }) = bench.last() else {
+        panic!("{:?}", bench.last());
+    };
+    assert_eq!(part.scale, media_engine::proxies::ProxyScale::LongSide(640));
+}
+
+#[test]
 fn the_page_changes_the_format_and_tries_it() {
     let mut bench = Bench::new("proxies-page");
     bench.wait();
