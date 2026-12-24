@@ -8,12 +8,14 @@ use super::{
 use crate::model::{
     ids::MaskId,
     mask::{
-        ClueSide, Contour, ContourPoint, Mask, MaskAnchor, MaskObject, MaskOperation, MaskOwner,
-        MaskParameter, MaskSettings, MaskShape, MaskStack, MaskTemplate, MaskValues, MaskVector,
-        ObjectClue, ObjectEdge,
+        ClueSide, Contour, ContourPoint, FixAction, FixFigure, FixStroke, Mask, MaskAnchor,
+        MaskObject, MaskOperation, MaskOwner, MaskParameter, MaskSettings, MaskShape, MaskStack,
+        MaskTemplate, MaskValues, MaskVector, ObjectClue, ObjectEdge, ObjectFix, SeenCells,
     },
     time::Time,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use media_engine::cutouts::{pack_shape, unpack_shape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -65,6 +67,39 @@ pub struct MaskObjectFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<u8>,
     pub edge: ObjectEdgeFile,
+    /// Кадры, поправленные руками.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<ObjectFixFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObjectFixFile {
+    pub at: i64,
+    /// Клеток в стороне формы.
+    pub side: u32,
+    /// Форма до правки: сжатые доли клеток в base64.
+    pub shape: String,
+    pub strokes: Vec<FixStrokeFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FixStrokeFile {
+    pub action: FixActionFile,
+    /// Половина ширины кисти в долях высоты кадра. Без неё это край, который потянули.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<f32>,
+    /// Как далеко потянутый край вправе уйти к настоящему краю предмета.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub snap: f32,
+    pub points: Vec<[f32; 2]>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixActionFile {
+    Add,
+    Remove,
+    Hair,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -152,15 +187,67 @@ fn object_file(object: &MaskObject) -> MaskObjectFile {
             ObjectEdge::Soft => ObjectEdgeFile::Soft,
             ObjectEdge::Hair => ObjectEdgeFile::Hair,
         },
+        fixes: object.fixes.iter().map(fix_file).collect(),
     }
 }
 
-fn object_of(file: &MaskObjectFile) -> MaskObject {
+fn fix_file(fix: &ObjectFix) -> ObjectFixFile {
+    let stroke = |stroke: &FixStroke| {
+        let (reach, snap) = match stroke.figure {
+            FixFigure::Brush { reach } => (Some(reach), 0.0),
+            FixFigure::Pulled { snap } => (None, snap),
+        };
+        FixStrokeFile {
+            action: match stroke.action {
+                FixAction::Add => FixActionFile::Add,
+                FixAction::Remove => FixActionFile::Remove,
+                FixAction::Hair => FixActionFile::Hair,
+            },
+            reach,
+            snap,
+            points: stroke.points.clone(),
+        }
+    };
+    let (side, shares) = (fix.shape.side(), fix.shape.shares());
+    ObjectFixFile {
+        at: fix.at.ticks(),
+        side,
+        shape: STANDARD.encode(pack_shape(side, shares)),
+        strokes: fix.strokes.iter().map(stroke).collect(),
+    }
+}
+
+/// `None` — форма правки испорчена.
+fn fix_of(file: &ObjectFixFile) -> Option<ObjectFix> {
+    let packed = STANDARD.decode(&file.shape).ok()?;
+    let shares = unpack_shape(file.side, &packed)?;
+    let strokes = file.strokes.iter().map(|stroke| FixStroke {
+        action: match stroke.action {
+            FixActionFile::Add => FixAction::Add,
+            FixActionFile::Remove => FixAction::Remove,
+            FixActionFile::Hair => FixAction::Hair,
+        },
+        figure: match stroke.reach {
+            Some(reach) => FixFigure::Brush { reach },
+            None => FixFigure::Pulled { snap: stroke.snap },
+        },
+        points: stroke.points.clone(),
+    });
+    Some(ObjectFix {
+        at: Time::from_ticks(file.at),
+        shape: SeenCells::new(file.side, shares)?,
+        strokes: strokes.collect(),
+    })
+}
+
+/// `None` — одна из правок испорчена.
+fn object_of(file: &MaskObjectFile) -> Option<MaskObject> {
     let clues = |points: &[[f32; 2]], side| -> Vec<ObjectClue> {
         let points = points.iter();
         points.map(|at| ObjectClue { at: *at, side }).collect()
     };
-    MaskObject {
+    let fixes: Option<Vec<_>> = file.fixes.iter().map(fix_of).collect();
+    Some(MaskObject {
         shown_at: Time::from_ticks(file.shown_at),
         frame: file.frame,
         // Порядок точек на ответ сети не влияет.
@@ -175,7 +262,8 @@ fn object_of(file: &MaskObjectFile) -> MaskObject {
             ObjectEdgeFile::Soft => ObjectEdge::Soft,
             ObjectEdgeFile::Hair => ObjectEdge::Hair,
         },
-    }
+        fixes: fixes?,
+    })
 }
 
 fn contour_file(contour: &Contour) -> ContourFile {
@@ -246,7 +334,8 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
         },
         values,
         contour,
-        object: file.object.as_ref().map(object_of),
+        // Без предмета маска-предмет не полна, и ниже это станет ошибкой чтения.
+        object: file.object.as_ref().and_then(object_of),
     };
     if shape == MaskShape::Object && !template.is_complete() {
         return Err(broken());

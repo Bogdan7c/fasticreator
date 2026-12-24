@@ -7,8 +7,8 @@ use crate::{
 use gpu::{Gpu, Size, Texture};
 use neural::{
     Neural, NeuralError, Ticket, Urgency,
-    follow::{Hint, Look, Lookout, Prompt},
-    matte::{Band, Retoucher},
+    follow::{GivenShape, Hint, Look, Lookout, Prompt, Silhouette},
+    matte::{Band, Order, Retoucher},
 };
 use std::time::{Duration, Instant};
 
@@ -20,17 +20,32 @@ const PATIENCE: Duration = Duration::from_secs(120);
 /// Нужна ли ещё работа. Пока она отложена, вызов не возвращается.
 pub(super) type IsWanted<'a> = &'a dyn Fn() -> bool;
 
+/// Каким предмет показали.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum First {
+    Hint(Hint),
+    /// Готовой формой: её человек уже поправил.
+    Shape(Cover),
+}
+
 /// Держит предмет от кадра к кадру. Кадры ему показывают подряд.
 pub(super) trait Holder {
     /// Первый кадр: предмет показывает человек.
-    fn show(&mut self, picture: &Texture, hint: Hint, is_wanted: IsWanted<'_>) -> Result<Cover>;
+    fn show(&mut self, picture: &Texture, first: First, is_wanted: IsWanted<'_>) -> Result<Cover>;
     /// Следующий кадр. Предмет, которого не видно, не занимает ни одной точки.
     fn find(&mut self, picture: &Texture, is_wanted: IsWanted<'_>) -> Result<Cover>;
 }
 
 /// Рисует мягкий край по грубой форме.
 pub(super) trait Edger {
-    fn draw(&mut self, picture: &Texture, rough: &Cover, is_wanted: IsWanted<'_>) -> Result<Cover>;
+    /// `orders` — что о каждой клетке формы велел человек. Пусто — ничего.
+    fn draw(
+        &mut self,
+        picture: &Texture,
+        rough: &Cover,
+        orders: &[Order],
+        is_wanted: IsWanted<'_>,
+    ) -> Result<Cover>;
 }
 
 /// Заводит обе роли: у каждого направления свой трекер, а рисовальщик края один.
@@ -56,6 +71,7 @@ impl Crew for Networks<'_> {
             lookout,
             urgency: self.urgency,
             last: None,
+            is_absent: false,
         }))
     }
 
@@ -83,6 +99,8 @@ struct NetworkHolder {
     urgency: Urgency,
     /// Рамка вокруг предмета, каким его видели в последний раз.
     last: Option<[f32; 4]>,
+    /// Человек стёр предмет целиком: искать в этой стороне нечего.
+    is_absent: bool,
 }
 
 impl NetworkHolder {
@@ -91,13 +109,29 @@ impl NetworkHolder {
         awaited(&ticket, is_wanted)
     }
 
+    /// Запоминает предмет таким, каким его поправил человек.
+    fn take(&mut self, picture: &Texture, shape: Cover, is_wanted: IsWanted<'_>) -> Result<Cover> {
+        let shape = shape.resized(self.lookout.shape_side());
+        let shares = shape.points.iter().map(|share| f32::from(*share) / 255.0);
+        let given = GivenShape::new(shares.collect());
+        self.is_absent = given.is_empty();
+        if !self.is_absent {
+            let cells = Silhouette::from_cells(shape.width, |column, row| {
+                shape.points[(row * shape.width + column) as usize] >= 128
+            });
+            self.last = cells.bounds();
+            self.look(picture, Prompt::Shape(given), is_wanted)?;
+        }
+        Ok(shape)
+    }
+
     fn cover(&mut self, look: &Look) -> Result<Cover> {
         let side = self.lookout.shape_side();
         let points = if look.verdict.is_seen {
             self.last = look.silhouette.bounds().or(self.last);
             self.lookout.shape()?
         } else {
-            vec![0; (side * side) as usize]
+            Cover::empty(side).points
         };
         Ok(Cover {
             width: side,
@@ -108,7 +142,11 @@ impl NetworkHolder {
 }
 
 impl Holder for NetworkHolder {
-    fn show(&mut self, picture: &Texture, hint: Hint, is_wanted: IsWanted<'_>) -> Result<Cover> {
+    fn show(&mut self, picture: &Texture, first: First, is_wanted: IsWanted<'_>) -> Result<Cover> {
+        let hint = match first {
+            First::Hint(hint) => hint,
+            First::Shape(shape) => return self.take(picture, shape, is_wanted),
+        };
         let look = self.look(picture, Prompt::Hint(hint), is_wanted)?;
         if !look.silhouette.is_sound() {
             return Err(spoiled());
@@ -120,6 +158,10 @@ impl Holder for NetworkHolder {
     }
 
     fn find(&mut self, picture: &Texture, is_wanted: IsWanted<'_>) -> Result<Cover> {
+        if self.is_absent {
+            let side = self.lookout.shape_side();
+            return Ok(Cover::empty(side));
+        }
         let mut look = self.look(picture, Prompt::Same, is_wanted)?;
         if !look.silhouette.is_sound() {
             // Одно испорченное число портит всю память сети. Сама она не поправится, поэтому показываем ей
@@ -146,9 +188,15 @@ struct NetworkEdger {
 }
 
 impl Edger for NetworkEdger {
-    fn draw(&mut self, picture: &Texture, rough: &Cover, is_wanted: IsWanted<'_>) -> Result<Cover> {
+    fn draw(
+        &mut self,
+        picture: &Texture,
+        rough: &Cover,
+        orders: &[Order],
+        is_wanted: IsWanted<'_>,
+    ) -> Result<Cover> {
         let retoucher = &self.retoucher;
-        let ticket = retoucher.retouch(self.urgency, picture, &rough.points, self.band)?;
+        let ticket = retoucher.retouch(self.urgency, picture, &rough.points, orders, self.band)?;
         let matte = awaited(&ticket, is_wanted)?;
         Ok(Cover {
             width: matte.size.width,

@@ -20,6 +20,11 @@ pub struct PictureSpot {
 }
 
 impl PictureSpot {
+    /// Ширина картинки, делённая на высоту.
+    pub fn wideness(&self) -> f32 {
+        1.0 / self.aspect
+    }
+
     /// Точка кадра проекта в долях ширины картинки. `None` — мимо картинки.
     pub fn on_picture(&self, place: MaskVector) -> Option<MaskVector> {
         let place = self.pose_on_picture(place).place;

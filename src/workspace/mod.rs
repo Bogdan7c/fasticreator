@@ -281,11 +281,13 @@ impl Workspace {
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
     }
 
-    /// Как искать предметы. Запись ждёт, пока поле перестанут тянуть.
+    /// Как вырезать предметы и чем их поправлять. Запись ждёт, пока поле перестанут тянуть.
     pub fn set_object_masks(&mut self, settings: ObjectMaskSettings) {
         self.settings.object_masks = settings;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
     }
 
+    /// Как искать предметы. Запись ждёт, пока поле перестанут тянуть.
     pub fn set_tracking(&mut self, tracking: TrackingSettings) {
         self.settings.tracking = tracking;
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);

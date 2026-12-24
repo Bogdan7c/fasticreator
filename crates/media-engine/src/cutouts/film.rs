@@ -36,6 +36,35 @@ pub(crate) struct Cover {
 }
 
 impl Cover {
+    /// Квадрат, в котором предмета нет.
+    pub(crate) fn empty(side: u32) -> Self {
+        Self {
+            width: side,
+            height: side,
+            points: vec![0; (side * side) as usize],
+        }
+    }
+
+    /// Та же форма квадратом с другой стороной: у сетей она бывает разная.
+    pub(super) fn resized(self, side: u32) -> Self {
+        if [self.width, self.height] == [side; 2] {
+            return self;
+        }
+        let from = |place: u32, whole: u32| (2 * place + 1) * whole / (2 * side);
+        let points = (0..side * side).map(|place| {
+            let (column, row) = (
+                from(place % side, self.width),
+                from(place / side, self.height),
+            );
+            self.points[(row * self.width + column) as usize]
+        });
+        Self {
+            width: side,
+            height: side,
+            points: points.collect(),
+        }
+    }
+
     /// Клеток в строке и в столбце; крайние бывают неполными.
     const fn tiles(width: u32, height: u32) -> [usize; 2] {
         [
@@ -44,7 +73,7 @@ impl Cover {
         ]
     }
 
-    fn pack(&self) -> Vec<u8> {
+    pub(super) fn pack(&self) -> Vec<u8> {
         let [across, down] = Self::tiles(self.width, self.height);
         let mut kinds = vec![0_u8; (across * down).div_ceil(4)];
         let mut soft = Vec::new();
@@ -75,7 +104,7 @@ impl Cover {
     }
 
     /// `None` — данные не сходятся с размером.
-    fn unpack(width: u32, height: u32, packed: &[u8]) -> Option<Self> {
+    pub(super) fn unpack(width: u32, height: u32, packed: &[u8]) -> Option<Self> {
         let [across, down] = Self::tiles(width, height);
         let (kinds, soft) = packed.split_at_checked((across * down).div_ceil(4))?;
         let mut soft = soft.as_chunks::<TILE_POINTS>().0.iter();

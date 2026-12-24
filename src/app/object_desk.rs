@@ -2,6 +2,7 @@
 use super::{
     EditorApp,
     model_pair::{ModelPair, chosen},
+    object_fix_desk::SceneKey,
 };
 use crate::{
     editor::{EditorAction, EditorCommand},
@@ -28,11 +29,13 @@ use crate::{
 use media_engine::{
     cutouts::{Answer, Candidate, CutoutProgress, SceneOrder, outline_of, tidied},
     facets::Study,
-    timeline::Cutout,
+    timeline::Takes,
 };
 
 const NOTHING_HERE: &str = "Nothing to cut out here. Drag a box around the object instead.";
-const OTHER_FRAME: &str = "Add and remove on the frame where the object was picked.";
+/// Точка относится к кадру, где показали предмет: на другом она лежала бы на чужом месте.
+const OTHER_FRAME: &str = "Click on the frame where the object was picked, or use Fix by hand.";
+const FIXED_BY_HAND: &str = "This frame is fixed by hand. Use Add or Remove.";
 
 /// Места моделей в паре: та, что держит предмет, и та, что рисует край.
 const HOLDER: usize = 0;
@@ -47,6 +50,8 @@ pub(super) struct ObjectDesk {
     asked: Option<(Pointing, MaskObject)>,
     /// Человек попросил считать, хотя сразу после щелчка это выключено.
     is_asked_to_work: bool,
+    /// Для чего посчитана линия, за которую тянут край.
+    pub(super) fix_scene: Option<SceneKey>,
 }
 
 impl ObjectDesk {
@@ -67,6 +72,7 @@ impl ObjectDesk {
             still: None,
             asked: None,
             is_asked_to_work: false,
+            fix_scene: None,
         }
     }
 
@@ -102,6 +108,7 @@ impl EditorApp {
         self.state.cutouts.network = network;
         self.drive_cutouts(context);
         self.search_under_hand(context);
+        self.follow_object_fixes();
     }
 
     pub(super) fn fetch_object_networks(&mut self) {
@@ -149,11 +156,17 @@ impl EditorApp {
         let masks: Vec<_> = self.cutouts_of(clip);
         let mut is_working = false;
         let edited = self.state.mask_tool.edited();
-        for (mask, cutout) in masks {
+        let at = self.shown_moment();
+        let shown = document.own_picture(clip, at);
+        for (mask, takes) in masks {
             if edited == Some(mask) {
-                self.playback.cutouts_mut().put_first(cutout.clone());
+                // Первой считается та правка, на которую сейчас смотрят.
+                let shown = shown.as_ref();
+                let main = shown.and_then(|spot| takes.main_at(to_media_time(spot.moment)));
+                let first = main.unwrap_or(&takes.all()[0]).clone();
+                self.playback.cutouts_mut().put_first(first);
             }
-            let view = match self.playback.cutouts().progress(&cutout) {
+            let view = match self.playback.cutouts().progress(&takes) {
                 // Считать нечем: об этом говорит предложение скачать сети.
                 None if !self.objects.networks.is_whole() => continue,
                 None if self.exports.has_work() => CutoutView::Paused,
@@ -175,7 +188,7 @@ impl EditorApp {
     }
 
     /// Маски-предметы клипа вместе с заказом движку.
-    fn cutouts_of(&self, clip: ClipId) -> Vec<(MaskId, Cutout)> {
+    pub(super) fn cutouts_of(&self, clip: ClipId) -> Vec<(MaskId, Takes)> {
         let document = self.controller.document();
         let Some(known) = document.clip(clip) else {
             return Vec::new();
@@ -188,8 +201,8 @@ impl EditorApp {
         };
         let shelves = self.playback.shelves();
         let masks = known.all_masks().filter_map(|(_, mask)| {
-            let cutout = shelves.cutout(source, mask.object()?)?;
-            Some((mask.id(), cutout))
+            let takes = shelves.takes(source, mask.object()?)?;
+            Some((mask.id(), takes))
         });
         masks.collect()
     }
@@ -200,8 +213,8 @@ impl EditorApp {
         let Some(clip) = selected.map(|clip| clip.id()) else {
             return;
         };
-        for (_, cutout) in self.cutouts_of(clip).iter().filter(|(id, _)| *id == mask) {
-            self.playback.cutouts_mut().retry(cutout);
+        for (_, takes) in self.cutouts_of(clip).iter().filter(|(id, _)| *id == mask) {
+            self.playback.cutouts_mut().retry(takes);
         }
     }
 
@@ -217,7 +230,9 @@ impl EditorApp {
                 hidden: None,
             });
         }
-        tool.search.hand()?;
+        if tool.fixing.tool().is_none() {
+            tool.search.hand()?;
+        }
         let clip = document.sole_subject(self.state.selection().clips())?;
         clip.masks()
             .masks()
@@ -335,13 +350,18 @@ impl EditorApp {
                 clues: vec![clue],
                 reading: None,
                 edge: ObjectEdge::default(),
+                fixes: Vec::new(),
             },
             TargetKind::Known(mask) => {
                 let Some(known) = mask.object() else {
                     return;
                 };
                 if !self.is_same_frame(known.shown_at, spot.moment) {
-                    self.refuse_other_frame();
+                    self.refuse_pointing(OTHER_FRAME);
+                    return;
+                }
+                if known.is_shown_frame_fixed() {
+                    self.refuse_pointing(FIXED_BY_HAND);
                     return;
                 }
                 let mut object = known.clone();
@@ -355,8 +375,8 @@ impl EditorApp {
         }
     }
 
-    /// Точка относится к кадру, где показали предмет: на другом она лежала бы на чужом месте.
-    fn refuse_other_frame(&mut self) {
+    /// Точка здесь ничего не изменит. Почему — говорим, только когда щёлкнули.
+    fn refuse_pointing(&mut self, reason: &str) {
         let search = &mut self.state.mask_tool.search;
         let hand = search.hand();
         search.answer(hand.map(|asked| ObjectsHere {
@@ -365,7 +385,7 @@ impl EditorApp {
             likely: 0,
         }));
         if search.take_picked().is_some() {
-            self.state.notify(OTHER_FRAME);
+            self.state.notify(reason);
         }
     }
 
@@ -486,6 +506,7 @@ fn boxed(spot: &PictureSpot, from: MaskVector, to: MaskVector) -> Option<MaskObj
         clues: Vec::new(),
         reading: None,
         edge: ObjectEdge::default(),
+        fixes: Vec::new(),
     })
 }
 
@@ -523,4 +544,4 @@ fn on_frame(candidate: &Candidate, spot: &PictureSpot) -> FoundObject {
 
 #[cfg(test)]
 #[path = "object_desk_tests.rs"]
-mod tests;
+pub(in crate::app) mod tests;

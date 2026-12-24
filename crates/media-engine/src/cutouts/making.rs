@@ -3,14 +3,15 @@ use super::{
     Films,
     drift::{Drift, Order, Seen},
     film::{AFTER_ALL, BEFORE_ALL, Cover, FilmWriter},
-    scouts::{Crew, Edger, Holder, IsWanted},
+    marks::Marks,
+    scouts::{Crew, Edger, First, Holder, IsWanted},
     walk::{Shown, Walk, part},
 };
 use crate::{
     error::{EngineError, Result},
     render::study::{StudyDirection, StudyFit},
     time::{MediaRange, MediaTime},
-    timeline::{Cutout, CutoutNeed, EdgeCare, PixelSize},
+    timeline::{Cutout, CutoutNeed, EdgeCare, FixedShape, PixelSize, Start},
 };
 use gpu::{Gpu, Size};
 
@@ -110,6 +111,8 @@ struct Side {
     is_over: bool,
     /// Измеритель сдвигов; `None` — они не нужны.
     drift: Option<Drift>,
+    /// Мазки человека там, где они на этом кадре.
+    marks: Marks,
     /// Когда виден прошлый кадр прохода.
     last: Option<MediaRange>,
     /// Докуда дошли.
@@ -183,8 +186,14 @@ impl<'a> Pass<'a> {
         } else {
             Some(self.crew.holder()?)
         };
+        let walk = Walk::open(self.gpu, self.cutout, direction, fit)?;
+        let marks = match &self.cutout.start {
+            Start::Hint(_) => &[][..],
+            Start::Fixed(fixed) => &fixed.marks,
+        };
         Ok(Some(Side {
-            walk: Walk::open(self.gpu, self.cutout, direction, fit)?,
+            marks: Marks::new(marks, walk.size()),
+            walk,
             direction,
             part,
             holder,
@@ -220,6 +229,11 @@ impl<'a> Pass<'a> {
         let seen = MediaRange::new(shown.from, shown.until.unwrap_or(AFTER_ALL));
         if let Some(drift) = &mut side.drift {
             drift.see(&shown.picture)?;
+            if !side.marks.is_empty()
+                && let Some(way) = drift.way()?
+            {
+                side.marks.follow(way);
+            }
         }
         let shape = self.shape(side, &shown, rough)?;
         side.is_started = true;
@@ -259,12 +273,12 @@ impl<'a> Pass<'a> {
     /// Записывает сдвиги между прошлым кадром и этим. Лежат они у того из двух, что в файле раньше.
     fn moves(
         &self,
-        side: &Side,
+        side: &mut Side,
         seen: MediaRange,
         (film, cover): (&FilmWriter, Option<&Cover>),
         moves: &mut FilmWriter,
     ) -> Result<()> {
-        let Some((drift, last)) = side.drift.as_ref().zip(side.last) else {
+        let Some((drift, last)) = side.drift.as_mut().zip(side.last) else {
             return Ok(());
         };
         let (early, order) = match side.direction {
@@ -299,7 +313,11 @@ impl<'a> Pass<'a> {
         if side.is_started {
             holder.find(&shown.picture, is_wanted)
         } else {
-            holder.show(&shown.picture, self.cutout.hint, is_wanted)
+            let first = match &self.cutout.start {
+                Start::Hint(hint) => First::Hint(*hint),
+                Start::Fixed(fixed) => First::Shape(side.marks.shape(&seen_by_person(fixed))),
+            };
+            holder.show(&shown.picture, first, is_wanted)
         }
     }
 
@@ -318,7 +336,32 @@ impl<'a> Pass<'a> {
                 edges.edger.insert(ready)
             }
         };
-        edger.draw(&shown.picture, shape, self.watch.is_wanted)
+        if side.marks.is_empty() {
+            return edger.draw(&shown.picture, shape, &[], self.watch.is_wanted);
+        }
+        let marked = side.marks.shape(shape);
+        // На кадре правки форма уже исправлена, а что изменил человек, видно по прежней.
+        let seen = match &self.cutout.start {
+            Start::Fixed(fixed) if side.last.is_none() => Some(seen_by_person(fixed)),
+            _ => None,
+        };
+        let before = match &seen {
+            Some(seen) if seen.points.len() == shape.points.len() => seen,
+            _ => shape,
+        };
+        let orders = side.marks.orders(before, &marked);
+        let mut matte = edger.draw(&shown.picture, &marked, &orders, self.watch.is_wanted)?;
+        side.marks.soften(&mut matte, shape.height);
+        Ok(matte)
+    }
+}
+
+/// Форма до мазков: такой её видел человек.
+fn seen_by_person(fixed: &FixedShape) -> Cover {
+    Cover {
+        width: fixed.side,
+        height: fixed.side,
+        points: fixed.shares.clone(),
     }
 }
 

@@ -10,7 +10,7 @@ use crate::model::{mask::MaskObject, media::MediaSource};
 use media_engine::{
     proxies::{ProxyScale, ProxyShelf},
     steady::SteadyShelf,
-    timeline::{Cutout, CutoutShelf, VeilShelf, VoiceShelf},
+    timeline::{CutoutShelf, Takes, VeilShelf, VoiceShelf},
 };
 #[cfg(test)]
 use std::path::Path;
@@ -47,14 +47,14 @@ impl Shelves {
     }
 
     /// Заказ движку на вырезанный предмет. `None` — у исходника нет файла или предмет не назван.
-    pub(crate) fn cutout(&self, source: &MediaSource, object: &MaskObject) -> Option<Cutout> {
+    pub(crate) fn takes(&self, source: &MediaSource, object: &MaskObject) -> Option<Takes> {
         let footage = Footage {
             source: source.asset_path()?.into(),
             profile: source.color().profile(),
             recipe: self.recipe.clone(),
             shelf: self.cutouts.clone(),
         };
-        footage.cutout(object)
+        footage.takes(object)
     }
 
     /// Все полки в одной папке.

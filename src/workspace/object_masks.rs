@@ -18,6 +18,10 @@ pub struct ObjectMaskSettings {
     pub hair_band: f32,
     /// Чёткость режима Hard в процентах. Без ручки в окне.
     pub hardness: f32,
+    /// Ширина кисти, которой поправляют маску, в процентах высоты кадра.
+    pub brush: f32,
+    /// Как далеко утянутый мышью край ищет настоящий край предмета, в процентах высоты кадра. Ноль — не ищет.
+    pub snapping: f32,
     /// Имя сети, которая рисует край. Без ключа — первая из каталога.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -46,6 +50,9 @@ impl ObjectMaskSettings {
     /// Меньше — край рассыпается, больше — не бывает у камер.
     pub const EDGE_SIZES: RangeInclusive<u32> = 360..=4320;
     const BANDS: RangeInclusive<f32> = 0.5..=20.0;
+    /// Тоньше — мельче клетки, которыми мыслит трекер, шире — на весь кадр.
+    pub const BRUSHES: RangeInclusive<f32> = 1.0..=60.0;
+    pub const SNAPPINGS: RangeInclusive<f32> = 0.0..=10.0;
 
     pub fn edge_size(&self) -> u32 {
         self.edge_size
@@ -66,6 +73,16 @@ impl ObjectMaskSettings {
         })
     }
 
+    /// Ширина кисти в процентах высоты кадра.
+    pub fn brush(&self) -> f32 {
+        sane(self.brush, Self::default().brush, &Self::BRUSHES)
+    }
+
+    /// Как далеко прилипает край, в процентах высоты кадра.
+    pub fn snapping(&self) -> f32 {
+        sane(self.snapping, Self::default().snapping, &Self::SNAPPINGS)
+    }
+
     /// От нуля до единицы.
     pub fn hardness(&self) -> f32 {
         if self.hardness.is_finite() {
@@ -74,6 +91,12 @@ impl ObjectMaskSettings {
             Self::default().hardness / 100.0
         }
     }
+}
+
+/// Число из файла в разумных пределах. Нечисло — опечатка: вместо него обычное значение.
+fn sane(number: f32, usual: f32, limits: &RangeInclusive<f32>) -> f32 {
+    let number = if number.is_finite() { number } else { usual };
+    number.clamp(*limits.start(), *limits.end())
 }
 
 impl Default for ObjectMaskSettings {
@@ -85,6 +108,8 @@ impl Default for ObjectMaskSettings {
             soft_band: 3.0,
             hair_band: 6.0,
             hardness: 85.0,
+            brush: 6.0,
+            snapping: 2.0,
             model: None,
         }
     }
@@ -104,6 +129,8 @@ mod tests {
         assert_eq!(odd.edge_size(), 360);
         assert_eq!(odd.bands(), [0.03, 0.2]);
         assert_eq!(odd.hardness(), 0.0);
+        let odd = read("brush = 900\nsnapping = nan");
+        assert_eq!((odd.brush(), odd.snapping()), (60.0, 2.0));
         let own = read("order = \"shape-first\"\nstart_at_once = false\nmodel = \"x\"");
         assert_eq!(own.order.making(), MakingOrder::RoughFirst);
         assert_eq!(read(&toml::to_string(&own).unwrap()), own);

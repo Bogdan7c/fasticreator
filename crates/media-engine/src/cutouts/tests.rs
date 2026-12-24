@@ -5,18 +5,20 @@ use super::{
     film::Cover,
     making::{Watch, make},
     missing,
-    scouts::{Crew, Edger, Holder, IsWanted},
+    scouts::{Crew, Edger, First, Holder, IsWanted},
 };
 use crate::{
     error::{EngineError, Result},
     test_support::{counter, counter_gray, gpu, range, read_texture, seconds},
     time::MediaRange,
-    timeline::{Cutout, CutoutNeed, CutoutShelf, EdgeCare, PixelSize},
+    timeline::{
+        Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Mark, PixelSize, Start,
+    },
 };
 use gpu::Texture;
 use neural::{
     follow::Hint,
-    matte::{Band, Inside},
+    matte::{Band, Inside, Order},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -51,7 +53,7 @@ pub(super) fn need(shelf: &Shelf, at: f64, span: MediaRange) -> CutoutNeed {
             source: counter(),
             profile: None,
             at: seconds(at),
-            hint: Hint::point([0.5, 0.5]),
+            start: Start::Hint(Hint::point([0.5, 0.5])),
             follower: "трекер".into(),
             edge: Some(EdgeCare {
                 model: "край".into(),
@@ -72,6 +74,10 @@ pub(super) fn need(shelf: &Shelf, at: f64, span: MediaRange) -> CutoutNeed {
 struct Stub {
     /// Что и в каком порядке смотрели: «п» — показали, «ф» — форма, «к» — край.
     seen: Rc<RefCell<String>>,
+    /// Чем показали предмет.
+    first: Rc<RefCell<Option<First>>>,
+    /// Сколько клеток велено предмету на каждом кадре.
+    ordered: Rc<RefCell<Vec<usize>>>,
 }
 
 fn brightness(picture: &Texture) -> u8 {
@@ -95,7 +101,8 @@ impl Stub {
 }
 
 impl Holder for Stub {
-    fn show(&mut self, picture: &Texture, _: Hint, _: IsWanted<'_>) -> Result<Cover> {
+    fn show(&mut self, picture: &Texture, first: First, _: IsWanted<'_>) -> Result<Cover> {
+        self.first.replace(Some(first));
         Ok(self.cover('п', picture))
     }
 
@@ -105,12 +112,24 @@ impl Holder for Stub {
 }
 
 impl Edger for Stub {
-    fn draw(&mut self, picture: &Texture, rough: &Cover, _: IsWanted<'_>) -> Result<Cover> {
+    fn draw(
+        &mut self,
+        picture: &Texture,
+        rough: &Cover,
+        orders: &[Order],
+        _: IsWanted<'_>,
+    ) -> Result<Cover> {
         let fine = self.cover('к', picture);
-        assert_eq!(
-            fine.points, rough.points,
-            "форма и кадр — об одном и том же"
-        );
+        if orders.is_empty() {
+            assert_eq!(
+                fine.points, rough.points,
+                "форма и кадр — об одном и том же"
+            );
+        }
+        let is_object = |order: &&Order| **order == Order::Object;
+        self.ordered
+            .borrow_mut()
+            .push(orders.iter().filter(is_object).count());
         Ok(fine)
     }
 }
@@ -275,4 +294,46 @@ fn the_mask_reaches_both_ends_of_the_file() {
     let (_, fine) = open(&need);
     let last = fine.cover_at(seconds(99.0)).unwrap();
     assert!(last.points[0] > 0);
+}
+
+/// Правка на своём кадре: дальше ведут исправленную форму, а мазок едет вместе с картинкой.
+#[test]
+fn a_fixed_shape_is_followed_and_its_strokes_ride_along() {
+    let shelf = Shelf::new("fixed");
+    let plain = need(&shelf, 0.51, range(0.4, 0.7));
+    let mark = Mark {
+        does: Does::Add,
+        figure: Figure::Stroke { reach: 0.2 },
+        points: vec![[0.3, 0.5], [0.7, 0.5]],
+    };
+    let fixed = FixedShape {
+        side: SIDE,
+        shares: vec![0; (SIDE * SIDE) as usize],
+        marks: vec![mark],
+    };
+    let fixed = CutoutNeed {
+        cutout: Arc::new(Cutout {
+            start: Start::Fixed(Arc::new(fixed)),
+            ..Cutout::clone(&plain.cutout)
+        }),
+        ..plain.clone()
+    };
+    let names = [&plain, &fixed].map(|need| Films::of(&need.cutout).unwrap());
+    assert_ne!(names[0], names[1]);
+    let stub = Stub::default();
+    run(&stub, &fixed, MakingOrder::Whole);
+    let Some(First::Shape(shape)) = stub.first.take() else {
+        panic!("показали не форму");
+    };
+    let middle = (SIDE / 2 * SIDE + SIDE / 2) as usize;
+    assert_eq!((shape.points[middle], shape.points[0]), (255, 0));
+    let ordered = stub.ordered.take();
+    assert_eq!(ordered.len(), 9);
+    assert!(ordered.iter().all(|count| *count > 10), "{ordered:?}");
+    // Прерванную работу продолжают с диска, но мазок всё равно доезжает до каждого кадра.
+    std::fs::remove_file(Films::of(&fixed.cutout).unwrap().fine.unwrap()).unwrap();
+    let stub = Stub::default();
+    run(&stub, &fixed, MakingOrder::Whole);
+    assert_eq!(stub.count('п') + stub.count('ф'), 0);
+    assert_eq!(stub.ordered.take(), ordered);
 }

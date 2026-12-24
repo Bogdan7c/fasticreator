@@ -33,8 +33,10 @@ pub mod compare;
 /// Какую маску правят и какой контур рисуют.
 pub mod mask_tool;
 /// Проверка по исходникам.
+pub mod object_fix;
 pub mod object_search;
 pub mod originals;
+pub mod outline_pull;
 /// Лёгкие копии: сколько готово и облегчён ли кадр.
 pub mod proxies;
 /// Что готово впрок.

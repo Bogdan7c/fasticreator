@@ -20,6 +20,7 @@ mod hint;
 mod mask_canvas;
 mod mask_figure;
 mod object_canvas;
+mod object_fix_canvas;
 mod originals;
 mod pick_ring;
 mod step_back;

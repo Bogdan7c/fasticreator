@@ -2,7 +2,7 @@
 //!
 //! Недорисованный контур в документ не попадает: до замыкания это не маска, и отмена с
 //! автосохранением не должны его видеть.
-use super::{color_eye::ColorEye, object_search::ObjectSearch};
+use super::{color_eye::ColorEye, object_fix::ObjectFixing, object_search::ObjectSearch};
 use crate::{
     editor::color_pick::PickMode,
     model::{
@@ -154,6 +154,8 @@ pub struct MaskTool {
     pick: Option<ColorPick>,
     /// Предмет под рукой для маски-предмета.
     pub search: ObjectSearch,
+    /// Правка вырезанного предмета руками.
+    pub fixing: ObjectFixing,
     /// Место маски по цвету на кадре не показывать: видно только саму правку.
     hides_place: bool,
     /// Последним трогали плеер или инспектор: Delete относится к открытой маске, а не к клипу.

@@ -1,7 +1,6 @@
 //! Как клип ложится на то, что под ним: режим наложения и маски.
-use super::{Cutout, Effects, VideoEffect};
+use super::{Effects, Takes, VideoEffect};
 use crate::color_range::ColorRange;
-use std::sync::Arc;
 
 /// Как цвет слоя смешивается с цветом под ним.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -84,7 +83,7 @@ pub enum MaskShape {
 /// Вырезанный предмет и то, каким показать его край.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectMask {
-    pub cutout: Arc<Cutout>,
+    pub takes: Takes,
     /// 0.0 — край как увидела сеть, ближе к единице — всё резче.
     pub crispness: f64,
     /// Насколько гасить дрожание края между кадрами, от нуля до единицы.

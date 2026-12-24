@@ -9,17 +9,22 @@
 //! | `film` | Кадры маски на диске; дописываются, пока их уже смотрят |
 //! | `scouts` | Кто смотрит на кадр: трекер и сеть края |
 //! | `walk` | Файл в обе стороны от кадра, где показали предмет |
+//! | `marks` | Что велят мазки правки и как они едут за картинкой |
+//! | `drift`, `moves` | Куда всё сдвинулось между соседними кадрами |
 //! | `making` | Два слоя вместе: чего не хватает, то и считается |
+//! | `seen` | Что маска показывает на одном кадре: с этого начинают правку |
 //! | `scout` | Что лежит под мышью на одном кадре |
 //! | `outline` | Гладкая линия вокруг клеток |
 //! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
 mod drift;
 mod film;
 mod making;
+mod marks;
 mod moves;
 mod outline;
 mod scout;
 mod scouts;
+mod seen;
 #[cfg(test)]
 mod shown_tests;
 #[cfg(test)]
@@ -34,10 +39,15 @@ pub(crate) use moves::{MOST as LONGEST_MOVE, table as moves_table};
 pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};
 pub use outline::{Loops, outline_of};
 pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder};
+pub use seen::{SeenShape, edge_at, is_cut_out, pack_shape, shape_at, unpack_shape};
 pub use tidy::tidied;
 pub use worker::{CutoutMaker, CutoutProgress, make_now, missing};
 
-use crate::{error::Result, fingerprint::Fingerprint, timeline::Cutout};
+use crate::{
+    error::Result,
+    fingerprint::Fingerprint,
+    timeline::{Cutout, Start},
+};
 use std::path::PathBuf;
 
 /// Растёт, когда та же подсказка должна дать другую форму.
@@ -66,7 +76,14 @@ impl Films {
         mark.add(&SHAPE_VERSION.to_le_bytes());
         mark.add(format!("{:?}", cutout.profile).as_bytes());
         mark.add(&cutout.at.ticks().to_le_bytes());
-        mark.add(format!("{:?}", cutout.hint).as_bytes());
+        match &cutout.start {
+            Start::Hint(hint) => mark.add(format!("{hint:?}").as_bytes()),
+            Start::Fixed(fixed) => {
+                mark.add(&fixed.side.to_le_bytes());
+                mark.add(&fixed.shares);
+                mark.add(format!("{:?}", fixed.marks).as_bytes());
+            }
+        }
         mark.add(cutout.follower.as_os_str().as_encoded_bytes());
         let folder = cutout.shelf.folder();
         let rough = folder.join(mark.name());

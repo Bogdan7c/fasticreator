@@ -5,6 +5,7 @@ use super::creative::small_button;
 use super::follow::FollowSubject;
 use super::keys::keyframe_controls;
 use super::network::{NetworkAnswer, network_rows};
+use super::object_fixes::fix_rows;
 use super::object_mask::object_rows;
 use super::rows::{
     Edits, HeaderButton, Home, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, key_slot,
@@ -23,9 +24,9 @@ use crate::model::mask::{
 };
 use crate::model::project::{Clip, Follower, MaskEdit};
 use crate::model::settings::FrameSize;
-use crate::state::mask_tool::MaskTool;
 use crate::state::object_search::CutoutsView;
 use crate::state::track_tool::NetworkView;
+use crate::state::{mask_tool::MaskTool, object_fix::FixTool};
 use crate::ui::notices;
 use crate::widgets::chrome::toggle_switch_with;
 use crate::widgets::chrome::{SliderScale, SliderTrack};
@@ -44,7 +45,7 @@ const SWITCH_INSET: f32 = 6.0;
 const LARGEST_EDGE: f32 = 500.0;
 
 /// Что инспектор просит у инструмента маски.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MaskRequest {
     Open(MaskId),
     Close,
@@ -63,6 +64,15 @@ pub enum MaskRequest {
     Retry(MaskId),
     FetchNetworks,
     StopFetching,
+    /// Взять инструмент правки или положить его.
+    TakeFixTool(Option<FixTool>),
+    /// Ширина кисти в процентах высоты кадра.
+    SetFixBrush(f32),
+    /// Как далеко прилипает край, в тех же процентах.
+    SetEdgeSnapping(f32),
+    /// Показать кадр, который поправляли.
+    GoToFix(MaskId, usize),
+    RemoveFix(MaskId, usize),
     /// Показать на кадре, что попало в маску по цвету, или спрятать.
     ShowPlace(bool),
 }
@@ -211,6 +221,7 @@ fn show_masks(
                     availability,
                     edits,
                 );
+                fix_rows(ui, config, mask, &panel.tool.fixing, availability, edits);
                 if mask.shape() == MaskShape::Color {
                     let is_shown = panel.tool.shows_place();
                     let enabled = Availability::enabled();

@@ -23,6 +23,11 @@ impl EditorApp {
             MaskRequest::Draw { clip, owner } => self.start_mask_drawing(clip, owner),
             MaskRequest::ShowObject { clip, owner } => self.start_showing_object(clip, owner),
             MaskRequest::CutOut => self.cut_out_now(),
+            MaskRequest::TakeFixTool(tool) => self.take_fix_tool(tool),
+            MaskRequest::SetFixBrush(percent) => self.set_fix_brush(percent),
+            MaskRequest::SetEdgeSnapping(percent) => self.set_edge_snapping(percent),
+            MaskRequest::GoToFix(mask, number) => self.go_to_object_fix(mask, number),
+            MaskRequest::RemoveFix(mask, number) => self.remove_object_fix(mask, number),
             MaskRequest::Retry(mask) => self.retry_cutout(mask),
             MaskRequest::FetchNetworks => self.fetch_object_networks(),
             MaskRequest::StopFetching => self.stop_fetching_object_networks(),
@@ -54,6 +59,11 @@ impl EditorApp {
         }
         let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
         if pressed(Key::Escape) {
+            // Сначала кладут инструмент правки, потом закрывают саму маску.
+            if self.state.mask_tool.fixing.tool().is_some() {
+                self.take_fix_tool(None);
+                return;
+            }
             self.state.mask_tool.close();
             return;
         }

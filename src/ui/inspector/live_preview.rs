@@ -47,6 +47,12 @@ pub enum PreviewPlace {
 }
 
 impl LivePreview {
+    /// Показывает ли он настоящие маски документа. Только по такому показу видно, какие из них считать: примерка
+    /// под мышью меняется каждую секунду, а показ без масок ничего о них не говорит.
+    pub const fn keeps_masks(&self) -> bool {
+        matches!(self, Self::Revealed { .. })
+    }
+
     /// Документ, каким он станет после щелчка.
     pub fn applied_to(&self, project: &Project) -> Project {
         let mut project = project.clone();

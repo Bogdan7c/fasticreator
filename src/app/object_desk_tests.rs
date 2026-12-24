@@ -18,13 +18,13 @@ use crate::{
 };
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
 use egui_kittest::kittest::{By, Queryable as _};
-use media_engine::cutouts::MakingOrder;
+use media_engine::{cutouts::MakingOrder, timeline::Start};
 use model_store::Presence;
 
 const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
 
 /// Видеоклип выделен, сети на диске, под любой точкой — вещь и её часть.
-fn ready() -> (Window, ClipId) {
+pub(in crate::app) fn ready() -> (Window, ClipId) {
     let (mut window, clip) = opened();
     for model in MODELS {
         window.app().fake_models.put(model, Presence::Ready);
@@ -36,19 +36,19 @@ fn ready() -> (Window, ClipId) {
     (window, clip)
 }
 
-fn wait(window: &mut Window) {
+pub(in crate::app) fn wait(window: &mut Window) {
     // Плеер должен постоять на кадре, иначе разглядывать его рано.
     for _ in 0..40 {
         window.harness.step();
     }
 }
 
-fn is_shown(window: &Window, text: &str) -> bool {
+pub(in crate::app) fn is_shown(window: &Window, text: &str) -> bool {
     let text = By::new().label_contains(text);
     window.harness.query(text).is_some()
 }
 
-fn start_picking(window: &mut Window) {
+pub(in crate::app) fn start_picking(window: &mut Window) {
     window.click("Add mask");
     // Такое же слово есть у стабилизации: нужна строка меню, она рядом с прямоугольником.
     let neighbour = window.harness.get_by_label("Rectangle").rect().center();
@@ -61,7 +61,7 @@ fn start_picking(window: &mut Window) {
     window.settle();
 }
 
-fn middle(window: &Window) -> Pos2 {
+pub(in crate::app) fn middle(window: &Window) -> Pos2 {
     window
         .harness
         .get_by_label("Mask on the frame")
@@ -69,12 +69,12 @@ fn middle(window: &Window) -> Pos2 {
         .center()
 }
 
-fn hover(window: &mut Window, at: Pos2) {
+pub(in crate::app) fn hover(window: &mut Window, at: Pos2) {
     window.harness.event(Event::PointerMoved(at));
     wait(window);
 }
 
-fn press(window: &mut Window, pos: Pos2, pressed: bool, modifiers: Modifiers) {
+pub(in crate::app) fn press(window: &mut Window, pos: Pos2, pressed: bool, modifiers: Modifiers) {
     window.harness.event(Event::PointerButton {
         pos,
         button: PRIMARY,
@@ -84,7 +84,7 @@ fn press(window: &mut Window, pos: Pos2, pressed: bool, modifiers: Modifiers) {
     window.harness.step();
 }
 
-fn click(window: &mut Window, at: Pos2, modifiers: Modifiers) {
+pub(in crate::app) fn click(window: &mut Window, at: Pos2, modifiers: Modifiers) {
     window.harness.event(Event::ModifiersChanged(modifiers));
     window.harness.event(Event::PointerMoved(at));
     window.harness.step();
@@ -96,7 +96,7 @@ fn click(window: &mut Window, at: Pos2, modifiers: Modifiers) {
     wait(window);
 }
 
-fn objects(window: &Window, clip: ClipId) -> Vec<MaskObject> {
+pub(in crate::app) fn objects(window: &Window, clip: ClipId) -> Vec<MaskObject> {
     let document = window.harness.state().controller.document();
     let masks = document.clip(clip).unwrap().masks().masks().iter();
     masks.filter_map(|mask| mask.object().cloned()).collect()
@@ -253,7 +253,7 @@ fn another_edge_asks_for_another_mask_of_the_same_object() {
     window.settle();
     assert_eq!(objects(&window, clip)[0].edge, ObjectEdge::Hair);
     let after = window.app().fake_cutouts.state().wanted[0].cutout.clone();
-    assert_eq!((&after.hint, after.at), (&before.hint, before.at));
+    assert_eq!((&after.start, after.at), (&before.start, before.at));
     assert_ne!(after.edge, before.edge);
     window.app().fake_cutouts.state().progress = Some(CutoutProgress::Failed(
         media_engine::error::EngineError::NothingToTrack,
@@ -472,7 +472,10 @@ fn the_mask_in_hand_goes_first() {
     let first = |window: &mut Window| {
         let wanted = window.app().fake_cutouts.state().wanted.clone();
         assert_eq!(wanted.len(), 2);
-        wanted[0].cutout.hint
+        let Start::Hint(hint) = wanted[0].cutout.start else {
+            panic!("это не показ предмета");
+        };
+        hint
     };
     assert_eq!(Some(first(&mut window)), hint_of(&known[1]));
     let mask = window.app().document().clip(clip).unwrap().masks().masks()[0].id();

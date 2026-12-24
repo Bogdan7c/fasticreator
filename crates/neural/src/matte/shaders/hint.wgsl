@@ -2,7 +2,9 @@
 // Ответ — по шестнадцать клеток в числе.
 @group(0) @binding(0) var<storage, read> rough: array<f32>;
 @group(0) @binding(1) var<storage, read> distances: array<f32>;
-@group(0) @binding(2) var<storage, read_write> cells: array<u32>;
+// Что велел человек, теми же парами разрядов: ноль — ничего, иначе ответ для клетки уже готов.
+@group(0) @binding(2) var<storage, read> orders: array<u32>;
+@group(0) @binding(3) var<storage, read_write> cells: array<u32>;
 
 struct Params {
     // Половина ширины полосы в клетках: по горизонтали и по вертикали.
@@ -24,6 +26,8 @@ const THINNEST = 1.5;
 const OPEN = 1u;
 const OBJECT = 2u;
 const NOTHING = 0u;
+// Приказ «здесь фон»: ноль занят под «приказа нет».
+const GROUND_ORDER = 3u;
 
 // Самое большое расстояние до края по соседству: половина толщины той части предмета, где стоит клетка.
 fn thickness(at: vec2i) -> f32 {
@@ -41,6 +45,9 @@ fn thickness(at: vec2i) -> f32 {
 }
 
 fn state(place: u32) -> u32 {
+    let order = orders[place / 16u] >> (place % 16u * 2u) & 3u;
+    if order == GROUND_ORDER { return NOTHING; }
+    if order != 0u { return order; }
     let share = rough[place];
     let far = distances[place];
     // Сомнения снаружи не считаются: трекер на каплю сомневается в любой траве рядом с котом.

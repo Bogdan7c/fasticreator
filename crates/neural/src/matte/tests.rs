@@ -1,5 +1,5 @@
 //! Сеть на видеокарте против исходной программы.
-use super::{Band, FILES, Inside, MatteModel, Retoucher, WIDEST_REACH};
+use super::{Band, FILES, Inside, MatteModel, Order, Retoucher, WIDEST_REACH};
 use crate::{
     engine::{Neural, Urgency},
     session::{Input, Session},
@@ -158,6 +158,17 @@ fn retouched_by(
     band: Band,
     share: impl Fn(u32, u32) -> u8,
 ) -> Vec<u8> {
+    ordered(gpu, retoucher, band, share, |_, _| None)
+}
+
+/// То же, но о некоторых клетках уже сказал своё слово человек.
+fn ordered(
+    gpu: &Gpu,
+    retoucher: &Retoucher,
+    band: Band,
+    share: impl Fn(u32, u32) -> u8,
+    order: impl Fn(u32, u32) -> Option<Order>,
+) -> Vec<u8> {
     let places = 0..FRAME.width * FRAME.height;
     let pixels: Vec<u8> = places
         .flat_map(|place| [place as u8, (place / 158 * 2) as u8, 90, 255])
@@ -169,7 +180,10 @@ fn retouched_by(
     let rough: Vec<u8> = (0..CELLS * CELLS)
         .map(|place| share(place % CELLS, place / CELLS))
         .collect();
-    let ticket = retoucher.retouch(Urgency::Interactive, &picture, &rough, band);
+    let orders: Vec<Order> = (0..CELLS * CELLS)
+        .map(|place| order(place % CELLS, place / CELLS).unwrap_or_default())
+        .collect();
+    let ticket = retoucher.retouch(Urgency::Interactive, &picture, &rough, &orders, band);
     let matte = ticket.unwrap().wait(WAIT).unwrap().unwrap();
     assert_eq!(matte.size, FRAME);
     assert_eq!(matte.points.len(), (FRAME.width * FRAME.height) as usize);
@@ -207,6 +221,49 @@ fn a_whole_frame_gets_a_soft_edge_only_where_the_rough_shape_ends() {
     assert!(empty.iter().all(|share| *share == 0));
     let full = retouched(&gpu, &retoucher, band, |_, _| true);
     assert!(full.iter().all(|share| *share == 255));
+}
+
+/// Слово человека сильнее и трекера, и взгляда издалека.
+#[test]
+fn orders_are_obeyed_and_change_nothing_around() {
+    let gpu = device();
+    let folder = Folder::new("orders");
+    let neural = Neural::start(gpu.clone(), || {}).unwrap();
+    let retoucher = Retoucher::open(gpu.clone(), neural, folder.0.clone(), FRAME, CELLS).unwrap();
+    let band = Band {
+        reach: 0.05,
+        inside: Inside::Solid,
+    };
+    let half = |column: u32, _| if column < CELLS / 2 { 255 } else { 0 };
+    let order = |column: u32, row: u32| match (column, row) {
+        (4..12, 8..16) => Some(Order::Ground),
+        (50..58, 8..16) => Some(Order::Object),
+        (50..58, 40..48) => Some(Order::Look),
+        _ => None,
+    };
+    let plain = retouched_by(&gpu, &retoucher, band, half);
+    let points = ordered(&gpu, &retoucher, band, half, order);
+    let place = |column: u32, row: u32| {
+        let [x, y] = [column * FRAME.width, row * FRAME.height].map(|side| side / CELLS + 1);
+        (y * FRAME.width + x) as usize
+    };
+    assert_eq!([points[place(8, 12)], points[place(54, 12)]], [0, 255]);
+    assert_eq!(plain[place(54, 44)], 0);
+    assert!(points[place(54, 44)] > 0, "сюда посмотрела сеть");
+    assert_eq!([points[place(4, 40)], points[place(60, 56)]], [255, 0]);
+    // Список не той длины — ошибка, а не случайные приказы.
+    let picture = gpu
+        .upload_texture(
+            Purpose::Source,
+            FRAME,
+            Format::Rgba8,
+            &vec![0; (FRAME.width * FRAME.height * 4) as usize],
+            FRAME.width as usize * 4,
+        )
+        .unwrap();
+    let rough = vec![0; (CELLS * CELLS) as usize];
+    let ticket = retoucher.retouch(Urgency::Interactive, &picture, &rough, &[Order::Look], band);
+    assert!(ticket.unwrap().wait(WAIT).unwrap().is_err());
 }
 
 /// Нелепая ширина полосы не превращается в работу, которой видеокарта не выдержит.

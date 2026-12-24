@@ -8,6 +8,8 @@ use color::Profile;
 use neural::{follow::Hint, matte::Band};
 use std::{
     collections::HashSet,
+    fmt,
+    hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -37,6 +39,73 @@ pub struct EdgeCare {
     pub detail: u32,
 }
 
+/// С чего начинается предмет на своём кадре.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Start {
+    /// Человек показал его точкой или рамкой.
+    Hint(Hint),
+    /// Человек поправил то, что вышло.
+    Fixed(Arc<FixedShape>),
+}
+
+/// Форма, которую видел человек, и что он с ней сделал.
+#[derive(Clone, PartialEq)]
+pub struct FixedShape {
+    /// Клеток в стороне формы. Она накрывает весь кадр, какими бы ни были его стороны.
+    pub side: u32,
+    /// Доля предмета в каждой клетке, строка за строкой: 128 и больше — предмет.
+    pub shares: Vec<u8>,
+    pub marks: Vec<Mark>,
+}
+
+impl fmt::Debug for FixedShape {
+    /// Вместо десятков тысяч чисел формы — её отпечаток: по записи отличают одну маску от другой.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut hasher = DefaultHasher::new();
+        self.shares.hash(&mut hasher);
+        formatter
+            .debug_struct("FixedShape")
+            .field("side", &self.side)
+            .field("shares", &hasher.finish())
+            .field("marks", &self.marks)
+            .finish()
+    }
+}
+
+/// Мазок. Места — в долях сторон кадра.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub does: Does,
+    pub figure: Figure,
+    pub points: Vec<[f32; 2]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    Add,
+    Remove,
+    /// Здесь тонкие волосы или ветки: пусть сеть посмотрит внимательно.
+    Look,
+}
+
+/// Чем проведён мазок. Все длины — в долях высоты кадра.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Figure {
+    /// Кисть: `reach` — половина её ширины.
+    Stroke { reach: f32 },
+    /// Всё внутри кольца: так запоминается край, который потянули мышью.
+    Area { line: Line },
+}
+
+/// Насколько край вправе отойти от проведённой линии.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Line {
+    /// Найдёт настоящий край не дальше `reach` от неё.
+    Snaps { reach: f32 },
+    /// Встанет ровно на неё.
+    Exact,
+}
+
 /// Предмет, который вырезают из файла. Маска живёт во времени файла, поэтому монтаж её не портит: половинки
 /// разрезанного клипа пользуются одной.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,12 +115,78 @@ pub struct Cutout {
     pub profile: Option<Profile>,
     /// Кадр файла, на котором показали предмет, и как показали.
     pub at: MediaTime,
-    pub hint: Hint,
+    pub start: Start,
     /// Папка сети, которая держит предмет.
     pub follower: PathBuf,
     /// `None` — край остаётся грубым.
     pub edge: Option<EdgeCare>,
     pub shelf: CutoutShelf,
+}
+
+/// Один и тот же предмет, показанный на разных кадрах: сначала человек его выбрал, потом местами поправил. Каждый показ
+/// ведут в обе стороны до соседних, а между двумя форма плавно переходит от одного к другому. Поэтому правка не
+/// трогает ничего за соседними показами. Копия дешёвая.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Takes(Arc<[Arc<Cutout>]>);
+
+impl Takes {
+    /// `None` — показов нет.
+    pub fn new(mut takes: Vec<Arc<Cutout>>) -> Option<Self> {
+        takes.sort_by_key(|take| take.at);
+        (!takes.is_empty()).then(|| Self(takes.into()))
+    }
+
+    pub fn all(&self) -> &[Arc<Cutout>] {
+        &self.0
+    }
+
+    /// Показ, который в этот момент файла виден лучше всех.
+    pub fn main_at(&self, moment: MediaTime) -> Option<&Arc<Cutout>> {
+        let mut takes = self.at(moment);
+        let first = takes.next()?;
+        let main = takes.fold(
+            first,
+            |main, other| if other.1 > main.1 { other } else { main },
+        );
+        Some(main.0)
+    }
+
+    /// Какие показы видны в этот момент файла и с какой долей. Их один или два, вместе — единица.
+    pub(crate) fn at(&self, moment: MediaTime) -> impl Iterator<Item = (&Arc<Cutout>, f32)> {
+        let after = self.0.partition_point(|take| take.at <= moment);
+        let (before, after) = (after.checked_sub(1), after);
+        let (first, second) = match (before.map(|place| &self.0[place]), self.0.get(after)) {
+            (Some(before), Some(after)) => {
+                let whole = after.at.saturating_sub(before.at).ticks() as f64;
+                let share = moment.saturating_sub(before.at).ticks() as f64 / whole;
+                (
+                    Some((before, 1.0 - share as f32)),
+                    Some((after, share as f32)),
+                )
+            }
+            (before, after) => (before.or(after).map(|only| (only, 1.0)), None),
+        };
+        first
+            .into_iter()
+            .chain(second)
+            .filter(|(_, share)| *share > 0.0)
+    }
+
+    /// Какая часть отрезка файла нужна от каждого показа. `spare` — запас за соседний показ.
+    fn parts(
+        &self,
+        span: MediaRange,
+        spare: MediaTime,
+    ) -> impl Iterator<Item = (Arc<Cutout>, MediaRange)> {
+        let limit = |place: Option<usize>| place.and_then(|place| self.0.get(place));
+        self.0.iter().enumerate().filter_map(move |(place, take)| {
+            let start = limit(place.checked_sub(1)).map(|it| it.at.saturating_sub(spare));
+            let end = limit(Some(place + 1)).map(|it| it.at.saturating_add(spare));
+            let start = start.map_or(span.start, |start| start.max(span.start));
+            let end = end.map_or(span.end, |end| end.min(span.end));
+            (start < end).then(|| (take.clone(), MediaRange::new(start, end)))
+        })
+    }
 }
 
 /// Какая часть маски нужна монтажу.
@@ -89,10 +224,13 @@ impl Timeline {
                     continue;
                 }
                 let span = self.span_of(track, clip, segment);
-                for cutout in cutouts_of(clip) {
-                    let need = CutoutNeed { cutout, span };
-                    if !needs.contains(&need) {
-                        needs.push(need);
+                let spare = self.frame_rate.frame_start(SPARE_FRAMES);
+                for takes in cutouts_of(clip) {
+                    for (cutout, span) in takes.parts(span, spare) {
+                        let need = CutoutNeed { cutout, span };
+                        if !needs.contains(&need) {
+                            needs.push(need);
+                        }
                     }
                 }
             }
@@ -128,14 +266,14 @@ impl Timeline {
 }
 
 /// Предметы, которые вырезаны в клипе и в его эффектах. Набор масок от времени не зависит.
-pub(crate) fn cutouts_of(clip: &VisualClip) -> Vec<Arc<Cutout>> {
-    let mut cutouts: Vec<Arc<Cutout>> = Vec::new();
+pub(crate) fn cutouts_of(clip: &VisualClip) -> Vec<Takes> {
+    let mut cutouts: Vec<Takes> = Vec::new();
     let mut take = |masks: &[Mask]| {
         for mask in masks {
             if let MaskShape::Object(object) = &mask.shape
-                && !cutouts.contains(&object.cutout)
+                && !cutouts.contains(&object.takes)
             {
-                cutouts.push(object.cutout.clone());
+                cutouts.push(object.takes.clone());
             }
         }
     };

@@ -441,7 +441,7 @@ impl PlaybackBridge {
         self.voices.want(timeline.voices_to_clean(self.position));
         self.veils.want(timeline.veils_to_make());
         // Показ без масок — на минуту: из-за него начатое бросать незачем.
-        if preview.is_none() {
+        if preview.is_none_or(LivePreview::keeps_masks) {
             self.cutouts.need(timeline.cutouts_to_make());
         }
         let views = looks.into_iter().filter_map(|wanted| {

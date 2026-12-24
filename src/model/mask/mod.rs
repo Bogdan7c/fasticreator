@@ -19,7 +19,10 @@ mod plane;
 mod stack;
 
 pub use contour::{Contour, ContourPoint, MaskVector};
-pub use object::{ClueSide, MaskObject, ObjectClue, ObjectEdge};
+pub use object::{
+    ClueSide, FixAction, FixFigure, FixStroke, MaskObject, ObjectClue, ObjectEdge, ObjectFix,
+    SeenCells,
+};
 pub use parameter::{MaskParameter, MaskUnit, MaskValues, WHOLE_CIRCLE};
 pub use plane::MaskPlane;
 pub use stack::MaskStack;

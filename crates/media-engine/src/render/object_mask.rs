@@ -5,7 +5,7 @@ use super::{
     geometry::{self, MaskSpace},
     mask::MASK_FORMAT,
     object_film::Known,
-    passes::{MaskRequest, Passes, Shader},
+    passes::{Inputs, MaskRequest, Passes, Shader},
     steady,
 };
 use crate::{
@@ -13,9 +13,9 @@ use crate::{
     error::Result,
     steady::Steadied,
     time::MediaTime,
-    timeline::{Cutout, Mask, MaskOperation, MaskShape, ObjectMask, PixelSize, VisualClip},
+    timeline::{Cutout, Mask, MaskOperation, MaskShape, ObjectMask, PixelSize, Takes, VisualClip},
 };
-use gpu::{Graph, Image};
+use gpu::{Graph, Image, Size};
 use std::sync::Arc;
 
 /// Самая высокая чёткость: при единице переход стал бы бесконечно крутым.
@@ -35,7 +35,7 @@ pub(super) struct Objects {
 }
 
 struct Ready {
-    cutout: Arc<Cutout>,
+    takes: Takes,
     /// С какой силой успокоен край: у двух масок одного предмета она бывает разная.
     quiet: f64,
     image: Image,
@@ -45,7 +45,7 @@ impl Objects {
     fn find(&self, object: &ObjectMask) -> Option<Image> {
         let mut ready = self.ready.iter();
         ready
-            .find(|ready| ready.quiet == object.quiet && is_same(&ready.cutout, &object.cutout))
+            .find(|ready| ready.quiet == object.quiet && ready.takes == object.takes)
             .map(|ready| ready.image)
     }
 
@@ -185,10 +185,7 @@ impl ObjectCache {
             if objects.find(object).is_some() {
                 continue;
             }
-            let Some(known) = self.known(&object.cutout)? else {
-                continue;
-            };
-            let Some(mut image) = known.picture(passes, graph, moments, object.quiet)? else {
+            let Some(mut image) = self.picture(passes, graph, object, moments)? else {
                 continue;
             };
             if let Some(frame) = steadied.and_then(|steadied| steadied.frame_at(main)) {
@@ -201,12 +198,48 @@ impl ObjectCache {
                 image = steady::lay(passes, graph, image, &still, size)?;
             }
             objects.ready.push(Ready {
-                cutout: object.cutout.clone(),
+                takes: object.takes.clone(),
                 quiet: object.quiet,
                 image,
             });
         }
         Ok(objects)
+    }
+
+    /// Маска показанной картинки. На замедлении в ней бывает несколько кадров файла, а между двумя правками — ещё и
+    /// два показа одного предмета. `None` — предмет здесь ещё не вырезан.
+    fn picture(
+        &mut self,
+        passes: &mut Passes,
+        graph: &mut Graph,
+        object: &ObjectMask,
+        moments: &Moments,
+    ) -> Result<Option<Image>> {
+        let mut mixed: Option<(Image, Size)> = None;
+        // Доля всего, что уже смешано.
+        let mut whole = 0.0;
+        for (moment, share) in own_shares(moments) {
+            for (cutout, part) in object.takes.at(moment) {
+                let Some(known) = self.known(cutout)? else {
+                    continue;
+                };
+                // Пока один из двух показов считается, виден другой.
+                let Some((next, size)) = known.picture(passes, graph, moment, object.quiet)? else {
+                    continue;
+                };
+                whole += share * part;
+                let before = mixed.filter(|(_, before)| *before == size);
+                mixed = Some(match before {
+                    Some((before, _)) => {
+                        let part = share * part / whole.max(f32::EPSILON);
+                        (mix(passes, graph, [before, next], part, size)?, size)
+                    }
+                    // Форма и край разного размера не смешиваются: остаётся то, что позже.
+                    None => (next, size),
+                });
+            }
+        }
+        Ok(mixed.map(|(image, _)| image))
     }
 
     /// `None` — исходника нет, и вырезать не из чего.
@@ -229,6 +262,43 @@ impl ObjectCache {
         known.begin(self.frame);
         Ok(Some(known))
     }
+}
+
+fn mix(
+    passes: &mut Passes,
+    graph: &mut Graph,
+    images: [Image; 2],
+    share: f32,
+    size: Size,
+) -> Result<Image> {
+    let target = graph.canvas(size, MASK_FORMAT);
+    let request = Inputs {
+        label: "Mixed masks",
+        shader: Shader::MixedMasks,
+        target,
+        images: images.to_vec(),
+        parameters: bytemuck::bytes_of(&share),
+    };
+    passes.add_inputs(graph, request)?;
+    Ok(target)
+}
+
+/// Доля каждого кадра во всей картинке; вместе они дают единицу. В [`Moments`] доля — в смеси всех кадров до него.
+fn own_shares(moments: &Moments) -> Vec<(MediaTime, f32)> {
+    let mut rest = 1.0;
+    let mut shares: Vec<_> = moments
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(number, (moment, share))| {
+            // Первому кадру смешиваться было не с чем.
+            let own = if number == 0 { rest } else { rest * share };
+            rest -= own;
+            (*moment, own)
+        })
+        .collect();
+    shares.reverse();
+    shares
 }
 
 /// Кадр с самой большой долей. Доли записаны по цепочке: каждая — в смеси всех кадров до неё.

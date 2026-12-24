@@ -710,7 +710,8 @@ fn effect_layers_survive_round_trip() {
 fn a_cut_out_object_survives_round_trip() {
     use crate::model::{
         mask::{
-            ClueSide, MaskObject, MaskOwner, MaskParameter, MaskTemplate, ObjectClue, ObjectEdge,
+            ClueSide, FixAction, FixFigure, FixStroke, MaskObject, MaskOwner, MaskParameter,
+            MaskTemplate, ObjectClue, ObjectEdge, SeenCells,
         },
         project::MaskEdit,
     };
@@ -721,6 +722,7 @@ fn a_cut_out_object_survives_round_trip() {
         clues: vec![clue(0.4, ClueSide::Object), clue(0.7, ClueSide::Extra)],
         reading: Some(2),
         edge: ObjectEdge::Hair,
+        fixes: Vec::new(),
     };
     let mut project = fixture_project(FixtureId::Demo);
     let clips = project.tracks().iter().flat_map(|track| track.clips());
@@ -755,10 +757,27 @@ fn a_cut_out_object_survives_round_trip() {
     };
     assert!(project.edit_clip_mask(clip, add(nameless)).is_err());
     let mask = project.clip(clip).unwrap().masks().masks()[0].id();
-    let sharper = MaskObject {
+    let mut sharper = MaskObject {
         edge: ObjectEdge::Hard,
         ..object
     };
+    let shape = SeenCells::new(4, (0..16).collect()).unwrap();
+    let frame = TimeRange::new(Time::from_ticks(70_000_000), Time::from_ticks(71_000_000)).unwrap();
+    let strokes = [
+        (FixAction::Add, FixFigure::Brush { reach: 0.04 }),
+        (FixAction::Hair, FixFigure::Brush { reach: 0.1 }),
+        (FixAction::Remove, FixFigure::Pulled { snap: 0.02 }),
+        (FixAction::Add, FixFigure::Pulled { snap: 0.0 }),
+    ];
+    for (action, figure) in strokes {
+        let points = vec![[0.25, 0.5], [0.5, 0.75], [0.75, 0.5]];
+        let stroke = FixStroke {
+            action,
+            figure,
+            points,
+        };
+        sharper.add_stroke(frame, shape.clone(), stroke);
+    }
     let edit = MaskEdit::Object {
         mask,
         object: sharper.clone(),

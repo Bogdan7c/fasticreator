@@ -1,6 +1,9 @@
 //! Куда между соседними кадрами сдвинулось то, что видно у края предмета. По этим сдвигам показ сравнивает маски
 //! соседних кадров и убирает дрожание.
-use super::{film::Cover, moves::Moves};
+use super::{
+    film::Cover,
+    moves::{Moves, calm_node},
+};
 use crate::error::Result;
 use gpu::{
     Buffer, ComputePipeline, ComputeSpec, Dispatch, Gpu, Purpose, Recorder, Size, Slice, Texture,
@@ -35,6 +38,48 @@ pub(super) struct Drift {
     shifts: Buffer,
     /// Сколько кадров показали.
     count: usize,
+    /// Сдвиги между двумя последними, если их уже измерили.
+    way: Option<Way>,
+}
+
+/// Куда ушла картинка между двумя последними кадрами. Сдвиги — в точках кадра.
+pub(super) struct Way {
+    pub(super) size: Size,
+    pub(super) nodes: Size,
+    /// Из прошлого кадра в новый.
+    pub(super) there: Vec<[f32; 2]>,
+    /// Из нового в прошлый.
+    pub(super) back: Vec<[f32; 2]>,
+}
+
+impl Way {
+    /// Куда ушла точка прошлого кадра и на сколько не сошёлся обратный путь.
+    pub(super) fn step(&self, at: [f32; 2]) -> ([f32; 2], f32) {
+        let there = self.around(&self.there, at);
+        let back = self.around(&self.back, [at[0] + there[0], at[1] + there[1]]);
+        (there, (there[0] + back[0]).hypot(there[1] + back[1]))
+    }
+
+    /// Сдвиг между узлами. Одинокий промах узла соседи поправляют.
+    fn around(&self, shifts: &[[f32; 2]], at: [f32; 2]) -> [f32; 2] {
+        let place = at.map(|at| at / CELL as f32 - 0.5);
+        let first = place.map(f32::floor);
+        let mut sum = [0.0; 2];
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let step = [x as f32, y as f32];
+            let weight: f32 = [0, 1]
+                .map(|axis| {
+                    let share = place[axis] - first[axis];
+                    step[axis] * share + (1.0 - step[axis]) * (1.0 - share)
+                })
+                .iter()
+                .product();
+            let node = [first[0] as i32 + x, first[1] as i32 + y];
+            let own = calm_node(self.nodes, shifts, node);
+            sum = [0, 1].map(|axis| sum[axis] + own[axis] * weight);
+        }
+        sum
+    }
 }
 
 impl Drift {
@@ -68,6 +113,7 @@ impl Drift {
             seen: [luma()?, luma()?],
             shifts: gpu.create_storage(Purpose::Table, nodes * 8)?,
             count: 0,
+            way: None,
             gpu,
         })
     }
@@ -75,6 +121,7 @@ impl Drift {
     /// Показывает следующий кадр прохода. Помнится он и тот, что был перед ним.
     pub(super) fn see(&mut self, picture: &Texture) -> Result<()> {
         self.count += 1;
+        self.way = None;
         let mut recorder = self.gpu.recorder()?;
         let base = [self.size.width, self.size.height];
         let newest = &self.seen[self.count % 2];
@@ -98,14 +145,31 @@ impl Drift {
         Ok(())
     }
 
-    /// Сдвиги между двумя последними кадрами там, где у их масок есть край. `is_later` — новый кадр стоит в файле
-    /// позже прошлого. `None` — кадр пока один.
-    pub(super) fn pair(&self, last: Seen<'_>, order: Order) -> Result<Option<Pair>> {
+    /// Сдвиги между двумя последними кадрами повсюду. `None` — кадр пока один.
+    pub(super) fn way(&mut self) -> Result<Option<&Way>> {
         if self.count < 2 {
             return Ok(None);
         }
-        let from_new = self.moves(self.count, &last)?;
-        let from_old = self.moves(self.count + 1, &last)?;
+        if self.way.is_none() {
+            self.way = Some(Way {
+                size: self.size,
+                nodes: nodes(self.size, FINEST),
+                there: self.shifts(self.count + 1)?,
+                back: self.shifts(self.count)?,
+            });
+        }
+        Ok(self.way.as_ref())
+    }
+
+    /// Те же сдвиги там, где у масок этих кадров есть край. `order` — где в файле новый кадр относительно прошлого.
+    pub(super) fn pair(&mut self, last: Seen<'_>, order: Order) -> Result<Option<Pair>> {
+        let Some(way) = self.way()? else {
+            return Ok(None);
+        };
+        let moves = |shifts: &[[f32; 2]]| {
+            Moves::near_edge(way.nodes, shifts, way.size.width, [last.old, last.new])
+        };
+        let (from_old, from_new) = (moves(&way.there), moves(&way.back));
         Ok(Some(match order {
             Order::Later => Pair {
                 forth: from_old,
@@ -119,28 +183,22 @@ impl Drift {
     }
 
     /// Ищет точки кадра с номером `now` в другом из двух последних.
-    fn moves(&self, now: usize, last: &Seen<'_>) -> Result<Moves> {
+    fn shifts(&self, now: usize) -> Result<Vec<[f32; 2]>> {
         let mut recorder = self.gpu.recorder()?;
         let (own, other) = (&self.seen[now % 2], &self.seen[(now + 1) % 2]);
         for number in (FINEST..=COARSEST).rev() {
             self.seek(&mut recorder, [own, other], number)?;
         }
-        let nodes = nodes(self.size, FINEST);
         // Самая крупная картинка лежит первой.
         let found = Slice {
             buffer: &self.shifts,
             offset: 0,
         };
-        let download = recorder.download(found, area(nodes) * 8)?;
+        let bytes = area(nodes(self.size, FINEST)) * 8;
+        let download = recorder.download(found, bytes)?;
         let submission = recorder.submit()?;
         let bytes = download.read(&self.gpu, submission, PATIENCE)?;
-        let shifts: &[[f32; 2]] = bytemuck::cast_slice(bytes);
-        Ok(Moves::near_edge(
-            nodes,
-            shifts,
-            self.size.width,
-            [last.old, last.new],
-        ))
+        Ok(bytemuck::cast_slice(bytes).to_vec())
     }
 
     fn seek(&self, recorder: &mut Recorder, [own, other]: [&Buffer; 2], number: u32) -> Result<()> {

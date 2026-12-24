@@ -40,7 +40,7 @@ fn cutout(shelf: &Shelf, source: PathBuf) -> Arc<Cutout> {
         source,
         profile: None,
         at: MediaTime::ZERO,
-        hint: Hint::point([0.5, 0.5]),
+        start: Start::Hint(Hint::point([0.5, 0.5])),
         follower: "трекер".into(),
         edge: Some(EdgeCare {
             model: "край".into(),
@@ -88,7 +88,7 @@ fn still(cutout: &Cutout, cover: &Cover) {
 fn object(cutout: &Arc<Cutout>) -> Mask {
     Mask {
         shape: MaskShape::Object(ObjectMask {
-            cutout: cutout.clone(),
+            takes: Takes::new(vec![cutout.clone()]).unwrap(),
             crispness: 0.0,
             quiet: 0.0,
             clean: 0.0,
@@ -411,7 +411,8 @@ fn the_montage_names_every_object_once_and_with_its_part_of_the_file() {
 /// точка предмета в долях кадра — `FASTICUT_CUTOUT_POINT` («0.5,0.4»), её момент и длина отрезка в секундах —
 /// `FASTICUT_CUTOUT_AT` и `FASTICUT_CUTOUT_LENGTH`, прочтение (1–3, иначе решает сеть) —
 /// `FASTICUT_CUTOUT_READING`, ширина полосы — `FASTICUT_CUTOUT_BAND`, просветы внутри — `FASTICUT_CUTOUT_GAPS`, сколько кадров сохранить — `FASTICUT_CUTOUT_FRAMES`, папки моделей —
-/// `FASTICUT_FOLLOW_MODEL` и `FASTICUT_MATTE`. Кадры на белом (как есть и с чистым спокойным краем) и сами маски ложатся в `FASTICUT_CUTOUT_OUT`.
+/// `FASTICUT_FOLLOW_MODEL` и `FASTICUT_MATTE`. Мазки «убрать» на кадре предмета — `FASTICUT_CUTOUT_FIX`: полуширина и
+/// точки, мазки через точку с запятой («0.03 0.2,0.5 0.3,0.6; …»). Кадры на белом (как есть и с чистым спокойным краем) и сами маски ложатся в `FASTICUT_CUTOUT_OUT`.
 #[test]
 #[ignore = "нужны скачанные модели и ролик"]
 fn a_real_object_is_cut_out_of_real_footage() {
@@ -429,11 +430,11 @@ fn a_real_object_is_cut_out_of_real_footage() {
     let out = PathBuf::from(word("CUTOUT_OUT"));
     let shelf = Shelf::new("real");
     let (at, length) = (number("CUTOUT_AT"), number("CUTOUT_LENGTH"));
-    let cutout = Arc::new(Cutout {
+    let mut cutout = Arc::new(Cutout {
         source: word("CUTOUT_FILE").into(),
         profile: None,
         at: seconds(at),
-        hint,
+        start: Start::Hint(hint),
         follower: word("FOLLOW_MODEL").into(),
         edge: Some(EdgeCare {
             model: word("MATTE").into(),
@@ -458,6 +459,35 @@ fn a_real_object_is_cut_out_of_real_footage() {
     let clock = std::time::Instant::now();
     let never = AtomicBool::new(false);
     super::make_now(&gpu(), &neural, &[need], &never, &|_| {}).unwrap();
+    if let Ok(strokes) = std::env::var("FASTICUT_CUTOUT_FIX") {
+        let film = super::OpenFilm::open(&Films::of(&cutout).unwrap().rough).unwrap();
+        let seen = film.cover_at(cutout.at).unwrap();
+        let mark = |stroke: &str| {
+            let mut words = stroke.split_whitespace();
+            let reach = words.next().unwrap().parse().unwrap();
+            let point = |word: &str| {
+                let (x, y) = word.split_once(',').unwrap();
+                [x.parse().unwrap(), y.parse().unwrap()]
+            };
+            Mark {
+                does: Does::Remove,
+                figure: Figure::Stroke { reach },
+                points: words.map(point).collect(),
+            }
+        };
+        let fixed = FixedShape {
+            side: seen.width,
+            shares: seen.points,
+            marks: strokes.split(';').map(mark).collect(),
+        };
+        cutout = Arc::new(Cutout {
+            start: Start::Fixed(Arc::new(fixed)),
+            ..Cutout::clone(&cutout)
+        });
+        let cutout = cutout.clone();
+        let need = CutoutNeed { cutout, span };
+        super::make_now(&gpu(), &neural, &[need], &never, &|_| {}).unwrap();
+    }
     let films = Films::of(&cutout).unwrap();
     let open = super::OpenFilm::open(films.fine.as_deref().unwrap()).unwrap();
     println!(
@@ -694,4 +724,64 @@ fn the_color_of_the_ground_leaves_the_clip_before_its_effects() {
     let [dirty, clean] = [0.0, 1.0].map(|strength| draw(strength).at(0.54, 0.25));
     assert!(dirty[1] > 90 && dirty[0] < 20, "{dirty:?}");
     assert!(clean[1] < dirty[1] && clean[0] > dirty[0] + 40, "{clean:?}");
+}
+
+/// Между двумя правками форма плавно переходит от одной к другой, а за ними каждая видна сама.
+#[test]
+fn the_shape_flows_from_one_fix_to_the_next() {
+    let shelf = Shelf::new("takes");
+    let white = media(
+        "white-10.mp4",
+        "-f lavfi -i color=white:s=640x360:r=10:d=1 -c:v libx264 -pix_fmt yuv420p",
+    );
+    let first = Cutout {
+        at: seconds(0.2),
+        ..Cutout::clone(&cutout(&shelf, white))
+    };
+    let second = Cutout {
+        at: seconds(0.6),
+        ..first.clone()
+    };
+    let [first, second] = [first, second].map(Arc::new);
+    let takes = Takes::new(vec![second.clone(), first.clone()]).unwrap();
+    let mut mask = object(&first);
+    if let MaskShape::Object(object) = &mut mask.shape {
+        object.takes = takes;
+    }
+    let clip = shown(&first, vec![mask], VisualStyle::default());
+    let montage = timeline(vec![vec![clip]]);
+    // Каждому показу хватает отрезка до соседа и маленького запаса.
+    let needs = montage.cutouts_to_make();
+    assert_eq!(needs.len(), 2);
+    assert!(Arc::ptr_eq(&needs[0].cutout, &first) && Arc::ptr_eq(&needs[1].cutout, &second));
+    let near = |time: MediaTime, wanted: f64| (time.as_secs_f64() - wanted).abs() < 1e-6;
+    assert!(
+        near(needs[0].span.end, 0.6 + 4.0 / 30.0),
+        "{:?}",
+        needs[0].span
+    );
+    assert!(
+        near(needs[1].span.start, 0.2 - 4.0 / 30.0),
+        "{:?}",
+        needs[1].span
+    );
+
+    let mut renderer = renderer();
+    let mut level = |at: f64, x: f64| shoot(&mut renderer, &montage, seconds(at)).at(x, 0.5)[0];
+    let print = || {
+        let mut printer = Printer::default();
+        printer.part(&montage, 0);
+        printer.takes_wait()
+    };
+    still(&first, &left_half());
+    // Вторая правка ещё считается: видна первая, но запоминать такой кадр рано.
+    assert!(level(0.45, 0.25) > 250 && level(0.45, 0.75) < 5);
+    assert!(print());
+    still(&second, &cover(|x, _| x > 0.5));
+    assert!(!print());
+    assert!(level(0.1, 0.25) > 250 && level(0.1, 0.75) < 5);
+    assert!(level(0.9, 0.25) < 5 && level(0.9, 0.75) > 250);
+    // Кадр с 0,4 с стоит ровно посередине между правками.
+    let half = [0.25, 0.75].map(|x| level(0.45, x));
+    assert!(half.iter().all(|half| (90..200).contains(half)), "{half:?}");
 }

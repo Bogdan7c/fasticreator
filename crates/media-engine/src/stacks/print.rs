@@ -211,10 +211,11 @@ impl Printer {
         at: MediaTime,
     ) {
         let moment = segment.source_time(at.saturating_sub(clip.range.start));
-        for cutout in cutouts_of(clip) {
-            let known = self.cutouts.entry(Arc::as_ptr(&cutout));
+        let takes = cutouts_of(clip);
+        for (cutout, _) in takes.iter().flat_map(|takes| takes.at(moment)) {
+            let known = self.cutouts.entry(Arc::as_ptr(cutout));
             let film = known.or_insert_with(|| {
-                let films = Films::of(&cutout).ok()?;
+                let films = Films::of(cutout).ok()?;
                 OpenFilm::open(&films.fine.unwrap_or(films.rough))
             });
             let seen = |moment| film.as_ref().and_then(|film| film.seen_at(moment));

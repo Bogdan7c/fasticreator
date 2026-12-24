@@ -1,7 +1,6 @@
 //! Плёнки одного вырезанного предмета в видеопамяти: кадр, его соседи и сдвиги между ними.
 use super::{
     mask::MASK_FORMAT,
-    object_mask::Moments,
     passes::{Inputs, Passes, Shader},
 };
 use crate::{
@@ -75,43 +74,9 @@ impl Known {
         self.tables.retain(|it| it.used_at + SPARE_SHOWS >= show);
     }
 
-    /// Маска показанной картинки. `quiet` — насколько успокоить край. `None` — предмет здесь ещё не вырезан.
+    /// Маска одного кадра файла и её размер. `quiet` — насколько успокоить край. `None` — предмет здесь ещё не
+    /// вырезан.
     pub(super) fn picture(
-        &mut self,
-        passes: &mut Passes,
-        graph: &mut Graph,
-        moments: &Moments,
-        quiet: f64,
-    ) -> Result<Option<Image>> {
-        let mut mixed: Option<(Image, Size)> = None;
-        for (moment, share) in moments {
-            let Some((next, size)) = self.one(passes, graph, *moment, quiet)? else {
-                return Ok(None);
-            };
-            let before = mixed.filter(|(_, before)| *before == size);
-            mixed = Some(match before {
-                Some((before, _)) => {
-                    let target = graph.canvas(size, MASK_FORMAT);
-                    let numbers = [*share];
-                    let request = Inputs {
-                        label: "Mixed masks",
-                        shader: Shader::MixedMasks,
-                        target,
-                        images: vec![before, next],
-                        parameters: bytemuck::cast_slice(&numbers),
-                    };
-                    passes.add_inputs(graph, request)?;
-                    (target, size)
-                }
-                // Форма и край разного размера не смешиваются: остаётся то, что позже.
-                None => (next, size),
-            });
-        }
-        Ok(mixed.map(|(image, _)| image))
-    }
-
-    /// Маска одного кадра файла.
-    fn one(
         &mut self,
         passes: &mut Passes,
         graph: &mut Graph,

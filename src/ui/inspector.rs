@@ -23,6 +23,7 @@ mod lut;
 mod masks;
 mod name_field;
 mod network;
+mod object_fixes;
 mod object_mask;
 /// Открытая коррекция для руки на кадре.
 mod open_correction;

@@ -14,7 +14,9 @@ mod veil;
 
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
 pub(crate) use cutout::cutouts_of;
-pub use cutout::{Cutout, CutoutNeed, CutoutShelf, EdgeCare};
+pub use cutout::{
+    Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, Start, Takes,
+};
 pub use gain_curve::{GainCurve, GainPoint};
 pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,

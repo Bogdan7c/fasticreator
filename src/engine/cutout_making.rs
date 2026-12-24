@@ -1,8 +1,9 @@
 //! Маски вырезанных предметов глазами приложения: какие нужны и сколько уже готово.
 use media_engine::{
     Neural,
-    cutouts::{CutoutMaker, CutoutProgress, MakingOrder},
-    timeline::{Cutout, CutoutNeed},
+    cutouts::{self, CutoutMaker, CutoutProgress, MakingOrder, SeenShape},
+    time::MediaTime,
+    timeline::{Cutout, CutoutNeed, Takes},
 };
 
 /// Тот, кто вырезает предметы открытого монтажа.
@@ -17,6 +18,12 @@ pub(crate) trait CutoutMaking {
     fn progress(&self, cutout: &Cutout) -> Option<CutoutProgress>;
     /// Растёт, когда готовых кадров прибавилось: по нему видно, что картинку пора обновить.
     fn edition(&self) -> u64;
+    /// Форма предмета на кадре файла: с неё начинается правка. `None` — кадр ещё не посчитан.
+    fn shape_at(&self, takes: &Takes, moment: MediaTime) -> Option<SeenShape>;
+    /// То, что от предмета видно на экране.
+    fn edge_at(&self, takes: &Takes, moment: MediaTime) -> Option<SeenShape>;
+    /// Готов ли этот кадр у одного показа до конца.
+    fn has_frame(&self, take: &Cutout, moment: MediaTime) -> bool;
 }
 
 /// Настоящая работа: на видеокарте окна, в своём потоке.
@@ -53,6 +60,18 @@ impl CutoutMaking for GpuCutoutMaking {
     fn edition(&self) -> u64 {
         self.0.edition()
     }
+
+    fn shape_at(&self, takes: &Takes, moment: MediaTime) -> Option<SeenShape> {
+        cutouts::shape_at(takes, moment)
+    }
+
+    fn edge_at(&self, takes: &Takes, moment: MediaTime) -> Option<SeenShape> {
+        cutouts::edge_at(takes, moment)
+    }
+
+    fn has_frame(&self, take: &Cutout, moment: MediaTime) -> bool {
+        cutouts::is_cut_out(take, moment)
+    }
 }
 
 /// Работа для проверок окна: ничего не считает, а ход задаёт тест.
@@ -70,6 +89,10 @@ pub(crate) mod fake {
         /// Один ответ на все маски, которые просят. `None` — работа только началась.
         pub(crate) progress: Option<CutoutProgress>,
         pub(crate) edition: u64,
+        /// Единственный посчитанный кадр.
+        pub(crate) seen: Option<SeenShape>,
+        /// Готов ли он вместе с последней правкой.
+        pub(crate) is_frame_ready: bool,
     }
 
     /// Копия указывает на ту же работу: одна у приложения, другая у теста.
@@ -108,6 +131,19 @@ pub(crate) mod fake {
 
         fn edition(&self) -> u64 {
             self.state().edition
+        }
+
+        fn shape_at(&self, _: &Takes, moment: MediaTime) -> Option<SeenShape> {
+            let seen = self.state().seen.clone();
+            seen.filter(|shape| shape.seen.contains(moment))
+        }
+
+        fn edge_at(&self, takes: &Takes, moment: MediaTime) -> Option<SeenShape> {
+            self.shape_at(takes, moment)
+        }
+
+        fn has_frame(&self, _: &Cutout, _: MediaTime) -> bool {
+            self.state().is_frame_ready
         }
     }
 }

@@ -52,9 +52,8 @@ impl Moves {
         };
         let shifts = (0..columns * rows).map(|place| {
             near(place).then(|| {
-                // Одинокий промах узла соседи поправляют.
-                [0, 1]
-                    .map(|axis| median_around(shifts, [columns, rows], place, axis) / width as f32)
+                let node = [place % columns, place / columns];
+                calm_node(nodes, shifts, node).map(|shift| shift / width as f32)
             })
         });
         Self {
@@ -89,16 +88,19 @@ fn cells(nodes: Size, cover: &Cover) -> Vec<Option<u8>> {
     found
 }
 
-fn median_around(shifts: &[[f32; 2]], [columns, rows]: [i32; 2], place: i32, axis: usize) -> f32 {
-    let (column, row) = (place % columns, place / columns);
-    let mut around = [0.0; 9];
-    for (number, value) in around.iter_mut().enumerate() {
-        let x = (column + number as i32 % 3 - 1).clamp(0, columns - 1);
-        let y = (row + number as i32 / 3 - 1).clamp(0, rows - 1);
-        *value = shifts[(y * columns + x) as usize][axis];
-    }
-    around.sort_by(f32::total_cmp);
-    around[4]
+/// Сдвиг узла, каким его видят вместе с соседями: одинокий промах исчезает. За краем сетки — крайний узел.
+pub(super) fn calm_node(nodes: Size, shifts: &[[f32; 2]], [column, row]: [i32; 2]) -> [f32; 2] {
+    let (columns, rows) = (nodes.width as i32, nodes.height as i32);
+    [0, 1].map(|axis| {
+        let mut around = [0.0; 9];
+        for (number, value) in around.iter_mut().enumerate() {
+            let x = (column + number as i32 % 3 - 1).clamp(0, columns - 1);
+            let y = (row + number as i32 / 3 - 1).clamp(0, rows - 1);
+            *value = shifts[(y * columns + x) as usize][axis];
+        }
+        around.sort_by(f32::total_cmp);
+        around[4]
+    })
 }
 
 fn code(shift: f32) -> u8 {

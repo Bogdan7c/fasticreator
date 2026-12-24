@@ -111,6 +111,7 @@ pub(crate) mod lut_file;
 mod mask_actions;
 mod model_pair;
 mod object_desk;
+mod object_fix_desk;
 mod preview;
 mod settings_desk;
 mod steadiness;

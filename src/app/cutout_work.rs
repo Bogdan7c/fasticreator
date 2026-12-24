@@ -1,9 +1,11 @@
 //! Что из вырезанного считать, когда и в каком порядке.
 use crate::engine::cutout_making::CutoutMaking;
 use media_engine::{
-    cutouts::{CutoutProgress, MakingOrder},
-    timeline::{Cutout, CutoutNeed},
+    cutouts::{CutoutProgress, MakingOrder, SeenShape},
+    time::MediaTime,
+    timeline::{Cutout, CutoutNeed, Takes},
 };
+use std::sync::Arc;
 
 pub(super) struct CutoutWork {
     making: Box<dyn CutoutMaking>,
@@ -12,7 +14,7 @@ pub(super) struct CutoutWork {
     /// `None` — сейчас считать нельзя.
     order: Option<MakingOrder>,
     /// Маска, с которой человек работал последней: она считается раньше остальных.
-    first: Option<Cutout>,
+    first: Option<Arc<Cutout>>,
 }
 
 impl CutoutWork {
@@ -40,7 +42,7 @@ impl CutoutWork {
         }
     }
 
-    pub(super) fn put_first(&mut self, cutout: Cutout) {
+    pub(super) fn put_first(&mut self, cutout: Arc<Cutout>) {
         if self.first.as_ref() != Some(&cutout) {
             self.first = Some(cutout);
             self.ask();
@@ -52,13 +54,48 @@ impl CutoutWork {
         self.making.hold(is_held);
     }
 
-    pub(super) fn retry(&mut self, cutout: &Cutout) {
-        self.making.retry(cutout);
+    pub(super) fn retry(&mut self, takes: &Takes) {
+        for cutout in takes.all() {
+            self.making.retry(cutout);
+        }
     }
 
-    /// `None` — о маске не просили.
-    pub(super) fn progress(&self, cutout: &Cutout) -> Option<CutoutProgress> {
-        self.making.progress(cutout)
+    /// Как идёт маска целиком, со всеми её правками. `None` — о ней не просили.
+    pub(super) fn progress(&self, takes: &Takes) -> Option<CutoutProgress> {
+        let mut shares = Vec::new();
+        let known = takes.all().iter();
+        // Правка за краем клипа не нужна, и о ней не просят.
+        for progress in known.filter_map(|cutout| self.making.progress(cutout)) {
+            shares.push(match progress {
+                CutoutProgress::Failed(_) => return Some(progress),
+                CutoutProgress::Working(share) => Some(share),
+                CutoutProgress::Ready => None,
+            });
+        }
+        if shares.is_empty() {
+            return None;
+        }
+        if shares.iter().all(Option::is_none) {
+            return Some(CutoutProgress::Ready);
+        }
+        let sum: f32 = shares.iter().map(|share| share.unwrap_or(1.0)).sum();
+        Some(CutoutProgress::Working(sum / shares.len() as f32))
+    }
+
+    /// Форма, с которой начинается правка. `None` — кадр ещё не посчитан.
+    pub(super) fn shape_at(&self, takes: &Takes, moment: MediaTime) -> Option<SeenShape> {
+        self.making.shape_at(takes, moment)
+    }
+
+    /// То, что от предмета видно на экране.
+    pub(super) fn edge_at(&self, takes: &Takes, moment: MediaTime) -> Option<SeenShape> {
+        self.making.edge_at(takes, moment)
+    }
+
+    /// Виден ли на этом кадре уже последний показ, а не тот, что был до правки.
+    pub(super) fn is_up_to_date(&self, takes: &Takes, moment: MediaTime) -> bool {
+        let main = takes.main_at(moment);
+        main.is_some_and(|take| self.making.has_frame(take, moment))
     }
 
     pub(super) fn edition(&self) -> u64 {
@@ -72,7 +109,7 @@ impl CutoutWork {
             Vec::new()
         };
         // Сортировка устойчивая: остальные остаются в порядке таймлайна.
-        needs.sort_by_key(|need| Some(&*need.cutout) != self.first.as_ref());
+        needs.sort_by_key(|need| Some(&need.cutout) != self.first.as_ref());
         self.making.want(needs, self.order.unwrap_or_default());
     }
 }

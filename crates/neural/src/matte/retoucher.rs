@@ -60,6 +60,19 @@ impl Band {
     }
 }
 
+/// Что человек велел о клетке грубой формы.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Order {
+    /// Ничего: решают трекер и сеть.
+    #[default]
+    None = 0,
+    /// Разобрать внимательно, даже если издалека всё ясно.
+    Look = 1,
+    Object = 2,
+    Ground = 3,
+}
+
 /// Готовая маска: байт на точку, строка за строкой. 255 — предмет, 0 — фон.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Matte {
@@ -95,12 +108,14 @@ impl Retoucher {
     }
 
     /// Отправляет кадр и не ждёт. `rough` — грубая форма квадратом на весь кадр, строка за строкой: 128 и
-    /// больше — предмет. Брошенный талон отменяет счёт.
+    /// больше — предмет. `orders` — приказ для каждой её клетки; пустой список — приказов нет. Брошенный талон
+    /// отменяет счёт.
     pub fn retouch(
         &self,
         urgency: Urgency,
         picture: &Texture,
         rough: &[u8],
+        orders: &[Order],
         band: Band,
     ) -> Result<Ticket<Matte>> {
         let shown = self
@@ -114,6 +129,7 @@ impl Retoucher {
                 .iter()
                 .map(|share| f32::from(*share) - 127.5)
                 .collect(),
+            orders: packed(orders),
             band,
             stage: Stage::Start,
         };
@@ -135,6 +151,7 @@ struct Table {
     size: Size,
     side: u32,
     rough: Buffer,
+    orders: Buffer,
     /// Далеко ли от каждой клетки до края.
     distances: Buffer,
     /// Подсказка по одной только грубой форме.
@@ -171,7 +188,7 @@ impl Table {
             points * 8,
             u64::from(row_words(size)) * u64::from(size.height) * 4,
         ];
-        gpu.make_room(rough * 2 + cells * 2 + own + sums + matte)?;
+        gpu.make_room(rough * 2 + cells * 3 + own + sums + matte)?;
         let storage = |bytes| gpu.create_storage(Purpose::Tensor, bytes);
         Ok(Self {
             session: Session::new(gpu, model.network().clone())?,
@@ -195,6 +212,7 @@ impl Table {
             size,
             side,
             rough: storage(rough)?,
+            orders: storage(cells)?,
             distances: storage(rough)?,
             first_cells: storage(cells)?,
             cells: storage(cells)?,
@@ -245,6 +263,15 @@ impl Table {
     }
 }
 
+/// Приказы парами разрядов, как их читают шейдеры.
+fn packed(orders: &[Order]) -> Vec<u32> {
+    let word = |orders: &[Order]| {
+        let pairs = orders.iter().zip((0..).step_by(2));
+        pairs.fold(0, |word, (order, shift)| word | (*order as u32) << shift)
+    };
+    orders.chunks(16).map(word).collect()
+}
+
 /// Сколько чисел занимает строка маски: в каждом четыре точки.
 const fn row_words(size: Size) -> u32 {
     size.width.div_ceil(4)
@@ -283,6 +310,8 @@ struct Retouch {
     /// Запись, которая готовит кадр.
     shown: Submission,
     rough: Vec<f32>,
+    /// Приказы по шестнадцать в числе. Пусто — их нет.
+    orders: Vec<u32>,
     band: Band,
     stage: Stage,
 }
@@ -352,6 +381,17 @@ impl Retouch {
             });
         }
         computation.write(whole(&table.rough), shape)?;
+        let orders: &[u8] = bytemuck::cast_slice(&self.orders);
+        if orders.is_empty() {
+            computation.clear(&table.orders);
+        } else if orders.len() as u64 == table.orders.size() {
+            computation.write(whole(&table.orders), orders)?;
+        } else {
+            return Err(NeuralError::Network {
+                network: "matte".into(),
+                reason: format!("в приказах {} чисел", self.orders.len()),
+            });
+        }
         let Size { width, height } = table.size;
         // Полоса одинаковой ширины во все стороны, а клетки вытянуты вместе с кадром.
         let reach = self.band.limited() * width.min(height) as f32 * table.side as f32;
@@ -367,7 +407,12 @@ impl Retouch {
         computation.dispatch(&Dispatch {
             pipeline: &table.hint,
             textures: &[],
-            buffers: &[&table.rough, &table.distances, &table.first_cells],
+            buffers: &[
+                &table.rough,
+                &table.distances,
+                &table.orders,
+                &table.first_cells,
+            ],
             parameters: bytemuck::cast_slice(&[reach[0], reach[1], has_gaps, 0.0]),
             groups: table.cell_groups(),
         })?;
@@ -408,6 +453,7 @@ impl Retouch {
                 table.answer(),
                 &table.first_cells,
                 &table.rough,
+                &table.orders,
                 &table.cells,
             ],
             parameters: &[],

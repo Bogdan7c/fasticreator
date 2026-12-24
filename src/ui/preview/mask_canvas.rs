@@ -11,7 +11,7 @@ use super::{
         BendRule, DragRule, MaskFigure, MaskHit, SidePlace, dragged, from_screen, to_screen,
         toggled_corner,
     },
-    object_canvas,
+    object_canvas, object_fix_canvas,
     pick_ring::PickArea,
     track_canvas::Brush,
 };
@@ -118,8 +118,24 @@ pub(super) fn show(
                     stage.actions.extend(actions);
                 }
                 Some(mask) if mask.shape() == MaskShape::Object => {
-                    let search = &mut state.mask_tool.search;
-                    object_canvas::refine(ui, &stage.response, &stage.brush(), stage.area, search);
+                    let (response, area) = (&stage.response, stage.area);
+                    let tool = &mut state.mask_tool;
+                    let brush = stage.brush();
+                    match tool.fixing.tool() {
+                        Some(tool_in_hand) => {
+                            tool.search.leave();
+                            let fixing = &mut tool.fixing;
+                            object_fix_canvas::show(
+                                ui,
+                                response,
+                                &brush,
+                                area,
+                                fixing,
+                                tool_in_hand,
+                            );
+                        }
+                        None => object_canvas::refine(ui, response, &brush, area, &mut tool.search),
+                    }
                 }
                 Some(_) | None => stage.edit(ui, state, clip, id, moment),
             },
