@@ -54,8 +54,15 @@ impl State {
             .map(|(_, outcome)| outcome)
     }
 
+    /// Самая нужная из масок, которые ещё не готовы.
+    fn first(&self) -> Option<&CutoutNeed> {
+        let mut waiting = self.needs.iter();
+        waiting.find(|need| self.outcome(need).is_none())
+    }
+
+    /// Работу, которую обогнала более нужная, тоже бросают: готовые кадры на диске, и вернуться к ней недорого.
     fn is_wanted(&self, need: &CutoutNeed) -> bool {
-        !self.is_closed && self.needs.contains(need)
+        !self.is_closed && self.first() == Some(need)
     }
 }
 
@@ -198,8 +205,7 @@ fn wait_for_work(shared: &Shared) -> Option<(CutoutNeed, MakingOrder)> {
         if state.is_closed {
             return None;
         }
-        let mut waiting = state.needs.iter();
-        if let Some(need) = waiting.find(|need| state.outcome(need).is_none())
+        if let Some(need) = state.first()
             && !state.is_held
         {
             let need = need.clone();
@@ -288,4 +294,37 @@ pub fn missing(needs: Vec<CutoutNeed>) -> Vec<CutoutNeed> {
         film.is_some_and(|film| film.covers(need.span))
     };
     needs.into_iter().filter(|need| !is_ready(need)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        super::tests::{Shelf, need},
+        *,
+    };
+    use crate::test_support::range;
+
+    #[test]
+    fn a_more_needed_mask_overtakes_the_current_one() {
+        let shelf = Shelf::new("queue");
+        let [first, second] = [0.0, 1.0].map(|at| need(&shelf, at, range(0.0, 2.0)));
+        let mut state = State {
+            needs: vec![first.clone(), second.clone()],
+            ..State::default()
+        };
+        assert!(state.is_wanted(&first) && !state.is_wanted(&second));
+        // Человек взялся за вторую.
+        state.needs.reverse();
+        assert!(state.is_wanted(&second) && !state.is_wanted(&first));
+        // Готовая и неудавшаяся очереди не держат.
+        state.done.push((second.clone(), Ok(())));
+        assert!(state.is_wanted(&first));
+        state
+            .done
+            .push((first.clone(), Err(EngineError::NothingToTrack)));
+        assert_eq!(state.first(), None);
+        state.done.clear();
+        state.is_closed = true;
+        assert!(!state.is_wanted(&first) && !state.is_wanted(&second));
+    }
 }

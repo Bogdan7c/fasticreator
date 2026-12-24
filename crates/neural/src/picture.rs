@@ -515,7 +515,7 @@ fn known(index: u32) -> vec4f {{ return {beside}; }}\n",
     }
 
     /// Простая операция над четвёрками: `rule` — выражение WGSL от номера четвёрки `index`.
-    fn quads(
+    pub(crate) fn quads(
         &mut self,
         label: &str,
         rule: &str,

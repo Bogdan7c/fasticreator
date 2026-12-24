@@ -129,6 +129,21 @@ impl Session {
         Ok(())
     }
 
+    /// Отдаёт ответ прошлого прогона на вход следующего. Записывают это до первой порции: она уже пишет поверх.
+    pub(crate) fn carry(
+        &self,
+        computation: &mut Computation,
+        answer: TensorId,
+        input: TensorId,
+    ) -> Result<()> {
+        let (from, to) = (self.rows(answer), self.rows(input));
+        // Буферы раздаёт план: вход и ответ живут в разное время, и место у них может быть общим.
+        if !std::ptr::eq(from.buffer, to.buffer) {
+            computation.copy(from, to, self.row_bytes(input))?;
+        }
+        Ok(())
+    }
+
     fn record_beginning(&self, computation: &mut Computation) -> Result<()> {
         for (storage, slot) in self.network.storages.iter().zip(&self.network.plan.slots) {
             if storage.history > 0 {

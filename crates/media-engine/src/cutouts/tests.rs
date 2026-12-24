@@ -45,7 +45,7 @@ impl Drop for Shelf {
     }
 }
 
-fn need(shelf: &Shelf, at: f64, span: MediaRange) -> CutoutNeed {
+pub(super) fn need(shelf: &Shelf, at: f64, span: MediaRange) -> CutoutNeed {
     CutoutNeed {
         cutout: Arc::new(Cutout {
             source: counter(),

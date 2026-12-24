@@ -6,6 +6,7 @@ use crate::{
     kernel::Kernel,
     layers::{Activation, number},
     network::{Binding, Element, Network, NetworkBuilder, Operation, Shape, TensorId},
+    picture::Pace,
     transformer::{Attention, PICTURE_EPSILON},
     weights::Weights,
 };
@@ -33,8 +34,10 @@ pub(super) struct Decide {
     pub(super) fine: TensorId,
     pub(super) middle: TensorId,
     pub(super) points: TensorId,
-    /// Расплывчат ли вопрос (0 или 1), сколько меток вместе с точками и какой ответ выбрал человек:
-    /// меньше нуля — пусть решает сеть.
+    /// Очертания, которые поправляют: ответ прошлого круга, как его отдаёт [`Self::shape`].
+    pub(super) previous: TensorId,
+    /// Расплывчат ли вопрос (0 или 1), сколько меток вместе с точками, какой ответ выбрал человек (меньше
+    /// нуля — пусть решает сеть) и есть ли что поправлять (0 или 1).
     pub(super) rules: TensorId,
     /// Предмет: насколько каждая точка ему принадлежит. Больше нуля — принадлежит.
     pub(super) shape: TensorId,
@@ -61,10 +64,12 @@ impl Decide {
         let middle = input(&mut network, coarse.doubled().places(), width / 4);
         let fine = input(&mut network, sizes.fine().places(), width / 8);
         let points = input(&mut network, POINTS, POINT);
-        let rules = network.tensor(Shape::flat(3));
+        let previous = input(&mut network, sizes.fine().places(), 1);
+        let rules = network.tensor(Shape::flat(4));
 
         let tokens = tokens(&mut network, weights, points, width)?;
-        let (tokens, picture) = discuss(&mut network, weights, tokens, recalled, rules, sizes)?;
+        let known = see_previous(&mut network, weights, (recalled, previous), rules, sizes)?;
+        let (tokens, picture) = discuss(&mut network, weights, tokens, known, rules, sizes)?;
         let picture = enlarge(&mut network, weights, picture, [middle, fine], sizes)?;
         let answers = compose(&mut network, weights, tokens, picture, sizes)?;
         let (verdict, qualities) = choose(&mut network, weights, tokens, answers, rules, sizes)?;
@@ -81,6 +86,7 @@ impl Decide {
             fine,
             middle,
             points,
+            previous,
             rules,
             shape,
             silhouette,
@@ -145,22 +151,73 @@ fn tokens(
     Ok(output)
 }
 
+/// Прибавляет к кадру очертания, которые поправляют. Если поправлять нечего, на их месте у сети свои числа.
+fn see_previous<'w>(
+    network: &mut NetworkBuilder<'w>,
+    weights: &Weights<'w>,
+    (picture, previous): (TensorId, TensorId),
+    rules: TensorId,
+    sizes: Sizes,
+) -> Result<TensorId> {
+    let part = "prompt_encoder.mask_embed";
+    let mut grid = sizes.fine();
+    let mut rows = network.tensor(network.shape(previous));
+    // Так же прошлый ответ ограничивает исходная программа: у невидимого предмета там −1024.
+    network.quads(
+        "follow.previous",
+        "clamp(source[source_start + index], vec4f(-32.0), vec4f(32.0))",
+        vec![],
+        vec![Binding::reads("source", Element::Float4, previous)],
+        rows,
+    );
+    for step in 1..=2 {
+        let name = format!("{part}.conv{step}");
+        let kernel = Kernel::window(weights, &name)?;
+        let input = (rows, grid);
+        rows = network.picture_conv(&name, &kernel, input, Pace::Tile, Activation::Keep)?;
+        grid = grid.halved();
+        let calm = format!("{part}.layer_norm{step}");
+        rows = network.layer_norm_with(weights, &calm, rows, PICTURE_EPSILON, Activation::Gelu)?;
+    }
+    let name = format!("{part}.conv3");
+    let kernel = Kernel::window(weights, &name)?;
+    let seen = network.dense_kernel(&name, &kernel, rows, Activation::Keep)?;
+    let name = "prompt_encoder.no_mask_embed.weight";
+    let nothing = weights.floats::<2>(name)?.1;
+    let shape = network.shape(picture);
+    if network.shape(seen) != shape || nothing.len() as u32 != shape.channels {
+        return Err(network.error(format!("{part}: ответ не ложится на кадр {shape:?}")));
+    }
+    let nothing = network.table(&nothing);
+    let output = network.tensor(shape);
+    network.quads(
+        "follow.decide.begin",
+        "source[source_start + index] + select(nothing[index % KNOWN], \
+         seen[seen_start + index], rules[rules_start + 3u] > 0.5)",
+        vec![("KNOWN", number(shape.channels / 4))],
+        vec![
+            Binding::reads("source", Element::Float4, picture),
+            Binding::reads("seen", Element::Float4, seen),
+            Binding::reads("rules", Element::Float, rules),
+            Binding::constant("nothing", Element::Float4, nothing),
+        ],
+        output,
+    );
+    Ok(output)
+}
+
 /// Несколько кругов взаимного внимания. Отдаёт метки и точки кадра после них.
 fn discuss<'w>(
     network: &mut NetworkBuilder<'w>,
     weights: &Weights<'w>,
     tokens: TensorId,
-    recalled: TensorId,
+    mut picture: TensorId,
     rules: TensorId,
     sizes: Sizes,
 ) -> Result<(TensorId, TensorId)> {
     let keep = Activation::Keep;
     let name = "shared_image_embedding.positional_embedding";
     let places = directed(sizes.coarse().width, &weights.floats::<2>(name)?.1);
-    let nothing = weights
-        .floats::<2>("prompt_encoder.no_mask_embed.weight")?
-        .1;
-    let mut picture = network.add_table("follow.decide.begin", recalled, &nothing)?;
     let mut rows = tokens;
     let part = format!("{DECODER}.transformer");
     let layers = (0..).map(|layer| format!("{part}.layers.{layer}"));

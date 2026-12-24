@@ -39,6 +39,25 @@ impl Silhouette {
         })
     }
 
+    /// Очертания из клеток, про которые `is_own` говорит «да»: сначала столбец, потом строка.
+    ///
+    /// # Panics
+    /// Сторона не кратна [`POINTS_IN_NUMBER`]: таких очертаний сеть не отдаёт.
+    pub fn from_cells(side: u32, is_own: impl Fn(u32, u32) -> bool) -> Self {
+        assert!(side.is_multiple_of(POINTS_IN_NUMBER), "сторона {side}");
+        let bit = |place: u32| u16::from(is_own(place % side, place / side));
+        let word = |word: u32| {
+            let places =
+                (0..POINTS_IN_NUMBER).map(|place| (place, word * POINTS_IN_NUMBER + place));
+            places.fold(0, |sum, (number, place)| sum | bit(place) << number)
+        };
+        Self {
+            side,
+            words: (0..side * side / POINTS_IN_NUMBER).map(word).collect(),
+            is_sound: true,
+        }
+    }
+
     /// Все точки ответа — числа. Испорченный ответ значит, что испорчена и память о предмете, а с
     /// ней все следующие ответы: верить сети снова можно только после новой рамки.
     pub const fn is_sound(&self) -> bool {

@@ -19,6 +19,8 @@ from safetensors.torch import save_file
 FRAMES = 9
 BOX = (0.25, 0.30, 0.60, 0.70)
 POINT = (0.42, 0.50)
+# Поправка к ней: лишнее место на краю круга.
+EXTRA = (0.33, 0.44)
 
 
 def picture(side, frame):
@@ -121,6 +123,11 @@ def published(name):
         (r"^sam_mask_decoder\.", "mask_decoder."),
         (r"^sam_prompt_encoder\.pe_layer\.positional_encoding_gaussian_matrix",
          "shared_image_embedding.positional_embedding"),
+        (r"^sam_prompt_encoder\.mask_downscaling\.0\.", "prompt_encoder.mask_embed.conv1."),
+        (r"^sam_prompt_encoder\.mask_downscaling\.1\.", "prompt_encoder.mask_embed.layer_norm1."),
+        (r"^sam_prompt_encoder\.mask_downscaling\.3\.", "prompt_encoder.mask_embed.conv2."),
+        (r"^sam_prompt_encoder\.mask_downscaling\.4\.", "prompt_encoder.mask_embed.layer_norm2."),
+        (r"^sam_prompt_encoder\.mask_downscaling\.6\.", "prompt_encoder.mask_embed.conv3."),
         (r"^sam_prompt_encoder\.", "prompt_encoder."),
         (r"^obj_ptr_proj\.", "object_pointer_proj."),
         (r"^maskmem_tpos_enc", "memory_temporal_positional_encoding"),
@@ -189,18 +196,30 @@ def weights(model):
 
 
 def cutouts(model, features, sizes):
-    """Все ответы на вопрос, что под точкой, как их считает SAM2ImagePredictor."""
+    """Все ответы на вопрос, что под точкой, как их считает SAM2ImagePredictor. И поправка: вторая точка вместе
+    с первым из этих ответов, как её передаёт SAM2VideoPredictor."""
     picture = [f[:, 0].T.reshape(1, -1, *size) for f, size in zip(features, sizes)]
     coarse = picture[-1] + model.no_mem_embed.reshape(1, -1, 1, 1)
-    # Программа сама прибавляет к точке половину пикселя.
-    point = torch.tensor([[POINT]]) * model.image_size
-    sparse, dense = model.sam_prompt_encoder(
-        points=(point, torch.tensor([[1]])), boxes=None, masks=None)
-    shapes, qualities, _, _ = model.sam_mask_decoder(
-        image_embeddings=coarse, image_pe=model.sam_prompt_encoder.get_dense_pe(),
-        sparse_prompt_embeddings=sparse, dense_prompt_embeddings=dense,
-        multimask_output=True, repeat_image=False, high_res_features=picture[:-1])
-    return {"test.cutouts": shapes[0].flatten(1), "test.qualities": qualities[0]}
+
+    def ask(places, labels, previous):
+        # Программа сама прибавляет к точке половину пикселя.
+        points = torch.tensor([places]) * model.image_size
+        sparse, dense = model.sam_prompt_encoder(
+            points=(points, torch.tensor([labels])), boxes=None, masks=previous)
+        shapes, qualities, _, _ = model.sam_mask_decoder(
+            image_embeddings=coarse, image_pe=model.sam_prompt_encoder.get_dense_pe(),
+            sparse_prompt_embeddings=sparse, dense_prompt_embeddings=dense,
+            multimask_output=previous is None, repeat_image=False,
+            high_res_features=picture[:-1])
+        return shapes, qualities
+
+    shapes, qualities = ask([POINT], [1], None)
+    corrected, _ = ask([POINT, EXTRA], [1, 0], shapes[:, :1].clamp(-32, 32))
+    return {
+        "test.cutouts": shapes[0].flatten(1),
+        "test.qualities": qualities[0],
+        "test.corrected": corrected[0, 0],
+    }
 
 
 @torch.inference_mode()

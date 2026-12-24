@@ -113,7 +113,7 @@ fn cutout(rule: impl Fn(Point) -> bool) -> Cutout {
     Cutout {
         silhouette: Silhouette::read(SIDE, &numbers).unwrap(),
         quality: 0.9,
-        reading: Reading::from_number(1).unwrap(),
+        reading: Reading::from_number(1),
     }
 }
 

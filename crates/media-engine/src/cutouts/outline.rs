@@ -115,16 +115,7 @@ mod tests {
     use super::*;
 
     fn silhouette(side: u32, rule: impl Fn(u32, u32) -> bool) -> Silhouette {
-        let numbers: Vec<f32> = (0..side * side / 16)
-            .map(|word| {
-                let bits = (0..16).map(|bit| {
-                    let place = word * 16 + bit;
-                    u32::from(rule(place % side, place / side)) << bit
-                });
-                bits.sum::<u32>() as f32
-            })
-            .collect();
-        Silhouette::read(side, &numbers).unwrap()
+        Silhouette::from_cells(side, rule)
     }
 
     /// Площадь со знаком: у дыры он другой.

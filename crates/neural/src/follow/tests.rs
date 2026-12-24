@@ -27,6 +27,8 @@ const FRAMES: u32 = 9;
 const BOX: [f32; 4] = [0.25, 0.30, 0.60, 0.70];
 /// Точка на круге, оттуда же.
 const POINT: [f32; 2] = [0.42, 0.50];
+/// Поправка к ней, тоже оттуда.
+const EXTRA: [f32; 2] = [0.33, 0.44];
 
 /// Тот же кадр, что в `reference.py`: круг едет по волнистому фону.
 fn picture(side: u32, frame: u32) -> Vec<f32> {
@@ -284,6 +286,28 @@ fn the_tracker_takes_the_reading_a_person_has_seen() {
     assert_eq!(gpu.complaints(), Vec::<String>::new());
 }
 
+/// Вторая точка поправляет прошлый ответ, а не спрашивает заново.
+fn corrected(gpu: &Gpu, model: &Arc<FollowModel>, side: u32) -> Vec<f32> {
+    let clue = |at, side| Clue { at, side };
+    let clues = [clue(POINT, Side::Object), clue(EXTRA, Side::Extra)];
+    let hint = Hint::new(None, &clues).unwrap().read_as(Reading(1));
+    let mut follower = Follower::new(gpu, model.clone()).unwrap();
+    let watched = watch(gpu, &mut follower, &picture(side, 0), Prompt::Hint(hint));
+    assert!(watched.verdict.is_seen);
+    watched.shape
+}
+
+#[test]
+fn a_second_point_corrects_the_answer_like_the_original_program() {
+    let gpu = Gpu::headless(Validation::Strict).unwrap();
+    let model = Arc::new(FollowModel::build(&gpu, REFERENCE).unwrap());
+    let given = corrected(&gpu, &model, TINY);
+    let accuracy = accuracy(&known(REFERENCE, "test.corrected"), &given);
+    assert!(accuracy > 40.0, "{accuracy} дБ");
+    gpu.wait_idle(WAIT).unwrap();
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+}
+
 /// Кадр проходит весь путь: из текстуры через очередь до ответа.
 #[test]
 fn a_picture_from_video_memory_is_looked_at_through_the_queue() {
@@ -339,7 +363,7 @@ fn every_reading_of_a_point_matches_the_original_program() {
             .unwrap();
     }
     for portion in 0..model.decide.network.portions() {
-        Question::hinted(&Hint::point(POINT), TINY)
+        Question::hinted(Hint::point(POINT), TINY)
             .ask(
                 &mut computation,
                 portion,
@@ -411,21 +435,22 @@ fn a_studied_picture_answers_about_any_point_through_the_queue() {
     assert_ne!(ask([0.8, 0.7]), first);
     assert_eq!(ask([0.2, 0.3]), first);
 
-    // Рамка и лишняя точка: ясный ответ первый, и лишняя точка его меняет.
+    // Рамка и лишняя точка: лишняя точка ответ меняет.
     let framed = |clues: &[Clue]| -> Vec<Cutout> {
         let hint = Hint::new(Some(BOX), clues).unwrap();
         let ticket = studied.ask(Urgency::Interactive, hint);
         ticket.wait(WAIT).unwrap().unwrap()
     };
-    let (whole, without) = (
-        framed(&[]),
-        framed(&[Clue {
+    let ([whole], [without]) = (
+        &framed(&[])[..],
+        &framed(&[Clue {
             at: [0.3, 0.4],
             side: Side::Extra,
-        }]),
-    );
-    assert_eq!((whole.len(), without.len()), (4, 4));
-    assert_ne!(whole[0], without[0]);
+        }])[..],
+    ) else {
+        panic!("на ясный вопрос ответ один");
+    };
+    assert_ne!(whole.silhouette, without.silhouette);
     assert!(study(&folder.join("нет")).is_err());
     gpu.wait_idle(WAIT).unwrap();
     assert_eq!(gpu.complaints(), Vec::<String>::new());

@@ -113,7 +113,7 @@ fn a_click_cuts_the_object_out_of_the_whole_clip() {
         .current()
         .cloned()
         .unwrap();
-    assert_eq!(lit.reading, 2, "подсвечена вещь целиком");
+    assert_eq!(lit.reading, Some(2), "подсвечена вещь целиком");
     assert!(!lit.outline.is_empty() && !lit.filling.is_empty());
     click(&mut window, at, Modifiers::NONE);
     let object = objects(&window, clip).remove(0);
@@ -202,6 +202,8 @@ fn shift_adds_alt_removes_and_another_frame_refuses() {
     assert_eq!(sides(&window), [ClueSide::Object; 2]);
     click(&mut window, at - Vec2::new(30.0, 0.0), Modifiers::ALT);
     assert_eq!(sides(&window)[2], ClueSide::Extra);
+    let reading = objects(&window, clip)[0].reading;
+    assert_eq!(reading, Some(2), "поправка продолжает выбранный предмет");
     // Простой щелчок по готовой маске ничего не меняет.
     click(&mut window, at + Vec2::new(0.0, 30.0), Modifiers::NONE);
     assert_eq!(sides(&window).len(), 3);
@@ -344,4 +346,101 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
         wanted,
         "окно досчитывает своё"
     );
+}
+
+/// Быстрая рука успевает нажать и отпустить между двумя кадрами окна.
+#[test]
+fn a_click_within_one_frame_is_not_lost() {
+    let (mut window, clip) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    let quick = |window: &mut Window, at: Pos2, modifiers: Modifiers| {
+        window.harness.event(Event::PointerMoved(at));
+        window.harness.step();
+        // Обычный шаг теста раздаёт события по кадрам, а здесь они приходят разом.
+        let events = &mut window.harness.input_mut().events;
+        events.push(Event::ModifiersChanged(modifiers));
+        events.extend([true, false].map(|pressed| Event::PointerButton {
+            pos: at,
+            button: PRIMARY,
+            pressed,
+            modifiers,
+        }));
+        events.push(Event::ModifiersChanged(Modifiers::NONE));
+        window.harness.step();
+        wait(window);
+    };
+    quick(&mut window, at, Modifiers::NONE);
+    assert_eq!(objects(&window, clip).len(), 1);
+    quick(&mut window, at + Vec2::new(30.0, 0.0), Modifiers::SHIFT);
+    assert_eq!(objects(&window, clip)[0].clues.len(), 2);
+}
+
+/// Выбирать и поправлять можно только то, что видно.
+#[test]
+fn what_the_mask_hides_is_seen_while_picking() {
+    let (mut window, clip) = ready();
+    start_picking(&mut window);
+    assert_eq!(window.app().picture_for_objects(), None, "масок ещё нет");
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    assert_eq!(
+        window.app().picture_for_objects(),
+        None,
+        "виден готовый вид"
+    );
+    let wanted = window.app().fake_cutouts.state().wanted.clone();
+    window
+        .harness
+        .event(Event::ModifiersChanged(Modifiers::SHIFT));
+    window
+        .harness
+        .event(Event::PointerMoved(at + Vec2::splat(9.0)));
+    wait(&mut window);
+    let share = window.app().config.layout.hidden_by_mask_share;
+    let faded = LivePreview::FadedMasks {
+        clip,
+        hidden_share: share,
+    };
+    assert_eq!(window.app().picture_for_objects(), Some(faded.clone()));
+    let shown = faded.applied_to(window.app().document());
+    let mask = &shown.clip(clip).unwrap().masks().masks()[0];
+    let strength = mask
+        .values()
+        .get(crate::model::mask::MaskParameter::Opacity);
+    assert!((strength - 100.0 * (1.0 - share)).abs() < 1e-3);
+    window
+        .harness
+        .event(Event::ModifiersChanged(Modifiers::NONE));
+    wait(&mut window);
+    start_picking(&mut window);
+    let whole = LivePreview::ForTracking {
+        unmasked: vec![clip],
+        hidden: None,
+    };
+    assert_eq!(window.app().picture_for_objects(), Some(whole));
+    // Показ целиком — на минуту, и начатый счёт из-за него не бросают.
+    assert_eq!(window.app().fake_cutouts.state().wanted, wanted);
+}
+
+/// Первой считается маска, с которой человек работает.
+#[test]
+fn the_mask_in_hand_goes_first() {
+    let (mut window, clip) = ready();
+    for shift in [0.0, 40.0] {
+        start_picking(&mut window);
+        let at = middle(&window) + Vec2::new(shift, 0.0);
+        click(&mut window, at, Modifiers::NONE);
+    }
+    let known = objects(&window, clip);
+    let first = |window: &mut Window| {
+        let wanted = window.app().fake_cutouts.state().wanted.clone();
+        assert_eq!(wanted.len(), 2);
+        wanted[0].cutout.hint
+    };
+    assert_eq!(Some(first(&mut window)), hint_of(&known[1]));
+    let mask = window.app().document().clip(clip).unwrap().masks().masks()[0].id();
+    window.app().state.mask_tool.edit(mask);
+    window.settle();
+    assert_eq!(Some(first(&mut window)), hint_of(&known[0]));
 }

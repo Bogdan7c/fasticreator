@@ -73,7 +73,7 @@ pub(crate) mod fake {
         pub(crate) fn will_find(&self, sides: &[f64], likely: usize) {
             let found = sides.iter().zip(1..).map(|(side, reading)| Candidate {
                 silhouette: square(*side),
-                reading: Reading::from_number(reading).unwrap(),
+                reading: Reading::from_number(reading),
             });
             let mut state = self.state();
             state.found = found.collect();
@@ -83,18 +83,11 @@ pub(crate) mod fake {
 
     fn square(size: f64) -> Silhouette {
         const SIDE: u32 = 64;
-        let is_in = |place: u32| {
-            let near = |cell: u32| {
-                let at = (f64::from(cell) + 0.5) / f64::from(SIDE);
-                (at - 0.5).abs() < size / 2.0
-            };
-            near(place % SIDE) && near(place / SIDE)
+        let is_near = |cell: u32| {
+            let at = (f64::from(cell) + 0.5) / f64::from(SIDE);
+            (at - 0.5).abs() < size / 2.0
         };
-        let words = (0..SIDE * SIDE / 16).map(|word| {
-            let bits = (0..16).map(|bit| u32::from(is_in(word * 16 + bit)) << bit);
-            bits.sum::<u32>() as f32
-        });
-        Silhouette::read(SIDE, &words.collect::<Vec<_>>()).unwrap()
+        Silhouette::from_cells(SIDE, |column, row| is_near(column) && is_near(row))
     }
 
     impl ObjectFinding for FakeObjectFinding {
@@ -119,13 +112,24 @@ pub(crate) mod fake {
                 let study = Study::Looking { share: 0.4 };
                 return ObjectView { study, under: None };
             }
+            // На ясный вопрос сеть отвечает одним предметом, и прочтения у него нет.
+            let answer = |hint: Hint| {
+                let mut found = state.found.clone();
+                let mut likely = state.likely;
+                if !hint.is_vague() && !found.is_empty() {
+                    found = vec![found.swap_remove(likely)];
+                    found[0].reading = None;
+                    likely = 0;
+                }
+                Answer {
+                    hint,
+                    found,
+                    likely,
+                }
+            };
             ObjectView {
                 study: Study::Ready,
-                under: state.hint.map(|hint| Answer {
-                    hint,
-                    found: state.found.clone(),
-                    likely: state.likely,
-                }),
+                under: state.hint.map(answer),
             }
         }
     }

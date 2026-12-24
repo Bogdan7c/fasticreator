@@ -22,6 +22,7 @@ mod scouts;
 mod shown_tests;
 #[cfg(test)]
 mod tests;
+mod tidy;
 mod walk;
 mod worker;
 
@@ -30,13 +31,14 @@ pub use making::MakingOrder;
 pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};
 pub use outline::{Loops, outline_of};
 pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder};
+pub use tidy::tidied;
 pub use worker::{CutoutMaker, CutoutProgress, make_now, missing};
 
 use crate::{error::Result, fingerprint::Fingerprint, timeline::Cutout};
 use std::path::PathBuf;
 
 /// Растёт, когда та же подсказка должна дать другую форму.
-const SHAPE_VERSION: u32 = 1;
+const SHAPE_VERSION: u32 = 2;
 /// Растёт, когда та же форма должна дать другой край.
 const EDGE_VERSION: u32 = 1;
 

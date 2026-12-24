@@ -18,8 +18,8 @@ pub struct Pointing {
 /// Один найденный предмет, уже на кадре проекта.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FoundObject {
-    /// Номер прочтения: по нему сеть потом возьмёт именно этот предмет.
-    pub reading: u8,
+    /// Номер прочтения: по нему сеть потом возьмёт именно этот предмет. `None` — вопрос был ясный.
+    pub reading: Option<u8>,
     /// Замкнутые линии вокруг предмета и дыр в нём.
     pub outline: Vec<Vec<MaskVector>>,
     /// Четырёхугольники, которыми предмет закрашен.
@@ -38,8 +38,10 @@ pub struct ObjectsHere {
 /// Что человек выбрал.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PickedObject {
-    /// Щелчок: точка и прочтение предмета под ней. `None` — там ничего не нашлось.
+    /// Щелчок по предмету: точка и прочтение, если у неё их несколько.
     Point(Pointing, Option<u8>),
+    /// Щелчок там, где ничего не нашлось.
+    Nothing,
     /// Протянутая рамка: левый верхний и правый нижний угол.
     Box(MaskVector, MaskVector),
 }
@@ -128,8 +130,11 @@ impl ObjectSearch {
             return None;
         }
         self.is_picked = false;
-        let reading = self.current().map(|object| object.reading);
-        Some(PickedObject::Point(self.hand?, reading))
+        let hand = self.hand?;
+        Some(match self.current() {
+            Some(object) => PickedObject::Point(hand, object.reading),
+            None => PickedObject::Nothing,
+        })
     }
 
     /// Искать нечем или кадр не разглядеть: ждать ответа незачем.
@@ -170,7 +175,7 @@ mod tests {
 
     fn here(asked: Pointing, count: u8, likely: usize) -> ObjectsHere {
         let object = |reading| FoundObject {
-            reading,
+            reading: Some(reading),
             outline: Vec::new(),
             filling: Vec::new(),
         };
@@ -187,7 +192,7 @@ mod tests {
         assert_eq!(search.current(), None);
         search.hover(hand(1.0));
         search.answer(Some(here(hand(1.0), 3, 1)));
-        let reading = |search: &ObjectSearch| search.current().unwrap().reading;
+        let reading = |search: &ObjectSearch| search.current().unwrap().reading.unwrap();
         assert_eq!(reading(&search), 2);
         search.resize(1);
         search.resize(1);
@@ -209,10 +214,7 @@ mod tests {
         search.hover(hand(3.0));
         search.leave();
         search.answer(Some(here(hand(2.0), 0, 0)));
-        assert_eq!(
-            search.take_picked(),
-            Some(PickedObject::Point(hand(2.0), None))
-        );
+        assert_eq!(search.take_picked(), Some(PickedObject::Nothing));
         assert_eq!(search.take_picked(), None);
         let corner = |x| MaskVector::new(x, x);
         search.pick_box(corner(0.0), corner(9.0));

@@ -118,6 +118,7 @@ impl Follower {
 
     fn parts(&self, prompt: Prompt) -> impl Iterator<Item = (Part, usize)> + use<> {
         let model = &self.model;
+        let decide = self.question(prompt).portions(&model.decide);
         let recall = match prompt.hint() {
             // Вспоминать ещё нечего.
             Some(_) => 0,
@@ -126,7 +127,7 @@ impl Follower {
         [
             (Part::Image, model.image.network.portions()),
             (Part::Recall, recall),
-            (Part::Decide, model.decide.network.portions()),
+            (Part::Decide, decide),
             (Part::Remember, model.remember.network.portions()),
         ]
         .into_iter()
@@ -201,24 +202,25 @@ impl Follower {
         self.recall.run_portion(computation, 0, &inputs)
     }
 
+    fn question(&self, prompt: Prompt) -> Question {
+        let picture = self.model.sizes.picture;
+        match prompt.hint() {
+            Some(hint) => Question::hinted(hint, picture),
+            None => Question::remembered(picture),
+        }
+    }
+
     fn decide(
         &mut self,
         computation: &mut Computation,
         portion: usize,
         prompt: Prompt,
     ) -> Result<()> {
-        let picture = self.model.sizes.picture;
-        let (question, recalled) = match prompt.hint() {
-            Some(hint) => (
-                Question::hinted(&hint, picture),
-                self.image.rows(self.model.image.fresh),
-            ),
-            None => (
-                Question::remembered(),
-                self.recall.rows(self.model.recall.recalled),
-            ),
+        let recalled = match prompt.hint() {
+            Some(_) => self.image.rows(self.model.image.fresh),
+            None => self.recall.rows(self.model.recall.recalled),
         };
-        question.ask(
+        self.question(prompt).ask(
             computation,
             portion,
             (&self.model.decide, &mut self.decide),

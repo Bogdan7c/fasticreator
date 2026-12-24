@@ -38,10 +38,14 @@ impl Reading {
 }
 
 /// Подсказка целиком. В ней есть хотя бы рамка или точка предмета.
+///
+/// Точки стоят в том порядке, в каком их ставил человек: каждая следующая поправляет ответ на предыдущие. С чистого
+/// листа сеть на те же точки отвечает хуже: новая точка меняла бы и то, что уже было хорошо.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hint {
     frame: Option<[f32; 4]>,
     clues: [Option<Clue>; MOST_CLUES],
+    /// Как понять начало подсказки.
     reading: Option<Reading>,
 }
 
@@ -91,6 +95,35 @@ impl Hint {
         }
     }
 
+    /// Сколько раз спросить сеть: о начале подсказки и ещё по разу о каждой следующей точке.
+    pub(super) fn rounds(&self) -> usize {
+        self.clues().count() - self.opening() + 1
+    }
+
+    /// Подсказка, какой она была в этом круге, считая с нуля.
+    pub(super) fn round(&self, number: usize) -> Self {
+        let known = self.opening() + number;
+        let mut clues = self.clues;
+        clues.iter_mut().skip(known).for_each(|clue| *clue = None);
+        Self {
+            frame: self.frame,
+            clues,
+            // Дальше начала человек уже видит один предмет, и выбирать не из чего.
+            reading: self.reading.filter(|_| number == 0),
+        }
+    }
+
+    /// Сколько первых точек вместе называют предмет: рамке точки не нужны.
+    fn opening(&self) -> usize {
+        if self.frame.is_some() {
+            return 0;
+        }
+        let mut clues = self.clues();
+        clues
+            .position(|clue| clue.side == Side::Object)
+            .map_or(0, |place| place + 1)
+    }
+
     pub(super) const fn frame(&self) -> Option<[f32; 4]> {
         self.frame
     }
@@ -125,6 +158,28 @@ mod tests {
             Hint::new(None, &[clue(Side::Object)]),
             Some(Hint::point([0.5; 2]))
         );
+    }
+
+    #[test]
+    fn every_next_clue_is_a_round_of_its_own() {
+        let clue = |x, side| Clue { at: [x, 0.5], side };
+        let clues = [
+            clue(0.1, Side::Object),
+            clue(0.2, Side::Extra),
+            clue(0.3, Side::Object),
+        ];
+        let hint = Hint::new(None, &clues).unwrap().read_as(Reading(2));
+        assert_eq!(hint.rounds(), 3);
+        assert_eq!(hint.round(0), Hint::point([0.1, 0.5]).read_as(Reading(2)));
+        assert_eq!(hint.round(1), Hint::new(None, &clues[..2]).unwrap());
+        assert_eq!(hint.round(2), Hint::new(None, &clues).unwrap());
+        // Рамка называет предмет сама, а лишняя точка одна — нет.
+        let frame = [0.0, 0.0, 1.0, 1.0];
+        let framed = Hint::new(Some(frame), &clues[..1]).unwrap();
+        assert_eq!((framed.rounds(), framed.round(0)), (2, Hint::framed(frame)));
+        let late = Hint::new(None, &clues[1..]).unwrap();
+        assert_eq!((late.rounds(), late.round(0)), (1, late));
+        assert_eq!(Hint::point([0.5; 2]).rounds(), 1);
     }
 
     #[test]

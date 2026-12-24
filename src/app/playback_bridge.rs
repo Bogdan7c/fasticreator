@@ -3,6 +3,7 @@
 //!
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
+use super::cutout_work::CutoutWork;
 use super::{
     EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
     shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
@@ -43,12 +44,11 @@ use crate::{
 use effect_catalog::Effect;
 use media_engine::{
     cleaning::CleaningProgress,
-    cutouts::{CutoutProgress, MakingOrder},
     error::EngineError,
     playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
     render::LayerIssue,
     time::MediaTime,
-    timeline::{Cutout, PixelSize, Timeline},
+    timeline::{PixelSize, Timeline},
 };
 use media_engine::{
     steady::{EdgePart, SteadyProgress},
@@ -140,9 +140,8 @@ pub(super) struct PlaybackBridge {
     voices: Box<dyn VoiceCleaning>,
     /// Что проходит перед поверхностями и закрывает лежащее на них.
     veils: Box<dyn VeilMaking>,
-    /// Вырезанные предметы, порядок работы над ними и можно ли сейчас вообще работать.
-    cutouts: Box<dyn CutoutMaking>,
-    cutout_order: Option<MakingOrder>,
+    /// Вырезанные предметы.
+    cutouts: CutoutWork,
     /// Пути камеры без тряски.
     steady: Box<dyn SteadyMaking>,
     /// Для какой версии документа и какого ответа о них спрашивали последний раз.
@@ -187,8 +186,7 @@ impl PlaybackBridge {
             builder: TimelineBuilder::default(),
             voices,
             veils,
-            cutouts,
-            cutout_order: None,
+            cutouts: CutoutWork::new(cutouts),
             steady,
             steady_seen: None,
             shelves,
@@ -211,7 +209,7 @@ impl PlaybackBridge {
         // Начатая минута бросается на полпути: закрытие её не ждёт.
         self.voices.want(Vec::new());
         self.veils.want(Vec::new());
-        self.allow_cutouts(None);
+        self.cutouts.allow(None);
         self.steady.want(Vec::new());
         self.arrived = None;
         self.phase = PlaybackPhase::Paused;
@@ -232,7 +230,7 @@ impl PlaybackBridge {
     pub(super) fn forget_ready_work(&mut self) {
         self.voices.want(Vec::new());
         self.veils.want(Vec::new());
-        self.allow_cutouts(None);
+        self.cutouts.allow(None);
         self.steady.want(Vec::new());
         self.shelves.steadied = ReadyPaths::default();
         self.steady_seen = None;
@@ -442,8 +440,9 @@ impl PlaybackBridge {
         self.built = Some((timeline.clone(), output));
         self.voices.want(timeline.voices_to_clean(self.position));
         self.veils.want(timeline.veils_to_make());
-        if let Some(order) = self.cutout_order {
-            self.cutouts.want(timeline.cutouts_to_make(), order);
+        // Показ без масок — на минуту: из-за него начатое бросать незачем.
+        if preview.is_none() {
+            self.cutouts.need(timeline.cutouts_to_make());
         }
         let views = looks.into_iter().filter_map(|wanted| {
             let permits = self.trials.permits();
@@ -653,30 +652,12 @@ impl PlaybackBridge {
         }
     }
 
-    /// В каком порядке вырезать предметы. `None` — не сейчас: плёнки отпускают, потому что писать в них может
-    /// только кто-то один, а экспорт досчитывает своё сам.
-    pub(super) fn allow_cutouts(&mut self, order: Option<MakingOrder>) {
-        if self.cutout_order == order {
-            return;
-        }
-        self.cutout_order = order;
-        let needs = self.built.as_ref().filter(|_| order.is_some());
-        let needs = needs.map_or_else(Vec::new, |(timeline, _)| timeline.cutouts_to_make());
-        self.cutouts.want(needs, order.unwrap_or_default());
+    pub(super) const fn cutouts(&self) -> &CutoutWork {
+        &self.cutouts
     }
 
-    /// Уступает видеокарту просмотру.
-    pub(super) fn hold_cutouts(&mut self, is_held: bool) {
-        self.cutouts.hold(is_held);
-    }
-
-    pub(super) fn retry_cutout(&mut self, cutout: &Cutout) {
-        self.cutouts.retry(cutout);
-    }
-
-    /// Как идёт работа над маской. `None` — о ней не просили.
-    pub(super) fn cutout_progress(&self, cutout: &Cutout) -> Option<CutoutProgress> {
-        self.cutouts.progress(cutout)
+    pub(super) const fn cutouts_mut(&mut self) -> &mut CutoutWork {
+        &mut self.cutouts
     }
 
     /// Готовы ли накидки клипа. `None`: клип о них не просил.
@@ -952,13 +933,15 @@ impl EditorApp {
             Detail::AsChosen
         };
         let looks = self.wanted_looks();
-        let for_tracking = self.picture_for_tracking();
+        let for_picking = self
+            .picture_for_tracking()
+            .or_else(|| self.picture_for_objects());
         self.playback.sync(
             self.controller.document(),
             self.controller.revision(),
             self.save.unresolved_sources(),
             Shown {
-                preview: self.preview.as_ref().or(for_tracking.as_ref()),
+                preview: self.preview.as_ref().or(for_picking.as_ref()),
                 looks,
                 detail,
             },

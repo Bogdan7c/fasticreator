@@ -22,11 +22,11 @@ use crate::{
         surface_search::SurfacePhase,
         track_tool::NetworkView,
     },
-    ui::notices,
+    ui::{inspector::LivePreview, notices},
     workspace::ObjectMaskSettings,
 };
 use media_engine::{
-    cutouts::{Answer, Candidate, CutoutProgress, SceneOrder, outline_of},
+    cutouts::{Answer, Candidate, CutoutProgress, SceneOrder, outline_of, tidied},
     facets::Study,
     timeline::Cutout,
 };
@@ -130,10 +130,11 @@ impl EditorApp {
         // Писать в плёнку может кто-то один, а экспорт досчитывает нужное сам.
         let is_possible = self.objects.networks.is_whole() && !self.exports.has_work();
         let order = (may_work && is_possible).then(|| settings.order.making());
-        self.playback.allow_cutouts(order);
+        let work = self.playback.cutouts_mut();
+        work.allow(order);
         // Кадр, которого ждут глаза, рисуется той же видеокартой.
         let is_busy = self.playback.is_running() || self.playback.awaits_frame();
-        self.playback.hold_cutouts(is_busy);
+        self.playback.cutouts_mut().hold(is_busy);
         self.show_cutouts(context);
     }
 
@@ -147,8 +148,12 @@ impl EditorApp {
         };
         let masks: Vec<_> = self.cutouts_of(clip);
         let mut is_working = false;
+        let edited = self.state.mask_tool.edited();
         for (mask, cutout) in masks {
-            let view = match self.playback.cutout_progress(&cutout) {
+            if edited == Some(mask) {
+                self.playback.cutouts_mut().put_first(cutout.clone());
+            }
+            let view = match self.playback.cutouts().progress(&cutout) {
                 None => CutoutView::Waiting,
                 Some(CutoutProgress::Working(share)) => {
                     is_working = true;
@@ -193,8 +198,32 @@ impl EditorApp {
             return;
         };
         for (_, cutout) in self.cutouts_of(clip).iter().filter(|(id, _)| *id == mask) {
-            self.playback.retry_cutout(cutout);
+            self.playback.cutouts_mut().retry(cutout);
         }
+    }
+
+    /// Пока показывают новый предмет, клип виден целиком: под его масками выбирать не из чего. А пока поправляют
+    /// вырезанный, спрятанное проступает бледно.
+    pub(super) fn picture_for_objects(&self) -> Option<LivePreview> {
+        let tool = &self.state.mask_tool;
+        let document = self.controller.document();
+        if let Some((clip, _)) = tool.showing() {
+            let is_masked = !document.clip(clip)?.masks().masks().is_empty();
+            return is_masked.then(|| LivePreview::ForTracking {
+                unmasked: vec![clip],
+                hidden: None,
+            });
+        }
+        tool.search.hand()?;
+        let clip = document.sole_subject(self.state.selection().clips())?;
+        clip.masks()
+            .masks()
+            .iter()
+            .find(|mask| Some(mask.id()) == tool.edited() && mask.object().is_some())?;
+        Some(LivePreview::FadedMasks {
+            clip: clip.id(),
+            hidden_share: self.config.layout.hidden_by_mask_share,
+        })
     }
 
     fn search_under_hand(&mut self, context: &egui::Context) {
@@ -249,7 +278,12 @@ impl EditorApp {
         let clip = document.sole_subject(self.state.selection().clips())?;
         let mask = clip.mask(tool.edited()?)?;
         // Кадр разглядывают, только когда о нём спрашивают: у простоя цена — видеопамять.
-        let is_asked = tool.search.hand().is_some();
+        // Уже разглядывали — держим, пока плеер стоит: следующая поправка ответит сразу.
+        let is_studied = self
+            .objects
+            .still
+            .is_some_and(|(at, _)| at == self.shown_moment());
+        let is_asked = tool.search.hand().is_some() || is_studied;
         mask.object().filter(|_| is_asked).map(|_| Target {
             clip: clip.id(),
             kind: TargetKind::Known(Box::new(mask.clone())),
@@ -309,8 +343,6 @@ impl EditorApp {
                 }
                 let mut object = known.clone();
                 object.clues.push(clue);
-                // Вопрос стал другим, и прежний номер ответа ничего не значит.
-                object.reading = None;
                 object
             }
         };
@@ -383,10 +415,10 @@ impl EditorApp {
             return;
         };
         let object = match (picked, &self.objects.asked) {
-            (PickedObject::Point(hand, Some(reading)), Some((asked, object))) if hand == *asked => {
+            (PickedObject::Point(hand, reading), Some((asked, object))) if hand == *asked => {
                 let mut object = object.clone();
-                // У одной точки прочтений несколько, и выбрано то, что подсвечено.
-                object.reading = Some(reading);
+                // У одной точки прочтений несколько, и выбрано то, что подсвечено. Поправка его не меняет.
+                object.reading = reading.or(object.reading);
                 Some(object)
             }
             (PickedObject::Box(from, to), _) => boxed(spot, from, to),
@@ -456,8 +488,8 @@ fn boxed(spot: &PictureSpot, from: MaskVector, to: MaskVector) -> Option<MaskObj
 
 /// Найденный предмет на кадре проекта: линия вокруг него и заливка полосками по строкам клеток.
 fn on_frame(candidate: &Candidate, spot: &PictureSpot) -> FoundObject {
-    let silhouette = &candidate.silhouette;
-    let outline = outline_of(silhouette)
+    let silhouette = tidied(&candidate.silhouette);
+    let outline = outline_of(&silhouette)
         .into_iter()
         .map(|points| points.into_iter().map(|at| spot.place_of(at)).collect());
     let side = silhouette.side();
@@ -480,7 +512,7 @@ fn on_frame(candidate: &Candidate, spot: &PictureSpot) -> FoundObject {
         }
     }
     FoundObject {
-        reading: candidate.reading.number(),
+        reading: candidate.reading.map(|reading| reading.number()),
         outline: outline.collect(),
         filling,
     }

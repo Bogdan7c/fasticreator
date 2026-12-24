@@ -364,6 +364,14 @@ impl Mask {
         is_possible
     }
 
+    /// Оставляет маске такую долю силы. Анимация силы пропадает, поэтому годится это только для показа.
+    pub(crate) fn fade(&mut self, share: f32) {
+        let strength = self.values.get(MaskParameter::Opacity);
+        self.keyframes
+            .retain(|parameter| parameter != MaskParameter::Opacity);
+        self.values = self.values.with(MaskParameter::Opacity, strength * share);
+    }
+
     pub(crate) fn set_follow(&mut self, follow: Option<Follow>) {
         self.follow = follow.filter(|_| self.shape.has_place());
     }

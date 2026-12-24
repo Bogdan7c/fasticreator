@@ -105,6 +105,7 @@ mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
 mod color_hand;
 mod color_probe;
+mod cutout_work;
 /// Маска: клавиши и открытие из инспектора.
 pub(crate) mod lut_file;
 mod mask_actions;

@@ -46,7 +46,8 @@ pub struct SceneOrder {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
     pub silhouette: Silhouette,
-    pub reading: Reading,
+    /// `None` — вопрос был ясный, и выбирать не из чего.
+    pub reading: Option<Reading>,
 }
 
 /// Что известно к этому времени.
@@ -266,7 +267,7 @@ impl Worker<'_> {
         }
         match outcome {
             Ok(cutouts) => {
-                let (found, likely) = candidates(cutouts, hint);
+                let (found, likely) = candidates(cutouts);
                 state.view.under = Some(Answer {
                     hint,
                     found,
@@ -304,11 +305,7 @@ impl Worker<'_> {
 }
 
 /// Разные предметы от маленького к большому и номер самого вероятного.
-fn candidates(cutouts: Vec<Cutout>, hint: Hint) -> (Vec<Candidate>, usize) {
-    // На ясный вопрос сеть отвечает первым ответом, и он важнее остальных.
-    let clear = (!hint.is_vague())
-        .then(|| cutouts.first().map(|cutout| cutout.reading))
-        .flatten();
+fn candidates(cutouts: Vec<Cutout>) -> (Vec<Candidate>, usize) {
     let mut known: Vec<(f64, f32, Candidate)> = Vec::new();
     for cutout in cutouts.into_iter().filter(|it| it.silhouette.is_sound()) {
         let Some(extent) = cutout.silhouette.extent() else {
@@ -327,12 +324,11 @@ fn candidates(cutouts: Vec<Cutout>, hint: Hint) -> (Vec<Candidate>, usize) {
     }
     known.sort_by(|a, b| a.0.total_cmp(&b.0));
     let best = known.iter().map(|it| it.1).fold(0.0, f32::max);
-    let by_quality = known
+    let likely = known
         .iter()
         .rposition(|(_, quality, _)| *quality >= best - NEARLY_AS_GOOD);
-    let by_hint = clear.and_then(|reading| known.iter().position(|it| it.2.reading == reading));
-    let likely = by_hint.or(by_quality).unwrap_or(0);
-    (known.into_iter().map(|it| it.2).collect(), likely)
+    let found = known.into_iter().map(|it| it.2).collect();
+    (found, likely.unwrap_or(0))
 }
 
 /// Какая часть обоих предметов общая.
@@ -353,54 +349,33 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::test_support::{gpu, quadrants, seconds, tiny_follow_model};
-    use neural::follow::{Clue, Side};
 
     const WAIT: Duration = Duration::from_secs(60);
 
     /// Круг радиуса `radius` клеток посреди квадрата.
     fn cutout(radius: f64, quality: f32, reading: u8) -> Cutout {
-        const SIDE: u32 = 64;
-        let numbers: Vec<f32> = (0..SIDE * SIDE / 16)
-            .map(|word| {
-                let bits = (0..16).map(|bit| {
-                    let place = word * 16 + bit;
-                    let (x, y) = (f64::from(place % SIDE), f64::from(place / SIDE));
-                    u32::from((x - 32.0).hypot(y - 32.0) < radius) << bit
-                });
-                bits.sum::<u32>() as f32
-            })
-            .collect();
+        let is_in = |x: u32, y: u32| (f64::from(x) - 32.0).hypot(f64::from(y) - 32.0) < radius;
         Cutout {
-            silhouette: Silhouette::read(SIDE, &numbers).unwrap(),
+            silhouette: Silhouette::from_cells(64, is_in),
             quality,
-            reading: Reading::from_number(reading).unwrap(),
+            reading: Reading::from_number(reading),
         }
     }
 
     #[test]
     fn a_click_means_the_largest_thing_the_network_is_sure_of() {
-        let point = Hint::point([0.5, 0.5]);
         let whole = cutout(20.0, 0.86, 1);
         let part = cutout(8.0, 0.92, 2);
         let haze = cutout(30.0, 0.4, 3);
         let answers = vec![whole.clone(), part.clone(), haze];
-        let (found, likely) = candidates(answers, point);
+        let (found, likely) = candidates(answers);
         assert_eq!(found.len(), 3);
         assert_eq!(found[0].silhouette, part.silhouette);
         assert_eq!(found[likely].silhouette, whole.silhouette);
         // Почти одинаковые ответы — один предмет, пустой — ни одного.
         let answers = vec![whole, cutout(20.4, 0.8, 2), cutout(0.0, 0.99, 3)];
-        assert_eq!(candidates(answers, point).0.len(), 1);
-        assert_eq!(candidates(Vec::new(), point), (Vec::new(), 0));
-        // На ясный вопрос отвечает первый ответ, даже если другой увереннее.
-        let extra = Clue {
-            at: [0.1, 0.1],
-            side: Side::Extra,
-        };
-        let framed = Hint::new(Some([0.2, 0.2, 0.8, 0.8]), &[extra]).unwrap();
-        let answers = vec![cutout(8.0, 0.5, 0), cutout(20.0, 0.9, 1)];
-        let (found, likely) = candidates(answers, framed);
-        assert_eq!(found[likely].reading.number(), 0);
+        assert_eq!(candidates(answers).0.len(), 1);
+        assert_eq!(candidates(Vec::new()), (Vec::new(), 0));
     }
 
     /// Весь путь: файл → кадр → сеть → ответ, а новый кадр забывает прежний.

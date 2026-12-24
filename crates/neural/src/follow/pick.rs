@@ -1,6 +1,6 @@
 //! Что лежит под точкой кадра. Кадр сеть разглядывает один раз, а потом каждый вопрос о нём
 //! стоит нескольких миллисекунд: на этом держится подсветка под мышью.
-use super::{FollowModel, Hint, Reading, Silhouette, decide::ANSWERS, question::Question};
+use super::{FollowModel, Hint, Reading, Silhouette, Verdict, decide::ANSWERS, question::Question};
 use crate::{
     engine::{Desk, Job, Neural, Step, Ticket, Urgency},
     error::{NeuralError, Result},
@@ -24,8 +24,8 @@ pub struct Cutout {
     pub silhouette: Silhouette,
     /// Насколько сеть уверена в очертаниях, от нуля до единицы.
     pub quality: f32,
-    /// По нему трекер поведёт именно этот предмет: [`Hint::read_as`].
-    pub reading: Reading,
+    /// По нему трекер поведёт именно этот предмет: [`Hint::read_as`]. `None` — вопрос был ясный, и ответ один.
+    pub reading: Option<Reading>,
 }
 
 /// Кадр, который сеть уже разглядела.
@@ -61,7 +61,7 @@ impl StudiedPicture {
     }
 
     /// Спрашивает, что показано. У одной точки три прочтения: вся вещь, её часть, часть части, порядок
-    /// задаёт сеть. У рамки и нескольких точек есть ясный ответ, он первый, а за ним те же три.
+    /// задаёт сеть. На рамку и несколько точек ответ один.
     pub fn ask(&self, urgency: Urgency, hint: Hint) -> Ticket<Vec<Cutout>> {
         let job = Ask {
             eyes: self.eyes.clone(),
@@ -164,7 +164,8 @@ struct Ask {
 /// Ответ, который видеокарта ещё дописывает.
 struct Answer {
     silhouettes: Download,
-    qualities: Download,
+    /// Насколько сеть уверена в каждом ответе, а у ясного вопроса — её решение целиком.
+    marks: Download,
     side: u32,
     submission: Submission,
 }
@@ -184,7 +185,8 @@ impl Job for Ask {
             decide,
         } = &mut *eyes;
         let mut computation = desk.gpu().computation()?;
-        Question::hinted(&self.hint, model.sizes.picture).ask(
+        let question = Question::hinted(self.hint, model.sizes.picture);
+        question.ask(
             &mut computation,
             self.portion,
             (&model.decide, decide),
@@ -192,23 +194,25 @@ impl Job for Ask {
             image.rows(model.image.fresh),
         )?;
         self.portion += 1;
-        let portions = model.decide.network.portions();
+        let portions = question.portions(&model.decide);
+        let (silhouettes, marks) = if self.hint.is_vague() {
+            (model.decide.silhouettes, model.decide.qualities)
+        } else {
+            (model.decide.silhouette, model.decide.verdict)
+        };
         let downloads = if self.portion == portions {
             let mut download = |tensor| -> Result<Download> {
                 let bytes = decide.row_bytes(tensor);
                 Ok(computation.download(decide.rows(tensor), bytes)?)
             };
-            Some((
-                download(model.decide.silhouettes)?,
-                download(model.decide.qualities)?,
-            ))
+            Some((download(silhouettes)?, download(marks)?))
         } else {
             None
         };
         let submission = computation.submit()?;
-        self.answer = downloads.map(|(silhouettes, qualities)| Answer {
+        self.answer = downloads.map(|(silhouettes, marks)| Answer {
             silhouettes,
-            qualities,
+            marks,
             side: model.sizes.fine().width,
             submission,
         });
@@ -222,26 +226,46 @@ impl Job for Ask {
 impl Answer {
     fn read(&self, gpu: &Gpu, hint: Hint) -> Result<Vec<Cutout>> {
         let silhouettes = self.silhouettes.read(gpu, self.submission, PATIENCE)?;
-        let qualities = self.qualities.read(gpu, self.submission, PATIENCE)?;
-        let silhouettes: &[f32] = bytemuck::cast_slice(silhouettes);
-        let one = silhouettes.len() / ANSWERS as usize;
-        let cutouts = silhouettes
-            .chunks_exact(one)
-            .zip(bytemuck::cast_slice::<_, f32>(qualities))
-            .zip((0..).map(Reading))
-            // Первый ответ сеть даёт на ясный вопрос, а одна точка им не бывает.
-            .skip(usize::from(hint.is_vague()))
-            .map(|((numbers, quality), reading)| {
-                Some(Cutout {
-                    silhouette: Silhouette::read(self.side, numbers)?,
-                    quality: *quality,
-                    reading,
-                })
-            });
-        let cutouts: Option<Vec<_>> = cutouts.collect();
+        let marks = self.marks.read(gpu, self.submission, PATIENCE)?;
+        let (silhouettes, marks): (&[f32], &[f32]) = (
+            bytemuck::cast_slice(silhouettes),
+            bytemuck::cast_slice(marks),
+        );
+        let cutouts = if hint.is_vague() {
+            self.readings(silhouettes, marks)
+        } else {
+            self.clear(silhouettes, marks).map(|cutout| vec![cutout])
+        };
         cutouts.ok_or_else(|| NeuralError::Network {
             network: "follow".into(),
             reason: "ответ не того размера".into(),
         })
+    }
+
+    /// Единственный ответ на ясный вопрос. `None` — чисел не столько.
+    fn clear(&self, silhouette: &[f32], verdict: &[f32]) -> Option<Cutout> {
+        Some(Cutout {
+            silhouette: Silhouette::read(self.side, silhouette)?,
+            quality: Verdict::read(verdict)?.quality,
+            reading: None,
+        })
+    }
+
+    /// Все прочтения одной точки. `None` — чисел не столько.
+    fn readings(&self, silhouettes: &[f32], qualities: &[f32]) -> Option<Vec<Cutout>> {
+        silhouettes
+            .chunks_exact(silhouettes.len() / ANSWERS as usize)
+            .zip(qualities)
+            .zip((0..).map(Reading))
+            // Первый ответ сеть даёт на ясный вопрос, а одна точка им не бывает.
+            .skip(1)
+            .map(|((numbers, quality), reading)| {
+                Some(Cutout {
+                    silhouette: Silhouette::read(self.side, numbers)?,
+                    quality: *quality,
+                    reading: Some(reading),
+                })
+            })
+            .collect()
     }
 }
