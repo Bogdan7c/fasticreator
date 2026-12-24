@@ -9,11 +9,19 @@
 //! | `watch` | Движение камеры и изгибы кадра: точки ищет видеокарта |
 //! | `grid` | Сетка изгибов: одна и та же арифметика здесь и в шейдере |
 //! | `path` | Плавный путь и приближение, при котором не видно краёв |
+//! | `edges` | Те же края кусками на диске: их пишет отдельный процесс |
+//! | `rim` | Края кадра, достроенные из соседних: их рисует видеокарта |
+//! | `reach` | Насколько далеко этим краям можно верить |
 //! | `record` | Замеры на диске |
 //! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
+mod edges;
 mod grid;
 mod path;
+mod reach;
 mod record;
+mod rim;
+#[cfg(test)]
+mod rim_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -21,9 +29,12 @@ mod video_tests;
 mod watch;
 mod worker;
 
+pub(crate) use edges::RimFrame;
+pub use edges::{EdgePart, make_edges};
 pub(crate) use grid::{COLUMNS, MOST_BEND, ROWS};
 pub use path::{Hold, SteadyWish};
-pub use worker::{SteadyMaker, SteadyProgress, SteadyShelf, steady_now};
+pub(crate) use rim::MARGIN as RIM_MARGIN;
+pub use worker::{SteadyMaker, SteadyProgress, SteadyShelf, steady_known, steady_now};
 
 use crate::{
     time::{MediaRange, MediaTime},
@@ -82,6 +93,8 @@ impl SteadyBy {
 pub struct SteadyNeed {
     pub by: SteadyBy,
     pub wish: SteadyWish,
+    /// Чьими соседними кадрами закрыть края. `None` — только приближением.
+    pub fill: Option<Filmed>,
 }
 
 /// Как выправлен один кадр файла. Единица длины — ширина картинки, ноль — её середина.
@@ -93,6 +106,8 @@ pub(crate) struct SteadyFrame {
     pub(crate) turn: Motion,
     /// На сколько до этого сдвинуть каждое его место.
     pub(crate) bends: Arc<Bends>,
+    /// Чем кадр продолжается за своим краем. `None` — ничем.
+    pub(crate) rim: Option<RimFrame>,
 }
 
 /// Готовый путь камеры по всем кадрам отрезка.
@@ -113,6 +128,7 @@ impl Steadied {
             from: MediaTime::ZERO,
             turn: Motion::shift(by).then(&Motion::from_parts(zoom, 0.0, [0.0; 2])),
             bends: Arc::new([[0.0; 2]; COLUMNS * ROWS]),
+            rim: None,
         };
         Self {
             aspect: 9.0 / 16.0,

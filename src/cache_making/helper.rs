@@ -1,0 +1,206 @@
+//! Процесс-помощник: выполняет одно задание. Пока просят подождать, видеокарту не трогает.
+use super::{
+    needs::veils_to_make,
+    process::Word,
+    task::{CacheTask, EdgesTask},
+};
+use crate::{
+    engine::{
+        shelves::{edges_folder, steady_shelf},
+        steady_making::{ReadyPaths, needs_of},
+    },
+    export::protocol::{HelperMessage, to_line},
+    model::project::Project,
+    project_file,
+    ui::notices::engine_error_text,
+};
+use media_engine::{
+    Gpu, Validation,
+    error::EngineError,
+    steady::{make_edges, steady_now},
+    veils::make_now,
+};
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::ExitCode,
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+/// Чаще сообщать незачем: число в окне целое.
+const PROGRESS_STEP: f32 = 0.005;
+/// Какую часть подготовки занимают замеры движения; остальное — накидки.
+const MOTION_SHARE: f32 = 0.6;
+
+/// Выполняет одно задание из stdin. Итог уходит последней строкой stdout.
+pub(crate) fn run() -> ExitCode {
+    let message = match read_task().and_then(|(task, orders)| perform(&task, &orders)) {
+        Ok(()) => HelperMessage::Finished,
+        Err(Failure::Cancelled) => HelperMessage::Cancelled,
+        Err(Failure::Broken(reason)) => HelperMessage::Failed(reason),
+    };
+    if let Err(error) = send(&message) {
+        eprintln!("cache: некому сообщить итог {message:?}: {error}");
+        return ExitCode::FAILURE;
+    }
+    match message {
+        HelperMessage::Failed(_) => ExitCode::FAILURE,
+        _ => ExitCode::SUCCESS,
+    }
+}
+
+enum Failure {
+    Cancelled,
+    Broken(String),
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self::Broken(reason)
+    }
+}
+
+impl From<EngineError> for Failure {
+    fn from(error: EngineError) -> Self {
+        if error == EngineError::Cancelled {
+            return Self::Cancelled;
+        }
+        // Подробности для разбора; просившему уходит короткая причина.
+        eprintln!("cache: {error}");
+        Self::Broken(engine_error_text(&error))
+    }
+}
+
+/// Что просит тот, кто запустил помощника. Поток чтения пишет, работа читает.
+#[derive(Default)]
+struct Orders {
+    is_cancelled: AtomicBool,
+    is_held: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Orders {
+    fn held(&self) -> MutexGuard<'_, bool> {
+        self.is_held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn hold(&self, is_held: bool) {
+        *self.held() = is_held;
+        self.changed.notify_all();
+    }
+
+    fn cancel(&self) {
+        self.is_cancelled.store(true, Ordering::Relaxed);
+        self.hold(false);
+    }
+
+    /// Стоит, пока просят подождать.
+    fn wait(&self) {
+        let waiting = self.changed.wait_while(self.held(), |is_held| *is_held);
+        drop(waiting.unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+/// Читает задание и начинает слушать просьбы. Конец канала значит отмену.
+fn read_task() -> Result<(CacheTask, Arc<Orders>), Failure> {
+    let mut lines = BufReader::new(std::io::stdin()).lines();
+    let Some(line) = lines.next() else {
+        return Err(Failure::Cancelled);
+    };
+    let unreadable = |error: String| format!("The task cannot be read: {error}");
+    let line = line.map_err(|error| unreadable(error.to_string()))?;
+    let task = serde_json::from_str(&line).map_err(|error| unreadable(error.to_string()))?;
+    let orders = Arc::new(Orders::default());
+    let heard = orders.clone();
+    std::thread::Builder::new()
+        .name("cache-orders".into())
+        .spawn(move || {
+            // Сбой чтения — тоже потерянный редактор.
+            for word in lines.map_while(Result::ok) {
+                match Word::of(&word) {
+                    Some(Word::Hold) => heard.hold(true),
+                    Some(Word::Go) => heard.hold(false),
+                    None => eprintln!("cache: непонятная просьба {word}"),
+                }
+            }
+            heard.cancel();
+        })
+        .map_err(|error| format!("The helper cannot start: {error}"))?;
+    Ok((task, orders))
+}
+
+fn perform(task: &CacheTask, orders: &Orders) -> Result<(), Failure> {
+    let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
+    let mut reported = 0.0;
+    let mut report = |done: f32| {
+        orders.wait();
+        if done - reported < PROGRESS_STEP {
+            return;
+        }
+        reported = done;
+        if send(&HelperMessage::Progress(f64::from(done))).is_err() {
+            // Просившего больше нет: работать не для кого.
+            orders.cancel();
+        }
+    };
+    match task {
+        CacheTask::Edges(edges) => fill_edges(&gpu, edges, orders, &mut report),
+        CacheTask::Montage { project } => {
+            let project = project_file::decode(project.as_bytes())
+                .map_err(|error| format!("The project cannot be read: {error:?}"))?;
+            prepare(&gpu, project, orders, &mut report)
+        }
+    }
+}
+
+fn fill_edges(
+    gpu: &Gpu,
+    task: &EdgesTask,
+    orders: &Orders,
+    report: &mut dyn FnMut(f32),
+) -> Result<(), Failure> {
+    let cancel = &orders.is_cancelled;
+    let folder = edges_folder();
+    Ok(make_edges(
+        gpu,
+        &folder,
+        &task.part()?,
+        task.quality(),
+        cancel,
+        report,
+    )?)
+}
+
+/// Замеры движения камеры и накидки: всё, для чего экспорту пришлось бы декодировать заранее.
+fn prepare(
+    gpu: &Gpu,
+    mut project: Project,
+    orders: &Orders,
+    report: &mut dyn FnMut(f32),
+) -> Result<(), Failure> {
+    let cancel = &orders.is_cancelled;
+    let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
+    let paths = steady_now(gpu, &steady_shelf(u64::MAX), &needs, cancel, &mut |done| {
+        report(MOTION_SHARE * done);
+    })?;
+    // Лежащее на поверхности едет за выправленным кадром, и накидка зависит от его пути.
+    let ready = wanted.into_iter().zip(paths);
+    let ready = ready.filter_map(|(order, path)| Some((order, path?)));
+    let ready: ReadyPaths = ready.collect();
+    project.show_steady_pictures(ready.pictures());
+    let veils = veils_to_make(&project, ready)?;
+    Ok(make_now(gpu, &veils, cancel, &mut |done| {
+        report(MOTION_SHARE + (1.0 - MOTION_SHARE) * done);
+    })?)
+}
+
+fn send(message: &HelperMessage) -> Result<(), String> {
+    let line = to_line(message)?;
+    let mut output = std::io::stdout().lock();
+    output
+        .write_all(line.as_bytes())
+        .and_then(|()| output.flush())
+        .map_err(|error| error.to_string())
+}

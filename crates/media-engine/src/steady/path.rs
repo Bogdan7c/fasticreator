@@ -6,8 +6,9 @@
 //! неё он повторил бы всю дрожь. Поэтому его много раз понемногу сглаживают и возвращают в коридор, и
 //! он ложится в нём, как натянутая нить.
 use super::{
-    Steadied, SteadyFrame,
+    RimFrame, Steadied, SteadyFrame,
     grid::{Bends, COLUMNS, MOST_BEND, ROWS},
+    reach::Reach,
     watch::Pose,
 };
 use crate::tracking::motion::Motion;
@@ -82,21 +83,48 @@ impl Lean {
 /// Кадры одной сцены.
 struct Scene<'a> {
     poses: &'a [Pose],
+    bends: &'a [Bends],
+    /// Чем каждый кадр продолжается за своим краем. Простор скачет от кадра к кадру вместе с дрожью
+    /// камеры, и сглаживать его нельзя: в самой сцене он стоит на месте.
+    edges: &'a [Option<Edge>],
     aspect: f64,
 }
 
+/// Путь, при котором края закрывает одно приближение.
 pub(super) fn solve(poses: &[Pose], aspect: f64, wish: &SteadyWish) -> Steadied {
+    solve_with_edges(poses, &vec![None; poses.len()], aspect, wish)
+}
+
+/// Чем продолжается кадр за своим краем, и насколько далеко.
+#[derive(Clone, Debug)]
+pub(super) struct Edge {
+    pub(super) rim: RimFrame,
+    pub(super) reach: Reach,
+}
+
+/// Путь по достроенным краям. `edges` стоят по одному на кадр.
+pub(super) fn solve_with_edges(
+    poses: &[Pose],
+    edges: &[Option<Edge>],
+    aspect: f64,
+    wish: &SteadyWish,
+) -> Steadied {
     let most_zoom = wish.most_zoom.max(1.0);
     let bends = calm_bends(poses);
     let mut turns = Vec::with_capacity(poses.len());
     let mut hold_zoom = None;
     for poses in poses.chunk_by(|a, b| a.scene == b.scene) {
-        let bends = &bends[turns.len()..][..poses.len()];
-        let scene = Scene { poses, aspect };
+        let own = turns.len()..turns.len() + poses.len();
+        let scene = Scene {
+            poses,
+            bends: &bends[own.clone()],
+            edges: &edges[own],
+            aspect,
+        };
         let window = match wish.hold {
             Hold::Smooth { window } => window.max(0.0),
             Hold::Tripod => {
-                let (still, needed) = scene.still(bends);
+                let (still, needed) = scene.still();
                 if needed <= most_zoom {
                     turns.extend(still);
                     continue;
@@ -106,23 +134,24 @@ pub(super) fn solve(poses: &[Pose], aspect: f64, wish: &SteadyWish) -> Steadied 
                 INSTEAD_OF_TRIPOD
             }
         };
-        turns.extend(scene.smooth(bends, window, most_zoom));
+        turns.extend(scene.smooth(window, most_zoom));
     }
-    let needs = turns.iter().zip(&bends);
-    let zoom = needs.fold(1.0, |most: f64, (turn, bends)| {
-        most.max(needed_zoom(turn, bends, aspect))
+    let needs = turns.iter().zip(&bends).zip(edges);
+    let zoom = needs.fold(1.0, |most: f64, ((turn, bends), edge)| {
+        most.max(needed_zoom(turn, bends, edge.as_ref(), aspect))
     });
     // Без единой поправки приближать нечего.
     let zoom = if zoom > 1.0 { zoom * SPARE } else { zoom };
     let closer = Motion::from_parts(zoom, 0.0, [0.0; 2]);
-    let frames = poses.iter().zip(turns).zip(bends);
+    let frames = poses.iter().zip(turns).zip(bends).zip(edges);
     Steadied {
         aspect,
         frames: frames
-            .map(|((pose, turn), bends)| SteadyFrame {
+            .map(|(((pose, turn), bends), edge)| SteadyFrame {
                 from: pose.from,
                 turn: turn.then(&closer),
                 bends: Arc::new(bends),
+                rim: edge.as_ref().map(|edge| edge.rim.clone()),
             })
             .collect(),
         zoom,
@@ -143,7 +172,7 @@ impl Scene<'_> {
 
     /// Все кадры стоят как один, и приближение, которое для этого нужно. Бесконечность — камера
     /// ушла так далеко, что не поможет никакое.
-    fn still(&self, bends: &[Bends]) -> (Vec<Motion>, f64) {
+    fn still(&self) -> (Vec<Motion>, f64) {
         let leans: Vec<Lean> = (0..self.poses.len())
             .map(|to| self.between(0, to))
             .collect();
@@ -158,13 +187,13 @@ impl Scene<'_> {
         let Some(turns) = turns.collect::<Option<Vec<_>>>() else {
             return (Vec::new(), f64::INFINITY);
         };
-        let needs = turns.iter().zip(bends);
-        let needs = needs.map(|(turn, bends)| needed_zoom(turn, bends, self.aspect));
+        let needs = turns.iter().enumerate();
+        let needs = needs.map(|(frame, turn)| self.needed_zoom(frame, turn));
         let most = needs.fold(1.0, f64::max);
         (turns, most)
     }
 
-    fn smooth(&self, bends: &[Bends], window: f64, most_zoom: f64) -> Vec<Motion> {
+    fn smooth(&self, window: f64, most_zoom: f64) -> Vec<Motion> {
         let count = self.poses.len();
         let pace = (self.seconds(count - 1) - self.seconds(0)) / (count - 1).max(1) as f64;
         let still = vec![Motion::STILL; count];
@@ -175,16 +204,16 @@ impl Scene<'_> {
                     (0..ATTEMPTS).map(|number| window * NARROWING.powi(number as i32));
                 let fits = |window: &f64| {
                     let turn = self.average(frame, *window, &still).motion();
-                    needed_zoom(&turn, &bends[frame], self.aspect) <= corridor
+                    self.needed_zoom(frame, &turn) <= corridor
                 };
                 windows.find(fits).unwrap_or(0.0)
             })
             .collect();
         let windows = self.eased(&widest);
         let fitted = |leans: &[Lean], limit: f64| -> Vec<Motion> {
-            let numbered = leans.iter().zip(bends);
+            let numbered = leans.iter().enumerate();
             numbered
-                .map(|(lean, bends)| self.within(*lean, bends, limit))
+                .map(|(frame, lean)| self.within(frame, *lean, limit))
                 .collect()
         };
         let numbered = windows.iter().enumerate();
@@ -204,10 +233,19 @@ impl Scene<'_> {
         fitted(&leans, most_zoom)
     }
 
+    fn needed_zoom(&self, frame: usize, turn: &Motion) -> f64 {
+        needed_zoom(
+            turn,
+            &self.bends[frame],
+            self.edges[frame].as_ref(),
+            self.aspect,
+        )
+    }
+
     /// Та же поправка, а если она выводит край картинки на экран — самая большая её доля, которая
     /// ещё годится.
-    fn within(&self, lean: Lean, bends: &Bends, most_zoom: f64) -> Motion {
-        let fits = |lean: Lean| needed_zoom(&lean.motion(), bends, self.aspect) <= most_zoom;
+    fn within(&self, frame: usize, lean: Lean, most_zoom: f64) -> Motion {
+        let fits = |lean: Lean| self.needed_zoom(frame, &lean.motion()) <= most_zoom;
         if fits(lean) {
             return lean.motion();
         }
@@ -338,13 +376,18 @@ fn calm_bends(poses: &[Pose]) -> Vec<Bends> {
 
 /// Во сколько раз приблизить кадр, чтобы после поправки не было видно его краёв. Бесконечность —
 /// середина экрана осталась вовсе без картинки.
-fn needed_zoom(turn: &Motion, bends: &Bends, aspect: f64) -> f64 {
-    let Some(back) = turn.back() else {
-        return f64::INFINITY;
-    };
+fn needed_zoom(turn: &Motion, bends: &Bends, own: Option<&Edge>, aspect: f64) -> f64 {
     let edge = bends.iter().fold([0.0_f64; 2], |most, bend| {
         [0, 1].map(|axis| most[axis].max(f64::from(bend[axis].abs())))
     });
+    if let Some(own) = own {
+        // Изгиб меряется в картинке, а запас — в долях половины экрана.
+        let slack = turn.scale() * (edge[0] / 0.5).max(edge[1] / (aspect / 2.0));
+        return own.reach.needed_zoom(turn, slack, aspect);
+    }
+    let Some(back) = turn.back() else {
+        return f64::INFINITY;
+    };
     let half = [0.5 - edge[0], aspect / 2.0 - edge[1]];
     let middle = back.apply([0.0, 0.0]);
     // Какую часть пути от середины к углу экрана можно пройти, не выйдя за край картинки.

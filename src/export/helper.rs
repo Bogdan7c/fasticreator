@@ -1,17 +1,17 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::{ExportTask, HelperMessage, to_line};
 use super::request::{ExportCodec, ExportContainer};
+use crate::cache_making::{self, CacheTask, Control, make, veils_to_make};
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::engine::{
     automation::{SoundAutomation, listen_to},
     build_timeline,
     plan::{MontagePlan, PlaybackPlan},
     shelves::{Shelves, steady_shelf},
-    steady_making::{ReadyPaths, need_of},
+    steady_making::{ReadyPaths, needs_of},
 };
 use crate::model::ids::MediaId;
 use crate::model::project::{ClipContent, Project};
-use crate::model::steadiness::SteadyOrder;
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::unresolved_sources;
 use crate::ui::notices::engine_error_text;
@@ -20,10 +20,10 @@ use media_engine::{
     cleaning::clean_now,
     error::EngineError,
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
-    steady::steady_now,
+    films::FilmQuality,
+    steady::steady_known,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
-    veils::make_now,
 };
 use std::{
     collections::HashSet,
@@ -40,7 +40,7 @@ const PROGRESS_STEP: f64 = 0.005;
 
 /// Выполняет одно задание из stdin. Итог уходит последней строкой stdout.
 pub(crate) fn run() -> ExitCode {
-    let message = match read_task().and_then(|(task, cancel)| perform(&task, &cancel)) {
+    let message = match read_task().and_then(|(task, control)| perform(&task, &control)) {
         Ok(()) => HelperMessage::Finished,
         Err(Stop::Cancelled) => HelperMessage::Cancelled,
         Err(Stop::Failed(reason)) => HelperMessage::Failed(reason),
@@ -66,6 +66,15 @@ impl From<String> for Stop {
     }
 }
 
+impl From<cache_making::Stop> for Stop {
+    fn from(stop: cache_making::Stop) -> Self {
+        match stop {
+            cache_making::Stop::Cancelled => Self::Cancelled,
+            cache_making::Stop::Failed(reason) => Self::Failed(reason),
+        }
+    }
+}
+
 impl From<EngineError> for Stop {
     fn from(error: EngineError) -> Self {
         // Подробности для разбора; пользователю уходит короткая причина.
@@ -87,7 +96,7 @@ impl From<EngineError> for Stop {
 }
 
 /// Читает задание и начинает следить за каналом: его конец значит отмену.
-fn read_task() -> Result<(ExportTask, Arc<AtomicBool>), Stop> {
+fn read_task() -> Result<(ExportTask, Arc<Control>), Stop> {
     let mut input = BufReader::new(std::io::stdin());
     let mut line = String::new();
     let read = input
@@ -98,21 +107,22 @@ fn read_task() -> Result<(ExportTask, Arc<AtomicBool>), Stop> {
     }
     let task = serde_json::from_str(&line)
         .map_err(|error| format!("The export task cannot be read: {error}"))?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    let flag = cancel.clone();
+    let control = Arc::new(Control::default());
+    let heard = control.clone();
     std::thread::Builder::new()
         .name("export-cancel".into())
         .spawn(move || {
             // Сбой чтения — тоже потерянный редактор.
             let _ = input.read_to_end(&mut Vec::new());
-            flag.store(true, Ordering::Relaxed);
+            heard.cancel.store(true, Ordering::Relaxed);
         })
         .map_err(|error| format!("The exporter cannot start: {error}"))?;
-    Ok((task, cancel))
+    Ok((task, control))
 }
 
-fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
-    let mut project = task.project()?;
+fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
+    let cancel = &control.cancel;
+    let mut project = task.montage()?;
     let range = TimeRange::new(
         Time::from_ticks(task.start_ticks),
         Time::from_ticks(task.end_ticks),
@@ -125,9 +135,6 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
     if !lost.is_empty() {
         return Err(Stop::Failed(format!("Missing files: {}", lost.join(", "))));
     }
-    let hearing = listen_to(&plan, cancel)?;
-    let automation = SoundAutomation::of(&plan, &hearing);
-    let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
     let mut reported = 0.0;
     let mut report = |done: f64| {
         if done - reported < PROGRESS_STEP {
@@ -139,16 +146,15 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
             cancel.store(true, Ordering::Relaxed);
         }
     };
-    let orders = project.steady_orders();
     let mut shelves = Shelves::of_system();
     let mut prepared = 0.0;
-    if !orders.is_empty() {
-        prepared = STEADY_SHARE;
-        shelves.steadied = steady_paths(&gpu, &project, &orders, cancel, &mut |done| {
-            report(STEADY_SHARE * f64::from(done));
-        })?;
-        project.show_steady_pictures(shelves.steadied.pictures());
-    }
+    let (steadied, spent) = prepare(task, &project, control, &mut report)?;
+    prepared += spent;
+    shelves.steadied = steadied;
+    project.show_steady_pictures(shelves.steadied.pictures());
+    let hearing = listen_to(&plan, cancel)?;
+    let automation = SoundAutomation::of(&plan, &hearing);
+    let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
     // Титры и маски едут за выправленным кадром, поэтому снимок монтажа берётся заново.
     let plan = PlaybackPlan::snapshot(&project)
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;
@@ -156,21 +162,14 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
     let permits = permits_now(&HelperJudge::new(&gpu), &project);
     let timeline = build_timeline(&plan, &offline, &automation, &shelves, &permits);
     let settings = settings(task);
-    let mut cleaned = prepared;
     if matches!(settings.sound, SoundTrack::Aac { .. }) {
+        let before = prepared;
         clean_voices(&gpu, &timeline, cancel, &mut |done| {
-            cleaned = prepared + CLEANING_SHARE;
-            report(prepared + CLEANING_SHARE * f64::from(done));
+            prepared = before + CLEANING_SHARE;
+            report(before + CLEANING_SHARE * f64::from(done));
         })?;
     }
-    let veils = timeline.veils_to_make();
-    if !veils.is_empty() {
-        let before = cleaned;
-        cleaned += VEIL_SHARE;
-        make_now(&gpu, &veils, cancel, &mut |done| {
-            report(before + VEIL_SHARE * f64::from(done));
-        })?;
-    }
+    let cleaned = prepared;
     export(&gpu, &timeline, &settings, cancel, &mut |done| {
         report(cleaned + (1.0 - cleaned) * done);
     })?;
@@ -179,29 +178,67 @@ fn perform(task: &ExportTask, cancel: &AtomicBool) -> Result<(), Stop> {
 
 /// Доля полосы, которая достаётся очистке голоса, если её ещё не сделал редактор.
 const CLEANING_SHARE: f64 = 0.2;
-/// То же для накидок.
-const VEIL_SHARE: f64 = 0.2;
-/// И для стабилизации.
-const STEADY_SHARE: f64 = 0.15;
+/// То же для замеров движения и накидок.
+const MONTAGE_SHARE: f64 = 0.2;
+/// И для краёв кадра.
+const EDGES_SHARE: f64 = 0.2;
 
-/// Пути камеры для всех клипов, которым нужна стабилизация. Замеры редактора берутся с диска.
-fn steady_paths(
-    gpu: &Gpu,
+/// Всё, для чего пришлось бы декодировать до записи: замеры движения, накидки и края. Считают это
+/// другие процессы: в том, где закрывали декодер, кодер подвешивает видеоблок. Отдаёт готовые пути
+/// камеры и долю полосы, которую заняла работа.
+fn prepare(
+    task: &ExportTask,
     project: &Project,
-    orders: &[SteadyOrder],
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f32),
-) -> Result<ReadyPaths, Stop> {
-    let wanted = orders.iter();
-    let wanted = wanted.filter_map(|order| Some((*order, need_of(project, order)?)));
-    let (orders, needs): (Vec<_>, Vec<_>) = wanted.unzip();
+    control: &Control,
+    report: &mut dyn FnMut(f64),
+) -> Result<(ReadyPaths, f64), Stop> {
+    let (orders, needs): (Vec<_>, Vec<_>) = needs_of(project).into_iter().unzip();
     // За пределом следит окно редактора: помощник про него не знает.
     let shelf = steady_shelf(u64::MAX);
-    let ready = steady_now(gpu, &shelf, &needs, cancel, progress)?;
-    let ready = orders.into_iter().zip(ready);
-    Ok(ready
-        .filter_map(|(order, path)| Some((order, path?)))
-        .collect())
+    let known = || {
+        let (paths, lacking) = steady_known(&shelf, &needs);
+        let ready = orders.iter().copied().zip(paths);
+        let ready = ready.filter_map(|(order, path)| Some((order, path?)));
+        (ready.collect::<ReadyPaths>(), lacking)
+    };
+    let mut spent = 0.0;
+    let (ready, _) = known();
+    let montage = CacheTask::Montage {
+        project: task.project.clone(),
+    };
+    if ready.len() < needs.len() || !veils_to_make(project, ready)?.is_empty() {
+        make(&montage, control, &mut |done| {
+            report(MONTAGE_SHARE * f64::from(done));
+        })?;
+        spent = MONTAGE_SHARE;
+    }
+    let (ready, lacking) = known();
+    if lacking.is_empty() {
+        return Ok((ready, spent));
+    }
+    let count = lacking.len() as f64;
+    for (number, part) in lacking.iter().enumerate() {
+        let edges = CacheTask::edges(part, FilmQuality::default());
+        let outcome = make(&edges, control, &mut |done| {
+            report(spent + EDGES_SHARE * (number as f64 + f64::from(done)) / count);
+        });
+        match outcome {
+            // Без краёв картинка просто приближена сильнее: так же она выглядит и в окне.
+            Err(cache_making::Stop::Failed(reason)) => {
+                eprintln!(
+                    "export: края {} не достроены: {reason}",
+                    part.source.display()
+                );
+            }
+            outcome => outcome?,
+        }
+    }
+    let (ready, _) = known();
+    // С краями путь камеры стал другим, а накидка лежит в выправленном кадре.
+    if !veils_to_make(project, ready.clone())?.is_empty() {
+        make(&montage, control, &mut |_| {})?;
+    }
+    Ok((ready, spent + EDGES_SHARE))
 }
 
 /// Дочищает голоса, до которых редактор не дошёл. В превью такая минута звучит с шумом, а в

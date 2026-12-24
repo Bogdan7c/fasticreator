@@ -1,5 +1,6 @@
 // Выправленный кадр. first_input — картинка файла, second_input — сдвиг узлов сетки. slots[0..1] —
-// обратное движение всего кадра, slots[3] — высота картинки в её ширинах и самый большой сдвиг узла.
+// обратное движение всего кадра, slots[3] — высота картинки в её ширинах, самый большой сдвиг узла и во
+// сколько раз первая картинка шире и выше кадра: вокруг него могут стоять достроенные края.
 // Единица длины — ширина картинки, ноль — её середина. Арифметика та же, что в `steady/grid.rs`.
 
 // Середина шкалы, на которой записан сдвиг, и сколько в ней ступеней.
@@ -70,7 +71,7 @@ fn steady(input: Fragment) -> @location(0) vec4f {
     let bent = vec2f(dot(params.slots[0].xyz, shown), dot(params.slots[1].xyz, shown));
     let near = bent - bend_at(bent);
     let point = bent - bend_at(near);
-    let uv = point / shape + 0.5;
+    let uv = point / shape / params.slots[3].zw + 0.5;
     // За краем картинки пусто; сам край сглажен на один пиксель.
     let inside = min(uv, 1.0 - uv) * vec2f(textureDimensions(first_input)) + 0.5;
     let visible = clamp(min(inside.x, inside.y), 0.0, 1.0);

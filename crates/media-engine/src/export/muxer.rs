@@ -7,7 +7,7 @@ use crate::{
 use ffmpeg_next::{Dictionary, Packet, Rational, encoder, ffi, format};
 use std::path::{Path, PathBuf};
 
-pub(super) struct Muxer {
+pub(crate) struct Muxer {
     output: format::context::Output,
     container: Container,
     /// Путь для сообщений: имя, которое выбрал пользователь, а не временное.
@@ -30,7 +30,7 @@ struct QueuedPacket {
 }
 
 impl Muxer {
-    pub(super) fn create(file: &Path, container: Container, shown_path: &Path) -> Result<Self> {
+    pub(crate) fn create(file: &Path, container: Container, shown_path: &Path) -> Result<Self> {
         let output =
             format::output_as(file, container.muxer()).map_err(|error| EngineError::Output {
                 path: shown_path.to_owned(),
@@ -45,12 +45,12 @@ impl Muxer {
     }
 
     /// Хранит ли контейнер заголовок кодека отдельно от кадров.
-    pub(super) fn needs_global_header(&self) -> bool {
+    pub(crate) fn needs_global_header(&self) -> bool {
         let flags = self.output.format().flags();
         flags.contains(format::flag::Flags::GLOBAL_HEADER)
     }
 
-    pub(super) fn add_stream(
+    pub(crate) fn add_stream(
         &mut self,
         codec: ffmpeg_next::Codec,
     ) -> std::result::Result<format::stream::StreamMut<'_>, ffmpeg_next::Error> {
@@ -58,7 +58,7 @@ impl Muxer {
     }
 
     /// Пакет картинки. Первый из них открывает файл.
-    pub(super) fn write_picture(
+    pub(crate) fn write_picture(
         &mut self,
         packet: Packet,
         stream: usize,
@@ -79,7 +79,7 @@ impl Muxer {
         })
     }
 
-    pub(super) fn write_sound(
+    pub(crate) fn write_sound(
         &mut self,
         packet: Packet,
         stream: usize,
@@ -99,7 +99,7 @@ impl Muxer {
         }
     }
 
-    pub(super) fn finish(&mut self) -> Result<()> {
+    pub(crate) fn finish(&mut self) -> Result<()> {
         if matches!(self.header, Header::WaitsForPicture(_)) {
             return Err(EngineError::Encode("кодер не отдал ни одного кадра".into()));
         }
@@ -148,7 +148,7 @@ impl Muxer {
 }
 
 /// Отдаёт `write` всё, что у кодера готово.
-pub(super) fn drain(
+pub(crate) fn drain(
     encoder: &mut encoder::Encoder,
     mut write: impl FnMut(Packet) -> Result<()>,
 ) -> Result<()> {

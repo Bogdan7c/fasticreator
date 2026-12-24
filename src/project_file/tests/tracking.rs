@@ -3,7 +3,7 @@ use crate::{
     model::{
         mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
         project::{MaskEdit, Project, TrackingEdit},
-        steadiness::{Steadiness, SteadyMode},
+        steadiness::{EdgeCover, Steadiness, SteadyMode},
         tracking::{
             Corners, FitEdit,
             scene::{OUTLINE, Scene, seconds},
@@ -98,6 +98,7 @@ fn stabilization_survives_the_file_and_lets_a_lost_object_go() {
     assert!(plain["project"]["tracks"][1]["clips"][0]["steadiness"].is_null());
     let wish = Steadiness::default()
         .with_strength(72.0)
+        .with_edges(EdgeCover::Zoom)
         .with_most_zoom(8.0);
     for mode in [
         SteadyMode::Smooth,

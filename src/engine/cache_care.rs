@@ -19,14 +19,17 @@ pub enum CacheKind {
     CleanVoices,
     Covers,
     CameraMotion,
+    /// Края кадров из соседних.
+    Edges,
     Transcripts,
 }
 
 impl CacheKind {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::CleanVoices,
         Self::Covers,
         Self::CameraMotion,
+        Self::Edges,
         Self::Transcripts,
     ];
 
@@ -36,6 +39,7 @@ impl CacheKind {
             Self::CleanVoices => "clean-voices",
             Self::Covers => "veils",
             Self::CameraMotion => "camera-motion",
+            Self::Edges => "edges",
             Self::Transcripts => "transcripts",
         }
     }
@@ -45,6 +49,7 @@ impl CacheKind {
             Self::CleanVoices => "Clean voices",
             Self::Covers => "Objects in front of titles",
             Self::CameraMotion => "Camera motion",
+            Self::Edges => "Filled edges",
             Self::Transcripts => "Recognized speech",
         }
     }

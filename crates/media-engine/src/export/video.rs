@@ -1,11 +1,14 @@
 //! Видеодорожка файла: кадр рисуется шейдером прямо в видеопамяти кодера.
-use super::{Container, ExportSettings, Muxer, VideoCodec, drain, encode_error};
+use super::{
+    Container, ExportSettings, VideoCodec, encode_error,
+    muxer::{Muxer, drain},
+};
 use crate::{
     error::{EngineError, Result},
-    ff::hardware::{EncoderSurfaces, GpuDevice},
+    ff::hardware::{EncoderDepth, EncoderSurfaces, GpuDevice},
     render::{FrameRenderer, LayerIssue},
     surface::SharedSurface,
-    time::MediaTime,
+    time::{FrameRate, MediaTime},
     timeline::{PixelSize, Timeline},
 };
 use ffmpeg_next::{Dictionary, Packet, Rational, codec, color, encoder, format, frame};
@@ -13,7 +16,51 @@ use ffmpeg_next::{Dictionary, Packet, Rational, codec, color, encoder, format, f
 /// Ключевой кадр не реже раза в две секунды: по файлу удобно перематывать.
 const KEYFRAME_SECONDS: u32 = 2;
 
-pub(super) struct VideoTrack {
+/// Как кодер распоряжается битами.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Bits {
+    /// Средний поток в битах в секунду: размер файла известен заранее.
+    Stream(u64),
+    /// Одинаковое качество каждого кадра, сколько бы места он ни занял. Меньше число — точнее.
+    Quality(u8),
+}
+
+/// Как часто стоят кадры, которые читаются без соседних.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyFrames {
+    /// Файл меньше, но прыжок по нему декодирует и всё, что стоит до нужного кадра.
+    EverySeconds(u32),
+    /// Любой кадр читается сразу, и вперёд, и назад.
+    Each,
+}
+
+/// Дорожка, которую предстоит записать.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VideoPlan {
+    pub(crate) codec: VideoCodec,
+    pub(crate) container: Container,
+    pub(crate) size: PixelSize,
+    pub(crate) frame_rate: FrameRate,
+    pub(crate) depth: EncoderDepth,
+    pub(crate) bits: Bits,
+    pub(crate) key_frames: KeyFrames,
+}
+
+impl From<&ExportSettings> for VideoPlan {
+    fn from(settings: &ExportSettings) -> Self {
+        Self {
+            codec: settings.codec,
+            container: settings.container,
+            size: settings.size,
+            frame_rate: settings.frame_rate,
+            depth: EncoderDepth::Eight,
+            bits: Bits::Stream(settings.video_bit_rate),
+            key_frames: KeyFrames::EverySeconds(KEYFRAME_SECONDS),
+        }
+    }
+}
+
+pub(crate) struct VideoTrack {
     encoder: encoder::Video,
     surfaces: EncoderSurfaces,
     stream: usize,
@@ -33,27 +80,42 @@ impl VideoCodec {
 }
 
 impl VideoTrack {
-    pub(super) fn open(muxer: &mut Muxer, settings: &ExportSettings) -> Result<Self> {
-        let name = settings.codec.encoder_name();
+    pub(crate) fn open(muxer: &mut Muxer, plan: &VideoPlan) -> Result<Self> {
+        let name = plan.codec.encoder_name();
         let codec = encoder::find_by_name(name)
             .ok_or_else(|| EngineError::Encode(format!("нет кодера {name}")))?;
-        let rate = settings.frame_rate;
+        let rate = plan.frame_rate;
         let time_base = Rational::new(rate.denominator as i32, rate.numerator as i32);
-        let surfaces = EncoderSurfaces::new(GpuDevice::shared()?, settings.size)?;
+        let surfaces = EncoderSurfaces::new(GpuDevice::shared()?, plan.size, plan.depth)?;
         let mut context = codec::context::Context::new_with_codec(codec)
             .encoder()
             .video()
             .map_err(encode_error)?;
-        context.set_width(settings.size.width);
-        context.set_height(settings.size.height);
+        context.set_width(plan.size.width);
+        context.set_height(plan.size.height);
         context.set_format(format::Pixel::VAAPI);
         context.set_time_base(time_base);
         context.set_frame_rate(Some(time_base.invert()));
         context.set_aspect_ratio(Rational::new(1, 1));
-        context.set_bit_rate(settings.video_bit_rate as usize);
-        // Сложным сценам разрешаем полуторный поток.
-        context.set_max_bit_rate((settings.video_bit_rate * 3 / 2) as usize);
-        context.set_gop((rate.numerator / rate.denominator).max(1) * KEYFRAME_SECONDS);
+        let mut options = Dictionary::new();
+        match plan.bits {
+            Bits::Stream(bit_rate) => {
+                context.set_bit_rate(bit_rate as usize);
+                // Сложным сценам разрешаем полуторный поток.
+                context.set_max_bit_rate((bit_rate * 3 / 2) as usize);
+                options.set("rc_mode", "VBR");
+            }
+            Bits::Quality(step) => {
+                options.set("rc_mode", "CQP");
+                options.set("qp", &step.to_string());
+            }
+        }
+        context.set_gop(match plan.key_frames {
+            KeyFrames::EverySeconds(seconds) => {
+                (rate.numerator / rate.denominator).max(1) * seconds
+            }
+            KeyFrames::Each => 1,
+        });
         context.set_colorspace(color::Space::BT709);
         context.set_color_range(color::Range::MPEG);
         // SAFETY: контекст ещё не открыт; ссылкой на поверхности дальше владеет кодер.
@@ -66,14 +128,12 @@ impl VideoTrack {
         if muxer.needs_global_header() {
             context.set_flags(codec::flag::Flags::GLOBAL_HEADER);
         }
-        let mut options = Dictionary::new();
-        options.set("rc_mode", "VBR");
         let encoder = context
             .open_as_with(codec, options)
             .map_err(|error| EngineError::Encode(format!("{name}: {error}")))?;
         let mut stream = muxer.add_stream(codec).map_err(encode_error)?;
         stream.set_parameters(&encoder);
-        if settings.codec == VideoCodec::Hevc && settings.container != Container::Mkv {
+        if plan.codec == VideoCodec::Hevc && plan.container != Container::Mkv {
             // С обычной для FFmpeg меткой `hev1` файл не открывают проигрыватели Apple.
             // SAFETY: описание дорожки живо, пока открыт файл; поле — простое число.
             unsafe { (*(*stream.as_mut_ptr()).codecpar).codec_tag = u32::from_le_bytes(*b"hvc1") }
@@ -91,20 +151,36 @@ impl VideoTrack {
     }
 
     /// Рисует момент монтажа в новую поверхность кодера.
-    pub(super) fn render(
+    pub(crate) fn render(
         &mut self,
         renderer: &mut FrameRenderer,
         timeline: &Timeline,
         at: MediaTime,
         size: PixelSize,
     ) -> Result<(frame::Video, Vec<LayerIssue>)> {
-        let surface = self.surfaces.acquire()?;
-        let shared = SharedSurface::import(renderer.gpu(), &surface, gpu::SharedUse::Render)?;
+        let (surface, shared) = self.surface(renderer)?;
         let issues = renderer.render_for_encoder(timeline, at, size, &shared)?;
         Ok((surface, issues))
     }
 
-    pub(super) fn encode(
+    /// Кладёт готовую картинку в новую поверхность кодера.
+    pub(crate) fn draw(
+        &mut self,
+        renderer: &mut FrameRenderer,
+        picture: &gpu::Texture,
+    ) -> Result<frame::Video> {
+        let (surface, shared) = self.surface(renderer)?;
+        renderer.picture_for_encoder(picture, &shared)?;
+        Ok(surface)
+    }
+
+    fn surface(&self, renderer: &FrameRenderer) -> Result<(frame::Video, SharedSurface)> {
+        let surface = self.surfaces.acquire()?;
+        let shared = SharedSurface::import(renderer.gpu(), &surface, gpu::SharedUse::Render)?;
+        Ok((surface, shared))
+    }
+
+    pub(crate) fn encode(
         &mut self,
         muxer: &mut Muxer,
         mut surface: frame::Video,
@@ -119,7 +195,7 @@ impl VideoTrack {
         self.drain(muxer)
     }
 
-    pub(super) fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
+    pub(crate) fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
         self.encoder.send_eof().map_err(encode_error)?;
         self.drain(muxer)?;
         self.drained = true;

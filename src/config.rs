@@ -251,6 +251,8 @@ pub struct BackgroundProgressConfig {
     pub hover_preview_delay: std::time::Duration,
     /// Как часто смотреть, умещается ли кеш в свой предел.
     pub cache_check_interval: std::time::Duration,
+    /// Сколько без правок ждать, прежде чем считать впрок то, чему нужна видеокарта.
+    pub cache_start_delay: std::time::Duration,
 }
 
 impl Default for BackgroundProgressConfig {
@@ -264,6 +266,7 @@ impl Default for BackgroundProgressConfig {
             effect_folder_interval: std::time::Duration::from_millis(300),
             hover_preview_delay: std::time::Duration::from_millis(250),
             cache_check_interval: std::time::Duration::from_secs(300),
+            cache_start_delay: std::time::Duration::from_secs(2),
         }
     }
 }

@@ -54,7 +54,7 @@ fn helper_receives_the_whole_task_and_its_words_reach_the_queue() {
     let file = "movie.mp4".to_owned();
     assert_eq!(news, [ExportNews::Finished { file }]);
     let task: ExportTask = serde_json::from_slice(&std::fs::read(copy).unwrap()).unwrap();
-    assert_eq!(task.project().unwrap(), demo());
+    assert_eq!(task.montage().unwrap(), demo());
     assert_eq!(task.output, folder.join("movie.mp4"));
     assert_eq!((task.width, task.height), (1920, 1080));
     std::fs::remove_dir_all(folder).unwrap();

@@ -206,6 +206,7 @@ pub fn show(
         titles,
         cleaning: &state.voice_cleaning,
         steady: &state.steady,
+        steady_edges: state.steady_edges,
         effects: &state.effects,
         effect_notes: &state.effect_notes,
         effect_presets: &state.effect_presets,

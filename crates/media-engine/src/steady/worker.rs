@@ -1,8 +1,9 @@
 //! Стабилизация в своём потоке. Окно говорит, что нужно, и никогда не ждёт.
 use super::{
     Filmed, HeldFrame, Steadied, SteadyBy, SteadyNeed,
+    edges::{EdgePart, edges_of},
     grid::{COLUMNS, ROWS},
-    path::solve,
+    path::{solve, solve_with_edges},
     record::{Record, path_of},
     watch::{Pose, Watcher},
 };
@@ -31,6 +32,8 @@ const REMEMBERED: usize = 8;
 #[derive(Clone, Debug)]
 pub struct SteadyShelf {
     pub folder: PathBuf,
+    /// Где лежат края кадров. Их пишет [`super::make_edges`].
+    pub edges: PathBuf,
     pub limit: u64,
 }
 
@@ -43,8 +46,26 @@ pub enum SteadyProgress {
     Failed(EngineError),
 }
 
+/// Готовый путь.
+#[derive(Clone, Debug)]
+struct Answer {
+    steadied: Arc<Steadied>,
+    /// Каких кусков краёв ещё нет: с ними картинку пришлось бы приближать меньше.
+    lacks: Vec<EdgePart>,
+    /// Последний недостающий кусок появился: ответ пора посчитать заново.
+    is_outdated: bool,
+}
+
+impl Answer {
+    fn receive(&mut self, part: &EdgePart) {
+        let before = self.lacks.len();
+        self.lacks.retain(|lack| lack != part);
+        self.is_outdated |= before > 0 && self.lacks.is_empty();
+    }
+}
+
 /// Готовый путь или причина, почему его нет.
-type Outcome = Result<Arc<Steadied>>;
+type Outcome = Result<Answer>;
 
 #[derive(Default)]
 struct State {
@@ -57,10 +78,12 @@ struct State {
 }
 
 impl State {
+    /// Ответ на нынешний вопрос. Тот, что ждёт пересчёта, сюда не попадает.
     fn outcome(&self, need: &SteadyNeed) -> Option<&Outcome> {
         let mut done = self.done.iter();
-        done.find(|(known, _)| known == need)
-            .map(|(_, outcome)| outcome)
+        let (_, outcome) = done.find(|(known, _)| known == need)?;
+        let is_outdated = outcome.as_ref().is_ok_and(|answer| answer.is_outdated);
+        (!is_outdated).then_some(outcome)
     }
 
     /// Прежний ответ о том же материале: он стоит на экране, пока считается новый.
@@ -69,18 +92,18 @@ impl State {
             let is_same = known.by.is_about_same(&need.by);
             outcome.as_ref().ok().filter(|_| is_same)
         });
-        same.next().cloned()
+        same.next().map(|answer| answer.steadied.clone())
     }
 
     /// Забывает ответы, которые больше не нужны ни сами, ни на время счёта.
     fn tidy(&mut self) {
-        let Self { needs, done, .. } = self;
-        let is_ready = |need: &SteadyNeed| done.iter().any(|(known, _)| known == need);
-        let waiting: Vec<_> = needs
+        let waiting: Vec<_> = self
+            .needs
             .iter()
-            .filter(|need| !is_ready(need))
+            .filter(|need| self.outcome(need).is_none())
             .cloned()
             .collect();
+        let Self { needs, done, .. } = self;
         done.retain(|(known, _)| {
             needs.contains(known) || waiting.iter().any(|need| need.by.is_about_same(&known.by))
         });
@@ -146,7 +169,7 @@ impl SteadyMaker {
             .needs
             .contains(need)
             .then(|| match state.outcome(need) {
-                Some(Ok(steadied)) => SteadyProgress::Ready(steadied.clone()),
+                Some(Ok(answer)) => SteadyProgress::Ready(answer.steadied.clone()),
                 Some(Err(error)) => SteadyProgress::Failed(error.clone()),
                 None => {
                     let current = state.current.as_ref();
@@ -160,9 +183,35 @@ impl SteadyMaker {
     pub fn shown(&self, need: &SteadyNeed) -> Option<Arc<Steadied>> {
         let state = self.shared.lock();
         match state.outcome(need) {
-            Some(outcome) => outcome.as_ref().ok().cloned(),
+            Some(outcome) => outcome.as_ref().ok().map(|answer| answer.steadied.clone()),
             None => state.earlier(need),
         }
+    }
+
+    /// Куски краёв, без которых готовые ответы приближают картинку сильнее, чем нужно. Первыми стоят
+    /// те, о ком попросили раньше.
+    pub fn lacking_edges(&self) -> Vec<EdgePart> {
+        let state = self.shared.lock();
+        let answers = state.needs.iter().filter_map(|need| state.outcome(need));
+        let mut lacking = Vec::new();
+        for part in answers.flatten().flat_map(|answer| &answer.lacks) {
+            if !lacking.contains(part) {
+                lacking.push(part.clone());
+            }
+        }
+        lacking
+    }
+
+    /// На диске появился кусок краёв `part`: ответы, которым он был нужен, посчитаются заново, а до
+    /// тех пор на экране стоят прежние.
+    pub fn edges_arrived(&self, part: &EdgePart) {
+        let mut state = self.shared.lock();
+        for (_, outcome) in &mut state.done {
+            if let Ok(answer) = outcome {
+                answer.receive(part);
+            }
+        }
+        self.shared.changed.notify_all();
     }
 
     /// Меняется с каждым готовым ответом: по этому числу видно, что картинку пора обновить.
@@ -218,6 +267,7 @@ fn fulfil(shared: &Shared, records: &mut Records, need: &SteadyNeed) {
     if let Err(error) = &outcome {
         eprintln!("Тряска не убрана: {error}");
     }
+    state.done.retain(|(known, _)| known != need);
     state.done.push((need.clone(), outcome));
     state.tidy();
     state.edition += 1;
@@ -242,7 +292,7 @@ pub fn steady_now(
         };
         match records.steady(need, &mut watch) {
             Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
-            Ok(steadied) => ready.push(Some(steadied)),
+            Ok(answer) => ready.push(Some(answer.steadied)),
             Err(error) => {
                 eprintln!("Тряска не убрана: {error}");
                 ready.push(None);
@@ -250,6 +300,58 @@ pub fn steady_now(
         }
     }
     Ok(ready)
+}
+
+/// Пути, для которых всё уже лежит на диске, и куски краёв, без которых они приближают картинку
+/// сильнее. Ни одного файла с видео здесь не открывается: после этого в том же процессе можно
+/// кодировать. `None` — замера нет.
+pub fn steady_known(
+    shelf: &SteadyShelf,
+    needs: &[SteadyNeed],
+) -> (Vec<Option<Arc<Steadied>>>, Vec<EdgePart>) {
+    let mut lacking: Vec<EdgePart> = Vec::new();
+    let known = needs.iter().map(|need| {
+        let (poses, aspect) = match &need.by {
+            SteadyBy::Camera(filmed) => {
+                let path = path_of(&shelf.folder, filmed).ok()?;
+                let record = Record::read(&path)?;
+                (record.poses, record.aspect)
+            }
+            SteadyBy::Object { aspect, frames } => (poses_of(frames), *aspect),
+        };
+        let answer = answer(shelf, need, &poses, aspect).ok()?;
+        for part in answer.lacks {
+            if !lacking.contains(&part) {
+                lacking.push(part);
+            }
+        }
+        Some(answer.steadied)
+    });
+    let known = known.collect();
+    (known, lacking)
+}
+
+/// Придумывает путь по известному движению камеры.
+fn answer(shelf: &SteadyShelf, need: &SteadyNeed, poses: &[Pose], aspect: f64) -> Outcome {
+    let edges = match &need.fill {
+        Some(filmed) => edges_of(&shelf.edges, filmed, poses),
+        None => Err(Vec::new()),
+    };
+    let (steadied, lacks) = match edges {
+        Ok(edges) => (
+            solve_with_edges(poses, &edges, aspect, &need.wish),
+            Vec::new(),
+        ),
+        Err(lacks) => (solve(poses, aspect, &need.wish), lacks),
+    };
+    if steadied.is_empty() {
+        return Err(EngineError::NothingToTrack);
+    }
+    Ok(Answer {
+        steadied: Arc::new(steadied),
+        lacks,
+        is_outdated: false,
+    })
 }
 
 /// Замеры, которые уже есть в памяти и на диске.
@@ -270,17 +372,14 @@ impl Records {
     }
 
     fn steady(&mut self, need: &SteadyNeed, watch: &mut dyn FnMut(f32) -> bool) -> Outcome {
-        let steadied = match &need.by {
+        let (poses, aspect) = match &need.by {
             SteadyBy::Camera(filmed) => {
                 let record = self.record(filmed, watch)?;
-                solve(&record.poses, record.aspect, &need.wish)
+                (record.poses.clone(), record.aspect)
             }
-            SteadyBy::Object { aspect, frames } => solve(&poses_of(frames), *aspect, &need.wish),
+            SteadyBy::Object { aspect, frames } => (poses_of(frames), *aspect),
         };
-        if steadied.is_empty() {
-            return Err(EngineError::NothingToTrack);
-        }
-        Ok(Arc::new(steadied))
+        answer(&self.shelf, need, &poses, aspect)
     }
 
     fn record(
@@ -376,24 +475,13 @@ pub(super) fn measure(
     let size = reader.size();
     let mut watcher = Watcher::new(gpu.clone(), size)?;
     let whole = filmed.span.duration().as_secs_f64().max(f64::EPSILON);
-    let mut next = Some(filmed.span.start);
-    let mut seen = None;
-    while let Some(at) = next.filter(|at| seen.is_none() || *at < filmed.span.end) {
-        let passed = at.saturating_sub(filmed.span.start).as_secs_f64();
+    reader.walk(filmed.span, |frame| {
+        let passed = frame.from.saturating_sub(filmed.span.start).as_secs_f64();
         if !watch((passed / whole).clamp(0.0, 1.0) as f32) {
             return Err(EngineError::Cancelled);
         }
-        let Some(frame) = reader.frame(at)? else {
-            break;
-        };
-        // Файл кончился: читатель удерживает последний кадр.
-        if seen == Some(frame.from) {
-            break;
-        }
-        watcher.see(frame.from, &frame.picture)?;
-        seen = Some(frame.from);
-        next = frame.until;
-    }
+        watcher.see(frame.from, &frame.picture)
+    })?;
     let poses = watcher.finish()?;
     if poses.is_empty() {
         return Err(EngineError::NothingToTrack);

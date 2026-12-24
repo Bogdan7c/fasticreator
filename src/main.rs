@@ -8,6 +8,8 @@ mod shell;
 mod atomic_file;
 // Субтитры из речи: деление на подписи и запись SRT.
 mod captions;
+// Декларируем работу впрок в отдельном процессе: края кадров, подготовку к экспорту.
+mod cache_making;
 // Декларируем модуль конфига темы и размеров.
 mod config;
 // Декларируем единую точку монтажных изменений: команды и владельца документа.
@@ -78,6 +80,13 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         .is_some_and(|flag| flag == effect_trial::HELPER_FLAG)
     {
         return Ok(effect_trial::run_helper());
+    }
+    // И так же считают впрок то, чему нужен свежий процесс.
+    if args
+        .first()
+        .is_some_and(|flag| flag == cache_making::HELPER_FLAG)
+    {
+        return Ok(cache_making::run_helper());
     }
     // Разбираем аргументы до открытия окна: неизвестный флаг не должен открывать окно молча.
     let request = match parse_args(&args) {

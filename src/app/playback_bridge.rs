@@ -18,7 +18,7 @@ use crate::{
         plan::PlaybackPlan,
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         shelves::Shelves,
-        steady_making::{ReadyPaths, SteadyMaking, need_of},
+        steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of},
         to_media_time, to_project_time,
         veil_making::VeilMaking,
         voice_cleaning::VoiceCleaning,
@@ -47,7 +47,10 @@ use media_engine::{
     time::MediaTime,
     timeline::PixelSize,
 };
-use media_engine::{steady::SteadyProgress, veils::VeilProgress};
+use media_engine::{
+    steady::{EdgePart, SteadyProgress},
+    veils::VeilProgress,
+};
 use std::{collections::HashSet, sync::Arc, time::Instant};
 
 /// Быстрее восьмикратной скорости глаз уже ничего не различает.
@@ -204,10 +207,7 @@ impl PlaybackBridge {
             return None;
         }
         self.steady_seen = seen;
-        let orders = project.steady_orders().into_iter();
-        let needs: Vec<_> = orders
-            .filter_map(|order| Some((order, need_of(project, &order)?)))
-            .collect();
+        let needs = needs_of(project);
         self.steady
             .want(needs.iter().map(|(_, need)| need.clone()).collect());
         let shown = needs.into_iter();
@@ -223,6 +223,22 @@ impl PlaybackBridge {
         order: &SteadyOrder,
     ) -> Option<SteadyProgress> {
         self.steady.progress(&need_of(project, order)?)
+    }
+
+    /// Куски краёв, без которых стабилизация приближает картинку сильнее.
+    pub(super) fn lacking_edges(&self) -> Vec<EdgePart> {
+        self.steady.lacking_edges()
+    }
+
+    /// Все куски краёв, которые нужны клипу с такой просьбой.
+    pub(super) fn edges_of(&self, project: &Project, order: &SteadyOrder) -> Vec<EdgePart> {
+        let fill = need_of(project, order).and_then(|need| need.fill);
+        fill.map_or_else(Vec::new, |filmed| EdgePart::covering(&filmed))
+    }
+
+    /// Кусок краёв лёг на диск.
+    pub(super) fn edges_arrived(&self, part: &EdgePart) {
+        self.steady.edges_arrived(part);
     }
 
     /// Включает пробный монтаж с места документа, где стоит плейхед, или меняет его на ходу.

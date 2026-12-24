@@ -98,6 +98,7 @@ fn color_of(kind: CacheKind, theme: &AppTheme) -> Color32 {
         CacheKind::CleanVoices => theme.text_primary,
         CacheKind::Covers => theme.slider_fill,
         CacheKind::CameraMotion => theme.text_secondary,
+        CacheKind::Edges => theme.switch_off,
         CacheKind::Transcripts => theme.text_disabled,
     }
 }

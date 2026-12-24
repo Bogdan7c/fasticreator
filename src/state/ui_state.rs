@@ -8,7 +8,7 @@ use super::scopes::ScopesState;
 use super::sequence::SequenceTrail;
 use super::settings_window::SettingsWindow;
 use super::speech_selection::SpeechSelection;
-use super::steadiness::SteadyView;
+use super::steadiness::{EdgesView, SteadyView};
 use super::transcript::TranscriptView;
 use super::voice::{VoiceCleaningView, VoiceView};
 use super::{
@@ -89,6 +89,8 @@ pub struct UiState {
     pub voice_cleaning: HashMap<ClipId, VoiceCleaningView>,
     /// Как идёт стабилизация выделенного клипа.
     pub steady: SteadyView,
+    /// Что с краями выделенного клипа.
+    pub steady_edges: EdgesView,
     /// Пояснения к эффектам выбранных клипов: проба, цена, другая версия в библиотеке.
     pub effect_notes: HashMap<EffectSubject, Vec<EffectNote>>,
     /// Сохранённые наборы настроек эффектов.

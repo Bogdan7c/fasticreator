@@ -13,8 +13,8 @@
 //! Причина внутри процесса не найдена. После сброса видеоблока Mesa завершает весь процесс
 //! (`abort`), а вместе с редактором пропали бы несохранённые правки.
 mod audio;
-mod muxer;
-mod video;
+pub(crate) mod muxer;
+pub(crate) mod video;
 
 #[cfg(test)]
 mod tests;
@@ -82,8 +82,8 @@ impl Container {
 }
 
 /// Временный файл рядом с целью. Если его не довели до конца, удаляется сам.
-struct UnfinishedFile {
-    temporary: PathBuf,
+pub(crate) struct UnfinishedFile {
+    pub(crate) temporary: PathBuf,
     target: PathBuf,
 }
 
@@ -97,7 +97,7 @@ pub fn unfinished_path(target: &Path, process_id: u32) -> Option<PathBuf> {
 }
 
 impl UnfinishedFile {
-    fn new(target: &Path) -> Result<Self> {
+    pub(crate) fn new(target: &Path) -> Result<Self> {
         let temporary = unfinished_path(target, std::process::id())
             .ok_or_else(|| EngineError::InvalidRequest("в пути экспорта нет имени файла".into()))?;
         Ok(Self {
@@ -106,7 +106,7 @@ impl UnfinishedFile {
         })
     }
 
-    fn publish(self) -> Result<()> {
+    pub(crate) fn publish(self) -> Result<()> {
         std::fs::rename(&self.temporary, &self.target).map_err(|error| EngineError::Output {
             path: self.target.clone(),
             reason: error.to_string(),
@@ -194,7 +194,7 @@ fn write_file(
     progress: &mut dyn FnMut(f64),
 ) -> Result<()> {
     let mut muxer = Muxer::create(path, settings.container, &settings.path)?;
-    let mut picture = video::VideoTrack::open(&mut muxer, settings)?;
+    let mut picture = video::VideoTrack::open(&mut muxer, &settings.into())?;
     let mut sound = match settings.sound {
         SoundTrack::Aac { bit_rate } => Some(audio::SoundWriter::open(
             &mut muxer,

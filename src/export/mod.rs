@@ -12,7 +12,7 @@
 //! - [`protocol`] — сообщения между ними.
 mod helper;
 mod process;
-mod protocol;
+pub(crate) mod protocol;
 mod queue;
 mod request;
 

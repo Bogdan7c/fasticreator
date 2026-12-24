@@ -21,11 +21,22 @@ pub enum SteadyMode {
     Object(ObjectId),
 }
 
+/// Чем закрыть края, которые открывает поправка.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EdgeCover {
+    /// Тем, что камера сняла там чуть раньше или позже. Чего не сняла — приближением.
+    #[default]
+    Neighbors,
+    /// Только приближением.
+    Zoom,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Steadiness {
     mode: SteadyMode,
     strength: f32,
     most_zoom: f32,
+    edges: EdgeCover,
 }
 
 impl Default for Steadiness {
@@ -34,6 +45,7 @@ impl Default for Steadiness {
             mode: SteadyMode::Smooth,
             strength: Self::USUAL_STRENGTH,
             most_zoom: Self::USUAL_ZOOM,
+            edges: EdgeCover::default(),
         }
     }
 }
@@ -57,6 +69,14 @@ impl Steadiness {
     /// На сколько процентов самое большее приблизить картинку, чтобы спрятать края.
     pub const fn most_zoom(&self) -> f32 {
         self.most_zoom
+    }
+
+    pub const fn edges(&self) -> EdgeCover {
+        self.edges
+    }
+
+    pub const fn with_edges(self, edges: EdgeCover) -> Self {
+        Self { edges, ..self }
     }
 
     pub const fn with_mode(self, mode: SteadyMode) -> Self {

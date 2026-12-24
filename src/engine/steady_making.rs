@@ -4,13 +4,15 @@ use super::to_media_time;
 use crate::model::{
     mask::MaskVector,
     project::Project,
-    steadiness::{Steadiness, SteadyMode, SteadyOrder, SteadyPath, SteadyPicture, SteadyPictures},
+    steadiness::{
+        EdgeCover, Steadiness, SteadyMode, SteadyOrder, SteadyPath, SteadyPicture, SteadyPictures,
+    },
     time::Time,
 };
 use media_engine::{
     steady::{
-        Filmed, HeldFrame, Hold, Steadied, SteadyBy, SteadyMaker, SteadyNeed, SteadyProgress,
-        SteadyShelf, SteadyWish,
+        EdgePart, Filmed, HeldFrame, Hold, Steadied, SteadyBy, SteadyMaker, SteadyNeed,
+        SteadyProgress, SteadyShelf, SteadyWish,
     },
     time::MediaRange,
 };
@@ -53,12 +55,14 @@ pub(crate) fn need_of(project: &Project, order: &SteadyOrder) -> Option<SteadyNe
         SteadyMode::Tripod | SteadyMode::Object(_) => Hold::Tripod,
     };
     let span = order.span;
+    let filmed = Filmed {
+        source: source.asset_path()?.into(),
+        profile: source.color().profile(),
+        span: MediaRange::new(to_media_time(span.start()), to_media_time(span.end())),
+    };
+    let fill = (steadiness.edges() == EdgeCover::Neighbors).then(|| filmed.clone());
     let by = match steadiness.mode() {
-        SteadyMode::Smooth | SteadyMode::Tripod => SteadyBy::Camera(Filmed {
-            source: source.asset_path()?.into(),
-            profile: source.color().profile(),
-            span: MediaRange::new(to_media_time(span.start()), to_media_time(span.end())),
-        }),
+        SteadyMode::Smooth | SteadyMode::Tripod => SteadyBy::Camera(filmed),
         SteadyMode::Object(object) => {
             let size = source.frame_size()?;
             let object = project.tracked_objects().get(object)?;
@@ -81,7 +85,15 @@ pub(crate) fn need_of(project: &Project, order: &SteadyOrder) -> Option<SteadyNe
         hold,
         most_zoom: 1.0 + f64::from(steadiness.most_zoom()) / 100.0,
     };
-    Some(SteadyNeed { by, wish })
+    Some(SteadyNeed { by, wish, fill })
+}
+
+/// Заказы всего монтажа.
+pub(crate) fn needs_of(project: &Project) -> Vec<(SteadyOrder, SteadyNeed)> {
+    let orders = project.steady_orders().into_iter();
+    orders
+        .filter_map(|order| Some((order, need_of(project, &order)?)))
+        .collect()
 }
 
 /// Сила в процентах → окно в секундах. Квадрат: у слабой стабилизации ползунок точнее.
@@ -99,6 +111,10 @@ impl ReadyPaths {
         known
             .find(|(known, _)| known == order)
             .map(|(_, path)| path)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
     }
 
     /// Те же пути для документа.
@@ -126,6 +142,10 @@ pub(crate) trait SteadyMaking {
     fn shown(&self, need: &SteadyNeed) -> Option<Arc<Steadied>>;
     /// Меняется с каждым готовым ответом.
     fn edition(&self) -> u64;
+    /// Куски краёв, без которых картинку приходится приближать сильнее.
+    fn lacking_edges(&self) -> Vec<EdgePart>;
+    /// Кусок лёг на диск.
+    fn edges_arrived(&self, part: &EdgePart);
 }
 
 /// Настоящая работа: на видеокарте окна, в своём потоке.
@@ -158,6 +178,14 @@ impl SteadyMaking for GpuSteadyMaking {
     fn edition(&self) -> u64 {
         self.0.edition()
     }
+
+    fn lacking_edges(&self) -> Vec<EdgePart> {
+        self.0.lacking_edges()
+    }
+
+    fn edges_arrived(&self, part: &EdgePart) {
+        self.0.edges_arrived(part);
+    }
 }
 
 /// Работа для проверок окна: ответ задаёт тест.
@@ -172,6 +200,8 @@ pub(crate) mod fake {
         /// Один ответ на все просьбы. `None` — работа только началась.
         pub(crate) progress: Option<SteadyProgress>,
         pub(crate) edition: u64,
+        /// Каких кусков краёв не хватает.
+        pub(crate) lacking: Vec<EdgePart>,
     }
 
     /// Копия указывает на ту же работу: одна у приложения, другая у теста.
@@ -211,6 +241,14 @@ pub(crate) mod fake {
 
         fn edition(&self) -> u64 {
             self.state().edition
+        }
+
+        fn lacking_edges(&self) -> Vec<EdgePart> {
+            self.state().lacking.clone()
+        }
+
+        fn edges_arrived(&self, part: &EdgePart) {
+            self.state().lacking.retain(|known| known != part);
         }
     }
 }

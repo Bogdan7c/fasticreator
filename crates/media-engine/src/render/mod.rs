@@ -14,6 +14,7 @@ mod mask;
 mod output;
 mod passes;
 mod readers;
+pub(crate) mod rim;
 mod sample;
 mod settle;
 mod source;
@@ -82,7 +83,11 @@ use passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas};
 use readers::{OpenReader, Reading};
 pub use sample::{Exhibit, SamplePainter};
 use source::SourcePicture;
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    time::Duration,
+};
 
 /// Формат готового кадра: такой требует egui для чужих текстур.
 pub const SCREEN_FORMAT: Format = Format::Rgba8;
@@ -153,6 +158,8 @@ pub struct FrameRenderer {
     /// Холсты прошлых кадров служат следующим.
     canvases: CanvasPool,
     frame_number: u64,
+    /// Ролики с краями, которых не оказалось на месте: о каждом сказано один раз.
+    lost_rims: HashSet<PathBuf>,
 }
 
 /// Монтаж, который рисуется прямо сейчас: открытый или вложенный в составной клип.
@@ -211,6 +218,7 @@ impl FrameRenderer {
             readers: HashMap::new(),
             canvases: CanvasPool::default(),
             frame_number: 0,
+            lost_rims: HashSet::new(),
         }
     }
 
@@ -267,15 +275,41 @@ impl FrameRenderer {
         output: PixelSize,
         surface: &SharedSurface,
     ) -> Result<Vec<LayerIssue>> {
-        let (canvas, mut assembly) = self.compose(timeline, at, output)?;
+        let (canvas, assembly) = self.compose(timeline, at, output)?;
+        let Assembly { graph, issues, .. } = assembly;
+        self.hand_to_encoder(graph, canvas, surface)?;
+        self.masks.finish_frame();
+        self.texts.finish_frame();
+        self.close_idle_readers();
+        Ok(issues)
+    }
+
+    /// Готовая картинка ложится в поверхность кодера как есть.
+    pub(crate) fn picture_for_encoder(
+        &mut self,
+        picture: &Texture,
+        surface: &SharedSurface,
+    ) -> Result<()> {
+        let mut graph = Graph::default();
+        let canvas = graph.external(picture);
+        self.hand_to_encoder(graph, canvas, surface)
+    }
+
+    /// Переводит холст в плоскости YUV и ждёт, пока видеокарта их допишет.
+    fn hand_to_encoder(
+        &mut self,
+        mut graph: Graph,
+        canvas: Image,
+        surface: &SharedSurface,
+    ) -> Result<()> {
         let slots = output::yuv_slots();
         for (shader, plane) in [Shader::LumaPlane, Shader::ChromaPlane]
             .into_iter()
             .zip(&surface.planes)
         {
-            let target = assembly.graph.external(plane);
+            let target = graph.external(plane);
             self.passes.add(
-                &mut assembly.graph,
+                &mut graph,
                 PassRequest {
                     label: "To encoder",
                     shader,
@@ -288,17 +322,14 @@ impl FrameRenderer {
             )?;
         }
         let gpu = self.passes.gpu();
-        let report = assembly.graph.run(gpu, &mut self.canvases, |recorder| {
+        let report = graph.run(gpu, &mut self.canvases, |recorder| {
             recorder.release(&surface.planes);
         })?;
         // Кодер читает поверхность сразу: она обязана быть дорисована.
         // Долгий эффект режет кадр на много отправок, и каждой нужно своё время.
         let patience = ENCODER_FRAME_PATIENCE.saturating_mul(report.submissions);
         gpu.wait(report.submission, patience)?;
-        self.masks.finish_frame();
-        self.texts.finish_frame();
-        self.close_idle_readers();
-        Ok(assembly.issues)
+        Ok(())
     }
 
     pub(crate) fn gpu(&self) -> &Gpu {
@@ -498,10 +529,18 @@ impl FrameRenderer {
         let (mut chain, pixels_per_unit) = match source {
             ClipPicture::Decoded(source) => {
                 let size = placement.picture_size;
+                let rim = self.rim_picture(assembly, clip, source.from(), false);
                 let chain = match &clip.steady {
                     Some(steadied) => {
                         let graph = &mut assembly.graph;
-                        steady::develop(&mut self.passes, graph, &source, steadied, size)?
+                        steady::develop(
+                            &mut self.passes,
+                            graph,
+                            &source,
+                            steadied,
+                            rim.as_ref(),
+                            size,
+                        )?
                     }
                     None => {
                         let first = source.develop(&mut assembly.graph, size);
@@ -512,11 +551,16 @@ impl FrameRenderer {
             }
             ClipPicture::Exposed(pictures) => {
                 let size = placement.picture_size;
+                let moments = pictures.iter().map(|(picture, _)| picture.from());
+                let rims: Vec<_> = moments
+                    .map(|from| self.rim_picture(assembly, clip, from, true))
+                    .collect();
                 let Some(mixed) = exposure::develop(
                     &mut self.passes,
                     assembly,
                     &pictures,
                     clip.steady.as_deref(),
+                    &rims,
                     size,
                 )?
                 else {

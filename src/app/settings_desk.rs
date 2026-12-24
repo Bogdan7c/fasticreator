@@ -111,6 +111,7 @@ impl EditorApp {
         if std::mem::take(&mut self.is_clearing_cache) {
             // Нужное открытому проекту посчитается снова.
             self.playback.forget_ready_work();
+            self.edges.forget();
         }
     }
 }

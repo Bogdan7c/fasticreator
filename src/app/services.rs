@@ -6,6 +6,7 @@ use super::{
     presentation::PictureLoader,
 };
 use crate::{
+    cache_making::{CacheMaker, ProcessMaker},
     config::AppConfig,
     effect_trial::{EffectTrials, HelperJudge},
     engine::{
@@ -74,6 +75,10 @@ pub(super) struct EngineServices {
     pub(super) fake_speech: crate::engine::speech::fake::FakeSpeech,
     #[cfg(test)]
     pub(super) fake_models: crate::engine::models::fake::FakeModels,
+    /// Кто считает впрок в отдельном процессе.
+    pub(super) cache_maker: Box<dyn CacheMaker>,
+    #[cfg(test)]
+    pub(super) fake_cache_maker: crate::cache_making::fake::FakeMaker,
 }
 
 impl EngineServices {
@@ -131,6 +136,7 @@ impl EngineServices {
         let wake = gpu.wake.clone();
         let cache_care = CacheCare::start(cache_home().clone(), move || wake())
             .context("Не удалось запустить уход за кешем")?;
+        let cache_maker = Box::new(ProcessMaker::new(gpu.wake.clone()));
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
@@ -145,6 +151,7 @@ impl EngineServices {
             veils: Box::new(veils),
             steady: Box::new(steady),
             shelves: Shelves::of_system(),
+            cache_maker,
             cache_care,
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
@@ -177,6 +184,8 @@ impl EngineServices {
             fake_speech: Default::default(),
             #[cfg(test)]
             fake_models: Default::default(),
+            #[cfg(test)]
+            fake_cache_maker: Default::default(),
         })
     }
 
@@ -202,6 +211,7 @@ impl EngineServices {
         let effect_tiles = EffectTiles::start(painter, std::sync::Arc::new(|| {}))
             .expect("поток плиток обязан запуститься");
         let models = crate::engine::models::fake::FakeModels::default();
+        let cache_maker = crate::cache_making::fake::FakeMaker::default();
         Self {
             playback: Box::new(playback.clone()),
             media: Box::new(crate::media::MockMediaProvider::new(
@@ -214,6 +224,8 @@ impl EngineServices {
             veils: Box::new(veils.clone()),
             steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
+            cache_maker: Box::new(cache_maker.clone()),
+            fake_cache_maker: cache_maker,
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),

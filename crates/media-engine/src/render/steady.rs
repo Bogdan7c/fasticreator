@@ -5,6 +5,7 @@ use super::{
     fusion::Chain,
     geometry::shader_rows,
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas},
+    rim::surround,
     source::SourcePicture,
 };
 use crate::{
@@ -14,12 +15,14 @@ use crate::{
 };
 use gpu::{Format, Gpu, Graph, Load, Purpose, Size, Texture};
 
-/// Проявляет кадр и сразу выправляет его. `size` — размер готовой картинки.
+/// Проявляет кадр и сразу выправляет его. `size` — размер готовой картинки, `rim` — достроенные
+/// края этого же кадра, если они есть.
 pub(super) fn develop(
     passes: &mut Passes,
     graph: &mut Graph,
     source: &SourcePicture,
     steadied: &Steadied,
+    rim: Option<&SourcePicture>,
     size: PixelSize,
 ) -> Result<Chain> {
     let from_source = |graph: &mut Graph, size| {
@@ -32,6 +35,14 @@ pub(super) fn develop(
     let larger = closer(size, source.display_size(), steadied.zoom());
     // Шкала глаза: в свете резкость оставила бы тёмную кайму вокруг ярких мест.
     let picture = from_source(graph, larger).settle_as(passes, graph, Space::Grade)?;
+    let edges = rim.zip(frame.rim.as_ref());
+    let (picture, growth) = match edges {
+        Some((rim, about)) => {
+            let around = surround(passes, graph, picture, larger, rim, about.ladder)?;
+            (around.picture, around.growth)
+        }
+        None => (picture, [1.0; 2]),
+    };
     let table = bends_texture(passes.gpu(), frame)?;
     let second = Some(graph.external(&table));
     let target = canvas(graph, size);
@@ -41,7 +52,7 @@ pub(super) fn develop(
         slots[..3].copy_from_slice(&shader_rows(&back.projection()));
     }
     let aspect = steadied.aspect();
-    slots[3] = [aspect as f32, MOST_BEND as f32, 0.0, 0.0];
+    slots[3] = [aspect, MOST_BEND, growth[0], growth[1]].map(|number| number as f32);
     let request = PassRequest {
         label: "Steady",
         shader: Shader::Steady,

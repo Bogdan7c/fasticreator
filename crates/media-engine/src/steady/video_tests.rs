@@ -9,8 +9,8 @@ use crate::{
 use projection::{Projection, Quad};
 use std::sync::atomic::AtomicBool;
 
-const FRAMES: usize = 90;
-const RATE: f64 = 30.0;
+pub(super) const FRAMES: usize = 90;
+pub(super) const RATE: f64 = 30.0;
 /// Узор крупнее кадра, и камера смотрит на его середину.
 const PATTERN: [f64; 2] = [1280.0, 720.0];
 const SEEN: Quad = Quad([
@@ -35,7 +35,7 @@ fn corner(index: usize, axis: usize, frame: f64, pan: f64) -> f64 {
 }
 
 /// Точка узора → точка кадра в ширинах картинки от её середины.
-fn camera(frame: usize, pan: f64) -> Projection {
+pub(super) fn camera(frame: usize, pan: f64) -> Projection {
     let seen =
         std::array::from_fn(|index| [0, 1].map(|axis| corner(index, axis, frame as f64, pan)));
     let half = PATTERN[1] / PATTERN[0] / 2.0;
@@ -44,7 +44,7 @@ fn camera(frame: usize, pan: f64) -> Projection {
 }
 
 /// `over` — кто проходит перед камерой.
-fn film(name: &str, pan: f64, over: &str) -> PathBuf {
+pub(super) fn film(name: &str, pan: f64, over: &str) -> PathBuf {
     let [width, height] = PATTERN;
     // Фильтр называет углы строками: сначала верхние, потом нижние.
     let places = [0, 1, 3, 2].into_iter().enumerate();
@@ -84,9 +84,9 @@ format=gbrp,scale=out_color_matrix=bt709,format=yuv420p",
     )
 }
 
-const NOBODY: &str = "x=-400:y=0";
+pub(super) const NOBODY: &str = "x=-400:y=0";
 
-fn filmed(source: PathBuf) -> Filmed {
+pub(super) fn filmed(source: PathBuf) -> Filmed {
     Filmed {
         source,
         profile: None,
@@ -95,7 +95,7 @@ fn filmed(source: PathBuf) -> Filmed {
 }
 
 /// Середина кадра: ближе к краю отметку файла не спутать с соседней.
-fn moment(frame: usize) -> MediaTime {
+pub(super) fn moment(frame: usize) -> MediaTime {
     seconds((frame as f64 + 0.5) / RATE)
 }
 
@@ -213,6 +213,7 @@ fn the_picture_itself_stands_still_and_has_no_empty_edges() {
     let folder = std::env::temp_dir().join(format!("fasticut-steady-{}", std::process::id()));
     let shelf = SteadyShelf {
         folder: folder.clone(),
+        edges: folder.join("edges"),
         limit: 1 << 30,
     };
     let need = SteadyNeed {
@@ -221,6 +222,7 @@ fn the_picture_itself_stands_still_and_has_no_empty_edges() {
             hold: Hold::Tripod,
             most_zoom: 1.3,
         },
+        fill: None,
     };
     let ready = |needs: &[SteadyNeed]| {
         let never = AtomicBool::new(false);
@@ -283,9 +285,11 @@ fn an_object_can_be_held_instead_of_the_camera() {
             hold: Hold::Tripod,
             most_zoom,
         },
+        fill: None,
     };
     let shelf = SteadyShelf {
         folder: "/nonexistent".into(),
+        edges: "/nonexistent".into(),
         limit: 0,
     };
     let never = AtomicBool::new(false);
@@ -309,6 +313,7 @@ fn the_window_never_waits_and_sees_the_former_answer_meanwhile() {
     let (tell, told) = std::sync::mpsc::channel();
     let shelf = SteadyShelf {
         folder: folder.clone(),
+        edges: folder.join("edges"),
         limit: 1 << 30,
     };
     let maker = SteadyMaker::start(gpu(), shelf, move || {
@@ -325,6 +330,7 @@ fn the_window_never_waits_and_sees_the_former_answer_meanwhile() {
             hold: Hold::Tripod,
             most_zoom,
         },
+        fill: None,
     };
     let first = need(1.3, 1.0);
     assert!(maker.progress(&first).is_none());

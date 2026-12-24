@@ -23,7 +23,7 @@ use crate::model::settings::FrameSize;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::Volume;
 use crate::state::effect_note::{EffectNote, EffectSubject};
-use crate::state::steadiness::SteadyView;
+use crate::state::steadiness::{EdgesView, SteadyView};
 use crate::theme::fonts;
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_with};
@@ -55,7 +55,7 @@ const ROTATION_DECIMALS: u8 = 1;
 const PERCENT_MIN: f32 = 0.0;
 /// Crop оставляет минимум видимой области: окончательную пару границ нормализует модель.
 const CROP_MAX_PERCENT: f64 = 95.0;
-const SWITCH_INSET: f32 = 6.0;
+pub(super) const SWITCH_INSET: f32 = 6.0;
 
 /// Что инспектору нужно знать об инструментах окна, кроме самих клипов.
 pub(crate) struct ToolPanels<'a> {
@@ -66,6 +66,7 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) cleaning: &'a voice::CleaningViews,
     /// Как идёт стабилизация.
     pub(crate) steady: &'a SteadyView,
+    pub(crate) steady_edges: EdgesView,
     pub(crate) effects: &'a EffectLibrary,
     pub(crate) effect_notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(crate) effect_presets: &'a EffectPresets,
@@ -182,8 +183,12 @@ impl ShownTab<'_> {
             titles::show(ui, config, &part, panel, frame, availability, edits);
         }
         show_picture(ui, config, &part, self.panels.masks, availability, edits);
-        let (tracks, steady) = (self.panels.tracks, self.panels.steady);
-        steadiness::show(ui, config, &part, tracks, steady, availability, edits);
+        let tracks = self.panels.tracks;
+        let view = steadiness::StabilizeView {
+            answer: self.panels.steady,
+            edges: self.panels.steady_edges,
+        };
+        steadiness::show(ui, config, &part, tracks, &view, availability, edits);
         tracks::show(ui, config, &part, tracks, availability, edits);
         self.timing(ui, &part, edits)
     }

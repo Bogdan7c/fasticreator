@@ -13,6 +13,7 @@ pub mod error;
 pub mod export;
 pub mod facets;
 mod ff;
+pub mod films;
 mod fingerprint;
 pub mod playback;
 pub mod recording;

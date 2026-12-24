@@ -15,7 +15,7 @@ pub(crate) const HELPER_FLAG: &str = "--export-helper";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct ExportTask {
     /// Монтаж в формате файла проекта: помощник читает его тем же кодом, что и сохранённый проект.
-    project: String,
+    pub(super) project: String,
     pub(super) output: PathBuf,
     pub(super) start_ticks: i64,
     pub(super) end_ticks: i64,
@@ -51,7 +51,7 @@ impl ExportTask {
         })
     }
 
-    pub(super) fn project(&self) -> Result<Project, String> {
+    pub(super) fn montage(&self) -> Result<Project, String> {
         project_file::decode(self.project.as_bytes())
             .map_err(|error| format!("The project cannot be read: {error:?}"))
     }
@@ -60,7 +60,7 @@ impl ExportTask {
 /// Что помощник сообщает в stdout. Всё, кроме `Progress`, — последнее сообщение.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum HelperMessage {
+pub(crate) enum HelperMessage {
     /// Доля готового от 0 до 1.
     Progress(f64),
     Finished,
@@ -69,13 +69,13 @@ pub(super) enum HelperMessage {
 }
 
 impl HelperMessage {
-    pub(super) const fn is_last(&self) -> bool {
+    pub(crate) const fn is_last(&self) -> bool {
         !matches!(self, Self::Progress(_))
     }
 }
 
 /// Одна строка канала. Перевод строки внутри JSON всегда экранирован.
-pub(super) fn to_line(message: &impl Serialize) -> Result<String, String> {
+pub(crate) fn to_line(message: &impl Serialize) -> Result<String, String> {
     serde_json::to_string(message)
         .map(|text| text + "\n")
         .map_err(|error| error.to_string())

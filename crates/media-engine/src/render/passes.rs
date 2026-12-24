@@ -62,6 +62,10 @@ pub(super) enum Shader {
     Veil,
     /// Кадр без тряски камеры.
     Steady,
+    /// Свет кадра, уложенный в числа ролика краёв.
+    RimCode,
+    /// Кадр посреди краёв, достроенных из соседних.
+    RimAround,
     /// Слой смазан движением поверхности, на которой лежит.
     Smear,
     /// Слой размыт вдоль одной оси так же, как кадр под ним.
@@ -93,6 +97,7 @@ impl Shader {
             Self::Dissolve => ("dissolve.wgsl", include_str!("shaders/dissolve.wgsl")),
             Self::Veil => ("veil.wgsl", include_str!("shaders/veil.wgsl")),
             Self::Steady => ("steady.wgsl", include_str!("shaders/steady.wgsl")),
+            Self::RimCode | Self::RimAround => ("rim.wgsl", include_str!("shaders/rim.wgsl")),
             Self::Smear | Self::SoftenLayer | Self::Relight => {
                 ("settle.wgsl", include_str!("shaders/settle.wgsl"))
             }
@@ -119,6 +124,8 @@ impl Shader {
             Self::Dissolve => ("fullscreen", "dissolve"),
             Self::Veil => ("fullscreen", "veil"),
             Self::Steady => ("fullscreen", "steady"),
+            Self::RimCode => ("fullscreen", "rim_code"),
+            Self::RimAround => ("fullscreen", "rim_around"),
             Self::Smear => ("fullscreen", "smear"),
             Self::SoftenLayer => ("fullscreen", "soften_layer"),
             Self::Relight => ("fullscreen", "relight"),
@@ -168,6 +175,8 @@ impl Shader {
             | Self::Dissolve
             | Self::Veil
             | Self::Steady
+            | Self::RimCode
+            | Self::RimAround
             | Self::Smear
             | Self::SoftenLayer
             | Self::Relight

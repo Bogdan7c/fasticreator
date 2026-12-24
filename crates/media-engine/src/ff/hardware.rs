@@ -147,6 +147,22 @@ pub(crate) unsafe fn attach_decoder(
 /// Запас поверхностей кодера: кадры для B-кадров плюс тот, что рисуется сейчас.
 const ENCODER_POOL_SIZE: i32 = 20;
 
+/// Точность отсчётов, которые получит кодер.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EncoderDepth {
+    Eight,
+    Ten,
+}
+
+impl EncoderDepth {
+    const fn format(self) -> AVPixelFormat {
+        match self {
+            Self::Eight => AVPixelFormat::AV_PIX_FMT_NV12,
+            Self::Ten => AVPixelFormat::AV_PIX_FMT_P010LE,
+        }
+    }
+}
+
 /// Поверхности в видеопамяти, в которые шейдер рисует кадры для кодера.
 pub(crate) struct EncoderSurfaces(*mut AVBufferRef);
 
@@ -155,7 +171,11 @@ pub(crate) struct EncoderSurfaces(*mut AVBufferRef);
 unsafe impl Send for EncoderSurfaces {}
 
 impl EncoderSurfaces {
-    pub(crate) fn new(device: &GpuDevice, size: crate::timeline::PixelSize) -> Result<Self> {
+    pub(crate) fn new(
+        device: &GpuDevice,
+        size: crate::timeline::PixelSize,
+        depth: EncoderDepth,
+    ) -> Result<Self> {
         // SAFETY: устройство живо; контекст создаётся, заполняется и открывается по порядку,
         // которого требует FFmpeg.
         unsafe {
@@ -166,7 +186,7 @@ impl EncoderSurfaces {
             let surfaces = Self(reference);
             let context = (*reference).data.cast::<AVHWFramesContext>();
             (*context).format = AVPixelFormat::AV_PIX_FMT_VAAPI;
-            (*context).sw_format = AVPixelFormat::AV_PIX_FMT_NV12;
+            (*context).sw_format = depth.format();
             (*context).width = size.width as i32;
             (*context).height = size.height as i32;
             (*context).initial_pool_size = ENCODER_POOL_SIZE;

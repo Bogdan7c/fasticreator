@@ -129,14 +129,18 @@ pub(super) fn develop(
     assembly: &mut Assembly<'_>,
     pictures: &[(SourcePicture, f32)],
     steadied: Option<&Steadied>,
+    rims: &[Option<SourcePicture>],
     size: PixelSize,
 ) -> Result<Option<Picture>> {
     let mut mixed: Option<Picture> = None;
-    for (picture, share) in pictures {
+    for (place, (picture, share)) in pictures.iter().enumerate() {
         let graph = &mut assembly.graph;
         // Каждый кадр выправлен по-своему, поэтому складываем уже выправленные.
         let mut chain = match steadied {
-            Some(steadied) => steady::develop(passes, graph, picture, steadied, size)?,
+            Some(steadied) => {
+                let rim = rims.get(place).and_then(Option::as_ref);
+                steady::develop(passes, graph, picture, steadied, rim, size)?
+            }
             None => Chain::from_source(picture.develop(graph, size), size, picture.tone()),
         };
         // Кадры складываются как свет: смаз такой же, как в камере.

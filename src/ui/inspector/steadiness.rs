@@ -1,8 +1,11 @@
 //! Стабилизация клипа: как ведёт себя камера и сколько картинки можно отдать за это.
 use super::{
     TrackRequest,
-    rows::{Edits, Home, NumberRowSpec, TypedRange, combo_row, number_row, section_header},
-    selection_view::InspectorSelection,
+    rows::{
+        Edits, Home, NumberRowSpec, TypedRange, combo_row, label_column, number_row, section_header,
+    },
+    sections::SWITCH_INSET,
+    selection_view::{InspectorSelection, PropertyValue},
     tracks::{TrackPanel, search_row},
 };
 use crate::{
@@ -10,12 +13,12 @@ use crate::{
     model::{
         ids::ObjectId,
         project::{Clip, Follower, TrackFor},
-        steadiness::{Steadiness, SteadyMode},
+        steadiness::{EdgeCover, Steadiness, SteadyMode},
     },
-    state::steadiness::{Holding, SteadyView},
+    state::steadiness::{EdgesView, Holding, SteadyView},
     widgets::{
-        chrome::SliderScale,
-        control::Availability,
+        chrome::{SliderScale, toggle_switch_with},
+        control::{Availability, Selection},
         menu::{menu_marked_row, menu_row, menu_separator},
         segmented::segmented,
     },
@@ -48,13 +51,19 @@ impl Choice {
     }
 }
 
+/// Что известно о выделенном клипе.
+pub(super) struct StabilizeView<'a> {
+    pub(super) answer: &'a SteadyView,
+    pub(super) edges: EdgesView,
+}
+
 /// Раздел «Stabilize» снятых клипов.
 pub(super) fn show(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     panel: TrackPanel<'_>,
-    view: &SteadyView,
+    view: &StabilizeView<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -88,7 +97,17 @@ pub(super) fn show(
         return;
     }
     knobs(ui, config, selection, current, availability, edits);
-    show_state(ui, config, selection, view, current, availability, edits);
+    edges_row(ui, config, selection, availability, edits);
+    show_state(
+        ui,
+        config,
+        selection,
+        view.answer,
+        current,
+        availability,
+        edits,
+    );
+    show_edges(ui, config, view.edges);
 }
 
 fn choose(ui: &mut Ui, config: &AppConfig, current: Choice, availability: Availability) -> Choice {
@@ -245,6 +264,46 @@ fn knobs(
         let change = |clip: &Clip| Some(known(clip).with_most_zoom(zoom));
         edits.commands.extend(selection.change_steadiness(change));
     }
+}
+
+/// Закрывать ли края тем, что камера сняла там раньше или позже.
+fn edges_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    const LABEL: &str = "Fill edges";
+    let filled = selection.clip_value(|clip| known(clip).edges() == EdgeCover::Neighbors);
+    let row = ui.horizontal(|row| {
+        label_column(row, LABEL, config);
+        row.add_space(SWITCH_INSET);
+        let is_on = filled == PropertyValue::Single(true);
+        if toggle_switch_with(row, Selection::of(is_on), LABEL, availability, config).clicked() {
+            let edges = if is_on {
+                EdgeCover::Zoom
+            } else {
+                EdgeCover::Neighbors
+            };
+            let change = |clip: &Clip| Some(known(clip).with_edges(edges));
+            edits.commands.extend(selection.change_steadiness(change));
+        }
+    });
+    row.response
+        .on_hover_text("Shows at the edges what the camera saw there a moment before or after");
+}
+
+/// Как идёт достройка краёв: пока она не кончилась, картинка приближена сильнее.
+fn show_edges(ui: &mut Ui, config: &AppConfig, edges: EdgesView) {
+    let text = match edges {
+        EdgesView::Settled => return,
+        EdgesView::Working(share) => {
+            format!("Filling the edges… {:.0}%", (share * 100.0).floor())
+        }
+        EdgesView::Failed => "The edges cannot be filled, so the picture is zoomed in.".to_owned(),
+    };
+    ui.colored_label(config.theme.text_secondary, text);
 }
 
 /// Чем кончилась работа, и кнопка, если делу поможет приближение побольше.

@@ -227,6 +227,11 @@ impl SourcePicture {
         Step::new("Develop", shader, parameters).with_data(self.inputs(graph))
     }
 
+    /// Сигнал уже уложен для обычного экрана, и светов ярче белого листа в нём нет.
+    pub(super) fn is_screen_signal(&self) -> bool {
+        self.encoding.is_screen_signal()
+    }
+
     /// Как свет этой картинки показывают на экране.
     pub(super) fn tone(&self) -> Tone {
         self.encoding.recording.tone()

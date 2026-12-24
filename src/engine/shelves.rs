@@ -7,10 +7,12 @@ use media_engine::{
 };
 #[cfg(test)]
 use std::path::Path;
+use std::path::PathBuf;
 
 const VOICES_FOLDER: &str = CacheKind::CleanVoices.folder();
 const VEILS_FOLDER: &str = CacheKind::Covers.folder();
 const STEADY_FOLDER: &str = CacheKind::CameraMotion.folder();
+const EDGES_FOLDER: &str = CacheKind::Edges.folder();
 
 #[derive(Clone, Debug)]
 pub(crate) struct Shelves {
@@ -43,10 +45,16 @@ impl Shelves {
     }
 }
 
-/// Где лежат замеры движения камеры. `limit` — сколько байт им можно занять.
+/// Где лежат края кадров, достроенные из соседних.
+pub(crate) fn edges_folder() -> PathBuf {
+    cache_folder(EDGES_FOLDER)
+}
+
+/// Где лежат замеры движения камеры и достроенные края. `limit` — сколько байт им можно занять.
 pub(crate) fn steady_shelf(limit: u64) -> SteadyShelf {
     SteadyShelf {
         folder: cache_folder(STEADY_FOLDER),
+        edges: edges_folder(),
         limit,
     }
 }

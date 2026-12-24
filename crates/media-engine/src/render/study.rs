@@ -1,5 +1,5 @@
 //! Файл кадр за кадром для анализа: картинка такая же, как на экране, и остаётся в видеопамяти.
-use super::{FrameRenderer, RenderPace, readers::Reading};
+use super::{FrameRenderer, RenderPace, readers::Reading, rim::Ladder};
 use crate::{
     error::Result,
     time::{FrameRate, MediaRange, MediaTime},
@@ -38,6 +38,20 @@ pub(crate) struct StudyReader {
     start: MediaTime,
     timeline: Timeline,
     size: PixelSize,
+    file: PathBuf,
+    profile: Option<Profile>,
+    /// Размер самой картинки файла.
+    native: (f64, f64),
+}
+
+/// Картинка, вписанная в квадрат. Крупнее, чем есть, она не станет.
+fn fitted((width, height): (f64, f64), longest_side: u32) -> PixelSize {
+    let fit = (f64::from(longest_side) / width.max(height)).min(1.0);
+    let side = |length: f64| ((length * fit).round() as u32).max(1);
+    PixelSize {
+        width: side(width),
+        height: side(height),
+    }
 }
 
 impl StudyReader {
@@ -59,13 +73,8 @@ impl StudyReader {
         let Some((first, _)) = renderer.source_picture(&[CLIP], &file, start, reading)? else {
             return Ok(None);
         };
-        let (width, height) = first.display_size();
-        let fit = (f64::from(longest_side) / width.max(height)).min(1.0);
-        let side = |length: f64| ((length * fit).round() as u32).max(1);
-        let size = PixelSize {
-            width: side(width),
-            height: side(height),
-        };
+        let native = first.display_size();
+        let size = fitted(native, longest_side);
         let segment = MediaSegment {
             pace: PlaybackSpeed {
                 numerator: match direction {
@@ -76,7 +85,7 @@ impl StudyReader {
             }
             .into(),
             profile,
-            ..MediaSegment::new(Material::File(file), start)
+            ..MediaSegment::new(Material::File(file.clone()), start)
         };
         Ok(Some(Self {
             renderer,
@@ -84,11 +93,56 @@ impl StudyReader {
             start,
             timeline: only_clip(segment, size),
             size,
+            file,
+            profile,
+            native,
         }))
     }
 
     pub(crate) fn size(&self) -> PixelSize {
         self.size
+    }
+
+    /// Размер картинки файла, если длинная сторона не больше `longest_side`.
+    pub(crate) fn native_size(&self, longest_side: u32) -> PixelSize {
+        fitted(self.native, longest_side)
+    }
+
+    /// Показывает подряд все кадры отрезка. Файл, который кончился раньше, проходит до конца.
+    pub(crate) fn walk(
+        &mut self,
+        span: MediaRange,
+        mut visit: impl FnMut(&StudiedFrame) -> Result<()>,
+    ) -> Result<()> {
+        let mut next = Some(span.start);
+        let mut seen = None;
+        while let Some(at) = next.filter(|at| seen.is_none() || *at < span.end) {
+            let Some(frame) = self.frame(at)? else {
+                return Ok(());
+            };
+            // Файл кончился: читатель удерживает последний кадр.
+            if seen == Some(frame.from) {
+                return Ok(());
+            }
+            visit(&frame)?;
+            seen = Some(frame.from);
+            next = frame.until;
+        }
+        Ok(())
+    }
+
+    /// Кадр момента `at` размера `size`, света которого не сжаты: так его хранят, а не показывают.
+    pub(crate) fn coded(
+        &mut self,
+        at: MediaTime,
+        size: PixelSize,
+    ) -> Result<Option<(Texture, Ladder)>> {
+        let reading = Reading {
+            backward: self.direction == StudyDirection::Earlier,
+            blended: false,
+        };
+        self.renderer
+            .coded_picture(&[CLIP], &self.file, self.profile, at, reading, size)
     }
 
     /// Кадр, который виден в момент файла `at`. `None` — кадров нет.
