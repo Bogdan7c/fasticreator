@@ -64,3 +64,9 @@ Human-readable: `docs/neural.md`. Owner decision: own module on own Vulkan, GPU 
 ## Relief of a frame (MoGe-2 ViT-S, `neural::relief`)
 - `Surveyor::survey(texture)` -> `Relief` (normal, place up to a depth shift, solid or not) on an 8x-tokens grid. Network is built per frame shape (`Tiles`); the last levels are folded into one convolution (`Kernel::after_doubling`). 65 portions, about 2 s on the 780M, 67+ dB from the original.
 - Weights are a PyTorch `.pt`: `checkpoint.rs` parses it without executing anything. Licence CC BY-NC-SA 4.0 (owner accepted non-commercial models). Catalogue section `[[surfaces]]`; `app/tracking_network.rs` downloads both models as one.
+
+## Soft edge (ViTMatte-S, `neural::matte`)
+- `MatteModel`: 512x512 piece + hint (0 / 0.5 / 1) -> share of the object, first of four numbers per point. Sizes come from the weights (`rel_pos` lengths). HF file is used as is: `hustvl/vitmatte-small-composition-1k` @ 6a58ad7646403c1df626fbd746900aec7361ea1d, model.safetensors, sha256 bda9289db1bb6762d978b42d1c62ae3f34daf7497171a347a1d09657efd788cb. Not in the catalogue yet; no `Job` yet.
+- New layers: `area.rs::attend_area` (windowed attention with relative positions, padding keys = bias), `rise.rs::rise` (bilinear x2 + concat + 3x3 conv without the big picture). `stretch.rs` = position table resize, shared with `relief`.
+- `rise` walks place-first per output (weights bigger than the cache); the same order in `picture_conv` is 4x SLOWER for MoGe-2. Measure before reordering loops.
+- 112 ms per piece on the 780M. Plan and trial numbers: `docs/masks.md`.

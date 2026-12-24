@@ -1,8 +1,5 @@
 //! Увидеть кадр: DINOv2. Каждая плитка смотрит на все остальные, слой за слоем.
-use super::{
-    model::{TILE, Tiles},
-    places::stretched,
-};
+use super::model::{TILE, Tiles};
 use crate::{
     attention::Gaze,
     error::Result,
@@ -10,11 +7,14 @@ use crate::{
     layers::Activation,
     network::{NetworkBuilder, TensorId},
     picture::{Lens, Pace},
+    stretch::stretched,
     transformer::{Attention, HEAD, PICTURE_EPSILON},
     weights::Weights,
 };
 
 const BODY: &str = "encoder.backbone";
+/// Добавка к размеру новой сетки мест. Она осталась от первой программы DINO, и веса учили с ней.
+const EXTRA: f64 = 0.1;
 
 /// Признаки кадра после нескольких слоёв и свёртка, с которой каждые уходят дальше.
 pub(super) type Seen = Vec<(TensorId, Kernel)>;
@@ -81,7 +81,7 @@ fn cut<'w>(
         return Err(network.error(format!("мест {places} по {channels} чисел")));
     }
     let (first, rest) = known.split_at(width as usize);
-    let mut table = stretched(rest, side, width, tiles.grid());
+    let mut table = stretched(rest, side, width, tiles.grid(), EXTRA);
     table.extend(mark.iter().zip(first).map(|(mark, place)| mark + place));
     network.append_table("relief.places", cut, &table)
 }

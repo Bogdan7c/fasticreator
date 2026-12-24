@@ -64,9 +64,14 @@ impl Kernel {
 
     /// Свёртка, за которой при обучении стояло выравнивание: `name.c` и `name.bn`.
     pub(crate) fn evened(weights: &Weights<'_>, name: &str) -> Result<Self> {
-        let mut kernel = Self::window(weights, &format!("{name}.c"))?;
+        Self::evened_by(weights, &format!("{name}.c"), &format!("{name}.bn"))
+    }
+
+    /// То же, но имена свёртки `window` и её выравнивания `even` у сети свои.
+    pub(crate) fn evened_by(weights: &Weights<'_>, window: &str, even: &str) -> Result<Self> {
+        let mut kernel = Self::window(weights, window)?;
         let part = |part: &str| {
-            let name = format!("{name}.bn.{part}");
+            let name = format!("{even}.{part}");
             let ([count], numbers) = weights.floats::<1>(&name)?;
             if count == kernel.outputs {
                 Ok(numbers)

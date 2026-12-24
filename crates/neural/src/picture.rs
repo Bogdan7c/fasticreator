@@ -539,7 +539,7 @@ fn known(index: u32) -> vec4f {{ return {beside}; }}\n",
 
 /// Веса так, как их читает `picture_conv.wgsl`: четвёрка выходов, точка окна, четвёрка входов,
 /// вход, выход. Недостающие входы получают нули.
-fn all_quads(kernel: &Kernel) -> Vec<f32> {
+pub(crate) fn all_quads(kernel: &Kernel) -> Vec<f32> {
     let [inputs, window] = [kernel.inputs as usize, (kernel.side * kernel.side) as usize];
     let padded = inputs.next_multiple_of(4);
     let mut quads = vec![0.0; kernel.outputs as usize * padded * window];

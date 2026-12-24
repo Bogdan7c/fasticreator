@@ -2,13 +2,11 @@
 //! растягивается плавной кривой.
 use crate::picture::Grid;
 
-/// Добавка к размеру новой сетки. Она осталась от первой программы DINO, и веса учили с ней.
-const EXTRA: f64 = 0.1;
-
 /// Растягивает квадратную таблицу `side × side` по `width` чисел на место до размеров `grid`.
-pub(super) fn stretched(known: &[f32], side: u32, width: u32, grid: Grid) -> Vec<f32> {
-    let across = mixes(side, grid.width);
-    let down = mixes(side, grid.height);
+/// `extra` — добавка к размеру новой сетки: с ней учили веса DINO, у остальных её нет.
+pub(crate) fn stretched(known: &[f32], side: u32, width: u32, grid: Grid, extra: f64) -> Vec<f32> {
+    let across = mixes(side, grid.width, extra);
+    let down = mixes(side, grid.height, extra);
     let mut places = Vec::with_capacity((grid.places() * width) as usize);
     for (rows, columns) in down
         .iter()
@@ -29,8 +27,8 @@ pub(super) fn stretched(known: &[f32], side: u32, width: u32, grid: Grid) -> Vec
 }
 
 /// Из каких четырёх старых мест и с какой долей складывается каждое новое.
-fn mixes(old: u32, new: u32) -> Vec<[(u32, f64); 4]> {
-    let step = f64::from(old) / (f64::from(new) + EXTRA);
+fn mixes(old: u32, new: u32, extra: f64) -> Vec<[(u32, f64); 4]> {
+    let step = f64::from(old) / (f64::from(new) + extra);
     (0..new)
         .map(|place| {
             let at = (f64::from(place) + 0.5) * step - 0.5;
@@ -63,7 +61,7 @@ mod tests {
 
     #[test]
     fn shares_always_make_a_whole() {
-        for mix in mixes(37, 80).iter().chain(&mixes(37, 20)) {
+        for mix in mixes(37, 80, 0.1).iter().chain(&mixes(14, 32, 0.0)) {
             let whole: f64 = mix.iter().map(|(_, share)| share).sum();
             assert!((whole - 1.0).abs() < 1e-9);
         }
@@ -76,7 +74,7 @@ mod tests {
             width: 5,
             height: 2,
         };
-        let places = stretched(&known, 3, 2, grid);
+        let places = stretched(&known, 3, 2, grid, 0.0);
         assert_eq!(places.len(), 20);
         assert!(
             places

@@ -1,0 +1,146 @@
+//! Сеть на видеокарте против исходной программы.
+use super::MatteModel;
+use crate::{
+    session::{Input, Session},
+    weights::Weights,
+};
+use gpu::{Gpu, Validation};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const WAIT: Duration = Duration::from_secs(60);
+/// Крошечная модель и её ответ.
+static TINY: &[u8] = include_bytes!("../../models/matte/model.safetensors");
+static ANSWER: &[u8] = include_bytes!("../../models/matte/answer.safetensors");
+
+fn device() -> Gpu {
+    let strict = std::env::var_os(Validation::VARIABLE).is_none();
+    let validation = if strict {
+        Validation::Strict
+    } else {
+        Validation::from_environment()
+    };
+    Gpu::headless(validation).unwrap()
+}
+
+/// Тот же кусок кадра с подсказкой, что в `reference.py`.
+fn picture(side: u32) -> Vec<f32> {
+    let mut points = Vec::with_capacity((side * side * 4) as usize);
+    let share = |place: u32| (f64::from(place) + 0.5) / f64::from(side);
+    for (y, x) in (0..side).flat_map(|row| (0..side).map(move |column| (share(row), share(column))))
+    {
+        let waves = [
+            (9.0 * x + 5.0 * y).sin(),
+            (7.0 * y - 3.0 * x).cos(),
+            (11.0 * x * y + 1.0).sin(),
+        ];
+        points.extend(waves.map(|wave| (wave * 0.8) as f32));
+        let far = (x - 0.45).hypot(y - 0.55);
+        points.push(match far {
+            _ if far < 0.2 => 1.0,
+            _ if far < 0.4 => 0.5,
+            _ => 0.0,
+        });
+    }
+    points
+}
+
+/// Считает кусок порция за порцией, как это делает очередь. Ответ — доля предмета в каждой точке.
+fn count(gpu: &Gpu, model: &MatteModel, session: &mut Session, picture: &[f32]) -> Vec<f32> {
+    let input = [(model.picture(), Input::Numbers(picture))];
+    for portion in 0..model.network().portions() {
+        let inputs: &[_] = if portion == 0 { &input } else { &[] };
+        let mut computation = gpu.computation().unwrap();
+        session
+            .run_portion(&mut computation, portion, inputs)
+            .unwrap();
+        let _ = computation.submit().unwrap();
+    }
+    let mut computation = gpu.computation().unwrap();
+    let bytes = session.row_bytes(model.answer());
+    let answer = computation
+        .download(session.rows(model.answer()), bytes)
+        .unwrap();
+    let submission = computation.submit().unwrap();
+    let numbers: &[f32] = bytemuck::cast_slice(answer.read(gpu, submission, WAIT).unwrap());
+    numbers.iter().copied().step_by(4).collect()
+}
+
+/// Сколько миллисекунд занимает каждая порция, если ждать её отдельно.
+fn portions(gpu: &Gpu, model: &MatteModel, session: &mut Session, picture: &[f32]) -> Vec<f64> {
+    let input = [(model.picture(), Input::Numbers(picture))];
+    let count = 0..model.network().portions();
+    let times = count.map(|portion| {
+        let start = Instant::now();
+        let mut computation = gpu.computation().unwrap();
+        let inputs: &[_] = if portion == 0 { &input } else { &[] };
+        session
+            .run_portion(&mut computation, portion, inputs)
+            .unwrap();
+        // Ответ в четыре байта: только чтобы дождаться порции.
+        let mark = computation
+            .download(session.rows(model.answer()), 4)
+            .unwrap();
+        let submission = computation.submit().unwrap();
+        mark.read(gpu, submission, WAIT).unwrap();
+        start.elapsed().as_secs_f64() * 1000.0
+    });
+    times.collect()
+}
+
+/// Самый большой промах и средний.
+fn misses(file: &[u8], given: &[f32]) -> [f32; 2] {
+    let weights = Weights::read(file).unwrap();
+    let known = weights.floats::<1>("share").unwrap().1;
+    assert_eq!(known.len(), given.len());
+    let misses = known.iter().zip(given).map(|(a, b)| (a - b).abs());
+    let mean = misses.clone().sum::<f32>() / known.len() as f32;
+    [misses.fold(0.0, f32::max), mean]
+}
+
+#[test]
+fn a_tiny_model_draws_the_same_edge_as_the_original_program() {
+    let gpu = device();
+    let model = MatteModel::build(&gpu, TINY).unwrap();
+    assert_eq!(model.side(), 80);
+    let mut session = Session::new(&gpu, model.network().clone()).unwrap();
+    let given = count(&gpu, &model, &mut session, &picture(model.side()));
+    let [most, mean] = misses(ANSWER, &given);
+    println!("промах: самый большой {most:.5}, средний {mean:.6}");
+    assert!(most < 0.004, "{most}");
+}
+
+/// Настоящая модель: `FASTICUT_MATTE` — `model.safetensors`, `FASTICUT_MATTE_ANSWER` — ответ программы.
+#[test]
+#[ignore = "нужна скачанная модель: cargo test -p neural --release matte -- --ignored --nocapture"]
+fn a_real_model_draws_the_same_edge_as_the_original_program() {
+    let file = |name: &str| std::fs::read(Path::new(&std::env::var_os(name).unwrap())).unwrap();
+    let gpu = device();
+    let start = Instant::now();
+    let model = MatteModel::build(&gpu, &file("FASTICUT_MATTE")).unwrap();
+    println!(
+        "сборка {:?}, порций {}, веса {} МБ",
+        start.elapsed(),
+        model.network().portions(),
+        model.network().bytes() >> 20
+    );
+    let mut session = Session::new(&gpu, model.network().clone()).unwrap();
+    let picture = picture(model.side());
+    count(&gpu, &model, &mut session, &picture);
+    let start = Instant::now();
+    const TIMES: u32 = 5;
+    let mut given = Vec::new();
+    for _ in 0..TIMES {
+        given = count(&gpu, &model, &mut session, &picture);
+    }
+    println!("кусок {:?}", start.elapsed() / TIMES);
+    println!(
+        "по порциям, мс: {:.1?}",
+        portions(&gpu, &model, &mut session, &picture)
+    );
+    let [most, mean] = misses(&file("FASTICUT_MATTE_ANSWER"), &given);
+    println!("промах: самый большой {most:.5}, средний {mean:.6}");
+    assert!(most < 0.02 && mean < 0.001, "{most} {mean}");
+}
