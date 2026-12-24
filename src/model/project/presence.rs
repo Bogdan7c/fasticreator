@@ -5,8 +5,7 @@ use crate::model::ids::ClipId;
 use crate::model::sound_care::VoiceCare;
 use crate::model::time::Time;
 
-/// Длина плавного появления и исчезновения клипа. У картинки меняется прозрачность,
-/// у звука — громкость.
+/// Длина плавного нарастания и затухания звука. У картинки то же делают движения Fade.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClipFades {
     fade_in: Time,
@@ -89,6 +88,9 @@ impl Project {
         fades: ClipFades,
     ) -> Result<EditOutcome, ClipOpError> {
         let clip = self.editable_clip_mut(clip)?;
+        if clip.motion_subject().is_some() {
+            return Err(ClipOpError::MotionRejected);
+        }
         let fades = fades.fitted(clip.duration());
         if clip.fades == fades {
             return Ok(EditOutcome::Unchanged);

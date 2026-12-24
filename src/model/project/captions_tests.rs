@@ -26,6 +26,7 @@ fn plain() -> CaptionDress {
     CaptionDress {
         text: TextPresentation::subtitle(SubtitleOrigin::Automatic),
         place: ClipStyle::default(),
+        motions: Default::default(),
     }
 }
 

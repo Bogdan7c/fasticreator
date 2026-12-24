@@ -7,6 +7,7 @@
 
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use crate::model::mask::MaskStack;
+use crate::model::motion::ClipMotions;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::source_color::SourceColor;
@@ -98,6 +99,7 @@ pub struct ClipRestore {
     pub enabled: bool,
     /// Плавное появление и исчезновение.
     pub fades: ClipFades,
+    pub motions: ClipMotions,
     pub voice_care: VoiceCare,
     pub steadiness: Option<Steadiness>,
     // Внешний вид клипа: свойства инспектора.
@@ -366,6 +368,9 @@ impl Project {
                 for mask in clip.masks.masks() {
                     claim_id(IdKind::Mask, mask.id().value(), &mut claims.ids)?;
                 }
+                for motion in clip.motions.as_slice() {
+                    claim_id(IdKind::Motion, motion.id().value(), &mut claims.ids)?;
+                }
                 for folder in clip.effects.folders() {
                     claim_id(IdKind::EffectFolder, folder.id.value(), &mut claims.ids)?;
                 }
@@ -439,6 +444,7 @@ impl Project {
                     motion: clip.motion,
                     enabled: clip.enabled,
                     fades: clip.fades,
+                    motions: ClipMotions::default(),
                     voice_care: VoiceCare::default(),
                     // Свойства inspector.
                     style: clip.style,
@@ -452,6 +458,9 @@ impl Project {
                     // Метка связи с другими экземплярами того же материала.
                     link,
                 };
+                // Движение, которое клипу не подходит, в правках не встать не могло бы: файл правили
+                // руками. Клип от этого не пропадает.
+                built.accept_motions(clip.motions);
                 if built.has_own_voice() {
                     built.voice_care = clip.voice_care;
                 }
@@ -658,6 +667,7 @@ mod tests {
             motion: Default::default(),
             enabled: true,
             fades: Default::default(),
+            motions: Default::default(),
             voice_care: Default::default(),
             steadiness: None,
             // Свойства по умолчанию.

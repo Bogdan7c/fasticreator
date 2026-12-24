@@ -167,7 +167,10 @@ impl Project {
     fn update_effect(&mut self, code: &Arc<Effect>) -> bool {
         match code.role() {
             Role::Clip => self.update_clip_effect(code),
-            Role::Cut => self.update_transitions(code),
+            Role::Cut => {
+                let on_cuts = self.update_transitions(code);
+                self.update_motion_effects(code) || on_cuts
+            }
         }
     }
 

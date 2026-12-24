@@ -686,6 +686,10 @@ fn run_command(
             .set_clip_fades(clip, fades)
             .map(|outcome| edited(outcome, DocumentChange::ClipFadesChanged))
             .map_err(CommandError::Clip),
+        EditorCommand::EditClipMotion { clip, edit } => document
+            .edit_clip_motion(clip, edit)
+            .map(|outcome| edited(outcome, DocumentChange::ClipMotionsChanged))
+            .map_err(CommandError::Clip),
         EditorCommand::SetClipVoiceCare { clip, care } => document
             .set_clip_voice_care(clip, care)
             .map(|outcome| edited(outcome, DocumentChange::ClipVolumeChanged))

@@ -256,7 +256,7 @@ impl Project {
         spec: ClipSpec,
     ) -> Result<ClipId, ClipOpError> {
         // Собираем клип до изменения документа: отказ не оставит частичных правок.
-        let mut clip = Clip::from_spec(self.ids.clip(), spec);
+        let mut clip = Clip::from_spec(&mut self.ids, spec);
         self.dress_new_clip(&mut clip);
         // Единый internal путь вставки сохраняет одинаковые проверки и для обычного клипа,
         // и для полной копии, которую подготовил модельный clipboard.
@@ -435,6 +435,7 @@ impl Project {
         // Эффекты адресуются своими номерами: общий номер у двух клипов испортил бы файл проекта.
         right.effects = original.effects.with_fresh_ids(&mut self.ids);
         right.masks = original.masks.with_fresh_ids(&mut self.ids);
+        right.motions = original.motions.with_fresh_ids(&mut self.ids);
         // Связь остаётся у левой части: две части одной дорожки в одной группе недопустимы.
         // Новую связь правым половинам выдаёт `split_clips`.
         right.link = None;
@@ -454,11 +455,7 @@ impl Project {
         left.set_geometry(left_timeline, left_source_start);
         left.fades = left_fades;
         left.keep_animation(Time::ZERO, local_at);
-        if let (Some(before), Some(after)) =
-            (&mut left.text_presentation, &mut right.text_presentation)
-        {
-            before.divide_motion(after);
-        }
+        left.motions.divide(&mut right.motions, local_at);
         // Запоминаем идентификатор правой части до вставки в список.
         let right_id = right.id();
         // Между частями могут начинаться другие клипы оверлея: вставка сохраняет

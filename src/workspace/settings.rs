@@ -197,6 +197,9 @@ pub struct WorkspaceSettings {
     /// Проходит ли путь клипа через новые точки плавно, а не углом. Без ключа — плавно.
     #[serde(default = "default_round_paths")]
     pub round_paths: bool,
+    /// Сколько секунд длятся новые появления и уходы. Без ключа у каждого движения длина своя.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion_seconds: Option<f32>,
     /// Какие паузы предлагать укоротить.
     #[serde(default)]
     pub gaps: GapSettings,
@@ -330,6 +333,7 @@ impl WorkspaceSettings {
             speech_model: None,
             keep_music: default_keep_music(),
             round_paths: default_round_paths(),
+            motion_seconds: None,
             gaps: GapSettings::default(),
             scopes: ScopeSettings::default(),
             tracking: TrackingSettings::default(),

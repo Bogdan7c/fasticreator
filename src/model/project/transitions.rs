@@ -1,13 +1,14 @@
-//! Переходы: на склейке двух клипов и на свободном крае одного.
+//! Переходы на склейке двух клипов.
 //!
-//! Место перехода — [`Joint`]. На нём не больше одного перехода, а переход помещается в свои
-//! клипы: на склейке он не длиннее любого из них, на краю — не длиннее половины клипа. Поэтому
-//! переходы с двух концов клипа никогда не встречаются.
+//! На склейке не больше одного перехода, и он не длиннее любого из своих клипов. На свободном крае
+//! клипа тот же эффект — движение клипа ([`crate::model::motion::MotionKind::Join`]): оно живёт в
+//! самом клипе и здесь не хранится.
 use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, Project};
 use crate::model::{
     creative::{EffectKind, Joint, Transition},
     effects::EffectTarget,
     ids::{ClipId, TransitionId},
+    motion::Edge,
     time::Time,
 };
 use effect_catalog::{Effect, Role};
@@ -51,13 +52,14 @@ impl Project {
     ) -> Result<TransitionId, ClipOpError> {
         ensure_joins_clips(&kind)?;
         self.validate_transition(joint, duration, Lock::Respected)?;
-        if let Joint::Cut { outgoing, incoming } = joint {
-            let edges = [Joint::Exit(outgoing), Joint::Entrance(incoming)];
-            self.transitions
-                .retain(|transition| !edges.contains(&transition.joint()));
-        }
         if self.is_taken(joint) {
             return Err(ClipOpError::TransitionPlaceTaken);
+        }
+        let sides = [(joint.outgoing(), Edge::Out), (joint.incoming(), Edge::In)];
+        for (clip, edge) in sides {
+            if let Some(clip) = clip {
+                self.editable_clip_mut(clip)?.motions.remove_join(edge);
+            }
         }
         let transition = self.ids.transition();
         self.transitions
@@ -65,7 +67,7 @@ impl Project {
         Ok(transition)
     }
 
-    /// Стоит ли уже переход на этом месте или на склейке, которая его занимает.
+    /// Стоит ли уже переход на этом месте.
     fn is_taken(&self, joint: Joint) -> bool {
         self.transitions.iter().any(|transition| {
             let other = transition.joint();
@@ -137,7 +139,6 @@ impl Project {
                     outgoing: to,
                     incoming,
                 },
-                Joint::Exit(clip) if clip == from => Joint::Exit(to),
                 other => other,
             };
             transition.set_joint(joint);
@@ -163,18 +164,12 @@ impl Project {
         valid.is_ok()
     }
 
-    /// Самый длинный переход, который здесь поместится. `None` — таких клипов нет.
+    /// Самый длинный переход, который здесь поместится. `None` — это не склейка.
     pub fn longest_transition(&self, joint: Joint) -> Option<Time> {
         let length = |clip| Some(self.clip(clip)?.duration());
         match joint {
             Joint::Cut { outgoing, incoming } => Some(length(outgoing)?.min(length(incoming)?)),
-            Joint::Entrance(clip) | Joint::Exit(clip) => {
-                let frame = self.settings().frame_rate().frame_duration().ticks();
-                let half = length(clip)?.ticks() / 2;
-                // Целое число кадров, но у клипа в один кадр остаётся и половина кадра.
-                let whole = half - half % frame.max(1);
-                Some(Time::from_ticks(if whole > 0 { whole } else { half }))
-            }
+            Joint::Entrance(_) | Joint::Exit(_) => None,
         }
     }
 
@@ -183,17 +178,11 @@ impl Project {
         let transitions = self.transitions.iter();
         transitions
             .filter(|transition| transition.joint().clips().any(|side| side == clip))
-            .map(|transition| match transition.joint() {
-                Joint::Cut { .. } => transition.duration(),
-                Joint::Entrance(_) | Joint::Exit(_) => {
-                    Time::from_ticks(transition.duration().ticks().saturating_mul(2))
-                }
-            })
+            .map(Transition::duration)
             .max()
     }
 
-    /// Та же склейка у связанных клипов: у видео это склейка его звука. Появление и уход бывают
-    /// только у картинки: у звука для этого есть нарастание и затухание.
+    /// Та же склейка у связанных клипов: у видео это склейка его звука.
     pub fn linked_joint(&self, joint: Joint) -> Option<Joint> {
         let Joint::Cut { outgoing, incoming } = joint else {
             return None;
@@ -350,10 +339,8 @@ impl Project {
                     return Err(ClipOpError::TransitionBoundaryInvalid);
                 }
             }
-            Joint::Entrance(clip) | Joint::Exit(clip) => {
-                if !track.clip(clip).is_some_and(can_appear) {
-                    return Err(ClipOpError::EffectUnsupportedForClip);
-                }
+            Joint::Entrance(_) | Joint::Exit(_) => {
+                return Err(ClipOpError::TransitionBoundaryInvalid);
             }
         }
         if self

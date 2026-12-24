@@ -209,12 +209,13 @@ fn fulfil(order: Order, painter: &mut dyn TilePainter) -> Answer {
 }
 
 impl EditorApp {
-    /// Плитки готовятся, только пока открыта вкладка, где они видны.
+    /// Плитки готовятся, только пока открыта вкладка или меню, где они видны.
     pub(super) fn follow_effect_tiles(&mut self, context: &egui::Context) {
-        if matches!(
+        let is_tab_open = matches!(
             self.state.library.tab,
             LibraryTab::Effects | LibraryTab::Color | LibraryTab::Transitions
-        ) {
+        );
+        if is_tab_open || self.inspector_shows_tiles {
             let own = self
                 .state
                 .effects

@@ -206,6 +206,8 @@ pub struct EditorApp {
     /// `None` — хранить эффекты негде.
     effect_folder: Option<EffectFolder>,
     effect_tiles: effect_tiles::EffectTiles,
+    /// Открыт ли в инспекторе список, где видны плитки эффектов.
+    inspector_shows_tiles: bool,
     pictures: presentation::PictureLoader,
     /// Плитка эффекта или таблицы, на которой стоит мышь.
     hovered_tile: Option<crate::library::CreativeEntry>,
@@ -314,6 +316,7 @@ impl EditorApp {
         app.fonts = FontShelf::system();
         app.state.library.hover_previews = app.workspace.settings().hover_previews;
         app.follow_path_settings();
+        app.follow_motion_settings();
         let favorites = app.workspace.settings().favorite_effects.iter();
         app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
@@ -449,6 +452,7 @@ impl EditorApp {
             hovered_tile: None,
             lut_reading: None,
             effect_tiles: services.effect_tiles,
+            inspector_shows_tiles: false,
             scopes: services.scopes,
             samples: services.samples,
             pictures: services.pictures.clone(),
@@ -1980,6 +1984,8 @@ mod link_tests;
 // Маркеры линейки шага 11: постановка, выбор, перетаскивание и удаление.
 #[cfg(test)]
 mod marker_tests;
+#[cfg(test)]
+mod motion_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
 mod frame_desk;
 #[cfg(test)]

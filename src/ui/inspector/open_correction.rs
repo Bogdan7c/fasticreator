@@ -121,7 +121,7 @@ impl OpenCorrection<'_> {
         let effect = self.owner.kind().settings()?.effect();
         let instance = match self.owner {
             KnobOwner::Clip { instance, .. } => Some(instance.id()),
-            KnobOwner::Cut(_) | KnobOwner::Offered { .. } => None,
+            KnobOwner::Cut(_) | KnobOwner::Edge { .. } | KnobOwner::Offered { .. } => None,
         };
         let waiting = Unapplied::Knobs(self.tool.not_yet_applied(effect));
         Some(ToolInput::new(self.document, self.clip, instance, waiting))

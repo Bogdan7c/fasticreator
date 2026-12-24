@@ -14,7 +14,7 @@ use crate::{
     model::{
         keyframe::KeyframeParameter,
         text::{
-            PART_SIZE_LIMITS, PartStyle, TextAlignment, TextColor, TextEdit, TextInk, TextMotion,
+            PART_SIZE_LIMITS, PartStyle, TextAlignment, TextColor, TextEdit, TextInk,
             TextParameter, TextRange, TextStyle,
         },
     },
@@ -55,16 +55,6 @@ impl TitleRows<'_, '_> {
             .filter_map(|edit| self.selection.edit_titles(|_| Some(edit.clone())))
             .collect();
         self.edits.commands.push(EditorCommand::Group(commands));
-    }
-
-    /// Меняет анимацию каждого титра; незатронутые титры правки не получают.
-    pub(super) fn change_motion(&mut self, change: &dyn Fn(&mut TextMotion)) {
-        let command = self.selection.edit_titles(|title| {
-            let mut motion = *title.motion();
-            change(&mut motion);
-            (motion != *title.motion()).then_some(TextEdit::Motion(Box::new(motion)))
-        });
-        self.edits.commands.extend(command);
     }
 
     /// Вид первой из выделенных букв.

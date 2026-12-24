@@ -63,6 +63,7 @@ impl Project {
         object.id = self.ids.clip();
         object.effects = object.effects.with_fresh_ids(&mut self.ids);
         object.masks = object.masks.with_fresh_ids(&mut self.ids);
+        object.motions = object.motions.with_fresh_ids(&mut self.ids);
         // Звук остаётся у исходного клипа, и копия с ним не связана.
         object.link = None;
         let object = self.insert_prepared_clip(track, object)?;

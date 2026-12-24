@@ -13,11 +13,11 @@ Own GPU letter renderer, no `drawtext`. Font files are not stored in the project
 - `sheet.rs`: distance sheet. `Needs::of` takes the LARGEST reach per (face, glyph, ppem): small sizes are clamped to one ppem and share a cell. A sheet is reused while `covers()` is true, so growing text does not redraw it.
 - `mod.rs::TextCache`: same life cycle as `MaskCache` (`begin_frame`/`finish_frame`, `unfinished` drops everything after a failed frame, unused in a frame = freed). A picture is kept from the 6th identical frame.
 - `shapes.rs` layers: plate, shadow, glow, outline, fill. The outline carries the fill's alpha and gradient, so it is hollow exactly where the fill is transparent.
-- `motion.rs`: `UnitPoses` per letter/word/line; the engine only gets poses through the `TextMotion` trait.
+- `motion.rs`: `UnitPoses` per letter/word/line; the engine only gets poses through the `TextMotion` trait; whole-title motion leans on the clip pivot (`engine/titles.rs::lean_on_pivot`).
 - Limitation: COLRv1-only emoji fonts draw nothing.
 
 ## Document
-- `model/text/`: `TextPresentation` (style, parts, motion, animation), `TextEdit` (the only way to change it), `TextParts` ranges in bytes. Commands: `EditClipText`, groups for several clips.
+- `model/text/`: `TextPresentation` (style, parts, animation; motions live on the clip, `mem:motions`), `TextEdit` (the only way to change it), `TextParts` ranges in bytes. Commands: `EditClipText`, groups for several clips.
 - File version 7, `project_file/text.rs`; simple titles are still written as version 1. Every float goes through `finite()`.
 - `font_shelf.rs`: copies of added fonts in `$XDG_DATA_HOME/fasticut/fonts`, connected at start by the editor AND the export helper. `title_styles.rs`: own styles in `title-styles.json` next to the layout file; an unreadable file is never overwritten (rule lives in `personal_file.rs`, shared with effect presets).
 

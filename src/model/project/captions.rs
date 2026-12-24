@@ -1,11 +1,12 @@
 //! Субтитры, сделанные из речи: появляются и меняют вид все сразу.
 use super::{
-    Clip, ClipContent, ClipOpError, ClipSpec, EditOutcome, GapPolicy, LinkPolicy, Project, Track,
-    TrackKind,
+    Clip, ClipContent, ClipOpError, ClipSpec, EditOutcome, GapPolicy, LinkPolicy, MotionEdit,
+    Project, Track, TrackKind, titles::motions_of,
 };
 use crate::model::{
     clip_style::ClipStyle,
     ids::{ClipId, TrackId},
+    motion::{ClipMotions, Motion, MotionKind},
     text::{SubtitleOrigin, TextEdit, TextKind, TextPresentation, WordTimes},
     time::TimeRange,
 };
@@ -22,6 +23,7 @@ pub struct Caption {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaptionDress {
     pub text: TextPresentation,
+    pub motions: Vec<MotionKind>,
     /// Место на кадре, размер и прозрачность.
     pub place: ClipStyle,
 }
@@ -30,6 +32,11 @@ pub struct CaptionDress {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaptionEdit {
     Text(TextEdit),
+    /// Движения `sample` правятся, и остальные получают такие же.
+    Motion {
+        sample: ClipId,
+        edit: MotionEdit,
+    },
     /// Субтитр `sample` получает `style`, а остальные — только то, что у него при этом меняется:
     /// подвинутый отдельно останется на своём месте, когда всем меняют прозрачность.
     Place {
@@ -75,8 +82,8 @@ impl Project {
         let text = sample.text_presentation()?;
         Some(CaptionDress {
             // Ключи и время слов у каждого субтитра свои.
-            text: TextPresentation::new(text.kind(), text.style().clone())
-                .with_motion(*text.motion()),
+            text: TextPresentation::new(text.kind(), text.style().clone()),
+            motions: sample.motions().kinds(),
             place: sample.style().clone(),
         })
     }
@@ -103,6 +110,7 @@ impl Project {
             if let Some(text) = &mut spec.text_presentation {
                 text.dress_like(&dress.text);
             }
+            spec.motions = dress.motions.clone();
             let clip = self.add_clip(track, spec)?;
             self.editable_clip_mut(clip)?.style = dress.place.clone();
         }
@@ -138,7 +146,22 @@ impl Project {
                 // Буквы у каждого субтитра свои.
                 CaptionEdit::Text(edit) if edit.is_about_letters() => EditOutcome::Unchanged,
                 CaptionEdit::Text(edit) => {
-                    self.change_captions(|clip| clip.edit_text(edit.clone()))?
+                    let changed = self.change_captions(|clip| clip.edit_text(edit.clone()))?;
+                    match motions_of(edit) {
+                        Some(motions) => {
+                            let list = motions.into_iter();
+                            let list = list.map(|kind| Motion::new(self.ids.motion(), kind));
+                            let list = ClipMotions::new(list.collect());
+                            changed.or(self.move_captions_like(&list)?)
+                        }
+                        None => changed,
+                    }
+                }
+                CaptionEdit::Motion { sample, edit } => {
+                    self.edit_clip_motion(*sample, edit.clone())?;
+                    let sample = self.clip(*sample).ok_or(ClipOpError::ClipNotFound)?;
+                    let motions = sample.motions.clone();
+                    self.move_captions_like(&motions)?
                 }
                 CaptionEdit::Place { sample, style } => {
                     let before = self.clip(*sample).ok_or(ClipOpError::ClipNotFound)?;
@@ -151,6 +174,30 @@ impl Project {
             };
             if changed == EditOutcome::Changed {
                 outcome = changed;
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// Ставит всем субтитрам одни и те же движения.
+    fn move_captions_like(&mut self, motions: &ClipMotions) -> Result<EditOutcome, ClipOpError> {
+        let mut ids = self.ids.clone();
+        let count = self
+            .captions()
+            .filter(|one| !one.motions.same_as(motions))
+            .count();
+        let copies: Vec<_> = (0..count)
+            .map(|_| motions.with_fresh_ids(&mut ids))
+            .collect();
+        self.ids = ids;
+        let mut copies = copies.into_iter();
+        let mut outcome = EditOutcome::Unchanged;
+        let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
+        let clips = tracks.flat_map(|track| &mut track.clips);
+        for clip in clips.filter(|one| one.is_caption() && !one.motions.same_as(motions)) {
+            if let Some(copy) = copies.next() {
+                clip.motions = copy;
+                outcome = EditOutcome::Changed;
             }
         }
         Ok(outcome)

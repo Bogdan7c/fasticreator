@@ -1,5 +1,9 @@
 //! Меню эффекта: обновить, сохранить себе, размножить, посмотреть и выгрузить.
 use super::{EditorApp, file_dialogs::FilePurpose};
+use crate::model::ids::MotionId;
+use crate::model::motion::{Edge, MotionKind};
+use crate::model::project::MotionEdit;
+use crate::model::time::Time;
 use crate::{
     editor::{EditorAction, EditorCommand},
     effect_library::{self, EffectFolder},
@@ -22,6 +26,13 @@ use std::{path::Path, sync::Arc};
 enum Place {
     Clip(ClipId, EffectId),
     Cut(TransitionId),
+    /// На свободном краю клипа.
+    Edge {
+        clip: ClipId,
+        motion: MotionId,
+        edge: Edge,
+        duration: Time,
+    },
 }
 
 /// Эффект, о котором просят, со всем, что для этого нужно.
@@ -47,6 +58,22 @@ impl Subject {
             Place::Cut(transition) => EditorCommand::SetTransitionKind {
                 transition,
                 kind: self.kind.with_code(&code)?,
+            },
+            Place::Edge {
+                clip,
+                motion,
+                edge,
+                duration,
+            } => EditorCommand::EditClipMotion {
+                clip,
+                edit: MotionEdit::Change {
+                    motion,
+                    kind: MotionKind::Join {
+                        edge,
+                        duration,
+                        effect: self.kind.with_code(&code)?,
+                    },
+                },
             },
         })
     }
@@ -107,6 +134,26 @@ impl EditorApp {
                 Some(Subject {
                     place: Some(Place::Cut(id)),
                     kind: transition.kind().clone(),
+                })
+            }
+            EffectSubject::OnEdge(id) => {
+                let tracks = self.controller.document().tracks().iter();
+                let mut clips = tracks.flat_map(|track| track.clips());
+                clips.find_map(|clip| match clip.motions().get(id)?.kind() {
+                    MotionKind::Join {
+                        edge,
+                        duration,
+                        effect,
+                    } => Some(Subject {
+                        place: Some(Place::Edge {
+                            clip: clip.id(),
+                            motion: id,
+                            edge: *edge,
+                            duration: *duration,
+                        }),
+                        kind: effect.clone(),
+                    }),
+                    _ => None,
                 })
             }
             EffectSubject::Library(id) => Some(Subject {

@@ -12,7 +12,8 @@ use crate::model::ids::{ClipId, MediaId};
 use crate::model::keyframe::{Bend, StyleParameter};
 use crate::model::media::MediaKind;
 use crate::model::project::{
-    Clip, ClipContent, ClipFades, ClipMotion, ClipPace, GapPolicy, LinkPolicy, Project, Speed,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipPace, GapPolicy, LinkPolicy, MotionEdit, Project,
+    Speed,
 };
 use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset, SpeedRendering};
@@ -283,12 +284,29 @@ impl<'project> InspectorSelection<'project> {
         durations.min().unwrap_or(Time::ZERO)
     }
 
-    /// Меняет нарастание и затухание каждого клипа, не трогая остальное.
+    /// Снимает все движения картинки.
+    pub(crate) fn remove_motions(&self) -> Option<EditorCommand> {
+        let moving = self
+            .items
+            .iter()
+            .filter(|item| !item.clip.motions().is_empty());
+        let parts = moving.map(|item| EditorCommand::EditClipMotion {
+            clip: item.id,
+            edit: MotionEdit::Replace(Vec::new()),
+        });
+        pack_commands(parts.collect())
+    }
+
+    /// Меняет нарастание и затухание каждого клипа звука, не трогая остальное.
     pub(crate) fn change_fades(
         &self,
         change: impl Fn(ClipFades) -> ClipFades,
     ) -> Option<EditorCommand> {
-        let parts = self.items.iter().filter_map(|item| {
+        let sounds = self
+            .items
+            .iter()
+            .filter(|item| item.clip.motion_subject().is_none());
+        let parts = sounds.filter_map(|item| {
             let fades = change(item.clip.fades());
             (fades != item.clip.fades()).then_some(EditorCommand::SetClipFades {
                 clip: item.id,

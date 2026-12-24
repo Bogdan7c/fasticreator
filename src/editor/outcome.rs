@@ -65,6 +65,7 @@ pub enum DocumentChange {
     /// Клипы включены или выключены.
     ClipsEnabledChanged,
     ClipFadesChanged,
+    ClipMotionsChanged,
     ClipVolumeChanged,
     /// Субтитры из речи встали вместо прежних.
     CaptionsPlaced,

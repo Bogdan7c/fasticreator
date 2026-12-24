@@ -56,7 +56,7 @@ S20: save-close request is idempotent while after_write CloseWindow pending. Can
 - Диалоги асинхронны: `save_flow` спрашивает через `ask_for_file`, ответ приходит следующими кадрами (`follow_dialog`). Пока диалог открыт, автосохранение ждёт. Путь проекта меняется только после удачной записи; исключение — у проекта ещё нет места (иначе не сработал бы повтор).
 
 ## File version (2026-12)
-- One `FORMAT_VERSION` (see `schema.rs`, 23 on 2026-12-25) for every written file; all older ones are read, newer ones are refused with `UnsupportedVersion`. The old ladder "smallest version that fits" is gone: the owner does not need older builds to open new files. Raise the number when an older build would refuse or silently lose a part of the file.
+- One `FORMAT_VERSION` (see `schema.rs`, 24 on 2026-12-25) for every written file; all older ones are read, newer ones are refused with `UnsupportedVersion`. The old ladder "smallest version that fits" is gone: the owner does not need older builds to open new files. Raise the number when an older build would refuse or silently lose a part of the file.
 - Optional parts are still skipped when unused (masks, compounds, title design, mix, speech fixes, effect copies).
 - Where parts live: `masks.rs`, `compounds.rs` (`mem:compound-clips`), `text.rs` (`mem:titles`, word times: `mem:neural`), track mix and care (`mem:sound`), `speech_fixes`, `luts.rs`, `effects.rs`, `knobs.rs`.
 - `speech_fixes` of the project (source, ticks in the file, text). Written only when there are any; removed together with the source.
@@ -65,4 +65,5 @@ S20: save-close request is idempotent while after_write CloseWindow pending. Can
 - Knob values with types (`project_file/knobs.rs`: whole, fraction, bool, choice, `{color}`, `{vector}`) and settings of unknown effects. Written only when a value is not a whole number or an effect is unknown. The kind is read from the record itself, so values and keys of a missing effect, or of a knob missing in this version, are kept and return with it.
 - `EffectFile.name`, `EffectFile.folder` + `ClipFile.effect_folders` (id, name, enabled, order). A torn or nameless folder is `LoadError::BrokenEffectFolder`. Track effects have no folders.
 - `EffectFile.shared {id, scope}` marks linked copies; `SourceFile.corrections` holds the templates of whole-file corrections.
+- Version 24: `ClipFile.motions` (`project_file/motions.rs`: move, transition, cycle, travel); `fades` are for sound only. Picture fades, title animation and one-sided transitions of older files are dropped on purpose (owner: no compatibility).
 - Version 23: `ClipFile.path` (`PathKeyFile`: place, bend smooth/corner/free with whiskers, easing), `StyleFile.pivot`, `StyleFile.separate_axes`. X/Y tracks of older files load as separate axes.

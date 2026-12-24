@@ -1,6 +1,7 @@
 //! Правка под мышью: просмотр показывает её до щелчка. В документ и историю она не попадает.
 use super::blend::BlendPreview;
 use crate::editor::{self, EditorCommand};
+use crate::model::motion::MotionKind;
 use crate::model::{
     creative::EffectKind,
     ids::ClipId,
@@ -22,6 +23,9 @@ pub enum LivePreview {
     },
     /// Любая правка: набор настроек эффекта, другая его версия, другой вид перехода.
     Edit(Box<EditorCommand>),
+    /// Движение под мышью: клип показан в нужный миг, где бы ни стоял плеер. Время — насколько
+    /// движение опережает плеер.
+    Motion(Vec<(ClipId, MotionKind, Time)>),
     /// Кадр, на котором выбирают предмет: видно всё, что может им быть.
     ForTracking {
         /// Клипы целиком, без их масок: за краем маски предмета не видно.
@@ -75,6 +79,11 @@ impl LivePreview {
                     if let Err(error) = project.edit_clip_text(*clip, edit.clone()) {
                         eprintln!("Title preview: {error:?}");
                     }
+                }
+            }
+            Self::Motion(parts) => {
+                for (clip, kind, ahead) in parts {
+                    project.show_only_motion(*clip, kind.clone(), *ahead);
                 }
             }
             Self::NewEffect { effect, place } => {

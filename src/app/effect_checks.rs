@@ -1,5 +1,6 @@
 //! Проба незнакомых эффектов глазами окна: пояснение в инспекторе и сообщение об отказе.
 use super::EditorApp;
+use crate::model::motion::MotionKind;
 use crate::{
     effect_trial::{EffectStanding, Refusal, unfamiliar_effects},
     model::{creative::EffectKind, project::Project},
@@ -39,10 +40,19 @@ impl EditorApp {
                     .any(|clip| selected.contains(&clip))
         });
         let joining = transitions.map(|it| (EffectSubject::Joining(it.id()), it.kind()));
-        let notes = placed.chain(joining).filter_map(|(subject, kind)| {
-            let notes = self.effect_notes(kind);
-            (!notes.is_empty()).then_some((subject, notes))
+        let clips = selected.iter().filter_map(|clip| document.clip(*clip));
+        let edges = clips.flat_map(|clip| clip.motions().as_slice());
+        let edges = edges.filter_map(|motion| match motion.kind() {
+            MotionKind::Join { effect, .. } => Some((EffectSubject::OnEdge(motion.id()), effect)),
+            _ => None,
         });
+        let notes = placed
+            .chain(joining)
+            .chain(edges)
+            .filter_map(|(subject, kind)| {
+                let notes = self.effect_notes(kind);
+                (!notes.is_empty()).then_some((subject, notes))
+            });
         self.state.effect_notes = notes.collect();
     }
 

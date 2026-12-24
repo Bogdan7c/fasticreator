@@ -16,6 +16,7 @@ mod compounds;
 mod knobs;
 mod luts;
 mod mix;
+mod motions;
 mod source_color;
 mod speech;
 mod speed;

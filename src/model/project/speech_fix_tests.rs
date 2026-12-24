@@ -38,6 +38,7 @@ fn captioned() -> (Project, MediaId) {
     let dress = CaptionDress {
         text: TextPresentation::subtitle(SubtitleOrigin::Automatic),
         place: ClipStyle::default(),
+        motions: Default::default(),
     };
     project.place_captions(captions, &dress).unwrap();
     (project, media)

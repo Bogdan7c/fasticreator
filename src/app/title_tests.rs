@@ -7,10 +7,7 @@ use crate::{
     model::{
         ids::ClipId,
         project::{ClipSpec, Project, TrackKind},
-        text::{
-            MovePreset, TextColor, TextEdit, TextInk, TextLayer, TextParameter, TextPresentation,
-            TextUnit,
-        },
+        text::{TextColor, TextEdit, TextInk, TextLayer, TextParameter, TextPresentation},
         time::{Time, TimeRange},
     },
     test_support::TempDir,
@@ -213,31 +210,6 @@ fn selected_letters_get_their_own_look_and_the_rest_stays() {
     assert!(title(&window, clip).parts().as_slice().is_empty());
     click(&mut window, "Style the whole text");
     assert!(window.query_by_label("Styling “два”").is_none());
-}
-
-#[test]
-fn an_animation_is_chosen_played_and_adjusted() {
-    let (mut window, clip) = window("Привет");
-    window.run_steps(2);
-    click(&mut window, "Rise");
-    let motion = *title(&window, clip).motion();
-    let entrance = motion.entrance.unwrap();
-    assert_eq!(MovePreset::of(&entrance), Some(MovePreset::Rise));
-    assert!(motion.exit.is_none());
-    let playing = window.state().playback.is_running();
-    assert!(playing, "выбранное движение сразу показывается");
-
-    click(&mut window, "Out");
-    click(&mut window, "Blur");
-    assert!(title(&window, clip).motion().exit.is_some());
-    assert_eq!(title(&window, clip).motion().entrance, Some(entrance));
-    click(&mut window, "None");
-    assert!(title(&window, clip).motion().exit.is_none());
-
-    click(&mut window, "Loop");
-    click(&mut window, "Wave");
-    let cycle = title(&window, clip).motion().cycle.unwrap();
-    assert_eq!(cycle.unit, TextUnit::Letter);
 }
 
 #[test]

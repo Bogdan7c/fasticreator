@@ -3,6 +3,8 @@
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
 //! `FASTICUT_RANDOM_EDITS=200 cargo test random_edits`.
 
+#[path = "random_motions_tests.rs"]
+mod motions;
 #[path = "random_speech_tests.rs"]
 mod speech;
 #[path = "random_titles_tests.rs"]
@@ -27,9 +29,10 @@ use crate::model::keyframe::{
 };
 use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
+use crate::model::motion::Edge;
 use crate::model::project::{
-    Clip, ClipEdge, ClipFades, ClipPace, Material, PathEdit, PlaceAxes, Project, SequenceId,
-    SourceEdit, Speed, TakePlace, Track, TrackEffectChange, TrackKind, TrackState,
+    Clip, ClipEdge, ClipFades, ClipPace, Material, MotionEdit, PathEdit, PlaceAxes, Project,
+    SequenceId, SourceEdit, Speed, TakePlace, Track, TrackEffectChange, TrackKind, TrackState,
 };
 use crate::model::settings::FrameRate;
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
@@ -326,7 +329,7 @@ fn edit_path(dice: &mut Dice, clip: ClipId) -> EditorCommand {
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(22), chosen) {
+    let command = match (dice.roll(26), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -351,6 +354,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         (9, Some(clip)) => return animate_effect(window, dice, clip),
         (11..=13, Some(clip)) => return edit_mask(window, dice, clip),
         (18..=21, Some(clip)) => edit_path(dice, clip),
+        (22..=25, Some(clip)) => motions::edit_motion(window.app(), dice, clip),
         (14.., _) => return titles::edit_title(window, dice),
         (10, Some(clip)) => {
             let found = window.app().document().clip(clip).and_then(|clip| {
@@ -811,6 +815,9 @@ fn damage(document: &Project, montage: Montage) -> Option<String> {
 }
 
 fn montage_damage(document: &Project, montage: Montage) -> Option<String> {
+    if let Some(broken) = motions::broken_motion(document) {
+        return Some(broken);
+    }
     if let Some(broken) = titles::broken_title(document) {
         return Some(broken);
     }
@@ -976,9 +983,12 @@ fn a_speed_slider_taken_away_and_back_changes_nothing() {
             kind: crate::test_support::transition("cross_dissolve"),
             duration: seconds(2.0),
         },
-        EditorCommand::SetClipFades {
+        EditorCommand::EditClipMotion {
             clip: first,
-            fades: ClipFades::new(seconds(3.0), seconds(0.0)),
+            edit: MotionEdit::Stretch {
+                edge: Edge::In,
+                length: seconds(3.0),
+            },
         },
     ];
     window

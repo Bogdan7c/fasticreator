@@ -1,0 +1,277 @@
+//! Ручки открытого движения. Сначала то, что крутят все, остальное — под «Details».
+use super::{Index, MotionRows};
+use crate::{
+    model::{
+        keyframe::EasingPreset,
+        motion::{
+            Cycle, Edges, Motion, MotionKind, MotionParameter, MoveOrder, MovePreset, Movement,
+            Subject, TextUnit, TravelPreset,
+        },
+    },
+    ui::inspector::{
+        creative::{show_effect_menu, show_notes},
+        effect_presets::PresetMenu,
+        knob_owner::KnobOwner,
+        knobs::{self, KnobPanel},
+        rows::{Home, NumberRowSpec, combo_row, explain, label_column, number_row},
+        sections::SWITCH_INSET,
+        selection_view::PropertyValue,
+    },
+    widgets::{
+        chrome::toggle_switch_with, control::Selection, curve_editor::curve_editor,
+        menu::menu_marked_row,
+    },
+};
+use egui::{Pos2, Ui};
+
+const POSE: [MotionParameter; 6] = [
+    MotionParameter::FromX,
+    MotionParameter::FromY,
+    MotionParameter::FromScale,
+    MotionParameter::FromAngle,
+    MotionParameter::FromBlur,
+    MotionParameter::FromOpacity,
+];
+const TRAVEL: [MotionParameter; 4] = [
+    MotionParameter::SpeedX,
+    MotionParameter::SpeedY,
+    MotionParameter::Zoom,
+    MotionParameter::Turn,
+];
+
+pub(super) fn show(
+    ui: &mut Ui,
+    rows: &mut MotionRows<'_, '_>,
+    subject: Subject,
+    index: Index,
+    motion: &Motion,
+) {
+    let mut panel = Panel {
+        rows,
+        subject,
+        index,
+        kind: motion.kind(),
+        usual: usual(motion.kind(), subject),
+    };
+    match motion.kind() {
+        MotionKind::Move { movement, .. } => panel.movement(ui, movement),
+        MotionKind::Join { .. } => panel.join(ui, motion),
+        MotionKind::Cycle(cycle) => panel.cycle(ui, cycle),
+        MotionKind::Travel(travel) => {
+            for parameter in TRAVEL {
+                panel.number(ui, parameter);
+            }
+            if subject == Subject::Picture {
+                panel.edges(ui, travel.edges);
+            }
+        }
+    }
+}
+
+/// Каким это движение было, пока его не трогали: туда возвращает сброс строки.
+fn usual(kind: &MotionKind, subject: Subject) -> Option<MotionKind> {
+    Some(match kind {
+        MotionKind::Move { edge, movement } => MotionKind::Move {
+            edge: *edge,
+            movement: MovePreset::nearest(movement, subject)?.movement(subject),
+        },
+        MotionKind::Cycle(cycle) => MotionKind::Cycle(Cycle::new(cycle.kind, subject)),
+        MotionKind::Travel(travel) => {
+            MotionKind::Travel(TravelPreset::nearest(travel).travel(subject))
+        }
+        MotionKind::Join { .. } => return None,
+    })
+}
+
+struct Panel<'a, 'b, 'c, 'project> {
+    rows: &'a mut MotionRows<'b, 'project>,
+    subject: Subject,
+    index: Index,
+    kind: &'c MotionKind,
+    usual: Option<MotionKind>,
+}
+
+impl Panel<'_, '_, '_, '_> {
+    fn movement(&mut self, ui: &mut Ui, movement: &Movement) {
+        self.number(ui, MotionParameter::Length);
+        self.number(ui, MotionParameter::Bounce);
+        if self.subject == Subject::Letters {
+            self.unit(ui, movement.unit);
+        }
+        if !details_open(ui, self.rows) {
+            return;
+        }
+        if self.subject == Subject::Letters && movement.unit != TextUnit::Whole {
+            let orders = MoveOrder::ALL.map(|order| (order, order.label()));
+            if let Some(order) = self.choice(ui, "Order", &orders, Some(movement.order)) {
+                self.change_movement(|movement| movement.order = order);
+            }
+            self.number(ui, MotionParameter::Overlap);
+        }
+        if self.subject != Subject::Layer {
+            for parameter in POSE {
+                self.number(ui, parameter);
+            }
+        }
+        let presets = EasingPreset::ALL.map(|preset| (preset, preset.label()));
+        let current = movement.easing.preset();
+        if let Some(preset) = self.choice(ui, "Easing", &presets, current) {
+            self.change_movement(|movement| movement.easing = preset.easing());
+        }
+        let width = ui.available_width();
+        let edit = curve_editor(ui, movement.easing, width, self.rows.config);
+        self.rows.edits.drag.follow(&edit.start);
+        self.rows.edits.drag.follow(&edit.finish);
+        let is_enabled = self.rows.availability.is_enabled();
+        if let Some(easing) = edit.changed.filter(|_| is_enabled) {
+            self.change_movement(|movement| movement.easing = easing);
+        }
+    }
+
+    fn cycle(&mut self, ui: &mut Ui, cycle: &Cycle) {
+        self.number(ui, MotionParameter::Strength);
+        self.number(ui, MotionParameter::Period);
+        if self.subject == Subject::Letters {
+            self.unit(ui, cycle.unit);
+        } else if self.kind.may_bare_edges() {
+            self.edges(ui, cycle.edges);
+        }
+    }
+
+    /// Переход из каталога: те же ручки, что у перехода на склейке.
+    fn join(&mut self, ui: &mut Ui, motion: &Motion) {
+        self.number(ui, MotionParameter::Length);
+        let MotionKind::Join { effect, .. } = self.kind else {
+            return;
+        };
+        let Some(clip) = self.rows.selection.single_clip() else {
+            return;
+        };
+        let owner = KnobOwner::Edge {
+            clip: clip.id(),
+            motion,
+            effect,
+        };
+        let (config, availability) = (self.rows.config, self.rows.availability);
+        let tools = self.rows.panel.tools;
+        ui.horizontal(|row| {
+            label_column(row, "Presets", config);
+            let presets = PresetMenu {
+                config,
+                owner,
+                presets: tools.presets,
+                availability,
+            };
+            show_effect_menu(row, &presets, tools.library, self.rows.edits);
+        });
+        show_notes(ui, config, tools, owner, availability, self.rows.edits);
+        let panel = KnobPanel {
+            config,
+            owner,
+            availability,
+            frame_aspect: tools.masks.frame.aspect_ratio(),
+        };
+        knobs::show(ui, &panel, self.rows.edits);
+    }
+
+    fn number(&mut self, ui: &mut Ui, parameter: MotionParameter) {
+        let Some(value) = parameter.read(self.kind) else {
+            return;
+        };
+        let home = self.usual.as_ref().and_then(|kind| parameter.read(kind));
+        let described = parameter.described();
+        let spec = NumberRowSpec::of(described, home.map_or(Home::Absent, Home::At));
+        let shown = PropertyValue::Single(value);
+        let top = ui.cursor().min;
+        let (config, availability) = (self.rows.config, self.rows.availability);
+        let drag = &mut self.rows.edits.drag;
+        let row = number_row(ui, config, spec, shown, availability, drag);
+        explain(
+            ui,
+            described.knob(),
+            Pos2::new(top.x, row.key_slot.center().y),
+        );
+        if let Some(value) = row.value {
+            self.rows
+                .change(self.index, |kind| parameter.write(kind, value));
+        }
+    }
+
+    fn unit(&mut self, ui: &mut Ui, unit: TextUnit) {
+        let units = TextUnit::ALL.map(|unit| (unit, unit.label()));
+        if let Some(unit) = self.choice(ui, "Animate by", &units, Some(unit)) {
+            self.rows.change(self.index, |kind| match kind {
+                MotionKind::Move { movement, .. } => movement.unit = unit,
+                MotionKind::Cycle(cycle) => cycle.unit = unit,
+                MotionKind::Join { .. } | MotionKind::Travel(_) => {}
+            });
+        }
+    }
+
+    /// Закрывать ли край кадра, который показался бы из-под сдвинутой картинки.
+    fn edges(&mut self, ui: &mut Ui, edges: Edges) {
+        let is_on = edges == Edges::Covered;
+        let (config, availability) = (self.rows.config, self.rows.availability);
+        let clicked = ui.horizontal(|row| {
+            label_column(row, "Hide edges", config);
+            row.add_space(SWITCH_INSET);
+            let state = Selection::of(is_on);
+            toggle_switch_with(row, state, "Hide edges", availability, config)
+                .on_hover_text("Enlarges the picture just enough to keep the frame filled while it moves and turns")
+                .clicked()
+        });
+        if clicked.inner {
+            let edges = if is_on { Edges::Bare } else { Edges::Covered };
+            self.rows.change(self.index, |kind| match kind {
+                MotionKind::Cycle(cycle) => cycle.edges = edges,
+                MotionKind::Travel(travel) => travel.edges = edges,
+                MotionKind::Move { .. } | MotionKind::Join { .. } => {}
+            });
+        }
+    }
+
+    fn change_movement(&mut self, change: impl Fn(&mut Movement)) {
+        self.rows.change(self.index, |kind| {
+            if let MotionKind::Move { movement, .. } = kind {
+                change(movement);
+            }
+        });
+    }
+
+    /// Список значений; `None` — действующее значение своё, в списке его нет.
+    fn choice<T: Copy + PartialEq>(
+        &self,
+        ui: &mut Ui,
+        label: &'static str,
+        choices: &[(T, &'static str)],
+        current: Option<T>,
+    ) -> Option<T> {
+        let config = self.rows.config;
+        let shown = choices.iter().find(|(value, _)| Some(*value) == current);
+        let shown = shown.map_or("Custom", |(_, label)| label);
+        let mut chosen = None;
+        combo_row(ui, config, label, shown, self.rows.availability, |menu| {
+            for (value, label) in choices {
+                let marked = Some(*value) == current;
+                if menu_marked_row(menu, label, marked, config).clicked() && !marked {
+                    chosen = Some(*value);
+                }
+            }
+        });
+        chosen
+    }
+}
+
+fn details_open(ui: &mut Ui, rows: &MotionRows<'_, '_>) -> bool {
+    let id = egui::Id::new("animate-details");
+    let mut open = ui.data(|kept| kept.get_temp(id)).unwrap_or(false);
+    ui.horizontal(|row| {
+        label_column(row, "Details", rows.config);
+        let label = if open { "Hide" } else { "Show" };
+        if row.link(label).clicked() {
+            open = !open;
+        }
+    });
+    ui.data_mut(|kept| kept.insert_temp(id, open));
+    open
+}

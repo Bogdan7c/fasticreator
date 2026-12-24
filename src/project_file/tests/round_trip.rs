@@ -705,16 +705,25 @@ fn retimed_disabled_and_faded_clips_survive_round_trip() {
     project
         .set_clips_enabled(&[reversed], false, IgnoreLinks)
         .unwrap();
+    let sounds = project.add_track(TrackKind::Audio, "A1");
+    let song = MediaStreams::only(MediaKind::Audio);
+    let song = MediaSourceSpec::new("song.wav", song, seconds(20.0));
+    let song = project.add_source(song).unwrap();
+    let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let sound = MediaKind::Audio;
+    let spec = ClipSpec::media_stream("song", song, sound, range, Time::ZERO, Speed::NORMAL);
+    let song = project.add_clip(sounds, spec).unwrap();
     let fades = ClipFades::new(seconds(0.5), seconds(1.0));
-    project.set_clip_fades(reversed, fades).unwrap();
+    project.set_clip_fades(song, fades).unwrap();
 
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);
     let clip = restored.clip(reversed).unwrap();
     assert_eq!(
-        (clip.motion(), clip.enabled(), clip.fades()),
-        (ClipMotion::Reverse, false, fades)
+        (clip.motion(), clip.enabled()),
+        (ClipMotion::Reverse, false)
     );
+    assert_eq!(restored.clip(song).unwrap().fades(), fades);
     assert_eq!(restored.clip(still).unwrap().motion(), ClipMotion::Hold);
 }
 

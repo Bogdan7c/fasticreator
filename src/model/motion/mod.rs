@@ -1,0 +1,278 @@
+//! Движения клипа без ключей: как он появляется, что делает на экране и как уходит.
+//!
+//! Движение не трогает значений клипа. Оно отклоняет его от места, которое задали ручки и ключи,
+//! и к концу появления возвращает ровно туда. Появление держится за начало клипа, уход — за конец,
+//! поэтому подрезка и растяжка их не ломают.
+mod during;
+mod list;
+mod movement;
+mod parameter;
+mod pose;
+mod shift;
+
+pub use during::{Cycle, CycleKind, Edges, Travel, TravelPreset};
+pub use list::{ClipMotions, UnitPoses};
+pub use movement::{MoveOrder, MovePreset, Movement, TextUnit};
+pub use parameter::MotionParameter;
+pub use pose::Pose;
+pub use shift::{PosedLook, Shift};
+
+use super::{creative::EffectKind, ids::MotionId, settings::FrameSize, time::Time};
+
+/// Короче не бывает: иначе пришлось бы делить на ноль.
+const MIN_SECONDS: f64 = 0.01;
+
+fn seconds_of(seconds: f64) -> Time {
+    Time::try_from_secs_f64(seconds).unwrap_or(Time::ZERO)
+}
+
+/// Перемешивает биты числа (splitmix64).
+fn scramble(value: u64) -> u64 {
+    let mut mixed = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    mixed ^ (mixed >> 31)
+}
+
+/// Что движется. От этого зависит, какие движения подходят и чем меряются расстояния.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Subject {
+    /// Титр: движется по буквам, словам, строкам или целиком.
+    Letters,
+    /// Видео, фото, составной клип.
+    Picture,
+    /// Слой эффектов: своей картинки нет, меняется только сила.
+    Layer,
+}
+
+/// Что движется и в кадре какой формы.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Actor {
+    pub subject: Subject,
+    /// Ширина кадра, делённая на высоту: от неё зависит, насколько повёрнутая картинка открывает
+    /// край.
+    aspect: f32,
+}
+
+impl Actor {
+    pub fn new(subject: Subject, frame: FrameSize) -> Self {
+        Self {
+            subject,
+            aspect: frame.aspect_ratio(),
+        }
+    }
+
+    /// Буквы края кадра не закрывают, поэтому его форма им не важна.
+    const LETTERS: Self = Self {
+        subject: Subject::Letters,
+        aspect: 1.0,
+    };
+}
+
+/// Край клипа, у которого стоит движение.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Edge {
+    In,
+    Out,
+}
+
+impl Edge {
+    pub const BOTH: [Self; 2] = [Self::In, Self::Out];
+}
+
+/// Когда движение идёт.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MotionPlace {
+    In,
+    During,
+    Out,
+}
+
+impl MotionPlace {
+    pub const ALL: [Self; 3] = [Self::In, Self::During, Self::Out];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::In => "In",
+            Self::During => "During",
+            Self::Out => "Out",
+        }
+    }
+
+    pub const fn edge(self) -> Option<Edge> {
+        match self {
+            Self::In => Some(Edge::In),
+            Self::Out => Some(Edge::Out),
+            Self::During => None,
+        }
+    }
+}
+
+impl From<Edge> for MotionPlace {
+    fn from(edge: Edge) -> Self {
+        match edge {
+            Edge::In => Self::In,
+            Edge::Out => Self::Out,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MotionKind {
+    /// Клип приходит из позы или уходит в неё.
+    Move {
+        edge: Edge,
+        movement: Movement,
+    },
+    /// Переход из каталога на свободном краю: растворение, шторка и любой другой.
+    Join {
+        edge: Edge,
+        duration: Time,
+        effect: EffectKind,
+    },
+    Cycle(Cycle),
+    Travel(Travel),
+}
+
+impl MotionKind {
+    pub fn place(&self) -> MotionPlace {
+        match self {
+            Self::Move { edge, .. } | Self::Join { edge, .. } => (*edge).into(),
+            Self::Cycle(_) | Self::Travel(_) => MotionPlace::During,
+        }
+    }
+
+    /// Имя для человека.
+    pub fn label(&self, subject: Subject) -> &str {
+        match self {
+            Self::Move { movement, .. } => {
+                MovePreset::nearest(movement, subject).map_or("Custom", MovePreset::label)
+            }
+            Self::Join { effect, .. } => effect.label(),
+            Self::Cycle(cycle) => cycle.kind.label(),
+            Self::Travel(travel) => TravelPreset::nearest(travel).label(),
+        }
+    }
+
+    /// Сколько длится появление или уход. `None` — движение идёт весь клип.
+    pub const fn length(&self) -> Option<Time> {
+        match self {
+            Self::Move { movement, .. } => Some(movement.duration),
+            Self::Join { duration, .. } => Some(*duration),
+            Self::Cycle(_) | Self::Travel(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_length(mut self, length: Time) -> Self {
+        match &mut self {
+            Self::Move { movement, .. } => movement.duration = length,
+            Self::Join { duration, .. } => *duration = length,
+            Self::Cycle(_) | Self::Travel(_) => {}
+        }
+        self
+    }
+
+    /// Поза целой картинки в момент `local` клипа длиной `clip`: так движение рисует его плитка.
+    pub fn pose_at(&self, local: Time, clip: Time, actor: Actor) -> Pose {
+        self.alone().pose_at(local, clip, actor)
+    }
+
+    /// То же для титра: позы букв, слов или строк, смотря по чему он движется.
+    pub fn letter_poses_at(
+        &self,
+        local: Time,
+        clip: Time,
+        count: impl Fn(TextUnit) -> usize,
+    ) -> Vec<UnitPoses> {
+        self.alone().poses_at(local, clip, count)
+    }
+
+    fn alone(&self) -> ClipMotions {
+        ClipMotions::new(vec![Motion::new(MotionId::from_value(0), self.clone())])
+    }
+
+    /// Может ли из-под этого движения показаться край кадра.
+    pub fn may_bare_edges(&self) -> bool {
+        match self {
+            Self::Cycle(cycle) => cycle.kind != CycleKind::Blink,
+            Self::Travel(_) => true,
+            Self::Move { .. } | Self::Join { .. } => false,
+        }
+    }
+
+    /// Подходит ли движение тому, что движется.
+    pub fn suits(&self, subject: Subject) -> bool {
+        match (subject, self) {
+            (Subject::Letters | Subject::Picture, _) => true,
+            (Subject::Layer, Self::Move { movement, .. }) => movement.only_fades(),
+            (Subject::Layer, _) => false,
+        }
+    }
+
+    /// Все ли числа настоящие: в файле может лежать что угодно.
+    pub fn is_sound(&self) -> bool {
+        let has_time = self.length().is_none_or(|length| length > Time::ZERO);
+        let numbers = MotionParameter::ALL.into_iter();
+        has_time && numbers.filter_map(|one| one.read(self)).all(f32::is_finite)
+    }
+}
+
+/// Одно движение клипа.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Motion {
+    id: MotionId,
+    kind: MotionKind,
+    is_on: bool,
+    /// Сколько движение шло до начала клипа: правая половина разрезанного клипа продолжает его с
+    /// того же места.
+    begun: Time,
+}
+
+impl Motion {
+    pub const fn new(id: MotionId, kind: MotionKind) -> Self {
+        Self {
+            id,
+            kind,
+            is_on: true,
+            begun: Time::ZERO,
+        }
+    }
+
+    #[must_use]
+    pub fn switched(self, is_on: bool) -> Self {
+        Self { is_on, ..self }
+    }
+
+    #[must_use]
+    pub fn begun_earlier(self, begun: Time) -> Self {
+        Self { begun, ..self }
+    }
+
+    pub const fn id(&self) -> MotionId {
+        self.id
+    }
+
+    pub const fn kind(&self) -> &MotionKind {
+        &self.kind
+    }
+
+    pub(in crate::model) fn set_kind(&mut self, kind: MotionKind) {
+        self.kind = kind;
+    }
+
+    pub const fn is_on(&self) -> bool {
+        self.is_on
+    }
+
+    pub const fn begun(&self) -> Time {
+        self.begun
+    }
+
+    pub fn place(&self) -> MotionPlace {
+        self.kind.place()
+    }
+}
+
+#[cfg(test)]
+mod tests;

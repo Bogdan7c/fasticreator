@@ -228,6 +228,7 @@ fn captions_lose_only_the_words_that_were_cut() {
     let dress = CaptionDress {
         text: TextPresentation::subtitle(SubtitleOrigin::Automatic),
         place: Default::default(),
+        motions: Default::default(),
     };
     let all = ["раз два три", "четыре пять", "шесть семь", "восемь"];
     let starts = [0.0, 3.0, 5.0, 9.0];

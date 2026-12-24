@@ -4,6 +4,7 @@ use super::{
     timeline::{to_media_time, to_project_time},
 };
 use crate::model::mask::MaskVector;
+use crate::model::motion::{self, MotionKind};
 use crate::model::project::{Clip, ClipContent, LaidArea};
 use crate::model::settings::FrameSize;
 use crate::model::text::{self, SpokenShape, TextInk, TextLayer, TextPresentation, TextStyle};
@@ -31,7 +32,10 @@ pub(crate) fn text_content(text: &str, clip: &PlaybackClip) -> TextContent {
         } else {
             TextLooks::Constant(engine_look(presentation.style()))
         },
-        motion: (!presentation.motion().is_still()).then(|| source() as Arc<dyn TextMotionSource>),
+        motion: clip
+            .motions()
+            .poses_something()
+            .then(|| source() as Arc<dyn TextMotionSource>),
         word_starts: word_starts(text, presentation, clip.timeline()),
         ..still_content(text, presentation, presentation.style())
     }
@@ -134,6 +138,25 @@ impl TitleSource {
     }
 }
 
+impl TitleSource {
+    /// Движок растит и вертит титр вокруг середины букв, а человек мог выбрать другую точку. Разницу
+    /// между ними даёт один сдвиг.
+    fn lean_on_pivot(&self, pose: &mut TextPose, at: MediaTime) {
+        let pivot = self.0.style().pivot;
+        if pivot == MaskVector::ZERO || (pose.scale, pose.rotation_degrees) == (1.0, 0.0) {
+            return;
+        }
+        let Some(letters) = self.0.letters_area(to_project_time(at)) else {
+            return;
+        };
+        let arm = pivot.minus(letters.center);
+        let turned = arm.turned(pose.rotation_degrees as f32);
+        let kept = arm.minus(turned.times(pose.scale as f32));
+        pose.offset[0] += f64::from(kept.x);
+        pose.offset[1] += f64::from(kept.y);
+    }
+}
+
 impl TextLookSource for TitleSource {
     fn look_at(&self, at: MediaTime) -> TextLook {
         engine_look(&self.style_at(at))
@@ -142,14 +165,11 @@ impl TextLookSource for TitleSource {
 
 impl TextMotionSource for TitleSource {
     fn poses_at(&self, at: MediaTime, count: &TextCount) -> Vec<UnitPoses> {
-        let Some(presentation) = self.0.text_presentation() else {
-            return Vec::new();
-        };
         let local = self.0.local_time(to_project_time(at));
         let size = f64::from(self.style_at(at).format.size);
         let count = |unit| count.of(engine_unit(unit));
         let length = self.0.timeline().duration();
-        let moves = presentation.motion().poses_at(local, length, count);
+        let moves = self.0.motions().poses_at(local, length, count);
         moves
             .into_iter()
             .map(|part| UnitPoses {
@@ -157,20 +177,29 @@ impl TextMotionSource for TitleSource {
                 poses: part
                     .poses
                     .iter()
-                    .map(|pose| engine_pose(pose, size))
+                    .map(|pose| {
+                        let mut placed = engine_pose(pose, size);
+                        if part.unit == motion::TextUnit::Whole {
+                            self.lean_on_pivot(&mut placed, at);
+                        }
+                        placed
+                    })
                     .collect(),
             })
             .collect()
     }
 
     fn most_blur(&self, at: MediaTime) -> f64 {
-        let Some(presentation) = self.0.text_presentation() else {
-            return 0.0;
-        };
-        let motion = presentation.motion();
-        let moves = [motion.entrance, motion.exit].into_iter().flatten();
-        let blur = moves.map(|part| part.pose.blur).fold(0.0, f32::max);
-        percent(blur) * f64::from(self.style_at(at).format.size)
+        // Размытия нескольких движений складываются: запас нужен под худший случай.
+        let moves = self
+            .0
+            .motions()
+            .active()
+            .filter_map(|one| match one.kind() {
+                MotionKind::Move { movement, .. } => Some(movement.pose.blur),
+                _ => None,
+            });
+        percent(moves.sum()) * f64::from(self.style_at(at).format.size)
     }
 }
 
@@ -178,16 +207,16 @@ fn percent(value: f32) -> f64 {
     f64::from(value) / 100.0
 }
 
-const fn engine_unit(unit: text::TextUnit) -> TextUnit {
+const fn engine_unit(unit: motion::TextUnit) -> TextUnit {
     match unit {
-        text::TextUnit::Letter => TextUnit::Letter,
-        text::TextUnit::Word => TextUnit::Word,
-        text::TextUnit::Line => TextUnit::Line,
-        text::TextUnit::Whole => TextUnit::Whole,
+        motion::TextUnit::Letter => TextUnit::Letter,
+        motion::TextUnit::Word => TextUnit::Word,
+        motion::TextUnit::Line => TextUnit::Line,
+        motion::TextUnit::Whole => TextUnit::Whole,
     }
 }
 
-fn engine_pose(pose: &text::TextPose, size: f64) -> TextPose {
+fn engine_pose(pose: &motion::Pose, size: f64) -> TextPose {
     TextPose {
         offset: [percent(pose.x) * size, percent(pose.y) * size],
         scale: percent(pose.scale),

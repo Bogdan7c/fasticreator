@@ -10,6 +10,8 @@ use crate::model::{
     ids::{ClipId, MediaId, ObjectId},
     mask::{Mask, MaskAnchor, MaskLook, MaskPlane, MaskStack, MaskVector},
     media::MediaKind,
+    motion::{self, Actor, PosedLook, Shift, Subject},
+    settings::{FrameSize, ProjectSettings},
     steadiness::SteadyPicture,
     time::{TICKS_PER_SECOND, Time, TimeRange},
     tracking::{
@@ -64,12 +66,33 @@ struct ObjectView {
 
 /// Предметы, за которыми едут один клип и его маски. Считается один раз на правку документа, а
 /// спрашивают на каждый кадр.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ClipSights {
     carrier: Option<Arc<ObjectView>>,
     masks: Vec<Arc<ObjectView>>,
     /// Куда стабилизация сдвигает картинку самого клипа.
     steady: Option<SteadyPicture>,
+    /// Кадр проекта: движения клипа меряются его долями.
+    frame: FrameSize,
+}
+
+/// Клип, которого нет: ни предметов, ни стабилизации.
+impl Default for ClipSights {
+    fn default() -> Self {
+        Self {
+            carrier: None,
+            masks: Vec::new(),
+            steady: None,
+            frame: ProjectSettings::default().frame_size(),
+        }
+    }
+}
+
+impl ClipSights {
+    /// Кадр проекта, в котором стоит клип.
+    pub const fn frame(&self) -> FrameSize {
+        self.frame
+    }
 }
 
 impl Stage {
@@ -299,10 +322,62 @@ impl Clip {
 
     /// Вид клипа на экране: ручки, ключи и движение предмета вместе. Наклон поверхности, если клип
     /// на ней лежит, добавляет [`Self::laid_at`].
+    ///
+    /// Движение, которое идёт всё время, сюда входит: рамка и маски едут вместе с картинкой. А
+    /// появление и уход — нет: рамка стоит там, где клип будет стоять.
     pub fn shown_style_at(&self, at: Time, sights: &ClipSights) -> ClipStyle {
-        let own = self.evaluated_style_at(at);
-        self.carry_at(at, sights)
-            .map_or_else(|| own.clone(), |carry| carry.show_style(&own))
+        self.show_knobs(self.evaluated_style_at(at), at, sights)
+    }
+
+    /// Каким в момент `at` на экране стал бы клип с ручками `own`.
+    pub fn show_knobs(&self, own: ClipStyle, at: Time, sights: &ClipSights) -> ClipStyle {
+        let own = self.steady_shift_at(at, sights).apply(own);
+        match self.carry_at(at, sights) {
+            Some(carry) => carry.show_style(&own),
+            None => own,
+        }
+    }
+
+    /// Ставят ли клип на экране одни его ручки: ни предмета, ни движения сейчас нет.
+    pub fn stands_by_knobs(&self, at: Time, sights: &ClipSights) -> bool {
+        self.carry_at(at, sights).is_none() && self.steady_shift_at(at, sights).is_none()
+    }
+
+    /// Обратно к [`Self::shown_style_at`]: какие ручки поставят клип на экране так, как в `shown`.
+    pub fn knobs_for_shown(&self, shown: &ClipStyle, at: Time, sights: &ClipSights) -> ClipStyle {
+        let own = self
+            .carry_at(at, sights)
+            .map_or_else(|| shown.clone(), |carry| carry.knobs_for_style(shown));
+        self.steady_shift_at(at, sights).undo(own)
+    }
+
+    /// Куда клип отклонили движения без начала и конца. Титр двигается внутри своей рамки.
+    fn steady_shift_at(&self, at: Time, sights: &ClipSights) -> Shift {
+        let subject = self.motion_subject();
+        let subject = subject.filter(|subject| *subject == Subject::Picture);
+        let pose = subject.map_or(motion::Pose::REST, |subject| {
+            let local = self.local_time(at);
+            self.motions()
+                .steady_pose_at(local, self.duration(), Actor::new(subject, sights.frame))
+        });
+        Shift::new(pose, sights.frame)
+    }
+
+    /// Вид клипа вместе со всеми движениями: таким его рисует движок.
+    pub fn posed_look_at(&self, at: Time, sights: &ClipSights) -> PosedLook {
+        let subject = self.motion_subject();
+        // Титр двигается внутри своей картинки, по частям.
+        let subject = subject.filter(|subject| *subject != Subject::Letters);
+        let pose = subject.map_or(motion::Pose::REST, |subject| {
+            let local = self.local_time(at);
+            self.motions()
+                .pose_at(local, self.duration(), Actor::new(subject, sights.frame))
+        });
+        let own = Shift::new(pose, sights.frame).place(self.evaluated_style_at(at));
+        let shown = self
+            .carry_at(at, sights)
+            .map_or_else(|| own.clone(), |carry| carry.show_style(&own));
+        PosedLook::new(shown, pose)
     }
 
     /// Как клип, уже поставленный своими ручками, ложится на поверхность предмета. Без привязки к
@@ -389,6 +464,7 @@ impl Project {
     ) -> ClipSights {
         let mut sights = ClipSights {
             steady: self.steady_picture(tracks, clip).cloned(),
+            frame: self.settings().frame_size(),
             ..ClipSights::default()
         };
         ancestors.push(clip.id());

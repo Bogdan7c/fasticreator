@@ -17,11 +17,13 @@ use egui::Color32;
 use crate::theme::fonts;
 use crate::theme::shape::CARD_RADIUS;
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{FontId, Stroke};
+use egui::{FontId, Stroke, Vec2};
 // Импортируем конфиг для бирюзовой рамки.
 use crate::config::{AppConfig, AppTheme};
 // Импортируем тип клипа, тип дорожки и состояние признаков контрола.
+use crate::model::motion::{Edge, MotionKind, MotionPlace};
 use crate::model::project::{Clip, ClipMotion};
+use crate::model::time::Time;
 // Импортируем короткую строку времени для подписи.
 use crate::state::format_timecode_short;
 use crate::widgets::chrome::draw_focus_ring_in;
@@ -64,26 +66,124 @@ fn retime_note(clip: &Clip) -> String {
     }
 }
 
-/// Затенённые углы показывают, где клип ещё нарастает или уже затухает.
-fn paint_fades(painter: &Painter, body: Rect, clip: &Clip, theme: &AppTheme) {
+/// Показывает, где клип ещё появляется или уже уходит: нарастание — затенённым углом, прочие движения
+/// — штриховкой с именем.
+fn paint_edges(painter: &Painter, body: Rect, clip: &Clip, theme: &AppTheme) {
     let points_per_tick = body.width() / clip.duration().ticks().max(1) as f32;
-    let fades = clip.fades();
-    for (length, corner, inward) in [
-        (fades.fade_in(), body.left_top(), 1.0),
-        (fades.fade_out(), body.right_top(), -1.0),
-    ] {
-        let width = length.ticks() as f32 * points_per_tick;
-        if width <= 0.0 {
+    let width_of = |length: Time| length.ticks() as f32 * points_per_tick;
+    let Some(subject) = clip.motion_subject() else {
+        let fades = clip.fades();
+        paint_ramp(painter, body, Edge::In, width_of(fades.fade_in()), theme);
+        paint_ramp(painter, body, Edge::Out, width_of(fades.fade_out()), theme);
+        return;
+    };
+    for edge in Edge::BOTH {
+        let Some(motion) = clip.motions().longest_at(edge) else {
             continue;
+        };
+        let width = width_of(clip.edge_motion(edge));
+        let is_fade = matches!(
+            motion.kind(),
+            MotionKind::Move { movement, .. } if movement.only_fades()
+        );
+        if is_fade {
+            paint_ramp(painter, body, edge, width, theme);
+        } else {
+            paint_zone(
+                painter,
+                body,
+                edge,
+                width,
+                motion.kind().label(subject),
+                theme,
+            );
         }
-        let bottom = Pos2::new(corner.x, body.bottom());
-        let full = Pos2::new(corner.x + width * inward, corner.y);
-        painter.add(egui::Shape::convex_polygon(
-            vec![corner, full, bottom],
-            theme.fade_shade,
-            egui::Stroke::NONE,
-        ));
-        painter.line_segment([bottom, full], egui::Stroke::new(1.0, theme.fade_line));
+    }
+}
+
+/// Затенённый угол: видимость или громкость здесь растёт от нуля.
+fn paint_ramp(painter: &Painter, body: Rect, edge: Edge, width: f32, theme: &AppTheme) {
+    if width <= 0.0 {
+        return;
+    }
+    let (corner, inward) = match edge {
+        Edge::In => (body.left_top(), 1.0),
+        Edge::Out => (body.right_top(), -1.0),
+    };
+    let bottom = Pos2::new(corner.x, body.bottom());
+    let full = Pos2::new(corner.x + width * inward, corner.y);
+    painter.add(egui::Shape::convex_polygon(
+        vec![corner, full, bottom],
+        theme.fade_shade,
+        Stroke::NONE,
+    ));
+    painter.line_segment([bottom, full], Stroke::new(1.0, theme.fade_line));
+}
+
+/// Расстояние между линиями штриховки.
+const HATCH_STEP: f32 = 7.0;
+/// Уже этого имя движения уже не помещается.
+const NAMED_ZONE: f32 = 34.0;
+
+/// Заштрихованный край: здесь идёт движение, и от подрезки клипа его длина не меняется.
+fn paint_zone(painter: &Painter, body: Rect, edge: Edge, width: f32, name: &str, theme: &AppTheme) {
+    let zone = match edge {
+        Edge::In => body.with_max_x(body.left() + width),
+        Edge::Out => body.with_min_x(body.right() - width),
+    };
+    let shown = zone.intersect(painter.clip_rect());
+    if !shown.is_positive() {
+        return;
+    }
+    let painter = painter.with_clip_rect(shown);
+    painter.rect_filled(zone, 0.0, theme.fade_shade);
+    let stroke = Stroke::new(1.0, theme.fade_line.gamma_multiply(0.5));
+    // Линии считаются от края клипа: при прокрутке таймлайна штриховка едет вместе с ним.
+    let skipped = ((shown.left() - zone.left()) / HATCH_STEP).floor().max(0.0);
+    let mut x = zone.left() + skipped * HATCH_STEP - zone.height();
+    while x < shown.right() {
+        let foot = Pos2::new(x, zone.bottom());
+        let head = Pos2::new(x + zone.height(), zone.top());
+        painter.line_segment([foot, head], stroke);
+        x += HATCH_STEP;
+    }
+    let border = match edge {
+        Edge::In => zone.right(),
+        Edge::Out => zone.left(),
+    };
+    painter.vline(border, zone.y_range(), Stroke::new(1.0, theme.fade_line));
+    if zone.width() >= NAMED_ZONE {
+        painter.text(
+            zone.center(),
+            egui::Align2::CENTER_CENTER,
+            name,
+            FontId::proportional(9.5),
+            theme.clip_label,
+        );
+    }
+}
+
+/// Имена движений, которые идут всё время. Показываются, пока хватает места.
+fn paint_running_motions(painter: &Painter, params: ClipChipParams<'_>, place: Rect) {
+    let clip = params.clip;
+    let Some(subject) = clip.motion_subject() else {
+        return;
+    };
+    let theme = &params.config.theme;
+    let mut left = place.left() + TITLE_INSET;
+    let running = clip.motions().active();
+    for motion in running.filter(|one| one.place() == MotionPlace::During) {
+        let name = motion.kind().label(subject).to_owned();
+        let name = painter.layout_no_wrap(name, FontId::proportional(9.0), theme.clip_label);
+        let size = name.size() + Vec2::new(8.0, 2.0);
+        if left + size.x > place.right() {
+            return;
+        }
+        let corner = Pos2::new(left, place.center().y - size.y / 2.0);
+        let tag = Rect::from_min_size(corner, size);
+        painter.rect_filled(tag, 3.0, theme.fade_shade);
+        painter.galley(corner + Vec2::new(4.0, 1.0), name, theme.clip_label);
+        left = tag.right() + 4.0;
     }
 }
 
@@ -133,7 +233,7 @@ pub fn clip_chip(
     painter.rect_filled(rect, CARD_RADIUS, params.fill);
     let body = clip_body(rect);
     paint_body(painter, body);
-    paint_fades(painter, body, params.clip, &params.config.theme);
+    paint_edges(painter, body, params.clip, &params.config.theme);
     paint_title(painter, rect, params);
     if !params.clip.enabled() || params.track == TrackPresence::Silenced {
         painter.rect_filled(rect, CARD_RADIUS, params.config.theme.clip_veil);
@@ -187,9 +287,14 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
     let name = painter.layout_job(name);
     painter.galley(
         Pos2::new(left, middle - name.size().y / 2.0),
-        name,
+        name.clone(),
         theme.clip_label,
     );
+    let free = Rect::from_x_y_ranges(
+        left + name.size().x..=right.max(left + name.size().x),
+        rect.top()..=rect.top() + CLIP_TITLE_HEIGHT,
+    );
+    paint_running_motions(&painter, params, free);
 }
 
 /// Сколько на клипе правок. Точка полая, когда все они выключены. Возвращает левый край отметки.

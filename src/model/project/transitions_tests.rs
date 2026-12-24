@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     model::{
-        project::{ClipEdge, ClipSpec, TrackKind},
+        motion::{Edge, MotionKind},
+        project::{ClipSpec, MotionEdit, TrackKind},
         settings::ProjectSettings,
         time::TimeRange,
     },
@@ -71,82 +72,52 @@ fn a_click_prefers_a_cut_and_a_pointer_names_the_edge() {
     assert_eq!(near(3.5), Ok(Joint::Exit(clips[0])));
 }
 
+/// Переход из каталога на свободном краю — движение самого клипа.
+fn join(edge: Edge) -> MotionEdit {
+    MotionEdit::Add(MotionKind::Join {
+        edge,
+        duration: seconds(1.0),
+        effect: fade(),
+    })
+}
+
 #[test]
-fn an_edge_takes_one_transition_up_to_half_of_the_clip() {
+fn an_edge_is_not_a_place_for_a_transition() {
     let (mut project, clips) = titles(1);
-    let (entrance, exit) = (Joint::Entrance(clips[0]), Joint::Exit(clips[0]));
-    let too_long = project.add_transition(entrance, seconds(2.1), fade());
-    assert_eq!(too_long, Err(ClipOpError::TransitionDurationUnavailable));
-    let added = project
-        .add_transition(entrance, seconds(2.0), fade())
-        .unwrap();
-    let again = project.add_transition(entrance, seconds(1.0), fade());
-    assert_eq!(again, Err(ClipOpError::TransitionPlaceTaken));
-    project.add_transition(exit, seconds(2.0), fade()).unwrap();
-    assert_eq!(joints(&project), [entrance, exit]);
-    let longer = project.set_transition_duration(added, seconds(3.0));
-    assert_eq!(longer, Err(ClipOpError::TransitionDurationUnavailable));
+    for joint in [Joint::Entrance(clips[0]), Joint::Exit(clips[0])] {
+        let refused = project.add_transition(joint, seconds(1.0), fade());
+        assert_eq!(refused, Err(ClipOpError::TransitionBoundaryInvalid));
+    }
+    assert!(joints(&project).is_empty());
 }
 
 #[test]
 fn a_cut_takes_the_edges_that_met_on_it() {
     let (mut project, clips) = titles(2);
-    let (entrance, exit) = (Joint::Entrance(clips[1]), Joint::Exit(clips[0]));
-    project.add_transition(exit, seconds(1.0), fade()).unwrap();
-    project
-        .add_transition(entrance, seconds(1.0), fade())
-        .unwrap();
+    project.edit_clip_motion(clips[0], join(Edge::Out)).unwrap();
+    project.edit_clip_motion(clips[1], join(Edge::In)).unwrap();
     let joined = cut(clips[0], clips[1]);
     project
         .add_transition(joined, seconds(1.0), fade())
         .unwrap();
     assert_eq!(joints(&project), [joined]);
-    let refused = project.add_transition(exit, seconds(1.0), fade());
-    assert_eq!(refused, Err(ClipOpError::TransitionPlaceTaken));
-}
-
-#[test]
-fn edges_follow_their_clip_through_the_edits() {
-    let (mut project, clips) = titles(1);
-    let clip = clips[0];
-    for joint in [Joint::Entrance(clip), Joint::Exit(clip)] {
-        project.add_transition(joint, seconds(1.0), fade()).unwrap();
+    for clip in &clips {
+        assert!(project.clip(*clip).unwrap().motions().is_empty());
     }
-    let right = project
-        .split_clips(&clips, seconds(2.0), LinkPolicy::IgnoreLinks)
-        .unwrap()[0];
-    assert_eq!(
-        joints(&project),
-        [Joint::Entrance(clip), Joint::Exit(right)]
-    );
-
-    let fragment = project.copy_clip_fragment(&[clip, right]).unwrap();
-    let copies = project
-        .paste_clip_fragment(&fragment, seconds(10.0), LinkPolicy::IgnoreLinks)
-        .unwrap();
-    let copied = [Joint::Entrance(copies[0]), Joint::Exit(copies[1])];
-    assert_eq!(joints(&project)[2..], copied);
-    let mut ids: Vec<_> = project.transitions().iter().map(|item| item.id()).collect();
-    ids.dedup();
-    assert_eq!(ids.len(), 4, "у копий свои номера");
-
-    // Появление в секунду не помещается в клип короче двух секунд.
-    project
-        .trim_clip(clip, ClipEdge::End, seconds(1.5))
-        .unwrap();
-    assert!(!joints(&project).contains(&Joint::Entrance(clip)));
-    project.delete_clip(right).unwrap();
-    assert_eq!(joints(&project), copied);
+    let refused = project.edit_clip_motion(clips[0], join(Edge::Out));
+    assert_eq!(refused, Err(ClipOpError::TransitionPlaceTaken));
+    // Другой край свободен, а обычное появление с переходом на склейке уживается.
+    project.edit_clip_motion(clips[0], join(Edge::In)).unwrap();
 }
 
 #[test]
 fn a_locked_track_is_refused() {
-    let (mut project, clips) = titles(1);
-    let joint = Joint::Entrance(clips[0]);
+    let (mut project, clips) = titles(3);
+    let joint = cut(clips[0], clips[1]);
     let id = project.add_transition(joint, seconds(1.0), fade()).unwrap();
     project.tracks[0].locked = true;
-    let exit = project.add_transition(Joint::Exit(clips[0]), seconds(1.0), fade());
-    assert_eq!(exit, Err(ClipOpError::TrackLocked));
+    let next = project.add_transition(cut(clips[1], clips[2]), seconds(1.0), fade());
+    assert_eq!(next, Err(ClipOpError::TrackLocked));
     let changed = project.set_transition_kind(id, transition("wipe"));
     assert_eq!(changed, Err(ClipOpError::TrackLocked));
 }

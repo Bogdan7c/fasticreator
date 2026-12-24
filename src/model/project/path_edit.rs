@@ -98,10 +98,7 @@ impl Clip {
         wanted.pivot = pivot;
         wanted.put_middle(shown.middle());
         // Клип мог ехать за предметом: на экране он сдвинут, а хранит свои ручки.
-        let knobs = match self.carry_at(seen_at, sights) {
-            Some(carry) => carry.knobs_for_style(&wanted),
-            None => wanted,
-        };
+        let knobs = self.knobs_for_shown(&wanted, seen_at, sights);
         self.style.pivot = pivot;
         self.shift_place(MaskVector::new(
             knobs.pos_x - own.pos_x,

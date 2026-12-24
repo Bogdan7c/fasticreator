@@ -25,6 +25,7 @@ impl ClipSpec {
             timeline,
             source_start: Time::ZERO,
             speed: super::Speed::NORMAL,
+            motions: Vec::new(),
         }
     }
 

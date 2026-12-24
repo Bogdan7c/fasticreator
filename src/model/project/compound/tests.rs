@@ -7,8 +7,8 @@ use crate::model::ids::ClipId;
 use crate::model::ids::MediaId;
 use crate::model::media::MediaSourceSpec;
 use crate::model::project::{
-    ClipEdge, ClipSpec, EditOutcome, GapPolicy, LinkPolicy, Material, MediaPlace, NewTrackPlace,
-    SourceEdit, Speed, TrackEffectChange, TrackKind, TrackState,
+    ClipEdge, ClipSpec, EditOutcome, GapPolicy, LinkPolicy, Material, MediaPlace, MotionEdit,
+    NewTrackPlace, SourceEdit, Speed, TrackEffectChange, TrackKind, TrackState,
 };
 use crate::model::settings::ProjectSettings;
 use crate::model::sound_care::{RoleChoice, SoundRole};
@@ -424,25 +424,32 @@ fn transitions_go_inside_or_pass_to_the_compound_and_back() {
 /// об этом сказано.
 #[test]
 fn clip_edges_go_inside_with_their_clip_and_a_lost_one_is_named() {
-    use crate::model::creative::Joint;
+    use crate::model::motion::{Edge, MotionKind};
     let (mut project, clips) = row_of_clips(2);
-    let dissolve = || crate::test_support::transition("cross_dissolve");
-    let entrance = Joint::Entrance(clips[0]);
+    let dissolve = |edge| {
+        MotionEdit::Add(MotionKind::Join {
+            edge,
+            duration: seconds(0.5),
+            effect: crate::test_support::transition("cross_dissolve"),
+        })
+    };
+    let has = |project: &Project, clip, edge| {
+        let clip = project.clip(clip).unwrap();
+        clip.motions().join_at(edge, clip.duration()).is_some()
+    };
     project
-        .add_transition(entrance, seconds(0.5), dissolve())
+        .edit_clip_motion(clips[0], dissolve(Edge::In))
         .unwrap();
     let (inside, folded) = fold(&mut project, &clips);
-    assert!(project.transitions().is_empty());
-    let kept = project.montage(inside).unwrap().transitions()[0].joint();
-    assert_eq!(kept, entrance);
+    assert!(!has(&project, folded[0], Edge::In));
+    assert!(has(&project.opened_at(inside).unwrap(), clips[0], Edge::In));
 
     project
-        .add_transition(Joint::Exit(folded[0]), seconds(0.5), dissolve())
+        .edit_clip_motion(folded[0], dissolve(Edge::Out))
         .unwrap();
     let unfolded = project.unfold_compounds(&folded, LINKED).unwrap();
     assert_eq!(unfolded.lost, [LostOnUnfold::Animation]);
-    let joints: Vec<_> = project.transitions().iter().map(|it| it.joint()).collect();
-    assert_eq!(joints, [Joint::Entrance(unfolded.clips[0])]);
+    assert!(has(&project, unfolded.clips[0], Edge::In));
 }
 
 #[test]

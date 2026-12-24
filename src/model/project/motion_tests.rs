@@ -126,7 +126,7 @@ fn reversed_clip_cannot_be_stretched_past_the_end_of_the_file() {
 fn freeze_frame_pushes_the_rest_and_holds_one_picture() {
     let (mut project, video, sound) = talk();
     project
-        .set_clip_fades(video, ClipFades::new(seconds(1.0), seconds(1.0)))
+        .set_clip_fades(sound, ClipFades::new(seconds(1.0), seconds(1.0)))
         .unwrap();
     let frozen = project
         .freeze_frame(video, seconds(3.0), seconds(2.0), PreserveLinks)

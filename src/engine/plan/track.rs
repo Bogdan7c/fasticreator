@@ -5,9 +5,12 @@ use crate::model::ids::{ClipId, TrackId};
 use crate::model::keyframe::ClipKeyframes;
 use crate::model::mask::{Mask, MaskLook, MaskStack};
 use crate::model::media::MediaKind;
+use crate::model::motion::{Actor, ClipMotions, Pose, PosedLook, Subject};
 use crate::model::project::{
-    Clip, ClipContent, ClipFades, ClipMotion, ClipSights, Project, SpeedStretch, Track, TrackKind,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipSights, LaidArea, Project, SpeedStretch, Track,
+    TrackKind,
 };
+use crate::model::settings::FrameSize;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
@@ -239,9 +242,37 @@ impl PlaybackClip {
         self.clip.follow() == other.clip.follow() && self.sights == other.sights
     }
 
-    /// Вид картинки на экране, вместе с движением за предметом.
-    pub fn shown_style_at(&self, project_time: Time) -> ClipStyle {
-        self.clip.shown_style_at(project_time, &self.sights)
+    /// Вид картинки вместе со всеми движениями и предметом, за которым она едет.
+    pub fn posed_look_at(&self, project_time: Time) -> PosedLook {
+        self.clip.posed_look_at(project_time, &self.sights)
+    }
+
+    /// Движения клипа без ключей.
+    pub fn motions(&self) -> &ClipMotions {
+        self.clip.motions()
+    }
+
+    /// Движется ли клип одной картинкой. Титр двигает свои буквы, у слоя картинки нет.
+    pub fn moves_as_picture(&self) -> bool {
+        self.clip.motion_subject() == Some(Subject::Picture)
+    }
+
+    /// Куда движения отклонили картинку от её места.
+    pub fn pose_at(&self, project_time: Time) -> Pose {
+        let subject = self.clip.motion_subject().unwrap_or(Subject::Picture);
+        let local = self.local_time(project_time);
+        let length = self.clip.duration();
+        let actor = Actor::new(subject, self.project_frame());
+        self.motions().pose_at(local, length, actor)
+    }
+
+    /// Где стоят буквы титра, пока его ручки не тронуты.
+    pub(in crate::engine) fn letters_area(&self, project_time: Time) -> Option<LaidArea> {
+        crate::engine::titles::letters_area(&self.clip, project_time, self.project_frame())
+    }
+
+    pub fn project_frame(&self) -> FrameSize {
+        self.sights.frame()
     }
 
     /// Как поставленная картинка ложится на поверхность предмета.

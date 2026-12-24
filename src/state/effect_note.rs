@@ -1,5 +1,5 @@
 //! Пояснения под именем эффекта: проверяется, не успевает за кадром, выключен или устарел.
-use crate::model::ids::{EffectId, TransitionId};
+use crate::model::ids::{EffectId, MotionId, TransitionId};
 use property::Id;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub enum EffectSubject {
     Placed(EffectId),
     /// Соединяет два клипа.
     Joining(TransitionId),
+    /// Приводит или уводит клип на свободном краю.
+    OnEdge(MotionId),
     /// Лежит в библиотеке.
     Library(Id),
 }

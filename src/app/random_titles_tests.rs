@@ -7,8 +7,7 @@ use crate::{
         keyframe::KeyframeParameter,
         project::{ClipContent, Project},
         text::{
-            CycleKind, FontChange, MoveOrder, MovePreset, TextColor, TextCycle, TextEdit,
-            TextLayer, TextMotion, TextParameter, TextRange, TextUnit, ready_templates,
+            FontChange, TextColor, TextEdit, TextLayer, TextParameter, TextRange, ready_templates,
         },
     },
 };
@@ -41,24 +40,6 @@ fn random_range(dice: &mut Dice, text: &str) -> TextRange {
     one.min(other)..one.max(other)
 }
 
-fn random_motion(dice: &mut Dice) -> TextMotion {
-    let movement = |dice: &mut Dice| {
-        (dice.roll(3) > 0).then(|| {
-            let mut movement = dice.pick(&MovePreset::ALL).movement();
-            movement.unit = dice.pick(&TextUnit::ALL);
-            movement.order = dice.pick(&MoveOrder::ALL);
-            movement.duration = seconds(f64::from(dice.between(0.05, 6.0)));
-            movement.overlap = dice.between(0.0, 100.0);
-            movement
-        })
-    };
-    TextMotion {
-        entrance: movement(dice),
-        exit: movement(dice),
-        cycle: (dice.roll(2) == 0).then(|| TextCycle::new(dice.pick(&CycleKind::ALL))),
-    }
-}
-
 /// Правит случайный титр монтажа, если он есть.
 pub(super) fn edit_title(window: &mut Window, dice: &mut Dice) -> String {
     let titles = titles(window.app().document());
@@ -70,7 +51,7 @@ pub(super) fn edit_title(window: &mut Window, dice: &mut Dice) -> String {
     let (clip, text) = titles[dice.roll(titles.len())].clone();
     let range = random_range(dice, &text);
     let color = TextColor::rgba(dice.roll(256) as u8, 90, 200, dice.roll(256) as u8);
-    let edit = match dice.roll(9) {
+    let edit = match dice.roll(8) {
         0 | 1 => TextEdit::Replace {
             range,
             with: dice.pick(&PIECES).to_owned(),
@@ -85,8 +66,7 @@ pub(super) fn edit_title(window: &mut Window, dice: &mut Dice) -> String {
             layer: dice.pick(&LAYERS),
             on: dice.roll(3) > 0,
         },
-        6 => TextEdit::Motion(Box::new(random_motion(dice))),
-        7 => {
+        6 => {
             let ready = ready_templates();
             TextEdit::Dress(Box::new(ready[dice.roll(ready.len())].clone()))
         }

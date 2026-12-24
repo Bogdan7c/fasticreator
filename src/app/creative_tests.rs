@@ -10,6 +10,7 @@ use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::ClipId;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
+use crate::model::motion::Edge;
 use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed};
 use crate::model::text::TextKind;
 use crate::model::time::{Time, TimeRange};
@@ -445,18 +446,14 @@ fn fade_handles_shape_the_clip_by_mouse_in_one_undo_step() {
     window.step();
     let fades = |window: &Harness<'_, EditorApp>| {
         let clip = window.state().document().clip(pictures[0]).unwrap();
-        let fades = clip.fades();
-        (
-            fades.fade_in().as_secs_f64(),
-            fades.fade_out().as_secs_f64(),
-        )
+        Edge::BOTH.map(|edge| clip.edge_motion(edge).as_secs_f64())
     };
     let handle = window
         .get_by_role_and_label(egui::accesskit::Role::Button, "Fade in")
         .rect()
         .center();
     drag(&mut window, handle, handle + Vec2::new(per_second, 0.0));
-    let (fade_in, fade_out) = fades(&window);
+    let [fade_in, fade_out] = fades(&window);
     assert!((fade_in - 1.0).abs() < 0.05, "нарастание {fade_in}");
     assert_eq!(fade_out, 0.0);
 
@@ -470,14 +467,14 @@ fn fade_handles_shape_the_clip_by_mouse_in_one_undo_step() {
         handle,
         handle - Vec2::new(per_second * 3.8, 0.0),
     );
-    let (kept, fade_out) = fades(&window);
+    let [kept, fade_out] = fades(&window);
     assert_eq!(kept, fade_in);
     assert!((fade_out - (4.0 - fade_in)).abs() < 1e-6);
     let spans = window.state().document().clip(pictures[0]).unwrap();
     assert_eq!(spans.duration(), seconds(4.0), "клип подрезался");
 
     window.state_mut().apply_actions(vec![EditorAction::Undo]);
-    assert_eq!(fades(&window), (fade_in, 0.0), "весь жест — одна отмена");
+    assert_eq!(fades(&window), [fade_in, 0.0], "весь жест — одна отмена");
 }
 
 /// Негодная таблица цвета не попадает в монтаж, а пользователь видит причину.

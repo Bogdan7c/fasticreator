@@ -5,6 +5,7 @@
 //! действия исполняет `EditorApp` через `EditorController`.
 
 /// Наборы настроек эффектов.
+mod animate;
 mod applies_to;
 /// Режим наложения с показом по наведению.
 mod blend;
@@ -73,6 +74,8 @@ pub struct InspectorOutcome {
     pub preset: Option<PresetRequest>,
     /// Правка под мышью: её видно в просмотре до щелчка.
     pub preview: Option<LivePreview>,
+    /// Видны ли в инспекторе плитки эффектов.
+    pub shows_effect_tiles: bool,
     /// Отрезок, который нужно проиграть: показать анимацию титра.
     pub play: Option<TimeRange>,
     /// Действие, общее с меню и клавиатурой.
@@ -216,6 +219,8 @@ pub fn show(
     };
     let object_name = tracks::finish_abandoned_name(ui, &selection, tracks);
     let panels = sections::ToolPanels {
+        tiles: &state.effect_tiles,
+        motion_length: state.motion_length,
         tracks,
         masks,
         titles,

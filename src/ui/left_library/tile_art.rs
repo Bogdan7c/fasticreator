@@ -75,7 +75,6 @@ fn effect_key(shelves: Shelves<'_>, id: Id) -> Option<TileKey> {
     Some(TileKey::Effect(effect.fingerprint()))
 }
 
-/// Картинка, которую нарисовал сам эффект или таблица; пока её нет — значок.
 fn paint_own(
     painter: &Painter,
     rect: Rect,
@@ -83,7 +82,13 @@ fn paint_own(
     shelves: Shelves<'_>,
     config: &AppConfig,
 ) {
-    match key.and_then(|key| shelves.tiles.get(&key)) {
+    let drawn = key.and_then(|key| shelves.tiles.get(&key));
+    paint_effect(painter, rect, drawn, config);
+}
+
+/// Картинка, которую нарисовал сам эффект или таблица; пока её нет — значок.
+pub fn paint_effect(painter: &Painter, rect: Rect, drawn: Option<&EffectTile>, config: &AppConfig) {
+    match drawn {
         Some(EffectTile::Drawn { before, after }) => {
             paint_tile(painter, rect, *before, *after, &config.theme.sample);
         }

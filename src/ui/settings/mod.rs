@@ -52,6 +52,8 @@ pub enum SettingsAction {
     ToggleHoverPreviews,
     ToggleKeepMusic,
     ToggleRoundPaths,
+    /// Длина новых появлений и уходов; `None` — у каждого движения своя.
+    SetMotionSeconds(Option<f32>),
     SetTracking(TrackingSettings),
     SetObjectMasks(ObjectMaskSettings),
     SetDetail(DetailSettings),

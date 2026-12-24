@@ -66,9 +66,11 @@ impl Clip {
         same.timeline = self.timeline;
         same.source_start = self.source_start;
         same.fades = self.fades;
+        same.motions = self.motions.clone();
         self.cut_before(next) == Some(Time::ZERO)
             && self.fades().fade_out() == Time::ZERO
             && next.fades().fade_in() == Time::ZERO
+            && self.motions.flow_into(&next.motions, self.duration())
             // Ключи считаются от начала клипа: склеенные, они встали бы не на свои места.
             && !self.is_animated()
             && same == *self
@@ -337,11 +339,13 @@ impl Project {
     fn join(&mut self, left: ClipId, right: ClipId) -> Result<(), ClipOpError> {
         let next = self.clip(right).ok_or(ClipOpError::ClipNotFound)?;
         let (end, fade_out) = (next.end(), next.fades().fade_out());
+        let motions = next.motions.clone();
         self.hand_over_end(right, left);
         self.delete_clip(right)?;
         self.trim_clip(left, ClipEdge::End, end)?;
         let clip = self.editable_clip_mut(left)?;
         clip.fades = super::ClipFades::new(clip.fades().fade_in(), fade_out);
+        clip.motions.end_like(&motions);
         Ok(())
     }
 }

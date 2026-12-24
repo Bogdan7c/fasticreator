@@ -4,7 +4,7 @@
 //! лежит в отдельных полях, и файл с ними получает более новую версию формата.
 use super::{
     error::LoadError,
-    keyframes::{EasingFile, easing_file, easing_of, text_animation_file, text_animation_of},
+    keyframes::{text_animation_file, text_animation_of},
     schema::{
         SubtitleOriginFile, TextAlignmentFile, TextColorFile, TextKindFile, TextPresentationFile,
         TextStyleFile, is_default,
@@ -13,10 +13,9 @@ use super::{
 use crate::model::{
     keyframe::KeyframeError,
     text::{
-        CycleKind, MoveOrder, PartStyle, PlateShape, SpokenShape, SubtitleOrigin, TextAlignment,
-        TextColor, TextCycle, TextFont, TextFormat, TextInk, TextKind, TextLayer, TextLook,
-        TextMotion, TextMove, TextParameter, TextPart, TextParts, TextPose, TextPresentation,
-        TextStyle, TextUnit, WordTime, WordTimes,
+        PartStyle, PlateShape, SpokenShape, SubtitleOrigin, TextAlignment, TextColor, TextFont,
+        TextFormat, TextInk, TextKind, TextLayer, TextLook, TextParameter, TextPart, TextParts,
+        TextPresentation, TextStyle, WordTime, WordTimes,
     },
     time::Time,
 };
@@ -80,40 +79,6 @@ pub struct TextPartFile {
     pub color: Option<TextColorFile>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct TextMotionFile {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entrance: Option<TextMoveFile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit: Option<TextMoveFile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cycle: Option<TextCycleFile>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct TextMoveFile {
-    pub x: f32,
-    pub y: f32,
-    pub scale: f32,
-    pub rotation: f32,
-    pub blur: f32,
-    pub opacity: f32,
-    pub unit: TextUnitFile,
-    pub order: MoveOrderFile,
-    pub duration_ticks: i64,
-    pub overlap: f32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub easing: Option<EasingFile>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct TextCycleFile {
-    pub kind: CycleKindFile,
-    pub unit: TextUnitFile,
-    pub strength: f32,
-    pub period_ticks: i64,
-}
-
 /// Связывает перечисление документа с его записью в файле в обе стороны.
 macro_rules! named_in_file {
     ($file:ident, $model:ident: $($variant:ident),+) => {
@@ -135,10 +100,9 @@ macro_rules! named_in_file {
     };
 }
 
+pub(super) use named_in_file;
+
 named_in_file!(SpokenShapeFile, SpokenShape: Letters, Said, Plate);
-named_in_file!(TextUnitFile, TextUnit: Letter, Word, Line, Whole);
-named_in_file!(MoveOrderFile, MoveOrder: Forward, Backward, FromCenter, ToCenter, Random);
-named_in_file!(CycleKindFile, CycleKind: Pulse, Wave, Swing, Shake, Blink);
 
 /// Имена частей оформления в файле. Менять нельзя: старые проекты потеряют вид.
 const LAYERS: [(TextLayer, &str); 6] = [
@@ -166,7 +130,6 @@ fn stored_values() -> impl Iterator<Item = TextParameter> {
 }
 
 pub(super) fn text_presentation_file(presentation: &TextPresentation) -> TextPresentationFile {
-    let motion = presentation.motion();
     TextPresentationFile {
         kind: match presentation.kind() {
             TextKind::Title => TextKindFile::Title,
@@ -185,7 +148,6 @@ pub(super) fn text_presentation_file(presentation: &TextPresentation) -> TextPre
             .iter()
             .map(part_file)
             .collect(),
-        motion: (!motion.is_still()).then(|| motion_file(motion)),
         animation: text_animation_file(presentation.keyframes()),
         words: presentation
             .words()
@@ -216,7 +178,6 @@ pub(super) fn text_presentation_of(
     };
     let parts = file.parts.iter().map(part_of);
     let parts = parts.collect::<Result<_, _>>()?;
-    let motion = file.motion.as_ref().map(motion_of).transpose()?;
     let words = file.words.iter().map(|word| WordTime {
         text: word.text_start..word.text_end,
         start: Time::from_ticks(word.start_ticks),
@@ -226,7 +187,6 @@ pub(super) fn text_presentation_of(
     Ok(
         TextPresentation::new(kind, style_of(&file.style, file.design.as_ref())?)
             .with_parts(TextParts::restore(parts, text).ok_or(LoadError::BrokenTextPart)?)
-            .with_motion(motion.unwrap_or_default())
             .with_keyframes(text_animation_of(&file.animation)?)
             .with_words(WordTimes::restore(words, text).ok_or(LoadError::BrokenTextPart)?),
     )
@@ -345,7 +305,7 @@ const fn color_of(file: TextColorFile) -> TextColor {
     TextColor::rgba(file.red, file.green, file.blue, file.alpha)
 }
 
-fn finite(value: f32) -> Result<f32, LoadError> {
+pub(super) fn finite(value: f32) -> Result<f32, LoadError> {
     value
         .is_finite()
         .then_some(value)
@@ -375,66 +335,5 @@ fn part_of(file: &TextPartFile) -> Result<TextPart, LoadError> {
             size: file.size.map(finite).transpose()?,
             color: file.color.map(color_of),
         },
-    })
-}
-
-pub(crate) fn motion_file(motion: &TextMotion) -> TextMotionFile {
-    let movement = |part: TextMove| TextMoveFile {
-        x: part.pose.x,
-        y: part.pose.y,
-        scale: part.pose.scale,
-        rotation: part.pose.rotation,
-        blur: part.pose.blur,
-        opacity: part.pose.opacity,
-        unit: part.unit.into(),
-        order: part.order.into(),
-        duration_ticks: part.duration.ticks(),
-        overlap: part.overlap,
-        easing: easing_file(part.easing),
-    };
-    TextMotionFile {
-        entrance: motion.entrance.map(movement),
-        exit: motion.exit.map(movement),
-        cycle: motion.cycle.map(|cycle| TextCycleFile {
-            kind: cycle.kind.into(),
-            unit: cycle.unit.into(),
-            strength: cycle.strength,
-            period_ticks: cycle.period.ticks(),
-        }),
-    }
-}
-
-pub(crate) fn motion_of(file: &TextMotionFile) -> Result<TextMotion, LoadError> {
-    // Отрицательная длительность пустила бы время назад.
-    let length = |ticks: i64| Time::from_ticks(ticks.max(0));
-    let movement = |part: TextMoveFile| {
-        Ok(TextMove {
-            pose: TextPose {
-                x: finite(part.x)?,
-                y: finite(part.y)?,
-                scale: finite(part.scale)?,
-                rotation: finite(part.rotation)?,
-                blur: finite(part.blur)?,
-                opacity: finite(part.opacity)?,
-            },
-            unit: part.unit.into(),
-            order: part.order.into(),
-            duration: length(part.duration_ticks),
-            overlap: finite(part.overlap)?,
-            easing: easing_of(part.easing)?,
-        })
-    };
-    let cycle = |cycle: TextCycleFile| {
-        Ok(TextCycle {
-            kind: cycle.kind.into(),
-            unit: cycle.unit.into(),
-            strength: finite(cycle.strength)?,
-            period: length(cycle.period_ticks),
-        })
-    };
-    Ok(TextMotion {
-        entrance: file.entrance.map(movement).transpose()?,
-        exit: file.exit.map(movement).transpose()?,
-        cycle: file.cycle.map(cycle).transpose()?,
     })
 }

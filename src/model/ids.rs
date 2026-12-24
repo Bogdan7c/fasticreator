@@ -53,6 +53,10 @@ document_id!(ShareId, "правка, общая для нескольких кл
 document_id!(MaskId, "маска клипа или эффекта");
 // Объявляем identifier перехода на границе двух клипов.
 document_id!(TransitionId, "переход на границе клипов");
+document_id!(
+    MotionId,
+    "движение клипа: появление, уход или то, что идёт всё время"
+);
 document_id!(CompoundId, "составной клип: монтаж внутри монтажа");
 document_id!(ObjectId, "предмет, отслеженный в файле");
 
@@ -77,6 +81,7 @@ pub enum IdKind {
     Mask,
     // Идентификатор перехода между конкретными клипами.
     Transition,
+    Motion,
     Compound,
     TrackedObject,
 }
@@ -150,6 +155,10 @@ impl IdAllocator {
 
     pub fn mask(&mut self) -> MaskId {
         MaskId::from_value(self.take())
+    }
+
+    pub fn motion(&mut self) -> MotionId {
+        MotionId::from_value(self.take())
     }
 
     // Выдаём идентификатор перехода.

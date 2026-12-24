@@ -288,6 +288,7 @@ pub(crate) fn project_with_asset_path(
                     speed: Speed::NORMAL.into(),
                     speed_rendering: Default::default(),
                     motion: Default::default(),
+                    motions: Default::default(),
                     enabled: true,
                     fades: Default::default(),
                     voice_care: Default::default(),

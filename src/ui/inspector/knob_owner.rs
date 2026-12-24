@@ -1,4 +1,4 @@
-//! Чьи ручки показывает панель: эффекта на клипе или перехода на склейке.
+//! Чьи ручки показывает панель: эффекта на клипе, перехода на склейке или на краю клипа.
 //!
 //! Строкам ручек, меню и наборам настроек всё равно, где стоит эффект; разницу знает только этот
 //! модуль. У перехода нет ключей: как он идёт, решает его ручка `pace`. Предложенного эффекта на
@@ -12,7 +12,9 @@ use crate::{
     },
     model::{
         creative::{EffectInstance, EffectKind, EffectPlacement, Transition},
-        project::Clip,
+        ids::ClipId,
+        motion::{Motion, MotionKind},
+        project::{Clip, MotionEdit},
     },
     state::effect_note::EffectSubject,
 };
@@ -28,6 +30,12 @@ pub(super) enum KnobOwner<'a> {
         instance: &'a EffectInstance,
     },
     Cut(&'a Transition),
+    /// Переход из каталога, с которым клип приходит или уходит.
+    Edge {
+        clip: ClipId,
+        motion: &'a Motion,
+        effect: &'a EffectKind,
+    },
     Offered {
         clips: &'a EditedClips<'a>,
         kind: &'a EffectKind,
@@ -39,6 +47,7 @@ impl<'a> KnobOwner<'a> {
         match self {
             Self::Clip { instance, .. } => instance.kind(),
             Self::Cut(transition) => transition.kind(),
+            Self::Edge { effect, .. } => effect,
             Self::Offered { kind, .. } => kind,
         }
     }
@@ -48,6 +57,7 @@ impl<'a> KnobOwner<'a> {
         match self {
             Self::Clip { instance, .. } => Some(EffectSubject::Placed(instance.id())),
             Self::Cut(transition) => Some(EffectSubject::Joining(transition.id())),
+            Self::Edge { motion, .. } => Some(EffectSubject::OnEdge(motion.id())),
             Self::Offered { .. } => None,
         }
     }
@@ -61,6 +71,7 @@ impl<'a> KnobOwner<'a> {
                 instance,
             } => instance.shown_knobs(clip.local_time(selection.playhead())),
             Self::Cut(transition) => transition.kind().shown_knobs(),
+            Self::Edge { effect, .. } => effect.shown_knobs(),
             Self::Offered { kind, .. } => kind.shown_knobs(),
         }
     }
@@ -74,6 +85,7 @@ impl<'a> KnobOwner<'a> {
                 instance,
             } => instance.value_at(key, clip.local_time(selection.playhead())),
             Self::Cut(transition) => transition.kind().settings()?.value(key).cloned(),
+            Self::Edge { effect, .. } => effect.settings()?.value(key).cloned(),
             Self::Offered { kind, .. } => kind.settings()?.value(key).cloned(),
         }
     }
@@ -98,6 +110,7 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => {
                 Self::change(transition, transition.kind().with_value(key, &value)?)
             }
+            Self::Edge { effect, .. } => self.change_edge(effect.with_value(key, &value)?),
             Self::Offered { clips, kind } => {
                 Self::accept(clips, kind, kind.with_value(key, &value)?)
             }
@@ -118,6 +131,7 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => {
                 Self::change(transition, transition.kind().with_values(values))
             }
+            Self::Edge { effect, .. } => self.change_edge(effect.with_values(values)),
             Self::Offered { clips, kind } => Self::accept(clips, kind, kind.with_values(values)),
         }
     }
@@ -131,6 +145,7 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => {
                 Self::change(transition, transition.kind().with_factory_values())
             }
+            Self::Edge { effect, .. } => self.change_edge(effect.with_factory_values()),
             // Предложенный эффект и так стоит как с завода.
             Self::Offered { .. } => None,
         }
@@ -145,6 +160,7 @@ impl<'a> KnobOwner<'a> {
                 code: Arc::clone(code),
             }),
             Self::Cut(transition) => Self::change(transition, transition.kind().with_code(code)?),
+            Self::Edge { effect, .. } => self.change_edge(effect.with_code(code)?),
             Self::Offered { .. } => None,
         }
     }
@@ -157,6 +173,28 @@ impl<'a> KnobOwner<'a> {
         edited: EffectKind,
     ) -> Option<EditorCommand> {
         (edited != *offered).then(|| clips.add(edited, EffectPlacement::First))
+    }
+
+    /// Тот же переход на краю с другими ручками.
+    fn change_edge(self, changed: EffectKind) -> Option<EditorCommand> {
+        let Self::Edge {
+            clip,
+            motion,
+            effect,
+        } = self
+        else {
+            return None;
+        };
+        let mut kind = motion.kind().clone();
+        if changed == *effect {
+            return None;
+        }
+        if let MotionKind::Join { effect, .. } = &mut kind {
+            *effect = changed;
+        }
+        let motion = motion.id();
+        let edit = MotionEdit::Change { motion, kind };
+        Some(EditorCommand::EditClipMotion { clip, edit })
     }
 
     fn change(transition: &Transition, kind: EffectKind) -> Option<EditorCommand> {

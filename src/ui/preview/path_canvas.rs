@@ -13,7 +13,6 @@ use crate::{
         mask::MaskVector,
         project::{Clip, ClipSights, PathEdit, Project},
         time::Time,
-        tracking::Carry,
     },
     state::{
         UiState,
@@ -52,17 +51,15 @@ pub(super) struct Stage<'a> {
 }
 
 impl Stage<'_> {
-    fn carry(&self) -> Option<Carry> {
-        self.clip.carry_at(self.at, self.sights)
-    }
-
     /// Где на экране точка вращения клипа, когда его место — `place`. Клип, который едет за
     /// предметом, показан там, где предмет сейчас.
     fn screen_of(&self, place: MaskVector) -> Pos2 {
         let mut style = self.clip.evaluated_style_at(self.at);
         (style.pos_x, style.pos_y) = (place.x, place.y);
-        let shown = self.carry().map(|carry| carry.show_style(&style));
-        let on_frame = shown.unwrap_or(style).pivot_place();
+        let on_frame = self
+            .clip
+            .show_knobs(style, self.at, self.sights)
+            .pivot_place();
         self.viewport.project_to_viewport(ProjectPoint {
             x: on_frame.x,
             y: on_frame.y,
@@ -74,8 +71,7 @@ impl Stage<'_> {
         let ProjectPoint { x, y } = self.viewport.viewport_to_project(pointer);
         let mut shown = self.clip.shown_style_at(self.at, self.sights);
         shown.put_pivot(MaskVector::new(x, y));
-        let own = self.carry().map(|carry| carry.knobs_for_style(&shown));
-        let own = own.unwrap_or(shown);
+        let own = self.clip.knobs_for_shown(&shown, self.at, self.sights);
         MaskVector::new(own.pos_x, own.pos_y)
     }
 

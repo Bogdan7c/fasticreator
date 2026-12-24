@@ -196,6 +196,7 @@ impl Project {
             effects: Default::default(),
             masks: Default::default(),
             fades: Default::default(),
+            motions: Default::default(),
             link: None,
             ..present
         };

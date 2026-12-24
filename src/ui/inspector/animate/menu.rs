@@ -1,0 +1,249 @@
+//! Меню под «+»: плитки готовых движений. Пока мышь стоит на плитке, движение играет на ней и на
+//! самом клипе в просмотре; воспроизведение при этом не включается, и звука нет.
+use super::{MotionRows, audition, tile_art};
+use crate::{
+    editor::EditorCommand,
+    library::DEFAULT_TRANSITION_DURATION,
+    model::{
+        creative::EffectKind,
+        ids::ClipId,
+        motion::{
+            Cycle, CycleKind, Edge, MotionKind, MotionPlace, MovePreset, Subject, TravelPreset,
+        },
+        project::{Clip, MotionEdit},
+        time::Time,
+    },
+    state::effect_tile::TileKey,
+    theme::shape::CONTROL_RADIUS,
+    ui::{inspector::live_preview::LivePreview, left_library::paint_effect},
+    widgets::segmented::segmented,
+};
+use effect_catalog::Effect;
+use egui::{
+    Align2, FontId, Id, Popup, PopupCloseBehavior, Pos2, Rect, Response, ScrollArea, Sense, Stroke,
+    StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
+};
+use std::sync::Arc;
+
+const COLUMNS: usize = 3;
+const TILE: Vec2 = Vec2::new(94.0, 53.0);
+const LABEL_HEIGHT: f32 = 16.0;
+const GAP: f32 = 8.0;
+/// Место под полосу прокрутки: на плитки она не заходит.
+const BAR: f32 = 10.0;
+/// Выше меню не растёт: дальше оно прокручивается.
+const MOST_HEIGHT: f32 = 420.0;
+
+/// Движение на плитке. У титра и у картинки ручки разные, поэтому каждому клипу его собирают
+/// отдельно.
+#[derive(Clone)]
+enum Offer {
+    Move(Edge, MovePreset),
+    Cycle(CycleKind),
+    Travel(TravelPreset),
+    Join(Edge, Arc<Effect>),
+}
+
+impl Offer {
+    fn label(&self) -> &str {
+        match self {
+            Self::Move(_, preset) => preset.label(),
+            Self::Cycle(kind) => kind.label(),
+            Self::Travel(preset) => preset.label(),
+            Self::Join(_, effect) => effect.name(),
+        }
+    }
+
+    fn kind(&self, subject: Subject, usual: Option<Time>) -> MotionKind {
+        let kind = match self {
+            Self::Move(edge, preset) => MotionKind::Move {
+                edge: *edge,
+                movement: preset.movement(subject),
+            },
+            Self::Cycle(kind) => MotionKind::Cycle(Cycle::new(*kind, subject)),
+            Self::Travel(preset) => MotionKind::Travel(preset.travel(subject)),
+            Self::Join(edge, effect) => MotionKind::Join {
+                edge: *edge,
+                duration: DEFAULT_TRANSITION_DURATION,
+                effect: EffectKind::from(effect),
+            },
+        };
+        match usual {
+            Some(length) => kind.with_length(length),
+            None => kind,
+        }
+    }
+}
+
+pub(super) fn show(button: &Response, rows: &mut MotionRows<'_, '_>, subject: Subject) {
+    let id = Id::new("animate-menu-place");
+    Popup::menu(button)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|menu| {
+            menu.set_width(TILE.x * COLUMNS as f32 + GAP * (COLUMNS as f32 - 1.0) + BAR);
+            let mut place = menu
+                .data(|kept| kept.get_temp(id))
+                .unwrap_or(MotionPlace::In);
+            if subject != Subject::Layer {
+                let places = MotionPlace::ALL.map(|place| (place, place.label()));
+                segmented(menu, &places, &mut place, rows.config);
+            } else if place == MotionPlace::During {
+                place = MotionPlace::In;
+            }
+            menu.data_mut(|kept| kept.insert_temp(id, place));
+            menu.add_space(4.0);
+            ScrollArea::vertical()
+                .max_height(MOST_HEIGHT)
+                // Меню помнит высоту прошлой вкладки: без этого после короткой длинная не раскрылась бы.
+                .min_scrolled_height(MOST_HEIGHT)
+                .show(menu, |list| offers(list, rows, subject, place));
+        });
+}
+
+fn offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, place: MotionPlace) {
+    let ready: Vec<Offer> = match place.edge() {
+        Some(edge) => MovePreset::for_subject(subject)
+            .map(|preset| Offer::Move(edge, preset))
+            .collect(),
+        None => {
+            let travels = TravelPreset::ALL.map(Offer::Travel);
+            let cycles = CycleKind::ALL.map(Offer::Cycle);
+            travels.into_iter().chain(cycles).collect()
+        }
+    };
+    grid(ui, rows, subject, &ready);
+    let Some(edge) = place.edge().filter(|_| subject != Subject::Layer) else {
+        return;
+    };
+    let joins = rows.panel.tools.library.transitions();
+    let joins: Vec<Offer> = joins
+        .map(|effect| Offer::Join(edge, Arc::clone(effect)))
+        .collect();
+    if joins.is_empty() {
+        return;
+    }
+    rows.edits.shows_effect_tiles = true;
+    ui.add_space(4.0);
+    ui.colored_label(rows.config.theme.text_secondary, "Transitions");
+    grid(ui, rows, subject, &joins);
+}
+
+fn grid(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, offers: &[Offer]) {
+    ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+    for line in offers.chunks(COLUMNS) {
+        ui.horizontal(|ui| {
+            for offer in line {
+                tile(ui, rows, subject, offer);
+            }
+        });
+    }
+}
+
+fn tile(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, offer: &Offer) {
+    let size = TILE + Vec2::new(0.0, LABEL_HEIGHT);
+    let (place, response) = ui.allocate_exact_size(size, Sense::click());
+    // Slide есть и среди движений, и среди переходов: на слух их различает первое слово.
+    let name = match offer {
+        Offer::Join(..) => format!("Transition: {}", offer.label()),
+        _ => format!("Animate: {}", offer.label()),
+    };
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+    if !ui.is_rect_visible(place) {
+        return;
+    }
+    let usual = rows.panel.usual_length;
+    let kind = offer.kind(subject, usual);
+    let playing = response.hovered().then(|| watched_for(ui, response.id));
+    let art = Rect::from_min_size(place.min, TILE);
+    let theme = &rows.config.theme;
+    let painter = ui.painter().with_clip_rect(art.intersect(ui.clip_rect()));
+    match offer {
+        Offer::Join(_, effect) => {
+            let drawn = rows.panel.tiles.get(&TileKey::Effect(effect.fingerprint()));
+            paint_effect(&painter, art, drawn, rows.config);
+        }
+        _ => tile_art::paint(&painter, art, (&kind, subject), playing, rows.config),
+    }
+    let edge = if playing.is_some() || response.has_focus() {
+        theme.focus_ring
+    } else {
+        theme.field_border
+    };
+    let stroke = Stroke::new(1.0, edge);
+    ui.painter()
+        .rect_stroke(art, CONTROL_RADIUS, stroke, StrokeKind::Inside);
+    ui.painter().text(
+        Pos2::new(art.center().x, art.bottom() + LABEL_HEIGHT / 2.0),
+        Align2::CENTER_CENTER,
+        offer.label(),
+        FontId::proportional(10.0),
+        theme.text_secondary,
+    );
+    if response.clicked() {
+        add(ui, rows, offer, usual);
+        ui.close();
+        return;
+    }
+    if let Some(seconds) = playing {
+        rows.edits.preview = Some(preview(rows, offer, usual, seconds));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Сколько секунд мышь стоит на этой плитке.
+fn watched_for(ui: &Ui, tile: Id) -> f64 {
+    let id = Id::new("animate-watched-tile");
+    let now = ui.input(|input| input.time);
+    let known = ui.data(|kept| kept.get_temp::<(Id, f64)>(id));
+    let since = known.filter(|(known, _)| *known == tile);
+    let (_, since) = since.unwrap_or((tile, now));
+    ui.data_mut(|kept| kept.insert_temp(id, (tile, since)));
+    now - since
+}
+
+/// Ставит движение на каждый клип и открывает его ручки.
+fn add(ui: &Ui, rows: &mut MotionRows<'_, '_>, offer: &Offer, usual: Option<Time>) {
+    let commands = rows.selection.clips().filter_map(|clip| {
+        let kind = offer.kind(clip.motion_subject()?, usual);
+        Some(EditorCommand::EditClipMotion {
+            clip: clip.id(),
+            edit: MotionEdit::Add(kind),
+        })
+    });
+    let commands = commands.collect();
+    rows.edits.commands.push(EditorCommand::Group(commands));
+    let known = rows.common().map(|motions| {
+        let all = motions.as_slice().iter();
+        // Новый переход встаёт на место прежнего у того же края, и список не растёт.
+        let replaced = |kind: &MotionKind| match (offer, kind) {
+            (Offer::Join(edge, _), MotionKind::Join { edge: own, .. }) => edge == own,
+            _ => false,
+        };
+        all.filter(|motion| !replaced(motion.kind())).count()
+    });
+    super::open(ui, known);
+    // Плеер стоит мимо клипа, и под мышью движения не было видно: оно проигрывается сразу.
+    let clip = rows.selection.single_clip();
+    if let Some(clip) = clip.filter(|clip| !clip.timeline().contains(rows.selection.playhead()))
+        && let Some(subject) = clip.motion_subject()
+    {
+        rows.edits.play = Some(audition::sample_of(&offer.kind(subject, usual), clip));
+    }
+}
+
+/// Показ движения на самих клипах. Прочие движения на это время сняты: видно одно новое.
+fn preview(
+    rows: &MotionRows<'_, '_>,
+    offer: &Offer,
+    usual: Option<Time>,
+    seconds: f64,
+) -> LivePreview {
+    let part = |clip: &Clip| -> Option<(ClipId, MotionKind, Time)> {
+        let kind = offer.kind(clip.motion_subject()?, usual);
+        let moment = audition::moment(&kind, seconds, clip.duration());
+        let now = clip.local_time(rows.selection.playhead());
+        let ahead = Time::from_ticks(moment.ticks() - now.ticks());
+        Some((clip.id(), kind, ahead))
+    };
+    LivePreview::Motion(rows.selection.clips().filter_map(part).collect())
+}

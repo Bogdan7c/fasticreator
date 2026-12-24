@@ -1,9 +1,10 @@
 //! Титр в составе монтажа: правки, разрез, перенос вида на другой клип.
-use super::super::{ClipSpec, LinkPolicy, TrackKind, TrackState};
+use super::super::{ClipSpec, LinkPolicy, MotionEdit, TrackKind, TrackState};
 use super::*;
 use crate::model::{
     keyframe::KeyframeParameter,
-    text::{MovePreset, TextColor, TextInk, TextLayer, TextMotion, TextParameter},
+    motion::{Edge, MotionKind, MotionPlace, MovePreset, Subject},
+    text::{TextColor, TextInk, TextLayer, TextParameter},
     time::{Time, TimeRange},
 };
 
@@ -35,14 +36,13 @@ fn animate(project: &mut Project, clip: ClipId) {
             .set_clip_keyframe(clip, size, seconds(at), value)
             .unwrap();
     }
-    let motion = TextMotion {
-        entrance: Some(MovePreset::Rise.movement()),
-        exit: Some(MovePreset::Fade.movement()),
-        cycle: None,
-    };
-    project
-        .edit_clip_text(clip, TextEdit::Motion(Box::new(motion)))
-        .unwrap();
+    for (edge, preset) in [(Edge::In, MovePreset::Rise), (Edge::Out, MovePreset::Fade)] {
+        let movement = preset.movement(Subject::Letters);
+        let kind = MotionKind::Move { edge, movement };
+        project
+            .edit_clip_motion(clip, MotionEdit::Add(kind))
+            .unwrap();
+    }
 }
 
 fn look(project: &Project, clip: ClipId) -> &crate::model::text::TextPresentation {
@@ -57,12 +57,16 @@ fn a_split_title_does_not_jump_or_appear_twice() {
     let right = project
         .split_clips(&[clip], seconds(4.0), LinkPolicy::PreserveLinks)
         .unwrap()[0];
+    let places = |clip| {
+        let motions = project.clip(clip).unwrap().motions().as_slice().iter();
+        motions.map(|motion| motion.place()).collect::<Vec<_>>()
+    };
+    assert_eq!(places(clip), [MotionPlace::In]);
+    assert_eq!(places(right), [MotionPlace::Out]);
     let (left, right) = (look(&project, clip), look(&project, right));
     assert_eq!(left.style_at(seconds(4.0)).format.size, 80.0);
     assert_eq!(right.style_at(Time::ZERO).format.size, 80.0);
     assert_eq!(right.style_at(seconds(4.0)).format.size, 120.0);
-    assert!(left.motion().entrance.is_some() && left.motion().exit.is_none());
-    assert!(right.motion().entrance.is_none() && right.motion().exit.is_some());
 }
 
 #[test]
@@ -90,6 +94,8 @@ fn a_pasted_look_leaves_the_text_and_its_own_words_alone() {
     let pasted = look(&project, target);
     assert!(pasted.style().look.is_on(TextLayer::Outline));
     assert_eq!(pasted.parts().as_slice()[0].range, 0..2);
+    let motions = |clip| project.clip(clip).unwrap().motions();
+    assert!(motions(target).same_as(motions(sample)));
     // Клип короче образца: лишние ключи отрезаны, картинка внутри та же.
     assert_eq!(pasted.style_at(seconds(2.0)).format.size, 60.0);
     clip.validate_animation().unwrap();

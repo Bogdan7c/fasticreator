@@ -279,7 +279,11 @@ impl Project {
             .flat_map(|(_, montage)| {
                 let instances = montage.clips().flat_map(|clip| clip.effects().instances());
                 let joined = montage.transitions().iter().map(Transition::kind);
-                instances.map(EffectInstance::kind).chain(joined)
+                let edges = montage.clips().flat_map(|clip| clip.motions().effects());
+                instances
+                    .map(EffectInstance::kind)
+                    .chain(joined)
+                    .chain(edges)
             })
             .chain(self.source_corrections().map(EffectInstance::kind))
     }

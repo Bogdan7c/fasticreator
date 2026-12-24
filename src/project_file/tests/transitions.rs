@@ -1,6 +1,6 @@
 //! Переходы в файле: ручки, копия своего перехода и то, чего программа не знает.
 use crate::model::{
-    creative::{EffectKind, Joint},
+    creative::EffectKind,
     media::{MediaKind, MediaSourceSpec, MediaStreams},
     project::{ClipSpec, Project, Speed, TrackKind},
     time::{Time, TimeRange},
@@ -103,36 +103,20 @@ fn an_effect_in_the_wrong_place_is_kept_but_not_used() {
     }
 }
 
+/// Файл правят и руками: два перехода на одной склейке или длиннее клипа — такого не бывает.
 #[test]
-fn an_entrance_and_an_exit_travel_with_the_project() {
-    let mut project = joined_by(transition("wipe"));
-    let clips = project.tracks()[0].clips();
-    let (entrance, exit) = (Joint::Entrance(clips[0].id()), Joint::Exit(clips[1].id()));
-    for joint in [entrance, exit] {
-        project
-            .add_transition(joint, seconds(0.5), transition("slide"))
-            .unwrap();
-    }
-    let mut file = file_of(&project);
-    let opened = reopen(&file);
-    assert_eq!(opened.transitions(), project.transitions());
-    let saved = &file["project"]["transitions"][1];
-    assert!(saved.get("outgoing").is_none() && saved["incoming"].is_u64());
-
-    // Ни одного клипа, два перехода на одном месте, длиннее половины клипа — такого не бывает.
+fn a_crowded_or_an_overlong_cut_is_refused() {
+    let project = joined_by(transition("wipe"));
+    let whole = file_of(&project);
     let refused = |file: &Value| decode(&serde_json::to_vec(file).unwrap()).is_err();
-    let whole = file.clone();
-    let transitions = |file: &mut Value| file["project"]["transitions"].take();
-    let mut placeless = transitions(&mut file);
-    placeless[1].as_object_mut().unwrap().remove("incoming");
-    file["project"]["transitions"] = placeless;
-    assert!(refused(&file));
+    assert!(!refused(&whole));
     let mut twice = whole.clone();
-    twice["project"]["transitions"][2]["outgoing"] = Value::Null;
-    twice["project"]["transitions"][2]["incoming"] =
-        whole["project"]["transitions"][1]["incoming"].clone();
+    let transitions = twice["project"]["transitions"].as_array_mut().unwrap();
+    let mut second = transitions[0].clone();
+    second["id"] = json!(9_000);
+    transitions.push(second);
     assert!(refused(&twice));
     let mut long = whole;
-    long["project"]["transitions"][1]["duration_ticks"] = json!(seconds(2.0).ticks());
+    long["project"]["transitions"][0]["duration_ticks"] = json!(seconds(900.0).ticks());
     assert!(refused(&long));
 }

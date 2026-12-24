@@ -30,6 +30,7 @@ use super::error::WriteError;
 use super::keyframes::{LegacyKeyframesFile, path_file, style_animation_file};
 use super::luts::lut_files;
 use super::masks::masks_file;
+use super::motions::motions_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FrameRateFile,
@@ -287,6 +288,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
             in_ticks: clip.fades().fade_in().ticks(),
             out_ticks: clip.fades().fade_out().ticks(),
         },
+        motions: motions_file(clip.motions()),
         // Свойства клипа из инспектора.
         style: style_file(clip.style()),
         // Дорожки пишутся отдельно от постоянного style и сохраняют точные тики.
@@ -502,6 +504,7 @@ mod tests {
                         speed: Speed::from_multiplier(1.25).unwrap().into(),
                         speed_rendering: Default::default(),
                         motion: Default::default(),
+                        motions: Default::default(),
                         enabled: true,
                         fades: Default::default(),
                         voice_care: Default::default(),

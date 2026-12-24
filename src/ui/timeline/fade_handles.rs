@@ -1,9 +1,13 @@
-//! Ручки плавного появления и исчезновения на верхних углах клипа.
+//! Ручки на верхних углах клипа: сколько он появляется и уходит.
+//!
+//! У звука это нарастание и затухание, у картинки — самое долгое движение края. Пустой край картинки
+//! ручка наполняет движением Fade.
 
 use super::TimelineAction;
 use super::clips::ClipsContext;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::model::project::{Clip, ClipFades};
+use crate::model::motion::Edge;
+use crate::model::project::{Clip, ClipFades, MotionEdit};
 use crate::model::time::Time;
 use egui::{CursorIcon, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType};
 
@@ -27,6 +31,47 @@ enum Side {
 struct Grab {
     fades: ClipFades,
     pressed_at: Time,
+}
+
+/// Сколько клип появляется и уходит.
+fn lengths_of(clip: &Clip) -> ClipFades {
+    if clip.motion_subject().is_none() {
+        return clip.fades();
+    }
+    ClipFades::new(clip.edge_motion(Edge::In), clip.edge_motion(Edge::Out))
+}
+
+/// Правка, после которой край клипа занимает столько, сколько показала рука.
+fn command_for(clip: &Clip, side: Side, lengths: ClipFades) -> EditorCommand {
+    let id = clip.id();
+    let subject = clip.motion_subject();
+    if subject.is_none() {
+        return EditorCommand::SetClipFades {
+            clip: id,
+            fades: lengths,
+        };
+    }
+    let (edge, length) = match side {
+        Side::In => (Edge::In, lengths.fade_in()),
+        Side::Out => (Edge::Out, lengths.fade_out()),
+    };
+    EditorCommand::EditClipMotion {
+        clip: id,
+        edit: MotionEdit::Stretch { edge, length },
+    }
+}
+
+/// Как называется то, что ручка тянет.
+fn name_of(clip: &Clip, side: Side) -> String {
+    let (edge, way) = match side {
+        Side::In => (Edge::In, "in"),
+        Side::Out => (Edge::Out, "out"),
+    };
+    let subject = clip.motion_subject();
+    let motion = clip.motions().longest_at(edge);
+    let own = subject.zip(motion);
+    let own = own.map_or("Fade", |(subject, motion)| motion.kind().label(subject));
+    format!("{own} {way}")
 }
 
 /// Показывает ручки у клипа под указателем и принимает их движение.
@@ -63,7 +108,7 @@ pub(super) fn show(
 
 fn handle_center(ctx: &ClipsContext<'_>, clip: &Clip, chip: Rect, side: Side) -> Pos2 {
     let ends = |at: i64| ctx.frame.screen_x(ctx.view, Time::from_ticks(at));
-    let fades = clip.fades();
+    let fades = lengths_of(clip);
     let x = match side {
         Side::In => {
             ends(clip.start().ticks() + fades.fade_in().ticks()).max(chip.left() + EDGE_INSET)
@@ -96,7 +141,7 @@ fn show_handle(
         && let Some(origin) = ui.input(|input| input.pointer.press_origin())
     {
         let grab = Grab {
-            fades: clip.fades(),
+            fades: lengths_of(clip),
             pressed_at: ctx.frame.time_at_screen_x(ctx.view, origin.x),
         };
         ui.data_mut(|memory| memory.insert_temp(id, grab));
@@ -105,16 +150,13 @@ fn show_handle(
     let grab = ui.data(|memory| memory.get_temp::<Grab>(id));
     if let (Some(grab), Some(pointer), true) = (grab, pointer, response.dragged()) {
         let fades = dragged_fades(ctx, clip, side, grab, pointer);
-        if fades != clip.fades() {
+        if fades != lengths_of(clip) {
             let frame = if fades == grab.fades {
                 // У подрезанного клипа хранится нарастание длиннее видимого. Вернувшаяся ручка
                 // не должна его укоротить, поэтому правки просто нет.
                 EditorAction::PreviewNothing
             } else {
-                EditorAction::Preview(EditorCommand::SetClipFades {
-                    clip: clip.id(),
-                    fades,
-                })
+                EditorAction::Preview(command_for(clip, side, fades))
             };
             actions.push(frame.into());
         }
@@ -134,11 +176,12 @@ fn show_handle(
     };
     let painter = ui.painter().with_clip_rect(ctx.frame.clips());
     painter.circle(center, RADIUS, fill, Stroke::new(1.0, theme.window_bg));
-    let (label, length) = match side {
-        Side::In => ("Fade in", clip.fades().fade_in()),
-        Side::Out => ("Fade out", clip.fades().fade_out()),
+    let label = name_of(clip, side);
+    let length = match side {
+        Side::In => lengths_of(clip).fade_in(),
+        Side::Out => lengths_of(clip).fade_out(),
     };
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
     response.on_hover_text(format!("{label}: {:.2} s", length.as_secs_f64()));
 }
 

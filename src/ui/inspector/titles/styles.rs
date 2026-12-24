@@ -123,7 +123,7 @@ fn tile(
     );
     match availability.reason() {
         Some(reason) => response.on_disabled_hover_text(reason),
-        None if template.motion.is_still() => response,
+        None if template.motions.is_empty() => response,
         None => response.on_hover_text("With animation"),
     }
 }

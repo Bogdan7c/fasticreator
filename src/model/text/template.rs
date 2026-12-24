@@ -2,9 +2,10 @@
 //!
 //! Размер букв и выравнивание остаются за титром: это часть компоновки кадра, а не стиля.
 use super::{
-    MovePreset, PlateShape, SpokenShape, TextColor, TextFont, TextLayer, TextLook, TextMotion,
-    TextParameter, TextPresentation, TextStyle, TextUnit,
+    PlateShape, SpokenShape, TextColor, TextFont, TextLayer, TextLook, TextParameter,
+    TextPresentation, TextStyle,
 };
+use crate::model::motion::{Edge, MotionKind, MovePreset, Subject};
 use crate::model::time::Time;
 
 /// Именованный вид. Готовые приходят с редактором, остальные сохраняет пользователь.
@@ -12,17 +13,22 @@ use crate::model::time::Time;
 pub struct TextTemplate {
     pub name: String,
     pub style: TextStyle,
-    /// Пустая анимация не снимает ту, что уже есть у титра.
-    pub motion: TextMotion,
+    /// Движения вида. Пустой список не снимает те, что уже есть у титра.
+    pub motions: Vec<MotionKind>,
 }
 
 impl TextTemplate {
     /// Вид титра в момент `local` его шкалы.
-    pub fn of(name: String, title: &TextPresentation, local: Time) -> Self {
+    pub fn of(
+        name: String,
+        title: &TextPresentation,
+        motions: Vec<MotionKind>,
+        local: Time,
+    ) -> Self {
         Self {
             name,
             style: title.style_at(local),
-            motion: *title.motion(),
+            motions,
         }
     }
 }
@@ -38,9 +44,6 @@ impl TextPresentation {
         self.style.format.alignment = alignment;
         self.keyframes
             .retain(|parameter| parameter == TextParameter::Size);
-        if !template.motion.is_still() {
-            self.motion = template.motion;
-        }
     }
 }
 
@@ -157,16 +160,13 @@ fn template(
     TextTemplate {
         name: name.to_owned(),
         style,
-        motion: movement.map_or_else(TextMotion::default, |preset| {
-            let entrance = preset.movement();
+        motions: movement.map_or_else(Vec::new, |preset| {
+            let of = |edge, preset: MovePreset| MotionKind::Move {
+                edge,
+                movement: preset.movement(Subject::Letters),
+            };
             // Печатная машинка уходит целиком: стирать по букве никто не просит.
-            let mut exit = MovePreset::Fade.movement();
-            exit.unit = TextUnit::Whole;
-            TextMotion {
-                entrance: Some(entrance),
-                exit: Some(exit),
-                cycle: None,
-            }
+            vec![of(Edge::In, preset), of(Edge::Out, MovePreset::Fade)]
         }),
     }
 }
@@ -179,7 +179,7 @@ pub(crate) fn whole_style(style: TextStyle) -> [super::TextEdit; 3] {
     let template = TextTemplate {
         name: String::new(),
         style,
-        motion: TextMotion::default(),
+        motions: Vec::new(),
     };
     [
         TextEdit::Dress(Box::new(template)),
@@ -214,24 +214,12 @@ mod tests {
     }
 
     #[test]
-    fn a_still_style_does_not_remove_the_animation() {
-        let mut title = TextPresentation::title();
-        let templates = ready_templates();
-        let named = |name: &str| templates.iter().find(|item| item.name == name).unwrap();
-        title.wear(named("Headline"));
-        let motion = *title.motion();
-        assert!(!motion.is_still());
-        title.wear(named("Bold"));
-        assert_eq!(*title.motion(), motion);
-    }
-
-    #[test]
     fn ready_styles_have_different_names_and_looks() {
         let templates = ready_templates();
         for (index, one) in templates.iter().enumerate() {
             for other in &templates[index + 1..] {
                 assert_ne!(one.name, other.name);
-                assert!(one.style != other.style || one.motion != other.motion);
+                assert!(one.style != other.style || one.motions != other.motions);
             }
         }
     }

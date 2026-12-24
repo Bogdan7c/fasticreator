@@ -22,6 +22,7 @@ use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation, WordTi
 // Импортируем типизированные keyframe-дорожки и их причины отказа.
 use crate::model::keyframe::{ClipKeyframes, KeyframeError};
 use crate::model::mask::MaskStack;
+use crate::model::motion::{ClipMotions, Motion, MotionKind};
 // Импортируем причину отказа модели: производные величины клипа тоже проверяются.
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
@@ -58,6 +59,7 @@ mod source_color;
 mod source_edits;
 pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
+mod animate;
 mod fine_trim;
 mod first_clip;
 mod keyframes;
@@ -106,6 +108,7 @@ mod tests;
 
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
 pub use adjustment::stream_of;
+pub use animate::MotionEdit;
 pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::{
     Compound, CompoundOpError, FoldedPicture, LostOnUnfold, MontageView, SequenceId,
@@ -196,6 +199,14 @@ impl EditOutcome {
             Self::Changed
         } else {
             Self::Unchanged
+        }
+    }
+
+    /// Изменилось ли хоть что-то из двух правок.
+    pub(super) const fn or(self, other: Self) -> Self {
+        match self {
+            Self::Changed => Self::Changed,
+            Self::Unchanged => other,
         }
     }
 }
@@ -318,6 +329,8 @@ pub struct ClipSpec {
     source_start: Time,
     // Постоянная положительная скорость.
     speed: Speed,
+    /// Движения нового клипа.
+    motions: Vec<MotionKind>,
 }
 
 // Реализация описаний для двух видов содержимого.
@@ -401,6 +414,7 @@ impl ClipSpec {
             source_start,
             // Постоянная скорость клипа.
             speed,
+            motions: Vec::new(),
         }
     }
 
@@ -432,6 +446,7 @@ impl ClipSpec {
             source_start: Time::ZERO,
             // Текст идёт с обычной скоростью.
             speed: Speed::NORMAL,
+            motions: Vec::new(),
         }
     }
 
@@ -476,6 +491,7 @@ impl ClipSpec {
         if let Some(text) = &mut self.text_presentation {
             text.wear(template);
         }
+        self.motions = template.motions.clone();
         self
     }
 
@@ -496,6 +512,7 @@ impl ClipSpec {
             timeline,
             source_start: Time::ZERO,
             speed: Speed::NORMAL,
+            motions: Vec::new(),
         }
     }
 }
@@ -528,6 +545,8 @@ pub struct Clip {
     enabled: bool,
     /// Плавное появление и исчезновение.
     fades: ClipFades,
+    /// Движения картинки без ключей.
+    motions: ClipMotions,
     voice_care: VoiceCare,
     // Внешний вид клипа, который крутит инспектор.
     style: ClipStyle,
@@ -552,7 +571,12 @@ pub struct Clip {
 // Реализация чтения клипа и его времени.
 impl Clip {
     // Собираем клип по описанию и идентификатору, выданному документом.
-    fn from_spec(id: ClipId, spec: ClipSpec) -> Self {
+    fn from_spec(ids: &mut IdAllocator, spec: ClipSpec) -> Self {
+        let id = ids.clip();
+        let motions = spec.motions.into_iter();
+        let motions = motions
+            .map(|kind| Motion::new(ids.motion(), kind))
+            .collect();
         // Переносим поля описания в клип и даём ему нейтральный внешний вид.
         Self {
             // Идентификатор пришёл от владельца документа.
@@ -573,6 +597,7 @@ impl Clip {
             motion: ClipMotion::Forward,
             enabled: true,
             fades: ClipFades::default(),
+            motions: ClipMotions::new(motions),
             voice_care: VoiceCare::default(),
             // Новый клип стартует с нейтральным видом.
             style: ClipStyle::default(),
@@ -814,6 +839,9 @@ pub enum ClipOpError {
     // В стеке этого клипа больше нет instance с указанным устойчивым идентификатором.
     /// Маски с таким номером больше нет.
     MaskNotFound,
+    MotionNotFound,
+    /// Движение клипу не подходит: у звука нет картинки, у слоя — места в кадре.
+    MotionRejected,
     /// Отслеженного предмета с таким номером больше нет.
     ObjectNotFound,
     /// Такой клип или маска за этим предметом ехать не могут.

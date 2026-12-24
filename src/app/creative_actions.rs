@@ -13,7 +13,9 @@ use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::lut::{LutSettings, fitting_input};
+use crate::model::motion::{Edge, MotionKind};
 use crate::model::project::{ClipOpError, ClipSpec, Project, stream_of};
+use crate::model::project::{LinkPolicy, MotionEdit};
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::title_styles::StylePlace;
@@ -336,6 +338,15 @@ impl EditorApp {
                 return;
             }
         };
+        let edge = match joint {
+            Joint::Entrance(clip) => Some((clip, Edge::In)),
+            Joint::Exit(clip) => Some((clip, Edge::Out)),
+            Joint::Cut { .. } => None,
+        };
+        if let Some((clip, edge)) = edge {
+            self.put_on_edge(clip, edge, effect);
+            return;
+        }
         let document = self.controller.document();
         let command = match transition_command(document, joint, effect) {
             replace @ EditorCommand::SetTransitionKind { .. } => replace,
@@ -353,6 +364,44 @@ impl EditorApp {
         if let Some(added) = added.map(Transition::id) {
             self.state.select_transition(added);
         }
+    }
+}
+
+impl EditorApp {
+    /// Переход на свободном краю — движение клипа. Стоящий там меняет вид и сохраняет длину.
+    fn put_on_edge(&mut self, clip: ClipId, edge: Edge, effect: &Arc<Effect>) {
+        let document = self.controller.document();
+        let known = document.clip(clip).and_then(|clip| {
+            let mut motions = clip.motions().as_slice().iter();
+            motions.find_map(|motion| match motion.kind() {
+                MotionKind::Join {
+                    edge: own,
+                    duration,
+                    effect,
+                } if *own == edge => Some((*duration, effect.clone())),
+                _ => None,
+            })
+        });
+        let usual = self.state.motion_length;
+        let (duration, effect) = match known {
+            Some((duration, known)) => (duration, known.switched_to(effect)),
+            None => {
+                let duration = usual.unwrap_or(DEFAULT_TRANSITION_DURATION);
+                (duration, EffectKind::from(effect))
+            }
+        };
+        let kind = MotionKind::Join {
+            edge,
+            duration,
+            effect,
+        };
+        let edit = MotionEdit::Add(kind);
+        let command = EditorCommand::EditClipMotion { clip, edit };
+        self.apply_actions(vec![EditorAction::Command(command)]);
+        // Клип выделен: длина и ручки перехода — в его разделе Animate.
+        let links = LinkPolicy::of(self.state.timeline.linked_tracks);
+        let pair = self.controller.document().with_partners(&[clip], links);
+        self.state.set_selection(&pair, false);
     }
 }
 

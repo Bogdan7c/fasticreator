@@ -91,6 +91,7 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
     if let Some(request) = outcome.title {
         app.follow_title_request(request);
     }
+    app.inspector_shows_tiles = outcome.shows_effect_tiles;
     if let Some(request) = outcome.effect_list {
         app.follow_effect_list(request);
     }

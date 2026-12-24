@@ -113,6 +113,8 @@ pub(super) struct Edits {
     pub(super) effect_list: Option<EffectListRequest>,
     pub(super) preset: Option<PresetRequest>,
     pub(super) preview: Option<LivePreview>,
+    /// Видны ли плитки эффектов: их рисуют, только пока на них смотрят.
+    pub(super) shows_effect_tiles: bool,
     pub(super) track: Option<TrackRequest>,
     /// Отрезок монтажа, который нужно проиграть: показать анимацию.
     pub(super) play: Option<TimeRange>,

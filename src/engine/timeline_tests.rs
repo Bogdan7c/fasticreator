@@ -3,7 +3,11 @@ use crate::engine::shelves::Shelves;
 use crate::model::{
     ids::TrackId,
     media::{MediaSourceSpec, MediaStreams},
-    project::{ClipFades, ClipSpec, LinkPolicy, Project, SequenceId, Speed, TrackKind, TrackState},
+    motion::Edge,
+    project::{
+        ClipFades, ClipSpec, LinkPolicy, MotionEdit, Project, SequenceId, Speed, TrackKind,
+        TrackState,
+    },
     settings::ProjectSettings,
 };
 use std::path::Path;
@@ -12,6 +16,8 @@ use std::path::Path;
 mod follow;
 #[path = "mix_tests.rs"]
 mod mix;
+#[path = "motion_tests.rs"]
+mod motion;
 #[path = "seam_tests.rs"]
 mod seam;
 #[path = "source_color_tests.rs"]
@@ -386,7 +392,13 @@ fn reversed_frozen_disabled_and_faded_clips_reach_the_engine() {
     let start = project.clip(clip).unwrap().start();
     let at = |offset: f64| Time::from_ticks(start.ticks() + seconds(offset).ticks());
     project
-        .set_clip_fades(clip, ClipFades::new(seconds(1.0), Time::ZERO))
+        .edit_clip_motion(
+            clip,
+            MotionEdit::Stretch {
+                edge: Edge::In,
+                length: seconds(1.0),
+            },
+        )
         .unwrap();
     project
         .set_clips_reversed(&[clip], true, LinkPolicy::IgnoreLinks)

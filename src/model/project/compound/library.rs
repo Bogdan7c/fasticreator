@@ -28,6 +28,7 @@ impl ClipSpec {
             timeline: TimeRange::new(start, end).ok()?,
             source_start: Time::ZERO,
             speed: Speed::NORMAL,
+            motions: Vec::new(),
         })
     }
 }

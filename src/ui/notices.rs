@@ -142,6 +142,8 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::MaskNotFound => "That mask no longer exists.",
         ClipOpError::ObjectNotFound => "That tracked object no longer exists.",
         ClipOpError::FollowRejected => "This cannot follow that object.",
+        ClipOpError::MotionNotFound => "That animation no longer exists.",
+        ClipOpError::MotionRejected => "This animation does not suit that clip.",
         ClipOpError::MaskTargetMismatch => "Only a clip with a picture can have a mask.",
         ClipOpError::MaskShapeRejected => "A contour needs from 3 to 128 points.",
         ClipOpError::EffectNotFound { .. } => "That effect instance no longer exists.",

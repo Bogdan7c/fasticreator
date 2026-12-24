@@ -7,7 +7,9 @@ use super::blend::show_blend_mode;
 use super::masks::{MaskPanel, show_clip_masks};
 use super::place::{axis_rows, pivot_row, position_row};
 use super::tracks::{self, TrackPanel};
+use crate::model::time::Time;
 use crate::state::effect_choice::EffectChoice;
+use crate::state::effect_tile::{EffectTile, TileKey};
 use egui::{Button, Ui};
 use std::collections::HashMap;
 
@@ -41,8 +43,8 @@ use super::tabs::{self, InspectorTab};
 use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
-    InspectorOutcome, InspectorPage, compound, creative, follow, info, source_color, steadiness,
-    titles, voice,
+    InspectorOutcome, InspectorPage, animate, compound, creative, follow, info, source_color,
+    steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
 
@@ -50,6 +52,9 @@ pub(super) const SWITCH_INSET: f32 = 6.0;
 
 /// Что инспектору нужно знать об инструментах окна, кроме самих клипов.
 pub(crate) struct ToolPanels<'a> {
+    pub(crate) tiles: &'a HashMap<TileKey, EffectTile>,
+    /// Длина новых появлений и уходов. `None` — у каждого своя.
+    pub(crate) motion_length: Option<Time>,
     pub(crate) masks: MaskPanel<'a>,
     pub(crate) tracks: TrackPanel<'a>,
     pub(crate) titles: titles::TitlePanel<'a>,
@@ -171,9 +176,22 @@ impl ShownTab<'_> {
         let (config, availability) = (self.config, self.availability);
         self.compound(ui, edits);
         follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);
+        let animate = |ui: &mut Ui, edits: &mut Edits| {
+            let panel = animate::AnimatePanel {
+                tools: self.panels.effect_tools(),
+                tiles: self.panels.tiles,
+                usual_length: self.panels.motion_length,
+            };
+            animate::show(ui, config, &part, panel, availability, edits);
+        };
         if part.capabilities().text {
             let (panel, frame) = (self.panels.titles, self.panels.masks.frame);
-            titles::show(ui, config, &part, panel, frame, availability, edits);
+            titles::show_writing(ui, config, &part, panel, frame, availability, edits);
+            // Движение титра нужно чаще, чем его свечение и подложка: оно стоит до оформления.
+            animate(ui, edits);
+            titles::show_layers(ui, config, &part, panel, frame, availability, edits);
+        } else {
+            animate(ui, edits);
         }
         show_picture(ui, config, &part, self.panels.masks, availability, edits);
         let tracks = self.panels.tracks;
@@ -236,8 +254,11 @@ impl ShownTab<'_> {
     ) -> Option<EditorCommand> {
         let (config, selection, availability) = (self.config, self.selection, self.availability);
         let tools = self.panels.effect_tools();
-        transitions::show_on_edges(ui, config, part, self.context, tools, availability, edits);
-        timing::show_fades(ui, config, part, availability, edits);
+        transitions::show_on_cuts(ui, config, part, self.context, tools, availability, edits);
+        // У картинки нарастание — движение Fade из раздела Animate.
+        if part.clips().all(|clip| clip.motion_subject().is_none()) {
+            timing::show_fades(ui, config, part, availability, edits);
+        }
         // Скорость есть у материала, а у слоя его нет.
         let speed = if selection.capabilities().layer {
             None
@@ -272,6 +293,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         effect_list,
         preset,
         preview,
+        shows_effect_tiles,
         play,
         request,
         scope,
@@ -301,6 +323,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         effect_list,
         preset,
         preview,
+        shows_effect_tiles,
         play,
         request,
         scope,
@@ -681,6 +704,7 @@ fn show_global_reset(
             selection.set_reversed(false),
             selection.set_speed(Speed::NORMAL),
             selection.change_fades(|_| ClipFades::default()),
+            selection.remove_motions(),
             selection.change_voice_care(|_| VoiceCare::default()),
             selection.change_steadiness(|_| None),
         ]

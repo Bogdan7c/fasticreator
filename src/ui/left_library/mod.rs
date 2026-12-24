@@ -54,6 +54,8 @@ mod own_effects;
 mod tabs;
 mod tile_art;
 // Подмодуль карточек: сетка, список и действия на карточке.
+pub use tile_art::paint_effect;
+
 mod cards;
 
 // Импортируем намерения наружу: их применяет слой приложения.

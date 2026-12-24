@@ -1,6 +1,8 @@
 //! Окно настроек: исполняет его просьбы и присматривает за кешем.
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::model::keyframe::Bend;
+use crate::model::motion::MotionParameter;
+use crate::model::time::Time;
 use crate::{
     engine::{
         cache_care::Allowance,
@@ -60,6 +62,15 @@ impl EditorApp {
         self.fit_cache();
     }
 
+    /// Раздел Animate узнаёт, сколько длятся новые движения. Нелепое число из файла прижато.
+    pub(super) fn follow_motion_settings(&mut self) {
+        let limits = MotionParameter::Length.described().limits();
+        let seconds = self.workspace.settings().motion_seconds;
+        let seconds = seconds.filter(|seconds| seconds.is_finite());
+        self.state.motion_length = seconds
+            .and_then(|seconds| Time::try_from_secs_f64(f64::from(limits.clamp(seconds))).ok());
+    }
+
     /// Инструменты кадра узнают, как проходить новые точки пути.
     pub(super) fn follow_path_settings(&mut self) {
         self.state.canvas.new_point_bend = if self.workspace.settings().round_paths {
@@ -86,6 +97,10 @@ impl EditorApp {
             SettingsAction::ToggleRoundPaths => {
                 self.workspace.toggle_round_paths();
                 self.follow_path_settings();
+            }
+            SettingsAction::SetMotionSeconds(seconds) => {
+                self.workspace.set_motion_seconds(seconds);
+                self.follow_motion_settings();
             }
             SettingsAction::SetTracking(tracking) => {
                 self.tracking_network.follow_settings(&tracking);

@@ -22,12 +22,12 @@ pub fn commands_for_shown_look(
     moment: EditMoment,
     wanted: &ClipStyle,
 ) -> Vec<EditorCommand> {
-    let Some(carry) = clip.carry_at(moment.at(), sights) else {
+    if clip.stands_by_knobs(moment.at(), sights) {
         return commands_for_look(clip, moment, wanted);
-    };
+    }
     let own = clip.evaluated_style_at(moment.at());
-    let before = carry.show_style(&own);
-    let moved = carry.knobs_for_style(wanted);
+    let before = clip.shown_style_at(moment.at(), sights);
+    let moved = clip.knobs_for_shown(wanted, moment.at(), sights);
     // Счёт туда и обратно теряет последние знаки. Ручка, которой не касались, должна остаться
     // точно прежней: иначе неподвижная рука писала бы в историю правки.
     let mut knobs = own.clone();

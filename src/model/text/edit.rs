@@ -1,6 +1,6 @@
 //! Правки титра. Каждая — одна команда редактора и один шаг отмены.
 use super::{
-    PartStyle, PlateShape, SpokenShape, TextAlignment, TextColor, TextInk, TextLayer, TextMotion,
+    PartStyle, PlateShape, SpokenShape, TextAlignment, TextColor, TextInk, TextLayer,
     TextParameter, TextPresentation, TextTemplate, text_edit,
 };
 use std::ops::Range;
@@ -57,8 +57,7 @@ pub enum TextEdit {
     ResetPart {
         range: TextRange,
     },
-    Motion(Box<TextMotion>),
-    /// Готовый или сохранённый вид; размер и выравнивание остаются свои.
+    /// Готовый или сохранённый вид; размер и выравнивание остаются свои. Движения вида берёт клип.
     Dress(Box<TextTemplate>),
 }
 
@@ -150,7 +149,6 @@ impl TextPresentation {
             TextEdit::ResetPart { range } => {
                 self.restyle(text, range, |part| *part = PartStyle::default())?;
             }
-            TextEdit::Motion(motion) => self.motion = *motion,
             TextEdit::Dress(template) => self.wear(&template),
         }
         Ok(())

@@ -128,6 +128,16 @@ fn without_caption_looks(
         {
             CaptionEdit::Text(edit)
         }
+        EditorCommand::EditClipMotion { clip, edit } if is_caption(clip) => {
+            // Движение одного субтитра достаётся всем. Правки остальных выделенных — те же самые.
+            let is_repeated = shared.iter().any(
+                |known| matches!(known, CaptionEdit::Motion { sample, .. } if *sample != clip),
+            );
+            if is_repeated {
+                return EditorCommand::Group(Vec::new());
+            }
+            CaptionEdit::Motion { sample: clip, edit }
+        }
         EditorCommand::SetClipStyle { clip, style } if is_caption(clip) => CaptionEdit::Place {
             sample: clip,
             style,

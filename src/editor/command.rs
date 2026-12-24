@@ -29,8 +29,9 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // скорость, состояние дорожки.
 use crate::model::project::{
     Caption, CaptionDress, CaptionEdit, ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec,
-    CutPlace, FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, PathEdit, PlaceAxes,
-    SourceEdit, TakePlace, TrackEffectChange, TrackState, TrackingEdit, VolumeLine,
+    CutPlace, FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, MotionEdit,
+    PathEdit, PlaceAxes, SourceEdit, TakePlace, TrackEffectChange, TrackState, TrackingEdit,
+    VolumeLine,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -162,10 +163,15 @@ pub enum EditorCommand {
         enabled: bool,
         links: LinkPolicy,
     },
-    /// Задать плавное появление и исчезновение клипа.
+    /// Плавное нарастание и затухание звука.
     SetClipFades {
         clip: ClipId,
         fades: ClipFades,
+    },
+    /// Движения картинки без ключей: появление, уход и то, что идёт всё время.
+    EditClipMotion {
+        clip: ClipId,
+        edit: MotionEdit,
     },
     /// Насколько ровным сделать голос клипа.
     SetClipVoiceCare {

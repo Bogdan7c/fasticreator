@@ -11,7 +11,7 @@ use super::{
     effects,
     frame_look::FrameLook,
     masks::{self, Moment},
-    titles,
+    motion, titles,
 };
 use crate::model::detail::{DetailQuality, DetailSize};
 use crate::model::source_color::SourceColor;
@@ -25,7 +25,7 @@ use crate::model::{
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
 use media_engine::timeline::AudioEffect;
-use media_engine::timeline::{Veil, VeilFrame, VeilSight};
+use media_engine::timeline::{Veil, VeilFrame};
 use media_engine::{
     denoise::NoiseCleaning,
     detail::{self, DetailLook, Detailing},
@@ -559,29 +559,18 @@ fn visual_track(
                         .iter()
                         .find(|clip| clip.id() == id && clip.enabled())
                 };
-                let length = MediaTime::from_ticks(transition.duration().ticks());
-                let half = MediaTime::from_ticks(length.ticks() / 2);
-                let (sides, range) = match transition.joint() {
-                    creative::Joint::Cut { outgoing, incoming } => {
-                        shown(incoming)?;
-                        let cut = to_media_time(shown(outgoing)?.timeline().end());
-                        let sides = Sides::Both {
-                            outgoing: outgoing.value(),
-                            incoming: incoming.value(),
-                        };
-                        (sides, [cut.saturating_sub(half), cut.saturating_add(half)])
-                    }
-                    creative::Joint::Entrance(clip) => {
-                        let start = to_media_time(shown(clip)?.timeline().start());
-                        let sides = Sides::Entrance(clip.value());
-                        (sides, [start, start.saturating_add(length)])
-                    }
-                    creative::Joint::Exit(clip) => {
-                        let end = to_media_time(shown(clip)?.timeline().end());
-                        let sides = Sides::Exit(clip.value());
-                        (sides, [end.saturating_sub(length), end])
-                    }
+                // На свободном краю клипа переход — движение самого клипа: его ставит `motion`.
+                let creative::Joint::Cut { outgoing, incoming } = transition.joint() else {
+                    return None;
                 };
+                let half = MediaTime::from_ticks(transition.duration().ticks() / 2);
+                shown(incoming)?;
+                let cut = to_media_time(shown(outgoing)?.timeline().end());
+                let sides = Sides::Both {
+                    outgoing: outgoing.value(),
+                    incoming: incoming.value(),
+                };
+                let range = [cut.saturating_sub(half), cut.saturating_add(half)];
                 // Отсутствующий или ещё не проверенный переход хранится в проекте, но здесь его
                 // нет: видны сами клипы.
                 let (settings, cost) = effects::transition(transition.kind(), materials.permits)?;
@@ -592,6 +581,7 @@ fn visual_track(
                     cost,
                 })
             })
+            .chain(motion::edge_transitions(track, materials.permits))
             .collect(),
     }
 }
@@ -618,9 +608,13 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
         range: to_media_range(clip.timeline()),
         content,
         style: Arc::new(ClipLook(clip.clone())),
-        effects: materials
-            .look
-            .effects(clip, footage.clone(), materials.permits),
+        effects: motion::with_blur(
+            materials
+                .look
+                .effects(clip, footage.clone(), materials.permits),
+            clip,
+            materials.permits,
+        ),
         masks: masks::clip_masks(clip, footage),
         veil: veil_of(clip, materials),
         steady: clip
@@ -842,43 +836,9 @@ fn fade_length(transition_half: MediaTime, own: Time) -> MediaTime {
 #[derive(Debug)]
 struct ClipLook(PlaybackClip);
 
-impl ClipLook {
-    /// Нарастание картинки. Звук ту же длину получает отдельно: громкость растёт по синусу.
-    fn fade_at(&self, at: MediaTime) -> f32 {
-        let timeline = self.0.timeline();
-        let inside = to_project_time(at).ticks() - timeline.start().ticks();
-        self.0
-            .fades()
-            .level_at(Time::from_ticks(inside), timeline.duration())
-    }
-}
-
 impl StyleSource for ClipLook {
     fn visual_at(&self, at: MediaTime) -> VisualStyle {
-        let shown_at = to_project_time(at);
-        let style = self.0.shown_style_at(shown_at);
-        let (crop, middle) = (style.crop(), style.middle());
-        VisualStyle {
-            scale_x: f64::from(style.scale_x()) / 100.0,
-            scale_y: f64::from(style.scale_y()) / 100.0,
-            offset_x: f64::from(middle.x),
-            offset_y: f64::from(middle.y),
-            rotation_degrees: f64::from(style.rotation),
-            opacity: f64::from(style.opacity) / 100.0 * f64::from(self.fade_at(at)),
-            crop: Crop {
-                left: f64::from(crop.left()),
-                top: f64::from(crop.top()),
-                right: f64::from(crop.right()),
-                bottom: f64::from(crop.bottom()),
-            },
-            laid: self.0.laid_at(shown_at),
-            veil: self.0.watched_at(shown_at).map(|sight| VeilSight {
-                moment: to_media_time(sight.moment),
-                on_frame: sight.corners.into(),
-                hides: sight.goes_behind,
-                settles: sight.matches_footage,
-            }),
-        }
+        motion::look_at(&self.0, at)
     }
 
     fn gain_at(&self, at: MediaTime) -> f32 {

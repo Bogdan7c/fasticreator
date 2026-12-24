@@ -1,0 +1,347 @@
+//! Все движения клипа и то, как они складываются в один момент.
+use super::{
+    Actor, Edge, MIN_SECONDS, Motion, MotionKind, MotionPlace, Pose, Subject, TextUnit,
+    movement::Heading, seconds_of,
+};
+use crate::model::{
+    creative::EffectKind,
+    ids::{IdAllocator, MotionId},
+    time::Time,
+};
+
+/// Движения одного клипа в порядке, в котором их добавили.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClipMotions {
+    list: Vec<Motion>,
+    /// Насколько движения опережают клип. Не ноль только у показа под мышью: там движение идёт, а
+    /// плеер стоит.
+    ahead: Time,
+}
+
+/// Позы всех частей одного вида в один момент.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnitPoses {
+    pub unit: TextUnit,
+    pub poses: Vec<Pose>,
+}
+
+/// Момент клипа: сколько прошло от его начала и сколько он длится.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Moment {
+    now: f64,
+    length: f64,
+}
+
+impl ClipMotions {
+    pub const fn new(list: Vec<Motion>) -> Self {
+        Self {
+            list,
+            ahead: Time::ZERO,
+        }
+    }
+
+    /// Одно движение, которое опережает клип.
+    pub(in crate::model) fn shown_ahead(motion: Motion, ahead: Time) -> Self {
+        Self {
+            list: vec![motion],
+            ahead,
+        }
+    }
+
+    /// Насколько движения опережают клип.
+    pub const fn ahead(&self) -> Time {
+        self.ahead
+    }
+
+    pub fn as_slice(&self) -> &[Motion] {
+        &self.list
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub fn get(&self, id: MotionId) -> Option<&Motion> {
+        self.list.iter().find(|motion| motion.id == id)
+    }
+
+    /// Включённые движения.
+    pub fn active(&self) -> impl Iterator<Item = &Motion> {
+        self.list.iter().filter(|motion| motion.is_on)
+    }
+
+    /// Сдвинется ли картинка или буква хоть раз. Переход из каталога рисуется отдельно.
+    pub fn poses_something(&self) -> bool {
+        self.active()
+            .any(|motion| !matches!(motion.kind, MotionKind::Join { .. }))
+    }
+
+    /// Включённые виды без номеров: их уносят с собой готовые виды титров.
+    pub fn kinds(&self) -> Vec<MotionKind> {
+        self.list.iter().map(|motion| motion.kind.clone()).collect()
+    }
+
+    /// Самое долгое движение у края, как оно записано.
+    pub fn longest_at(&self, edge: Edge) -> Option<&Motion> {
+        let place = MotionPlace::from(edge);
+        let at_edge = self.active().filter(|motion| motion.place() == place);
+        // Из равных берётся первое: его человек добавил раньше.
+        at_edge.reduce(|longest, motion| {
+            if motion.kind.length() > longest.kind.length() {
+                motion
+            } else {
+                longest
+            }
+        })
+    }
+
+    /// Доля своей длины, которая достаётся появлению и уходу. Меньше единицы у короткого клипа:
+    /// вместе они в него не помещаются и ужимаются одинаково.
+    fn share(&self, clip: Time) -> f64 {
+        let seconds = |edge| {
+            let length = self
+                .longest_at(edge)
+                .and_then(|motion| motion.kind.length());
+            length.map_or(0.0, Time::as_secs_f64)
+        };
+        let both = seconds(Edge::In) + seconds(Edge::Out);
+        (clip.as_secs_f64() / both.max(MIN_SECONDS)).min(1.0)
+    }
+
+    /// Сколько на самом деле длится движение у края клипа длиной `clip`.
+    pub fn fitted_length(&self, motion: &Motion, clip: Time) -> Option<Time> {
+        let length = motion.kind.length()?;
+        let share = self.share(clip);
+        Some(if share < 1.0 {
+            seconds_of(length.as_secs_f64() * share).min(clip)
+        } else {
+            length
+        })
+    }
+
+    /// Сколько у края занимает самое долгое движение.
+    pub fn edge_length(&self, edge: Edge, clip: Time) -> Time {
+        self.longest_at(edge)
+            .and_then(|motion| self.fitted_length(motion, clip))
+            .unwrap_or(Time::ZERO)
+    }
+
+    /// Переход из каталога, который играет у края, и сколько он идёт.
+    pub fn join_at(&self, edge: Edge, clip: Time) -> Option<(&EffectKind, Time)> {
+        self.active().find_map(|motion| match &motion.kind {
+            MotionKind::Join {
+                edge: own, effect, ..
+            } if *own == edge => Some((effect, self.fitted_length(motion, clip)?)),
+            _ => None,
+        })
+    }
+
+    /// Все переходы из каталога, и выключенные тоже.
+    pub fn effects(&self) -> impl Iterator<Item = &EffectKind> {
+        self.list.iter().filter_map(|motion| match &motion.kind {
+            MotionKind::Join { effect, .. } => Some(effect),
+            _ => None,
+        })
+    }
+
+    pub(in crate::model) fn effects_mut(&mut self) -> impl Iterator<Item = &mut EffectKind> {
+        self.list
+            .iter_mut()
+            .filter_map(|motion| match &mut motion.kind {
+                MotionKind::Join { effect, .. } => Some(effect),
+                _ => None,
+            })
+    }
+
+    /// Позы частей титра в момент `local` клипа длиной `clip`. Пусто — текст стоит на месте.
+    /// `count` отвечает, сколько в тексте букв, слов или строк.
+    pub fn poses_at(
+        &self,
+        local: Time,
+        clip: Time,
+        count: impl Fn(TextUnit) -> usize,
+    ) -> Vec<UnitPoses> {
+        self.poses(local, clip, Actor::LETTERS, &count, |_| true)
+    }
+
+    /// Поза всей картинки в момент `local`.
+    pub fn pose_at(&self, local: Time, clip: Time, actor: Actor) -> Pose {
+        combined(self.poses(local, clip, actor, &|_| 1, |_| true))
+    }
+
+    /// Поза одних движений, которые идут всё время. На них картинка держится целиком, поэтому
+    /// вместе с ней едут рамка и маски на экране. Появление же рамку не двигает: она стоит там,
+    /// куда клип придёт.
+    pub fn steady_pose_at(&self, local: Time, clip: Time, actor: Actor) -> Pose {
+        let is_steady = |place| place == MotionPlace::During;
+        combined(self.poses(local, clip, actor, &|_| 1, is_steady))
+    }
+
+    fn poses(
+        &self,
+        local: Time,
+        clip: Time,
+        actor: Actor,
+        count: &impl Fn(TextUnit) -> usize,
+        wanted: impl Fn(MotionPlace) -> bool,
+    ) -> Vec<UnitPoses> {
+        let local = Time::from_ticks(local.ticks().saturating_add(self.ahead.ticks()));
+        let moment = Moment {
+            now: local.as_secs_f64(),
+            length: clip.as_secs_f64(),
+        };
+        let share = self.share(clip);
+        let count = |unit| {
+            if actor.subject == Subject::Letters {
+                count(unit)
+            } else {
+                1
+            }
+        };
+        self.active()
+            .filter(|motion| wanted(motion.place()))
+            .filter_map(|motion| {
+                let passed = Time::from_ticks(local.ticks().saturating_add(motion.begun.ticks()));
+                let (unit, poses) = match &motion.kind {
+                    MotionKind::Move { edge, movement } => {
+                        let length = movement.duration.as_secs_f64() * share;
+                        let (progress, heading) = moment.passed(*edge, length)?;
+                        let poses = movement.poses(count(movement.unit), progress, heading);
+                        (movement.unit, poses)
+                    }
+                    MotionKind::Cycle(cycle) => {
+                        let parts = 0..count(cycle.unit);
+                        let poses = parts.map(|index| cycle.pose(index, passed, actor));
+                        (cycle.unit, poses.collect())
+                    }
+                    MotionKind::Travel(travel) => {
+                        (TextUnit::Whole, vec![travel.pose(passed, actor)])
+                    }
+                    MotionKind::Join { .. } => return None,
+                };
+                Some(UnitPoses { unit, poses })
+            })
+            .collect()
+    }
+
+    // Правки.
+
+    pub(in crate::model) fn push(&mut self, motion: Motion) {
+        // Два перехода разом у одного края не нарисовать: новый встаёт на место прежнего.
+        if let MotionKind::Join { edge, .. } = motion.kind {
+            self.remove_join(edge);
+        }
+        self.list.push(motion);
+    }
+
+    /// Склейка с соседом занимает край: свой переход на нём больше не нужен.
+    pub(in crate::model) fn remove_join(&mut self, taken: Edge) {
+        self.list.retain(
+            |motion| !matches!(motion.kind, MotionKind::Join { edge, .. } if edge == taken),
+        );
+    }
+
+    pub(in crate::model) fn get_mut(&mut self, id: MotionId) -> Option<&mut Motion> {
+        self.list.iter_mut().find(|motion| motion.id == id)
+    }
+
+    pub(in crate::model) fn ids_at(&self, place: MotionPlace) -> Vec<MotionId> {
+        let there = self.active().filter(|motion| motion.place() == place);
+        there.map(Motion::id).collect()
+    }
+
+    /// `false` — такого движения нет.
+    pub(in crate::model) fn remove(&mut self, id: MotionId) -> bool {
+        let before = self.list.len();
+        self.list.retain(|motion| motion.id != id);
+        self.list.len() != before
+    }
+
+    /// Те же движения под новыми номерами: у двух клипов номера общими не бывают.
+    pub(in crate::model) fn with_fresh_ids(&self, ids: &mut IdAllocator) -> Self {
+        let renamed = self.list.iter().map(|motion| Motion {
+            id: ids.motion(),
+            ..motion.clone()
+        });
+        Self::new(renamed.collect())
+    }
+
+    /// Делит движения с правой половиной разрезанного клипа: появление остаётся слева, уход —
+    /// справа, а то, что идёт всё время, справа продолжается с того же места.
+    pub(in crate::model) fn divide(&mut self, right: &mut Self, left_length: Time) {
+        self.list
+            .retain(|motion| motion.place() != MotionPlace::Out);
+        right
+            .list
+            .retain(|motion| motion.place() != MotionPlace::In);
+        for motion in &mut right.list {
+            motion.begun =
+                Time::from_ticks(motion.begun.ticks().saturating_add(left_length.ticks()));
+        }
+    }
+
+    /// Продолжает ли `next` эти движения так, что шва не видно. `length` — длина клипа до шва.
+    pub(in crate::model) fn flow_into(&self, next: &Self, length: Time) -> bool {
+        let is_open = |motions: &Self, place| motions.list.iter().all(|one| one.place() != place);
+        let middle = |motions: &Self, shift: Time| -> Vec<(MotionKind, bool, i64)> {
+            let there = motions.list.iter();
+            let there = there.filter(|one| one.place() == MotionPlace::During);
+            let known = there.map(|one| {
+                let begun = one.begun.ticks().saturating_add(shift.ticks());
+                (one.kind.clone(), one.is_on, begun)
+            });
+            known.collect()
+        };
+        is_open(self, MotionPlace::Out)
+            && is_open(next, MotionPlace::In)
+            && middle(self, length) == middle(next, Time::ZERO)
+    }
+
+    /// Движения застывшего кадра, который вынут из клипа в момент `local`: он не приходит и не
+    /// уходит, а то, что шло всё время, продолжается.
+    pub(in crate::model) fn middle_from(mut self, local: Time) -> Self {
+        self.list
+            .retain(|motion| motion.place() == MotionPlace::During);
+        for motion in &mut self.list {
+            motion.begun = Time::from_ticks(motion.begun.ticks().saturating_add(local.ticks()));
+        }
+        self
+    }
+
+    /// Берёт уход правой половины: клипы срослись.
+    pub(in crate::model) fn end_like(&mut self, right: &Self) {
+        self.list
+            .retain(|motion| motion.place() != MotionPlace::Out);
+        let ending = right
+            .list
+            .iter()
+            .filter(|one| one.place() == MotionPlace::Out);
+        self.list.extend(ending.cloned());
+    }
+
+    /// Одинаковы ли движения, если не смотреть на номера.
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.list.len() == other.list.len()
+            && self.list.iter().zip(&other.list).all(|(one, another)| {
+                one.is_on == another.is_on && one.begun == another.begun && one.kind == another.kind
+            })
+    }
+}
+
+impl Moment {
+    /// Какая доля движения у края прошла. `None` — оно уже кончилось или ещё не началось.
+    fn passed(self, edge: Edge, length: f64) -> Option<(f64, Heading)> {
+        match edge {
+            Edge::In => (self.now < length).then(|| (self.now / length, Heading::ToRest)),
+            Edge::Out => {
+                let left = self.length - self.now;
+                (left < length).then(|| (1.0 - left / length, Heading::Away))
+            }
+        }
+    }
+}
+
+fn combined(parts: Vec<UnitPoses>) -> Pose {
+    let poses = parts.into_iter().flat_map(|part| part.poses);
+    poses.fold(Pose::REST, Pose::with)
+}

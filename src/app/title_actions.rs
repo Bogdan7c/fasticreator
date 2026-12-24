@@ -1,9 +1,10 @@
 //! Титры: шрифт из файла, свои стили и выделенные буквы.
 use super::{EditorApp, file_dialogs::FilePurpose};
+use crate::model::project::MotionEdit;
 use crate::{
     editor::{EditorAction, EditorCommand},
     model::{
-        project::{Clip, Project},
+        project::Project,
         text::{FontChange, TextEdit},
     },
     personal_file::KeepError,
@@ -47,18 +48,31 @@ impl EditorApp {
         let Some(writing) = self.state.title_tool.writing() else {
             return preview;
         };
-        let title = self.controller.document().clip(writing.clip);
-        let moves = title
-            .and_then(Clip::text_presentation)
-            .is_some_and(|title| !title.motion().is_still());
-        let still = moves.then(|| (writing.clip, TextEdit::Motion(Box::default())));
-        match (preview, still) {
-            (Some(LivePreview::Titles(mut edits)), Some(still)) => {
-                edits.push(still);
-                Some(LivePreview::Titles(edits))
+        let title = self.controller.document().clip(writing.clip)?;
+        if title.motions().is_empty() {
+            return preview;
+        }
+        let still = EditorCommand::EditClipMotion {
+            clip: writing.clip,
+            edit: MotionEdit::Replace(Vec::new()),
+        };
+        let still = |parts: Vec<EditorCommand>| {
+            let all = std::iter::once(still).chain(parts);
+            Some(LivePreview::Edit(Box::new(EditorCommand::Group(
+                all.collect(),
+            ))))
+        };
+        match preview {
+            Some(LivePreview::Titles(edits)) => {
+                let edits = edits.into_iter();
+                still(
+                    edits
+                        .map(|(clip, edit)| EditorCommand::EditClipText { clip, edit })
+                        .collect(),
+                )
             }
-            (None, Some(still)) => Some(LivePreview::Titles(vec![still])),
-            (preview, _) => preview,
+            None => still(Vec::new()),
+            other => other,
         }
     }
 

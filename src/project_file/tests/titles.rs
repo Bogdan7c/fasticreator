@@ -2,7 +2,7 @@
 use crate::{
     model::{
         ids::ClipId,
-        keyframe::{Easing, KeyframeParameter},
+        keyframe::KeyframeParameter,
         project::{ClipSpec, Project, TrackKind},
         text::*,
         time::{Time, TimeRange},
@@ -61,17 +61,7 @@ fn unusual_style() -> TextStyle {
 /// Титр, у которого изменено всё, что можно изменить.
 fn decorated() -> (Project, ClipId) {
     let (mut project, clip) = titled();
-    let motion = TextMotion {
-        entrance: Some(MovePreset::Pop.movement()),
-        exit: Some(TextMove {
-            order: MoveOrder::Random,
-            easing: Easing::Hold,
-            ..MovePreset::Blur.movement()
-        }),
-        cycle: Some(TextCycle::new(CycleKind::Wave)),
-    };
     let edits = [
-        TextEdit::Motion(Box::new(motion)),
         TextEdit::PartFont {
             range: 0..6,
             change: FontChange::Weight(900),

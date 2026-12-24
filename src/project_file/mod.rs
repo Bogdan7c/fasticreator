@@ -24,6 +24,7 @@ pub(crate) mod knobs;
 mod luts;
 /// Маски клипов и эффектов.
 mod masks;
+pub(crate) mod motions;
 // Подмодуль разбора файла в документ.
 mod read;
 // Подмодуль схемы файла: имена полей и версия формата.

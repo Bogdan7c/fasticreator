@@ -75,17 +75,12 @@ pub(super) fn show_selected(
     } else {
         Availability::enabled()
     };
-    let title = match transition.joint() {
-        Joint::Cut { .. } => "Transition",
-        Joint::Entrance(_) => TRANSITION_IN,
-        Joint::Exit(_) => TRANSITION_OUT,
-    };
-    let _ = section_header(ui, config, title, None, availability);
+    let _ = section_header(ui, config, "Transition", None, availability);
     show_rows(ui, config, context, tools, transition, availability, edits);
 }
 
-/// Переходы на обоих краях выделенного клипа.
-pub(super) fn show_on_edges(
+/// Переходы на склейках по обе стороны выделенного клипа. Свободный край — движение самого клипа.
+pub(super) fn show_on_cuts(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,

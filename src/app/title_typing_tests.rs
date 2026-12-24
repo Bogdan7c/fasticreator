@@ -2,13 +2,13 @@
 use super::tests::{Window, press, seconds, title, undo, window};
 use crate::{
     app::EditorApp,
+    editor::EditorCommand,
     library::LibraryTab,
     model::{
         ids::ClipId,
-        project::ClipContent,
-        text::{MovePreset, TextEdit, TextMotion},
+        motion::{Edge, MotionKind, MovePreset, Subject},
+        project::{ClipContent, MotionEdit, Project},
     },
-    ui::inspector::LivePreview,
 };
 use egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
@@ -157,24 +157,31 @@ fn a_click_puts_the_caret_between_letters_and_shift_selects() {
 #[test]
 fn a_moving_title_stands_still_while_it_is_typed() {
     let (mut window, clip) = window("Привет");
-    let motion = TextMotion {
-        entrance: Some(MovePreset::Rise.movement()),
-        ..Default::default()
+    let kind = MotionKind::Move {
+        edge: Edge::In,
+        movement: MovePreset::Rise.movement(Subject::Letters),
     };
-    let command = crate::editor::EditorCommand::EditClipText {
+    let command = EditorCommand::EditClipMotion {
         clip,
-        edit: TextEdit::Motion(Box::new(motion)),
+        edit: MotionEdit::Add(kind),
     };
     window
         .state_mut()
         .apply_actions(vec![crate::editor::EditorAction::Command(command)]);
     let middle = frame_middle(&window);
     double_tap(&mut window, middle);
-    assert!(matches!(
-        &window.state().preview,
-        Some(LivePreview::Titles(edits)) if edits == &[(clip, TextEdit::Motion(Box::default()))]
-    ));
-    assert!(!title(&window, clip).motion().is_still());
+    let motions = |project: &Project| project.clip(clip).unwrap().motions().as_slice().len();
+    let shown = window
+        .state()
+        .preview
+        .as_ref()
+        .expect("титр показан стоящим");
+    assert_eq!(motions(&shown.applied_to(window.state().document())), 0);
+    assert_eq!(
+        motions(window.state().document()),
+        1,
+        "в монтаже движение цело"
+    );
     key(&mut window, Modifiers::NONE, Key::Escape);
     window.run_steps(2);
     assert!(window.state().preview.is_none());

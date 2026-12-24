@@ -98,6 +98,7 @@ impl CaptionLength {
         text = TextPresentation::new(text.kind(), style);
         CaptionDress {
             text,
+            motions: Vec::new(),
             place: crate::model::clip_style::ClipStyle::default(),
         }
     }

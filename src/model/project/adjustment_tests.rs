@@ -4,6 +4,7 @@ use super::*;
 use crate::model::creative::{EffectKind, Joint};
 use crate::model::effects::BuiltInEffect;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
+use crate::model::motion::{Edge, MotionKind};
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -201,17 +202,27 @@ fn layers_are_not_joined_by_transitions() {
         Err(ClipOpError::EffectUnsupportedForClip)
     );
 
-    // Своей картинки, которая могла бы появиться, нет ни у слоя, ни у звука.
+    // Своей картинки, которую привёл бы переход, нет ни у слоя, ни у звука.
     let film = &mut film.project;
     let mut clips = film.tracks().iter().flat_map(|track| track.clips());
     let sound = clips.find(|clip| clip.stream() == MediaKind::Audio);
     let sound = sound.unwrap().id();
     let fade = crate::test_support::transition("cross_dissolve");
     for clip in [left, sound] {
-        let entrance = Joint::Entrance(clip);
-        let refused = film.add_transition(entrance, seconds(1.0), fade.clone());
-        assert_eq!(refused, Err(ClipOpError::EffectUnsupportedForClip));
+        let entrance = MotionEdit::Add(MotionKind::Join {
+            edge: Edge::In,
+            duration: seconds(1.0),
+            effect: fade.clone(),
+        });
+        let refused = film.edit_clip_motion(clip, entrance);
+        assert_eq!(refused, Err(ClipOpError::MotionRejected));
         let nowhere = film.joint_at(clip, seconds(0.0));
         assert!(!matches!(nowhere, Ok(Joint::Entrance(_))), "{nowhere:?}");
     }
+    // А плавно набрать силу слой может.
+    let edge = Edge::In;
+    let length = seconds(0.5);
+    let edit = MotionEdit::Stretch { edge, length };
+    film.edit_clip_motion(left, edit).unwrap();
+    assert_eq!(film.clip(left).unwrap().edge_motion(edge), length);
 }

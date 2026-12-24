@@ -1,6 +1,6 @@
 //! Правка титров: текст и его вид меняются одной командой.
-use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
-use crate::model::{ids::ClipId, text::TextEdit};
+use super::{Clip, ClipContent, ClipOpError, EditOutcome, MotionEdit, Project};
+use crate::model::{ids::ClipId, motion::MotionKind, text::TextEdit};
 
 impl Project {
     /// Шрифты всех титров, в том числе внутри составных клипов, без повторов.
@@ -25,7 +25,23 @@ impl Project {
         clip: ClipId,
         edit: TextEdit,
     ) -> Result<EditOutcome, ClipOpError> {
-        self.editable_clip_mut(clip)?.edit_text(edit)
+        let motions = motions_of(&edit);
+        let changed = self.editable_clip_mut(clip)?.edit_text(edit)?;
+        match motions {
+            None => Ok(changed),
+            Some(motions) => {
+                let moved = self.edit_clip_motion(clip, MotionEdit::Replace(motions))?;
+                Ok(changed.or(moved))
+            }
+        }
+    }
+}
+
+/// Движения, которые титр надевает вместе с готовым видом. Вид без движений оставляет прежние.
+pub(super) fn motions_of(edit: &TextEdit) -> Option<Vec<MotionKind>> {
+    match edit {
+        TextEdit::Dress(template) => Some(template.motions.clone()).filter(|all| !all.is_empty()),
+        _ => None,
     }
 }
 

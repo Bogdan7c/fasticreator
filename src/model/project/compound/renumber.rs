@@ -30,6 +30,7 @@ impl Montage {
                 clip.id = copy;
                 clip.effects = clip.effects.with_fresh_ids(ids);
                 clip.masks = clip.masks.with_fresh_ids(ids);
+                clip.motions = clip.motions.with_fresh_ids(ids);
                 clip.link = clip.link.map(|link| links.copy_of(link, ids));
             }
             track.invalidate_clip_intervals();

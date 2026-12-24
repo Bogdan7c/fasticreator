@@ -287,6 +287,12 @@ impl Workspace {
         self.pending_at = Some(0.0);
     }
 
+    /// Длина новых появлений и уходов. Запись ждёт, пока поле перестанут тянуть.
+    pub fn set_motion_seconds(&mut self, seconds: Option<f32>) {
+        self.settings.motion_seconds = seconds;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
     /// Правила поиска пауз переживают перезапуск. Запись ждёт, пока поле перестанут тянуть.
     pub fn set_gap_rules(&mut self, rules: GapRules) {
         self.settings.gaps = rules.into();
@@ -485,6 +491,7 @@ impl Workspace {
             speech_model: self.settings.speech_model.take(),
             keep_music: self.settings.keep_music,
             round_paths: self.settings.round_paths,
+            motion_seconds: self.settings.motion_seconds,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
             smooth_motion: self.settings.smooth_motion,

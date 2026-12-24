@@ -19,6 +19,7 @@ use super::{
 use super::{prepared::PreparedView, steadiness::SteadyView};
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
+use crate::model::time::Time;
 use crate::state::color_eye::ColorEye;
 use crate::state::color_hand::ColorHand;
 use crate::state::compare::CompareView;
@@ -116,6 +117,9 @@ pub struct UiState {
     pub effect_choice: EffectChoice,
     /// Готовые плитки эффектов библиотеки.
     pub effect_tiles: HashMap<TileKey, EffectTile>,
+    /// Длина новых появлений и уходов: выбор человека из настроек. `None` — у каждого движения
+    /// своя.
+    pub motion_length: Option<Time>,
     /// Открытое окно с файлами эффекта.
     pub effect_source: Option<EffectSource>,
     /// Речь монтажа текстом.

@@ -5,9 +5,9 @@ use crate::{
     model::text::{TextTemplate, ready_templates},
     personal_file::{KeepError, PersonalFile},
     project_file::{
+        motions::{MotionKindFile, style_motions_file, style_motions_of},
         schema::TextStyleFile,
-        text::{TextDesignFile, TextMotionFile},
-        text::{basic_file, design_file, motion_file, motion_of, style_of},
+        text::{TextDesignFile, basic_file, design_file, style_of},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ struct StyleFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     design: Option<TextDesignFile>,
     #[serde(default)]
-    motion: TextMotionFile,
+    motions: Vec<MotionKindFile>,
 }
 
 /// Готовые стили не меняются, пока открыт редактор.
@@ -112,7 +112,7 @@ fn encode(styles: &[TextTemplate]) -> StylesFile {
         name: template.name.clone(),
         text: basic_file(&template.style),
         design: design_file(&template.style),
-        motion: motion_file(&template.motion),
+        motions: style_motions_file(&template.motions),
     });
     StylesFile {
         styles: styles.collect(),
@@ -126,7 +126,7 @@ fn decode(file: StylesFile) -> Result<Vec<TextTemplate>, String> {
             Ok(TextTemplate {
                 style: style_of(&style.text, style.design.as_ref())
                     .map_err(|error| format!("{error:?}"))?,
-                motion: motion_of(&style.motion).map_err(|error| format!("{error:?}"))?,
+                motions: style_motions_of(&style.motions).map_err(|error| format!("{error:?}"))?,
                 name: style.name,
             })
         })

@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 pub static CLIP: LazyLock<[Number; 11]> = LazyLock::new(|| read(include_str!("clip.toml")));
 pub static MASK: LazyLock<[Number; 20]> = LazyLock::new(|| read(include_str!("mask.toml")));
 pub static TITLE: LazyLock<[Number; 20]> = LazyLock::new(|| read(include_str!("title.toml")));
+pub static MOTION: LazyLock<[Number; 15]> = LazyLock::new(|| read(include_str!("motion.toml")));
 
 /// Место клипа одной ручкой.
 pub static POSITION: LazyLock<Knob> = LazyLock::new(|| {
@@ -79,6 +80,7 @@ mod tests {
         clip_style::ClipStyle,
         keyframe::StyleParameter,
         mask::MaskParameter,
+        motion::MotionParameter,
         sound_mix::Volume,
         text::{TextParameter, TextStyle},
     };
@@ -106,6 +108,7 @@ mod tests {
         check(&StyleParameter::ALL, &*CLIP);
         check(&MaskParameter::ALL, &*MASK);
         check(&TextParameter::ALL, &*TITLE);
+        check(&MotionParameter::ALL, &*MOTION);
     }
 
     /// Начальное значение задаёт стиль, а описание его повторяет: разойтись им нельзя.

@@ -1,0 +1,239 @@
+//! Правки движений клипа: появления, ухода и того, что идёт всё время.
+use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
+use crate::model::{
+    creative::{EffectKind, Joint},
+    effects::EffectTarget,
+    ids::{ClipId, MotionId},
+    motion::{ClipMotions, Edge, Motion, MotionKind, MotionPlace, MovePreset, Subject},
+    time::Time,
+};
+use effect_catalog::Role;
+
+/// Одна правка движений клипа.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MotionEdit {
+    Add(MotionKind),
+    /// Другие ручки или другой вид на том же месте списка.
+    Change {
+        motion: MotionId,
+        kind: MotionKind,
+    },
+    Switch {
+        motion: MotionId,
+        is_on: bool,
+    },
+    Remove(MotionId),
+    /// Самое долгое движение у края занимает столько времени. Пустой край получает Fade, а Fade
+    /// нулевой длины исчезает.
+    Stretch {
+        edge: Edge,
+        length: Time,
+    },
+    /// Новый список вместо прежнего.
+    Replace(Vec<MotionKind>),
+}
+
+impl Clip {
+    pub const fn motions(&self) -> &ClipMotions {
+        &self.motions
+    }
+
+    /// Что у клипа движется. `None` — у звука картинки нет.
+    pub fn motion_subject(&self) -> Option<Subject> {
+        if !self.accepts_effects_on(EffectTarget::Picture) {
+            return None;
+        }
+        Some(match self.content {
+            ClipContent::Text { .. } => Subject::Letters,
+            ClipContent::Media(_) | ClipContent::Compound(_) => Subject::Picture,
+            ClipContent::Adjustment => Subject::Layer,
+        })
+    }
+
+    /// Берёт движения из файла. Неподходящие остаются за бортом.
+    pub(super) fn accept_motions(&mut self, motions: ClipMotions) {
+        let Some(subject) = self.motion_subject() else {
+            return;
+        };
+        let known = motions.as_slice().iter().cloned();
+        let suited = known.filter(|motion| ensure_suits(motion.kind(), subject).is_ok());
+        self.motions = ClipMotions::new(suited.collect());
+    }
+
+    /// Сколько у края клипа занимает появление или уход.
+    pub fn edge_motion(&self, edge: Edge) -> Time {
+        self.motions.edge_length(edge, self.duration())
+    }
+}
+
+/// Годится ли движение клипу: и тому, что движется, и самому себе.
+fn ensure_suits(kind: &MotionKind, subject: Subject) -> Result<(), ClipOpError> {
+    let joins = |effect: &EffectKind| !matches!(effect.role(), Some(Role::Clip));
+    let is_known = match kind {
+        MotionKind::Join { effect, .. } => joins(effect),
+        _ => true,
+    };
+    if kind.suits(subject) && kind.is_sound() && is_known {
+        Ok(())
+    } else {
+        Err(ClipOpError::MotionRejected)
+    }
+}
+
+impl Project {
+    pub fn edit_clip_motion(
+        &mut self,
+        id: ClipId,
+        edit: MotionEdit,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let new_id = self.ids.motion();
+        let taken = Edge::BOTH.map(|edge| self.has_cut_at(id, edge));
+        let is_taken = |edge: Edge| match edge {
+            Edge::In => taken[0],
+            Edge::Out => taken[1],
+        };
+        let mut fresh = Vec::new();
+        if let MotionEdit::Replace(kinds) = &edit {
+            fresh.extend(kinds.iter().map(|_| self.ids.motion()));
+        }
+        let clip = self.editable_clip_mut(id)?;
+        let subject = clip.motion_subject().ok_or(ClipOpError::MotionRejected)?;
+        // На склейке с переходом край уже занят: два перехода разом не нарисовать.
+        let ensure_fits = |kind: &MotionKind| {
+            ensure_suits(kind, subject)?;
+            match kind {
+                MotionKind::Join { edge, .. } if is_taken(*edge) => {
+                    Err(ClipOpError::TransitionPlaceTaken)
+                }
+                _ => Ok(()),
+            }
+        };
+        let length = clip.duration();
+        let mut motions = clip.motions.clone();
+        match edit {
+            MotionEdit::Add(kind) => {
+                ensure_fits(&kind)?;
+                motions.push(Motion::new(new_id, kind));
+            }
+            MotionEdit::Change { motion, kind } => {
+                ensure_fits(&kind)?;
+                let known = motions.get_mut(motion).ok_or(ClipOpError::MotionNotFound)?;
+                known.set_kind(kind);
+            }
+            MotionEdit::Switch { motion, is_on } => {
+                let known = motions.get_mut(motion).ok_or(ClipOpError::MotionNotFound)?;
+                *known = known.clone().switched(is_on);
+            }
+            MotionEdit::Remove(motion) => {
+                if !motions.remove(motion) {
+                    return Err(ClipOpError::MotionNotFound);
+                }
+            }
+            MotionEdit::Stretch {
+                edge,
+                length: wanted,
+            } => {
+                stretch(&mut motions, (edge, wanted.min(length)), subject, new_id);
+            }
+            MotionEdit::Replace(kinds) => {
+                for kind in &kinds {
+                    ensure_fits(kind)?;
+                }
+                let list = fresh.into_iter().zip(kinds);
+                motions = ClipMotions::new(list.map(|(id, kind)| Motion::new(id, kind)).collect());
+            }
+        }
+        if motions == clip.motions {
+            return Ok(EditOutcome::Unchanged);
+        }
+        clip.motions = motions;
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Показ под мышью: у клипа одно движение, и оно опережает плеер на `ahead`.
+    pub fn show_only_motion(&mut self, id: ClipId, kind: MotionKind, ahead: Time) {
+        let motion = Motion::new(self.ids.motion(), kind);
+        // Запертый клип остаётся прежним: у него и меню закрыто.
+        if let Ok(clip) = self.editable_clip_mut(id) {
+            clip.motions = ClipMotions::shown_ahead(motion, ahead);
+        }
+    }
+
+    /// Стоит ли у этого края переход на склейке с соседом.
+    fn has_cut_at(&self, clip: ClipId, edge: Edge) -> bool {
+        self.transitions.iter().any(|transition| {
+            let joint = transition.joint();
+            match (edge, joint) {
+                (Edge::In, Joint::Cut { incoming, .. }) => incoming == clip,
+                (Edge::Out, Joint::Cut { outgoing, .. }) => outgoing == clip,
+                _ => false,
+            }
+        })
+    }
+
+    /// Новая версия перехода из каталога доходит и до краёв клипов.
+    pub(super) fn update_motion_effects(
+        &mut self,
+        code: &std::sync::Arc<effect_catalog::Effect>,
+    ) -> bool {
+        let mut changed = false;
+        let open = self.tracks.iter_mut().filter(|track| !track.locked);
+        for effect in open
+            .flat_map(|track| track.clips.iter_mut())
+            .flat_map(|clip| clip.motions.effects_mut())
+        {
+            let is_it = effect.catalog_id() == Some(code.id());
+            if let Some(updated) = effect.with_code(code).filter(|new| is_it && new != effect) {
+                *effect = updated;
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+fn stretch(
+    motions: &mut ClipMotions,
+    (edge, length): (Edge, Time),
+    subject: Subject,
+    new_id: MotionId,
+) {
+    let length = length.max(Time::ZERO);
+    let fade = MovePreset::Fade.movement(subject);
+    let Some(longest) = motions.longest_at(edge).cloned() else {
+        if length > Time::ZERO {
+            let kind = MotionKind::Move {
+                edge,
+                movement: fade,
+            };
+            motions.push(Motion::new(new_id, kind.with_length(length)));
+        }
+        return;
+    };
+    let is_fade = matches!(
+        longest.kind(),
+        MotionKind::Move { movement, .. } if movement.only_fades()
+    );
+    if length == Time::ZERO {
+        // Настроенное движение ручкой не стереть: оно лишь становится совсем коротким.
+        if is_fade {
+            motions.remove(longest.id());
+        }
+        return;
+    }
+    for id in motions.ids_at(MotionPlace::from(edge)) {
+        let Some(motion) = motions.get_mut(id) else {
+            continue;
+        };
+        // Остальные движения края не длиннее того, до которого дотянули.
+        let is_too_long = motion.kind().length() > Some(length);
+        if id == longest.id() || is_too_long {
+            let kind = motion.kind().clone().with_length(length);
+            motion.set_kind(kind);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "animate_tests.rs"]
+mod tests;

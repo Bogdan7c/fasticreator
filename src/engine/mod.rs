@@ -20,6 +20,7 @@ pub(crate) mod frame_costs;
 mod frame_look;
 mod masks;
 pub(crate) mod models;
+mod motion;
 pub(crate) mod object_finding;
 pub(crate) mod object_tracking;
 pub(crate) mod plan;

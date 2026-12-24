@@ -8,9 +8,10 @@ use super::detail::DetailCareFile;
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::masks::MaskFile;
+use super::motions::MotionFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use super::steadiness::SteadinessFile;
-use super::text::{TextDesignFile, TextMotionFile, TextPartFile, WordTimeFile};
+use super::text::{TextDesignFile, TextPartFile, WordTimeFile};
 use super::tracking::{FollowFile, TrackedObjectFile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -21,7 +22,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 23;
+pub const FORMAT_VERSION: u32 = 24;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -260,6 +261,9 @@ pub struct ClipFile {
     pub disabled: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub fades: FadesFile,
+    /// Появление, уход и то, что клип делает на экране.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motions: Vec<MotionFile>,
     /// Насколько выровнен голос, в процентах.
     #[serde(default, skip_serializing_if = "is_default")]
     pub voice_evenness: f32,
@@ -329,8 +333,6 @@ pub struct TextPresentationFile {
     pub design: Option<TextDesignFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<TextPartFile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub motion: Option<TextMotionFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animation: Vec<AnimatedParameterFile>,
     /// Когда звучат слова; пусто — титр никто не произносит.
@@ -486,7 +488,7 @@ pub enum EffectKindFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransitionFile {
     pub id: u64,
-    /// Без уходящего клипа это появление, без приходящего — уход.
+    /// Без одного из клипов это край: так до версии 24 писались появление и уход.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outgoing: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -745,7 +747,7 @@ pub enum ClipMotionFile {
     Hold,
 }
 
-/// Длины плавного появления и исчезновения клипа в тиках.
+/// Длины плавного нарастания и затухания звука в тиках.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FadesFile {
     #[serde(default)]

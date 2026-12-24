@@ -1,0 +1,128 @@
+//! Движения клипа в файле: каждый вид возвращается без потерь, негодный файл называет ошибку.
+use crate::{
+    model::{
+        ids::ClipId,
+        keyframe::Easing,
+        motion::{
+            Cycle, CycleKind, Edge, MotionKind, MotionParameter, MoveOrder, MovePreset, Subject,
+            TextUnit, TravelPreset,
+        },
+        project::{ClipSpec, LinkPolicy, MotionEdit, Project, TrackKind},
+        time::{Time, TimeRange},
+    },
+    project_file::{read::decode, write::encode},
+    test_support::transition,
+};
+use serde_json::Value;
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+/// Титр, у которого есть движение каждого вида и ни одной заводской ручки.
+fn moving() -> (Project, ClipId) {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, seconds(6.0)).unwrap();
+    let clip = project
+        .add_clip(track, ClipSpec::text("title", "Раз два", range))
+        .unwrap();
+    let letters = Subject::Letters;
+    let mut drop = MovePreset::Drop.movement(letters);
+    (drop.unit, drop.order, drop.easing) = (TextUnit::Line, MoveOrder::Random, Easing::Hold);
+    let mut kinds = vec![
+        MotionKind::Move {
+            edge: Edge::In,
+            movement: MovePreset::Pop.movement(letters),
+        },
+        MotionKind::Move {
+            edge: Edge::Out,
+            movement: drop,
+        },
+        MotionKind::Join {
+            edge: Edge::Out,
+            duration: seconds(0.7),
+            effect: transition("wipe"),
+        },
+    ];
+    kinds.extend(CycleKind::ALL.map(|kind| MotionKind::Cycle(Cycle::new(kind, Subject::Picture))));
+    kinds.extend(TravelPreset::ALL.map(|one| MotionKind::Travel(one.travel(Subject::Picture))));
+    for mut kind in kinds {
+        for parameter in MotionParameter::ALL {
+            // Отскок переписал бы плавность, нарисованную руками.
+            if let Some(value) = parameter
+                .read(&kind)
+                .filter(|_| parameter != MotionParameter::Bounce)
+            {
+                parameter.write(&mut kind, value + 0.37);
+            }
+        }
+        project
+            .edit_clip_motion(clip, MotionEdit::Add(kind))
+            .unwrap();
+    }
+    let second = project.clip(clip).unwrap().motions().as_slice()[1].id();
+    let off = MotionEdit::Switch {
+        motion: second,
+        is_on: false,
+    };
+    project.edit_clip_motion(clip, off).unwrap();
+    (project, clip)
+}
+
+#[test]
+fn every_motion_survives_the_file() {
+    let (mut project, clip) = moving();
+    // У правой половины движения уже идут: их начало лежит раньше клипа.
+    let right = project
+        .split_clips(&[clip], seconds(2.5), LinkPolicy::IgnoreLinks)
+        .unwrap()[0];
+    let opened = decode(&encode(&project).unwrap()).unwrap();
+    for clip in [clip, right] {
+        let motions = |project: &Project| project.clip(clip).unwrap().motions().clone();
+        assert!(motions(&project).as_slice().len() > 7);
+        assert_eq!(motions(&opened), motions(&project));
+    }
+    // Новое движение не займёт номер старого.
+    let mut opened = opened;
+    let known = opened.clip(right).unwrap().motions().clone();
+    let fade = MotionKind::Move {
+        edge: Edge::In,
+        movement: MovePreset::Fade.movement(Subject::Letters),
+    };
+    opened
+        .edit_clip_motion(clip, MotionEdit::Add(fade))
+        .unwrap();
+    let added = opened.clip(clip).unwrap().motions().as_slice().last();
+    assert!(known.get(added.unwrap().id()).is_none());
+}
+
+#[test]
+fn a_still_clip_writes_nothing_about_motions() {
+    let (mut project, clip) = moving();
+    project
+        .edit_clip_motion(clip, MotionEdit::Replace(Vec::new()))
+        .unwrap();
+    let text = String::from_utf8(encode(&project).unwrap()).unwrap();
+    assert!(!text.contains("motions"), "{text}");
+}
+
+#[test]
+fn a_repeated_number_and_an_endless_move_are_refused() {
+    let (project, _) = moving();
+    let file: Value = serde_json::from_slice(&encode(&project).unwrap()).unwrap();
+    let motions = "/project/tracks/0/clips/0/motions";
+    let broken = |change: &dyn Fn(&mut Value)| {
+        let mut file = file.clone();
+        change(file.pointer_mut(motions).expect("движения в файле"));
+        decode(&serde_json::to_vec(&file).unwrap())
+    };
+    assert!(broken(&|_| {}).is_ok());
+    let repeated = broken(&|motions| motions[1]["id"] = motions[0]["id"].clone());
+    assert!(repeated.is_err());
+    // Движение без длины не показать: клип открывается без него.
+    let endless = broken(&|motions| motions[0]["duration_ticks"] = 0.into()).unwrap();
+    let left = endless.tracks()[0].clips()[0].motions().as_slice().len();
+    let all = project.tracks()[0].clips()[0].motions().as_slice().len();
+    assert_eq!(left, all - 1);
+}

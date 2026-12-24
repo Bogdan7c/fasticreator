@@ -45,7 +45,7 @@
 - `inspector/tabs.rs`: Video, Color, Audio, Info above the scroll area; only the ones that fit the selection are offered, the choice is kept in egui temp data and survives clips without that tab. Scroll is remembered per page and tab.
 - Color holds the source colour profile and the whole effect stack. `ClipStyle` has no colour knobs: the only correction is the catalogue effect `correction`.
 - A single clip without a correction shows an offered one (`KnobOwner::Offered`): the first knob move sends `AddClipEffect` with the edited values, placed first in the stack. The offered and the placed first correction share one `push_id` and `HEADER_HEIGHT`, so the drag goes on and nothing jumps; `inspector_tab_tests::a_correction_appears_from_the_first_touch` guards it.
-- An added effect opens its tab itself (`InspectorTab::of_effects`). Video/Audio end with transitions, fades, speed, global reset. `inspector/info.rs` is read-only.
+- An added effect opens its tab itself (`InspectorTab::of_effects`). Video/Audio end with cut transitions, fades (sound only), speed, global reset; `Animate` stands above Transform, for titles right after Styles (`mem:motions`). `inspector/info.rs` is read-only.
 - The panel has full window height: `app/inspector_panel.rs::reserve` takes the place before the timeline panel, `show` fills it after timeline actions are applied, so knobs see the fresh document.
 - Tests that need colour or effect knobs call `Window::open_inspector_tab("Color")`.
 

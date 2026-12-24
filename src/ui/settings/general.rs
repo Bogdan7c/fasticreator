@@ -5,8 +5,13 @@ use super::{
 };
 use crate::{
     config::AppConfig,
+    model::motion::MotionParameter,
     theme::ThemeChoice,
-    widgets::segmented::segmented,
+    widgets::{
+        control::Availability,
+        number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
+        segmented::segmented,
+    },
     workspace::{UiScale, WorkspaceAction},
 };
 use egui::{ComboBox, Ui};
@@ -60,5 +65,41 @@ pub(super) fn show(
         ui,
         config,
         "A clip passes new points of its path in a curve. Off: it turns at a corner.",
+    );
+    motion_length(ui, config, settings.motion_seconds, actions);
+}
+
+/// Общая длина новых появлений и уходов. Выключена — у каждого движения длина своя.
+fn motion_length(
+    ui: &mut Ui,
+    config: &AppConfig,
+    seconds: Option<f32>,
+    actions: &mut Vec<SettingsAction>,
+) {
+    let length = MotionParameter::Length.described();
+    if switch(ui, config, "Same animation length", seconds.is_some()) {
+        let usual = length.knob().default().number();
+        let turned_on = usual.filter(|_| seconds.is_none());
+        actions.push(SettingsAction::SetMotionSeconds(turned_on));
+    }
+    if let Some(seconds) = seconds {
+        let limits = length.limits();
+        let spec = NumberSpec::new("animation-length", "Animation length")
+            .suffix("s")
+            .range(f64::from(limits.least)..=f64::from(limits.most))
+            .step(0.05)
+            .decimals(2);
+        let value = NumberValue::Single(f64::from(seconds));
+        row(ui, config, "Animation length", |knob| {
+            let field = NumberField::new(spec, value, config);
+            if let NumberEdit::Changed(entered) = field.show(knob, Availability::enabled()).edit {
+                actions.push(SettingsAction::SetMotionSeconds(Some(entered as f32)));
+            }
+        });
+    }
+    hint(
+        ui,
+        config,
+        "For new In and Out animations. Off: each animation has a length of its own.",
     );
 }

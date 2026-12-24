@@ -4,8 +4,9 @@ use crate::{
     model::{
         ids::ClipId,
         keyframe::KeyframeParameter,
-        project::{ClipEdge, ClipSpec, Project, TrackKind},
-        text::{MovePreset, PartStyle, TextEdit, TextMotion, TextParameter, WordTime, WordTimes},
+        motion::{Edge, MotionKind, MovePreset, Subject},
+        project::{ClipEdge, ClipSpec, MotionEdit, Project, TrackKind},
+        text::{PartStyle, TextEdit, TextParameter, WordTime, WordTimes},
         time::{Time, TimeRange},
     },
 };
@@ -91,12 +92,12 @@ fn keys_of_a_knob_reach_the_engine_at_their_moments() {
 #[test]
 fn letters_move_only_while_the_title_appears() {
     let (mut project, clip) = titled();
-    let motion = TextMotion {
-        entrance: Some(MovePreset::Rise.movement()),
-        ..TextMotion::default()
+    let kind = MotionKind::Move {
+        edge: Edge::In,
+        movement: MovePreset::Rise.movement(Subject::Letters),
     };
     project
-        .edit_clip_text(clip, TextEdit::Motion(Box::new(motion)))
+        .edit_clip_motion(clip, MotionEdit::Add(kind))
         .unwrap();
     let content = sent(&project);
     let source = content.motion.as_ref().unwrap();

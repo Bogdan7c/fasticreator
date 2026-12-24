@@ -1,4 +1,4 @@
-//! Свойства титра: текст, шрифт, оформление и анимация.
+//! Свойства титра: текст, шрифт и оформление.
 //!
 //! | Модуль | За что отвечает |
 //! | --- | --- |
@@ -8,10 +8,8 @@
 //! | `font` | Список шрифтов и начертаний |
 //! | `styles` | Плитки готовых и сохранённых стилей |
 //! | `layers` | Заливка, градиент, обводка, свечение, тень, подложка |
-//! | `motion` | Появление, уход и повторяющееся движение |
 mod font;
 mod layers;
-mod motion;
 mod rows;
 mod styles;
 mod view;
@@ -64,7 +62,8 @@ pub enum TitleRequest {
     ForgetStyle(String),
 }
 
-pub(super) fn show(
+/// Текст, шрифт и готовые виды.
+pub(super) fn show_writing(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
@@ -73,24 +72,10 @@ pub(super) fn show(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let part = selection
-        .single_clip()
-        .and_then(|clip| panel.tool.part_of(clip));
-    let part_is_absent = part.is_none();
-    let mut titles = selection.clips().filter_map(Clip::text_presentation);
-    let kind = titles.next().map_or(TextKind::Title, |text| text.kind());
-    let untouched = TextPresentation::new(kind, TextStyle::default()).fitted_to(frame);
-    let mut rows = rows::TitleRows {
-        config,
-        selection,
-        availability,
-        usual: untouched.style().clone(),
-        part,
-        edits,
-    };
+    let mut rows = title_rows(config, selection, panel, frame, availability, edits);
     writing::heading(ui, &mut rows);
     writing::text_editor(ui, &mut rows);
-    if part_is_absent && selection.clips().any(Clip::is_caption) {
+    if rows.part.is_none() && selection.clips().any(Clip::is_caption) {
         caption_scope(ui, &mut rows, panel.tool.caption_scope());
     }
     rows.font(ui);
@@ -106,8 +91,44 @@ pub(super) fn show(
     rows.knob(ui, TextParameter::LineSpacing, "Line spacing");
     rows.alignment(ui);
     styles::show(ui, &mut rows, panel.styles);
+}
+
+/// Оформление букв по частям.
+pub(super) fn show_layers(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    panel: TitlePanel<'_>,
+    frame: FrameSize,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let mut rows = title_rows(config, selection, panel, frame, availability, edits);
     layers::show(ui, &mut rows);
-    motion::show(ui, &mut rows);
+}
+
+fn title_rows<'a, 'project>(
+    config: &'a AppConfig,
+    selection: &'a InspectorSelection<'project>,
+    panel: TitlePanel<'_>,
+    frame: FrameSize,
+    availability: Availability,
+    edits: &'a mut Edits,
+) -> rows::TitleRows<'a, 'project> {
+    let part = selection
+        .single_clip()
+        .and_then(|clip| panel.tool.part_of(clip));
+    let mut titles = selection.clips().filter_map(Clip::text_presentation);
+    let kind = titles.next().map_or(TextKind::Title, |text| text.kind());
+    let untouched = TextPresentation::new(kind, TextStyle::default()).fitted_to(frame);
+    rows::TitleRows {
+        config,
+        selection,
+        availability,
+        usual: untouched.style().clone(),
+        part,
+        edits,
+    }
 }
 
 /// Вид субтитров из речи общий, пока не попросят иначе.

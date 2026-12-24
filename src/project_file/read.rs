@@ -9,6 +9,7 @@ use super::compounds::compound_of;
 use super::effects::{Shelf, copies_of, effect_kind_of, effects_of};
 use super::luts::luts_of;
 use super::masks::masks_of;
+use super::motions::motions_of;
 use super::schema::ClipMotionFile;
 use super::speed::speed_curve_of;
 use super::steadiness::steadiness_of;
@@ -225,6 +226,8 @@ pub(super) fn montage_of(
         markers: markers.iter().map(marker_of).collect(),
         transitions: transitions
             .iter()
+            // Край клипа до версии 24 тоже был переходом. Теперь это движение самого клипа.
+            .filter(|file| file.outgoing.is_some() && file.incoming.is_some())
             .map(|transition| transition_of(transition, shelf))
             .collect::<Result<_, _>>()?,
     })
@@ -446,6 +449,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
             Time::from_ticks(file.fades.in_ticks),
             Time::from_ticks(file.fades.out_ticks),
         ),
+        motions: motions_of(&file.motions, shelf)?,
         // Свойства клипа из инспектора.
         style,
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.

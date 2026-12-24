@@ -5,12 +5,10 @@
 //! | `style` | Шрифт, размер, цвета, обводка, тень, подложка |
 //! | `parameter` | Числовые ручки: пределы, подписи, анимация |
 //! | `parts` | Слова со своим видом и их судьба при правке текста |
-//! | `motion` | Появление, уход и движение букв |
 //! | `template` | Готовые и сохранённые виды |
 //! | `speech` | Когда звучит каждое слово |
 //! | `edit` | Правки титра одной командой |
 mod edit;
-mod motion;
 mod parameter;
 mod parts;
 mod speech;
@@ -18,9 +16,6 @@ mod style;
 mod template;
 
 pub use edit::{FontChange, PART_SIZE_LIMITS, TextEdit, TextEditError, TextRange};
-pub use motion::{
-    CycleKind, MoveOrder, MovePreset, TextCycle, TextMotion, TextMove, TextPose, TextUnit,
-};
 pub use parameter::TextParameter;
 pub use parts::{PartStyle, TextPart, TextParts, text_edit};
 pub(crate) use speech::shared_by_letters;
@@ -61,7 +56,6 @@ pub struct TextPresentation {
     kind: TextKind,
     style: TextStyle,
     parts: TextParts,
-    motion: TextMotion,
     keyframes: TextKeyframes,
     words: WordTimes,
 }
@@ -91,7 +85,6 @@ impl TextPresentation {
             kind,
             style,
             parts: TextParts::default(),
-            motion: TextMotion::default(),
             keyframes: TextKeyframes::default(),
             words: WordTimes::default(),
         }
@@ -100,11 +93,6 @@ impl TextPresentation {
     #[must_use]
     pub fn with_parts(self, parts: TextParts) -> Self {
         Self { parts, ..self }
-    }
-
-    #[must_use]
-    pub fn with_motion(self, motion: TextMotion) -> Self {
-        Self { motion, ..self }
     }
 
     #[must_use]
@@ -149,10 +137,6 @@ impl TextPresentation {
         &self.parts
     }
 
-    pub const fn motion(&self) -> &TextMotion {
-        &self.motion
-    }
-
     pub const fn keyframes(&self) -> &TextKeyframes {
         &self.keyframes
     }
@@ -170,7 +154,7 @@ impl TextPresentation {
         &mut self.keyframes
     }
 
-    /// Меняется ли сам стиль со временем. Движение букв — отдельно: его даёт [`Self::motion`].
+    /// Меняется ли сам стиль со временем. Движение букв — отдельно: его держит клип.
     pub fn changes_over_time(&self) -> bool {
         self.keyframes.is_animated()
     }
@@ -206,20 +190,12 @@ impl TextPresentation {
     pub(crate) fn freeze_at(&mut self, local: Time) {
         self.style = self.style_at(local);
         self.keyframes = TextKeyframes::default();
-        self.motion = TextMotion::default();
-    }
-
-    /// Делит анимацию титра с правой половиной: появление остаётся слева, уход — справа.
-    pub(crate) fn divide_motion(&mut self, right: &mut Self) {
-        self.motion.exit = None;
-        right.motion.entrance = None;
     }
 
     /// Берёт оформление другого титра. Свои слова со своим видом остаются: у чужого текста
     /// они стоят в других местах.
     pub(crate) fn dress_like(&mut self, sample: &Self) {
         self.style = sample.style.clone();
-        self.motion = sample.motion;
         self.keyframes = sample.keyframes.clone();
     }
 }
