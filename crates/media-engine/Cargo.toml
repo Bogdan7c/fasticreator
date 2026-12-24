@@ -37,6 +37,7 @@ rtrb = "0.4.1"
 test-support = ["gpu/readback"]
 
 [dev-dependencies]
+half = "2"
 gpu = { path = "../gpu", features = ["readback"] }
 
 [lints]

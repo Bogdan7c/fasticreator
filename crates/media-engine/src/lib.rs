@@ -9,6 +9,7 @@ pub mod cleaning;
 pub mod color_range;
 pub mod cutouts;
 mod decode;
+pub mod denoise;
 pub mod effect_cost;
 pub mod error;
 pub mod export;
