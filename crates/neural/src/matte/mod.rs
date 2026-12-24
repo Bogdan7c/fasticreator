@@ -18,7 +18,7 @@ mod retoucher;
 mod see;
 
 pub use model::MatteModel;
-pub use retoucher::{Band, Matte, Retoucher};
+pub use retoucher::{Band, Inside, Matte, Retoucher};
 
 /// Файл модели в её папке, под именем с Hugging Face.
 pub const FILES: [&str; 1] = ["model.safetensors"];

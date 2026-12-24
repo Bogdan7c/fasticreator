@@ -14,7 +14,10 @@ use crate::{
     timeline::{Cutout, CutoutNeed, CutoutShelf, EdgeCare, PixelSize},
 };
 use gpu::Texture;
-use neural::{follow::Hint, matte::Band};
+use neural::{
+    follow::Hint,
+    matte::{Band, Inside},
+};
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -52,7 +55,10 @@ fn need(shelf: &Shelf, at: f64, span: MediaRange) -> CutoutNeed {
             follower: "трекер".into(),
             edge: Some(EdgeCare {
                 model: "край".into(),
-                band: Band(0.02),
+                band: Band {
+                    reach: 0.02,
+                    inside: Inside::Solid,
+                },
                 detail: 1080,
             }),
             shelf: CutoutShelf::new(shelf.0.clone()),
@@ -199,7 +205,7 @@ fn a_longer_clip_adds_only_what_is_missing() {
 
     // Другой край: следить за предметом заново не нужно.
     let mut other = Cutout::clone(&long.cutout);
-    other.edge.as_mut().unwrap().band = Band(0.05);
+    other.edge.as_mut().unwrap().band.reach = 0.05;
     let other = CutoutNeed {
         cutout: Arc::new(other),
         ..long

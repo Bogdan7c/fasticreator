@@ -56,7 +56,7 @@ impl Films {
         let fine = cutout.edge.as_ref().map(|edge| {
             mark.add(&EDGE_VERSION.to_le_bytes());
             mark.add(edge.model.as_os_str().as_encoded_bytes());
-            mark.add(&edge.band.0.to_le_bytes());
+            mark.add(format!("{:?}", edge.band).as_bytes());
             mark.add(&edge.detail.to_le_bytes());
             folder.join(mark.name())
         });

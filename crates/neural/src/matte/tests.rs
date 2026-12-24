@@ -1,5 +1,5 @@
 //! Сеть на видеокарте против исходной программы.
-use super::{Band, FILES, MatteModel, Retoucher};
+use super::{Band, FILES, Inside, MatteModel, Retoucher};
 use crate::{
     engine::{Neural, Urgency},
     session::{Input, Session},
@@ -147,6 +147,17 @@ fn retouched(
     band: Band,
     is_object: impl Fn(u32, u32) -> bool,
 ) -> Vec<u8> {
+    let sure = |column, row| if is_object(column, row) { 255 } else { 0 };
+    retouched_by(gpu, retoucher, band, sure)
+}
+
+/// То же, но трекер сам говорит, насколько уверен в каждой клетке.
+fn retouched_by(
+    gpu: &Gpu,
+    retoucher: &Retoucher,
+    band: Band,
+    share: impl Fn(u32, u32) -> u8,
+) -> Vec<u8> {
     let places = 0..FRAME.width * FRAME.height;
     let pixels: Vec<u8> = places
         .flat_map(|place| [place as u8, (place / 158 * 2) as u8, 90, 255])
@@ -156,13 +167,7 @@ fn retouched(
         .upload_texture(Purpose::Source, FRAME, Format::Rgba8, &pixels, row)
         .unwrap();
     let rough: Vec<u8> = (0..CELLS * CELLS)
-        .map(|place| {
-            if is_object(place % CELLS, place / CELLS) {
-                230
-            } else {
-                20
-            }
-        })
+        .map(|place| share(place % CELLS, place / CELLS))
         .collect();
     let ticket = retoucher.retouch(Urgency::Interactive, &picture, &rough, band);
     let matte = ticket.unwrap().wait(WAIT).unwrap().unwrap();
@@ -178,7 +183,10 @@ fn a_whole_frame_gets_a_soft_edge_only_where_the_rough_shape_ends() {
     let neural = Neural::start(gpu.clone(), || {}).unwrap();
     let retoucher = Retoucher::open(gpu.clone(), neural, folder.0.clone(), FRAME, CELLS).unwrap();
     // Предмет — левая половина кадра.
-    let band = Band(0.1);
+    let band = Band {
+        reach: 0.1,
+        inside: Inside::Solid,
+    };
     let shares = retouched(&gpu, &retoucher, band, |column, _| column < CELLS / 2);
     let at = |x: u32, y: u32| shares[(y * FRAME.width + x) as usize];
     let edge = FRAME.width / 2;
@@ -201,6 +209,41 @@ fn a_whole_frame_gets_a_soft_edge_only_where_the_rough_shape_ends() {
     assert!(full.iter().all(|share| *share == 255));
 }
 
+/// Трекер сомневается в двух местах: внутри предмета и далеко снаружи.
+#[test]
+fn doubts_open_gaps_only_inside_and_only_when_asked() {
+    let gpu = device();
+    let folder = Folder::new("doubts");
+    let neural = Neural::start(gpu.clone(), || {}).unwrap();
+    let retoucher = Retoucher::open(gpu.clone(), neural, folder.0.clone(), FRAME, CELLS).unwrap();
+    let is_near = |column: u32, middle: u32| column.abs_diff(middle) < 3;
+    let share = |column: u32, _| match column {
+        _ if is_near(column, 14) => 200,
+        _ if is_near(column, 54) => 90,
+        0..36 => 255,
+        _ => 0,
+    };
+    let look = |inside| {
+        let band = Band {
+            reach: 0.05,
+            inside,
+        };
+        let points = retouched_by(&gpu, &retoucher, band, share);
+        let place = |cell: u32| (cell * FRAME.width / CELLS) as usize;
+        let column = |cell: u32| -> Vec<u8> {
+            let (rows, _) = points.as_chunks::<{ FRAME.width as usize }>();
+            rows.iter().map(|row| row[place(cell)]).collect()
+        };
+        (column(14), column(54))
+    };
+    let (inner, outer) = look(Inside::Solid);
+    assert!(inner.iter().all(|share| *share == 255));
+    assert!(outer.iter().all(|share| *share == 0));
+    let (inner, outer) = look(Inside::Gaps);
+    assert!(inner.iter().any(|share| *share < 255), "решает сеть");
+    assert!(outer.iter().all(|share| *share == 0));
+}
+
 #[test]
 fn a_retoucher_without_a_model_is_an_error() {
     let gpu = device();
@@ -221,7 +264,7 @@ fn a_real_model_draws_the_same_edge_as_the_original_program() {
         "сборка {:?}, порций {}, веса {} МБ",
         start.elapsed(),
         model.network().portions(),
-        model.network().bytes() >> 20
+        model.network().bytes()
     );
     let mut session = Session::new(&gpu, model.network().clone()).unwrap();
     let picture = picture(model.side());

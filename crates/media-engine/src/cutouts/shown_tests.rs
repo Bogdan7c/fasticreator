@@ -20,7 +20,10 @@ use crate::{
     time::{MediaRange, MediaTime},
     timeline::*,
 };
-use neural::{follow::Hint, matte::Band};
+use neural::{
+    follow::Hint,
+    matte::{Band, Inside},
+};
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
@@ -39,7 +42,10 @@ fn cutout(shelf: &Shelf, source: PathBuf) -> Arc<Cutout> {
         follower: "трекер".into(),
         edge: Some(EdgeCare {
             model: "край".into(),
-            band: Band(0.02),
+            band: Band {
+                reach: 0.02,
+                inside: Inside::Solid,
+            },
             detail: 1080,
         }),
         shelf: CutoutShelf::new(shelf.0.clone()),
@@ -397,7 +403,7 @@ fn the_montage_names_every_object_once_and_with_its_part_of_the_file() {
 /// Настоящие сети на настоящем ролике: сколько времени уходит и что выходит. Ролик — `FASTICUT_CUTOUT_FILE`,
 /// точка предмета в долях кадра — `FASTICUT_CUTOUT_POINT` («0.5,0.4»), её момент и длина отрезка в секундах —
 /// `FASTICUT_CUTOUT_AT` и `FASTICUT_CUTOUT_LENGTH`, прочтение (1–3, иначе решает сеть) —
-/// `FASTICUT_CUTOUT_READING`, ширина полосы — `FASTICUT_CUTOUT_BAND`, папки моделей —
+/// `FASTICUT_CUTOUT_READING`, ширина полосы — `FASTICUT_CUTOUT_BAND`, просветы внутри — `FASTICUT_CUTOUT_GAPS`, папки моделей —
 /// `FASTICUT_FOLLOW_MODEL` и `FASTICUT_MATTE`. Кадры на зелёном и сами маски ложатся в `FASTICUT_CUTOUT_OUT`.
 #[test]
 #[ignore = "нужны скачанные модели и ролик"]
@@ -424,7 +430,14 @@ fn a_real_object_is_cut_out_of_real_footage() {
         follower: word("FOLLOW_MODEL").into(),
         edge: Some(EdgeCare {
             model: word("MATTE").into(),
-            band: Band(number("CUTOUT_BAND") as f32),
+            band: Band {
+                reach: number("CUTOUT_BAND") as f32,
+                inside: if std::env::var_os("FASTICUT_CUTOUT_GAPS").is_some() {
+                    Inside::Gaps
+                } else {
+                    Inside::Solid
+                },
+            },
             detail: 1080,
         }),
         shelf: CutoutShelf::new(shelf.0.clone()),
@@ -477,5 +490,8 @@ fn a_real_object_is_cut_out_of_real_footage() {
         save("frame", "P6", [size.width, size.height], &colour);
         let cover = open.cover_at(moment).unwrap();
         save("mask", "P5", [cover.width, cover.height], &cover.points);
+        let rough = super::OpenFilm::open(&films.rough).unwrap();
+        let rough = rough.cover_at(moment).unwrap();
+        save("rough", "P5", [rough.width, rough.height], &rough.points);
     }
 }
