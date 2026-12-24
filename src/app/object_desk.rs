@@ -220,9 +220,9 @@ impl EditorApp {
             .masks()
             .iter()
             .find(|mask| Some(mask.id()) == tool.edited() && mask.object().is_some())?;
-        Some(LivePreview::FadedMasks {
+        Some(LivePreview::Revealed {
             clip: clip.id(),
-            hidden_share: self.config.layout.hidden_by_mask_share,
+            share: self.config.layout.hidden_by_mask_share,
         })
     }
 

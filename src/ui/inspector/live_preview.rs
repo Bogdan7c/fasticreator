@@ -30,10 +30,10 @@ pub enum LivePreview {
         hidden: Option<ClipId>,
     },
     /// Маски клипа поправляют: спрятанное ими проступает, чтобы было видно, что добавить.
-    FadedMasks {
+    Revealed {
         clip: ClipId,
         /// Насколько видно спрятанное, от нуля до единицы.
-        hidden_share: f32,
+        share: f32,
     },
 }
 
@@ -84,8 +84,8 @@ impl LivePreview {
                     project.hide_for_preview(*clip);
                 }
             }
-            Self::FadedMasks { clip, hidden_share } => {
-                project.fade_masks_for_preview(*clip, *hidden_share);
+            Self::Revealed { clip, share } => {
+                project.reveal_for_preview(*clip, *share);
             }
             Self::Edit(command) => {
                 if let Err(error) = editor::apply_to(&mut project, (**command).clone()) {

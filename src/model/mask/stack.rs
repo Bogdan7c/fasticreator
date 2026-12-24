@@ -21,10 +21,6 @@ impl MaskStack {
         &self.masks
     }
 
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Mask> {
-        self.masks.iter_mut()
-    }
-
     pub(crate) fn mask_mut(&mut self, id: MaskId) -> Option<&mut Mask> {
         self.masks.iter_mut().find(|mask| mask.id == id)
     }

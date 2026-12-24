@@ -181,6 +181,14 @@ impl MaskTemplate {
         }
     }
 
+    /// Вся картинка, сколько бы места она ни занимала. `share` — насколько она видна сквозь остальные маски.
+    pub fn whole_picture(share: f32) -> Self {
+        let (_, most) = MaskParameter::Width.limits();
+        let mut template = Self::centered(MaskShape::Rectangle, (most, most));
+        template.values = template.values.with(MaskParameter::Opacity, share * 100.0);
+        template
+    }
+
     /// Маска по цвету. Не названные ручки пропускают всё.
     pub fn of_color(values: impl IntoIterator<Item = (MaskParameter, f32)>) -> Self {
         let set = |all: MaskValues, (parameter, value)| all.with(parameter, value);
@@ -362,14 +370,6 @@ impl Mask {
             self.object = Some(object);
         }
         is_possible
-    }
-
-    /// Оставляет маске такую долю силы. Анимация силы пропадает, поэтому годится это только для показа.
-    pub(crate) fn fade(&mut self, share: f32) {
-        let strength = self.values.get(MaskParameter::Opacity);
-        self.keyframes
-            .retain(|parameter| parameter != MaskParameter::Opacity);
-        self.values = self.values.with(MaskParameter::Opacity, strength * share);
     }
 
     pub(crate) fn set_follow(&mut self, follow: Option<Follow>) {

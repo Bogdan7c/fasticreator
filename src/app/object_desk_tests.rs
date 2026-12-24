@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent},
-    model::{mask::ClueSide, time::TimeRange},
+    model::{
+        mask::{ClueSide, MaskOperation, MaskParameter},
+        time::TimeRange,
+    },
     test_support::TempDir,
     workspace::CutoutOrder,
 };
@@ -398,17 +401,18 @@ fn what_the_mask_hides_is_seen_while_picking() {
         .event(Event::PointerMoved(at + Vec2::splat(9.0)));
     wait(&mut window);
     let share = window.app().config.layout.hidden_by_mask_share;
-    let faded = LivePreview::FadedMasks {
-        clip,
-        hidden_share: share,
-    };
-    assert_eq!(window.app().picture_for_objects(), Some(faded.clone()));
-    let shown = faded.applied_to(window.app().document());
-    let mask = &shown.clip(clip).unwrap().masks().masks()[0];
-    let strength = mask
-        .values()
-        .get(crate::model::mask::MaskParameter::Opacity);
-    assert!((strength - 100.0 * (1.0 - share)).abs() < 1e-3);
+    let revealed = LivePreview::Revealed { clip, share };
+    assert_eq!(window.app().picture_for_objects(), Some(revealed.clone()));
+    // Маски остаются как были, а последней ложится вся картинка: предмет от неё бледнее не становится.
+    let before = window.app().document().clip(clip).unwrap().masks().clone();
+    let shown = revealed.applied_to(window.app().document());
+    let masks = shown.clip(clip).unwrap().masks().masks();
+    let (whole, own) = masks.split_last().unwrap();
+    assert_eq!(own, before.masks());
+    let value = |parameter| whole.values().get(parameter);
+    assert!((value(MaskParameter::Opacity) - 100.0 * share).abs() < 1e-3);
+    assert!(value(MaskParameter::Width) > 10_000.0 && value(MaskParameter::Height) > 10_000.0);
+    assert_eq!(whole.settings().operation, MaskOperation::Add);
     window
         .harness
         .event(Event::ModifiersChanged(Modifiers::NONE));

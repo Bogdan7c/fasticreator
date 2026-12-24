@@ -225,13 +225,14 @@ impl Project {
         }
     }
 
-    /// Ослабляет маски самого клипа в копии документа, которую только показывают: `hidden_share` спрятанного видно.
-    pub fn fade_masks_for_preview(&mut self, clip: ClipId, hidden_share: f32) {
+    /// Даёт спрятанному масками клипа проступить в копии документа, которую только показывают. `share` — насколько
+    /// его видно, от нуля до единицы.
+    pub fn reveal_for_preview(&mut self, clip: ClipId, share: f32) {
+        // Документ этого номера не увидит, но спутать новую маску с соседней нельзя и в показе.
+        let id = self.ids.mask();
         let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
         if let Some(clip) = clips.find(|known| known.id == clip) {
-            for mask in clip.masks.iter_mut() {
-                mask.fade(1.0 - hidden_share);
-            }
+            clip.masks.add(id, MaskTemplate::whole_picture(share));
         }
     }
 
