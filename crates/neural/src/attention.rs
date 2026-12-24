@@ -25,6 +25,18 @@ pub(crate) struct Gaze {
     pub(crate) open: Option<Openness>,
 }
 
+/// Как внимание узнаёт, далеко ли места друг от друга.
+#[derive(Clone, Copy)]
+pub(crate) struct Turning<'a> {
+    /// Выражение WGSL `vec3u(a, b, поворачивать ли)` от номера места `place`: первая половина чисел
+    /// поворачивается по `a`, вторая — по `b`.
+    pub(crate) seat: &'a str,
+    /// Во сколько раз самый медленный поворот отстаёт от самого быстрого. У каждой сети своё.
+    pub(crate) slowest: f32,
+    /// Номера мест меньше этого.
+    pub(crate) side: u32,
+}
+
 /// Какие места открыты.
 pub(crate) struct Openness {
     /// Числа, от которых это зависит; в шейдере они видны как `state`.
@@ -113,20 +125,18 @@ impl NetworkBuilder<'_> {
     }
 
     /// Поворачивает пары чисел на угол, который зависит от места: так внимание узнаёт, далеко ли
-    /// точки друг от друга. `seat` — выражение WGSL `vec3u(x, y, поворачивать ли)` от номера
-    /// места `place`, `side` — сколько мест в строке самое большее.
+    /// точки друг от друга.
     pub(crate) fn turn(
         &mut self,
         label: &str,
         input: TensorId,
-        side: u32,
-        seat: &str,
+        turning: Turning<'_>,
     ) -> Result<TensorId> {
         let shape = self.shape(input);
         if !shape.channels.is_multiple_of(8) {
             return Err(self.error(format!("{label}: каналов {}", shape.channels)));
         }
-        let turns = self.table(&turns(side, shape.channels));
+        let turns = self.table(&turns(turning, shape.channels));
         let output = self.tensor(shape);
         let count = shape.width() / 4;
         self.operation(Operation {
@@ -136,7 +146,10 @@ impl NetworkBuilder<'_> {
                 ("LANES", number(shape.channels / 4)),
                 ("COUNT", number(count)),
             ],
-            helpers: format!("fn seat(place: u32) -> vec3u {{ return {seat}; }}\n"),
+            helpers: format!(
+                "fn seat(place: u32) -> vec3u {{ return {}; }}\n",
+                turning.seat
+            ),
             bindings: vec![
                 Binding::reads("source", Element::Float4, input),
                 Binding::constant("turns", Element::Float2, turns),
@@ -184,14 +197,14 @@ fn scale(head: u32) -> String {
 }
 
 /// Косинус и синус поворота: на каждое место стороны по углу на пару чисел. Первая половина пар
-/// поворачивается по столбцу, вторая по строке, углы у половин общие.
-fn turns(side: u32, width: u32) -> Vec<[f32; 2]> {
-    const SLOWEST: f32 = 10_000.0;
+/// поворачивается по одной оси, вторая по другой, углы у половин общие.
+fn turns(turning: Turning<'_>, width: u32) -> Vec<[f32; 2]> {
+    let Turning { side, slowest, .. } = turning;
     let pairs = width / 4;
     (0..side * pairs)
         .map(|index| {
             let (place, pair) = (index / pairs, index % pairs);
-            let speed = SLOWEST.powf(-((4 * pair) as f32) / width as f32);
+            let speed = slowest.powf(-((4 * pair) as f32) / width as f32);
             let (sin, cos) = (place as f32 * speed).sin_cos();
             [cos, sin]
         })

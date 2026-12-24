@@ -13,6 +13,9 @@ pub struct TrackingSettings {
     /// Имя модели. Без ключа — первая из каталога.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Имя сети, которая видит поверхности. Без ключа — первая из каталога: на её результате можно зарабатывать.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surfaces: Option<String>,
 }
 
 /// Когда нейросеть помогает обычному трекеру. Чем чаще, тем дольше ждать.
@@ -49,6 +52,7 @@ impl Default for TrackingSettings {
             network: NetworkUse::Regular,
             every_frames: 5,
             model: None,
+            surfaces: None,
         }
     }
 }
@@ -83,6 +87,7 @@ mod tests {
             network: NetworkUse::WhenInDoubt,
             every_frames: 9,
             model: Some("edgetam".into()),
+            surfaces: Some("moge-2-vits-normal".into()),
         };
         let text = toml::to_string(&settings).unwrap();
         assert_eq!(toml::from_str::<TrackingSettings>(&text).unwrap(), settings);

@@ -362,7 +362,7 @@ fn enlarge<'w>(
     let first = format!("{DECODER}.upscale_conv1");
     let packed = network.dense_kernel(
         &first,
-        &Kernel::fourfold(weights, &first)?,
+        &Kernel::spread(weights, &first)?,
         picture,
         Activation::Keep,
     )?;
@@ -370,7 +370,7 @@ fn enlarge<'w>(
     let calm = format!("{DECODER}.upscale_layer_norm");
     let calm = network.layer_norm_with(weights, &calm, near, PICTURE_EPSILON, Activation::Gelu)?;
     let second = format!("{DECODER}.upscale_conv2");
-    let kernel = Kernel::fourfold(weights, &second)?;
+    let kernel = Kernel::spread(weights, &second)?;
     let packed = network.dense_kernel(&second, &kernel, calm, Activation::Keep)?;
     let grid = coarse.doubled();
     network.double("follow.largest", (packed, grid), fine, Activation::Gelu)

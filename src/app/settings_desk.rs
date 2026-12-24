@@ -32,6 +32,7 @@ impl EditorApp {
         let view = SettingsView {
             settings,
             network: &self.state.track_tool.network,
+            models: self.tracking_network.catalogue(),
             formats: self.cache_desk.trials(),
             measuring: self.cache_desk.measuring(),
             check: self.cache_desk.last_check(),
@@ -72,7 +73,10 @@ impl EditorApp {
                 self.state.library.hover_previews = self.workspace.settings().hover_previews;
             }
             SettingsAction::ToggleKeepMusic => self.workspace.toggle_keep_music(),
-            SettingsAction::SetTracking(tracking) => self.workspace.set_tracking(tracking),
+            SettingsAction::SetTracking(tracking) => {
+                self.tracking_network.follow_settings(&tracking);
+                self.workspace.set_tracking(tracking);
+            }
             SettingsAction::SetObjectMasks(masks) => self.workspace.set_object_masks(masks),
             SettingsAction::SetRenderCache(settings) => self.workspace.set_render_cache(settings),
             SettingsAction::MeasureFormats => self.cache_desk.measure_formats(),

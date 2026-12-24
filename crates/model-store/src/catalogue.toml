@@ -8,6 +8,7 @@ id = "whisper-large-v3"
 name = "Whisper large v3"
 about = "Most accurate"
 license = "Apache-2.0, OpenAI"
+terms = "any-use"
 
 [[speech.files]]
 name = "model.safetensors"
@@ -32,6 +33,7 @@ id = "whisper-large-v3-turbo"
 name = "Whisper large v3 turbo"
 about = "Twice as fast, slightly less accurate"
 license = "MIT, OpenAI"
+terms = "any-use"
 
 [[speech.files]]
 name = "model.safetensors"
@@ -57,6 +59,7 @@ id = "omniasr-ctc-300m"
 name = "omniASR CTC 300M"
 about = "Finds when each word is spoken"
 license = "Apache-2.0, Meta; converted by Cis Labs"
+terms = "any-use"
 
 [[words.files]]
 name = "model.safetensors"
@@ -76,6 +79,7 @@ id = "edgetam"
 name = "EdgeTAM"
 about = "Fast"
 license = "Apache-2.0, Meta; converted by yonigozlan"
+terms = "any-use"
 
 [[tracking.files]]
 name = "model.safetensors"
@@ -83,12 +87,28 @@ url = "https://huggingface.co/yonigozlan/EdgeTAM-hf/resolve/c266ce53b3fc00f0f495
 bytes = 55912824
 sha256 = "8858f8e4757b0b96dab8763f296ecffd845efbbbf698f64163cfa20a63d5fff4"
 
-# Видит по кадру, куда повёрнуты поверхности. Только для некоммерческого использования.
+# Видит по кадру, насколько далеко каждая точка и какой у камеры объектив, а из этого — куда повёрнуты поверхности.
+[[surfaces]]
+id = "da3-base"
+name = "Depth Anything 3 Base"
+about = "Fast and accurate"
+license = "Apache-2.0, ByteDance"
+terms = "any-use"
+
+[[surfaces.files]]
+name = "model.safetensors"
+url = "https://huggingface.co/depth-anything/DA3-BASE/resolve/f4a6c9b3c95e41c82048423d3493a81ec3fa810e/model.safetensors"
+bytes = 541518028
+sha256 = "e01067dc1659613083d9145a9a2547ccdbe6ccbbf83c4fe7b3e8a4e2bdae78b5"
+
+# То же видит MoGe-2, и мелкие вещи чётче. Microsoft разрешает её только для некоммерческого использования, поэтому
+# она не первая: её выбирает сам человек.
 [[surfaces]]
 id = "moge-2-vits-normal"
 name = "MoGe-2 ViT-S"
-about = "Finds flat surfaces"
+about = "Sharper small details, slower"
 license = "CC BY-NC-SA 4.0, Microsoft"
+terms = "non-commercial"
 
 [[surfaces.files]]
 name = "model.pt"
@@ -102,6 +122,7 @@ id = "vitmatte-small-composition-1k"
 name = "ViTMatte-S"
 about = "Hair and soft edges"
 license = "Apache-2.0, HUST Vision Lab"
+terms = "any-use"
 
 [[matting.files]]
 name = "model.safetensors"

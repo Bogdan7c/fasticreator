@@ -1,7 +1,7 @@
 //! Вспомнить: признаки кадра смотрят друг на друга и в память о предмете.
 use super::{places::waves, sizes::Sizes};
 use crate::{
-    attention::{Gaze, Openness},
+    attention::{Gaze, Openness, Turning},
     error::Result,
     layers::{Activation, number},
     network::{Binding, Element, Network, NetworkBuilder, Operation, Shape, TensorId},
@@ -148,8 +148,9 @@ fn look_around<'w>(
     let mut parts = network.ask(weights, &name, calm)?;
     let side = sizes.coarse().width;
     let seat = format!("vec3u(place % {side}u, place / {side}u, 1u)");
-    parts.queries = network.turn(&format!("{name}.q_turn"), parts.queries, side, &seat)?;
-    parts.keys = network.turn(&format!("{name}.k_turn"), parts.keys, side, &seat)?;
+    let turning = turning(side, &seat);
+    parts.queries = network.turn(&format!("{name}.q_turn"), parts.queries, turning)?;
+    parts.keys = network.turn(&format!("{name}.k_turn"), parts.keys, turning)?;
     let gaze = Gaze {
         head: sizes.width,
         asking: 0..sizes.coarse().places(),
@@ -179,7 +180,7 @@ fn look_back<'w>(
     let values = part("v_proj", kept.values)?;
     let side = sizes.coarse().width;
     let seat = format!("vec3u(place % {side}u, place / {side}u, 1u)");
-    let queries = network.turn(&format!("{name}.q_turn"), queries, side, &seat)?;
+    let queries = network.turn(&format!("{name}.q_turn"), queries, turning(side, &seat))?;
     // Своё место есть только у второй части памяти о кадре; у примет предмета его нет.
     let Sizes { free, tied, .. } = sizes;
     let (span, spatial) = (sizes.kept(), sizes.frames * sizes.kept());
@@ -188,7 +189,7 @@ fn look_back<'w>(
         "vec3u({own} % {tied}u, {own} / {tied}u, \
          select(0u, 1u, place < {spatial}u && place % {span}u >= {free}u))"
     );
-    let keys = network.turn(&format!("{name}.k_turn"), keys, tied, &seat)?;
+    let keys = network.turn(&format!("{name}.k_turn"), keys, turning(tied, &seat))?;
     let (frames, pieces) = (sizes.frames, sizes.pieces());
     let gaze = Gaze {
         head: sizes.width,
@@ -227,4 +228,13 @@ fn answer<'w>(
     let mixed = format!("{name}.o_proj");
     let mixed = network.dense(weights, &mixed, found, Activation::Keep)?;
     network.add(&format!("{name}.join"), rows, mixed)
+}
+
+/// Поворот мест памяти: первая половина чисел — по столбцу, вторая — по строке.
+const fn turning(side: u32, seat: &str) -> Turning<'_> {
+    Turning {
+        seat,
+        slowest: 10_000.0,
+        side,
+    }
 }

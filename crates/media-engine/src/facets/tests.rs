@@ -63,10 +63,9 @@ fn relief() -> Relief {
     };
     let cells = (0..height).flat_map(|row| (0..width).map(move |column| [column, row]));
     let spots = cells.map(|[column, row]| {
-        // Точка сети стоит на четверть клетки левее и выше середины.
         let share = [
-            (f64::from(column) + 0.25) / f64::from(width),
-            (f64::from(row) + 0.25) / f64::from(height),
+            (f64::from(column) + 0.5) / f64::from(width),
+            (f64::from(row) + 0.5) / f64::from(height),
         ];
         let [x, y] = centered(share, ASPECT);
         let ray = [x / FOCAL, y / FOCAL, 1.0];

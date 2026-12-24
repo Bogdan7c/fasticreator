@@ -199,28 +199,41 @@ impl Kernel {
         self
     }
 
-    /// Слой, который каждую точку превращает в четыре, без перекрытия. Ответ складывает их
-    /// наборами каналов по строкам: левая верхняя, правая верхняя и так далее.
-    pub(crate) fn fourfold(weights: &Weights<'_>, name: &str) -> Result<Self> {
+    /// Те же выходы в другом порядке: на месте `place` встаёт выход `order(place)`.
+    pub(crate) fn reordered(&self, order: impl Fn(usize) -> usize) -> Self {
+        let row = self.row();
+        let places = || (0..self.outputs as usize).map(&order);
+        let rows = places().flat_map(|output| &self.weight[output * row..][..row]);
+        Self {
+            weight: rows.copied().collect(),
+            bias: places().map(|output| self.bias[output]).collect(),
+            ..*self
+        }
+    }
+
+    /// Слой, который каждую точку превращает в квадрат точек, без перекрытия. Ответ складывает их
+    /// наборами каналов по строкам: левая верхняя, следующая за ней и так далее.
+    pub(crate) fn spread(weights: &Weights<'_>, name: &str) -> Result<Self> {
         let ([inputs, outputs, tall, wide], given) =
             weights.floats::<4>(&format!("{name}.weight"))?;
         let (_, bias) = weights.floats::<1>(&format!("{name}.bias"))?;
-        if [tall, wide] != [2, 2] || bias.len() != outputs as usize {
-            return Err(fault(name, format!("окно {tall}×{wide}, а не 2×2")));
+        if tall != wide || bias.len() != outputs as usize {
+            return Err(fault(name, format!("окно {tall}×{wide} не квадратное")));
         }
+        let points = (tall * wide) as usize;
         let mut weight = vec![0.0; given.len()];
         for (index, number) in given.iter().enumerate() {
-            let point = index % 4;
-            let output = index / 4 % outputs as usize;
-            let input = index / 4 / outputs as usize;
+            let point = index % points;
+            let output = index / points % outputs as usize;
+            let input = index / points / outputs as usize;
             weight[(point * outputs as usize + output) * inputs as usize + input] = *number;
         }
         Ok(Self {
-            outputs: outputs * 4,
+            outputs: outputs * tall * wide,
             inputs,
             side: 1,
             weight,
-            bias: bias.repeat(4),
+            bias: bias.repeat(points),
         })
     }
 

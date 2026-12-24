@@ -2,7 +2,7 @@
 use super::engine_error_text;
 use crate::model::time::Time;
 use media_engine::error::EngineError;
-use model_store::StoreError;
+use model_store::{Model, StoreError, Terms};
 use std::path::Path;
 
 pub(crate) const SPEECH_ABOUT: &str = "Turns the speech in your clips into text. \
@@ -29,6 +29,18 @@ pub(crate) fn tracking_model_offer(bytes: u64) -> String {
          It is downloaded once ({}), then it works offline.",
         size_text(bytes)
     )
+}
+
+/// Чем хороша модель и что её лицензия позволяет. Запрет зарабатывать сказан прямо: его легко нарушить нечаянно.
+pub(crate) fn model_terms(model: &Model) -> String {
+    let license = format!("{}. License: {}.", model.about, model.license);
+    match model.terms {
+        Terms::AnyUse => license,
+        Terms::NonCommercial => format!(
+            "{license} Non-commercial use only: its author does not allow using it in videos \
+             you earn money from."
+        ),
+    }
 }
 
 pub(crate) fn object_model_offer(bytes: u64) -> String {

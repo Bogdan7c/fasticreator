@@ -1,5 +1,8 @@
 //! Сеть на видеокарте против исходной программы.
-use super::{FILES, Relief, ReliefModel, Spot, Surveyor, Tiles};
+use super::{
+    Relief, Spot, Surveyor,
+    model::{Design, ReliefModel, Tiles},
+};
 use crate::{
     engine::{Neural, Urgency},
     network::TensorId,
@@ -18,12 +21,12 @@ static TINY: &[u8] = include_bytes!("../../models/relief/model.pt");
 static ANSWER: &[u8] = include_bytes!("../../models/relief/answer.safetensors");
 const TILES: Tiles = Tiles { across: 4, down: 3 };
 
-fn device() -> Gpu {
+pub(super) fn device() -> Gpu {
     Gpu::headless(Validation::Strict).unwrap()
 }
 
 /// Тот же кадр, что в `reference.py`, уже приведённый к яркости сети.
-fn picture(tiles: Tiles) -> Vec<f32> {
+pub(super) fn picture(tiles: Tiles) -> Vec<f32> {
     let grid = tiles.picture();
     let mut points = Vec::with_capacity(grid.places() as usize * 4);
     for row in 0..grid.height {
@@ -48,13 +51,13 @@ fn picture(tiles: Tiles) -> Vec<f32> {
     points
 }
 
-fn known(file: &[u8], name: &str) -> Vec<f32> {
+pub(super) fn known(file: &[u8], name: &str) -> Vec<f32> {
     let weights = Weights::read(file).unwrap();
     weights.floats::<1>(name).unwrap().1
 }
 
 /// Насколько ошибка тише ответа, в децибелах.
-fn accuracy(expected: &[f32], given: &[f32]) -> f32 {
+pub(super) fn accuracy(expected: &[f32], given: &[f32]) -> f32 {
     assert_eq!(expected.len(), given.len());
     let power = |numbers: &mut dyn Iterator<Item = f32>| numbers.map(|x| x * x).sum::<f32>();
     let missed = power(&mut expected.iter().zip(given).map(|(a, b)| a - b));
@@ -62,7 +65,7 @@ fn accuracy(expected: &[f32], given: &[f32]) -> f32 {
 }
 
 /// Считает кадр порция за порцией, как это делает очередь.
-fn count(gpu: &Gpu, model: &ReliefModel, picture: &[f32]) -> Vec<f32> {
+pub(super) fn count(gpu: &Gpu, model: &ReliefModel, picture: &[f32]) -> Vec<f32> {
     let mut session = Session::new(gpu, model.network.clone()).unwrap();
     let input: [(TensorId, _); 1] = [(model.picture, Input::Numbers(picture))];
     for portion in 0..model.network.portions() {
@@ -99,7 +102,7 @@ fn compare(answer: &[u8], given: &[f32]) -> [f32; 3] {
 #[test]
 fn a_tiny_model_answers_like_the_original_program() {
     let gpu = device();
-    let model = ReliefModel::build(&gpu, TINY, TILES).unwrap();
+    let model = ReliefModel::build(&gpu, Design::Relief, TINY, TILES).unwrap();
     let accuracies = compare(ANSWER, &count(&gpu, &model, &picture(TILES)));
     println!("наклон, место, видимость: {accuracies:.1?} дБ");
     assert!(
@@ -109,14 +112,14 @@ fn a_tiny_model_answers_like_the_original_program() {
 }
 
 /// Папка с крошечной моделью. Удаляется вместе с тестом.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str, design: Design, weights: &[u8]) -> Self {
         let folder =
             std::env::temp_dir().join(format!("fasticut-relief-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join(FILES[0]), TINY).unwrap();
+        std::fs::write(folder.join(design.file()), weights).unwrap();
         Self(folder)
     }
 }
@@ -127,7 +130,7 @@ impl Drop for Folder {
     }
 }
 
-fn shown(gpu: &Gpu, size: gpu::Size) -> gpu::Texture {
+pub(super) fn shown(gpu: &Gpu, size: gpu::Size) -> gpu::Texture {
     let places = 0..size.width * size.height;
     let pixels: Vec<u8> = places
         .flat_map(|place| [place as u8, 90, 200, 255])
@@ -140,7 +143,7 @@ fn shown(gpu: &Gpu, size: gpu::Size) -> gpu::Texture {
 #[test]
 fn a_picture_from_video_memory_gets_its_relief_through_the_queue() {
     let gpu = device();
-    let folder = Folder::new("queue");
+    let folder = Folder::new("queue", Design::Relief, TINY);
     let neural = Neural::start(gpu.clone(), || {}).unwrap();
     let surveyor = Surveyor::new(gpu.clone(), neural, folder.0.clone());
     let size = gpu::Size {
@@ -151,11 +154,15 @@ fn a_picture_from_video_memory_gets_its_relief_through_the_queue() {
         .survey(Urgency::Interactive, &shown(&gpu, size))
         .unwrap();
     let relief = ticket.wait(WAIT).unwrap().unwrap();
-    let grid = Tiles::for_picture(size);
+    let grid = Tiles::for_picture(Design::Relief, size);
     assert_eq!(
         (relief.width(), relief.height()),
         (grid.across * 8, grid.down * 8)
     );
+    // Эту сеть считают через точку: остаётся та, что левее и выше середины клетки.
+    let first = relief.share(0, 0);
+    let quarter = [relief.width(), relief.height()].map(|side| 0.25 / f64::from(side));
+    assert_eq!(first, quarter);
     let is_unit = |spot: &Spot| {
         let length = spot.normal.iter().map(|side| side * side).sum::<f32>();
         (length - 1.0).abs() < 1e-3
@@ -187,8 +194,8 @@ fn a_model_that_is_not_there_is_an_error() {
 #[test]
 fn a_relief_knows_where_its_points_are() {
     let relief = Relief::new(4, 2, vec![Spot::default(); 8]).unwrap();
-    assert_eq!(relief.share(0, 0), [0.0625, 0.125]);
-    assert_eq!(relief.share(3, 1), [0.8125, 0.625]);
+    assert_eq!(relief.share(0, 0), [0.125, 0.25]);
+    assert_eq!(relief.share(3, 1), [0.875, 0.75]);
     assert_eq!(Relief::new(4, 2, vec![Spot::default(); 7]), None);
 }
 
@@ -203,7 +210,7 @@ fn a_real_model_answers_like_the_original_program() {
         across: 80,
         down: 45,
     };
-    let model = ReliefModel::build(&gpu, &file("FASTICUT_RELIEF"), tiles).unwrap();
+    let model = ReliefModel::build(&gpu, Design::Relief, &file("FASTICUT_RELIEF"), tiles).unwrap();
     println!(
         "сборка {:?}, порций {}",
         start.elapsed(),

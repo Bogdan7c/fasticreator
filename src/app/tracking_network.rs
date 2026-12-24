@@ -9,6 +9,7 @@ use crate::{
     engine::models::ModelLibrary, state::track_tool::NetworkView, workspace::TrackingSettings,
 };
 use media_engine::tracking::Recognition;
+use model_store::{Catalogue, Model};
 use std::path::PathBuf;
 
 /// Места моделей в паре: та, что держит предмет, и та, что видит поверхности.
@@ -17,15 +18,27 @@ const SURFACES: usize = 1;
 
 pub(super) struct TrackingNetwork(ModelPair);
 
+fn wanted(catalogue: &Catalogue, settings: &TrackingSettings) -> [Model; 2] {
+    [
+        chosen(&catalogue.tracking, settings.model.as_deref()).clone(),
+        chosen(&catalogue.surfaces, settings.surfaces.as_deref()).clone(),
+    ]
+}
+
 impl TrackingNetwork {
-    /// `model` — модель слежения из настроек.
-    pub(super) fn new(models: Box<dyn ModelLibrary>, model: Option<&str>) -> Self {
-        let catalogue = models.catalogue();
-        let wanted = [
-            chosen(&catalogue.tracking, model).clone(),
-            catalogue.surfaces[0].clone(),
-        ];
+    pub(super) fn new(models: Box<dyn ModelLibrary>, settings: &TrackingSettings) -> Self {
+        let wanted = wanted(models.catalogue(), settings);
         Self(ModelPair::new(models, wanted))
+    }
+
+    pub(super) fn catalogue(&self) -> &Catalogue {
+        self.0.catalogue()
+    }
+
+    /// Берёт модели, которые человек выбрал в настройках.
+    pub(super) fn follow_settings(&mut self, settings: &TrackingSettings) {
+        let wanted = wanted(self.0.catalogue(), settings);
+        self.0.choose(wanted);
     }
 
     pub(super) fn look_at_disk(&mut self) {

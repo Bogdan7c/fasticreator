@@ -1,6 +1,6 @@
 //! Скачивание целиком: настоящий HTTP на своём сервере, настоящие файлы на диске.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use model_store::{Download, Model, Presence, RemoteFile, Store, StoreError};
+use model_store::{Download, Model, Presence, RemoteFile, Store, StoreError, Terms};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -134,6 +134,7 @@ fn model(server: &Server) -> Model {
         name: "Tiny".into(),
         about: "For tests".into(),
         license: "MIT".into(),
+        terms: Terms::AnyUse,
         files: vec![RemoteFile {
             name: "weights".into(),
             url: format!("{}/weights", server.address),

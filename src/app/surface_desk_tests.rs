@@ -25,7 +25,7 @@ const BOX: Quad = Quad([[-0.3, -0.2], [0.3, -0.1], [0.3, 0.15], [-0.3, 0.25]]);
 /// Титр над роликом; обе сети на диске, под любой точкой этикетка и коробка с ней.
 fn ready() -> (Window, ClipId) {
     let (mut window, title) = titled();
-    for model in ["edgetam", "moge-2-vits-normal"] {
+    for model in ["edgetam", "da3-base"] {
         window.app().fake_models.put(model, Presence::Ready);
     }
     window.app().fake_surfaces.will_find(&[LABEL, BOX], 0);
@@ -109,7 +109,7 @@ fn a_click_on_a_surface_tracks_it_and_lays_the_title_there_in_one_undo() {
         let state = window.app().fake_surfaces.state();
         let order = state.order.as_ref().expect("кадр разглядывают");
         assert!(order.file.ends_with("street.mp4"));
-        assert!(order.relief.ends_with("moge-2-vits-normal"));
+        assert!(order.relief.ends_with("da3-base"));
         assert!(order.cutout.as_ref().unwrap().ends_with("edgetam"));
     }
     // Щёлкнуть можно и раньше, чем кадр разглядят: ответ догонит.
@@ -213,10 +213,7 @@ fn the_wheel_chooses_a_larger_surface_and_a_drag_still_draws_a_box() {
 #[test]
 fn without_the_model_the_frame_is_left_alone_and_a_box_works() {
     let (mut window, _) = ready();
-    window
-        .app()
-        .fake_models
-        .put("moge-2-vits-normal", Presence::Absent);
+    window.app().fake_models.put("da3-base", Presence::Absent);
     choose(&mut window, NOTHING, "Track an object…");
     wait(&mut window);
     let middle = middle(&window);

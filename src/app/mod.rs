@@ -389,7 +389,7 @@ impl EditorApp {
             tracking: tracking_desk::TrackingDesk::new(services.tracker),
             tracking_network: tracking_network::TrackingNetwork::new(
                 services.tracking_models,
-                workspace.settings().tracking.model.as_deref(),
+                &workspace.settings().tracking,
             ),
             objects: object_desk::ObjectDesk::new(
                 services.objects,

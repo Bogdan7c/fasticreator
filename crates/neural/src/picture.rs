@@ -47,9 +47,14 @@ impl Grid {
     }
 
     pub(crate) const fn doubled(self) -> Self {
+        self.enlarged(2)
+    }
+
+    /// Каждая точка становится квадратом со стороной `side`.
+    pub(crate) const fn enlarged(self, side: u32) -> Self {
         Self {
-            width: self.width * 2,
-            height: self.height * 2,
+            width: self.width * side,
+            height: self.height * side,
         }
     }
 }
@@ -78,9 +83,9 @@ pub(crate) enum Beyond {
 pub(crate) struct Lens {
     pub(crate) pace: Pace,
     pub(crate) beyond: Beyond,
-    /// У каждой точки входа вчетверо больше каналов: по набору на каждую из четырёх новых.
-    /// Свёртка сразу видит картинку вдвое большей.
-    pub(crate) is_packed: bool,
+    /// Сторона квадрата новых точек, который сложен в одной точке входа наборами каналов: свёртка сразу
+    /// видит картинку во столько раз большей. Единица — картинка лежит как есть.
+    pub(crate) packed: u32,
     /// Меняет вход до свёртки.
     pub(crate) before: Activation,
     pub(crate) after: Activation,
@@ -94,7 +99,7 @@ impl Lens {
         Self {
             pace,
             beyond: Beyond::Zeros,
-            is_packed: false,
+            packed: 1,
             before: Activation::Keep,
             after,
             beside: None,
@@ -133,11 +138,8 @@ impl NetworkBuilder<'_> {
     ) -> Result<TensorId> {
         let shape = self.shape(input);
         // Какой картинку видит окно.
-        let (grid, channels) = if lens.is_packed {
-            (stored.doubled(), shape.channels / 4)
-        } else {
-            (stored, shape.channels)
-        };
+        let grid = stored.enlarged(lens.packed);
+        let channels = shape.channels / (lens.packed * lens.packed);
         let outputs = kernel.outputs;
         let is_own = kernel.inputs == 1 && outputs == channels;
         // Маска — картинка с одним каналом: её точки читаются по одной.
@@ -157,7 +159,8 @@ impl NetworkBuilder<'_> {
             && outputs.is_multiple_of(4)
             && (is_tiled || kernel.side % 2 == 1)
             && (is_single || channels.is_multiple_of(4))
-            && !(is_single && lens.is_packed)
+            && channels * lens.packed * lens.packed == shape.channels
+            && !(is_single && lens.packed > 1)
             && (is_own || sees_all)
             && lens
                 .beside
@@ -183,12 +186,12 @@ impl NetworkBuilder<'_> {
                 Element::Float,
                 "return vec4f(source[source_start + place], 0.0, 0.0, 0.0);",
             )
-        } else if lens.is_packed {
+        } else if lens.packed > 1 {
             // Наборы каналов идут по строкам: левый верхний, правый верхний и так далее.
             let rule = "let at = vec2u(place % WIDTH, place / WIDTH);
-                let part = at.y % 2u * 2u + at.x % 2u;
-                let small = at.y / 2u * (WIDTH / 2u) + at.x / 2u;
-                return source[source_start + (small * 4u + part) * INPUTS + quad];";
+                let part = at.y % PACKED * PACKED + at.x % PACKED;
+                let small = at.y / PACKED * (WIDTH / PACKED) + at.x / PACKED;
+                return source[source_start + (small * PACKED * PACKED + part) * INPUTS + quad];";
             (Element::Float4, rule)
         } else {
             let rule = "return source[source_start + place * INPUTS + quad];";
@@ -216,6 +219,7 @@ impl NetworkBuilder<'_> {
                 ("WIDTH", number(grid.width)),
                 ("HEIGHT", number(grid.height)),
                 ("RESULT_WIDTH", number(after.width)),
+                ("PACKED", number(lens.packed)),
                 ("INPUTS", number(channels.div_ceil(4))),
                 ("OUTPUTS", number(outputs / 4)),
                 ("SIDE", number(kernel.side)),

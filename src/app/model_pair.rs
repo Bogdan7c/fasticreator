@@ -5,7 +5,7 @@ use crate::{
     state::track_tool::NetworkView,
     ui::notices::store_error_text,
 };
-use model_store::{Model, Presence};
+use model_store::{Catalogue, Model, Presence};
 use std::path::PathBuf;
 
 pub(super) struct ModelPair {
@@ -36,6 +36,19 @@ impl ModelPair {
         };
         pair.look_at_disk();
         pair
+    }
+
+    pub(super) fn catalogue(&self) -> &Catalogue {
+        self.models.catalogue()
+    }
+
+    /// Дальше нужны другие модели. Скачивание прежних останавливается, скачанное остаётся на диске.
+    pub(super) fn choose(&mut self, wanted: [Model; 2]) {
+        if self.wanted != wanted {
+            self.wanted = wanted;
+            self.failure = None;
+            self.stop_fetching();
+        }
     }
 
     pub(super) fn look_at_disk(&mut self) {

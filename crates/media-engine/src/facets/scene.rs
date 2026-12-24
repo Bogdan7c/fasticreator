@@ -85,7 +85,7 @@ impl Scene {
     /// Середина клетки в долях сторон картинки.
     pub(super) fn middle(&self, cell: usize) -> Point {
         let (column, row) = (cell % self.width, cell / self.width);
-        // Точка сети стоит на четверть клетки левее и выше, но вырез и края живут в клетках.
+        // Точка сети бывает левее и выше середины, но вырез и края живут в клетках.
         [
             (column as f64 + 0.5) / self.width as f64,
             (row as f64 + 0.5) / self.height as f64,

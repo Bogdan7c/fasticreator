@@ -39,6 +39,7 @@ mod error;
 pub mod follow;
 mod kernel;
 mod layers;
+mod layout;
 pub mod matte;
 mod moments;
 mod network;

@@ -95,7 +95,7 @@ fn neck<'w>(
     let mut levels = vec![(rows, slopes.tiles)];
     for level in 1..LAST {
         let before = levels[level - 1];
-        let grown = Kernel::fourfold(weights, &format!("neck.resamplers.{}.0", level - 1))?;
+        let grown = Kernel::spread(weights, &format!("neck.resamplers.{}.0", level - 1))?;
         let label = format!("neck.places.{level}");
         let (rows, grid) = grow(network, weights, "neck", level, (before, grown), None)?;
         let rows = network.add_slopes(&label, rows, grid, slopes.at(level, 1), &input(level)?)?;
@@ -114,7 +114,7 @@ fn head<'w>(
     let input = |level: usize| Kernel::window(weights, &format!("{name}.input_blocks.{level}"));
     let mut rows = neck[0];
     for (level, (beside, _)) in neck.iter().enumerate().skip(1) {
-        let mut grown = Kernel::fourfold(weights, &format!("{name}.resamplers.{}.0", level - 1))?;
+        let mut grown = Kernel::spread(weights, &format!("{name}.resamplers.{}.0", level - 1))?;
         if level == 1 {
             grown = grown.after(&input(0)?)?;
         }
@@ -140,7 +140,7 @@ fn grow<'w>(
     let packed = network.dense_kernel(&format!("{name}.0"), &grown, rows, Activation::Keep)?;
     let smooth = Kernel::window(weights, &format!("{name}.1"))?;
     let lens = Lens {
-        is_packed: true,
+        packed: 2,
         beside,
         ..edged(Activation::Keep)
     };

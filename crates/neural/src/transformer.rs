@@ -18,7 +18,7 @@ const WIDE: u32 = 64 / TALL;
 /// В таком коротком прогоне каждый вес нужен лишь пару раз, и раскладка слоя другая.
 const SHORT: u32 = 16;
 /// Добавка, без которой ряд из одинаковых чисел делился бы на ноль.
-const EPSILON: &str = "1e-5";
+pub(crate) const EPSILON: &str = "1e-5";
 /// Такая же добавка у сетей, которые смотрят на картинку.
 pub(crate) const PICTURE_EPSILON: &str = "1e-6";
 
@@ -142,11 +142,24 @@ impl<'w> NetworkBuilder<'w> {
         epsilon: &str,
         activation: Activation,
     ) -> Result<TensorId> {
+        let width = self.shape(input).channels;
+        let scale = self.numbers(weights, &format!("{name}.weight"), width)?;
+        let bias = self.numbers(weights, &format!("{name}.bias"), width)?;
+        self.layer_norm_by(name, input, [scale, bias], epsilon, activation)
+    }
+
+    /// То же с готовыми таблицами: растяжение и сдвиг, по числу на канал.
+    pub(crate) fn layer_norm_by(
+        &mut self,
+        name: &str,
+        input: TensorId,
+        [scale, bias]: [crate::network::ConstantId; 2],
+        epsilon: &str,
+        activation: Activation,
+    ) -> Result<TensorId> {
         let shape = self.shape(input);
         let width = shape.channels;
         let rows = self.steps() * shape.places;
-        let scale = self.numbers(weights, &format!("{name}.weight"), width)?;
-        let bias = self.numbers(weights, &format!("{name}.bias"), width)?;
         if !width.is_multiple_of(4) {
             return Err(self.error(format!("{name}: ширина {width} не кратна четырём")));
         }

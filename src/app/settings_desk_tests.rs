@@ -8,7 +8,8 @@ use crate::{
     workspace::{CutoutOrder, NetworkUse},
 };
 use egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{By, Queryable as _};
+use model_store::Presence;
 use std::time::Duration;
 
 fn opened() -> Window {
@@ -66,6 +67,52 @@ fn settings_open_with_a_key_and_change_the_editor_at_once() {
     assert_eq!(window.app().document().tracks().len(), clips);
     window.press(Modifiers::NONE, Key::Escape);
     assert!(!window.app().state.settings.is_open());
+}
+
+/// По умолчанию — сеть, на результате которой можно зарабатывать, но выбор за человеком: рядом честно сказано о
+/// запрете, а дальше программа работает с тем, что он выбрал.
+#[test]
+fn another_surface_network_is_a_choice_with_a_plain_warning() {
+    let mut window = opened();
+    window.click("Tracking");
+    let is_shown = |window: &Window, text: &str| {
+        let text = By::new().label_contains(text);
+        window.harness.query(text).is_some()
+    };
+    let models = window.app().fake_models.clone();
+    models.put("edgetam", Presence::Ready);
+    models.put("da3-base", Presence::Ready);
+    window.app().tracking_network.look_at_disk();
+    let relief = |window: &mut Window| {
+        let folders = window.app().tracking_network.surface_folders();
+        folders.map(|(relief, _)| relief.file_name().unwrap().to_owned())
+    };
+    assert!(is_shown(&window, "Apache-2.0"));
+    assert!(!is_shown(&window, "Non-commercial use only"));
+    assert_eq!(relief(&mut window).unwrap(), "da3-base");
+
+    window.click("MoGe-2 ViT-S");
+    assert!(is_shown(&window, "Non-commercial use only"));
+    let chosen = window
+        .app()
+        .workspace()
+        .settings()
+        .tracking
+        .surfaces
+        .clone();
+    assert_eq!(chosen.as_deref(), Some("moge-2-vits-normal"));
+    // Её ещё нет на диске: предлагают скачать именно её.
+    assert_eq!(relief(&mut window), None);
+    assert!(is_shown(&window, "(141 MB)"));
+    window.click("Download");
+    assert!(models.download().is_some());
+    models.put("moge-2-vits-normal", Presence::Ready);
+    window.click("Stop download");
+    assert_eq!(relief(&mut window).unwrap(), "moge-2-vits-normal");
+
+    window.click("Depth Anything 3 Base");
+    assert_eq!(window.app().workspace().settings().tracking.surfaces, None);
+    assert_eq!(relief(&mut window).unwrap(), "da3-base");
 }
 
 #[test]

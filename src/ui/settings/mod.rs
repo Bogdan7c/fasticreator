@@ -3,6 +3,7 @@
 //! Окно ничего не меняет само: оно показывает настройки и возвращает просьбы. Файл настроек
 //! принадлежит `workspace`, кеш — `engine::cache_care`.
 mod general;
+mod models;
 mod object_masks;
 mod playback;
 mod proxies;
@@ -31,6 +32,7 @@ use egui::{
     WidgetType,
 };
 use media_engine::films::FilmRecipe;
+use model_store::Catalogue;
 use std::path::Path;
 
 const SIZE: Vec2 = Vec2::new(760.0, 480.0);
@@ -65,6 +67,8 @@ pub enum SettingsAction {
 pub struct SettingsView<'a> {
     pub settings: &'a WorkspaceSettings,
     pub network: &'a NetworkView,
+    /// Из каких нейросетей можно выбирать.
+    pub models: &'a Catalogue,
     pub formats: &'a FormatTrials,
     /// Идут ли пробы форматов.
     pub measuring: Option<Measuring>,

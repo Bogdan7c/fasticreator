@@ -10,7 +10,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let at = seat(id.x / LANES);
     var part = source[source_start + id.x];
     if at.z != 0u {
-        // Первая половина пар поворачивается по столбцу, вторая по строке.
+        // Первая половина пар поворачивается по одной оси, вторая по другой.
         let along = select(at.x, at.y, lane >= LANES / 2u);
         let by = along * LANES + lane % (LANES / 2u) * 2u;
         part = vec4f(turned(part.xy, turns[by]), turned(part.zw, turns[by + 1u]));

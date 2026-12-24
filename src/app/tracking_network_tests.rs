@@ -10,7 +10,7 @@ use model_store::{Presence, StoreError};
 use std::num::NonZeroU32;
 
 const MODEL: &str = "edgetam";
-const SURFACES: &str = "moge-2-vits-normal";
+const SURFACES: &str = "da3-base";
 const OFFER: &str = "finds the object again after it was hidden";
 
 fn is_shown(window: &Window, text: &str) -> bool {
@@ -40,7 +40,7 @@ fn five() -> LookPace {
 #[test]
 fn the_downloaded_network_helps_the_next_search() {
     let (mut window, models) = opened();
-    assert!(is_shown(&window, OFFER) && is_shown(&window, "(196 MB)"));
+    assert!(is_shown(&window, OFFER) && is_shown(&window, "(597 MB)"));
     // Сама программа ничего не качает, а искать можно и без сети.
     assert!(models.download().is_none());
     assert_eq!(order(&mut window).recognition, None);
@@ -49,7 +49,7 @@ fn the_downloaded_network_helps_the_next_search() {
     let download = models.download().expect("скачивание началось");
     download.lock().unwrap().progress = (23_000_000, 56_000_000);
     window.settle();
-    assert!(is_shown(&window, "Downloading… 23 MB of 197 MB"));
+    assert!(is_shown(&window, "Downloading… 23 MB of 598 MB"));
     assert!(!is_shown(&window, OFFER));
 
     models.put(MODEL, Presence::Ready);
@@ -57,9 +57,9 @@ fn the_downloaded_network_helps_the_next_search() {
     window.settle();
     // Следом сама идёт сеть, которая видит поверхности: для человека это одно скачивание.
     let download = models.download().expect("взялись за вторую");
-    download.lock().unwrap().progress = (40_000_000, 140_550_416);
+    download.lock().unwrap().progress = (40_000_000, 541_518_028);
     window.settle();
-    assert!(is_shown(&window, "Downloading… 96 MB of 196 MB"));
+    assert!(is_shown(&window, "Downloading… 96 MB of 597 MB"));
     models.put(SURFACES, Presence::Ready);
     download.lock().unwrap().outcome = Some(Ok(()));
     window.settle();
@@ -78,7 +78,7 @@ fn a_download_can_be_stopped_resumed_and_can_fail() {
     models.put(MODEL, Presence::Partial { bytes: 26_000_000 });
     window.click("Stop download");
     assert!(models.download().is_none(), "скачивание осталось жить");
-    assert!(is_shown(&window, "(170 MB)"));
+    assert!(is_shown(&window, "(571 MB)"));
 
     window.click("Resume download");
     let download = models.download().expect("скачивание продолжилось");
@@ -112,7 +112,13 @@ fn the_settings_file_decides_how_often_the_network_looks() {
     let models = FakeModels::default();
     models.put(MODEL, Presence::Ready);
     // Имени из чужой версии программы в каталоге может не быть: берётся первая модель.
-    let mut network = TrackingNetwork::new(Box::new(models.clone()), Some("unknown"));
+    let mut network = TrackingNetwork::new(
+        Box::new(models.clone()),
+        &TrackingSettings {
+            model: Some("unknown".into()),
+            ..Default::default()
+        },
+    );
     let mut pace = |network_use| {
         let settings = TrackingSettings {
             network: network_use,

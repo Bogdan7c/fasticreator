@@ -11,7 +11,19 @@ pub struct Model {
     /// Чем она хороша, в двух словах.
     pub about: String,
     pub license: String,
+    pub terms: Terms,
     pub files: Vec<RemoteFile>,
+}
+
+/// Что лицензия весов разрешает делать с готовым видео.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Terms {
+    /// Что угодно, в том числе зарабатывать.
+    AnyUse,
+    /// Зарабатывать нельзя. Такую модель программа сама не предлагает: её выбирает человек, и рядом стоит
+    /// предупреждение.
+    NonCommercial,
 }
 
 impl Model {
@@ -73,7 +85,28 @@ mod tests {
         assert_eq!(ids.len(), models().count(), "у каждой своя папка");
         assert_eq!(catalogue.speech[0].id, "whisper-large-v3");
         assert_eq!(catalogue.tracking[0].id, "edgetam");
-        assert_eq!(catalogue.surfaces[0].id, "moge-2-vits-normal");
+        assert_eq!(catalogue.surfaces[0].id, "da3-base");
+        // То, что предлагается сразу, не должно мешать человеку зарабатывать на своём видео.
+        let offered = [
+            &catalogue.speech,
+            &catalogue.tracking,
+            &catalogue.surfaces,
+            &catalogue.matting,
+        ];
+        let offered = offered.into_iter().map(|models| &models[0]);
+        for model in offered.chain([&catalogue.words]) {
+            assert_eq!(model.terms, Terms::AnyUse, "{}", model.id);
+        }
+        // Пометка не должна спорить с названием лицензии.
+        for model in models() {
+            let is_closed = model.license.contains("-NC");
+            assert_eq!(
+                model.terms == Terms::NonCommercial,
+                is_closed,
+                "{}",
+                model.id
+            );
+        }
         let is_plain =
             |name: &str| !name.is_empty() && !name.contains(['/', '\\']) && !name.starts_with('.');
         for model in models() {

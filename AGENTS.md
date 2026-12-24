@@ -76,7 +76,7 @@ Reviews (own self-review and any review tool) must list every new literal that b
 
 ## Neural model licenses
 
-Owner's rule (24.12.2026): the code is free and people may earn money with what they make in the editor. A model used by default must allow commercial use. A non-commercial model may only be an opt-in choice with a plain warning next to it. Check the license of the weights themselves, not only of the code, and write it in `catalogue.toml`.
+Owner's rule (24.12.2026): the code is free and people may earn money with what they make in the editor. A model used by default must allow commercial use. A non-commercial model may only be an opt-in choice with a plain warning next to it. Do not remove or block such models: a person decides for themselves and may pick any model from the list. Check the license of the weights themselves, not only of the code, and write it in `catalogue.toml`.
 
 ## Module size and Rust API design rules
 

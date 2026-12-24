@@ -1,6 +1,7 @@
 //! Когда нейросеть помогает искать предметы.
 use super::{
     SettingsAction, SettingsView,
+    models::model_choice,
     rows::{hint, row, wide},
 };
 use crate::{
@@ -53,6 +54,13 @@ pub(super) fn show(
                 wanted.every_frames = frames as u32;
             }
         });
+    }
+    let models = [
+        ("Object model", &view.models.tracking, &mut wanted.model),
+        ("Surface model", &view.models.surfaces, &mut wanted.surfaces),
+    ];
+    for (label, known, chosen) in models {
+        model_choice(ui, config, label, known, chosen);
     }
     if wanted != *current {
         actions.push(SettingsAction::SetTracking(wanted));
