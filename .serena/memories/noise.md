@@ -1,6 +1,6 @@
 # Noise removal (December 2026)
 
-Human-readable: `docs/video-networks.md`, step 2. Own temporal method on compute shaders, no network yet.
+Human-readable: `docs/video-networks.md`, step 2. Own temporal method on compute shaders. A network (NAFNet) was tried in December 2026 and lost by 2-4 dB on every clip; numbers in the doc, code only in branch `denoise-network` (tiles and channel-mixing layers there are reusable).
 
 - `media-engine/src/copies/`: `CopyLook` (PART, VERSION, `numbers`), `CopyPart<L>`, `CopyShelf<L>`: per-frame copies of a file cut into parts, found by the moment of the file. Clients: proxies (`ProxyShelf`), denoise (`CleanShelf`). Bump `VERSION` when the pictures change.
 - `media-engine/src/denoise/`: `cleaner.rs` (one frame from a ribbon of neighbours), `curve.rs` (noise strength by brightness, measured from the footage), `make.rs::make_clean` (fresh process only: VAAPI encoder), `wanted.rs` (`Timeline::footage_to_clean(span)`, `NoiseCleaning{shelf, percent}`, `CleanMark` = what smooth frames were drawn from).
