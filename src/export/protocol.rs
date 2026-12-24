@@ -6,6 +6,7 @@ use super::queue::ExportSnapshot;
 use super::request::ExportFormat;
 use crate::model::project::Project;
 use crate::project_file;
+use media_engine::films::FilmStyle;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -27,6 +28,8 @@ pub(super) struct ExportTask {
     pub(super) video_bit_rate: u64,
     /// `None` — файл без звука.
     pub(super) audio_bit_rate: Option<u32>,
+    /// Чем писать кадры, которых монтажу не хватает впрок.
+    pub(super) prepared: FilmStyle,
 }
 
 impl ExportTask {
@@ -48,6 +51,7 @@ impl ExportTask {
             format: request.format,
             video_bit_rate: request.video_bit_rate(),
             audio_bit_rate: request.audio_bit_rate(),
+            prepared: snapshot.prepared(),
         })
     }
 

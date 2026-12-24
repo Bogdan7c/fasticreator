@@ -1,6 +1,10 @@
-//! Видеокарта для FFmpeg: одно устройство VAAPI на процесс.
+//! Видеокарта для FFmpeg: по одному устройству на процесс.
+//!
+//! Обычное — VAAPI, это видеоблок. Второе — Vulkan: шейдерами FFmpeg считает кодеки, которых
+//! видеоблок не знает, см. [`super::shader_codecs`].
 //!
 //! Кадры рождаются в видеопамяти и остаются там до показа или кодирования.
+use super::shader_codecs;
 use crate::error::{EngineError, Result};
 use ffmpeg_next::{Error, ffi::*};
 use std::{ptr, sync::OnceLock};
@@ -8,8 +12,8 @@ use std::{ptr, sync::OnceLock};
 /// Сколько кадров очередь показа может удерживать сверх нужд декодера и читателя.
 const FRAMES_IN_FLIGHT: usize = 8;
 
-/// Устройство VAAPI со счётчиком ссылок FFmpeg.
-pub(crate) struct GpuDevice(*mut AVBufferRef);
+/// Устройство со счётчиком ссылок FFmpeg.
+pub(crate) struct GpuDevice(pub(super) *mut AVBufferRef);
 
 // SAFETY: AVBufferRef считает ссылки атомарно, указатель после создания не меняется,
 // а AVHWDeviceContext рассчитан на работу из нескольких потоков.
@@ -18,7 +22,7 @@ unsafe impl Send for GpuDevice {}
 unsafe impl Sync for GpuDevice {}
 
 impl GpuDevice {
-    /// Общее устройство. Отказ запоминается: видеокарта сама собой не появится.
+    /// Общий видеоблок. Отказ запоминается: видеокарта сама собой не появится.
     pub(crate) fn shared() -> Result<&'static Self> {
         static DEVICE: OnceLock<std::result::Result<GpuDevice, String>> = OnceLock::new();
         DEVICE
@@ -86,9 +90,9 @@ pub(crate) fn is_shareable(format: AVPixelFormat) -> bool {
     )
 }
 
-/// Ищет декодер, который работает на видеокарте. Для AV1 это важно: декодер по умолчанию (dav1d)
-/// работает только на процессоре.
-pub(crate) fn find_gpu_decoder(codec: AVCodecID) -> Option<*const AVCodec> {
+/// Ищет декодер, который работает на устройстве вида `device`. Для AV1 это важно: декодер по
+/// умолчанию (dav1d) работает только на процессоре.
+pub(crate) fn find_gpu_decoder(codec: AVCodecID, device: AVHWDeviceType) -> Option<*const AVCodec> {
     let mut iterator = ptr::null_mut();
     loop {
         // SAFETY: FFmpeg хранит состояние обхода в `iterator`, кодеки живут вечно.
@@ -98,13 +102,13 @@ pub(crate) fn find_gpu_decoder(codec: AVCodecID) -> Option<*const AVCodec> {
         }
         // SAFETY: указатель на кодек только что получен и не равен нулю.
         let matches = unsafe { (*candidate).id == codec && av_codec_is_decoder(candidate) != 0 };
-        if matches && supports_vaapi(candidate) {
+        if matches && supports(candidate, device) {
             return Some(candidate);
         }
     }
 }
 
-fn supports_vaapi(codec: *const AVCodec) -> bool {
+fn supports(codec: *const AVCodec, device: AVHWDeviceType) -> bool {
     for index in 0.. {
         // SAFETY: кодек действителен; конец списка обозначен нулём.
         let config = unsafe { avcodec_get_hw_config(codec, index) };
@@ -113,7 +117,7 @@ fn supports_vaapi(codec: *const AVCodec) -> bool {
         }
         // SAFETY: указатель проверен.
         let usable = unsafe {
-            (*config).device_type == AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI
+            (*config).device_type == device
                 && (*config).methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX as i32 != 0
         };
         if usable {
@@ -121,6 +125,12 @@ fn supports_vaapi(codec: *const AVCodec) -> bool {
         }
     }
     false
+}
+
+/// Сколько кадров сверх своих нужд должен держать декодер, если владелец оставит себе `kept_frames`.
+pub(super) fn extra_frames(kept_frames: usize) -> Result<i32> {
+    i32::try_from(FRAMES_IN_FLIGHT + kept_frames)
+        .map_err(|_| EngineError::InvalidRequest("слишком большой запас кадров".into()))
 }
 
 /// Переводит ещё не открытый декодер на видеокарту.
@@ -132,8 +142,7 @@ pub(crate) unsafe fn attach_decoder(
     device: &GpuDevice,
     kept_frames: usize,
 ) -> Result<()> {
-    let extra_frames = i32::try_from(FRAMES_IN_FLIGHT + kept_frames)
-        .map_err(|_| EngineError::InvalidRequest("слишком большой запас кадров".into()))?;
+    let extra_frames = extra_frames(kept_frames)?;
     let reference = device.new_reference()?;
     // SAFETY: контекст действителен по условию; ссылкой дальше владеет libavcodec.
     unsafe {
@@ -147,18 +156,31 @@ pub(crate) unsafe fn attach_decoder(
 /// Запас поверхностей кодера: кадры для B-кадров плюс тот, что рисуется сейчас.
 const ENCODER_POOL_SIZE: i32 = 20;
 
-/// Точность отсчётов, которые получит кодер.
+/// Как разложены отсчёты кадра, который получит кодер.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EncoderDepth {
+pub(crate) enum EncoderPicture {
+    /// 4:2:0, 8 бит.
     Eight,
+    /// 4:2:0, 10 бит.
     Ten,
+    /// 4:2:2, 10 бит: цвета по высоте столько же, сколько яркости. Только для кодеков, которые
+    /// считают шейдеры.
+    Wide,
 }
 
-impl EncoderDepth {
-    const fn format(self) -> AVPixelFormat {
+impl EncoderPicture {
+    pub(super) const fn format(self) -> AVPixelFormat {
         match self {
             Self::Eight => AVPixelFormat::AV_PIX_FMT_NV12,
             Self::Ten => AVPixelFormat::AV_PIX_FMT_P010LE,
+            Self::Wide => AVPixelFormat::AV_PIX_FMT_YUV422P10LE,
+        }
+    }
+
+    fn device(self) -> Result<&'static GpuDevice> {
+        match self {
+            Self::Eight | Self::Ten => GpuDevice::shared(),
+            Self::Wide => GpuDevice::for_shaders(),
         }
     }
 }
@@ -171,11 +193,8 @@ pub(crate) struct EncoderSurfaces(*mut AVBufferRef);
 unsafe impl Send for EncoderSurfaces {}
 
 impl EncoderSurfaces {
-    pub(crate) fn new(
-        device: &GpuDevice,
-        size: crate::timeline::PixelSize,
-        depth: EncoderDepth,
-    ) -> Result<Self> {
+    pub(crate) fn new(size: crate::timeline::PixelSize, picture: EncoderPicture) -> Result<Self> {
+        let device = picture.device()?;
         // SAFETY: устройство живо; контекст создаётся, заполняется и открывается по порядку,
         // которого требует FFmpeg.
         unsafe {
@@ -186,10 +205,13 @@ impl EncoderSurfaces {
             let surfaces = Self(reference);
             let context = (*reference).data.cast::<AVHWFramesContext>();
             (*context).format = AVPixelFormat::AV_PIX_FMT_VAAPI;
-            (*context).sw_format = depth.format();
+            (*context).sw_format = picture.format();
             (*context).width = size.width as i32;
             (*context).height = size.height as i32;
             (*context).initial_pool_size = ENCODER_POOL_SIZE;
+            if picture == EncoderPicture::Wide {
+                shader_codecs::make_shareable(context, ENCODER_POOL_SIZE);
+            }
             let status = av_hwframe_ctx_init(reference);
             if status < 0 {
                 return Err(EngineError::Gpu(Error::from(status).to_string()));

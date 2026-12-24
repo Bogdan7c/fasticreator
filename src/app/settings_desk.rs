@@ -2,6 +2,7 @@
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::{
     engine::cache_folder::{cache_home, usual_cache_home},
+    state::settings_window::SettingsPage,
     ui::settings::{self, SettingsAction, SettingsView},
 };
 use std::path::{Path, PathBuf};
@@ -14,18 +15,31 @@ impl EditorApp {
         if !self.state.settings.is_open() {
             return;
         }
+        if self.state.settings.page == SettingsPage::RenderCache {
+            self.learn_formats();
+        }
         let settings = self.workspace.settings();
         let chosen = settings.storage.folder.clone();
         let next_cache_home = chosen.unwrap_or_else(usual_cache_home);
         let view = SettingsView {
             settings,
             network: &self.state.track_tool.network,
+            formats: self.cache_desk.trials(),
+            measuring: self.cache_desk.measuring(),
             cache_home: cache_home(),
             next_cache_home: &next_cache_home,
         };
         let actions = settings::show(ui, &mut self.state.settings, &self.config, &view);
         for action in actions {
             self.apply_setting(action, ui.ctx());
+        }
+    }
+
+    /// Страница показывает числа этого компьютера, поэтому первый раз их снимают без просьбы.
+    fn learn_formats(&mut self) {
+        let desk = &self.cache_desk;
+        if desk.trials().is_blank() && desk.measuring().is_none() {
+            self.cache_desk.measure_formats();
         }
     }
 
@@ -50,6 +64,8 @@ impl EditorApp {
             }
             SettingsAction::ToggleKeepMusic => self.workspace.toggle_keep_music(),
             SettingsAction::SetTracking(tracking) => self.workspace.set_tracking(tracking),
+            SettingsAction::SetRenderCache(settings) => self.workspace.set_render_cache(settings),
+            SettingsAction::MeasureFormats => self.cache_desk.measure_formats(),
             SettingsAction::Track(request) => self.follow_track_request(request),
             SettingsAction::SetCacheLimit(limit) => {
                 let mut storage = self.workspace.settings().storage.clone();
@@ -111,7 +127,7 @@ impl EditorApp {
         if std::mem::take(&mut self.is_clearing_cache) {
             // Нужное открытому проекту посчитается снова.
             self.playback.forget_ready_work();
-            self.edges.forget();
+            self.cache_desk.forget();
         }
     }
 }

@@ -9,6 +9,7 @@ pub(crate) mod effect_permits;
 mod effects;
 #[cfg(test)]
 pub(crate) mod fake;
+pub(crate) mod format_trials;
 mod frame_look;
 mod masks;
 pub(crate) mod models;

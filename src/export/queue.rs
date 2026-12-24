@@ -3,6 +3,7 @@
 //! Одновременно работает одна задача: видеоблок у видеокарты один.
 use super::request::{ExportRequest, ExportValidationError};
 use crate::model::project::Project;
+use media_engine::films::FilmStyle;
 
 /// Кто умеет выполнить экспорт. Настоящий исполнитель — процесс-помощник.
 pub(crate) trait ExportRunner {
@@ -31,6 +32,8 @@ pub(crate) enum RunEvent {
 pub(crate) struct ExportSnapshot {
     project: Project,
     request: ExportRequest,
+    /// Чем писать кадры, которых монтажу не хватает впрок.
+    prepared: FilmStyle,
 }
 
 impl ExportSnapshot {
@@ -40,6 +43,10 @@ impl ExportSnapshot {
 
     pub(crate) const fn project(&self) -> &Project {
         &self.project
+    }
+
+    pub(crate) const fn prepared(&self) -> FilmStyle {
+        self.prepared
     }
 }
 
@@ -115,6 +122,7 @@ impl ExportQueue {
         &mut self,
         request: ExportRequest,
         project: &Project,
+        prepared: FilmStyle,
     ) -> Result<ExportJobId, ExportValidationError> {
         request.validate(project)?;
         request.check_destination(project)?;
@@ -126,6 +134,7 @@ impl ExportQueue {
             snapshot: ExportSnapshot {
                 project: project.clone(),
                 request,
+                prepared,
             },
             phase: ExportPhase::Queued,
         });
@@ -301,9 +310,11 @@ mod tests {
         let first = demo();
         let mut second = first.clone();
         second.add_marker(crate::model::time::Time::ZERO).unwrap();
-        queue.submit(request(&first, "/tmp/a.mp4"), &first).unwrap();
         queue
-            .submit(request(&first, "/tmp/b.mp4"), &second)
+            .submit(request(&first, "/tmp/a.mp4"), &first, FilmStyle::default())
+            .unwrap();
+        queue
+            .submit(request(&first, "/tmp/b.mp4"), &second, FilmStyle::default())
             .unwrap();
         assert_eq!(queue.poll(), []);
         assert_eq!(runner.0.borrow().started.len(), 1, "второй ждёт первого");
@@ -329,10 +340,18 @@ mod tests {
         let (mut queue, runner) = queue();
         let project = demo();
         let id = queue
-            .submit(request(&project, "/tmp/a.mp4"), &project)
+            .submit(
+                request(&project, "/tmp/a.mp4"),
+                &project,
+                FilmStyle::default(),
+            )
             .unwrap();
         let waiting = queue
-            .submit(request(&project, "/tmp/b.mp4"), &project)
+            .submit(
+                request(&project, "/tmp/b.mp4"),
+                &project,
+                FilmStyle::default(),
+            )
             .unwrap();
         queue.poll();
         queue.cancel(waiting);
@@ -361,12 +380,22 @@ mod tests {
     fn two_unfinished_exports_never_share_a_file() {
         let (mut queue, _runner) = queue();
         let project = demo();
-        let mut submit = || queue.submit(request(&project, "/tmp/a.mp4"), &project);
+        let mut submit = || {
+            queue.submit(
+                request(&project, "/tmp/a.mp4"),
+                &project,
+                FilmStyle::default(),
+            )
+        };
         let first = submit().unwrap();
         assert_eq!(submit(), Err(ExportValidationError::AlreadyExporting));
         queue.cancel(first);
         queue
-            .submit(request(&project, "/tmp/a.mp4"), &project)
+            .submit(
+                request(&project, "/tmp/a.mp4"),
+                &project,
+                FilmStyle::default(),
+            )
             .unwrap();
         let refused = queue.retry(first);
         assert_eq!(refused, Err(ExportValidationError::AlreadyExporting));
@@ -379,7 +408,9 @@ mod tests {
         let project = demo();
         runner.0.borrow_mut().refusal = Some("no memory".into());
         for name in ["/tmp/a.mp4", "/tmp/b.mp4"] {
-            queue.submit(request(&project, name), &project).unwrap();
+            queue
+                .submit(request(&project, name), &project, FilmStyle::default())
+                .unwrap();
         }
         let (file, reason) = ("a.mp4".to_owned(), "no memory".to_owned());
         assert_eq!(queue.poll(), [ExportNews::Failed { file, reason }]);

@@ -2,7 +2,7 @@
 //!
 //! Файл читается только вперёд от ключевого кадра, поэтому кадры готовятся пачками: пока
 //! показывается одна, понемногу читается предыдущая. Обе лежат в видеопамяти декодера.
-use super::stream::{FrameStream, Presentation, TimedFrame};
+use super::stream::{Footage, FrameStream, Presentation, TimedFrame};
 use crate::{error::Result, time::MediaTime};
 use std::{collections::VecDeque, path::Path};
 
@@ -53,9 +53,9 @@ pub(crate) struct BackwardReader {
 }
 
 impl BackwardReader {
-    pub(super) fn open(path: &Path, spare: usize) -> Result<Self> {
+    pub(super) fn open(path: &Path, footage: Footage, spare: usize) -> Result<Self> {
         let mut kept = 0;
-        let stream = FrameStream::open(path, |frame_bytes| {
+        let stream = FrameStream::open(path, footage, |frame_bytes| {
             let affordable = FRAMES_BUDGET_BYTES / frame_bytes.max(1);
             kept = usize::try_from(affordable)
                 .unwrap_or(usize::MAX)

@@ -1,26 +1,44 @@
 //! Окно настроек: открыто ли оно, на какой странице и что известно о кеше.
 use crate::engine::cache_care::CacheUsage;
+use media_engine::films::FilmFormat;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsPage {
     #[default]
     General,
     Playback,
-    Tracking,
+    RenderCache,
     Storage,
+    Tracking,
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 4] = [Self::General, Self::Playback, Self::Tracking, Self::Storage];
+    pub const ALL: [Self; 5] = [
+        Self::General,
+        Self::Playback,
+        Self::RenderCache,
+        Self::Storage,
+        Self::Tracking,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Playback => "Playback",
+            Self::RenderCache => "Render cache",
             Self::Tracking => "Tracking",
             Self::Storage => "Storage",
         }
     }
+}
+
+/// Как идут пробы форматов.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Measuring {
+    /// Какой пробуют сейчас. `None` — ждут, пока видеокарта освободится.
+    pub format: Option<FilmFormat>,
+    /// Сколько осталось вместе с ним.
+    pub left: usize,
 }
 
 #[derive(Debug, Clone, Default)]

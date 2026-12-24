@@ -15,6 +15,7 @@ pub mod auto_layout;
 // Подмодуль геометрии компоновки: размеры панелей и пределы, которые защищают центр.
 pub mod limits;
 /// Расстановка цветовых приборов.
+pub mod render_cache;
 pub mod scopes;
 // Подмодуль настроек рабочего пространства: поля файла и их значения по умолчанию.
 pub mod settings;
@@ -37,6 +38,7 @@ mod branding_tests;
 // Отдаём наружу геометрию компоновки: её применяют панели окна.
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 // Отдаём наружу настройки, имена панелей и масштаб интерфейса.
+pub use render_cache::RenderCacheSettings;
 pub use settings::{PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use storage::StorageSettings;
@@ -278,6 +280,12 @@ impl Workspace {
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
     }
 
+    /// Как считать кадры впрок. Запись ждёт, пока поле перестанут тянуть.
+    pub fn set_render_cache(&mut self, render_cache: RenderCacheSettings) {
+        self.settings.render_cache = render_cache;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
     /// Где лежит кеш и сколько ему можно занять.
     pub fn set_storage(&mut self, storage: StorageSettings) {
         self.settings.storage = storage;
@@ -426,6 +434,7 @@ impl Workspace {
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
             storage: std::mem::take(&mut self.settings.storage),
+            render_cache: self.settings.render_cache,
             // Библиотека возвращается на место, а выбор приборов остаётся.
             scopes: scopes::ScopeSettings {
                 open: false,

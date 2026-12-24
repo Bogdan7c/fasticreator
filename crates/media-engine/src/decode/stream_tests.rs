@@ -19,7 +19,8 @@ fn what_the_gpu_cannot_decode_runs_on_all_cores() {
         ("libx265 -x265-params log-level=error", "yuv444p12le"),
         ("libx264", "yuv420p10le"),
     ] {
-        let mut stream = FrameStream::open(&recording(encoder, format), |_| 0).unwrap();
+        let mut stream =
+            FrameStream::open(&recording(encoder, format), Footage::Imported, |_| 0).unwrap();
         for at in [2.5, 1.0, 3.2] {
             let mut frame = stream.seek_before(seconds(at)).unwrap().unwrap();
             assert!(frame.at <= seconds(at), "{format} {at}");

@@ -119,7 +119,7 @@ mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
-pub(crate) mod edge_desk;
+pub(crate) mod cache_desk;
 mod edit_operations;
 mod editor_actions;
 mod filmstrip;
@@ -206,7 +206,7 @@ pub struct EditorApp {
     // Экспорт: снимки монтажа, ход задач и порядок запуска.
     exports: ExportQueue,
     /// Края кадров, которые достраивает отдельный процесс.
-    edges: edge_desk::EdgeDesk,
+    cache_desk: cache_desk::CacheDesk,
     #[cfg(test)]
     fake_cache_maker: crate::cache_making::fake::FakeMaker,
     #[cfg(test)]
@@ -419,7 +419,7 @@ impl EditorApp {
             // Файлы разбирает и рисует медиадвижок.
             media: MediaService::new(services.media),
             exports: ExportQueue::new(services.exports),
-            edges: edge_desk::EdgeDesk::new(services.cache_maker),
+            cache_desk: cache_desk::CacheDesk::new(services.cache_maker, services.format_trials),
             #[cfg(test)]
             fake_cache_maker: services.fake_cache_maker,
             #[cfg(test)]
@@ -472,7 +472,7 @@ impl EditorApp {
         origin: DocumentOrigin,
     ) {
         self.playback.replace_document();
-        self.edges.forget();
+        self.cache_desk.forget();
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
@@ -662,7 +662,7 @@ impl EditorApp {
         self.follow_voice_cleaning(ui.ctx());
         self.follow_veils(ui.ctx());
         self.follow_steadiness(ui.ctx());
-        self.follow_edges(ui.ctx(), frame_time);
+        self.follow_cache_making(ui.ctx(), frame_time);
         self.follow_tracking_network(ui.ctx());
         self.follow_surfaces(ui.ctx());
         self.follow_tracking(ui.ctx());
@@ -835,7 +835,9 @@ impl EditorApp {
             Ok(project) => project,
             Err(error) => return self.state.notify(notices::compound_error_text(error)),
         };
-        match self.exports.submit(request, &project) {
+        let render_cache = self.workspace.settings().render_cache;
+        let prepared = render_cache.style(self.cache_desk.trials());
+        match self.exports.submit(request, &project, prepared) {
             Ok(_) => {
                 self.export_ui.accept();
                 self.state.notify("Export started.");

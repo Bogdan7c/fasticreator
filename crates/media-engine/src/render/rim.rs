@@ -8,6 +8,7 @@ use super::{
     source::SourcePicture,
 };
 use crate::{
+    decode::stream::Footage,
     error::Result,
     steady::RIM_MARGIN,
     time::MediaTime,
@@ -109,6 +110,7 @@ impl FrameRenderer {
         let reading = Reading {
             backward: false,
             blended,
+            footage: Footage::Prepared,
         };
         match self.source_picture(&path, &rim.film, rim.moment, reading) {
             Ok(picture) => picture.map(|(picture, _)| picture),

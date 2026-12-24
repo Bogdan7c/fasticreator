@@ -1,6 +1,9 @@
 //! Задание помощнику.
 use color::Profile;
-use media_engine::{films::FilmQuality, steady::EdgePart};
+use media_engine::{
+    films::{FilmFormat, FilmStyle},
+    steady::EdgePart,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -11,6 +14,8 @@ pub(crate) enum CacheTask {
     Edges(EdgesTask),
     /// Замеры и накидки для всего монтажа. `project` — он сам в формате файла проекта.
     Montage { project: String },
+    /// Проба формата: справится ли с ним эта видеокарта и как быстро.
+    Trial { format: FilmFormat },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -18,28 +23,16 @@ pub(crate) struct EdgesTask {
     source: PathBuf,
     profile: Option<String>,
     number: u32,
-    quality: QualityName,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum QualityName {
-    Compact,
-    Balanced,
-    High,
+    style: FilmStyle,
 }
 
 impl CacheTask {
-    pub(crate) fn edges(part: &EdgePart, quality: FilmQuality) -> Self {
+    pub(crate) fn edges(part: &EdgePart, style: FilmStyle) -> Self {
         Self::Edges(EdgesTask {
             source: part.source.clone(),
             profile: part.profile.map(|profile| profile.key().to_owned()),
             number: part.number,
-            quality: match quality {
-                FilmQuality::Compact => QualityName::Compact,
-                FilmQuality::Balanced => QualityName::Balanced,
-                FilmQuality::High => QualityName::High,
-            },
+            style,
         })
     }
 }
@@ -56,18 +49,15 @@ impl EdgesTask {
         })
     }
 
-    pub(super) const fn quality(&self) -> FilmQuality {
-        match self.quality {
-            QualityName::Compact => FilmQuality::Compact,
-            QualityName::Balanced => FilmQuality::Balanced,
-            QualityName::High => FilmQuality::High,
-        }
+    pub(super) const fn style(&self) -> FilmStyle {
+        self.style
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use media_engine::films::FilmQuality;
 
     #[test]
     fn a_part_comes_back_from_the_task_as_it_was() {
@@ -76,11 +66,15 @@ mod tests {
             profile: Some(Profile::SLog3),
             number: 7,
         };
-        let text = serde_json::to_string(&CacheTask::edges(&part, FilmQuality::High)).unwrap();
+        let style = FilmStyle {
+            format: FilmFormat::Av1,
+            quality: FilmQuality::High,
+        };
+        let text = serde_json::to_string(&CacheTask::edges(&part, style)).unwrap();
         let CacheTask::Edges(task) = serde_json::from_str(&text).unwrap() else {
             panic!("{text}");
         };
         assert_eq!(task.part(), Ok(part));
-        assert_eq!(task.quality(), FilmQuality::High);
+        assert_eq!(task.style(), style);
     }
 }

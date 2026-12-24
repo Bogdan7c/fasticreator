@@ -1,7 +1,7 @@
 //! Читатели картинки: отдают кадр, который виден в заданный момент исходника.
 use super::{
     backward::BackwardReader,
-    stream::{DecodePath, FrameStream, Presentation, TimedFrame},
+    stream::{DecodePath, Footage, FrameStream, Presentation, TimedFrame},
 };
 use crate::{error::Result, time::MediaTime};
 use ffmpeg_next::frame;
@@ -38,10 +38,15 @@ pub(crate) enum VideoReader {
 
 impl VideoReader {
     /// `spare` — сколько кадров сверх обычного владелец собирается держать у себя.
-    pub(crate) fn open(path: &Path, direction: Direction, spare: usize) -> Result<Self> {
+    pub(crate) fn open(
+        path: &Path,
+        footage: Footage,
+        direction: Direction,
+        spare: usize,
+    ) -> Result<Self> {
         Ok(match direction {
-            Direction::Forward => Self::Forward(ForwardReader::open(path, spare)?),
-            Direction::Backward => Self::Backward(BackwardReader::open(path, spare)?),
+            Direction::Forward => Self::Forward(ForwardReader::open(path, footage, spare)?),
+            Direction::Backward => Self::Backward(BackwardReader::open(path, footage, spare)?),
         })
     }
 
@@ -88,9 +93,9 @@ pub(crate) struct ForwardReader {
 }
 
 impl ForwardReader {
-    fn open(path: &Path, spare: usize) -> Result<Self> {
+    fn open(path: &Path, footage: Footage, spare: usize) -> Result<Self> {
         Ok(Self {
-            stream: FrameStream::open(path, |_| HISTORY_FRAMES + spare)?,
+            stream: FrameStream::open(path, footage, |_| HISTORY_FRAMES + spare)?,
             history: VecDeque::new(),
             current: None,
             upcoming: None,

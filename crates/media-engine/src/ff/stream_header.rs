@@ -16,8 +16,40 @@ pub(crate) fn describe_by_first_packet(
     stream: &mut StreamMut<'_>,
     packet: &Packet,
 ) -> Result<(), Error> {
+    // SAFETY: дорожка живёт дольше вызова, и её описание в это время никто не меняет.
+    let codec = unsafe { (*(*stream.as_mut_ptr()).codecpar).codec_id };
+    if !keeps_header_in_stream(codec)? {
+        return Ok(());
+    }
     adopt_stream_header(stream, packet)?;
     crop_extra_edge(stream, packet)
+}
+
+/// Есть ли у кодека заголовок, который описывает весь поток. У ProRes и APV его нет: каждый кадр
+/// описывает себя сам.
+fn keeps_header_in_stream(codec: ffi::AVCodecID) -> Result<bool, Error> {
+    // SAFETY: описание фильтра — статическая таблица FFmpeg, список кодеков кончается NONE.
+    unsafe {
+        let filter = header_filter()?;
+        let mut supported = (*filter).codec_ids;
+        while !supported.is_null() && *supported != ffi::AVCodecID::AV_CODEC_ID_NONE {
+            if *supported == codec {
+                return Ok(true);
+            }
+            supported = supported.add(1);
+        }
+        Ok(false)
+    }
+}
+
+/// Описание фильтра FFmpeg, который находит заголовок в пакете.
+fn header_filter() -> Result<*const ffi::AVBitStreamFilter, Error> {
+    // SAFETY: имя — строка с нулём на конце.
+    let filter = unsafe { ffi::av_bsf_get_by_name(c"extract_extradata".as_ptr()) };
+    if filter.is_null() {
+        return Err(Error::BsfNotFound);
+    }
+    Ok(filter)
 }
 
 /// Размер в описании — заказанный. Если кадр больше, описание получает настоящий размер
@@ -150,12 +182,9 @@ struct HeaderFilter(*mut ffi::AVBSFContext);
 
 impl HeaderFilter {
     fn new(parameters: *const ffi::AVCodecParameters) -> Result<Self, Error> {
-        // SAFETY: имя — строка с нулём на конце; фильтр освобождает Drop при любом исходе.
+        let filter = header_filter()?;
+        // SAFETY: описание фильтра вечно; сам фильтр освобождает Drop при любом исходе.
         unsafe {
-            let filter = ffi::av_bsf_get_by_name(c"extract_extradata".as_ptr());
-            if filter.is_null() {
-                return Err(Error::BsfNotFound);
-            }
             let mut context = std::ptr::null_mut();
             check(ffi::av_bsf_alloc(filter, &mut context))?;
             let owned = Self(context);

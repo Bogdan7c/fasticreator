@@ -1,13 +1,17 @@
 //! Открытые файлы клипов: у каждого видимого клипа свой читатель, кадры лежат в видеопамяти.
 use super::{FrameRenderer, exposure, source::SourcePicture};
+#[cfg(test)]
+use crate::timeline::PixelSize;
 use crate::{
     decode::{
-        stream::DecodePath,
+        stream::{DecodePath, Footage},
         video::{Direction, VideoReader},
     },
     error::Result,
     time::MediaTime,
 };
+#[cfg(test)]
+use gpu::Texture;
 use gpu::{Purpose, Reservation};
 use std::{
     collections::VecDeque,
@@ -28,7 +32,17 @@ pub(super) struct Reading {
     pub(super) backward: bool,
     /// Понадобятся и соседние кадры: картинка складывается из нескольких.
     pub(super) blended: bool,
+    /// Кто записал файл.
+    pub(super) footage: Footage,
 }
+
+/// Готовый ролик сам по себе: клипа у него нет, а читателю нужен хозяин.
+const NO_CLIP: [u64; 1] = [0];
+const PREPARED: Reading = Reading {
+    backward: false,
+    blended: false,
+    footage: Footage::Prepared,
+};
 
 /// Импортированный кадр файла.
 pub(super) struct KeptPicture {
@@ -114,7 +128,7 @@ impl FrameRenderer {
             } else {
                 0
             };
-            let reader = VideoReader::open(file, direction, spare)?;
+            let reader = VideoReader::open(file, reading.footage, direction, spare)?;
             self.readers.insert(
                 clip.to_vec(),
                 OpenReader {
@@ -183,5 +197,56 @@ impl FrameRenderer {
             open.pictures.pop_front();
         }
         Ok(Some((picture, decode_path)))
+    }
+
+    /// Декодирует кадр ролика, записанного впрок, и отвечает, кто это сделал. `None` — кадра нет.
+    pub(crate) fn decode_prepared(
+        &mut self,
+        film: &Path,
+        at: MediaTime,
+    ) -> Result<Option<DecodePath>> {
+        let read = self.source_picture(&NO_CLIP, film, at, PREPARED)?;
+        Ok(read.map(|(_, path)| path))
+    }
+
+    /// Кадр ролика, записанного впрок, целиком и уже дорисованный: таким его увидел бы монтаж.
+    #[cfg(test)]
+    pub(crate) fn prepared_picture(
+        &mut self,
+        film: &Path,
+        at: MediaTime,
+        size: PixelSize,
+    ) -> Result<Option<(Texture, DecodePath)>> {
+        use super::{
+            colour::Space,
+            fusion::Chain,
+            passes::{EMPTY_SLOTS, PassRequest, Shader, TRANSPARENT},
+        };
+        use gpu::{Format, Graph, Load};
+        const PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+        let Some((source, path)) = self.source_picture(&NO_CLIP, film, at, PREPARED)? else {
+            return Ok(None);
+        };
+        let gpu = self.passes.gpu().clone();
+        let mut graph = Graph::default();
+        let mut chain = Chain::from_source(source.develop(&mut graph, size), size, source.tone());
+        let shown = chain.settle_as(&mut self.passes, &mut graph, Space::Screen)?;
+        let picture = gpu.create_texture(Purpose::Canvas, size.into(), Format::Rgba8)?;
+        let target = graph.external(&picture);
+        self.passes.add(
+            &mut graph,
+            PassRequest {
+                label: "Prepared frame",
+                shader: Shader::Screen,
+                target,
+                load: Load::Clear(TRANSPARENT),
+                first: shown.image,
+                second: None,
+                slots: &EMPTY_SLOTS,
+            },
+        )?;
+        let report = graph.run(&gpu, &mut self.canvases, |_| {})?;
+        gpu.wait(report.submission, PATIENCE)?;
+        Ok(Some((picture, path)))
     }
 }

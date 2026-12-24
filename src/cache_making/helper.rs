@@ -6,6 +6,8 @@ use super::{
 };
 use crate::{
     engine::{
+        cache_folder::cache_home,
+        format_trials::{FormatTrials, Verdict},
         shelves::{edges_folder, steady_shelf},
         steady_making::{ReadyPaths, needs_of},
     },
@@ -17,6 +19,7 @@ use crate::{
 use media_engine::{
     Gpu, Validation,
     error::EngineError,
+    films::{FilmFormat, FilmStyle, try_format},
     steady::{make_edges, steady_now},
     veils::make_now,
 };
@@ -147,6 +150,7 @@ fn perform(task: &CacheTask, orders: &Orders) -> Result<(), Failure> {
     };
     match task {
         CacheTask::Edges(edges) => fill_edges(&gpu, edges, orders, &mut report),
+        CacheTask::Trial { format } => measure(&gpu, *format),
         CacheTask::Montage { project } => {
             let project = project_file::decode(project.as_bytes())
                 .map_err(|error| format!("The project cannot be read: {error:?}"))?;
@@ -167,10 +171,22 @@ fn fill_edges(
         gpu,
         &folder,
         &task.part()?,
-        task.quality(),
+        task.style(),
         cancel,
         report,
     )?)
+}
+
+/// Пробует формат и кладёт итог туда, где его ждёт окно. Просьб не слушает: проба короткая.
+fn measure(gpu: &Gpu, format: FilmFormat) -> Result<(), Failure> {
+    let style = FilmStyle {
+        format,
+        ..FilmStyle::default()
+    };
+    let trial = try_format(gpu, cache_home(), style)?;
+    let mut trials = FormatTrials::of_card(&gpu.card());
+    trials.remember(format, Verdict::Works(trial));
+    Ok(())
 }
 
 /// Замеры движения камеры и накидки: всё, для чего экспорту пришлось бы декодировать заранее.

@@ -8,7 +8,10 @@
 //! геометрия окна задаётся в одном месте.
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
-use super::{scopes::ScopeSettings, storage::StorageSettings, tracking::TrackingSettings};
+use super::{
+    render_cache::RenderCacheSettings, scopes::ScopeSettings, storage::StorageSettings,
+    tracking::TrackingSettings,
+};
 use serde::{Deserialize, Serialize};
 
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
@@ -201,6 +204,9 @@ pub struct WorkspaceSettings {
     /// Где лежит кеш и сколько ему можно занять.
     #[serde(default)]
     pub storage: StorageSettings,
+    /// Как считать кадры впрок.
+    #[serde(default)]
+    pub render_cache: RenderCacheSettings,
 }
 
 /// Правила поиска пауз так, как они лежат в файле: в миллисекундах.
@@ -304,6 +310,7 @@ impl WorkspaceSettings {
             scopes: ScopeSettings::default(),
             tracking: TrackingSettings::default(),
             storage: StorageSettings::default(),
+            render_cache: RenderCacheSettings::default(),
         }
     }
 

@@ -13,7 +13,7 @@ use super::{
     steady,
 };
 use crate::{
-    decode::stream::DecodePath,
+    decode::stream::{DecodePath, Footage},
     error::Result,
     steady::Steadied,
     time::MediaTime,
@@ -100,6 +100,7 @@ impl FrameRenderer {
         let blended = Reading {
             backward,
             blended: true,
+            footage: Footage::Imported,
         };
         let Some((first, path)) = self.source_picture(clip, file, shutter.opens, blended)? else {
             return Ok(None);

@@ -59,7 +59,7 @@ impl EditorApp {
         self.frames.clear();
         // Дожидается потоков проигрывателя: дорисовать остаётся не больше одного кадра.
         self.playback.shutdown();
-        self.edges.stop();
+        self.cache_desk.stop();
         self.transcript.shutdown();
         self.workspace.flush();
         self.close = CloseState::Complete;

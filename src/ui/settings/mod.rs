@@ -4,21 +4,22 @@
 //! принадлежит `workspace`, кеш — `engine::cache_care`.
 mod general;
 mod playback;
+mod render_cache;
 mod rows;
 mod storage;
 mod tracking;
 
 use crate::{
     config::AppConfig,
-    engine::cache_care::CacheKind,
+    engine::{cache_care::CacheKind, format_trials::FormatTrials},
     state::{
-        settings_window::{SettingsPage, SettingsWindow},
+        settings_window::{Measuring, SettingsPage, SettingsWindow},
         track_tool::NetworkView,
     },
     theme::{fonts, shape::CONTROL_RADIUS},
     ui::inspector::TrackRequest,
     widgets::dialog::dialog,
-    workspace::{TrackingSettings, WorkspaceAction, WorkspaceSettings},
+    workspace::{RenderCacheSettings, TrackingSettings, WorkspaceAction, WorkspaceSettings},
 };
 use egui::{
     Align, Align2, FontId, Id, Layout, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo,
@@ -26,7 +27,7 @@ use egui::{
 };
 use std::path::Path;
 
-const SIZE: Vec2 = Vec2::new(760.0, 440.0);
+const SIZE: Vec2 = Vec2::new(760.0, 480.0);
 const PAGES_WIDTH: f32 = 150.0;
 const PAGE_ROW: f32 = 32.0;
 const GAP: f32 = 22.0;
@@ -40,6 +41,9 @@ pub enum SettingsAction {
     ToggleKeepMusic,
     SetTracking(TrackingSettings),
     Track(TrackRequest),
+    SetRenderCache(RenderCacheSettings),
+    /// Пробовать все форматы заново.
+    MeasureFormats,
     SetCacheLimit(u32),
     ChooseCacheFolder,
     UseUsualCacheFolder,
@@ -50,6 +54,9 @@ pub enum SettingsAction {
 pub struct SettingsView<'a> {
     pub settings: &'a WorkspaceSettings,
     pub network: &'a NetworkView,
+    pub formats: &'a FormatTrials,
+    /// Идут ли пробы форматов.
+    pub measuring: Option<Measuring>,
     /// Папка, с которой работает этот запуск, и папка, которая будет после перезапуска.
     pub cache_home: &'a Path,
     pub next_cache_home: &'a Path,
@@ -89,6 +96,9 @@ pub fn show(
             .show(&mut content, |list| match window.page {
                 SettingsPage::General => general::show(list, config, view, &mut actions),
                 SettingsPage::Playback => playback::show(list, config, view, &mut actions),
+                SettingsPage::RenderCache => {
+                    render_cache::show(list, config, view, &mut actions);
+                }
                 SettingsPage::Tracking => tracking::show(list, config, view, &mut actions),
                 SettingsPage::Storage => {
                     storage::show(list, config, view, window.cache, &mut actions);

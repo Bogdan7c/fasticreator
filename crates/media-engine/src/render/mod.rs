@@ -62,7 +62,7 @@ mod transition_tests;
 pub use letters::{text_origin, typeset};
 
 use crate::{
-    decode::stream::DecodePath,
+    decode::stream::{DecodePath, Footage},
     error::Result,
     playback::ViewTag,
     surface::SharedSurface,
@@ -267,7 +267,7 @@ impl FrameRenderer {
         })
     }
 
-    /// То же, но результат сразу ложится в поверхность кодера двумя плоскостями YUV BT.709.
+    /// То же, но результат сразу ложится в поверхность кодера плоскостями YUV BT.709.
     pub(crate) fn render_for_encoder(
         &mut self,
         timeline: &Timeline,
@@ -302,22 +302,21 @@ impl FrameRenderer {
         canvas: Image,
         surface: &SharedSurface,
     ) -> Result<()> {
-        let slots = output::yuv_slots();
-        for (shader, plane) in [Shader::LumaPlane, Shader::ChromaPlane]
-            .into_iter()
+        for (plane, target) in output::planes_of(surface.format)?
+            .iter()
             .zip(&surface.planes)
         {
-            let target = graph.external(plane);
+            let target = graph.external(target);
             self.passes.add(
                 &mut graph,
                 PassRequest {
                     label: "To encoder",
-                    shader,
+                    shader: plane.shader,
                     target,
                     load: Load::Clear(TRANSPARENT),
                     first: canvas,
                     second: None,
-                    slots: &slots,
+                    slots: &plane.slots,
                 },
             )?;
         }
@@ -390,6 +389,7 @@ impl FrameRenderer {
                     let reading = Reading {
                         backward,
                         blended: segment.frames == FrameFill::Blend,
+                        footage: Footage::Imported,
                     };
                     let _ = self.source_picture(&path, file, segment.source_time(offset), reading);
                     if let Some(open) = self.readers.get_mut(&path) {
@@ -752,7 +752,11 @@ impl FrameRenderer {
                     self.exposed_pictures(&path, file, &shutter, backward)?
                 } else {
                     let at = segment.source_time(offset);
-                    let reading = Reading { backward, blended };
+                    let reading = Reading {
+                        backward,
+                        blended,
+                        footage: Footage::Imported,
+                    };
                     self.source_picture(&path, file, at, reading)?
                         .map(|(picture, path)| (vec![(picture, 1.0)], path))
                 };

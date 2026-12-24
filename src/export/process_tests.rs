@@ -2,6 +2,7 @@
 use super::super::queue::{ExportNews, ExportPhase, ExportQueue};
 use super::super::request::tests::{demo, request};
 use super::*;
+use media_engine::films::FilmStyle;
 use std::path::Path;
 
 /// Помощник, который прочитал задание и дальше ведёт себя по сценарию.
@@ -24,7 +25,9 @@ fn folder(name: &str) -> PathBuf {
 fn submit(queue: &mut ExportQueue, output: &Path) {
     let project = demo();
     let request = request(&project, output.to_str().unwrap());
-    queue.submit(request, &project).unwrap();
+    queue
+        .submit(request, &project, FilmStyle::default())
+        .unwrap();
 }
 
 fn wait(queue: &mut ExportQueue, done: impl Fn(&ExportPhase) -> bool) -> Vec<ExportNews> {

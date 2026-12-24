@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    ff::hardware::{EncoderDepth, EncoderSurfaces, GpuDevice},
+    ff::hardware::{EncoderPicture, EncoderSurfaces},
     render::{FrameRenderer, LayerIssue},
     surface::SharedSurface,
     time::{FrameRate, MediaTime},
@@ -23,6 +23,25 @@ pub(crate) enum Bits {
     Stream(u64),
     /// Одинаковое качество каждого кадра, сколько бы места он ни занял. Меньше число — точнее.
     Quality(u8),
+    /// Точность задаёт сам кодек: у ProRes это его разновидность.
+    ByCodec,
+}
+
+/// Чем сжаты кадры дорожки.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PictureCodec {
+    /// Кодек видеоблока.
+    Delivery(VideoCodec),
+    /// ProRes и APV считают шейдеры, и каждый кадр у них сам по себе.
+    ProRes(ProResKind),
+    Apv,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProResKind {
+    Light,
+    Standard,
+    HighQuality,
 }
 
 /// Как часто стоят кадры, которые читаются без соседних.
@@ -30,6 +49,7 @@ pub(crate) enum Bits {
 pub(crate) enum KeyFrames {
     /// Файл меньше, но прыжок по нему декодирует и всё, что стоит до нужного кадра.
     EverySeconds(u32),
+    EveryFrames(u32),
     /// Любой кадр читается сразу, и вперёд, и назад.
     Each,
 }
@@ -37,11 +57,11 @@ pub(crate) enum KeyFrames {
 /// Дорожка, которую предстоит записать.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VideoPlan {
-    pub(crate) codec: VideoCodec,
+    pub(crate) codec: PictureCodec,
     pub(crate) container: Container,
     pub(crate) size: PixelSize,
     pub(crate) frame_rate: FrameRate,
-    pub(crate) depth: EncoderDepth,
+    pub(crate) picture: EncoderPicture,
     pub(crate) bits: Bits,
     pub(crate) key_frames: KeyFrames,
 }
@@ -49,11 +69,11 @@ pub(crate) struct VideoPlan {
 impl From<&ExportSettings> for VideoPlan {
     fn from(settings: &ExportSettings) -> Self {
         Self {
-            codec: settings.codec,
+            codec: PictureCodec::Delivery(settings.codec),
             container: settings.container,
             size: settings.size,
             frame_rate: settings.frame_rate,
-            depth: EncoderDepth::Eight,
+            picture: EncoderPicture::Eight,
             bits: Bits::Stream(settings.video_bit_rate),
             key_frames: KeyFrames::EverySeconds(KEYFRAME_SECONDS),
         }
@@ -69,12 +89,25 @@ pub(crate) struct VideoTrack {
     drained: bool,
 }
 
-impl VideoCodec {
+impl PictureCodec {
     const fn encoder_name(self) -> &'static str {
         match self {
-            Self::H264 => "h264_vaapi",
-            Self::Hevc => "hevc_vaapi",
-            Self::Av1 => "av1_vaapi",
+            Self::Delivery(VideoCodec::H264) => "h264_vaapi",
+            Self::Delivery(VideoCodec::Hevc) => "hevc_vaapi",
+            Self::Delivery(VideoCodec::Av1) => "av1_vaapi",
+            Self::ProRes(_) => "prores_ks_vulkan",
+            Self::Apv => "apv_vulkan",
+        }
+    }
+}
+
+impl ProResKind {
+    /// Имя разновидности у кодера.
+    const fn profile(self) -> &'static str {
+        match self {
+            Self::Light => "lt",
+            Self::Standard => "standard",
+            Self::HighQuality => "hq",
         }
     }
 }
@@ -86,14 +119,17 @@ impl VideoTrack {
             .ok_or_else(|| EngineError::Encode(format!("нет кодера {name}")))?;
         let rate = plan.frame_rate;
         let time_base = Rational::new(rate.denominator as i32, rate.numerator as i32);
-        let surfaces = EncoderSurfaces::new(GpuDevice::shared()?, plan.size, plan.depth)?;
+        let surfaces = EncoderSurfaces::new(plan.size, plan.picture)?;
         let mut context = codec::context::Context::new_with_codec(codec)
             .encoder()
             .video()
             .map_err(encode_error)?;
         context.set_width(plan.size.width);
         context.set_height(plan.size.height);
-        context.set_format(format::Pixel::VAAPI);
+        context.set_format(match plan.picture {
+            EncoderPicture::Eight | EncoderPicture::Ten => format::Pixel::VAAPI,
+            EncoderPicture::Wide => format::Pixel::VULKAN,
+        });
         context.set_time_base(time_base);
         context.set_frame_rate(Some(time_base.invert()));
         context.set_aspect_ratio(Rational::new(1, 1));
@@ -105,15 +141,28 @@ impl VideoTrack {
                 context.set_max_bit_rate((bit_rate * 3 / 2) as usize);
                 options.set("rc_mode", "VBR");
             }
-            Bits::Quality(step) => {
-                options.set("rc_mode", "CQP");
-                options.set("qp", &step.to_string());
-            }
+            Bits::Quality(step) => match plan.codec {
+                PictureCodec::Apv => options.set("qp", &step.to_string()),
+                PictureCodec::Delivery(VideoCodec::Av1) => {
+                    options.set("rc_mode", "CQP");
+                    // Своей ручки точности у кодера AV1 нет, он смотрит на общую.
+                    options.set("global_quality", &step.to_string());
+                }
+                _ => {
+                    options.set("rc_mode", "CQP");
+                    options.set("qp", &step.to_string());
+                }
+            },
+            Bits::ByCodec => {}
+        }
+        if let PictureCodec::ProRes(kind) = plan.codec {
+            options.set("profile", kind.profile());
         }
         context.set_gop(match plan.key_frames {
             KeyFrames::EverySeconds(seconds) => {
                 (rate.numerator / rate.denominator).max(1) * seconds
             }
+            KeyFrames::EveryFrames(frames) => frames,
             KeyFrames::Each => 1,
         });
         context.set_colorspace(color::Space::BT709);
@@ -133,7 +182,9 @@ impl VideoTrack {
             .map_err(|error| EngineError::Encode(format!("{name}: {error}")))?;
         let mut stream = muxer.add_stream(codec).map_err(encode_error)?;
         stream.set_parameters(&encoder);
-        if plan.codec == VideoCodec::Hevc && plan.container != Container::Mkv {
+        if plan.codec == PictureCodec::Delivery(VideoCodec::Hevc)
+            && plan.container != Container::Mkv
+        {
             // С обычной для FFmpeg меткой `hev1` файл не открывают проигрыватели Apple.
             // SAFETY: описание дорожки живо, пока открыт файл; поле — простое число.
             unsafe { (*(*stream.as_mut_ptr()).codecpar).codec_tag = u32::from_le_bytes(*b"hvc1") }

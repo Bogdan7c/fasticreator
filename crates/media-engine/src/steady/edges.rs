@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    films::{FilmQuality, FilmWriter, film_moment},
+    films::{FilmStyle, FilmWriter, film_moment},
     fingerprint::Fingerprint,
     render::{
         rim::Ladder,
@@ -34,7 +34,7 @@ use std::{
 };
 
 /// Растёт, когда тот же файл должен дать другие края.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const PART: MediaTime = MediaTime::from_ticks(10 * TICKS_PER_SECOND);
 /// Дальше этого, в секундах, соседей не ищем: предметы успевают разойтись.
 const FARTHEST: f64 = 1.2;
@@ -51,7 +51,7 @@ const LONGEST_SIDE: u32 = 1920;
 /// Какая доля работы уходит на замер движения.
 const MEASURING: f32 = 0.25;
 
-const FILM: &str = "film.mov";
+const FILM: &str = "film";
 const TRUST: &str = "trust";
 const MARK: [u8; 4] = *b"FCE1";
 /// Начало описания: метка, число кадров и кривая света.
@@ -268,7 +268,7 @@ pub fn make_edges(
     gpu: &Gpu,
     shelf: &Path,
     part: &EdgePart,
-    quality: FilmQuality,
+    style: FilmStyle,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<()> {
@@ -291,7 +291,7 @@ pub fn make_edges(
         }
     };
     let film = unfinished.0.join(FILM);
-    let (ladder, frames) = film_edges(gpu, part, &film, quality, &mut watch)?;
+    let (ladder, frames) = film_edges(gpu, part, &film, style, &mut watch)?;
     fs::write(unfinished.0.join(TRUST), Edges::bytes(ladder, &frames)).map_err(failure)?;
     fs::rename(&unfinished.0, &target).map_err(failure)
 }
@@ -302,7 +302,7 @@ fn film_edges(
     gpu: &Gpu,
     part: &EdgePart,
     film: &Path,
-    quality: FilmQuality,
+    style: FilmStyle,
     watch: Watch<'_>,
 ) -> Result<(Ladder, Vec<Entry>)> {
     let own = part.span();
@@ -336,7 +336,7 @@ fn film_edges(
         width: canvas.width,
         height: canvas.height,
     };
-    let mut writer = FilmWriter::create(gpu.clone(), film, canvas, quality)?;
+    let mut writer = FilmWriter::create(gpu.clone(), film, canvas, style)?;
     let mut line = Line::new(&poses);
     let mut edges = Vec::new();
     let mut ladder = None;

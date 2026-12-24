@@ -28,6 +28,8 @@ bytemuck = { version = "1", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 cpal = "0.18"
+# Ожидание чужой видеопамяти: ядро знает, когда видеокарта её дописала.
+rustix = { version = "1.1", features = ["event"] }
 rtrb = "0.4.1"
 
 [features]

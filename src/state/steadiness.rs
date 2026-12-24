@@ -25,6 +25,8 @@ pub enum EdgesView {
     Settled,
     /// Готовая доля, от нуля до единицы.
     Working(f32),
+    /// Фоновый счёт выключен: края достроит экспорт.
+    OnExport,
     Failed,
 }
 

@@ -65,15 +65,30 @@ pub(super) struct Uploaded {
 
 /// Во сколько раз цветность мельче яркости.
 #[derive(Clone, Copy)]
-struct ChromaStep {
-    across: u32,
+pub(super) struct ChromaStep {
+    pub(super) across: u32,
     down: u32,
 }
 
-struct Planes {
-    layout: Layout,
-    samples: Samples,
-    chroma: ChromaStep,
+pub(super) struct Planes {
+    pub(super) layout: Layout,
+    pub(super) samples: Samples,
+    pub(super) chroma: ChromaStep,
+}
+
+/// Как прочесть кадр, который уже лежит в видеопамяти.
+pub(super) fn shared_planes(format: Pixel) -> Result<Planes> {
+    let paired = |samples| Planes {
+        layout: Layout::Paired,
+        samples,
+        chroma: ChromaStep { across: 2, down: 2 },
+    };
+    match format {
+        Pixel::NV12 => Some(paired(Samples::EIGHT_BITS)),
+        Pixel::P010LE => Some(paired(Samples::TEN_BITS_ON_TOP)),
+        _ => planes_of(format),
+    }
+    .ok_or_else(|| EngineError::Gpu(format!("формат {format:?} не читается из видеопамяти")))
 }
 
 pub(super) fn upload(gpu: &Gpu, frame: &frame::Video) -> Result<Uploaded> {

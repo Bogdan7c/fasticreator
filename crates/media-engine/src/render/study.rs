@@ -1,6 +1,7 @@
 //! Файл кадр за кадром для анализа: картинка такая же, как на экране, и остаётся в видеопамяти.
 use super::{FrameRenderer, RenderPace, readers::Reading, rim::Ladder};
 use crate::{
+    decode::stream::Footage,
     error::Result,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{
@@ -69,6 +70,7 @@ impl StudyReader {
         let reading = Reading {
             backward: direction == StudyDirection::Earlier,
             blended: false,
+            footage: Footage::Imported,
         };
         let Some((first, _)) = renderer.source_picture(&[CLIP], &file, start, reading)? else {
             return Ok(None);
@@ -140,6 +142,7 @@ impl StudyReader {
         let reading = Reading {
             backward: self.direction == StudyDirection::Earlier,
             blended: false,
+            footage: Footage::Imported,
         };
         self.renderer
             .coded_picture(&[CLIP], &self.file, self.profile, at, reading, size)

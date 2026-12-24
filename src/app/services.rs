@@ -5,6 +5,7 @@ use super::{
     effect_tiles::{EffectTiles, GpuTilePainter},
     presentation::PictureLoader,
 };
+use crate::engine::format_trials::FormatTrials;
 use crate::{
     cache_making::{CacheMaker, ProcessMaker},
     config::AppConfig,
@@ -44,6 +45,7 @@ pub(super) struct EngineServices {
     pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
     pub(super) cache_care: CacheCare,
+    pub(super) format_trials: FormatTrials,
     pub(super) tracker: Box<dyn ObjectTracking>,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) trials: EffectTrials,
@@ -136,6 +138,7 @@ impl EngineServices {
         let wake = gpu.wake.clone();
         let cache_care = CacheCare::start(cache_home().clone(), move || wake())
             .context("Не удалось запустить уход за кешем")?;
+        let format_trials = FormatTrials::of_card(&gpu.gpu.card());
         let cache_maker = Box::new(ProcessMaker::new(gpu.wake.clone()));
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
@@ -153,6 +156,7 @@ impl EngineServices {
             shelves: Shelves::of_system(),
             cache_maker,
             cache_care,
+            format_trials,
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
             trials,
@@ -226,6 +230,7 @@ impl EngineServices {
             shelves: Shelves::within("/nonexistent"),
             cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,
+            format_trials: FormatTrials::within("/nonexistent".into(), "test card"),
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),

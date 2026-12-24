@@ -10,7 +10,7 @@ use super::{
     worker::measure,
 };
 use crate::{
-    films::FilmQuality,
+    films::FilmStyle,
     render::{
         FrameRenderer, RenderPace,
         study::{StudyDirection, StudyReader},
@@ -334,7 +334,7 @@ fn hold_with_edges(name: &str, source: PathBuf) {
         &gpu(),
         &shelf.edges,
         &part,
-        FilmQuality::Balanced,
+        FilmStyle::default(),
         &never,
         &mut |share| shares.push(share),
     )

@@ -20,7 +20,6 @@ use media_engine::{
     cleaning::clean_now,
     error::EngineError,
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
-    films::FilmQuality,
     steady::steady_known,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
@@ -218,7 +217,7 @@ fn prepare(
     }
     let count = lacking.len() as f64;
     for (number, part) in lacking.iter().enumerate() {
-        let edges = CacheTask::edges(part, FilmQuality::default());
+        let edges = CacheTask::edges(part, task.prepared);
         let outcome = make(&edges, control, &mut |done| {
             report(spent + EDGES_SHARE * (number as f64 + f64::from(done)) / count);
         });

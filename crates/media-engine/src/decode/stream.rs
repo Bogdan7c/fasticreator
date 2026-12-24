@@ -5,6 +5,7 @@ use crate::{
     error::{EngineError, Result, StreamKind},
     ff::{
         hardware::{self, GpuDevice},
+        shader_codecs,
         stream_header::hidden_edge,
     },
     time::MediaTime,
@@ -22,6 +23,15 @@ pub enum DecodePath {
     Gpu,
     /// Видеокарта не знает этот кодек: декодирует процессор, кадр один раз загружается в GPU.
     Software,
+}
+
+/// Кто записал файл. От этого зависит, чем его выгоднее читать.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Footage {
+    /// Съёмка и всё остальное, что принёс владелец.
+    Imported,
+    /// Кадры, которые мы посчитали впрок: они небольшие, и любой их кодек читает видеокарта.
+    Prepared,
 }
 
 /// Как показывать кадры потока: телефоны пишут повёрнутое видео с пометкой в заголовке.
@@ -44,12 +54,17 @@ pub(super) struct TimedFrame {
 
 impl TimedFrame {
     pub(super) fn decode_path(&self) -> DecodePath {
-        if self.frame.format() == format::Pixel::VAAPI {
+        if is_on_gpu(&self.frame) {
             DecodePath::Gpu
         } else {
             DecodePath::Software
         }
     }
+}
+
+/// Лежит ли кадр в видеопамяти.
+fn is_on_gpu(frame: &frame::Video) -> bool {
+    matches!(frame.format(), format::Pixel::VAAPI | format::Pixel::VULKAN)
 }
 
 pub(super) struct FrameStream {
@@ -77,7 +92,11 @@ unsafe impl Send for FrameStream {}
 impl FrameStream {
     /// `kept_frames` считает, сколько кадров разом собирается держать владелец: декодер
     /// выдаёт поверхности из пула ограниченного размера и без запаса остановился бы.
-    pub(super) fn open(path: &Path, kept_frames: impl FnOnce(u64) -> usize) -> Result<Self> {
+    pub(super) fn open(
+        path: &Path,
+        footage: Footage,
+        kept_frames: impl FnOnce(u64) -> usize,
+    ) -> Result<Self> {
         crate::ff::ensure_initialized()?;
         let input = format::input(path).map_err(|error| EngineError::open(path, error))?;
         let stream = super::video_stream(&input).ok_or_else(|| EngineError::NoStream {
@@ -93,7 +112,7 @@ impl FrameStream {
         let OpenDecoder {
             decoder,
             expects_gpu,
-        } = open_decoder(path, stream.parameters(), time_base, kept_frames)?;
+        } = open_decoder(path, footage, stream.parameters(), time_base, kept_frames)?;
         Ok(Self {
             path: path.to_owned(),
             input,
@@ -175,7 +194,7 @@ impl FrameStream {
         loop {
             match self.decoder.receive_frame(&mut decoded) {
                 // Формат карте по силам, а профиль — нет: например, H.264 на 10 бит.
-                Ok(()) if self.expects_gpu && decoded.format() != format::Pixel::VAAPI => {
+                Ok(()) if self.expects_gpu && !is_on_gpu(&decoded) => {
                     self.leave_gpu()?;
                 }
                 Ok(()) => {
@@ -258,6 +277,7 @@ struct OpenDecoder {
 /// декодирует процессор.
 fn open_decoder(
     path: &Path,
+    footage: Footage,
     parameters: codec::Parameters,
     time_base: Rational,
     kept_frames: usize,
@@ -266,9 +286,17 @@ fn open_decoder(
     // SAFETY: параметры потока действительны; формат FFmpeg определил при открытии файла.
     let format =
         unsafe { std::mem::transmute::<i32, ffi::AVPixelFormat>((*parameters.as_ptr()).format) };
-    let gpu_decoder =
-        hardware::find_gpu_decoder(codec_id).filter(|_| hardware::is_shareable(format));
-    let Some(gpu_decoder) = gpu_decoder else {
+    use ffi::AVHWDeviceType::{AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_VULKAN};
+    let by_video_block = || {
+        hardware::find_gpu_decoder(codec_id, AV_HWDEVICE_TYPE_VAAPI)
+            .filter(|_| hardware::is_shareable(format))
+    };
+    let by_shaders = || {
+        hardware::find_gpu_decoder(codec_id, AV_HWDEVICE_TYPE_VULKAN)
+            .filter(|_| footage == Footage::Prepared)
+    };
+    let video_block = by_video_block();
+    let Some(gpu_decoder) = video_block.or_else(by_shaders) else {
         return Ok(OpenDecoder {
             decoder: open_on_processor(path, parameters, time_base)?,
             expects_gpu: false,
@@ -276,9 +304,14 @@ fn open_decoder(
     };
     let mut context = codec::context::Context::from_parameters(parameters)
         .map_err(|error| EngineError::open(path, error))?;
-    let device = GpuDevice::shared()?;
     // SAFETY: контекст ещё не открыт, кодек получен из реестра FFmpeg.
-    unsafe { hardware::attach_decoder(context.as_mut_ptr(), device, kept_frames)? };
+    unsafe {
+        if video_block.is_some() {
+            hardware::attach_decoder(context.as_mut_ptr(), GpuDevice::shared()?, kept_frames)?;
+        } else {
+            shader_codecs::attach_decoder(context.as_mut_ptr(), kept_frames)?;
+        }
+    }
     let mut decoder = context.decoder();
     decoder.set_packet_time_base(time_base);
     // SAFETY: указатель из реестра FFmpeg живёт до конца процесса.

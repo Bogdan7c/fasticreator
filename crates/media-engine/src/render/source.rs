@@ -9,7 +9,7 @@ use crate::{
 };
 use ::color::{Curve, Levels, LogCurve, Profile, Recording, Tone, WORKING, conversion};
 use ffmpeg_next::{color, format::Pixel, frame};
-use gpu::{EmbeddedShader, Format, Gpu, Graph, Image, SharedUse, Texture};
+use gpu::{EmbeddedShader, Gpu, Graph, Image, SharedUse, Texture};
 use std::sync::Arc;
 
 const DEVELOP: EmbeddedShader = EmbeddedShader {
@@ -69,24 +69,17 @@ impl SourcePicture {
             width: frame.width(),
             height: frame.height(),
         };
-        if frame.format() == Pixel::VAAPI {
+        if matches!(frame.format(), Pixel::VAAPI | Pixel::VULKAN) {
             let surface = SharedSurface::import(gpu, frame, SharedUse::Sample)?;
-            let wide = surface
-                .planes
-                .first()
-                .is_some_and(|plane| plane.format() == Format::R16);
+            let planes = upload::shared_planes(surface.format)?;
             return Ok(Self {
                 from,
                 planes: surface.planes.clone(),
                 allocated: surface.allocated,
                 surface: Some(Arc::new(surface)),
-                layout: Layout::Paired,
-                samples: if wide {
-                    Samples::TEN_BITS_ON_TOP
-                } else {
-                    Samples::EIGHT_BITS
-                },
-                chroma_step: 2,
+                layout: planes.layout,
+                samples: planes.samples,
+                chroma_step: planes.chroma.across,
                 encoding: read_encoding(frame, frame.color_range() == color::Range::JPEG),
                 presentation,
                 visible,
