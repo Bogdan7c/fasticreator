@@ -57,13 +57,16 @@ pub fn segmented_with_marks<T: Copy + PartialEq>(
     );
     let inner = track.shrink(INSET);
     let width = inner.width() / choices.len().max(1) as f32;
+    // У соседних переключателей бывают одинаковые подписи. Без имени всего ряда один щелчок нажал бы обе кнопки.
+    let row = choices.iter().map(|(_, label, _)| *label);
+    let row = ui.id().with(("segments", row.collect::<Vec<_>>()));
     for (index, (value, label, mark)) in choices.iter().enumerate() {
         let left = inner.left() + width * index as f32;
         let rect = Rect::from_min_size(
             Pos2::new(left, inner.top()),
             Vec2::new(width, inner.height()),
         );
-        let id = ui.id().with(("segment", *label));
+        let id = row.with(*label);
         let response = ui.interact(rect, id, Sense::click());
         if response.clicked() {
             *current = *value;
@@ -114,5 +117,24 @@ mod tests {
             window.run();
             assert_eq!(*window.state(), value);
         }
+    }
+
+    #[test]
+    fn a_click_reaches_only_its_own_row_when_labels_repeat() {
+        let config = AppConfig::default();
+        let draw = |ui: &mut Ui, (edge, tool): &mut (u8, u8)| {
+            // Так же вложены ряды инспектора.
+            ui.allocate_ui(Vec2::new(200.0, HEIGHT), |row| {
+                segmented(row, &[(0, "Soft"), (1, "Hair")], edge, &config);
+            });
+            ui.allocate_ui(Vec2::new(200.0, HEIGHT), |row| {
+                segmented(row, &[(0, "Off"), (1, "Hair")], tool, &config);
+            });
+        };
+        let mut window = Harness::new_ui_state(draw, (0, 0));
+        let lower = window.get_all_by_label("Hair").last().unwrap();
+        lower.click();
+        window.run();
+        assert_eq!(*window.state(), (0, 1));
     }
 }

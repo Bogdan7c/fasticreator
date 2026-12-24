@@ -2,8 +2,8 @@
 use super::{
     masks::MaskRequest,
     rows::{
-        DragLifecycle, Edits, Home, NumberRowSpec, RIGHT_MARGIN, TypedRange, label_column,
-        number_row,
+        DragLifecycle, Edits, Home, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, TypedRange,
+        label_column, number_row,
     },
     selection_view::PropertyValue,
 };
@@ -27,12 +27,13 @@ const BRUSH_HINT: &str = "Brush width in percent of the frame height";
 const SNAP_HINT: &str =
     "How far from the dragged line the real edge is looked for. 0 leaves the line where you put it";
 
-/// Ряды правки. У остальных масок не рисует ничего.
+/// Ряды правки. У остальных масок не рисует ничего. `note` — как идёт счёт: место для него есть всегда.
 pub(super) fn fix_rows(
     ui: &mut Ui,
     config: &AppConfig,
     mask: &Mask,
     fixing: &ObjectFixing,
+    note: Option<String>,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -40,7 +41,13 @@ pub(super) fn fix_rows(
         return;
     };
     ui.add_space(4.0);
-    let title = ui.scope(|ui| label_column(ui, "Fix by hand", config));
+    let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
+    let title = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        label_column(row, "Fix by hand", config);
+        if let Some(note) = note {
+            row.colored_label(config.theme.text_secondary, note);
+        }
+    });
     title.response.on_hover_text(HINT);
     let mut tool = fixing.tool();
     ui.scope(|ui| {

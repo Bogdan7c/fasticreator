@@ -249,7 +249,14 @@ fn another_edge_asks_for_another_mask_of_the_same_object() {
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
     let before = window.app().fake_cutouts.state().wanted[0].cutout.clone();
-    window.click("Hair");
+    // Кисть с такой же подписью стоит ниже.
+    window
+        .harness
+        .get_all_by_label("Hair")
+        .next()
+        .unwrap()
+        .click();
+    window.settle();
     window.settle();
     assert_eq!(objects(&window, clip)[0].edge, ObjectEdge::Hair);
     let after = window.app().fake_cutouts.state().wanted[0].cutout.clone();

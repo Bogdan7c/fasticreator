@@ -13,7 +13,7 @@ use crate::{
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::{
-    cutouts::SeenShape,
+    cutouts::{CutoutProgress, SeenShape},
     time::{MediaRange, MediaTime},
 };
 
@@ -215,6 +215,35 @@ fn the_wheel_changes_the_brush_and_the_program_remembers_it() {
     assert!((after / before - 1.2544).abs() < 0.01, "{before} и {after}");
     let reach = window.app().state.mask_tool.fixing.scene.reach;
     assert!((reach - after / 200.0).abs() < 1e-6);
+}
+
+/// Кисти стоят на месте, пока маска считается: иначе следующий щелчок попал бы мимо.
+#[test]
+fn tools_stay_in_place_and_leave_the_edge_alone() {
+    let (mut window, clip) = cut_out();
+    let place = |window: &Window| {
+        let outline = window.harness.get_all_by_label("Outline").next();
+        outline.unwrap().rect()
+    };
+    let edge = objects(&window, clip)[0].edge;
+    take(&mut window, "Hair");
+    assert_eq!(
+        window.app().state.mask_tool.fixing.tool(),
+        Some(FixTool::Hair)
+    );
+    // Рядом есть край с той же подписью.
+    assert_eq!(objects(&window, clip)[0].edge, edge);
+    let set_progress = |window: &mut Window, progress| {
+        window.app().fake_cutouts.state().progress = Some(progress);
+        window.app().fake_cutouts.state().edition += 1;
+        wait(window);
+        place(window)
+    };
+    let counting = set_progress(&mut window, CutoutProgress::Working(0.4));
+    assert!(is_shown(&window, "Cutting out… 40%"));
+    let ready = set_progress(&mut window, CutoutProgress::Ready);
+    assert!(!is_shown(&window, "Cutting out… 40%"));
+    assert_eq!(counting, ready);
 }
 
 #[test]

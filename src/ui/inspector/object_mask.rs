@@ -66,6 +66,16 @@ pub(super) fn object_rows(
     progress_row(ui, config, mask, view, edits);
 }
 
+/// Как идёт счёт. `None` — считать нечего или нужно решение человека, тогда у него своя строка.
+pub(super) fn progress_note(mask: &Mask, view: &CutoutsView) -> Option<String> {
+    match view.masks.get(&mask.id())? {
+        CutoutView::Working(share) => Some(format!("Cutting out… {:.0}%", (share * 100.0).floor())),
+        CutoutView::Paused => Some("Continues after the export".to_owned()),
+        CutoutView::Ready | CutoutView::Waiting | CutoutView::Failed(_) => None,
+    }
+}
+
+/// Счёт встал и ждёт человека.
 fn progress_row(
     ui: &mut Ui,
     config: &AppConfig,
@@ -79,14 +89,8 @@ fn progress_row(
         labelled_button(ui, None, label, ButtonLook::Raised, ready, config).clicked()
     };
     match view.masks.get(&mask.id()) {
-        None | Some(CutoutView::Ready) => {}
-        Some(CutoutView::Working(share)) => {
-            let text = format!("Cutting out… {:.0}%", (share * 100.0).floor());
-            ui.colored_label(secondary, text);
-        }
-        Some(CutoutView::Paused) => {
-            ui.colored_label(secondary, "Continues after the export");
-        }
+        // О ходе счёта говорит строка с кистями: отдельная сдвигала бы их под мышью после каждого мазка.
+        None | Some(CutoutView::Ready | CutoutView::Working(_) | CutoutView::Paused) => {}
         Some(CutoutView::Waiting) => {
             let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
             ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
