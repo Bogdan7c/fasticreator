@@ -442,6 +442,13 @@ fn edge_sliders_are_shown_where_they_work() {
         let rows = window.harness.query_all(By::new().label_contains(label));
         assert!(rows.count() > 0, "{label}");
     }
+    // Подсказка появляется над самим названием ручки.
+    let name = window.harness.get_all_by_label("Calm edge");
+    let name = name
+        .map(|node| node.rect())
+        .min_by(|a, b| a.left().total_cmp(&b.left()));
+    hover(&mut window, name.unwrap().center());
+    assert!(is_shown(&window, "Removes flicker of the edge"));
     let mask = window.app().document().clip(clip).unwrap().masks().masks()[0].clone();
     for parameter in [MaskParameter::CalmEdge, MaskParameter::CleanColor] {
         assert_eq!(mask.values().get(parameter), 100.0);

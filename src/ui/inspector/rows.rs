@@ -56,7 +56,8 @@ pub(super) fn label_column(ui: &mut Ui, label: &str, config: &AppConfig) {
         Layout::left_to_right(Align::Center),
         |column| {
             column.set_min_width(LABEL_WIDTH);
-            column.add(Label::new(text).truncate());
+            // Выделяемая надпись забирала бы наведение себе, и подсказка строки не появлялась бы.
+            column.add(Label::new(text).truncate().selectable(false));
         },
     );
 }
