@@ -2,11 +2,9 @@
 //!
 //! ВНИМАНИЕ: писать можно только в отдельном свежем процессе, один кусок на процесс: см.
 //! [`crate::films`].
-use super::{
-    ProxyPart, ProxyShelf,
-    shelf::{About, FILM},
-};
+use super::{ProxyPart, ProxyShelf};
 use crate::{
+    copies::{About, FILM, Unfinished},
     error::{EngineError, Result},
     films::{FilmRecipe, FilmWriter},
     render::{FootageFrame, FrameRenderer, RenderPace},
@@ -14,7 +12,7 @@ use crate::{
 };
 use gpu::Gpu;
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -31,19 +29,6 @@ const FEWEST: usize = 4;
 /// Частота кадров, если в куске кадр всего один.
 const USUAL_RATE: f64 = 30.0;
 
-/// Папка недописанного куска: после сбоя или отмены её не остаётся.
-struct Unfinished(PathBuf);
-
-impl Drop for Unfinished {
-    fn drop(&mut self) {
-        if self.0.exists()
-            && let Err(error) = std::fs::remove_dir_all(&self.0)
-        {
-            eprintln!("Недописанная копия не убрана: {error}");
-        }
-    }
-}
-
 /// Пишет кусок копии и кладёт его на полку.
 pub fn make_proxy(
     gpu: &Gpu,
@@ -59,11 +44,7 @@ pub fn make_proxy(
     let Some(target) = shelf.folder_of(part) else {
         return Err(EngineError::SourceMissing(part.source.clone()));
     };
-    let unfinished = Unfinished(target.with_extension(format!("{}.part", std::process::id())));
-    std::fs::create_dir_all(&unfinished.0).map_err(|error| EngineError::Output {
-        path: target,
-        reason: error.to_string(),
-    })?;
+    let unfinished = Unfinished::beside(target)?;
     let span = part.span();
     // Читатель открыт раньше кодера и закрывается последним: иначе видеоблок виснет.
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
@@ -75,8 +56,8 @@ pub fn make_proxy(
             "у файла есть прозрачность, а лёгкая копия её не хранит".into(),
         ));
     };
-    let size = part.scale.of(original.size());
-    let film = unfinished.0.join(FILM);
+    let size = part.look.of(original.size());
+    let film = unfinished.path().join(FILM);
     let rate = frame.until.map_or(USUAL_RATE, |until| {
         1.0 / until.saturating_sub(frame.from).as_secs_f64().max(1e-3)
     });
@@ -108,7 +89,7 @@ pub fn make_proxy(
         starts,
         end,
     };
-    shelf.put(part, &about, &unfinished.0)
+    shelf.put(part, &about, unfinished.path())
 }
 
 /// Сколько занимает кадр файла, если читать их подряд с момента `from`. `None` —

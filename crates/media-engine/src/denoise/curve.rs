@@ -11,6 +11,8 @@ const QUIET: f64 = 0.3;
 const QUIET_IS_LESS: f32 = 1.12;
 /// По меньшему числу клеток судить нельзя.
 const FEWEST: usize = 60;
+/// Меньшая разница — округление повторённого кадра.
+const COPIED: f32 = 1e-7;
 /// Меньше четверти ступени восьми бит шум не бывает: это уже округление.
 const LEAST: f32 = 0.001;
 
@@ -23,6 +25,10 @@ impl NoiseCurve {
     pub(super) fn of(cells: &[[f32; 4]]) -> Option<Self> {
         let mut steps: Vec<Vec<[f32; 3]>> = vec![Vec::new(); STEPS];
         for [luma, tint, other_tint, light] in cells {
+            // Клетка, скопированная из прошлого кадра вместе с шумом, о его силе молчит.
+            if *luma < COPIED {
+                continue;
+            }
             let step = (light * STEPS as f32).clamp(0.0, STEPS as f32 - 1.0) as usize;
             steps[step].push([*luma, *tint, *other_tint]);
         }
@@ -45,6 +51,21 @@ impl NoiseCurve {
             })
         });
         Some(Self(smooth))
+    }
+
+    /// Общая сила шума: по ней сравнивают замеры.
+    pub(super) fn strength(&self) -> f32 {
+        self.0.iter().flatten().sum()
+    }
+
+    /// Кривая на доле `share` пути к `other`.
+    pub(super) fn towards(&self, other: &Self, share: f32) -> Self {
+        Self(std::array::from_fn(|step| {
+            std::array::from_fn(|channel| {
+                let (own, next) = (self.0[step][channel], other.0[step][channel]);
+                own + (next - own) * share
+            })
+        }))
     }
 
     /// Кривая для шейдеров.

@@ -316,7 +316,7 @@ fn a_resolution_from_the_page_reaches_the_helper() {
     let Some(CacheTask::Proxy { part, .. }) = bench.last() else {
         panic!("{:?}", bench.last());
     };
-    assert_eq!(part.scale, media_engine::proxies::ProxyScale::LongSide(640));
+    assert_eq!(part.look, media_engine::proxies::ProxyScale::LongSide(640));
 }
 
 #[test]

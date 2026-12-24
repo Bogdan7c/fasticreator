@@ -17,7 +17,7 @@ mod format;
 mod processor;
 mod recipe;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod trial;
 
 pub use format::{FilmFormat, FilmQuality, FilmStyle};
@@ -53,6 +53,25 @@ pub(crate) struct FilmWriter {
     track: Track,
     file: UnfinishedFile,
     written: usize,
+}
+
+/// Куда ложатся кадры куска. Настоящий ролик пишет [`FilmWriter`], а проверкам кодер видеокарты недоступен.
+pub(crate) trait Film {
+    fn add(&mut self, picture: &Texture) -> Result<()>;
+    fn finish(self: Box<Self>) -> Result<()>;
+}
+
+/// Начинает ролик кадров такого размера. Последнее число — сколько кадров в секунде исходника.
+pub(crate) type OpenFilm<'a> = &'a dyn Fn(&Path, PixelSize, f64) -> Result<Box<dyn Film>>;
+
+impl Film for FilmWriter {
+    fn add(&mut self, picture: &Texture) -> Result<()> {
+        Self::add(self, picture)
+    }
+
+    fn finish(self: Box<Self>) -> Result<()> {
+        Self::finish(*self)
+    }
 }
 
 impl FilmWriter {

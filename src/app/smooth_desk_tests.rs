@@ -23,7 +23,7 @@ fn seconds(value: f64) -> Time {
 }
 
 /// Окно с выделенным роликом на две секунды: 30 кадров в секунду при 30 в проекте.
-fn opened(folder: &TempDir, speed: f32) -> (Window, ClipId) {
+pub(in crate::app) fn opened(folder: &TempDir, speed: f32) -> (Window, ClipId) {
     let mut window = Window::new();
     window.harness.set_size(Vec2::new(1360.0, 1700.0));
     // Что внутри файла, здесь никто не читает: важно, что он есть.
@@ -51,7 +51,7 @@ fn opened(folder: &TempDir, speed: f32) -> (Window, ClipId) {
     (window, clip)
 }
 
-fn wait(window: &mut Window) {
+pub(in crate::app) fn wait(window: &mut Window) {
     let settings = window.app().workspace().settings().render_cache;
     let pause = settings.start_after().as_secs_f64();
     let now = |window: &Window| window.harness.ctx.input(|input| input.time);
@@ -63,7 +63,7 @@ fn wait(window: &mut Window) {
 }
 
 /// Последний кусок, который попросили нарисовать.
-fn ordered(window: &mut Window) -> Option<SmoothPart> {
+pub(in crate::app) fn ordered(window: &mut Window) -> Option<SmoothPart> {
     let maker = window.app().fake_cache_maker.state();
     maker.started.iter().rev().find_map(|task| match task {
         CacheTask::Smooth { part, .. } => Some(part.clone()),

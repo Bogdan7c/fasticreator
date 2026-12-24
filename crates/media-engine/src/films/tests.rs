@@ -7,6 +7,7 @@ use crate::{
     timeline::{VisualContent, VisualStyle},
 };
 use gpu::{Format, Purpose, Size};
+use std::io::Write as _;
 
 const SIDE: PixelSize = PixelSize {
     width: 320,
@@ -153,4 +154,72 @@ fn trial_of_a_format() {
         "проба убрала за собой"
     );
     std::fs::remove_dir(folder).unwrap();
+}
+
+/// Ролик, который пишет сама программа FFmpeg: видеоблок в общем процессе проверок трогать нельзя.
+struct PlainFilm {
+    path: std::path::PathBuf,
+    size: PixelSize,
+    points: Vec<u8>,
+}
+
+impl Film for PlainFilm {
+    fn add(&mut self, picture: &gpu::Texture) -> crate::error::Result<()> {
+        self.points
+            .extend(gpu().read_texture(picture).unwrap().bytes);
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> crate::error::Result<()> {
+        let size = format!("{}x{}", self.size.width, self.size.height);
+        let mut program = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgbaf16le",
+            ])
+            .args(["-s", &size, "-r", "30", "-i", "-"])
+            .args([
+                "-vf",
+                "scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le",
+            ])
+            .args([
+                "-c:v",
+                "ffv1",
+                "-colorspace",
+                "bt709",
+                "-color_range",
+                "tv",
+                "-f",
+                "nut",
+            ])
+            .arg(&self.path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        program
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&self.points)
+            .unwrap();
+        assert!(program.wait().unwrap().success());
+        Ok(())
+    }
+}
+
+pub(crate) fn plain_film(
+    path: &Path,
+    size: PixelSize,
+    _: f64,
+) -> crate::error::Result<Box<dyn Film>> {
+    Ok(Box::new(PlainFilm {
+        path: path.to_owned(),
+        size,
+        points: Vec::new(),
+    }))
 }

@@ -548,8 +548,9 @@ pub struct StyleFile {
     pub blend_mode: Option<String>,
     // Стабилизация изображения.
     pub stabilize: bool,
-    // Подавление шума.
-    pub denoise: bool,
+    /// Сколько шума убрать, в процентах.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub denoise: u8,
     // Автоматическое кадрирование.
     pub auto_reframe: bool,
 }
@@ -742,4 +743,10 @@ pub struct FadesFile {
 
 pub(super) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
+}
+
+// Подпись задаёт serde: значение приходит ссылкой.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(percent: &u8) -> bool {
+    *percent == 0
 }

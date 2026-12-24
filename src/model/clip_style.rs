@@ -171,8 +171,8 @@ pub struct ClipStyle {
     pub blend: BlendMode,
     // Стабилизация кадра.
     pub stabilize: bool,
-    // Шумоподавление.
-    pub denoise: bool,
+    /// Сколько шума убрать, в процентах. Ноль — картинка как снята, а остальное возвращает часть зерна.
+    pub denoise: u8,
     // Автоматический рефрейминг.
     pub auto_reframe: bool,
 }
@@ -377,7 +377,7 @@ impl Default for ClipStyle {
             blend: BlendMode::Normal,
             // Тяжёлые эффекты выключены.
             stabilize: false,
-            denoise: false,
+            denoise: 0,
             auto_reframe: false,
         }
     }

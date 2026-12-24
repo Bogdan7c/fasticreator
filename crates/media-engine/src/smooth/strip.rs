@@ -2,8 +2,9 @@
 //! нечего, а повторённый кадр — не остановка, а дыра.
 use super::SmoothLook;
 use crate::{
+    denoise::NoiseCleaning,
     error::{EngineError, Result},
-    render::{FrameRenderer, OriginalFrame, RenderPace},
+    render::{FrameRenderer, OriginalFrame, RenderPace, fitted},
     time::MediaTime,
     timeline::PixelSize,
 };
@@ -55,6 +56,7 @@ pub(super) struct Strip {
     gpu: Gpu,
     renderer: FrameRenderer,
     file: PathBuf,
+    noise: Option<NoiseCleaning>,
     size: PixelSize,
     original: OriginalFrame,
     look: SmoothLook,
@@ -73,6 +75,7 @@ impl Strip {
     pub(super) fn open(
         gpu: &Gpu,
         file: &Path,
+        noise: Option<NoiseCleaning>,
         look: SmoothLook,
         at: MediaTime,
         longest: u32,
@@ -94,7 +97,7 @@ impl Strip {
             ));
         };
         let size = fitted(original.size(), longest);
-        let picture = renderer.packed_picture(&frame, size)?;
+        let picture = renderer.packed_clean(file, &frame, noise.as_ref(), size)?;
         let mut judge = Judge::new(gpu)?;
         // Сравнение с самим собой запоминает клетки первого кадра.
         judge.compare(gpu, [&picture, &picture])?;
@@ -102,6 +105,7 @@ impl Strip {
             gpu: gpu.clone(),
             renderer,
             file: file.to_owned(),
+            noise,
             size,
             original,
             look,
@@ -200,7 +204,11 @@ impl Strip {
             }
             self.last_from = frame.from;
             self.next = frame.until;
-            let picture = self.renderer.packed_picture(&frame, self.size)?;
+            let picture = {
+                let noise = self.noise.as_ref();
+                self.renderer
+                    .packed_clean(&self.file, &frame, noise, self.size)?
+            };
             let Some(last) = self.taken.back() else {
                 return Ok(());
             };
@@ -218,19 +226,6 @@ impl Strip {
                 is_same: change.is_same,
             });
         }
-    }
-}
-
-/// Размер готового кадра. Кодер принимает только чётные стороны.
-fn fitted(PixelSize { width, height }: PixelSize, longest: u32) -> PixelSize {
-    let share = f64::from(longest) / f64::from(width.max(height).max(1));
-    let side = |side: u32| {
-        let exact = f64::from(side) * share.min(1.0);
-        ((exact / 2.0).round() as u32 * 2).max(2)
-    };
-    PixelSize {
-        width: side(width),
-        height: side(height),
     }
 }
 

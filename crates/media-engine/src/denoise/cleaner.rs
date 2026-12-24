@@ -3,10 +3,7 @@
 //! Шаги: размытая копия и пирамида яркости каждого кадра → движение до каждого соседа → доверие соседям по клеткам →
 //! сложение. Второй раз доверие меряют по уже сложенному кадру: шума в нём мало, и сходство видно точнее. Последним
 //! убирается остаток — по похожим точкам самого кадра.
-use super::{
-    NoiseLook,
-    curve::{NoiseCurve, STEPS},
-};
+use super::{NoiseLook, curve::STEPS};
 use crate::{
     error::{EngineError, Result},
     render::PACKING,
@@ -42,6 +39,13 @@ pub(super) struct Seen {
     picture: Texture,
     calm: Texture,
     levels: Buffer,
+}
+
+impl Seen {
+    /// Сам кадр, каким он пришёл.
+    pub(super) const fn picture(&self) -> &Texture {
+        &self.picture
+    }
 }
 
 /// Один размер картинки в общем буфере.
@@ -80,6 +84,8 @@ struct Desk {
     shifts: Buffer,
     apart: Buffer,
     trust: Buffer,
+    /// Свой ли шум у соседа, или кадр повторён вместе с ним.
+    fresh: Buffer,
     merged: Buffer,
     soft: Buffer,
     spread: Buffer,
@@ -155,6 +161,7 @@ impl Cleaner {
             area(levels[0].grid) * near * 8,
             area(cells) * near * 4,
             area(cells) * near * 4,
+            area(cells) * near * 4,
             whole * 8,
             whole * 8,
             whole * 8,
@@ -171,6 +178,7 @@ impl Cleaner {
             shifts,
             apart,
             trust,
+            fresh,
             merged,
             soft,
             spread,
@@ -186,6 +194,7 @@ impl Cleaner {
             shifts: shifts?,
             apart: apart?,
             trust: trust?,
+            fresh: fresh?,
             merged: merged?,
             soft: soft?,
             spread: spread?,
@@ -436,12 +445,12 @@ impl Cleaner {
             &[],
             whole,
         )?;
-        let numbers = [caution.to_bits(), present];
+        let numbers = [caution.to_bits(), present, u32::from(round == Round::First)];
         dispatch(
             &mut recorder,
             &self.pipelines.weigh,
             &[],
-            &[&desk.apart, &desk.trust],
+            &[&desk.apart, &desk.trust, &desk.fresh],
             &numbers,
             cells,
         )?;
@@ -525,15 +534,6 @@ impl Cleaner {
         recorder.end_span(span);
         recorder.submit()?;
         Ok(cleaned)
-    }
-
-    /// Кривая шума по нескольким парам соседних кадров. `None` — кадров слишком мало или они слишком мелкие.
-    pub(super) fn curve(&self, pairs: &[[&Seen; 2]]) -> Result<Option<NoiseCurve>> {
-        let mut cells = Vec::new();
-        for [own, next] in pairs {
-            cells.extend(self.measure(own, next)?);
-        }
-        Ok(NoiseCurve::of(&cells))
     }
 }
 

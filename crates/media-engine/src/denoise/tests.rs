@@ -1,6 +1,10 @@
 //! Шум уходит, а предмет остаётся: и когда стоит, и когда едет.
 #![allow(clippy::unwrap_used)]
-use super::{cleaner::Cleaner, *};
+use super::{
+    cleaner::{Cleaner, Seen},
+    curve::NoiseCurve,
+    *,
+};
 use crate::{
     render::{FrameRenderer, PACKING, RenderPace},
     test_support::gpu,
@@ -75,7 +79,9 @@ fn numbers(gpu: &Gpu, picture: &Texture) -> Vec<[f32; 3]> {
     let level =
         |half: &[u8]| (half::f16::from_le_bytes([half[0], half[1]]).to_f64() - shift) / gain;
     bytes
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|point| [0, 2, 4].map(|at| level(&point[at..at + 2]) as f32))
         .collect()
 }
@@ -87,6 +93,10 @@ fn likeness(truth: &[[f32; 3]], given: &[[f32; 3]]) -> f64 {
         .map(|(a, b)| f64::from(a - b.clamp(0.0, 1.0)).powi(2))
         .sum();
     -10.0 * (sum / (truth.len() * 3) as f64).max(1e-12).log10()
+}
+
+fn curve_of(cleaner: &Cleaner, own: &Seen, next: &Seen) -> NoiseCurve {
+    NoiseCurve::of(&cleaner.measure(own, next).unwrap()).unwrap()
 }
 
 /// Чистит средний кадр одиннадцати, в которых картинка едет на `pace` точек за кадр. Отдаёт, как было и как стало.
@@ -101,7 +111,7 @@ fn cleaned(pace: f32, strength: f32) -> (f64, f64) {
         .iter()
         .map(|shot| cleaner.see(&uploaded(&gpu, shot)).unwrap())
         .collect();
-    let curve = cleaner.curve(&[[&ribbon[5], &ribbon[6]]]).unwrap().unwrap();
+    let curve = curve_of(&cleaner, &ribbon[5], &ribbon[6]);
     let curve = curve.upload(&gpu).unwrap();
     let picture = cleaner.clean(&ribbon, 5, &curve).unwrap();
     let truth = scene(pace * 5.0);
@@ -120,6 +130,27 @@ fn noise_goes_away_from_things_that_stand_and_things_that_move() {
     }
 }
 
+/// Повторённый кадр несёт тот же шум: складывать его с самим собой бесполезно, и чистка обязана это понять, а не
+/// решить, что шума уже нет.
+#[test]
+fn repeated_frames_do_not_fool_the_cleaner() {
+    let gpu = gpu();
+    let mut dice = Dice(3);
+    let cleaner = Cleaner::new(&gpu, SIZE, NoiseLook::default()).unwrap();
+    let truth = scene(0.0);
+    let [shot, other] = [0, 1].map(|_| noisy(&truth, 0.06, &mut dice));
+    let [own, next] = [&shot, &other].map(|shot| cleaner.see(&uploaded(&gpu, shot)).unwrap());
+    let curve = curve_of(&cleaner, &own, &next).upload(&gpu).unwrap();
+    let still: Vec<_> = (0..11).map(|_| own.clone()).collect();
+    let picture = cleaner.clean(&still, 5, &curve).unwrap();
+    let (before, after) = (
+        likeness(&truth, &shot),
+        likeness(&truth, &numbers(&gpu, &picture)),
+    );
+    println!("одиннадцать повторов: было {before:.1} дБ, стало {after:.1} дБ");
+    assert!(after > before + 6.0, "{before:.1} → {after:.1}");
+}
+
 /// Кривая называет ту силу шума, которую положили.
 #[test]
 fn the_strength_of_noise_is_measured_by_the_film_itself() {
@@ -131,7 +162,7 @@ fn the_strength_of_noise_is_measured_by_the_film_itself() {
             let shot = noisy(&scene(shift), strength, &mut dice);
             cleaner.see(&uploaded(&gpu, &shot)).unwrap()
         });
-        let curve = cleaner.curve(&[[&own, &next]]).unwrap().unwrap();
+        let curve = curve_of(&cleaner, &own, &next);
         // Яркость складывается из трёх цветов с долями 0,21, 0,72 и 0,07.
         let truth = strength * (0.2126f32.powi(2) + 0.7152f32.powi(2) + 0.0722f32.powi(2)).sqrt();
         let found = curve.steps()[5][0].sqrt();
@@ -172,16 +203,8 @@ fn a_real_film_against_the_truth() {
         .iter()
         .map(|shot| cleaner.see(shot).unwrap())
         .collect();
-    let pairs = [
-        [&ribbon[from], &ribbon[from + 1]],
-        [&ribbon[from + count - 1], &ribbon[from + count]],
-    ];
-    let curve = cleaner
-        .curve(&pairs)
-        .unwrap()
-        .unwrap()
-        .upload(&gpu)
-        .unwrap();
+    let curve = curve_of(&cleaner, &ribbon[from], &ribbon[from + 1]);
+    let curve = curve.upload(&gpu).unwrap();
     let _ = gpu.take_timings();
     let start = Instant::now();
     let pictures: Vec<_> = (from..from + count)

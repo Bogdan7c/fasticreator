@@ -1,8 +1,6 @@
 //! Готовые куски копий на диске. Кусок — папка с роликом и описанием: какой кадр исходника когда
 //! начинается и как его понимать.
-#[cfg(test)]
-use super::PART;
-use super::{ProxyPart, ProxyScale, file_mark};
+use super::{CopyLook, CopyPart, file_mark};
 use crate::{
     error::{EngineError, Result},
     films::film_moment,
@@ -19,19 +17,17 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-/// Растёт, когда тот же файл должен дать другую копию.
-const VERSION: u32 = 2;
-pub(super) const FILM: &str = "film";
+pub(crate) const FILM: &str = "film";
 const ABOUT: &str = "about";
 
 /// Описание куска.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct About {
-    pub(super) original: OriginalFrame,
+pub(crate) struct About {
+    pub(crate) original: OriginalFrame,
     /// Начало каждого кадра исходника, в тиках. Первый начинается не позже куска.
-    pub(super) starts: Vec<i64>,
+    pub(crate) starts: Vec<i64>,
     /// Где кончается последний. `None` — вместе с файлом.
-    pub(super) end: Option<i64>,
+    pub(crate) end: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -42,7 +38,7 @@ struct Film {
 
 /// Кадр копии на месте кадра исходника.
 #[derive(Clone, Debug)]
-pub(crate) struct ProxyFrame {
+pub(crate) struct CopyFrame {
     pub(crate) film: Arc<Path>,
     /// Соседние куски читают разные читатели: следующий открывается, пока прежний ещё показан.
     pub(crate) part: u32,
@@ -54,54 +50,68 @@ pub(crate) struct ProxyFrame {
     pub(crate) until: Option<MediaTime>,
 }
 
-#[derive(Default)]
-struct Known {
+struct Known<L> {
     /// Отпечатки файлов: узнавать их на каждом кадре дорого.
     files: HashMap<PathBuf, Option<u64>>,
     /// Прочитанные куски. `None` — такого на диске нет.
-    films: HashMap<ProxyPart, Option<Arc<Film>>>,
+    films: HashMap<CopyPart<L>, Option<Arc<Film>>>,
     edition: u64,
 }
 
-/// Полка копий одного размера. Копия значения дешёвая и указывает на ту же полку.
-#[derive(Clone)]
-pub struct ProxyShelf {
-    folder: Arc<Path>,
-    scale: ProxyScale,
-    /// Файлы, которые показывают только по оригиналу, даже если копия есть.
-    forbidden: Arc<[PathBuf]>,
-    known: Arc<Mutex<Known>>,
+impl<L> Default for Known<L> {
+    fn default() -> Self {
+        Self {
+            files: HashMap::new(),
+            films: HashMap::new(),
+            edition: 0,
+        }
+    }
 }
 
-impl PartialEq for ProxyShelf {
+/// Полка копий, сделанных одинаково. Копия значения дешёвая и указывает на ту же полку.
+#[derive(Clone)]
+pub struct CopyShelf<L> {
+    folder: Arc<Path>,
+    look: L,
+    /// Файлы, которые показывают только по оригиналу, даже если копия есть.
+    forbidden: Arc<[PathBuf]>,
+    known: Arc<Mutex<Known<L>>>,
+}
+
+impl<L: PartialEq> PartialEq for CopyShelf<L> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.known, &other.known)
-            && self.scale == other.scale
+            && self.look == other.look
             && self.forbidden == other.forbidden
     }
 }
 
-impl std::fmt::Debug for ProxyShelf {
+impl<L: std::fmt::Debug> std::fmt::Debug for CopyShelf<L> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "ProxyShelf({})", self.folder.display())
+        write!(
+            formatter,
+            "CopyShelf({}, {:?})",
+            self.folder.display(),
+            self.look
+        )
     }
 }
 
-impl ProxyShelf {
-    pub fn open(folder: PathBuf, scale: ProxyScale) -> Self {
+impl<L: CopyLook> CopyShelf<L> {
+    pub fn open(folder: PathBuf, look: L) -> Self {
         Self {
             folder: folder.into(),
-            scale,
+            look,
             forbidden: Arc::default(),
             known: Arc::default(),
         }
     }
 
-    /// Та же полка, но копии другого размера.
+    /// Та же полка, но копии, сделанные иначе.
     #[must_use]
-    pub fn at_scale(&self, scale: ProxyScale) -> Self {
+    pub fn with_look(&self, look: L) -> Self {
         Self {
-            scale,
+            look,
             ..self.clone()
         }
     }
@@ -115,11 +125,11 @@ impl ProxyShelf {
         }
     }
 
-    pub const fn scale(&self) -> ProxyScale {
-        self.scale
+    pub const fn look(&self) -> L {
+        self.look
     }
 
-    fn known(&self) -> MutexGuard<'_, Known> {
+    fn known(&self) -> MutexGuard<'_, Known<L>> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -132,7 +142,7 @@ impl ProxyShelf {
     }
 
     /// Кусок лёг на диск: его записал другой процесс.
-    pub fn arrived(&self, part: &ProxyPart) {
+    pub fn arrived(&self, part: &CopyPart<L>) {
         let mut known = self.known();
         known.films.remove(part);
         known.edition += 1;
@@ -143,7 +153,7 @@ impl ProxyShelf {
         self.known().edition
     }
 
-    pub fn has(&self, part: &ProxyPart) -> bool {
+    pub fn has(&self, part: &CopyPart<L>) -> bool {
         self.film(part).is_some()
     }
 
@@ -157,14 +167,14 @@ impl ProxyShelf {
     }
 
     /// Кадр копии, который виден в момент `at` исходника. `None` — куска ещё нет.
-    pub(crate) fn frame(&self, source: &Path, at: MediaTime) -> Option<ProxyFrame> {
+    pub(crate) fn frame(&self, source: &Path, at: MediaTime) -> Option<CopyFrame> {
         if self.forbidden.iter().any(|file| file == source) {
             return None;
         }
-        let number = ProxyPart::number_at(at);
-        let film = self.film(&ProxyPart {
+        let number = CopyPart::<L>::number_at(at);
+        let film = self.film(&CopyPart {
             source: source.to_owned(),
-            scale: self.scale,
+            look: self.look,
             number,
         })?;
         let begun = film
@@ -180,7 +190,7 @@ impl ProxyShelf {
             end,
         } = &film.about;
         let next = starts.get(place + 1).copied().or(*end);
-        Some(ProxyFrame {
+        Some(CopyFrame {
             film: film.path.clone(),
             part: number,
             moment: film_moment(place),
@@ -190,7 +200,7 @@ impl ProxyShelf {
         })
     }
 
-    fn film(&self, part: &ProxyPart) -> Option<Arc<Film>> {
+    fn film(&self, part: &CopyPart<L>) -> Option<Arc<Film>> {
         if let Some(known) = self.known().films.get(part) {
             return known.clone();
         }
@@ -202,7 +212,7 @@ impl ProxyShelf {
     }
 
     /// `None` — исходника нет на месте.
-    pub(super) fn folder_of(&self, part: &ProxyPart) -> Option<PathBuf> {
+    pub(crate) fn folder_of(&self, part: &CopyPart<L>) -> Option<PathBuf> {
         let known = self.known().files.get(&part.source).copied();
         let file = known.unwrap_or_else(|| {
             let print = file_mark(&part.source);
@@ -211,16 +221,36 @@ impl ProxyShelf {
         })?;
         let mut name = Fingerprint::default();
         name.add(&file.to_le_bytes());
-        name.add(&VERSION.to_le_bytes());
-        for number in part.scale.numbers() {
+        name.add(&L::VERSION.to_le_bytes());
+        for number in part.look.numbers() {
             name.add(&number.to_le_bytes());
         }
         name.add(&part.number.to_le_bytes());
         Some(self.folder.join(name.name()))
     }
 
+    /// Кладёт кусок без ролика: для проверок окна, где видеокарта не работает.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn keep_unmade(&self, part: &CopyPart<L>) -> Result<()> {
+        let about = About {
+            original: OriginalFrame::plain(),
+            starts: vec![part.span().start.ticks()],
+            end: None,
+        };
+        let target = self.folder_of(part);
+        let target = target.ok_or_else(|| EngineError::SourceMissing(part.source.clone()))?;
+        let failure = |error: std::io::Error| EngineError::Output {
+            path: target.clone(),
+            reason: error.to_string(),
+        };
+        let unfinished = target.with_extension("part");
+        fs::create_dir_all(&unfinished).map_err(failure)?;
+        fs::write(unfinished.join(FILM), []).map_err(failure)?;
+        self.put(part, &about, &unfinished)
+    }
+
     /// Кладёт дописанный кусок на место.
-    pub(super) fn put(&self, part: &ProxyPart, about: &About, unfinished: &Path) -> Result<()> {
+    pub(crate) fn put(&self, part: &CopyPart<L>, about: &About, unfinished: &Path) -> Result<()> {
         let Some(target) = self.folder_of(part) else {
             return Err(EngineError::SourceMissing(part.source.clone()));
         };
@@ -247,10 +277,4 @@ fn read(folder: &Path) -> Option<Film> {
             about: known,
         }
     })
-}
-
-/// Длина куска, чтобы описания в проверках не повторяли число.
-#[cfg(test)]
-pub(super) const fn part_length() -> MediaTime {
-    PART
 }

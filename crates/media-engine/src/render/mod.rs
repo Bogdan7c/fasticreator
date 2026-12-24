@@ -1,6 +1,7 @@
 //! Сборка кадра таймлайна на видеокарте. Один и тот же код рисует превью и экспорт,
 //! поэтому готовый файл не может отличаться от того, что было на экране.
 mod catalog;
+mod clean;
 mod clean_color;
 mod color_mask;
 mod colour;
@@ -84,7 +85,7 @@ use geometry::{MaskSpace, Placement};
 use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, ShaderOrigin, Submission, Texture};
 use layers::{Blending, Layer};
 use passes::{PassRequest, Passes, TRANSPARENT, canvas};
-pub(crate) use proxy::{Detail, FootageFrame};
+pub(crate) use proxy::{Detail, FootageFrame, fitted};
 use readers::{OpenReader, Reading};
 pub use sample::{Exhibit, SamplePainter};
 pub(crate) use smooth::wanted_by;
@@ -400,7 +401,15 @@ impl FrameRenderer {
                         blended: segment.frames.looks_around(),
                         footage: Footage::Imported,
                     };
-                    self.open_ahead(&path, file, segment.source_time(offset), reading);
+                    let noise = segment.cleaning();
+                    let first = segment.source_time(offset);
+                    // Чистому кадру оригинал не нужен, если зерна не оставили.
+                    if !self.open_clean_ahead(&path, file, noise, first, reading) {
+                        self.open_ahead(&path, file, first, reading);
+                    }
+                    // Клип уже идёт: следующий кусок чистого материала открывается до стыка.
+                    let now = segment.source_time(at.saturating_sub(clip.range.start));
+                    self.open_clean_ahead(&path, file, noise, now, reading);
                     let frame = timeline.frame_rate.frame_start(1);
                     self.open_smooth_ahead(&path, file, clip, [offset, frame], reading);
                 }
@@ -802,6 +811,7 @@ impl FrameRenderer {
                         return Ok(Some(ClipPicture::Montage(segment, montage)));
                     }
                 };
+                let noise = segment.cleaning();
                 let offset = assembly.scene.at.saturating_sub(clip.range.start);
                 let path = assembly.path_to(clip.id);
                 let backward = assembly.scene.backward != segment.pace.is_backward();
@@ -811,11 +821,11 @@ impl FrameRenderer {
                     let smooth =
                         self.smooth_picture(&path, file, clip, [offset, frame], backward)?;
                     match smooth {
-                        Some(shown) => Some((vec![(shown.picture, 1.0)], shown.decode_path)),
+                        Some(shown) => Some((shown.pictures, shown.decode_path)),
                         // Ещё не нарисовано или рисовать не просили.
                         None => {
                             let shutter = Shutter::new(segment, offset, frame);
-                            self.exposed_pictures(&path, file, &shutter, backward)?
+                            self.exposed_pictures(&path, file, noise, &shutter, backward)?
                         }
                     }
                 } else {
@@ -825,8 +835,8 @@ impl FrameRenderer {
                         blended,
                         footage: Footage::Imported,
                     };
-                    self.file_picture(&path, file, at, reading)?
-                        .map(|shown| (vec![(shown.picture, 1.0)], shown.decode_path))
+                    self.clip_pictures(&path, file, noise, at, reading)?
+                        .map(|shown| (shown.pictures, shown.decode_path))
                 };
                 let Some((pictures, path)) = source else {
                     return Ok(None);

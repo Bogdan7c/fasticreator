@@ -46,6 +46,7 @@ use crate::{
 use effect_catalog::Effect;
 use media_engine::{
     cleaning::CleaningProgress,
+    denoise::{CleanShelf, NoiseLook},
     error::EngineError,
     playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
     render::LayerIssue,
@@ -97,6 +98,8 @@ struct Loaded {
     recipe: Arc<CutoutRecipe>,
     /// Какие плавные кадры были готовы и как их рисуют.
     smooth: (SmoothShelf, u64),
+    /// То же с файлами без шума.
+    clean: (CleanShelf, u64),
     /// Какие пути камеры были готовы.
     steady: SteadyPictures,
     plan: Arc<PlaybackPlan>,
@@ -239,6 +242,7 @@ impl PlaybackBridge {
         self.steady.want(Vec::new());
         self.shelves.steadied = ReadyPaths::default();
         self.shelves.smooth.look_again();
+        self.shelves.clean.look_again();
         self.steady_seen = None;
         self.loaded = None;
     }
@@ -351,6 +355,7 @@ impl PlaybackBridge {
         }
         let offline: HashSet<MediaId> = offline.iter().copied().collect();
         let smooth = (self.shelves.smooth.clone(), self.shelves.smooth.edition());
+        let clean = (self.shelves.clean.clone(), self.shelves.clean.edition());
         let known_trial = self
             .loaded
             .as_ref()
@@ -372,6 +377,7 @@ impl PlaybackBridge {
             && loaded.cutouts == self.cutouts.edition()
             && loaded.recipe == self.shelves.recipe
             && loaded.smooth == smooth
+            && loaded.clean == clean
             && loaded.steady == *project.steady_pictures()
             && !sound.has_news()
         {
@@ -402,6 +408,7 @@ impl PlaybackBridge {
             cutouts: self.cutouts.edition(),
             recipe: self.shelves.recipe.clone(),
             smooth: smooth.clone(),
+            clean: clean.clone(),
             steady: project.steady_pictures().clone(),
             preview: preview.cloned(),
             looks: looks.clone(),
@@ -421,6 +428,7 @@ impl PlaybackBridge {
                     && old.cutouts == self.cutouts.edition()
                     && old.recipe == self.shelves.recipe
                     && old.smooth == smooth
+                    && old.clean == clean
                     && old.plan.has_same_playback_as(&plan)
             });
         if same && !sound.has_news() {
@@ -667,6 +675,19 @@ impl PlaybackBridge {
     pub(super) fn keep_smooth_frames_in(&mut self, folder: std::path::PathBuf) {
         let recipe = SmoothRecipe::of(&self.shelves.smooth);
         self.shelves.smooth = SmoothShelf::open(folder, recipe.look, recipe.shutter);
+    }
+
+    /// Как чистить шум. Другая чистка — другой материал.
+    pub(super) fn set_noise_look(&mut self, look: NoiseLook) {
+        if self.shelves.clean.look() != look {
+            self.shelves.clean = self.shelves.clean.with_look(look);
+        }
+    }
+
+    /// То же, что `keep_smooth_frames_in`, для файлов без шума.
+    #[cfg(test)]
+    pub(super) fn keep_clean_footage_in(&mut self, folder: std::path::PathBuf) {
+        self.shelves.clean = CleanShelf::open(folder, self.shelves.clean.look());
     }
 
     /// Как рисовать плавные кадры. Другой взгляд — другие кадры.

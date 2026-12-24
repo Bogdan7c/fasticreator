@@ -3,6 +3,7 @@
 use super::EditorApp;
 use crate::{model::ids::ClipId, workspace::SmoothSettings};
 use media_engine::{
+    denoise::{CleanPart, CleanShelf},
     smooth::{SmoothNeed, SmoothPart, SmoothShelf, Wanted},
     time::{MediaRange, MediaTime},
     timeline::Timeline,
@@ -18,8 +19,10 @@ struct Basis {
     montage: Arc<Timeline>,
     shelf: SmoothShelf,
     edition: u64,
-    /// Сколько файлов уже признали безнадёжными.
-    hopeless: usize,
+    /// Сколько файлов уже признали безнадёжными: плавными и чистыми.
+    hopeless: [usize; 2],
+    /// Плавные кадры рисуют по чистому материалу и ждут его.
+    clean: (CleanShelf, u64),
 }
 
 #[derive(Default)]
@@ -38,9 +41,10 @@ impl SmoothDesk {
     fn follow(
         &mut self,
         montage: Option<&Arc<Timeline>>,
-        shelf: &SmoothShelf,
+        (shelf, clean): (&SmoothShelf, &CleanShelf),
         position: MediaTime,
-        hopeless: &[&Path],
+        // С какими файлами не выходит: плавных кадров и чистки.
+        [hopeless, noisy]: [&[PathBuf]; 2],
     ) {
         let Some(montage) = montage else { return };
         let edition = shelf.edition();
@@ -48,10 +52,12 @@ impl SmoothDesk {
             .basis
             .as_ref()
             .is_some_and(|basis| Arc::ptr_eq(&basis.montage, montage) && basis.shelf == *shelf);
-        let is_same_work = self
-            .basis
-            .as_ref()
-            .is_some_and(|basis| basis.edition == edition && basis.hopeless == hopeless.len());
+        let refused = [hopeless.len(), noisy.len()];
+        let is_same_work = self.basis.as_ref().is_some_and(|basis| {
+            basis.edition == edition
+                && basis.hopeless == refused
+                && basis.clean == (clean.clone(), clean.edition())
+        });
         if is_same_montage && is_same_work {
             return;
         }
@@ -65,13 +71,17 @@ impl SmoothDesk {
             }
         }
         self.shares = self.needs.iter().map(|need| shelf.share(need)).collect();
-        let is_hopeless = |file: &Path| hopeless.contains(&file);
-        self.lacking = shelf.lacking(&self.needs, position, is_hopeless);
+        let can_draw = |need: &SmoothNeed| {
+            !hopeless.contains(&need.source)
+                && (noisy.contains(&need.source) || is_clean(need, clean))
+        };
+        self.lacking = shelf.lacking(&self.needs, position, can_draw);
         self.basis = Some(Basis {
             montage: montage.clone(),
             shelf: shelf.clone(),
             edition,
-            hopeless: hopeless.len(),
+            hopeless: refused,
+            clean: (clean.clone(), clean.edition()),
         });
     }
 
@@ -108,22 +118,39 @@ impl SmoothDesk {
     }
 }
 
+/// Готов ли чистый материал для всех кадров клипа. Клип, который чистить не просили, ничего не ждёт.
+fn is_clean(need: &SmoothNeed, shelf: &CleanShelf) -> bool {
+    let Some(mark) = need.clean else { return true };
+    let moments = || need.frames.iter().map(|frame| frame.at);
+    let (Some(first), Some(last)) = (moments().min(), moments().max()) else {
+        return true;
+    };
+    let used = MediaRange::new(
+        MediaTime::from_ticks(first),
+        MediaTime::from_ticks(last + 1),
+    );
+    let parts = CleanPart::covering(&need.source, mark.look, used);
+    parts.iter().all(|part| shelf.has(part))
+}
+
 impl EditorApp {
     /// Раз в кадр: какие плавные кадры нужны монтажу на экране.
-    pub(super) fn follow_smooth(&mut self, hopeless: &[PathBuf]) {
+    pub(super) fn follow_smooth(&mut self, hopeless: &[PathBuf], noisy: &[PathBuf]) {
         let settings: SmoothSettings = self.workspace.settings().smooth_motion;
         self.playback.set_smooth_look(settings);
-        let hopeless: Vec<&Path> = hopeless.iter().map(PathBuf::as_path).collect();
         let montage = self.playback.document_montage().map(|(montage, _)| montage);
         self.smooth.follow(
             montage,
-            &self.playback.shelves().smooth,
+            (
+                &self.playback.shelves().smooth,
+                &self.playback.shelves().clean,
+            ),
             self.playback.position(),
-            &hopeless,
+            [hopeless, noisy],
         );
     }
 }
 
 #[cfg(test)]
 #[path = "smooth_desk_tests.rs"]
-mod tests;
+pub(super) mod tests;

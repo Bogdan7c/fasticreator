@@ -7,7 +7,7 @@ use crate::{
     test_support::*,
     timeline::{MediaSegment, VisualStyle},
 };
-use std::sync::atomic::AtomicBool;
+use std::{path::Path, sync::atomic::AtomicBool};
 
 const fn share(divisor: u32) -> ProxyScale {
     ProxyScale::Share {
@@ -127,14 +127,14 @@ pub(crate) fn put_film(
     let frame = renderer.footage_frame(source, MediaTime::ZERO).unwrap();
     let part = ProxyPart {
         source: source.to_owned(),
-        scale: HALF,
+        look: HALF,
         number,
     };
     let folder = shelf.folder_of(&part).unwrap().with_extension("part");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::copy(film, folder.join(shelf::FILM)).unwrap();
+    std::fs::copy(film, folder.join(crate::copies::FILM)).unwrap();
     let ticks = |at: f64| seconds(at).ticks();
-    let about = shelf::About {
+    let about = crate::copies::About {
         original: frame.original.unwrap(),
         starts: starts.iter().copied().map(ticks).collect(),
         end: end.map(ticks),
@@ -167,7 +167,7 @@ fn a_frame_is_found_by_its_own_time_across_the_joint_of_parts() {
     put(&shelf, &source, 1, &[9.9, 10.3, 11.0], None);
     assert_eq!(place(10.1), (1, second(9.9), Some(second(10.3))));
     assert_eq!(place(12.0), (1, second(11.0), None));
-    assert!(super::shelf::part_length() > second(9.0));
+    assert!(<ProxyScale as crate::copies::CopyLook>::PART > second(9.0));
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn a_spoiled_copy_gives_way_to_the_original() {
 fn part(source: PathBuf) -> ProxyPart {
     ProxyPart {
         source,
-        scale: HALF,
+        look: HALF,
         number: 0,
     }
 }

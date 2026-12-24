@@ -263,6 +263,19 @@ impl SourcePicture {
         self
     }
 
+    /// Кадр копии, числа которого уже уложены: их берут как есть.
+    pub(super) fn already_packed(mut self) -> Self {
+        self.presentation = Presentation {
+            quarter_turns: 0,
+            pixel_aspect: 1.0,
+        };
+        // Копию писали мы, и всегда в BT.709.
+        (self.encoding.red_weight, self.encoding.blue_weight) = BT709_WEIGHTS;
+        self.encoding.recording = Profile::Rec709.recording();
+        self.encoding.packing = Packing::NONE;
+        self
+    }
+
     /// Кадр лёгкой копии, который стоит на месте исходного.
     pub(super) fn standing_for(mut self, original: OriginalFrame, from: MediaTime) -> Self {
         self.from = from;

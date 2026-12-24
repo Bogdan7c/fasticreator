@@ -7,7 +7,7 @@ use crate::engine::{
     automation::{SoundAutomation, listen_to},
     build_timeline,
     plan::{MontagePlan, PlaybackPlan},
-    shelves::{Shelves, steady_shelf},
+    shelves::{Shelves, clean_shelf, steady_shelf},
     steady_making::{ReadyPaths, needs_of},
 };
 use crate::model::ids::MediaId;
@@ -18,6 +18,7 @@ use crate::ui::notices::engine_error_text;
 use media_engine::{
     Gpu, Neural, Validation,
     cleaning::clean_now,
+    denoise::CleanPart,
     error::EngineError,
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
     smooth::{SmoothNeed, SmoothShelf},
@@ -150,6 +151,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let mut shelves = Shelves::of_system();
     shelves.recipe = Arc::new(task.recipe.clone());
     shelves.smooth = task.smooth.shelf();
+    shelves.clean = clean_shelf(task.noise);
     let mut prepared = 0.0;
     let (steadied, spent) = prepare(task, &project, control, &mut report)?;
     prepared += spent;
@@ -167,6 +169,11 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let settings = settings(task);
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
     timeline.frame_rate = settings.frame_rate;
+    // Сначала шум: плавные кадры рисуют уже по чистому.
+    let before = prepared;
+    prepared += clean_footage(task, &timeline, &settings, &shelves, control, &mut |done| {
+        report(before + done);
+    })?;
     let before = prepared;
     prepared += draw_smooth(task, &timeline, &settings, &shelves, control, &mut |done| {
         report(before + done);
@@ -191,6 +198,8 @@ const CLEANING_SHARE: f64 = 0.2;
 const MONTAGE_SHARE: f64 = 0.2;
 /// И для краёв кадра.
 const EDGES_SHARE: f64 = 0.2;
+/// И для чистки шума.
+const CLEAN_SHARE: f64 = 0.2;
 /// И для плавных кадров: каждый рисуется дольше, чем пишется.
 const SMOOTH_SHARE: f64 = 0.3;
 
@@ -253,6 +262,47 @@ fn prepare(
     Ok((ready, spent + EDGES_SHARE))
 }
 
+/// Чистит от шума файлы, до которых редактор не дошёл. Отдаёт долю полосы, которую заняла работа.
+fn clean_footage(
+    task: &ExportTask,
+    timeline: &Timeline,
+    settings: &ExportSettings,
+    shelves: &Shelves,
+    control: &Control,
+    report: &mut dyn FnMut(f64),
+) -> Result<f64, Stop> {
+    let needs = timeline.footage_to_clean(settings.range);
+    let shelf = &shelves.clean;
+    let mut parts: Vec<&CleanPart> = needs.iter().flat_map(|need| &need.parts).collect();
+    // Один файл бывает в монтаже много раз.
+    let mut known = HashSet::new();
+    parts.retain(|part| known.insert(*part) && !shelf.has(part));
+    let count = parts.len() as f64;
+    let mut hopeless: HashSet<&Path> = HashSet::new();
+    for (done, part) in parts.iter().enumerate() {
+        if hopeless.contains(part.source.as_path()) {
+            continue;
+        }
+        let order = CacheTask::Clean {
+            part: (*part).clone(),
+            style: task.prepared,
+        };
+        let outcome = make(&order, control, &mut |own| {
+            report(CLEAN_SHARE * (done as f64 + f64::from(own)) / count);
+        });
+        match outcome {
+            // Клип останется шумным, как и в окне, но ролик будет.
+            Err(cache_making::Stop::Failed(reason)) => {
+                eprintln!("export: шум в {} не убран: {reason}", part.source.display());
+                hopeless.insert(&part.source);
+            }
+            outcome => outcome?,
+        }
+    }
+    shelf.look_again();
+    Ok(if parts.is_empty() { 0.0 } else { CLEAN_SHARE })
+}
+
 /// Дорисовывает плавные кадры, до которых редактор не дошёл. Рисуют другие процессы: кодер видеокарты терпит
 /// только свежий. Отдаёт долю полосы, которую заняла работа.
 fn draw_smooth(
@@ -277,8 +327,8 @@ fn draw_smooth(
     let mut hopeless: Vec<PathBuf> = Vec::new();
     let mut spent = 0.0;
     loop {
-        let is_hopeless = |file: &Path| hopeless.iter().any(|known| known == file);
-        let Some(part) = shelf.lacking(&needs, settings.range.start, is_hopeless) else {
+        let can_draw = |need: &SmoothNeed| !hopeless.contains(&need.source);
+        let Some(part) = shelf.lacking(&needs, settings.range.start, can_draw) else {
             return Ok(spent);
         };
         spent = SMOOTH_SHARE;

@@ -30,6 +30,7 @@ use crate::widgets::chrome::{IconButtonSpec, icon_button_with, toggle_switch_wit
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 
+use super::enhance::{self, EnhanceView};
 use super::keys::keyframe_controls;
 use super::rows::{
     Edits, Home, NumberRowSpec, TypedRange, label_column, number_row, section_header,
@@ -68,6 +69,7 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) steady: &'a SteadyView,
     pub(crate) steady_edges: PreparedView,
     pub(crate) smooth_frames: PreparedView,
+    pub(crate) enhance: EnhanceView,
     pub(crate) effects: &'a EffectLibrary,
     pub(crate) effect_notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(crate) effect_presets: &'a EffectPresets,
@@ -185,6 +187,16 @@ impl ShownTab<'_> {
         }
         show_picture(ui, config, &part, self.panels.masks, availability, edits);
         let tracks = self.panels.tracks;
+        let enhance = self.panels.enhance;
+        enhance::show(
+            ui,
+            config,
+            &part,
+            tracks.document,
+            enhance,
+            availability,
+            edits,
+        );
         let view = steadiness::StabilizeView {
             answer: self.panels.steady,
             edges: self.panels.steady_edges,

@@ -26,6 +26,7 @@ use crate::model::{
 use media_engine::timeline::AudioEffect;
 use media_engine::timeline::{Veil, VeilFrame, VeilSight};
 use media_engine::{
+    denoise::NoiseCleaning,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::*,
 };
@@ -417,6 +418,10 @@ impl<'plan> Materials<'plan> {
         Some(MediaSegment {
             material: self.material(clip)?,
             profile: self.profile(clip),
+            noise: (clip.style().denoise > 0).then(|| NoiseCleaning {
+                shelf: self.shelves.clean.clone(),
+                percent: clip.style().denoise,
+            }),
             source_start: shown(clip.source_time_at(clip.timeline().start())),
             pace: pace(clip, shown),
             pitch: match rendering.pitch {

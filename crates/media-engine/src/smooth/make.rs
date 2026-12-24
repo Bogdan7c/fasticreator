@@ -9,10 +9,11 @@ use super::{
     strip::{Spot, Strip},
 };
 use crate::{
+    copies::Unfinished,
+    denoise::{CleanShelf, NoiseCleaning},
     error::{EngineError, Result},
-    films::{FilmRecipe, FilmWriter},
+    films::{Film, FilmRecipe, FilmWriter, OpenFilm},
     time::MediaTime,
-    timeline::PixelSize,
 };
 use gpu::{Gpu, Submission, Texture};
 use neural::{
@@ -20,7 +21,7 @@ use neural::{
     between::{Drawn, Inbetweener},
 };
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -35,60 +36,28 @@ const SAMPLES_PER_FRAME: f64 = 4.0;
 /// По этой частоте кодер считает битрейт. Кадры ролика стоят не по времени, поэтому она условная.
 const FRAME_RATE: f64 = 30.0;
 
-/// Папка недописанного куска: после сбоя или отмены её не остаётся.
-struct Unfinished(PathBuf);
-
-impl Drop for Unfinished {
-    fn drop(&mut self) {
-        if self.0.exists()
-            && let Err(error) = std::fs::remove_dir_all(&self.0)
-        {
-            eprintln!("Недописанные плавные кадры не убраны: {error}");
-        }
-    }
-}
-
-/// Рисует кадры куска и кладёт их на полку.
+/// Рисует кадры куска и кладёт их на полку. Вторая полка — чистый материал, если его просили.
 pub fn make_smooth(
     gpu: &Gpu,
     neural: &Neural,
-    shelf: &SmoothShelf,
+    shelves: (&SmoothShelf, &CleanShelf),
     part: &SmoothPart,
     recipe: &FilmRecipe,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<()> {
-    let open = |path: &Path, size| -> Result<Box<dyn Film>> {
-        let writer = FilmWriter::create_by(gpu.clone(), path, size, recipe, FRAME_RATE)?;
+    let open = |path: &Path, size, rate| -> Result<Box<dyn Film>> {
+        let writer = FilmWriter::create_by(gpu.clone(), path, size, recipe, rate)?;
         Ok(Box::new(writer))
     };
-    paint_part(gpu, neural, shelf, part, &open, cancel, progress)
-}
-
-/// Куда ложатся нарисованные кадры.
-pub(super) trait Film {
-    fn add(&mut self, picture: &Texture) -> Result<()>;
-    fn finish(self: Box<Self>) -> Result<()>;
-}
-
-/// Начинает ролик кадров такого размера.
-type OpenFilm<'a> = &'a dyn Fn(&Path, PixelSize) -> Result<Box<dyn Film>>;
-
-impl Film for FilmWriter {
-    fn add(&mut self, picture: &Texture) -> Result<()> {
-        Self::add(self, picture)
-    }
-
-    fn finish(self: Box<Self>) -> Result<()> {
-        Self::finish(*self)
-    }
+    paint_part(gpu, neural, shelves, part, &open, cancel, progress)
 }
 
 /// То же, но чем писать ролик, решает `open`: проверкам кодер видеокарты недоступен.
 pub(super) fn paint_part(
     gpu: &Gpu,
     neural: &Neural,
-    shelf: &SmoothShelf,
+    (shelf, clean): (&SmoothShelf, &CleanShelf),
     part: &SmoothPart,
     open: OpenFilm<'_>,
     cancel: &AtomicBool,
@@ -100,17 +69,21 @@ pub(super) fn paint_part(
     if target.is_dir() {
         return Ok(());
     }
-    let unfinished = Unfinished(target.with_extension(format!("{}.part", std::process::id())));
-    std::fs::create_dir_all(&unfinished.0).map_err(|error| EngineError::Output {
-        path: target,
-        reason: error.to_string(),
-    })?;
+    let unfinished = Unfinished::beside(target)?;
     // Файл читается подряд, а затвор на обратном ходу смотрит назад.
     let mut order = part.frames.clone();
     order.sort_by_key(|wanted| wanted.opens());
     let first = order.first().ok_or(EngineError::NothingToTrack)?;
     // Читатель открыт раньше кодера и закрывается последним: иначе видеоблок виснет.
-    let strip = Strip::open(gpu, &part.source, part.look, first.opens(), LONGEST_SIDE)?;
+    let noise = part.clean.map(|mark| NoiseCleaning::marked(clean, mark));
+    let strip = Strip::open(
+        gpu,
+        &part.source,
+        noise,
+        part.look,
+        first.opens(),
+        LONGEST_SIDE,
+    )?;
     let mut artist = Artist {
         gpu: gpu.clone(),
         neural: neural.clone(),
@@ -133,7 +106,11 @@ pub(super) fn paint_part(
             Painted::Drawn(picture) => {
                 let film = match &mut film {
                     Some(film) => film,
-                    None => film.insert(open(&unfinished.0.join(FILM), artist.strip.size())?),
+                    None => film.insert(open(
+                        &unfinished.path().join(FILM),
+                        artist.strip.size(),
+                        FRAME_RATE,
+                    )?),
                 };
                 film.add(&picture)?;
                 drawn += 1;
@@ -150,7 +127,7 @@ pub(super) fn paint_part(
         frames,
     };
     drop(artist);
-    shelf.put(part, &about, &unfinished.0)
+    shelf.put(part, &about, unfinished.path())
 }
 
 enum Painted {

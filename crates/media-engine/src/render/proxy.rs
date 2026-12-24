@@ -1,14 +1,15 @@
 //! Кадр файла для клипа: из лёгкой копии, если она есть и годится, иначе из оригинала.
 use super::{
-    FrameRenderer, SourcePicture,
+    FrameRenderer, SourcePicture, exposure,
     passes::{EMPTY_SLOTS, PassRequest, Shader, TRANSPARENT, WORKING_FORMAT},
     readers::Reading,
     source::OriginalFrame,
 };
 use crate::{
+    copies::CopyFrame,
     decode::stream::{DecodePath, Footage},
     error::{EngineError, Result},
-    proxies::{ProxyFrame, ProxyShelf},
+    proxies::ProxyShelf,
     render::{colour::Space, fusion::Chain},
     time::MediaTime,
     timeline::PixelSize,
@@ -95,7 +96,7 @@ impl FrameRenderer {
         }))
     }
 
-    fn light_frame(&self, file: &Path, at: MediaTime) -> Option<ProxyFrame> {
+    fn light_frame(&self, file: &Path, at: MediaTime) -> Option<CopyFrame> {
         let Detail::Fast(Some(proxies)) = &self.detail else {
             return None;
         };
@@ -105,7 +106,7 @@ impl FrameRenderer {
     fn light_picture(
         &mut self,
         clip: &[u64],
-        light: &ProxyFrame,
+        light: &CopyFrame,
         reading: Reading,
     ) -> Result<Option<FilePicture>> {
         let key = reader_of(clip, light);
@@ -176,28 +177,63 @@ impl FrameRenderer {
         frame: &FootageFrame,
         size: PixelSize,
     ) -> Result<Texture> {
+        self.packed_pictures(&[(frame.picture.clone().packed(), 1.0)], size)
+    }
+
+    /// То же, но к кадру примешан чистый: `share` — сколько от чистого взять.
+    pub(super) fn packed_mix(
+        &mut self,
+        frame: &FootageFrame,
+        clean: SourcePicture,
+        share: f32,
+        size: PixelSize,
+    ) -> Result<Texture> {
+        let own = frame.picture.clone().packed();
+        if share >= 1.0 {
+            return self.packed_pictures(&[(clean, 1.0)], size);
+        }
+        self.packed_pictures(&[(own, 1.0), (clean, share)], size)
+    }
+
+    /// Каждая следующая картинка ложится поверх прошлых со своей долей.
+    fn packed_pictures(
+        &mut self,
+        pictures: &[(SourcePicture, f32)],
+        size: PixelSize,
+    ) -> Result<Texture> {
         let gpu = self.passes.gpu().clone();
         let texture = gpu.create_texture(Purpose::Picture, size.into(), WORKING_FORMAT)?;
-        let packed = frame.picture.clone().packed();
         let mut graph = Graph::default();
-        if let Some(surface) = packed.surface() {
-            // Поверхность вернётся декодеру, только когда видеокарта её прочтёт.
-            graph.keep(surface);
-        }
-        // Одна выборка посреди четырёх точек усредняет их точно. Мельче — вторым таким же шагом.
-        let (width, _) = packed.display_size();
-        let is_far = width > f64::from(size.width) * 2.0 + 4.0;
-        let step = if is_far {
-            PixelSize {
-                width: size.width * 2,
-                height: size.height * 2,
+        let mut mixed = None;
+        for (packed, share) in pictures {
+            if let Some(surface) = packed.surface() {
+                // Поверхность вернётся декодеру, только когда видеокарта её прочтёт.
+                graph.keep(surface);
             }
-        } else {
-            size
-        };
-        let first = packed.develop(&mut graph, step);
-        let mut chain = Chain::from_source(first, step, packed.tone());
-        let whole = chain.settle_as(&mut self.passes, &mut graph, Space::Screen)?;
+            // Одна выборка посреди четырёх точек усредняет их точно. Мельче — вторым таким же шагом.
+            let (width, _) = packed.display_size();
+            let is_far = width > f64::from(size.width) * 2.0 + 4.0;
+            let step = if is_far {
+                PixelSize {
+                    width: size.width * 2,
+                    height: size.height * 2,
+                }
+            } else {
+                size
+            };
+            let first = packed.develop(&mut graph, step);
+            let mut chain = Chain::from_source(first, step, packed.tone());
+            let next = chain
+                .settle_as(&mut self.passes, &mut graph, Space::Screen)?
+                .image;
+            mixed = Some(match mixed {
+                None => next,
+                Some(before) => {
+                    exposure::mix(&mut self.passes, &mut graph, [before, next], *share, step)?
+                }
+            });
+        }
+        let whole = mixed.ok_or_else(|| EngineError::InvalidRequest("нет картинки".into()))?;
         let target = graph.external(&texture);
         self.passes.add(
             &mut graph,
@@ -206,7 +242,7 @@ impl FrameRenderer {
                 shader: Shader::Copy,
                 target,
                 load: Load::Clear(TRANSPARENT),
-                first: whole.image,
+                first: whole,
                 second: None,
                 slots: &EMPTY_SLOTS,
             },
@@ -216,7 +252,20 @@ impl FrameRenderer {
     }
 }
 
-fn reader_of(clip: &[u64], light: &ProxyFrame) -> Vec<u64> {
+/// Размер готового кадра. Кодер принимает только чётные стороны.
+pub(crate) fn fitted(PixelSize { width, height }: PixelSize, longest: u32) -> PixelSize {
+    let share = f64::from(longest) / f64::from(width.max(height).max(1));
+    let side = |side: u32| {
+        let exact = f64::from(side) * share.min(1.0);
+        ((exact / 2.0).round() as u32 * 2).max(2)
+    };
+    PixelSize {
+        width: side(width),
+        height: side(height),
+    }
+}
+
+fn reader_of(clip: &[u64], light: &CopyFrame) -> Vec<u64> {
     let reader = PROXY_READERS[light.part as usize % PROXY_READERS.len()];
     clip.iter().copied().chain([reader]).collect()
 }

@@ -26,6 +26,7 @@ pub mod proxies;
 pub mod storage;
 pub mod store;
 // Как искать предметы.
+pub mod noise;
 pub mod object_masks;
 pub mod smooth;
 pub mod tracking;
@@ -46,6 +47,7 @@ pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 pub use settings::{PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
+pub use noise::NoiseSettings;
 pub use object_masks::{CutoutOrder, ObjectMaskSettings};
 pub use originals::OriginalsSettings;
 pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize, ProxyWish};
@@ -290,6 +292,11 @@ impl Workspace {
     }
 
     /// Как искать предметы. Запись ждёт, пока поле перестанут тянуть.
+    pub fn set_noise(&mut self, settings: NoiseSettings) {
+        self.settings.noise = settings;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
     pub fn set_smooth_motion(&mut self, settings: SmoothSettings) {
         self.settings.smooth_motion = settings;
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
@@ -467,6 +474,7 @@ impl Workspace {
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
             smooth_motion: self.settings.smooth_motion,
+            noise: self.settings.noise,
             object_masks: std::mem::take(&mut self.settings.object_masks),
             storage: std::mem::take(&mut self.settings.storage),
             render_cache: self.settings.render_cache,

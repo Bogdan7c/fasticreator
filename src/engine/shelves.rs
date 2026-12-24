@@ -8,9 +8,10 @@ use super::{
 };
 use crate::{
     model::{mask::MaskObject, media::MediaSource},
-    workspace::SmoothSettings,
+    workspace::{NoiseSettings, SmoothSettings},
 };
 use media_engine::{
+    denoise::{CleanShelf, NoiseLook},
     proxies::{ProxyScale, ProxyShelf},
     smooth::SmoothShelf,
     steady::SteadyShelf,
@@ -26,6 +27,7 @@ const VEILS_FOLDER: &str = CacheKind::Covers.folder();
 const STEADY_FOLDER: &str = CacheKind::CameraMotion.folder();
 const EDGES_FOLDER: &str = CacheKind::Edges.folder();
 const SMOOTH_FOLDER: &str = CacheKind::SmoothFrames.folder();
+const CLEAN_FOLDER: &str = CacheKind::CleanFootage.folder();
 
 #[derive(Clone, Debug)]
 pub(crate) struct Shelves {
@@ -39,6 +41,8 @@ pub(crate) struct Shelves {
     pub(crate) steadied: ReadyPaths,
     /// Нарисованные плавные кадры и то, как их рисуют.
     pub(crate) smooth: SmoothShelf,
+    /// Файлы без шума и то, как их чистят.
+    pub(crate) clean: CleanShelf,
 }
 
 impl Shelves {
@@ -52,6 +56,7 @@ impl Shelves {
             recipe: Arc::default(),
             steadied: ReadyPaths::default(),
             smooth: SmoothShelf::open(smooth_folder(), usual.look(), usual.shutter()),
+            clean: clean_shelf(NoiseSettings::default().look()),
         }
     }
 
@@ -76,6 +81,7 @@ impl Shelves {
             cutouts: CutoutShelf::new(folder.join(CUTOUTS_FOLDER)),
             recipe: Arc::default(),
             steadied: ReadyPaths::default(),
+            clean: CleanShelf::open(folder.join(CLEAN_FOLDER), NoiseSettings::default().look()),
             smooth: SmoothShelf::open(
                 folder.join(SMOOTH_FOLDER),
                 SmoothSettings::default().look(),
@@ -88,6 +94,11 @@ impl Shelves {
 /// Полка лёгких копий одного размера.
 pub(crate) fn proxy_shelf(scale: ProxyScale) -> ProxyShelf {
     ProxyShelf::open(cache_folder(CacheKind::Proxies.folder()), scale)
+}
+
+/// Полка файлов, вычищенных так.
+pub(crate) fn clean_shelf(look: NoiseLook) -> CleanShelf {
+    CleanShelf::open(cache_folder(CLEAN_FOLDER), look)
 }
 
 /// Где лежат нарисованные плавные кадры.

@@ -12,7 +12,7 @@ use crate::{
     fingerprint::Fingerprint,
     render::{active_transition, wanted_by},
     steady::SteadyFrame,
-    time::MediaTime,
+    time::{MediaRange, MediaTime},
     timeline::{
         Cutout, Effects, Mask, MaskedEffect, Material, MediaSegment, TextContent, TextCount,
         Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
@@ -170,6 +170,7 @@ impl Printer {
             pitch: _,
             frames,
             profile,
+            noise: _,
         } = segment;
         note(mark, &(segment.source_time(passed), profile));
         if frames.looks_around() {
@@ -180,6 +181,15 @@ impl Printer {
             Material::File(path) => {
                 let file = self.file(path);
                 mark.add(&file.to_le_bytes());
+                if let Some(noise) = segment.cleaning() {
+                    // Пока чистый материал не готов, в кадре оригинал.
+                    let next = passed.saturating_add(self.frame);
+                    let [one, other] = [passed, next].map(|at| segment.source_time(at));
+                    let used = MediaRange::new(one.min(other), one.max(other));
+                    let is_ready = noise.is_ready(path, used);
+                    note(mark, &("noise", noise.mark(), is_ready));
+                    self.is_waiting |= !is_ready;
+                }
             }
             Material::Montage(inner) => {
                 let mut at = segment.source_time(passed);
@@ -210,7 +220,7 @@ impl Printer {
             return;
         };
         if let Some((shelf, wanted)) = wanted_by(clip, segment, passed, self.frame) {
-            let is_ready = shelf.has(file, wanted);
+            let is_ready = shelf.has(file, segment.clean_mark(), wanted);
             note(mark, &("smooth", wanted, is_ready));
             self.is_waiting |= !is_ready;
         }

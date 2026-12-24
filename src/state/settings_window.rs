@@ -12,11 +12,12 @@ pub enum SettingsPage {
     Storage,
     Tracking,
     ObjectMasks,
+    Noise,
     SmoothMotion,
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Playback,
         Self::RenderCache,
@@ -24,6 +25,7 @@ impl SettingsPage {
         Self::Storage,
         Self::Tracking,
         Self::ObjectMasks,
+        Self::Noise,
         Self::SmoothMotion,
     ];
 
@@ -35,6 +37,7 @@ impl SettingsPage {
             Self::Proxies => "Proxies",
             Self::Tracking => "Tracking",
             Self::ObjectMasks => "Object masks",
+            Self::Noise => "Noise removal",
             Self::SmoothMotion => "Smooth motion",
             Self::Storage => "Storage",
         }

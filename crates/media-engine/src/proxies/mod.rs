@@ -7,26 +7,24 @@
 //! О прокси знает один проигрыватель. Экспорт, проверка по исходникам и готовые кадры всегда
 //! читают оригинал.
 mod make;
-mod shelf;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use crate::copies::file_mark;
 pub use make::{FilePace, file_pace, make_proxy};
-pub use shelf::ProxyShelf;
-
-pub(crate) use shelf::ProxyFrame;
 
 use crate::{
-    fingerprint::Fingerprint,
+    copies::{CopyLook, CopyPart, CopyShelf},
     time::{MediaRange, MediaTime, TICKS_PER_SECOND},
     timeline::{Material, PixelSize, Timeline, VisualContent},
 };
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-/// Длина куска. Не настройка: от неё зависят имена готовых кусков, а выбирать тут нечего. Короче —
-/// лишние запуски помощника, длиннее — дольше ждать первый готовый кусок.
-const PART: MediaTime = MediaTime::from_ticks(10 * TICKS_PER_SECOND);
+/// Полка лёгких копий одного размера.
+pub type ProxyShelf = CopyShelf<ProxyScale>;
+/// Кусок лёгкой копии.
+pub type ProxyPart = CopyPart<ProxyScale>;
 
 /// Размер копии. Пропорции кадра всегда те же, и больше самого файла копия не бывает.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -63,53 +61,21 @@ impl ProxyScale {
             height: side(original.height),
         }
     }
+}
 
-    /// Числа, по которым различаются имена готовых кусков.
-    const fn numbers(self) -> [u32; 2] {
+impl CopyLook for ProxyScale {
+    const PART: MediaTime = MediaTime::from_ticks(10 * TICKS_PER_SECOND);
+    const VERSION: u32 = 2;
+
+    fn numbers(self) -> Vec<u32> {
         match self {
             Self::Share {
                 divisor,
                 least_side,
-            } => [divisor, least_side],
+            } => vec![divisor, least_side],
             // Доли с нулём не бывает, поэтому имена не совпадут.
-            Self::LongSide(side) => [0, side],
+            Self::LongSide(side) => vec![0, side],
         }
-    }
-}
-
-/// Число, которое меняется вместе с файлом. `None` — файла нет на месте.
-pub fn file_mark(file: &Path) -> Option<u64> {
-    Fingerprint::of_file(file).ok().map(|mark| mark.number())
-}
-
-/// Какой кусок какого файла.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ProxyPart {
-    pub source: PathBuf,
-    pub scale: ProxyScale,
-    pub number: u32,
-}
-
-impl ProxyPart {
-    fn number_at(at: MediaTime) -> u32 {
-        (at.ticks().max(0) / PART.ticks()) as u32
-    }
-
-    fn span(&self) -> MediaRange {
-        let edge = |number: u32| MediaTime::from_ticks(i64::from(number) * PART.ticks());
-        MediaRange::new(edge(self.number), edge(self.number + 1))
-    }
-
-    /// Куски, которые покрывают отрезок файла.
-    pub fn covering(source: &Path, scale: ProxyScale, used: MediaRange) -> Vec<Self> {
-        let last = MediaTime::from_ticks((used.end.ticks() - 1).max(used.start.ticks()));
-        (Self::number_at(used.start)..=Self::number_at(last))
-            .map(|number| Self {
-                source: source.to_owned(),
-                scale,
-                number,
-            })
-            .collect()
     }
 }
 

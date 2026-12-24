@@ -1,5 +1,5 @@
 //! Плавный кадр: на месте недостающего кадра файла стоит нарисованный.
-use super::{FrameRenderer, proxy::FilePicture, readers::Reading};
+use super::{FrameRenderer, clean::ClipPictures, readers::Reading};
 use crate::{
     decode::stream::Footage,
     error::Result,
@@ -38,7 +38,7 @@ impl FrameRenderer {
         clip: &VisualClip,
         [offset, frame]: [MediaTime; 2],
         backward: bool,
-    ) -> Result<Option<FilePicture>> {
+    ) -> Result<Option<ClipPictures>> {
         let VisualContent::Media(segment) = &clip.content else {
             return Ok(None);
         };
@@ -50,9 +50,10 @@ impl FrameRenderer {
             blended: true,
             footage: Footage::Imported,
         };
-        match shelf.frame(file, wanted) {
+        let noise = segment.cleaning();
+        match shelf.frame(file, segment.clean_mark(), wanted) {
             None => Ok(None),
-            Some(Shown::Real(from)) => self.file_picture(path, file, from, reading),
+            Some(Shown::Real(from)) => self.clip_pictures(path, file, noise, from, reading),
             Some(Shown::Drawn(drawn)) => {
                 let shown = self.drawn_picture(path, &drawn, wanted, reading);
                 if let Err(error) = &shown {
@@ -70,14 +71,14 @@ impl FrameRenderer {
         drawn: &DrawnFrame,
         wanted: Wanted,
         reading: Reading,
-    ) -> Result<Option<FilePicture>> {
+    ) -> Result<Option<ClipPictures>> {
         let key = reader_of(path, drawn);
         let shown = self.source_picture(&key, &drawn.film, drawn.moment, prepared(reading))?;
         if let Some(open) = self.readers.get_mut(&key) {
             open.awaited = false;
         }
-        Ok(shown.map(|(picture, decode_path)| FilePicture {
-            picture: picture.drawn_for(drawn.original, wanted.at()),
+        Ok(shown.map(|(picture, decode_path)| ClipPictures {
+            pictures: vec![(picture.drawn_for(drawn.original, wanted.at()), 1.0)],
             from: wanted.at(),
             until: None,
             decode_path,
@@ -97,7 +98,7 @@ impl FrameRenderer {
             return;
         };
         let shown = wanted_by(clip, segment, offset, frame)
-            .and_then(|(shelf, wanted)| shelf.frame(file, wanted));
+            .and_then(|(shelf, wanted)| shelf.frame(file, segment.clean_mark(), wanted));
         let Some(Shown::Drawn(drawn)) = shown else {
             return;
         };

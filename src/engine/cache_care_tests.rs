@@ -123,7 +123,7 @@ fn the_oldest_goes_first_whatever_it_is_and_fresh_work_stays() {
         .unwrap();
     let fresh = home.put(CacheKind::CameraMotion, "00000000000000cc", 500, 0);
     let foreign = home.put(CacheKind::Covers, "holiday.mp4", 900, 90);
-    assert_eq!(measure(&home.0).0, [300, 0, 100, 500, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(measure(&home.0).0, [300, 0, 100, 500, 0, 0, 0, 0, 0, 0, 0]);
 
     tidy(&home.0, &limited(850)).unwrap();
     assert!(!old.exists() && voice.exists() && fresh.exists());
@@ -145,7 +145,7 @@ fn a_kind_is_cleared_alone_and_the_window_hears_about_it() {
     told.recv().unwrap();
     assert_eq!(
         care.news(),
-        Some(CacheUsage([0, 0, 0, 500, 0, 0, 0, 0, 0, 0]))
+        Some(CacheUsage([0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0]))
     );
     assert!(!covers.exists() && motion.exists());
 }

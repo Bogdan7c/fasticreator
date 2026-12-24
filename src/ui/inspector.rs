@@ -13,6 +13,7 @@ mod color_tools;
 mod compound;
 mod effect_list;
 mod effect_presets;
+mod enhance;
 /// Сведения о клипе и файле.
 mod info;
 mod keys;
@@ -212,6 +213,10 @@ pub fn show(
         steady: &state.steady,
         steady_edges: state.steady_edges,
         smooth_frames: state.smooth_frames,
+        enhance: enhance::EnhanceView {
+            noise: state.clean_picture,
+            starts_with: state.noise_starts_with,
+        },
         effects: &state.effects,
         effect_notes: &state.effect_notes,
         effect_presets: &state.effect_presets,

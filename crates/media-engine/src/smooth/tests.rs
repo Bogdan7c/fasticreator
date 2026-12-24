@@ -2,13 +2,14 @@
 //! подрезка клипа ничего не портят.
 #![allow(clippy::unwrap_used)]
 use super::{
-    make::{Film, paint_part},
+    make::paint_part,
     shelf::{About, Filled},
     smear::Smear,
     strip::{Spot, Strip},
     *,
 };
 use crate::{
+    films::tests as films,
     render::{FrameRenderer, OriginalFrame, PACKING, RenderPace},
     test_support::*,
     timeline::{
@@ -16,12 +17,7 @@ use crate::{
     },
 };
 use neural::Neural;
-use std::{
-    io::Write as _,
-    path::Path,
-    process::{Command, Stdio},
-    sync::atomic::AtomicBool,
-};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 const SIZE: PixelSize = PixelSize {
     width: 320,
@@ -85,68 +81,9 @@ fn shown_by(source: MediaSegment) -> Timeline {
     timeline
 }
 
-/// Ролик, который пишет сама программа FFmpeg: видеоблок в общем процессе проверок трогать нельзя.
-struct PlainFilm {
-    path: PathBuf,
-    size: PixelSize,
-    points: Vec<u8>,
-}
-
-impl Film for PlainFilm {
-    fn add(&mut self, picture: &gpu::Texture) -> crate::error::Result<()> {
-        self.points
-            .extend(gpu().read_texture(picture).unwrap().bytes);
-        Ok(())
-    }
-
-    fn finish(self: Box<Self>) -> crate::error::Result<()> {
-        let size = format!("{}x{}", self.size.width, self.size.height);
-        let mut program = Command::new("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgbaf16le",
-            ])
-            .args(["-s", &size, "-r", "30", "-i", "-"])
-            .args([
-                "-vf",
-                "scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le",
-            ])
-            .args([
-                "-c:v",
-                "ffv1",
-                "-colorspace",
-                "bt709",
-                "-color_range",
-                "tv",
-                "-f",
-                "nut",
-            ])
-            .arg(&self.path)
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        program
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&self.points)
-            .unwrap();
-        assert!(program.wait().unwrap().success());
-        Ok(())
-    }
-}
-
-fn plain_film(path: &Path, size: PixelSize) -> crate::error::Result<Box<dyn Film>> {
-    Ok(Box::new(PlainFilm {
-        path: path.to_owned(),
-        size,
-        points: Vec::new(),
-    }))
+/// Полка чистого материала, на которой ничего нет.
+fn no_clean() -> crate::denoise::CleanShelf {
+    crate::denoise::CleanShelf::open("/nonexistent".into(), crate::denoise::NoiseLook::default())
 }
 
 /// Рисует всё, чего не хватает монтажу, и говорит, сколько кусков понадобилось.
@@ -155,14 +92,14 @@ fn make_all(shelf: &SmoothShelf, timeline: &Timeline) -> usize {
     let neural = Neural::start(gpu.clone(), || {}).unwrap();
     let needs = timeline.frames_to_smooth(range(0.0, 1.0));
     let mut count = 0;
-    while let Some(part) = shelf.lacking(&needs, MediaTime::ZERO, |_| false) {
+    while let Some(part) = shelf.lacking(&needs, MediaTime::ZERO, |_| true) {
         let cancel = AtomicBool::new(false);
         paint_part(
             &gpu,
             &neural,
-            shelf,
+            (shelf, &no_clean()),
             &part,
-            &plain_film,
+            &films::plain_film,
             &cancel,
             &mut |_| {},
         )
@@ -179,17 +116,6 @@ fn picture(timeline: &Timeline, index: i64) -> Pixels {
     let frame = renderer.render(timeline, at, SIZE).unwrap();
     assert_eq!(frame.issues, vec![]);
     read_pixels(&frame)
-}
-
-/// Насколько картинки похожи, в децибелах.
-fn likeness(one: &Pixels, other: &Pixels) -> f64 {
-    let (one, other) = (one.tight(), other.tight());
-    let missed: f64 = one
-        .iter()
-        .zip(&other)
-        .map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2))
-        .sum();
-    10.0 * (255.0f64.powi(2) * one.len() as f64 / missed.max(1.0)).log10()
 }
 
 /// Главное обещание: на замедлении предмет едет, а не растворяется в одном месте и проявляется в другом. Правда
@@ -242,18 +168,18 @@ fn a_trimmed_clip_reuses_what_is_ready() {
     // Клип начался на шесть кадров монтажа позже.
     let trimmed = shown_by(smooth(file.clone(), 0.6, (1, 2), &shelf));
     let needs = trimmed.frames_to_smooth(range(0.0, 1.0));
-    let part = shelf.lacking(&needs, MediaTime::ZERO, |_| false).unwrap();
+    let part = shelf.lacking(&needs, MediaTime::ZERO, |_| true).unwrap();
     assert_eq!(part.frames.len(), 6, "не хватает только нового хвоста");
     // У другой скорости моменты свои.
     let slower = shown_by(smooth(file.clone(), 0.5, (1, 5), &shelf));
     let part = shelf.lacking(
         &slower.frames_to_smooth(range(0.0, 1.0)),
         MediaTime::ZERO,
-        |_| false,
+        |_| true,
     );
     assert!(part.unwrap().frames.len() > 20);
     // О безнадёжном файле не просят.
-    assert!(shelf.lacking(&needs, MediaTime::ZERO, |_| true).is_none());
+    assert!(shelf.lacking(&needs, MediaTime::ZERO, |_| false).is_none());
     // Кеш почистили.
     std::fs::remove_dir_all(&folder.0).unwrap();
     std::fs::create_dir_all(&folder.0).unwrap();
@@ -297,7 +223,7 @@ fn nothing_is_drawn_across_a_cut() {
     let look = SmoothLook::default();
     let is_real = |look: SmoothLook, frame: f64| {
         let at = seconds(frame / 30.0);
-        let mut strip = Strip::open(&gpu(), &file, look, at, 3840).unwrap();
+        let mut strip = Strip::open(&gpu(), &file, None, look, at, 3840).unwrap();
         match strip.spot(at, 1, 0.0).unwrap() {
             Spot::Real(from, _) => Some((from.as_secs_f64() * 30.0).round() as u32),
             Spot::Between(..) => None,
@@ -326,7 +252,7 @@ fn repeated_frames_are_skipped_but_a_real_stop_stays() {
     let file = gliding("glide-twice.nut", 30, &place);
     let share_at = |look: SmoothLook, frame: f64| {
         let at = seconds(frame / 30.0);
-        let mut strip = Strip::open(&gpu(), &file, look, at, 3840).unwrap();
+        let mut strip = Strip::open(&gpu(), &file, None, look, at, 3840).unwrap();
         match strip.spot(at, 1, 0.0).unwrap() {
             Spot::Real(from, _) => Err((from.as_secs_f64() * 30.0).round() as u32),
             Spot::Between(_, share) => Ok((share * 100.0).round() as u32),
@@ -428,7 +354,7 @@ fn a_part_is_measured_by_the_work_and_not_by_the_frames() {
     let fast = shown_by(smooth(file.clone(), 0.5, (2, 1), &shelf));
     let needs = fast.frames_to_smooth(range(0.0, 1.0));
     let samples = shelf.look().samples as usize;
-    let part = shelf.lacking(&needs, MediaTime::ZERO, |_| false).unwrap();
+    let part = shelf.lacking(&needs, MediaTime::ZERO, |_| true).unwrap();
     assert!(part.frames.iter().all(|wanted| wanted.is_smeared()));
     assert_eq!(part.frames.len(), needs[0].frames.len().min(90 / samples));
 }
@@ -441,7 +367,7 @@ fn a_broken_film_is_forgotten_and_made_again() {
     let file = gliding("glide-30.nut", 30, &format!("{PACE}*N"));
     let timeline = shown_by(smooth(file.clone(), 0.5, (1, 2), &shelf));
     let needs = timeline.frames_to_smooth(range(0.0, 1.0));
-    let part = shelf.lacking(&needs, MediaTime::ZERO, |_| false).unwrap();
+    let part = shelf.lacking(&needs, MediaTime::ZERO, |_| true).unwrap();
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let original = renderer.footage_frame(&file, MediaTime::ZERO).unwrap();
     put_broken(&folder, &shelf, &part, original.original.unwrap());
@@ -491,8 +417,15 @@ fn cuts_and_repeats_of_a_real_file() {
     let (file, length) = order.rsplit_once(' ').unwrap();
     let file = Path::new(file);
     let end = seconds(length.parse().unwrap());
-    let mut strip =
-        Strip::open(&gpu(), file, SmoothLook::default(), MediaTime::ZERO, 1920).unwrap();
+    let mut strip = Strip::open(
+        &gpu(),
+        file,
+        None,
+        SmoothLook::default(),
+        MediaTime::ZERO,
+        1920,
+    )
+    .unwrap();
     let mut at = MediaTime::ZERO;
     let (mut count, mut held) = (0, Vec::new());
     while at < end {

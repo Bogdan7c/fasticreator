@@ -63,6 +63,7 @@ use presentation::FramePresentation;
 use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
 mod balance_actions;
+mod clean_desk;
 mod effect_actions;
 mod effect_checks;
 mod effect_preview;
@@ -225,6 +226,7 @@ pub struct EditorApp {
     originals: originals::OriginalsDesk,
     /// Лёгкие копии тяжёлых файлов.
     proxies: proxy_desk::ProxyDesk,
+    clean: clean_desk::CleanDesk,
     smooth: smooth_desk::SmoothDesk,
     /// Когда открыли проект: нужное ему уборка кеша не трогает.
     project_opened: std::time::SystemTime,
@@ -455,6 +457,7 @@ impl EditorApp {
             frames_ahead: services.frames_ahead,
             originals: services.originals,
             proxies: services.proxies,
+            clean: clean_desk::CleanDesk::default(),
             smooth: smooth_desk::SmoothDesk::default(),
             project_opened: std::time::SystemTime::now(),
             #[cfg(test)]
@@ -510,6 +513,7 @@ impl EditorApp {
     ) {
         self.playback.replace_document();
         self.cache_desk.forget();
+        self.clean.forget();
         self.smooth.forget();
         self.frames_ahead.forget_project();
         self.originals.close();

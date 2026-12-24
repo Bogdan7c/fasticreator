@@ -4,6 +4,7 @@
 //! принадлежит `workspace`, кеш — `engine::cache_care`.
 mod general;
 mod models;
+mod noise;
 mod object_masks;
 mod playback;
 mod proxies;
@@ -24,8 +25,8 @@ use crate::{
     ui::inspector::TrackRequest,
     widgets::dialog::dialog,
     workspace::{
-        ObjectMaskSettings, OriginalsSettings, ProxySettings, RenderCacheSettings, SmoothSettings,
-        StorageSettings, TrackingSettings, WorkspaceAction, WorkspaceSettings,
+        NoiseSettings, ObjectMaskSettings, OriginalsSettings, ProxySettings, RenderCacheSettings,
+        SmoothSettings, StorageSettings, TrackingSettings, WorkspaceAction, WorkspaceSettings,
     },
 };
 use egui::{
@@ -50,6 +51,7 @@ pub enum SettingsAction {
     ToggleKeepMusic,
     SetTracking(TrackingSettings),
     SetObjectMasks(ObjectMaskSettings),
+    SetNoise(NoiseSettings),
     SetSmoothMotion(SmoothSettings),
     Track(TrackRequest),
     SetRenderCache(RenderCacheSettings),
@@ -123,6 +125,7 @@ pub fn show(
                 SettingsPage::ObjectMasks => {
                     object_masks::show(list, config, view, &mut actions);
                 }
+                SettingsPage::Noise => noise::show(list, config, view, &mut actions),
                 SettingsPage::SmoothMotion => {
                     smooth_motion::show(list, config, view, &mut actions);
                 }

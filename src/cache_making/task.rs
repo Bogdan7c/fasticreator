@@ -9,6 +9,7 @@ use crate::{
 };
 use color::Profile;
 use media_engine::{
+    denoise::{CleanPart, NoiseLook},
     films::{FilmFormat, FilmRecipe, FilmStyle},
     proxies::{ProxyPart, ProxyScale},
     smooth::SmoothPart,
@@ -24,6 +25,8 @@ use std::{path::PathBuf, sync::Arc};
 pub(crate) enum CacheTask {
     /// Края кадров одного куска файла.
     Edges(EdgesTask),
+    /// Кусок файла без шума.
+    Clean { part: CleanPart, style: FilmStyle },
     /// Плавные кадры одного файла.
     Smooth { part: SmoothPart, style: FilmStyle },
     /// Замеры и накидки для всего монтажа. `project` — он сам в формате файла проекта.
@@ -65,6 +68,8 @@ pub(crate) struct OpenMontage {
     recipe: CutoutRecipe,
     /// Как рисовать плавные кадры.
     smooth: SmoothRecipe,
+    /// Как чистить шум.
+    noise: NoiseLook,
 }
 
 /// На какую полку класть кадры.
@@ -119,11 +124,16 @@ impl OpenMontage {
             },
             recipe: shelves.recipe.as_ref().clone(),
             smooth: SmoothRecipe::of(&shelves.smooth),
+            noise: shelves.clean.look(),
         })
     }
 
     pub(super) const fn smooth(&self) -> SmoothRecipe {
         self.smooth
+    }
+
+    pub(super) const fn noise(&self) -> NoiseLook {
+        self.noise
     }
 
     pub(super) fn recipe(&self) -> Arc<CutoutRecipe> {

@@ -2,6 +2,7 @@
 //! отвечает. Кусок появляется только целиком.
 use super::{SAME_MOMENT, SmoothLook, SmoothNeed, SmoothPart, Wanted};
 use crate::{
+    denoise::CleanMark,
     error::{EngineError, Result},
     films::film_moment,
     fingerprint::Fingerprint,
@@ -97,11 +98,14 @@ impl Ready {
     }
 }
 
+/// По чему рисовали: файл и то, как из него убрали шум.
+type Base = (PathBuf, Option<CleanMark>);
+
 #[derive(Default)]
 struct Known {
     /// Папки файлов: узнавать отпечаток на каждом кадре дорого. `None` — файла нет на месте.
-    folders: HashMap<PathBuf, Option<PathBuf>>,
-    ready: HashMap<PathBuf, Arc<Ready>>,
+    folders: HashMap<Base, Option<PathBuf>>,
+    ready: HashMap<Base, Arc<Ready>>,
     edition: u64,
 }
 
@@ -171,7 +175,7 @@ impl SmoothShelf {
     /// Кусок лёг на диск: его записал другой процесс.
     pub fn arrived(&self, part: &SmoothPart) {
         let mut known = self.known();
-        known.ready.remove(&part.source);
+        known.ready.remove(&(part.source.clone(), part.clean));
         known.edition += 1;
     }
 
@@ -181,8 +185,13 @@ impl SmoothShelf {
     }
 
     /// Что показать на месте кадра `wanted`. `None` — ещё не готово.
-    pub(crate) fn frame(&self, source: &Path, wanted: Wanted) -> Option<Shown> {
-        let ready = self.ready(source);
+    pub(crate) fn frame(
+        &self,
+        source: &Path,
+        clean: Option<CleanMark>,
+        wanted: Wanted,
+    ) -> Option<Shown> {
+        let ready = self.ready(source, clean);
         let (_, film, filled) = ready.nearest(wanted)?;
         Some(match filled {
             Filled::Real(from) => Shown::Real(MediaTime::from_ticks(*from)),
@@ -199,25 +208,26 @@ impl SmoothShelf {
     }
 
     /// Готов ли точно этот кадр.
-    pub(crate) fn has(&self, source: &Path, wanted: Wanted) -> bool {
-        self.ready(source).exact(wanted).is_some()
+    pub(crate) fn has(&self, source: &Path, clean: Option<CleanMark>, wanted: Wanted) -> bool {
+        self.ready(source, clean).exact(wanted).is_some()
     }
 
     /// Какая доля кадров клипа готова.
     pub fn share(&self, need: &SmoothNeed) -> f32 {
-        let ready = self.ready(&need.source);
+        let ready = self.ready(&need.source, need.clean);
         let done = need.frames.iter();
         let done = done.filter(|wanted| ready.exact(**wanted).is_some());
         done.count() as f32 / need.frames.len().max(1) as f32
     }
 
     /// Следующий кусок работы: первые недостающие кадры того клипа, который ближе к `position`. `None` — всё
-    /// готово. `is_hopeless` — о каких файлах уже известно, что с ними не выйдет.
+    /// готово. `can_draw` — можно ли рисовать этому клипу сейчас: с файлом бывает не выйдет, а чистый материал ещё
+    /// не готов.
     pub fn lacking(
         &self,
         needs: &[SmoothNeed],
         position: MediaTime,
-        is_hopeless: impl Fn(&Path) -> bool,
+        can_draw: impl Fn(&SmoothNeed) -> bool,
     ) -> Option<SmoothPart> {
         let away = |shown: MediaRange| {
             let before = shown.start.saturating_sub(position).ticks().max(0);
@@ -226,10 +236,10 @@ impl SmoothShelf {
         let mut order: Vec<&SmoothNeed> = needs.iter().collect();
         order.sort_by_key(|need| away(need.shown));
         order.into_iter().find_map(|need| {
-            if is_hopeless(&need.source) || self.folder_of(&need.source).is_none() {
+            if !can_draw(need) || self.folder_of(&need.source, need.clean).is_none() {
                 return None;
             }
-            let ready = self.ready(&need.source);
+            let ready = self.ready(&need.source, need.clean);
             let missing = need.frames.iter().copied();
             let missing = missing.filter(|wanted| ready.exact(*wanted).is_none());
             let mut frames: Vec<Wanted> = missing.take(PART_PICTURES).collect();
@@ -238,6 +248,7 @@ impl SmoothShelf {
             frames.sort_by_key(|wanted| wanted.at);
             (!frames.is_empty()).then(|| SmoothPart {
                 source: need.source.clone(),
+                clean: need.clean,
                 look: self.look,
                 frames,
             })
@@ -264,30 +275,35 @@ impl SmoothShelf {
         self.look_again();
     }
 
-    fn ready(&self, source: &Path) -> Arc<Ready> {
-        if let Some(known) = self.known().ready.get(source) {
+    fn ready(&self, source: &Path, clean: Option<CleanMark>) -> Arc<Ready> {
+        let base = (source.to_owned(), clean);
+        if let Some(known) = self.known().ready.get(&base) {
             return known.clone();
         }
         // Диск читается без замка: проигрыватель и окно друг друга не держат.
-        let ready = self.folder_of(source).map(|folder| read_all(&folder));
+        let ready = self
+            .folder_of(source, clean)
+            .map(|folder| read_all(&folder));
         let ready = Arc::new(ready.unwrap_or_default());
-        self.known().ready.insert(source.to_owned(), ready.clone());
+        self.known().ready.insert(base, ready.clone());
         ready
     }
 
     /// Папка кадров одного файла. `None` — файла нет на месте.
-    fn folder_of(&self, source: &Path) -> Option<PathBuf> {
-        let known = self.known().folders.get(source).cloned();
+    fn folder_of(&self, source: &Path, clean: Option<CleanMark>) -> Option<PathBuf> {
+        let base = (source.to_owned(), clean);
+        let known = self.known().folders.get(&base).cloned();
         known.unwrap_or_else(|| {
             let folder = Fingerprint::of_file(source).ok().map(|mut name| {
                 name.add(&VERSION.to_le_bytes());
                 // Числа, от которых зависит картинка.
                 name.add(format!("{:?}", self.look).as_bytes());
+                if let Some(clean) = clean {
+                    name.add(format!("{clean:?}").as_bytes());
+                }
                 self.folder.join(name.name())
             });
-            self.known()
-                .folders
-                .insert(source.to_owned(), folder.clone());
+            self.known().folders.insert(base, folder.clone());
             folder
         })
     }
@@ -320,7 +336,7 @@ impl SmoothShelf {
                 name.add(&number.to_le_bytes());
             }
         }
-        Some(self.folder_of(&part.source)?.join(name.name()))
+        Some(self.folder_of(&part.source, part.clean)?.join(name.name()))
     }
 
     /// Кладёт дописанный кусок на место.

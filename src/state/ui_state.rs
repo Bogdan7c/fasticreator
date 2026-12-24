@@ -93,6 +93,10 @@ pub struct UiState {
     pub steady: SteadyView,
     /// Что с краями выделенного клипа.
     pub steady_edges: PreparedView,
+    /// Материал выделенного клипа без шума.
+    pub clean_picture: PreparedView,
+    /// С какой силой чистка включается, в процентах.
+    pub noise_starts_with: u8,
     /// Плавные кадры выделенного клипа.
     pub smooth_frames: PreparedView,
     /// Проверка по исходникам. `None` — показ обычный.

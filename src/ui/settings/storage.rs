@@ -161,6 +161,7 @@ fn color_of(kind: CacheKind, theme: &AppTheme) -> Color32 {
         CacheKind::Covers => theme.slider_fill,
         CacheKind::CameraMotion => theme.text_secondary,
         CacheKind::Edges => theme.switch_off,
+        CacheKind::CleanFootage => theme.clip_text,
         CacheKind::SmoothFrames => theme.clip_audio,
         CacheKind::Frames => theme.accent_soft,
         CacheKind::Originals => theme.contrast_pressed,

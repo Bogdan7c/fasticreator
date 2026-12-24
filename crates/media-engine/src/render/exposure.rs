@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     decode::stream::{DecodePath, Footage},
+    denoise::NoiseCleaning,
     error::Result,
     steady::Steadied,
     time::MediaTime,
@@ -88,12 +89,44 @@ impl Shutter {
     }
 }
 
+/// Доли для поочерёдного смешивания, которое даёт картинкам вес `weights`.
+pub(super) fn in_turn(pictures: Vec<(SourcePicture, f32)>) -> Exposed {
+    let mut sum = 0.0;
+    let mut mixed = Exposed::with_capacity(pictures.len());
+    for (picture, weight) in pictures {
+        sum += weight;
+        mixed.push((picture, if sum > 0.0 { weight / sum } else { 1.0 }));
+    }
+    mixed
+}
+
+/// Вес каждой картинки в смеси, которую дают доли `shares`.
+fn weights(shares: &[f32]) -> Vec<f32> {
+    let mut rest = 1.0;
+    let mut weights: Vec<f32> = shares
+        .iter()
+        .rev()
+        .map(|share| {
+            let own = rest * share;
+            rest *= 1.0 - share;
+            own
+        })
+        .collect();
+    weights.reverse();
+    // Первая картинка занимает всё, что осталось, какой бы ни была её доля.
+    if let Some(first) = weights.first_mut() {
+        *first += rest;
+    }
+    weights
+}
+
 impl FrameRenderer {
     /// Кадры файла, из которых складывается картинка. `None` — в файле нет ни одного.
     pub(super) fn exposed_pictures(
         &mut self,
         clip: &[u64],
         file: &Path,
+        noise: Option<&NoiseCleaning>,
         shutter: &Shutter,
         backward: bool,
     ) -> Result<Option<(Exposed, DecodePath)>> {
@@ -102,22 +135,33 @@ impl FrameRenderer {
             blended: true,
             footage: Footage::Imported,
         };
-        let Some(first) = self.file_picture(clip, file, shutter.opens, blended)? else {
+        let Some(first) = self.clip_pictures(clip, file, noise, shutter.opens, blended)? else {
             return Ok(None);
         };
         let path = first.decode_path;
         // За последним кадром файла смешивать не с чем.
         let Some(until) = first.until else {
-            return Ok(Some((vec![(first.picture, 1.0)], path)));
+            return Ok(Some((first.pictures, path)));
         };
         let shown = (first.from, until);
-        let mut pictures = Exposed::new();
-        for (at, share) in shutter.moments(shown) {
-            if let Some(shown) = self.file_picture(clip, file, at, blended)? {
-                pictures.push((shown.picture, share));
+        let moments = shutter.moments(shown);
+        let parts = weights(&moments.iter().map(|(_, share)| *share).collect::<Vec<_>>());
+        let mut pictures = Vec::new();
+        for ((at, _), part) in moments.into_iter().zip(parts) {
+            if let Some(shown) = self.clip_pictures(clip, file, noise, at, blended)? {
+                // Кадр и сам бывает смесью чистого с оригиналом.
+                let own = weights(
+                    &shown
+                        .pictures
+                        .iter()
+                        .map(|(_, share)| *share)
+                        .collect::<Vec<_>>(),
+                );
+                let taken = shown.pictures.into_iter().zip(own);
+                pictures.extend(taken.map(|((picture, _), own)| (picture, own * part)));
             }
         }
-        Ok(Some((pictures, path)))
+        Ok(Some((in_turn(pictures), path)))
     }
 }
 
@@ -154,7 +198,7 @@ pub(super) fn develop(
     Ok(mixed)
 }
 
-fn mix(
+pub(super) fn mix(
     passes: &mut Passes,
     graph: &mut Graph,
     [before, next]: [Image; 2],
@@ -218,6 +262,20 @@ mod tests {
         assert_eq!(moments(steady(2), 2.0), [(60.5, 1.0), (61.5, 0.5)]);
         assert_eq!(moments(steady(-2), 2.0), [(59.5, 1.0), (58.5, 0.5)]);
         assert_eq!(moments(steady(40), 2.0).len(), MOST_FRAMES as usize);
+    }
+
+    #[test]
+    fn shares_and_weights_are_two_ways_to_say_the_same() {
+        let near = |found: Vec<f32>, wanted: &[f32]| {
+            let pairs = found.iter().zip(wanted);
+            assert!(
+                found.len() == wanted.len() && pairs.clone().all(|(a, b)| (a - b).abs() < 1e-6),
+                "{found:?}"
+            );
+        };
+        near(weights(&[1.0, 0.25]), &[0.75, 0.25]);
+        near(weights(&[1.0, 0.5, 1.0 / 3.0]), &[1.0 / 3.0; 3]);
+        near(weights(&[1.0]), &[1.0]);
     }
 
     #[test]

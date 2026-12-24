@@ -7,7 +7,7 @@ use super::request::ExportFormat;
 use crate::engine::{cutouts::CutoutRecipe, smooth_frames::SmoothRecipe};
 use crate::model::project::Project;
 use crate::project_file;
-use media_engine::films::FilmStyle;
+use media_engine::{denoise::NoiseLook, films::FilmStyle};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -35,6 +35,8 @@ pub(super) struct ExportTask {
     pub(super) recipe: CutoutRecipe,
     /// Как рисовать плавные кадры.
     pub(super) smooth: SmoothRecipe,
+    /// Как чистить шум.
+    pub(super) noise: NoiseLook,
 }
 
 impl ExportTask {
@@ -59,6 +61,7 @@ impl ExportTask {
             prepared: snapshot.prepared(),
             recipe: snapshot.recipe().clone(),
             smooth: snapshot.smooth(),
+            noise: snapshot.noise(),
         })
     }
 

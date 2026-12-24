@@ -11,11 +11,24 @@
 //! | --- | --- |
 //! | `cleaner` | Чистит один кадр на видеокарте |
 //! | `curve` | Сколько шума при какой яркости |
+//! | `wanted` | Что надо вычистить монтажу |
+//! | `make` | Прочитать кадры подряд, вычистить и записать |
 mod cleaner;
 mod curve;
 #[cfg(test)]
+mod film_tests;
+mod make;
+#[cfg(test)]
 mod tests;
+mod wanted;
 
+pub use make::make_clean;
+pub use wanted::{CleanMark, CleanNeed, NoiseCleaning};
+
+use crate::{
+    copies::{CopyLook, CopyPart, CopyShelf},
+    time::{MediaTime, TICKS_PER_SECOND},
+};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
@@ -27,6 +40,20 @@ pub const NEIGHBOURS: RangeInclusive<u32> = 1..=6;
 pub struct NoiseLook {
     /// Сколько кадров смотреть с каждой стороны. Больше — чище и дольше.
     pub neighbours: u32,
+}
+
+/// Полка чистого материала.
+pub type CleanShelf = CopyShelf<NoiseLook>;
+/// Кусок чистого материала.
+pub type CleanPart = CopyPart<NoiseLook>;
+
+impl CopyLook for NoiseLook {
+    const PART: MediaTime = MediaTime::from_ticks(4 * TICKS_PER_SECOND);
+    const VERSION: u32 = 1;
+
+    fn numbers(self) -> Vec<u32> {
+        vec![self.neighbours]
+    }
 }
 
 impl Default for NoiseLook {

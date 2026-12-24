@@ -118,8 +118,8 @@ impl ProxyDesk {
         settings: &ProxySettings,
         recipe: FilmRecipe,
     ) {
-        if self.shelf.scale() != settings.scale() {
-            self.shelf = self.shelf.at_scale(settings.scale());
+        if self.shelf.look() != settings.scale() {
+            self.shelf = self.shelf.with_look(settings.scale());
         }
         if let Some(montage) = montage {
             let known = self.montage.as_ref();
@@ -176,7 +176,7 @@ impl ProxyDesk {
                     }
                 }
                 Need::Proxy => {
-                    for part in ProxyPart::covering(&used.source, self.shelf.scale(), used.range) {
+                    for part in ProxyPart::covering(&used.source, self.shelf.look(), used.range) {
                         if !seen.insert(part.clone()) {
                             continue;
                         }

@@ -553,7 +553,7 @@ fn style_of(file: &StyleFile) -> ClipStyle {
         // Стабилизация.
         stabilize: file.stabilize,
         // Подавление шума.
-        denoise: file.denoise,
+        denoise: file.denoise.min(100),
         // Автоматическое кадрирование.
         auto_reframe: file.auto_reframe,
         // Новые transform-поля не допускают прямой записи: они валидируют свои инварианты ниже.

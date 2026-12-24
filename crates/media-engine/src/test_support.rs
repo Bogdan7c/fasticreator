@@ -191,6 +191,16 @@ pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
     }
 }
 
+/// Насколько картинки похожи, в децибелах.
+pub fn likeness(one: &Pixels, other: &Pixels) -> f64 {
+    let (one, other) = (one.tight(), other.tight());
+    let pairs = one.iter().zip(&other);
+    let missed: f64 = pairs
+        .map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2))
+        .sum();
+    10.0 * (255.0f64.powi(2) * one.len() as f64 / missed.max(1.0)).log10()
+}
+
 /// Пиксели готового кадра, прочитанные из видеопамяти.
 pub struct Pixels {
     bytes: Vec<u8>,
