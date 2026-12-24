@@ -29,7 +29,7 @@ use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPo
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
 
-use super::{color_canvas, mask_canvas, title_canvas, track_canvas};
+use super::{aim_canvas, color_canvas, mask_canvas, title_canvas, track_canvas};
 use crate::editor::follow_edit::commands_for_shown_look;
 use crate::editor::style_edit::EditMoment;
 use projection::Projection;
@@ -239,6 +239,10 @@ pub(super) fn show(
 ) -> Vec<EditorAction> {
     // Список действий сразу пригоден владельцу `EditorApp::apply_actions`.
     let mut actions = Vec::new();
+    // Плитку несут над картинкой: ручки и рамки под ней только мешали бы.
+    if aim_canvas::show(ui, &placement, viewport, state, document, config) {
+        return actions;
+    }
     // Открытая маска забирает просмотр себе: её ручки и рамка клипа мешали бы друг другу.
     if let Some(actions) = mask_canvas::show(ui, &placement, viewport, state, document, config) {
         // Печатать под ручками маски негде, а недопечатанный титр остался бы без анимации.

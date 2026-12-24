@@ -3,7 +3,7 @@
 //! Кадр разглядывают, только пока открыт инструмент: рисуют рамку или ставят углы.
 use super::{
     EditorApp,
-    tracking_desk::{NewObject, Purpose, order_in},
+    tracking_desk::{NewObject, OBJECT, Purpose, order_in},
 };
 use crate::{
     editor::{EditorAction, EditorCommand},
@@ -17,7 +17,7 @@ use crate::{
     },
     state::surface_search::{FoundSurface, SurfacePhase, SurfacesHere},
 };
-use media_engine::facets::{FacetOrder, FacetView, Study};
+use media_engine::facets::{FacetOrder, FacetView, Facets, Study};
 
 const NOTHING_FLAT: &str = "No flat surface here. Drag a box around the object instead.";
 const NO_CORNERS: &str = "No flat surface here. Drag the corners by hand.";
@@ -39,6 +39,15 @@ impl SurfaceDesk {
         }
     }
 
+    /// Разглядывает кадр для броска на картинку и спрашивает о точке. Отдаёт, что известно сейчас.
+    pub(super) fn study(&mut self, order: FacetOrder, place: [f64; 2]) -> FacetView {
+        self.finder.look(Some(order));
+        self.finder.point(place);
+        self.asked = None;
+        self.still = None;
+        self.finder.view()
+    }
+
     fn rest(&mut self) {
         self.finder.look(None);
         self.asked = None;
@@ -48,6 +57,9 @@ impl SurfaceDesk {
 impl EditorApp {
     /// Раз в кадр: заказывает разбор кадра, спрашивает о точке под рукой и забирает выбранное.
     pub(super) fn follow_surfaces(&mut self, context: &egui::Context) {
+        if self.is_aiming() {
+            return;
+        }
         let tool = &self.state.track_tool;
         if !tool.is_drawing() && tool.fitted_object().is_none() {
             self.surfaces.rest();
@@ -116,7 +128,7 @@ impl EditorApp {
     }
 
     /// `None` — нет файла или сети, которая видит рельеф.
-    fn facet_order(&self, spot: &PictureSpot) -> Option<FacetOrder> {
+    pub(super) fn facet_order(&self, spot: &PictureSpot) -> Option<FacetOrder> {
         let source = self.controller.document().media_source(spot.source)?;
         let (relief, cutout) = self.tracking_network.surface_folders()?;
         Some(FacetOrder {
@@ -145,18 +157,7 @@ impl EditorApp {
             .filter(|(at, _)| Some(*at) == self.surfaces.asked.map(|(_, place)| place));
         // Пока ответа о новой точке нет, видна прежняя подсветка: так она не мигает.
         if let Some((_, facets)) = answered {
-            let found = facets.found.iter().filter_map(|facet| {
-                let on_picture = Corners::from(facet.corners).sound()?;
-                Some(FoundSurface {
-                    on_frame: spot.on_frame(on_picture),
-                    on_picture,
-                })
-            });
-            search.answer(Some(SurfacesHere {
-                at: pointer,
-                found: found.collect(),
-                likely: facets.likely,
-            }));
+            search.answer(Some(surfaces_here(spot, pointer, &facets)));
         }
     }
 
@@ -200,8 +201,9 @@ impl EditorApp {
             sequence: document.open_sequence(),
             at,
             place,
-            name: self.free_name(document),
+            name: self.free_name(document, OBJECT),
             surface: Some(surface.on_picture),
+            completes: None,
         };
         self.tracking.start(order, Purpose::New(object));
         self.state.track_tool.close();
@@ -255,6 +257,22 @@ impl EditorApp {
         };
         let edit = EditorCommand::EditTracking(edit);
         self.apply_actions(vec![EditorAction::Command(edit)]);
+    }
+}
+
+/// Найденное под точкой `at` — на кадре проекта.
+pub(super) fn surfaces_here(spot: &PictureSpot, at: MaskVector, facets: &Facets) -> SurfacesHere {
+    let found = facets.found.iter().filter_map(|facet| {
+        let on_picture = Corners::from(facet.corners).sound()?;
+        Some(FoundSurface {
+            on_frame: spot.on_frame(on_picture),
+            on_picture,
+        })
+    });
+    SurfacesHere {
+        at,
+        found: found.collect(),
+        likely: facets.likely,
     }
 }
 

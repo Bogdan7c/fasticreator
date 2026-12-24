@@ -15,6 +15,7 @@ pub mod detail;
 pub mod effect_cost;
 pub mod error;
 pub mod export;
+pub mod faces;
 pub mod facets;
 mod ff;
 pub mod films;

@@ -173,3 +173,26 @@ fn words_stay_on_their_sound_when_the_title_is_cut_and_trimmed() {
         "сдвинут вместе со словами"
     );
 }
+
+/// Нетронутый титр стоит посреди кадра, а субтитр — внизу: по этим числам буквы кладут на лица и поверхности.
+#[test]
+fn letters_are_measured_from_the_middle_of_the_frame() {
+    let frame = FrameSize::new(1920, 1080).unwrap();
+    let range = TimeRange::new(Time::ZERO, seconds(3.0)).unwrap();
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let title = ClipSpec::text("title", "HHHH", range);
+    let title = project.add_clip(track, title).unwrap();
+    let area = letters_area(project.clip(title).unwrap(), Time::ZERO, frame).unwrap();
+    assert!(
+        area.center.x.abs() < 10.0 && area.center.y.abs() < 40.0,
+        "{area:?}"
+    );
+    assert!((50.0..1920.0).contains(&area.size.x), "{area:?}");
+    let track = project.add_track(TrackKind::Text, "T2");
+    let words = ClipSpec::subtitle("words", "HHHH", range);
+    let words = project.add_clip(track, words).unwrap();
+    let area = letters_area(project.clip(words).unwrap(), Time::ZERO, frame).unwrap();
+    assert!(area.center.x.abs() < 10.0, "{area:?}");
+    assert!((250.0..540.0).contains(&area.center.y), "{area:?}");
+}

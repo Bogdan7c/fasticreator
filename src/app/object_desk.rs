@@ -27,7 +27,9 @@ use crate::{
     workspace::ObjectMaskSettings,
 };
 use media_engine::{
-    cutouts::{Answer, Candidate, CutoutProgress, SceneOrder, outline_of, tidied},
+    cutouts::{
+        Answer, Candidate, CutoutProgress, Hint, ObjectView, SceneOrder, outline_of, tidied,
+    },
     facets::Study,
     timeline::Takes,
 };
@@ -87,6 +89,18 @@ impl ObjectDesk {
             hardness: settings.hardness(),
             fix_blend: settings.fix_blend(),
         }
+    }
+
+    /// Разглядывает кадр для броска на картинку и спрашивает о точке. Отдаёт, что известно сейчас.
+    pub(super) fn study(&mut self, order: SceneOrder, hint: Option<Hint>) -> ObjectView {
+        self.finder.look(Some(order));
+        if let Some(hint) = hint {
+            self.finder.ask(hint);
+        }
+        // Вопросы масок относились к другому разговору.
+        self.asked = None;
+        self.still = None;
+        self.finder.view()
     }
 
     fn rest(&mut self) {
@@ -246,6 +260,9 @@ impl EditorApp {
     }
 
     fn search_under_hand(&mut self, context: &egui::Context) {
+        if self.is_aiming() {
+            return;
+        }
         let Some(target) = self.object_target() else {
             self.objects.rest();
             self.objects.still = None;
@@ -309,7 +326,7 @@ impl EditorApp {
         })
     }
 
-    fn scene_order(&self, spot: &PictureSpot) -> Option<SceneOrder> {
+    pub(super) fn scene_order(&self, spot: &PictureSpot) -> Option<SceneOrder> {
         let source = self.controller.document().media_source(spot.source)?;
         Some(SceneOrder {
             file: source.asset_path()?.into(),
@@ -512,7 +529,7 @@ fn boxed(spot: &PictureSpot, from: MaskVector, to: MaskVector) -> Option<MaskObj
 }
 
 /// Найденный предмет на кадре проекта: линия вокруг него и заливка полосками по строкам клеток.
-fn on_frame(candidate: &Candidate, spot: &PictureSpot) -> FoundObject {
+pub(super) fn on_frame(candidate: &Candidate, spot: &PictureSpot) -> FoundObject {
     let silhouette = tidied(&candidate.silhouette);
     let outline = outline_of(&silhouette)
         .into_iter()

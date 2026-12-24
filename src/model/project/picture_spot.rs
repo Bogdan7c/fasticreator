@@ -61,6 +61,17 @@ impl PictureSpot {
         self.on_frame(Corners([place; 4])).0[0]
     }
 
+    /// Углы прямоугольника, заданного углом и размером в долях сторон картинки.
+    pub fn corners_of(&self, corner: [f32; 2], size: [f32; 2]) -> Corners {
+        let at = |across: f32, down: f32| {
+            MaskVector::new(
+                corner[0] + size[0] * across - 0.5,
+                (corner[1] + size[1] * down - 0.5) * self.aspect,
+            )
+        };
+        Corners([at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)])
+    }
+
     /// Углы на картинке — в кадре проекта.
     pub fn on_frame(&self, corners: Corners) -> Corners {
         self.shown.corners_to_frame(corners)
@@ -109,6 +120,18 @@ impl Project {
         let shown = self.clips_to_track(subject).into_iter();
         shown
             .filter(|clip| clip.timeline().contains(at))
+            .filter_map(|clip| self.picture_spot(clip, at))
+            .collect()
+    }
+
+    /// Все видимые картинки из файлов в момент `at`, верхняя первая. По ним выбирают, за чем поедет то, чего в монтаже
+    /// ещё нет.
+    pub fn pictures_shown(&self, at: Time) -> Vec<PictureSpot> {
+        let tracks = self.tracks().iter().filter(|track| track.visible());
+        tracks
+            .flat_map(|track| track.clips())
+            .filter(|clip| clip.enabled() && clip.timeline().contains(at))
+            .filter(|clip| self.is_trackable(clip))
             .filter_map(|clip| self.picture_spot(clip, at))
             .collect()
     }

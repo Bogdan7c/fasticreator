@@ -50,6 +50,7 @@ pub mod scopes;
 pub mod selection;
 pub mod sequence;
 // Подмодуль активного жеста таймлайна: стартовые значения перетаскивания и рамка выделения.
+pub mod aim;
 pub mod drag;
 pub mod enhance;
 pub mod prepared;

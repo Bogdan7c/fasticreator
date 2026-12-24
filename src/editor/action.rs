@@ -9,12 +9,18 @@
 
 // Импортируем типизированные команды монтажа: действие может нести одну из них.
 use super::command::EditorCommand;
+use super::outcome::DocumentRevision;
 
 // Действие пользователя над документом и его историей.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditorAction {
     // Правка документа командой монтажа.
     Command(EditorCommand),
+    /// Доделать правку, если после ревизии `since` документ не трогали: отменятся они вместе.
+    Complete {
+        since: DocumentRevision,
+        command: EditorCommand,
+    },
     /// Кадр перетаскивания: документ на момент нажатия плюс эта команда.
     Preview(EditorCommand),
     /// Кадр перетаскивания над местом, куда встать нельзя: документ как до жеста.

@@ -18,6 +18,7 @@ use crate::{
         cache_care::CacheCare,
         cache_folder::cache_home,
         cutout_making::{CutoutMaking, GpuCutoutMaking},
+        face_finding::{FaceFinding, GpuFaceFinding},
         frame_costs::FrameCosts,
         models::{ModelLibrary, StoredModels},
         object_finding::{GpuObjectFinding, ObjectFinding},
@@ -65,6 +66,7 @@ pub(super) struct EngineServices {
     pub(super) proxies: ProxyDesk,
     pub(super) tracker: Box<dyn ObjectTracking>,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
+    pub(super) faces: Box<dyn FaceFinding>,
     pub(super) trials: EffectTrials,
     pub(super) effect_tiles: EffectTiles,
     pub(super) scopes: ScopeDesk,
@@ -83,6 +85,8 @@ pub(super) struct EngineServices {
     pub(super) fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
     #[cfg(test)]
     pub(super) fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
+    #[cfg(test)]
+    pub(super) fake_faces: crate::engine::face_finding::fake::FakeFaceFinding,
     #[cfg(test)]
     pub(super) fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
@@ -149,6 +153,11 @@ impl EngineServices {
         let objects = GpuObjectFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск предметов под мышью")?;
         let wake = gpu.wake.clone();
+        let faces = GpuFaceFinding::new(gpu.gpu.clone(), neural.clone(), {
+            let wake = gpu.wake.clone();
+            move || wake()
+        })
+        .context("Не удалось запустить поиск лиц")?;
         let surfaces = GpuSurfaceFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск поверхностей")?;
         let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural)
@@ -202,6 +211,7 @@ impl EngineServices {
             proxies,
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
+            faces: Box::new(faces),
             trials,
             effect_tiles,
             scopes,
@@ -220,6 +230,8 @@ impl EngineServices {
             fake_voices: Default::default(),
             #[cfg(test)]
             fake_tracker: Default::default(),
+            #[cfg(test)]
+            fake_faces: Default::default(),
             #[cfg(test)]
             fake_surfaces: Default::default(),
             #[cfg(test)]
@@ -249,6 +261,7 @@ impl EngineServices {
         let microphone = crate::engine::recorder::fake::FakeMicrophone::default();
         let voices = crate::engine::voice_cleaning::fake::FakeVoiceCleaning::default();
         let tracker = crate::engine::object_tracking::fake::FakeObjectTracking::default();
+        let faces = crate::engine::face_finding::fake::FakeFaceFinding::default();
         let surfaces = crate::engine::surface_finding::fake::FakeSurfaceFinding::default();
         let veils = crate::engine::veil_making::fake::FakeVeilMaking::default();
         let cutouts = crate::engine::cutout_making::fake::FakeCutoutMaking::default();
@@ -300,6 +313,7 @@ impl EngineServices {
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),
+            faces: Box::new(faces.clone()),
             trials,
             effect_tiles,
             scopes: ScopeDesk::absent(),
@@ -313,6 +327,7 @@ impl EngineServices {
             fake_microphone: microphone,
             fake_voices: voices,
             fake_tracker: tracker,
+            fake_faces: faces,
             fake_surfaces: surfaces,
             fake_veils: veils,
             fake_cutouts: cutouts,

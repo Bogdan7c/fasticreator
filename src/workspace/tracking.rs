@@ -16,6 +16,33 @@ pub struct TrackingSettings {
     /// Имя сети, которая видит поверхности. Без ключа — первая из каталога: на её результате можно зарабатывать.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub surfaces: Option<String>,
+    /// Где встаёт титр, брошенный на лицо и на предмет.
+    pub title_on_face: DropPlace,
+    pub title_on_object: DropPlace,
+    /// Бросок ложится на поверхность, а с Shift едет за предметом. Обычно наоборот.
+    pub prefers_surfaces: bool,
+    /// Насколько сеть должна быть уверена, что это лицо, в процентах.
+    pub face_confidence: u8,
+    /// Не целиться броском в фон: стену, небо, зелень.
+    pub skips_background: bool,
+    /// Что занимает большую долю картинки, то фон, а не предмет. В процентах; ручки в окне нет.
+    pub background_from: u8,
+    /// Какой становится картинка, брошенная мимо цели, в процентах кадра. Ручки в окне нет.
+    pub dropped_picture: u8,
+    /// Просвет между целью и титром, в процентах высоты титра. Ручки в окне нет: титр и так двигают мышью.
+    pub title_gap: u8,
+    /// Во сколько раз клип, брошенный на лицо, больше самого лица, в процентах. Ручки в окне нет.
+    pub face_cover: u8,
+}
+
+/// Где встаёт титр, брошенный на картинку.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DropPlace {
+    /// Там, где его отпустили.
+    Dropped,
+    Above,
+    Below,
 }
 
 /// Когда нейросеть помогает обычному трекеру. Чем чаще, тем дольше ждать.
@@ -31,6 +58,40 @@ pub enum NetworkUse {
 }
 
 impl TrackingSettings {
+    /// Кого ещё считать лицом, от нуля до единицы. Совсем без порога лицом стал бы каждый узор.
+    pub fn least_sure_face(&self) -> f32 {
+        f32::from(self.face_confidence.clamp(30, 99)) / 100.0
+    }
+
+    /// Фон ли это. `area` — доля картинки, `sides` — левый, верхний, правый и нижний край в её долях.
+    pub fn is_background(&self, area: f64, sides: [f32; 4]) -> bool {
+        /// Так близко к краю картинки очертания уже считаются доходящими до него: сеть недотягивает на клетку-другую.
+        const NEAR_EDGE: f32 = 0.015;
+        let [left, top, right, bottom] = sides;
+        let low = [left, top].map(|side| side <= NEAR_EDGE);
+        let high = [right, bottom].map(|side| side >= 1.0 - NEAR_EDGE);
+        let touched = low.into_iter().chain(high).filter(|it| *it).count();
+        // Человек крупным планом тоже доходит до низа и до обоих боков, а до верха вместе с ними — только фон.
+        let surrounds = low[1] && touched >= 3;
+        let is_huge = area > f64::from(self.background_from.clamp(5, 100)) / 100.0;
+        self.skips_background && (is_huge || surrounds)
+    }
+
+    /// Просвет до титра в долях его высоты.
+    pub fn gap(&self) -> f32 {
+        f32::from(self.title_gap.min(200)) / 100.0
+    }
+
+    /// Во сколько раз клип больше лица, которое закрывает.
+    pub fn cover(&self) -> f32 {
+        f32::from(self.face_cover.max(50)) / 100.0
+    }
+
+    /// Во сколько раз уменьшить картинку, брошенную мимо цели.
+    pub fn dropped_size(&self) -> f32 {
+        f32::from(self.dropped_picture.clamp(5, 100)) / 100.0
+    }
+
     /// `None` — нейросеть выключена.
     pub fn pace(&self) -> Option<LookPace> {
         match self.network {
@@ -53,6 +114,15 @@ impl Default for TrackingSettings {
             every_frames: 5,
             model: None,
             surfaces: None,
+            title_on_face: DropPlace::Above,
+            title_on_object: DropPlace::Dropped,
+            prefers_surfaces: false,
+            face_confidence: 70,
+            skips_background: true,
+            background_from: 60,
+            dropped_picture: 35,
+            title_gap: 25,
+            face_cover: 135,
         }
     }
 }
@@ -82,12 +152,50 @@ mod tests {
     }
 
     #[test]
+    fn walls_are_background_and_people_are_not() {
+        let settings = TrackingSettings::default();
+        // Стена слева от человека: сверху донизу и до левого края, но это лишь треть картинки.
+        assert!(settings.is_background(0.33, [0.004, 0.004, 0.5, 0.996]));
+        assert!(settings.is_background(0.7, [0.1, 0.1, 0.9, 0.9]));
+        let close_up = [0.0, 0.2, 1.0, 1.0];
+        assert!(!settings.is_background(0.5, close_up));
+        assert!(
+            !settings.is_background(0.2, [0.0, 0.0, 0.3, 0.8]),
+            "вещь в углу"
+        );
+        let everything = TrackingSettings {
+            skips_background: false,
+            ..settings
+        };
+        assert!(!everything.is_background(0.9, [0.0, 0.0, 1.0, 1.0]));
+    }
+
+    #[test]
+    fn silly_numbers_are_limited() {
+        let text =
+            "face_confidence = 0\nbackground_from = 0\ndropped_picture = 250\nface_cover = 0";
+        let settings: TrackingSettings = toml::from_str(text).unwrap();
+        assert!(settings.least_sure_face() >= 0.3);
+        let small = [0.4, 0.4, 0.5, 0.5];
+        assert!(
+            !settings.is_background(0.01, small),
+            "мелочь остаётся предметом"
+        );
+        assert!((settings.dropped_size() - 1.0).abs() < 1e-6);
+        assert!(settings.cover() >= 0.5);
+    }
+
+    #[test]
     fn settings_survive_the_file() {
         let settings = TrackingSettings {
             network: NetworkUse::WhenInDoubt,
             every_frames: 9,
             model: Some("edgetam".into()),
             surfaces: Some("moge-2-vits-normal".into()),
+            title_on_face: DropPlace::Below,
+            prefers_surfaces: true,
+            face_confidence: 80,
+            ..TrackingSettings::default()
         };
         let text = toml::to_string(&settings).unwrap();
         assert_eq!(toml::from_str::<TrackingSettings>(&text).unwrap(), settings);

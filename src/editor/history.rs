@@ -100,6 +100,17 @@ impl History {
         }
     }
 
+    /// Последняя запись теперь кончается этим состоянием, а описание у неё прежнее. `false` — дописывать нечего: правок
+    /// ещё не было или часть их отменена.
+    pub(super) fn amend(&mut self, document: &Project) -> bool {
+        let is_last = self.cursor + 1 == self.entries.len();
+        let can_amend = self.cursor > 0 && is_last;
+        if can_amend {
+            self.entries[self.cursor].document = document.clone();
+        }
+        can_amend
+    }
+
     // Записываем состояние после изменения документа.
     // Новое изменение после Undo стирает повторяемую ветку: история снова становится линейной.
     pub fn record(&mut self, document: &Project, change: DocumentChange) {

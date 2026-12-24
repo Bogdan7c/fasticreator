@@ -69,7 +69,8 @@ pub(crate) fn letters_on_frame(
     (set, origin)
 }
 
-/// Где стоят буквы титра, пока его ручки не тронуты. `None` — букв нет.
+/// Где стоят буквы титра, пока его ручки не тронуты: от середины кадра, как считает [`LaidArea`].
+/// `None` — букв нет.
 pub(crate) fn letters_area(clip: &Clip, at: Time, frame: FrameSize) -> Option<LaidArea> {
     let ClipContent::Text { text } = clip.content() else {
         return None;
@@ -79,7 +80,9 @@ pub(crate) fn letters_area(clip: &Clip, at: Time, frame: FrameSize) -> Option<La
     let (set, [left, top]) = letters_on_frame(text, presentation, &style, frame);
     let bounds = set.bounds()?;
     let middle = |from: f32, to: f32| (from + to) / 2.0;
-    let origin = MaskVector::new(left as f32, top as f32);
+    // Полосу набора движок ставит от угла кадра.
+    let half = MaskVector::new(frame.width() as f32, frame.height() as f32).times(0.5);
+    let origin = MaskVector::new(left as f32, top as f32).minus(half);
     let center = MaskVector::new(
         middle(bounds.left, bounds.right),
         middle(bounds.top, bounds.bottom),

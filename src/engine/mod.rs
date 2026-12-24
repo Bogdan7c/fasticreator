@@ -10,6 +10,7 @@ pub(crate) mod cutouts;
 pub(crate) mod detail_pace;
 pub(crate) mod effect_permits;
 mod effects;
+pub(crate) mod face_finding;
 #[cfg(test)]
 pub(crate) mod fake;
 pub(crate) mod file_paces;

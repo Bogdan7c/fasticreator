@@ -10,6 +10,7 @@ mod transport;
 mod transport_fit;
 mod voice;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
+mod aim_canvas;
 mod canvas;
 /// Правка цвета рукой на кадре.
 mod color_canvas;

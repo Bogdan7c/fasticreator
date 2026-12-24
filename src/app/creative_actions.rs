@@ -48,7 +48,7 @@ impl EditorApp {
         self.create_text(CreativeEntry::TitleStyle(style), self.edit_point());
     }
 
-    fn create_text(&mut self, entry: CreativeEntry, at: Time) {
+    pub(super) fn create_text(&mut self, entry: CreativeEntry, at: Time) {
         let start = at.max(Time::ZERO);
         let end = start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks());
         let range = TimeRange::assume(start, Time::from_ticks(end));

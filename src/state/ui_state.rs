@@ -2,6 +2,7 @@
 //! Тонкий агрегат: подбор клипа, имя проекта, уведомления и ссылки на зоны.
 
 // Импортируем подсостояния зон окна.
+use super::aim::AimTool;
 use super::effect_note::{EffectNote, EffectSubject};
 use super::effect_source::EffectSource;
 use super::enhance::EnhanceView;
@@ -94,6 +95,8 @@ pub struct UiState {
     pub steady: SteadyView,
     /// Что с краями выделенного клипа.
     pub steady_edges: PreparedView,
+    /// Плитка над картинкой и то, во что ею целятся.
+    pub aim: AimTool,
     /// Раздел «Enhance» выделенного клипа.
     pub enhance: EnhanceView,
     /// Плавные кадры выделенного клипа.

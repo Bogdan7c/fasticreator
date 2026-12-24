@@ -2,7 +2,7 @@
 use super::{
     SettingsAction, SettingsView,
     models::model_choice,
-    rows::{hint, row, wide},
+    rows::{hint, number, row, switch, wide},
 };
 use crate::{
     config::AppConfig,
@@ -14,9 +14,16 @@ use crate::{
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
         segmented::segmented,
     },
-    workspace::{NetworkUse, TrackingSettings},
+    workspace::{DropPlace, NetworkUse, TrackingSettings},
 };
 use egui::Ui;
+
+const PLACES: [(DropPlace, &str); 3] = [
+    (DropPlace::Dropped, "Where dropped"),
+    (DropPlace::Above, "Above"),
+    (DropPlace::Below, "Below"),
+];
+const PLACE_WIDTH: f32 = 300.0;
 
 /// Реже одного раза в секунду сеть уже ничего не спасает.
 const MOST_FRAMES: f64 = 30.0;
@@ -62,10 +69,50 @@ pub(super) fn show(
     for (label, known, chosen) in models {
         model_choice(ui, config, label, known, chosen);
     }
+    network(ui, config, view.network, actions);
+    dropping(ui, config, &mut wanted);
     if wanted != *current {
         actions.push(SettingsAction::SetTracking(wanted));
     }
-    network(ui, config, view.network, actions);
+}
+
+/// Бросок титров и клипов на картинку.
+fn dropping(ui: &mut Ui, config: &AppConfig, wanted: &mut TrackingSettings) {
+    row(ui, config, "Title on a face", |knob| {
+        wide(knob, PLACE_WIDTH, |knob| {
+            segmented(knob, &PLACES, &mut wanted.title_on_face, config);
+        });
+    });
+    row(ui, config, "Title on an object", |knob| {
+        wide(knob, PLACE_WIDTH, |knob| {
+            segmented(knob, &PLACES, &mut wanted.title_on_object, config);
+        });
+    });
+    row(ui, config, "Dropping picks", |knob| {
+        wide(knob, PLACE_WIDTH, |knob| {
+            let choices = [(false, "Objects"), (true, "Surfaces")];
+            segmented(knob, &choices, &mut wanted.prefers_surfaces, config);
+        });
+    });
+    hint(
+        ui,
+        config,
+        "Drag a title or a clip from the library onto the picture. Hold Shift to pick the other kind, Alt to just place it.",
+    );
+    if switch(ui, config, "Skip background", wanted.skips_background) {
+        wanted.skips_background = !wanted.skips_background;
+    }
+    hint(ui, config, "Walls and sky do not light up while you drag.");
+    row(ui, config, "Face confidence", |knob| {
+        let mut percent = u32::from(wanted.face_confidence);
+        number(knob, config, "Face confidence", "%", 30..=99, &mut percent);
+        wanted.face_confidence = percent.min(99) as u8;
+    });
+    hint(
+        ui,
+        config,
+        "Lower finds more faces and more false ones. Faces: YuNet by Shiqi Yu, MIT.",
+    );
 }
 
 const fn explained(network: NetworkUse) -> &'static str {

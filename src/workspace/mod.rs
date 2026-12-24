@@ -55,7 +55,7 @@ pub use originals::OriginalsSettings;
 pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize, ProxyWish};
 pub use smooth::SmoothSettings;
 pub use storage::{KeepFor, StorageSettings};
-pub use tracking::{NetworkUse, TrackingSettings};
+pub use tracking::{DropPlace, NetworkUse, TrackingSettings};
 
 pub use store::{LoadOutcome, WorkspaceError, WorkspaceStore};
 

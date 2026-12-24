@@ -105,6 +105,7 @@ mod speech_gaps;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
+mod aim_desk;
 mod color_hand;
 mod color_probe;
 mod cutout_work;
@@ -168,6 +169,8 @@ pub struct EditorApp {
     tracking_network: tracking_network::TrackingNetwork,
     objects: object_desk::ObjectDesk,
     surfaces: surface_desk::SurfaceDesk,
+    /// Броски на картинку.
+    aim: aim_desk::AimDesk,
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
@@ -177,6 +180,8 @@ pub struct EditorApp {
     fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
     #[cfg(test)]
     fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
+    #[cfg(test)]
+    fake_faces: crate::engine::face_finding::fake::FakeFaceFinding,
     #[cfg(test)]
     fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
@@ -404,6 +409,7 @@ impl EditorApp {
                 workspace.settings().object_masks.model.as_deref(),
             ),
             surfaces: surface_desk::SurfaceDesk::new(services.surfaces),
+            aim: aim_desk::AimDesk::new(services.faces),
             transcript: transcript::TranscriptDesk::new(
                 services.speech,
                 services.speech_models,
@@ -417,6 +423,8 @@ impl EditorApp {
             fake_voices: services.fake_voices,
             #[cfg(test)]
             fake_tracker: services.fake_tracker,
+            #[cfg(test)]
+            fake_faces: services.fake_faces,
             #[cfg(test)]
             fake_surfaces: services.fake_surfaces,
             #[cfg(test)]
@@ -528,6 +536,8 @@ impl EditorApp {
         self.transcript.forget_project();
         self.gaps.forget_project();
         self.tracking.forget_project();
+        self.aim.forget_project();
+        self.state.aim = Default::default();
         self.state.track_tool = Default::default();
         self.balancer.stop();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
@@ -715,6 +725,7 @@ impl EditorApp {
         self.follow_steadiness(ui.ctx());
         self.follow_cache_making(ui.ctx(), frame_time);
         self.follow_tracking_network(ui.ctx());
+        self.follow_aim();
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
         self.follow_tracking(ui.ctx());
@@ -1199,6 +1210,12 @@ impl EditorApp {
                         // Изменение доходит до интерфейса: выделение и подпись.
                         Ok(outcome) => self.follow_change(outcome.change()),
                         // Причина отказа приходит типизированной, а не собирается из догадок.
+                        Err(error) => self.state.notify(notices::command_error_text(&error)),
+                    }
+                }
+                EditorAction::Complete { since, command } => {
+                    match self.controller.complete(since, command) {
+                        Ok(outcome) => self.follow_change(outcome.change()),
                         Err(error) => self.state.notify(notices::command_error_text(&error)),
                     }
                 }

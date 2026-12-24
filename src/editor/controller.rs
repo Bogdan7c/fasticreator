@@ -113,6 +113,30 @@ impl EditorController {
     /// Правка посреди перетаскивания входит в основу, а текущий кадр ложится поверх неё.
     ///
     /// Без этого правку стёр бы следующий кадр, а неподвижная мышь потеряла бы сам перенос.
+    /// Доделывает правку, результат которой пришёл позже неё: титр бросили на лицо, а путь лица нашёлся через несколько
+    /// секунд. Если с ревизии `since` документ никто не трогал, отмена вернёт сразу к началу той правки. Иначе это
+    /// обычная новая правка: чужое вместе с ней не отменяется.
+    pub fn complete(
+        &mut self,
+        since: DocumentRevision,
+        command: EditorCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        if self.revision != since || self.gesture.is_some() {
+            return self.apply(command);
+        }
+        let change = apply_one(&mut self.document, command)?;
+        if change.is_unchanged() {
+            return Ok(CommandOutcome::new(self.revision, change));
+        }
+        self.revision = self.revision.advanced();
+        self.typing = false;
+        if !self.history.amend(&self.document) {
+            self.history.record(&self.document, change.clone());
+        }
+        self.savepoint.refresh(&self.document);
+        Ok(CommandOutcome::new(self.revision, change))
+    }
+
     fn apply_under_preview(
         document: &mut Project,
         gesture: &mut OpenGesture,

@@ -3,7 +3,7 @@
 //! До конца поиска документ ничего не знает: отмена и автосохранение не видят половины пути.
 use super::EditorApp;
 use crate::{
-    editor::{EditorAction, EditorCommand},
+    editor::{DocumentRevision, EditorAction, EditorCommand},
     engine::object_tracking::{ObjectTracking, order_for, path_of},
     model::{
         ids::{ClipId, ObjectId},
@@ -23,6 +23,8 @@ use crate::{
 use egui::{Key, Modifiers};
 use media_engine::tracking::{Recognition, TrackOrder, TrackingProgress};
 
+/// Как зовут предмет, пока его не переименовали.
+pub(super) const OBJECT: &str = "Object";
 const OUT_OF_SIGHT: &str = "Move the playhead over the clip to pick an object.";
 const NO_PICTURE: &str = "There is no video under the box. Draw it on the picture.";
 pub(super) const NO_FILE: &str = "The file of this clip is missing.";
@@ -55,6 +57,9 @@ pub(super) struct NewObject {
     pub(super) name: String,
     /// Углы поверхности на картинке файла, если предмет выбрали щелчком по ней.
     pub(super) surface: Option<Corners>,
+    /// Ревизия броска на картинку, частью которого станет найденное: отменятся они вместе. `None` — предмет ищут сам по
+    /// себе.
+    pub(super) completes: Option<DocumentRevision>,
 }
 
 impl Job {
@@ -270,6 +275,7 @@ impl EditorApp {
         if let Some((subject, drawn)) = self.state.track_tool.take_drawn() {
             self.order_tracking(subject, drawn);
         }
+        self.forget_undone_drops();
         if self.tracking.jobs.is_empty() {
             return;
         }
@@ -301,6 +307,28 @@ impl EditorApp {
         }
     }
 
+    /// Брошенное отменили или убрали: искать для него больше нечего.
+    fn forget_undone_drops(&mut self) {
+        let document = self.controller.document();
+        let open = document.open_sequence();
+        let is_undone = |job: &&Job| match &job.purpose {
+            Purpose::New(object) => {
+                let mut follower = object.subject.follower().into_iter();
+                object.completes.is_some()
+                    && object.sequence == open
+                    && follower.any(|follower| !exists(document, follower))
+            }
+            Purpose::Repair { .. } => false,
+        };
+        let undone = self.tracking.jobs.iter().filter(is_undone);
+        let undone: Vec<u64> = undone.map(|job| job.number).collect();
+        for number in undone {
+            self.tracking.forget(number);
+            let searches = &mut self.state.track_tool.searches;
+            searches.retain(|search| search.number != number);
+        }
+    }
+
     fn order_tracking(&mut self, subject: TrackFor, drawn: DrawnBox) {
         let document = self.controller.document();
         let at = document.shown_time(self.state.player.playhead());
@@ -315,7 +343,7 @@ impl EditorApp {
             self.state.notify(NO_FILE);
             return;
         };
-        let name = self.free_name(document);
+        let name = self.free_name(document, OBJECT);
         let sequence = document.open_sequence();
         let object = NewObject {
             subject,
@@ -324,18 +352,19 @@ impl EditorApp {
             place,
             name,
             surface: None,
+            completes: None,
         };
         self.tracking.start(order, Purpose::New(object));
     }
 
     /// «Object 3»: первое имя, которого нет ни у предметов, ни у идущих поисков.
-    pub(super) fn free_name(&self, document: &Project) -> String {
+    pub(super) fn free_name(&self, document: &Project, kind: &str) -> String {
         let is_taken = |name: &str| {
             let mut objects = document.tracked_objects().iter();
             let mut jobs = self.tracking.jobs.iter();
             objects.any(|object| object.name() == name) || jobs.any(|job| job.name() == name)
         };
-        let mut names = (1..).map(|number: u32| format!("Object {number}"));
+        let mut names = (1..).map(|number: u32| format!("{kind} {number}"));
         // Чисел больше, чем предметов: свободное найдётся.
         names.find(|name| !is_taken(name)).unwrap_or_default()
     }
@@ -403,7 +432,13 @@ impl EditorApp {
             at,
             lay: area,
         };
-        self.edit_tracking(edit);
+        match job.completes {
+            Some(since) => {
+                let command = EditorCommand::EditTracking(edit);
+                self.apply_actions(vec![EditorAction::Complete { since, command }]);
+            }
+            None => self.edit_tracking(edit),
+        }
         if is_lost {
             self.state.notify(FOLLOWER_LEFT);
         }

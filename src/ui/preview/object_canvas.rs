@@ -155,12 +155,15 @@ fn choose_size(ui: &Ui, response: &Response, search: &mut ObjectSearch) {
 }
 
 fn paint_found(brush: &Brush<'_>, search: &ObjectSearch) {
-    let Some(FoundObject {
+    if let Some(object) = search.current() {
+        paint_object(brush, object);
+    }
+}
+
+pub(super) fn paint_object(brush: &Brush<'_>, object: &FoundObject) {
+    let FoundObject {
         outline, filling, ..
-    }) = search.current()
-    else {
-        return;
-    };
+    } = object;
     let color = brush.config.theme.accent.gamma_multiply(GLOW);
     let mut mesh = Mesh::default();
     for corners in filling {
