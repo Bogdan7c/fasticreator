@@ -6,7 +6,7 @@ use super::{
 use crate::{engine::models::fake::FakeModels, workspace::tracking::NetworkUse};
 use egui_kittest::kittest::{By, Queryable as _};
 use media_engine::tracking::{LookPace, TrackOrder};
-use model_store::StoreError;
+use model_store::{Presence, StoreError};
 use std::num::NonZeroU32;
 
 const MODEL: &str = "edgetam";

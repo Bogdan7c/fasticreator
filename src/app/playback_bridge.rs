@@ -14,6 +14,8 @@ use crate::{
     engine::{
         TimelineBuilder,
         automation::SoundAutomation,
+        cutout_making::CutoutMaking,
+        cutouts::CutoutRecipe,
         effect_permits::EffectPermits,
         plan::PlaybackPlan,
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
@@ -41,11 +43,12 @@ use crate::{
 use effect_catalog::Effect;
 use media_engine::{
     cleaning::CleaningProgress,
+    cutouts::{CutoutProgress, MakingOrder},
     error::EngineError,
     playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
     render::LayerIssue,
     time::MediaTime,
-    timeline::{PixelSize, Timeline},
+    timeline::{Cutout, CutoutNeed, PixelSize, Timeline},
 };
 use media_engine::{
     steady::{EdgePart, SteadyProgress},
@@ -86,6 +89,9 @@ struct Loaded {
     permits: EffectPermits,
     /// Сколько накидок было готово.
     veils: usize,
+    /// Сколько раз прибавлялись вырезанные кадры и чем их вырезали.
+    cutouts: u64,
+    recipe: Arc<CutoutRecipe>,
     /// Какие пути камеры были готовы.
     steady: SteadyPictures,
     plan: Arc<PlaybackPlan>,
@@ -134,6 +140,9 @@ pub(super) struct PlaybackBridge {
     voices: Box<dyn VoiceCleaning>,
     /// Что проходит перед поверхностями и закрывает лежащее на них.
     veils: Box<dyn VeilMaking>,
+    /// Вырезанные предметы, порядок работы над ними и можно ли сейчас вообще работать.
+    cutouts: Box<dyn CutoutMaking>,
+    cutout_order: Option<MakingOrder>,
     /// Пути камеры без тряски.
     steady: Box<dyn SteadyMaking>,
     /// Для какой версии документа и какого ответа о них спрашивали последний раз.
@@ -162,6 +171,7 @@ impl PlaybackBridge {
         device: Box<dyn PlaybackDevice>,
         voices: Box<dyn VoiceCleaning>,
         veils: Box<dyn VeilMaking>,
+        cutouts: Box<dyn CutoutMaking>,
         steady: Box<dyn SteadyMaking>,
         shelves: Shelves,
         trials: EffectTrials,
@@ -177,6 +187,8 @@ impl PlaybackBridge {
             builder: TimelineBuilder::default(),
             voices,
             veils,
+            cutouts,
+            cutout_order: None,
             steady,
             steady_seen: None,
             shelves,
@@ -199,6 +211,7 @@ impl PlaybackBridge {
         // Начатая минута бросается на полпути: закрытие её не ждёт.
         self.voices.want(Vec::new());
         self.veils.want(Vec::new());
+        self.allow_cutouts(None);
         self.steady.want(Vec::new());
         self.arrived = None;
         self.phase = PlaybackPhase::Paused;
@@ -219,6 +232,7 @@ impl PlaybackBridge {
     pub(super) fn forget_ready_work(&mut self) {
         self.voices.want(Vec::new());
         self.veils.want(Vec::new());
+        self.allow_cutouts(None);
         self.steady.want(Vec::new());
         self.shelves.steadied = ReadyPaths::default();
         self.steady_seen = None;
@@ -350,6 +364,8 @@ impl PlaybackBridge {
             && loaded.detail == detail
             // Накидка досчиталась уже после правки: монтаж прежний, а картинка другая.
             && loaded.veils == self.veils.ready_count()
+            && loaded.cutouts == self.cutouts.edition()
+            && loaded.recipe == self.shelves.recipe
             && loaded.steady == *project.steady_pictures()
             && !sound.has_news()
         {
@@ -377,6 +393,8 @@ impl PlaybackBridge {
             offline: offline.clone(),
             permits: self.trials.permits().clone(),
             veils: self.veils.ready_count(),
+            cutouts: self.cutouts.edition(),
+            recipe: self.shelves.recipe.clone(),
             steady: project.steady_pictures().clone(),
             preview: preview.cloned(),
             looks: looks.clone(),
@@ -393,6 +411,8 @@ impl PlaybackBridge {
                     && old.permits == *self.trials.permits()
                     // Готовая накидка меняет картинку того же монтажа.
                     && old.veils == self.veils.ready_count()
+                    && old.cutouts == self.cutouts.edition()
+                    && old.recipe == self.shelves.recipe
                     && old.plan.has_same_playback_as(&plan)
             });
         if same && !sound.has_news() {
@@ -422,6 +442,9 @@ impl PlaybackBridge {
         self.built = Some((timeline.clone(), output));
         self.voices.want(timeline.voices_to_clean(self.position));
         self.veils.want(timeline.veils_to_make());
+        if let Some(order) = self.cutout_order {
+            self.cutouts.want(timeline.cutouts_to_make(), order);
+        }
         let views = looks.into_iter().filter_map(|wanted| {
             let permits = self.trials.permits();
             let (tag, pace) = (wanted.purpose.tag(), wanted.pace());
@@ -621,6 +644,45 @@ impl PlaybackBridge {
     /// Где лежит посчитанное впрок.
     pub(super) fn shelves(&self) -> &Shelves {
         &self.shelves
+    }
+
+    /// Чем вырезать предметы. Другой рецепт — другие маски.
+    pub(super) fn set_cutout_recipe(&mut self, recipe: CutoutRecipe) {
+        if *self.shelves.recipe != recipe {
+            self.shelves.recipe = Arc::new(recipe);
+        }
+    }
+
+    /// В каком порядке вырезать предметы. `None` — не сейчас: плёнки отпускают, потому что писать в них может
+    /// только кто-то один, а экспорт досчитывает своё сам.
+    pub(super) fn allow_cutouts(&mut self, order: Option<MakingOrder>) {
+        if self.cutout_order == order {
+            return;
+        }
+        self.cutout_order = order;
+        let needs = self.built.as_ref().filter(|_| order.is_some());
+        let needs = needs.map_or_else(Vec::new, |(timeline, _)| timeline.cutouts_to_make());
+        self.cutouts.want(needs, order.unwrap_or_default());
+    }
+
+    /// Уступает видеокарту просмотру.
+    pub(super) fn hold_cutouts(&mut self, is_held: bool) {
+        self.cutouts.hold(is_held);
+    }
+
+    pub(super) fn retry_cutout(&mut self, cutout: &Cutout) {
+        self.cutouts.retry(cutout);
+    }
+
+    /// Как идёт работа над маской. `None` — о ней не просили.
+    pub(super) fn cutout_progress(&self, cutout: &Cutout) -> Option<CutoutProgress> {
+        self.cutouts.progress(cutout)
+    }
+
+    /// Вырезанные предметы монтажа, который сейчас открыт.
+    pub(super) fn cutouts_in_use(&self) -> Vec<CutoutNeed> {
+        let built = self.built.as_ref();
+        built.map_or_else(Vec::new, |(timeline, _)| timeline.cutouts_to_make())
     }
 
     /// Готовы ли накидки клипа. `None`: клип о них не просил.

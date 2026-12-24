@@ -16,8 +16,10 @@ use crate::{
     engine::{
         cache_care::CacheCare,
         cache_folder::cache_home,
+        cutout_making::{CutoutMaking, GpuCutoutMaking},
         frame_costs::FrameCosts,
         models::{ModelLibrary, StoredModels},
+        object_finding::{GpuObjectFinding, ObjectFinding},
         object_tracking::{GpuObjectTracking, ObjectTracking},
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
@@ -49,6 +51,8 @@ pub(super) struct EngineServices {
     pub(super) microphone: Box<dyn VoiceInput>,
     pub(super) voices: Box<dyn VoiceCleaning>,
     pub(super) veils: Box<dyn VeilMaking>,
+    pub(super) cutouts: Box<dyn CutoutMaking>,
+    pub(super) objects: Box<dyn ObjectFinding>,
     pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
     pub(super) cache_care: CacheCare,
@@ -65,6 +69,7 @@ pub(super) struct EngineServices {
     pub(super) speech: Box<dyn SpeechListening>,
     pub(super) speech_models: Box<dyn ModelLibrary>,
     pub(super) tracking_models: Box<dyn ModelLibrary>,
+    pub(super) cutout_models: Box<dyn ModelLibrary>,
     #[cfg(test)]
     pub(super) fake_playback: Option<crate::engine::fake::FakePlayback>,
     #[cfg(test)]
@@ -79,6 +84,10 @@ pub(super) struct EngineServices {
     pub(super) fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
     pub(super) fake_veils: crate::engine::veil_making::fake::FakeVeilMaking,
+    #[cfg(test)]
+    pub(super) fake_cutouts: crate::engine::cutout_making::fake::FakeCutoutMaking,
+    #[cfg(test)]
+    pub(super) fake_objects: crate::engine::object_finding::fake::FakeObjectFinding,
     #[cfg(test)]
     pub(super) fake_steady: crate::engine::steady_making::fake::FakeSteadyMaking,
     #[cfg(test)]
@@ -131,6 +140,12 @@ impl EngineServices {
         let steady = GpuSteadyMaking::new(gpu.gpu.clone(), shelf, move || wake())
             .context("Не удалось запустить стабилизацию")?;
         let wake = gpu.wake.clone();
+        let cutouts = GpuCutoutMaking::new(gpu.gpu.clone(), neural.clone(), move || wake())
+            .context("Не удалось запустить вырезание предметов")?;
+        let wake = gpu.wake.clone();
+        let objects = GpuObjectFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
+            .context("Не удалось запустить поиск предметов под мышью")?;
+        let wake = gpu.wake.clone();
         let surfaces = GpuSurfaceFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск поверхностей")?;
         let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural)
@@ -170,6 +185,8 @@ impl EngineServices {
             microphone: Box::new(microphone),
             voices: Box::new(voices),
             veils: Box::new(veils),
+            cutouts: Box::new(cutouts),
+            objects: Box::new(objects),
             steady: Box::new(steady),
             shelves: Shelves::of_system(),
             cache_maker,
@@ -186,6 +203,7 @@ impl EngineServices {
             samples,
             speech: Box::new(speech),
             speech_models: Box::new(models.clone()),
+            cutout_models: Box::new(models.clone()),
             tracking_models: Box::new(models),
             #[cfg(test)]
             fake_playback: None,
@@ -201,6 +219,10 @@ impl EngineServices {
             fake_surfaces: Default::default(),
             #[cfg(test)]
             fake_veils: Default::default(),
+            #[cfg(test)]
+            fake_cutouts: Default::default(),
+            #[cfg(test)]
+            fake_objects: Default::default(),
             #[cfg(test)]
             fake_steady: Default::default(),
             #[cfg(test)]
@@ -224,6 +246,8 @@ impl EngineServices {
         let tracker = crate::engine::object_tracking::fake::FakeObjectTracking::default();
         let surfaces = crate::engine::surface_finding::fake::FakeSurfaceFinding::default();
         let veils = crate::engine::veil_making::fake::FakeVeilMaking::default();
+        let cutouts = crate::engine::cutout_making::fake::FakeCutoutMaking::default();
+        let objects = crate::engine::object_finding::fake::FakeObjectFinding::default();
         let steady = crate::engine::steady_making::fake::FakeSteadyMaking::default();
         let speech = crate::engine::speech::fake::FakeSpeech::default();
         // Пока тест не решил иначе, любой эффект исправен.
@@ -247,6 +271,8 @@ impl EngineServices {
             microphone: Box::new(microphone.clone()),
             voices: Box::new(voices.clone()),
             veils: Box::new(veils.clone()),
+            cutouts: Box::new(cutouts.clone()),
+            objects: Box::new(objects.clone()),
             steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
             cache_maker: Box::new(cache_maker.clone()),
@@ -275,6 +301,7 @@ impl EngineServices {
             speech: Box::new(speech.clone()),
             speech_models: Box::new(models.clone()),
             tracking_models: Box::new(models.clone()),
+            cutout_models: Box::new(models.clone()),
             fake_playback: Some(playback),
             fake_exports: exports,
             fake_microphone: microphone,
@@ -282,6 +309,8 @@ impl EngineServices {
             fake_tracker: tracker,
             fake_surfaces: surfaces,
             fake_veils: veils,
+            fake_cutouts: cutouts,
+            fake_objects: objects,
             fake_steady: steady,
             fake_judge: judge,
             fake_speech: speech,

@@ -1,4 +1,5 @@
 //! Задание помощнику.
+use crate::engine::cutouts::CutoutRecipe;
 use crate::{
     model::{
         ids::CompoundId,
@@ -15,7 +16,7 @@ use media_engine::{
     timeline::PixelSize,
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -23,7 +24,11 @@ pub(crate) enum CacheTask {
     /// Края кадров одного куска файла.
     Edges(EdgesTask),
     /// Замеры и накидки для всего монтажа. `project` — он сам в формате файла проекта.
-    Montage { project: String },
+    Montage {
+        project: String,
+        /// Чем вырезать предметы.
+        recipe: CutoutRecipe,
+    },
     /// Готовые кадры одного куска монтажа.
     Frames(FramesTask),
     /// Сколько стоят кадры этих кусков, если рисовать их вживую.
@@ -53,6 +58,8 @@ pub(crate) struct OpenMontage {
     project: String,
     /// Составной клип, внутри которого стоит окно. `None` — главный монтаж.
     inside: Option<u64>,
+    /// Чем вырезать предметы: с другим рецептом нашлись бы не те маски.
+    recipe: CutoutRecipe,
 }
 
 /// На какую полку класть кадры.
@@ -96,7 +103,7 @@ pub(crate) struct ProxiesInUse {
 
 impl OpenMontage {
     /// Снимок открытого проекта.
-    pub(crate) fn of(project: &Project) -> Result<Self, String> {
+    pub(crate) fn of(project: &Project, recipe: &CutoutRecipe) -> Result<Self, String> {
         let text = project_file::encode(project)
             .map_err(|error| format!("The project cannot be handed over: {error:?}"))?;
         Ok(Self {
@@ -105,7 +112,12 @@ impl OpenMontage {
                 SequenceId::Root => None,
                 SequenceId::Compound(compound) => Some(compound.value()),
             },
+            recipe: recipe.clone(),
         })
+    }
+
+    pub(super) fn recipe(&self) -> Arc<CutoutRecipe> {
+        Arc::new(self.recipe.clone())
     }
 
     pub(super) fn project(&self) -> Result<Project, String> {

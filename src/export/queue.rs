@@ -2,6 +2,7 @@
 //!
 //! Одновременно работает одна задача: видеоблок у видеокарты один.
 use super::request::{ExportRequest, ExportValidationError};
+use crate::engine::cutouts::CutoutRecipe;
 use crate::model::project::Project;
 use media_engine::films::FilmStyle;
 
@@ -34,6 +35,8 @@ pub(crate) struct ExportSnapshot {
     request: ExportRequest,
     /// Чем писать кадры, которых монтажу не хватает впрок.
     prepared: FilmStyle,
+    /// Чем вырезать предметы.
+    recipe: CutoutRecipe,
 }
 
 impl ExportSnapshot {
@@ -47,6 +50,10 @@ impl ExportSnapshot {
 
     pub(crate) const fn prepared(&self) -> FilmStyle {
         self.prepared
+    }
+
+    pub(crate) const fn recipe(&self) -> &CutoutRecipe {
+        &self.recipe
     }
 }
 
@@ -123,6 +130,7 @@ impl ExportQueue {
         request: ExportRequest,
         project: &Project,
         prepared: FilmStyle,
+        recipe: CutoutRecipe,
     ) -> Result<ExportJobId, ExportValidationError> {
         request.validate(project)?;
         request.check_destination(project)?;
@@ -135,6 +143,7 @@ impl ExportQueue {
                 project: project.clone(),
                 request,
                 prepared,
+                recipe,
             },
             phase: ExportPhase::Queued,
         });
@@ -311,10 +320,20 @@ mod tests {
         let mut second = first.clone();
         second.add_marker(crate::model::time::Time::ZERO).unwrap();
         queue
-            .submit(request(&first, "/tmp/a.mp4"), &first, FilmStyle::default())
+            .submit(
+                request(&first, "/tmp/a.mp4"),
+                &first,
+                FilmStyle::default(),
+                CutoutRecipe::default(),
+            )
             .unwrap();
         queue
-            .submit(request(&first, "/tmp/b.mp4"), &second, FilmStyle::default())
+            .submit(
+                request(&first, "/tmp/b.mp4"),
+                &second,
+                FilmStyle::default(),
+                CutoutRecipe::default(),
+            )
             .unwrap();
         assert_eq!(queue.poll(), []);
         assert_eq!(runner.0.borrow().started.len(), 1, "второй ждёт первого");
@@ -344,6 +363,7 @@ mod tests {
                 request(&project, "/tmp/a.mp4"),
                 &project,
                 FilmStyle::default(),
+                CutoutRecipe::default(),
             )
             .unwrap();
         let waiting = queue
@@ -351,6 +371,7 @@ mod tests {
                 request(&project, "/tmp/b.mp4"),
                 &project,
                 FilmStyle::default(),
+                CutoutRecipe::default(),
             )
             .unwrap();
         queue.poll();
@@ -385,6 +406,7 @@ mod tests {
                 request(&project, "/tmp/a.mp4"),
                 &project,
                 FilmStyle::default(),
+                CutoutRecipe::default(),
             )
         };
         let first = submit().unwrap();
@@ -395,6 +417,7 @@ mod tests {
                 request(&project, "/tmp/a.mp4"),
                 &project,
                 FilmStyle::default(),
+                CutoutRecipe::default(),
             )
             .unwrap();
         let refused = queue.retry(first);
@@ -409,7 +432,12 @@ mod tests {
         runner.0.borrow_mut().refusal = Some("no memory".into());
         for name in ["/tmp/a.mp4", "/tmp/b.mp4"] {
             queue
-                .submit(request(&project, name), &project, FilmStyle::default())
+                .submit(
+                    request(&project, name),
+                    &project,
+                    FilmStyle::default(),
+                    CutoutRecipe::default(),
+                )
                 .unwrap();
         }
         let (file, reason) = ("a.mp4".to_owned(), "no memory".to_owned());

@@ -26,7 +26,7 @@ fn submit(queue: &mut ExportQueue, output: &Path) {
     let project = demo();
     let request = request(&project, output.to_str().unwrap());
     queue
-        .submit(request, &project, FilmStyle::default())
+        .submit(request, &project, FilmStyle::default(), Default::default())
         .unwrap();
 }
 

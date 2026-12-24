@@ -1,0 +1,112 @@
+//! Как вырезать предметы: раздел `[object_masks]` файла настроек.
+use media_engine::cutouts::MakingOrder;
+use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ObjectMaskSettings {
+    /// Считать маску на весь клип сразу после щелчка. Без этого ждёт кнопки «Cut out».
+    pub start_at_once: bool,
+    /// Что считать сначала.
+    pub order: CutoutOrder,
+    /// Короткая сторона кадра, в котором смотрят на край: 1080 — это 1080p. Крупнее исходника он не бывает.
+    pub edge_size: u32,
+    /// Насколько широкую полосу вдоль края разбирает сеть, в процентах короткой стороны кадра. Без ручки в окне:
+    /// шире — больше волосков и дольше счёт.
+    pub soft_band: f32,
+    pub hair_band: f32,
+    /// Чёткость режима Hard в процентах. Без ручки в окне.
+    pub hardness: f32,
+    /// Имя сети, которая рисует край. Без ключа — первая из каталога.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// Что считать сначала.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CutoutOrder {
+    /// Каждый кадр выходит сразу готовым.
+    Finished,
+    /// Быстрая грубая форма на весь клип, потом край.
+    ShapeFirst,
+}
+
+impl CutoutOrder {
+    pub const fn making(self) -> MakingOrder {
+        match self {
+            Self::Finished => MakingOrder::Whole,
+            Self::ShapeFirst => MakingOrder::RoughFirst,
+        }
+    }
+}
+
+impl ObjectMaskSettings {
+    /// Меньше — край рассыпается, больше — не бывает у камер.
+    pub const EDGE_SIZES: RangeInclusive<u32> = 360..=4320;
+    const BANDS: RangeInclusive<f32> = 0.5..=20.0;
+
+    pub fn edge_size(&self) -> u32 {
+        self.edge_size
+            .clamp(*Self::EDGE_SIZES.start(), *Self::EDGE_SIZES.end())
+    }
+
+    /// Ширина полосы у обычного края и у волос, в долях короткой стороны кадра.
+    pub fn bands(&self) -> [f32; 2] {
+        let usual = Self::default();
+        [
+            (self.soft_band, usual.soft_band),
+            (self.hair_band, usual.hair_band),
+        ]
+        .map(|(band, usual)| {
+            // Нечисло из файла — это опечатка, а не край диапазона.
+            let band = if band.is_finite() { band } else { usual };
+            band.clamp(*Self::BANDS.start(), *Self::BANDS.end()) / 100.0
+        })
+    }
+
+    /// От нуля до единицы.
+    pub fn hardness(&self) -> f32 {
+        if self.hardness.is_finite() {
+            self.hardness.clamp(0.0, 100.0) / 100.0
+        } else {
+            Self::default().hardness / 100.0
+        }
+    }
+}
+
+impl Default for ObjectMaskSettings {
+    fn default() -> Self {
+        Self {
+            start_at_once: true,
+            order: CutoutOrder::Finished,
+            edge_size: 1080,
+            soft_band: 3.0,
+            hair_band: 6.0,
+            hardness: 85.0,
+            model: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_file_is_read_and_silly_numbers_are_corrected() {
+        let read = |text: &str| toml::from_str::<ObjectMaskSettings>(text).unwrap();
+        assert_eq!(read(""), ObjectMaskSettings::default());
+        assert_eq!((read("").edge_size(), read("").start_at_once), (1080, true));
+        assert_eq!(read("").order.making(), MakingOrder::Whole);
+        let odd = read("edge_size = 5\nsoft_band = nan\nhair_band = 900\nhardness = -4");
+        assert_eq!(odd.edge_size(), 360);
+        assert_eq!(odd.bands(), [0.03, 0.2]);
+        assert_eq!(odd.hardness(), 0.0);
+        let own = read("order = \"shape-first\"\nstart_at_once = false\nmodel = \"x\"");
+        assert_eq!(own.order.making(), MakingOrder::RoughFirst);
+        assert_eq!(read(&toml::to_string(&own).unwrap()), own);
+        assert!(toml::from_str::<ObjectMaskSettings>("edge = 3").is_err());
+    }
+}

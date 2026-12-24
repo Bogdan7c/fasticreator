@@ -26,6 +26,7 @@ pub mod proxies;
 pub mod storage;
 pub mod store;
 // Как искать предметы.
+pub mod object_masks;
 pub mod tracking;
 
 // Подмодуль тестов рабочего пространства: собирается только для cargo test.
@@ -44,6 +45,7 @@ pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 pub use settings::{PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
+pub use object_masks::{CutoutOrder, ObjectMaskSettings};
 pub use originals::OriginalsSettings;
 pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize, ProxyWish};
 pub use storage::{KeepFor, StorageSettings};
@@ -280,6 +282,10 @@ impl Workspace {
     }
 
     /// Как искать предметы. Запись ждёт, пока поле перестанут тянуть.
+    pub fn set_object_masks(&mut self, settings: ObjectMaskSettings) {
+        self.settings.object_masks = settings;
+    }
+
     pub fn set_tracking(&mut self, tracking: TrackingSettings) {
         self.settings.tracking = tracking;
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
@@ -450,6 +456,7 @@ impl Workspace {
             keep_music: self.settings.keep_music,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
+            object_masks: std::mem::take(&mut self.settings.object_masks),
             storage: std::mem::take(&mut self.settings.storage),
             render_cache: self.settings.render_cache,
             originals: self.settings.originals,

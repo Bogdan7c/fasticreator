@@ -43,6 +43,8 @@ pub struct Catalogue {
     pub tracking: Vec<Model>,
     /// Поверхности кадра. Первая предлагается сразу.
     pub surfaces: Vec<Model>,
+    /// Мягкий край вырезанного предмета. Первая предлагается сразу.
+    pub matting: Vec<Model>,
 }
 
 impl Catalogue {
@@ -62,7 +64,10 @@ mod tests {
         let catalogue = Catalogue::built_in().unwrap();
         let models = || {
             let lists = catalogue.speech.iter().chain(&catalogue.tracking);
-            lists.chain(&catalogue.surfaces).chain([&catalogue.words])
+            lists
+                .chain(&catalogue.surfaces)
+                .chain(&catalogue.matting)
+                .chain([&catalogue.words])
         };
         let ids: HashSet<_> = models().map(|model| &model.id).collect();
         assert_eq!(ids.len(), models().count(), "у каждой своя папка");

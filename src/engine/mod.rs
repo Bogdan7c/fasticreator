@@ -5,6 +5,7 @@
 pub(crate) mod automation;
 pub(crate) mod cache_care;
 pub(crate) mod cache_folder;
+pub(crate) mod cutout_making;
 pub(crate) mod cutouts;
 pub(crate) mod effect_permits;
 mod effects;
@@ -16,6 +17,7 @@ pub(crate) mod frame_costs;
 mod frame_look;
 mod masks;
 pub(crate) mod models;
+pub(crate) mod object_finding;
 pub(crate) mod object_tracking;
 pub(crate) mod plan;
 pub(crate) mod playback;

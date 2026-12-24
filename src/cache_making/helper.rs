@@ -1,13 +1,14 @@
 //! Процесс-помощник: выполняет одно задание. Пока просят подождать, видеокарту не трогает.
 use super::{
     frames,
-    needs::veils_to_make,
+    needs::masks_to_make,
     process::Word,
     task::{CacheTask, EdgesTask},
 };
 use crate::{
     engine::{
         cache_folder::{cache_folder, cache_home},
+        cutouts::CutoutRecipe,
         file_paces::{FileNote, FilePaces},
         format_trials::{FormatTrials, Verdict},
         recipe_check,
@@ -20,7 +21,7 @@ use crate::{
     ui::notices::engine_error_text,
 };
 use media_engine::{
-    Gpu, Validation,
+    Gpu, Neural, Validation, cutouts,
     error::EngineError,
     films::{FilmFormat, FilmRecipe, FilmStyle, try_format, try_recipe},
     proxies::{file_pace, make_proxy},
@@ -29,6 +30,7 @@ use media_engine::{
     veils::make_now,
 };
 use std::{
+    cell::RefCell,
     io::{BufRead, BufReader, Write},
     path::Path,
     process::ExitCode,
@@ -42,6 +44,8 @@ use std::{
 const PROGRESS_STEP: f32 = 0.005;
 /// Какую часть подготовки занимают замеры движения; остальное — накидки.
 const MOTION_SHARE: f32 = 0.6;
+/// То же, когда ещё и вырезают предметы; столько же занимают накидки.
+const MOTION_SHARE_BESIDE_CUTOUTS: f32 = 0.1;
 
 /// Выполняет одно задание из stdin. Итог уходит последней строкой stdout.
 pub(crate) fn run() -> ExitCode {
@@ -168,10 +172,10 @@ fn perform(task: &CacheTask, orders: &Orders) -> Result<(), Failure> {
             let cancel = &orders.is_cancelled;
             make_proxy(&gpu, &shelf, part, recipe, cancel, &mut report).map_err(recipe_failure)
         }
-        CacheTask::Montage { project } => {
+        CacheTask::Montage { project, recipe } => {
             let project = project_file::decode(project.as_bytes())
                 .map_err(|error| format!("The project cannot be read: {error:?}"))?;
-            prepare(&gpu, project, orders, &mut report)
+            prepare(&gpu, project, recipe, orders, &mut report)
         }
     }
 }
@@ -236,6 +240,7 @@ fn weigh_file(gpu: &Gpu, source: &Path, from: MediaTime, orders: &Orders) -> Res
 fn prepare(
     gpu: &Gpu,
     mut project: Project,
+    recipe: &CutoutRecipe,
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
@@ -249,10 +254,35 @@ fn prepare(
     let ready = ready.filter_map(|(order, path)| Some((order, path?)));
     let ready: ReadyPaths = ready.collect();
     project.show_steady_pictures(ready.pictures());
-    let veils = veils_to_make(&project, ready)?;
-    Ok(make_now(gpu, &veils, cancel, &mut |done| {
-        report(MOTION_SHARE + (1.0 - MOTION_SHARE) * done);
-    })?)
+    let needs = masks_to_make(&project, ready, recipe)?;
+    // Вырезать предмет дольше всего остального вместе взятого.
+    let motion = if needs.cutouts.is_empty() {
+        MOTION_SHARE
+    } else {
+        MOTION_SHARE_BESIDE_CUTOUTS
+    };
+    let share = if needs.cutouts.is_empty() {
+        1.0 - motion
+    } else {
+        motion
+    };
+    make_now(gpu, &needs.veils, cancel, &mut |done| {
+        report(motion + share * done);
+    })?;
+    if needs.cutouts.is_empty() {
+        return Ok(());
+    }
+    let neural = Neural::start(gpu.clone(), || {})
+        .map_err(|error| format!("The object cannot be cut out: {error}"))?;
+    let report = RefCell::new(report);
+    let ready = motion + share;
+    Ok(cutouts::make_now(
+        gpu,
+        &neural,
+        &needs.cutouts,
+        cancel,
+        &|done| (report.borrow_mut())(ready + (1.0 - ready) * done),
+    )?)
 }
 
 fn send(message: &HelperMessage) -> Result<(), String> {

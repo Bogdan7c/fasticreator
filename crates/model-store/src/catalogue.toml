@@ -95,3 +95,16 @@ name = "model.pt"
 url = "https://huggingface.co/microsoft/moge-2-vits-normal/resolve/3e105a1bb4e1b8e432f7533703854b9397fd8905/model.pt"
 bytes = 140550416
 sha256 = "79a16621928c2bf0ed04659218c55c01075e950507f40bb3332fb4c873d3e1dc"
+
+# Рисует мягкий край вырезанного предмета: волосы, шерсть. Код MIT, веса Apache-2.0: на результате можно зарабатывать.
+[[matting]]
+id = "vitmatte-small-composition-1k"
+name = "ViTMatte-S"
+about = "Hair and soft edges"
+license = "Apache-2.0, HUST Vision Lab"
+
+[[matting.files]]
+name = "model.safetensors"
+url = "https://huggingface.co/hustvl/vitmatte-small-composition-1k/resolve/6a58ad7646403c1df626fbd746900aec7361ea1d/model.safetensors"
+bytes = 103294572
+sha256 = "bda9289db1bb6762d978b42d1c62ae3f34daf7497171a347a1d09657efd788cb"

@@ -27,7 +27,7 @@ mod worker;
 
 pub(crate) use film::{Cover, OpenFilm};
 pub use making::MakingOrder;
-pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side};
+pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};
 pub use outline::{Loops, outline_of};
 pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder};
 pub use worker::{CutoutMaker, CutoutProgress, make_now, missing};

@@ -20,7 +20,7 @@ mod task;
 pub(crate) use background::fake;
 pub(crate) use background::{CacheEvent, CacheMaker, CacheRun, ProcessMaker};
 pub(crate) use helper::run as run_helper;
-pub(crate) use needs::veils_to_make;
+pub(crate) use needs::lacks_masks;
 pub(crate) use process::{Control, Stop, make};
 pub(crate) use task::{CacheTask, FramesShelf, FramesTask, OpenMontage, ProxiesInUse, WeighTask};
 

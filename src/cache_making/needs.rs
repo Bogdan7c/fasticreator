@@ -1,28 +1,54 @@
 //! Чего монтажу не хватает: этот вопрос задают и экспорт, и помощник, который его готовит.
 use crate::{
     engine::{
-        automation::SoundAutomation, build_timeline, effect_permits::EffectPermits,
-        plan::PlaybackPlan, shelves::Shelves, steady_making::ReadyPaths,
+        automation::SoundAutomation, build_timeline, cutouts::CutoutRecipe,
+        effect_permits::EffectPermits, plan::PlaybackPlan, shelves::Shelves,
+        steady_making::ReadyPaths,
     },
     model::project::Project,
     project_file::unresolved_sources,
 };
-use media_engine::timeline::VeilNeed;
+use media_engine::{
+    cutouts::missing,
+    timeline::{CutoutNeed, VeilNeed},
+};
+use std::sync::Arc;
 
-/// Накидки, которых монтажу ещё не хватает. `steadied` — готовые пути камеры.
-pub(crate) fn veils_to_make(
+/// Маски, которых монтажу ещё не хватает.
+pub(super) struct MaskNeeds {
+    pub(super) veils: Vec<VeilNeed>,
+    pub(super) cutouts: Vec<CutoutNeed>,
+}
+
+/// `steadied` — готовые пути камеры: накидка лежит в выправленном кадре.
+pub(super) fn masks_to_make(
     project: &Project,
     steadied: ReadyPaths,
-) -> Result<Vec<VeilNeed>, String> {
+    recipe: &CutoutRecipe,
+) -> Result<MaskNeeds, String> {
     let plan = PlaybackPlan::snapshot(project)
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     let offline = unresolved_sources(project).into_iter().collect();
     let shelves = Shelves {
         steadied,
+        recipe: Arc::new(recipe.clone()),
         ..Shelves::of_system()
     };
-    // Ни звук, ни проверка эффектов на накидки не влияют.
+    // Ни звук, ни проверка эффектов на накидки не влияют, а маска непроверенного эффекта досчитается зря, но верно.
     let (automation, permits) = (SoundAutomation::default(), EffectPermits::default());
     let timeline = build_timeline(&plan, &offline, &automation, &shelves, &permits);
-    Ok(timeline.veils_to_make())
+    Ok(MaskNeeds {
+        veils: timeline.veils_to_make(),
+        cutouts: missing(timeline.cutouts_to_make()),
+    })
+}
+
+/// Надо ли просить помощника о масках.
+pub(crate) fn lacks_masks(
+    project: &Project,
+    steadied: ReadyPaths,
+    recipe: &CutoutRecipe,
+) -> Result<bool, String> {
+    let needs = masks_to_make(project, steadied, recipe)?;
+    Ok(!needs.veils.is_empty() || !needs.cutouts.is_empty())
 }

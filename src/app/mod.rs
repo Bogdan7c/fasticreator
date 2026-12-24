@@ -108,6 +108,7 @@ mod color_probe;
 /// Маска: клавиши и открытие из инспектора.
 pub(crate) mod lut_file;
 mod mask_actions;
+mod model_pair;
 mod preview;
 mod settings_desk;
 mod steadiness;
@@ -369,6 +370,7 @@ impl EditorApp {
                 services.playback,
                 services.voices,
                 services.veils,
+                services.cutouts,
                 services.steady,
                 services.shelves,
                 services.trials,
@@ -855,7 +857,8 @@ impl EditorApp {
         };
         let render_cache = self.workspace.settings().render_cache;
         let prepared = render_cache.style(self.cache_desk.trials());
-        match self.exports.submit(request, &project, prepared) {
+        let recipe = self.playback.shelves().recipe.as_ref().clone();
+        match self.exports.submit(request, &project, prepared, recipe) {
             Ok(_) => {
                 self.export_ui.accept();
                 self.state.notify("Export started.");

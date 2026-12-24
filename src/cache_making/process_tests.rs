@@ -5,6 +5,7 @@ use std::sync::Arc;
 fn task() -> CacheTask {
     CacheTask::Montage {
         project: "монтаж в две\nстроки".to_owned(),
+        recipe: Default::default(),
     }
 }
 

@@ -8,6 +8,7 @@ use super::{
     frame_desk::{Circumstances, FrameJob, Shown},
     proxy_desk::ProxyJob,
 };
+use crate::engine::cutouts::CutoutRecipe;
 use crate::{
     cache_making::{
         CacheEvent, CacheMaker, CacheRun, CacheTask, FramesShelf, FramesTask, OpenMontage,
@@ -99,7 +100,12 @@ impl Job {
     }
 
     /// Задание помощнику. Кадрам нужен весь монтаж, каким он сейчас открыт.
-    fn task(&self, project: &Project, proxies: Option<ProxiesInUse>) -> Result<CacheTask, String> {
+    fn task(
+        &self,
+        project: &Project,
+        recipe: &CutoutRecipe,
+        proxies: Option<ProxiesInUse>,
+    ) -> Result<CacheTask, String> {
         Ok(match self {
             Self::Trial(format) => CacheTask::Trial { format: *format },
             Self::Check(recipe) => CacheTask::Check {
@@ -115,11 +121,11 @@ impl Job {
                 recipe: recipe.clone(),
             },
             Self::Frames(FrameJob::Render(shelf, order)) => {
-                let montage = OpenMontage::of(project)?;
+                let montage = OpenMontage::of(project, recipe)?;
                 CacheTask::Frames(FramesTask::new(montage, *shelf, order))
             }
             Self::Frames(FrameJob::Weigh { parts, shown }) => CacheTask::Weigh(WeighTask {
-                montage: OpenMontage::of(project)?,
+                montage: OpenMontage::of(project, recipe)?,
                 parts: parts.clone(),
                 width: shown.size.width,
                 height: shown.size.height,
@@ -403,9 +409,10 @@ impl CacheDesk {
         &mut self,
         job: Job,
         project: &Project,
+        recipe: &CutoutRecipe,
         proxies: Option<ProxiesInUse>,
     ) -> Result<(), Job> {
-        match job.task(project, proxies) {
+        match job.task(project, recipe, proxies) {
             Ok(task) => {
                 self.running = Some(Running {
                     run: self.maker.start(task),
@@ -641,7 +648,8 @@ impl EditorApp {
                 scale: self.proxies.shelf().scale(),
                 without: self.workspace.settings().proxies.never.clone(),
             });
-            let refused = self.cache_desk.start(job, project, proxies).err();
+            let recipe = self.playback.shelves().recipe.clone();
+            let refused = self.cache_desk.start(job, project, &recipe, proxies).err();
             if let Some(Job::Frames(FrameJob::Weigh { parts, shown })) = refused {
                 // Цена так и осталась неизвестной: второй раз не спрашиваем.
                 self.frames_ahead.weighed(&parts, shown.seen());

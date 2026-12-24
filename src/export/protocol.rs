@@ -4,6 +4,7 @@
 //! «отмена»: так помощник узнаёт и о кнопке Cancel, и о том, что редактора больше нет.
 use super::queue::ExportSnapshot;
 use super::request::ExportFormat;
+use crate::engine::cutouts::CutoutRecipe;
 use crate::model::project::Project;
 use crate::project_file;
 use media_engine::films::FilmStyle;
@@ -30,6 +31,8 @@ pub(super) struct ExportTask {
     pub(super) audio_bit_rate: Option<u32>,
     /// Чем писать кадры, которых монтажу не хватает впрок.
     pub(super) prepared: FilmStyle,
+    /// Чем вырезать предметы: с другим рецептом нашлись бы не те маски, что в окне.
+    pub(super) recipe: CutoutRecipe,
 }
 
 impl ExportTask {
@@ -52,6 +55,7 @@ impl ExportTask {
             video_bit_rate: request.video_bit_rate(),
             audio_bit_rate: request.audio_bit_rate(),
             prepared: snapshot.prepared(),
+            recipe: snapshot.recipe().clone(),
         })
     }
 

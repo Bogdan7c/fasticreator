@@ -16,7 +16,11 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
+
+/// Чаще обновлять картинку незачем: глаз и так видит, что маска растёт, а каждое обновление стоит окну работы.
+const NEWS_EVERY: Duration = Duration::from_millis(400);
 
 /// Как идёт работа над маской.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +38,10 @@ struct State {
     /// Чем кончилось. Помним, пока маска нужна.
     done: Vec<(CutoutNeed, Result<()>)>,
     current: Option<(CutoutNeed, f32)>,
+    /// Сколько раз готовых кадров прибавилось.
+    edition: u64,
+    /// Когда об этом сказали в последний раз.
+    told: Option<Instant>,
     /// Работа отложена: видеокарта нужна для более важного.
     is_held: bool,
     is_closed: bool,
@@ -138,6 +146,11 @@ impl CutoutMaker {
         self.shared.changed.notify_all();
     }
 
+    /// Растёт, когда готовых кадров прибавилось.
+    pub fn edition(&self) -> u64 {
+        self.shared.lock().edition
+    }
+
     /// `None`: такую маску не просили.
     pub fn progress(&self, cutout: &Cutout) -> Option<CutoutProgress> {
         let state = self.shared.lock();
@@ -205,7 +218,13 @@ fn fulfil(
     on_change: &dyn Fn(),
 ) {
     let report = |share: f32| {
-        shared.lock().current = Some((need.clone(), share));
+        let mut state = shared.lock();
+        state.current = Some((need.clone(), share));
+        if state.told.is_none_or(|told| told.elapsed() >= NEWS_EVERY) {
+            state.told = Some(Instant::now());
+            state.edition += 1;
+        }
+        drop(state);
         on_change();
     };
     let watch = Watch {
@@ -221,6 +240,7 @@ fn fulfil(
     let outcome = make(gpu, &crew, need, order, &watch);
     let mut state = shared.lock();
     state.current = None;
+    state.edition += 1;
     if outcome == Err(EngineError::Cancelled) {
         return;
     }

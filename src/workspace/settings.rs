@@ -9,8 +9,9 @@
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use super::{
-    originals::OriginalsSettings, proxies::ProxySettings, render_cache::RenderCacheSettings,
-    scopes::ScopeSettings, storage::StorageSettings, tracking::TrackingSettings,
+    object_masks::ObjectMaskSettings, originals::OriginalsSettings, proxies::ProxySettings,
+    render_cache::RenderCacheSettings, scopes::ScopeSettings, storage::StorageSettings,
+    tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -201,6 +202,9 @@ pub struct WorkspaceSettings {
     /// Как искать предметы.
     #[serde(default)]
     pub tracking: TrackingSettings,
+    /// Вырезание предметов.
+    #[serde(default)]
+    pub object_masks: ObjectMaskSettings,
     /// Где лежит кеш и сколько ему можно занять.
     #[serde(default)]
     pub storage: StorageSettings,
@@ -315,6 +319,7 @@ impl WorkspaceSettings {
             gaps: GapSettings::default(),
             scopes: ScopeSettings::default(),
             tracking: TrackingSettings::default(),
+            object_masks: ObjectMaskSettings::default(),
             storage: StorageSettings::default(),
             render_cache: RenderCacheSettings::default(),
             originals: OriginalsSettings::default(),

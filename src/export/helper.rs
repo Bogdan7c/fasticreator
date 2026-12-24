@@ -1,7 +1,7 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::{ExportTask, HelperMessage, to_line};
 use super::request::{ExportCodec, ExportContainer};
-use crate::cache_making::{self, CacheTask, Control, make, veils_to_make};
+use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::engine::{
     automation::{SoundAutomation, listen_to},
@@ -146,6 +146,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         }
     };
     let mut shelves = Shelves::of_system();
+    shelves.recipe = Arc::new(task.recipe.clone());
     let mut prepared = 0.0;
     let (steadied, spent) = prepare(task, &project, control, &mut report)?;
     prepared += spent;
@@ -204,8 +205,9 @@ fn prepare(
     let (ready, _) = known();
     let montage = CacheTask::Montage {
         project: task.project.clone(),
+        recipe: task.recipe.clone(),
     };
-    if ready.len() < needs.len() || !veils_to_make(project, ready)?.is_empty() {
+    if ready.len() < needs.len() || lacks_masks(project, ready, &task.recipe)? {
         make(&montage, control, &mut |done| {
             report(MONTAGE_SHARE * f64::from(done));
         })?;
@@ -234,7 +236,7 @@ fn prepare(
     }
     let (ready, _) = known();
     // С краями путь камеры стал другим, а накидка лежит в выправленном кадре.
-    if !veils_to_make(project, ready.clone())?.is_empty() {
+    if lacks_masks(project, ready.clone(), &task.recipe)? {
         make(&montage, control, &mut |_| {})?;
     }
     Ok((ready, spent + EDGES_SHARE))
