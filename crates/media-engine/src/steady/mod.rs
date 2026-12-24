@@ -189,6 +189,31 @@ impl Steadied {
         self.frames.get(next.saturating_sub(1))
     }
 
+    /// Как выправить кадр, нарисованный между двумя настоящими: он и стоит между ними.
+    pub(crate) fn frame_between(&self, moment: MediaTime) -> Option<SteadyFrame> {
+        let next = self.frames.partition_point(|known| known.from <= moment);
+        let own = self.frames.get(next.saturating_sub(1))?;
+        let Some(after) = self.frames.get(next).filter(|after| after.from > own.from) else {
+            return Some(own.clone());
+        };
+        let passed = moment.saturating_sub(own.from).ticks().max(0) as f64;
+        let share = passed / after.from.saturating_sub(own.from).ticks() as f64;
+        let bends = own.bends.iter().zip(after.bends.iter());
+        let mut mixed = *own.bends;
+        for (mixed, (own, after)) in mixed.iter_mut().zip(bends) {
+            for axis in 0..2 {
+                mixed[axis] = own[axis] + (after[axis] - own[axis]) * share as f32;
+            }
+        }
+        Some(SteadyFrame {
+            from: moment,
+            turn: own.turn.towards(&after.turn, share),
+            bends: Arc::new(mixed),
+            // Край берётся у ближнего кадра: за долю кадра он почти не меняется.
+            rim: own.rim.clone(),
+        })
+    }
+
     /// Где на выправленном кадре точка исходного.
     pub fn place(&self, moment: MediaTime, point: [f64; 2]) -> [f64; 2] {
         self.frame_at(moment).map_or(point, |frame| {

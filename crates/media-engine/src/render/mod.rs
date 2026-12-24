@@ -22,6 +22,7 @@ mod readers;
 pub(crate) mod rim;
 mod sample;
 mod settle;
+mod smooth;
 mod source;
 mod stack;
 mod steady;
@@ -73,10 +74,7 @@ use crate::{
     playback::ViewTag,
     surface::SharedSurface,
     time::MediaTime,
-    timeline::{
-        BlendMode, FrameFill, Material, MediaSegment, PixelSize, Timeline, VisualClip,
-        VisualContent,
-    },
+    timeline::{BlendMode, Material, MediaSegment, PixelSize, Timeline, VisualClip, VisualContent},
 };
 use colour::Picture;
 use exposure::Shutter;
@@ -89,8 +87,9 @@ use passes::{PassRequest, Passes, TRANSPARENT, canvas};
 pub(crate) use proxy::{Detail, FootageFrame};
 use readers::{OpenReader, Reading};
 pub use sample::{Exhibit, SamplePainter};
+pub(crate) use smooth::wanted_by;
 use source::SourcePicture;
-pub(crate) use source::{OriginalFrame, is_jpeg_format};
+pub(crate) use source::{OriginalFrame, PACKING, is_jpeg_format};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -398,10 +397,12 @@ impl FrameRenderer {
                 Material::File(file) => {
                     let reading = Reading {
                         backward,
-                        blended: segment.frames == FrameFill::Blend,
+                        blended: segment.frames.looks_around(),
                         footage: Footage::Imported,
                     };
                     self.open_ahead(&path, file, segment.source_time(offset), reading);
+                    let frame = timeline.frame_rate.frame_start(1);
+                    self.open_smooth_ahead(&path, file, clip, [offset, frame], reading);
                 }
             }
         }
@@ -804,11 +805,19 @@ impl FrameRenderer {
                 let offset = assembly.scene.at.saturating_sub(clip.range.start);
                 let path = assembly.path_to(clip.id);
                 let backward = assembly.scene.backward != segment.pace.is_backward();
-                let blended = segment.frames == FrameFill::Blend && !segment.pace.is_frozen();
+                let blended = segment.frames.looks_around() && !segment.pace.is_frozen();
                 let source = if blended {
                     let frame = assembly.scene.timeline.frame_rate.frame_start(1);
-                    let shutter = Shutter::new(segment, offset, frame);
-                    self.exposed_pictures(&path, file, &shutter, backward)?
+                    let smooth =
+                        self.smooth_picture(&path, file, clip, [offset, frame], backward)?;
+                    match smooth {
+                        Some(shown) => Some((vec![(shown.picture, 1.0)], shown.decode_path)),
+                        // Ещё не нарисовано или рисовать не просили.
+                        None => {
+                            let shutter = Shutter::new(segment, offset, frame);
+                            self.exposed_pictures(&path, file, &shutter, backward)?
+                        }
+                    }
                 } else {
                     let at = segment.source_time(offset);
                     let reading = Reading {

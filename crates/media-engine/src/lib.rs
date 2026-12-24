@@ -21,6 +21,7 @@ pub mod proxies;
 pub mod recording;
 pub mod render;
 pub mod scopes;
+pub mod smooth;
 pub mod stacks;
 pub mod steady;
 mod surface;

@@ -28,7 +28,12 @@ pub(super) fn develop(
     let from_source = |graph: &mut Graph, size| {
         Chain::from_source(source.develop(graph, size), size, source.tone())
     };
-    let Some(frame) = steadied.frame_at(source.from()) else {
+    let frame = if source.is_drawn() {
+        steadied.frame_between(source.from())
+    } else {
+        steadied.frame_at(source.from()).cloned()
+    };
+    let Some(frame) = frame else {
         return Ok(from_source(graph, size));
     };
     // Приближённую картинку проявляем крупнее: подробности в файле есть.
@@ -44,7 +49,7 @@ pub(super) fn develop(
         None => (picture, [1.0; 2]),
     };
     let still = Still {
-        frame,
+        frame: &frame,
         aspect: steadied.aspect(),
         growth,
     };

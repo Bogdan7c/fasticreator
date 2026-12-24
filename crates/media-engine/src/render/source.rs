@@ -70,6 +70,9 @@ impl Packing {
     }
 }
 
+/// Как числа файла уложены в лёгкой копии: множитель и прибавка.
+pub(crate) const PACKING: (f64, f64) = (Packing::PROXY.gain, Packing::PROXY.shift);
+
 /// Что надо знать об исходном кадре, чтобы лёгкая копия вела себя в точности как он.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct OriginalFrame {
@@ -116,6 +119,11 @@ impl OriginalFrame {
         }
     }
 
+    /// Числа кадра — тот же сигнал, что показывает экран.
+    pub(crate) const fn is_for_screen(self) -> bool {
+        matches!(self.curve, OriginalCurve::Screen)
+    }
+
     /// Размер кадра до поворота.
     pub(crate) const fn size(self) -> PixelSize {
         PixelSize {
@@ -143,6 +151,8 @@ pub(super) struct SourcePicture {
     visible: PixelSize,
     /// Размер исходного кадра, если это лёгкая копия.
     original: Option<PixelSize>,
+    /// Кадр нарисован между двумя настоящими: в файле его нет.
+    is_drawn: bool,
     /// Размер текстуры вместе с невидимыми полями декодера.
     allocated: PixelSize,
 }
@@ -173,6 +183,7 @@ impl SourcePicture {
                 presentation,
                 visible,
                 original: None,
+                is_drawn: false,
             });
         }
         // Кадр декодировал процессор: один раз загружаем его в видеопамять.
@@ -195,6 +206,7 @@ impl SourcePicture {
             presentation,
             visible,
             original: None,
+            is_drawn: false,
             allocated: visible,
         })
     }
@@ -252,6 +264,18 @@ impl SourcePicture {
         self.encoding.original_full_range = original.full_range;
         self.original = Some(original.size());
         self
+    }
+
+    /// Кадр, нарисованный для момента `from`: он стоит между двумя настоящими.
+    pub(super) fn drawn_for(self, original: OriginalFrame, from: MediaTime) -> Self {
+        Self {
+            is_drawn: true,
+            ..self.standing_for(original, from)
+        }
+    }
+
+    pub(super) const fn is_drawn(&self) -> bool {
+        self.is_drawn
     }
 
     /// Та же картинка, если владелец сам назвал профиль съёмки. `None` — верить пометкам файла.

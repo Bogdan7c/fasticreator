@@ -313,13 +313,7 @@ impl Timeline {
         clip: &VisualClip,
         segment: &MediaSegment,
     ) -> MediaRange {
-        let transitions = track.transitions.iter();
-        let own =
-            transitions.filter(|transition| transition.sides.clips().contains(&Some(clip.id)));
-        let seen = own.fold(clip.range, |seen, transition| {
-            let MediaRange { start, end } = transition.range;
-            MediaRange::new(seen.start.min(start), seen.end.max(end))
-        });
+        let seen = track.seen_range(clip);
         let spare = self.frame_rate.frame_start(SPARE_FRAMES);
         let moment = |at: MediaTime| segment.source_time(at.saturating_sub(clip.range.start));
         // Скорость клипа меняется, но идёт он всегда в одну сторону.

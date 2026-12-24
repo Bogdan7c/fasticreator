@@ -1,6 +1,6 @@
 //! Ход клипа по материалу: одна скорость на весь клип или меняющаяся по ходу.
 use super::{Material, PlaybackSpeed};
-use crate::time::MediaTime;
+use crate::{smooth::SmoothShelf, time::MediaTime};
 use std::sync::Arc;
 
 /// Отрезок клипа, на котором материал идёт с одной скоростью. Плавный разгон — лесенка из
@@ -65,12 +65,21 @@ pub enum Pitch {
 }
 
 /// Чем занять моменты, на которые у файла нет своего кадра.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum FrameFill {
     #[default]
     Repeat,
     /// Смешать соседние кадры.
     Blend,
+    /// Показать нарисованный нейросетью. Пока его нет на полке, соседние смешиваются.
+    Smooth(SmoothShelf),
+}
+
+impl FrameFill {
+    /// Понадобятся ли для одной картинки соседние кадры файла.
+    pub(crate) const fn looks_around(&self) -> bool {
+        !matches!(self, Self::Repeat)
+    }
 }
 
 /// Кусок материала.

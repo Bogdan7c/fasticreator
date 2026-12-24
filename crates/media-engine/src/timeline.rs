@@ -83,6 +83,19 @@ pub struct VisualTrack {
     pub transitions: Vec<Transition>,
 }
 
+impl VisualTrack {
+    /// Когда клип виден, считая переходы, которые заглядывают за его края.
+    pub(crate) fn seen_range(&self, clip: &VisualClip) -> MediaRange {
+        let transitions = self.transitions.iter();
+        let own =
+            transitions.filter(|transition| transition.sides.clips().contains(&Some(clip.id)));
+        own.fold(clip.range, |seen, transition| {
+            let MediaRange { start, end } = transition.range;
+            MediaRange::new(seen.start.min(start), seen.end.max(end))
+        })
+    }
+}
+
 /// Клип на видимой дорожке.
 #[derive(Clone, Debug)]
 pub struct VisualClip {

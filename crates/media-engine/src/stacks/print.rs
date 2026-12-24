@@ -10,12 +10,12 @@ use super::{StackGrid, StackPrint};
 use crate::{
     cutouts::{Films, OpenFilm},
     fingerprint::Fingerprint,
-    render::active_transition,
+    render::{active_transition, wanted_by},
     steady::SteadyFrame,
     time::MediaTime,
     timeline::{
-        Cutout, Effects, FrameFill, Mask, MaskedEffect, Material, MediaSegment, TextContent,
-        TextCount, Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
+        Cutout, Effects, Mask, MaskedEffect, Material, MediaSegment, TextContent, TextCount,
+        Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
         VisualTrack, cutouts_of,
     },
     veils,
@@ -37,7 +37,9 @@ pub(crate) struct Printer {
     veils: HashMap<*const Veil, String>,
     /// Плёнки с масками предметов: те, что покажут, когда всё готово.
     cutouts: HashMap<*const Cutout, Option<OpenFilm>>,
-    /// Встретилось ли то, чего ещё нет на диске: накидка или маска предмета.
+    /// Сколько длится кадр монтажа, который сейчас опрашивают: у составного клипа он свой.
+    frame: MediaTime,
+    /// Встретилось ли то, чего ещё нет на диске: накидка, маска предмета или плавный кадр.
     is_waiting: bool,
 }
 
@@ -64,6 +66,7 @@ impl Printer {
         let mut mark = Fingerprint::default();
         mark.add(&VERSION.to_le_bytes());
         note(&mut mark, &(timeline.canvas, moments.len()));
+        self.frame = timeline.frame_rate.frame_start(1);
         let mut prints = vec![StackPrint(mark.number())];
         for track in &timeline.visual_tracks {
             for (number, at) in moments.iter().enumerate() {
@@ -119,6 +122,7 @@ impl Printer {
         match content {
             VisualContent::Media(segment) => {
                 self.media(mark, segment, passed, range.contains(at));
+                self.smooth(mark, clip, segment, passed);
                 if let Some(steadied) = steady {
                     note(mark, &steadied.aspect());
                     if let Some(frame) = steadied.frame_at(segment.source_time(passed)) {
@@ -168,7 +172,7 @@ impl Printer {
             profile,
         } = segment;
         note(mark, &(segment.source_time(passed), profile));
-        if *frames == FrameFill::Blend {
+        if frames.looks_around() {
             // Соседние кадры зависят от скорости вокруг этого места.
             note(mark, &(frames, source_start, pace, passed));
         }
@@ -184,11 +188,31 @@ impl Printer {
                     at = at.min(last).max(MediaTime::ZERO);
                 }
                 note(mark, &("montage", inner.canvas));
+                let outer = std::mem::replace(&mut self.frame, inner.frame_rate.frame_start(1));
                 for track in &inner.visual_tracks {
                     self.track(mark, track, at, 0);
                 }
+                self.frame = outer;
                 mark.add(b"montage end");
             }
+        }
+    }
+
+    /// Готов ли плавный кадр: пока его нет, видно смешение соседних.
+    fn smooth(
+        &mut self,
+        mark: &mut Fingerprint,
+        clip: &VisualClip,
+        segment: &MediaSegment,
+        passed: MediaTime,
+    ) {
+        let Material::File(file) = &segment.material else {
+            return;
+        };
+        if let Some((shelf, wanted)) = wanted_by(clip, segment, passed, self.frame) {
+            let is_ready = shelf.has(file, wanted);
+            note(mark, &("smooth", wanted, is_ready));
+            self.is_waiting |= !is_ready;
         }
     }
 
