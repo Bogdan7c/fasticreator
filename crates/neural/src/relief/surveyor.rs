@@ -7,7 +7,7 @@ use crate::{
     engine::{Desk, Job, Neural, Step, Ticket, Urgency},
     error::{NeuralError, Result},
     picture::Grid,
-    retina::Retina,
+    retina::{Light, Retina},
     session::{Input, Session},
 };
 use gpu::{Buffer, Download, Gpu, Slice, Submission, Texture};
@@ -99,7 +99,7 @@ impl Surveyor {
     /// Отправляет кадр и не ждёт. Картинка остаётся в видеопамяти; брошенный талон отменяет счёт.
     pub fn survey(&self, urgency: Urgency, picture: &Texture) -> Result<Ticket<Relief>> {
         let tiles = Tiles::for_picture(picture.size());
-        let retina = Retina::new(&self.gpu, "relief", tiles.picture())?;
+        let retina = Retina::new(&self.gpu, "relief", tiles.picture(), Light::IMAGENET)?;
         let shown = retina.show(&self.gpu, "Рельеф: кадр для сети", picture)?;
         let job = Survey {
             key: (self.folder.clone(), tiles),

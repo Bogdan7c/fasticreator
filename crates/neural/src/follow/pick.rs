@@ -5,7 +5,7 @@ use crate::{
     engine::{Desk, Job, Neural, Step, Ticket, Urgency},
     error::{NeuralError, Result},
     picture::Grid,
-    retina::Retina,
+    retina::{Light, Retina},
     session::{Input, Session},
 };
 use gpu::{Download, Gpu, Slice, Submission, Texture};
@@ -92,7 +92,7 @@ impl Study {
     fn start(&self, desk: &Desk) -> Result<Counting> {
         let model = desk.model::<FollowModel>(&self.folder)?;
         let side = Grid::square(model.sizes.picture);
-        let retina = Retina::new(&self.gpu, "pick", side)?;
+        let retina = Retina::new(&self.gpu, "pick", side, Light::IMAGENET)?;
         let shown = retina.show(&self.gpu, "Поверхности: кадр для сети", &self.picture)?;
         Ok(Counting {
             eyes: Eyes {

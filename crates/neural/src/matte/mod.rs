@@ -9,11 +9,16 @@
 //! | `see` | Понять, что на куске: плитки → признаки |
 //! | `draw` | Нарисовать по ним край, опираясь на сами точки кадра |
 //! | `model` | Собрать сеть |
+//! | `pieces` | Расставить куски вдоль края |
+//! | `retoucher` | Кадр и грубая форма → мягкая маска всего кадра |
 mod draw;
 mod model;
+mod pieces;
+mod retoucher;
 mod see;
 
 pub use model::MatteModel;
+pub use retoucher::{Band, Matte, Retoucher, Rough};
 
 /// Файл модели в её папке, под именем с Hugging Face.
 pub const FILES: [&str; 1] = ["model.safetensors"];

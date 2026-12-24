@@ -6,6 +6,26 @@ use std::sync::Arc;
 /// Чисел на точку: красный, зелёный, синий и пустое.
 const CHANNELS: u64 = 4;
 
+/// К какой яркости приучена сеть: каналы сдвигают на среднее и делят на разброс.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Light {
+    mean: [f32; 3],
+    spread: [f32; 3],
+}
+
+impl Light {
+    /// Средняя яркость и разброс каналов у набора ImageNet.
+    pub(crate) const IMAGENET: Self = Self {
+        mean: [0.485, 0.456, 0.406],
+        spread: [0.229, 0.224, 0.225],
+    };
+    /// Чёрное — минус единица, белое — единица.
+    pub(crate) const EVEN: Self = Self {
+        mean: [0.5; 3],
+        spread: [0.5; 3],
+    };
+}
+
 /// Место для одного кадра и шейдер, который его туда кладёт.
 pub(crate) struct Retina {
     pipeline: ComputePipeline,
@@ -15,10 +35,13 @@ pub(crate) struct Retina {
 
 impl Retina {
     /// Занимает память. Если её не хватает, отказывает до выделения.
-    pub(crate) fn new(gpu: &Gpu, label: &str, grid: Grid) -> Result<Self> {
+    pub(crate) fn new(gpu: &Gpu, label: &str, grid: Grid, light: Light) -> Result<Self> {
         let Grid { width, height } = grid;
         let wgsl = format!(
-            "const WIDTH = {width}u;\nconst HEIGHT = {height}u;\n{}",
+            "const WIDTH = {width}u;\nconst HEIGHT = {height}u;\n\
+             const MEAN = {};\nconst SPREAD = {};\n{}",
+            colour(light.mean),
+            colour(light.spread),
             include_str!("shaders/retina.wgsl")
         );
         let pipeline = gpu.create_compute_pipeline(&ComputeSpec {
@@ -60,4 +83,8 @@ impl Retina {
         recorder.end_span(span);
         Ok(recorder.submit()?)
     }
+}
+
+fn colour([red, green, blue]: [f32; 3]) -> String {
+    format!("vec3f({red:?}, {green:?}, {blue:?})")
 }

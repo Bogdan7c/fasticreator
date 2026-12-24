@@ -4,7 +4,7 @@ use crate::{
     engine::{Desk, Job, Neural, Step, Ticket, Urgency},
     error::{NeuralError, Result},
     picture::Grid,
-    retina::Retina,
+    retina::{Light, Retina},
     session::Input,
 };
 use gpu::{Buffer, Download, Gpu, Slice, Submission, Texture};
@@ -44,7 +44,7 @@ impl Lookout {
         let follower = ready.wait(LOADING).unwrap_or(Err(NeuralError::Stopped))?;
         let grid = Grid::square(follower.picture_side());
         Ok(Self {
-            retina: Retina::new(&gpu, "follow", grid)?,
+            retina: Retina::new(&gpu, "follow", grid, Light::IMAGENET)?,
             gpu,
             neural,
             follower: Arc::new(Mutex::new(follower)),

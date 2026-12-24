@@ -3,10 +3,6 @@
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> points: array<vec4f>;
 
-// Средняя яркость и разброс каналов у набора ImageNet.
-const MEAN = vec3f(0.485, 0.456, 0.406);
-const SPREAD = vec3f(0.229, 0.224, 0.225);
-
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= vec2u(WIDTH, HEIGHT)) { return; }
