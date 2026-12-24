@@ -85,6 +85,11 @@ impl FilmFormat {
         !matches!(self, Self::ProResLight | Self::ProRes | Self::ProResHigh)
     }
 
+    /// Слушается ли формат битрейта и частоты опорных кадров.
+    pub const fn takes_bit_rate(self) -> bool {
+        matches!(self, Self::Hevc | Self::HevcSparse | Self::Av1 | Self::H264)
+    }
+
     const fn codec(self) -> PictureCodec {
         match self {
             Self::Hevc | Self::HevcSparse => PictureCodec::Delivery(VideoCodec::Hevc),

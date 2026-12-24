@@ -42,7 +42,7 @@ use effect_catalog::Effect;
 use media_engine::{
     cleaning::CleaningProgress,
     error::EngineError,
-    playback::{PaceNews, PlaybackPhase, Programme, ReadyFrames, SideView},
+    playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
     render::LayerIssue,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -122,7 +122,9 @@ pub(super) struct PlaybackBridge {
     loaded: Option<Loaded>,
     /// Последний собранный монтаж и размер, в котором его показывают.
     built: Option<(Arc<Timeline>, PixelSize)>,
-    ready_frames: ReadyFrames,
+    sources: PictureSources,
+    /// Облегчён ли кадр на экране.
+    is_rough: bool,
     /// Как шли кадры документа, пока их никто не спросил.
     pace: PaceNews,
     /// Что слушают вместо документа. Пробный монтаж всегда звучит: остановить его — значит
@@ -168,7 +170,8 @@ impl PlaybackBridge {
             device: Some(device),
             loaded: None,
             built: None,
-            ready_frames: ReadyFrames::Ignored,
+            sources: PictureSources::default(),
+            is_rough: false,
             pace: PaceNews::default(),
             trial: None,
             builder: TimelineBuilder::default(),
@@ -516,6 +519,7 @@ impl PlaybackBridge {
         if let Some(frame) = frame {
             self.shown_at = Some(frame.at);
             self.collect_issues(&frame.issues);
+            self.is_rough = frame.is_rough;
             self.arrived = Some(frame);
         }
         self.stop_at_range_end(player);
@@ -535,6 +539,14 @@ impl PlaybackBridge {
         self.built.as_ref().map(|(montage, size)| (montage, *size))
     }
 
+    /// Подкладывает монтаж, у которого файлы на самом деле лежат на диске.
+    #[cfg(test)]
+    pub(super) fn replace_montage(&mut self, montage: Timeline) {
+        if let Some((built, _)) = &mut self.built {
+            *built = Arc::new(montage);
+        }
+    }
+
     /// Как шли кадры документа с прошлого вопроса.
     pub(super) fn take_pace(&mut self) -> PaceNews {
         std::mem::take(&mut self.pace)
@@ -548,6 +560,10 @@ impl PlaybackBridge {
             .any(|progress| matches!(progress, Some(SteadyProgress::Working(_))))
     }
 
+    pub(super) const fn is_rough(&self) -> bool {
+        self.is_rough
+    }
+
     pub(super) const fn position(&self) -> MediaTime {
         self.position
     }
@@ -557,12 +573,12 @@ impl PlaybackBridge {
         self.stop_at = Some(at);
     }
 
-    fn show_ready_frames(&mut self, frames: ReadyFrames) {
-        if self.ready_frames != frames
+    fn draw_from(&mut self, sources: PictureSources) {
+        if self.sources != sources
             && let Some(device) = &mut self.device
         {
-            device.show_ready_frames(frames.clone());
-            self.ready_frames = frames;
+            device.draw_from(sources.clone());
+            self.sources = sources;
             // Кадр на экране нарисован по прежнему правилу.
             self.shown_at = None;
         }
@@ -873,7 +889,7 @@ impl EditorApp {
         if let Some(pictures) = self.playback.steady_pictures(document, revision) {
             self.controller.show_steady_pictures(pictures);
         }
-        self.playback.show_ready_frames(self.ready_frames());
+        self.playback.draw_from(self.picture_sources());
         let detail = if self.checks_originals() {
             Detail::Whole
         } else {

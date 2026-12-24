@@ -7,9 +7,11 @@ use crate::model::ids::MediaId;
 use crate::model::project::{Material, Project, SourceEdit};
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
 use crate::ui::source_color::show_choices;
-use crate::widgets::menu::{menu_hint_row, menu_row, menu_separator};
+use crate::widgets::menu::{menu_hint_row, menu_marked_row, menu_row, menu_separator};
+use crate::workspace::ProxyWish;
 use egui::containers::menu::SubMenu;
 use egui::{Response, ScrollArea, Ui};
+use std::collections::HashMap;
 
 /// Профилей больше двух десятков: в невысоком окне список прокручивается.
 const COLOR_LIST_HEIGHT: f32 = 460.0;
@@ -26,6 +28,7 @@ pub(super) fn show(
     key: CardKey,
     file: SourceFile,
     document: &Project,
+    wishes: &HashMap<MediaId, ProxyWish>,
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
@@ -50,6 +53,9 @@ pub(super) fn show(
         match material {
             Material::Media(media) => {
                 color_menu(menu, media, document, config, actions);
+                let wish = wishes.get(&media).copied();
+                let wish = wish.unwrap_or(ProxyWish::Automatic);
+                proxy_menu(menu, media, wish, document, config, actions);
                 if file == SourceFile::Missing
                     && menu_row(menu, "Locate missing file…", config).clicked()
                 {
@@ -73,6 +79,40 @@ pub(super) fn show(
             }
         }
     });
+}
+
+/// Нужна ли файлу лёгкая копия. Копии бывают только у видео.
+fn proxy_menu(
+    menu: &mut Ui,
+    media: MediaId,
+    current: ProxyWish,
+    document: &Project,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
+    let source = document.media_source(media);
+    if !source.is_some_and(|source| source.streams().video) {
+        return;
+    }
+    let row = menu_hint_row(menu, "Proxy", "›", config);
+    let shown = SubMenu::new().show(menu, &row, |list| {
+        let choices = [
+            (ProxyWish::Automatic, "By the settings"),
+            (ProxyWish::Always, "Always"),
+            (ProxyWish::Never, "Never"),
+        ];
+        let mut chosen = None;
+        for (wish, label) in choices {
+            if menu_marked_row(list, label, wish == current, config).clicked() {
+                chosen = Some(wish);
+            }
+        }
+        chosen
+    });
+    if let Some(wish) = shown.and_then(|shown| shown.inner) {
+        actions.push(LibraryAction::SetProxyWish { media, wish });
+        menu.close();
+    }
 }
 
 /// Профиль цвета файла. Без картинки его не бывает.

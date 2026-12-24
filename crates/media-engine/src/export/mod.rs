@@ -72,7 +72,7 @@ pub struct ExportSettings {
 
 impl Container {
     /// Имя модуля записи в FFmpeg.
-    const fn muxer(self) -> &'static str {
+    pub(crate) const fn muxer(self) -> &'static str {
         match self {
             Self::Mp4 => "mp4",
             Self::Mov => "mov",
@@ -254,6 +254,6 @@ fn reject_issues(issues: Vec<LayerIssue>) -> Result<()> {
     }
 }
 
-fn encode_error(error: ffmpeg_next::Error) -> EngineError {
+pub(crate) fn encode_error(error: ffmpeg_next::Error) -> EngineError {
     EngineError::Encode(error.to_string())
 }

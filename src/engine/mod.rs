@@ -9,6 +9,7 @@ pub(crate) mod effect_permits;
 mod effects;
 #[cfg(test)]
 pub(crate) mod fake;
+pub(crate) mod file_paces;
 pub(crate) mod format_trials;
 pub(crate) mod frame_costs;
 mod frame_look;
@@ -18,6 +19,7 @@ pub(crate) mod object_tracking;
 pub(crate) mod plan;
 pub(crate) mod playback;
 pub(crate) mod provider;
+pub(crate) mod recipe_check;
 pub(crate) mod recorder;
 pub(crate) mod shelves;
 pub(crate) mod speech;

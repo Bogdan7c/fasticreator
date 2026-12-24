@@ -1,6 +1,6 @@
 //! Готовая склейка в кадре: нижние дорожки берутся с диска одной картинкой, остальные рисуются.
 use super::{
-    Assembly, FrameRenderer, LayerIssue, RenderedFrame, SCREEN_FORMAT,
+    Assembly, Detail, FrameRenderer, LayerIssue, RenderedFrame, SCREEN_FORMAT,
     colour::Space,
     fusion::Chain,
     passes::{EMPTY_SLOTS, PassRequest, Shader, TRANSPARENT, WORKING_FORMAT},
@@ -88,7 +88,14 @@ impl FrameRenderer {
         output: PixelSize,
         shelf: &StackShelf,
     ) -> Result<RenderedFrame> {
-        let Some(ready) = self.stacks.ready(timeline, at, shelf) else {
+        let ready = self.stacks.ready(timeline, at, shelf);
+        // Точному кадру склейка мельче экрана не годится.
+        let small = |ready: &Ready| {
+            let film = shelf.take(ready.print);
+            film.is_none_or(|stack| stack.about.width < output.width.min(timeline.canvas.width))
+        };
+        let is_small = ready.as_ref().is_some_and(small);
+        let Some(ready) = ready.filter(|_| !(is_small && self.detail == Detail::Exact)) else {
             return self.render(timeline, at, output);
         };
         let mut assembly = self.begin(timeline, at, output);
@@ -106,6 +113,7 @@ impl FrameRenderer {
         };
         let canvas = self.draw_tracks(&mut assembly, ground, ready.height)?;
         let mut frame = self.show(canvas, assembly, at, output)?;
+        frame.is_rough |= is_small;
         frame.stacked = ready.height;
         Ok(frame)
     }
@@ -235,6 +243,7 @@ impl FrameRenderer {
             software_decoded,
             views: Vec::new(),
             stacked: 0,
+            is_rough: self.is_rough,
             submission: Some(report.submission),
         })
     }

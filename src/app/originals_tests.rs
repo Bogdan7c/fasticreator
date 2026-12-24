@@ -44,7 +44,7 @@ fn one_click_shows_the_range_at_full_size_and_plays_it_when_ready() {
     let device = device(&mut bench.window);
     assert_eq!(device.state().output.width, size.width());
     assert!(matches!(
-        device.state().ready_frames,
+        device.state().sources.frames,
         ReadyFrames::WhilePlaying(_)
     ));
     assert_eq!(bench.window.app().controller.revision(), undo);
@@ -69,7 +69,7 @@ fn one_click_shows_the_range_at_full_size_and_plays_it_when_ready() {
     bench.window.click("Original");
     bench.window.settle();
     assert_eq!(checked(&mut bench.window), None);
-    assert_eq!(device.state().ready_frames, ReadyFrames::Ignored);
+    assert_eq!(device.state().sources.frames, ReadyFrames::Ignored);
 
     // Монтаж поправили уже после проверки: её ролики устарели, и уборка об этом знает.
     let mark = |bench: &Bench, print| bench.film(FramesShelf::Originals, print).join("outdated");

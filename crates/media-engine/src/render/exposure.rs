@@ -102,22 +102,19 @@ impl FrameRenderer {
             blended: true,
             footage: Footage::Imported,
         };
-        let Some((first, path)) = self.source_picture(clip, file, shutter.opens, blended)? else {
+        let Some(first) = self.file_picture(clip, file, shutter.opens, blended)? else {
             return Ok(None);
         };
-        let shown = self
-            .readers
-            .get(clip)
-            .and_then(|open| open.remembered(shutter.opens))
-            .and_then(|kept| Some((kept.from, kept.until?)));
+        let path = first.decode_path;
         // За последним кадром файла смешивать не с чем.
-        let Some(shown) = shown else {
-            return Ok(Some((vec![(first, 1.0)], path)));
+        let Some(until) = first.until else {
+            return Ok(Some((vec![(first.picture, 1.0)], path)));
         };
+        let shown = (first.from, until);
         let mut pictures = Exposed::new();
         for (at, share) in shutter.moments(shown) {
-            if let Some((picture, _)) = self.source_picture(clip, file, at, blended)? {
-                pictures.push((picture, share));
+            if let Some(shown) = self.file_picture(clip, file, at, blended)? {
+                pictures.push((shown.picture, share));
             }
         }
         Ok(Some((pictures, path)))

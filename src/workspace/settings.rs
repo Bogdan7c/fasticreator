@@ -9,8 +9,8 @@
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use super::{
-    originals::OriginalsSettings, render_cache::RenderCacheSettings, scopes::ScopeSettings,
-    storage::StorageSettings, tracking::TrackingSettings,
+    originals::OriginalsSettings, proxies::ProxySettings, render_cache::RenderCacheSettings,
+    scopes::ScopeSettings, storage::StorageSettings, tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -210,6 +210,9 @@ pub struct WorkspaceSettings {
     /// Как проверять отрезок по исходникам.
     #[serde(default)]
     pub originals: OriginalsSettings,
+    /// Лёгкие копии тяжёлых файлов.
+    #[serde(default)]
+    pub proxies: ProxySettings,
 }
 
 /// Правила поиска пауз так, как они лежат в файле: в миллисекундах.
@@ -315,6 +318,7 @@ impl WorkspaceSettings {
             storage: StorageSettings::default(),
             render_cache: RenderCacheSettings::default(),
             originals: OriginalsSettings::default(),
+            proxies: ProxySettings::default(),
         }
     }
 

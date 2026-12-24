@@ -8,7 +8,8 @@ use crate::{
 };
 use color::Profile;
 use media_engine::{
-    films::{FilmFormat, FilmStyle},
+    films::{FilmFormat, FilmRecipe, FilmStyle},
+    proxies::{ProxyPart, ProxyScale},
     stacks::{StackOrder, StackPrint},
     steady::EdgePart,
     timeline::PixelSize,
@@ -29,6 +30,12 @@ pub(crate) enum CacheTask {
     Weigh(WeighTask),
     /// Проба формата: справится ли с ним эта видеокарта и как быстро.
     Trial { format: FilmFormat },
+    /// Проба записи, которую владелец описал сам.
+    Check { recipe: FilmRecipe },
+    /// С каким трудом разбирается файл, если читать его с этого момента, в тиках.
+    WeighFile { source: PathBuf, from: i64 },
+    /// Лёгкая копия одного куска файла.
+    Proxy { part: ProxyPart, recipe: FilmRecipe },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,6 +82,16 @@ pub(crate) struct WeighTask {
     pub(crate) parts: Vec<i64>,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Копии, по которым монтаж сейчас показывают. `None` — по оригиналам.
+    pub(crate) proxies: Option<ProxiesInUse>,
+}
+
+/// Копии, по которым идёт показ.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ProxiesInUse {
+    pub(crate) scale: ProxyScale,
+    /// Файлы, которые и с копией показывают по оригиналу.
+    pub(crate) without: Vec<PathBuf>,
 }
 
 impl OpenMontage {

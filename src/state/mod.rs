@@ -34,6 +34,8 @@ pub mod compare;
 pub mod mask_tool;
 /// Проверка по исходникам.
 pub mod originals;
+/// Лёгкие копии: сколько готово и облегчён ли кадр.
+pub mod proxies;
 /// Что готово впрок.
 pub mod ready_strip;
 pub mod surface_search;

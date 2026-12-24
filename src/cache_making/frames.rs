@@ -10,16 +10,16 @@ use crate::{
         build_timeline,
         cache_care::CacheKind,
         cache_folder::cache_folder,
-        frame_costs::FrameCosts,
+        frame_costs::{Footage, FrameCosts, SeenAs},
         plan::PlaybackPlan,
-        shelves::{Shelves, steady_shelf},
+        shelves::{Shelves, proxy_shelf, steady_shelf},
         steady_making::{ReadyPaths, needs_of},
     },
     project_file::unresolved_sources,
 };
 use media_engine::{
     Gpu,
-    stacks::{StackShelf, Survey, make_stack, weigh_parts},
+    stacks::{ShownAs, StackShelf, Survey, make_stack, weigh_parts},
     steady::steady_known,
     timeline::{PixelSize, Timeline},
 };
@@ -65,21 +65,34 @@ pub(super) fn weigh(
     let timeline = timeline_of(gpu, &task.montage)?;
     let survey = Survey::of(&timeline);
     let mut costs = FrameCosts::of_card(&gpu.card());
-    let size = PixelSize {
+    let shown = ShownAs {
+        size: PixelSize {
+            width: task.width,
+            height: task.height,
+        },
+        proxies: task
+            .proxies
+            .as_ref()
+            .map(|used| proxy_shelf(used.scale).without(&used.without)),
+    };
+    let seen = SeenAs {
         width: task.width,
-        height: task.height,
+        footage: match task.proxies {
+            Some(_) => Footage::Proxies,
+            None => Footage::Originals,
+        },
     };
     let mut done = 0;
     let mut note = |part: i64, cost| {
         let surveyed = survey.parts.iter().find(|surveyed| surveyed.number == part);
         if let Some(print) = surveyed.and_then(|surveyed| surveyed.whole()) {
-            costs.weighed(print, size.width, cost);
+            costs.weighed(print, seen, cost);
         }
         done += 1;
         report(done as f32 / task.parts.len() as f32);
     };
     let cancel = &orders.is_cancelled;
-    weigh_parts(gpu, &timeline, &task.parts, size, cancel, &mut note)?;
+    weigh_parts(gpu, &timeline, &task.parts, &shown, cancel, &mut note)?;
     costs.save_weighed();
     Ok(())
 }

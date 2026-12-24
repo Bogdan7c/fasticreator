@@ -5,7 +5,7 @@
 use crate::{
     cache_making::FramesShelf,
     engine::{
-        frame_costs::{FrameCosts, Pace},
+        frame_costs::{Footage, FrameCosts, Pace, SeenAs},
         to_media_time, to_project_time,
     },
     model::time::TimeRange,
@@ -73,8 +73,24 @@ pub(super) enum FrameJob {
     /// Узнать, сколько стоят кадры этих кусков, если показывать их в таком размере.
     Weigh {
         parts: Vec<i64>,
-        size: PixelSize,
+        shown: Shown,
     },
+}
+
+/// Как монтаж показывают в окне.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Shown {
+    pub(super) size: PixelSize,
+    pub(super) footage: Footage,
+}
+
+impl Shown {
+    pub(super) const fn seen(self) -> SeenAs {
+        SeenAs {
+            width: self.size.width,
+            footage: self.footage,
+        }
+    }
 }
 
 /// Что стол учитывает, выбирая работу.
@@ -82,8 +98,7 @@ pub(super) enum FrameJob {
 pub(super) struct Circumstances<'a> {
     pub(super) settings: &'a RenderCacheSettings,
     pub(super) style: FilmStyle,
-    /// Размер кадра в окне.
-    pub(super) shown: PixelSize,
+    pub(super) shown: Shown,
     pub(super) playhead: MediaTime,
     /// Какие куски этим форматом не вышли: второй раз за них не берёмся.
     pub(super) has_failed: &'a dyn Fn(StackPrint) -> bool,
@@ -102,8 +117,8 @@ pub(super) struct FrameDesk {
     /// Что было известно о кусках до правок, по номерам. Тяжёлый кусок после правки почти всегда
     /// остаётся тяжёлым: взвешивать его заново — только терять время.
     known: HashMap<i64, Pace>,
-    /// Ширина кадра в окне.
-    shown_width: u32,
+    /// Как монтаж показывали последним.
+    seen: Option<SeenAs>,
     /// Куски, о которых попросили сами.
     asked: HashSet<StackPrint>,
     /// Куски, цену которых узнать не удалось: играют вживую, пока сами себя не покажут.
@@ -126,7 +141,7 @@ impl FrameDesk {
             before: None,
             is_fresh: false,
             known: HashMap::new(),
-            shown_width: 0,
+            seen: None,
             asked: HashSet::new(),
             unweighed: HashSet::new(),
             played: HashMap::new(),
@@ -199,7 +214,7 @@ impl FrameDesk {
         for part in self.survey.iter().flat_map(|survey| &survey.parts) {
             let pace = part
                 .whole()
-                .and_then(|print| self.costs.of(print, self.shown_width));
+                .and_then(|print| self.costs.of(print, self.seen?));
             if let Some(pace) = pace {
                 self.known.insert(part.number, pace);
             }
@@ -211,9 +226,16 @@ impl FrameDesk {
         self.survey.as_deref().filter(|_| self.is_fresh)
     }
 
-    /// Запоминает, как шли кадры проигрывания. `width` — ширина кадра в окне.
-    pub(super) fn learn(&mut self, news: &PaceNews, width: u32) {
-        self.shown_width = width;
+    /// Запоминает, как шли кадры проигрывания.
+    pub(super) fn learn(&mut self, news: &PaceNews, seen: SeenAs) {
+        // Стали показывать иначе: что тяжёлым было, могло полегчать.
+        if self
+            .seen
+            .is_some_and(|before| before.footage != seen.footage)
+        {
+            self.known.clear();
+        }
+        self.seen = Some(seen);
         let (Some(survey), Some(montage)) = (&self.survey, &self.montage) else {
             return;
         };
@@ -229,10 +251,10 @@ impl FrameDesk {
             let Some(print) = print_at(cost.at) else {
                 continue;
             };
-            let seen = self.played.entry(print).or_default();
-            seen.push(cost.time);
-            if seen.len() >= ENOUGH_FRAMES {
-                self.costs.played(print, width, typical(seen));
+            let times = self.played.entry(print).or_default();
+            times.push(cost.time);
+            if times.len() >= ENOUGH_FRAMES {
+                self.costs.played(print, seen, typical(times));
             }
         }
         for missed in &news.missed {
@@ -242,7 +264,7 @@ impl FrameDesk {
             let count = self.missed.entry(print).or_default();
             *count += missed.frames;
             if *count > FORGIVEN {
-                self.costs.played(print, width, Pace::Stumbles);
+                self.costs.played(print, seen, Pace::Stumbles);
             }
         }
     }
@@ -255,7 +277,7 @@ impl FrameDesk {
     }
 
     /// Помощник закончил взвешивать эти куски.
-    pub(super) fn weighed(&mut self, parts: &[i64], width: u32) {
+    pub(super) fn weighed(&mut self, parts: &[i64], seen: SeenAs) {
         self.costs.refresh();
         let Some(survey) = &self.survey else {
             return;
@@ -264,7 +286,7 @@ impl FrameDesk {
             let part = survey.parts.get(usize::try_from(*part).ok()?)?;
             part.whole()
         });
-        let unknown = prints.filter(|print| self.costs.of(*print, width).is_none());
+        let unknown = prints.filter(|print| self.costs.of(*print, seen).is_none());
         self.unweighed.extend(unknown);
     }
 
@@ -322,7 +344,7 @@ impl FrameDesk {
                         .map(|part| part.number);
                     return Some(FrameJob::Weigh {
                         parts: unknown.take(WEIGHED_AT_ONCE).collect(),
-                        size: now.shown,
+                        shown: now.shown,
                     });
                 }
                 Need::Render(whole) => {
@@ -358,7 +380,7 @@ impl FrameDesk {
             FrameChoice::Everything => Need::Render(whole),
             FrameChoice::Smart => {
                 let is_slow = |pace: &Pace| self.is_slow(*pace, now.settings);
-                match self.costs.of(whole, now.shown.width) {
+                match self.costs.of(whole, now.shown.seen()) {
                     Some(pace) if is_slow(&pace) => Need::Render(whole),
                     Some(_) => Need::Nothing,
                     None if self.known.get(&part.number).is_some_and(is_slow) => {

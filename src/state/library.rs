@@ -12,8 +12,9 @@
 // Импортируем типы библиотеки: вкладки, запрос показа и адрес карточки.
 use crate::library::{CardFilter, CardKey, CardSort, CardView, LibraryQuery, LibraryTab};
 use crate::model::project::Material;
+use crate::{model::ids::MediaId, workspace::ProxyWish};
 use effect_catalog::Id;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 // Состояние библиотеки как единая область ответственности.
 #[derive(Debug, Clone)]
@@ -24,6 +25,8 @@ pub struct LibraryState {
     pub query: LibraryQuery,
     /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
     pub hover_previews: bool,
+    /// Файлы, о копиях которых владелец решил сам.
+    pub proxy_wishes: HashMap<MediaId, ProxyWish>,
     /// Избранные эффекты. Эффект, которого в библиотеке сейчас нет, остаётся в списке.
     pub favorites: BTreeSet<Id>,
     // Выбранная карточка: адрес устойчив к смене фильтра и сортировки.
@@ -47,6 +50,7 @@ impl Default for LibraryState {
             // Запрос показа ничего не ищет и не фильтрует.
             query: LibraryQuery::default(),
             hover_previews: true,
+            proxy_wishes: HashMap::new(),
             favorites: BTreeSet::new(),
             // Карточка изначально не выбрана.
             selected: None,

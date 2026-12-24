@@ -16,7 +16,7 @@ mod survey;
 #[cfg(test)]
 mod tests;
 
-pub use make::{StackOrder, make_stack, weigh_parts};
+pub use make::{ShownAs, StackOrder, make_stack, weigh_parts};
 pub use shelf::{OUTDATED_MARK, StackShelf};
 pub use survey::{Survey, SurveyedPart, Surveyor};
 

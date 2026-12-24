@@ -4,11 +4,11 @@ use super::{
     meter_tape::MeterTape,
     pace::PaceLog,
     programme::{Programme, SideView, ViewPace},
-    ready_frames::{FramePurpose, ReadyFrames},
+    ready_frames::{FramePurpose, PictureSources, Stills},
 };
 use crate::{
     audio::SoundLevels,
-    render::{LayerIssue, RenderedFrame},
+    render::{Detail, LayerIssue, RenderedFrame},
     stacks::StackShelf,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -43,6 +43,8 @@ pub(super) struct PictureJob {
     pub(super) views: Vec<SideView>,
     /// Откуда брать готовые кадры.
     pub(super) stacks: Option<StackShelf>,
+    /// Можно ли облегчить картинку.
+    pub(super) detail: Detail,
     pub(super) at: MediaTime,
     pub(super) output: PixelSize,
     document: u64,
@@ -62,14 +64,18 @@ impl PictureJob {
 pub(super) enum PictureWork {
     Render(PictureJob),
     /// Кадры готовы, есть время открыть файлы будущих клипов.
-    Prepare(Arc<Timeline>, MediaTime, Option<StackShelf>),
+    Prepare(Arc<Timeline>, MediaTime, Option<StackShelf>, Detail),
+    /// Кадр на паузе показан облегчённым. Если за это время ничего не случится, он уточнится.
+    RefineIn(Duration),
     Wait,
 }
 
 pub(super) struct Session {
     pub(super) timeline: Arc<Timeline>,
     views: Vec<SideView>,
-    ready_frames: ReadyFrames,
+    sources: PictureSources,
+    /// С какого времени на паузе висит облегчённый кадр.
+    rough_since: Option<Instant>,
     pub(super) pace: PaceLog,
     output: PixelSize,
     phase: PlaybackPhase,
@@ -109,7 +115,8 @@ impl Session {
         Self {
             timeline,
             views: Vec::new(),
-            ready_frames: ReadyFrames::Ignored,
+            sources: PictureSources::default(),
+            rough_since: None,
             pace: PaceLog::default(),
             output,
             phase: PlaybackPhase::Paused,
@@ -176,8 +183,8 @@ impl Session {
         }
     }
 
-    pub(super) fn show_ready_frames(&mut self, frames: ReadyFrames) {
-        self.ready_frames = frames;
+    pub(super) fn draw_from(&mut self, sources: PictureSources) {
+        self.sources = sources;
         self.redraw();
     }
 
@@ -353,15 +360,12 @@ impl Session {
     }
 
     pub(super) fn picture_work(&self, now: Instant) -> PictureWork {
-        let job = |at, index: Option<i64>| {
-            let purpose = match index {
-                Some(_) => FramePurpose::Playing,
-                None => FramePurpose::Still,
-            };
+        let job = |at, index: Option<i64>, purpose| {
             PictureWork::Render(PictureJob {
                 timeline: self.timeline.clone(),
                 views: self.views_for(index),
-                stacks: self.ready_frames.shelf_for(purpose).cloned(),
+                stacks: self.sources.frames.shelf_for(purpose).cloned(),
+                detail: self.sources.detail_for(purpose),
                 at,
                 output: self.output,
                 document: self.document,
@@ -373,26 +377,39 @@ impl Session {
         match self.phase {
             PlaybackPhase::Paused | PlaybackPhase::Ended => {
                 let at = self.still_moment();
-                if self.shown == Some((self.content, at)) {
-                    PictureWork::Wait
-                } else {
-                    job(at, None)
+                if self.shown != Some((self.content, at)) {
+                    return job(at, None, FramePurpose::Still);
+                }
+                let (Some(since), Stills::ExactAfter(patience)) =
+                    (self.rough_since, self.sources.stills)
+                else {
+                    return PictureWork::Wait;
+                };
+                match patience.checked_sub(now.saturating_duration_since(since)) {
+                    Some(left) if !left.is_zero() => PictureWork::RefineIn(left),
+                    _ => job(at, None, FramePurpose::ExactStill),
                 }
             }
             PlaybackPhase::Buffering | PlaybackPhase::Playing => {
                 let at = self.position(now);
                 if self.ready.len() < LOOKAHEAD_FRAMES {
                     match self.next_index(at) {
-                        Some(index) => {
-                            job(self.timeline.frame_rate.frame_start(index), Some(index))
-                        }
+                        Some(index) => job(
+                            self.timeline.frame_rate.frame_start(index),
+                            Some(index),
+                            FramePurpose::Playing,
+                        ),
                         None => PictureWork::Wait,
                     }
                 } else {
                     PictureWork::Prepare(
                         self.timeline.clone(),
                         at.saturating_add(PREPARE_AHEAD),
-                        self.ready_frames.shelf_for(FramePurpose::Playing).cloned(),
+                        self.sources
+                            .frames
+                            .shelf_for(FramePurpose::Playing)
+                            .cloned(),
+                        self.sources.detail_for(FramePurpose::Playing),
                     )
                 }
             }
@@ -429,6 +446,7 @@ impl Session {
                 // При быстрой перемотке показываем и слегка устаревший кадр: лучше он,
                 // чем застывшая картинка. Актуальный будет нарисован следом.
                 if matches!(self.phase, PlaybackPhase::Paused | PlaybackPhase::Ended) {
+                    self.rough_since = frame.is_rough.then_some(now);
                     self.shown = Some((job.content, job.at));
                     self.fresh = Some(frame);
                 }

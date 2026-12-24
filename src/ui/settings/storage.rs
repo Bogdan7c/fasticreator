@@ -152,8 +152,8 @@ fn folder_buttons(
     }
 }
 
-/// Серые от светлого к тёмному. Готовые кадры занимают больше всего места, и только им достался
-/// приглушённый акцент.
+/// Серые от светлого к тёмному. Готовые кадры и копии занимают больше всего места, и только у них
+/// есть оттенок.
 fn color_of(kind: CacheKind, theme: &AppTheme) -> Color32 {
     match kind {
         CacheKind::CleanVoices => theme.text_primary,
@@ -162,6 +162,7 @@ fn color_of(kind: CacheKind, theme: &AppTheme) -> Color32 {
         CacheKind::Edges => theme.switch_off,
         CacheKind::Frames => theme.accent_soft,
         CacheKind::Originals => theme.contrast_pressed,
+        CacheKind::Proxies => theme.clip_video,
         CacheKind::Transcripts => theme.text_disabled,
     }
 }

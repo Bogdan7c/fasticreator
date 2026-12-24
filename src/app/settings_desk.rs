@@ -34,6 +34,7 @@ impl EditorApp {
             network: &self.state.track_tool.network,
             formats: self.cache_desk.trials(),
             measuring: self.cache_desk.measuring(),
+            check: self.cache_desk.last_check(),
             cache_home: cache_home(),
             next_cache_home: &next_cache_home,
         };
@@ -75,6 +76,8 @@ impl EditorApp {
             SettingsAction::SetRenderCache(settings) => self.workspace.set_render_cache(settings),
             SettingsAction::MeasureFormats => self.cache_desk.measure_formats(),
             SettingsAction::Track(request) => self.follow_track_request(request),
+            SettingsAction::SetProxies(proxies) => self.workspace.set_proxies(proxies),
+            SettingsAction::CheckProxyFormat(recipe) => self.cache_desk.check_recipe(recipe),
             SettingsAction::SetOriginals(originals) => self.workspace.set_originals(originals),
             SettingsAction::SetStorage(storage) => {
                 self.workspace.set_storage(storage);
@@ -155,6 +158,7 @@ impl EditorApp {
             self.playback.forget_ready_work();
             self.frames_ahead.look_at_disk();
             self.originals.look_at_disk();
+            self.proxies.look_at_disk();
             self.cache_desk.forget();
         }
     }

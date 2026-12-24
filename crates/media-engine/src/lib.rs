@@ -16,6 +16,7 @@ mod ff;
 pub mod films;
 mod fingerprint;
 pub mod playback;
+pub mod proxies;
 pub mod recording;
 pub mod render;
 pub mod scopes;

@@ -10,6 +10,7 @@ use crate::{
 use ::color::{Curve, Levels, LogCurve, Profile, Recording, Tone, WORKING, conversion};
 use ffmpeg_next::{color, format::Pixel, frame};
 use gpu::{EmbeddedShader, Gpu, Graph, Image, SharedUse, Texture};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const DEVELOP: EmbeddedShader = EmbeddedShader {
@@ -35,7 +36,93 @@ struct ColorEncoding {
     red_weight: f64,
     blue_weight: f64,
     full_range: bool,
+    /// Множитель и сдвиг, которые возвращают сигнал из лёгкой копии. У обычных файлов — ничего.
+    packing: Packing,
+    /// Занимал ли все коды исходный файл: у лёгкой копии коды уже свои.
+    original_full_range: bool,
     recording: Recording,
+}
+
+/// Как сигнал исходника уложен в числа ролика: `ролик = сигнал · gain + shift`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Packing {
+    gain: f64,
+    shift: f64,
+}
+
+impl Packing {
+    const NONE: Self = Self {
+        gain: 1.0,
+        shift: 0.0,
+    };
+    /// Лёгкая копия оставляет место по краям: у логарифмической записи свет заходит за белый
+    /// уровень видео, а обычный ролик его бы срезал.
+    const PROXY: Self = Self {
+        gain: 1.0 / 1.2,
+        shift: 0.1 / 1.2,
+    };
+
+    fn inverse(self) -> Self {
+        Self {
+            gain: 1.0 / self.gain,
+            shift: -self.shift / self.gain,
+        }
+    }
+}
+
+/// Что надо знать об исходном кадре, чтобы лёгкая копия вела себя в точности как он.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct OriginalFrame {
+    width: u32,
+    height: u32,
+    quarter_turns: u8,
+    pixel_aspect: f64,
+    full_range: bool,
+    curve: OriginalCurve,
+    primaries: OriginalPrimaries,
+}
+
+/// Кривая по пометке файла. Профиль камеры владелец называет у клипа, и он действует поверх.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OriginalCurve {
+    Screen,
+    Pq,
+    Hlg,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OriginalPrimaries {
+    Bt709,
+    Bt2020,
+    DisplayP3,
+}
+
+impl OriginalFrame {
+    const fn recording(self) -> Recording {
+        Recording {
+            curve: match self.curve {
+                OriginalCurve::Screen => Curve::Screen,
+                OriginalCurve::Pq => Curve::Pq,
+                OriginalCurve::Hlg => Curve::Hlg,
+            },
+            levels: Levels::Signal,
+            primaries: match self.primaries {
+                OriginalPrimaries::Bt709 => ::color::BT709,
+                OriginalPrimaries::Bt2020 => ::color::BT2020,
+                OriginalPrimaries::DisplayP3 => ::color::DISPLAY_P3,
+            },
+        }
+    }
+
+    /// Размер кадра до поворота.
+    pub(crate) const fn size(self) -> PixelSize {
+        PixelSize {
+            width: self.width,
+            height: self.height,
+        }
+    }
 }
 
 /// Картинка в видеопамяти. Копия дешёвая: внутри счётчики ссылок.
@@ -54,6 +141,8 @@ pub(super) struct SourcePicture {
     presentation: Presentation,
     /// Видимый размер до поворота.
     visible: PixelSize,
+    /// Размер исходного кадра, если это лёгкая копия.
+    original: Option<PixelSize>,
     /// Размер текстуры вместе с невидимыми полями декодера.
     allocated: PixelSize,
 }
@@ -83,6 +172,7 @@ impl SourcePicture {
                 encoding: read_encoding(frame, frame.color_range() == color::Range::JPEG),
                 presentation,
                 visible,
+                original: None,
             });
         }
         // Кадр декодировал процессор: один раз загружаем его в видеопамять.
@@ -104,8 +194,64 @@ impl SourcePicture {
             encoding: read_encoding(frame, full_range),
             presentation,
             visible,
+            original: None,
             allocated: visible,
         })
+    }
+
+    /// Описание кадра для лёгкой копии. `None` — у кадра есть прозрачность, а копия её не хранит.
+    pub(super) fn describe(&self) -> Option<OriginalFrame> {
+        if matches!(self.layout, Layout::Rgba | Layout::PlanarAlpha) {
+            return None;
+        }
+        let recording = self.encoding.recording;
+        Some(OriginalFrame {
+            width: self.visible.width,
+            height: self.visible.height,
+            quarter_turns: self.presentation.quarter_turns,
+            pixel_aspect: self.presentation.pixel_aspect,
+            full_range: self.encoding.full_range,
+            curve: match recording.curve {
+                Curve::Pq => OriginalCurve::Pq,
+                Curve::Hlg => OriginalCurve::Hlg,
+                Curve::Screen | Curve::Log(_) => OriginalCurve::Screen,
+            },
+            primaries: if recording.primaries == ::color::BT2020 {
+                OriginalPrimaries::Bt2020
+            } else if recording.primaries == ::color::DISPLAY_P3 {
+                OriginalPrimaries::DisplayP3
+            } else {
+                OriginalPrimaries::Bt709
+            },
+        })
+    }
+
+    /// Та же картинка без проявки и поворота: числа файла, уложенные для лёгкой копии.
+    pub(super) fn packed(mut self) -> Self {
+        self.presentation = Presentation {
+            quarter_turns: 0,
+            pixel_aspect: 1.0,
+        };
+        self.encoding.recording = Profile::Rec709.recording();
+        self.encoding.packing = Packing::PROXY;
+        self
+    }
+
+    /// Кадр лёгкой копии, который стоит на месте исходного.
+    pub(super) fn standing_for(mut self, original: OriginalFrame, from: MediaTime) -> Self {
+        self.from = from;
+        self.presentation = Presentation {
+            quarter_turns: original.quarter_turns,
+            pixel_aspect: original.pixel_aspect,
+        };
+        // Копию писали мы, и всегда в BT.709. Пометке верить нельзя: MJPEG, например, при чтении
+        // называет BT.601, что бы в него ни положили.
+        (self.encoding.red_weight, self.encoding.blue_weight) = BT709_WEIGHTS;
+        self.encoding.recording = original.recording();
+        self.encoding.packing = Packing::PROXY.inverse();
+        self.encoding.original_full_range = original.full_range;
+        self.original = Some(original.size());
+        self
     }
 
     /// Та же картинка, если владелец сам назвал профиль съёмки. `None` — верить пометкам файла.
@@ -121,9 +267,15 @@ impl SourcePicture {
     }
 
     /// Размер, в котором картинку видит зритель: с поворотом и формой пикселя.
+    ///
+    /// У лёгкой копии это размер исходного кадра: клип не должен ни прыгать, ни менять ширину.
     pub(super) fn display_size(&self) -> (f64, f64) {
-        let width = f64::from(self.visible.width) * self.presentation.pixel_aspect;
-        let height = f64::from(self.visible.height);
+        self.oriented(self.original.unwrap_or(self.visible))
+    }
+
+    fn oriented(&self, size: PixelSize) -> (f64, f64) {
+        let width = f64::from(size.width) * self.presentation.pixel_aspect;
+        let height = f64::from(size.height);
         if self.presentation.quarter_turns % 2 == 1 {
             (height, width)
         } else {
@@ -166,18 +318,26 @@ impl SourcePicture {
     pub(super) fn develop(&self, graph: &mut Graph, output: PixelSize) -> Step {
         let [red, green, blue] = match self.layout {
             // Готовым цветам перевод не нужен.
-            Layout::Rgba => [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ],
+            Layout::Rgba => {
+                // У лёгкой копии числа уложены, и вернуть их на место надо и здесь.
+                let (gain, shift) = match self.original {
+                    Some(_) => self.encoding.signal(),
+                    None => (1.0, 0.0),
+                };
+                let [gain, shift] = [gain, shift].map(|number| number as f32);
+                [
+                    [gain, 0.0, 0.0, shift],
+                    [0.0, gain, 0.0, shift],
+                    [0.0, 0.0, gain, shift],
+                ]
+            }
             _ => yuv_to_rgb(self.encoding, self.samples),
         };
         let alpha_gain = match self.layout {
             Layout::PlanarAlpha => self.samples.codes_in_one() / self.samples.top_code(),
             _ => 1.0,
         };
-        let (width, height) = self.display_size();
+        let (width, height) = self.oriented(self.visible);
         let taps = [(width, output.width), (height, output.height)].map(|(source, target)| {
             (source / f64::from(target.max(1)) / 2.0)
                 .ceil()
@@ -264,21 +424,24 @@ impl ColorEncoding {
     }
 }
 
-fn is_jpeg_format(format: Pixel) -> bool {
+pub(crate) fn is_jpeg_format(format: Pixel) -> bool {
     matches!(
         format,
         Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P | Pixel::YUVJ411P
     )
 }
 
+/// Доли красного и синего в яркости по BT.709.
+const BT709_WEIGHTS: (f64, f64) = (0.2126, 0.0722);
+
 fn read_encoding(frame: &frame::Video, full_range: bool) -> ColorEncoding {
     use color::{Primaries as Marked, Space, TransferCharacteristic as Marking};
     let (red_weight, blue_weight) = match frame.color_space() {
         Space::BT2020NCL | Space::BT2020CL => (0.2627, 0.0593),
         Space::BT470BG | Space::SMPTE170M => (0.299, 0.114),
-        Space::BT709 => (0.2126, 0.0722),
+        Space::BT709 => BT709_WEIGHTS,
         // Без пометки: HD снимают в BT.709, старое SD — в BT.601.
-        _ if frame.height() >= 720 || frame.width() >= 1280 => (0.2126, 0.0722),
+        _ if frame.height() >= 720 || frame.width() >= 1280 => BT709_WEIGHTS,
         _ => (0.299, 0.114),
     };
     let recording = Recording {
@@ -298,7 +461,19 @@ fn read_encoding(frame: &frame::Video, full_range: bool) -> ColorEncoding {
         red_weight,
         blue_weight,
         full_range,
+        packing: Packing::NONE,
+        original_full_range: full_range,
         recording,
+    }
+}
+
+impl ColorEncoding {
+    /// Множитель и сдвиг, которые делают из чисел ролика сигнал кривой: сначала сигнал
+    /// возвращается из ролика, потом отсчитывается от уровней профиля.
+    fn signal(self) -> (f64, f64) {
+        let levels = self.recording.levels;
+        let (gain, shift) = levels.from_signal(self.original_full_range);
+        (self.packing.gain * gain, self.packing.shift * gain + shift)
     }
 }
 
@@ -328,7 +503,7 @@ fn yuv_to_rgb(encoding: ColorEncoding, samples: Samples) -> [[f32; 4]; 3] {
         ),
         (2.0 * (1.0 - blue), 0.0),
     ];
-    let (gain, shift) = encoding.recording.levels.from_signal(encoding.full_range);
+    let (gain, shift) = encoding.signal();
     rows.map(|(cb, cr)| {
         let constant = luma_shift + (cb + cr) * chroma_shift;
         [
@@ -370,6 +545,8 @@ mod tests {
                 red_weight: 0.2126,
                 blue_weight: 0.0722,
                 full_range,
+                packing: Packing::NONE,
+                original_full_range: full_range,
                 recording: Profile::Rec709.recording(),
             };
             let rows = yuv_to_rgb(encoding, samples);

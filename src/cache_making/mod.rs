@@ -22,7 +22,7 @@ pub(crate) use background::{CacheEvent, CacheMaker, CacheRun, ProcessMaker};
 pub(crate) use helper::run as run_helper;
 pub(crate) use needs::veils_to_make;
 pub(crate) use process::{Control, Stop, make};
-pub(crate) use task::{CacheTask, FramesShelf, FramesTask, OpenMontage, WeighTask};
+pub(crate) use task::{CacheTask, FramesShelf, FramesTask, OpenMontage, ProxiesInUse, WeighTask};
 
 /// Ключ запуска программы в роли помощника.
 pub(crate) const HELPER_FLAG: &str = "--cache-helper";

@@ -1,6 +1,6 @@
 //! Окно настроек: открыто ли оно, на какой странице и что известно о кеше.
 use crate::engine::cache_care::CacheUsage;
-use media_engine::films::FilmFormat;
+use media_engine::films::{FilmFormat, FilmTrial};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsPage {
@@ -8,15 +8,17 @@ pub enum SettingsPage {
     General,
     Playback,
     RenderCache,
+    Proxies,
     Storage,
     Tracking,
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Playback,
         Self::RenderCache,
+        Self::Proxies,
         Self::Storage,
         Self::Tracking,
     ];
@@ -26,10 +28,21 @@ impl SettingsPage {
             Self::General => "General",
             Self::Playback => "Playback",
             Self::RenderCache => "Render cache",
+            Self::Proxies => "Proxies",
             Self::Tracking => "Tracking",
             Self::Storage => "Storage",
         }
     }
+}
+
+/// Проба записи, которую владелец описал сам.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecipeCheck {
+    /// Ждёт, пока видеокарта освободится.
+    Waiting,
+    Working,
+    Works(FilmTrial),
+    Fails(String),
 }
 
 /// Как идут пробы форматов.

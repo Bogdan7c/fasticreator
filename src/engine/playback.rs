@@ -6,7 +6,7 @@ use gpu::Texture;
 use media_engine::{
     Gpu,
     audio::SoundLevels,
-    playback::{PaceNews, PlaybackPhase, Player, Programme, ReadyFrames, ViewTag, Wake},
+    playback::{PaceNews, PictureSources, PlaybackPhase, Player, Programme, ViewTag, Wake},
     render::LayerIssue,
     time::MediaTime,
     timeline::{AudioFormat, MasterOutput, PixelSize, Timeline},
@@ -19,6 +19,8 @@ pub(crate) struct DeviceFrame {
     pub(crate) picture: FramePicture,
     pub(crate) at: MediaTime,
     pub(crate) issues: Vec<LayerIssue>,
+    /// Картинка облегчена: по лёгким копиям или по готовым кадрам мельче экрана.
+    pub(crate) is_rough: bool,
     /// Другие виды этого же кадра.
     pub(crate) views: Vec<(ViewTag, Texture)>,
 }
@@ -49,8 +51,8 @@ pub(crate) trait PlaybackDevice {
     fn pause(&mut self);
     fn seek(&mut self, at: MediaTime);
     fn set_muted(&mut self, muted: bool);
-    /// Какими готовыми кадрами пользоваться.
-    fn show_ready_frames(&mut self, frames: ReadyFrames);
+    /// Откуда брать картинку.
+    fn draw_from(&mut self, sources: PictureSources);
     /// Где плейхед прямо сейчас; готовый кадр при этом не забирается.
     fn poll_position(&mut self) -> MediaTime;
     fn poll(&mut self) -> DeviceStatus;
@@ -116,8 +118,8 @@ impl PlaybackDevice for EnginePlayback {
         self.0.set_muted(muted);
     }
 
-    fn show_ready_frames(&mut self, frames: ReadyFrames) {
-        self.0.show_ready_frames(frames);
+    fn draw_from(&mut self, sources: PictureSources) {
+        self.0.draw_from(sources);
     }
 
     fn poll_position(&mut self) -> MediaTime {
@@ -134,6 +136,7 @@ impl PlaybackDevice for EnginePlayback {
                 picture: FramePicture::Gpu(frame.texture),
                 at: frame.at,
                 issues: frame.issues,
+                is_rough: frame.is_rough,
                 views: frame.views,
             }),
             levels: status.levels,

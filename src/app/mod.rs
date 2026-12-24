@@ -72,6 +72,7 @@ mod file_requests;
 mod originals;
 mod own_effects;
 mod picker;
+mod proxy_desk;
 mod relink;
 pub(crate) mod sound_balance;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
@@ -212,6 +213,8 @@ pub struct EditorApp {
     frames_ahead: frame_desk::FrameDesk,
     /// Проверка отрезка по исходникам.
     originals: originals::OriginalsDesk,
+    /// Лёгкие копии тяжёлых файлов.
+    proxies: proxy_desk::ProxyDesk,
     /// Когда открыли проект: нужное ему уборка кеша не трогает.
     project_opened: std::time::SystemTime,
     #[cfg(test)]
@@ -429,6 +432,7 @@ impl EditorApp {
             cache_desk: cache_desk::CacheDesk::new(services.cache_maker, services.format_trials),
             frames_ahead: services.frames_ahead,
             originals: services.originals,
+            proxies: services.proxies,
             project_opened: std::time::SystemTime::now(),
             #[cfg(test)]
             fake_cache_maker: services.fake_cache_maker,
@@ -485,6 +489,7 @@ impl EditorApp {
         self.cache_desk.forget();
         self.frames_ahead.forget_project();
         self.originals.close();
+        self.proxies.forget_project();
         self.project_opened = std::time::SystemTime::now();
         self.sound.forget();
         self.transcript.forget_project();
@@ -1429,6 +1434,7 @@ impl EditorApp {
                     let set = EditorCommand::SetSourceColor { sources, color };
                     self.apply_actions(vec![EditorAction::Command(set)]);
                 }
+                LibraryAction::SetProxyWish { media, wish } => self.set_proxy_wish(media, wish),
                 // Relink uses the same desktop file picker as import, then a document command.
                 LibraryAction::RelinkSource { media } => {
                     self.ask_for_file(FilePurpose::RelinkMedia(media))

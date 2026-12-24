@@ -2,6 +2,7 @@
 //! удалить, и он посчитается снова.
 use super::{cache_care::CacheKind, cache_folder::cache_folder, steady_making::ReadyPaths};
 use media_engine::{
+    proxies::{ProxyScale, ProxyShelf},
     steady::SteadyShelf,
     timeline::{VeilShelf, VoiceShelf},
 };
@@ -43,6 +44,11 @@ impl Shelves {
             steadied: ReadyPaths::default(),
         }
     }
+}
+
+/// Полка лёгких копий одного размера.
+pub(crate) fn proxy_shelf(scale: ProxyScale) -> ProxyShelf {
+    ProxyShelf::open(cache_folder(CacheKind::Proxies.folder()), scale)
 }
 
 /// Где лежат края кадров, достроенные из соседних.

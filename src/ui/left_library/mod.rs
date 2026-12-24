@@ -592,7 +592,8 @@ fn library_body(
                             CardView::List => list_row(row, card, config, actions),
                         };
                         // Клик по карточке выбирает её: адрес устойчив к смене фильтра.
-                        source_menu::show(&card, *key, file, document, config, actions);
+                        let wishes = &state.library.proxy_wishes;
+                        source_menu::show(&card, *key, file, document, wishes, config, actions);
                         if card.double_clicked()
                             && let Some(compound) = entry.compound()
                         {

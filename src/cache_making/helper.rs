@@ -7,9 +7,11 @@ use super::{
 };
 use crate::{
     engine::{
-        cache_folder::cache_home,
+        cache_folder::{cache_folder, cache_home},
+        file_paces::{FileNote, FilePaces},
         format_trials::{FormatTrials, Verdict},
-        shelves::{edges_folder, steady_shelf},
+        recipe_check,
+        shelves::{edges_folder, proxy_shelf, steady_shelf},
         steady_making::{ReadyPaths, needs_of},
     },
     export::protocol::{HelperMessage, to_line},
@@ -20,12 +22,15 @@ use crate::{
 use media_engine::{
     Gpu, Validation,
     error::EngineError,
-    films::{FilmFormat, FilmStyle, try_format},
+    films::{FilmFormat, FilmRecipe, FilmStyle, try_format, try_recipe},
+    proxies::{file_pace, make_proxy},
     steady::{make_edges, steady_now},
+    time::MediaTime,
     veils::make_now,
 };
 use std::{
     io::{BufRead, BufReader, Write},
+    path::Path,
     process::ExitCode,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -154,6 +159,15 @@ fn perform(task: &CacheTask, orders: &Orders) -> Result<(), Failure> {
         CacheTask::Frames(task) => frames::make(&gpu, task, orders, &mut report),
         CacheTask::Weigh(task) => frames::weigh(&gpu, task, orders, &mut report),
         CacheTask::Trial { format } => measure(&gpu, *format),
+        CacheTask::Check { recipe } => check(&gpu, recipe),
+        CacheTask::WeighFile { source, from } => {
+            weigh_file(&gpu, source, MediaTime::from_ticks(*from), orders)
+        }
+        CacheTask::Proxy { part, recipe } => {
+            let shelf = proxy_shelf(part.scale);
+            let cancel = &orders.is_cancelled;
+            make_proxy(&gpu, &shelf, part, recipe, cancel, &mut report).map_err(recipe_failure)
+        }
         CacheTask::Montage { project } => {
             let project = project_file::decode(project.as_bytes())
                 .map_err(|error| format!("The project cannot be read: {error:?}"))?;
@@ -190,6 +204,32 @@ fn measure(gpu: &Gpu, format: FilmFormat) -> Result<(), Failure> {
     let mut trials = FormatTrials::of_card(&gpu.card());
     trials.remember(format, Verdict::Works(trial));
     Ok(())
+}
+
+/// Кодер выбрал владелец, и поправить дело может только он: причину он узнаёт словами FFmpeg.
+fn recipe_failure(error: EngineError) -> Failure {
+    match error {
+        EngineError::Encode(reason) | EngineError::InvalidRequest(reason) => {
+            eprintln!("cache: {reason}");
+            Failure::Broken(reason)
+        }
+        error => error.into(),
+    }
+}
+
+/// Пробует запись, которую описал владелец. Ответ ждёт окно.
+fn check(gpu: &Gpu, recipe: &FilmRecipe) -> Result<(), Failure> {
+    let trial = try_recipe(gpu, cache_home(), recipe).map_err(recipe_failure)?;
+    let kept = recipe_check::remember(&cache_folder(recipe_check::FOLDER), recipe, trial);
+    kept.map_err(|error| Failure::Broken(format!("The result cannot be saved: {error}")))
+}
+
+fn weigh_file(gpu: &Gpu, source: &Path, from: MediaTime, orders: &Orders) -> Result<(), Failure> {
+    let pace = file_pace(gpu, source, from, &orders.is_cancelled)?;
+    let note = pace.map_or(FileNote::NeedsNoProxy, FileNote::Takes);
+    let mut paces = FilePaces::of_card(&gpu.card());
+    let kept = paces.remember(source, note);
+    kept.map_err(|error| Failure::Broken(format!("The result cannot be saved: {error}")))
 }
 
 /// Замеры движения камеры и накидки: всё, для чего экспорту пришлось бы декодировать заранее.

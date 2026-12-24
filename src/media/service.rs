@@ -258,6 +258,11 @@ impl MediaService {
         self.drained = drained;
     }
 
+    /// Все ответы получены: декодер библиотеки и полосок сейчас свободен.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.in_flight.is_empty()
+    }
+
     // Отдаём счётчики работы службы: сколько запросов в работе и сколько ответов отброшено.
     #[cfg(test)]
     pub const fn statistics(&self) -> MediaStatistics {

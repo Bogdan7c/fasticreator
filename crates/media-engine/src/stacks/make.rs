@@ -6,7 +6,8 @@ use super::{Printer, StackGrid, StackPrint, StackShelf, shelf::About, shelf::FIL
 use crate::{
     error::{EngineError, Result},
     films::{FilmStyle, FilmWriter},
-    render::{FrameRenderer, RenderPace},
+    proxies::ProxyShelf,
+    render::{Detail, FrameRenderer, RenderPace},
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
@@ -114,24 +115,40 @@ pub fn make_stack(
     shelf.put(order.print, about, &unfinished.0)
 }
 
+/// Как кадры показывают в окне.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownAs {
+    pub size: PixelSize,
+    /// Лёгкие копии, которыми пользуется проигрыватель. `None` — клипы читают оригиналы.
+    pub proxies: Option<ProxyShelf>,
+}
+
 /// Сколько занимает кадр каждого из кусков, если рисовать его вживую. `found` получает кусок и время.
 pub fn weigh_parts(
     gpu: &Gpu,
     timeline: &Timeline,
     parts: &[i64],
-    size: PixelSize,
+    shown: &ShownAs,
     cancel: &AtomicBool,
     found: &mut dyn FnMut(i64, Duration),
 ) -> Result<()> {
     let grid = StackGrid::of(timeline);
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+    renderer.set_detail(Detail::Fast(shown.proxies.clone()));
     for part in parts {
         let mut worst = None;
         for spot in spots(timeline, &grid.moments(*part, timeline.duration)) {
             // Середина места: у краёв клипа бывают затемнения.
             let start = spot.len().saturating_sub(WARMING + WEIGHED) / 2;
             let run = &spot[start..(start + WARMING + WEIGHED).min(spot.len())];
-            worst = worst.max(pace_of(gpu, &mut renderer, timeline, run, size, cancel)?);
+            worst = worst.max(pace_of(
+                gpu,
+                &mut renderer,
+                timeline,
+                run,
+                shown.size,
+                cancel,
+            )?);
         }
         if let Some(cost) = worst {
             found(*part, cost);

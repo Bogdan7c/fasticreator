@@ -291,3 +291,43 @@ fn another_look_arrives_with_the_same_frame() {
     });
     assert_eq!(tags(&moving), [3]);
 }
+
+/// Копия здесь нарочно другой картинки: по цвету видно, откуда взят кадр.
+#[test]
+fn a_light_frame_on_pause_gives_way_to_the_exact_one() {
+    use crate::proxies::tests::{Folder, put_film};
+    let folder = Folder::new("stills");
+    let shelf = folder.shelf();
+    put_film(&shelf, &counter(), &quadrants(), 0, &[0.0], None);
+    let is_exact = |frame: &RenderedFrame| {
+        let [red, green, _] = read_pixels(frame).at(0.25, 0.25);
+        red.abs_diff(green) < 5
+    };
+    let look = |stills| {
+        let player = player(counter_timeline());
+        player.draw_from(PictureSources {
+            frames: ReadyFrames::Ignored,
+            proxies: Some(shelf.clone()),
+            stills,
+        });
+        let at = seconds(1.0);
+        player.seek(at);
+        let light = wait_for(&player, |status| {
+            status.frame.clone().filter(|frame| frame.at == at)
+        });
+        assert!(light.is_rough && !is_exact(&light));
+        (player, light)
+    };
+    let patience = Duration::from_millis(60);
+    let (player, _) = look(Stills::ExactAfter(patience));
+    let exact = wait_for(&player, |status| status.frame.clone());
+    assert!(!exact.is_rough && is_exact(&exact));
+    std::thread::sleep(patience * 2);
+    assert!(
+        player.poll().frame.is_none(),
+        "точный кадр больше не меняется"
+    );
+    let (player, _) = look(Stills::AsPlayed);
+    std::thread::sleep(patience * 3);
+    assert!(player.poll().frame.is_none(), "владелец выбрал лёгкий кадр");
+}

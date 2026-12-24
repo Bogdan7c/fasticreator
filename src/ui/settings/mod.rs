@@ -4,6 +4,7 @@
 //! принадлежит `workspace`, кеш — `engine::cache_care`.
 mod general;
 mod playback;
+mod proxies;
 mod render_cache;
 mod rows;
 mod storage;
@@ -13,21 +14,22 @@ use crate::{
     config::AppConfig,
     engine::{cache_care::CacheKind, format_trials::FormatTrials},
     state::{
-        settings_window::{Measuring, SettingsPage, SettingsWindow},
+        settings_window::{Measuring, RecipeCheck, SettingsPage, SettingsWindow},
         track_tool::NetworkView,
     },
     theme::{fonts, shape::CONTROL_RADIUS},
     ui::inspector::TrackRequest,
     widgets::dialog::dialog,
     workspace::{
-        OriginalsSettings, RenderCacheSettings, StorageSettings, TrackingSettings, WorkspaceAction,
-        WorkspaceSettings,
+        OriginalsSettings, ProxySettings, RenderCacheSettings, StorageSettings, TrackingSettings,
+        WorkspaceAction, WorkspaceSettings,
     },
 };
 use egui::{
     Align, Align2, FontId, Id, Layout, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo,
     WidgetType,
 };
+use media_engine::films::FilmRecipe;
 use std::path::Path;
 
 const SIZE: Vec2 = Vec2::new(760.0, 480.0);
@@ -52,6 +54,9 @@ pub enum SettingsAction {
     ChooseCacheFolder,
     UseUsualCacheFolder,
     ClearCache(CacheKind),
+    SetProxies(ProxySettings),
+    /// Пробовать запись копий, какой её описали.
+    CheckProxyFormat(FilmRecipe),
 }
 
 /// Что окно читает в одном кадре.
@@ -61,6 +66,8 @@ pub struct SettingsView<'a> {
     pub formats: &'a FormatTrials,
     /// Идут ли пробы форматов.
     pub measuring: Option<Measuring>,
+    /// Последняя проба записи копий.
+    pub check: Option<&'a (FilmRecipe, RecipeCheck)>,
     /// Папка, с которой работает этот запуск, и папка, которая будет после перезапуска.
     pub cache_home: &'a Path,
     pub next_cache_home: &'a Path,
@@ -103,6 +110,7 @@ pub fn show(
                 SettingsPage::RenderCache => {
                     render_cache::show(list, config, view, &mut actions);
                 }
+                SettingsPage::Proxies => proxies::show(list, config, view, &mut actions),
                 SettingsPage::Tracking => tracking::show(list, config, view, &mut actions),
                 SettingsPage::Storage => {
                     storage::show(list, config, view, window.cache, &mut actions);

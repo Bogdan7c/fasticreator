@@ -4,12 +4,15 @@ use crate::{
     widgets::{
         chrome::toggle_switch_with,
         control::{Availability, Selection},
+        number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
     },
 };
 use egui::{Align, Layout, Ui, Vec2};
+use std::ops::RangeInclusive;
 
 const LABEL_WIDTH: f32 = 170.0;
 const HEIGHT: f32 = 32.0;
+const NUMBER_WIDTH: f32 = 84.0;
 
 /// Строка с ручкой, которую рисует вызывающий.
 pub(super) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: impl FnOnce(&mut Ui)) {
@@ -44,6 +47,26 @@ pub(super) fn switch(ui: &mut Ui, config: &AppConfig, label: &str, is_on: bool) 
         is_clicked = switch.clicked();
     });
     is_clicked
+}
+
+/// Поле с целым числом. Границы держит оно само.
+pub(super) fn number(
+    ui: &mut Ui,
+    config: &AppConfig,
+    label: &'static str,
+    suffix: &'static str,
+    limits: RangeInclusive<u32>,
+    current: &mut u32,
+) {
+    let spec = NumberSpec::new(label, label)
+        .range(f64::from(*limits.start())..=f64::from(*limits.end()))
+        .suffix(suffix)
+        .width(NUMBER_WIDTH);
+    let value = NumberValue::Single(f64::from(*current));
+    let field = NumberField::new(spec, value, config);
+    if let NumberEdit::Changed(number) = field.show(ui, Availability::enabled()).edit {
+        *current = number as u32;
+    }
 }
 
 /// Ручка заданной ширины: сегменты сами занимают всё место, которое им дали.

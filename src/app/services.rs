@@ -1,6 +1,7 @@
 //! Сборка того, что приложению даёт движок: проигрыватель, разбор файлов и показ картинок.
 use super::frame_desk::{FrameDesk, Surveying};
 use super::originals::OriginalsDesk;
+use super::proxy_desk::ProxyDesk;
 use super::sample_desk::SampleDesk;
 use super::scope_desk::ScopeDesk;
 use super::{
@@ -54,6 +55,7 @@ pub(super) struct EngineServices {
     pub(super) format_trials: FormatTrials,
     pub(super) frames_ahead: FrameDesk,
     pub(super) originals: OriginalsDesk,
+    pub(super) proxies: ProxyDesk,
     pub(super) tracker: Box<dyn ObjectTracking>,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) trials: EffectTrials,
@@ -154,6 +156,7 @@ impl EngineServices {
         let surveying = Surveying::Thread(surveyor);
         let frames_ahead = FrameDesk::new(surveying, shelf(FramesShelf::Playback), costs);
         let originals = OriginalsDesk::new(shelf(FramesShelf::Originals));
+        let proxies = ProxyDesk::of_card(&gpu.gpu.card());
         let cache_maker = Box::new(ProcessMaker::new(gpu.wake.clone()));
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
@@ -174,6 +177,7 @@ impl EngineServices {
             format_trials,
             frames_ahead,
             originals,
+            proxies,
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
             trials,
@@ -254,6 +258,13 @@ impl EngineServices {
                 FrameCosts::within("/nonexistent".into(), "test card"),
             ),
             originals: OriginalsDesk::new(StackShelf::open("/nonexistent".into())),
+            proxies: ProxyDesk::new(
+                media_engine::proxies::ProxyShelf::open(
+                    "/nonexistent".into(),
+                    crate::workspace::ProxySettings::default().scale(),
+                ),
+                crate::engine::file_paces::FilePaces::within("/nonexistent".into(), "test card"),
+            ),
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),

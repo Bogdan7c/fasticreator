@@ -318,7 +318,7 @@ fn cells(ui: &Ui, rect: Rect, texts: [&str; COLUMNS.len()], ink: Color32) {
     }
 }
 
-const fn name(format: FilmFormat) -> &'static str {
+pub(super) const fn name(format: FilmFormat) -> &'static str {
     match format {
         FilmFormat::Hevc => "HEVC",
         FilmFormat::HevcSparse => "HEVC, key every 15 frames",
@@ -341,7 +341,7 @@ const fn color_of(format: FilmFormat) -> &'static str {
     }
 }
 
-const fn good_for(format: FilmFormat) -> &'static str {
+pub(super) const fn good_for(format: FilmFormat) -> &'static str {
     match format {
         FilmFormat::Hevc => "HEVC: small files, and any frame opens at once.",
         FilmFormat::HevcSparse => "Sparse key frames: the smallest files, but jumps are slower.",

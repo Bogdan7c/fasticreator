@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     films::{FilmFormat, FilmQuality, FilmStyle, film_moment},
-    render::{FrameRenderer, RenderPace},
+    render::{Detail, FrameRenderer, RenderPace},
     test_support::*,
     timeline::*,
 };
@@ -80,6 +80,13 @@ fn restyle(timeline: &mut Timeline, track: usize, opacity: f64) {
         ..VisualStyle::default()
     };
     timeline.visual_tracks[track].clips[0].style = clip(0, VisualContent::Missing, style).style;
+}
+
+/// Рисует, как проигрыватель: ролик мельче экрана ему годится.
+fn quick_renderer() -> FrameRenderer {
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    renderer.set_detail(Detail::Fast(None));
+    renderer
 }
 
 #[test]
@@ -258,7 +265,7 @@ fn ready_layers_are_shown_and_the_rest_is_drawn_over_them() {
     let shelf = folder.shelf();
     let timeline = Arc::new(three_layers());
     let known = prints(&timeline, 0);
-    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut renderer = quick_renderer();
     let mut look = |timeline, at| corner_and_middle(&mut renderer, timeline, at, &shelf);
     let (stacked, corner, middle) = look(&timeline, 1.0);
     assert_eq!(stacked, 0);
@@ -295,6 +302,7 @@ fn a_clip_under_ready_frames_is_opened_where_they_end() {
     put(&shelf, print, &film("FFFF00"), true);
     let timeline = Arc::new(timeline);
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Live);
+    renderer.set_detail(Detail::Fast(None));
     let look = |at: f64, renderer: &mut FrameRenderer| {
         let size = timeline.canvas;
         let frame = renderer
@@ -329,7 +337,7 @@ fn a_spoiled_film_is_replaced_by_live_drawing_and_forgotten() {
     std::fs::write(&broken, "не видео").unwrap();
     put(&shelf, print, &broken, true);
     let edition = shelf.edition();
-    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut renderer = quick_renderer();
     let (stacked, corner, _) = corner_and_middle(&mut renderer, &timeline, 1.0, &shelf);
     assert_eq!(stacked, 0);
     assert_color(corner, RED);
@@ -388,7 +396,7 @@ fn a_blend_mode_refuses_a_stack_with_holes() {
     timeline.visual_tracks[2].clips[0].blend = BlendMode::Multiply;
     let timeline = Arc::new(timeline);
     let print = prints(&timeline, 0)[2];
-    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut renderer = quick_renderer();
     put(&shelf, print, &film("FFFF00"), false);
     let (stacked, ..) = corner_and_middle(&mut renderer, &timeline, 1.0, &shelf);
     assert_eq!(
@@ -408,14 +416,18 @@ fn parts_are_weighed_and_the_work_can_be_stopped() {
     let cancel = AtomicBool::new(false);
     let size = timeline.canvas;
     let mut found = |part, cost| costs.push((part, cost));
-    weigh_parts(&gpu(), &timeline, &[0, 1], size, &cancel, &mut found).unwrap();
+    let shown = ShownAs {
+        size,
+        proxies: None,
+    };
+    weigh_parts(&gpu(), &timeline, &[0, 1], &shown, &cancel, &mut found).unwrap();
     assert_eq!(
         costs.iter().map(|(part, _)| *part).collect::<Vec<_>>(),
         [0, 1]
     );
     assert!(costs.iter().all(|(_, cost)| !cost.is_zero()));
     cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-    let stopped = weigh_parts(&gpu(), &timeline, &[0], size, &cancel, &mut |_, _| {});
+    let stopped = weigh_parts(&gpu(), &timeline, &[0], &shown, &cancel, &mut |_, _| {});
     assert_eq!(stopped, Err(crate::error::EngineError::Cancelled));
 }
 
@@ -448,7 +460,7 @@ fn a_made_stack_looks_like_the_live_picture() {
     let stack = shelf.take(order.print).unwrap();
     assert!(stack.about.is_solid, "красный слой закрывает весь кадр");
     assert_eq!(stack.about.frames, 90);
-    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut renderer = quick_renderer();
     for at in [0.0, 1.3, 2.9] {
         let live = renderer
             .render(&timeline, seconds(at), timeline.canvas)
@@ -491,4 +503,22 @@ fn an_outdated_order_is_refused_before_anything_is_written() {
     assert!(made.is_err());
     assert!(!shelf.has(order.print));
     assert!(!folder.0.join("frames").exists());
+}
+
+#[test]
+fn an_exact_frame_never_comes_from_a_smaller_film() {
+    let folder = Folder::new("exact");
+    let shelf = folder.shelf();
+    let timeline = Arc::new(three_layers());
+    put(&shelf, prints(&timeline, 0)[2], &film("FFFF00"), true);
+    let mut renderer = quick_renderer();
+    let look = |detail, renderer: &mut FrameRenderer| {
+        renderer.set_detail(detail);
+        let frame = renderer
+            .render_with_stacks(&timeline, seconds(1.0), timeline.canvas, &shelf)
+            .unwrap();
+        (frame.stacked, frame.is_rough)
+    };
+    assert_eq!(look(Detail::Fast(None), &mut renderer), (2, true));
+    assert_eq!(look(Detail::Exact, &mut renderer), (0, false));
 }

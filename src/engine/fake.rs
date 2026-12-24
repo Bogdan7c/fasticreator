@@ -3,7 +3,7 @@ use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, empty_timeline}
 use crate::media::{FrameImage, FramePicture};
 use media_engine::{
     audio::SoundLevels,
-    playback::{PaceNews, PlaybackPhase, Programme, ReadyFrames, SideView},
+    playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
     render::LayerIssue,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -30,7 +30,7 @@ pub(crate) struct FakeState {
     pub(crate) issues: Vec<LayerIssue>,
     pub(crate) device_error: Option<String>,
     pub(crate) levels: SoundLevels,
-    pub(crate) ready_frames: ReadyFrames,
+    pub(crate) sources: PictureSources,
     /// Что проигрыватель расскажет о своих кадрах при ближайшем опросе.
     pub(crate) pace: PaceNews,
     now: f64,
@@ -61,7 +61,7 @@ impl FakePlayback {
             issues: Vec::new(),
             device_error: None,
             levels: SoundLevels::default(),
-            ready_frames: ReadyFrames::Ignored,
+            sources: PictureSources::default(),
             pace: PaceNews::default(),
             now: 0.0,
             epoch: Instant::now(),
@@ -142,9 +142,9 @@ impl PlaybackDevice for FakePlayback {
         self.state().muted = muted;
     }
 
-    fn show_ready_frames(&mut self, frames: ReadyFrames) {
+    fn draw_from(&mut self, sources: PictureSources) {
         let mut state = self.state();
-        state.ready_frames = frames;
+        state.sources = sources;
         state.dirty = true;
     }
 
@@ -167,6 +167,7 @@ impl PlaybackDevice for FakePlayback {
                     FrameImage::new(2, 2, vec![90; 16]).expect("размер совпадает"),
                 ),
                 at: state.position,
+                is_rough: false,
                 issues: state.issues.clone(),
                 views: Vec::new(),
             }),

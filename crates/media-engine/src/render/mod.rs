@@ -14,6 +14,7 @@ mod mask;
 mod opener;
 mod output;
 mod passes;
+mod proxy;
 mod readers;
 pub(crate) mod rim;
 mod sample;
@@ -82,9 +83,11 @@ use geometry::{MaskSpace, Placement};
 use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, ShaderOrigin, Submission, Texture};
 use layers::{Blending, Layer};
 use passes::{PassRequest, Passes, TRANSPARENT, canvas};
+pub(crate) use proxy::{Detail, FootageFrame};
 use readers::{OpenReader, Reading};
 pub use sample::{Exhibit, SamplePainter};
 use source::SourcePicture;
+pub(crate) use source::{OriginalFrame, is_jpeg_format};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -118,6 +121,8 @@ pub struct RenderedFrame {
     pub views: Vec<(ViewTag, Texture)>,
     /// Сколько нижних дорожек взято готовыми с диска.
     pub stacked: usize,
+    /// Картинка облегчена: по лёгким копиям или по готовым кадрам мельче экрана.
+    pub is_rough: bool,
     /// Работа видеокарты, после которой кадр дорисован. `None` — кадр не рисовали.
     pub submission: Option<Submission>,
 }
@@ -170,6 +175,10 @@ pub struct FrameRenderer {
     stacks: stack::StackPlan,
     /// Открывает файлы заранее.
     opener: opener::Opener,
+    /// Можно ли облегчать картинку.
+    detail: Detail,
+    /// Облегчён ли кадр, который сейчас собирают.
+    is_rough: bool,
 }
 
 /// Монтаж, который рисуется прямо сейчас: открытый или вложенный в составной клип.
@@ -231,6 +240,8 @@ impl FrameRenderer {
             lost_rims: HashSet::new(),
             stacks: stack::StackPlan::default(),
             opener: opener::Opener::default(),
+            detail: Detail::Exact,
+            is_rough: false,
         }
     }
 
@@ -366,16 +377,14 @@ impl FrameRenderer {
                     let entry = segment.source_time(offset);
                     self.prepare_montage(inner, 0, now, entry, &path, backward);
                 }
-                Material::File(file) if !self.is_reading(&path) => {
+                Material::File(file) => {
                     let reading = Reading {
                         backward,
                         blended: segment.frames == FrameFill::Blend,
                         footage: Footage::Imported,
                     };
-                    self.opener
-                        .open(&path, file, segment.source_time(offset), reading);
+                    self.open_ahead(&path, file, segment.source_time(offset), reading);
                 }
-                Material::File(_) => {}
             }
         }
     }
@@ -410,6 +419,7 @@ impl FrameRenderer {
     ) -> Assembly<'timeline> {
         self.frame_number += 1;
         self.adopt_opened();
+        self.is_rough = false;
         self.masks.begin_frame();
         self.texts.begin_frame();
         Assembly {
@@ -757,12 +767,9 @@ impl FrameRenderer {
                         blended,
                         footage: Footage::Imported,
                     };
-                    self.source_picture(&path, file, at, reading)?
-                        .map(|(picture, path)| (vec![(picture, 1.0)], path))
+                    self.file_picture(&path, file, at, reading)?
+                        .map(|shown| (vec![(shown.picture, 1.0)], shown.decode_path))
                 };
-                if let Some(open) = self.readers.get_mut(&path) {
-                    open.awaited = false;
-                }
                 let Some((pictures, path)) = source else {
                     return Ok(None);
                 };

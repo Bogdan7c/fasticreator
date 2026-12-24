@@ -1,7 +1,7 @@
 //! Проба формата: как быстро эта видеокарта пишет и читает его и сколько места он займёт.
 //!
 //! ВНИМАНИЕ: проба пишет, поэтому ей тоже нужен свой свежий процесс, один на формат.
-use super::{FilmStyle, FilmWriter, film_moment};
+use super::{FilmRecipe, FilmStyle, FilmWriter, film_moment};
 use crate::{
     decode::stream::DecodePath,
     error::{EngineError, Result},
@@ -31,6 +31,8 @@ const UNPREDICTABLE: f32 = 0.2;
 const WARM_UP: usize = 6;
 const FRAMES: usize = 48;
 const BYTES: usize = 4;
+/// Сколько кадров в секунде у пробной съёмки.
+const USUAL_RATE: f64 = 30.0;
 
 /// Что показала проба.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,16 +59,32 @@ impl Drop for Scrap {
 
 /// Пишет ролик в папку `folder`, читает его и убирает за собой.
 pub fn try_format(gpu: &Gpu, folder: &Path, style: FilmStyle) -> Result<FilmTrial> {
+    trial(gpu, folder, &style.into(), Reader::OnlyCard)
+}
+
+/// То же для записи, которую описал владелец: такой ролик может читать и процессор.
+pub fn try_recipe(gpu: &Gpu, folder: &Path, recipe: &FilmRecipe) -> Result<FilmTrial> {
+    trial(gpu, folder, recipe, Reader::Any)
+}
+
+/// Кому разрешено читать пробный ролик.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    OnlyCard,
+    Any,
+}
+
+fn trial(gpu: &Gpu, folder: &Path, recipe: &FilmRecipe, reader: Reader) -> Result<FilmTrial> {
     std::fs::create_dir_all(folder).map_err(|error| EngineError::Output {
         path: folder.to_owned(),
         reason: error.to_string(),
     })?;
-    let name = format!("trial-{}-{}", style.format.key(), std::process::id());
+    let name = format!("trial-{}", std::process::id());
     let film = Scrap(folder.join(name));
     let pictures = moving_scene(gpu, FULL_HD)?;
     // Туда и обратно: в точке поворота картинка не прыгает.
     let there_and_back = (0..STEPS).chain((1..STEPS - 1).rev()).cycle();
-    let mut writer = FilmWriter::create(gpu.clone(), &film.0, FULL_HD, style)?;
+    let mut writer = FilmWriter::create_by(gpu.clone(), &film.0, FULL_HD, recipe, USUAL_RATE)?;
     let mut started = Instant::now();
     for (index, step) in there_and_back.take(FRAMES).enumerate() {
         if index == WARM_UP {
@@ -83,13 +101,13 @@ pub fn try_format(gpu: &Gpu, folder: &Path, style: FilmStyle) -> Result<FilmTria
     Ok(FilmTrial {
         frame_bytes: bytes.len() / FRAMES as u64,
         write,
-        read: reading_time(gpu, &film.0)?,
+        read: reading_time(gpu, &film.0, reader)?,
     })
 }
 
 /// За сколько кадр появляется в видеопамяти, когда их показывают подряд. Ролик проигрывается
 /// дважды: первый раз видеокарта только просыпается и набирает частоту.
-fn reading_time(gpu: &Gpu, film: &Path) -> Result<Duration> {
+fn reading_time(gpu: &Gpu, film: &Path, reader: Reader) -> Result<Duration> {
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
     let mut started = Instant::now();
     for index in (0..FRAMES).chain(0..FRAMES) {
@@ -99,6 +117,7 @@ fn reading_time(gpu: &Gpu, film: &Path) -> Result<Duration> {
         }
         match renderer.decode_prepared(film, film_moment(index))? {
             Some(DecodePath::Gpu) => {}
+            Some(DecodePath::Software) if reader == Reader::Any => {}
             Some(DecodePath::Software) => {
                 return Err(EngineError::Gpu("ролик читает только процессор".into()));
             }

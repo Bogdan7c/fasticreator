@@ -77,6 +77,7 @@ pub(in crate::app) fn show_pictures(
         .collect();
     let context = window.harness.ctx.clone();
     let frame = DeviceFrame {
+        is_rough: false,
         picture: FramePicture::Gpu(texture),
         at: MediaTime::ZERO,
         issues: Vec::new(),

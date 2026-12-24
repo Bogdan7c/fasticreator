@@ -14,7 +14,7 @@ mod tests;
 
 pub use pace::{FrameCost, Missed, PaceNews};
 pub use programme::{Programme, SideView, ViewPace, ViewTag};
-pub use ready_frames::ReadyFrames;
+pub use ready_frames::{PictureSources, ReadyFrames, Stills};
 pub use session::PlaybackPhase;
 
 use crate::{
@@ -151,9 +151,9 @@ impl Player {
         self.change(|session, _| session.open(programme, output));
     }
 
-    /// Откуда брать готовые кадры.
-    pub fn show_ready_frames(&self, frames: ReadyFrames) {
-        self.change(|session, _| session.show_ready_frames(frames));
+    /// Откуда брать кадры.
+    pub fn draw_from(&self, sources: PictureSources) {
+        self.change(|session, _| session.draw_from(sources));
     }
 
     /// Выключает звук в колонках. Часы, индикатор и громкость в проекте не меняются.
@@ -233,6 +233,7 @@ fn failed_frame(
         software_decoded: Vec::new(),
         views: Vec::new(),
         stacked: 0,
+        is_rough: false,
         submission: None,
     }
 }
@@ -273,6 +274,7 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
             PictureWork::Render(job) => {
                 drop(session);
                 stopwatch.start(&job);
+                renderer.set_detail(job.detail.clone());
                 let drawn = match &job.stacks {
                     Some(stacks) => {
                         renderer.render_with_stacks(&job.timeline, job.at, job.output, stacks)
@@ -295,17 +297,21 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
                 shared.notify();
                 wake();
             }
-            PictureWork::Prepare(timeline, at, stacks) => {
+            PictureWork::Prepare(timeline, at, stacks, detail) => {
                 drop(session);
                 // Четверть секунды — достаточный шаг, чтобы не перебирать клипы каждый раз.
                 if (at.as_secs_f64() - prepared.as_secs_f64()).abs() > 0.25 {
                     prepared = at;
+                    renderer.set_detail(detail);
                     match &stacks {
                         Some(stacks) => renderer.prepare_with_stacks(&timeline, at, stacks),
                         None => renderer.prepare(&timeline, at),
                     }
                 }
                 drop(shared.wait(shared.lock(), Some(PICTURE_POLL)));
+            }
+            PictureWork::RefineIn(patience) => {
+                drop(shared.wait(session, Some(patience)));
             }
             PictureWork::Wait => {
                 // На паузе поток спит до перемены; правку шейдера никто, кроме него, не заметит.

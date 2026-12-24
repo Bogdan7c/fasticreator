@@ -26,17 +26,20 @@ pub enum CacheKind {
     Frames,
     /// Кадры для проверки по исходникам.
     Originals,
+    /// Лёгкие копии тяжёлых файлов.
+    Proxies,
     Transcripts,
 }
 
 impl CacheKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::CleanVoices,
         Self::Covers,
         Self::CameraMotion,
         Self::Edges,
         Self::Frames,
         Self::Originals,
+        Self::Proxies,
         Self::Transcripts,
     ];
 
@@ -49,6 +52,7 @@ impl CacheKind {
             Self::Edges => "edges",
             Self::Frames => "frames",
             Self::Originals => "originals",
+            Self::Proxies => "proxies",
             Self::Transcripts => "transcripts",
         }
     }
@@ -61,6 +65,7 @@ impl CacheKind {
             Self::Edges => "Filled edges",
             Self::Frames => "Rendered frames",
             Self::Originals => "Checks from originals",
+            Self::Proxies => "Proxies",
             Self::Transcripts => "Recognized speech",
         }
     }

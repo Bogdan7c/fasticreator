@@ -4,7 +4,7 @@ use egui::{Align, Layout, RichText, Ui};
 
 use crate::config::AppConfig;
 use crate::model::project::Project;
-use crate::state::UiState;
+use crate::state::{UiState, proxies::ProxyProgress};
 
 const TEXT_SIZE: f32 = 11.0;
 /// Подписи стоят на одной линии с содержимым панелей над ними.
@@ -28,6 +28,16 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
                 .on_hover_text(
                     "How many frames the last playback skipped because they were not ready in time",
                 );
+        }
+        if state.proxies.is_rough {
+            row.label(quiet("Light preview".to_owned())).on_hover_text(
+                "The player shows proxies or half-size frames. Export always uses the originals",
+            );
+        }
+        if let Some(progress) = state.proxies.progress {
+            let ProxyProgress { ready, whole } = progress;
+            row.label(quiet(format!("Proxies: {ready} of {whole}")))
+                .on_hover_text("Light copies of heavy files are made while you are not editing");
         }
         // Сообщение живёт несколько секунд и должно быть заметно, пока оно есть.
         if let Some(notice) = &state.last_notice {

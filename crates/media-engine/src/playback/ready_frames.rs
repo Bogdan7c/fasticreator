@@ -1,5 +1,34 @@
-//! Когда проигрыватель берёт готовые кадры, а когда рисует из исходных файлов.
-use crate::stacks::StackShelf;
+//! Откуда проигрыватель берёт кадры: готовые с диска, по лёгким копиям или из исходных файлов.
+use std::time::Duration;
+
+use crate::{proxies::ProxyShelf, render::Detail, stacks::StackShelf};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PictureSources {
+    pub frames: ReadyFrames,
+    /// Лёгкие копии тяжёлых файлов. `None` — клипы читают оригиналы.
+    pub proxies: Option<ProxyShelf>,
+    pub stills: Stills,
+}
+
+/// Каким остаётся кадр на паузе, если его показали облегчённым.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stills {
+    #[default]
+    AsPlayed,
+    /// Рисуется заново по оригиналам, если провисел столько. Пока плейхед тащат рукой, видеокарта
+    /// занята только лёгкой работой.
+    ExactAfter(Duration),
+}
+
+impl PictureSources {
+    pub(super) fn detail_for(&self, purpose: FramePurpose) -> Detail {
+        match purpose {
+            FramePurpose::Playing | FramePurpose::Still => Detail::Fast(self.proxies.clone()),
+            FramePurpose::ExactStill => Detail::Exact,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum ReadyFrames {
@@ -18,6 +47,8 @@ pub enum ReadyFrames {
 pub(super) enum FramePurpose {
     Playing,
     Still,
+    /// Кадр уже показали в облегчённом виде, и глаза остановились на нём.
+    ExactStill,
 }
 
 impl ReadyFrames {

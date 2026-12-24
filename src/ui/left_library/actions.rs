@@ -20,6 +20,7 @@ use crate::state::speech_gaps::{CutGap, GapKey, GapRules};
 use crate::state::speech_selection::WordSpan;
 use crate::title_styles::StylePlace;
 use crate::ui::source_color::ColorChoice;
+use crate::workspace::ProxyWish;
 use effect_catalog::Id;
 
 // Импортируем строку очереди импорта.
@@ -96,6 +97,11 @@ pub enum LibraryAction {
     PlaceSource {
         material: Material,
         edit: SourceEdit,
+    },
+    /// Нужна ли файлу лёгкая копия.
+    SetProxyWish {
+        media: MediaId,
+        wish: ProxyWish,
     },
     // Открыть диалог выбора файлов и поставить выбранные файлы в очередь импорта.
     ImportFiles,

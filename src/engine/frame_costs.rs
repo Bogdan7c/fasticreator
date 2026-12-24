@@ -10,12 +10,28 @@ use std::{collections::HashMap, fs, io, path::PathBuf, time::Duration};
 
 const FOLDER: &str = "frame-costs";
 /// Растёт, когда прежние замеры больше нельзя сравнивать с новыми.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// Столько цен помнит один файл. Самые старые забываются.
 const MOST: usize = 20_000;
 
-/// Кусок монтажа и ширина, в которой его показывают: мелкий кадр дешевле.
-type Place = (u64, u32);
+/// Как кусок показывают: и мелкий кадр, и лёгкие копии вместо файлов обходятся дешевле.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub(crate) struct SeenAs {
+    pub(crate) width: u32,
+    pub(crate) footage: Footage,
+}
+
+/// Что читают клипы.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Footage {
+    #[default]
+    Originals,
+    Proxies,
+}
+
+/// Кусок монтажа и то, как его показывают.
+type Place = (u64, SeenAs);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Pace {
@@ -131,20 +147,20 @@ impl FrameCosts {
     }
 
     /// То, что замечено при проигрывании, точнее: оно идёт первым.
-    pub(crate) fn of(&self, print: StackPrint, width: u32) -> Option<Pace> {
-        let place = (print.number(), width);
+    pub(crate) fn of(&self, print: StackPrint, seen: SeenAs) -> Option<Pace> {
+        let place = (print.number(), seen);
         self.played.get(place).or_else(|| self.weighed.get(place))
     }
 
-    pub(crate) fn weighed(&mut self, print: StackPrint, width: u32, cost: Duration) {
+    pub(crate) fn weighed(&mut self, print: StackPrint, seen: SeenAs, cost: Duration) {
         let cost = Pace::Takes(cost.as_micros() as u64);
-        self.weighed.set((print.number(), width), cost);
+        self.weighed.set((print.number(), seen), cost);
     }
 
     /// Кусок, который однажды споткнулся, споткнувшимся и остаётся: иначе он то готовился бы
     /// впрок, то нет.
-    pub(crate) fn played(&mut self, print: StackPrint, width: u32, pace: Pace) {
-        let place = (print.number(), width);
+    pub(crate) fn played(&mut self, print: StackPrint, seen: SeenAs, pace: Pace) {
+        let place = (print.number(), seen);
         if self.played.get(place) != Some(Pace::Stumbles) {
             self.played.set(place, pace);
         }
@@ -172,23 +188,35 @@ mod tests {
     const PRINT: StackPrint = StackPrint::from_number(u64::MAX);
     const COST: Duration = Duration::from_micros(41_500);
 
+    const fn wide(width: u32) -> SeenAs {
+        SeenAs {
+            width,
+            footage: Footage::Originals,
+        }
+    }
+
     #[test]
     fn the_window_learns_what_the_helper_weighed_and_trusts_playback_more() {
         let home = TempDir::new("frame-costs");
         let open = |card: &str| FrameCosts::within(home.path().join("costs"), card);
         let mut window = open("Radeon");
         let mut helper = open("Radeon");
-        helper.weighed(PRINT, 1920, COST);
+        helper.weighed(PRINT, wide(1920), COST);
         helper.save_weighed();
-        assert_eq!(window.of(PRINT, 1920), None);
+        assert_eq!(window.of(PRINT, wide(1920)), None);
         window.refresh();
-        assert_eq!(window.of(PRINT, 1920), Some(Pace::Takes(41_500)));
-        assert_eq!(window.of(PRINT, 960), None, "мельче — дешевле");
-        window.played(PRINT, 1920, Pace::Stumbles);
-        window.played(PRINT, 1920, Pace::Takes(10));
+        assert_eq!(window.of(PRINT, wide(1920)), Some(Pace::Takes(41_500)));
+        assert_eq!(window.of(PRINT, wide(960)), None, "мельче — дешевле");
+        let by_proxies = SeenAs {
+            footage: Footage::Proxies,
+            ..wide(1920)
+        };
+        assert_eq!(window.of(PRINT, by_proxies), None, "по копиям — тоже");
+        window.played(PRINT, wide(1920), Pace::Stumbles);
+        window.played(PRINT, wide(1920), Pace::Takes(10));
         window.save_played();
-        assert_eq!(open("Radeon").of(PRINT, 1920), Some(Pace::Stumbles));
-        assert_eq!(open("GeForce").of(PRINT, 1920), None);
+        assert_eq!(open("Radeon").of(PRINT, wide(1920)), Some(Pace::Stumbles));
+        assert_eq!(open("GeForce").of(PRINT, wide(1920)), None);
     }
 
     #[test]
@@ -196,10 +224,10 @@ mod tests {
         let home = TempDir::new("frame-costs-many");
         let mut costs = FrameCosts::within(home.path().to_owned(), "card");
         for number in 0..MOST as u64 + 5 {
-            costs.weighed(StackPrint::from_number(number), 8, COST);
+            costs.weighed(StackPrint::from_number(number), wide(8), COST);
         }
         costs.save_weighed();
-        let known = |number| costs.of(StackPrint::from_number(number), 8);
+        let known = |number| costs.of(StackPrint::from_number(number), wide(8));
         assert_eq!(known(4), None);
         assert_eq!(known(5), Some(Pace::Takes(41_500)));
     }

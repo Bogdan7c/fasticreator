@@ -74,10 +74,14 @@ impl Bench {
             Some(CacheTask::Weigh(task)) => task.width,
             other => panic!("просили другое: {other:?}"),
         };
+        let seen = crate::engine::frame_costs::SeenAs {
+            width,
+            footage: Default::default(),
+        };
         for (part, cost) in costs {
             let survey = self.window.app().frames_ahead.survey.clone().unwrap();
             let print = survey.parts[*part as usize].whole().unwrap();
-            helper.weighed(print, width, Duration::from_millis(*cost));
+            helper.weighed(print, seen, Duration::from_millis(*cost));
         }
         helper.save_weighed();
         self.end();
@@ -220,7 +224,7 @@ fn by_hand_renders_the_range_that_was_asked_for() {
 
 fn playback(bench: &mut Bench) -> ReadyFrames {
     let app = bench.window.app();
-    app.fake_playback().state().ready_frames.clone()
+    app.fake_playback().state().sources.frames.clone()
 }
 
 #[test]

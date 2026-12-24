@@ -93,6 +93,7 @@ pub struct UiState {
     pub steady_edges: EdgesView,
     /// Проверка по исходникам. `None` — показ обычный.
     pub originals: Option<crate::state::originals::OriginalsCheck>,
+    pub proxies: crate::state::proxies::ProxiesView,
     /// Сколько кадров пропало за последнее проигрывание.
     pub dropped_frames: u64,
     /// Что из монтажа готово впрок.
