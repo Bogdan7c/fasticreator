@@ -110,7 +110,9 @@ fn engine_mask(look: &MaskLook, footage: Option<&Footage>) -> Option<engine::Mas
     let size = || [value(MaskParameter::Width), value(MaskParameter::Height)];
     Some(engine::Mask {
         shape: match look.shape {
-            DocumentShape::Object => MaskShape::Object(footage?.cut_out(look.object.as_ref()?)?),
+            DocumentShape::Object => {
+                MaskShape::Object(footage?.cut_out(look.object.as_ref()?, &look.values)?)
+            }
             DocumentShape::Ellipse => MaskShape::Ellipse { size: size() },
             DocumentShape::Rectangle => MaskShape::Rectangle {
                 size: size(),

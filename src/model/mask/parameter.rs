@@ -1,5 +1,5 @@
 //! Числовые ручки маски: имена, пределы и значения.
-use super::MaskShape;
+use super::{MaskOwner, MaskShape};
 
 /// Дуга, в которую попадает любой оттенок.
 pub const WHOLE_CIRCLE: f32 = 360.0;
@@ -27,6 +27,10 @@ pub enum MaskParameter {
     BrightnessTo,
     /// Насколько плавно маска по цвету отпускает соседние цвета.
     Softness,
+    /// Насколько гасить дрожание края вырезанного предмета между кадрами.
+    CalmEdge,
+    /// Насколько убирать с края вырезанного предмета цвет старого фона.
+    CleanColor,
     Feather,
     Expansion,
     Opacity,
@@ -41,7 +45,7 @@ pub enum MaskUnit {
 }
 
 impl MaskParameter {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::PositionX,
         Self::PositionY,
         Self::Width,
@@ -57,6 +61,8 @@ impl MaskParameter {
         Self::BrightnessFrom,
         Self::BrightnessTo,
         Self::Softness,
+        Self::CalmEdge,
+        Self::CleanColor,
         Self::Feather,
         Self::Expansion,
         Self::Opacity,
@@ -74,6 +80,7 @@ impl MaskParameter {
             }
             Self::Roundness => matches!(shape, MaskShape::Rectangle),
             Self::Scale | Self::Path => matches!(shape, MaskShape::Contour),
+            Self::CalmEdge | Self::CleanColor => matches!(shape, MaskShape::Object),
             Self::Hue
             | Self::HueWidth
             | Self::SaturationFrom
@@ -81,6 +88,15 @@ impl MaskParameter {
             | Self::BrightnessFrom
             | Self::BrightnessTo
             | Self::Softness => matches!(shape, MaskShape::Color),
+        }
+    }
+
+    /// Делает ли ручка что-нибудь у маски этого владельца.
+    pub const fn works_for(self, owner: MaskOwner) -> bool {
+        match self {
+            // Эффект меняет картинку на месте: старый фон под ним остаётся, и чистить край не от чего.
+            Self::CleanColor => matches!(owner, MaskOwner::Clip),
+            _ => true,
         }
     }
 
@@ -101,6 +117,8 @@ impl MaskParameter {
             Self::BrightnessFrom => "Darkest",
             Self::BrightnessTo => "Brightest",
             Self::Softness => "Softness",
+            Self::CalmEdge => "Calm edge",
+            Self::CleanColor => "Clean color",
             Self::Feather => "Feather",
             Self::Expansion => "Expansion",
             Self::Opacity => "Mask strength",
@@ -125,6 +143,8 @@ impl MaskParameter {
             Self::BrightnessFrom => "brightness_from",
             Self::BrightnessTo => "brightness_to",
             Self::Softness => "softness",
+            Self::CalmEdge => "calm_edge",
+            Self::CleanColor => "clean_color",
             Self::Feather => "feather",
             Self::Expansion => "expansion",
             Self::Opacity => "opacity",
@@ -146,7 +166,9 @@ impl MaskParameter {
             | Self::SaturationTo
             | Self::BrightnessFrom
             | Self::BrightnessTo
-            | Self::Softness => MaskUnit::Percent,
+            | Self::Softness
+            | Self::CalmEdge
+            | Self::CleanColor => MaskUnit::Percent,
             Self::Rotation | Self::Hue | Self::HueWidth => MaskUnit::Degrees,
             Self::PositionX
             | Self::PositionY
@@ -171,7 +193,9 @@ impl MaskParameter {
             | Self::SaturationTo
             | Self::BrightnessFrom
             | Self::BrightnessTo
-            | Self::Softness => (0.0, 100.0),
+            | Self::Softness
+            | Self::CalmEdge
+            | Self::CleanColor => (0.0, 100.0),
             // Анимация вправе идти через красный: круг продолжается в обе стороны.
             Self::Hue => (-360.0, 720.0),
             Self::HueWidth => (0.0, WHOLE_CIRCLE),
@@ -188,7 +212,12 @@ impl MaskParameter {
 
     const fn default_value(self) -> f32 {
         match self {
-            Self::Scale | Self::Opacity | Self::SaturationTo | Self::BrightnessTo => 100.0,
+            Self::Scale
+            | Self::Opacity
+            | Self::SaturationTo
+            | Self::BrightnessTo
+            | Self::CalmEdge
+            | Self::CleanColor => 100.0,
             Self::HueWidth => WHOLE_CIRCLE,
             Self::Softness => 20.0,
             Self::Width | Self::Height => 400.0,

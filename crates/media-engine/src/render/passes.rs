@@ -43,6 +43,11 @@ const COLOR_RANGE: EmbeddedShader = EmbeddedShader {
     text: color_range::WGSL,
 };
 
+const CLEAN_SHARED: EmbeddedShader = EmbeddedShader {
+    file: "clean_shared.wgsl",
+    text: include_str!("shaders/clean_shared.wgsl"),
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Shader {
     Composite,
@@ -59,6 +64,16 @@ pub(super) enum Shader {
     Soften,
     /// Вырезанный предмет на своём месте.
     ObjectMask,
+    /// Маска предмета, край которой не дрожит.
+    QuietEdge,
+    /// Смесь масок двух кадров файла.
+    MixedMasks,
+    /// Чистые цвета предмета и фона на двойном листе.
+    CleanGather,
+    /// Они же, разошедшиеся на пустые места.
+    CleanFill,
+    /// Картинка, на краю которой нет цвета старого фона.
+    CleanColor,
     Dissolve,
     /// Маска без того, что закрывает поверхность.
     Veil,
@@ -99,6 +114,14 @@ impl Shader {
                 ("color_mask.wgsl", include_str!("shaders/color_mask.wgsl"))
             }
             Self::ObjectMask => ("object_mask.wgsl", include_str!("shaders/object_mask.wgsl")),
+            Self::QuietEdge => ("quiet_edge.wgsl", include_str!("shaders/quiet_edge.wgsl")),
+            Self::MixedMasks => ("mixed_masks.wgsl", include_str!("shaders/mixed_masks.wgsl")),
+            Self::CleanGather => (
+                "clean_gather.wgsl",
+                include_str!("shaders/clean_gather.wgsl"),
+            ),
+            Self::CleanFill => ("clean_fill.wgsl", include_str!("shaders/clean_fill.wgsl")),
+            Self::CleanColor => ("clean_color.wgsl", include_str!("shaders/clean_color.wgsl")),
             Self::Dissolve => ("dissolve.wgsl", include_str!("shaders/dissolve.wgsl")),
             Self::Veil => ("veil.wgsl", include_str!("shaders/veil.wgsl")),
             Self::Steady => ("steady.wgsl", include_str!("shaders/steady.wgsl")),
@@ -127,6 +150,11 @@ impl Shader {
             Self::ColorRange => ("fullscreen", "color_range"),
             Self::Soften => ("fullscreen", "soften"),
             Self::ObjectMask => ("fullscreen", "object_mask"),
+            Self::QuietEdge => ("fullscreen", "quiet_edge"),
+            Self::MixedMasks => ("fullscreen", "mixed_masks"),
+            Self::CleanGather => ("fullscreen", "clean_gather"),
+            Self::CleanFill => ("fullscreen", "clean_fill"),
+            Self::CleanColor => ("fullscreen", "clean_color"),
             Self::Dissolve => ("fullscreen", "dissolve"),
             Self::Veil => ("fullscreen", "veil"),
             Self::Steady => ("fullscreen", "steady"),
@@ -173,10 +201,13 @@ impl Shader {
             Self::Mask
             | Self::ContourField
             | Self::ObjectMask
+            | Self::QuietEdge
+            | Self::MixedMasks
             | Self::GlyphSheet
             | Self::Letters
             | Self::LettersUnited => None,
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
+            Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),
             Self::Composite
             | Self::CompositeMasked
             | Self::Blend
@@ -216,6 +247,16 @@ pub(super) struct MaskRequest<'a> {
     pub(super) previous: Image,
     /// Грубая карта контура или готовая маска по цвету.
     pub(super) field: Image,
+    pub(super) parameters: &'a [u8],
+}
+
+/// Проход во всю цель, у которого столько картинок, сколько нужно ему. Параметры стоят в шейдере после них и
+/// выборщика.
+pub(super) struct Inputs<'a> {
+    pub(super) label: &'a str,
+    pub(super) shader: Shader,
+    pub(super) target: Image,
+    pub(super) images: Vec<Image>,
     pub(super) parameters: &'a [u8],
 }
 
@@ -338,6 +379,22 @@ impl Passes {
             target: request.target,
             load: Load::Clear(TRANSPARENT),
             inputs: vec![request.previous, request.field],
+            sampler: Sampler::LINEAR,
+            parameters: request.parameters.to_vec(),
+            vertices: 3,
+            bands: Draw::WHOLE,
+        });
+        Ok(())
+    }
+
+    pub(super) fn add_inputs(&mut self, graph: &mut Graph, request: Inputs<'_>) -> Result<()> {
+        let pipeline = self.pipeline(request.shader, graph.format(request.target))?;
+        graph.draw(Draw {
+            label: request.label.to_owned(),
+            pipeline,
+            target: request.target,
+            load: Load::Clear(TRANSPARENT),
+            inputs: request.images,
             sampler: Sampler::LINEAR,
             parameters: request.parameters.to_vec(),
             vertices: 3,

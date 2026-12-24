@@ -13,8 +13,10 @@
 //! | `scout` | Что лежит под мышью на одном кадре |
 //! | `outline` | Гладкая линия вокруг клеток |
 //! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
+mod drift;
 mod film;
 mod making;
+mod moves;
 mod outline;
 mod scout;
 mod scouts;
@@ -26,8 +28,9 @@ mod tidy;
 mod walk;
 mod worker;
 
-pub(crate) use film::{Cover, OpenFilm};
+pub(crate) use film::OpenFilm;
 pub use making::MakingOrder;
+pub(crate) use moves::{MOST as LONGEST_MOVE, table as moves_table};
 pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};
 pub use outline::{Loops, outline_of};
 pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder};
@@ -38,7 +41,7 @@ use crate::{error::Result, fingerprint::Fingerprint, timeline::Cutout};
 use std::path::PathBuf;
 
 /// Растёт, когда та же подсказка должна дать другую форму.
-const SHAPE_VERSION: u32 = 2;
+const SHAPE_VERSION: u32 = 3;
 /// Растёт, когда та же форма должна дать другой край.
 const EDGE_VERSION: u32 = 1;
 
@@ -48,7 +51,12 @@ pub(crate) struct Films {
     pub(crate) rough: PathBuf,
     /// `None` — мягкий край не заказан.
     pub(crate) fine: Option<PathBuf>,
+    /// Куда край сдвигается между соседними кадрами: спутник лучшей из плёнок.
+    pub(crate) moves: PathBuf,
 }
+
+/// Растёт, когда сдвиги меряются или хранятся иначе.
+const MOVES_VERSION: u32 = 1;
 
 impl Films {
     /// Имена зависят от исходника, подсказки и сетей: после любой перемены прежняя плёнка перестаёт находиться
@@ -69,6 +77,9 @@ impl Films {
             mark.add(&edge.detail.to_le_bytes());
             folder.join(mark.name())
         });
-        Ok(Self { rough, fine })
+        mark.add(b"moves");
+        mark.add(&MOVES_VERSION.to_le_bytes());
+        let moves = folder.join(mark.name());
+        Ok(Self { rough, fine, moves })
     }
 }

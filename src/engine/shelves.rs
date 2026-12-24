@@ -54,8 +54,7 @@ impl Shelves {
             recipe: self.recipe.clone(),
             shelf: self.cutouts.clone(),
         };
-        let mask = footage.cut_out(object)?;
-        Some(Arc::unwrap_or_clone(mask.cutout))
+        footage.cutout(object)
     }
 
     /// Все полки в одной папке.

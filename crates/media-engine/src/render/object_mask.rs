@@ -1,19 +1,21 @@
 //! Маска вырезанного предмета: кадр с плёнки в видеопамять, на картинку клипа и дальше в общий список масок.
 use super::{
+    clean_color::{Cleaning, Kept, Reach},
     color_mask::soften,
     geometry::{self, MaskSpace},
     mask::MASK_FORMAT,
+    object_film::Known,
     passes::{MaskRequest, Passes, Shader},
     steady,
 };
 use crate::{
-    cutouts::{Cover, Films, OpenFilm},
+    cutouts::Films,
     error::Result,
     steady::Steadied,
     time::MediaTime,
-    timeline::{Cutout, Mask, MaskShape, ObjectMask, PixelSize, VisualClip},
+    timeline::{Cutout, Mask, MaskOperation, MaskShape, ObjectMask, PixelSize, VisualClip},
 };
-use gpu::{Format, Gpu, Graph, Image, Purpose, Size, Texture};
+use gpu::{Graph, Image};
 use std::sync::Arc;
 
 /// Самая высокая чёткость: при единице переход стал бы бесконечно крутым.
@@ -29,15 +31,22 @@ pub(super) type Moments = Vec<(MediaTime, f32)>;
 pub(super) struct Objects {
     /// Половины сторон картинки клипа в пикселях проекта.
     half: [f64; 2],
-    ready: Vec<(Arc<Cutout>, Image)>,
+    ready: Vec<Ready>,
+}
+
+struct Ready {
+    cutout: Arc<Cutout>,
+    /// С какой силой успокоен край: у двух масок одного предмета она бывает разная.
+    quiet: f64,
+    image: Image,
 }
 
 impl Objects {
     fn find(&self, object: &ObjectMask) -> Option<Image> {
         let mut ready = self.ready.iter();
         ready
-            .find(|(cutout, _)| is_same(cutout, &object.cutout))
-            .map(|(_, image)| *image)
+            .find(|ready| ready.quiet == object.quiet && is_same(&ready.cutout, &object.cutout))
+            .map(|ready| ready.image)
     }
 
     /// Есть ли среди масок предмет, который ещё не вырезан на этом кадре. Половина списка масок хуже, чем
@@ -47,6 +56,35 @@ impl Objects {
             MaskShape::Object(object) => mask.opacity > 0.0 && self.find(object).is_none(),
             _ => false,
         })
+    }
+
+    /// Чей край на картинке клипа с такими масками надо очистить от старого фона.
+    pub(super) fn cleanings(&self, masks: &[Mask]) -> Vec<Cleaning> {
+        let wanted = masks.iter().filter_map(|mask| {
+            let MaskShape::Object(object) = &mask.shape else {
+                return None;
+            };
+            if object.clean <= 0.0 || mask.opacity <= 0.0 {
+                return None;
+            }
+            let is_removed = mask.inverted != (mask.operation == MaskOperation::Subtract);
+            let is_moved = mask.expansion != 0.0 || mask.feather > 0.0;
+            Some(Cleaning {
+                object: self.find(object)?,
+                strength: object.clean,
+                kept: if is_removed {
+                    Kept::Ground
+                } else {
+                    Kept::Object
+                },
+                reach: if is_moved && masks.len() == 1 {
+                    Reach::Beyond
+                } else {
+                    Reach::Edge
+                },
+            })
+        });
+        wanted.collect()
     }
 
     /// Рисует предмет размера `size`; мягкая маска бывает меньше, её растянет тот, кто читает. `None` — ещё не
@@ -97,96 +135,6 @@ fn is_same(a: &Arc<Cutout>, b: &Arc<Cutout>) -> bool {
     Arc::ptr_eq(a, b) || a == b
 }
 
-/// Открытая плёнка одного предмета.
-struct Known {
-    cutout: Arc<Cutout>,
-    films: Films,
-    rough: Option<OpenFilm>,
-    fine: Option<OpenFilm>,
-    /// Последний показанный кадр: на паузе он нужен снова и снова.
-    shown: Option<Shown>,
-    used_at: u64,
-}
-
-struct Shown {
-    moments: Moments,
-    is_fine: bool,
-    texture: Texture,
-}
-
-impl Known {
-    /// Маска в момент файла: готовая с мягким краем или хотя бы форма.
-    fn cover(&mut self, moment: MediaTime) -> Option<(Cover, bool)> {
-        let fine = self.films.fine.as_deref();
-        if let Some(path) = fine
-            && let Some(cover) = newest(&mut self.fine, path, moment)
-        {
-            return Some((cover, true));
-        }
-        newest(&mut self.rough, &self.films.rough, moment).map(|cover| (cover, fine.is_none()))
-    }
-
-    fn texture(&mut self, gpu: &Gpu, moments: &Moments) -> Result<Option<Texture>> {
-        if let Some(shown) = &self.shown
-            && shown.is_fine
-            && shown.moments == *moments
-        {
-            return Ok(Some(shown.texture.clone()));
-        }
-        let mut mixed: Option<(Cover, bool)> = None;
-        for (moment, share) in moments {
-            let Some((cover, is_fine)) = self.cover(*moment) else {
-                return Ok(None);
-            };
-            mixed = Some(match mixed {
-                Some((before, was_fine)) => (mix(&before, &cover, *share), was_fine && is_fine),
-                None => (cover, is_fine),
-            });
-        }
-        let Some((cover, is_fine)) = mixed else {
-            return Ok(None);
-        };
-        let size = Size::new(cover.width, cover.height);
-        let row = cover.width as usize;
-        let texture = gpu.upload_texture(Purpose::Table, size, Format::R8, &cover.points, row)?;
-        self.shown = Some(Shown {
-            moments: moments.clone(),
-            is_fine,
-            texture: texture.clone(),
-        });
-        Ok(Some(texture))
-    }
-}
-
-/// Кадр с плёнки, которую, возможно, ещё пишут.
-fn newest(film: &mut Option<OpenFilm>, path: &std::path::Path, moment: MediaTime) -> Option<Cover> {
-    if film.is_none() {
-        *film = OpenFilm::open(path);
-    }
-    let open = film.as_mut()?;
-    if open.frame_at(moment).is_none() && !open.catch_up() {
-        *film = None;
-        return None;
-    }
-    open.cover_at(moment)
-}
-
-/// `share` — доля второй маски в смеси. Маски разного размера не смешиваются: остаётся вторая.
-fn mix(before: &Cover, next: &Cover, share: f32) -> Cover {
-    if (before.width, before.height) != (next.width, next.height) {
-        return next.clone();
-    }
-    let pairs = before.points.iter().zip(&next.points);
-    let mixed = pairs.map(|(before, next)| {
-        let (before, next) = (f32::from(*before), f32::from(*next));
-        (before + (next - before) * share).round() as u8
-    });
-    Cover {
-        points: mixed.collect(),
-        ..*next
-    }
-}
-
 /// Открытые плёнки всех предметов.
 #[derive(Default)]
 pub(super) struct ObjectCache {
@@ -199,7 +147,7 @@ impl ObjectCache {
         self.frame += 1;
         let frame = self.frame;
         self.known
-            .retain(|known| known.used_at + IDLE_FRAMES > frame);
+            .retain(|known| known.used_at() + IDLE_FRAMES > frame);
     }
 
     pub(super) fn clear(&mut self) {
@@ -240,10 +188,9 @@ impl ObjectCache {
             let Some(known) = self.known(&object.cutout)? else {
                 continue;
             };
-            let Some(texture) = known.texture(passes.gpu(), moments)? else {
+            let Some(mut image) = known.picture(passes, graph, moments, object.quiet)? else {
                 continue;
             };
-            let mut image = graph.external(&texture);
             if let Some(frame) = steadied.and_then(|steadied| steadied.frame_at(main)) {
                 let aspect = sides.0.max(1.0).recip() * sides.1;
                 let still = steady::Still {
@@ -253,33 +200,33 @@ impl ObjectCache {
                 };
                 image = steady::lay(passes, graph, image, &still, size)?;
             }
-            objects.ready.push((object.cutout.clone(), image));
+            objects.ready.push(Ready {
+                cutout: object.cutout.clone(),
+                quiet: object.quiet,
+                image,
+            });
         }
         Ok(objects)
     }
 
     /// `None` — исходника нет, и вырезать не из чего.
     fn known(&mut self, cutout: &Arc<Cutout>) -> Result<Option<&mut Known>> {
-        let place = self.known.iter().position(|it| is_same(&it.cutout, cutout));
+        let place = self
+            .known
+            .iter()
+            .position(|it| is_same(it.cutout(), cutout));
         let place = match place {
             Some(place) => place,
             None => {
                 let Ok(films) = Films::of(cutout) else {
                     return Ok(None);
                 };
-                self.known.push(Known {
-                    cutout: cutout.clone(),
-                    films,
-                    rough: None,
-                    fine: None,
-                    shown: None,
-                    used_at: self.frame,
-                });
+                self.known.push(Known::new(cutout.clone(), films));
                 self.known.len() - 1
             }
         };
         let known = &mut self.known[place];
-        known.used_at = self.frame;
+        known.begin(self.frame);
         Ok(Some(known))
     }
 }

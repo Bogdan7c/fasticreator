@@ -709,7 +709,9 @@ fn effect_layers_survive_round_trip() {
 #[test]
 fn a_cut_out_object_survives_round_trip() {
     use crate::model::{
-        mask::{ClueSide, MaskObject, MaskOwner, MaskTemplate, ObjectClue, ObjectEdge},
+        mask::{
+            ClueSide, MaskObject, MaskOwner, MaskParameter, MaskTemplate, ObjectClue, ObjectEdge,
+        },
         project::MaskEdit,
     };
     let clue = |x, side| ObjectClue { at: [x, 0.5], side };
@@ -762,10 +764,16 @@ fn a_cut_out_object_survives_round_trip() {
         object: sharper.clone(),
     };
     project.edit_clip_mask(clip, edit).unwrap();
+    let calm = MaskEdit::Values {
+        mask,
+        values: vec![(MaskParameter::CalmEdge, 35.0)],
+    };
+    project.edit_clip_mask(clip, calm).unwrap();
     let bytes = encode(&project).unwrap();
     let read = decode(&bytes).unwrap();
     assert_eq!(read, project);
     let known = &read.clip(clip).unwrap().masks().masks()[0];
+    assert_eq!(known.values().get(MaskParameter::CalmEdge), 35.0);
     assert_eq!(known.object(), Some(&sharper));
     let text = String::from_utf8(bytes).unwrap();
     let broken = text.replace("\"object\": {", "\"object_\": {");

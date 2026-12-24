@@ -246,9 +246,10 @@ impl OpenFilm {
         }
     }
 
-    /// Начало кадра, который виден в этот момент файла.
-    pub(crate) fn frame_at(&self, moment: MediaTime) -> Option<MediaTime> {
-        self.index.at(moment).map(|(from, _)| from)
+    /// Когда виден кадр, который стоит на экране в этот момент файла.
+    pub(crate) fn seen_at(&self, moment: MediaTime) -> Option<MediaRange> {
+        let (from, entry) = self.index.at(moment)?;
+        Some(MediaRange::new(from, entry.until))
     }
 
     /// Маска кадра, который виден в этот момент файла.
@@ -451,7 +452,7 @@ mod tests {
         writer.add(range(0.5, 1.0), &circle(5.0)).unwrap();
         assert!(film.catch_up());
         assert_eq!(film.cover_at(moment(1.2)), Some(circle(10.0)));
-        assert_eq!(film.frame_at(moment(0.7)), Some(moment(0.5)));
+        assert_eq!(film.seen_at(moment(0.7)), Some(range(0.5, 1.0)));
         // Дырка — это «ещё не готово», а не соседний кадр.
         assert_eq!(film.cover_at(moment(1.5)), None);
         assert_eq!(film.cover_at(moment(0.2)), None);

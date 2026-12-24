@@ -1,6 +1,7 @@
 //! Два слоя маски вместе: форма от трекера и мягкий край. Считается только то, чего ещё нет на плёнках.
 use super::{
     Films,
+    drift::{Drift, Order, Seen},
     film::{AFTER_ALL, BEFORE_ALL, Cover, FilmWriter},
     scouts::{Crew, Edger, Holder, IsWanted},
     walk::{Shown, Walk, part},
@@ -9,9 +10,9 @@ use crate::{
     error::{EngineError, Result},
     render::study::{StudyDirection, StudyFit},
     time::{MediaRange, MediaTime},
-    timeline::{Cutout, CutoutNeed, EdgeCare},
+    timeline::{Cutout, CutoutNeed, EdgeCare, PixelSize},
 };
-use gpu::Gpu;
+use gpu::{Gpu, Size};
 
 /// Одному трекеру крупнее не нужно: он всё равно сжимает кадр в квадрат 1024 × 1024.
 const HOLDER_FIT: StudyFit = StudyFit::Shortest(1024);
@@ -53,7 +54,8 @@ pub(super) fn make(
             is_wanted: watch.is_wanted,
             report: &report,
         };
-        Pass::new(gpu, crew, cutout, *span, &watch).run(&mut rough, None)?;
+        // Сдвиги нужны плёнке, которую покажут последней, а это не она.
+        Pass::new(gpu, crew, cutout, *span, &watch).run(&mut rough, None, None)?;
     }
     let passed = match order {
         MakingOrder::RoughFirst if care.is_some() => ROUGH_SHARE,
@@ -65,8 +67,9 @@ pub(super) fn make(
         report: &report,
     };
     let pass = Pass::new(gpu, crew, cutout, *span, &watch);
+    let mut moves = FilmWriter::open(&films.moves)?;
     let Some((care, path)) = care else {
-        return pass.run(&mut rough, None);
+        return pass.run(&mut rough, None, Some(&mut moves));
     };
     let mut fine = FilmWriter::open(path)?;
     pass.run(
@@ -76,6 +79,7 @@ pub(super) fn make(
             care,
             edger: None,
         }),
+        Some(&mut moves),
     )
 }
 
@@ -104,6 +108,10 @@ struct Side {
     holder: Option<Box<dyn Holder>>,
     is_started: bool,
     is_over: bool,
+    /// Измеритель сдвигов; `None` — они не нужны.
+    drift: Option<Drift>,
+    /// Когда виден прошлый кадр прохода.
+    last: Option<MediaRange>,
     /// Докуда дошли.
     reached: MediaTime,
 }
@@ -125,17 +133,27 @@ impl<'a> Pass<'a> {
         }
     }
 
-    fn run(&self, rough: &mut FilmWriter, mut edges: Option<Edges<'_>>) -> Result<()> {
+    fn run(
+        &self,
+        rough: &mut FilmWriter,
+        mut edges: Option<Edges<'_>>,
+        mut moves: Option<&mut FilmWriter>,
+    ) -> Result<()> {
         let mut sides = Vec::new();
         for direction in [StudyDirection::Later, StudyDirection::Earlier] {
-            sides.extend(self.side(direction, rough, edges.as_ref())?);
+            let mut side = self.side(direction, rough, edges.as_ref())?;
+            if let Some(side) = side.as_mut().filter(|_| moves.is_some()) {
+                let PixelSize { width, height } = side.walk.size();
+                side.drift = Some(Drift::new(self.gpu.clone(), Size { width, height })?);
+            }
+            sides.extend(side);
         }
         while sides.iter().any(|side| !side.is_over) {
             for side in sides.iter_mut().filter(|side| !side.is_over) {
                 if !(self.watch.is_wanted)() {
                     return Err(EngineError::Cancelled);
                 }
-                self.step(side, rough, edges.as_mut())?;
+                self.step(side, rough, edges.as_mut(), moves.as_deref_mut())?;
             }
             (self.watch.report)(progress(&sides));
         }
@@ -172,6 +190,8 @@ impl<'a> Pass<'a> {
             holder,
             is_started: false,
             is_over: false,
+            drift: None,
+            last: None,
             reached: self.cutout.at,
         }))
     }
@@ -180,7 +200,8 @@ impl<'a> Pass<'a> {
         &self,
         side: &mut Side,
         rough: &mut FilmWriter,
-        edges: Option<&mut Edges<'_>>,
+        mut edges: Option<&mut Edges<'_>>,
+        moves: Option<&mut FilmWriter>,
     ) -> Result<()> {
         let Some(shown) = side.walk.next()? else {
             // Дальше кадров нет: крайний стоит на экране и там.
@@ -197,15 +218,33 @@ impl<'a> Pass<'a> {
             return Ok(());
         };
         let seen = MediaRange::new(shown.from, shown.until.unwrap_or(AFTER_ALL));
-        let shape = self.shape(side, &shown, seen, rough)?;
+        if let Some(drift) = &mut side.drift {
+            drift.see(&shown.picture)?;
+        }
+        let shape = self.shape(side, &shown, rough)?;
         side.is_started = true;
-        if let Some(edges) = edges
-            && seen.intersects(self.span)
-            && !edges.film.has(shown.from)
-        {
-            let cover = self.edge(side, &shown, &shape, edges)?;
+        let edge = match &mut edges {
+            Some(edges) if seen.intersects(self.span) && !edges.film.has(shown.from) => {
+                Some(self.edge(side, &shown, &shape, edges)?)
+            }
+            _ => None,
+        };
+        if let Some(moves) = moves {
+            // Лучшая маска кадра: она и её плёнка.
+            let (film, cover) = match &edges {
+                Some(edges) => (&*edges.film, edge.as_ref()),
+                None => (&*rough, Some(&shape)),
+            };
+            // Раньше самой маски: после обрыва по готовой маске видно, что сдвиги к ней уже есть.
+            self.moves(side, seen, (film, cover), moves)?;
+        }
+        if !rough.has(shown.from) {
+            rough.add(seen, &shape)?;
+        }
+        if let Some((edges, cover)) = edges.zip(edge) {
             edges.film.add(seen, &cover)?;
         }
+        side.last = Some(seen);
         side.reached = match side.direction {
             StudyDirection::Later => seen.end,
             StudyDirection::Earlier => seen.start,
@@ -217,29 +256,51 @@ impl<'a> Pass<'a> {
         Ok(())
     }
 
-    /// Форма предмета в кадре: от трекера или уже готовая.
-    fn shape(
+    /// Записывает сдвиги между прошлым кадром и этим. Лежат они у того из двух, что в файле раньше.
+    fn moves(
         &self,
-        side: &mut Side,
-        shown: &Shown,
+        side: &Side,
         seen: MediaRange,
-        rough: &mut FilmWriter,
-    ) -> Result<Cover> {
+        (film, cover): (&FilmWriter, Option<&Cover>),
+        moves: &mut FilmWriter,
+    ) -> Result<()> {
+        let Some((drift, last)) = side.drift.as_ref().zip(side.last) else {
+            return Ok(());
+        };
+        let (early, order) = match side.direction {
+            StudyDirection::Later => (last, Order::Later),
+            StudyDirection::Earlier => (seen, Order::Earlier),
+        };
+        if moves.has(early.start) {
+            return Ok(());
+        }
+        let ready = match cover {
+            Some(_) => None,
+            None => film.cover_at(seen.start)?,
+        };
+        let (Some(old), Some(new)) = (film.cover_at(last.start)?, cover.or(ready.as_ref())) else {
+            // За краем отрезка масок нет, и сравнивать нечего.
+            return Ok(());
+        };
+        if let Some(pair) = drift.pair(Seen { old: &old, new }, order)? {
+            moves.add(early, &pair.cover())?;
+        }
+        Ok(())
+    }
+
+    /// Форма предмета в кадре: от трекера или уже готовая.
+    fn shape(&self, side: &mut Side, shown: &Shown, rough: &FilmWriter) -> Result<Cover> {
         let Some(holder) = &mut side.holder else {
             return rough
                 .cover_at(shown.from)?
                 .ok_or(EngineError::NothingToTrack);
         };
         let is_wanted = self.watch.is_wanted;
-        let cover = if side.is_started {
-            holder.find(&shown.picture, is_wanted)?
+        if side.is_started {
+            holder.find(&shown.picture, is_wanted)
         } else {
-            holder.show(&shown.picture, self.cutout.hint, is_wanted)?
-        };
-        if !rough.has(shown.from) {
-            rough.add(seen, &cover)?;
+            holder.show(&shown.picture, self.cutout.hint, is_wanted)
         }
-        Ok(cover)
     }
 
     fn edge(

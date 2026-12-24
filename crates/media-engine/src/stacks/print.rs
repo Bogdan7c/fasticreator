@@ -217,11 +217,15 @@ impl Printer {
                 let films = Films::of(&cutout).ok()?;
                 OpenFilm::open(&films.fine.unwrap_or(films.rough))
             });
-            let is_ready = film
-                .as_ref()
-                .is_some_and(|film| film.frame_at(moment).is_some());
-            note(mark, &("cutout", is_ready));
-            self.is_waiting |= !is_ready;
+            let seen = |moment| film.as_ref().and_then(|film| film.seen_at(moment));
+            let own = seen(moment);
+            // Край успокаивают по соседям: когда они появятся, кадр станет другим.
+            let neighbours = own.map(|own| {
+                let earlier = own.start.saturating_sub(MediaTime::from_ticks(1));
+                [earlier, own.end].map(|moment| seen(moment).is_some())
+            });
+            note(mark, &("cutout", neighbours));
+            self.is_waiting |= own.is_none();
         }
     }
 

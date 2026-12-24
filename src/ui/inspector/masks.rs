@@ -222,7 +222,7 @@ fn show_masks(
                     ui,
                     config,
                     selection,
-                    mask,
+                    (owner, mask),
                     panel.frame,
                     availability,
                     edits,
@@ -395,7 +395,7 @@ fn mask_knobs(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    mask: &Mask,
+    (owner, mask): (MaskOwner, &Mask),
     frame: FrameSize,
     availability: Availability,
     edits: &mut Edits,
@@ -404,7 +404,7 @@ fn mask_knobs(
         return;
     };
     let frame = (frame.width() as f32, frame.height() as f32);
-    for knob in mask.parameters() {
+    for knob in mask.parameters().filter(|knob| knob.works_for(owner)) {
         let parameter = KeyframeParameter::Mask {
             mask: mask.id(),
             parameter: knob,
@@ -425,7 +425,12 @@ fn mask_knobs(
                 SliderTrack::Filled
             };
             let drag = &mut edits.drag;
-            let row = number_row_on(ui, config, spec, track, shown, availability, drag);
+            let drawn =
+                ui.scope(|ui| number_row_on(ui, config, spec, track, shown, availability, drag));
+            if let Some(hint) = hint_of(knob) {
+                drawn.response.on_hover_text(hint);
+            }
+            let row = drawn.inner;
             if row.is_dragged {
                 edits.scope = scope_of(knob).or(edits.scope);
             }
@@ -451,6 +456,19 @@ fn path_row(ui: &mut Ui, config: &AppConfig, mask: &Mask) -> egui::Rect {
         key_slot(row.max_rect().right(), row.min_rect().center().y)
     })
     .inner
+}
+
+/// Что делает ручка, если по имени этого не понять.
+const fn hint_of(knob: MaskParameter) -> Option<&'static str> {
+    match knob {
+        MaskParameter::CalmEdge => {
+            Some("Removes flicker of the edge by comparing it with the neighboring frames")
+        }
+        MaskParameter::CleanColor => {
+            Some("Removes the color of the old background from hair and soft edges")
+        }
+        _ => None,
+    }
 }
 
 /// Прибор, на котором видно, что выбирает ручка.
@@ -484,7 +502,9 @@ fn knob_row(knob: MaskParameter, home: Home) -> NumberRowSpec<'static> {
         | MaskParameter::SaturationTo
         | MaskParameter::BrightnessFrom
         | MaskParameter::BrightnessTo
-        | MaskParameter::Softness => least..=most,
+        | MaskParameter::Softness
+        | MaskParameter::CalmEdge
+        | MaskParameter::CleanColor => least..=most,
     };
     NumberRowSpec {
         label: knob.label(),

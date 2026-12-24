@@ -1,6 +1,7 @@
 //! Сборка кадра таймлайна на видеокарте. Один и тот же код рисует превью и экспорт,
 //! поэтому готовый файл не может отличаться от того, что было на экране.
 mod catalog;
+mod clean_color;
 mod color_mask;
 mod colour;
 mod effects;
@@ -11,6 +12,7 @@ mod layers;
 mod letters;
 mod lut;
 mod mask;
+mod object_film;
 mod object_mask;
 mod opener;
 mod output;
@@ -628,6 +630,14 @@ impl FrameRenderer {
             clip.steady.as_deref(),
             (sides, placement.picture_size),
         )?;
+        // До эффектов: цветокоррекция должна лечь на чистый край, а не на остатки фона.
+        for cleaning in objects.cleanings(&clip.masks.at(assembly.scene.at)) {
+            let picture = chain.settle(&mut self.passes, &mut assembly.graph)?;
+            let graph = &mut assembly.graph;
+            let size = placement.picture_size;
+            let clean = clean_color::clean(&mut self.passes, graph, picture, &cleaning, size)?;
+            chain.start_over(graph, clean);
+        }
         let ground = effects::Ground {
             pixels_per_unit,
             space: MaskSpace::on_picture(source_size, &style, project),

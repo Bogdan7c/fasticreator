@@ -429,6 +429,29 @@ fn what_the_mask_hides_is_seen_while_picking() {
     assert_eq!(window.app().fake_cutouts.state().wanted, wanted);
 }
 
+/// Ручки края стоят у вырезанного предмета. У маски эффекта чистить цвет не от чего, и ползунка там нет.
+#[test]
+fn edge_sliders_are_shown_where_they_work() {
+    let (mut window, clip) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    window.settle();
+    for label in ["Calm edge", "Clean color"] {
+        // Так подписаны и ползунок, и поле с числом.
+        let rows = window.harness.query_all(By::new().label_contains(label));
+        assert!(rows.count() > 0, "{label}");
+    }
+    let mask = window.app().document().clip(clip).unwrap().masks().masks()[0].clone();
+    for parameter in [MaskParameter::CalmEdge, MaskParameter::CleanColor] {
+        assert_eq!(mask.values().get(parameter), 100.0);
+        assert!(parameter.works_for(MaskOwner::Clip));
+    }
+    let effect = MaskOwner::Effect(crate::model::ids::EffectId::from_value(1));
+    assert!(MaskParameter::CalmEdge.works_for(effect));
+    assert!(!MaskParameter::CleanColor.works_for(effect));
+}
+
 /// Первой считается маска, с которой человек работает.
 #[test]
 fn the_mask_in_hand_goes_first() {
