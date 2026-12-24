@@ -1,7 +1,7 @@
 //! Сколько места занимает то, что посчитано впрок, и где оно лежит.
 use super::{
     SettingsAction, SettingsView,
-    rows::{hint, row},
+    rows::{hint, row, wide},
 };
 use crate::{
     config::AppConfig,
@@ -11,14 +11,16 @@ use crate::{
         button::{ButtonLook, labelled_button},
         control::Availability,
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
+        segmented::segmented,
     },
-    workspace::StorageSettings,
+    workspace::{KeepFor, StorageSettings},
 };
 use egui::{Align, Color32, Layout, Rect, Sense, Ui, Vec2, pos2};
 
 const BAR_HEIGHT: f32 = 10.0;
 const ROW_HEIGHT: f32 = 30.0;
 const SWATCH: f32 = 8.0;
+const KEEP_WIDTH: f32 = 350.0;
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -44,14 +46,58 @@ pub(super) fn show(
         let field = NumberField::new(spec, value, config);
         if let NumberEdit::Changed(limit) = field.show(knob, Availability::enabled()).edit {
             // Поле уже держит число в своих границах.
-            actions.push(SettingsAction::SetCacheLimit(limit as u32));
+            actions.push(SettingsAction::SetStorage(StorageSettings {
+                limit_gb: limit as u32,
+                ..storage.clone()
+            }));
         }
     });
     hint(
         ui,
         config,
-        "The oldest work goes first when space runs out.",
+        "When space runs out, outdated work goes first, then the oldest.",
     );
+    let mut wanted = storage.clone();
+    let outdated = [
+        (KeepFor::TenMinutes, "10 min"),
+        (KeepFor::Day, "1 day"),
+        (KeepFor::Week, "7 days"),
+        (KeepFor::Month, "30 days"),
+        (KeepFor::Always, "Always"),
+    ];
+    keep_row(
+        ui,
+        config,
+        "Keep outdated frames",
+        &outdated,
+        &mut wanted.keep_outdated,
+    );
+    hint(
+        ui,
+        config,
+        "Frames that no longer match the edit. While they are kept, undo finds them ready.",
+    );
+    let unused = [
+        (KeepFor::Week, "7 days"),
+        (KeepFor::Month, "30 days"),
+        (KeepFor::ThreeMonths, "90 days"),
+        (KeepFor::Always, "Always"),
+    ];
+    keep_row(
+        ui,
+        config,
+        "Keep unused work",
+        &unused,
+        &mut wanted.keep_unused,
+    );
+    hint(
+        ui,
+        config,
+        "Anything here that no project has used for this long is removed.",
+    );
+    if wanted != *storage {
+        actions.push(SettingsAction::SetStorage(wanted));
+    }
     row(ui, config, "Folder", |knob| {
         folder_buttons(knob, config, storage, actions);
     });
@@ -74,6 +120,20 @@ pub(super) fn show(
     }
 }
 
+fn keep_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    label: &str,
+    choices: &[(KeepFor, &str)],
+    current: &mut KeepFor,
+) {
+    row(ui, config, label, |knob| {
+        wide(knob, KEEP_WIDTH, |knob| {
+            segmented(knob, choices, current, config);
+        });
+    });
+}
+
 fn folder_buttons(
     ui: &mut Ui,
     config: &AppConfig,
@@ -92,13 +152,16 @@ fn folder_buttons(
     }
 }
 
-/// Серые от светлого к тёмному: единственный яркий цвет остаётся за действиями.
+/// Серые от светлого к тёмному. Готовые кадры занимают больше всего места, и только им достался
+/// приглушённый акцент.
 fn color_of(kind: CacheKind, theme: &AppTheme) -> Color32 {
     match kind {
         CacheKind::CleanVoices => theme.text_primary,
         CacheKind::Covers => theme.slider_fill,
         CacheKind::CameraMotion => theme.text_secondary,
         CacheKind::Edges => theme.switch_off,
+        CacheKind::Frames => theme.accent_soft,
+        CacheKind::Originals => theme.contrast_pressed,
         CacheKind::Transcripts => theme.text_disabled,
     }
 }

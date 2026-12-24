@@ -186,6 +186,7 @@ impl EditorApp {
             EditorActionRequest::ToggleSpeedLine => self.state.timeline.speed_line.toggle(),
             EditorActionRequest::AddSpeedPoint => self.add_speed_point(),
             EditorActionRequest::Range(edit) => self.edit_range(edit),
+            EditorActionRequest::CheckOriginals => self.toggle_originals(),
             EditorActionRequest::NudgeFrames(frames) => self.nudge_selection(frames),
             EditorActionRequest::CompoundSelection => self.compound_selection(),
             EditorActionRequest::BreakApartCompound => self.break_apart_selection(),

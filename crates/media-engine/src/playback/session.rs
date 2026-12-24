@@ -4,6 +4,7 @@ use super::{
     meter_tape::MeterTape,
     pace::PaceLog,
     programme::{Programme, SideView, ViewPace},
+    ready_frames::{FramePurpose, ReadyFrames},
 };
 use crate::{
     audio::SoundLevels,
@@ -20,8 +21,9 @@ use std::{
 
 /// Сколько кадров готовить заранее: переживают короткую заминку, но не копят задержку.
 const LOOKAHEAD_FRAMES: usize = 3;
-/// На сколько вперёд открывать файлы следующих клипов.
-const PREPARE_AHEAD: MediaTime = MediaTime::from_ticks(crate::time::TICKS_PER_SECOND);
+/// На сколько вперёд открывать файлы следующих клипов: пара потоков 8K доматывается до нужного кадра
+/// больше секунды.
+const PREPARE_AHEAD: MediaTime = MediaTime::from_ticks(2 * crate::time::TICKS_PER_SECOND);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackPhase {
@@ -67,7 +69,7 @@ pub(super) enum PictureWork {
 pub(super) struct Session {
     pub(super) timeline: Arc<Timeline>,
     views: Vec<SideView>,
-    stacks: Option<StackShelf>,
+    ready_frames: ReadyFrames,
     pub(super) pace: PaceLog,
     output: PixelSize,
     phase: PlaybackPhase,
@@ -107,7 +109,7 @@ impl Session {
         Self {
             timeline,
             views: Vec::new(),
-            stacks: None,
+            ready_frames: ReadyFrames::Ignored,
             pace: PaceLog::default(),
             output,
             phase: PlaybackPhase::Paused,
@@ -174,8 +176,8 @@ impl Session {
         }
     }
 
-    pub(super) fn set_stacks(&mut self, stacks: Option<StackShelf>) {
-        self.stacks = stacks;
+    pub(super) fn show_ready_frames(&mut self, frames: ReadyFrames) {
+        self.ready_frames = frames;
         self.redraw();
     }
 
@@ -351,11 +353,15 @@ impl Session {
     }
 
     pub(super) fn picture_work(&self, now: Instant) -> PictureWork {
-        let job = |at, index| {
+        let job = |at, index: Option<i64>| {
+            let purpose = match index {
+                Some(_) => FramePurpose::Playing,
+                None => FramePurpose::Still,
+            };
             PictureWork::Render(PictureJob {
                 timeline: self.timeline.clone(),
                 views: self.views_for(index),
-                stacks: self.stacks.clone(),
+                stacks: self.ready_frames.shelf_for(purpose).cloned(),
                 at,
                 output: self.output,
                 document: self.document,
@@ -386,7 +392,7 @@ impl Session {
                     PictureWork::Prepare(
                         self.timeline.clone(),
                         at.saturating_add(PREPARE_AHEAD),
-                        self.stacks.clone(),
+                        self.ready_frames.shelf_for(FramePurpose::Playing).cloned(),
                     )
                 }
             }
@@ -435,7 +441,7 @@ impl Session {
                         PlaybackPhase::Buffering | PlaybackPhase::Playing
                     )
                 {
-                    self.pace.drawn(self.last_index, index, self.step());
+                    self.pace.drawn(self.last_index, index, self.step(), job.at);
                     self.last_index = Some(index);
                     self.ready.push_back(frame);
                     self.start_clock_if_ready(now);

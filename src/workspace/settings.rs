@@ -9,8 +9,8 @@
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use super::{
-    render_cache::RenderCacheSettings, scopes::ScopeSettings, storage::StorageSettings,
-    tracking::TrackingSettings,
+    originals::OriginalsSettings, render_cache::RenderCacheSettings, scopes::ScopeSettings,
+    storage::StorageSettings, tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -207,6 +207,9 @@ pub struct WorkspaceSettings {
     /// Как считать кадры впрок.
     #[serde(default)]
     pub render_cache: RenderCacheSettings,
+    /// Как проверять отрезок по исходникам.
+    #[serde(default)]
+    pub originals: OriginalsSettings,
 }
 
 /// Правила поиска пауз так, как они лежат в файле: в миллисекундах.
@@ -311,6 +314,7 @@ impl WorkspaceSettings {
             tracking: TrackingSettings::default(),
             storage: StorageSettings::default(),
             render_cache: RenderCacheSettings::default(),
+            originals: OriginalsSettings::default(),
         }
     }
 

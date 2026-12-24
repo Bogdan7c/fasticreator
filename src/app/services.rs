@@ -1,4 +1,6 @@
 //! Сборка того, что приложению даёт движок: проигрыватель, разбор файлов и показ картинок.
+use super::frame_desk::{FrameDesk, Surveying};
+use super::originals::OriginalsDesk;
 use super::sample_desk::SampleDesk;
 use super::scope_desk::ScopeDesk;
 use super::{
@@ -7,12 +9,13 @@ use super::{
 };
 use crate::engine::format_trials::FormatTrials;
 use crate::{
-    cache_making::{CacheMaker, ProcessMaker},
+    cache_making::{CacheMaker, FramesShelf, ProcessMaker},
     config::AppConfig,
     effect_trial::{EffectTrials, HelperJudge},
     engine::{
         cache_care::CacheCare,
         cache_folder::cache_home,
+        frame_costs::FrameCosts,
         models::{ModelLibrary, StoredModels},
         object_tracking::{GpuObjectTracking, ObjectTracking},
         playback::{EnginePlayback, PlaybackDevice},
@@ -32,7 +35,10 @@ use crate::{
     ui::left_library::TILE_RATIO,
 };
 use anyhow::{Context, Result};
-use media_engine::timeline::PixelSize;
+use media_engine::{
+    stacks::{StackShelf, Surveyor},
+    timeline::PixelSize,
+};
 
 pub(super) struct EngineServices {
     pub(super) playback: Box<dyn PlaybackDevice>,
@@ -46,6 +52,8 @@ pub(super) struct EngineServices {
     pub(super) shelves: Shelves,
     pub(super) cache_care: CacheCare,
     pub(super) format_trials: FormatTrials,
+    pub(super) frames_ahead: FrameDesk,
+    pub(super) originals: OriginalsDesk,
     pub(super) tracker: Box<dyn ObjectTracking>,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) trials: EffectTrials,
@@ -139,6 +147,13 @@ impl EngineServices {
         let cache_care = CacheCare::start(cache_home().clone(), move || wake())
             .context("Не удалось запустить уход за кешем")?;
         let format_trials = FormatTrials::of_card(&gpu.gpu.card());
+        let surveyor =
+            Surveyor::start(gpu.wake.clone()).context("Не удалось запустить разбор монтажа")?;
+        let shelf = |shelf: FramesShelf| StackShelf::open(shelf.folder());
+        let costs = FrameCosts::of_card(&gpu.gpu.card());
+        let surveying = Surveying::Thread(surveyor);
+        let frames_ahead = FrameDesk::new(surveying, shelf(FramesShelf::Playback), costs);
+        let originals = OriginalsDesk::new(shelf(FramesShelf::Originals));
         let cache_maker = Box::new(ProcessMaker::new(gpu.wake.clone()));
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
@@ -157,6 +172,8 @@ impl EngineServices {
             cache_maker,
             cache_care,
             format_trials,
+            frames_ahead,
+            originals,
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
             trials,
@@ -231,6 +248,12 @@ impl EngineServices {
             cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,
             format_trials: FormatTrials::within("/nonexistent".into(), "test card"),
+            frames_ahead: FrameDesk::new(
+                Surveying::Absent,
+                StackShelf::open("/nonexistent".into()),
+                FrameCosts::within("/nonexistent".into(), "test card"),
+            ),
+            originals: OriginalsDesk::new(StackShelf::open("/nonexistent".into())),
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),

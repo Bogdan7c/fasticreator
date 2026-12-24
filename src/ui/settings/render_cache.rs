@@ -15,7 +15,7 @@ use crate::{
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
         segmented::segmented,
     },
-    workspace::RenderCacheSettings,
+    workspace::{FrameChoice, FrameScale, RenderCacheSettings},
 };
 use egui::{
     Align, Align2, Color32, FontId, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
@@ -49,6 +49,7 @@ pub(super) fn show(
     );
     ui.add_space(6.0);
     when(ui, config, &mut wanted);
+    what(ui, config, &mut wanted);
     let style = wanted.style(view.formats);
     row(ui, config, "Quality", |knob| {
         if style.format.has_quality() {
@@ -104,6 +105,59 @@ fn when(ui: &mut Ui, config: &AppConfig, wanted: &mut RenderCacheSettings) {
         }
         knob.colored_label(config.theme.text_secondary, "without edits");
     });
+}
+
+/// Какие кадры монтажа готовить и в каком размере.
+fn what(ui: &mut Ui, config: &AppConfig, wanted: &mut RenderCacheSettings) {
+    row(ui, config, "What to render", |knob| {
+        wide(knob, 350.0, |knob| {
+            let choices = [
+                (FrameChoice::Off, "Off"),
+                (FrameChoice::Smart, "Smart"),
+                (FrameChoice::Everything, "Everything"),
+                (FrameChoice::ByHand, "By hand"),
+            ];
+            segmented(knob, &choices, &mut wanted.frames, config);
+        });
+    });
+    let about = match wanted.frames {
+        FrameChoice::Off => "The montage is always drawn live.",
+        FrameChoice::Smart => "Renders only what this computer cannot play live.",
+        FrameChoice::Everything => "Renders the whole montage. Takes the most disk space.",
+        FrameChoice::ByHand => "Renders a range when you ask: right-click the ruler, Render range.",
+    };
+    hint(ui, config, about);
+    if wanted.frames == FrameChoice::Smart {
+        const LABEL: &str = "Count as slow";
+        row(ui, config, LABEL, |knob| {
+            knob.colored_label(config.theme.text_secondary, "above");
+            let shares = RenderCacheSettings::SLOW_PERCENTS;
+            let spec = NumberSpec::new("settings_cache_slow", LABEL)
+                .range(f64::from(*shares.start())..=f64::from(*shares.end()))
+                .suffix(" %")
+                .width(56.0);
+            let value = NumberValue::Single(f64::from(wanted.slow_percent));
+            let field = NumberField::new(spec, value, config);
+            if let NumberEdit::Changed(percent) = field.show(knob, Availability::enabled()).edit {
+                wanted.slow_percent = percent as u32;
+            }
+            knob.colored_label(config.theme.text_secondary, "of the time a frame has");
+        });
+    }
+    row(ui, config, "Size", |knob| {
+        wide(knob, 200.0, |knob| {
+            let choices = [
+                (FrameScale::AsProject, "As project"),
+                (FrameScale::Half, "Half"),
+            ];
+            segmented(knob, &choices, &mut wanted.size, config);
+        });
+    });
+    hint(
+        ui,
+        config,
+        "Half is quicker and four times lighter. Export never uses these frames.",
+    );
 }
 
 /// Название таблицы, откуда в ней числа и кнопка нового замера.

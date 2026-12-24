@@ -286,6 +286,40 @@ fn ready_layers_are_shown_and_the_rest_is_drawn_over_them() {
 }
 
 #[test]
+fn a_clip_under_ready_frames_is_opened_where_they_end() {
+    let folder = Folder::new("joint");
+    let shelf = folder.shelf();
+    let content = VisualContent::Media(segment(counter(), 0.0));
+    let timeline = montage(vec![clip(1, content, VisualStyle::default())], 6.0);
+    let print = prints(&timeline, 0)[1];
+    put(&shelf, print, &film("FFFF00"), true);
+    let timeline = Arc::new(timeline);
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Live);
+    let look = |at: f64, renderer: &mut FrameRenderer| {
+        let size = timeline.canvas;
+        let frame = renderer
+            .render_with_stacks(&timeline, seconds(at), size, &shelf)
+            .unwrap();
+        assert_eq!(frame.issues, vec![]);
+        (frame.stacked, read_pixels(&frame).at(0.5, 0.5))
+    };
+    // Клип под готовыми кадрами читать незачем.
+    assert_eq!(look(1.01, &mut renderer).0, 1);
+    assert_eq!(renderer.open_files(), 1);
+    renderer.prepare_with_stacks(&timeline, seconds(3.4), &shelf);
+    assert_eq!(renderer.open_files(), 1, "рисующий поток не ждёт");
+    renderer.wait_for_openings();
+    assert_eq!(renderer.open_files(), 2);
+    // Готовое кончилось, и первый живой кадр — тот самый, девяностый.
+    for index in 90..94 {
+        let (stacked, color) = look((f64::from(index) + 0.5) / 30.0, &mut renderer);
+        assert_eq!(stacked, 0);
+        let gray = counter_gray(index).round() as u8;
+        assert_color(color, [gray; 3]);
+    }
+}
+
+#[test]
 fn a_spoiled_film_is_replaced_by_live_drawing_and_forgotten() {
     let folder = Folder::new("spoiled");
     let shelf = folder.shelf();
@@ -306,6 +340,44 @@ fn a_spoiled_film_is_replaced_by_live_drawing_and_forgotten() {
     std::fs::remove_dir_all(shelf.folder_of(print)).unwrap();
     shelf.look_again();
     assert!(!shelf.has(print));
+}
+
+#[test]
+fn what_an_edit_made_useless_is_marked_and_undo_takes_the_mark_back() {
+    let folder = Folder::new("outdated-mark");
+    let shelf = folder.shelf();
+    let before = three_layers();
+    let print = *prints(&before, 0).last().unwrap();
+    put(&shelf, print, &film("FFFF00"), true);
+    let mark = shelf.folder_of(print).join(OUTDATED_MARK);
+    let mut after = three_layers();
+    restyle(&mut after, 1, 0.5);
+    // Монтаж открыли уже таким: ролик чужой, а не устаревший.
+    shelf.keep_needed(&Survey::of(&after));
+    assert!(!mark.exists());
+    shelf.keep_needed(&Survey::of(&before));
+    shelf.keep_needed(&Survey::of(&after));
+    assert!(mark.exists() && shelf.has(print));
+    shelf.keep_needed(&Survey::of(&before));
+    assert!(!mark.exists());
+    // Другой проект прежнее не портит.
+    shelf.forget_montage();
+    shelf.keep_needed(&Survey::of(&after));
+    assert!(!mark.exists());
+}
+
+#[test]
+fn a_smaller_film_gives_way_when_the_full_size_is_wanted() {
+    let folder = Folder::new("size");
+    let shelf = folder.shelf();
+    let print = prints(&three_layers(), 0)[3];
+    put(&shelf, print, &film("FFFF00"), true);
+    shelf.accept_from_width(320);
+    assert!(shelf.has(print));
+    shelf.accept_from_width(640);
+    assert!(!shelf.has(print) && shelf.take(print).is_none());
+    // Новый ложится на то же место.
+    put(&shelf, print, &film("FFFF00"), true);
 }
 
 #[test]

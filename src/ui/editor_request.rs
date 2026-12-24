@@ -27,6 +27,8 @@ pub enum RangeEdit {
     GoToStart,
     GoToEnd,
     Play,
+    /// Приготовить кадры отрезка впрок.
+    Render,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +95,8 @@ pub enum EditorActionRequest {
     CropSelection,
     AddMarker,
     Range(RangeEdit),
+    /// Показать отрезок таким, каким его отдаст экспорт, или вернуть обычный показ.
+    CheckOriginals,
     GoToEdit(EditPoint),
     GoToStart,
     GoToEnd,
@@ -535,6 +539,18 @@ pub const SHORTCUTS: &[Shortcut] = {
             "Play range",
             PLAYBACK,
             &[(NONE, Key::Slash)],
+        ),
+        Shortcut::new(
+            Do::Range(RangeEdit::Render),
+            "Render range",
+            PLAYBACK,
+            &[(CTRL, Key::Slash)],
+        ),
+        Shortcut::new(
+            Do::CheckOriginals,
+            "Check from originals",
+            PLAYBACK,
+            &[(ALT, Key::Slash)],
         ),
         Shortcut::new(
             Do::Range(RangeEdit::SetStart),

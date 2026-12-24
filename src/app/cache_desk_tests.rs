@@ -196,10 +196,14 @@ fn the_page_measures_formats_once_and_a_broken_one_cannot_be_chosen() {
 fn frames_are_made_the_way_the_page_says() {
     let (mut window, _, part) = lacking();
     open_page(&mut window);
+    window.click("High");
     let row = Role::RadioButton;
+    // Таблица ниже видимой части страницы.
+    let format = window.harness.get_by_role_and_label(row, "APV 422");
+    format.scroll_to_me();
+    window.settle();
     window.harness.get_by_role_and_label(row, "APV 422").click();
     window.settle();
-    window.click("High");
     // Пробы ещё идут, а ждать их здесь незачем.
     window.app().cache_desk.untried.clear();
     window.app().cache_desk.running = None;

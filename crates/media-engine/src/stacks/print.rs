@@ -34,6 +34,8 @@ const VERSION: u32 = 1;
 pub(crate) struct Printer {
     files: HashMap<PathBuf, u64>,
     veils: HashMap<*const Veil, String>,
+    /// Встретилась ли накидка, которой ещё нет на диске.
+    awaits_veil: bool,
 }
 
 /// Текст, который сразу уходит в отпечаток.
@@ -67,6 +69,11 @@ impl Printer {
             prints.push(StackPrint(mark.number()));
         }
         prints
+    }
+
+    /// Ждали ли чего-то куски, опрошенные с прошлого раза.
+    pub(super) fn takes_wait(&mut self) -> bool {
+        std::mem::take(&mut self.awaits_veil)
     }
 
     fn track(&mut self, mark: &mut Fingerprint, track: &VisualTrack, at: MediaTime, frame: usize) {
@@ -191,13 +198,14 @@ impl Printer {
 
     /// Имя накидки и то, готова ли она: без неё слой ничем не закрыт.
     fn veil(&mut self, veil: &Arc<Veil>) -> String {
+        const NOT_READY: &str = "not ready";
         let known = self.veils.entry(Arc::as_ptr(veil));
-        known
-            .or_insert_with(|| match veils::ready_file(veil) {
-                Some(file) => file.display().to_string(),
-                None => "not ready".to_owned(),
-            })
-            .clone()
+        let name = known.or_insert_with(|| match veils::ready_file(veil) {
+            Some(file) => file.display().to_string(),
+            None => NOT_READY.to_owned(),
+        });
+        self.awaits_veil |= name == NOT_READY;
+        name.clone()
     }
 }
 

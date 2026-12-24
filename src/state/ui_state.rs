@@ -91,6 +91,12 @@ pub struct UiState {
     pub steady: SteadyView,
     /// Что с краями выделенного клипа.
     pub steady_edges: EdgesView,
+    /// Проверка по исходникам. `None` — показ обычный.
+    pub originals: Option<crate::state::originals::OriginalsCheck>,
+    /// Сколько кадров пропало за последнее проигрывание.
+    pub dropped_frames: u64,
+    /// Что из монтажа готово впрок.
+    pub ready_strip: crate::state::ready_strip::ReadyStrip,
     /// Пояснения к эффектам выбранных клипов: проба, цена, другая версия в библиотеке.
     pub effect_notes: HashMap<EffectSubject, Vec<EffectNote>>,
     /// Сохранённые наборы настроек эффектов.

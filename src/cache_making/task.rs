@@ -1,8 +1,17 @@
 //! Задание помощнику.
+use crate::{
+    model::{
+        ids::CompoundId,
+        project::{Project, SequenceId},
+    },
+    project_file,
+};
 use color::Profile;
 use media_engine::{
     films::{FilmFormat, FilmStyle},
+    stacks::{StackOrder, StackPrint},
     steady::EdgePart,
+    timeline::PixelSize,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -14,6 +23,10 @@ pub(crate) enum CacheTask {
     Edges(EdgesTask),
     /// Замеры и накидки для всего монтажа. `project` — он сам в формате файла проекта.
     Montage { project: String },
+    /// Готовые кадры одного куска монтажа.
+    Frames(FramesTask),
+    /// Сколько стоят кадры этих кусков, если рисовать их вживую.
+    Weigh(WeighTask),
     /// Проба формата: справится ли с ним эта видеокарта и как быстро.
     Trial { format: FilmFormat },
 }
@@ -24,6 +37,96 @@ pub(crate) struct EdgesTask {
     profile: Option<String>,
     number: u32,
     style: FilmStyle,
+}
+
+/// Монтаж, который сейчас открыт в окне.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct OpenMontage {
+    /// Проект в формате своего файла.
+    project: String,
+    /// Составной клип, внутри которого стоит окно. `None` — главный монтаж.
+    inside: Option<u64>,
+}
+
+/// На какую полку класть кадры.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FramesShelf {
+    /// Для обычного показа.
+    Playback,
+    /// Для проверки по исходникам.
+    Originals,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FramesTask {
+    pub(crate) montage: OpenMontage,
+    pub(crate) shelf: FramesShelf,
+    pub(crate) part: i64,
+    print: u64,
+    width: u32,
+    height: u32,
+    pub(crate) style: FilmStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct WeighTask {
+    pub(crate) montage: OpenMontage,
+    pub(crate) parts: Vec<i64>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+impl OpenMontage {
+    /// Снимок открытого проекта.
+    pub(crate) fn of(project: &Project) -> Result<Self, String> {
+        let text = project_file::encode(project)
+            .map_err(|error| format!("The project cannot be handed over: {error:?}"))?;
+        Ok(Self {
+            project: String::from_utf8(text).map_err(|error| error.to_string())?,
+            inside: match project.open_sequence() {
+                SequenceId::Root => None,
+                SequenceId::Compound(compound) => Some(compound.value()),
+            },
+        })
+    }
+
+    pub(super) fn project(&self) -> Result<Project, String> {
+        let project = project_file::decode(self.project.as_bytes())
+            .map_err(|error| format!("The project cannot be read: {error:?}"))?;
+        let sequence = self.inside.map_or(SequenceId::Root, |compound| {
+            SequenceId::Compound(CompoundId::from_value(compound))
+        });
+        project
+            .opened_at(sequence)
+            .map_err(|error| format!("The compound clip cannot be opened: {error:?}"))
+    }
+}
+
+impl FramesTask {
+    pub(crate) fn new(montage: OpenMontage, shelf: FramesShelf, order: &StackOrder) -> Self {
+        Self {
+            montage,
+            shelf,
+            part: order.part,
+            print: order.print.number(),
+            width: order.size.width,
+            height: order.size.height,
+            style: order.style,
+        }
+    }
+
+    pub(crate) const fn order(&self) -> StackOrder {
+        StackOrder {
+            part: self.part,
+            print: StackPrint::from_number(self.print),
+            size: PixelSize {
+                width: self.width,
+                height: self.height,
+            },
+            style: self.style,
+        }
+    }
 }
 
 impl CacheTask {

@@ -256,6 +256,7 @@ fn copies_of_a_compound_read_a_file_each_in_its_own_place() {
     let montage = timeline(vec![vec![half(1, 0.0, 0.0)], vec![half(2, 0.5, 2.0)]]);
     let mut renderer = renderer();
     renderer.prepare(&montage, MediaTime::ZERO);
+    renderer.wait_for_openings();
     assert_eq!(renderer.readers.len(), 2);
     for index in 0..8 {
         let at = MediaTime::from_secs_f64((f64::from(index) + 0.5) / 30.0);

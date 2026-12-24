@@ -10,6 +10,7 @@ mod effects;
 #[cfg(test)]
 pub(crate) mod fake;
 pub(crate) mod format_trials;
+pub(crate) mod frame_costs;
 mod frame_look;
 mod masks;
 pub(crate) mod models;

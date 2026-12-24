@@ -69,6 +69,7 @@ mod effect_preview;
 mod effect_tiles;
 mod file_dialogs;
 mod file_requests;
+mod originals;
 mod own_effects;
 mod picker;
 mod relink;
@@ -207,6 +208,12 @@ pub struct EditorApp {
     exports: ExportQueue,
     /// Края кадров, которые достраивает отдельный процесс.
     cache_desk: cache_desk::CacheDesk,
+    /// Готовые кадры монтажа.
+    frames_ahead: frame_desk::FrameDesk,
+    /// Проверка отрезка по исходникам.
+    originals: originals::OriginalsDesk,
+    /// Когда открыли проект: нужное ему уборка кеша не трогает.
+    project_opened: std::time::SystemTime,
     #[cfg(test)]
     fake_cache_maker: crate::cache_making::fake::FakeMaker,
     #[cfg(test)]
@@ -420,6 +427,9 @@ impl EditorApp {
             media: MediaService::new(services.media),
             exports: ExportQueue::new(services.exports),
             cache_desk: cache_desk::CacheDesk::new(services.cache_maker, services.format_trials),
+            frames_ahead: services.frames_ahead,
+            originals: services.originals,
+            project_opened: std::time::SystemTime::now(),
             #[cfg(test)]
             fake_cache_maker: services.fake_cache_maker,
             #[cfg(test)]
@@ -473,6 +483,9 @@ impl EditorApp {
     ) {
         self.playback.replace_document();
         self.cache_desk.forget();
+        self.frames_ahead.forget_project();
+        self.originals.close();
+        self.project_opened = std::time::SystemTime::now();
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
@@ -1906,6 +1919,7 @@ mod link_tests;
 #[cfg(test)]
 mod marker_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
+mod frame_desk;
 #[cfg(test)]
 mod frame_grid_tests;
 mod frame_looks;

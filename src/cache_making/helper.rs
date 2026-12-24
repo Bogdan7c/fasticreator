@@ -1,5 +1,6 @@
 //! Процесс-помощник: выполняет одно задание. Пока просят подождать, видеокарту не трогает.
 use super::{
+    frames,
     needs::veils_to_make,
     process::Word,
     task::{CacheTask, EdgesTask},
@@ -54,7 +55,7 @@ pub(crate) fn run() -> ExitCode {
     }
 }
 
-enum Failure {
+pub(super) enum Failure {
     Cancelled,
     Broken(String),
 }
@@ -78,8 +79,8 @@ impl From<EngineError> for Failure {
 
 /// Что просит тот, кто запустил помощника. Поток чтения пишет, работа читает.
 #[derive(Default)]
-struct Orders {
-    is_cancelled: AtomicBool,
+pub(super) struct Orders {
+    pub(super) is_cancelled: AtomicBool,
     is_held: Mutex<bool>,
     changed: Condvar,
 }
@@ -150,6 +151,8 @@ fn perform(task: &CacheTask, orders: &Orders) -> Result<(), Failure> {
     };
     match task {
         CacheTask::Edges(edges) => fill_edges(&gpu, edges, orders, &mut report),
+        CacheTask::Frames(task) => frames::make(&gpu, task, orders, &mut report),
+        CacheTask::Weigh(task) => frames::weigh(&gpu, task, orders, &mut report),
         CacheTask::Trial { format } => measure(&gpu, *format),
         CacheTask::Montage { project } => {
             let project = project_file::decode(project.as_bytes())

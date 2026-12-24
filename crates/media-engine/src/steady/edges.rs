@@ -19,6 +19,7 @@ use crate::{
     },
     time::{MediaRange, MediaTime, TICKS_PER_SECOND},
     timeline::PixelSize,
+    used_mark::mark_as_used,
 };
 use color::Profile;
 use gpu::{Gpu, Size, Texture};
@@ -30,7 +31,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::SystemTime,
 };
 
 /// Растёт, когда тот же файл должен дать другие края.
@@ -154,11 +154,7 @@ impl Edges {
 
     /// Уборка кеша первым выбрасывает то, чем дольше не пользовались.
     fn mark_as_used(&self) {
-        let about = self.film.with_file_name(TRUST);
-        let file = fs::File::options().append(true).open(about);
-        if let Err(error) = file.and_then(|file| file.set_modified(SystemTime::now())) {
-            eprintln!("Края кадров не отмечены нужными: {error}");
-        }
+        mark_as_used(&self.film.with_file_name(TRUST));
     }
 
     fn bytes(ladder: Ladder, frames: &[Entry]) -> Vec<u8> {

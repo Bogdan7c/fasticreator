@@ -20,6 +20,7 @@ impl EditorApp {
                     self.workspace.toggle_hover_previews();
                     self.state.library.hover_previews = self.workspace.settings().hover_previews;
                 }
+                PreviewAction::CheckOriginals => self.toggle_originals(),
                 PreviewAction::SetScopes(scopes) => {
                     self.set_scopes(scopes, context);
                 }

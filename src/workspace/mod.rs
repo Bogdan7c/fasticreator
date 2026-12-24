@@ -20,6 +20,7 @@ pub mod scopes;
 // Подмодуль настроек рабочего пространства: поля файла и их значения по умолчанию.
 pub mod settings;
 // Подмодуль файла настроек: чтение, проверка и безопасная запись.
+pub mod originals;
 pub mod storage;
 pub mod store;
 // Как искать предметы.
@@ -38,10 +39,11 @@ mod branding_tests;
 // Отдаём наружу геометрию компоновки: её применяют панели окна.
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 // Отдаём наружу настройки, имена панелей и масштаб интерфейса.
-pub use render_cache::RenderCacheSettings;
+pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 pub use settings::{PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
-pub use storage::StorageSettings;
+pub use originals::OriginalsSettings;
+pub use storage::{KeepFor, StorageSettings};
 pub use tracking::{NetworkUse, TrackingSettings};
 
 pub use store::{LoadOutcome, WorkspaceError, WorkspaceStore};
@@ -286,6 +288,12 @@ impl Workspace {
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
     }
 
+    /// Как проверять отрезок по исходникам.
+    pub fn set_originals(&mut self, originals: OriginalsSettings) {
+        self.settings.originals = originals;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
     /// Где лежит кеш и сколько ему можно занять.
     pub fn set_storage(&mut self, storage: StorageSettings) {
         self.settings.storage = storage;
@@ -435,6 +443,7 @@ impl Workspace {
             tracking: std::mem::take(&mut self.settings.tracking),
             storage: std::mem::take(&mut self.settings.storage),
             render_cache: self.settings.render_cache,
+            originals: self.settings.originals,
             // Библиотека возвращается на место, а выбор приборов остаётся.
             scopes: scopes::ScopeSettings {
                 open: false,

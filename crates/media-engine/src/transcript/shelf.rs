@@ -48,7 +48,10 @@ impl TextFolder {
         let read = fs::read(&path)
             .and_then(|bytes| Ok(serde_json::from_slice::<Vec<SpokenFile>>(&bytes)?));
         match read {
-            Ok(phrases) => Some(phrases.into_iter().map(from_file).collect()),
+            Ok(phrases) => {
+                crate::used_mark::mark_as_used(&path);
+                Some(phrases.into_iter().map(from_file).collect())
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => {
                 // Испорченный текст просто услышат заново и запишут поверх.

@@ -117,18 +117,22 @@ impl FrameRenderer {
         at: MediaTime,
         shelf: &StackShelf,
     ) {
+        // Клип под готовым куском не читают, и понадобится он с того места, где кусок кончится.
+        let grid = StackGrid::of(timeline);
+        let entry = grid.range(grid.place(at).0, timeline.duration).start;
         let Some(ready) = self.stacks.ready(timeline, at, shelf) else {
-            return self.prepare(timeline, at);
+            return self.prepare_montage(timeline, 0, at, entry, &[], false);
         };
         let key = [ready.reader];
         if let Some(stack) = shelf.take(ready.print) {
-            // Ошибка повторится при показе, и там её разберут.
-            let _ = self.source_picture(&key, &stack.film, film_moment(ready.frame), READING);
-            if let Some(open) = self.readers.get_mut(key.as_slice()) {
-                open.awaited = true;
+            let is_open = self.readers.get(key.as_slice());
+            if !is_open.is_some_and(|open| open.reads(&stack.film)) {
+                // Прежний хозяин места — позапрошлый кусок: он уже показан.
+                self.opener
+                    .open(&key, &stack.film, film_moment(ready.frame), READING);
             }
         }
-        self.prepare_montage(timeline, ready.height, at, MediaTime::ZERO, &[], false);
+        self.prepare_montage(timeline, ready.height, at, entry, &[], false);
     }
 
     /// `None` — кадра в ролике нет.

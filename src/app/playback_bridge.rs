@@ -42,10 +42,10 @@ use effect_catalog::Effect;
 use media_engine::{
     cleaning::CleaningProgress,
     error::EngineError,
-    playback::{PlaybackPhase, Programme, SideView},
+    playback::{PaceNews, PlaybackPhase, Programme, ReadyFrames, SideView},
     render::LayerIssue,
     time::MediaTime,
-    timeline::PixelSize,
+    timeline::{PixelSize, Timeline},
 };
 use media_engine::{
     steady::{EdgePart, SteadyProgress},
@@ -61,6 +61,17 @@ const MAX_SHUTTLE_RATE: f64 = 8.0;
 struct Shown<'a> {
     preview: Option<&'a LivePreview>,
     looks: Vec<WantedLook>,
+    detail: Detail,
+}
+
+/// В каком размере рисовать кадр.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Detail {
+    /// Как выбрано в плеере.
+    #[default]
+    AsChosen,
+    /// Весь кадр проекта: так его увидит экспорт.
+    Whole,
 }
 
 /// Версия документа, которую проигрыватель уже получил.
@@ -69,6 +80,7 @@ struct Loaded {
     preview: Option<LivePreview>,
     /// Виды кадра, которые он рисует рядом.
     looks: Vec<WantedLook>,
+    detail: Detail,
     revision: DocumentRevision,
     offline: HashSet<MediaId>,
     permits: EffectPermits,
@@ -82,6 +94,11 @@ struct Loaded {
 }
 
 impl Loaded {
+    /// На экране сам документ, а не правка под мышью и не проба.
+    const fn is_document(&self) -> bool {
+        self.preview.is_none() && self.trial.is_none()
+    }
+
     /// Место документа, которое звучит на месте `at` проигрывателя.
     fn in_document(&self, at: MediaTime) -> Time {
         let at = to_project_time(at);
@@ -103,6 +120,11 @@ pub(super) struct PlaybackBridge {
     /// Пусто только после закрытия приложения.
     device: Option<Box<dyn PlaybackDevice>>,
     loaded: Option<Loaded>,
+    /// Последний собранный монтаж и размер, в котором его показывают.
+    built: Option<(Arc<Timeline>, PixelSize)>,
+    ready_frames: ReadyFrames,
+    /// Как шли кадры документа, пока их никто не спросил.
+    pace: PaceNews,
     /// Что слушают вместо документа. Пробный монтаж всегда звучит: остановить его — значит
     /// вернуться к документу.
     trial: Option<Arc<ShortenedMontage>>,
@@ -145,6 +167,9 @@ impl PlaybackBridge {
         Self {
             device: Some(device),
             loaded: None,
+            built: None,
+            ready_frames: ReadyFrames::Ignored,
+            pace: PaceNews::default(),
             trial: None,
             builder: TimelineBuilder::default(),
             voices,
@@ -178,6 +203,8 @@ impl PlaybackBridge {
 
     /// Следующая синхронизация откроет документ как новый проект.
     pub(super) fn replace_document(&mut self) {
+        self.built = None;
+        self.pace = PaceNews::default();
         self.loaded = None;
         self.trial = None;
         self.steady_seen = None;
@@ -289,7 +316,11 @@ impl PlaybackBridge {
         sound: &mut SoundKeeper,
         player: &mut PlayerState,
     ) {
-        let Shown { preview, looks } = shown;
+        let Shown {
+            preview,
+            looks,
+            detail,
+        } = shown;
         // Документ изменили: пробовали уже не его.
         if self
             .trial()
@@ -313,6 +344,7 @@ impl PlaybackBridge {
             && loaded.permits == *self.trials.permits()
             && loaded.preview.as_ref() == preview
             && loaded.looks == looks
+            && loaded.detail == detail
             // Накидка досчиталась уже после правки: монтаж прежний, а картинка другая.
             && loaded.veils == self.veils.ready_count()
             && loaded.steady == *project.steady_pictures()
@@ -345,6 +377,7 @@ impl PlaybackBridge {
             steady: project.steady_pictures().clone(),
             preview: preview.cloned(),
             looks: looks.clone(),
+            detail,
             plan: plan.clone(),
             trial: self.trial.clone(),
         });
@@ -353,6 +386,7 @@ impl PlaybackBridge {
             && previous.as_ref().is_some_and(|old| {
                 old.offline == offline
                     && old.looks == looks
+                    && old.detail == detail
                     && old.permits == *self.trials.permits()
                     // Готовая накидка меняет картинку того же монтажа.
                     && old.veils == self.veils.ready_count()
@@ -367,7 +401,10 @@ impl PlaybackBridge {
             return;
         }
         let settings = plan.settings();
-        let size = settings.preview_quality().frame_size(settings.frame_size());
+        let size = match detail {
+            Detail::AsChosen => settings.preview_quality().frame_size(settings.frame_size()),
+            Detail::Whole => settings.frame_size(),
+        };
         let output = PixelSize {
             width: size.width(),
             height: size.height(),
@@ -379,6 +416,7 @@ impl PlaybackBridge {
             &self.shelves,
             self.trials.permits(),
         ));
+        self.built = Some((timeline.clone(), output));
         self.voices.want(timeline.voices_to_clean(self.position));
         self.veils.want(timeline.veils_to_make());
         let views = looks.into_iter().filter_map(|wanted| {
@@ -437,7 +475,13 @@ impl PlaybackBridge {
             levels,
             sound_issues,
             device_error,
+            pace,
         } = device.poll();
+        // На другой скорости и на пробном монтаже кадры стоят иначе.
+        if self.rate == 1.0 && self.loaded.as_ref().is_some_and(Loaded::is_document) {
+            self.pace.costs.extend(pace.costs);
+            self.pace.missed.extend(pace.missed);
+        }
         self.position = position;
         self.measured_at = Some(measured_at);
         self.phase = phase;
@@ -483,6 +527,45 @@ impl PlaybackBridge {
         let at = self.measured_at.filter(|_| is_heard)?;
         let position = to_project_time(self.position);
         Some(Heard { position, at })
+    }
+
+    /// Монтаж документа и размер кадра в окне. `None` — на экране сейчас что-то другое.
+    pub(super) fn document_montage(&self) -> Option<(&Arc<Timeline>, PixelSize)> {
+        self.loaded.as_ref().filter(|loaded| loaded.is_document())?;
+        self.built.as_ref().map(|(montage, size)| (montage, *size))
+    }
+
+    /// Как шли кадры документа с прошлого вопроса.
+    pub(super) fn take_pace(&mut self) -> PaceNews {
+        std::mem::take(&mut self.pace)
+    }
+
+    /// Ищут ли ещё путь камеры: с ним картинка станет другой.
+    pub(super) fn is_steadying(&self, project: &Project) -> bool {
+        let needs = needs_of(project).into_iter();
+        needs
+            .map(|(_, need)| self.steady.progress(&need))
+            .any(|progress| matches!(progress, Some(SteadyProgress::Working(_))))
+    }
+
+    pub(super) const fn position(&self) -> MediaTime {
+        self.position
+    }
+
+    /// Проигрывание остановится в этом месте.
+    pub(super) fn stop_at(&mut self, at: MediaTime) {
+        self.stop_at = Some(at);
+    }
+
+    fn show_ready_frames(&mut self, frames: ReadyFrames) {
+        if self.ready_frames != frames
+            && let Some(device) = &mut self.device
+        {
+            device.show_ready_frames(frames.clone());
+            self.ready_frames = frames;
+            // Кадр на экране нарисован по прежнему правилу.
+            self.shown_at = None;
+        }
     }
 
     /// Как идёт очистка голоса клипа. `None`: клип о ней не просил.
@@ -768,6 +851,7 @@ impl EditorApp {
             return;
         }
         self.playback.transport(action, &mut self.state.player);
+        self.keep_within_check(action);
     }
 
     /// Показывает правку под мышью. Документ, история и автосохранение о нём не знают.
@@ -783,11 +867,18 @@ impl EditorApp {
     }
 
     pub(super) fn sync_playback_plan(&mut self) {
+        self.leave_outdated_check();
         let document = self.controller.document();
         let revision = self.controller.revision();
         if let Some(pictures) = self.playback.steady_pictures(document, revision) {
             self.controller.show_steady_pictures(pictures);
         }
+        self.playback.show_ready_frames(self.ready_frames());
+        let detail = if self.checks_originals() {
+            Detail::Whole
+        } else {
+            Detail::AsChosen
+        };
         let looks = self.wanted_looks();
         let for_tracking = self.picture_for_tracking();
         self.playback.sync(
@@ -797,6 +888,7 @@ impl EditorApp {
             Shown {
                 preview: self.preview.as_ref().or(for_tracking.as_ref()),
                 looks,
+                detail,
             },
             &mut self.sound,
             &mut self.state.player,

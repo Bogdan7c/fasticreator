@@ -1,7 +1,10 @@
 //! Окно настроек: исполняет его просьбы и присматривает за кешем.
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::{
-    engine::cache_folder::{cache_home, usual_cache_home},
+    engine::{
+        cache_care::Allowance,
+        cache_folder::{cache_home, usual_cache_home},
+    },
     state::settings_window::SettingsPage,
     ui::settings::{self, SettingsAction, SettingsView},
 };
@@ -9,6 +12,11 @@ use std::path::{Path, PathBuf};
 
 /// Папка кеша внутри выбранной: рядом с чужими файлами свои не рассыпаем.
 const FOLDER_NAME: &str = "fasticut-cache";
+
+/// Сколько места держать под новую работу: двадцатую часть предела.
+const fn room_within(limit: u64) -> u64 {
+    limit / 20
+}
 
 impl EditorApp {
     pub(super) fn show_settings(&mut self, ui: &mut egui::Ui) {
@@ -67,9 +75,8 @@ impl EditorApp {
             SettingsAction::SetRenderCache(settings) => self.workspace.set_render_cache(settings),
             SettingsAction::MeasureFormats => self.cache_desk.measure_formats(),
             SettingsAction::Track(request) => self.follow_track_request(request),
-            SettingsAction::SetCacheLimit(limit) => {
-                let mut storage = self.workspace.settings().storage.clone();
-                storage.limit_gb = limit;
+            SettingsAction::SetOriginals(originals) => self.workspace.set_originals(originals),
+            SettingsAction::SetStorage(storage) => {
                 self.workspace.set_storage(storage);
                 // Место освобождается не сразу: число ещё могут крутить.
                 self.cache_checked_at = None;
@@ -107,8 +114,27 @@ impl EditorApp {
     }
 
     fn fit_cache(&self) {
-        self.cache_care
-            .fit(self.workspace.settings().storage.limit());
+        let storage = &self.workspace.settings().storage;
+        self.cache_care.tidy(Allowance {
+            limit: storage.limit(),
+            room: room_within(storage.limit()),
+            opened: self.project_opened,
+            keep_outdated: storage.keep_outdated.period(),
+            keep_unused: storage.keep_unused.period(),
+        });
+    }
+
+    /// Кеш вырос: уборка пройдёт при первой возможности.
+    pub(super) fn tidy_cache_soon(&mut self) {
+        self.cache_checked_at = None;
+    }
+
+    /// Уборка сделала всё, что могла, а места всё равно нет. Готовить кадры дальше — значит
+    /// выбрасывать нужное.
+    pub(super) fn is_cache_full(&self) -> bool {
+        let limit = self.workspace.settings().storage.limit();
+        let usage = self.state.settings.cache;
+        usage.is_some_and(|usage| usage.whole().saturating_add(room_within(limit)) > limit)
     }
 
     /// Раз в кадр: следит за пределом и узнаёт, сколько места занято.
@@ -127,6 +153,8 @@ impl EditorApp {
         if std::mem::take(&mut self.is_clearing_cache) {
             // Нужное открытому проекту посчитается снова.
             self.playback.forget_ready_work();
+            self.frames_ahead.look_at_disk();
+            self.originals.look_at_disk();
             self.cache_desk.forget();
         }
     }

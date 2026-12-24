@@ -25,8 +25,15 @@ pub struct FrameCost {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PaceNews {
     pub costs: Vec<FrameCost>,
-    /// Сколько кадров проигрывания не успели нарисовать.
-    pub missed: u64,
+    /// Где кадры проигрывания не успели нарисовать.
+    pub missed: Vec<Missed>,
+}
+
+/// Перед кадром `at` пропало `frames` кадров подряд.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Missed {
+    pub at: MediaTime,
+    pub frames: u64,
 }
 
 #[derive(Default)]
@@ -44,10 +51,16 @@ impl PaceLog {
     }
 
     /// Нарисован кадр `index`, а перед ним — `last`. Между ними должно быть ровно `step`.
-    pub(super) fn drawn(&mut self, last: Option<i64>, index: i64, step: i64) {
-        if let Some(last) = last {
-            let skipped = ((index - last).abs() / step.max(1) - 1).max(0);
-            self.0.missed += skipped.unsigned_abs();
+    pub(super) fn drawn(&mut self, last: Option<i64>, index: i64, step: i64, at: MediaTime) {
+        let Some(last) = last else {
+            return;
+        };
+        let skipped = ((index - last).abs() / step.max(1) - 1).max(0);
+        if skipped > 0 && self.0.missed.len() < MOST_COSTS {
+            self.0.missed.push(Missed {
+                at,
+                frames: skipped.unsigned_abs(),
+            });
         }
     }
 }
@@ -134,16 +147,21 @@ mod tests {
     #[test]
     fn skipped_frames_are_counted_at_any_speed() {
         let mut log = PaceLog::default();
-        log.drawn(None, 40, 1);
-        log.drawn(Some(40), 41, 1);
-        assert_eq!(log.take().missed, 0);
-        log.drawn(Some(41), 45, 1);
+        let mut missed = |last, index, step| {
+            log.drawn(last, index, step, MediaTime::from_ticks(index));
+            log.take()
+                .missed
+                .iter()
+                .map(|missed| missed.frames)
+                .sum::<u64>()
+        };
+        assert_eq!(missed(None, 40, 1), 0);
+        assert_eq!(missed(Some(40), 41, 1), 0);
+        assert_eq!(missed(Some(41), 45, 1), 3);
         // Вдвое быстрее каждый второй кадр пропускают нарочно.
-        log.drawn(Some(45), 47, 2);
-        log.drawn(Some(47), 51, 2);
+        assert_eq!(missed(Some(45), 47, 2), 0);
+        assert_eq!(missed(Some(47), 51, 2), 1);
         // Назад считается так же.
-        log.drawn(Some(51), 48, 1);
-        assert_eq!(log.take().missed, 3 + 1 + 2);
-        assert_eq!(log.take(), PaceNews::default());
+        assert_eq!(missed(Some(51), 48, 1), 2);
     }
 }

@@ -4,6 +4,7 @@ mod clock;
 mod meter_tape;
 mod pace;
 mod programme;
+mod ready_frames;
 mod session;
 mod sound;
 mod soundtrack;
@@ -11,14 +12,14 @@ mod soundtrack;
 #[cfg(test)]
 mod tests;
 
-pub use pace::{FrameCost, PaceNews};
+pub use pace::{FrameCost, Missed, PaceNews};
 pub use programme::{Programme, SideView, ViewPace, ViewTag};
+pub use ready_frames::ReadyFrames;
 pub use session::PlaybackPhase;
 
 use crate::{
     audio::SoundLevels,
     render::{FrameRenderer, LayerIssue, RenderPace, RenderedFrame},
-    stacks::StackShelf,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
@@ -150,9 +151,9 @@ impl Player {
         self.change(|session, _| session.open(programme, output));
     }
 
-    /// Откуда брать готовые кадры. `None` — всё рисуется из исходных файлов.
-    pub fn set_stacks(&self, stacks: Option<StackShelf>) {
-        self.change(|session, _| session.set_stacks(stacks));
+    /// Откуда брать готовые кадры.
+    pub fn show_ready_frames(&self, frames: ReadyFrames) {
+        self.change(|session, _| session.show_ready_frames(frames));
     }
 
     /// Выключает звук в колонках. Часы, индикатор и громкость в проекте не меняются.

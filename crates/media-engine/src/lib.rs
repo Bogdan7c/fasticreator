@@ -28,6 +28,7 @@ pub mod time;
 pub mod timeline;
 pub mod tracking;
 pub mod transcript;
+pub mod used_mark;
 pub mod veils;
 
 pub use decode::stream::DecodePath;

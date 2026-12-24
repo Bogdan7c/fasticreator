@@ -23,10 +23,13 @@ const PATIENCE: Duration = Duration::from_secs(60);
 const TILE: u32 = 32;
 /// Плотнее этого пустот не видно ни глазу, ни режиму наложения.
 const SOLID: f32 = 0.998;
-/// Сколько кадров рисуется, чтобы узнать цену куска, и сколько первых не считаются: на них
-/// открываются файлы и собираются шейдеры.
-const WEIGHED: usize = 8;
-const WARMING: usize = 3;
+/// Сколько кадров подряд меряется в одном месте. Меньше нельзя: первые кадры декодер отдаёт из
+/// запаса, и по ним любой поток кажется быстрым.
+const WEIGHED: usize = 24;
+/// Сколько кадров перед ними не считаются: открываются файлы, собираются шейдеры, кончается запас.
+const WARMING: usize = 12;
+/// Столько мест куска проверяется: дорогой клип мог занять только его конец.
+const SPOTS: usize = 3;
 
 /// Какую склейку записать.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,52 +123,74 @@ pub fn weigh_parts(
     cancel: &AtomicBool,
     found: &mut dyn FnMut(i64, Duration),
 ) -> Result<()> {
-    gpu.set_profiling(true);
     let grid = StackGrid::of(timeline);
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
     for part in parts {
-        let moments = grid.moments(*part, timeline.duration);
-        // Середина куска: у краёв бывают затемнения и переходы.
-        let start = moments.len().saturating_sub(WEIGHED) / 2;
-        let mut costs = Vec::with_capacity(WEIGHED);
-        for at in moments.iter().skip(start).take(WEIGHED) {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(EngineError::Cancelled);
-            }
-            costs.push(cost_of(gpu, &mut renderer, timeline, *at, size)?);
+        let mut worst = None;
+        for spot in spots(timeline, &grid.moments(*part, timeline.duration)) {
+            // Середина места: у краёв клипа бывают затемнения.
+            let start = spot.len().saturating_sub(WARMING + WEIGHED) / 2;
+            let run = &spot[start..(start + WARMING + WEIGHED).min(spot.len())];
+            worst = worst.max(pace_of(gpu, &mut renderer, timeline, run, size, cancel)?);
         }
-        let warming = WARMING.min(costs.len().saturating_sub(1));
-        let steady = costs.split_off(warming);
-        if let Some(cost) = middle(steady) {
+        if let Some(cost) = worst {
             found(*part, cost);
         }
     }
     Ok(())
 }
 
-/// Цена одного кадра: то из двух, что дольше, — подготовка с декодированием или видеокарта. Когда
-/// кадры идут подряд, эти работы перекрываются.
-fn cost_of(
+/// Делит кадры куска там, где клипы начинаются и кончаются, и отдаёт самые длинные места.
+fn spots<'moments>(
+    timeline: &Timeline,
+    moments: &'moments [MediaTime],
+) -> Vec<&'moments [MediaTime]> {
+    let clips = || timeline.visual_tracks.iter().flat_map(|track| &track.clips);
+    let shown = |at: MediaTime| clips().filter(move |clip| clip.range.contains(at));
+    let is_same = |a: &MediaTime, b: &MediaTime| {
+        shown(*a)
+            .map(|clip| clip.id)
+            .eq(shown(*b).map(|clip| clip.id))
+    };
+    let mut spots: Vec<_> = moments.chunk_by(is_same).collect();
+    spots.sort_by_key(|spot| std::cmp::Reverse(spot.len()));
+    spots.truncate(SPOTS);
+    spots
+}
+
+/// Сколько времени в среднем занимает кадр, когда они идут подряд. `None` — место короче разгона.
+///
+/// Кадр готовится, пока видеокарта рисует прошлый, — так же, как при проигрывании. Поэтому в счёт
+/// идёт общее время, а не сумма отдельных работ.
+fn pace_of(
     gpu: &Gpu,
     renderer: &mut FrameRenderer,
     timeline: &Timeline,
-    at: MediaTime,
+    run: &[MediaTime],
     size: PixelSize,
-) -> Result<Duration> {
-    drop(gpu.take_timings());
-    let started = Instant::now();
-    let canvas = renderer.canvas_frame(timeline, at, size)?;
-    let prepared = started.elapsed();
-    gpu.wait(canvas.submission, PATIENCE)?;
-    let timings = gpu.take_timings();
-    let spans = timings.iter().flat_map(|timing| &timing.spans);
-    let drawn = spans.map(|span| span.milliseconds).sum::<f64>() / 1000.0;
-    Ok(prepared.max(Duration::from_secs_f64(drawn)))
-}
-
-fn middle(mut costs: Vec<Duration>) -> Option<Duration> {
-    costs.sort_unstable();
-    costs.get(costs.len() / 2).copied()
+    cancel: &AtomicBool,
+) -> Result<Option<Duration>> {
+    // У короткого места разгон короче: хоть какая-то цена лучше никакой.
+    let warming = WARMING.min(run.len() / 2);
+    let mut started = Instant::now();
+    let mut previous = None;
+    for (number, at) in run.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::Cancelled);
+        }
+        if number == warming {
+            started = Instant::now();
+        }
+        let canvas = renderer.canvas_frame(timeline, *at, size)?;
+        if let Some(submission) = previous.replace(canvas.submission) {
+            gpu.wait(submission, PATIENCE)?;
+        }
+    }
+    if let Some(submission) = previous {
+        gpu.wait(submission, PATIENCE)?;
+    }
+    let count = (run.len() - warming) as u32;
+    Ok((count > 0).then(|| started.elapsed() / count))
 }
 
 /// Смотрит, закрыт ли кадр целиком.

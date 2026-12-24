@@ -7,8 +7,11 @@ use crate::model::project::GapPolicy;
 use crate::model::time::TimeRange;
 use crate::state::player::TransportAction;
 use crate::ui::editor_request::RangeEdit;
+use crate::workspace::FrameChoice;
 
 const NO_RANGE: &str = "Set the range first: I for the start, O for the end.";
+const FRAMES_ARE_OFF: &str = "Rendering ahead is off. Turn it on in Settings › Render cache.";
+const NOTHING_TO_RENDER: &str = "There is nothing to render in this range.";
 const NO_CLIP_FOR_RANGE: &str = "Select a clip or move the playhead over one.";
 
 impl EditorApp {
@@ -31,6 +34,7 @@ impl EditorApp {
             }
             RangeEdit::AroundClip => self.range_around_clip(),
             RangeEdit::Clear => self.state.timeline.range.clear(),
+            RangeEdit::Render => self.render_range(),
             RangeEdit::GoToStart | RangeEdit::GoToEnd | RangeEdit::Play => {
                 let Some(range) = self.selected_range() else {
                     self.state.notify(NO_RANGE);
@@ -42,6 +46,19 @@ impl EditorApp {
                     _ => TransportAction::PlayRange(range),
                 });
             }
+        }
+    }
+
+    /// Просит приготовить кадры отрезка впрок, даже если компьютер успевает и без этого.
+    fn render_range(&mut self) {
+        if self.workspace.settings().render_cache.frames == FrameChoice::Off {
+            return self.state.notify(FRAMES_ARE_OFF);
+        }
+        let Some(range) = self.selected_range() else {
+            return self.state.notify(NO_RANGE);
+        };
+        if !self.frames_ahead.ask(range) {
+            self.state.notify(NOTHING_TO_RENDER);
         }
     }
 

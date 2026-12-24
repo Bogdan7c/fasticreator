@@ -5,10 +5,12 @@
 //!
 //! - [`task`] — что сделать; одна строка JSON в stdin помощника.
 //! - [`helper`] — сторона помощника.
+//! - [`frames`] — готовые кадры монтажа и их цена.
 //! - [`needs`] — чего монтажу не хватает.
 //! - [`process`] — сторона того, кто просит: ведёт помощника, просит подождать, останавливает.
 //! - [`background`] — те же задания без ожидания: их просит окно.
 mod background;
+mod frames;
 mod helper;
 mod needs;
 mod process;
@@ -20,7 +22,7 @@ pub(crate) use background::{CacheEvent, CacheMaker, CacheRun, ProcessMaker};
 pub(crate) use helper::run as run_helper;
 pub(crate) use needs::veils_to_make;
 pub(crate) use process::{Control, Stop, make};
-pub(crate) use task::CacheTask;
+pub(crate) use task::{CacheTask, FramesShelf, FramesTask, OpenMontage, WeighTask};
 
 /// Ключ запуска программы в роли помощника.
 pub(crate) const HELPER_FLAG: &str = "--cache-helper";

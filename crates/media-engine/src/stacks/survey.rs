@@ -16,11 +16,14 @@ pub struct SurveyedPart {
     prints: Vec<StackPrint>,
     /// Высоты, над которыми лежит то, чему нужна закрытая целиком склейка.
     needs_solid: Vec<bool>,
+    /// Не всё, что должно быть в кадре, посчитано: готовить его впрок рано.
+    pub is_waiting: bool,
 }
 
 impl SurveyedPart {
     pub(crate) fn of(printer: &mut Printer, timeline: &Timeline, number: i64) -> Self {
         let range = StackGrid::of(timeline).range(number, timeline.duration);
+        printer.takes_wait();
         let prints = printer.part(timeline, number);
         let heights = 0..prints.len();
         let needs_solid = heights
@@ -31,6 +34,7 @@ impl SurveyedPart {
             range,
             prints,
             needs_solid,
+            is_waiting: printer.takes_wait(),
         }
     }
 
@@ -89,6 +93,13 @@ impl Survey {
     /// Разбирает монтаж целиком, не сходя с места.
     pub fn of(timeline: &Timeline) -> Self {
         Self::until(timeline, || false).unwrap_or_default()
+    }
+
+    /// Отпечатки всех кусков на всех высотах.
+    pub fn prints(&self) -> impl Iterator<Item = StackPrint> {
+        self.parts
+            .iter()
+            .flat_map(|part| part.prints.iter().copied())
     }
 
     /// `None` — работу остановили.

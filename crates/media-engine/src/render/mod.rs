@@ -11,6 +11,7 @@ mod layers;
 mod letters;
 mod lut;
 mod mask;
+mod opener;
 mod output;
 mod passes;
 mod readers;
@@ -167,6 +168,8 @@ pub struct FrameRenderer {
     /// Ролики с краями, которых не оказалось на месте: о каждом сказано один раз.
     lost_rims: HashSet<PathBuf>,
     stacks: stack::StackPlan,
+    /// Открывает файлы заранее.
+    opener: opener::Opener,
 }
 
 /// Монтаж, который рисуется прямо сейчас: открытый или вложенный в составной клип.
@@ -227,6 +230,7 @@ impl FrameRenderer {
             frame_number: 0,
             lost_rims: HashSet::new(),
             stacks: stack::StackPlan::default(),
+            opener: opener::Opener::default(),
         }
     }
 
@@ -362,18 +366,14 @@ impl FrameRenderer {
                     let entry = segment.source_time(offset);
                     self.prepare_montage(inner, 0, now, entry, &path, backward);
                 }
-                Material::File(file) if !self.readers.contains_key(&path) => {
-                    // Ошибку здесь не теряем: при показе клипа открытие повторится,
-                    // и она попадёт в `issues` кадра.
+                Material::File(file) if !self.is_reading(&path) => {
                     let reading = Reading {
                         backward,
                         blended: segment.frames == FrameFill::Blend,
                         footage: Footage::Imported,
                     };
-                    let _ = self.source_picture(&path, file, segment.source_time(offset), reading);
-                    if let Some(open) = self.readers.get_mut(&path) {
-                        open.awaited = true;
-                    }
+                    self.opener
+                        .open(&path, file, segment.source_time(offset), reading);
                 }
                 Material::File(_) => {}
             }
@@ -409,6 +409,7 @@ impl FrameRenderer {
         output: PixelSize,
     ) -> Assembly<'timeline> {
         self.frame_number += 1;
+        self.adopt_opened();
         self.masks.begin_frame();
         self.texts.begin_frame();
         Assembly {

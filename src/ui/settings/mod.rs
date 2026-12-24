@@ -19,7 +19,10 @@ use crate::{
     theme::{fonts, shape::CONTROL_RADIUS},
     ui::inspector::TrackRequest,
     widgets::dialog::dialog,
-    workspace::{RenderCacheSettings, TrackingSettings, WorkspaceAction, WorkspaceSettings},
+    workspace::{
+        OriginalsSettings, RenderCacheSettings, StorageSettings, TrackingSettings, WorkspaceAction,
+        WorkspaceSettings,
+    },
 };
 use egui::{
     Align, Align2, FontId, Id, Layout, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo,
@@ -44,7 +47,8 @@ pub enum SettingsAction {
     SetRenderCache(RenderCacheSettings),
     /// Пробовать все форматы заново.
     MeasureFormats,
-    SetCacheLimit(u32),
+    SetStorage(StorageSettings),
+    SetOriginals(OriginalsSettings),
     ChooseCacheFolder,
     UseUsualCacheFolder,
     ClearCache(CacheKind),

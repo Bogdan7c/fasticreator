@@ -124,6 +124,7 @@ impl OpenPiece {
         if [a, b, c, d] != MARK || !(1..=2).contains(&channels) {
             return Err(io::Error::other("незнакомый заголовок"));
         }
+        crate::used_mark::mark_as_used(path);
         Ok(Self {
             length: (file.metadata()?.len() - HEADER_BYTES) / SAMPLE_BYTES,
             channels: channels as usize,

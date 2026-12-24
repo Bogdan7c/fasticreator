@@ -52,6 +52,7 @@ pub(super) fn show_menu(
             ("Range end at playhead", RangeEdit::SetEnd),
             ("Range around clip", RangeEdit::AroundClip),
             ("Play range", RangeEdit::Play),
+            ("Render range", RangeEdit::Render),
             ("Clear range", RangeEdit::Clear),
         ] {
             editor_row(menu, config, (label, Do::Range(edit)), actions);

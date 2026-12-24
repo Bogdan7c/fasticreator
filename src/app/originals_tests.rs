@@ -1,0 +1,139 @@
+//! Кнопка Original в настоящем окне: берёт нужный отрезок, ничего не портит и уходит сама.
+use super::*;
+use crate::{
+    app::{editing_tests::Window, frame_desk::tests::Bench},
+    cache_making::{CacheEvent, Stop},
+    model::time::Time,
+};
+use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable as _;
+use media_engine::playback::PlaybackPhase;
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+fn checked(window: &mut Window) -> Option<OriginalsCheck> {
+    window.app().state.originals
+}
+
+fn device(window: &mut Window) -> crate::engine::fake::FakePlayback {
+    window.app().fake_playback.clone().unwrap()
+}
+
+#[test]
+fn one_click_shows_the_range_at_full_size_and_plays_it_when_ready() {
+    let mut bench = Bench::new("originals-range");
+    let size = bench.window.app().document().settings().frame_size();
+    bench.window.seek(3.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(6.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.seek(0.0);
+    let undo = bench.window.app().controller.revision();
+    bench.window.click("Original");
+    bench.window.settle();
+    let check = checked(&mut bench.window).unwrap();
+    assert_eq!(
+        check.range,
+        TimeRange::new(seconds(3.5), seconds(6.5)).unwrap()
+    );
+    // Плейхед встал в отрезок, и кадр рисуется целиком, из исходников.
+    let playhead = bench.window.app().state.player.playhead();
+    assert_eq!(playhead, seconds(3.5));
+    let device = device(&mut bench.window);
+    assert_eq!(device.state().output.width, size.width());
+    assert!(matches!(
+        device.state().ready_frames,
+        ReadyFrames::WhilePlaying(_)
+    ));
+    assert_eq!(bench.window.app().controller.revision(), undo);
+    bench.window.harness.get_by_label("Original · rendering 0%");
+    // Ждать, пока стихнут правки, незачем: попросили прямо сейчас.
+    let task = bench.finish();
+    assert_eq!((task.part, task.shelf), (1, FramesShelf::Originals));
+    assert_eq!(task.order().size.width, size.width());
+    assert_eq!(task.style.quality, FilmQuality::High);
+    bench
+        .window
+        .harness
+        .get_by_label("Original · rendering 50%");
+    assert_eq!(device.state().phase, PlaybackPhase::Paused);
+    assert_eq!(bench.finish().part, 2);
+    assert_eq!(
+        checked(&mut bench.window).unwrap().work,
+        OriginalsWork::Ready
+    );
+    assert_eq!(device.state().phase, PlaybackPhase::Playing, "играет само");
+
+    bench.window.click("Original");
+    bench.window.settle();
+    assert_eq!(checked(&mut bench.window), None);
+    assert_eq!(device.state().ready_frames, ReadyFrames::Ignored);
+
+    // Монтаж поправили уже после проверки: её ролики устарели, и уборка об этом знает.
+    let mark = |bench: &Bench, print| bench.film(FramesShelf::Originals, print).join("outdated");
+    let print = task.order().print;
+    assert!(!mark(&bench, print).exists());
+    bench.window.seek(4.0);
+    bench.window.press(Modifiers::ALT, Key::CloseBracket);
+    assert!(mark(&bench, print).exists());
+}
+
+#[test]
+fn an_edit_returns_the_usual_picture() {
+    let mut bench = Bench::new("originals-edit");
+    bench.window.seek(4.0);
+    bench.window.click("Original");
+    bench.window.settle();
+    assert!(checked(&mut bench.window).is_some());
+    bench.window.press(Modifiers::CTRL, Key::B);
+    assert_eq!(checked(&mut bench.window), None);
+    assert_eq!(bench.maker().dropped, 1, "писать больше не для кого");
+}
+
+#[test]
+fn without_a_range_it_takes_the_clip_or_the_moment() {
+    let mut bench = Bench::new("originals-choice");
+    // Ничего не выделено: шесть секунд вокруг плейхеда, а у края — сдвинутые внутрь монтажа.
+    bench.window.app().state.clear_selection();
+    bench.window.seek(7.0);
+    bench.window.click("Original");
+    bench.window.settle();
+    let range = checked(&mut bench.window).unwrap().range;
+    assert_eq!(range, TimeRange::new(seconds(2.0), seconds(8.0)).unwrap());
+    bench.window.click("Original");
+    // Выделен клип: берётся он.
+    bench.window.seek(4.0);
+    bench.window.press(Modifiers::CTRL, Key::B);
+    let clip = bench.window.app().document().tracks()[0].clips()[0].id();
+    bench.window.app().state.select_clip(clip);
+    bench.window.click("Original");
+    bench.window.settle();
+    let range = checked(&mut bench.window).unwrap().range;
+    assert_eq!(range, TimeRange::new(Time::ZERO, seconds(4.0)).unwrap());
+}
+
+#[test]
+fn a_failure_is_said_and_the_picture_stays_live() {
+    let mut bench = Bench::new("originals-failure");
+    bench.window.seek(1.0);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.seek(0.0);
+    bench.window.click("Original");
+    bench.window.settle();
+    let failure = Stop::Failed("No space".into());
+    bench.maker().events = vec![CacheEvent::Ended(Err(failure))];
+    bench.window.settle();
+    // Формат проверен и исправен: дело не в нём.
+    bench.maker().events = vec![CacheEvent::Ended(Ok(()))];
+    bench.window.settle();
+    bench.window.harness.get_by_label("Original · live");
+    let started = bench.maker().started.len();
+    bench.wait();
+    assert_eq!(
+        bench.maker().started.len(),
+        started,
+        "второй раз не пробуют"
+    );
+}

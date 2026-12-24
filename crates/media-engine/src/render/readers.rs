@@ -1,5 +1,5 @@
 //! Открытые файлы клипов: у каждого видимого клипа свой читатель, кадры лежат в видеопамяти.
-use super::{FrameRenderer, exposure, source::SourcePicture};
+use super::{FrameRenderer, exposure, opener::Opened, source::SourcePicture};
 #[cfg(test)]
 use crate::timeline::PixelSize;
 use crate::{
@@ -24,7 +24,10 @@ const OPEN_READER_LIMIT: usize = 6;
 /// драйвер не сообщает, поэтому память декодеров в общем учёте — оценка.
 const DECODER_SURFACES: u64 = 24;
 /// Сколько кадров файл, открытый заранее, ждёт своей склейки: с запасом на две секунды показа.
-const AWAITED_FRAMES: u64 = 120;
+const AWAITED_FRAMES: u64 = 180;
+/// Столько сборок назад читатель был нужен — значит, он и сейчас в ходу: дополнительные виды кадра
+/// собираются отдельно и тоже идут в счёт.
+const RUNNING_FRAMES: u64 = 12;
 /// Как клип собирается читать файл.
 #[derive(Clone, Copy)]
 pub(super) struct Reading {
@@ -34,6 +37,26 @@ pub(super) struct Reading {
     pub(super) blended: bool,
     /// Кто записал файл.
     pub(super) footage: Footage,
+}
+
+impl Reading {
+    const fn direction(self) -> Direction {
+        if self.backward {
+            Direction::Backward
+        } else {
+            Direction::Forward
+        }
+    }
+
+    /// Открывает файл так, как его собираются читать.
+    pub(super) fn open(self, file: &Path) -> Result<VideoReader> {
+        let spare = if self.blended {
+            exposure::SPARE_SURFACES
+        } else {
+            0
+        };
+        VideoReader::open(file, self.footage, self.direction(), spare)
+    }
 }
 
 /// Готовый ролик сам по себе: клипа у него нет, а читателю нужен хозяин.
@@ -69,6 +92,22 @@ pub(super) struct OpenReader {
 }
 
 impl OpenReader {
+    fn new(path: PathBuf, reader: VideoReader, reading: Reading) -> Self {
+        Self {
+            path,
+            reader,
+            blended: reading.blended,
+            pictures: VecDeque::new(),
+            used_at: 0,
+            memory: None,
+            awaited: false,
+        }
+    }
+
+    pub(super) fn reads(&self, file: &Path) -> bool {
+        self.path == file
+    }
+
     /// Импортированный кадр, который виден в момент файла `at`.
     pub(super) fn remembered(&self, at: MediaTime) -> Option<&KeptPicture> {
         self.pictures
@@ -103,6 +142,52 @@ impl FrameRenderer {
         }
     }
 
+    /// Читает ли клип свой файл прямо сейчас. Читатель, который давно стоит, — не в счёт: пока шли
+    /// готовые кадры, нужное место ушло далеко вперёд.
+    pub(super) fn is_reading(&self, clip: &[u64]) -> bool {
+        let open = self.readers.get(clip);
+        open.is_some_and(|open| {
+            let wait = if open.awaited {
+                AWAITED_FRAMES
+            } else {
+                RUNNING_FRAMES
+            };
+            open.used_at + wait >= self.frame_number
+        })
+    }
+
+    /// Забирает файлы, которые успели открыться сбоку.
+    pub(super) fn adopt_opened(&mut self) {
+        let opened = self.opener.ready();
+        self.adopt(opened);
+    }
+
+    /// Ждёт, пока откроется всё, что попросили открыть заранее.
+    #[cfg(test)]
+    pub(crate) fn wait_for_openings(&mut self) {
+        while self.opener.is_busy() {
+            self.adopt_opened();
+            std::thread::yield_now();
+        }
+    }
+
+    /// Сколько файлов держит рендер.
+    #[cfg(test)]
+    pub(crate) fn open_files(&self) -> usize {
+        self.readers.len()
+    }
+
+    fn adopt(&mut self, opened: Vec<Opened>) {
+        for one in opened {
+            // Ошибку расскажет показ: он откроет файл ещё раз.
+            let Ok(reader) = one.reader else { continue };
+            let mut open = OpenReader::new(one.file, reader, one.reading);
+            open.used_at = self.frame_number;
+            open.awaited = true;
+            self.readers.insert(one.clip, open);
+        }
+    }
+
     /// Кадр файла в его момент `at`, уже в видеопамяти.
     pub(super) fn source_picture(
         &mut self,
@@ -111,36 +196,17 @@ impl FrameRenderer {
         at: MediaTime,
         reading: Reading,
     ) -> Result<Option<(SourcePicture, DecodePath)>> {
-        let direction = if reading.backward {
-            Direction::Backward
-        } else {
-            Direction::Forward
-        };
+        let opened = self.opener.wait_for(clip, file);
+        self.adopt(opened);
         // Клипу могли заменить файл или развернуть его: старый читатель тогда не годится.
         // Запас поверхностей у открытого декодера тоже не вырастет.
         if self.readers.get(clip).is_none_or(|open| {
             open.path != file
-                || open.reader.direction() != direction
+                || open.reader.direction() != reading.direction()
                 || (reading.blended && !open.blended)
         }) {
-            let spare = if reading.blended {
-                exposure::SPARE_SURFACES
-            } else {
-                0
-            };
-            let reader = VideoReader::open(file, reading.footage, direction, spare)?;
-            self.readers.insert(
-                clip.to_vec(),
-                OpenReader {
-                    path: file.to_owned(),
-                    reader,
-                    blended: reading.blended,
-                    pictures: VecDeque::new(),
-                    used_at: 0,
-                    memory: None,
-                    awaited: false,
-                },
-            );
+            let open = OpenReader::new(file.to_owned(), reading.open(file)?, reading);
+            self.readers.insert(clip.to_vec(), open);
         }
         let Some(open) = self.readers.get_mut(clip) else {
             return Ok(None);

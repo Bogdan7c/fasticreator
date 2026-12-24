@@ -179,8 +179,15 @@ impl EditorApp {
         });
         let document = self.controller.document();
         let offline = self.save.unresolved_sources();
+        // Ради одного кадрика декодер проходит до секунды файла, и при проигрывании это время нужно
+        // самому монтажу. Полоски ждут совсем, если кадры уже теряются.
+        let limit = match (self.playback.is_running(), self.state.dropped_frames) {
+            (false, _) => PENDING_LIMIT,
+            (true, 0) => 1,
+            (true, _) => 0,
+        };
         for key in wanted {
-            if self.filmstrips.pending.len() >= PENDING_LIMIT {
+            if self.filmstrips.pending.len() >= limit {
                 break;
             }
             let (content, at) = key;

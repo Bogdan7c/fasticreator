@@ -23,6 +23,12 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
         row.label(quiet(project.settings().label()));
         row.label(quiet(format!("Tracks: {}", project.tracks().len())));
         row.label(quiet(format!("Clips: {}", project.clip_count())));
+        if state.dropped_frames > 0 {
+            row.label(quiet(format!("Dropped frames: {}", state.dropped_frames)))
+                .on_hover_text(
+                    "How many frames the last playback skipped because they were not ready in time",
+                );
+        }
         // Сообщение живёт несколько секунд и должно быть заметно, пока оно есть.
         if let Some(notice) = &state.last_notice {
             row.label(

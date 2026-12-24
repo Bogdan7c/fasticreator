@@ -1,6 +1,6 @@
 //! Где лежит кеш и сколько ему можно занять: раздел `[storage]` файла настроек.
 use serde::{Deserialize, Serialize};
-use std::{ops::RangeInclusive, path::PathBuf};
+use std::{ops::RangeInclusive, path::PathBuf, time::Duration};
 
 const GIGABYTE: u64 = 1_000_000_000;
 
@@ -12,6 +12,41 @@ pub struct StorageSettings {
     pub folder: Option<PathBuf>,
     /// Предел на всё вместе, в гигабайтах.
     pub limit_gb: u32,
+    /// Сколько хранить кадры, которые больше не подходят монтажу: отменённая правка снова найдёт
+    /// их готовыми.
+    pub keep_outdated: KeepFor,
+    /// Сколько хранить то, чем не пользуются ни в одном проекте.
+    pub keep_unused: KeepFor,
+}
+
+/// Срок хранения.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepFor {
+    TenMinutes,
+    Day,
+    Week,
+    Month,
+    ThreeMonths,
+    /// Пока есть место.
+    Always,
+}
+
+impl KeepFor {
+    /// `None` — срока нет.
+    pub const fn period(self) -> Option<Duration> {
+        const MINUTE: u64 = 60;
+        const DAY: u64 = 24 * 60 * MINUTE;
+        let seconds = match self {
+            Self::TenMinutes => 10 * MINUTE,
+            Self::Day => DAY,
+            Self::Week => 7 * DAY,
+            Self::Month => 30 * DAY,
+            Self::ThreeMonths => 90 * DAY,
+            Self::Always => return None,
+        };
+        Some(Duration::from_secs(seconds))
+    }
 }
 
 impl StorageSettings {
@@ -29,6 +64,8 @@ impl Default for StorageSettings {
         Self {
             folder: None,
             limit_gb: 50,
+            keep_outdated: KeepFor::Day,
+            keep_unused: KeepFor::ThreeMonths,
         }
     }
 }

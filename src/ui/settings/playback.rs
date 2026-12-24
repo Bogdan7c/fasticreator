@@ -1,9 +1,17 @@
 //! Как ведёт себя плеер.
 use super::{
     SettingsAction, SettingsView,
-    rows::{hint, switch},
+    rows::{hint, row, switch},
 };
-use crate::{config::AppConfig, workspace::WorkspaceAction};
+use crate::{
+    config::AppConfig,
+    theme::fonts,
+    widgets::{
+        control::Availability,
+        number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
+    },
+    workspace::{OriginalsSettings, WorkspaceAction},
+};
 use egui::Ui;
 
 pub(super) fn show(
@@ -31,4 +39,45 @@ pub(super) fn show(
         config,
         "The player shows an effect while the mouse rests on its tile.",
     );
+    originals(ui, config, view.settings.originals, actions);
+}
+
+/// Кнопка Original: что она берёт и как показывает.
+fn originals(
+    ui: &mut Ui,
+    config: &AppConfig,
+    current: OriginalsSettings,
+    actions: &mut Vec<SettingsAction>,
+) {
+    let mut wanted = current;
+    ui.add_space(4.0);
+    ui.label(fonts::strong("Original", 13.5, config.theme.text_primary));
+    ui.colored_label(
+        config.theme.text_secondary,
+        "Shows the range or the selected clip as export will render it.",
+    );
+    ui.add_space(4.0);
+    const LABEL: &str = "Without a selection";
+    row(ui, config, LABEL, |knob| {
+        let seconds = OriginalsSettings::SECONDS;
+        let spec = NumberSpec::new("settings_originals_length", LABEL)
+            .range(f64::from(*seconds.start())..=f64::from(*seconds.end()))
+            .suffix(" s")
+            .width(56.0);
+        let value = NumberValue::Single(f64::from(wanted.seconds));
+        let field = NumberField::new(spec, value, config);
+        if let NumberEdit::Changed(length) = field.show(knob, Availability::enabled()).edit {
+            wanted.seconds = length as u32;
+        }
+        knob.colored_label(config.theme.text_secondary, "around the playhead");
+    });
+    if switch(ui, config, "Play when ready", wanted.play_when_ready) {
+        wanted.play_when_ready = !wanted.play_when_ready;
+    }
+    if switch(ui, config, "Repeat", wanted.repeat) {
+        wanted.repeat = !wanted.repeat;
+    }
+    if wanted != current {
+        actions.push(SettingsAction::SetOriginals(wanted));
+    }
 }

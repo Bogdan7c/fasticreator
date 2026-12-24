@@ -32,6 +32,7 @@ pub(crate) mod gesture;
 mod grab;
 // Вертикальная раскладка дорожек: где стоит строка и что под курсором.
 mod range_band;
+mod ready_strip;
 mod rows;
 // Полоса горизонтальной прокрутки.
 mod scrollbar;
@@ -323,6 +324,7 @@ pub fn show(
         range_band::paint(ui, frame, view, range, config);
     }
     let ruler_outcome = ruler::show(ui, frame, view, document, state, modes, config);
+    ready_strip::show(ui, frame, view, &state.ready_strip, config);
     // Намерения маркеров уходят тем же маршрутом, что и команды монтажа.
     actions.extend(ruler_outcome.actions);
     // Линейка не меняет плейхед: переводим фазы жеста в типизированные действия транспорта.

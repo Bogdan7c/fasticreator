@@ -6,7 +6,7 @@ use gpu::Texture;
 use media_engine::{
     Gpu,
     audio::SoundLevels,
-    playback::{PlaybackPhase, Player, Programme, ViewTag, Wake},
+    playback::{PaceNews, PlaybackPhase, Player, Programme, ReadyFrames, ViewTag, Wake},
     render::LayerIssue,
     time::MediaTime,
     timeline::{AudioFormat, MasterOutput, PixelSize, Timeline},
@@ -35,6 +35,8 @@ pub(crate) struct DeviceStatus {
     pub(crate) levels: SoundLevels,
     pub(crate) sound_issues: Vec<LayerIssue>,
     pub(crate) device_error: Option<String>,
+    /// Успевают ли кадры.
+    pub(crate) pace: PaceNews,
 }
 
 pub(crate) trait PlaybackDevice {
@@ -47,6 +49,8 @@ pub(crate) trait PlaybackDevice {
     fn pause(&mut self);
     fn seek(&mut self, at: MediaTime);
     fn set_muted(&mut self, muted: bool);
+    /// Какими готовыми кадрами пользоваться.
+    fn show_ready_frames(&mut self, frames: ReadyFrames);
     /// Где плейхед прямо сейчас; готовый кадр при этом не забирается.
     fn poll_position(&mut self) -> MediaTime;
     fn poll(&mut self) -> DeviceStatus;
@@ -112,6 +116,10 @@ impl PlaybackDevice for EnginePlayback {
         self.0.set_muted(muted);
     }
 
+    fn show_ready_frames(&mut self, frames: ReadyFrames) {
+        self.0.show_ready_frames(frames);
+    }
+
     fn poll_position(&mut self) -> MediaTime {
         self.0.position()
     }
@@ -131,6 +139,7 @@ impl PlaybackDevice for EnginePlayback {
             levels: status.levels,
             sound_issues: status.sound_issues,
             device_error: status.device_error,
+            pace: status.pace,
         }
     }
 }

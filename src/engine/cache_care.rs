@@ -1,6 +1,7 @@
 //! Уход за кешем: сколько места занял каждый вид расчётов, общий предел и очистка по просьбе.
 //!
 //! Диск обходит отдельный поток: окно только спрашивает последний ответ.
+use media_engine::stacks::OUTDATED_MARK;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -21,15 +22,21 @@ pub enum CacheKind {
     CameraMotion,
     /// Края кадров из соседних.
     Edges,
+    /// Готовые кадры монтажа.
+    Frames,
+    /// Кадры для проверки по исходникам.
+    Originals,
     Transcripts,
 }
 
 impl CacheKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::CleanVoices,
         Self::Covers,
         Self::CameraMotion,
         Self::Edges,
+        Self::Frames,
+        Self::Originals,
         Self::Transcripts,
     ];
 
@@ -40,6 +47,8 @@ impl CacheKind {
             Self::Covers => "veils",
             Self::CameraMotion => "camera-motion",
             Self::Edges => "edges",
+            Self::Frames => "frames",
+            Self::Originals => "originals",
             Self::Transcripts => "transcripts",
         }
     }
@@ -50,6 +59,8 @@ impl CacheKind {
             Self::Covers => "Objects in front of titles",
             Self::CameraMotion => "Camera motion",
             Self::Edges => "Filled edges",
+            Self::Frames => "Rendered frames",
+            Self::Originals => "Checks from originals",
             Self::Transcripts => "Recognized speech",
         }
     }
@@ -65,11 +76,25 @@ impl CacheUsage {
     }
 }
 
+/// Что можно держать в кеше.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Allowance {
+    /// Больше этого, в байтах, кеш не занимает.
+    pub(crate) limit: u64,
+    /// Столько места хорошо бы держать свободным под новую работу. Ради него уходит только то, что
+    /// открытому проекту не нужно.
+    pub(crate) room: u64,
+    /// Когда открыли проект: нужное ему с тех пор отмечено.
+    pub(crate) opened: SystemTime,
+    /// Сколько хранить кадры, которые больше не подходят монтажу. `None` — пока есть место.
+    pub(crate) keep_outdated: Option<Duration>,
+    /// Сколько хранить то, чем не пользуются. `None` — пока есть место.
+    pub(crate) keep_unused: Option<Duration>,
+}
+
 enum Task {
-    /// Уместить кеш в предел и сказать, сколько он занимает.
-    Fit {
-        limit: u64,
-    },
+    /// Прибрать кеш по правилам и сказать, сколько он занимает.
+    Tidy(Allowance),
     Clear(CacheKind),
 }
 
@@ -87,7 +112,7 @@ impl CacheCare {
         let work = move || {
             for task in orders {
                 match task {
-                    Task::Fit { limit } => report("не уместился", fit(&home, limit)),
+                    Task::Tidy(allowance) => report("не прибран", tidy(&home, &allowance)),
                     Task::Clear(kind) => report("не очищен", clear(&home.join(kind.folder()))),
                 }
                 if reply.send(measure(&home)).is_err() {
@@ -102,8 +127,8 @@ impl CacheCare {
         Ok(Self { tasks, answers })
     }
 
-    pub(crate) fn fit(&self, limit: u64) {
-        self.ask(Task::Fit { limit });
+    pub(crate) fn tidy(&self, allowance: Allowance) {
+        self.ask(Task::Tidy(allowance));
     }
 
     pub(crate) fn clear(&self, kind: CacheKind) {
@@ -133,6 +158,26 @@ struct Piece {
     path: PathBuf,
     bytes: u64,
     used: SystemTime,
+    /// С какого времени не подходит монтажу. `None` — подходит, или об этом никто не сказал.
+    outdated: Option<SystemTime>,
+}
+
+/// Сколько прошло с `then`. Часы могли перевести назад: тогда считаем, что нисколько.
+fn age(then: SystemTime) -> Duration {
+    then.elapsed().unwrap_or_default()
+}
+
+impl Piece {
+    fn is_recent(&self) -> bool {
+        age(self.used) < RECENT
+    }
+
+    /// Вышел ли срок по правилам хранения.
+    fn has_expired(&self, allowance: &Allowance) -> bool {
+        let is_over = |keep: Option<Duration>, since| keep.is_some_and(|keep| age(since) >= keep);
+        let is_outdated = |since| is_over(allowance.keep_outdated, since);
+        self.outdated.is_some_and(is_outdated) || is_over(allowance.keep_unused, self.used)
+    }
 }
 
 /// Готовые расчёты папки. Чужого и недописанного здесь не видно, поэтому и удалить его нельзя.
@@ -153,7 +198,15 @@ fn pieces_of(folder: &Path) -> io::Result<Vec<Piece>> {
         }
         // Пока мы смотрели, файл мог убрать сам движок.
         if let Some((bytes, used)) = weigh(&path)? {
-            pieces.push(Piece { path, bytes, used });
+            // Пометка появляется сама и сама же снимается: нет её — кусок годен.
+            let mark = fs::metadata(path.join(OUTDATED_MARK));
+            let outdated = mark.and_then(|mark| mark.modified()).ok();
+            pieces.push(Piece {
+                path,
+                bytes,
+                used,
+                outdated,
+            });
         }
     }
     Ok(pieces)
@@ -189,22 +242,24 @@ fn measure(home: &Path) -> CacheUsage {
     }))
 }
 
-/// Убирает самое давнее, пока всё вместе не уместится в `limit` байт.
-fn fit(home: &Path, limit: u64) -> io::Result<()> {
+/// Убирает всё, чему вышел срок, а потом самое ненужное, пока остальное не уместится в предел.
+fn tidy(home: &Path, allowance: &Allowance) -> io::Result<()> {
     let mut pieces = Vec::new();
     for kind in CacheKind::ALL {
         pieces.extend(pieces_of(&home.join(kind.folder()))?);
     }
-    pieces.sort_by_key(|piece| piece.used);
+    // Сначала то, что уже не подходит монтажу, потом давно забытое.
+    pieces.sort_by_key(|piece| (piece.outdated.is_none(), piece.used));
     let mut whole: u64 = pieces.iter().map(|piece| piece.bytes).sum();
     for piece in pieces {
-        // Часы могли перевести назад: такое тоже считаем свежим.
-        let is_recent = piece.used.elapsed().map_or(true, |age| age < RECENT);
-        if whole <= limit || is_recent {
-            break;
+        let is_foreign = piece.used < allowance.opened && !piece.is_recent();
+        let is_spare = piece.outdated.is_some() || is_foreign;
+        let is_crowded = whole > allowance.limit && !piece.is_recent()
+            || whole.saturating_add(allowance.room) > allowance.limit && is_spare;
+        if is_crowded || piece.has_expired(allowance) {
+            remove(&piece.path)?;
+            whole -= piece.bytes;
         }
-        remove(&piece.path)?;
-        whole -= piece.bytes;
     }
     Ok(())
 }

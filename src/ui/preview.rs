@@ -19,6 +19,7 @@ mod hint;
 /// Ручки маски и рисование контура.
 mod mask_canvas;
 mod mask_figure;
+mod originals;
 mod pick_ring;
 mod step_back;
 mod surface_canvas;
@@ -91,6 +92,8 @@ pub enum PreviewAction {
     SetFrameAspect(FrameAspectPreset),
     /// Показывать ли эффект, пока мышь стоит на его плитке.
     ToggleHoverPreviews,
+    /// Показать отрезок так, как его отдаст экспорт, или вернуть обычный показ.
+    CheckOriginals,
     /// Показать, убрать или настроить цветовые приборы.
     SetScopes(ScopeSettings),
     // Editor-overlay возвращает command/gesture transaction, не меняя document во время paint.
@@ -252,8 +255,16 @@ pub fn show(
             if compare.clicked() {
                 state.compare.toggle();
             }
+            let is_checking = Selection::of(state.originals.is_some());
+            let original = toggle_button(right, "Original", is_checking, config).on_hover_text(
+                "Show the range, the selected clip or this moment as export will render it: \
+                 from the original files, at full size",
+            );
+            if original.clicked() {
+                actions.push(PreviewAction::CheckOriginals);
+            }
             // Левее стоят кнопки правки на кадре.
-            controls_right = compare.rect.left() - HEADER_GAP;
+            controls_right = original.rect.left() - HEADER_GAP;
         });
     });
     // Соотношение сторон кадра берём из сохранённых настроек документа, а не из выделения.
@@ -318,6 +329,9 @@ pub fn show(
         config,
     );
     compare::controls(ui, compare_stage, &mut state.compare, config);
+    if let Some(check) = &state.originals {
+        originals::badge(ui, frame_rect.intersect(frame_area_rect), check, config);
+    }
     voice::show_progress(&stage, frame_area_rect, state.voice.as_ref(), config);
     actions.extend(canvas_actions.into_iter().map(PreviewAction::Editor));
     // Полоса транспорта использует requested time из PlayerState, а не shown_at текстуры.

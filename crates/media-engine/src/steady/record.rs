@@ -88,7 +88,9 @@ impl Record {
     pub(super) fn read(path: &Path) -> Option<Self> {
         let whole = fs::read(path).ok()?;
         let record = Self::parse(&whole);
-        if record.is_none() {
+        if record.is_some() {
+            crate::used_mark::mark_as_used(path);
+        } else {
             eprintln!("Замер {} испорчен и будет сделан заново", path.display());
         }
         record

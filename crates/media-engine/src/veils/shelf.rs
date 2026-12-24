@@ -8,6 +8,7 @@ use crate::{
     fingerprint::Fingerprint,
     time::MediaTime,
     timeline::Veil,
+    used_mark::mark_as_used,
 };
 use std::{
     fs, io,
@@ -122,7 +123,9 @@ impl OpenVeil {
         let path = path_of(veil).ok()?;
         let whole = fs::read(&path).ok()?;
         let open = Self::parse(&whole);
-        if open.is_none() {
+        if open.is_some() {
+            mark_as_used(&path);
+        } else {
             eprintln!("Накидка {} испорчена", path.display());
             // Без неё клип виден целиком, а при следующей надобности её посчитают заново.
             if let Err(error) = fs::remove_file(&path) {

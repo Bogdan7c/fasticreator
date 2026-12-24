@@ -17,7 +17,7 @@ mod survey;
 mod tests;
 
 pub use make::{StackOrder, make_stack, weigh_parts};
-pub use shelf::StackShelf;
+pub use shelf::{OUTDATED_MARK, StackShelf};
 pub use survey::{Survey, SurveyedPart, Surveyor};
 
 pub(crate) use print::Printer;
@@ -36,11 +36,11 @@ pub struct StackPrint(pub(crate) u64);
 
 impl StackPrint {
     /// Запись для задания помощнику.
-    pub fn number(self) -> u64 {
+    pub const fn number(self) -> u64 {
         self.0
     }
 
-    pub fn from_number(number: u64) -> Self {
+    pub const fn from_number(number: u64) -> Self {
         Self(number)
     }
 }

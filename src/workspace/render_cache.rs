@@ -1,6 +1,9 @@
 //! Как считать кадры впрок: раздел `[render_cache]` файла настроек.
 use crate::engine::format_trials::FormatTrials;
-use media_engine::films::{FilmFormat, FilmQuality, FilmStyle};
+use media_engine::{
+    films::{FilmFormat, FilmQuality, FilmStyle},
+    timeline::PixelSize,
+};
 use serde::{Deserialize, Serialize};
 use std::{ops::RangeInclusive, time::Duration};
 
@@ -11,14 +14,61 @@ pub struct RenderCacheSettings {
     pub in_background: bool,
     /// Сколько секунд без правок ждать, прежде чем начать.
     pub start_after_seconds: u32,
+    /// Какие кадры монтажа готовить впрок.
+    pub frames: FrameChoice,
+    /// С какой доли времени кадра, в процентах, компьютер считается не успевающим.
+    pub slow_percent: u32,
+    pub size: FrameScale,
     /// Формат кадров. Без ключа его выбирает программа.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<FilmFormat>,
     pub quality: FilmQuality,
 }
 
+/// Какие куски монтажа рисовать впрок.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameChoice {
+    /// Никакие, и готовые не показывать.
+    Off,
+    /// Те, что компьютер не успевает показать вживую.
+    Smart,
+    Everything,
+    /// Только те, о которых попросили.
+    ByHand,
+}
+
+/// Размер готовых кадров.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameScale {
+    AsProject,
+    Half,
+}
+
 impl RenderCacheSettings {
     pub const WAITS_SECONDS: RangeInclusive<u32> = 1..=60;
+    pub const SLOW_PERCENTS: RangeInclusive<u32> = 10..=100;
+
+    /// Дольше этого кадр рисоваться не должен. `frame` — сколько он стоит на экране.
+    pub fn slow_after(&self, frame: Duration) -> Duration {
+        let shares = Self::SLOW_PERCENTS;
+        let percent = self.slow_percent.clamp(*shares.start(), *shares.end());
+        frame * percent / 100
+    }
+
+    /// Размер готового кадра для монтажа с кадром `project`.
+    pub fn frame_size(&self, project: PixelSize) -> PixelSize {
+        // Половинки цвета кодеру не нужны: стороны остаются чётными.
+        let side = |side: u32| match self.size {
+            FrameScale::AsProject => side,
+            FrameScale::Half => (side / 4 * 2).max(2),
+        };
+        PixelSize {
+            width: side(project.width),
+            height: side(project.height),
+        }
+    }
 
     /// Сколько ждать. Число за краем из файла встаёт на край.
     pub fn start_after(&self) -> Duration {
@@ -41,6 +91,9 @@ impl Default for RenderCacheSettings {
         Self {
             in_background: true,
             start_after_seconds: 2,
+            frames: FrameChoice::Smart,
+            slow_percent: 70,
+            size: FrameScale::AsProject,
             video: None,
             quality: FilmQuality::Balanced,
         }
@@ -64,6 +117,23 @@ mod tests {
         let hasty = read("start_after_seconds = 0").unwrap();
         assert_eq!(hasty.start_after(), Duration::from_secs(1));
         assert!(read("video = \"betamax\"").is_err());
+    }
+
+    #[test]
+    fn slowness_and_size_follow_the_settings() {
+        let settings = RenderCacheSettings {
+            slow_percent: 3,
+            size: FrameScale::Half,
+            ..RenderCacheSettings::default()
+        };
+        let frame = Duration::from_millis(40);
+        assert_eq!(settings.slow_after(frame), Duration::from_millis(4));
+        let usual = RenderCacheSettings::default();
+        assert_eq!(usual.slow_after(frame), Duration::from_millis(28));
+        let size = |width, height| PixelSize { width, height };
+        assert_eq!(settings.frame_size(size(8192, 4320)), size(4096, 2160));
+        assert_eq!(settings.frame_size(size(1918, 1078)), size(958, 538));
+        assert_eq!(usual.frame_size(size(1918, 1078)), size(1918, 1078));
     }
 
     #[test]
