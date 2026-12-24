@@ -1,5 +1,5 @@
 //! Сеть на видеокарте против исходной программы.
-use super::{Band, FILES, Inside, MatteModel, Retoucher};
+use super::{Band, FILES, Inside, MatteModel, Retoucher, WIDEST_REACH};
 use crate::{
     engine::{Neural, Urgency},
     session::{Input, Session},
@@ -207,6 +207,25 @@ fn a_whole_frame_gets_a_soft_edge_only_where_the_rough_shape_ends() {
     assert!(empty.iter().all(|share| *share == 0));
     let full = retouched(&gpu, &retoucher, band, |_, _| true);
     assert!(full.iter().all(|share| *share == 255));
+}
+
+/// Нелепая ширина полосы не превращается в работу, которой видеокарта не выдержит.
+#[test]
+fn a_band_wider_than_the_frame_is_cut_to_the_limit() {
+    let gpu = device();
+    let folder = Folder::new("wide");
+    let neural = Neural::start(gpu.clone(), || {}).unwrap();
+    let retoucher = Retoucher::open(gpu.clone(), neural, folder.0.clone(), FRAME, CELLS).unwrap();
+    let draw = |reach| {
+        let inside = Inside::Solid;
+        let band = Band { reach, inside };
+        retouched(&gpu, &retoucher, band, |column, _| column < CELLS / 2)
+    };
+    let widest = draw(WIDEST_REACH);
+    assert_eq!(draw(600.0), widest);
+    assert_eq!(draw(f32::INFINITY), widest);
+    assert_ne!(draw(0.05), widest);
+    assert_eq!(draw(f32::NAN), draw(0.0));
 }
 
 /// Трекер сомневается в двух местах: внутри предмета и далеко снаружи.

@@ -403,7 +403,7 @@ fn the_montage_names_every_object_once_and_with_its_part_of_the_file() {
 /// Настоящие сети на настоящем ролике: сколько времени уходит и что выходит. Ролик — `FASTICUT_CUTOUT_FILE`,
 /// точка предмета в долях кадра — `FASTICUT_CUTOUT_POINT` («0.5,0.4»), её момент и длина отрезка в секундах —
 /// `FASTICUT_CUTOUT_AT` и `FASTICUT_CUTOUT_LENGTH`, прочтение (1–3, иначе решает сеть) —
-/// `FASTICUT_CUTOUT_READING`, ширина полосы — `FASTICUT_CUTOUT_BAND`, просветы внутри — `FASTICUT_CUTOUT_GAPS`, папки моделей —
+/// `FASTICUT_CUTOUT_READING`, ширина полосы — `FASTICUT_CUTOUT_BAND`, просветы внутри — `FASTICUT_CUTOUT_GAPS`, сколько кадров сохранить — `FASTICUT_CUTOUT_FRAMES`, папки моделей —
 /// `FASTICUT_FOLLOW_MODEL` и `FASTICUT_MATTE`. Кадры на зелёном и сами маски ложатся в `FASTICUT_CUTOUT_OUT`.
 #[test]
 #[ignore = "нужны скачанные модели и ролик"]
@@ -471,8 +471,9 @@ fn a_real_object_is_cut_out_of_real_footage() {
         width: 1920,
         height: 1080,
     };
-    for step in 0..5 {
-        let share = (f64::from(step) + 0.5) / 5.0;
+    let steps = std::env::var("FASTICUT_CUTOUT_FRAMES").map_or(5, |count| count.parse().unwrap());
+    for step in 0..steps {
+        let share = (f64::from(step) + 0.5) / f64::from(steps);
         let moment = seconds(span.start.as_secs_f64() + span.duration().as_secs_f64() * share);
         let frame = renderer.render(&montage, moment, size).unwrap();
         let save = |name: &str, kind: &str, size: [u32; 2], bytes: &[u8]| {

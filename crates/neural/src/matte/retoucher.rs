@@ -37,12 +37,27 @@ pub enum Inside {
     Gaps,
 }
 
+/// Полоса не бывает шире этой доли кадра. Это не вкус, а безопасность: край ищут перебором соседей, работа растёт как
+/// квадрат ширины, и с полосой шире кадра видеокарта не укладывается в срок, после которого ядро её перезапускает.
+pub const WIDEST_REACH: f32 = 0.25;
+
 /// Где вдоль края разбирается сеть.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Band {
     /// Половина ширины полосы в долях короткой стороны кадра. Волосам нужна широкая, гладкому краю хватает узкой.
+    /// Больше [`WIDEST_REACH`] не бывает.
     pub reach: f32,
     pub inside: Inside,
+}
+
+impl Band {
+    /// Ширина, с которой можно считать. Не число — полосы нет.
+    const fn limited(self) -> f32 {
+        if self.reach.is_nan() {
+            return 0.0;
+        }
+        self.reach.clamp(0.0, WIDEST_REACH)
+    }
 }
 
 /// Готовая маска: байт на точку, строка за строкой. 255 — предмет, 0 — фон.
@@ -339,7 +354,7 @@ impl Retouch {
         computation.write(whole(&table.rough), shape)?;
         let Size { width, height } = table.size;
         // Полоса одинаковой ширины во все стороны, а клетки вытянуты вместе с кадром.
-        let reach = self.band.reach.max(0.0) * width.min(height) as f32 * table.side as f32;
+        let reach = self.band.limited() * width.min(height) as f32 * table.side as f32;
         let reach = [reach / width as f32, reach / height as f32];
         computation.dispatch(&Dispatch {
             pipeline: &table.distance,
