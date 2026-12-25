@@ -11,6 +11,7 @@ use crate::model::ids::CompoundId;
 use crate::model::shape::ShapeKind;
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::state::effect_tile::{EffectTile, TileKey};
+use crate::template_shelf::{ShelvedTemplate, TemplateKey};
 use crate::title_styles::{StylePlace, TitleStyles};
 use effect_catalog::{Effect, EffectTarget, Role, built_in};
 use property::Id;
@@ -35,8 +36,16 @@ pub struct Shelves<'a> {
     pub favorites: &'a BTreeSet<Id>,
     /// Графика из файлов, какая есть в проекте.
     pub drawings: &'a [ShelvedDrawing],
+    /// Свои шаблоны, по алфавиту.
+    pub templates: &'a [ShelvedTemplate],
     /// Что показать из эффектов.
     pub shelf: EffectShelf,
+}
+
+impl<'a> Shelves<'a> {
+    pub(crate) fn template(self, key: TemplateKey) -> Option<&'a ShelvedTemplate> {
+        self.templates.iter().find(|template| template.key == key)
+    }
 }
 
 /// Графика из файла на полке.
@@ -64,6 +73,8 @@ pub enum CreativeEntry {
     Counter,
     /// Графика из файла, которая лежит в проекте; имя знает [`Shelves::drawings`].
     Drawing(CompoundId),
+    /// Свой шаблон; имя и содержимое знает [`Shelves::templates`].
+    Template(TemplateKey),
     /// Сам эффект знает [`EffectLibrary`]; цель нужна, пока плитку несут над дорожками.
     Effect {
         id: Id,
@@ -99,6 +110,7 @@ impl CreativeEntry {
             | Self::Chart(_)
             | Self::Counter
             | Self::Drawing(_)
+            | Self::Template(_)
             | Self::LutFile
             | Self::Lut(_) => None,
         }
@@ -152,6 +164,7 @@ impl CreativeEntry {
                 let known = drawings.find(|drawing| drawing.compound == id);
                 known.map_or("", |drawing| &drawing.name)
             }
+            Self::Template(key) => shelves.template(key).map_or("", |it| &it.name),
             Self::Effect { id, .. } | Self::Transition(id) => {
                 shelves.effects.effect(id).map_or("", |it| it.name())
             }
@@ -167,6 +180,8 @@ pub enum GroupOwner {
     Program,
     /// Рисунки, которые ввёз человек.
     Drawings,
+    /// Шаблоны, которые сохранил или принёс человек.
+    Templates,
     /// Эффекты из папки пользователя.
     User,
     /// Таблицы цвета из папки пользователя: отдельные или один набор.
@@ -232,11 +247,26 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
             let charts = [ChartKind::Bars, ChartKind::Line, ChartKind::Donut];
             let mut charts = charts.map(CreativeEntry::Chart).to_vec();
             charts.push(CreativeEntry::Counter);
-            vec![
+            let templates = shelves.templates.iter();
+            let templates = CreativeGroup {
+                title: "My templates".into(),
+                owner: GroupOwner::Templates,
+                entries: templates
+                    .map(|it| CreativeEntry::Template(it.key))
+                    .collect(),
+            };
+            let mut groups = vec![
                 from_files,
                 group("Shapes", shapes.to_vec()),
                 group("Charts", charts),
-            ]
+            ];
+            // Пока своих шаблонов нет, слова о них не отодвигают то, чем уже можно рисовать.
+            if templates.entries.is_empty() {
+                groups.push(templates);
+            } else {
+                groups.insert(0, templates);
+            }
+            groups
         }
         LibraryTab::Effects => {
             let (picture, cut, sound) = (
@@ -328,6 +358,7 @@ mod tests {
         let (styles, effects, tiles, favorites) = Default::default();
         let shelves = Shelves {
             drawings: &[],
+            templates: &[],
             styles: &styles,
             effects: &effects,
             tiles: &tiles,
@@ -351,6 +382,7 @@ mod tests {
         let (styles, effects, tiles, favorites) = Default::default();
         let shelves = Shelves {
             drawings: &[],
+            templates: &[],
             styles: &styles,
             effects: &effects,
             tiles: &tiles,

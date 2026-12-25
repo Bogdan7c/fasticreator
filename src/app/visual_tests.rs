@@ -559,6 +559,7 @@ fn every_tab_shows_its_whole_catalogue() {
         let (styles, effects, tiles, favorites) = Default::default();
         let shelves = crate::library::Shelves {
             drawings: &[],
+            templates: &[],
             styles: &styles,
             effects: &effects,
             tiles: &tiles,

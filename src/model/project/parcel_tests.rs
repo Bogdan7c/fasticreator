@@ -12,13 +12,20 @@ use crate::{
         settings::{FrameSize, ProjectSettings},
         shape::{Shape, ShapeKind},
         table::TableSpec,
-        text::TextEdit,
         time::TimeRange,
     },
     project_file::{Renumbering, decode_renumbered, encode},
 };
 
 const MARK: TemplateMark = TemplateMark { key: 7, edition: 1 };
+
+fn of_template(project: &Project) -> &crate::model::project::Compound {
+    let mut compounds = project.compounds().iter();
+    let is_ours = |mark: TemplateMark| mark.key == MARK.key;
+    compounds
+        .find(|entry| entry.template().is_some_and(is_ours))
+        .unwrap()
+}
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -225,7 +232,7 @@ fn a_new_edition_keeps_what_copies_own() {
     from.tie_together();
 
     let parcel = from.parcel_of(clip).unwrap();
-    let mine = home.compound_of_template(MARK.key).unwrap().id();
+    let mine = of_template(&home).id();
     let numbers = Renumbering {
         shift: home.free_number(),
         known: [(parcel.parcel_subject().unwrap().value(), mine.value())].into(),
@@ -233,7 +240,7 @@ fn a_new_edition_keeps_what_copies_own() {
     let parcel = decode_renumbered(&encode(&parcel).unwrap(), numbers).unwrap();
     let newer = TemplateMark { edition: 2, ..MARK };
     home.accept_parcel(&parcel, newer, Delivery::Renew).unwrap();
-    let compound = home.compound_of_template(MARK.key).unwrap();
+    let compound = of_template(&home);
     assert_eq!((compound.id(), compound.template()), (mine, Some(newer)));
     let inside = home.montage(SequenceId::Compound(mine)).unwrap();
     assert!(inside.clips().all(|clip| clip.shape().is_none()));
@@ -263,7 +270,7 @@ fn the_same_template_again_is_one_more_copy() {
     let parcel = from.parcel_of(clip).unwrap();
     let mut home = project(frame(1920, 1080));
     place(&mut home, &parcel, 0.0);
-    let mine = home.compound_of_template(MARK.key).unwrap().id();
+    let mine = of_template(&home).id();
     home.enter_sequence(SequenceId::Compound(mine)).unwrap();
     let star = home.tracks().iter().flat_map(|track| track.clips());
     let star = star
@@ -300,7 +307,7 @@ fn one_copy_can_take_the_new_edition_alone() {
     let parcel = from.parcel_of(clip).unwrap();
     let mut home = project(frame(1920, 1080));
     let first = place(&mut home, &parcel, 0.0);
-    let old = home.compound_of_template(MARK.key).unwrap().id();
+    let old = of_template(&home).id();
     let fragment = home.copy_clip_fragment(&[first]).unwrap();
     let second = home
         .paste_clip_fragment(&fragment, seconds(5.0), LinkPolicy::PreserveLinks)
@@ -416,5 +423,47 @@ fn compare(was: &serde_json::Value, now: &serde_json::Value, shift: u64, moved: 
             );
             *moved += 1;
         }
+    }
+}
+
+/// Картинка плитки: графика из вертикального проекта стоит посередине широкой плитки и не вылезает.
+#[test]
+fn any_graphic_is_shown_in_the_middle_of_its_tile() {
+    for (size, kind) in [
+        (frame(1080, 1920), ChartKind::Donut),
+        (frame(1920, 1080), ChartKind::Bars),
+    ] {
+        let mut from = project(size);
+        let sheet = sheets::read_file(b"City,People\nKyiv,3\nLviv,1\n");
+        let spec = TableSpec {
+            name: "Cities".into(),
+            sheet: sheet.unwrap().sheet,
+            file: None,
+            mark: None,
+        };
+        from.edit_table(TableEdit::Add(spec)).unwrap();
+        let ink = crate::model::chart::ChartInk::default();
+        let chart = crate::model::chart::ChartSpec::fitting(kind, frame(1920, 1080), ink);
+        let chart = chart.reading(from.tables().iter().next().unwrap());
+        let compound = from.add_chart("Cities", chart, seconds(4.0)).unwrap();
+        let material = crate::model::project::Material::Compound(compound);
+        let spec = from.whole_clip(material, Time::ZERO).unwrap();
+        let clip = put(&mut from, TrackKind::Text, spec);
+        let mut style = from.clip(clip).unwrap().style().clone();
+        style.pivot = MaskVector::new(120.0, -40.0);
+        style.pos_y = -600.0;
+        style.set_scale_axes(70.0, 70.0);
+        from.set_clip_style(clip, style).unwrap();
+        let mut parcel = from.parcel_of(clip).unwrap();
+        let tile = frame(1920, 1128);
+        parcel.show_closer(tile, 0.8);
+        let clip = &parcel.tracks()[0].clips()[0];
+        let area = ruler::content_on_frame(&parcel, clip, seconds(2.0)).unwrap();
+        assert!(area.center.length() < 2.0, "{kind:?}: {area:?}");
+        let shares = [area.size.x / 1920.0, area.size.y / 1128.0];
+        assert!(
+            (shares[0].max(shares[1]) - 0.8).abs() < 0.01,
+            "{kind:?}: {area:?}"
+        );
     }
 }

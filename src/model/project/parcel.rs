@@ -6,9 +6,12 @@ use super::{
     Clip, ClipContent, ClipOpError, GapPolicy, LinkPolicy, Project, compound::TemplateMark,
 };
 use crate::model::{
+    frame_place::Refit,
     ids::{ClipId, CompoundId, MediaId, TableId},
     media::MediaRemovalPolicy,
     project::frames::land_in,
+    ruler,
+    settings::FrameSize,
     time::Time,
 };
 
@@ -114,6 +117,35 @@ impl Project {
     /// Номер, начиная с которого в проекте всё свободно.
     pub(crate) fn free_number(&self) -> u64 {
         self.ids.next()
+    }
+
+    /// Ставит графику посылки посередине кадра `frame` так, чтобы она заняла его долю `share`: на плитке
+    /// маленькую плашку иначе не разглядеть.
+    pub(crate) fn show_closer(&mut self, frame: FrameSize, share: f32) {
+        self.settings = self
+            .settings
+            .with_frame_size(frame)
+            .with_material_frame(frame);
+        let mut clips = self.tracks.iter().flat_map(|track| track.clips());
+        let Some(clip) = clips.find(|clip| clip.compound().is_some()) else {
+            return;
+        };
+        let at = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2);
+        let Some(area) = ruler::content_on_frame(self, clip, at) else {
+            return;
+        };
+        let room = |side: u32, own: f32| side as f32 * share / own.max(1.0);
+        let growth = room(frame.width(), area.size.x).min(room(frame.height(), area.size.y));
+        let closer = Refit {
+            growth,
+            shift: area.center.times(-growth),
+        };
+        let place = closer.place(&clip.placement());
+        let id = clip.id();
+        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
+        if let Some(clip) = clips.find(|clip| clip.id == id) {
+            clip.stand(&place);
+        }
     }
 
     /// Графика, которую посылка несёт.

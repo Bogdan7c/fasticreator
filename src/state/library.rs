@@ -15,9 +15,28 @@ use crate::library::{
     CardFilter, CardKey, CardSort, CardView, EffectShelf, LibraryQuery, LibraryTab,
 };
 use crate::model::project::Material;
+use crate::template_shelf::{ShelvedTemplate, Template};
 use crate::{model::ids::MediaId, workspace::ProxyWish};
 use property::Id;
 use std::collections::{BTreeSet, HashMap};
+
+/// Свои шаблоны, какими их видит окно.
+#[derive(Debug, Clone, Default)]
+pub struct TemplateTiles {
+    pub(crate) all: Vec<ShelvedTemplate>,
+    /// Почему папку не прочесть.
+    pub(crate) unreadable: Option<String>,
+}
+
+impl TemplateTiles {
+    /// Прочитанный шаблон с этим номером, какого бы издания он ни был.
+    pub(crate) fn of_key(&self, key: u64) -> Option<(&ShelvedTemplate, &Template)> {
+        self.all.iter().find_map(|shelved| {
+            let template = shelved.content.as_ref().ok()?;
+            (template.mark.key == key).then_some((shelved, template.as_ref()))
+        })
+    }
+}
 
 // Состояние библиотеки как единая область ответственности.
 #[derive(Debug, Clone)]
@@ -36,6 +55,7 @@ pub struct LibraryState {
     pub favorites: BTreeSet<Id>,
     /// Графика из файлов, какая сейчас есть в проекте.
     pub drawings: Vec<ShelvedDrawing>,
+    pub templates: TemplateTiles,
     // Выбранная карточка: адрес устойчив к смене фильтра и сортировки.
     selected: Option<CardKey>,
     // Буфер адресов карточек: панель пересобирает его каждый кадр, а память берётся один раз.
@@ -60,6 +80,7 @@ impl Default for LibraryState {
             hover_previews: true,
             proxy_wishes: HashMap::new(),
             drawings: Vec::new(),
+            templates: TemplateTiles::default(),
             favorites: BTreeSet::new(),
             // Карточка изначально не выбрана.
             selected: None,

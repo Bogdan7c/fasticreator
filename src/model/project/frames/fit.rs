@@ -196,10 +196,18 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
     }
 
     let growth = resized.unwrap_or_else(|| {
-        let mut room = [
-            target.free.size.x / now.size.x.max(1.0),
-            target.free.size.y / now.size.y.max(1.0),
-        ];
+        // Вещь, которая стояла с отступом, не прижимается к краю, а шедшая от края до края так и идёт.
+        let room = |axis: Axis| {
+            let (was, old) = (axis.of(was), axis.of(frames[0]));
+            let margin = shorter(new) * USUAL_MARGIN;
+            let gaps = [was.start() - old.start(), old.end() - was.end()];
+            let kept: f32 = gaps
+                .map(|gap| (gap * usual * grown).clamp(0.0, margin))
+                .iter()
+                .sum();
+            (axis.of(target.free).size - kept) / axis.of(now).size.max(1.0)
+        };
+        let mut room = [room(Axis::Across), room(Axis::Down)];
         if let Some(widest) = widest_caption(first, new) {
             // Все субтитры одного размера, какой бы длины ни была строка.
             room = [target.free.size.x / widest, f32::INFINITY];

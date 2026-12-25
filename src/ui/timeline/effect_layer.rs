@@ -50,6 +50,7 @@ pub const fn target_of(entry: CreativeEntry) -> Option<EffectTarget> {
         | CreativeEntry::Chart(_)
         | CreativeEntry::Counter
         | CreativeEntry::Drawing(_)
+        | CreativeEntry::Template(_)
         | CreativeEntry::Transition(_) => None,
     }
 }

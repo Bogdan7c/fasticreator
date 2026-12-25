@@ -8,12 +8,14 @@ use super::masks::{MaskPanel, show_clip_masks};
 use super::motion_blur;
 use super::pins;
 use super::place::{axis_rows, pivot_row, position_row};
+use super::template;
 use super::tracks::{self, TrackPanel};
 use crate::model::frame_place::PlacePart;
 use crate::model::project::Clip;
 use crate::model::time::Time;
 use crate::state::effect_choice::EffectChoice;
 use crate::state::effect_tile::{EffectTile, TileKey};
+use crate::state::library::TemplateTiles;
 use crate::state::motion_sound::MotionSound;
 use egui::{Align, Button, Layout, Ui, Vec2};
 use std::collections::HashMap;
@@ -79,6 +81,8 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) enhance: EnhanceView,
     /// Какие файлы графики не читаются и почему.
     pub(crate) drawing_problems: &'a HashMap<PathBuf, String>,
+    /// Свои шаблоны: графика знает, из какого пришла.
+    pub(crate) templates: &'a TemplateTiles,
     /// Как съёмка в другом формате едет за предметом.
     pub(crate) keep: KeepCare,
     pub(crate) effects: &'a EffectLibrary,
@@ -271,6 +275,16 @@ impl ShownTab<'_> {
         let document = self.context.document;
         let (config, selection) = (self.config, self.selection);
         compound::show(ui, config, selection, document, self.availability, edits);
+        let templates = self.panels.templates;
+        template::show(
+            ui,
+            config,
+            selection,
+            document,
+            templates,
+            self.availability,
+            edits,
+        );
     }
 
     fn effects(&self, ui: &mut Ui, part: &InspectorSelection<'_>, edits: &mut Edits) {

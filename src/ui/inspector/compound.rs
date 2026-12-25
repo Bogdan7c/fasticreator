@@ -64,7 +64,7 @@ pub(super) fn show(
 }
 
 /// Составной клип, раздел которого показан.
-fn shown(selection: &InspectorSelection<'_>) -> Option<CompoundId> {
+pub(super) fn shown(selection: &InspectorSelection<'_>) -> Option<CompoundId> {
     let mut chosen = selection.clips().map(Clip::compound);
     let first = chosen.next()??;
     chosen.all(|other| other == Some(first)).then_some(first)

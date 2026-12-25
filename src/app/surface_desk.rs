@@ -236,7 +236,13 @@ impl EditorApp {
     /// Прямоугольник, который видно у клипа, пока его ручки не тронуты. `None` — пустой титр.
     pub(super) fn laid_area(&self, clip: ClipId, at: Time) -> Option<LaidArea> {
         let document = self.controller.document();
-        engine::untouched_area(document, document.clip(clip)?, at)
+        let clip = document.clip(clip)?;
+        // В первый миг графика ещё не выросла и не выехала. Место ей нужно по тому, какой она станет.
+        let at = match clip.compound() {
+            Some(_) => Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2),
+            None => at,
+        };
+        engine::untouched_area(document, clip, at)
     }
 
     /// Кнопки «Fit inside» и «Fill»: клип встаёт на поверхность, за которой уже едет.

@@ -12,7 +12,8 @@ use super::{
     charts::ChartSettings, detail::DetailSettings, drawings::DrawingSettings, noise::NoiseSettings,
     object_masks::ObjectMaskSettings, originals::OriginalsSettings, proxies::ProxySettings,
     render_cache::RenderCacheSettings, scopes::ScopeSettings, smooth::SmoothSettings,
-    storage::StorageSettings, tables::TableSettings, tracking::TrackingSettings,
+    storage::StorageSettings, tables::TableSettings, templates::TemplateSettings,
+    tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -350,6 +351,9 @@ pub struct WorkspaceSettings {
     /// Какой появляется новая диаграмма.
     #[serde(default, skip_serializing_if = "ChartSettings::is_usual")]
     pub charts: ChartSettings,
+    /// Папка шаблонов и их наибольший размер.
+    #[serde(default, skip_serializing_if = "TemplateSettings::is_usual")]
+    pub templates: TemplateSettings,
     /// Где у готовых отрезков частот кончается бас и начинаются верхи. Своего поля в окне нет: у
     /// каждого движения под звук границы и так правятся.
     #[serde(default, skip_serializing_if = "PitchSettings::is_usual")]
@@ -497,6 +501,7 @@ impl WorkspaceSettings {
             drawings: DrawingSettings::default(),
             tables: TableSettings::default(),
             charts: ChartSettings::default(),
+            templates: TemplateSettings::default(),
             key_panel: KeyPanelSettings::default(),
             pitch: PitchSettings::default(),
             recording: RecordingSettings::default(),

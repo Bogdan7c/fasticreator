@@ -84,7 +84,7 @@ impl Shelf {
             .name("templates".into())
             .spawn(move || {
                 loop {
-                    for one in keeper.look() {
+                    if let Some(one) = keeper.look() {
                         if told.send(one).is_err() {
                             return;
                         }

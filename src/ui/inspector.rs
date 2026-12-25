@@ -49,6 +49,7 @@ mod shape_knobs;
 mod source_color;
 mod steadiness;
 mod tabs;
+mod template;
 mod timing;
 mod titles;
 mod tool_pages;
@@ -272,6 +273,7 @@ pub fn show(
         smooth_frames: state.smooth_frames,
         enhance: state.enhance,
         drawing_problems: &state.drawing_problems,
+        templates: &state.library.templates,
         effects: &state.effects,
         effect_notes: &state.effect_notes,
         effect_presets: &state.effect_presets,

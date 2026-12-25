@@ -39,11 +39,6 @@ impl TemplateKey {
         path.hash(&mut hasher);
         Self(hasher.finish())
     }
-
-    #[cfg(test)]
-    pub(crate) const fn for_test(number: u64) -> Self {
-        Self(number)
-    }
 }
 
 /// Прочитанный шаблон.

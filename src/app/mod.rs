@@ -84,6 +84,7 @@ mod relink;
 mod smooth_desk;
 pub(crate) mod sound_balance;
 mod table_desk;
+mod template_desk;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
 // Модуль открыт внутри crate: надписи интерфейса объясняют события этого потока.
 pub(crate) mod save_flow;
@@ -222,6 +223,7 @@ pub struct EditorApp {
     effect_tiles: effect_tiles::EffectTiles,
     drawings: drawing_desk::DrawingDesk,
     tables: table_desk::TableDesk,
+    templates: template_desk::TemplateDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
     inspector_shows_tiles: bool,
     pictures: presentation::PictureLoader,
@@ -344,7 +346,8 @@ impl EditorApp {
         app.state.title_styles = TitleStyles::load(settings_folder);
         app.watch_own_effects(wake.clone())?;
         app.start_drawings(wake.clone())?;
-        app.start_tables(wake)?;
+        app.start_tables(wake.clone())?;
+        app.start_templates(wake)?;
         if let Some(path) = run.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
             app.save.open_file(path, &mut app.save_events);
@@ -477,6 +480,7 @@ impl EditorApp {
             effect_tiles: services.effect_tiles,
             drawings: drawing_desk::DrawingDesk::default(),
             tables: table_desk::TableDesk::default(),
+            templates: template_desk::TemplateDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,
             samples: services.samples,
@@ -577,6 +581,7 @@ impl EditorApp {
         self.voice = None;
         self.state.voice = None;
         // Документ, история и контрольная точка заменяются владельцем документа.
+        self.forget_saving_templates();
         self.controller.replace_document(document, origin);
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
@@ -752,6 +757,7 @@ impl EditorApp {
         self.follow_effect_trials();
         self.follow_drawings();
         self.follow_tables(ui.ctx());
+        self.follow_templates();
         self.follow_rows(ui.ctx());
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();
@@ -1518,6 +1524,10 @@ impl EditorApp {
                 // Ввоз файлов: диалог выбора открывает приложение, а не панель.
                 LibraryAction::ImportFiles => self.ask_for_file(FilePurpose::ImportMedia),
                 LibraryAction::ImportDrawing => self.ask_for_file(FilePurpose::ImportDrawing),
+                LibraryAction::PlaceTemplate(key) => self.place_template(key, self.edit_point()),
+                LibraryAction::RenameTemplate { key, name } => self.rename_template(key, name),
+                LibraryAction::RemoveTemplate(key) => self.remove_template(key),
+                LibraryAction::OpenTemplateFolder => self.open_template_folder(),
                 LibraryAction::PlaceDrawing(compound) => {
                     self.create_text(CreativeEntry::Drawing(compound), self.edit_point());
                 }
@@ -1913,6 +1923,7 @@ impl EditorApp {
             }
             // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.
             DocumentChange::ClipsPasted { clips }
+            | DocumentChange::TemplatePlaced { clips }
             | DocumentChange::CompoundFolded { clips, .. }
             | DocumentChange::GroupReleased { clips }
             | DocumentChange::CompoundBrokenApart { clips, .. } => {

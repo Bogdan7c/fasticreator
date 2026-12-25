@@ -67,6 +67,19 @@ pub(super) fn paint(
                 }
             }
         }
+        CreativeEntry::Template(key) => {
+            let template = shelves
+                .template(key)
+                .and_then(|it| it.content.as_ref().ok());
+            let tile = template.map(|it| TileKey::Template(it.mark));
+            match tile.and_then(|tile| shelves.tiles.get(&tile)) {
+                Some(drawn) => paint_effect(&painter, rect, Some(drawn), config),
+                // Картинка ещё рисуется, или файл не прочёлся: об этом говорит знак в углу.
+                None => {
+                    painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
+                }
+            }
+        }
         CreativeEntry::Subtitle => {
             scene(&painter, rect, art.day);
             let low = rect.center_bottom() - vec2(0.0, 10.0);

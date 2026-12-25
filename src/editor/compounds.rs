@@ -156,7 +156,7 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
         } => document
             .accept_parcel(&parcel, mark, delivery)
             .map(|clips| match delivery {
-                Delivery::Place { .. } => DocumentChange::ClipsPasted { clips },
+                Delivery::Place { .. } => DocumentChange::TemplatePlaced { clips },
                 Delivery::Renew | Delivery::Swap { .. } => DocumentChange::TemplateUpdated,
             })
             .map_err(CommandError::Clip),

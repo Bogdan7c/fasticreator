@@ -21,16 +21,21 @@ use crate::{
     library::LibraryTab,
     media::FramePicture,
     state::effect_tile::{EffectTile, TileKey},
+    ui::left_library::TILE_RATIO,
     ui::notices,
 };
 use crate::{
     engine::shelves::Shelves,
-    model::{ids::CompoundId, project::Project},
+    model::{
+        ids::CompoundId,
+        project::{Project, TemplateMark},
+        settings::FrameSize,
+    },
 };
 use color::Lut;
 use effect_catalog::{Effect, built_in};
 use egui::Color32;
-use media_engine::{effect_cost::EffectCost, playback::Wake, timeline::Timeline};
+use media_engine::{effect_cost::EffectCost, playback::Wake, time::MediaTime, timeline::Timeline};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -44,8 +49,8 @@ use std::{
 enum Order {
     Effect(Arc<Effect>, EffectCost),
     Lut(LutKey, PathBuf),
-    /// Рисунок по отпечатку его файла: монтаж из одной графики.
-    Drawing(u64, Box<Timeline>),
+    /// Рисунок или шаблон: монтаж из одной графики и момент, который показать.
+    Montage(TileKey, Box<Timeline>, MediaTime),
 }
 
 /// Нарисованная плитка. `before` есть, если автор попросил сравнение.
@@ -63,7 +68,18 @@ pub(crate) trait TilePainter: Send {
 
     fn paint_lut(&mut self, table: &Arc<Lut>) -> anyhow::Result<TileShot<FramePicture>>;
 
-    fn paint_drawing(&mut self, drawing: &Timeline) -> anyhow::Result<TileShot<FramePicture>>;
+    fn paint_montage(
+        &mut self,
+        montage: &Timeline,
+        at: MediaTime,
+    ) -> anyhow::Result<TileShot<FramePicture>>;
+}
+
+/// Вертикальный или квадратный проект плитку не сплющит: графику из него рисуют в кадре самой плитки.
+fn tile_frame() -> FrameSize {
+    /// Ширина привычного кадра. Настройкой не бывает: картинка всё равно ужимается до плитки.
+    const WIDTH: u32 = 1920;
+    FrameSize::new(WIDTH, (WIDTH as f32 * TILE_RATIO) as u32).expect("стороны не нулевые")
 }
 
 /// Почему плитки нет.
@@ -89,9 +105,12 @@ pub(crate) struct Shelf<'a> {
     pub(crate) luts: &'a [OwnLut],
     /// Рисунки проекта: отпечаток файла и составной клип.
     pub(crate) drawings: Vec<(u64, CompoundId)>,
+    pub(crate) templates: Vec<(TemplateMark, &'a Project)>,
     /// Где лежит содержимое рисунков.
     pub(crate) document: &'a Project,
     pub(crate) shelves: &'a Shelves,
+    /// Кадр, в котором рисуют графику: стороны у него относятся, как у плитки.
+    pub(crate) tile: FrameSize,
     /// Цвет под рисунком.
     pub(crate) ground: Color32,
     /// Таблицы сейчас видны. Пока их вкладка закрыта, файлы не читаются.
@@ -149,7 +168,23 @@ impl EffectTiles {
             if let Some(tile) = known.remove(&key) {
                 self.tiles.insert(key, tile);
             } else if let Some(timeline) = drawing::timeline_of(shelf, *compound, permits) {
-                self.order(key, Order::Drawing(*print, Box::new(timeline)));
+                let order = Order::Montage(key, Box::new(timeline), MediaTime::ZERO);
+                self.order(key, order);
+            }
+        }
+        for (mark, template) in &shelf.templates {
+            let key = TileKey::Template(*mark);
+            if self.tiles.contains_key(&key) {
+                // Второй файл с тем же самым шаблоном: картинка у них общая.
+                continue;
+            }
+            if let Some(tile) = known.remove(&key) {
+                self.tiles.insert(key, tile);
+                continue;
+            }
+            let montage = drawing::template_timeline(shelf, template, permits);
+            if let Some((timeline, at)) = montage {
+                self.order(key, Order::Montage(key, Box::new(timeline), at));
             }
         }
         for lut in shelf.luts {
@@ -230,9 +265,9 @@ fn fulfil(order: Order, painter: &mut dyn TilePainter) -> Answer {
                 .and_then(|table| painter.paint_lut(&table).map_err(TileError::Failed));
             (TileKey::Lut(key), shot)
         }
-        Order::Drawing(print, timeline) => {
-            let shot = painter.paint_drawing(&timeline).map_err(TileError::Failed);
-            (TileKey::Drawing(print), shot)
+        Order::Montage(key, timeline, at) => {
+            let shot = painter.paint_montage(&timeline, at);
+            (key, shot.map_err(TileError::Failed))
         }
     }
 }
@@ -262,8 +297,18 @@ impl EditorApp {
                     .iter()
                     .map(|drawing| (drawing.print, drawing.compound))
                     .collect(),
+                templates: self
+                    .state
+                    .library
+                    .templates
+                    .all
+                    .iter()
+                    .filter_map(|shelved| shelved.content.as_ref().ok())
+                    .map(|template| (template.mark, &template.project))
+                    .collect(),
                 document: self.controller.document(),
                 shelves: self.playback.shelves(),
+                tile: tile_frame(),
                 ground: self.config.theme.sample.drawing,
                 are_luts_shown: self.state.library.tab == LibraryTab::Color,
             };
@@ -297,7 +342,11 @@ pub(crate) mod fake {
             anyhow::bail!("в проверке нет видеокарты")
         }
 
-        fn paint_drawing(&mut self, _: &Timeline) -> anyhow::Result<TileShot<FramePicture>> {
+        fn paint_montage(
+            &mut self,
+            _: &Timeline,
+            _: MediaTime,
+        ) -> anyhow::Result<TileShot<FramePicture>> {
             anyhow::bail!("в проверке нет видеокарты")
         }
     }
@@ -327,7 +376,11 @@ pub(crate) mod fake {
             })
         }
 
-        fn paint_drawing(&mut self, _: &Timeline) -> anyhow::Result<TileShot<FramePicture>> {
+        fn paint_montage(
+            &mut self,
+            _: &Timeline,
+            _: MediaTime,
+        ) -> anyhow::Result<TileShot<FramePicture>> {
             let after = FramePicture::Pixels(FrameImage::new(1, 1, vec![7; 4]).unwrap());
             Ok(TileShot {
                 before: None,

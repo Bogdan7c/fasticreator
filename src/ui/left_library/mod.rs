@@ -56,6 +56,7 @@ pub use creative::TILE_RATIO;
 mod hover_preview;
 mod own_effects;
 mod tabs;
+mod templates;
 mod tile_art;
 // Подмодуль карточек: сетка, список и действия на карточке.
 pub use tile_art::paint_effect;

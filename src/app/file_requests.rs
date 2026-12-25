@@ -4,6 +4,7 @@ use super::file_dialogs::FilePurpose;
 use super::table_desk::is_table;
 use super::{EditorApp, split_media_paths};
 use crate::drawings::is_drawing;
+use crate::template_shelf::is_template;
 use crate::ui::{confirm, notices};
 use std::path::PathBuf;
 
@@ -52,6 +53,9 @@ impl EditorApp {
         self.import_drawings(drawings);
         let (tables, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| is_table(file));
         self.import_tables(tables);
+        let (templates, files): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|file| is_template(file));
+        self.import_templates(templates);
         let paths = files
             .iter()
             .map(|path| path.to_string_lossy().into_owned())

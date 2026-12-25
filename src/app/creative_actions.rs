@@ -67,6 +67,7 @@ impl EditorApp {
         match entry {
             CreativeEntry::Chart(kind) => return self.create_chart(kind, at),
             CreativeEntry::Counter => return self.create_counter(at),
+            CreativeEntry::Template(key) => return self.place_template(key, at),
             _ => {}
         }
         let start = at.max(Time::ZERO);
@@ -129,7 +130,8 @@ impl EditorApp {
                 | CreativeEntry::Shape(_)
                 | CreativeEntry::Chart(_)
                 | CreativeEntry::Counter
-                | CreativeEntry::Drawing(_) => self.create_text(entry, at),
+                | CreativeEntry::Drawing(_)
+                | CreativeEntry::Template(_) => self.create_text(entry, at),
             },
             CreativeDrop::Layer {
                 entry,
@@ -212,6 +214,7 @@ impl EditorApp {
             | CreativeEntry::Counter
             | CreativeEntry::Shape(_)
             | CreativeEntry::Drawing(_)
+            | CreativeEntry::Template(_)
             | CreativeEntry::Transition(_) => {}
         }
     }

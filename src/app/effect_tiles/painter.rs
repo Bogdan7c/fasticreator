@@ -96,10 +96,14 @@ impl TilePainter for GpuTilePainter {
         })
     }
 
-    fn paint_drawing(&mut self, drawing: &Timeline) -> anyhow::Result<TileShot<FramePicture>> {
+    fn paint_montage(
+        &mut self,
+        montage: &Timeline,
+        at: MediaTime,
+    ) -> anyhow::Result<TileShot<FramePicture>> {
         // Рисунков единицы, и каждый рисуется один раз: держать ради них второй рендер незачем.
         let mut renderer = FrameRenderer::new(self.gpu.clone(), RenderPace::Offline);
-        let frame = renderer.render(drawing, MediaTime::ZERO, self.size)?;
+        let frame = renderer.render(montage, at, self.size)?;
         if let Some(issue) = frame.issues.into_iter().next() {
             return Err(issue.error).context("плитка рисунка");
         }

@@ -14,7 +14,7 @@ use egui_kittest::kittest::Queryable as _;
 
 fn studio() -> Window {
     let mut window = Window::new();
-    window.harness.set_size(Vec2::new(1700.0, 1000.0));
+    window.harness.set_size(Vec2::new(1700.0, 1200.0));
     window.app().state.library.tab = LibraryTab::Graphics;
     window.app().follow_motion_settings();
     window.settle();

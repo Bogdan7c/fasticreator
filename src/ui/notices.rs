@@ -243,6 +243,9 @@ pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
         DocumentChange::ClipsGrouped { .. } => {
             "Grouped. Move the group and everything inside goes along."
         }
+        DocumentChange::TemplatePlaced { .. } => {
+            "The template is on the timeline. Its texts and colors are in the inspector."
+        }
         DocumentChange::TemplateUpdated => "The graphic is as in its template now.",
         // Об этом уже сказал тот, кто сохранил шаблон.
         DocumentChange::TemplateMarked => return None,

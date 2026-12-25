@@ -35,6 +35,7 @@ pub mod noise;
 pub mod object_masks;
 pub mod smooth;
 mod tables;
+mod templates;
 pub mod tracking;
 
 // Подмодуль тестов рабочего пространства: собирается только для cargo test.
@@ -546,6 +547,7 @@ impl Workspace {
             drawings: self.settings.drawings,
             tables: self.settings.tables,
             charts: self.settings.charts.clone(),
+            templates: self.settings.templates.clone(),
             key_panel: self.settings.key_panel,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),

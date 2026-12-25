@@ -27,12 +27,6 @@ impl Compound {
 }
 
 impl Project {
-    /// Графика проекта, пришедшая из шаблона `key`.
-    pub fn compound_of_template(&self, key: u64) -> Option<&Compound> {
-        let mut compounds = self.compounds().iter();
-        compounds.find(|entry| entry.template.is_some_and(|mark| mark.key == key))
-    }
-
     /// `true` — отметка стала другой.
     pub fn mark_template(&mut self, compound: CompoundId, mark: Option<TemplateMark>) -> bool {
         let Some(entry) = self.compounds.find_mut(compound) else {

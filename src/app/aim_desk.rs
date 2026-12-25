@@ -420,7 +420,13 @@ impl EditorApp {
         let (Some(area), Some(style)) = (self.laid_area(clip, at), style) else {
             return since;
         };
-        let style = place(area).worn_by(style);
+        // Шаблон приходит уже нужного размера, поэтому рост считают от того, какой клип есть.
+        let own = style.scale / 100.0;
+        let seen = LaidArea {
+            center: area.center.times(own),
+            size: area.size.times(own),
+        };
+        let style = place(seen).worn_by(style);
         let command = EditorCommand::SetClipStyle { clip, style };
         self.complete(since, command)
     }
@@ -594,7 +600,7 @@ fn phase_of(study: &Study) -> SurfacePhase {
     }
 }
 
-/// Где и каким встанет клип, нетронутая картинка которого занимает `area`.
+/// Где и каким встанет клип, который своим нынешним размером занимает `area`.
 struct Stand {
     middle: MaskVector,
     /// Во сколько раз он станет больше.
@@ -603,15 +609,16 @@ struct Stand {
 }
 
 impl Stand {
-    fn worn_by(&self, style: ClipStyle) -> ClipStyle {
-        let corner = self.middle.minus(self.area.center.times(self.scale));
-        ClipStyle {
-            pos_x: corner.x,
-            pos_y: corner.y,
-            scale: self.scale * 100.0,
-            scale_y: self.scale * 100.0,
-            ..style
-        }
+    fn worn_by(&self, mut style: ClipStyle) -> ClipStyle {
+        let own = style.scale / 100.0;
+        style.scale *= self.scale;
+        style.scale_y *= self.scale;
+        // Точка вращения бывает не посередине клипа: куда встала середина, знает сам вид.
+        let landed = style.on_frame(self.area.center.times(1.0 / own));
+        let shift = self.middle.minus(landed);
+        style.pos_x += shift.x;
+        style.pos_y += shift.y;
+        style
     }
 }
 

@@ -31,6 +31,21 @@ pub enum RangeEdit {
     Render,
 }
 
+/// Как сохранить графику.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemplateSave {
+    New,
+    /// Заменить файл шаблона, из которого графика пришла.
+    NewEdition,
+}
+
+/// Каким копиям графики достанется новое издание шаблона.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemplateCopies {
+    This,
+    All,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorActionRequest {
     TogglePlayback,
@@ -95,6 +110,10 @@ pub enum EditorActionRequest {
     OpenCompound,
     /// Выбрать выделенной графике другой файл.
     RelinkDrawing,
+    /// Сохранить выделенную графику в свои шаблоны.
+    SaveTemplate(TemplateSave),
+    /// Взять новое издание шаблона, из которого пришла выделенная графика.
+    UpdateFromTemplate(TemplateCopies),
     /// Открыть таблицу, по которой нарисована выделенная диаграмма.
     OpenChartTable,
     /// Вернуться из составного клипа на уровень выше.

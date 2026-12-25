@@ -2,7 +2,7 @@
 //!
 //! Нажатие превращается в [`LibraryAction`]; к какому клипу его применить, решает приложение.
 
-use super::{LibraryAction, hover_preview, labelled_icon_button, own_effects, tile_art};
+use super::{LibraryAction, hover_preview, labelled_icon_button, own_effects, templates, tile_art};
 use crate::config::AppConfig;
 use crate::effect_library::{EffectLibrary, MAX_LUTS, OwnEffect, OwnLut};
 use crate::library::search::{Facts, relevance};
@@ -10,6 +10,7 @@ use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelv
 use crate::model::effects::EffectTarget;
 use crate::state::UiState;
 use crate::state::effect_tile::{EffectTile, TileKey};
+use crate::template_shelf::ShelvedTemplate;
 use crate::theme::shape::CARD_RADIUS;
 use crate::ui::effect_menu;
 use crate::widgets::chrome::report_button_accessibility;
@@ -80,6 +81,7 @@ pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
         tiles: &state.effect_tiles,
         favorites: &state.library.favorites,
         drawings: &state.library.drawings,
+        templates: &state.library.templates.all,
         shelf: state.library.effect_shelf,
     }
 }
@@ -138,7 +140,10 @@ fn show_group(
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
-    let has_button = matches!(group.owner, GroupOwner::User | GroupOwner::Drawings);
+    let has_button = matches!(
+        group.owner,
+        GroupOwner::User | GroupOwner::Drawings | GroupOwner::Templates
+    );
     if group.is_empty() && (group.is_searched || !has_button) {
         return;
     }
@@ -147,6 +152,17 @@ fn show_group(
             list.colored_label(config.theme.text_secondary, group.title.as_ref());
         }
         GroupOwner::Drawings => drawings_heading(list, group, config, actions),
+        GroupOwner::Templates => {
+            let unreadable = state.library.templates.unreadable.as_deref();
+            templates::heading(
+                list,
+                &group.title,
+                group.is_empty(),
+                unreadable,
+                config,
+                actions,
+            );
+        }
         GroupOwner::User => {
             let is_empty = group.is_empty();
             own_effects::heading(
@@ -185,7 +201,14 @@ fn show_group(
             if is_previewed && hover_preview::is_due(&tile, config) {
                 actions.push(LibraryAction::PreviewEffect { entry });
             }
-            show_menu(&tile, entry, &state.effects, has_clip, config, actions);
+            let template = match entry {
+                CreativeEntry::Template(key) => shelves(state).template(key),
+                _ => None,
+            };
+            match template {
+                Some(template) => templates::menu(&tile, template, config, actions),
+                None => show_menu(&tile, entry, &state.effects, has_clip, config, actions),
+            }
             tile.on_hover_ui(|tip| {
                 if let Some(effect) = effect.and_then(|id| state.effects.effect(id)) {
                     tip.label(effect.about());
@@ -195,12 +218,19 @@ fn show_group(
                     // Имена таблиц длинные и на плитку не помещаются.
                     tip.label(table.name());
                 }
+                if let Some(template) = template {
+                    tip.label(&template.name);
+                }
+                let trouble = template.and_then(ShelvedTemplate::trouble);
                 let refused = table.and_then(|table| refusal(shelves(state), table));
                 let problem = own.and_then(own_effects::problem_text);
-                if let Some(problem) = problem.or(refused) {
+                if let Some(problem) = problem.or(refused).or(trouble) {
                     tip.colored_label(config.theme.conflict, problem);
                 }
-                tip.colored_label(config.theme.text_secondary, hint(entry));
+                // Файл, который не прочёлся, ставить некуда.
+                if template.is_none_or(|it| it.content.is_ok()) {
+                    tip.colored_label(config.theme.text_secondary, hint(entry));
+                }
                 if is_previewed {
                     let hint = "Hold Alt to see the picture without it";
                     tip.colored_label(config.theme.text_secondary, hint);
@@ -252,6 +282,7 @@ fn tile(
     let table = own_table(entry, shelves.effects);
     if own.is_some_and(|own| own.problem().is_some())
         || table.is_some_and(|table| refusal(shelves, table).is_some())
+        || template_trouble(entry, shelves).is_some()
     {
         own_effects::paint_problem_mark(&painter, art, config);
     }
@@ -275,6 +306,14 @@ fn tile(
     painter.galley(egui::pos2(left, art.bottom() + 4.0), line, color);
     report_button_accessibility(&response, Availability::enabled(), entry.label(shelves));
     response
+}
+
+/// Чего не хватает шаблону, если плитка — он.
+fn template_trouble(entry: CreativeEntry, shelves: Shelves<'_>) -> Option<String> {
+    match entry {
+        CreativeEntry::Template(key) => shelves.template(key)?.trouble(),
+        _ => None,
+    }
 }
 
 /// Таблица из папки пользователя, если плитка — она.
@@ -402,7 +441,9 @@ fn show_menu(
         | CreativeEntry::Shape(_)
         | CreativeEntry::Chart(_)
         | CreativeEntry::Counter
-        | CreativeEntry::Drawing(_) => return,
+        | CreativeEntry::Drawing(_)
+        // У шаблона меню своё.
+        | CreativeEntry::Template(_) => return,
     };
     let own = entry.effect_id().and_then(|id| library.own_effect(id));
     tile.context_menu(|menu| {
@@ -443,6 +484,9 @@ const fn hint(entry: CreativeEntry) -> &'static str {
         | CreativeEntry::Counter
         | CreativeEntry::TitleStyle(_) => "Click to add at the playhead or drag to the timeline",
         CreativeEntry::Drawing(_) => "Click to add at the playhead or drag to the timeline",
+        CreativeEntry::Template(_) => {
+            "Click to add it at the playhead, or drag it onto the timeline or the picture"
+        }
         CreativeEntry::Shape(_) => {
             "Click to put it in the middle, or drag it onto the picture or the timeline"
         }
@@ -464,6 +508,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::Chart(kind) => LibraryAction::CreateChart { kind, table: None },
         CreativeEntry::Counter => LibraryAction::CreateCounter,
         CreativeEntry::Drawing(compound) => LibraryAction::PlaceDrawing(compound),
+        CreativeEntry::Template(key) => LibraryAction::PlaceTemplate(key),
         CreativeEntry::Effect { id, .. } => LibraryAction::AddClipEffect { effect: id },
         CreativeEntry::LutFile => LibraryAction::PickLutFile,
         CreativeEntry::Lut(key) => LibraryAction::AddLut { table: key },

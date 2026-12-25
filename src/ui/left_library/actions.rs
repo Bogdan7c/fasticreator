@@ -20,6 +20,7 @@ use crate::model::time::{Time, TimeRange};
 use crate::state::effect_note::EffectAction;
 use crate::state::speech_gaps::{CutGap, GapKey, GapRules};
 use crate::state::speech_selection::WordSpan;
+use crate::template_shelf::TemplateKey;
 use crate::title_styles::StylePlace;
 use crate::ui::source_color::ColorChoice;
 use crate::workspace::ProxyWish;
@@ -111,6 +112,14 @@ pub enum LibraryAction {
     ImportDrawing,
     /// Поставить графику из файла на курсор.
     PlaceDrawing(CompoundId),
+    /// Поставить свой шаблон на курсор.
+    PlaceTemplate(TemplateKey),
+    RenameTemplate {
+        key: TemplateKey,
+        name: String,
+    },
+    RemoveTemplate(TemplateKey),
+    OpenTemplateFolder,
     // Убрать источник из библиотеки: политика удаления решается приложением.
     DeleteSource {
         // Источник, который убирают.

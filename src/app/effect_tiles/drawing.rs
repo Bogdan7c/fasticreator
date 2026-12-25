@@ -1,9 +1,9 @@
-//! Монтаж для плитки рисунка: сама графика на ровном сером. На нём видно и белый логотип, и чёрный.
+//! Монтаж для плитки рисунка или шаблона: сама графика на ровном сером. На нём видно и белый логотип, и чёрный.
 use super::Shelf;
 use crate::{
     engine::{
         automation::SoundAutomation, build_timeline, effect_permits::EffectPermits,
-        plan::PlaybackPlan,
+        plan::PlaybackPlan, to_media_time,
     },
     model::{
         ids::CompoundId,
@@ -13,7 +13,7 @@ use crate::{
         time::{Time, TimeRange},
     },
 };
-use media_engine::timeline::Timeline;
+use media_engine::{time::MediaTime, timeline::Timeline};
 use property::KnobValue;
 use std::collections::HashSet;
 
@@ -26,14 +26,38 @@ pub(super) fn timeline_of(
     compound: CompoundId,
     permits: &EffectPermits,
 ) -> Option<Timeline> {
-    let mut stage = shelf
-        .document
-        .opened_at(SequenceId::Compound(compound))
-        .ok()?;
+    let mut document = shelf.document.clone();
+    document.set_frame_inside(compound, shelf.tile);
+    let mut stage = document.opened_at(SequenceId::Compound(compound)).ok()?;
     let length = stage.compound(compound)?.length();
     let span = TimeRange::new(Time::ZERO, length).ok()?;
-    let frame = stage.settings().frame_size();
-    fill_the_frame(&mut stage, compound, frame);
+    fill_the_frame(&mut stage, compound, shelf.tile);
+    on_ground(stage, span, shelf, permits)
+}
+
+/// Шаблон крупным планом и момент, когда его видно: в начале он ещё только появляется.
+pub(super) fn template_timeline(
+    shelf: &Shelf<'_>,
+    template: &Project,
+    permits: &EffectPermits,
+) -> Option<(Timeline, MediaTime)> {
+    let mut stage = template.clone();
+    stage.show_closer(shelf.tile, FILLED);
+    let length = stage.content_duration();
+    let span = TimeRange::new(Time::ZERO, length).ok()?;
+    let timeline = on_ground(stage, span, shelf, permits)?;
+    let middle = Time::from_ticks(length.ticks() / 2);
+    Some((timeline, to_media_time(middle)))
+}
+
+/// Монтаж `stage` на ровном сером.
+fn on_ground(
+    mut stage: Project,
+    span: TimeRange,
+    shelf: &Shelf<'_>,
+    permits: &EffectPermits,
+) -> Option<Timeline> {
+    let frame = shelf.tile;
     let mut backdrop = Shape::new(ShapeKind::Rectangle);
     let ground = shelf.ground.to_srgba_unmultiplied();
     let ground = ground.map(|part| f32::from(part) / 255.0);

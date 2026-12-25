@@ -308,6 +308,8 @@ pub struct BackgroundProgressConfig {
     pub drawing_check_interval: std::time::Duration,
     /// То же для таблицы.
     pub table_check_interval: std::time::Duration,
+    /// Как часто заглядывать в папку шаблонов. Новый файл виден через два обхода.
+    pub template_check_interval: std::time::Duration,
     /// Сколько мышь стоит на плитке эффекта, прежде чем он появится в просмотре.
     pub hover_preview_delay: std::time::Duration,
     /// Как часто смотреть, умещается ли кеш в свой предел.
@@ -325,6 +327,7 @@ impl Default for BackgroundProgressConfig {
             effect_folder_interval: std::time::Duration::from_millis(300),
             drawing_check_interval: std::time::Duration::from_millis(500),
             table_check_interval: std::time::Duration::from_millis(500),
+            template_check_interval: std::time::Duration::from_millis(500),
             hover_preview_delay: std::time::Duration::from_millis(250),
             cache_check_interval: std::time::Duration::from_secs(300),
         }

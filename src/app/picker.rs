@@ -6,7 +6,7 @@
 
 // Импортируем путь файла проекта.
 use super::table_desk;
-use crate::drawings;
+use crate::{drawings, template_shelf};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -127,6 +127,7 @@ impl FilePicker for SystemFilePicker {
                     &MEDIA_EXTENSIONS[..],
                     &drawings::EXTENSIONS,
                     &table_desk::EXTENSIONS,
+                    &[template_shelf::EXTENSION],
                 ]
                 .concat(),
             )
