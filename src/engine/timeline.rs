@@ -184,6 +184,7 @@ fn montage_timeline(
             channels: sound_channels(plan),
         },
         duration: to_media_time(montage.duration()),
+        after_end: montage.after_end(),
         visual_tracks: picture.tracks(),
         audio_tracks: audio_tracks(montage, materials.automation).collect(),
         master: MasterOutput::default(),

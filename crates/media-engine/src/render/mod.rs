@@ -584,12 +584,8 @@ impl FrameRenderer {
     ) -> Result<Image> {
         let outer = assembly.scene.clone();
         let offset = outer.at.saturating_sub(clip.range.start);
-        let mut at = segment.source_time(offset);
-        if !clip.range.contains(outer.at) {
-            // Переход заглядывает за край клипа: там, как и у файла, стоит крайний кадр.
-            let last = montage.duration.saturating_sub(MediaTime::from_ticks(1));
-            at = at.min(last).max(MediaTime::ZERO);
-        }
+        let is_within = clip.range.contains(outer.at);
+        let at = montage.shown_moment(segment.source_time(offset), is_within);
         assembly.scene = Scene {
             timeline: montage,
             at,

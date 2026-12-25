@@ -66,6 +66,7 @@ impl MontagePlan {
     /// Одинаково ли выглядят и звучат сами монтажи; вложенные в них сравнивают отдельно.
     pub(in crate::engine) fn has_same_playback_as(&self, other: &Self) -> bool {
         self.duration() == other.duration()
+            && self.after_end() == other.after_end()
             && self.transitions() == other.transitions()
             && same_branch(self.visual(), other.visual())
             && same_branch(self.audio(), other.audio())

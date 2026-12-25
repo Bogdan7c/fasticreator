@@ -123,8 +123,18 @@ impl<'a> Scene<'a> {
             .flat_map(|clip| {
                 let last = Time::from_ticks(clip.end().ticks() - 1);
                 let moment = at.clamp(clip.start(), last);
-                let area = cropped(self.document, clip, moment, self.untouched(clip, moment));
                 let style = clip.shown_style_at(moment, &self.sights_of(clip));
+                let area = self.untouched(clip, moment);
+                // Видно и саму линию, а не только путь, по которому она идёт.
+                let area = area.map(|area| match clip.shape() {
+                    Some(shape) => {
+                        let reach = shape.line_reach_at(clip.local_time(moment));
+                        let scale = MaskVector::new(style.scale_x(), style.scale_y());
+                        area.grown(reach.at_scale(scale))
+                    }
+                    None => area,
+                });
+                let area = cropped(self.document, clip, moment, area);
                 let corners = area.into_iter().flat_map(LaidArea::corners);
                 corners
                     .map(|corner| style.on_frame(corner))

@@ -9,7 +9,7 @@ use media_engine::{
     playback::{PaceNews, PictureSources, PlaybackPhase, Player, Programme, ViewTag, Wake},
     render::LayerIssue,
     time::MediaTime,
-    timeline::{AudioFormat, MasterOutput, PixelSize, Timeline},
+    timeline::{AfterEnd, AudioFormat, MasterOutput, PixelSize, Timeline},
 };
 use std::{sync::Arc, time::Instant};
 
@@ -61,6 +61,7 @@ pub(crate) trait PlaybackDevice {
 /// Таймлайн, пока проект не открыт.
 pub(crate) fn empty_timeline() -> Timeline {
     Timeline {
+        after_end: AfterEnd::Empty,
         canvas: PixelSize {
             width: 1920,
             height: 1080,

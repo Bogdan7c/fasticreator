@@ -1,13 +1,18 @@
 //! Графика из файла SVG глазами человека: ввоз, плитка, цвет, прорисовка и обновление.
-use super::editing_tests::Window;
+use super::{editing_tests::Window, matte_tests::color_at_moment};
 use crate::{
+    editor::{EditorAction, EditorCommand},
+    engine,
     library::LibraryTab,
     model::{
         ids::ClipId,
+        mask::MaskVector,
         motion::{Leaves, MotionKind, TextUnit},
-        project::{Clip, SequenceId, Track},
+        project::{Clip, ClipEdge, SequenceId, Track},
         repaint::Shade,
+        time::Time,
     },
+    project_file::{decode, encode},
     test_support::TempDir,
 };
 use egui::{Vec2, accesskit::Role};
@@ -288,4 +293,67 @@ fn the_main_color_stands_first_and_resets() {
         .window
         .click("Return the colors the graphic was made with");
     assert!(studio.clip(clip).repaint().unwrap().is_empty());
+}
+
+/// Рисунок тянут за край сколько угодно: после конца стоит его последний кадр. Разобранный на детали, он
+/// выглядит так же, а другая копия длины не меняет.
+#[test]
+fn a_drawing_stays_as_long_as_needed() {
+    let mut studio = Studio::new();
+    studio.write("#ffffff", "");
+    studio.import();
+    let clip = studio.place();
+    let compound = studio.clip(clip).compound().unwrap();
+    let area = engine::area_on_frame(studio.window.app().document(), &[clip], Time::ZERO);
+    let area = area.unwrap();
+    // Низ гор: он левее и ниже середины рисунка.
+    let mountain = MaskVector::new(
+        area.center.x - area.size.x * 0.2,
+        area.center.y + area.size.y * 0.3,
+    );
+    let start = studio.clip(clip).start();
+    let seconds = |seconds: f64| Time::try_from_secs_f64(seconds).unwrap();
+    let begins = start.as_secs_f64();
+    let early = color_at_moment(&mut studio.window, mountain, begins + 1.0);
+    assert!(early[0] > 200, "гора оранжевая: {early:?}");
+
+    let at = start.checked_add(seconds(12.0)).unwrap();
+    let edge = ClipEdge::End;
+    let trim = EditorCommand::TrimClip { clip, edge, at };
+    let app = studio.window.app();
+    app.apply_actions(vec![EditorAction::Command(trim)]);
+    studio.window.settle();
+    assert_eq!(studio.clip(clip).end(), at);
+    let late = begins + 11.0;
+    assert_eq!(color_at_moment(&mut studio.window, mountain, late), early);
+    let document = studio.window.app().document();
+    let inside = document.compound(compound).unwrap().length();
+    assert!(inside < seconds(12.0), "содержимое не тронуто: {inside:?}");
+    let project = decode(&encode(document).unwrap()).unwrap();
+    assert_eq!(project.clip(clip).unwrap().end(), at);
+
+    studio.window.click("Break apart");
+    studio.window.settle();
+    assert!(studio.window.app().document().clip(clip).is_none());
+    assert_eq!(color_at_moment(&mut studio.window, mountain, late), early);
+}
+
+/// Рамка охватывает и толщину линий: ровная черта иначе не имела бы высоты и выпала бы из рамки.
+#[test]
+fn thick_lines_fit_into_the_frame() {
+    let mut studio = Studio::new();
+    let shoe = r##"<path d="M20 98 h60" fill="none" stroke="#ffffff" stroke-width="20"/>"##;
+    studio.write("#ffffff", shoe);
+    studio.import();
+    let clip = studio.place();
+    let document = studio.window.app().document();
+    let area = engine::area_on_frame(document, &[clip], Time::ZERO).unwrap();
+    let pivot = document.clip(clip).unwrap().style().pivot;
+    assert!(
+        pivot.minus(area.center).length() < 0.5,
+        "{pivot:?} {area:?}"
+    );
+    // Всё вместе: от 15 до 108 по высоте и от 0 до 165 по ширине.
+    let shape = area.size.x / area.size.y;
+    assert!((shape - 165.0 / 93.0).abs() < 0.02, "{shape}");
 }

@@ -335,6 +335,7 @@ fn thumbnail(job: &Job, renderer: &mut FrameRenderer) -> Outcome {
 fn single_frame(id: u64, segment: MediaSegment, size: PixelSize) -> Timeline {
     let duration = MediaTime::from_secs_f64(1.0);
     Timeline {
+        after_end: AfterEnd::Empty,
         canvas: size,
         duration,
         visual_tracks: vec![VisualTrack {

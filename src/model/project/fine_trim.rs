@@ -234,13 +234,14 @@ impl Project {
 
     /// Неиспользованный материал до и после клипа, во времени монтажа.
     fn spare_material(&self, clip: &Clip) -> (i64, i64) {
-        let length = match self.material_length(clip) {
-            Some(length) if clip.motion() != ClipMotion::Hold => length,
-            _ => return (BOUNDLESS, BOUNDLESS),
-        };
+        if !clip.has_material() || clip.motion() == ClipMotion::Hold {
+            return (BOUNDLESS, BOUNDLESS);
+        }
         let used = clip.source_range();
         let head = Self::on_timeline(clip, Time::ZERO, used.start());
-        let tail = Self::on_timeline(clip, used.end(), length);
+        let tail = self.material_length(clip).map_or(BOUNDLESS, |length| {
+            Self::on_timeline(clip, used.end(), length)
+        });
         match clip.motion() {
             ClipMotion::Reverse => (tail, head),
             ClipMotion::Forward | ClipMotion::Hold => (head, tail),

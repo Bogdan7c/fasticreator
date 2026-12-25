@@ -179,6 +179,7 @@ pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
             sample_rate: 48_000,
             channels: 2,
         },
+        after_end: AfterEnd::Empty,
         duration: seconds(6.0),
         visual_tracks: tracks
             .into_iter()

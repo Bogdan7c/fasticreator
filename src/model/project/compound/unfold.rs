@@ -133,6 +133,10 @@ impl Project {
         Ok(placed)
     }
 
+    fn is_graphic_sequence(&self, sequence: SequenceId) -> bool {
+        matches!(sequence, SequenceId::Compound(compound) if self.is_graphic(compound))
+    }
+
     /// Содержимое, которое было видно или слышно в клипе `outer`, уже на его месте.
     fn shown_part(&self, sequence: SequenceId, outer: &Clip) -> Result<Montage, ClipOpError> {
         let from = outer.source_start();
@@ -151,6 +155,13 @@ impl Project {
             .flat_map(Track::clips)
             .map(|clip| (clip.id(), clip.timeline()))
             .collect();
+        // В конце графики стоит её последний кадр: детали, которые в нём видны, стоят до конца клипа.
+        let end = spans.iter().map(|(_, span)| span.end()).max();
+        if self.is_graphic_sequence(sequence) && end.is_some_and(|end| end < until) {
+            for (clip, _) in spans.iter().filter(|(_, span)| Some(span.end()) == end) {
+                inner.trim_clip(*clip, ClipEdge::End, until)?;
+            }
+        }
         for (clip, span) in spans {
             let hidden = span.end() <= from || until <= span.start();
             if hidden || inner.keep_between(clip, from, until).is_err() {

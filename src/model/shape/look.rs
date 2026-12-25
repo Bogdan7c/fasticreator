@@ -466,6 +466,25 @@ fn counted_from(track: &Track, center: MaskVector) -> Track {
     }
 }
 
+/// Насколько линия выступает за рамку фигуры.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LineReach {
+    pixels: f32,
+    /// Растёт ли линия вместе с клипом.
+    scales: bool,
+}
+
+impl LineReach {
+    /// В точках клипа, который увеличен на `scale` процентов.
+    pub fn at_scale(self, scale: MaskVector) -> MaskVector {
+        let along = |scale: f32| match self.scales || scale == 0.0 {
+            true => self.pixels,
+            false => self.pixels * 100.0 / scale.abs(),
+        };
+        MaskVector::new(along(scale.x), along(scale.y))
+    }
+}
+
 impl Shape {
     /// Фигура в момент `at` от начала клипа, у которого точка вращения — `pivot`. Концы линии уже
     /// уехали на `shifts`.
@@ -490,6 +509,25 @@ impl Shape {
     /// вверх. Линия стоит там, где её точки.
     pub fn area_at(&self, at: Time, pivot: MaskVector, shifts: EndShifts) -> LaidArea {
         self.area_of(Moment::At(at), pivot, shifts)
+    }
+
+    /// На сколько линия выступает за рамку фигуры в момент `at`. У рисунка из одних линий без этого
+    /// рамка была бы тоньше того, что видно.
+    pub fn line_reach_at(&self, at: Time) -> LineReach {
+        let reader = Reader {
+            shape: self,
+            moment: Moment::At(at),
+        };
+        let reach = reader.outline().map(|outline| LineReach {
+            pixels: outline.line.width as f32
+                * match outline.line.side {
+                    Side::Inside => 0.0,
+                    Side::Middle => 0.5,
+                    Side::Outside => 1.0,
+                },
+            scales: outline.scales,
+        });
+        reach.unwrap_or_default()
     }
 
     /// То же по одним постоянным значениям, без ключей и связей.

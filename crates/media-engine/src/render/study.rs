@@ -5,7 +5,7 @@ use crate::{
     error::Result,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{
-        AudioFormat, BlendMode, Effects, MasterOutput, Material, MediaSegment, PixelSize,
+        AfterEnd, AudioFormat, BlendMode, Effects, MasterOutput, Material, MediaSegment, PixelSize,
         PlaybackSpeed, StyleSource, Timeline, VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
 };
@@ -186,6 +186,7 @@ impl StudyReader {
 fn only_clip(segment: MediaSegment, size: PixelSize) -> Timeline {
     let endless = MediaTime::from_ticks(i64::MAX / 4);
     Timeline {
+        after_end: AfterEnd::Empty,
         canvas: size,
         duration: endless,
         visual_tracks: vec![VisualTrack {

@@ -45,6 +45,14 @@ impl LaidArea {
         })
     }
 
+    /// Та же рамка, раздвинутая на `by` с каждой стороны.
+    pub fn grown(self, by: MaskVector) -> Self {
+        Self {
+            size: self.size.plus(by.times(2.0)),
+            ..self
+        }
+    }
+
     /// Углы по часовой стрелке от левого верхнего.
     pub fn corners(self) -> [MaskVector; 4] {
         let half = self.size.times(0.5);

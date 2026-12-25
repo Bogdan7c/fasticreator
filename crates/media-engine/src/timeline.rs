@@ -74,6 +74,16 @@ pub struct AudioFormat {
     pub channels: u16,
 }
 
+/// Что видно в клипе с вложенным монтажом, когда сам монтаж уже кончился.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AfterEnd {
+    /// Ничего: материала больше нет.
+    #[default]
+    Empty,
+    /// Последний кадр: нарисованное может стоять сколько угодно.
+    LastFrame,
+}
+
 /// Полный неизменяемый снимок монтажа.
 #[derive(Clone, Debug)]
 pub struct Timeline {
@@ -81,6 +91,7 @@ pub struct Timeline {
     pub frame_rate: FrameRate,
     pub audio: AudioFormat,
     pub duration: MediaTime,
+    pub after_end: AfterEnd,
     /// Видимые дорожки снизу вверх: следующая рисуется поверх предыдущей.
     pub visual_tracks: Vec<VisualTrack>,
     /// Громкость и баланс звуковых дорожек. Дорожка, которой здесь нет, звучит как есть.
@@ -90,6 +101,18 @@ pub struct Timeline {
     pub audio_clips: Vec<AudioClip>,
     /// Слои звуковых эффектов; на одной высоте следующий ложится поверх предыдущего.
     pub audio_layers: Vec<AudioLayer>,
+}
+
+impl Timeline {
+    /// Момент этого монтажа, который показывает клип снаружи. `is_within` — идёт ли сейчас сам клип: переход
+    /// заглядывает за его край, и там, как и у файла, стоит крайний кадр.
+    pub(crate) fn shown_moment(&self, at: MediaTime, is_within: bool) -> MediaTime {
+        if is_within && self.after_end == AfterEnd::Empty {
+            return at;
+        }
+        let last = self.duration.saturating_sub(MediaTime::from_ticks(1));
+        at.min(last).max(MediaTime::ZERO)
+    }
 }
 
 #[derive(Clone, Debug, Default)]

@@ -54,8 +54,13 @@ fn toggle_mask(window: &mut Window) {
     window.settle();
 }
 
-/// Цвет готового кадра в точке `place` от его середины, в пикселях проекта.
+/// Цвет готового кадра через полсекунды от начала монтажа.
 pub(super) fn color_at(window: &mut Window, place: MaskVector) -> [u8; 3] {
+    color_at_moment(window, place, 0.5)
+}
+
+/// Цвет готового кадра в точке `place` от его середины, в пикселях проекта.
+pub(super) fn color_at_moment(window: &mut Window, place: MaskVector, seconds: f64) -> [u8; 3] {
     let document = window.app().document().clone();
     let plan = PlaybackPlan::snapshot(&document).unwrap();
     // Ролика из учебного проекта на диске нет: остаются только фигуры.
@@ -73,7 +78,7 @@ pub(super) fn color_at(window: &mut Window, place: MaskVector) -> [u8; 3] {
         height: 360,
     };
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
-    let at = media_engine::time::MediaTime::from_secs_f64(0.5);
+    let at = media_engine::time::MediaTime::from_secs_f64(seconds);
     let frame = renderer.render(&timeline, at, size).unwrap();
     assert_eq!(frame.issues, vec![]);
     let project = document.settings().frame_size();

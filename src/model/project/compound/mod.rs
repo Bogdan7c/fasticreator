@@ -276,7 +276,7 @@ impl Project {
     }
 
     /// Нарисовал ли сам редактор всё, что видно у этих клипов.
-    pub(super) fn are_drawn<'a>(&self, clips: impl Iterator<Item = &'a Clip>) -> bool {
+    pub fn are_drawn<'a>(&self, clips: impl Iterator<Item = &'a Clip>) -> bool {
         let mut seen = clips.filter(|clip| clip.has_place()).peekable();
         seen.peek().is_some()
             && seen.all(|clip| match clip.content() {
@@ -476,10 +476,12 @@ impl Clip {
 }
 
 impl Project {
-    /// Длина материала клипа; `None` — материала нет.
+    /// Сколько материала есть у клипа. `None` — материала нет, или он не кончается: у графики после
+    /// конца стоит последний кадр, поэтому её тянут сколько угодно, а внутри ничего не меняется.
     pub fn material_length(&self, clip: &Clip) -> Option<Time> {
         match clip.content() {
             ClipContent::Media(media) => self.media_source(*media).map(|source| source.duration()),
+            ClipContent::Compound(compound) if self.is_graphic(*compound) => None,
             ClipContent::Compound(compound) => self.compound(*compound).map(Compound::length),
             ClipContent::Text { .. }
             | ClipContent::Shape(_)

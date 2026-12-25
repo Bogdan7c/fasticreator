@@ -237,11 +237,7 @@ impl Printer {
                 }
             }
             Material::Montage(inner) => {
-                let mut at = segment.source_time(passed);
-                if !is_inside {
-                    let last = inner.duration.saturating_sub(MediaTime::from_ticks(1));
-                    at = at.min(last).max(MediaTime::ZERO);
-                }
+                let at = inner.shown_moment(segment.source_time(passed), is_inside);
                 note(mark, &("montage", inner.canvas));
                 let usual = inner.frame_rate.frame_start(1);
                 let outer = (self.frame, self.shown);

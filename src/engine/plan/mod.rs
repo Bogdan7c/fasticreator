@@ -16,6 +16,7 @@ use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{ClipContent, MontageView, Project, SequenceId, TrackKind};
 use crate::model::settings::ProjectSettings;
 use crate::model::time::Time;
+use media_engine::timeline::AfterEnd;
 use std::collections::{BTreeMap, HashSet};
 use track::PlaybackClip;
 
@@ -35,6 +36,8 @@ pub struct PlaybackPlan {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MontagePlan {
     duration: Time,
+    /// Что видно в клипе, который длиннее этого монтажа.
+    after_end: AfterEnd,
     visual: PlaybackBranch,
     audio: PlaybackBranch,
     transitions: Vec<Transition>,
@@ -147,6 +150,11 @@ impl MontagePlan {
         }
         Self {
             duration: montage.duration(),
+            after_end: if project.are_drawn(montage.clips()) {
+                AfterEnd::LastFrame
+            } else {
+                AfterEnd::Empty
+            },
             visual,
             audio,
             // Общий ordered список сохраняет также переходы audio-дорожек,
@@ -163,6 +171,9 @@ impl MontagePlan {
     }
     pub const fn audio(&self) -> &PlaybackBranch {
         &self.audio
+    }
+    pub const fn after_end(&self) -> AfterEnd {
+        self.after_end
     }
     pub fn transitions(&self) -> &[Transition] {
         &self.transitions
@@ -187,6 +198,7 @@ impl Default for MontagePlan {
     fn default() -> Self {
         Self {
             duration: Time::ZERO,
+            after_end: AfterEnd::Empty,
             visual: PlaybackBranch::default(),
             audio: PlaybackBranch::default(),
             transitions: Vec::new(),

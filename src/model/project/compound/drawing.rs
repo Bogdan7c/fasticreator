@@ -277,7 +277,9 @@ impl Project {
         let montage = self.montage(SequenceId::Compound(id))?;
         let corners = montage.clips().filter_map(|clip| {
             let shape = clip.shape().filter(|shape| shape.origin().is_some())?;
-            let area = shape.own_area();
+            let reach = shape.line_reach_at(Time::ZERO);
+            let scale = MaskVector::new(clip.style.scale_x(), clip.style.scale_y());
+            let area = shape.own_area().grown(reach.at_scale(scale));
             let place = MaskVector::new(clip.style.pos_x, clip.style.pos_y);
             let (middle, half) = (area.center.plus(place), area.size.times(0.5));
             Some([middle.minus(half), middle.plus(half)])
