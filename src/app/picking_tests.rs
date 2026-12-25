@@ -306,3 +306,98 @@ fn a_title_keeps_its_place_when_lines_are_aligned() {
         "{left:?}"
     );
 }
+
+/// Невыделенную вещь схватили и сразу дёрнули: она идёт ровно за рукой и, вернувшись, стоит точно на
+/// прежнем месте. Править было нечего, и в историю ничего не легло.
+#[test]
+fn a_thing_dragged_away_and_back_stands_where_it_was() {
+    let mut scene = Scene::new();
+    let before = scene.window.app().document().clone();
+    let from = scene.on_screen(PLATE);
+    let press = |scene: &mut Scene, pressed| {
+        scene.window.harness.event(egui::Event::PointerButton {
+            pos: from,
+            button: PRIMARY,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        scene.window.harness.step();
+    };
+    scene.window.harness.event(egui::Event::PointerMoved(from));
+    scene.window.harness.step();
+    press(&mut scene, true);
+    let mut farthest = 0.0_f32;
+    for away in [-60.0, -120.0, -30.0, 0.0] {
+        let hand = from + Vec2::new(away, 0.0);
+        scene.window.harness.event(egui::Event::PointerMoved(hand));
+        scene.window.harness.step();
+        farthest = farthest.max((scene.place(scene.plate) - PLATE).length());
+    }
+    press(&mut scene, false);
+    scene.window.settle();
+    assert!(farthest > 100.0, "вещь ехала за рукой: {farthest}");
+    assert_eq!(scene.picked(), [scene.plate]);
+    assert_eq!(*scene.window.app().document(), before);
+}
+
+/// К краю кадра прижимается сама фигура, а не угол её повёрнутой рамки. Круг, как его ни крути,
+/// остаётся кругом: его край ровно в радиусе от середины.
+#[test]
+fn a_turned_figure_touches_the_edge_itself() {
+    const RADIUS: f32 = 200.0;
+    const LINE: f32 = 30.0;
+    let mut scene = Scene::new();
+    let plate = scene.plate;
+    let set = |scene: &mut Scene, knob: ShapeKnob, value: KnobValue| {
+        let edit = ShapeEdit::Values([(knob.id(), value)].into());
+        scene.apply(EditorCommand::EditClipShape { clip: plate, edit });
+    };
+    let edit = ShapeEdit::Become(ShapeKind::Ellipse);
+    scene.apply(EditorCommand::EditClipShape { clip: plate, edit });
+    for knob in ShapeKnob::SIZE {
+        set(&mut scene, knob, (2.0 * RADIUS).into());
+    }
+    let mut style = scene
+        .window
+        .app()
+        .document()
+        .clip(plate)
+        .unwrap()
+        .style()
+        .clone();
+    style.rotation = 45.0;
+    scene.apply(EditorCommand::SetClipStyle { clip: plate, style });
+    scene.window.app().state.set_selection(&[plate], false);
+    scene.window.settle();
+
+    let near = |now: f32, wanted: f32| assert!((now - wanted).abs() < 0.5, "{now} вместо {wanted}");
+    scene.window.click("Align left");
+    near(scene.place(plate).x, RADIUS - 960.0);
+    scene.window.click("Align bottom");
+    near(scene.place(plate).y, 540.0 - RADIUS);
+    scene.window.click("Align center");
+    near(scene.place(plate).x, 0.0);
+
+    // Обводку снаружи видно, значит, и за край кадра она не уходит.
+    set(&mut scene, ShapeKnob::Outline, KnobValue::Flag(true));
+    set(&mut scene, ShapeKnob::OutlineWidth, LINE.into());
+    let outside = property::Id::new("outside").unwrap();
+    set(
+        &mut scene,
+        ShapeKnob::OutlineSide,
+        KnobValue::Choice(outside),
+    );
+    scene.window.click("Align right");
+    near(scene.place(plate).x, 960.0 - RADIUS - LINE);
+
+    // Та же мера и у группы: к краю встаёт то, что в ней нарисовано.
+    scene.window.press(Modifiers::CTRL, Key::G);
+    let group = selected(&scene.window)[0];
+    assert_ne!(group, plate);
+    let before = scene.place(group).x;
+    scene.window.click("Align left");
+    near(
+        scene.place(group).x - before,
+        -(1920.0 - 2.0 * (RADIUS + LINE)),
+    );
+}

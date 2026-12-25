@@ -51,4 +51,6 @@ The media renderer is intentionally unchanged. The overlay draws a cyan/orange/w
 - A title is held by its letters (`held_area`), not by the whole frame. `ClipStyle::align_to_frame` takes the visible area from the engine.
 - A title block stands by the middle of its lines (`text_origin`/`to_middle` in the engine); alignment only orders lines. Subtitles keep the frame margins.
 - `ui/project_settings.rs` owns project settings (File menu, click on the size in the status bar); the export window has none.
+- `Align left/right/top/bottom` puts what is drawn to the frame edge: `engine::drawn_points` (shape outline with its line via `figures::trace`, parts of groups and graphics). `center/middle` use the selection frame. `visible_area` stays the frame the hand holds.
+- A canvas drag starts from egui `press_origin`, not from the pointer of the frame that noticed it: a clip just picked by the same press is held one frame later.
 

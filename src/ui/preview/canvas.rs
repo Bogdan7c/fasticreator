@@ -443,10 +443,11 @@ pub(super) fn show(
         state.canvas.mode(),
         &course,
     );
-    // Press, а не только drag_started, фиксирует origin пока указатель ещё стоит точно на handle.
+    // Вещь берут там, где нажали. Только что выделенную щелчком начинают вести кадром позже, и рука
+    // к этому времени уже ушла: без этого вещь отставала бы от неё на первый рывок.
     if response.is_pointer_button_down_on()
         && state.canvas.gesture().is_none()
-        && let Some(pointer) = response.interact_pointer_pos()
+        && let Some(pointer) = ui.input(|input| input.pointer.press_origin())
         && let Some(operation) = hit_test(
             frame_area,
             viewport,

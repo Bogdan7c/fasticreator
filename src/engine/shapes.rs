@@ -1,9 +1,11 @@
 //! Перевод фигур документа в язык движка.
 use super::{parts::engine_sketch, plan::track::PlaybackClip, timeline::to_project_time};
 use crate::model::{
+    clip_style::ClipStyle,
     mask::MaskVector,
     motion::Sketch,
-    shape::{Shape, ShapeFill, ShapeForm, ShapeKind, ShapeLineInk},
+    project::{Clip, ClipSights, LaidArea},
+    shape::{Shape, ShapeFill, ShapeForm, ShapeKind, ShapeLineInk, ShapeOutline},
     time::Time,
 };
 use media_engine::{
@@ -44,6 +46,55 @@ impl ShapeSource for MovingShape {
     }
 }
 
+/// Во сколько раз клип увеличен по обеим осям.
+fn growth(style: &ClipStyle) -> [f64; 2] {
+    [style.scale_x(), style.scale_y()].map(|percent| f64::from(percent.max(SMALLEST_SCALE)) / 100.0)
+}
+
+/// Линия с той толщиной, какой она станет на экране у клипа, увеличенного в `grown` раз.
+fn line_of(outline: &ShapeOutline, grown: [f64; 2]) -> ShapeLine {
+    ShapeLine {
+        stretch: if outline.scales { [1.0; 2] } else { grown },
+        ..outline.line
+    }
+}
+
+fn sides(place: MaskVector) -> [f64; 2] {
+    [f64::from(place.x), f64::from(place.y)]
+}
+
+/// Точки края фигуры вместе с её обводкой, от середины клипа. Рамка `area` бывает просторнее: лучи
+/// звезды до неё не достают. Недорисованная линия и пунктир меряются целиком: место фигуры не
+/// зависит от того, на каком кадре его спросили. Пусто — рисовать нечего.
+pub(super) fn drawn_edge(
+    clip: &Clip,
+    at: Time,
+    sights: &ClipSights,
+    area: LaidArea,
+) -> Vec<MaskVector> {
+    let Some(shape) = clip.shape() else {
+        return Vec::new();
+    };
+    let shifts = clip.held_ends_at(at, sights).shifts;
+    let form = shape.form_at(clip.local_time(at), clip.style().pivot, shifts);
+    let grown = growth(&clip.evaluated_style_at(at));
+    let line = form.outline.as_ref().map(|outline| ShapeLine {
+        drawn: [0.0, 1.0],
+        dashes: None,
+        ..line_of(outline, grown)
+    });
+    let canvas = figures::Canvas {
+        center: sides(area.center),
+        scale: 1.0,
+    };
+    let traced = figures::trace(&form.figure, sides(area.size), line.as_ref(), canvas);
+    let body = form.fill.is_some().then_some(traced.fill.0);
+    let segments = body.into_iter().flatten().chain(traced.line.0);
+    segments
+        .flat_map(|[x0, y0, x1, y1]| [MaskVector::new(x0, y0), MaskVector::new(x1, y1)])
+        .collect()
+}
+
 fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
     let local = clip.local_time(at);
     let held = clip.held_ends_at(at);
@@ -54,15 +105,9 @@ fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
         outline,
     } = shape.form_at(local, clip.style().pivot, held.shifts);
     let area = clip.fitted_area_at(at).unwrap_or(area);
-    let style = clip.evaluated_style_at(at);
-    let grown = [style.scale_x(), style.scale_y()]
-        .map(|percent| f64::from(percent.max(SMALLEST_SCALE)) / 100.0);
+    let grown = growth(&clip.evaluated_style_at(at));
     let line = outline.map(|outline| {
-        let stretch = if outline.scales { [1.0; 2] } else { grown };
-        let line = ShapeLine {
-            stretch,
-            ..outline.line
-        };
+        let line = line_of(&outline, grown);
         let ink = match outline.ink {
             ShapeLineInk::Color([red, green, blue, alpha]) => {
                 // Предмет скрылся, и линия гаснет вместе с ним.
@@ -77,7 +122,6 @@ fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
         course: GradientCourse::Straight,
         angle_degrees: f64::from(angle),
     };
-    let sides = |place: MaskVector| [f64::from(place.x), f64::from(place.y)];
     let whole = ShapeLook {
         figure,
         size: sides(area.size),

@@ -317,12 +317,26 @@ impl ClipStyle {
         self.crop = crop;
     }
 
-    /// Ставит к выбранной границе кадра то, что у клипа видно: `area` — место картинки от середины
-    /// клипа, пока он не увеличен и не повёрнут. У титра это буквы, а не весь кадр.
-    pub fn align_to_frame(&mut self, alignment: ObjectAlignment, frame: FrameSize, area: LaidArea) {
-        // Границы уже включают текущую позицию, scale и rotation объекта.
-        let Some(bounds) = LaidArea::around(area.corners().map(|corner| self.on_frame(corner)))
-        else {
+    /// Ставит клип к выбранной границе или середине кадра. И рамка `area`, и нарисованное `drawn`
+    /// отсчитаны от середины клипа, пока он не увеличен и не повёрнут.
+    ///
+    /// К границе прижимается само нарисованное: повёрнутая звезда касается её лучом, а не углом
+    /// рамки. А в середину встаёт середина рамки: она же и середина фигуры, и звезда не съезжает от
+    /// того, что нижние лучи короче верхнего.
+    pub fn align_to_frame(
+        &mut self,
+        alignment: ObjectAlignment,
+        frame: FrameSize,
+        area: LaidArea,
+        drawn: &[MaskVector],
+    ) {
+        let bounds = match alignment {
+            ObjectAlignment::Center | ObjectAlignment::Middle => {
+                LaidArea::around(area.corners().map(|corner| self.on_frame(corner)))
+            }
+            _ => LaidArea::around(drawn.iter().map(|point| self.on_frame(*point))),
+        };
+        let Some(bounds) = bounds else {
             return;
         };
         let half = bounds.size.times(0.5);
@@ -438,7 +452,7 @@ mod tests {
             center: MaskVector::ZERO,
             size: MaskVector::new(1920.0, 1080.0),
         };
-        style.align_to_frame(ObjectAlignment::Left, frame(), whole);
+        style.align_to_frame(ObjectAlignment::Left, frame(), whole, &whole.corners());
         assert!((left_of(&style, whole) + 960.0).abs() < 0.01);
         assert_ne!(
             style.pos_x, -960.0,
@@ -459,9 +473,9 @@ mod tests {
             center: MaskVector::new(10.0, 0.0),
             size: MaskVector::new(300.0, 80.0),
         };
-        style.align_to_frame(ObjectAlignment::Left, frame(), letters);
+        style.align_to_frame(ObjectAlignment::Left, frame(), letters, &letters.corners());
         assert!((left_of(&style, letters) + 960.0).abs() < 0.01);
-        style.align_to_frame(ObjectAlignment::Top, frame(), letters);
+        style.align_to_frame(ObjectAlignment::Top, frame(), letters, &letters.corners());
         assert_eq!(style.on_frame(letters.corners()[0]).y, -540.0);
     }
 }

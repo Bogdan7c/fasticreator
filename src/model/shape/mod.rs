@@ -13,7 +13,7 @@ mod look;
 mod pen;
 
 pub use kind::{ShapeBuild, ShapeKind};
-pub use look::{EndShifts, LineEnd, ShapeFill, ShapeForm, ShapeKnob, ShapeLineInk};
+pub use look::{EndShifts, LineEnd, ShapeFill, ShapeForm, ShapeKnob, ShapeLineInk, ShapeOutline};
 pub use pen::PenPath;
 
 use super::{

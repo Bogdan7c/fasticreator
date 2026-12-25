@@ -2,8 +2,9 @@
 //!
 //! У титра это буквы, у фигуры — она сама, у файла — его картинка, у составного клипа — весь кадр, а у графики — её детали. Буквы ставит тот же
 //! набор, что рисует кадр, поэтому ответ живёт в движке.
-use super::{fit::shape_area, titles::letters_area};
+use super::{fit::shape_area, shapes::drawn_edge, titles::letters_area};
 use crate::model::{
+    clip_style::CropInsets,
     ids::{ClipId, CompoundId},
     mask::MaskVector,
     project::{Clip, ClipContent, ClipSights, LaidArea, Project, SequenceId, Track},
@@ -22,7 +23,22 @@ pub(crate) fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> O
     // У группы своей картинки нет: меряют то, что внутри.
     let clips = document.with_members(clips);
     let clips = clips.iter().filter_map(|id| document.clip(*id));
-    LaidArea::around(scene.seen_corners(clips, at))
+    LaidArea::around(scene.seen_points(clips, at, Measure::Frames))
+}
+
+/// Точки, между которыми лежит всё нарисованное у клипа, от его середины. Рамка
+/// ([`visible_area`]) бывает просторнее: лучи повёрнутой звезды до её углов не достают.
+pub(crate) fn drawn_points(document: &Project, clip: &Clip, at: Time) -> Vec<MaskVector> {
+    Scene::open(document).drawn_points(clip, at)
+}
+
+/// Чем меряют клип.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Measure {
+    /// Рамкой: за неё клип держат рукой.
+    Frames,
+    /// Тем, что действительно нарисовано.
+    Drawn,
 }
 
 /// Монтаж, в котором меряют клип: открытый или вложенный.
@@ -72,9 +88,37 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// Прямоугольник вокруг всего, что ведёт группа, в точках самой группы: повёрнутая группа
-    /// повёрнута вместе с рамкой.
+    /// Точки, между которыми лежит всё, что у клипа нарисовано, от его середины. У фигуры это её
+    /// край с обводкой, у группы и графики — края их деталей, у остального — углы картинки.
+    fn drawn_points(self, clip: &Clip, at: Time) -> Vec<MaskVector> {
+        let Some(area) = cropped(self.document, clip, at, self.untouched(clip, at)) else {
+            return Vec::new();
+        };
+        let is_whole = clip.evaluated_style_at(at).crop() == CropInsets::NONE;
+        let points = match clip.content() {
+            // Обрезанное кончается там, где его обрезали.
+            _ if !is_whole => Vec::new(),
+            ClipContent::Shape(_) => drawn_edge(clip, at, &self.sights_of(clip), area),
+            ClipContent::Group { .. } => self.group_points(clip, at, Measure::Drawn),
+            ClipContent::Compound(compound) if self.document.is_graphic(*compound) => {
+                self.graphic_points(clip, *compound, at, Measure::Drawn)
+            }
+            _ => Vec::new(),
+        };
+        if points.is_empty() {
+            area.corners().to_vec()
+        } else {
+            points
+        }
+    }
+
     fn group_area(self, group: &Clip, at: Time) -> Option<LaidArea> {
+        LaidArea::around(self.group_points(group, at, Measure::Frames))
+    }
+
+    /// Места всего, что ведёт группа, в точках самой группы: повёрнутая группа повёрнута вместе с
+    /// рамкой.
+    fn group_points(self, group: &Clip, at: Time, measure: Measure) -> Vec<MaskVector> {
         let shown = group.shown_style_at(at, &self.sights_of(group));
         let clips = self.tracks.iter().flat_map(|track| track.clips());
         let clips: Vec<&Clip> = clips.collect();
@@ -89,13 +133,25 @@ impl<'a> Scene<'a> {
                 is_inside
             })
         });
-        let corners = self.seen_corners(members, at);
-        LaidArea::around(corners.into_iter().map(|corner| shown.untouched(corner)))
+        let points = self.seen_points(members, at, measure).into_iter();
+        points.map(|point| shown.untouched(point)).collect()
     }
 
-    /// Прямоугольник вокруг деталей графики. За кадром детали не видны, и рамка туда не заходит.
     fn graphic_area(self, clip: &Clip, compound: CompoundId, at: Time) -> Option<LaidArea> {
-        let montage = self.document.montage(SequenceId::Compound(compound))?;
+        LaidArea::around(self.graphic_points(clip, compound, at, Measure::Frames))
+    }
+
+    /// Места деталей графики. За кадром детали не видны, и точки туда не заходят.
+    fn graphic_points(
+        self,
+        clip: &Clip,
+        compound: CompoundId,
+        at: Time,
+        measure: Measure,
+    ) -> Vec<MaskVector> {
+        let Some(montage) = self.document.montage(SequenceId::Compound(compound)) else {
+            return Vec::new();
+        };
         let inside = Self {
             tracks: montage.tracks(),
             ..self
@@ -103,20 +159,25 @@ impl<'a> Scene<'a> {
         let shown = montage.tracks().iter().filter(|track| track.visible());
         let clips = shown.flat_map(|track| track.clips());
         let clips = clips.filter(|clip| clip.enabled());
-        let corners = inside.seen_corners(clips, clip.source_time_at(at));
+        let points = inside.seen_points(clips, clip.source_time_at(at), measure);
         let half = whole_frame(self.document).size.times(0.5);
-        LaidArea::around(corners.into_iter().map(|corner| {
-            let (x, y) = (
-                corner.x.clamp(-half.x, half.x),
-                corner.y.clamp(-half.y, half.y),
-            );
-            MaskVector::new(x, y)
-        }))
+        let within = |point: MaskVector| {
+            MaskVector::new(
+                point.x.clamp(-half.x, half.x),
+                point.y.clamp(-half.y, half.y),
+            )
+        };
+        points.into_iter().map(within).collect()
     }
 
-    /// Углы картинок в кадре проекта. Клип, которого сейчас нет на экране, меряют в его ближайшем
+    /// Места картинок в кадре проекта. Клип, которого сейчас нет на экране, меряют в его ближайшем
     /// кадре: рамка не прыгает от того, что титр появляется позже плашки.
-    fn seen_corners<'c>(self, clips: impl Iterator<Item = &'c Clip>, at: Time) -> Vec<MaskVector> {
+    fn seen_points<'c>(
+        self,
+        clips: impl Iterator<Item = &'c Clip>,
+        at: Time,
+        measure: Measure,
+    ) -> Vec<MaskVector> {
         // Группа своей картинки не имеет: её клипы лежат в том же списке.
         let clips = clips.filter(|clip| clip.has_place() && !clip.is_group());
         clips
@@ -124,6 +185,12 @@ impl<'a> Scene<'a> {
                 let last = Time::from_ticks(clip.end().ticks() - 1);
                 let moment = at.clamp(clip.start(), last);
                 let style = clip.shown_style_at(moment, &self.sights_of(clip));
+                let on_frame = |points: Vec<MaskVector>| -> Vec<MaskVector> {
+                    points.into_iter().map(|it| style.on_frame(it)).collect()
+                };
+                if measure == Measure::Drawn {
+                    return on_frame(self.drawn_points(clip, moment));
+                }
                 let area = self.untouched(clip, moment);
                 // Видно и саму линию, а не только путь, по которому она идёт.
                 let area = area.map(|area| match clip.shape() {
@@ -135,10 +202,7 @@ impl<'a> Scene<'a> {
                     None => area,
                 });
                 let area = cropped(self.document, clip, moment, area);
-                let corners = area.into_iter().flat_map(LaidArea::corners);
-                corners
-                    .map(|corner| style.on_frame(corner))
-                    .collect::<Vec<_>>()
+                on_frame(area.into_iter().flat_map(LaidArea::corners).collect())
             })
             .collect()
     }

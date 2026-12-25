@@ -7,7 +7,7 @@
 use crate::curve_shelf::CurveShelf;
 use crate::editor::EditorCommand;
 use crate::editor::style_edit::{EditMoment, commands_for_look, commands_for_reset};
-use crate::engine::visible_area;
+use crate::engine::{drawn_points, visible_area};
 use crate::model::clip_style::{ClipStyle, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, MediaId};
@@ -455,7 +455,8 @@ impl<'project> InspectorSelection<'project> {
         let parts = self.items.iter().flat_map(|item| {
             let mut look = self.look(item.clip);
             if let Some(area) = visible_area(self.document(), item.clip, self.playhead()) {
-                look.align_to_frame(alignment, frame, area);
+                let drawn = drawn_points(self.document(), item.clip, self.playhead());
+                look.align_to_frame(alignment, frame, area, &drawn);
             }
             commands_for_look(item.clip, self.moment, &look)
         });
