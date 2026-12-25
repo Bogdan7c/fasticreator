@@ -152,6 +152,7 @@ impl OutsideChoices {
         }
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -253,6 +254,13 @@ impl OutsideChoices {
             OutsideValue::Words(home) => Some(home),
             OutsideValue::Picture(_) | OutsideValue::Knob(_) => None,
         }
+    }
+
+    /// Первый по порядку текст, который копия поменяла.
+    pub fn own_words(&self) -> Option<&str> {
+        let mut face = self.face().iter();
+        let own = face.find_map(|known| self.words.get(&known.id));
+        own.map(String::as_str)
     }
 
     /// Картинка ручки: своя или та, что внутри.

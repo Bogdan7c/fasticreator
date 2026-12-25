@@ -1,5 +1,5 @@
 //! Список масок одного владельца: клипа или эффекта.
-use super::{Mask, MaskTemplate};
+use super::{Mask, MaskShape, MaskTemplate};
 use crate::model::{
     ids::{IdAllocator, MaskId},
     keyframe::KeyframeError,
@@ -34,6 +34,14 @@ impl MaskStack {
         let before = self.masks.len();
         self.masks.retain(|mask| mask.id != id);
         self.masks.len() < before
+    }
+
+    /// Убирает то, что держалось за прежний файл: вырезанные предметы и движение за предметом.
+    pub(in crate::model) fn forget_footage(&mut self) {
+        self.masks.retain(|mask| mask.shape != MaskShape::Object);
+        for mask in &mut self.masks {
+            mask.follow = None;
+        }
     }
 
     /// Копия для другого клипа: номера масок в документе не повторяются.

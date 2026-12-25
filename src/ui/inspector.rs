@@ -33,6 +33,8 @@ mod object_fixes;
 mod object_mask;
 /// Открытая коррекция для руки на кадре.
 mod open_correction;
+/// Ручки графики снаружи: значения копии и список внутри.
+mod outside;
 mod pins;
 mod place;
 mod record;

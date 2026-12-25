@@ -28,6 +28,7 @@ mod library;
 mod renumber;
 mod seats;
 mod stacking;
+mod swap;
 mod unfold;
 
 pub use dress::{Dressing, Stage};
@@ -208,6 +209,7 @@ impl Compounds {
         self.list.iter_mut().find(|compound| compound.id == id)
     }
 
+    #[cfg(test)]
     pub(super) fn face(&self, id: CompoundId) -> &[FaceKnob] {
         self.faces.get(&id).map_or(&[], |face| face)
     }

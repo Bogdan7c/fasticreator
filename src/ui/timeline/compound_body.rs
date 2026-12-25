@@ -7,7 +7,9 @@ use super::clip_body::{ClipVisuals, frame_step, grid_moment, loudness_at};
 use crate::config::AppTheme;
 use crate::model::ids::CompoundId;
 use crate::model::media::{MediaKind, PictureKey};
-use crate::model::project::{Clip, ClipContent, MontageView, Project, SequenceId, TrackKind};
+use crate::model::project::{
+    Clip, ClipContent, MontageView, Project, SequenceId, Track, TrackKind,
+};
 use crate::model::time::Time;
 use crate::theme::UNTINTED;
 use crate::ui::source_path::SourcePath;
@@ -18,6 +20,45 @@ pub(super) struct CompoundBody<'a> {
     pub(super) document: &'a Project,
     pub(super) visuals: &'a dyn ClipVisuals,
     pub(super) theme: &'a AppTheme,
+}
+
+/// Что лежит внутри клипа. Копия, которая поменяла картинку, показывает свою.
+enum Content<'a> {
+    Shared {
+        document: &'a Project,
+        tracks: &'a [Track],
+    },
+    Own(Box<Project>),
+}
+
+impl<'a> Content<'a> {
+    fn of(document: &'a Project, clip: &Clip) -> Self {
+        let own = clip.has_own_pictures();
+        let own = own.then(|| document.content_of(clip, clip.start()));
+        if let Some(own) = own.flatten() {
+            return Self::Own(Box::new(own));
+        }
+        let inside = clip.compound().map(SequenceId::Compound);
+        let montage = inside.and_then(|inside| document.montage(inside));
+        Self::Shared {
+            document,
+            tracks: montage.map_or(&[], |montage| montage.tracks()),
+        }
+    }
+
+    fn document(&self) -> &Project {
+        match self {
+            Self::Shared { document, .. } => document,
+            Self::Own(own) => own,
+        }
+    }
+
+    fn tracks(&self) -> &[Track] {
+        match self {
+            Self::Shared { tracks, .. } => tracks,
+            Self::Own(own) => own.tracks(),
+        }
+    }
 }
 
 impl<'a> CompoundBody<'a> {
@@ -32,7 +73,7 @@ impl<'a> CompoundBody<'a> {
     ) {
         let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
         match clip.stream() {
-            MediaKind::Video => self.paint_frames(&painter, rect, compound, path),
+            MediaKind::Video => self.paint_frames(&painter, rect, clip, path),
             MediaKind::Audio => {
                 let gain = |x: f32| loudness_at(clip, rect, x);
                 self.paint_sound(&painter, rect, compound, path, &gain);
@@ -44,12 +85,13 @@ impl<'a> CompoundBody<'a> {
         self.document.montage(SequenceId::Compound(compound))
     }
 
-    fn paint_frames(&self, painter: &Painter, rect: Rect, compound: CompoundId, path: &SourcePath) {
+    fn paint_frames(&self, painter: &Painter, rect: Rect, clip: &Clip, path: &SourcePath) {
         let visible = rect.intersect(painter.clip_rect());
         let width = rect.height() * self.document.settings().frame_size().aspect_ratio();
         if !visible.is_positive() || width < 1.0 {
             return;
         }
+        let content = Content::of(self.document, clip);
         let share = |x: f32| f64::from(x - rect.left()) / f64::from(rect.width());
         let first = ((visible.left() - rect.left()) / width).floor() as usize;
         let last = ((visible.right() - rect.left()) / width).ceil() as usize;
@@ -59,7 +101,7 @@ impl<'a> CompoundBody<'a> {
             let step = frame_step((path.at(share(left + width)) - at).abs());
             let shown = Time::try_from_secs_f64(at.max(0.0))
                 .ok()
-                .and_then(|at| self.picture_at(compound, at));
+                .and_then(|at| self.picture_at(&content, at));
             let Some((content, at)) = shown else { continue };
             // Сетка моментов — у файла: соседние плитки и соседние копии просят одни кадры.
             let grid = grid_moment(at.as_secs_f64(), step);
@@ -83,9 +125,8 @@ impl<'a> CompoundBody<'a> {
     }
 
     /// Файл, чья картинка лежит выше остальных в этот момент содержимого.
-    fn picture_at(&self, compound: CompoundId, at: Time) -> Option<(PictureKey, Time)> {
-        let montage = self.montage(compound)?;
-        let tracks = montage
+    fn picture_at(&self, content: &Content<'_>, at: Time) -> Option<(PictureKey, Time)> {
+        let tracks = content
             .tracks()
             .iter()
             .filter(|track| track.kind() == TrackKind::Video && track.visible());
@@ -98,7 +139,10 @@ impl<'a> CompoundBody<'a> {
                     let found = !self.visuals.is_missing(*media);
                     found.then(|| (source.picture_key(), clip.source_time_at(at)))
                 }
-                ClipContent::Compound(inner) => self.picture_at(*inner, clip.source_time_at(at)),
+                ClipContent::Compound(_) => {
+                    let inner = Content::of(content.document(), clip);
+                    self.picture_at(&inner, clip.source_time_at(at))
+                }
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
@@ -166,5 +210,54 @@ impl<'a> CompoundBody<'a> {
                 | ClipContent::Group { .. } => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        media::{MediaSourceSpec, MediaStreams},
+        outside::{OutsideValue, OutsideWhat, Socket},
+        project::{LinkPolicy, Material, OutsideEdit, OutsideListEdit},
+    };
+
+    /// Копия с другой картинкой и на дорожке показывает её, а не ту, что внутри.
+    #[test]
+    fn a_copy_shows_its_own_picture_on_the_track() {
+        let mut project = Project::new(Default::default());
+        let length = Time::try_from_secs_f64(4.0).unwrap();
+        let mut file = |name: &str| {
+            let streams = MediaStreams::only(MediaKind::Video);
+            let spec = MediaSourceSpec::new(name, streams, length);
+            project.add_source(spec).unwrap()
+        };
+        let (common, own) = (file("common.mp4"), file("own.mp4"));
+        let track = project.add_track(TrackKind::Video, "V1");
+        let spec = project.whole_clip(Material::Media(common), Time::ZERO);
+        let inside = project.add_clip(track, spec.unwrap()).unwrap();
+        let folded = project
+            .fold_into_compound(&[inside], LinkPolicy::PreserveLinks)
+            .unwrap();
+        project.tie_together();
+        let socket = Socket {
+            clip: inside,
+            what: OutsideWhat::Picture,
+        };
+        project
+            .edit_outside_list(folded.compound, OutsideListEdit::Show(socket))
+            .unwrap();
+        project.tie_together();
+        let copy = folded.clips[0];
+        let shown = |project: &Project| {
+            let content = Content::of(project, project.clip(copy).unwrap());
+            let mut clips = content.tracks().iter().flat_map(|track| track.clips());
+            clips.next().unwrap().media_source().unwrap()
+        };
+        assert_eq!(shown(&project), common);
+        let id = project.face_of(folded.compound)[0].id;
+        let put = OutsideEdit::Put(vec![(id, OutsideValue::Picture(own))]);
+        project.edit_outside(copy, put).unwrap();
+        assert_eq!(shown(&project), own);
     }
 }

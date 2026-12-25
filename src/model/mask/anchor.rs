@@ -1,7 +1,7 @@
 //! Смена привязки: маска остаётся на том же месте экрана, меняется только начало отсчёта.
 use std::collections::BTreeMap;
 
-use super::{MaskAnchor, MaskKeyframes, MaskParameter, MaskPlane, MaskValues, MaskVector};
+use super::{Mask, MaskAnchor, MaskKeyframes, MaskParameter, MaskPlane, MaskValues, MaskVector};
 use crate::model::{clip_style::ClipStyle, keyframe::KeyframeTrack, tracking::Pose};
 
 /// Перевод ручек маски из прежних координат в координаты новой привязки.
@@ -85,6 +85,39 @@ impl AnchorChange {
         match self.anchor {
             MaskAnchor::Frame => self.plane.to_frame(place),
             MaskAnchor::Clip => self.plane.place_on(place),
+        }
+    }
+}
+
+/// Ручки, которые измеряют размер маски.
+const SIZES: [MaskParameter; 5] = [
+    MaskParameter::Width,
+    MaskParameter::Height,
+    MaskParameter::Scale,
+    MaskParameter::Feather,
+    MaskParameter::Expansion,
+];
+
+impl Mask {
+    /// Клип под маской вырос в `growth` раз, и его середина теперь в прежней точке `middle`. На экране
+    /// маска остаётся где была, вместе со своими ключами. Стоящей в кадре маски это не касается.
+    pub(in crate::model) fn stay_on_grown_clip(&mut self, middle: MaskVector, growth: f32) {
+        if self.settings.anchor != MaskAnchor::Clip {
+            return;
+        }
+        let places = [
+            (MaskParameter::PositionX, middle.x),
+            (MaskParameter::PositionY, middle.y),
+        ];
+        let sizes = SIZES.map(|size| (size, 0.0));
+        for (parameter, middle) in places.into_iter().chain(sizes) {
+            let stays = |value: f32| (value - middle) / growth;
+            let own = stays(self.values.get(parameter));
+            self.values = self.values.with(parameter, own);
+            if let Some(track) = self.keyframes.track(parameter) {
+                let kept = track.with_values(|key| stays(key.value));
+                self.keyframes.replace(parameter, kept);
+            }
         }
     }
 }

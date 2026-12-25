@@ -9,6 +9,8 @@ mod drawings;
 mod groups;
 #[path = "random_motions_tests.rs"]
 mod motions;
+#[path = "random_outside_tests.rs"]
+mod outside;
 #[path = "random_shapes_tests.rs"]
 mod shapes;
 #[path = "random_speech_tests.rs"]
@@ -466,8 +468,10 @@ fn shift_keys(window: &mut Window, dice: &mut Dice, clip: ClipId) -> EditorComma
 /// Свернуть, развернуть, войти, выйти, отделить копию или поставить ещё одну.
 fn compound_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
-    if dice.roll(4) == 0 {
-        return drawings::edit_drawing(window, dice);
+    match dice.roll(5) {
+        0 => return drawings::edit_drawing(window, dice),
+        1 | 2 => return outside::edit_outside(window, dice),
+        _ => {}
     }
     if dice.roll(4) == 0 {
         let compounds = window.app().document().compounds();

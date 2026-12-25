@@ -143,7 +143,7 @@ pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 pub use motion::{ClipMotion, SpeedStretch};
 pub use operations::GapPolicy;
-pub use outside::{OutsideEdit, OutsideListEdit};
+pub use outside::{ListedKnob, OutsideEdit, OutsideListEdit};
 pub use paints::Swatch;
 pub use path_edit::{PathEdit, PlaceAxes};
 pub use picture_spot::PictureSpot;
@@ -714,20 +714,19 @@ impl Clip {
         &self.name
     }
 
-    /// Подпись для человека: у титра это первая непустая строка его текста.
+    /// Подпись для человека: у титра это первая непустая строка его текста, а у копии графики — слова,
+    /// которые в ней поменяли. Иначе десять плашек с именами звались бы одинаково.
     pub fn title(&self) -> &str {
-        match &self.content {
-            ClipContent::Text { text } => text
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .unwrap_or(&self.name),
+        let words = match &self.content {
+            ClipContent::Text { text } => Some(text.as_str()),
+            ClipContent::Compound(_) => self.outside().and_then(OutsideChoices::own_words),
             ClipContent::Media(_)
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
-            | ClipContent::Group { .. }
-            | ClipContent::Compound(_) => &self.name,
-        }
+            | ClipContent::Group { .. } => None,
+        };
+        let mut lines = words.into_iter().flat_map(str::lines).map(str::trim);
+        lines.find(|line| !line.is_empty()).unwrap_or(&self.name)
     }
 
     // Отдаём содержимое клипа: медиаисточник или собственный текст.

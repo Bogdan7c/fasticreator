@@ -42,7 +42,10 @@ fn outside_knobs_and_the_changes_of_a_copy_come_back() {
             id: ids[2],
             name: "How bright".to_owned(),
         },
-        OutsideListEdit::Move { id: ids[2], to: 0 },
+        OutsideListEdit::Move {
+            id: ids[2],
+            before: 0,
+        },
     ];
     for edit in edits {
         project.edit_outside_list(compound, edit).unwrap();

@@ -8,6 +8,7 @@ use super::color_tools;
 use super::keys::keyframe_controls;
 use super::knob_owner::KnobOwner;
 use super::lead;
+use super::outside;
 use super::rows::{
     Edits, FIELD_WIDTH, Home, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, combo_row, explain,
     key_slot, label_column, number_row_on, reset_beside,
@@ -17,6 +18,7 @@ use super::shape_knobs::{curve_row, form_row, gradient_row, grid_row};
 use super::tool_pages::{mark, open_page};
 use super::wheels::{self, scope_kind, tones_row};
 use crate::config::AppConfig;
+use crate::model::keyframe::KeyframeParameter;
 use crate::theme::fonts;
 use crate::widgets::chrome::{
     IconButtonSpec, SliderTrack, icon_button_with, report_button_accessibility, toggle_switch_with,
@@ -123,7 +125,7 @@ fn sections(knobs: Vec<&Knob>) -> Vec<Section<'_>> {
 }
 
 /// Заголовок группы. Отдаёт, раскрыта ли она; помнит это до закрытия программы.
-fn group_header(ui: &mut Ui, title: &str, config: &AppConfig) -> bool {
+pub(super) fn group_header(ui: &mut Ui, title: &str, config: &AppConfig) -> bool {
     let id = ui.make_persistent_id(("knob-group", title));
     // Тонкости лежат под «More» и сами наружу не лезут.
     let is_folded_at_first = title == RARE;
@@ -223,23 +225,29 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
         // Значение другого вида документ не принимает.
         _ => None,
     });
-    let Some(Row {
-        mut edited,
-        key_slot,
-    }) = shown.inner
-    else {
+    let Some(Row { edited, key_slot }) = shown.inner else {
         return;
     };
-    if mark(panel, knob) == Mark::Changed
+    let is_changed = mark(panel, knob) == Mark::Changed;
+    if is_changed && owner.belongs_to_copy() && !is_led(owner, parameter) {
+        outside::dot(ui, config, key_slot.center().y);
+    }
+    let sends_home = is_changed
         && !resets_in_title(knob.kind())
-        && reset_beside(ui, config, key_slot, knob.name(), free)
-    {
-        edited = Some(owner.home(knob));
+        && reset_beside(ui, config, key_slot, knob.name(), free);
+    let label = Pos2::new(top_left.x, key_slot.center().y);
+    match (owner.keyed_selection(), parameter) {
+        (Some(selection), Some(parameter)) => {
+            let named = (parameter, knob);
+            outside::explain_knob(ui, config, selection, named, label, &mut edits.ready);
+        }
+        _ => explain(ui, knob, label),
     }
-    explain(ui, knob, Pos2::new(top_left.x, key_slot.center().y));
-    if let Some(value) = edited {
-        edits.commands.extend(owner.set(key, value));
-    }
+    edits.commands.extend(if sends_home {
+        owner.send_home(knob)
+    } else {
+        edited.and_then(|value| owner.set(key, value))
+    });
     if let Some(selection) = owner.keyed_selection()
         && let Some(parameter) = parameter
         && knob.interpolation() != Interpolation::Never
@@ -254,6 +262,13 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
             edits,
         );
     }
+}
+
+/// Ведёт ли ручку другая: тогда место перед названием занимает цепочка.
+fn is_led(owner: KnobOwner<'_>, parameter: Option<KeyframeParameter>) -> bool {
+    let clip = owner.keyed_selection().and_then(|all| all.single_clip());
+    let lead = clip.zip(parameter).map(|(clip, knob)| clip.lead(knob));
+    lead.flatten().is_some()
 }
 
 /// У этих ручек название стоит над редактором отдельной строкой, и сброс стоит рядом с ним.

@@ -1,7 +1,12 @@
 //! Как правка ручек фигуры в инспекторе и в кадре становится командами. Правило ключей то же, что у
 //! титров и эффектов: у ручки с анимацией меняется ключ на курсоре, у остальных — постоянное значение.
 use super::{EditorCommand, style_edit::EditMoment};
-use crate::model::{keyframe::KeyframeParameter, project::Clip, shape::ShapeEdit};
+use crate::model::{
+    keyframe::KeyframeParameter,
+    outside::OutsideValue,
+    project::{Clip, OutsideEdit},
+    shape::ShapeEdit,
+};
 use effect_catalog::KnobValues;
 use property::{Id, KnobValue};
 
@@ -41,6 +46,25 @@ pub fn commands_for_shape_knobs(
         );
     }
     commands
+}
+
+/// Команда, после которой вынесенная ручка копии стоит на курсоре так, как просят. `None` — она так и стоит.
+pub fn command_for_outside(
+    clip: &Clip,
+    knob: Id,
+    value: KnobValue,
+    moment: EditMoment,
+) -> Option<EditorCommand> {
+    let parameter = KeyframeParameter::Outside(knob);
+    let own = clip.own_for_shown(parameter, value, moment.at())?;
+    if clip.keyframe_track(parameter).is_some() {
+        return Some(moment.key(clip, parameter, own));
+    }
+    let is_new = clip.outside()?.constant(knob) != Some(own.clone());
+    is_new.then(|| EditorCommand::EditOutside {
+        clip: clip.id(),
+        edit: OutsideEdit::Put(vec![(knob, OutsideValue::Knob(own))]),
+    })
 }
 
 /// Команда, после которой цвет `paint` графики на курсоре стоит так, как просят. `None` — он так и стоит.

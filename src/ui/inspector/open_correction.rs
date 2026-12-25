@@ -133,6 +133,7 @@ impl OpenCorrection<'_> {
             | KnobOwner::Offered { .. }
             | KnobOwner::Shape { .. }
             | KnobOwner::Paint { .. }
+            | KnobOwner::Outside { .. }
             | KnobOwner::Pins { .. } => None,
         };
         let waiting = Unapplied::Knobs(self.tool.not_yet_applied(effect));

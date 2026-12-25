@@ -28,10 +28,10 @@ pub enum OutsideListEdit {
         id: Id,
         name: String,
     },
-    /// Ставит ручку на место `to` среди видимых.
+    /// Ставит ручку перед той видимой, которая сейчас стоит на месте `before`. Дальше последней — в конец.
     Move {
         id: Id,
-        to: usize,
+        before: usize,
     },
 }
 
@@ -41,6 +41,37 @@ pub enum OutsideEdit {
     Put(Vec<(Id, OutsideValue)>),
     Reset(Id),
     ResetAll,
+}
+
+/// Ручка в списке графики вместе с именем, под которым её видят.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedKnob {
+    pub id: Id,
+    pub name: String,
+    /// Имя, которое подобрал редактор.
+    pub usual_name: String,
+    /// Первое из мест, которыми ручка управляет.
+    pub socket: Socket,
+    pub is_shown: bool,
+}
+
+/// Имя, которое подобрал редактор.
+struct UsualName {
+    label: String,
+    /// Клип, чья это ручка. У текста имя и есть сам клип.
+    owner: Option<String>,
+    /// Такая же ручка есть и у самой графики: без хозяина не понять, чья она.
+    is_common: bool,
+}
+
+impl UsualName {
+    const fn alone(label: String) -> Self {
+        Self {
+            label,
+            owner: None,
+            is_common: false,
+        }
+    }
 }
 
 impl OutsideEdit {
@@ -159,41 +190,39 @@ impl Clip {
             .collect()
     }
 
-    /// Как назвать ручку, если человек её не назвал.
-    fn name_outside(&self, what: OutsideWhat) -> String {
+    /// Как назвать ручку, если человек её не назвал, и чья она: это говорят, когда одинаковых несколько.
+    fn name_outside(&self, what: OutsideWhat) -> UsualName {
         let first_line = |words: &str| {
             let mut lines = words.lines().map(str::trim);
             lines.find(|line| !line.is_empty()).map(str::to_owned)
         };
         let own = self.title_words().and_then(first_line);
-        match what {
-            OutsideWhat::Words => own.unwrap_or_else(|| self.name.clone()),
-            OutsideWhat::Picture => self.name.clone(),
-            OutsideWhat::Knob(KeyframeParameter::Outside(id)) => {
-                let known = self.outside().and_then(|outside| outside.find(id));
-                known.map_or_else(|| self.name.clone(), |known| known.name.clone())
-            }
-            OutsideWhat::Knob(parameter) => {
-                let owner = own.unwrap_or_else(|| self.name.clone());
-                match self.parameter_label(parameter) {
-                    Some(label) => format!("{owner}: {label}"),
-                    None => owner,
-                }
-            }
+        let owner = own.unwrap_or_else(|| self.title().to_owned());
+        let label = match what {
+            OutsideWhat::Words => None,
+            OutsideWhat::Picture => Some("Picture".to_owned()),
+            OutsideWhat::Knob(parameter) => self.parameter_label(parameter),
+        };
+        match label {
+            Some(label) => UsualName {
+                label,
+                owner: Some(owner),
+                is_common: matches!(
+                    what,
+                    OutsideWhat::Knob(KeyframeParameter::Position | KeyframeParameter::Style(_))
+                ),
+            },
+            None => UsualName::alone(owner),
         }
     }
 
-    /// Ставит на место `what` значение снаружи. Своё движение ручки уступает ему целиком.
+    /// Ставит на место `what` значение снаружи. Своё движение ручки уступает ему целиком. Картинку ставит
+    /// проект: ему известны файлы.
     pub(super) fn wear(&mut self, what: OutsideWhat, value: &OutsideValue) {
         match (what, value) {
             (OutsideWhat::Words, OutsideValue::Words(words)) => {
                 // Отказать может только клип без титра, а у него этого места нет.
                 let _ = self.edit_text(TextEdit::Write(words.clone()));
-            }
-            (OutsideWhat::Picture, OutsideValue::Picture(media)) => {
-                if let ClipContent::Media(own) = &mut self.content {
-                    *own = *media;
-                }
             }
             (OutsideWhat::Knob(KeyframeParameter::Outside(id)), value) => {
                 if let Some(outside) = self.outside_mut() {
@@ -215,7 +244,8 @@ impl Clip {
 }
 
 impl Project {
-    /// Ручки графики, как их видно снаружи.
+    /// Ручки графики, как их видно снаружи. Сам редактор берёт их у копии.
+    #[cfg(test)]
     pub fn face_of(&self, compound: CompoundId) -> &[FaceKnob] {
         self.compounds.face(compound)
     }
@@ -306,23 +336,56 @@ impl Project {
         new.into_iter().map(|(_, socket)| socket).collect()
     }
 
-    fn look_outside(&self, compound: CompoundId) -> Vec<FaceKnob> {
+    /// Весь список графики вместе со спрятанным: по нему список и правят.
+    pub fn outside_list(&self, compound: CompoundId) -> Vec<ListedKnob> {
         let sequence = SequenceId::Compound(compound);
         let list = self.compound(compound).into_iter();
         let list = list.flat_map(|entry| entry.outside());
+        let listed = list.filter_map(|knob| {
+            let socket = *knob.sockets.first()?;
+            let clip = self.clip_in(sequence, socket.clip)?;
+            Some((knob, socket, clip.name_outside(socket.what)))
+        });
+        let listed: Vec<_> = listed.collect();
+        let has_twin = |label: &str| {
+            let mut same = listed.iter().filter(|(_, _, usual)| usual.label == label);
+            same.nth(1).is_some()
+        };
+        let named = listed.iter().map(|(knob, socket, usual)| {
+            let usual_name = match &usual.owner {
+                // Подпись длиннее столбца обрезается справа, поэтому сама ручка названа первой.
+                Some(owner) if usual.is_common || has_twin(&usual.label) => {
+                    format!("{} ({owner})", usual.label)
+                }
+                _ => usual.label.clone(),
+            };
+            ListedKnob {
+                id: knob.id,
+                name: knob.name.clone().unwrap_or_else(|| usual_name.clone()),
+                usual_name,
+                socket: *socket,
+                is_shown: knob.is_shown,
+            }
+        });
+        named.collect()
+    }
+
+    fn look_outside(&self, compound: CompoundId) -> Vec<FaceKnob> {
+        let sequence = SequenceId::Compound(compound);
+        let list = self.outside_list(compound).into_iter();
         let shown = list.filter(|knob| knob.is_shown).filter_map(|knob| {
-            let socket = knob.sockets.first()?;
+            let ListedKnob {
+                id, name, socket, ..
+            } = knob;
             let clip = self.clip_in(sequence, socket.clip)?;
             let home = clip.worn(socket.what)?;
-            let name = knob.name.clone();
-            let name = name.unwrap_or_else(|| clip.name_outside(socket.what));
             let described = match socket.what {
                 OutsideWhat::Knob(parameter) => clip.knob_of(parameter),
                 OutsideWhat::Words | OutsideWhat::Picture => None,
             };
-            let described = described.map(|own| own.clone().called(knob.id, &name).on_its_own());
+            let described = described.map(|own| own.clone().called(id, &name).on_its_own());
             Some(FaceKnob {
-                id: knob.id,
+                id,
                 name,
                 home,
                 knob: described,
@@ -404,11 +467,14 @@ impl Project {
                 let name = name.trim();
                 list[place].name = (!name.is_empty()).then(|| name.to_owned());
             }
-            OutsideListEdit::Move { id, to } => {
-                let knob = list.remove(place_of(&list, id)?);
+            OutsideListEdit::Move { id, before } => {
+                let place = place_of(&list, id)?;
                 let shown = list.iter().enumerate().filter(|(_, knob)| knob.is_shown);
-                let before = shown.map(|(place, _)| place).nth(to);
-                list.insert(before.unwrap_or(list.len()), knob);
+                let target = shown.map(|(place, _)| place).nth(before);
+                let target = target.unwrap_or(list.len());
+                let knob = list.remove(place);
+                // Место после вынутой ручки сдвинулось на одно.
+                list.insert(target - usize::from(target > place), knob);
             }
         }
         if list == entry.outside() {

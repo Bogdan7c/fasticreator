@@ -67,9 +67,10 @@ fn page_memory(owner: KnobOwner<'_>) -> egui::Id {
 
 /// Отметка ручки, которая стоит не на заводском месте.
 pub(super) fn mark(panel: &KnobPanel<'_>, knob: &Knob) -> Mark {
-    match panel.owner.value(knob.id()) {
-        Some(value) if value != panel.owner.home(knob) => Mark::Changed,
-        _ => Mark::None,
+    if panel.owner.is_changed(knob) {
+        Mark::Changed
+    } else {
+        Mark::None
     }
 }
 

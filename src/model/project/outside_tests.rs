@@ -184,7 +184,7 @@ fn a_change_is_counted_and_taken_back() {
 fn a_knob_shown_outside_moves_by_its_own_keys() {
     let mut plates = Plates::new();
     let opacity = plates.show(0, OPACITY);
-    assert_eq!(plates.names()[2], "Star: Opacity");
+    assert_eq!(plates.names()[2], "Opacity (Star)");
     plates.put(0, opacity, number(40.0));
     assert_eq!(plates.number_of(0, 0, OPACITY, 0.0), 40.0);
     assert_eq!(plates.number_of(1, 0, OPACITY, 0.0), 100.0);
@@ -277,12 +277,25 @@ fn knobs_are_renamed_and_reordered() {
         name: name.to_owned(),
     };
     plates.list(rename(name, " Who "));
-    plates.list(OutsideListEdit::Move { id: opacity, to: 0 });
-    assert_eq!(plates.names(), ["Star: Opacity", "Who", "Job title"]);
+    plates.list(OutsideListEdit::Move {
+        id: opacity,
+        before: 0,
+    });
+    assert_eq!(plates.names(), ["Opacity (Star)", "Who", "Job title"]);
     // Место считают среди видимых: спрятанная ручка его не занимает.
     plates.list(OutsideListEdit::Hide(name));
-    plates.list(OutsideListEdit::Move { id: opacity, to: 1 });
-    assert_eq!(plates.names(), ["Job title", "Star: Opacity"]);
+    plates.list(OutsideListEdit::Move {
+        id: opacity,
+        before: 2,
+    });
+    assert_eq!(plates.names(), ["Job title", "Opacity (Star)"]);
+    // Перенос на своё же место ничего не меняет.
+    let same = OutsideListEdit::Move {
+        id: opacity,
+        before: 1,
+    };
+    let kept = plates.project.edit_outside_list(plates.compound, same);
+    assert_eq!(kept, Ok(EditOutcome::Unchanged));
     plates.list(rename(role, "  "));
     assert_eq!(plates.names()[0], "Job title");
 }
@@ -364,7 +377,15 @@ fn words_of_a_nested_graphic_reach_the_outer_one() {
     plates.project.tie_together();
     let face = plates.project.face_of(folded.compound);
     let names: Vec<_> = face.iter().map(|knob| knob.name.as_str()).collect();
-    assert_eq!(names, ["Name", "Job title", "Name", "Job title"]);
+    assert_eq!(
+        names,
+        [
+            "Name (Graphic 1)",
+            "Job title (Graphic 1)",
+            "Name (Graphic 1)",
+            "Job title (Graphic 1)"
+        ]
+    );
     let (id, outer) = (face[2].id, folded.clips[0]);
     plates
         .project

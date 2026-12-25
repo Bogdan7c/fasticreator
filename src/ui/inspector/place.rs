@@ -7,6 +7,7 @@ use super::{
     PivotRequest,
     keys::keyframe_controls,
     lead,
+    outside::offer_row,
     rows::{
         Edits, FIELD_WIDTH, LABEL_WIDTH, RIGHT_MARGIN, ROW_HEIGHT, combo_row, key_slot,
         label_column, reset_beside,
@@ -110,7 +111,8 @@ pub(super) fn position_row(
         Pos2::new(left + LABEL_WIDTH / 2.0, slot.center().y),
         Vec2::new(LABEL_WIDTH, ROW_HEIGHT),
     );
-    axes_menu(ui, config, label, PlaceAxes::Apart, selection, edits);
+    let named = (label, parameter);
+    axes_menu(ui, config, named, PlaceAxes::Apart, selection, edits);
 }
 
 /// Место двумя строками: у каждой оси свои ключи и свой ползунок.
@@ -133,7 +135,8 @@ pub(super) fn axis_rows(
         let top = ui.cursor().min;
         show_clip_number(ui, config, selection, parameter, spec, availability, edits);
         let label = Rect::from_min_size(top, Vec2::new(LABEL_WIDTH, ROW_HEIGHT));
-        axes_menu(ui, config, label, PlaceAxes::Together, selection, edits);
+        let named = (label, parameter.into());
+        axes_menu(ui, config, named, PlaceAxes::Together, selection, edits);
     }
 }
 
@@ -141,7 +144,7 @@ pub(super) fn axis_rows(
 fn axes_menu(
     ui: &Ui,
     config: &AppConfig,
-    label: Rect,
+    (label, parameter): (Rect, KeyframeParameter),
     wanted: PlaceAxes,
     selection: &InspectorSelection<'_>,
     edits: &mut Edits,
@@ -165,6 +168,7 @@ fn axes_menu(
             edits.ready.push(EditorAction::Command(group));
             menu.close();
         }
+        offer_row(menu, config, selection, parameter, &mut edits.ready);
     });
     response.on_hover_text(format!("{hint}\nRight click: {}", action.to_lowercase()));
 }

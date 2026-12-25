@@ -39,8 +39,11 @@ pub(super) struct Wardrobe {
     /// Копия графики, внутри которой лежит клип.
     holder: PlaybackClip,
     stage: Stage,
-    worn: Mutex<VecDeque<(Vec<Time>, Arc<[PlaybackClip]>)>>,
+    worn: Mutex<VecDeque<Outfit>>,
 }
+
+/// Часы всех монтажей снаружи и клипы, какими они в этот момент видны.
+type Outfit = (Vec<Time>, Arc<[PlaybackClip]>);
 
 /// Одинаковы гардеробы, которые в любой момент отдадут одно и то же. Само содержимое графики сравнивают
 /// отдельно.

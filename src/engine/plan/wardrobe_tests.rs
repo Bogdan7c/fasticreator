@@ -7,15 +7,20 @@ use crate::{
         plan::PlaybackPlan,
         shelves::Shelves,
         timeline::{TimelineBuilder, build_timeline},
-        untouched_area,
+        untouched_area, visible_area,
     },
     model::{
+        clip_style::{ClipStyle, CropInsets},
         ids::{ClipId, CompoundId},
         keyframe::{KeyframeParameter, StyleParameter},
+        mask::{MaskOwner, MaskParameter, MaskShape, MaskTemplate, MaskVector},
+        media::{MediaSourceSpec, MediaStreams},
         outside::{OutsideValue, OutsideWhat, Socket},
         project::{
-            ClipSpec, LinkPolicy, OutsideEdit, OutsideListEdit, Project, SequenceId, TrackKind,
+            ClipSpec, LinkPolicy, MaskEdit, Material as ClipMaterial, OutsideEdit, OutsideListEdit,
+            Project, SequenceId, TrackKind,
         },
+        settings::FrameSize,
         shape::{Shape, ShapeEdit, ShapeKind, ShapeKnob},
         time::{Time, TimeRange},
     },
@@ -362,4 +367,80 @@ fn hundred_copies_are_measured() {
             assert_eq!(clip.worn_at(moment).id(), clip.id());
         },
     );
+}
+
+/// Своё фото встаёт точно на место прежнего, какой бы формы ни было, и маска с него не съезжает.
+#[test]
+fn a_copy_shows_its_own_picture_in_the_same_place() {
+    let mut project = Project::new(Default::default());
+    let video = MediaStreams {
+        video: true,
+        audio: false,
+    };
+    let mut photo = |name: &str, width, height| {
+        let size = FrameSize::new(width, height).unwrap();
+        let spec = MediaSourceSpec::new(name, video, secs(5.0));
+        let spec = spec.with_video_frame_size(size).into_still_image();
+        project.add_source(spec).unwrap()
+    };
+    let (wide, tall) = (photo("wide.png", 1600, 900), photo("tall.png", 1000, 2000));
+    let track = project.add_track(TrackKind::Video, "V1");
+    let whole = project
+        .whole_clip(ClipMaterial::Media(wide), Time::ZERO)
+        .unwrap();
+    let card = project.add_clip(track, whole).unwrap();
+    // Карточка стоит в углу, повёрнута, а от фото оставлен левый кусок.
+    let mut style = ClipStyle {
+        pos_x: 300.0,
+        pos_y: -120.0,
+        rotation: 20.0,
+        ..project.clip(card).unwrap().style().clone()
+    };
+    StyleParameter::Scale.write(&mut style, 50.0);
+    style.set_crop(CropInsets::new(0.1, 0.6, 0.2, 0.0));
+    project.set_clip_style(card, style).unwrap();
+    let edit = MaskEdit::Add {
+        owner: MaskOwner::Clip,
+        template: MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0)),
+    };
+    project.edit_clip_mask(card, edit).unwrap();
+    let folded = project
+        .fold_into_compound(&[card], LinkPolicy::PreserveLinks)
+        .unwrap();
+    project.tie_together();
+    let what = OutsideWhat::Picture;
+    let show = OutsideListEdit::Show(Socket { clip: card, what });
+    project.edit_outside_list(folded.compound, show).unwrap();
+    project.tie_together();
+    let id = project.face_of(folded.compound)[0].id;
+    let put = OutsideEdit::Put(vec![(id, OutsideValue::Picture(tall))]);
+    project.edit_outside(folded.clips[0], put).unwrap();
+    project.tie_together();
+
+    let stage = project.stage_of(folded.compound).unwrap();
+    let seen = |content: &Project| {
+        let clip = content.clip(card).unwrap();
+        let area = visible_area(content, clip, Time::ZERO).unwrap();
+        let mask = clip.masks().masks()[0].values();
+        let middle = [MaskParameter::PositionX, MaskParameter::PositionY];
+        let [x, y] = middle.map(|knob| mask.get(knob));
+        let width = mask.get(MaskParameter::Width) * clip.style().scale_x();
+        let style = clip.style();
+        let corners = area.corners().map(|corner| style.on_frame(corner));
+        (corners, style.on_frame(MaskVector::new(x, y)), width)
+    };
+    let (before, mask, width) = seen(&stage.dressed(&[]));
+    let outside = project.clip(folded.clips[0]).unwrap().outside().unwrap();
+    let own = stage.dressed(&outside.changes_at(Time::ZERO));
+    let shown = own.clip(card).unwrap();
+    assert_eq!(shown.media_source(), Some(tall));
+    assert_eq!(shown.title(), "tall.png");
+    let (after, own_mask, own_width) = seen(&own);
+    for (before, after) in before.iter().zip(after) {
+        assert!(before.minus(after).length() < 0.5, "{before:?} и {after:?}");
+    }
+    assert!(mask.minus(own_mask).length() < 0.5);
+    assert!((width - own_width).abs() < 1.0);
+    // Файл, который держит только копия, занят: удалить его молча нельзя.
+    assert_eq!(project.clips_using_media(tall), [folded.clips[0]]);
 }

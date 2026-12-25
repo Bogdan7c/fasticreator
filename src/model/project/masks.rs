@@ -92,7 +92,7 @@ impl Clip {
         }
     }
 
-    fn mask_stacks_mut(&mut self) -> impl Iterator<Item = &mut MaskStack> {
+    pub(super) fn mask_stacks_mut(&mut self) -> impl Iterator<Item = &mut MaskStack> {
         std::iter::once(&mut self.masks).chain(self.effects.mask_stacks_mut())
     }
 

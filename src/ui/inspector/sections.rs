@@ -51,7 +51,7 @@ use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
     InspectorOutcome, InspectorPage, animate, compound, creative, family, follow, graphic, info,
-    shape, source_color, steadiness, titles, voice,
+    outside, shape, source_color, steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
 
@@ -114,6 +114,13 @@ pub(crate) fn show(
             ui.push_id(("inspector-transition", transition.id().value()), |ui| {
                 transitions::show_selected(ui, config, context, tools, transition, &mut edits);
             });
+        });
+        return outcome(edits, None);
+    }
+    if selection.is_empty() && outside::is_open(context.document) {
+        let mut edits = Edits::default();
+        tabs::scrolled(ui, page, None, |ui| {
+            outside::show_list(ui, config, context.document, &mut edits);
         });
         return outcome(edits, None);
     }
@@ -185,6 +192,8 @@ impl ShownTab<'_> {
         let part = self.selection.part(EffectTarget::Picture);
         let (config, availability) = (self.config, self.availability);
         self.compound(ui, edits);
+        outside::show(ui, config, &part, availability, edits);
+        outside::offer_picture(ui, config, &part, availability, edits);
         let document = self.context.document;
         graphic::colors(ui, config, &part, document, availability, edits);
         follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);

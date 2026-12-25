@@ -1996,6 +1996,8 @@ mod lut_tests;
 #[cfg(test)]
 mod matte_tests;
 #[cfg(test)]
+mod outside_tests;
+#[cfg(test)]
 mod own_lut_tests;
 #[cfg(test)]
 mod picking_tests;

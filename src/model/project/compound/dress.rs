@@ -5,7 +5,8 @@
 use super::{Clip, Compounds, Project, SequenceId};
 use crate::model::{
     ids::{CompoundId, IdAllocator},
-    outside::OutsideValue,
+    outside::{OutsideValue, OutsideWhat},
+    time::Time,
 };
 use property::Id;
 
@@ -50,6 +51,14 @@ impl Project {
         })
     }
 
+    /// Собственное содержимое копии графики в момент `at` монтажа, где она лежит. `None` — оно такое же,
+    /// как у всех.
+    pub fn content_of(&self, clip: &Clip, at: Time) -> Option<Self> {
+        clip.dressing()?;
+        let changes = clip.outside()?.changes_at(clip.local_time(at));
+        Some(self.stage_of(clip.compound()?)?.dressed(&changes))
+    }
+
     /// Ставит значения одной копии на открытое содержимое графики.
     pub(super) fn dress(&mut self, compound: CompoundId, changes: &[(Id, OutsideValue)]) {
         let list = self
@@ -61,6 +70,11 @@ impl Project {
                 continue;
             };
             for socket in &knob.sockets {
+                // Картинке нужен файл: его размер и длина.
+                if let (OutsideWhat::Picture, OutsideValue::Picture(media)) = (socket.what, value) {
+                    self.swap_picture(socket.clip, *media);
+                    continue;
+                }
                 let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
                 if let Some(clip) = clips.find(|clip| clip.id == socket.clip) {
                     clip.wear(socket.what, value);
@@ -86,6 +100,13 @@ impl Clip {
         } else {
             Some(Dressing::Still)
         }
+    }
+
+    /// Поменяла ли копия внутри хоть одну картинку.
+    pub fn has_own_pictures(&self) -> bool {
+        let changes = self.outside().map(|outside| outside.changes_at(Time::ZERO));
+        let mut changes = changes.into_iter().flatten();
+        changes.any(|(_, value)| matches!(value, OutsideValue::Picture(_)))
     }
 }
 

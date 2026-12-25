@@ -150,11 +150,7 @@ impl<'a> Scene<'a> {
         measure: Measure,
     ) -> Vec<MaskVector> {
         // Копия со своим текстом другой ширины, поэтому меряют её собственное содержимое.
-        let changes = clip.outside().filter(|_| clip.dressing().is_some());
-        let own = changes.and_then(|outside| {
-            let changes = outside.changes_at(clip.local_time(at));
-            Some(self.document.stage_of(compound)?.dressed(&changes))
-        });
+        let own = self.document.content_of(clip, at);
         let inside = match &own {
             Some(own) => Scene::open(own),
             None => {

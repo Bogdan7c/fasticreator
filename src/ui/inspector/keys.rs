@@ -2,7 +2,8 @@
 //! бокам ведут курсор к соседним ключам, правая кнопка открывает плавность.
 
 use super::lead::{self, ChainPlace};
-use super::rows::{Edits, explain};
+use super::outside;
+use super::rows::Edits;
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
@@ -45,7 +46,9 @@ pub(super) fn keyframe_controls(
     let is_place = parameter == KeyframeParameter::Position;
     if let Some(knob) = parameter.knob().filter(|_| !is_place) {
         let left = ui.max_rect().left();
-        explain(ui, knob, Pos2::new(left, slot.center().y));
+        let label = Pos2::new(left, slot.center().y);
+        let named = (parameter, knob);
+        outside::explain_knob(ui, config, selection, named, label, &mut edits.ready);
     }
     // У нескольких клипов разные шкалы времени, поэтому общего ключа у них нет.
     let Some(clip) = selection.single_clip() else {

@@ -109,7 +109,12 @@ impl Project {
     pub fn clips_using_media(&self, media: MediaId) -> Vec<ClipId> {
         // Источник держат и клипы внутри составных клипов, открыты они или нет.
         self.clips_everywhere()
-            .filter(|clip| clip.media_source() == Some(media))
+            .filter(|clip| {
+                // Копия графики держит и картинку, которую поставила у себя.
+                let outside = clip.outside().into_iter();
+                let mut pictures = outside.flat_map(|outside| outside.pictures().values());
+                clip.media_source() == Some(media) || pictures.any(|own| *own == media)
+            })
             .map(|clip| clip.id())
             .collect()
     }

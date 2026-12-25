@@ -4,6 +4,7 @@
 //! ведомой ручки вместо ромбика стоит цепочка, и щелчок по ней раскрывает настройку прямо под
 //! строкой. Пересчёт записан так, как о нём говорят: «пока та идёт от — до, эта идёт от — до».
 use super::ear_rows::EarRows;
+use super::outside;
 use super::rows::{
     Edits, Home, LABEL_WIDTH, NumberRowSpec, ROW_HEIGHT, TypedRange, combo_row, details_open,
     label_column, number_row,
@@ -206,6 +207,7 @@ pub(super) fn offers(
     let Some(clip) = selection.single_clip() else {
         return;
     };
+    outside::offer_row(menu, config, selection, parameter, ready);
     if !clip.takes_lead(parameter) {
         return;
     }
