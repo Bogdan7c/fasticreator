@@ -20,6 +20,7 @@ use crate::{
         motion::{Motion, MotionKind},
         project::{Clip, MotionEdit, OutsideEdit},
         shape::Shape,
+        time::Time,
     },
     state::effect_note::EffectSubject,
 };
@@ -226,7 +227,7 @@ impl<'a> KnobOwner<'a> {
             Self::Clip { instance, .. } => {
                 let mut effects = base.effects().instances().iter();
                 let same = effects.find(|known| known.id() == instance.id())?;
-                same.value_at(id, crate::model::time::Time::ZERO)
+                same.value_at(id, Time::ZERO)
             }
             Self::Pins { .. } => base.pins()?.constant(id),
             _ => None,

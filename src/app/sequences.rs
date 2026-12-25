@@ -121,7 +121,6 @@ impl EditorApp {
             .collect()
     }
 
-    /// Возвращается на уровень выше.
     /// Открывает другой вид открытой графики. Выделение и курсор остаются на месте.
     pub(super) fn wear_look(&mut self, look: Option<Id>) {
         if self.controller.wear_look(look).is_err() {
@@ -136,6 +135,7 @@ impl EditorApp {
         self.preview = None;
     }
 
+    /// Возвращается на уровень выше.
     pub(super) fn close_compound(&mut self) {
         if let Some(parent) = self.state.sequences.parent() {
             self.open_sequence(parent);

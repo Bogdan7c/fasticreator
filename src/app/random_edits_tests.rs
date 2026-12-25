@@ -968,7 +968,10 @@ fn play_run(seed: u64, montage: Montage) {
                 story.join("\n")
             );
         }
-        if let Some(problem) = damage(window.app().document(), montage) {
+        // Целым должен быть и показанный вид, и сам документ под ним.
+        let app = window.app();
+        let documents = [app.document(), app.controller.stored_document()];
+        if let Some(problem) = documents.iter().find_map(|it| damage(it, montage)) {
             panic!("прогон {seed}: {problem}\n{}", story.join("\n"));
         }
     }
@@ -977,7 +980,7 @@ fn play_run(seed: u64, montage: Montage) {
     // Файл хранит ровно то, что на экране.
     let folder = TempDir::new("random-edits");
     let path = folder.file("random.fcut");
-    let finished = window.app().document().clone();
+    let finished = window.app().controller.stored_document().clone();
     save_document(&finished, &path, &AtomicProjectWriter).unwrap();
     let loaded = load_document(&path).unwrap_or_else(|error| {
         panic!("прогон {seed}: проект не открылся: {error:?}\n{story}");
@@ -1020,7 +1023,8 @@ fn play_run(seed: u64, montage: Montage) {
     }
     // Последним шагом могли просто войти в другой монтаж: в истории этого нет.
     let shown = finished.open_sequence();
-    let redone = window.app().document().opened_at(shown).unwrap();
+    let redone = window.app().controller.stored_document();
+    let redone = redone.opened_at(shown).unwrap();
     assert!(redone == finished, "прогон {seed}: повтор\n{story}");
 }
 

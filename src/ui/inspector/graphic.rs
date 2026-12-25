@@ -12,7 +12,10 @@ use super::{
 use crate::{
     config::AppConfig,
     editor::{CompoundEdit, EditorCommand},
-    model::project::{Clip, Project, Swatch},
+    model::{
+        project::{Clip, Project, Swatch},
+        time::Time,
+    },
     ui::editor_request::EditorActionRequest,
     widgets::{
         chrome::toggle_switch_with,
@@ -47,12 +50,14 @@ fn about(swatch: &Swatch) -> String {
 }
 
 /// Ручки цветов графики `clip`. `None` — это не графика или красить в ней нечего.
-fn swatches(document: &Project, clip: &Clip) -> Option<Vec<Knob>> {
+///
+/// `at` — момент на экране: вид бывает по ключам, и цвета у каждого свои.
+fn swatches(document: &Project, clip: &Clip, at: Time) -> Option<Vec<Knob>> {
     let compound = clip.compound()?;
     if !document.is_graphic(compound) {
         return None;
     }
-    let palette = document.palette(compound, clip.look());
+    let palette = document.palette(compound, clip.look_at(at));
     let knobs = palette.iter().enumerate().filter_map(|(index, swatch)| {
         let knob = swatch.shade.knob(&name_of(index), &about(swatch))?;
         Some(if index < SHOWN_COLORS {
@@ -76,7 +81,7 @@ pub(super) fn colors(
     let Some(clip) = selection.single_clip() else {
         return;
     };
-    let Some(knobs) = swatches(document, clip) else {
+    let Some(knobs) = swatches(document, clip, selection.playhead()) else {
         return;
     };
     let is_painted = clip.repaint().is_some_and(|repaint| !repaint.is_empty());

@@ -12,6 +12,7 @@ use crate::model::clip_style::{ClipStyle, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, MediaId};
 use crate::model::keyframe::{Bend, StyleParameter};
+use crate::model::mask::MaskVector;
 use crate::model::media::MediaKind;
 use crate::model::motion_blur::MotionBlur;
 use crate::model::project::{
@@ -465,11 +466,11 @@ impl<'project> InspectorSelection<'project> {
 
     /// Возвращает клипы на места, где они появились.
     /// Место, куда клип возвращает сброс: своё обычное, а в виде графики — то, что в первом виде.
-    pub(crate) fn home_of(&self, clip: &Clip) -> crate::model::mask::MaskVector {
+    pub(crate) fn home_of(&self, clip: &Clip) -> MaskVector {
         let base = self.document().clip_beneath(clip.id());
         base.map_or_else(
             || clip.home_place(),
-            |base| crate::model::mask::MaskVector::new(base.style().pos_x, base.style().pos_y),
+            |base| MaskVector::new(base.style().pos_x, base.style().pos_y),
         )
     }
 
