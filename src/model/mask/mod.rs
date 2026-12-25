@@ -27,7 +27,6 @@ pub use parameter::{MaskParameter, MaskValues, WHOLE_CIRCLE};
 pub use plane::MaskPlane;
 pub use stack::MaskStack;
 
-use crate::model::keyframe::settled;
 use anchor::AnchorChange;
 
 use crate::model::{
@@ -405,6 +404,10 @@ impl Mask {
         &self.keyframes
     }
 
+    pub(crate) const fn keyframes_mut(&mut self) -> &mut MaskKeyframes {
+        &mut self.keyframes
+    }
+
     pub fn poses(&self) -> &[Contour] {
         &self.poses
     }
@@ -421,8 +424,8 @@ impl Mask {
             return None;
         }
         let own = self.values.get(parameter);
-        let track = self.keyframes.track(parameter);
-        Some(settled(parameter.described().knob(), &own, track, at))
+        let knob = parameter.described().knob();
+        Some(self.keyframes.settle(parameter, knob, &own, at))
     }
 
     /// Форма контура в момент `at` от начала клипа.
@@ -446,7 +449,7 @@ impl Mask {
 
     pub fn look_at(&self, at: Time) -> MaskLook {
         let mut values = self.values;
-        for (parameter, _) in self.keyframes.iter() {
+        for parameter in self.keyframes.moving() {
             if let Some(value) = self.value_at(parameter, at) {
                 values = values.with(parameter, value);
             }

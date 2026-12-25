@@ -163,6 +163,9 @@ impl Project {
             if target.duration() < sample.duration() {
                 target.keep_animation(Time::ZERO, target.duration());
             }
+            // Ручка, которую у образца вела его же ручка, пойдёт за своей.
+            let itself = target.clone();
+            target.move_leads(&[(sample.clone(), itself)]);
             outcome = EditOutcome::Changed;
         }
         Ok(outcome)
@@ -263,6 +266,9 @@ impl Project {
         }
         self.revive_transitions(transitions);
         self.paste_transitions(fragment, &pasted);
+        let copies = fragment.clips.iter().map(|copied| copied.clip.clone());
+        let copies: Vec<_> = copies.zip(pasted.iter().copied()).collect();
+        self.move_leads_to_copies(&copies);
         Ok(pasted)
     }
 

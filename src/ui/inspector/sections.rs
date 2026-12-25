@@ -36,6 +36,7 @@ use crate::widgets::icons::IconKind;
 
 use super::enhance;
 use super::keys::keyframe_controls;
+use super::lead;
 use super::rows::{
     Edits, Home, NumberRowSpec, TypedRange, label_column, number_row, section_header,
 };
@@ -562,7 +563,8 @@ pub(super) fn show_clip_number(
     edits: &mut Edits,
 ) {
     let shown = selection.style_value(|style| parameter.read(style));
-    let row = number_row(ui, config, spec, shown, availability, &mut edits.drag);
+    let free = lead::availability(selection, parameter.into(), availability);
+    let row = number_row(ui, config, spec, shown, free, &mut edits.drag);
     if let Some(value) = row.value {
         push_style_command(selection, edits, |style| parameter.write(style, value));
     }

@@ -2,7 +2,6 @@
 use super::{KeyframeError, Repeat, curve::Easing};
 use crate::model::time::Time;
 use property::{Knob, KnobKind, KnobValue};
-use std::collections::BTreeMap;
 
 /// Значение, которое бывает у ключа: число или то, что хранит ручка эффекта.
 pub trait KeyValue: Clone + PartialEq {
@@ -29,6 +28,12 @@ pub trait KeyValue: Clone + PartialEq {
 
     /// Ближайшее значение, которое принимает `knob`. `None` — оно другого вида или не число.
     fn within(&self, knob: &Knob) -> Option<Self>;
+
+    /// То же значение, каким его хранит любая ручка: на этом языке говорят связи между ручками.
+    fn as_knob(&self) -> KnobValue;
+
+    /// Обратно. `None` — значение другого вида.
+    fn from_knob(value: &KnobValue) -> Option<Self>;
 }
 
 impl KeyValue for f32 {
@@ -46,6 +51,14 @@ impl KeyValue for f32 {
             _ => None,
         }
     }
+
+    fn as_knob(&self) -> KnobValue {
+        KnobValue::Number(*self)
+    }
+
+    fn from_knob(value: &KnobValue) -> Option<Self> {
+        value.number()
+    }
 }
 
 impl KeyValue for KnobValue {
@@ -59,6 +72,14 @@ impl KeyValue for KnobValue {
 
     fn within(&self, knob: &Knob) -> Option<Self> {
         knob.accepted(self)
+    }
+
+    fn as_knob(&self) -> KnobValue {
+        self.clone()
+    }
+
+    fn from_knob(value: &KnobValue) -> Option<Self> {
+        Some(value.clone())
     }
 }
 
@@ -438,119 +459,6 @@ fn minus(later: Time, earlier: Time) -> Time {
     Time::from_ticks(later.ticks().saturating_sub(earlier.ticks()))
 }
 
-/// Дорожки ключей нескольких ручек одного владельца: вида клипа или эффекта.
-/// Пустые дорожки не хранятся.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ParameterTracks<K: Ord, V = f32>(BTreeMap<K, KeyframeTrack<V>>);
-
-impl<K: Ord, V> Default for ParameterTracks<K, V> {
-    fn default() -> Self {
-        Self(BTreeMap::new())
-    }
-}
-
-impl<K: Ord + Copy, V: KeyValue> ParameterTracks<K, V> {
-    pub fn from_tracks(tracks: impl IntoIterator<Item = (K, KeyframeTrack<V>)>) -> Self {
-        Self(
-            tracks
-                .into_iter()
-                .filter(|(_, track)| track.is_animated())
-                .collect(),
-        )
-    }
-
-    /// `None` — ручка не анимирована.
-    pub fn track(&self, parameter: K) -> Option<&KeyframeTrack<V>> {
-        self.0.get(&parameter)
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (K, &KeyframeTrack<V>)> {
-        self.0.iter().map(|(parameter, track)| (*parameter, track))
-    }
-
-    pub fn is_animated(&self) -> bool {
-        !self.0.is_empty()
-    }
-
-    /// Забывает дорожки всех ручек, кроме названных.
-    pub(crate) fn retain(&mut self, keep: impl Fn(K) -> bool) {
-        self.0.retain(|parameter, _| keep(*parameter));
-    }
-
-    pub(crate) fn upsert(&mut self, parameter: K, at: Time, value: V) -> Result<(), KeyframeError> {
-        let mut track = self.0.get(&parameter).cloned().unwrap_or_default();
-        track.upsert(at, value)?;
-        self.0.insert(parameter, track);
-        Ok(())
-    }
-
-    /// Ставит ручке готовую дорожку вместо прежней. Пустая снимает анимацию.
-    pub(crate) fn replace(&mut self, parameter: K, track: KeyframeTrack<V>) {
-        if track.is_animated() {
-            self.0.insert(parameter, track);
-        } else {
-            self.0.remove(&parameter);
-        }
-    }
-
-    /// Правка уже анимированной ручки. Опустевшая дорожка исчезает.
-    pub(crate) fn change(
-        &mut self,
-        parameter: K,
-        change: impl FnOnce(&mut KeyframeTrack<V>) -> Result<(), KeyframeError>,
-    ) -> Result<(), KeyframeError> {
-        let track = self
-            .0
-            .get_mut(&parameter)
-            .ok_or(KeyframeError::KeyNotFound)?;
-        change(track)?;
-        if !track.is_animated() {
-            self.0.remove(&parameter);
-        }
-        Ok(())
-    }
-
-    /// Каждый ключ принадлежит отрезку владельца.
-    pub(crate) fn validate_duration(&self, duration: Time) -> Result<(), KeyframeError> {
-        let mut tracks = self.0.values();
-        tracks.try_for_each(|track| track.validate_duration(duration))
-    }
-
-    /// Набор для отрезка `[start, end]` с нулём в `start`.
-    pub(crate) fn window(&self, start: Time, end: Time) -> Self {
-        Self(
-            self.0
-                .iter()
-                .map(|(parameter, track)| (*parameter, track.window(start, end)))
-                .collect(),
-        )
-    }
-
-    pub(crate) fn retime(&mut self, moved: &Retime<'_>) {
-        for track in self.0.values_mut() {
-            track.retime(moved);
-        }
-    }
-
-    pub(crate) fn shift_right(&mut self, amount: Time) {
-        for track in self.0.values_mut() {
-            track.shift_right(amount);
-        }
-    }
-}
-
-impl<K: Ord + Copy> ParameterTracks<K> {
-    /// Заменяет значения ключей их порядковыми номерами. Нужно ручке, у которой число — номер
-    /// того, что хранится отдельно; ход между соседними ключами остаётся прежним.
-    pub(crate) fn renumber(&mut self, parameter: K) {
-        if let Some(track) = self.0.get_mut(&parameter) {
-            for (index, key) in track.keys.iter_mut().enumerate() {
-                key.value = index as f32;
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,42 +589,6 @@ mod tests {
         assert_eq!(
             track.shift_keys(&[secs(9.0)], TimeShift::between(secs(9.0), secs(3.0))),
             Err(KeyframeError::KeyNotFound)
-        );
-    }
-
-    #[test]
-    fn last_key_of_a_parameter_takes_its_track_away() {
-        let mut tracks = ParameterTracks::default();
-        tracks.upsert("a", Time::ZERO, 1.0).unwrap();
-        assert!(tracks.is_animated());
-        let refused = tracks.change("b", |track| track.remove(Time::ZERO).map(drop));
-        assert_eq!(refused, Err(KeyframeError::KeyNotFound));
-        tracks
-            .change("a", |track| track.remove(Time::ZERO).map(drop))
-            .unwrap();
-        assert!(!tracks.is_animated());
-        assert!(tracks.upsert("a", secs(-1.0), 1.0).is_err());
-        assert!(!tracks.is_animated(), "отказ не оставляет пустой дорожки");
-    }
-
-    #[test]
-    fn retimed_keys_stand_where_they_were_told_to() {
-        let mut keys = ParameterTracks::from_tracks([(
-            "a",
-            track(&[
-                (0.0, 0.0, EasingPreset::SmoothBoth),
-                (2.0, 50.0, EasingPreset::Linear),
-                (4.0, 100.0, EasingPreset::Linear),
-            ]),
-        )]);
-        keys.retime(&Retime::all(&|at| Time::from_ticks(at.ticks() / 4)));
-        let track = keys.track("a").unwrap();
-        let times: Vec<_> = track.keys().iter().map(|key| key.at).collect();
-        assert_eq!(times, [Time::ZERO, secs(0.5), secs(1.0)]);
-        assert!(keys.validate_duration(secs(1.0)).is_ok());
-        assert_eq!(
-            keys.validate_duration(secs(0.9)),
-            Err(KeyframeError::OutsideClip)
         );
     }
 }

@@ -5,7 +5,6 @@ use crate::{
     model::{
         ear::{Ear, PitchBorders, PitchRange},
         keyframe::{Easing, EasingPreset, Spring},
-        knobs::Number,
         motion::{
             Cycle, Edges, Motion, MotionKind, MotionParameter, MoveOrder, MovePreset, Movement,
             Subject, TextUnit, TravelPreset,
@@ -16,7 +15,7 @@ use crate::{
         effect_presets::PresetMenu,
         knob_owner::KnobOwner,
         knobs::{self, KnobPanel},
-        rows::{Home, NumberRowSpec, combo_row, explain, label_column, number_row},
+        rows::{Home, NumberRowSpec, combo_row, details_open, explain, label_column, number_row},
         sections::SWITCH_INSET,
         selection_view::PropertyValue,
     },
@@ -107,7 +106,7 @@ impl Panel<'_, '_, '_, '_> {
         if self.subject == Subject::Letters {
             self.unit(ui, movement.unit);
         }
-        if !details_open(ui, self.rows) {
+        if !details_open(ui, "animate", self.rows.config) {
             return;
         }
         if self.subject == Subject::Letters && movement.unit != TextUnit::Whole {
@@ -202,18 +201,7 @@ impl Panel<'_, '_, '_, '_> {
             return;
         };
         let home = self.usual.as_ref().and_then(|kind| parameter.read(kind));
-        let write = |kind: &mut MotionKind, value| parameter.write(kind, value);
-        self.described_number(ui, parameter.described(), (value, home), write);
-    }
-
-    /// Строка любой числовой ручки: значение сейчас и то, к которому возвращает сброс.
-    pub(super) fn described_number(
-        &mut self,
-        ui: &mut Ui,
-        described: &'static Number,
-        (value, home): (f32, Option<f32>),
-        write: impl Fn(&mut MotionKind, f32),
-    ) {
+        let described = parameter.described();
         let spec = NumberRowSpec::of(described, home.map_or(Home::Absent, Home::At));
         let shown = PropertyValue::Single(value);
         let top = ui.cursor().min;
@@ -226,7 +214,8 @@ impl Panel<'_, '_, '_, '_> {
             Pos2::new(top.x, row.key_slot.center().y),
         );
         if let Some(value) = row.value {
-            self.rows.change(self.index, |kind| write(kind, value));
+            self.rows
+                .change(self.index, |kind| parameter.write(kind, value));
         }
     }
 
@@ -293,18 +282,4 @@ impl Panel<'_, '_, '_, '_> {
         });
         chosen
     }
-}
-
-pub(super) fn details_open(ui: &mut Ui, rows: &MotionRows<'_, '_>) -> bool {
-    let id = egui::Id::new("animate-details");
-    let mut open = ui.data(|kept| kept.get_temp(id)).unwrap_or(false);
-    ui.horizontal(|row| {
-        label_column(row, "Details", rows.config);
-        let label = if open { "Hide" } else { "Show" };
-        if row.link(label).clicked() {
-            open = !open;
-        }
-    });
-    ui.data_mut(|kept| kept.insert_temp(id, open));
-    open
 }

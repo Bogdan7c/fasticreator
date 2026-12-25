@@ -1,0 +1,883 @@
+//! Связи между ручками: проект находит ведущую ручку, следит, чтобы никто не вёл сам себя, и не
+//! оставляет связь без источника.
+//!
+//! Ведущую ищут в том же монтаже: у чужого монтажа свои часы. Если её удалили или связанный клип
+//! унесли в другой монтаж, движение становится обычными ключами — картинка от этого не меняется.
+use super::{Clip, ClipOpError, EditOutcome, Project, SequenceId};
+use crate::model::{
+    ids::{ClipId, MaskId},
+    keyframe::{
+        KeyframeError, KeyframeParameter, ParameterTracks, StyleParameter, TimeShift, recorded,
+    },
+    lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay},
+    mask::{MaskParameter, MaskVector},
+    motion::{ClipMotions, Subject},
+    text::TextParameter,
+    time::Time,
+};
+use property::{Interpolation, Knob, KnobKind, KnobValue, Links};
+
+/// Разница, которой не видно, в долях хода ползунка.
+const INVISIBLE_SHARE: f32 = 0.001;
+/// То же для места, в пикселях проекта.
+const INVISIBLE_PIXELS: f32 = 0.25;
+/// Какую часть пути до дальнего края ползунка проходит ручка, которую только что связали: движение
+/// видно, а кадр не разваливается. Числа стоят тут же в строке, поэтому настройки у доли нет.
+const USUAL_REACH: f32 = 0.5;
+/// В скольких местах клипа смотрят, куда доходит ведущая.
+const COURSE_LOOKS: i64 = 600;
+
+/// Ведущая ручка, найденная для одной связи.
+#[derive(Debug)]
+pub struct TiedKnob {
+    /// Начало клипа, чью ручку ведут.
+    start: Time,
+    /// Клипы с ведущей ручкой по порядку времени. Оставлено только то, что нужно её значению.
+    pieces: Vec<(Clip, KeyframeParameter)>,
+}
+
+/// Связи внутри клипов при обычном сравнении не раскрываются, а здесь важны и они: ведущую могла
+/// сдвинуть её собственная ведущая.
+impl PartialEq for TiedKnob {
+    fn eq(&self, other: &Self) -> bool {
+        self.start == other.start
+            && self.pieces.len() == other.pieces.len()
+            && self
+                .pieces
+                .iter()
+                .zip(&other.pieces)
+                .all(|(one, another)| one == another && one.0.is_led_like(&another.0))
+    }
+}
+
+impl TiedKnob {
+    /// Значение ведущей в момент `local` от начала ведомого клипа. До своего клипа она стоит на его
+    /// первом значении, после — на последнем.
+    pub fn value_at(&self, local: Time) -> Option<KnobValue> {
+        let at = Time::from_ticks(self.start.ticks().saturating_add(local.ticks()));
+        let started = |piece: &&(Clip, KeyframeParameter)| piece.0.start() <= at;
+        let current = self.pieces.iter().rev().find(started);
+        let (clip, knob) = current.or(self.pieces.first())?;
+        clip.parameter_at(*knob, at)
+    }
+
+    /// Откуда ведущая начинала.
+    pub fn origin(&self) -> Option<KnobValue> {
+        let (clip, knob) = self.pieces.first()?;
+        clip.parameter_at(*knob, clip.start())
+    }
+}
+
+/// Одно и то же действие с набором ручек, к которому относится `$parameter`.
+macro_rules! with_knobs {
+    ($clip:expr, $parameter:expr, ($knobs:ident, $key:ident) => $action:expr) => {
+        match $parameter {
+            KeyframeParameter::Style($key) => Some(&$clip.keyframes).map(|$knobs| $action),
+            KeyframeParameter::Effect { effect, key: $key } => $clip
+                .effects
+                .instance(effect)
+                .map(|it| it.keyframes())
+                .map(|$knobs| $action),
+            KeyframeParameter::Mask {
+                mask,
+                parameter: $key,
+            } => $clip
+                .mask(mask)
+                .map(|it| it.keyframes())
+                .map(|$knobs| $action),
+            KeyframeParameter::Text($key) => $clip
+                .text_presentation()
+                .map(|it| it.keyframes())
+                .map(|$knobs| $action),
+            KeyframeParameter::Position => None,
+        }
+    };
+}
+
+fn put<K: Ord + Copy, V: crate::model::keyframe::KeyValue>(
+    knobs: Option<&mut ParameterTracks<K, V>>,
+    key: K,
+    lead: Option<Lead>,
+) -> Result<(), KeyframeError> {
+    let knobs = knobs.ok_or(KeyframeError::ParameterNotAnimated)?;
+    knobs.set_lead(key, lead);
+    Ok(())
+}
+
+impl Clip {
+    /// Кто ведёт ручку. `None` — никто.
+    pub fn lead(&self, parameter: KeyframeParameter) -> Option<&Lead> {
+        if parameter == KeyframeParameter::Position {
+            return self.keyframes.place_lead();
+        }
+        with_knobs!(self, parameter, (knobs, key) => knobs.lead(key)).flatten()
+    }
+
+    /// Все связи клипа.
+    pub fn leads(&self) -> impl Iterator<Item = (KeyframeParameter, &Lead)> {
+        let place = self.keyframes.place_lead().into_iter();
+        let place = place.map(|lead| (KeyframeParameter::Position, lead));
+        let style = self.keyframes.leads();
+        let style = style.map(|(key, lead)| (KeyframeParameter::Style(key), lead));
+        let effects = self.effects.instances().iter().flat_map(|instance| {
+            let effect = instance.id();
+            let leads = instance.keyframes().leads();
+            leads.map(move |(key, lead)| (KeyframeParameter::Effect { effect, key }, lead))
+        });
+        let masks = self.all_masks().flat_map(|(_, mask)| {
+            let id = mask.id();
+            let leads = mask.keyframes().leads();
+            leads.map(move |(parameter, lead)| {
+                (
+                    KeyframeParameter::Mask {
+                        mask: id,
+                        parameter,
+                    },
+                    lead,
+                )
+            })
+        });
+        let text = self.text_presentation().into_iter();
+        let text = text.flat_map(|text| text.keyframes().leads());
+        let text = text.map(|(key, lead)| (KeyframeParameter::Text(key), lead));
+        place.chain(style).chain(effects).chain(masks).chain(text)
+    }
+
+    pub(super) fn lead_mut(&mut self, parameter: KeyframeParameter) -> Option<&mut Lead> {
+        match parameter {
+            KeyframeParameter::Position => self.keyframes.place_lead_mut().as_mut(),
+            KeyframeParameter::Style(key) => self.keyframes.numbers_mut().lead_mut(key),
+            KeyframeParameter::Effect { effect, key } => {
+                let instance = self.effects.instance_mut(effect)?;
+                instance.keyframes_mut().lead_mut(key)
+            }
+            KeyframeParameter::Mask { mask, parameter } => {
+                self.mask_mut(mask)?.keyframes_mut().lead_mut(parameter)
+            }
+            KeyframeParameter::Text(key) => {
+                let text = self.text_presentation.as_deref_mut()?;
+                text.keyframes_mut().lead_mut(key)
+            }
+        }
+    }
+
+    fn set_lead(
+        &mut self,
+        parameter: KeyframeParameter,
+        lead: Option<Lead>,
+    ) -> Result<(), KeyframeError> {
+        match parameter {
+            KeyframeParameter::Position => {
+                *self.keyframes.place_lead_mut() = lead;
+                Ok(())
+            }
+            KeyframeParameter::Style(key) => put(Some(self.keyframes.numbers_mut()), key, lead),
+            KeyframeParameter::Effect { effect, key } => {
+                let instance = self.effects.instance_mut(effect);
+                put(instance.map(|it| it.keyframes_mut()), key, lead)
+            }
+            KeyframeParameter::Mask { mask, parameter } => {
+                let mask = self.mask_mut(mask);
+                put(mask.map(|it| it.keyframes_mut()), parameter, lead)
+            }
+            KeyframeParameter::Text(key) => {
+                let text = self.text_presentation.as_deref_mut();
+                put(text.map(|it| it.keyframes_mut()), key, lead)
+            }
+        }
+    }
+
+    /// Ведут ли связи обоих клипов одинаково. Сами просьбы уже сравнили вместе с ручками.
+    pub fn is_led_like(&self, other: &Self) -> bool {
+        let mut others = other.leads();
+        let same = self.leads().all(|(parameter, lead)| {
+            others
+                .next()
+                .is_some_and(|(known, another)| known == parameter && lead.leads_like(another))
+        });
+        same && others.next().is_none()
+    }
+
+    /// Описание ручки: своё у клипа, маски и титра или у эффекта.
+    pub fn knob_of(&self, parameter: KeyframeParameter) -> Option<&Knob> {
+        match parameter {
+            KeyframeParameter::Effect { effect, key } => self.effects.instance(effect)?.knob(key),
+            _ => parameter.knob(),
+        }
+    }
+
+    /// Есть ли у клипа эта ручка и может ли она вести или быть ведомой.
+    pub fn takes_lead(&self, parameter: KeyframeParameter) -> bool {
+        let knob = self.knob_of(parameter);
+        parameter.can_be_led()
+            && self.has_knob(parameter)
+            && knob.is_some_and(|knob| knob.interpolation() != Interpolation::Never)
+    }
+
+    /// Показывает ли клип эту ручку человеку. Вид хранит каждый клип, но у звука нет размера, у
+    /// титра — обрезки, а у слоя эффектов — ничего, кроме силы.
+    fn has_knob(&self, parameter: KeyframeParameter) -> bool {
+        use StyleParameter as Style;
+        // Место — одна ручка или две, но не всё сразу.
+        let is_apart = self.style.separate_axes;
+        match parameter {
+            KeyframeParameter::Position => {
+                let subject = self.motion_subject();
+                !is_apart && subject.is_some_and(|subject| subject != Subject::Layer)
+            }
+            KeyframeParameter::Style(knob) => match self.motion_subject() {
+                None => false,
+                Some(Subject::Layer) => knob == Style::Opacity,
+                Some(subject) => match knob {
+                    Style::PositionX | Style::PositionY => is_apart,
+                    Style::ScaleY => !self.style.uniform_scale,
+                    Style::CropLeft | Style::CropRight | Style::CropTop | Style::CropBottom => {
+                        subject == Subject::Picture
+                    }
+                    _ => true,
+                },
+            },
+            KeyframeParameter::Mask { mask, parameter } => self
+                .all_masks()
+                .any(|(owner, own)| own.id() == mask && parameter.works_for(owner)),
+            KeyframeParameter::Effect { .. } | KeyframeParameter::Text(_) => {
+                self.parameter_at(parameter, self.start()).is_some()
+            }
+        }
+    }
+
+    /// Двигают ли ручку ключи или другая ручка.
+    pub fn moves(&self, parameter: KeyframeParameter) -> bool {
+        self.keyframe_track(parameter).is_some() || self.lead(parameter).is_some()
+    }
+
+    /// Каким должно стать своё значение ручки, чтобы в момент монтажа `at` было видно `shown`.
+    /// `None` — ручку целиком решает ведущая, и крутить её незачем.
+    pub fn own_for_shown(
+        &self,
+        parameter: KeyframeParameter,
+        shown: KnobValue,
+        at: Time,
+    ) -> Option<KnobValue> {
+        match self.lead(parameter) {
+            Some(lead) => lead.own_for(&shown, self.local_time(at)),
+            None => Some(shown),
+        }
+    }
+
+    /// Клип, в котором осталось только нужное значению `parameter`: в копии для ведомого лишние связи
+    /// тянули бы за собой чужие клипы, а те — следующие.
+    fn only(&self, parameter: KeyframeParameter) -> Self {
+        let mut copy = self.clone();
+        copy.motions = ClipMotions::default();
+        let kept = nodes(self, parameter);
+        let others: Vec<_> = self
+            .leads()
+            .map(|(known, _)| known)
+            .filter(|known| !nodes(self, *known).iter().any(|node| kept.contains(node)))
+            .collect();
+        for other in others {
+            // Связь только что была на месте.
+            let _ = copy.set_lead(other, None);
+        }
+        copy
+    }
+
+    /// Та же ручка у другой половины разрезанного клипа: эффекты и маски там под новыми номерами,
+    /// но в том же порядке.
+    fn same_knob_in(
+        &self,
+        other: &Self,
+        parameter: KeyframeParameter,
+    ) -> Option<KeyframeParameter> {
+        Some(match parameter {
+            KeyframeParameter::Effect { effect, key } => {
+                let mut own = self.effects.instances().iter();
+                let place = own.position(|instance| instance.id() == effect)?;
+                let effect = other.effects.instances().get(place)?.id();
+                KeyframeParameter::Effect { effect, key }
+            }
+            KeyframeParameter::Mask { mask, parameter } => {
+                let place = self.all_masks().position(|(_, own)| own.id() == mask)?;
+                let mask: MaskId = other.all_masks().nth(place)?.1.id();
+                KeyframeParameter::Mask { mask, parameter }
+            }
+            same => same,
+        })
+    }
+
+    /// Переводит связи с оригиналов на копии: пары — оригинал и копия. Источники, которых не
+    /// копировали, остаются прежними.
+    pub(super) fn move_leads(&mut self, copies: &[(Self, Self)]) {
+        let moved = |piece: &KnobAddress| {
+            let mut copies = copies.iter();
+            let (own, copy) = copies.find(|(own, _)| own.id() == piece.clip)?;
+            Some(KnobAddress {
+                clip: copy.id(),
+                knob: own.same_knob_in(copy, piece.knob)?,
+            })
+        };
+        let led: Vec<_> = self.leads().map(|(parameter, _)| parameter).collect();
+        for parameter in led {
+            if let Some(Lead {
+                source: LeadSource::Knob { pieces, .. },
+                ..
+            }) = self.lead_mut(parameter)
+            {
+                for piece in pieces {
+                    *piece = moved(piece).unwrap_or(*piece);
+                }
+            }
+        }
+    }
+
+    /// Превращает то, что видно, в обычные ключи и снимает связь. `frame` — длина кадра.
+    pub(super) fn bake_lead(&mut self, parameter: KeyframeParameter, frame: Time) {
+        let Some(lead) = self.lead(parameter) else {
+            return;
+        };
+        if lead.ear().is_none() && lead.tied().is_none() {
+            // Ведущей никогда и не видели: она пропала из файла. Своё движение ручки не трогаем.
+            let _ = self.set_lead(parameter, None);
+            return;
+        }
+        let length = self.duration().ticks();
+        let count = length / frame.ticks().max(1);
+        let mut moments: Vec<Time> = (0..=count)
+            .map(|index| Time::from_ticks(index * frame.ticks()))
+            .collect();
+        if moments.last().is_some_and(|last| last.ticks() < length) {
+            moments.push(self.duration());
+        }
+        let start = self.start().ticks();
+        let shown =
+            |local: &Time| self.parameter_at(parameter, Time::from_ticks(start + local.ticks()));
+        let values: Option<Vec<KnobValue>> = moments.iter().map(shown).collect();
+        // Связь стояла на этой ручке: снимается она всегда, а значения есть у каждой.
+        let _ = self.set_lead(parameter, None);
+        if let Some(values) = values {
+            let tolerance = self.invisible(parameter);
+            self.put_recorded(parameter, &moments, &values, tolerance);
+        }
+    }
+
+    /// Разница, которой у этой ручки не видно.
+    pub(super) fn invisible(&self, parameter: KeyframeParameter) -> f32 {
+        match self.knob_of(parameter).map(Knob::kind) {
+            Some(KnobKind::Number(number)) => {
+                let slider = number.slider();
+                (slider.most - slider.least) * INVISIBLE_SHARE
+            }
+            _ if parameter == KeyframeParameter::Position => INVISIBLE_PIXELS,
+            _ => INVISIBLE_SHARE,
+        }
+    }
+
+    /// Заменяет всё движение ручки снятым. Стоячая ручка получает одно значение, а не ключ.
+    pub(super) fn put_recorded(
+        &mut self,
+        parameter: KeyframeParameter,
+        moments: &[Time],
+        values: &[KnobValue],
+        tolerance: f32,
+    ) {
+        let numbers = || {
+            values
+                .iter()
+                .filter_map(KnobValue::number)
+                .collect::<Vec<_>>()
+        };
+        let is_still = values.windows(2).all(|pair| pair[0] == pair[1]);
+        if let Some(first) = values.first() {
+            self.set_constant(parameter, first);
+        }
+        match parameter {
+            KeyframeParameter::Position => {
+                let places = values.iter().filter_map(|value| {
+                    let &[x, y] = value.vector()? else {
+                        return None;
+                    };
+                    Some(MaskVector::new(x, y))
+                });
+                let places: Vec<_> = places.collect();
+                let track = if is_still {
+                    Default::default()
+                } else {
+                    recorded::path_without_idle_ends(recorded::path_track(
+                        moments, &places, tolerance,
+                    ))
+                };
+                *self.keyframes.path_mut() = crate::model::keyframe::MotionPath::new(track);
+            }
+            KeyframeParameter::Effect { effect, key } => {
+                if let Some(instance) = self.effects.instance_mut(effect) {
+                    let track = if is_still {
+                        Default::default()
+                    } else {
+                        recorded::without_idle_ends(recorded::knob_track(
+                            moments, values, tolerance,
+                        ))
+                    };
+                    instance.keyframes_mut().replace(key, track);
+                }
+            }
+            KeyframeParameter::Style(_)
+            | KeyframeParameter::Mask { .. }
+            | KeyframeParameter::Text(_) => {
+                let track = if is_still {
+                    Default::default()
+                } else {
+                    recorded::without_idle_ends(recorded::number_track(
+                        moments,
+                        &numbers(),
+                        tolerance,
+                    ))
+                };
+                match parameter {
+                    KeyframeParameter::Style(key) => {
+                        self.keyframes.numbers_mut().replace(key, track);
+                    }
+                    KeyframeParameter::Mask { mask, parameter } => {
+                        if let Some(mask) = self.mask_mut(mask) {
+                            mask.keyframes_mut().replace(parameter, track);
+                        }
+                    }
+                    KeyframeParameter::Text(key) => {
+                        if let Some(text) = self.text_presentation.as_deref_mut() {
+                            text.keyframes_mut().replace(key, track);
+                        }
+                    }
+                    KeyframeParameter::Position | KeyframeParameter::Effect { .. } => {}
+                }
+            }
+        }
+    }
+}
+
+/// Узлы графа, из которых складывается ручка: место целиком — это обе оси, а высота с закрытыми
+/// пропорциями повторяет ширину. X от Y при этом зависеть может: это разные узлы.
+fn nodes(clip: &Clip, parameter: KeyframeParameter) -> Vec<KeyframeParameter> {
+    match parameter {
+        KeyframeParameter::Position => StyleParameter::PLACE.map(KeyframeParameter::Style).to_vec(),
+        KeyframeParameter::Style(StyleParameter::ScaleY) if clip.style.uniform_scale => {
+            vec![KeyframeParameter::Style(StyleParameter::Scale)]
+        }
+        other => vec![other],
+    }
+}
+
+type Node = (ClipId, KeyframeParameter);
+/// Ведомая ручка в своём монтаже.
+type Reader = (SequenceId, KnobAddress);
+
+impl Project {
+    /// Ставит ручке ведущую, меняет связь или снимает её (`None`).
+    pub fn lead_clip_knob(
+        &mut self,
+        clip: ClipId,
+        parameter: KeyframeParameter,
+        lead: Option<Lead>,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let known = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+        if let Some(lead) = &lead {
+            let refused = ClipOpError::Keyframe(KeyframeError::ParameterNotAnimated);
+            if !known.takes_lead(parameter) {
+                return Err(refused);
+            }
+            if let LeadSource::Knob { pieces, .. } = &lead.source {
+                let reader = KnobAddress {
+                    clip,
+                    knob: parameter,
+                };
+                if pieces.is_empty() || pieces.iter().any(|it| !self.can_lead(*it, reader)) {
+                    return Err(ClipOpError::LeadRejected);
+                }
+            }
+        }
+        self.edit_animation(clip, |clip| clip.set_lead(parameter, lead))
+    }
+
+    /// Превращает движение ведомой ручки в обычные ключи.
+    pub fn bake_clip_lead(
+        &mut self,
+        clip: ClipId,
+        parameter: KeyframeParameter,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let frame = self.settings().frame_rate().frame_duration();
+        self.edit_animation(clip, |clip| {
+            clip.lead(parameter).ok_or(KeyframeError::KeyNotFound)?;
+            clip.bake_lead(parameter, frame);
+            Ok(())
+        })
+    }
+
+    /// Может ли `source` вести `reader`: ручка есть, значения одного вида, и круга не выйдет.
+    pub fn can_lead(&self, source: KnobAddress, reader: KnobAddress) -> bool {
+        let found = self.clip(source.clip).zip(self.clip(reader.clip));
+        let Some((leading, led)) = found else {
+            return false;
+        };
+        let value_of = |clip: &Clip, knob| clip.parameter_at(knob, clip.start());
+        let same_kind = value_of(leading, source.knob)
+            .zip(value_of(led, reader.knob))
+            .is_some_and(|(one, another)| is_same_kind(&one, &another));
+        if !leading.takes_lead(source.knob) || !same_kind {
+            return false;
+        }
+        // Прежняя связь этой ручки уйдёт, поэтому в счёт не идёт.
+        let own: Vec<Node> = nodes_of(led, reader.knob);
+        let pairs = self.lead_pairs(self.open_sequence());
+        let (mut links, _) = Links::restored(pairs.filter(|(led, _)| !own.contains(led)));
+        let sources = nodes_of(leading, source.knob);
+        own.iter().all(|own| {
+            sources
+                .iter()
+                .all(|from| links.connect(*own, *from).is_ok())
+        })
+    }
+
+    /// Пары «ведомый узел, ведущий узел» одного монтажа.
+    fn lead_pairs(&self, sequence: SequenceId) -> impl Iterator<Item = (Node, Node)> {
+        let montage = self.montage(sequence).into_iter();
+        montage
+            .flat_map(move |montage| montage.clips())
+            .flat_map(move |clip| {
+                clip.leads().flat_map(move |(parameter, lead)| {
+                    let own = nodes_of(clip, parameter);
+                    let sources: Vec<Node> = lead
+                        .pieces()
+                        .iter()
+                        .filter_map(|piece| {
+                            let source = self.clip_in(sequence, piece.clip)?;
+                            Some(nodes_of(source, piece.knob))
+                        })
+                        .flatten()
+                        .collect();
+                    let pairs = own.into_iter().flat_map(move |own| {
+                        let sources = sources.clone();
+                        sources.into_iter().map(move |source| (own, source))
+                    });
+                    pairs.collect::<Vec<_>>()
+                })
+            })
+    }
+
+    /// Клип разрезали: у связей, которые вела его ручка, теперь два источника.
+    pub(super) fn share_leading(&mut self, left: ClipId, right: ClipId) {
+        let Some((first, second)) = self.clip(left).cloned().zip(self.clip(right).cloned()) else {
+            return;
+        };
+        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+            let led: Vec<_> = clip.leads().map(|(parameter, _)| parameter).collect();
+            for parameter in led {
+                let Some(Lead {
+                    source: LeadSource::Knob { pieces, .. },
+                    ..
+                }) = clip.lead_mut(parameter)
+                else {
+                    continue;
+                };
+                let cut = pieces.iter().filter(|piece| piece.clip == left);
+                let added = cut.filter_map(|piece| {
+                    let knob = first.same_knob_in(&second, piece.knob)?;
+                    Some(KnobAddress { clip: right, knob })
+                });
+                let added: Vec<_> = added.collect();
+                pieces.extend(added);
+            }
+        }
+    }
+
+    /// Копии клипов вставлены вместе: связи между ними переводятся с оригиналов на копии. `copies` —
+    /// оригинал, каким он был, и номер копии.
+    pub(super) fn move_leads_to_copies(&mut self, copies: &[(Clip, ClipId)]) {
+        let known = copies.iter();
+        let pairs: Vec<(Clip, Clip)> = known
+            .filter_map(|(own, copy)| Some((own.clone(), self.clip(*copy)?.clone())))
+            .collect();
+        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+            if copies.iter().any(|(_, copy)| *copy == clip.id()) {
+                clip.move_leads(&pairs);
+            }
+        }
+    }
+
+    /// Отдаёт каждой связи её ведущую. Вызывается после любой правки. Связь, которой некому вести,
+    /// становится ключами.
+    pub(super) fn tie_leads(&mut self) {
+        let sequences: Vec<SequenceId> = self.sequences().map(|(sequence, _)| sequence).collect();
+        for sequence in sequences {
+            let readers = self.led_knobs(sequence);
+            if readers.is_empty() {
+                continue;
+            }
+            let readers: Vec<Reader> = readers
+                .into_iter()
+                .filter(|reader| self.keep_living_pieces(*reader))
+                .collect();
+            for reader in self.leaders_first(sequence, readers) {
+                self.tie_lead(reader);
+            }
+        }
+    }
+
+    fn led_knobs(&self, sequence: SequenceId) -> Vec<Reader> {
+        let montage = self.montage(sequence).into_iter();
+        let clips = montage.flat_map(|montage| montage.clips());
+        let led = clips.flat_map(|clip| {
+            let by_knobs = clip.leads().filter(|(_, lead)| !lead.pieces().is_empty());
+            by_knobs.map(|(knob, _)| {
+                let clip = clip.id();
+                (sequence, KnobAddress { clip, knob })
+            })
+        });
+        led.collect()
+    }
+
+    /// Забывает исчезнувшие куски ведущей. `false` — не осталось ни одного, и движение запечено.
+    fn keep_living_pieces(&mut self, (sequence, reader): Reader) -> bool {
+        let lead = self
+            .clip_in(sequence, reader.clip)
+            .and_then(|clip| clip.lead(reader.knob));
+        let Some(lead) = lead else {
+            return false;
+        };
+        let is_alive = |piece: &&KnobAddress| {
+            self.clip_in(sequence, piece.clip)
+                .is_some_and(|clip| clip.parameter_at(piece.knob, clip.start()).is_some())
+        };
+        let known = lead.pieces().len();
+        let living: Vec<KnobAddress> = lead.pieces().iter().filter(is_alive).copied().collect();
+        if living.len() == known {
+            return true;
+        }
+        let is_led = !living.is_empty();
+        if !is_led {
+            self.release(sequence, reader);
+        } else if let Some(Lead {
+            source: LeadSource::Knob { pieces, .. },
+            ..
+        }) = self
+            .clip_in_mut(sequence, reader.clip)
+            .and_then(|clip| clip.lead_mut(reader.knob))
+        {
+            *pieces = living;
+        }
+        is_led
+    }
+
+    /// Снимает связь, оставляя движение ключами.
+    fn release(&mut self, sequence: SequenceId, reader: KnobAddress) {
+        let frame = self.settings().frame_rate().frame_duration();
+        if let Some(clip) = self.clip_in_mut(sequence, reader.clip) {
+            clip.bake_lead(reader.knob, frame);
+        }
+    }
+
+    /// Связи в таком порядке, что каждая ведущая уже нашла свою ведущую. Связь, которая замкнула бы
+    /// круг, снимается: так бывает, когда вид ведомого клипа вставили на его же ведущую.
+    fn leaders_first(&mut self, sequence: SequenceId, readers: Vec<Reader>) -> Vec<Reader> {
+        let mut links = Links::default();
+        let mut accepted = Vec::new();
+        for reader in readers {
+            let found = self.clip_in(sequence, reader.1.clip);
+            let Some((clip, lead)) = found.and_then(|clip| Some((clip, clip.lead(reader.1.knob)?)))
+            else {
+                continue;
+            };
+            let own = nodes_of(clip, reader.1.knob);
+            let sources: Vec<Node> = lead
+                .pieces()
+                .iter()
+                .filter_map(|piece| {
+                    let source = self.clip_in(sequence, piece.clip)?;
+                    Some(nodes_of(source, piece.knob))
+                })
+                .flatten()
+                .collect();
+            let is_straight = own.iter().all(|own| {
+                sources
+                    .iter()
+                    .all(|from| links.connect(*own, *from).is_ok())
+            });
+            if is_straight {
+                accepted.push((reader, own));
+            } else {
+                for node in &own {
+                    for source in &sources {
+                        links.disconnect(*node, *source);
+                    }
+                }
+                self.release(sequence, reader.1);
+            }
+        }
+        // Чем больше узлов зависит от ручки, тем раньше её очередь: ведущая зависима у всех, кого
+        // ведёт, и ещё у их ведомых.
+        accepted.sort_by_key(|(_, own)| {
+            let followers = own.iter().map(|node| links.affected_by(*node).len());
+            std::cmp::Reverse(followers.max().unwrap_or(0))
+        });
+        accepted.into_iter().map(|(reader, _)| reader).collect()
+    }
+
+    fn tie_lead(&mut self, (sequence, reader): Reader) {
+        let Some(clip) = self.clip_in(sequence, reader.clip) else {
+            return;
+        };
+        let Some(lead) = clip.lead(reader.knob) else {
+            return;
+        };
+        let pieces = lead.pieces().iter().filter_map(|piece| {
+            let source = self.clip_in(sequence, piece.clip)?;
+            Some((source.only(piece.knob), piece.knob))
+        });
+        let mut pieces: Vec<_> = pieces.collect();
+        pieces.sort_by_key(|(clip, _)| clip.start().ticks());
+        let tied = TiedKnob {
+            start: clip.start(),
+            pieces,
+        };
+        if lead.tied().is_some_and(|known| **known == tied) {
+            return;
+        }
+        let clip = self.clip_in_mut(sequence, reader.clip);
+        if let Some(lead) = clip.and_then(|clip| clip.lead_mut(reader.knob)) {
+            lead.tie(Some(tied));
+        }
+    }
+
+    /// Связь, с которой удобно начать: ручка ведёт ручку. Ход ведущей берётся с её ключей, а у этой —
+    /// весь её обычный ход.
+    pub fn usual_lead(&self, source: KnobAddress, reader: KnobAddress) -> Option<Lead> {
+        let (leading, led) = self.clip(source.clip).zip(self.clip(reader.clip))?;
+        let pieces = LeadSource::Knob {
+            pieces: vec![source],
+            delay: TimeShift::default(),
+        };
+        let value = led.parameter_at(reader.knob, led.start())?;
+        if source.knob == KeyframeParameter::Position {
+            // Клип едет рядом, а не прыгает на чужое место.
+            return Some(Lead::new(
+                pieces,
+                LeadWay::OnTop,
+                LeadScale::Place { share: 100.0 },
+            ));
+        }
+        if value.number().is_none() {
+            return Some(Lead::new(pieces, LeadWay::Instead, LeadScale::Copy));
+        }
+        let from = number_course(leading, source.knob)?;
+        let is_same = leading.parameter_unit(source.knob) == led.parameter_unit(reader.knob)
+            && source.knob.is_same_knob(reader.knob);
+        let to = if is_same {
+            from
+        } else {
+            // Пока ведущая в начале своего хода, всё выглядит как раньше.
+            let own = value.number()?;
+            let far = farther_end(led, reader.knob, own)?;
+            [own, own + (far - own) * USUAL_REACH]
+        };
+        Some(Lead::new(
+            pieces,
+            LeadWay::Instead,
+            LeadScale::Numbers { from, to },
+        ))
+    }
+}
+
+fn nodes_of(clip: &Clip, parameter: KeyframeParameter) -> Vec<Node> {
+    let nodes = nodes(clip, parameter).into_iter();
+    nodes.map(|node| (clip.id(), node)).collect()
+}
+
+/// Откуда и докуда ходит числовая ручка за время клипа. Стоячая — по ползунку: её ещё не двигали.
+fn number_course(clip: &Clip, parameter: KeyframeParameter) -> Option<[f32; 2]> {
+    let value_at = |at: Time| clip.parameter_at(parameter, at)?.number();
+    let first = value_at(clip.start())?;
+    if !clip.moves(parameter) {
+        return Some([first, farther_end(clip, parameter, first)?]);
+    }
+    let (start, length) = (clip.start().ticks(), clip.duration().ticks());
+    let looks = (0..=COURSE_LOOKS).map(|step| start + length / COURSE_LOOKS * step);
+    let keys = clip.keyframe_track(parameter).map(|track| track.keys());
+    let keys = keys.into_iter().flatten().map(|key| start + key.at.ticks());
+    let values = looks.chain(keys).map(Time::from_ticks).filter_map(value_at);
+    let (least, most) = values.fold((first, first), |(least, most), value| {
+        (least.min(value), most.max(value))
+    });
+    if least >= most {
+        return Some([first, farther_end(clip, parameter, first)?]);
+    }
+    // Ход начинается там, где ведущая стоит в начале клипа.
+    Some(if most - first < first - least {
+        [most, least]
+    } else {
+        [least, most]
+    })
+}
+
+/// Тот край ползунка, до которого от `value` дальше.
+fn farther_end(clip: &Clip, parameter: KeyframeParameter, value: f32) -> Option<f32> {
+    let KnobKind::Number(number) = clip.knob_of(parameter)?.kind() else {
+        return None;
+    };
+    let slider = number.slider();
+    let is_high = value - slider.least > slider.most - value;
+    Some(if is_high { slider.least } else { slider.most })
+}
+
+fn is_same_kind(one: &KnobValue, another: &KnobValue) -> bool {
+    std::mem::discriminant(one) == std::mem::discriminant(another)
+}
+
+impl KeyframeParameter {
+    /// Та же это ручка у другого клипа. Номера эффектов и масок у клипов разные всегда.
+    fn is_same_knob(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Effect { key: one, .. }, Self::Effect { key: another, .. }) => one == another,
+            (
+                Self::Mask { parameter: one, .. },
+                Self::Mask {
+                    parameter: another, ..
+                },
+            ) => one == another,
+            (one, another) => one == another,
+        }
+    }
+}
+
+/// Все ручки, которые могут вести, в порядке показа.
+impl Clip {
+    pub fn leading_knobs(&self) -> Vec<KeyframeParameter> {
+        let place = [KeyframeParameter::Position].into_iter();
+        let style = StyleParameter::ALL
+            .map(KeyframeParameter::Style)
+            .into_iter();
+        let is_text = self.text_presentation().is_some();
+        let text = TextParameter::ALL.map(KeyframeParameter::Text).into_iter();
+        let text = text.filter(|_| is_text);
+        let effects = self.effects.instances().iter().flat_map(|instance| {
+            let effect = instance.id();
+            let knobs = instance.kind().knobs().iter();
+            knobs.map(move |knob| KeyframeParameter::Effect {
+                effect,
+                key: knob.id(),
+            })
+        });
+        let masks = self.all_masks().flat_map(|(_, mask)| {
+            let id = mask.id();
+            let own: Vec<MaskParameter> = mask.parameters().collect();
+            own.into_iter()
+                .map(move |parameter| KeyframeParameter::Mask {
+                    mask: id,
+                    parameter,
+                })
+        });
+        let all = place.chain(style).chain(text).chain(effects).chain(masks);
+        all.filter(|knob| self.takes_lead(*knob)).collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "leads_tests.rs"]
+mod tests;

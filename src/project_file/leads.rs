@@ -1,0 +1,164 @@
+//! Связи ручек в файле проекта: кто ведёт, как пересчитать, на сколько опоздать.
+use super::{
+    error::LoadError,
+    knobs::knob_id_of,
+    motions::{EarFile, ear_file, ear_of},
+    schema::is_default,
+    text::{finite, named_in_file},
+};
+use crate::model::{
+    ids::{ClipId, EffectId, MaskId},
+    keyframe::{KeyframeParameter, StyleParameter, TimeShift},
+    lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay},
+    mask::MaskParameter,
+    text::TextParameter,
+    time::Time,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeadFile {
+    #[serde(flatten)]
+    pub source: LeadSourceFile,
+    pub way: LeadWayFile,
+    pub scale: LeadScaleFile,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub disabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum LeadSourceFile {
+    Knob {
+        /// Куски ведущей ручки: клип с ней могли разрезать.
+        pieces: Vec<KnobAddressFile>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        delay_ticks: i64,
+    },
+    Sound(EarFile),
+}
+
+/// Ручка другого клипа.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnobAddressFile {
+    pub clip: u64,
+    #[serde(flatten)]
+    pub knob: KnobFile,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "owner", rename_all = "snake_case")]
+pub enum KnobFile {
+    Position,
+    Style { knob: String },
+    Effect { effect: u64, knob: String },
+    Mask { mask: u64, knob: String },
+    Text { knob: String },
+}
+
+named_in_file!(LeadWayFile, LeadWay: Instead, OnTop);
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeadScaleFile {
+    Numbers {
+        from: [f32; 2],
+        to: [f32; 2],
+    },
+    /// Доля чужого пути, проценты.
+    Place(f32),
+    Copy,
+}
+
+pub(super) fn lead_file(lead: &Lead) -> LeadFile {
+    LeadFile {
+        source: match &lead.source {
+            LeadSource::Knob { pieces, delay } => LeadSourceFile::Knob {
+                pieces: pieces.iter().map(address_file).collect(),
+                delay_ticks: delay.ticks(),
+            },
+            LeadSource::Sound(ear) => LeadSourceFile::Sound(ear_file(ear)),
+        },
+        way: lead.way.into(),
+        scale: match lead.scale {
+            LeadScale::Numbers { from, to } => LeadScaleFile::Numbers { from, to },
+            LeadScale::Place { share } => LeadScaleFile::Place(share),
+            LeadScale::Copy => LeadScaleFile::Copy,
+        },
+        disabled: !lead.is_on,
+    }
+}
+
+pub(super) fn lead_of(file: &LeadFile) -> Result<Lead, LoadError> {
+    let source = match &file.source {
+        LeadSourceFile::Knob {
+            pieces,
+            delay_ticks,
+        } => LeadSource::Knob {
+            // Ручка, которой в этой версии нет, вести не может: останутся прочие куски.
+            pieces: pieces.iter().filter_map(address_of).collect(),
+            delay: TimeShift::between(Time::ZERO, Time::from_ticks(*delay_ticks)),
+        },
+        LeadSourceFile::Sound(ear) => LeadSource::Sound(ear_of(ear)?),
+    };
+    let pair = |[one, another]: [f32; 2]| Ok::<_, LoadError>([finite(one)?, finite(another)?]);
+    let scale = match file.scale {
+        LeadScaleFile::Numbers { from, to } => LeadScale::Numbers {
+            from: pair(from)?,
+            to: pair(to)?,
+        },
+        LeadScaleFile::Place(share) => LeadScale::Place {
+            share: finite(share)?,
+        },
+        LeadScaleFile::Copy => LeadScale::Copy,
+    };
+    let mut lead = Lead::new(source, file.way.into(), scale);
+    lead.is_on = !file.disabled;
+    Ok(lead)
+}
+
+fn address_file(address: &KnobAddress) -> KnobAddressFile {
+    KnobAddressFile {
+        clip: address.clip.value(),
+        knob: match address.knob {
+            KeyframeParameter::Position => KnobFile::Position,
+            KeyframeParameter::Style(knob) => KnobFile::Style {
+                knob: knob.described().key().to_owned(),
+            },
+            KeyframeParameter::Effect { effect, key } => KnobFile::Effect {
+                effect: effect.value(),
+                knob: key.as_str().to_owned(),
+            },
+            KeyframeParameter::Mask { mask, parameter } => KnobFile::Mask {
+                mask: mask.value(),
+                knob: parameter.key().to_owned(),
+            },
+            KeyframeParameter::Text(knob) => KnobFile::Text {
+                knob: knob.key().to_owned(),
+            },
+        },
+    }
+}
+
+fn address_of(file: &KnobAddressFile) -> Option<KnobAddress> {
+    let knob = match &file.knob {
+        KnobFile::Position => KeyframeParameter::Position,
+        KnobFile::Style { knob } => {
+            let mut known = StyleParameter::ALL.into_iter();
+            KeyframeParameter::Style(known.find(|one| one.described().key() == knob)?)
+        }
+        KnobFile::Effect { effect, knob } => KeyframeParameter::Effect {
+            effect: EffectId::from_value(*effect),
+            key: knob_id_of(knob).ok()?,
+        },
+        KnobFile::Mask { mask, knob } => KeyframeParameter::Mask {
+            mask: MaskId::from_value(*mask),
+            parameter: MaskParameter::from_key(knob)?,
+        },
+        KnobFile::Text { knob } => KeyframeParameter::Text(TextParameter::from_key(knob)?),
+    };
+    Some(KnobAddress {
+        clip: ClipId::from_value(file.clip),
+        knob,
+    })
+}

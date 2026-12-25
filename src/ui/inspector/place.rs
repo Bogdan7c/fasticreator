@@ -6,6 +6,7 @@
 use super::{
     PivotRequest,
     keys::keyframe_controls,
+    lead,
     rows::{
         Edits, FIELD_WIDTH, LABEL_WIDTH, RIGHT_MARGIN, ROW_HEIGHT, combo_row, key_slot,
         label_column, reset_beside,
@@ -55,6 +56,7 @@ pub(super) fn position_row(
     let KnobKind::Vector(vector) = position.kind() else {
         return;
     };
+    let free = lead::availability(selection, KeyframeParameter::Position, availability);
     let limits = vector.limits();
     let shown = [
         selection.style_value(|style| style.pos_x),
@@ -81,7 +83,7 @@ pub(super) fn position_row(
                 PropertyValue::Single(part) => NumberValue::Single(f64::from(part)),
                 PropertyValue::Mixed => NumberValue::Mixed,
             };
-            let field = NumberField::new(spec, value, config).show(line, availability);
+            let field = NumberField::new(spec, value, config).show(line, free);
             edits.drag.follow(&field.response);
             if let NumberEdit::Changed(number) = field.edit {
                 *entered = Some(number as f32);
@@ -97,7 +99,7 @@ pub(super) fn position_row(
         }));
     }
     let slot = key_slot(right, line.response.rect.center().y);
-    if !is_home && reset_beside(ui, config, slot, position.name(), availability) {
+    if !is_home && reset_beside(ui, config, slot, position.name(), free) {
         edits.commands.extend(selection.change_style(|style| {
             let home = ClipStyle::default();
             (style.pos_x, style.pos_y) = (home.pos_x, home.pos_y);

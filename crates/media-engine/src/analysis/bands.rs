@@ -144,6 +144,10 @@ impl Filters {
     }
 
     /// Пропускает по одному отсчёту через каждую полосу.
+    #[expect(
+        clippy::needless_range_loop,
+        reason = "шесть массивов идут в ногу: одним номером полосы это видно, цепочкой zip — нет"
+    )]
     fn run(&self, memory: &mut Memory, sound: &mut Lanes) {
         for band in 0..BANDS {
             let (fast, slow) = (memory.fast[band], memory.slow[band]);

@@ -7,14 +7,18 @@ use crate::{
         creative::Joint,
         ear::{Ear, EarSource},
         ids::ClipId,
+        keyframe::{KeyframeParameter, TimeShift},
+        lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay},
         motion::{
             Cycle, CycleKind, Edge, MotionKind, MotionParameter, MoveOrder, MovePreset, Subject,
             TextUnit, TravelPreset,
         },
         project::{MotionEdit, Project},
+        time::Time,
     },
     test_support::transition,
 };
+use property::KnobValue;
 
 fn random_kind(dice: &mut Dice, subject: Subject) -> MotionKind {
     let edge = dice.pick(&Edge::BOTH);
@@ -72,6 +76,78 @@ pub(super) fn edit_motion(app: &EditorApp, dice: &mut Dice, clip: ClipId) -> Edi
         _ => MotionEdit::Add(random_kind(dice, subject)),
     };
     EditorCommand::EditClipMotion { clip, edit }
+}
+
+/// Связывает случайные ручки, правит связь или снимает её. Отказ — тоже исход: круг и чужой вид
+/// значения проект не принимает.
+pub(super) fn edit_lead(app: &EditorApp, dice: &mut Dice, clip: ClipId) -> EditorCommand {
+    let document = app.document();
+    let knobs = document.clip(clip).map(|clip| clip.leading_knobs());
+    let knobs = knobs.filter(|knobs| !knobs.is_empty());
+    let parameter = knobs.map_or(KeyframeParameter::Position, |knobs| dice.pick(&knobs));
+    let tracks = document.tracks().iter();
+    let clips: Vec<_> = tracks.flat_map(|track| track.clips()).collect();
+    let leading = clips[dice.roll(clips.len())];
+    let sources = leading.leading_knobs();
+    let reader = KnobAddress {
+        clip,
+        knob: parameter,
+    };
+    let lead = match dice.roll(6) {
+        0 => return EditorCommand::BakeClipLead { clip, parameter },
+        1 => None,
+        2 => Some(Lead::new(
+            LeadSource::Sound(Ear::new(EarSource::Everything, (20.0, 150.0))),
+            dice.pick(&LeadWay::ALL),
+            LeadScale::Numbers {
+                from: [0.0, 1.0],
+                to: [0.0, dice.between(-50.0, 50.0)],
+            },
+        )),
+        _ if sources.is_empty() => None,
+        _ => {
+            let source = KnobAddress {
+                clip: leading.id(),
+                knob: dice.pick(&sources),
+            };
+            let lead = document.usual_lead(source, reader);
+            lead.map(|mut lead| {
+                lead.way = dice.pick(&LeadWay::ALL);
+                if let LeadSource::Knob { delay, .. } = &mut lead.source {
+                    *delay = TimeShift::between(
+                        seconds(1.0),
+                        seconds(f64::from(dice.between(0.0, 3.0))),
+                    );
+                }
+                lead
+            })
+        }
+    };
+    EditorCommand::LeadClipKnob {
+        clip,
+        parameter,
+        lead: lead.map(Box::new),
+    }
+}
+
+/// Связи, у которых нет ведущей, и ручки, ушедшие в бесконечность.
+pub(super) fn broken_lead(document: &Project) -> Option<String> {
+    let clips = document.tracks().iter().flat_map(|track| track.clips());
+    clips.into_iter().find_map(|clip| {
+        clip.leads().find_map(|(parameter, lead)| {
+            let pieces = lead.pieces();
+            let lost = pieces
+                .iter()
+                .find(|piece| document.clip(piece.clip).is_none());
+            if lost.is_some() || (lead.ear().is_none() && pieces.is_empty()) {
+                return Some(format!("ручку {parameter:?} некому вести: {lead:?}"));
+            }
+            let middle = Time::from_ticks((clip.start().ticks() + clip.end().ticks()) / 2);
+            let shown = clip.parameter_at(parameter, middle);
+            let is_fine = shown.as_ref().is_some_and(KnobValue::is_finite);
+            (!is_fine).then(|| format!("ручка {parameter:?} показывает {shown:?}"))
+        })
+    })
 }
 
 /// Движения, которым у этого клипа не место.

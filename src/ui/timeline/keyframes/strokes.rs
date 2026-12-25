@@ -107,8 +107,8 @@ fn paint_repeats(
     ));
 }
 
-/// Каким значение становится вместе с движениями из раздела Animate: `count` точек по всему клипу,
-/// у каждой секунды и высота. Пусто — движения этой ручки не касаются.
+/// Каким значение становится вместе с ведущей ручкой и движениями из раздела Animate: `count` точек
+/// по всему клипу, у каждой секунды и высота. Пусто — кроме ключей, ручку ничто не двигает.
 pub(super) fn moved_line<'a>(
     context: &'a LaneContext<'_>,
     active: KeyframeParameter,
@@ -116,24 +116,25 @@ pub(super) fn moved_line<'a>(
     kind: CurveKind,
     count: u32,
 ) -> impl Iterator<Item = (f64, f64)> + 'a {
-    let parameter = match active {
-        KeyframeParameter::Style(parameter)
-            if kind == CurveKind::Value && graph.height() == Height::Value =>
-        {
-            Some(parameter)
-        }
-        _ => None,
-    };
     let clip = context.clip;
     let length = clip.duration().as_secs_f64();
-    parameter.into_iter().flat_map(move |parameter| {
-        (0..=count).filter_map(move |step| {
-            let seconds = length * f64::from(step) / f64::from(count);
-            let local = Time::try_from_secs_f64(seconds).ok()?;
-            let own = graph.at(local)?.level as f32;
-            let moved = clip.moved_value(parameter, local, own, context.frame_size)?;
-            Some((seconds, f64::from(moved)))
-        })
+    let lead = clip.lead(active);
+    let style = match active {
+        KeyframeParameter::Style(parameter) => Some(parameter),
+        _ => None,
+    };
+    let is_moved = lead.is_some() || style.is_some();
+    let is_shown = is_moved && kind == CurveKind::Value && graph.height() == Height::Value;
+    let steps = is_shown.then_some(0..=count).into_iter().flatten();
+    steps.filter_map(move |step| {
+        let seconds = length * f64::from(step) / f64::from(count);
+        let local = Time::try_from_secs_f64(seconds).ok()?;
+        let own = graph.at(local)?.level as f32;
+        let led = lead.and_then(|lead| lead.shown(&own.into(), local)?.number());
+        let moved = style.and_then(|parameter| {
+            clip.moved_value(parameter, local, led.unwrap_or(own), context.frame_size)
+        });
+        Some((seconds, f64::from(moved.or(led)?)))
     })
 }
 

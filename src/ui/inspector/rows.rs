@@ -66,6 +66,22 @@ pub(super) fn label_column(ui: &mut Ui, label: &str, config: &AppConfig) {
     );
 }
 
+/// Строка, за которой спрятано редкое. Открытое остаётся открытым и у следующего клипа; `part` —
+/// какой раздел раскрывают.
+pub(super) fn details_open(ui: &mut Ui, part: &'static str, config: &AppConfig) -> bool {
+    let id = egui::Id::new((part, "details"));
+    let mut open = ui.data(|kept| kept.get_temp(id)).unwrap_or(false);
+    ui.horizontal(|row| {
+        label_column(row, "Details", config);
+        let label = if open { "Hide" } else { "Show" };
+        if row.link(label).clicked() {
+            open = !open;
+        }
+    });
+    ui.data_mut(|kept| kept.insert_temp(id, open));
+    open
+}
+
 /// Подсказка над названием ручки: что изменится на картинке.
 pub(super) fn explain(ui: &Ui, knob: &Knob, left_middle: Pos2) {
     let center = left_middle + Vec2::new(LABEL_WIDTH / 2.0, 0.0);

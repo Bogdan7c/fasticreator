@@ -1998,6 +1998,8 @@ mod curve_tests;
 #[cfg(test)]
 mod follow_sound_tests;
 #[cfg(test)]
+mod lead_tests;
+#[cfg(test)]
 mod marker_tests;
 #[cfg(test)]
 mod motion_tests;

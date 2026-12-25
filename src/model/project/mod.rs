@@ -66,6 +66,7 @@ pub(in crate::model) mod ears;
 mod fine_trim;
 mod first_clip;
 mod keyframes;
+pub(in crate::model) mod leads;
 mod media_insert;
 mod motion;
 mod operations;
@@ -849,6 +850,8 @@ pub enum ClipOpError {
     MotionNotFound,
     /// Движение клипу не подходит: у звука нет картинки, у слоя — места в кадре.
     MotionRejected,
+    /// Эта ручка не может вести ту: значения разного вида, или она сама идёт за ней.
+    LeadRejected,
     /// Отслеженного предмета с таким номером больше нет.
     ObjectNotFound,
     /// Такой клип или маска за этим предметом ехать не могут.

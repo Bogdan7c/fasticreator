@@ -1,6 +1,7 @@
 //! Ключевые кадры рядом со своей ручкой: ромбик ставит и убирает ключ на курсоре, стрелки по
 //! бокам ведут курсор к соседним ключам, правая кнопка открывает плавность.
 
+use super::lead::{self, ChainPlace};
 use super::rows::{Edits, explain};
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
@@ -53,7 +54,12 @@ pub(super) fn keyframe_controls(
     let Some(label) = clip.parameter_label(parameter) else {
         return;
     };
+    let place = lead::show(ui, config, selection, parameter, slot, availability, edits);
+    if place == ChainPlace::OverDiamond {
+        return;
+    }
     let playhead = selection.playhead();
+    let is_editable = availability.is_enabled();
     let availability = if clip.timeline().contains(playhead) {
         availability
     } else {
@@ -98,14 +104,25 @@ pub(super) fn keyframe_controls(
             }),
             KeyEdit::Add => clip
                 .parameter_at(parameter, playhead)
+                .and_then(|value| clip.own_for_shown(parameter, value, playhead))
                 .map(|value| selection.moment().key(clip, parameter, value)),
         });
     }
-    if let Some(menu) = KeyMenu::of_key(clip, parameter, at, playhead)
-        && availability.is_enabled()
-    {
+    let menu = KeyMenu::of_key(clip, parameter, at, playhead);
+    if let Some(menu) = menu.filter(|_| availability.is_enabled()) {
         let menu = menu.with_curves(selection.curves());
-        menu.show(&response, MenuButton::Secondary, config, &mut edits.ready);
+        let button = MenuButton::Secondary;
+        menu.show_with(
+            &response,
+            button,
+            config,
+            &mut edits.ready,
+            |menu, ready| {
+                lead::offers(menu, config, selection, parameter, ready);
+            },
+        );
+    } else if is_editable {
+        lead::offers_menu(&response, config, selection, parameter, &mut edits.ready);
     }
     response.on_hover_text(hint);
     neighbour_arrows(ui, config, clip, parameter, (at, &label), slot, edits);

@@ -351,7 +351,7 @@ impl Clip {
             .ok_or(KeyframeError::ParameterNotAnimated)
     }
 
-    fn set_constant(&mut self, parameter: KeyframeParameter, value: &KnobValue) {
+    pub(super) fn set_constant(&mut self, parameter: KeyframeParameter, value: &KnobValue) {
         if let KeyframeParameter::Effect { effect, key } = parameter {
             if let Some(instance) = self.effects.instance_mut(effect) {
                 EffectInstance::set_constant(instance, key, value);

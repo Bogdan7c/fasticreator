@@ -4,6 +4,7 @@
 use super::creative::small_button;
 use super::follow::FollowSubject;
 use super::keys::keyframe_controls;
+use super::lead;
 use super::network::{NetworkAnswer, network_rows};
 use super::object_fixes::{fix_rows, title_row};
 use super::object_mask::{object_rows, progress_note};
@@ -449,7 +450,8 @@ fn mask_knobs(
                 SliderTrack::Filled
             };
             let drag = &mut edits.drag;
-            let row = number_row_on(ui, config, spec, track, shown, availability, drag);
+            let free = lead::availability(selection, parameter, availability);
+            let row = number_row_on(ui, config, spec, track, shown, free, drag);
             if row.is_dragged {
                 let scope = knob.described().knob().scope();
                 edits.scope = scope.map(scope_kind).or(edits.scope);

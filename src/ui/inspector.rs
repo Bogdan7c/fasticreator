@@ -12,6 +12,7 @@ mod blend;
 mod color_button;
 mod color_tools;
 mod compound;
+mod ear_rows;
 mod effect_list;
 mod effect_presets;
 mod enhance;
@@ -20,6 +21,7 @@ mod info;
 mod keys;
 mod knob_owner;
 mod knobs;
+mod lead;
 mod live_preview;
 mod lut;
 mod masks;
@@ -191,7 +193,8 @@ pub fn show(
             .with_path_tools(state.canvas.new_point_bend, state.canvas.pivot_subject())
             .with_document_before_drag(before_drag)
             .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links)
-            .with_curves(&state.curves);
+            .with_curves(&state.curves)
+            .with_sound(&state.motion_sound);
     // Секции возвращают намерения, а не меняют Project во время рисования.
     let transitions = transitions::TransitionContext {
         document: project,

@@ -93,6 +93,29 @@ pub fn commands_for_look(
     if has_path {
         restore_parameters(&mut constant, clip.style(), StyleParameter::PLACE);
     }
+    // У ведомой ручки видно не своё значение: своё считается обратно, а если всё решает ведущая,
+    // остаётся прежним.
+    for parameter in clip.keyframes().leads().map(|(led, _)| led) {
+        restore_parameters(&mut constant, clip.style(), [parameter]);
+        let value = parameter.read(wanted);
+        let is_free = !animated.contains(&parameter) && value != parameter.read(&shown);
+        let own = clip.own_for_shown(parameter.into(), value.into(), moment.at);
+        if let Some(own) = own.filter(|_| is_free).and_then(|own| own.number()) {
+            parameter.write(&mut constant, own);
+        }
+    }
+    let place = |style: &ClipStyle| MaskVector::new(style.pos_x, style.pos_y);
+    let own_place = |wanted: &ClipStyle| {
+        let wanted = place(wanted).into();
+        clip.own_for_shown(KeyframeParameter::Position, wanted, moment.at)
+    };
+    if clip.keyframes().place_lead().is_some() && !has_path {
+        restore_parameters(&mut constant, clip.style(), StyleParameter::PLACE);
+        let own = own_place(wanted).filter(|_| place(wanted) != place(&shown));
+        if let Some(&[x, y]) = own.as_ref().and_then(KnobValue::vector) {
+            (constant.pos_x, constant.pos_y) = (x, y);
+        }
+    }
     let mut commands = Vec::new();
     if constant != *clip.style() {
         commands.push(EditorCommand::SetClipStyle {
@@ -103,14 +126,14 @@ pub fn commands_for_look(
     let changed = animated
         .into_iter()
         .filter(|parameter| parameter.read(wanted) != parameter.read(&shown));
-    commands.extend(changed.map(|parameter| {
+    commands.extend(changed.filter_map(|parameter| {
         let value = parameter.read(wanted).into();
-        moment.key(clip, parameter.into(), value)
+        let own = clip.own_for_shown(parameter.into(), value, moment.at)?;
+        Some(moment.key(clip, parameter.into(), own))
     }));
-    let place = |style: &ClipStyle| MaskVector::new(style.pos_x, style.pos_y);
     if has_path && place(wanted) != place(&shown) {
-        let position = KeyframeParameter::Position;
-        commands.push(moment.key(clip, position, place(wanted).into()));
+        let own = own_place(wanted).into_iter();
+        commands.extend(own.map(|own| moment.key(clip, KeyframeParameter::Position, own)));
     }
     commands
 }
@@ -124,6 +147,7 @@ pub fn command_for_knob(
     value: KnobValue,
 ) -> Option<EditorCommand> {
     let parameter = KeyframeParameter::Effect { effect, key };
+    let value = clip.own_for_shown(parameter, value, moment.at)?;
     if clip.keyframe_track(parameter).is_some() {
         return Some(EditorCommand::SetClipKeyframe {
             clip: clip.id(),
@@ -157,11 +181,16 @@ pub fn commands_for_knobs(
     };
     let (animated, constant): (Vec<_>, Vec<_>) =
         values.iter().partition(|(key, _)| is_animated(**key));
+    let own = |key: Id, value: &KnobValue| {
+        let parameter = KeyframeParameter::Effect { effect, key };
+        clip.own_for_shown(parameter, value.clone(), moment.at)
+    };
     let whole = constant
         .into_iter()
+        .filter_map(|(key, value)| Some((key, own(*key, value)?)))
         .fold(kind.clone(), |kind, (key, value)| {
             // Такой ручки в этой версии нет: её значение остаётся в наборе.
-            kind.with_value(*key, value).unwrap_or(kind)
+            kind.with_value(*key, &value).unwrap_or(kind)
         });
     let mut commands = Vec::new();
     if whole != *kind {
@@ -178,6 +207,16 @@ pub fn commands_for_knobs(
     commands
 }
 
+/// Снимает связь, если она есть: сброшенная ручка ни за кем не идёт.
+fn unlink(clip: &Clip, parameter: KeyframeParameter) -> Option<EditorCommand> {
+    clip.lead(parameter)?;
+    Some(EditorCommand::LeadClipKnob {
+        clip: clip.id(),
+        parameter,
+        lead: None,
+    })
+}
+
 /// Возвращает ручки эффекта к заводским значениям вместе с их анимацией.
 pub fn commands_for_effect_reset(clip: &Clip, effect: EffectId) -> Vec<EditorCommand> {
     let Some(kind) = clip.effects().instance(effect).map(|it| it.kind()) else {
@@ -190,6 +229,7 @@ pub fn commands_for_effect_reset(clip: &Clip, effect: EffectId) -> Vec<EditorCom
     for knob in settings.effect().knobs() {
         let key = knob.id();
         let parameter = KeyframeParameter::Effect { effect, key };
+        commands.extend(unlink(clip, parameter));
         if clip.keyframe_track(parameter).is_some() {
             commands.push(EditorCommand::StopClipAnimation {
                 clip: clip.id(),
@@ -230,6 +270,10 @@ pub fn commands_for_reset(
         })
         .collect();
     let is_place = |parameter: &StyleParameter| StyleParameter::PLACE.contains(parameter);
+    let led = parameters.iter().map(|one| (*one).into());
+    let position = KeyframeParameter::Position;
+    let position = parameters.iter().any(is_place).then_some(position);
+    commands.extend(led.chain(position).filter_map(|one| unlink(clip, one)));
     if clip.keyframes().path().is_animated() && parameters.iter().any(is_place) {
         commands.push(EditorCommand::StopClipAnimation {
             clip: clip.id(),

@@ -14,6 +14,8 @@
 //! | `repeat` | Повтор ключей после последнего |
 //! | `graph` | Ход ручки как график: высота, скорость, усы |
 //! | `any` | Дорожка, о значениях которой спрашивающий ничего не знает |
+//! | `parameters` | Ключи и связи всех ручек одного владельца |
+//! | `recorded` | Движение, снятое образцами, превращается в ключи |
 //! | `track` | Ключи одной ручки: правка, вычисление, разрез вместе с клипом |
 mod any;
 mod axes;
@@ -21,8 +23,10 @@ mod clip_keys;
 mod curve;
 mod fit;
 mod graph;
+mod parameters;
 mod path;
 mod path_point;
+pub(crate) mod recorded;
 mod repeat;
 mod settled;
 mod spring;
@@ -33,12 +37,13 @@ pub use any::{ShownKey, TrackRef};
 pub use clip_keys::ClipKeyframes;
 pub use curve::{Curve, CurveHandle, Easing, EasingPreset};
 pub use graph::{Graph, Height, OtherHandle, Pull, Tip};
+pub use parameters::ParameterTracks;
 pub use path::{MotionPath, OtherWhisker};
 pub use path_point::{Bend, PathPoint, Whisker};
 pub use repeat::{Cycle, Heading, Repeat, RepeatWay};
 pub use settled::settled;
 pub use spring::Spring;
-pub use track::{KeyValue, Keyframe, KeyframeTrack, ParameterTracks, TimeShift};
+pub use track::{KeyValue, Keyframe, KeyframeTrack, TimeShift};
 pub(crate) use track::{RepeatedKeys, Retime};
 
 use property::{Id, Knob};
@@ -229,6 +234,12 @@ impl KeyframeParameter {
 }
 
 impl KeyframeParameter {
+    /// Может ли эту ручку вести другая. Громкость правят своей линией, а формы контура никто, кроме него,
+    /// не знает.
+    pub fn can_be_led(self) -> bool {
+        self.can_repeat()
+    }
+
     /// Описание ручки клипа, маски или титра. Ручки эффекта описывает сам эффект.
     pub fn knob(self) -> Option<&'static Knob> {
         match self {

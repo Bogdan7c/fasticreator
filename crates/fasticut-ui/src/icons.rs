@@ -63,6 +63,8 @@ pub enum IconKind {
     Dice,
     /// Круг в кадре: маска.
     Mask,
+    /// Два звена цепочки: одно ведёт другое.
+    Link,
     /// Прицел: за этим следят.
     Target,
     /// Пипетка: взяться за цвет на кадре.
@@ -232,6 +234,27 @@ pub fn draw_icon_state(
                     stroke,
                 );
                 stroke_segment(painter, tip + across * side + along * 2.0, tip, stroke);
+            }
+        }
+        IconKind::Link => {
+            // Два вытянутых звена по диагонали, заходящие друг за друга.
+            let along = Vec2::new(1.0, -1.0) / f32::sqrt(2.0);
+            let across = along.rot90();
+            let (half_length, half_width) = (radius * 0.52, radius * 0.34);
+            for side in [-1.0, 1.0] {
+                let middle = center + along * side * radius * 0.42;
+                let corner = |length: f32, width: f32| middle + along * length + across * width;
+                // Торцы скошены: при таком размере это читается как скругление.
+                let straight = half_length - half_width * 0.6;
+                let outline = vec![
+                    corner(-straight, -half_width),
+                    corner(straight, -half_width),
+                    corner(half_length, 0.0),
+                    corner(straight, half_width),
+                    corner(-straight, half_width),
+                    corner(-half_length, 0.0),
+                ];
+                painter.add(egui::Shape::closed_line(outline, Stroke::new(1.3, color)));
             }
         }
         IconKind::Mask => {

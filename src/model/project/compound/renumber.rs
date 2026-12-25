@@ -21,10 +21,12 @@ impl Montage {
     /// Выдаёт новые номера всему содержимому.
     pub(super) fn renumber(&mut self, ids: &mut IdAllocator, links: &mut CopiedLinks) {
         let mut clips: HashMap<ClipId, ClipId> = HashMap::new();
+        let mut copies = Vec::new();
         for track in &mut self.tracks {
             track.id = ids.track();
             track.effects = track.effects.with_fresh_ids(ids);
             for clip in &mut track.clips {
+                let own = clip.clone();
                 let copy = ids.clip();
                 clips.insert(clip.id, copy);
                 clip.id = copy;
@@ -32,8 +34,12 @@ impl Montage {
                 clip.masks = clip.masks.with_fresh_ids(ids);
                 clip.motions = clip.motions.with_fresh_ids(ids);
                 clip.link = clip.link.map(|link| links.copy_of(link, ids));
+                copies.push((own, clip.clone()));
             }
             track.invalidate_clip_intervals();
+        }
+        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+            clip.move_leads(&copies);
         }
         self.transitions = self
             .transitions

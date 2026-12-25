@@ -13,6 +13,7 @@ use crate::{
     model::{
         creative::{EffectInstance, EffectKind, EffectPlacement, Transition},
         ids::ClipId,
+        keyframe::KeyframeParameter,
         motion::{Motion, MotionKind},
         project::{Clip, MotionEdit},
     },
@@ -73,6 +74,17 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => transition.kind().shown_knobs(),
             Self::Edge { effect, .. } => effect.shown_knobs(),
             Self::Offered { kind, .. } => kind.shown_knobs(),
+        }
+    }
+
+    /// Ручка, у которой бывают ключи и ведущая. `None` — здесь их не бывает.
+    pub(super) const fn keyed(self, key: Id) -> Option<KeyframeParameter> {
+        match self {
+            Self::Clip { instance, .. } => Some(KeyframeParameter::Effect {
+                effect: instance.id(),
+                key,
+            }),
+            Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
 

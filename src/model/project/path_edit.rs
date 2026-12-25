@@ -2,7 +2,7 @@
 use super::{Clip, ClipOpError, ClipSights, EditOutcome, Project};
 use crate::model::{
     ids::ClipId,
-    keyframe::{Bend, KeyframeError, OtherWhisker, StyleParameter, Whisker},
+    keyframe::{Bend, KeyframeError, KeyframeParameter, OtherWhisker, StyleParameter, Whisker},
     mask::MaskVector,
     time::Time,
 };
@@ -133,7 +133,13 @@ impl Project {
         clip: ClipId,
         axes: PlaceAxes,
     ) -> Result<EditOutcome, ClipOpError> {
+        let frame = self.settings().frame_rate().frame_duration();
         self.edit_animation(clip, |clip| {
+            // Одна ручка и две — разные адреса: связь остаётся движением.
+            let [x, y] = StyleParameter::PLACE.map(KeyframeParameter::Style);
+            for led in [KeyframeParameter::Position, x, y] {
+                clip.bake_lead(led, frame);
+            }
             let is_apart = axes == PlaceAxes::Apart;
             if is_apart {
                 clip.keyframes.separate_axes();

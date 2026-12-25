@@ -31,6 +31,7 @@ use super::compounds::{MontageFile, compound_files, montage_file};
 use super::effects::{copy_files, effect_file, effect_kind_file, folder_file};
 use super::error::WriteError;
 use super::keyframes::{LegacyKeyframesFile, path_file, repeat_file, style_animation_file};
+use super::leads::lead_file;
 use super::luts::lut_files;
 use super::masks::masks_file;
 use super::motions::motions_file;
@@ -316,6 +317,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         animation: style_animation_file(clip.keyframes()),
         path: path_file(clip.keyframes().path()),
         path_repeat: repeat_file(clip.keyframes().path().track().repeat()),
+        path_link: clip.keyframes().place_lead().map(lead_file),
         ends: clip_ends_file(clip.ends()),
         keyframes: LegacyKeyframesFile::default(),
         // Effects/filters сохраняют порядок, ID и enabled-state.

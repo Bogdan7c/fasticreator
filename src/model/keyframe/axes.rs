@@ -84,14 +84,21 @@ pub(super) fn separated(path: &MotionPath) -> [KeyframeTrack; 2] {
 
 /// Кусок пути: стрелки к двум средним точкам от своих концов и ход по нему.
 #[derive(Clone, Copy)]
-struct Arc {
-    leaving: MaskVector,
-    arriving: MaskVector,
-    easing: Easing,
+pub(super) struct Arc {
+    pub(super) leaving: MaskVector,
+    pub(super) arriving: MaskVector,
+    pub(super) easing: Easing,
 }
 
 impl Arc {
-    fn straight(easing: Easing) -> Self {
+    /// Место на дуге между своими концами, когда прошла доля времени `share`.
+    pub(super) fn place(&self, first: MaskVector, last: MaskVector, share: f64) -> MaskVector {
+        let from = PathPoint::free(first, MaskVector::ZERO, self.leaving);
+        let to = PathPoint::free(last, self.arriving, MaskVector::ZERO);
+        Span::between(&from, &to).at_share(self.easing.progress(share) as f32)
+    }
+
+    pub(super) fn straight(easing: Easing) -> Self {
         Self {
             leaving: MaskVector::ZERO,
             arriving: MaskVector::ZERO,
@@ -122,7 +129,7 @@ pub(super) fn joined(axes: &Axes<'_>) -> MotionPath {
         arcs.extend(fit::pieces(
             (*at, *next),
             |at| axes.at(at),
-            arc,
+            |samples| arc(samples, INVISIBLE),
             |_| Arc::straight(Easing::default()),
         ));
     }
@@ -148,8 +155,8 @@ pub(super) fn joined(axes: &Axes<'_>) -> MotionPath {
     MotionPath::new(track)
 }
 
-/// Одна дуга, которая проходит образцы вовремя. `None` — не хватает.
-fn arc(samples: &Samples<MaskVector>) -> Option<Arc> {
+/// Одна дуга, которая проходит образцы вовремя, с точностью `tolerance`. `None` — не хватает.
+pub(super) fn arc(samples: &Samples<MaskVector>, tolerance: f32) -> Option<Arc> {
     let [across, down] = [|place: &MaskVector| place.x, |place: &MaskVector| place.y]
         .map(|axis| fit::middle_points(&samples.each_ref().map(axis)));
     let (first, last) = (samples[0], samples[samples.len() - 1]);
@@ -159,8 +166,8 @@ fn arc(samples: &Samples<MaskVector>) -> Option<Arc> {
     let to = PathPoint::free(last, arriving, MaskVector::ZERO);
     let span = Span::between(&from, &to);
     let length = span.length();
-    if length <= INVISIBLE {
-        let is_still = |place: &MaskVector| place.minus(first).length() <= INVISIBLE * 2.0;
+    if length <= tolerance {
+        let is_still = |place: &MaskVector| place.minus(first).length() <= tolerance * 2.0;
         let rest = Arc::straight(Easing::default());
         return samples.iter().all(is_still).then_some(rest);
     }
@@ -174,10 +181,10 @@ fn arc(samples: &Samples<MaskVector>) -> Option<Arc> {
         passed
     });
     // Хорды короче дуги, поэтому доля берётся от их же суммы.
-    let easing = fit::easing(&lengths.map(|way: f32| way * length / passed), INVISIBLE)?;
+    let easing = fit::easing(&lengths.map(|way: f32| way * length / passed), tolerance)?;
     let is_near = samples.iter().enumerate().all(|(step, place)| {
         let share = easing.progress(f64::from(fit::share_of(step))) as f32;
-        span.at_share(share).minus(*place).length() <= INVISIBLE * 2.0
+        span.at_share(share).minus(*place).length() <= tolerance * 2.0
     });
     is_near.then_some(Arc {
         leaving,

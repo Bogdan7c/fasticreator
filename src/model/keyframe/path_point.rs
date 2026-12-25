@@ -141,6 +141,17 @@ impl KeyValue for PathPoint {
         })
     }
 
+    fn as_knob(&self) -> KnobValue {
+        self.place.into()
+    }
+
+    fn from_knob(value: &KnobValue) -> Option<Self> {
+        let &[x, y] = value.vector()? else {
+            return None;
+        };
+        Some(Self::new(MaskVector::new(x, y), Bend::Corner))
+    }
+
     fn turned(&self) -> Self {
         Self {
             arriving: self.leaving,

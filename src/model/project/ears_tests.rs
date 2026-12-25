@@ -73,7 +73,7 @@ impl Scene {
         let pulse = Cycle::new(CycleKind::Pulse, Subject::Letters).heard_by(Ear::new(from, pitch));
         let edit = MotionEdit::Replace(vec![MotionKind::Cycle(pulse)]);
         self.project.edit_clip_motion(self.title, edit).unwrap();
-        self.project.tie_ears();
+        self.project.tie_together();
     }
 
     fn hear_song(&mut self) {
@@ -87,7 +87,7 @@ impl Scene {
         let folded = self
             .project
             .fold_into_compound(&[clip], LinkPolicy::IgnoreLinks);
-        self.project.tie_ears();
+        self.project.tie_together();
         folded.unwrap().compound
     }
 
@@ -137,7 +137,7 @@ fn the_motion_follows_the_music_as_it_is_now() {
     scene.hear_song();
     let (project, song) = (&mut scene.project, scene.song);
     project.split_clip(song, seconds(6.0)).unwrap();
-    project.tie_ears();
+    project.tie_together();
     assert!(scene.growth(7.02) > 10.0, "разрез музыки не слышен");
 
     let right = scene.project.track(scene.music).unwrap().clips()[1].id();
@@ -145,12 +145,12 @@ fn the_motion_follows_the_music_as_it_is_now() {
         .project
         .move_clip(right, scene.music, seconds(6.5))
         .unwrap();
-    scene.project.tie_ears();
+    scene.project.tie_together();
     assert_eq!(scene.growth(8.02), 0.0);
     assert!(scene.growth(8.52) > 10.0, "удары переехали вместе с песней");
 
     scene.project.delete_clip(right).unwrap();
-    scene.project.tie_ears();
+    scene.project.tie_together();
     assert_eq!(scene.growth(8.52), 0.0, "нет музыки — нет движения");
     assert!(scene.growth(5.02) > 10.0);
 }
@@ -169,7 +169,7 @@ fn volume_and_mute_do_not_change_the_motion() {
         .project
         .set_track_state(scene.music, TrackState::Muted(true))
         .unwrap();
-    scene.project.tie_ears();
+    scene.project.tie_together();
     assert!((scene.growth(5.02) - loud).abs() < 1e-3);
 }
 

@@ -17,7 +17,6 @@ pub use stack::{
 use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, FolderId, TransitionId};
-use crate::model::keyframe::settled;
 use crate::model::keyframe::{Easing, KeyframeError, ParameterTracks, TrackEdit};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
@@ -314,6 +313,10 @@ impl EffectInstance {
         &self.masks
     }
 
+    pub(crate) const fn keyframes_mut(&mut self) -> &mut EffectKeyframes {
+        &mut self.keyframes
+    }
+
     pub(crate) const fn masks_mut(&mut self) -> &mut MaskStack {
         &mut self.masks
     }
@@ -325,7 +328,7 @@ impl EffectInstance {
 
     /// Меняются ли ручки эффекта со временем. Нет — достаточно посчитать их один раз.
     pub fn changes_over_time(&self) -> bool {
-        self.keyframes.is_animated()
+        self.keyframes.changes_over_time()
     }
 
     /// Значение ручки в момент `at` от начала клипа. `None` — такой ручки нет.
@@ -333,19 +336,22 @@ impl EffectInstance {
         let settings = self.kind.settings()?;
         let knob = settings.effect().knob(key)?;
         let own = settings.value(key)?;
-        Some(settled(knob, own, self.keyframes.track(key), at))
+        Some(self.keyframes.settle(key, knob, own, at))
     }
 
     /// Все ручки со значениями на момент `at` от начала клипа. `None` — описания эффекта нет.
     pub fn settings_at(&self, at: Time) -> Option<Settings> {
         let settings = self.kind.settings()?;
-        let animated = self.keyframes.iter().map(|(key, _)| key);
-        Some(animated.fold(settings.clone(), |settings, key| {
-            let value = self.value_at(key, at);
-            // Дорожка могла остаться от ручки, которой в этой версии эффекта уже нет.
-            let changed = value.and_then(|value| settings.with_value(key, &value));
-            changed.unwrap_or(settings)
-        }))
+        Some(
+            self.keyframes
+                .moving()
+                .fold(settings.clone(), |settings, key| {
+                    let value = self.value_at(key, at);
+                    // Дорожка могла остаться от ручки, которой в этой версии эффекта уже нет.
+                    let changed = value.and_then(|value| settings.with_value(key, &value));
+                    changed.unwrap_or(settings)
+                }),
+        )
     }
 
     /// Ручки, которые сейчас на что-то влияют, в порядке показа.

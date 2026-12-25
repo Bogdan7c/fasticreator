@@ -836,6 +836,28 @@ fn run_command(
             .move_clip_keyframes(clip, &keys, by)
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::LeadClipKnob {
+            clip,
+            parameter,
+            lead,
+        } => {
+            let outcome = document
+                .lead_clip_knob(clip, parameter, lead.map(|lead| *lead))
+                .map_err(CommandError::Clip)?;
+            Ok(edited(
+                outcome,
+                DocumentChange::ClipKeyframesChanged { clip },
+            ))
+        }
+        EditorCommand::BakeClipLead { clip, parameter } => {
+            let outcome = document
+                .bake_clip_lead(clip, parameter)
+                .map_err(CommandError::Clip)?;
+            Ok(edited(
+                outcome,
+                DocumentChange::ClipKeyframesChanged { clip },
+            ))
+        }
         EditorCommand::RepeatClipKeyframes {
             clip,
             parameter,

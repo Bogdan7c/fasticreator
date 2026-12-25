@@ -29,7 +29,6 @@ pub use style::{
 pub(crate) use template::whole_style;
 pub use template::{TextTemplate, ready_templates};
 
-use crate::model::keyframe::settled;
 use crate::model::{keyframe::ParameterTracks, settings::FrameSize, time::Time};
 
 /// Происхождение субтитра — факт документа, а не подпись панели.
@@ -156,15 +155,16 @@ impl TextPresentation {
 
     /// Меняется ли сам стиль со временем. Движение букв — отдельно: его держит клип.
     pub fn changes_over_time(&self) -> bool {
-        self.keyframes.is_animated()
+        self.keyframes.changes_over_time()
     }
 
     /// Стиль в момент `local` шкалы клипа.
     pub fn style_at(&self, local: Time) -> TextStyle {
         let mut style = self.style.clone();
-        for (parameter, track) in self.keyframes.iter() {
+        for parameter in self.keyframes.moving() {
             let own = parameter.read(&self.style);
-            let value = settled(parameter.described().knob(), &own, Some(track), local);
+            let knob = parameter.described().knob();
+            let value = self.keyframes.settle(parameter, knob, &own, local);
             parameter.write(&mut style, value);
         }
         style

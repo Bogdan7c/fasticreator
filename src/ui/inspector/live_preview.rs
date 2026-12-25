@@ -120,7 +120,7 @@ impl LivePreview {
                 }
             }
         }
-        project.tie_ears();
+        project.tie_together();
         project
     }
 }

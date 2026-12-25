@@ -197,7 +197,7 @@ fn motion_kind_file(kind: &MotionKind) -> MotionKindFile {
     }
 }
 
-fn ear_file(ear: &Ear) -> EarFile {
+pub(super) fn ear_file(ear: &Ear) -> EarFile {
     EarFile {
         track: match ear.from {
             EarSource::Track(track) => Some(track.value()),
@@ -214,7 +214,7 @@ fn ear_file(ear: &Ear) -> EarFile {
 }
 
 /// Числа проходят через пределы ручек: в файле может лежать что угодно.
-fn ear_of(file: &EarFile) -> Result<Ear, LoadError> {
+pub(super) fn ear_of(file: &EarFile) -> Result<Ear, LoadError> {
     let from = file.track.map_or(EarSource::Everything, |track| {
         EarSource::Track(TrackId::from_value(track))
     });

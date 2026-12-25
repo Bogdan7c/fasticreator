@@ -143,6 +143,9 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::ObjectNotFound => "That tracked object no longer exists.",
         ClipOpError::FollowRejected => "This cannot follow that object.",
         ClipOpError::MotionNotFound => "That animation no longer exists.",
+        ClipOpError::LeadRejected => {
+            "This control cannot lead that one: it already follows it, or their values differ."
+        }
         ClipOpError::MotionRejected => "This animation does not suit that clip.",
         ClipOpError::MaskTargetMismatch => "Only a clip with a picture can have a mask.",
         ClipOpError::MaskShapeRejected => "A contour needs from 3 to 128 points.",

@@ -557,8 +557,8 @@ impl EffectStack {
             instance.follow_start(at);
             let shown: Vec<_> = instance
                 .keyframes
-                .iter()
-                .filter_map(|(key, _)| Some((key, instance.value_at(key, at)?)))
+                .moving()
+                .filter_map(|key| Some((key, instance.value_at(key, at)?)))
                 .collect();
             for (key, value) in shown {
                 instance.set_constant(key, &value);

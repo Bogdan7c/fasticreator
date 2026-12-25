@@ -6,6 +6,7 @@
 use super::{
     error::LoadError,
     knobs::{KnobValueFile, knob_id_of, knob_value_file, knob_value_of},
+    leads::{LeadFile, lead_file, lead_of},
 };
 use crate::model::{
     clip_style::ClipStyle,
@@ -15,6 +16,7 @@ use crate::model::{
         KeyframeError, KeyframeTrack, MotionPath, ParameterTracks, PathPoint, Repeat, RepeatWay,
         Spring, StyleParameter, Whisker,
     },
+    lead::Lead,
     mask::{MaskKeyframes, MaskParameter, MaskShape, MaskVector},
     text::{TextKeyframes, TextParameter},
     time::Time,
@@ -30,6 +32,9 @@ pub struct AnimatedParameterFile<V = f32> {
     /// Без записи после последнего ключа значение стоит.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<RepeatFile>,
+    /// Кто ведёт ручку. Ключей у такой ручки может и не быть.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<LeadFile>,
 }
 
 /// Повтор ключей после последнего.
@@ -99,9 +104,30 @@ pub enum EasingFile {
 }
 
 pub(super) fn style_animation_file(keyframes: &ClipKeyframes) -> Vec<AnimatedParameterFile> {
-    animation_file(keyframes.iter(), |parameter: StyleParameter| {
-        parameter.described().key()
-    })
+    let key = |parameter: StyleParameter| parameter.described().key();
+    let list = animation_file(keyframes.iter(), key);
+    with_leads(list, keyframes.leads(), key)
+}
+
+/// Добавляет в список связи. Ручка без ключей получает строку только со связью.
+fn with_leads<'a, K: Copy, V>(
+    mut list: Vec<AnimatedParameterFile<V>>,
+    leads: impl Iterator<Item = (K, &'a Lead)>,
+    key: impl Fn(K) -> &'static str,
+) -> Vec<AnimatedParameterFile<V>> {
+    for (parameter, lead) in leads {
+        let (name, link) = (key(parameter), Some(lead_file(lead)));
+        match list.iter_mut().find(|known| known.parameter == name) {
+            Some(known) => known.link = link,
+            None => list.push(AnimatedParameterFile {
+                parameter: name.to_owned(),
+                keys: Vec::new(),
+                repeat: None,
+                link,
+            }),
+        }
+    }
+    list
 }
 
 /// Ключи всех ручек эффекта, в том числе тех, которых в нынешней его версии нет.
@@ -120,16 +146,20 @@ pub(super) fn effect_animation_file(
             })
             .collect(),
         repeat: repeat_file(track.repeat()),
+        link: None,
     };
-    keyframes.iter().map(file).collect()
+    let list = keyframes.iter().map(file).collect();
+    with_leads(list, keyframes.leads(), Id::as_str)
 }
 
 pub(super) fn mask_animation_file(keyframes: &MaskKeyframes) -> Vec<AnimatedParameterFile> {
-    animation_file(keyframes.iter(), MaskParameter::key)
+    let list = animation_file(keyframes.iter(), MaskParameter::key);
+    with_leads(list, keyframes.leads(), MaskParameter::key)
 }
 
 pub(super) fn text_animation_file(keyframes: &TextKeyframes) -> Vec<AnimatedParameterFile> {
-    animation_file(keyframes.iter(), TextParameter::key)
+    let list = animation_file(keyframes.iter(), TextParameter::key);
+    with_leads(list, keyframes.leads(), TextParameter::key)
 }
 
 fn animation_file<'a, K: Copy>(
@@ -141,6 +171,7 @@ fn animation_file<'a, K: Copy>(
             parameter: name(parameter).to_owned(),
             keys: track.keys().iter().map(key_file).collect(),
             repeat: repeat_file(track.repeat()),
+            link: None,
         })
         .collect()
 }
@@ -240,16 +271,18 @@ pub(super) fn style_animation_of(
     numbers: &[AnimatedParameterFile],
     path: &[PathKeyFile],
     path_repeat: Option<RepeatFile>,
+    path_link: Option<&LeadFile>,
 ) -> Result<ClipKeyframes, LoadError> {
     let path = path_of(path, path_repeat)?;
     let mut numbers = animation_of(numbers, |name| {
         let mut parameters = StyleParameter::ALL.into_iter();
         parameters.find(|parameter| parameter.described().key() == name)
     })?;
-    if path.is_animated() {
+    let place_lead = path_link.map(lead_of).transpose()?;
+    if path.is_animated() || place_lead.is_some() {
         numbers.retain(|parameter: StyleParameter| !StyleParameter::PLACE.contains(&parameter));
     }
-    Ok(ClipKeyframes::new(numbers, path))
+    Ok(ClipKeyframes::new(numbers, path).with_place_lead(place_lead))
 }
 
 /// Ключи ручек эффекта. Ручки, которой у эффекта нет, в списке тоже остаются: эффект или его
@@ -270,7 +303,13 @@ pub(super) fn effect_animation_of(
         Ok((knob_id_of(&animated.parameter)?, track))
     };
     let tracks: Result<Vec<_>, LoadError> = file.iter().map(track).collect();
-    Ok(ParameterTracks::from_tracks(tracks?))
+    let mut known = ParameterTracks::from_tracks(tracks?);
+    for animated in file {
+        if let Some(link) = &animated.link {
+            known.set_lead(knob_id_of(&animated.parameter)?, Some(lead_of(link)?));
+        }
+    }
+    Ok(known)
 }
 
 /// Анимация маски. Ручки, которой у этой фигуры нет, пропускаются.
@@ -294,6 +333,7 @@ fn animation_of<K: Ord + Copy>(
     parameter: impl Fn(&str) -> Option<K>,
 ) -> Result<ParameterTracks<K>, LoadError> {
     let mut tracks = Vec::new();
+    let mut leads = Vec::new();
     for animated in file {
         let Some(parameter) = parameter(&animated.parameter) else {
             continue;
@@ -301,8 +341,15 @@ fn animation_of<K: Ord + Copy>(
         let keys: Result<Vec<_>, _> = animated.keys.iter().map(key_of).collect();
         let track = track_of(keys?, animated.repeat)?;
         tracks.push((parameter, track));
+        if let Some(link) = &animated.link {
+            leads.push((parameter, lead_of(link)?));
+        }
     }
-    Ok(ParameterTracks::from_tracks(tracks))
+    let mut known = ParameterTracks::from_tracks(tracks);
+    for (parameter, lead) in leads {
+        known.set_lead(parameter, Some(lead));
+    }
+    Ok(known)
 }
 
 fn key_of(file: &KeyFile) -> Result<Keyframe, LoadError> {
@@ -431,7 +478,7 @@ mod tests {
         let shown = |track: &KeyframeTrack| {
             let knob = StyleParameter::Opacity.described().knob();
             [0, 99, 100, 150, 200, 900]
-                .map(|at| settled(knob, &0.0, Some(track), Time::from_ticks(at)))
+                .map(|at| settled(knob, &0.0, Some(track), None, Time::from_ticks(at)))
         };
         assert_eq!(
             shown(&legacy("linear")),
@@ -461,9 +508,10 @@ mod tests {
         };
         let file = [AnimatedParameterFile {
             repeat: None,
+            link: None,
             parameter: "opacity".into(),
             keys: vec![key],
         }];
-        assert!(style_animation_of(&file, &[], None).is_err());
+        assert!(style_animation_of(&file, &[], None, None).is_err());
     }
 }

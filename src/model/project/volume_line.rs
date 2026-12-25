@@ -45,7 +45,13 @@ impl Clip {
     pub fn loudness_at(&self, local: Time) -> f32 {
         let volume = StyleParameter::Volume;
         let track = self.keyframes.track(volume);
-        let percent = settled(volume.described().knob(), &self.style.volume, track, local);
+        let percent = settled(
+            volume.described().knob(),
+            &self.style.volume,
+            track,
+            None,
+            local,
+        );
         percent / 100.0 * self.fades().level_at(local, self.duration())
     }
 }

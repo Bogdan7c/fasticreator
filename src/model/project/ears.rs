@@ -6,6 +6,7 @@ use super::{Clip, ClipContent, ClipMotion, Project, SequenceId, Track, TrackKind
 use crate::model::{
     ear::{Ear, EarSource, HeardSounds, Levels},
     ids::{ClipId, MotionId},
+    keyframe::KeyframeParameter,
     media::{MediaContentKey, MediaKind},
     time::{Time, TimeSpan},
 };
@@ -146,15 +147,38 @@ impl TiedSound {
     }
 }
 
-/// Чьё это движение.
-type MotionPlace = (SequenceId, ClipId, MotionId);
+/// Что слушает звук: движение клипа или связь ручки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Listener {
+    Motion(MotionId),
+    Lead(KeyframeParameter),
+}
+
+/// Чьё это ухо.
+type EarPlace = (SequenceId, ClipId, Listener);
+
+impl Listener {
+    fn ear(self, clip: &Clip) -> Option<&Ear> {
+        match self {
+            Self::Motion(motion) => clip.motions().get(motion)?.kind().ear(),
+            Self::Lead(parameter) => clip.lead(parameter)?.ear(),
+        }
+    }
+
+    fn ear_mut(self, clip: &mut Clip) -> Option<&mut Ear> {
+        match self {
+            Self::Motion(motion) => clip.motions.get_mut(motion)?.kind_mut().ear_mut(),
+            Self::Lead(parameter) => clip.lead_mut(parameter)?.ear_mut(),
+        }
+    }
+}
 
 impl Project {
     /// Запоминает, что услышано в файлах, и раздаёт это движениям. Правкой это не считается: в файл
     /// проекта не идёт.
     pub fn hear(&mut self, sounds: HeardSounds) {
         self.heard = sounds;
-        self.tie_ears();
+        self.tie_together();
     }
 
     pub const fn heard(&self) -> &HeardSounds {
@@ -210,22 +234,29 @@ impl Project {
             .map_or(EarSource::Everything, |track| EarSource::Track(track.id()))
     }
 
-    /// Отдаёт каждому движению под звук его звук. Вызывается после любой правки: клип с музыкой
-    /// могли сдвинуть, порезать или заменить.
-    pub fn tie_ears(&mut self) {
+    /// Доводит до порядка всё, что клипы берут у других: звук, под который они идут, и ручки, которые
+    /// их ведут. Вызывается после любой правки.
+    pub fn tie_together(&mut self) {
+        self.tie_ears();
+        self.tie_leads();
+    }
+
+    /// Отдаёт каждому движению под звук его звук: клип с музыкой могли сдвинуть, порезать или
+    /// заменить.
+    fn tie_ears(&mut self) {
         let mut known = HashMap::new();
-        let found: Vec<(MotionPlace, TiedSound)> = self
+        let found: Vec<(EarPlace, TiedSound)> = self
             .ears()
             .filter_map(|(place, ear)| {
                 let (sequence, clip, _) = place;
                 Some((place, self.sound_for((sequence, clip), ear, &mut known)?))
             })
             .collect();
-        for ((sequence, clip, motion), sound) in found {
+        for ((sequence, clip, listener), sound) in found {
             let shown = |ear: &Ear| ear.tied().is_some_and(|tied| **tied == sound);
             let is_same = self
                 .clip_in(sequence, clip)
-                .and_then(|clip| clip.motions().get(motion)?.kind().ear())
+                .and_then(|clip| listener.ear(clip))
                 .is_some_and(shown);
             if is_same {
                 continue;
@@ -234,21 +265,25 @@ impl Project {
             // стал другим.
             let ear = self
                 .clip_in_mut(sequence, clip)
-                .and_then(|clip| clip.motions.get_mut(motion)?.kind_mut().ear_mut());
+                .and_then(|clip| listener.ear_mut(clip));
             if let Some(ear) = ear {
                 ear.tie(sound);
             }
         }
     }
 
-    fn ears(&self) -> impl Iterator<Item = (MotionPlace, &Ear)> {
+    fn ears(&self) -> impl Iterator<Item = (EarPlace, &Ear)> {
         self.sequences().flat_map(|(sequence, montage)| {
             montage.clips().flat_map(move |clip| {
                 let motions = clip.motions().as_slice().iter();
-                motions.filter_map(move |motion| {
-                    let place = (sequence, clip.id(), motion.id());
-                    Some((place, motion.kind().ear()?))
-                })
+                let motions = motions.filter_map(|motion| {
+                    Some((Listener::Motion(motion.id()), motion.kind().ear()?))
+                });
+                let leads = clip.leads();
+                let leads = leads
+                    .filter_map(|(parameter, lead)| Some((Listener::Lead(parameter), lead.ear()?)));
+                let ears = motions.chain(leads);
+                ears.map(move |(listener, ear)| ((sequence, clip.id(), listener), ear))
             })
         })
     }

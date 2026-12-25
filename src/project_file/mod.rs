@@ -21,6 +21,7 @@ mod error;
 mod keyframes;
 /// Значения ручек эффектов.
 pub(crate) mod knobs;
+mod leads;
 mod luts;
 /// Маски клипов и эффектов.
 mod masks;

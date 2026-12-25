@@ -17,6 +17,7 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, Joint};
 use crate::model::effect_name::EffectName;
 use crate::model::keyframe::{Bend, Easing, KeyframeParameter, RepeatWay, TimeShift};
+use crate::model::lead::Lead;
 use crate::model::mask::MaskVector;
 use crate::model::project::ShareTarget;
 use crate::model::text::TextEdit;
@@ -300,6 +301,17 @@ pub enum EditorCommand {
         clip: ClipId,
         keys: Vec<(KeyframeParameter, Time)>,
         by: TimeShift,
+    },
+    /// Кто ведёт ручку. `None` — снять связь, и ручка вернётся к своему значению.
+    LeadClipKnob {
+        clip: ClipId,
+        parameter: KeyframeParameter,
+        lead: Option<Box<Lead>>,
+    },
+    /// Превратить движение ведомой ручки в обычные ключи.
+    BakeClipLead {
+        clip: ClipId,
+        parameter: KeyframeParameter,
     },
     /// Что идёт после последнего ключа ручки. `None` — значение стоит.
     RepeatClipKeyframes {

@@ -50,6 +50,14 @@ pub fn commands_for_mask(
     };
     let wanted = change.values.iter().copied();
     let changed = wanted.filter(|(parameter, value)| shown.values.get(*parameter) != *value);
+    let changed = changed.filter_map(|(parameter, value)| {
+        let led = KeyframeParameter::Mask {
+            mask: id,
+            parameter,
+        };
+        let own = clip.own_for_shown(led, value.into(), moment.at())?;
+        Some((parameter, own.number()?))
+    });
     let (keyed, constant): (Vec<_>, Vec<_>) =
         changed.partition(|(parameter, _)| is_animated(*parameter));
     let mut commands = Vec::new();

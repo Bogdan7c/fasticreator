@@ -20,6 +20,7 @@ use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset, SpeedRendering};
 use crate::model::steadiness::Steadiness;
 use crate::model::time::Time;
+use crate::state::motion_sound::MotionSound;
 use crate::state::selection::ClipSelection;
 
 /// Причина, почему секция свойств недоступна для редактирования.
@@ -104,6 +105,8 @@ pub(crate) struct InspectorSelection<'project> {
     pivot_subject: Option<ClipId>,
     /// Свои плавности для меню ключей.
     curves: Option<&'project CurveShelf>,
+    /// Какой звук предложить ручке, которую поведёт он.
+    sound: MotionSound,
 }
 
 impl<'project> InspectorSelection<'project> {
@@ -157,6 +160,15 @@ impl<'project> InspectorSelection<'project> {
         self
     }
 
+    pub(crate) fn with_sound(mut self, sound: &MotionSound) -> Self {
+        self.sound = sound.clone();
+        self
+    }
+
+    pub(crate) const fn sound(&self) -> &MotionSound {
+        &self.sound
+    }
+
     pub(crate) const fn curves(&self) -> Option<&'project CurveShelf> {
         self.curves
     }
@@ -189,6 +201,7 @@ impl<'project> InspectorSelection<'project> {
             links: LinkPolicy::PreserveLinks,
             pivot_subject: None,
             curves: None,
+            sound: MotionSound::default(),
         }
     }
 
@@ -201,6 +214,8 @@ impl<'project> InspectorSelection<'project> {
             .filter(|item| item.clip.accepts_effects_on(target));
         let mut part = Self::from_items(self.document, items.copied().collect(), self.moment);
         part.pivot_subject = self.pivot_subject;
+        part.curves = self.curves;
+        part.sound = self.sound.clone();
         part.with_document_before_drag(self.before_drag)
             .with_policies(self.gap, self.links)
     }

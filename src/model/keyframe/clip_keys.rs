@@ -7,7 +7,7 @@ use super::{
     axes::{self, Axes},
     settled,
 };
-use crate::model::{clip_style::ClipStyle, knobs, mask::MaskVector, time::Time};
+use crate::model::{clip_style::ClipStyle, knobs, lead::Lead, mask::MaskVector, time::Time};
 
 /// Подрезка хранится долями, а в ручках и ключах живёт в процентах.
 use super::PERCENT;
@@ -16,11 +16,43 @@ use super::PERCENT;
 pub struct ClipKeyframes {
     numbers: ParameterTracks<StyleParameter>,
     path: MotionPath,
+    /// Кто ведёт место клипа. У разведённых осей связи свои, среди числовых ручек.
+    place_lead: Option<Lead>,
 }
 
 impl ClipKeyframes {
     pub fn new(numbers: ParameterTracks<StyleParameter>, path: MotionPath) -> Self {
-        Self { numbers, path }
+        Self {
+            numbers,
+            path,
+            place_lead: None,
+        }
+    }
+
+    /// То же, а место ведёт `lead`.
+    #[must_use]
+    pub fn with_place_lead(self, lead: Option<Lead>) -> Self {
+        Self {
+            place_lead: lead,
+            ..self
+        }
+    }
+
+    pub const fn place_lead(&self) -> Option<&Lead> {
+        self.place_lead.as_ref()
+    }
+
+    pub(crate) const fn place_lead_mut(&mut self) -> &mut Option<Lead> {
+        &mut self.place_lead
+    }
+
+    /// Связи числовых ручек.
+    pub fn leads(&self) -> impl Iterator<Item = (StyleParameter, &Lead)> {
+        self.numbers.leads()
+    }
+
+    pub fn lead(&self, parameter: StyleParameter) -> Option<&Lead> {
+        self.numbers.lead(parameter)
     }
 
     pub const fn path(&self) -> &MotionPath {
@@ -48,10 +80,11 @@ impl ClipKeyframes {
         self.numbers.is_animated() || self.path.is_animated()
     }
 
-    /// Решают ли за ручку ключи: свои или общие ключи пути.
+    /// Решают ли за ручку ключи, свои или общие ключи пути, или та, что её ведёт.
     pub fn drives(&self, parameter: StyleParameter) -> bool {
         let is_place = StyleParameter::PLACE.contains(&parameter);
-        self.numbers.track(parameter).is_some() || (is_place && self.path.is_animated())
+        let of_place = self.path.is_animated() || self.place_lead.is_some();
+        self.numbers.moving().any(|moving| moving == parameter) || (is_place && of_place)
     }
 
     /// Разводит место на две дорожки. Движение остаётся прежним.
@@ -83,6 +116,7 @@ impl ClipKeyframes {
         Self {
             numbers: self.numbers.window(start, end),
             path: self.path.window(start, end),
+            place_lead: self.place_lead.clone(),
         }
     }
 
@@ -104,18 +138,20 @@ impl ClipKeyframes {
     /// Вид клипа в момент `at`: постоянные свойства и значения анимированных.
     pub fn evaluate_style(&self, constant: &ClipStyle, at: Time) -> ClipStyle {
         let mut style = constant.clone();
-        if self.path.is_animated() {
+        if self.path.is_animated() || self.place_lead.is_some() {
             let own = MaskVector::new(constant.pos_x, constant.pos_y);
             let own = super::PathPoint::new(own, super::Bend::Corner);
             let track = Some(self.path.track());
-            let place = settled(&knobs::POSITION, &own, track, at).place();
+            let lead = self.place_lead.as_ref();
+            let place = settled(&knobs::POSITION, &own, track, lead, at).place();
             (style.pos_x, style.pos_y) = (place.x, place.y);
         }
         // Края подрезки ставятся вместе: по одному они упирались бы в прежнее место соседа.
         let mut crop = None;
-        for (parameter, track) in self.numbers.iter() {
+        for parameter in self.numbers.moving() {
             let own = parameter.read(constant);
-            let value = settled(parameter.described().knob(), &own, Some(track), at);
+            let knob = parameter.described().knob();
+            let value = self.numbers.settle(parameter, knob, &own, at);
             match parameter.crop_edge() {
                 Some(edge) => crop
                     .get_or_insert_with(|| CropEdges::of(constant))

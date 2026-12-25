@@ -7,6 +7,7 @@ use super::color_button::{Alpha, color_button};
 use super::color_tools;
 use super::keys::keyframe_controls;
 use super::knob_owner::KnobOwner;
+use super::lead;
 use super::rows::{
     Edits, FIELD_WIDTH, Home, NumberRowSpec, RIGHT_MARGIN, ROW_HEIGHT, combo_row, explain,
     key_slot, label_column, number_row_on, reset_beside,
@@ -16,7 +17,6 @@ use super::shape_knobs::{curve_row, gradient_row, grid_row};
 use super::tool_pages::{mark, open_page};
 use super::wheels::{self, scope_kind, tones_row};
 use crate::config::AppConfig;
-use crate::model::keyframe::KeyframeParameter;
 use crate::theme::fonts;
 use crate::widgets::chrome::{
     IconButtonSpec, SliderTrack, icon_button_with, report_button_accessibility, toggle_switch_with,
@@ -166,6 +166,19 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
     let Some(value) = owner.value(key) else {
         return;
     };
+    let parameter = owner.keyed(key);
+    // Ручку, которую целиком решает другая, крутить незачем. Настройка самой связи доступна.
+    let free = match (owner, parameter) {
+        (KnobOwner::Clip { selection, .. }, Some(parameter)) => {
+            lead::availability(selection, parameter, availability)
+        }
+        _ => availability,
+    };
+    let own = KnobPanel {
+        availability: free,
+        ..*panel
+    };
+    let panel = &own;
     let top_left = ui.cursor().min;
     // Имена ручек могут совпасть, постоянные имена — нет.
     let shown = ui.push_id(key.as_str(), |ui| match (knob.kind(), value) {
@@ -210,7 +223,7 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
     };
     if mark(panel, knob) == Mark::Changed
         && !resets_in_title(knob.kind())
-        && reset_beside(ui, config, key_slot, knob.name(), availability)
+        && reset_beside(ui, config, key_slot, knob.name(), free)
     {
         edited = Some(knob.default());
     }
@@ -218,15 +231,10 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
     if let Some(value) = edited {
         edits.commands.extend(owner.set(key, value));
     }
-    if let KnobOwner::Clip {
-        selection,
-        instance,
-        ..
-    } = owner
+    if let KnobOwner::Clip { selection, .. } = owner
+        && let Some(parameter) = parameter
         && knob.interpolation() != Interpolation::Never
     {
-        let effect = instance.id();
-        let parameter = KeyframeParameter::Effect { effect, key };
         keyframe_controls(
             ui,
             config,

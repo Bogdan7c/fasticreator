@@ -21,7 +21,12 @@ pub fn commands_for_text(
     let changed = wanted
         .iter()
         .copied()
-        .filter(|(parameter, value)| parameter.read(&shown) != *value);
+        .filter(|(parameter, value)| parameter.read(&shown) != *value)
+        .filter_map(|(parameter, value)| {
+            let led = KeyframeParameter::Text(parameter);
+            let own = clip.own_for_shown(led, value.into(), moment.at())?;
+            Some((parameter, own.number()?))
+        });
     let (keyed, constant): (Vec<_>, Vec<_>) =
         changed.partition(|(parameter, _)| title.keyframes().track(*parameter).is_some());
     let mut commands = Vec::new();

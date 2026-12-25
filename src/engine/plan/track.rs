@@ -237,9 +237,11 @@ impl PlaybackClip {
     pub fn local_time(&self, at: Time) -> Time {
         self.clip.local_time(at)
     }
-    /// Едут ли клипы и их маски за одним и тем же, и одинаково ли это видно.
+    /// Идут ли клипы, их маски и ручки за одним и тем же, и одинаково ли это видно.
     pub(super) fn follows_same_as(&self, other: &Self) -> bool {
-        self.clip.follow() == other.clip.follow() && self.sights == other.sights
+        self.clip.follow() == other.clip.follow()
+            && self.sights == other.sights
+            && self.clip.is_led_like(&other.clip)
     }
 
     /// Вид картинки вместе со всеми движениями и предметом, за которым она едет.

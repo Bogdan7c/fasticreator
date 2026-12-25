@@ -86,6 +86,21 @@ impl<'a> KeyMenu<'a> {
         self.show_for(&[], response, button, config, actions);
     }
 
+    /// То же меню, а под ним — строки хозяина ромбика.
+    pub fn show_with(
+        self,
+        response: &Response,
+        button: MenuButton,
+        config: &AppConfig,
+        actions: &mut Vec<EditorAction>,
+        more: impl FnOnce(&mut Ui, &mut Vec<EditorAction>),
+    ) {
+        open_menu(response, button, |menu| {
+            self.rows(&[], menu, response, config, actions);
+            more(menu, actions);
+        });
+    }
+
     /// Показывает меню у `response`. Выбор плавности его не закрывает: видно, как меняется ход.
     /// Если ключ меню есть среди `selected`, правки достаются им всем.
     pub fn show_for(
@@ -96,20 +111,9 @@ impl<'a> KeyMenu<'a> {
         config: &AppConfig,
         actions: &mut Vec<EditorAction>,
     ) {
-        let popup = Popup::context_menu(response);
-        let popup = if button == MenuButton::Any && response.clicked() {
-            popup.open_memory(SetOpenCommand::Bool(true))
-        } else {
-            popup
-        };
-        popup
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .show(|menu| {
-                // Ширина твёрдая: переключатель внутри занял бы всё окно.
-                menu.set_width(MENU_WIDTH);
-                menu.spacing_mut().item_spacing.y = 2.0;
-                self.rows(selected, menu, response, config, actions);
-            });
+        open_menu(response, button, |menu| {
+            self.rows(selected, menu, response, config, actions);
+        });
     }
 
     /// Ключи, которым достаётся правка: выбранные вместе с этим или он один.
@@ -162,10 +166,14 @@ impl<'a> KeyMenu<'a> {
         if menu_row(menu, "Remove all keyframes", config).clicked()
             && let Some(value) = self.clip.parameter_at(self.parameter, self.playhead)
         {
+            // Ведущая остаётся и прибавит своё сама.
+            let own = self
+                .clip
+                .own_for_shown(self.parameter, value.clone(), self.playhead);
             actions.push(EditorAction::Command(EditorCommand::StopClipAnimation {
                 clip: self.clip.id(),
                 parameter: self.parameter,
-                value,
+                value: own.unwrap_or(value),
             }));
             menu.close();
         }
@@ -288,6 +296,23 @@ impl<'a> KeyMenu<'a> {
             actions.push(EditorAction::CommitGesture);
         }
     }
+}
+
+fn open_menu(response: &Response, button: MenuButton, rows: impl FnOnce(&mut Ui)) {
+    let popup = Popup::context_menu(response);
+    let popup = if button == MenuButton::Any && response.clicked() {
+        popup.open_memory(SetOpenCommand::Bool(true))
+    } else {
+        popup
+    };
+    popup
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|menu| {
+            // Ширина твёрдая: переключатель внутри занял бы всё окно.
+            menu.set_width(MENU_WIDTH);
+            menu.spacing_mut().item_spacing.y = 2.0;
+            rows(menu);
+        });
 }
 
 const DELETE_BUTTON: f32 = 20.0;

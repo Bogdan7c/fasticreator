@@ -430,10 +430,14 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
     // Диапазон нужен и для проверки clip-local ключей: дальше он переносится без пересчёта.
     let timeline = range_of(file.timeline)?;
     let mut style = style_of(&file.style);
-    let keyframes = if file.animation.is_empty() && file.path.is_empty() {
+    let is_led = file.path_link.is_some();
+    let keyframes = if file.animation.is_empty() && file.path.is_empty() && !is_led {
         legacy_animation_of(&file.keyframes, &style)?
     } else {
-        style_animation_of(&file.animation, &file.path, file.path_repeat)?
+        {
+            let link = file.path_link.as_ref();
+            style_animation_of(&file.animation, &file.path, file.path_repeat, link)?
+        }
     };
     // До появления пути оси всегда жили порознь: их ключи остаются на своих местах.
     let has_axis_keys = |parameter: &StyleParameter| keyframes.track(*parameter).is_some();

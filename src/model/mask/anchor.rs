@@ -38,14 +38,15 @@ impl AnchorChange {
                     .map_or(values, |value| values.with(*parameter, value))
             })
         };
-        MaskKeyframes::from_tracks(tracks.iter().map(|(parameter, track)| {
-            let moved = match parameter {
-                // Форма контура записана номерами поз, а не числами на экране.
-                MaskParameter::Path => track.clone(),
-                _ => track.with_values(|key| self.values(&values_at(key.at)).get(*parameter)),
-            };
-            (*parameter, moved)
-        }))
+        keys.clone()
+            .with_tracks(tracks.iter().map(|(parameter, track)| {
+                let moved = match parameter {
+                    // Форма контура записана номерами поз, а не числами на экране.
+                    MaskParameter::Path => track.clone(),
+                    _ => track.with_values(|key| self.values(&values_at(key.at)).get(*parameter)),
+                };
+                (*parameter, moved)
+            }))
     }
 
     /// Те же место, поворот и размер на экране, но от другого начала отсчёта.

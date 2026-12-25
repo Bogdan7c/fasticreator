@@ -2,6 +2,7 @@
 use super::super::{
     color_button::{Alpha, color_button},
     keys::keyframe_controls,
+    lead,
     rows::{
         DragLifecycle, Edits, Home, NumberRowSpec, RIGHT_MARGIN, TypedRange, key_slot,
         label_column, number_row, reset_beside,
@@ -114,12 +115,13 @@ impl TitleRows<'_, '_> {
             // Кегль без единицы: рядом с ним стоит подпись «Font size».
             spec.suffix = "";
         }
+        let led = KeyframeParameter::Text(parameter);
         let row = number_row(
             ui,
             self.config,
             spec,
             shown,
-            self.availability,
+            lead::availability(self.selection, led, self.availability),
             &mut self.edits.drag,
         );
         if let Some(value) = row.value {

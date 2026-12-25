@@ -25,7 +25,7 @@ pub(crate) fn hear_for_motions(
     project: &mut Project,
     cancel: &AtomicBool,
 ) -> Result<(), EngineError> {
-    project.tie_ears();
+    project.tie_together();
     let mut heard = project.heard().clone();
     for file in project.unheard_sounds() {
         let path = project
