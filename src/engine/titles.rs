@@ -88,6 +88,20 @@ pub(super) fn letters_box(clip: &Clip, at: Time, frame: FrameSize) -> Option<Lai
     measured(clip, at, frame, Typeset::letter_box)
 }
 
+/// Ширина самого длинного слова титра, если его ничто не теснит. `None` — букв нет.
+pub(crate) fn widest_word(clip: &Clip, at: Time, frame: FrameSize) -> Option<f32> {
+    let ClipContent::Text { text } = clip.content() else {
+        return None;
+    };
+    let presentation = clip.text_presentation()?;
+    let mut style = presentation.style_at(clip.local_time(at));
+    style.room.overflow = Overflow::Free;
+    // Каждое слово на своей строке. Длина текста прежняя: слова со своим видом остаются на местах.
+    let words = text.replace(' ', "\n");
+    let (set, _) = letters_on_frame(&words, presentation, &style, frame);
+    set.bounds().map(|bounds| bounds.width())
+}
+
 fn measured(
     clip: &Clip,
     at: Time,

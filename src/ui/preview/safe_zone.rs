@@ -11,6 +11,8 @@ use egui::{Color32, DragValue, Rect, Shape, Stroke, Ui, pos2};
 /// Насколько темнее место, которое закроет площадка.
 const SHADE: f32 = 0.35;
 const DASH: f32 = 6.0;
+/// Числа стоят под словами строк меню.
+const ROW_INSET: f32 = 6.0;
 const EDGES: [&str; 4] = ["Left", "Top", "Right", "Bottom"];
 /// Имя зоны, числа которой поменяли руками.
 const CUSTOM: &str = "Custom";
@@ -82,8 +84,10 @@ pub(super) fn menu(
         ];
         for (edge, label) in edges.into_iter().zip(EDGES) {
             menu.horizontal(|line| {
+                line.add_space(ROW_INSET);
                 line.colored_label(config.theme.text_secondary, label);
                 line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {
+                    right.add_space(ROW_INSET);
                     let mut percent = *edge * 100.0;
                     let field = DragValue::new(&mut percent)
                         .range(0.0..=80.0)

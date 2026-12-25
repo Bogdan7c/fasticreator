@@ -6,6 +6,7 @@
 use super::{
     ids::ClipId,
     project::{Clip, ClipSights, LaidArea, Project},
+    settings::FrameSize,
     time::Time,
 };
 
@@ -18,6 +19,11 @@ pub fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea
 /// Прямоугольник вокруг всего, что видно у клипов `clips`, в кадре открытого монтажа.
 pub fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> Option<LaidArea> {
     crate::engine::area_on_frame(document, clips, at)
+}
+
+/// Ширина самого длинного слова титра в точках кадра. `None` — это не титр или букв в нём нет.
+pub fn widest_word(clip: &Clip, at: Time, frame: FrameSize) -> Option<f32> {
+    crate::engine::widest_word(clip, at, frame)
 }
 
 /// Рамка графики: вокруг её деталей, какими их показывает эта копия.

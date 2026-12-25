@@ -51,9 +51,9 @@ pub(super) fn show(
         row.colored_label(secondary, format!("of {whole} seconds"));
     });
     if draft.frames.len() > 1 {
-        row(ui, "Formats", config, |row| frames(row, draft, config));
+        row(ui, "Frames", config, |row| frames(row, draft, config));
     }
-    row(ui, "Frame", config, |row| {
+    row(ui, "Size", config, |row| {
         if draft.chosen().len() > 1 {
             text_field(row, &mut draft.scale, SIDE_WIDTH);
             row.colored_label(secondary, "% of each frame");

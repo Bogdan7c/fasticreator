@@ -488,3 +488,35 @@ fn one_command_can_change_both_the_place_and_the_look() {
     let stored = montage.stored(title).style();
     assert_eq!((stored.pos_x, stored.opacity), (-700.0, 50.0));
 }
+
+/// Длинное слово в узком кадре ужимается, а не рвётся посередине.
+#[test]
+fn a_long_word_stays_whole() {
+    let mut montage = Montage::new();
+    let title = montage.title;
+    let write = crate::model::text::TextEdit::Write("CLOUDS".to_owned());
+    apply_ok(
+        &mut montage.controller,
+        EditorCommand::EditClipText {
+            clip: title,
+            edit: write,
+        },
+    );
+    let size = [(crate::model::text::TextParameter::Size, 400.0)];
+    apply_ok(
+        &mut montage.controller,
+        EditorCommand::EditClipText {
+            clip: title,
+            edit: crate::model::text::TextEdit::Values(size.to_vec()),
+        },
+    );
+    montage.style(title, |style| (style.pos_x, style.pos_y) = (0.0, 0.0));
+    let was = montage.area(title);
+    let format = montage.add(FrameAspectPreset::Portrait);
+    montage.wear(Some(format));
+    let now = montage.area(title);
+    let shape = |area: LaidArea| area.size.x / area.size.y;
+    assert!((shape(was) - shape(now)).abs() < 0.1, "{was:?} {now:?}");
+    assert!(now.size.x <= 1080.0);
+    assert!(montage.clip(title).frames().is_empty(), "это не правка");
+}

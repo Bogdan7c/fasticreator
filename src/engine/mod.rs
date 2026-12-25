@@ -48,3 +48,4 @@ pub(crate) use clip_area::{
 pub(crate) use fit::{frames_when_wrapped, shape_area, text_area};
 pub(crate) use frame_look::{FrameLook, ToolInput, Unapplied, layers_above};
 pub(crate) use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};
+pub(crate) use titles::widest_word;

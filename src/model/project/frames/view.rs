@@ -5,7 +5,7 @@
 use super::{
     super::{Clip, ClipContent, Project, SequenceId},
     FrameFormat, SafeZone,
-    fit::{Care, Target, bundles, refit, whole},
+    fit::{Care, Target, bundles, free_line_end, refit, touched, whole},
 };
 use crate::model::{
     belonging::Belonging,
@@ -13,7 +13,10 @@ use crate::model::{
     frame_place::{Fitted, PlacePart, Placement, Refit},
     ids::ClipId,
     project::LaidArea,
+    ruler,
+    settings::FrameSize,
     shape::LineEnd,
+    text::{Overflow, TextRoom},
     tracking::Follow,
 };
 use property::Id;
@@ -34,6 +37,23 @@ impl Clip {
                 .as_ref()
                 .map(|text| text.style().room),
         }
+    }
+
+    /// Место для строк, при котором самое длинное слово остаётся целым: в узком кадре титр ужимается, а не
+    /// рвётся посреди слова. `None` — всё и так помещается.
+    fn whole_words(&self, old: FrameSize, new: FrameSize) -> Option<TextRoom> {
+        let room = self.text_presentation.as_ref()?.style().room;
+        if room.overflow != Overflow::Wrap {
+            return None;
+        }
+        let word = ruler::widest_word(self, self.start(), new)?;
+        let width = |frame: FrameSize| frame.width() as f32 * room.longest / 100.0;
+        // Слово, которое рвалось и в основном кадре, рвётся и здесь: так захотели.
+        (word > width(new) && word <= width(old)).then(|| TextRoom {
+            overflow: Overflow::Shrink,
+            smallest: (width(new) / word * 100.0).floor(),
+            ..room
+        })
     }
 
     /// Ставит клип на место `place`. Прозрачность, громкость и остальное не меняются.
@@ -193,14 +213,15 @@ impl Project {
             .settings
             .with_frame_size(format.size)
             .with_material_frame(main);
-        // Своя ширина строк меняет размер титра, поэтому стоит уже при замере.
+        // Ширина строк меняет размер титра, поэтому стоит уже при замере.
+        let mut rooms: HashMap<ClipId, TextRoom> = HashMap::new();
         for clip in raw.clips_mut() {
+            let usual = clip.whole_words(main, format.size);
+            rooms.extend(usual.map(|room| (clip.id, room)));
             let own = clip.frames.own(format.id);
-            let room = own.filter(|own| own.has(PlacePart::Room));
-            if let (Some(room), Some(text)) = (
-                room.and_then(|own| own.place().room),
-                &mut clip.text_presentation,
-            ) {
+            let own = own.filter(|own| own.has(PlacePart::Room));
+            let room = own.and_then(|own| own.place().room).or(usual);
+            if let (Some(room), Some(text)) = (room, &mut clip.text_presentation) {
                 text.set_room(room);
             }
         }
@@ -211,15 +232,23 @@ impl Project {
         let mut refits: HashMap<ClipId, Refit> = HashMap::new();
         // Место клипа, которому размер поставили руками.
         let mut resized: HashMap<ClipId, Refit> = HashMap::new();
-        for bundle in bundles(self) {
-            let usual = refit(self, &bundle, &target, Care::Fit(format.id));
+        let mut bundles = bundles(self);
+        // Линия со свободным концом едет с тем, чего этот конец касается, поэтому считается последней.
+        bundles.sort_by_key(|bundle| free_line_end(self, bundle).is_some());
+        for bundle in &bundles {
+            let touched = free_line_end(self, bundle).and_then(|end| touched(self, &bundles, end));
+            if let Some(refit) = touched.and_then(|clip| refits.get(&clip).copied()) {
+                refits.extend(bundle.iter().map(|clip| (*clip, refit)));
+                continue;
+            }
+            let usual = refit(self, bundle, &target, Care::Fit(format.id));
             if let [single] = bundle.as_slice()
                 && raw.has_own_size(*single, format.id)
             {
                 let care = Care::FitAndSize(format.id);
-                resized.insert(*single, refit(self, &bundle, &target, care));
+                resized.insert(*single, refit(self, bundle, &target, care));
             }
-            refits.extend(bundle.into_iter().map(|clip| (clip, usual)));
+            refits.extend(bundle.iter().map(|clip| (*clip, usual)));
         }
 
         let mut shown = raw;
@@ -232,6 +261,9 @@ impl Project {
                 .clip(clip.id)
                 .map_or_else(|| clip.placement(), Clip::placement);
             let mut auto = refit.place(&base);
+            if let Some(room) = rooms.get(&clip.id) {
+                auto.room = Some(*room);
+            }
             if let Some(resized) = resized.get(&clip.id) {
                 auto.take(PlacePart::Position, &resized.place(&base));
             }

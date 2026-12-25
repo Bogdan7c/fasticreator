@@ -24,6 +24,8 @@ const NEAR_EDGE: f32 = 0.01;
 const NEAR_MIDDLE: f32 = 0.1;
 /// Ближе этой доли кадра к краю вещь держится за край. Дальше она стоит на той же доле кадра.
 const BY_THE_EDGE: f32 = 0.25;
+/// Конец линии касается вещи, если до неё не дальше этой доли меньшей стороны кадра.
+const TOUCHING: f32 = 0.03;
 /// Отступ от края у вещи, которую к этому краю прижали руками. Доля меньшей стороны кадра.
 const USUAL_MARGIN: f32 = 0.05;
 
@@ -245,6 +247,48 @@ fn only<'a>(members: &[&'a Clip]) -> Option<&'a Clip> {
         [single] => Some(single),
         _ => None,
     }
+}
+
+/// Свободный конец линии, которая ни с кем не связана: где он в кадре и когда. `None` — это не такая связка.
+pub(super) fn free_line_end(project: &Project, bundle: &[ClipId]) -> Option<(MaskVector, Time)> {
+    let [line] = bundle else {
+        return None;
+    };
+    let clip = project.clip(*line)?;
+    let at = middle_of(clip);
+    Some((free_end(clip, at)?.center, at))
+}
+
+/// Вещь, которой касается конец линии: самая маленькая из тех, что стоят в этом месте. Съёмка на весь кадр не
+/// в счёт — на ней стоит всё.
+pub(super) fn touched(
+    project: &Project,
+    bundles: &[Vec<ClipId>],
+    (end, at): (MaskVector, Time),
+) -> Option<ClipId> {
+    let frame = whole(project.settings().frame_size());
+    let reach = frame.size.x.min(frame.size.y) * TOUCHING;
+    let mut found: Option<(f32, ClipId)> = None;
+    for bundle in bundles {
+        let Some(first) = bundle.first().and_then(|id| project.clip(*id)) else {
+            continue;
+        };
+        if !first.timeline().contains(at) || free_line_end(project, bundle).is_some() {
+            continue;
+        }
+        let Some(area) = ruler::area_on_frame(project, bundle, at) else {
+            continue;
+        };
+        let away = end.minus(area.center);
+        let is_near =
+            away.x.abs() <= area.size.x / 2.0 + reach && away.y.abs() <= area.size.y / 2.0 + reach;
+        let is_whole = fills(project, first, seen_in(area, frame), frame);
+        let space = area.size.x * area.size.y;
+        if is_near && !is_whole && found.is_none_or(|(least, _)| space < least) {
+            found = Some((space, first.id()));
+        }
+    }
+    found.map(|(_, clip)| clip)
 }
 
 /// Клип меряют посередине: появление и уход к этому времени закончены.

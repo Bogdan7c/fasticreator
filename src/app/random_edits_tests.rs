@@ -5,6 +5,8 @@
 
 #[path = "random_drawings_tests.rs"]
 mod drawings;
+#[path = "random_formats_tests.rs"]
+mod formats;
 #[path = "random_groups_tests.rs"]
 mod groups;
 #[path = "random_motions_tests.rs"]
@@ -339,6 +341,9 @@ fn edit_path(dice: &mut Dice, clip: ClipId) -> EditorCommand {
 /// Правки, после которых пары и сетка кадров уже не обязаны сохраняться.
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
+    if dice.roll(6) == 0 {
+        return formats::edit_formats(window, dice);
+    }
     let chosen = window.app().state.selection().clips().first().copied();
     let command = match (dice.roll(54), chosen) {
         (0, _) => {
@@ -468,6 +473,9 @@ fn shift_keys(window: &mut Window, dice: &mut Dice, clip: ClipId) -> EditorComma
 /// Свернуть, развернуть, войти, выйти, отделить копию или поставить ещё одну.
 fn compound_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
+    if dice.roll(6) == 0 {
+        return formats::edit_formats(window, dice);
+    }
     match dice.roll(5) {
         0 => return drawings::edit_drawing(window, dice),
         1 | 2 => return outside::edit_outside(window, dice),
