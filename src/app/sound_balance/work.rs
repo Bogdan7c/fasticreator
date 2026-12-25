@@ -213,7 +213,7 @@ impl Draft {
 
     /// Доводит громкость всего ролика до заказанной и отвечает, какой она вышла.
     fn fit_master(&mut self, watch: &Watch) -> Result<f64, Unbalanced> {
-        let before = self.order.document.settings();
+        let before = self.order.document.project_settings();
         let mut timeline = self.timeline()?;
         timeline.master.gain = Volume::from_db(HEADROOM_DB).gain();
         timeline.master.ceiling = 1.0;

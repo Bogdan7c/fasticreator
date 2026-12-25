@@ -114,6 +114,11 @@ impl Project {
         }
         let mut contents = self.shown_part(SequenceId::Compound(compound), &outer)?;
         contents.renumber(&mut self.ids, links);
+        let parts = contents
+            .tracks
+            .iter_mut()
+            .flat_map(|track| &mut track.clips);
+        self.grow_parts_of(compound, parts);
         let home = self.editable_track_of(half)?;
         let transitions = self.transitions.clone();
         self.delete_clip(half)?;

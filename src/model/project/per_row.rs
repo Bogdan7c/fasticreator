@@ -126,8 +126,9 @@ impl Project {
 /// Край, за которым букв не видно, глазами содержимого копии.
 struct FrameEdge {
     half: MaskVector,
-    /// Место и масштаб самой копии. Содержимое с видео обрезает собственный кадр, и они ни при чём.
-    placed: Option<ClipStyle>,
+    /// Место и масштаб самой копии и во сколько раз вписано содержимое. Содержимое с видео обрезает
+    /// собственный кадр, и они ни при чём.
+    placed: Option<(ClipStyle, f32)>,
 }
 
 impl FrameEdge {
@@ -135,11 +136,14 @@ impl FrameEdge {
     const SLACK: f32 = 1.0;
 
     fn of(project: &Project, copy: &Clip) -> Self {
-        let frame = project.settings().material_frame();
-        let is_drawn = copy.compound().is_some_and(|id| project.is_graphic(id));
+        let drawn = copy.compound().filter(|inside| project.is_graphic(*inside));
+        let frame = match copy.compound() {
+            Some(inside) if drawn.is_none() => project.frame_inside(inside),
+            _ => project.settings().material_frame(),
+        };
         Self {
             half: MaskVector::new(frame.width() as f32, frame.height() as f32).times(0.5),
-            placed: is_drawn.then(|| copy.style().clone()),
+            placed: drawn.map(|inside| (copy.style().clone(), project.growth_of(inside))),
         }
     }
 
@@ -161,7 +165,9 @@ impl FrameEdge {
 
     fn on_frame(&self, point: MaskVector) -> MaskVector {
         let placed = self.placed.as_ref();
-        placed.map_or(point, |style| style.on_frame(point))
+        placed.map_or(point, |(style, growth)| {
+            style.on_frame(point.times(*growth))
+        })
     }
 }
 

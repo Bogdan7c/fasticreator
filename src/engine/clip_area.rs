@@ -11,6 +11,7 @@ use crate::model::{
     shape::Shape,
     time::Time,
 };
+use std::borrow::Cow;
 
 /// `None` — у клипа нет картинки: это звук или пустой титр.
 pub(crate) fn untouched_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
@@ -94,7 +95,7 @@ impl<'a> Scene<'a> {
             ClipContent::Compound(compound) => {
                 let graphic = self.document.is_graphic(*compound);
                 let inside = graphic.then(|| self.graphic_area(clip, *compound, at));
-                Some(inside.flatten().unwrap_or(whole_frame(self.document)))
+                Some(inside.flatten().unwrap_or(self.whole_inside(*compound)))
             }
             ClipContent::Group { .. } => self.group_area(clip, at),
             ClipContent::Media(_) | ClipContent::Adjustment => self.document.area_of_file(clip),
@@ -150,6 +151,16 @@ impl<'a> Scene<'a> {
         points.map(|point| shown.untouched(point)).collect()
     }
 
+    /// Весь кадр содержимого, вписанный в кадр монтажа.
+    fn whole_inside(self, compound: CompoundId) -> LaidArea {
+        let frame = self.document.frame_inside(compound);
+        let size = MaskVector::new(frame.width() as f32, frame.height() as f32);
+        LaidArea {
+            center: MaskVector::ZERO,
+            size: size.times(self.document.growth_of(compound)),
+        }
+    }
+
     fn graphic_area(self, clip: &Clip, compound: CompoundId, at: Time) -> Option<LaidArea> {
         LaidArea::around(self.graphic_points(clip, compound, at, Measure::Frames))
     }
@@ -164,6 +175,11 @@ impl<'a> Scene<'a> {
     ) -> Vec<MaskVector> {
         // Копия со своим текстом другой ширины, поэтому меряют её собственное содержимое.
         let own = self.document.content_of(clip, at);
+        // В чужом кадре мерят тоже отдельно: файлы внутри вписаны в него, а не в кадр монтажа.
+        let own = own.or_else(|| match self.document.measured_for(compound) {
+            Cow::Owned(framed) => Some(framed),
+            Cow::Borrowed(_) => None,
+        });
         let inside = match &own {
             Some(own) => Scene::open(own),
             None => {
@@ -180,12 +196,14 @@ impl<'a> Scene<'a> {
         let clips = shown.flat_map(|track| track.clips());
         let clips = clips.filter(|clip| clip.enabled());
         let points = inside.seen_points(clips, clip.source_time_at(at), measure);
-        let half = whole_frame(self.document).size.times(0.5);
+        let half = whole_frame(inside.document).size.times(0.5);
+        let growth = self.document.growth_of(compound);
         let within = |point: MaskVector| {
             MaskVector::new(
                 point.x.clamp(-half.x, half.x),
                 point.y.clamp(-half.y, half.y),
             )
+            .times(growth)
         };
         points.into_iter().map(within).collect()
     }

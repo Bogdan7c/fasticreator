@@ -4,6 +4,7 @@ use super::charts::{chart_file, chart_of};
 use super::drawings::{source_file, source_of};
 use super::effects::Shelf;
 use super::error::LoadError;
+use super::formats::{size_file, size_of};
 use super::knobs::knob_id_of;
 use super::outside;
 use super::read::{clip_of, montage_of, streams_file_of};
@@ -52,6 +53,7 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
                 },
                 drawing: compound.file().map(source_file),
                 chart: compound.chart().map(chart_file),
+                frame: compound.frame().map(size_file),
                 outside: compound.outside().iter().map(outside::knob_file).collect(),
                 ends: compound.ends().map(|ends| EndLengthsFile {
                     entrance_ticks: ends.entrance.ticks(),
@@ -97,6 +99,7 @@ pub(super) fn compound_of(
         streams: streams_file_of(file.streams),
         file: file.drawing.as_ref().map(source_of),
         chart: file.chart.as_ref().map(chart_of),
+        frame: file.frame.as_ref().map(size_of).transpose()?,
         outside: file
             .outside
             .iter()

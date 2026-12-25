@@ -15,7 +15,7 @@ pub mod track;
 use crate::model::creative::Transition;
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{ClipContent, MontageView, Project, SequenceId, TrackKind};
-use crate::model::settings::ProjectSettings;
+use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::Time;
 use media_engine::timeline::AfterEnd;
 use std::collections::{BTreeMap, HashSet};
@@ -38,6 +38,8 @@ pub struct PlaybackPlan {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MontagePlan {
     duration: Time,
+    /// Кадр, в котором лежат клипы, когда монтаж вложен в другой. `None` — монтажа нет.
+    frame: Option<FrameSize>,
     /// Что видно в клипе, который длиннее этого монтажа.
     after_end: AfterEnd,
     visual: PlaybackBranch,
@@ -72,8 +74,9 @@ impl PlaybackPlan {
                 continue;
             }
             // Ссылку на несуществующий составной клип документ не допускает.
-            if let Some(view) = project.montage(SequenceId::Compound(id)) {
-                let inner = MontagePlan::snapshot(project, &view, &Surroundings::default());
+            let inside = project.measured_for(id);
+            if let Some(view) = inside.montage(SequenceId::Compound(id)) {
+                let inner = MontagePlan::snapshot(&inside, &view, &Surroundings::default());
                 pending.extend(inner.compounds());
                 compounds.insert(id, inner);
             }
@@ -162,6 +165,7 @@ impl MontagePlan {
         }
         Self {
             duration: montage.duration(),
+            frame: Some(project.settings().material_frame()),
             after_end: if project.are_drawn(montage.clips()) {
                 AfterEnd::LastFrame
             } else {
@@ -177,6 +181,9 @@ impl MontagePlan {
 
     pub const fn duration(&self) -> Time {
         self.duration
+    }
+    pub const fn frame(&self) -> Option<FrameSize> {
+        self.frame
     }
     pub const fn visual(&self) -> &PlaybackBranch {
         &self.visual
@@ -220,6 +227,7 @@ impl Default for MontagePlan {
     fn default() -> Self {
         Self {
             duration: Time::ZERO,
+            frame: None,
             after_end: AfterEnd::Empty,
             visual: PlaybackBranch::default(),
             audio: PlaybackBranch::default(),

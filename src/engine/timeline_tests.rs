@@ -764,3 +764,23 @@ fn cutting_a_clip_does_not_restart_its_effects() {
         assert_eq!(clock(&montage.project, 4.0), 3.0, "{start}");
     }
 }
+
+/// Графика со своим кадром рисуется в нём, а не в кадре проекта.
+#[test]
+fn a_compound_with_its_own_frame_is_drawn_in_it() {
+    let mut montage = montage();
+    let picture = montage.add(MediaKind::Video, range(0.0, 2.0), 1.0);
+    let folded = montage
+        .project
+        .fold_into_compound(&[picture], LinkPolicy::IgnoreLinks)
+        .unwrap();
+    let own = FrameSize::new(800, 600).unwrap();
+    let outer = montage.build().canvas;
+    montage.project.set_frame_inside(folded.compound, own);
+    let timeline = montage.build();
+    assert_eq!(timeline.canvas, outer);
+    let inner = nested(&timeline.visual_tracks[0].clips[0]);
+    for frame in [inner.canvas, inner.material_frame] {
+        assert_eq!((frame.width, frame.height), (800, 600));
+    }
+}

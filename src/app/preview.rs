@@ -44,7 +44,7 @@ impl EditorApp {
                     let settings = self
                         .controller
                         .document()
-                        .settings()
+                        .project_settings()
                         .with_preview_quality(quality);
                     // Применяем обычной командой, чтобы Undo вернул предыдущее качество.
                     self.apply_actions(vec![EditorAction::Command(
@@ -59,7 +59,7 @@ impl EditorApp {
                     let settings = self
                         .controller
                         .document()
-                        .settings()
+                        .project_settings()
                         .with_frame_size(preset.frame_size());
                     // Команда становится отдельной исторической правкой документа.
                     self.apply_actions(vec![EditorAction::Command(

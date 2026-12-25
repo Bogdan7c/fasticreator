@@ -72,7 +72,7 @@ pub(super) fn volume_command(
             state: TrackState::Volume(volume),
         }),
         FaderTarget::Master => {
-            let settings = document.settings();
+            let settings = document.project_settings();
             let audio = settings.audio().with_master(volume);
             Some(EditorCommand::SetProjectSettings {
                 settings: settings.with_audio(audio),

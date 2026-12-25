@@ -106,6 +106,17 @@ impl Clip {
         }
     }
 
+    /// Увеличивает клип, а его точку вращения оставляет там же на картинке.
+    pub(super) fn grow_on_the_spot(&mut self, times: f32) {
+        if !times.is_finite() || times <= 0.0 {
+            return;
+        }
+        self.grow(times);
+        let pivot = self.style.pivot;
+        self.style.pivot = pivot.times(1.0 / times);
+        self.shift_place(pivot.minus(self.style.pivot));
+    }
+
     /// Увеличивает клип во столько раз вместе с ключами масштаба.
     fn grow(&mut self, times: f32) {
         for parameter in SCALES {

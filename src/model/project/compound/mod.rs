@@ -16,6 +16,7 @@ use crate::model::ids::{ClipId, CompoundId, TrackId};
 use crate::model::marker::Marker;
 use crate::model::media::{MediaKind, MediaStreams};
 use crate::model::outside::{Face, FaceKnob, OutsideKnob};
+use crate::model::settings::FrameSize;
 use crate::model::time::{Time, TimeRange};
 use property::Id;
 use std::collections::BTreeMap;
@@ -28,6 +29,7 @@ mod drawing;
 mod dress;
 mod fold;
 mod follow;
+mod frame;
 mod library;
 mod looks;
 mod merge;
@@ -80,6 +82,8 @@ pub struct Compound {
     looks: Vec<Look>,
     /// Диаграмма, по которой собрано содержимое. `None` — графику собрали руками.
     chart: Option<Box<Chart>>,
+    /// Кадр содержимого. `None` — тот же, что у проекта.
+    frame: Option<FrameSize>,
 }
 
 impl Compound {
@@ -99,6 +103,7 @@ impl Compound {
             ends: None,
             looks: Vec::new(),
             chart: None,
+            frame: None,
         }
     }
 

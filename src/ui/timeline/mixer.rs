@@ -427,7 +427,7 @@ fn show_limiter(
     actions: &mut Vec<TimelineAction>,
 ) {
     let theme = &config.theme;
-    let settings = document.settings();
+    let settings = document.project_settings();
     let ceiling = settings.audio().ceiling();
     let response = ui.interact(rect, Id::new("mixer_limiter"), Sense::click());
     let state = ControlState::of(&response, Selection::Normal, Availability::enabled());

@@ -165,8 +165,14 @@ impl Project {
     }
 
     /// Детали диаграммы в графике длиной `length`: вырасти они успевают все.
-    fn planned(&self, spec: &ChartSpec, rows: &[ChartRow], length: Time) -> Vec<PlannedPart> {
-        let frame = self.settings().material_frame();
+    fn planned(
+        &self,
+        id: CompoundId,
+        spec: &ChartSpec,
+        rows: &[ChartRow],
+        length: Time,
+    ) -> Vec<PlannedPart> {
+        let frame = self.frame_inside(id);
         let mut parts = plan(spec, rows, &|text| words_width(text, spec.text_size, frame));
         squeeze_growth(&mut parts, length);
         parts
@@ -182,8 +188,8 @@ impl Project {
         let entry = self.compound(id).ok_or(ClipOpError::CompoundNotFound)?;
         let chart = entry.chart().ok_or(ClipOpError::CompoundNotFound)?.clone();
         let length = entry.length();
-        let was = self.planned(&chart.spec, &chart.rows, length);
-        let now = self.planned(&spec, &rows, length);
+        let was = self.planned(id, &chart.spec, &chart.rows, length);
+        let now = self.planned(id, &spec, &rows, length);
         let ends = |parts: &[PlannedPart]| {
             let ends = parts.iter().filter_map(|part| part.grows);
             let entrance = ends.map(|(_, _, end)| end).max()?;

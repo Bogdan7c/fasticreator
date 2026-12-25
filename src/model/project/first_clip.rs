@@ -26,8 +26,8 @@ impl Project {
         let Some(source) = self.media_source(media).filter(|source| !source.is_still()) else {
             return false;
         };
-        let matched = matched_settings(self.settings(), source);
-        let changed = matched != self.settings();
+        let matched = matched_settings(self.project_settings(), source);
+        let changed = matched != self.project_settings();
         self.set_settings(matched);
         changed
     }

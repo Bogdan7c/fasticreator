@@ -166,6 +166,7 @@ fn open_timeline(plan: &PlaybackPlan, materials: &Materials<'_>) -> Timeline {
             plan,
             plan.montage(),
             plan.settings().frame_size(),
+            plan.settings().material_frame(),
             materials,
         )
     }
@@ -178,11 +179,12 @@ fn pixels(frame: FrameSize) -> PixelSize {
     }
 }
 
-/// Один монтаж с кадром `frame`: открытый или вложенный. Частота и звук у них общие — проектные.
+/// Один монтаж с кадром `frame`: открытый или вложенный. Снятое вписано в `material_frame`. Частота и звук у них общие — проектные.
 fn montage_timeline(
     plan: &PlaybackPlan,
     montage: &MontagePlan,
     frame: FrameSize,
+    material_frame: FrameSize,
     materials: &Materials<'_>,
 ) -> Timeline {
     let settings = plan.settings();
@@ -192,7 +194,7 @@ fn montage_timeline(
     let picture = MontagePicture::new(montage, materials, &transitions);
     Timeline {
         canvas: pixels(frame),
-        material_frame: pixels(settings.material_frame()),
+        material_frame: pixels(material_frame),
         frame_rate: FrameRate {
             numerator: u32::try_from(rate.numerator()).unwrap_or(u32::MAX),
             denominator: u32::try_from(rate.denominator()).unwrap_or(u32::MAX),
@@ -370,10 +372,11 @@ impl<'plan> Materials<'plan> {
         Some(built)
     }
 
-    /// Вложенный монтаж живёт в кадре материала, в каком бы формате ни показали главный.
+    /// Вложенный монтаж живёт в своём кадре, в каком бы формате ни показали главный.
     fn nested_timeline(&self, montage: &MontagePlan) -> Timeline {
-        let frame = self.plan.settings().material_frame();
-        montage_timeline(self.plan, montage, frame, self)
+        let usual = self.plan.settings().material_frame();
+        let frame = montage.frame().unwrap_or(usual);
+        montage_timeline(self.plan, montage, frame, frame, self)
     }
 
     /// Составной клип из прошлой сборки, если ни он, ни вложенное в него не изменилось.

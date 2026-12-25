@@ -206,6 +206,8 @@ pub struct CompoundRestore {
     pub streams: MediaStreams,
     pub file: Option<DrawingFile>,
     pub chart: Option<crate::model::chart::Chart>,
+    /// Свой кадр содержимого.
+    pub frame: Option<FrameSize>,
     pub outside: Vec<OutsideKnob>,
     pub ends: Option<EndLengths>,
     pub looks: Vec<LookRestore>,
@@ -353,7 +355,8 @@ impl Project {
             let restored = restored
                 .with_file(compound.file)
                 .with_chart(compound.chart)
-                .with_ends(compound.ends);
+                .with_ends(compound.ends)
+                .with_frame(compound.frame);
             project.restore_compound(restored.with_outside(compound.outside));
         }
         for (sequence, montage) in montages {

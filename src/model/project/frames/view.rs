@@ -27,7 +27,7 @@ use std::collections::HashMap;
 const SAME_PLACE: f32 = 0.5;
 
 impl Clip {
-    fn placement(&self) -> Placement {
+    pub(in crate::model::project) fn placement(&self) -> Placement {
         Placement {
             style: self.style.clone(),
             keyframes: self.keyframes.clone(),
@@ -57,7 +57,7 @@ impl Clip {
     }
 
     /// Ставит клип на место `place`. Прозрачность, громкость и остальное не меняются.
-    fn stand(&mut self, place: &Placement) {
+    pub(in crate::model::project) fn stand(&mut self, place: &Placement) {
         let mut now = self.placement();
         for part in PlacePart::ALL {
             now.take(part, place);

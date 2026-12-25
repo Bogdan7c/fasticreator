@@ -110,7 +110,7 @@ impl ChartPanel<'_> {
         section_header(ui, config, "Chart", None, availability);
         let kinds = ChartKind::ALL.map(|kind| (kind, kind.label()));
         if let Some(kind) = self.choice(ui, "Kind", &kinds, self.spec.kind) {
-            let frame = self.document.settings().material_frame();
+            let frame = self.document.frame_inside(self.compound);
             self.spec = self.spec.clone().turned_into(kind, frame);
         }
         self.table_rows(ui);
