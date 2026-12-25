@@ -671,3 +671,36 @@ fn scrubbing_keeps_playing_when_the_pause_setting_is_off() {
     // Плейхед всё равно встал туда, куда его повели.
     assert!(app.state.player.playhead() > secs(0.0));
 }
+
+/// Быстрый щелчок с Ctrl: пока окно рисует кадр, мышь и клавиша уже отпущены. Клип всё равно добавляется
+/// к выделению, а не заменяет его.
+#[test]
+fn a_quick_ctrl_click_adds_to_the_selection() {
+    let (project, _track, first, second) = project_with_two_clips((0.0, 2.0), (4.0, 6.0));
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    let context = Context::default();
+    let chips = video_chips(&context, &mut app);
+    run_headless_click(&context, &mut app, chips[0].center());
+    let at = chips[1].center();
+    let held = Modifiers::CTRL | Modifiers::COMMAND;
+    run_frame(&context, &mut app, vec![Event::PointerMoved(at)], 1.0);
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: held,
+    };
+    let quick = vec![
+        Event::ModifiersChanged(held),
+        button(true),
+        button(false),
+        Event::ModifiersChanged(Modifiers::NONE),
+    ];
+    run_frame(&context, &mut app, quick, 1.1);
+    run_frame(&context, &mut app, Vec::new(), 1.2);
+    assert!(app.state.is_clip_selected(second), "второй добавлен");
+    assert!(
+        app.state.is_clip_selected(first),
+        "первый остался выделенным"
+    );
+}

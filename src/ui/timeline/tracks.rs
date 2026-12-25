@@ -10,6 +10,7 @@
 //! понимает, на какую дорожку попадёт клип.
 
 // Импортируем прямоугольник, границы, прокрутку и контекст панели.
+use crate::widgets::hand::hand_modifiers;
 use egui::style::ScrollAnimation;
 use egui::{Id, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
 
@@ -284,9 +285,8 @@ fn marquee_background(
     // Начало рисования рамки: за пустое место тянут выделение.
     if response.drag_started() {
         // Модификаторы клавиатуры добавляют клипы к текущему выделению.
-        let additive = response.ctx.input(|input| {
-            input.modifiers.shift || input.modifiers.command || input.modifiers.ctrl
-        });
+        let modifiers = response.ctx.input(hand_modifiers);
+        let additive = modifiers.shift || modifiers.command || modifiers.ctrl;
         // Первый угол рамки — точка нажатия, а не текущее положение курсора: на кадре начала
         // перетаскивания курсор уже сдвинулся, и рамка выродилась бы в точку.
         let origin = response

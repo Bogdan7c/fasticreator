@@ -9,6 +9,7 @@ use super::{
     },
     title_keys::{self, Intent},
 };
+use crate::widgets::hand::hand_modifiers;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -358,7 +359,7 @@ impl Session<'_> {
         let (pressed, extends) = ui.input(|input| {
             (
                 input.pointer.primary_pressed() && response.is_pointer_button_down_on(),
-                input.modifiers.shift,
+                hand_modifiers(input).shift,
             )
         });
         let point = self.title.in_letters(pointer);

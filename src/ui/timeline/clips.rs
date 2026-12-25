@@ -12,6 +12,7 @@
 use crate::model::project::NewTrackPlace;
 use crate::model::time::Time;
 use crate::state::drag::{PendingTrack, TimelineDrag};
+use crate::widgets::hand::hand_modifiers;
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
 use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui};
 // Импортируем вид курсора: за край плашки тянут обрезку, за тело — перемещение.
@@ -534,10 +535,9 @@ fn handle_clip_click(
 /// Щелчок выделяет клип, с модификатором — добавляет его к выделению или убирает оттуда.
 fn choose_clip(ctx: &ClipsContext<'_>, state: &mut UiState, clip: &Clip, response: &Response) {
     // Модификаторы клавиатуры включают режим добавления к выделению.
-    let additive = response.ctx.input(|input| {
-        // Shift добавляет диапазон, Ctrl или Command — отдельный клип.
-        input.modifiers.shift || input.modifiers.command || input.modifiers.ctrl
-    });
+    let modifiers = response.ctx.input(hand_modifiers);
+    // Shift добавляет диапазон, Ctrl или Command — отдельный клип.
+    let additive = modifiers.shift || modifiers.command || modifiers.ctrl;
     // Клик с модификатором дополняет выделение: при включённой связи — вместе с парой клипа.
     if additive {
         // Связь расширяет набор: пара выделяется целиком.

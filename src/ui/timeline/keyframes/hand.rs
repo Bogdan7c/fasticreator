@@ -1,5 +1,6 @@
 //! Рука на ключах: выбор одного или нескольких и перенос. В рядах и на графике она одна.
 use super::LaneContext;
+use crate::widgets::hand::hand_modifiers;
 use crate::{
     editor::{EditorAction, EditorCommand},
     model::{
@@ -22,7 +23,8 @@ use egui::{Response, Ui};
 pub(super) fn pick(ui: &Ui, response: &Response, key: KeyframeSelection, state: &mut UiState) {
     let desk = &mut state.timeline.keys;
     if response.clicked() {
-        let adds = ui.input(|input| input.modifiers.shift || input.modifiers.command);
+        let modifiers = ui.input(hand_modifiers);
+        let adds = modifiers.shift || modifiers.command;
         if adds {
             desk.toggle_selected(key);
         } else {

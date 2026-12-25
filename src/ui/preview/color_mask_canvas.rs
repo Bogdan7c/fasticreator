@@ -1,6 +1,7 @@
 //! Маска по цвету в просмотре: щелчок по цвету берёт его, протяжка захватывает и далёкие цвета,
 //! Shift добавляет ещё один.
 use super::pick_ring::PickArea;
+use crate::widgets::hand::hand_modifiers;
 use crate::{
     config::AppConfig,
     editor::{
@@ -51,7 +52,7 @@ pub(super) fn follow(
     let pressed =
         response.is_pointer_button_down_on() && ui.input(|input| input.pointer.primary_pressed());
     if pressed && let Some(at) = area.place(response.interact_pointer_pos()) {
-        let mode = if ui.input(|input| input.modifiers.shift) {
+        let mode = if ui.input(hand_modifiers).shift {
             PickMode::Extend
         } else {
             PickMode::Replace

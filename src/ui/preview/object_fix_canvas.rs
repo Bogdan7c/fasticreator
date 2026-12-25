@@ -1,5 +1,6 @@
 //! Правка вырезанного предмета прямо на картинке: кисть и край, который тянут за линию.
-use super::{hint, object_canvas::hand_modifiers, track_canvas::Brush};
+use super::{hint, track_canvas::Brush};
+use crate::widgets::hand::hand_modifiers;
 use crate::{
     model::{
         mask::{FixAction, FixFigure, FixStroke},

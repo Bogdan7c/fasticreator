@@ -7,6 +7,7 @@ use crate::model::time::Time;
 use crate::state::UiState;
 use crate::state::timeline::TimelineTool;
 use crate::timeline::snap::{snap_time, targets};
+use crate::widgets::hand::hand_modifiers;
 use egui::{CursorIcon, Rect, Response, Stroke, Ui};
 
 /// Что заденет разрез.
@@ -61,7 +62,7 @@ pub(super) fn cut_under(
         Some(snapped) if snapped.target.is_some() => snapped.at,
         _ => ctx.document.settings().frame_rate().frame_start_at(pointed),
     };
-    let reach = if response.ctx.input(|input| input.modifiers.shift) {
+    let reach = if response.ctx.input(hand_modifiers).shift {
         Reach::AllTracks
     } else {
         Reach::Clip

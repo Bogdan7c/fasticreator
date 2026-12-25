@@ -5,6 +5,7 @@ use super::{
     path_canvas::Stage,
     shape_canvas::{Spot, show_handle, snap_point},
 };
+use crate::widgets::hand::hand_modifiers;
 use crate::{
     editor::{
         EditorAction, EditorCommand, shape_edit::commands_for_shape_knobs, style_edit::EditMoment,
@@ -102,7 +103,7 @@ fn point_clicks(ui: &Ui, stage: &Stage<'_>, center: Pos2, index: usize) -> Optio
     if response.double_clicked() {
         return Some(PointClick::Toggle);
     }
-    let is_alt = ui.input(|input| input.modifiers.alt);
+    let is_alt = ui.input(hand_modifiers).alt;
     (response.clicked() && is_alt).then_some(PointClick::Remove)
 }
 

@@ -4,6 +4,7 @@ use super::{
     correcting,
     dressing::{self, Chips, Dressed, LineLook},
 };
+use crate::widgets::hand::hand_modifiers;
 use crate::{
     config::AppConfig,
     model::time::Time,
@@ -177,7 +178,7 @@ fn follow_pointer(
         return;
     };
     let key = WordKey::of(&line.words[word]);
-    if ui.input(|input| input.modifiers.shift) {
+    if ui.input(hand_modifiers).shift {
         extend_selection(key, row.index, shown, state, actions);
         return;
     }

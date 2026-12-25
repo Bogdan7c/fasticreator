@@ -4,6 +4,7 @@ use super::{
     hint, object_canvas,
     track_canvas::Brush,
 };
+use crate::widgets::hand::hand_modifiers;
 use crate::{
     config::AppConfig,
     library::{CreativeEntry, DraggedMaterial},
@@ -115,7 +116,7 @@ fn cargo(context: &Context, document: &Project) -> Option<Cargo> {
 /// `Shift` меняет предметы на поверхности и наоборот, `Alt` — просто положить. Эффекту поверхность не цель: его маска
 /// на неё не ложится.
 fn aim_of(ui: &Ui, tool: &AimTool, cargo: Cargo) -> Aim {
-    let modifiers = ui.input(|input| input.modifiers);
+    let modifiers = ui.input(hand_modifiers);
     if modifiers.alt {
         Aim::Nothing
     } else if matches!(cargo, Cargo::Effect(_)) {

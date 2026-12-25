@@ -1,5 +1,6 @@
 //! Предмет под рукой: подсветка, выбор прокруткой, щелчок и рамка.
 use super::{hint, track_canvas::Brush};
+use crate::widgets::hand::hand_modifiers;
 use crate::{
     model::mask::ClueSide,
     state::{
@@ -8,9 +9,7 @@ use crate::{
         track_tool::NetworkView,
     },
 };
-use egui::{
-    CursorIcon, Event, InputState, Mesh, Modifiers, MouseWheelUnit, Pos2, Rect, Response, Ui,
-};
+use egui::{CursorIcon, Event, Mesh, MouseWheelUnit, Pos2, Rect, Response, Ui};
 
 /// Плотность подсветки: предмет под ней должен быть виден.
 const GLOW: f32 = 0.30;
@@ -115,16 +114,6 @@ pub(super) fn refine(
     }
     paint_found(brush, search);
     hint::paint(&brush.painter, stage, REFINE_HINT, brush.config);
-}
-
-/// Клавиши, с которыми щёлкнули. У самого щелчка они точнее, чем у кадра окна: к его концу клавишу могли отпустить.
-pub(super) fn hand_modifiers(input: &InputState) -> Modifiers {
-    let clicks = input.events.iter().rev();
-    let mut clicks = clicks.filter_map(|event| match event {
-        Event::PointerButton { modifiers, .. } => Some(*modifiers),
-        _ => None,
-    });
-    clicks.next().unwrap_or(input.modifiers)
 }
 
 fn follow_hand(response: &Response, search: &mut ObjectSearch, hand: impl Fn(Pos2) -> Pointing) {
