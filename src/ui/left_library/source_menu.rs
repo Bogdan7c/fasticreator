@@ -3,6 +3,7 @@
 use super::LibraryAction;
 use crate::config::AppConfig;
 use crate::library::CardKey;
+use crate::model::chart::ChartKind;
 use crate::model::ids::{MediaId, TableId};
 use crate::model::project::{Material, Project, SourceEdit};
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
@@ -94,6 +95,13 @@ fn table_menu(
     card.context_menu(|menu| {
         let rows = [
             ("Open table", LibraryAction::OpenTable(table)),
+            (
+                "Make a chart",
+                LibraryAction::CreateChart {
+                    kind: ChartKind::Bars,
+                    table: Some(table),
+                },
+            ),
             ("Choose another file…", LibraryAction::RelinkTable(table)),
             ("Remove from library", LibraryAction::DeleteTable(table)),
         ];

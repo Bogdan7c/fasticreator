@@ -4,7 +4,7 @@ use super::Dice;
 use crate::{
     editor::{CompoundEdit, EditorCommand},
     model::{
-        chart::{ChartKind, ChartLabels, ChartOrder, ChartSpec, Growth, usual_columns},
+        chart::{ChartInk, ChartKind, ChartLabels, ChartOrder, ChartSpec, Growth},
         ids::{CompoundId, TableId},
         project::{CellEdit, Material, SourceEdit, TableEdit},
         repaint::Shade,
@@ -68,15 +68,14 @@ fn add_table(window: &mut Window) -> String {
 
 fn add_chart(window: &mut Window, dice: &mut Dice, table: TableId) -> String {
     let document = window.app().document();
-    let (names, values) = document.tables().get(table).map(usual_columns).unwrap();
-    let series = vec![Shade([255, 122, 61]), Shade([230, 230, 234])];
-    let kind = dice.pick(&ChartKind::ALL);
-    let spec = ChartSpec {
-        table: Some(table),
-        names,
-        values,
-        ..ChartSpec::fitting(kind, document.settings().frame_size(), series)
+    let table = document.tables().get(table).unwrap();
+    let ink = ChartInk {
+        series: vec![Shade([255, 122, 61]), Shade([230, 230, 234])],
+        ..ChartInk::default()
     };
+    let kind = dice.pick(&ChartKind::ALL);
+    let frame = document.settings().frame_size();
+    let spec = ChartSpec::fitting(kind, frame, ink).reading(table);
     let edit = CompoundEdit::AddChart {
         name: "Chart".to_owned(),
         spec: Box::new(spec),

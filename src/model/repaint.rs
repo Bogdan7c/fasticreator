@@ -14,7 +14,7 @@ use property::{Id, Knob, KnobValue, description};
 use std::sync::LazyLock;
 
 /// Цвет без непрозрачности: деталь потемнее и попрозрачнее всё равно покрашена тем же.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Shade(pub [u8; 3]);
 
 /// Начало имени ручки в файле проекта. Менять нельзя: старые перекраски потеряли бы свой цвет.
@@ -43,7 +43,19 @@ impl Shade {
 
     /// `None` — это ручка не цвета.
     pub fn from_id(id: Id) -> Option<Self> {
-        let digits = id.as_str().strip_prefix(PREFIX)?;
+        Self::from_digits(id.as_str().strip_prefix(PREFIX)?)
+    }
+
+    /// Цвет, написанный как `#ff7a3d`.
+    pub fn from_label(text: &str) -> Option<Self> {
+        Self::from_digits(text.trim().strip_prefix('#')?)
+    }
+
+    fn from_digits(digits: &str) -> Option<Self> {
+        // `from_str_radix` принял бы и знак: «+12345».
+        if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return None;
+        }
         let whole = u32::from_str_radix(digits, 16).ok();
         let [_, parts @ ..] = whole.filter(|_| digits.len() == 6)?.to_be_bytes();
         Some(Self(parts))

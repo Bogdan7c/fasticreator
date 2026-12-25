@@ -2,7 +2,8 @@
 use super::tables::{DecimalMarkFile, mark_file, mark_of};
 use crate::model::{
     chart::{
-        Chart, ChartKind, ChartLabels, ChartOrder, ChartRow, ChartSpec, Growth, PartRole, Slot,
+        Chart, ChartInk, ChartKind, ChartLabels, ChartOrder, ChartRow, ChartSpec, Growth, PartRole,
+        Slot,
     },
     ids::{ClipId, TableId},
     repaint::Shade,
@@ -126,6 +127,7 @@ pub struct ChartFile {
     pub growth: Option<GrowthFile>,
     /// Цвета новых деталей, по восемь бит на канал.
     pub series: Vec<[u8; 3]>,
+    pub axis_color: [u8; 3],
     pub rows: Vec<ChartRowFile>,
     pub parts: Vec<ChartPartFile>,
 }
@@ -179,7 +181,8 @@ pub(super) fn chart_file(chart: &Chart) -> ChartFile {
             length_ticks: growth.length.ticks(),
             step_ticks: growth.step.ticks(),
         }),
-        series: spec.series.iter().map(|shade| shade.0).collect(),
+        series: spec.ink.series.iter().map(|shade| shade.0).collect(),
+        axis_color: spec.ink.axis.0,
         rows: chart
             .rows
             .iter()
@@ -220,7 +223,10 @@ pub(super) fn chart_of(file: &ChartFile) -> Chart {
             length: Time::from_ticks(growth.length_ticks),
             step: Time::from_ticks(growth.step_ticks),
         }),
-        series: file.series.iter().copied().map(Shade).collect(),
+        ink: ChartInk {
+            axis: Shade(file.axis_color),
+            series: file.series.iter().copied().map(Shade).collect(),
+        },
     };
     Chart {
         // Нелепые числа из файла, исправленного руками, модель приводит к своим пределам.

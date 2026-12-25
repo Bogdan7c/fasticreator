@@ -77,6 +77,8 @@ fn resolve(
         | CreativeEntry::Subtitle
         | CreativeEntry::TitleStyle(_)
         | CreativeEntry::Shape(_)
+        | CreativeEntry::Chart(_)
+        | CreativeEntry::Counter
         | CreativeEntry::Drawing(_) => CreativeDrop::Text {
             entry,
             at: ctx.document.settings().frame_rate().nearest_frame_start(at),

@@ -57,9 +57,14 @@ fn swatches(document: &Project, clip: &Clip, at: Time) -> Option<Vec<Knob>> {
     if !document.is_graphic(compound) {
         return None;
     }
+    let chart = document
+        .compound(compound)
+        .filter(|entry| entry.chart().is_some());
     let palette = document.palette(compound, clip.look_at(at));
     let knobs = palette.iter().enumerate().filter_map(|(index, swatch)| {
-        let knob = swatch.shade.knob(&name_of(index), &about(swatch))?;
+        let name = chart.and_then(|chart| document.chart_ink_name(chart, swatch.shade));
+        let name = name.unwrap_or_else(|| name_of(index));
+        let knob = swatch.shade.knob(&name, &about(swatch))?;
         Some(if index < SHOWN_COLORS {
             knob
         } else {

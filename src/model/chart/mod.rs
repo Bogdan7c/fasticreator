@@ -18,6 +18,7 @@ use crate::model::{
     ids::{ClipId, TableId},
     repaint::Shade,
     settings::FrameSize,
+    table::Table,
     time::{TICKS_PER_SECOND, Time},
 };
 use sheets::{Decimals, NumberFormat};
@@ -73,6 +74,22 @@ pub struct Growth {
     pub step: Time,
 }
 
+/// Чем красят новые детали. У готовых цвет свой, и новая таблица его не трогает.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChartInk {
+    pub axis: Shade,
+    /// По порядку: первая полоса, остальные полосы, куски кольца.
+    pub series: Vec<Shade>,
+}
+
+impl ChartInk {
+    /// Цвета кончились — идут по кругу.
+    pub fn of(&self, index: usize) -> Shade {
+        let shade = self.series.get(index % self.series.len().max(1));
+        shade.copied().unwrap_or(self.axis)
+    }
+}
+
 /// Настройки диаграммы. Размеры — в точках кадра.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartSpec {
@@ -95,8 +112,7 @@ pub struct ChartSpec {
     /// Считать ли высоту линии от нуля. У полос и столбцов ноль всегда на месте: иначе они врали бы.
     pub from_zero: bool,
     pub growth: Option<Growth>,
-    /// Цвета новых деталей по порядку: первая полоса, остальные полосы, куски кольца.
-    pub series: Vec<Shade>,
+    pub ink: ChartInk,
 }
 
 /// Деталей больше не бывает: дальше диаграмму не прочесть, а монтаж из тысяч клипов тормозил бы.
@@ -110,6 +126,25 @@ pub const GAP_LIMITS: RangeInclusive<f32> = 0.0..=2_000.0;
 const MOST_GROWTH: Time = Time::from_ticks(TICKS_PER_SECOND * 60);
 
 impl ChartSpec {
+    /// Отличаются ли настройки `other` только словами вокруг числа: их набирают по букве.
+    pub fn is_retyped_as(&self, other: &Self) -> bool {
+        let mut same = self.clone();
+        same.number.before.clone_from(&other.number.before);
+        same.number.after.clone_from(&other.number.after);
+        self != other && same == *other
+    }
+
+    /// Берёт числа из этой таблицы: колонки угадывает по содержимому, а дробную часть пишет так же.
+    pub fn reading(mut self, table: &Table) -> Self {
+        let (names, values) = usual_columns(table);
+        self.table = Some(table.id());
+        (self.names, self.values) = (names, values);
+        if let Some(mark) = table.mark() {
+            self.number.mark = mark;
+        }
+        self
+    }
+
     /// Те же настройки, где каждое число в своих пределах.
     pub fn within_limits(mut self) -> Self {
         let kept = |value: f32, limits: RangeInclusive<f32>| {
@@ -135,7 +170,7 @@ impl ChartSpec {
     }
 
     /// Новая диаграмма на глаз для кадра этого размера.
-    pub fn fitting(kind: ChartKind, frame: FrameSize, series: Vec<Shade>) -> Self {
+    pub fn fitting(kind: ChartKind, frame: FrameSize, ink: ChartInk) -> Self {
         /// Высота кадра, под которую подобраны размеры.
         const USUAL_FRAME: f32 = 1080.0;
         let (across, down) = (frame.width() as f32, frame.height() as f32);
@@ -175,7 +210,7 @@ impl ChartSpec {
                 length: Time::from_ticks(TICKS_PER_SECOND * 4 / 5),
                 step: Time::from_ticks(TICKS_PER_SECOND / 10),
             }),
-            series,
+            ink,
         }
     }
 }

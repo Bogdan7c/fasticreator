@@ -89,6 +89,8 @@ fn cargo(context: &Context, document: &Project) -> Option<Cargo> {
             CreativeEntry::Title
             | CreativeEntry::Subtitle
             | CreativeEntry::TitleStyle(_)
+            | CreativeEntry::Chart(_)
+            | CreativeEntry::Counter
             | CreativeEntry::Shape(_) => Some(Cargo::Text(*entry)),
             CreativeEntry::Lut(_)
             | CreativeEntry::Effect {

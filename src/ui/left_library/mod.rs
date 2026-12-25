@@ -47,6 +47,7 @@ use crate::widgets::segmented::segmented;
 pub(crate) mod actions;
 /// Субтитры и речь монтажа текстом.
 mod captions;
+mod chart_art;
 mod empty;
 // Плитки титров, эффектов и переходов.
 mod creative;

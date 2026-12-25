@@ -5,6 +5,7 @@
 
 use crate::effect_library::{EffectLibrary, LutKey, OwnLut};
 use crate::library::{EffectShelf, LibraryTab, search::Facts};
+use crate::model::chart::ChartKind;
 use crate::model::effects::EffectCategory;
 use crate::model::ids::CompoundId;
 use crate::model::shape::ShapeKind;
@@ -57,6 +58,10 @@ pub enum CreativeEntry {
     /// [`TitleStyles`]: crate::title_styles::TitleStyles
     TitleStyle(StylePlace),
     Shape(ShapeKind),
+    /// Диаграмма по таблице проекта.
+    Chart(ChartKind),
+    /// Титр с бегущим числом.
+    Counter,
     /// Графика из файла, которая лежит в проекте; имя знает [`Shelves::drawings`].
     Drawing(CompoundId),
     /// Сам эффект знает [`EffectLibrary`]; цель нужна, пока плитку несут над дорожками.
@@ -91,6 +96,8 @@ impl CreativeEntry {
             | Self::Subtitle
             | Self::TitleStyle(_)
             | Self::Shape(_)
+            | Self::Chart(_)
+            | Self::Counter
             | Self::Drawing(_)
             | Self::LutFile
             | Self::Lut(_) => None,
@@ -136,6 +143,8 @@ impl CreativeEntry {
             Self::Subtitle => "Subtitle",
             Self::TitleStyle(place) => shelves.styles.get(place).map_or("", |style| &style.name),
             Self::Shape(kind) => kind.label(),
+            Self::Chart(kind) => kind.label(),
+            Self::Counter => "Counter",
             Self::Drawing(id) => {
                 let mut drawings = shelves.drawings.iter();
                 let known = drawings.find(|drawing| drawing.compound == id);
@@ -217,7 +226,15 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
                 owner: GroupOwner::Drawings,
                 entries: drawings.collect(),
             };
-            vec![from_files, group("Shapes", shapes.to_vec())]
+            // Столбцы — те же полосы стоймя: их выбирают в инспекторе, а здесь лишняя плитка мешала бы.
+            let charts = [ChartKind::Bars, ChartKind::Line, ChartKind::Donut];
+            let mut charts = charts.map(CreativeEntry::Chart).to_vec();
+            charts.push(CreativeEntry::Counter);
+            vec![
+                from_files,
+                group("Shapes", shapes.to_vec()),
+                group("Charts", charts),
+            ]
         }
         LibraryTab::Effects => {
             let (picture, cut, sound) = (

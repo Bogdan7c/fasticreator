@@ -11,6 +11,7 @@
 use crate::captions::CaptionLength;
 use crate::effect_library::LutKey;
 use crate::library::CreativeEntry;
+use crate::model::chart::ChartKind;
 use crate::model::ids::{CompoundId, MediaId, TableId};
 use crate::model::project::{Material, SourceEdit};
 use crate::model::shape::ShapeKind;
@@ -148,6 +149,13 @@ pub enum LibraryAction {
     CreateTitle,
     /// Поставить фигуру в середину кадра.
     CreateShape(ShapeKind),
+    /// Диаграмма под курсором. Таблицу, которой не назвали, выбирает приложение.
+    CreateChart {
+        kind: ChartKind,
+        table: Option<TableId>,
+    },
+    /// Титр с бегущим числом.
+    CreateCounter,
     CreateStyledTitle(StylePlace),
     // Создать ручной subtitle: он не смешивается с title catalog.
     CreateSubtitle,

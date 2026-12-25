@@ -4,7 +4,11 @@ use crate::model::settings::FrameSize;
 const FRAME: (u32, u32) = (1920, 1080);
 
 fn spec(kind: ChartKind) -> ChartSpec {
-    ChartSpec::fitting(kind, FrameSize::new(FRAME.0, FRAME.1).unwrap(), Vec::new())
+    ChartSpec::fitting(
+        kind,
+        FrameSize::new(FRAME.0, FRAME.1).unwrap(),
+        Default::default(),
+    )
 }
 
 fn rows(values: &[f64]) -> Vec<ChartRow> {

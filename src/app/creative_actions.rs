@@ -64,6 +64,11 @@ impl EditorApp {
     }
 
     pub(super) fn create_text(&mut self, entry: CreativeEntry, at: Time) {
+        match entry {
+            CreativeEntry::Chart(kind) => return self.create_chart(kind, at),
+            CreativeEntry::Counter => return self.create_counter(at),
+            _ => {}
+        }
         let start = at.max(Time::ZERO);
         let end = start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks());
         let range = TimeRange::assume(start, Time::from_ticks(end));
@@ -122,6 +127,8 @@ impl EditorApp {
                 | CreativeEntry::Subtitle
                 | CreativeEntry::TitleStyle(_)
                 | CreativeEntry::Shape(_)
+                | CreativeEntry::Chart(_)
+                | CreativeEntry::Counter
                 | CreativeEntry::Drawing(_) => self.create_text(entry, at),
             },
             CreativeDrop::Layer {
@@ -201,6 +208,8 @@ impl EditorApp {
             CreativeEntry::Title
             | CreativeEntry::Subtitle
             | CreativeEntry::TitleStyle(_)
+            | CreativeEntry::Chart(_)
+            | CreativeEntry::Counter
             | CreativeEntry::Shape(_)
             | CreativeEntry::Drawing(_)
             | CreativeEntry::Transition(_) => {}

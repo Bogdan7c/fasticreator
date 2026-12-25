@@ -11,6 +11,7 @@ mod applies_to;
 mod beside;
 /// Режим наложения с показом по наведению.
 mod blend;
+mod chart;
 mod color_button;
 mod color_tools;
 mod compound;

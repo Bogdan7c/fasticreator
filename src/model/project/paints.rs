@@ -34,7 +34,7 @@ impl Clip {
     }
 
     /// Постоянные цвета, которыми клип покрашен сам.
-    fn shades(&self) -> Vec<Shade> {
+    pub(super) fn shades(&self) -> Vec<Shade> {
         match &self.content {
             ClipContent::Shape(shape) => shape.shades(),
             ClipContent::Text { .. } => self

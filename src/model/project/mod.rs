@@ -535,6 +535,15 @@ impl ClipSpec {
         self
     }
 
+    /// Число в титре бежит к написанному `length` времени. В коротком клипе оно успевает к его середине.
+    pub fn with_counting(mut self, length: Time) -> Result<Self, KeyframeError> {
+        let half = Time::from_ticks(self.timeline.duration().ticks() / 2);
+        if let Some(text) = self.text_presentation.take() {
+            self.text_presentation = Some(Box::new(text.counting(length.min(half))?));
+        }
+        Ok(self)
+    }
+
     /// Крупный титр почти во всю ширину кадра: его видно и из-за предмета.
     pub fn with_text_across(mut self, frame: FrameSize) -> Self {
         let ClipContent::Text { text } = &self.content else {

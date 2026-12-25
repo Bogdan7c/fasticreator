@@ -47,6 +47,8 @@ pub const fn target_of(entry: CreativeEntry) -> Option<EffectTarget> {
         | CreativeEntry::Subtitle
         | CreativeEntry::TitleStyle(_)
         | CreativeEntry::Shape(_)
+        | CreativeEntry::Chart(_)
+        | CreativeEntry::Counter
         | CreativeEntry::Drawing(_)
         | CreativeEntry::Transition(_) => None,
     }

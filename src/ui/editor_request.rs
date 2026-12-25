@@ -95,6 +95,8 @@ pub enum EditorActionRequest {
     OpenCompound,
     /// Выбрать выделенной графике другой файл.
     RelinkDrawing,
+    /// Открыть таблицу, по которой нарисована выделенная диаграмма.
+    OpenChartTable,
     /// Вернуться из составного клипа на уровень выше.
     CloseCompound,
     MirrorSelection,

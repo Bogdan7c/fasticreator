@@ -19,6 +19,7 @@ use crate::model::{
         Clip, ClipOpError, ClipSpec, EditOutcome, GapPolicy, LinkPolicy, Track, TrackKind,
         track_cleanup::automatic_name,
     },
+    repaint::Shade,
     ruler,
     settings::FrameSize,
     shape::{PenPath, Shape, ShapeKind, ShapeKnob},
@@ -30,8 +31,6 @@ use crate::model::{
 use property::{Id, KnobValue};
 use std::collections::BTreeMap;
 
-/// Черта, от которой растут полосы: видна, но не спорит с ними.
-const AXIS_INK: [f32; 4] = [0.42, 0.43, 0.48, 1.0];
 const TEXT_WEIGHT: u16 = 500;
 const VALUE_WEIGHT: u16 = 700;
 /// Мельче половины буквы не ужимаются: дальше их не прочесть.
@@ -118,6 +117,35 @@ impl Project {
             }
         }
         Ok(())
+    }
+
+    /// Как зовут цвет диаграммы `entry`: по детали, которая им покрашена.
+    pub fn chart_ink_name(&self, entry: &Compound, shade: Shade) -> Option<String> {
+        let chart = entry.chart()?;
+        let sequence = SequenceId::Compound(entry.id());
+        let wears = |slot: &Slot| {
+            let clip = chart.clips.get(slot);
+            let clip = clip.and_then(|clip| self.clip_in(sequence, *clip));
+            clip.is_some_and(|clip| clip.shades().contains(&shade))
+        };
+        let slots: Vec<Slot> = chart.clips.keys().copied().filter(wears).collect();
+        let first = *slots.first()?;
+        let is_alone = slots.len() == 1 && chart.rows.len() > 1;
+        let name = match first.role {
+            // Кусок кольца зовут по его строке. Кавычки сломали бы описание ручки.
+            PartRole::Slice => {
+                let name = chart.rows.get(first.index)?.name.trim();
+                let is_plain = |sign: &char| !matches!(sign, '"' | '\\') && !sign.is_control();
+                let name: String = name.chars().filter(is_plain).collect();
+                return (!name.is_empty()).then_some(name);
+            }
+            PartRole::Bar if is_alone => "First one",
+            PartRole::Bar if chart.spec.kind == ChartKind::Columns => "Columns",
+            PartRole::Bar => "Bars",
+            PartRole::Name | PartRole::Value => "Text",
+            role => role.label(),
+        };
+        Some(name.to_owned())
     }
 
     pub(in crate::model::project) fn change_chart(
@@ -584,11 +612,7 @@ fn words_spec(
 /// Новая деталь с заводским видом.
 fn fresh_part(spec: &ChartSpec, part: &PlannedPart, frame: FrameSize, span: TimeRange) -> ClipSpec {
     let Slot { role, index } = part.slot;
-    let ink = |index: usize| {
-        let series = &spec.series;
-        let shade = series.get(index % series.len().max(1));
-        shade.map_or(AXIS_INK, |shade| shade.color())
-    };
+    let ink = |index: usize| spec.ink.of(index).color();
     let filled = |kind: ShapeKind, color: [f32; 4]| {
         let mut shape = Shape::new(kind);
         shape.set_constant(ShapeKnob::FillColor.id(), &KnobValue::Color(color));
@@ -599,7 +623,9 @@ fn fresh_part(spec: &ChartSpec, part: &PlannedPart, frame: FrameSize, span: Time
     };
     let mut place = part.place;
     let shape = match (&part.content, role) {
-        (PartContent::Box { .. }, PartRole::Axis) => filled(ShapeKind::Rectangle, AXIS_INK),
+        (PartContent::Box { .. }, PartRole::Axis) => {
+            filled(ShapeKind::Rectangle, spec.ink.axis.color())
+        }
         (PartContent::Box { .. }, _) => {
             // Первая полоса выделена, остальные одинаковые.
             let mut shape = filled(ShapeKind::Rectangle, ink(index.min(1)));

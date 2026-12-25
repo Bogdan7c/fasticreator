@@ -206,6 +206,7 @@ impl EditorApp {
             EditorActionRequest::MakeCompoundIndependent => self.make_selection_independent(),
             EditorActionRequest::OpenCompound => self.open_selected_compound(),
             EditorActionRequest::RelinkDrawing => self.choose_drawing_file(),
+            EditorActionRequest::OpenChartTable => self.open_chart_table(),
             EditorActionRequest::CloseCompound => self.close_compound(),
             EditorActionRequest::MirrorSelection => self.mirror_selection(),
             EditorActionRequest::RotateSelection => self.rotate_selection(),

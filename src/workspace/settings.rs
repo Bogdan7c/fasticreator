@@ -9,7 +9,7 @@
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use super::{
-    detail::DetailSettings, drawings::DrawingSettings, noise::NoiseSettings,
+    charts::ChartSettings, detail::DetailSettings, drawings::DrawingSettings, noise::NoiseSettings,
     object_masks::ObjectMaskSettings, originals::OriginalsSettings, proxies::ProxySettings,
     render_cache::RenderCacheSettings, scopes::ScopeSettings, smooth::SmoothSettings,
     storage::StorageSettings, tables::TableSettings, tracking::TrackingSettings,
@@ -347,6 +347,9 @@ pub struct WorkspaceSettings {
     /// Ввоз таблиц.
     #[serde(default, skip_serializing_if = "TableSettings::is_usual")]
     pub tables: TableSettings,
+    /// Какой появляется новая диаграмма.
+    #[serde(default, skip_serializing_if = "ChartSettings::is_usual")]
+    pub charts: ChartSettings,
     /// Где у готовых отрезков частот кончается бас и начинаются верхи. Своего поля в окне нет: у
     /// каждого движения под звук границы и так правятся.
     #[serde(default, skip_serializing_if = "PitchSettings::is_usual")]
@@ -493,6 +496,7 @@ impl WorkspaceSettings {
             motion_seconds: None,
             drawings: DrawingSettings::default(),
             tables: TableSettings::default(),
+            charts: ChartSettings::default(),
             key_panel: KeyPanelSettings::default(),
             pitch: PitchSettings::default(),
             recording: RecordingSettings::default(),

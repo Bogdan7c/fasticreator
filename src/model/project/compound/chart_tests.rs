@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::{
-    chart::ChartOrder,
+    chart::{ChartInk, ChartOrder},
     ids::TableId,
     project::{CellEdit, ClipContent, TableEdit, TableOutcome},
     repaint::Shade,
@@ -9,6 +9,13 @@ use crate::model::{
 
 const ORANGE: Shade = Shade([255, 122, 61]);
 const WHITE: Shade = Shade([230, 230, 234]);
+
+fn ink(series: &[Shade]) -> ChartInk {
+    ChartInk {
+        axis: Shade([107, 109, 122]),
+        series: series.to_vec(),
+    }
+}
 
 struct Office {
     project: Project,
@@ -33,7 +40,7 @@ impl Office {
             table: Some(table),
             names: "City".to_owned(),
             values: "People".to_owned(),
-            ..ChartSpec::fitting(kind, frame, vec![ORANGE, WHITE])
+            ..ChartSpec::fitting(kind, frame, ink(&[ORANGE, WHITE]))
         };
         let length = Time::from_ticks(TICKS_PER_SECOND * 4);
         let chart = project.add_chart("People", spec, length).unwrap();
@@ -198,7 +205,7 @@ fn settings_rebuild_the_picture() {
                 table: Some(office.table),
                 names: "City".to_owned(),
                 values: "People".to_owned(),
-                ..ChartSpec::fitting(kind, office.project.settings().frame_size(), vec![ORANGE])
+                ..ChartSpec::fitting(kind, office.project.settings().frame_size(), ink(&[ORANGE]))
             }
         };
         office.project.edit_chart(office.chart, other).unwrap();

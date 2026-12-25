@@ -136,10 +136,19 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             .add_chart(&name, *spec, length)
             .map(|compound| DocumentChange::ChartAdded { compound })
             .map_err(CommandError::Clip),
-        CompoundEdit::EditChart { compound, spec } => document
-            .edit_chart(compound, *spec)
-            .map(|outcome| or_unchanged(outcome, DocumentChange::ChartChanged))
-            .map_err(CommandError::Clip),
+        CompoundEdit::EditChart { compound, spec } => {
+            let known = document.compound(compound).and_then(|entry| entry.chart());
+            let is_typing = known.is_some_and(|chart| chart.spec.is_retyped_as(&spec));
+            let change = if is_typing {
+                DocumentChange::ChartWordsTyped
+            } else {
+                DocumentChange::ChartChanged
+            };
+            document
+                .edit_chart(compound, *spec)
+                .map(|outcome| or_unchanged(outcome, change))
+                .map_err(CommandError::Clip)
+        }
         CompoundEdit::UpdateDrawing { compound, drawing } => document
             .update_drawing(compound, *drawing)
             .map(|update| DocumentChange::DrawingUpdated { compound, update })

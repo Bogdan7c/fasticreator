@@ -51,7 +51,7 @@ use super::tabs::{self, InspectorTab};
 use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
-    InspectorOutcome, InspectorPage, animate, compound, creative, family, follow, frame_fit,
+    InspectorOutcome, InspectorPage, animate, chart, compound, creative, family, follow, frame_fit,
     graphic, info, outside, own_look, shape, source_color, steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
@@ -198,9 +198,10 @@ impl ShownTab<'_> {
         let part = self.selection.part(EffectTarget::Picture);
         let (config, availability) = (self.config, self.availability);
         self.compound(ui, edits);
+        let document = self.context.document;
+        chart::show(ui, config, &part, document, availability, edits);
         outside::show(ui, config, &part, availability, edits);
         outside::offer_picture(ui, config, &part, availability, edits);
-        let document = self.context.document;
         graphic::colors(ui, config, &part, document, availability, edits);
         follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);
         let animate = |ui: &mut Ui, edits: &mut Edits| {

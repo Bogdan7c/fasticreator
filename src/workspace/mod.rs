@@ -26,6 +26,7 @@ pub mod proxies;
 pub mod storage;
 pub mod store;
 // Как искать предметы.
+mod charts;
 pub mod detail;
 mod drawings;
 pub mod frame_formats;
@@ -544,6 +545,7 @@ impl Workspace {
             motion_seconds: self.settings.motion_seconds,
             drawings: self.settings.drawings,
             tables: self.settings.tables,
+            charts: self.settings.charts.clone(),
             key_panel: self.settings.key_panel,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),

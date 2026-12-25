@@ -35,7 +35,11 @@ pub use style::{
 pub(crate) use template::whole_style;
 pub use template::{TextTemplate, ready_templates};
 
-use crate::model::{keyframe::ParameterTracks, settings::FrameSize, time::Time};
+use crate::model::{
+    keyframe::{KeyframeError, ParameterTracks},
+    settings::FrameSize,
+    time::Time,
+};
 
 /// Происхождение субтитра — факт документа, а не подпись панели.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +179,15 @@ impl TextPresentation {
         // Короткое слово упёрлось бы в высоту.
         self.style.format.size = wanted.min(frame.height() as f32 * TALLEST).round();
         self
+    }
+
+    /// Тот же титр, где число за `length` добегает до написанного.
+    pub fn counting(mut self, length: Time) -> Result<Self, KeyframeError> {
+        self.style.counter.enabled = true;
+        for (at, done) in [(Time::ZERO, 0.0), (length, 100.0)] {
+            self.keyframes.upsert(TextParameter::Counted, at, done)?;
+        }
+        Ok(self)
     }
 
     pub const fn kind(&self) -> TextKind {

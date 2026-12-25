@@ -3,6 +3,8 @@ use std::path::Path;
 
 pub(crate) const NO_TABLES: &str = "Tables cannot be read right now. Restart the editor.";
 pub(crate) const PASTE_IS_NOT_CELLS: &str = "There are no cells to paste.";
+pub(crate) const CHART_HAS_SAMPLE: &str =
+    "The chart shows a sample table. Open it in the inspector to type your own numbers.";
 pub(crate) const TABLE_IS_OPEN: &str =
     "The table is in the Media library. Click a cell to edit it.";
 

@@ -1,6 +1,6 @@
 //! Таблицы в файле проекта.
 use crate::model::{
-    chart::{ChartKind, ChartSpec},
+    chart::{ChartInk, ChartKind, ChartSpec},
     ids::TableId,
     project::{Project, TableEdit, TableOutcome},
     repaint::Shade,
@@ -54,12 +54,15 @@ fn with_chart(kind: ChartKind) -> (Project, TableId) {
     let Ok(TableOutcome::Added(table)) = project.edit_table(TableEdit::Add(cities)) else {
         panic!("таблица не завелась");
     };
-    let series = vec![Shade([255, 122, 61])];
+    let ink = ChartInk {
+        series: vec![Shade([255, 122, 61])],
+        ..ChartInk::default()
+    };
     let mut spec = ChartSpec {
         table: Some(table),
         names: "City".to_owned(),
         values: "People".to_owned(),
-        ..ChartSpec::fitting(kind, project.settings().frame_size(), series)
+        ..ChartSpec::fitting(kind, project.settings().frame_size(), ink)
     };
     spec.number.short = Some(sheets::ShortNames::latin());
     spec.number.after = " people".to_owned();

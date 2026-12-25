@@ -400,6 +400,8 @@ fn show_menu(
         | CreativeEntry::Subtitle
         | CreativeEntry::TitleStyle(_)
         | CreativeEntry::Shape(_)
+        | CreativeEntry::Chart(_)
+        | CreativeEntry::Counter
         | CreativeEntry::Drawing(_) => return,
     };
     let own = entry.effect_id().and_then(|id| library.own_effect(id));
@@ -433,9 +435,13 @@ fn show_menu(
 
 const fn hint(entry: CreativeEntry) -> &'static str {
     match entry {
-        CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
-            "Click to add at the playhead or drag to the timeline"
+        CreativeEntry::Chart(_) => {
+            "Click to add it at the playhead or drag to the timeline. The numbers come from a table"
         }
+        CreativeEntry::Title
+        | CreativeEntry::Subtitle
+        | CreativeEntry::Counter
+        | CreativeEntry::TitleStyle(_) => "Click to add at the playhead or drag to the timeline",
         CreativeEntry::Drawing(_) => "Click to add at the playhead or drag to the timeline",
         CreativeEntry::Shape(_) => {
             "Click to put it in the middle, or drag it onto the picture or the timeline"
@@ -455,6 +461,8 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::Subtitle => LibraryAction::CreateSubtitle,
         CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
         CreativeEntry::Shape(kind) => LibraryAction::CreateShape(kind),
+        CreativeEntry::Chart(kind) => LibraryAction::CreateChart { kind, table: None },
+        CreativeEntry::Counter => LibraryAction::CreateCounter,
         CreativeEntry::Drawing(compound) => LibraryAction::PlaceDrawing(compound),
         CreativeEntry::Effect { id, .. } => LibraryAction::AddClipEffect { effect: id },
         CreativeEntry::LutFile => LibraryAction::PickLutFile,

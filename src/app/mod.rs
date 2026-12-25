@@ -109,6 +109,7 @@ mod import_flow;
 mod speech_actions;
 mod speech_gaps;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
+mod chart_desk;
 mod creative_actions;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
 mod aim_desk;
@@ -1532,6 +1533,14 @@ impl EditorApp {
                     ))]);
                     self.resync_library_selection();
                 }
+                LibraryAction::CreateChart { kind, table } => {
+                    let at = self.edit_point();
+                    match table {
+                        Some(_) => self.create_chart_of(table, kind, at),
+                        None => self.create_chart(kind, at),
+                    }
+                }
+                LibraryAction::CreateCounter => self.create_counter(self.edit_point()),
                 LibraryAction::OpenTable(table) => self.open_table(table),
                 LibraryAction::RelinkTable(table) => {
                     self.ask_for_file(FilePurpose::RelinkTable(table));
@@ -2020,6 +2029,8 @@ mod path_tests;
 // Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
 #[cfg(test)]
 mod beside_tests;
+#[cfg(test)]
+mod chart_tests;
 #[cfg(test)]
 mod compound_tests;
 #[cfg(test)]

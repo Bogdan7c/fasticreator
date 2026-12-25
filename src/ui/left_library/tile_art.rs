@@ -1,6 +1,7 @@
 //! Картинки плиток каталога. Плитку эффекта рисует он сам (`app/effect_tiles`), остальное —
 //! условные рисунки: кадры пользователя сюда не попадают.
 
+use super::chart_art;
 use crate::config::AppConfig;
 use crate::library::{CreativeEntry, Shelves};
 use crate::model::effects::{BuiltInEffect, EffectTarget};
@@ -42,6 +43,12 @@ pub(super) fn paint(
             let room = rect.shrink(rect.height() * SHAPE_MARGIN);
             shape_art::paint(&painter, room, kind, config.theme.text_primary);
         }
+        CreativeEntry::Chart(kind) => {
+            painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
+            let room = rect.shrink(rect.height() * SHAPE_MARGIN);
+            chart_art::paint(&painter, room, kind, config);
+        }
+        CreativeEntry::Counter => text(&painter, rect, rect.center(), "12 500", 18.0, config),
         CreativeEntry::Drawing(compound) => {
             let mut drawings = shelves.drawings.iter();
             let known = drawings.find(|drawing| drawing.compound == compound);
