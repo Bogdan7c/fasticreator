@@ -1,0 +1,15 @@
+# Формулы Fasticut: свой язык, одна программа операций и два исполнителя — пачками на процессоре и функцией
+# WGSL внутри чужого шейдера. Крейт не знает про монтаж, клипы и окно: слова и значения приносит владелец.
+[package]
+name = "formula"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+# Тесты сверяют ответы процессора и видеокарты.
+gpu = { path = "../gpu" }
+
+[lints]
+workspace = true

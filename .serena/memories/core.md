@@ -36,6 +36,7 @@ Owner decisions (binding):
 - Frame formats (16:9, 9:16… of one montage), safe zones, shape of the exported file: `mem:formats`.
 - Tables from files, ambiguous numbers, counter, charts, one clip or video per row (`crates/sheets`): `mem:tables`.
 - User templates, moving a graphic between projects, own frame of a graphic, shifting ids: `mem:templates`.
+- Formulas on knobs: language, bytecode, WGSL (`crates/formula`): `mem:formulas`.
 - Text room, rows and columns, middle and length of a graphic: `mem:layout`.
 - A clip as a mask for another one, puppet pins: `mem:mattes-pins`.
 - Building a project by a JavaScript scene script: `mem:scene-scripts`.
