@@ -442,6 +442,20 @@ impl EditorController {
         Some(self.savepoint.begin_write(&self.document))
     }
 
+    /// Начинает автосохранение. Оно случается само, в том числе посреди движения руки, поэтому пишет
+    /// последнее подтверждённое состояние: вещь на полпути или непринятая обрезка в файл не попадает.
+    /// `None` — подтверждённого, чего ещё нет в файле, нет, либо запись уже идёт.
+    pub fn begin_autosave(&mut self) -> Option<SaveBegin> {
+        let confirmed = match self.gesture {
+            Some(_) => self.history.current(),
+            None => &self.document,
+        };
+        if self.savepoint.is_write_pending() || self.savepoint.is_in_file(confirmed) {
+            return None;
+        }
+        Some(self.savepoint.begin_write(confirmed))
+    }
+
     // Применяем успешную запись: эталоном становится именно записанный снимок.
     pub fn complete_save(&mut self, ticket: SaveTicket, written_at: SystemTime) -> bool {
         // Если документ ушёл вперёд во время записи, он останется несохранённым.

@@ -634,9 +634,16 @@ impl SaveFlow {
             self.location = Some(path.clone());
         }
         // Владелец документа даёт снимок: он же станет эталоном сохранности.
-        let Some(begin) = controller.begin_save() else {
-            // Запись уже идёт: второй раз тот же документ не пишется.
-            events.push(SaveEvent::AlreadySaving);
+        let begin = match reason {
+            SaveReason::User => controller.begin_save(),
+            SaveReason::Autosave => controller.begin_autosave(),
+        };
+        let Some(begin) = begin else {
+            // Человеку отвечаем, что запись уже идёт. Автосохранению писать пока нечего: рука ещё
+            // держит вещь, и следующая попытка будет через обычный срок.
+            if reason == SaveReason::User {
+                events.push(SaveEvent::AlreadySaving);
+            }
             return false;
         };
         // Отдаём задание фоновой записи.

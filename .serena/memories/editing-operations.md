@@ -60,3 +60,5 @@ Rules:
 ## Effect layers
 `EditorCommand::AddEffectLayer { effect, range, place }` = one undo step. UI: `ui/timeline/effect_layer.rs` (time range, ghost, edge zone) + `CreativeDrop::Layer`; app: `EffectDestination::{Clips, Layer}` in `app/creative_actions.rs`. A drop on a clip body gives the effect to the clip; past clips, on the ruler or on the upper edge of a row of the suitable kind makes a layer. Tests: `app/effect_layer_tests.rs`.
 - No piece shorter than a frame: `remove_range` widens itself to clip edges closer than a frame (`without_scraps`, retimed clips end between frames), `remove_ranges` merges ranges that close; `split_clips` refuses to cut that near an edge. Inner multi-step edits use `split_anywhere`.
+- Autosave never writes an open gesture: `EditorController::begin_autosave` takes `history.current()` while a gesture is open (a clip under the hand, an unapplied crop). `begin_save` (Ctrl+S, closing) writes what is on screen.
+

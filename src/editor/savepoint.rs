@@ -207,6 +207,11 @@ impl SavePoint {
         self.dirty = document != self.baseline.as_ref();
     }
 
+    /// Лежит ли в файле ровно этот документ.
+    pub fn is_in_file(&self, document: &Project) -> bool {
+        self.written && document == self.baseline.as_ref()
+    }
+
     // Состояние сохранности для интерфейса: шапка показывает его словами.
     pub fn state(&self) -> SaveState {
         // Сначала проверяем идущую запись: это самое свежее событие.
