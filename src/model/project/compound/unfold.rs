@@ -147,6 +147,9 @@ impl Project {
         // Детали остаются такими, какими их показывала эта копия.
         if let (SequenceId::Compound(compound), Some(outside)) = (sequence, outer.outside()) {
             inner.dress(compound, &outside.changes_at(Time::ZERO));
+            if let Some(length) = outer.content_length() {
+                inner.refit(compound, length);
+            }
         }
         // Замок бережёт содержимое составного клипа, а здесь режется его копия.
         inner

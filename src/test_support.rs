@@ -305,6 +305,7 @@ pub(crate) fn project_with_asset_path(
                     follow: None,
                     repaint: Default::default(),
                     outside: Default::default(),
+                    content_length: None,
                     belonging: None,
                     matte: None,
                     pins: Default::default(),

@@ -183,6 +183,13 @@ pub enum ClipEndsFile {
     },
 }
 
+/// Сколько длятся появление и уход.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct EndLengthsFile {
+    pub entrance_ticks: i64,
+    pub exit_ticks: i64,
+}
+
 /// Булавки клипа.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PinsFile {
@@ -412,6 +419,9 @@ pub struct ClipFile {
     /// Что копия графики поменяла у себя.
     #[serde(default, skip_serializing_if = "OutsideChoicesFile::is_empty")]
     pub outside: OutsideChoicesFile,
+    /// Длина собственного содержимого растянутой копии графики.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_ticks: Option<i64>,
     /// Как убирать тряску камеры.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steadiness: Option<SteadinessFile>,
@@ -805,6 +815,9 @@ pub struct CompoundFile {
     /// Ручки, вынесенные наружу, по порядку показа.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<OutsideKnobFile>,
+    /// Появление и уход, поставленные рукой.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<EndLengthsFile>,
     pub tracks: Vec<TrackFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<MarkerFile>,

@@ -224,7 +224,7 @@ impl Project {
 
 impl Clip {
     /// Показывает ли клип материал длиной `length` ровно целиком.
-    fn shows_all_of(&self, length: Time) -> bool {
+    pub(super) fn shows_all_of(&self, length: Time) -> bool {
         let end = self.source_range().end().ticks();
         self.motion() != ClipMotion::Hold
             && self.source_start() == Time::ZERO

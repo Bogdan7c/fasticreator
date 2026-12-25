@@ -18,10 +18,14 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// Содержимое графики со значениями `changes`, открытое для чтения.
-    pub fn dressed(&self, changes: &[(Id, OutsideValue)]) -> Project {
+    /// Содержимое графики со значениями `changes`, открытое для чтения. `length` — его длина у растянутой
+    /// копии, см. [`Clip::content_length`].
+    pub fn dressed(&self, changes: &[(Id, OutsideValue)], length: Option<Time>) -> Project {
         let mut content = self.content.clone();
         content.dress(self.compound, changes);
+        if let Some(length) = length {
+            content.refit(self.compound, length);
+        }
         content
     }
 }
@@ -56,7 +60,10 @@ impl Project {
     pub fn content_of(&self, clip: &Clip, at: Time) -> Option<Self> {
         clip.dressing()?;
         let changes = clip.outside()?.changes_at(clip.local_time(at));
-        Some(self.stage_of(clip.compound()?)?.dressed(&changes))
+        Some(
+            self.stage_of(clip.compound()?)?
+                .dressed(&changes, clip.content_length()),
+        )
     }
 
     /// Ставит значения одной копии на открытое содержимое графики.
@@ -90,11 +97,12 @@ impl Project {
 }
 
 impl Clip {
-    /// Стоит ли в этой копии графики хоть что-то своё, и движется ли оно. `None` — копия как все.
+    /// Есть ли у этой копии графики хоть что-то своё, и движется ли оно. `None` — копия как все.
     pub fn dressing(&self) -> Option<Dressing> {
         let outside = self.outside()?;
         if outside.changed() == 0 {
-            None
+            // Содержимое другой длины — тоже своё.
+            self.content_length().map(|_| Dressing::Still)
         } else if outside.moves() {
             Some(Dressing::Moving)
         } else {

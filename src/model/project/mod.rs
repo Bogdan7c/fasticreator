@@ -640,6 +640,8 @@ pub struct Clip {
     repaint: Repaint,
     /// Что эта копия графики поменяла у себя. Пусто у всех, кроме составных клипов.
     outside: OutsideChoices,
+    /// Длина собственного содержимого, если копию графики растянули или сжали.
+    content_length: Option<Time>,
     /// Как убирать тряску камеры. `None` — картинка остаётся как снята.
     steadiness: Option<Steadiness>,
     // Связь с другими экземплярами того же материала.
@@ -696,6 +698,7 @@ impl Clip {
             pins: Pins::default(),
             repaint: Repaint::default(),
             outside: OutsideChoices::default(),
+            content_length: None,
             steadiness: None,
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,

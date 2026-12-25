@@ -86,7 +86,10 @@ impl Dressed {
             return None;
         }
         let stage = project.stage_of(*compound)?;
-        let content = stage.dressed(&outside.changes_at(Time::ZERO));
+        let content = stage.dressed(
+            &outside.changes_at(Time::ZERO),
+            holder.clip.content_length(),
+        );
         let wardrobe = moves.then(|| {
             Arc::new(Wardrobe {
                 holder: holder.clone(),
@@ -142,7 +145,9 @@ impl Wardrobe {
         let holder = self.holder.worn_at(outer);
         let local = holder.local_time(to_project_time(outer.at));
         let changes = holder.outside().map(|outside| outside.changes_at(local));
-        let content = self.stage.dressed(&changes.unwrap_or_default());
+        let content = self
+            .stage
+            .dressed(&changes.unwrap_or_default(), holder.clip.content_length());
         let clips: Arc<[PlaybackClip]> = PlaybackClip::alone_in(&content).into();
         if worn.len() == REMEMBERED {
             worn.pop_front();
@@ -209,6 +214,7 @@ impl PlaybackClip {
             _ => false,
         };
         self.outside() == other.outside()
+            && self.clip.content_length() == other.clip.content_length()
             && self.clip.is_led_like(&other.clip)
             && self.wardrobe == other.wardrobe
             && same_inside

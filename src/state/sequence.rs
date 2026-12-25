@@ -114,6 +114,12 @@ impl SequenceTrail {
             .clips()
             .find(|clip| clip.id() == through && clip.compound() == Some(crumb.compound))?;
         let shown = shown_piece(clip)?;
+        // У растянутой копии своя длина: внутри отмечают те же картинки, а не те же секунды.
+        let ends = [clip.start(), clip.end()].map(|at| document.shared_moment(clip, at));
+        let shown = match clip.content_length() {
+            Some(_) => TimeRange::new(ends[0], ends[1]).ok()?,
+            None => shown,
+        };
         let whole = document.content_duration();
         (shown.start() > Time::ZERO || shown.end() < whole).then_some(shown)
     }

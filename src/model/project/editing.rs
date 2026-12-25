@@ -573,11 +573,14 @@ impl Project {
                     at,
                     source_duration,
                     self.settings.frame_rate().frame_duration(),
+                    self.trimmed_content(clip),
                 )?,
                 clip.timeline(),
             )
         };
-        let habit = self.settings.keep_ends();
+        let clip = self.clip(clip_id).ok_or(ClipOpError::ClipNotFound)?;
+        let ends = self.kept_ends(clip);
+        let content = self.trimmed_content(clip);
         // Геометрия посчитана и проверена: можно писать в документ.
         let track = &mut self.tracks[track_index];
         // Позиция клипа в дорожке нужна для записи.
@@ -590,7 +593,7 @@ impl Project {
         if clip.timeline() == timeline && clip.source_start() == source_start {
             return Ok(EditOutcome::Unchanged);
         }
-        if let Some(ends) = clip.kept_ends(habit) {
+        if let Some(ends) = ends {
             let by = start_shift(edge, old_timeline.start(), timeline.start());
             clip.set_geometry(timeline, source_start);
             clip.stretch_between_ends(ends, old_timeline.duration());
@@ -602,6 +605,9 @@ impl Project {
         // На оверлее левый край может пересечь начала соседей. Список и индекс
         // должны отражать новые интервалы до любого следующего чтения.
         track.reorder_after_clip_geometry_change();
+        if content == TrimmedContent::Stretches {
+            self.fit_content(clip_id);
+        }
         // После trim прежняя соседняя граница может исчезнуть или стать короче transition.
         self.remove_invalid_transitions();
         // Край действительно сдвинулся.
@@ -1058,12 +1064,22 @@ impl Project {
 /// Новые границы клипа на монтаже и начало его материала после обрезки края.
 ///
 /// Стоп-кадр материала не расходует, поэтому растягивается на любую длину.
+/// Что происходит с содержимым, когда у клипа двигают край.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TrimmedContent {
+    /// Край открывает или прячет кусок материала.
+    IsCut,
+    /// Содержимое растянется вместе с клипом: материал не кончится ни с какой стороны.
+    Stretches,
+}
+
 pub(super) fn trimmed_geometry(
     clip: &Clip,
     edge: ClipEdge,
     at: Time,
     source_duration: Option<Time>,
     frame: Time,
+    content: TrimmedContent,
 ) -> Result<(TimeRange, Time), ClipOpError> {
     let (start, end) = match edge {
         ClipEdge::Start => (at, clip.end()),
@@ -1078,7 +1094,7 @@ pub(super) fn trimmed_geometry(
         return Err(ClipOpError::TrimPointOutsideClip);
     }
     // У титра нет материала: растягивать его можно в обе стороны без ограничений.
-    if !clip.has_material() {
+    if !clip.has_material() || content == TrimmedContent::Stretches {
         return Ok((timeline, clip.source_start()));
     }
     let source_start = clip.source_start_of(timeline.start(), timeline.end());

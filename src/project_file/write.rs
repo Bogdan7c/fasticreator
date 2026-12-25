@@ -366,6 +366,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
                 animation: knob_animation_file(repaint.keyframes()),
             }),
         outside: clip.outside().map(choices_file).unwrap_or_default(),
+        content_ticks: clip.content_length().map(|length| length.ticks()),
         steadiness: clip.steadiness().map(steadiness_file),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
@@ -608,6 +609,7 @@ mod tests {
                         pins: Default::default(),
                         repaint: Default::default(),
                         outside: Default::default(),
+                        content_length: None,
                         // Клип ни с чем не связан.
                         link: None,
                     }],

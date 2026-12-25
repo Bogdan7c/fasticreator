@@ -328,6 +328,7 @@ impl Project {
             at,
             source_duration,
             self.settings().frame_rate().frame_duration(),
+            self.trimmed_content(trimmed),
         ) {
             // Геометрия посчитана: дальше проверяем только соседей.
             Ok((timeline, _)) => timeline,

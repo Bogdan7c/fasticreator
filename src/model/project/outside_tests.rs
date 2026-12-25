@@ -111,7 +111,7 @@ impl Plates {
         self.project
             .stage_of(self.compound)
             .unwrap()
-            .dressed(&changes)
+            .dressed(&changes, None)
     }
 
     fn texts(&self, copy: usize) -> Vec<String> {
@@ -340,7 +340,7 @@ fn an_independent_copy_keeps_its_values() {
     let outside = clip.outside().unwrap();
     assert_eq!(outside.words_of(id), Some("Boris"));
     let stage = plates.project.stage_of(own).unwrap();
-    let shown = stage.dressed(&outside.changes_at(Time::ZERO));
+    let shown = stage.dressed(&outside.changes_at(Time::ZERO), None);
     let mut clips = shown.tracks().iter().flat_map(|track| track.clips());
     let boris = ClipContent::Text {
         text: "Boris".into(),
@@ -393,7 +393,7 @@ fn words_of_a_nested_graphic_reach_the_outer_one() {
         .unwrap();
     let outside = plates.project.clip(outer).unwrap().outside().unwrap();
     let stage = plates.project.stage_of(folded.compound).unwrap();
-    let shown = stage.dressed(&outside.changes_at(Time::ZERO));
+    let shown = stage.dressed(&outside.changes_at(Time::ZERO), None);
     let inner = |copy: usize| {
         let clip = shown.clip(plates.copies[copy]).unwrap();
         let outside = clip.outside().unwrap();

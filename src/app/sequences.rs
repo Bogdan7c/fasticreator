@@ -27,7 +27,7 @@ impl EditorApp {
         };
         let playhead = self.state.player.playhead();
         let shown = opened.timeline().contains(playhead);
-        let playhead = shown.then(|| opened.source_time_at(playhead));
+        let playhead = shown.then(|| self.controller.document().shared_moment(opened, playhead));
         self.go_to_sequence(SequenceId::Compound(compound), Some(clip), playhead);
     }
 

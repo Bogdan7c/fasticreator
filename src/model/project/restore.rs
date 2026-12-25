@@ -6,7 +6,7 @@
 //! Частично разобранное описание документом не становится: при первой ошибке возвращается отказ.
 
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
-use super::ClipEnds;
+use super::{ClipEnds, EndLengths};
 use crate::model::belonging::Belonging;
 use crate::model::drawing::DrawingFile;
 use crate::model::mask::MaskStack;
@@ -126,6 +126,7 @@ pub struct ClipRestore {
     pub pins: Pins,
     pub repaint: Repaint,
     pub outside: OutsideChoices,
+    pub content_length: Option<Time>,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
 }
@@ -196,6 +197,7 @@ pub struct CompoundRestore {
     pub streams: MediaStreams,
     pub file: Option<DrawingFile>,
     pub outside: Vec<OutsideKnob>,
+    pub ends: Option<EndLengths>,
     pub montage: MontageRestore,
 }
 
@@ -322,7 +324,7 @@ impl Project {
                 compound.length,
                 compound.streams,
             );
-            let restored = restored.with_file(compound.file);
+            let restored = restored.with_file(compound.file).with_ends(compound.ends);
             project.restore_compound(restored.with_outside(compound.outside));
         }
         for (sequence, montage) in montages {
@@ -485,6 +487,7 @@ impl Project {
                     pins: clip.pins,
                     repaint: clip.repaint,
                     outside: clip.outside,
+                    content_length: clip.content_length,
                     steadiness: clip.steadiness,
                     // Метка связи с другими экземплярами того же материала.
                     link,
@@ -715,6 +718,7 @@ mod tests {
             pins: Pins::default(),
             repaint: Repaint::default(),
             outside: OutsideChoices::default(),
+            content_length: None,
             // Клип описания ни с чем не связан.
             link: None,
         }

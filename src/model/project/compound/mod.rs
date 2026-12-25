@@ -8,7 +8,7 @@
 //! Какой монтаж открыт — это взгляд на документ, а не его содержимое: вход в составной клип
 //! не делает проект изменённым.
 
-use super::{Clip, ClipContent, ClipOpError, ClipSpec, Project, Track, TrackCleanup};
+use super::{Clip, ClipContent, ClipOpError, ClipSpec, EndLengths, Project, Track, TrackCleanup};
 use crate::model::creative::{EffectInstance, EffectKind, Transition};
 use crate::model::drawing::DrawingFile;
 use crate::model::ids::{ClipId, CompoundId, TrackId};
@@ -28,6 +28,7 @@ mod library;
 mod renumber;
 mod seats;
 mod stacking;
+mod stretch;
 mod swap;
 mod unfold;
 
@@ -64,6 +65,8 @@ pub struct Compound {
     file: Option<DrawingFile>,
     /// Что внутри можно поменять снаружи, по порядку показа.
     outside: Vec<OutsideKnob>,
+    /// Где кончается появление и начинается уход. `None` — это подсказывает само содержимое.
+    ends: Option<EndLengths>,
 }
 
 impl Compound {
@@ -80,7 +83,13 @@ impl Compound {
             streams,
             file: None,
             outside: Vec::new(),
+            ends: None,
         }
+    }
+
+    pub(super) const fn with_ends(mut self, ends: Option<EndLengths>) -> Self {
+        self.ends = ends;
+        self
     }
 
     pub(super) fn with_outside(mut self, outside: Vec<OutsideKnob>) -> Self {

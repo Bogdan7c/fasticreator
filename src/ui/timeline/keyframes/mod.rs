@@ -129,7 +129,7 @@ pub(super) fn show(
         locked: tracks.any(|track| track.locked() && track.clip(clip.id()).is_some()),
         rate: document.settings().frame_rate(),
         frame_size: document.settings().frame_size(),
-        ends: clip.kept_ends(document.settings().keep_ends()),
+        ends: document.kept_ends(clip),
         config,
     };
     header::draw_navigation(ui, header, clip, state, config, &mut actions);

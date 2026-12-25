@@ -5,11 +5,13 @@ use super::effects::Shelf;
 use super::error::LoadError;
 use super::outside;
 use super::read::{montage_of, streams_file_of};
-use super::schema::{CompoundFile, MarkerFile, MediaStreamsFile, TrackFile, TransitionFile};
+use super::schema::{
+    CompoundFile, EndLengthsFile, MarkerFile, MediaStreamsFile, TrackFile, TransitionFile,
+};
 use super::write::{marker_file, track_file, transition_file};
 use crate::model::ids::CompoundId;
 use crate::model::project::restore::CompoundRestore;
-use crate::model::project::{MontageView, Project, SequenceId};
+use crate::model::project::{EndLengths, MontageView, Project, SequenceId};
 use crate::model::time::Time;
 
 /// Монтаж, разложенный по спискам файла: так записаны и главный, и содержимое составных клипов.
@@ -48,6 +50,10 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
                 },
                 drawing: compound.file().map(source_file),
                 outside: compound.outside().iter().map(outside::knob_file).collect(),
+                ends: compound.ends().map(|ends| EndLengthsFile {
+                    entrance_ticks: ends.entrance.ticks(),
+                    exit_ticks: ends.exit.ticks(),
+                }),
                 tracks,
                 markers,
                 transitions,
@@ -71,6 +77,11 @@ pub(super) fn compound_of(
             .iter()
             .map(outside::knob_of)
             .collect::<Result<_, _>>()?,
+        // Отрицательная отметка увела бы деталь за край.
+        ends: file.ends.map(|ends| EndLengths {
+            entrance: Time::from_ticks(ends.entrance_ticks.max(0)),
+            exit: Time::from_ticks(ends.exit_ticks.max(0)),
+        }),
         montage: montage_of(&file.tracks, &file.markers, &file.transitions, shelf)?,
     })
 }

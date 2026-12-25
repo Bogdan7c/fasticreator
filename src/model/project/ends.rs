@@ -40,7 +40,7 @@ pub struct EndLengths {
 
 impl EndLengths {
     /// Клипу короче обоих они достаются ужатыми одинаково.
-    fn fitted(self, clip: Time) -> Self {
+    pub(super) fn fitted(self, clip: Time) -> Self {
         let both = i128::from(self.entrance.ticks()) + i128::from(self.exit.ticks());
         let length = i128::from(clip.ticks());
         if both <= length {
@@ -58,7 +58,7 @@ impl EndLengths {
 
 /// Перевод времени ключей из клипа прежней длины в новую.
 #[derive(Debug, Clone, Copy)]
-struct Stretch {
+pub(super) struct Stretch {
     before: Time,
     after: Time,
     old: EndLengths,
@@ -66,7 +66,7 @@ struct Stretch {
 }
 
 impl Stretch {
-    fn new(ends: EndLengths, before: Time, after: Time) -> Self {
+    pub(super) fn new(ends: EndLengths, before: Time, after: Time) -> Self {
         let old = ends.fitted(before);
         Self {
             before,
@@ -76,7 +76,17 @@ impl Stretch {
         }
     }
 
-    fn moved(&self, at: Time) -> Time {
+    /// Обратный перевод: из новой длины в прежнюю.
+    pub(super) const fn undone(self) -> Self {
+        Self {
+            before: self.after,
+            after: self.before,
+            old: self.new,
+            new: self.old,
+        }
+    }
+
+    pub(super) fn moved(&self, at: Time) -> Time {
         let left = self.before.ticks() - at.ticks();
         let ticks = if at <= self.old.entrance {
             scaled(at.ticks(), self.old.entrance, self.new.entrance)
@@ -103,6 +113,31 @@ fn scaled(ticks: i64, from: Time, to: Time) -> i64 {
     i64::try_from(whole).unwrap_or(ticks)
 }
 
+/// Что видно в клипе.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picture {
+    /// Графика: всё внутри нарисовал сам редактор.
+    Drawn,
+    /// Судить нужно по самому клипу.
+    Other,
+}
+
+impl Project {
+    /// Появление и уход клипа, которые сохранят свою скорость, когда он сменит длину. `None` — его ключи
+    /// остаются на своих кадрах или их нет.
+    pub fn kept_ends(&self, clip: &Clip) -> Option<EndLengths> {
+        let is_drawn = clip
+            .compound()
+            .is_some_and(|inside| self.is_graphic(inside));
+        let picture = if is_drawn {
+            Picture::Drawn
+        } else {
+            Picture::Other
+        };
+        clip.kept_ends(self.settings.keep_ends(), picture)
+    }
+}
+
 impl Clip {
     pub const fn ends(&self) -> ClipEnds {
         self.ends
@@ -110,14 +145,14 @@ impl Clip {
 
     /// Появление и уход, которые сохранят свою скорость. `None` — ключи клипа остаются на своих
     /// кадрах или их нет.
-    pub fn kept_ends(&self, habit: KeepEnds) -> Option<EndLengths> {
+    fn kept_ends(&self, habit: KeepEnds, picture: Picture) -> Option<EndLengths> {
         let marks = match self.ends {
             ClipEnds::Loose => return None,
             ClipEnds::Kept(marks) => marks,
             ClipEnds::ByKind => {
                 let suits = match habit {
                     KeepEnds::Nothing => false,
-                    KeepEnds::Graphics => self.has_no_footage(),
+                    KeepEnds::Graphics => picture == Picture::Drawn || self.has_no_footage(),
                     KeepEnds::Everything => self.stream == MediaKind::Video,
                 };
                 if !suits {

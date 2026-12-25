@@ -429,9 +429,9 @@ fn a_copy_shows_its_own_picture_in_the_same_place() {
         let corners = area.corners().map(|corner| style.on_frame(corner));
         (corners, style.on_frame(MaskVector::new(x, y)), width)
     };
-    let (before, mask, width) = seen(&stage.dressed(&[]));
+    let (before, mask, width) = seen(&stage.dressed(&[], None));
     let outside = project.clip(folded.clips[0]).unwrap().outside().unwrap();
-    let own = stage.dressed(&outside.changes_at(Time::ZERO));
+    let own = stage.dressed(&outside.changes_at(Time::ZERO), None);
     let shown = own.clip(card).unwrap();
     assert_eq!(shown.media_source(), Some(tall));
     assert_eq!(shown.title(), "tall.png");

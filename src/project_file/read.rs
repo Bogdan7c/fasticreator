@@ -529,6 +529,11 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
             knob_animation_of(&file.repaint.animation)?,
         ),
         outside: choices_of(&file.outside)?,
+        // Содержимого без длины не бывает: такую копию показываем как есть.
+        content_length: file
+            .content_ticks
+            .filter(|ticks| *ticks > 0)
+            .map(Time::from_ticks),
         steadiness: file.steadiness.as_ref().map(steadiness_of),
         link: file.link.map(LinkGroupId::from_value),
     })

@@ -154,7 +154,10 @@ fn an_even_row_of_keys_has_no_calm_middle() {
     let row = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
     key(&mut project, clip, SCALE, &row);
     assert_eq!(
-        project.clip(clip).unwrap().kept_ends(KeepEnds::Graphics),
+        project
+            .clip(clip)
+            .unwrap()
+            .kept_ends(KeepEnds::Graphics, Picture::Other),
         None
     );
     trim(&mut project, clip, ClipEdge::End, 9.0);
@@ -178,7 +181,12 @@ fn placed_marks_stretch_the_middle() {
     let right = project
         .split_clips(&[clip], seconds(7.0), LinkPolicy::IgnoreLinks)
         .unwrap()[0];
-    let marks = |clip| project.clip(clip).unwrap().kept_ends(KeepEnds::Graphics);
+    let marks = |clip| {
+        project
+            .clip(clip)
+            .unwrap()
+            .kept_ends(KeepEnds::Graphics, Picture::Other)
+    };
     let at = |entrance, exit| {
         Some(EndLengths {
             entrance: seconds(entrance),
