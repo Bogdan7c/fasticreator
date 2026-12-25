@@ -11,6 +11,7 @@ use egui::{Key, Modifiers, ViewportCommand};
 use property::Id;
 
 use crate::config::{AppConfig, AppTheme};
+use crate::curve_shelf::CurveShelf;
 use crate::editor::CompoundEdit;
 use crate::effect_presets::EffectPresets;
 use crate::engine::{cache_care::CacheCare, cache_folder::choose_cache_home};
@@ -322,6 +323,7 @@ impl EditorApp {
         app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
         app.state.effect_presets = EffectPresets::load(settings_folder.clone());
+        app.state.curves = CurveShelf::load(settings_folder.clone());
         app.state.title_styles = TitleStyles::load(settings_folder);
         app.watch_own_effects(wake)?;
         if let Some(path) = run.project_path {
@@ -726,6 +728,7 @@ impl EditorApp {
         self.follow_effect_trials();
         self.follow_effect_tiles(ui.ctx());
         self.remember_key_panel();
+        self.follow_curve_requests();
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());

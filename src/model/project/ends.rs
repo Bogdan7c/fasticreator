@@ -3,7 +3,13 @@
 //! Ключи появления держатся за начало клипа, ключи ухода — за конец, а середина между ними
 //! тянется. У съёмки ключи остаются на своих кадрах: там движение привязано к тому, что снято.
 use super::{Clip, ClipContent, ClipEdge, ClipMotion, ClipOpError, EditOutcome, Project};
-use crate::model::{ids::ClipId, media::MediaKind, settings::KeepEnds, time::Time};
+use crate::model::{
+    ids::ClipId,
+    keyframe::{RepeatedKeys, Retime},
+    media::MediaKind,
+    settings::KeepEnds,
+    time::Time,
+};
 
 /// Что делать с ключами клипа, когда меняется его длина.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -147,6 +153,8 @@ impl Clip {
             .animated_parameters()
             .into_iter()
             .filter_map(|parameter| self.keyframe_track(parameter))
+            // Повтор заполняет клип любой длины: появления и ухода у него нет.
+            .filter(|track| track.cycle().is_none())
             .flat_map(|track| track.keys())
             .map(|key| key.at)
             .collect();
@@ -170,7 +178,10 @@ impl Clip {
     /// Переставляет ключи после подрезки края: клип был длиной `before`.
     pub(super) fn stretch_between_ends(&mut self, ends: EndLengths, before: Time) {
         let stretch = Stretch::new(ends, before, self.duration());
-        self.retime_animation(&|at| stretch.moved(at));
+        self.retime_animation(&Retime {
+            moved: &|at| stretch.moved(at),
+            repeated: RepeatedKeys::StayWithin(self.duration()),
+        });
         // Отметки, поставленные рукой, остаются на своих ключах и у клипа, который их ужал.
         if let ClipEnds::Kept(EndMarks::Placed(lengths)) = &mut self.ends {
             *lengths = stretch.new;

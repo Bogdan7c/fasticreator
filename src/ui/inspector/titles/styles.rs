@@ -2,13 +2,11 @@
 //!
 //! Размер и выравнивание остаются свои, а всё, что поменял стиль, открыто для правки ниже.
 use super::{
-    super::{
-        name_field,
-        rows::{HeaderButton, section_header_with},
-    },
+    super::rows::{HeaderButton, section_header_with},
     TitleRequest,
     rows::TitleRows,
 };
+use crate::ui::name_field;
 use crate::{
     config::AppConfig,
     model::text::{TextEdit, TextTemplate},

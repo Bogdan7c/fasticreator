@@ -305,3 +305,133 @@ fn the_panel_does_not_creep() {
         assert_eq!(place(&window), before, "{view:?}");
     }
 }
+
+fn open_menu(window: &mut Window, at: f64) {
+    let label = format!("Curve key: Scale at {at:.2} s");
+    window.harness.get_by_label(&label).click_secondary();
+    window.settle();
+}
+
+/// Пружина ставится из меню, а отскок тянут за вершину.
+#[test]
+fn a_spring_is_chosen_and_its_bounce_is_dragged() {
+    let (mut window, clip) = window();
+    open_menu(&mut window, 0.0);
+    window.click("Spring");
+    let Easing::Spring(before) = easing(&mut window, clip, 0.0) else {
+        panic!("пружина не встала");
+    };
+    let peak = window.harness.get_by_label("Spring bounce").rect().center();
+    drag(
+        &mut window,
+        peak,
+        peak - Vec2::new(0.0, 12.0),
+        Modifiers::NONE,
+    );
+    let Easing::Spring(after) = easing(&mut window, clip, 0.0) else {
+        panic!("ход перестал быть пружиной");
+    };
+    assert!(
+        after.bounce() > before.bounce() + 0.1,
+        "{before:?} {after:?}"
+    );
+    // На картинке титр правда перелетает свой размер.
+    let peak = 2.0 * after.peak();
+    let document = window.app().document();
+    let shown = document
+        .clip(clip)
+        .unwrap()
+        .parameter_at(SCALE, seconds(peak));
+    assert!(shown.unwrap().number().unwrap() > 110.0);
+}
+
+/// Свою плавность называют один раз и надевают на другой ключ; её же видно после перезапуска.
+#[test]
+fn a_saved_curve_is_worn_by_another_key_and_can_be_deleted() {
+    let (mut window, clip) = window();
+    let folder = crate::test_support::TempDir::new("curve-menu");
+    let place = Some(folder.path().to_owned());
+    window.app().state.curves = crate::curve_shelf::CurveShelf::load(place.clone());
+    let own = Easing::Spring(crate::model::keyframe::Spring::new(0.21).unwrap());
+    window.app().apply_actions(vec![EditorAction::Command(
+        EditorCommand::SetClipKeyframeEasing {
+            clip,
+            parameter: SCALE,
+            at: Time::ZERO,
+            easing: own,
+        },
+    )]);
+    window.settle();
+    open_menu(&mut window, 0.0);
+    window.click("Save this curve…");
+    // Поле имени — единственное пустое поле под строкой меню.
+    let save = window
+        .harness
+        .get_by_label("Save. Type a name first.")
+        .rect();
+    let on_row = |rect: egui::Rect| (rect.center().y - save.center().y).abs() < 6.0;
+    let mut fields = window.harness.get_all_by_role(Role::TextInput);
+    let field = fields.find(|field| on_row(field.rect())).unwrap();
+    field.focus();
+    field.type_text("Snappy");
+    drop(fields);
+    window.settle();
+    window.click("Save");
+    let kept = crate::curve_shelf::CurveShelf::load(place);
+    assert_eq!(kept.saved()[0].easing, own);
+
+    window.press(Modifiers::NONE, Key::Escape);
+    open_menu(&mut window, 6.0);
+    window.click("Snappy");
+    assert_eq!(easing(&mut window, clip, 6.0), own);
+    window.click("Delete curve Snappy");
+    assert!(window.app().state.curves.saved().is_empty());
+    assert_eq!(
+        easing(&mut window, clip, 6.0),
+        own,
+        "ключ остался при своём ходе"
+    );
+}
+
+/// Повтор идёт до конца клипа и остаётся прежним, когда клип разрезали.
+#[test]
+fn keys_repeat_to_the_end_and_survive_a_split() {
+    let (mut window, clip) = window();
+    let mut project = window.app().document().clone();
+    for at in [6.0, 8.0] {
+        project
+            .delete_clip_keyframe(clip, SCALE, seconds(at))
+            .unwrap();
+    }
+    window.app().replace_document(project, DocumentOrigin::New);
+    window.app().state.select_clip(clip);
+    window.settle();
+    open_menu(&mut window, 2.0);
+    window.click("Ping-pong");
+    window.press(Modifiers::NONE, Key::Escape);
+    let shown = |window: &mut Window, at: f64| {
+        let document = window.app().document();
+        let clips = document.tracks()[0].clips().iter();
+        let at = seconds(at);
+        let mut under = clips.filter(|clip| clip.start() <= at && at < clip.end());
+        let value = under.next().unwrap().parameter_at(SCALE, at);
+        value.unwrap().number().unwrap()
+    };
+    let moments = [0.5, 1.9, 2.5, 3.7, 4.4, 5.9, 7.3];
+    let before = moments.map(|at| shown(&mut window, at));
+    assert!(
+        (before[2] - 87.5).abs() < 0.5 && (before[4] - 60.0).abs() < 0.5,
+        "{before:?}"
+    );
+    window.seek(3.0);
+    window.press(Modifiers::CTRL, Key::B);
+    if window.app().document().tracks()[0].clips().len() < 2 {
+        window.app().split_at_playhead();
+        window.settle();
+    }
+    assert_eq!(window.app().document().tracks()[0].clips().len(), 2);
+    for (at, before) in moments.into_iter().zip(before) {
+        let after = shown(&mut window, at);
+        assert!((after - before).abs() < 0.1, "{at}: {before} {after}");
+    }
+}

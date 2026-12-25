@@ -3,7 +3,7 @@
 //! У числа высота — само значение. У места клипа — пройденный путь: по нему видно и ход, и
 //! остановки, а X и Y по отдельности ничего не говорят. У цвета и формы высоты нет, и график
 //! показывает, какая доля пути до следующего ключа пройдена.
-use super::{Curve, CurveHandle, Easing, MotionPath, ShownKey, TrackRef, Whisker};
+use super::{Curve, CurveHandle, Cycle, Easing, Heading, MotionPath, ShownKey, TrackRef, Whisker};
 use crate::model::time::Time;
 
 /// Что отложено вверх.
@@ -29,6 +29,7 @@ pub struct GraphKey {
 pub struct Graph {
     keys: Vec<GraphKey>,
     height: Height,
+    cycle: Option<Cycle>,
 }
 
 /// Где стоит кончик уса.
@@ -97,6 +98,7 @@ impl Graph {
         Self {
             keys: keys.into_iter().zip(levels).map(with_level).collect(),
             height,
+            cycle: track.cycle(),
         }
     }
 
@@ -106,6 +108,44 @@ impl Graph {
 
     pub const fn height(&self) -> Height {
         self.height
+    }
+
+    /// Повтор после последнего ключа.
+    pub const fn cycle(&self) -> Option<Cycle> {
+        self.cycle
+    }
+
+    /// Ход в момент `at`: до первого ключа и после последнего значение стоит или повторяется.
+    pub fn at(&self, at: Time) -> Option<Tip> {
+        let (place, heading) = match self.cycle {
+            Some(cycle) => cycle.folded(at),
+            None => (at, Heading::Forth),
+        };
+        let seconds = at.as_secs_f64();
+        let still = |key: &GraphKey| Tip {
+            seconds,
+            level: key.level,
+            speed: 0.0,
+        };
+        let next = self.keys.partition_point(|key| key.at <= place);
+        let Some(index) = next.checked_sub(1) else {
+            return self.keys.first().map(still);
+        };
+        let Some(following) = self.keys.get(next) else {
+            return self.keys.last().map(still);
+        };
+        let from = self.keys[index].at.as_secs_f64();
+        let length = following.at.as_secs_f64() - from;
+        let tip = self.point(index, (place.as_secs_f64() - from) / length)?;
+        let speed = match heading {
+            Heading::Forth => tip.speed,
+            Heading::Back => -tip.speed,
+        };
+        Some(Tip {
+            seconds,
+            speed,
+            ..tip
+        })
     }
 
     pub fn index_of(&self, at: Time) -> Option<usize> {
@@ -215,8 +255,8 @@ impl Graph {
         let from = self.keys[segment];
         let curve = match from.easing {
             Easing::Curve(curve) => curve,
-            // У скачка усов нет: взятый ус делает из него ровный ход.
-            Easing::Hold => Curve::STRAIGHT,
+            // У скачка и пружины усов нет: взятый ус делает из них ровный ход.
+            Easing::Hold | Easing::Spring(_) => Curve::STRAIGHT,
         };
         let start = from.at.as_secs_f64();
         let seconds = match pull {

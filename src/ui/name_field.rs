@@ -11,14 +11,14 @@ use egui::{Key, Response, TextEdit, Ui};
 
 const NAME_WIDTH: f32 = 180.0;
 
-pub(super) struct NameField {
-    pub(super) field: Response,
+pub(crate) struct NameField {
+    pub(crate) field: Response,
     /// Имя подтвердили кнопкой или клавишей Enter. Пустым оно не бывает.
-    pub(super) entered: Option<String>,
+    pub(crate) entered: Option<String>,
 }
 
 /// `opener` — кнопка, которая открыла окно: каждый раз имя начинают с чистого листа.
-pub(super) fn show(ui: &mut Ui, opener: &Response, hint: &str, config: &AppConfig) -> NameField {
+pub(crate) fn show(ui: &mut Ui, opener: &Response, hint: &str, config: &AppConfig) -> NameField {
     let id = ui.id().with(hint);
     let mut name = if opener.clicked() {
         String::new()

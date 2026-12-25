@@ -3,7 +3,7 @@
 //! Место клипа — одна ручка, поэтому обычно анимирован путь. Тот, кто развёл оси, получает вместо
 //! него две числовые дорожки; одновременно путь и дорожки осей не живут.
 use super::{
-    CropEdges, KeyframeError, KeyframeTrack, MotionPath, ParameterTracks, StyleParameter,
+    CropEdges, KeyframeError, KeyframeTrack, MotionPath, ParameterTracks, Retime, StyleParameter,
     axes::{self, Axes},
     settled,
 };
@@ -86,7 +86,7 @@ impl ClipKeyframes {
         }
     }
 
-    pub(crate) fn retime(&mut self, moved: &impl Fn(Time) -> Time) {
+    pub(crate) fn retime(&mut self, moved: &Retime<'_>) {
         self.numbers.retime(moved);
         self.path.track_mut().retime(moved);
     }

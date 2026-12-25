@@ -186,6 +186,7 @@ pub(super) fn show_menu(
         .map(|key| (key.parameter, key.at))
         .collect();
     let mut chosen = Vec::new();
+    let menu = menu.with_curves(Some(&state.curves));
     menu.show_for(&also, response, button, context.config, &mut chosen);
     actions.extend(chosen.into_iter().map(TimelineAction::Document));
 }

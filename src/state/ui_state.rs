@@ -17,6 +17,7 @@ use super::{
     timeline::TimelineState, title_tool::TitleTool,
 };
 use super::{prepared::PreparedView, steadiness::SteadyView};
+use crate::curve_shelf::CurveShelf;
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
 use crate::model::time::Time;
@@ -113,6 +114,8 @@ pub struct UiState {
     pub effect_notes: HashMap<EffectSubject, Vec<EffectNote>>,
     /// Сохранённые наборы настроек эффектов.
     pub effect_presets: EffectPresets,
+    /// Сохранённые плавности ключей.
+    pub curves: CurveShelf,
     /// Какая правка открыта у каждого клипа.
     pub effect_choice: EffectChoice,
     /// Готовые плитки эффектов библиотеки.

@@ -2,7 +2,8 @@
 use crate::{
     model::{
         ids::ClipId,
-        keyframe::Easing,
+        keyframe::{Easing, KeyframeParameter, RepeatWay, Spring, StyleParameter},
+        mask::MaskVector,
         motion::{
             Cycle, CycleKind, Edge, MotionKind, MotionParameter, MoveOrder, MovePreset, Subject,
             TextUnit, TravelPreset,
@@ -16,6 +17,7 @@ use crate::{
     project_file::{read::decode, write::encode},
     test_support::transition,
 };
+use property::KnobValue;
 use serde_json::Value;
 
 fn seconds(value: f64) -> Time {
@@ -121,6 +123,45 @@ fn kept_ends_survive_the_file() {
         assert_eq!(opened.clip(clip).unwrap().ends(), ends);
         assert_eq!(opened.settings(), project.settings());
     }
+}
+
+/// Пружина, её отрезанный кусок и повтор числа, пути и ручки читаются такими же.
+#[test]
+fn springs_and_repeats_survive_the_file() {
+    let (mut project, clip) = moving();
+    let spring = Easing::Spring(Spring::new(0.27).unwrap());
+    let scale = KeyframeParameter::Style(StyleParameter::Scale);
+    for (parameter, values) in [
+        (scale, [KnobValue::from(20.0), KnobValue::from(90.0)]),
+        (
+            KeyframeParameter::Position,
+            [[0.0, 0.0], [300.0, 50.0]].map(|[x, y]| MaskVector::new(x, y).into()),
+        ),
+    ] {
+        for (at, value) in [0.1, 0.5].into_iter().zip(values) {
+            project
+                .set_clip_keyframe(clip, parameter, seconds(at), value)
+                .unwrap();
+        }
+        project
+            .set_clip_keyframe_easing(clip, parameter, seconds(0.1), spring)
+            .unwrap();
+        // Ключ посреди пружины делит её на два куска.
+        project
+            .set_clip_keyframe(clip, parameter, seconds(0.3), {
+                let clip = project.clip(clip).unwrap();
+                let at = clip.key_on_timeline(seconds(0.3));
+                clip.parameter_at(parameter, at).unwrap()
+            })
+            .unwrap();
+        project
+            .repeat_clip_keyframes(clip, parameter, Some(RepeatWay::BackAndForth))
+            .unwrap();
+    }
+    let opened = decode(&encode(&project).unwrap()).unwrap();
+    let (before, after) = (project.clip(clip).unwrap(), opened.clip(clip).unwrap());
+    assert_eq!(after.keyframes(), before.keyframes());
+    assert!(after.keyframe_track(scale).unwrap().cycle().is_some());
 }
 
 #[test]

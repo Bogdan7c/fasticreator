@@ -4,6 +4,7 @@
 //! вопросы «что именно выбрано», «какие свойства допустимы» и строит готовые editor-команды.
 //! Благодаря этому UI не читает внутренние поля модели и не может адресовать клип по позиции.
 
+use crate::curve_shelf::CurveShelf;
 use crate::editor::EditorCommand;
 use crate::editor::style_edit::{EditMoment, commands_for_look, commands_for_reset};
 use crate::model::clip_style::ClipStyle;
@@ -101,6 +102,8 @@ pub(crate) struct InspectorSelection<'project> {
     links: LinkPolicy,
     /// Клип, у которого точка вращения показана на кадре.
     pivot_subject: Option<ClipId>,
+    /// Свои плавности для меню ключей.
+    curves: Option<&'project CurveShelf>,
 }
 
 impl<'project> InspectorSelection<'project> {
@@ -149,6 +152,15 @@ impl<'project> InspectorSelection<'project> {
         self
     }
 
+    pub(crate) const fn with_curves(mut self, curves: &'project CurveShelf) -> Self {
+        self.curves = Some(curves);
+        self
+    }
+
+    pub(crate) const fn curves(&self) -> Option<&'project CurveShelf> {
+        self.curves
+    }
+
     /// Просили ли показать точку вращения единственного выбранного клипа на кадре.
     pub(crate) fn pivot_on_picture(&self) -> bool {
         let clip = self.single_clip().map(Clip::id);
@@ -176,6 +188,7 @@ impl<'project> InspectorSelection<'project> {
             gap: GapPolicy::Keep,
             links: LinkPolicy::PreserveLinks,
             pivot_subject: None,
+            curves: None,
         }
     }
 

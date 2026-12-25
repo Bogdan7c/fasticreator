@@ -9,9 +9,6 @@ use crate::{
 };
 use egui::{Pos2, Rect};
 
-/// Точек на один отрезок между ключами.
-pub(super) const STEPS: u32 = 40;
-
 /// Что у точки графика отложено вверх.
 pub(super) const fn height_of(tip: Tip, kind: CurveKind) -> f64 {
     match kind {
@@ -24,8 +21,9 @@ pub(super) const fn height_of(tip: Tip, kind: CurveKind) -> f64 {
 pub(super) fn scale_of(graph: &Graph, kind: CurveKind) -> (f64, f64) {
     let segments = 0..graph.keys().len().saturating_sub(1);
     let line = segments.flat_map(|index| {
-        (0..=STEPS).filter_map(move |step| {
-            let tip = graph.point(index, f64::from(step) / f64::from(STEPS))?;
+        let detail = graph.keys()[index].easing.detail();
+        (0..=detail).filter_map(move |step| {
+            let tip = graph.point(index, f64::from(step) / f64::from(detail))?;
             Some(height_of(tip, kind))
         })
     });

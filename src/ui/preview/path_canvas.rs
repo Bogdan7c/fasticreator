@@ -292,6 +292,7 @@ fn line(
             playhead,
         )
     }) {
+        let menu = menu.with_curves(Some(&state.curves));
         menu.show(&response, MenuButton::Secondary, stage.config, actions);
     }
     if let Some(at) = hovered.filter(|_| response.double_clicked_by(PointerButton::Primary)) {
@@ -354,6 +355,7 @@ fn points(
         if let Some(menu) =
             KeyMenu::of_key(stage.clip, KeyframeParameter::Position, key.at, playhead)
         {
+            let menu = menu.with_curves(Some(&state.curves));
             menu.show(&response, MenuButton::Secondary, stage.config, actions);
         }
         drag(

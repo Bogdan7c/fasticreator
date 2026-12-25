@@ -141,6 +141,21 @@ impl KeyValue for PathPoint {
         })
     }
 
+    fn turned(&self) -> Self {
+        Self {
+            arriving: self.leaving,
+            leaving: self.arriving,
+            ..*self
+        }
+    }
+
+    fn met(&self, next: &Self) -> Option<Self> {
+        self.is_near(next.place).then_some(Self {
+            leaving: next.leaving,
+            ..*self
+        })
+    }
+
     /// Линия по обе стороны разреза та же, что была.
     fn divided(&self, next: &Self, progress: f32) -> [Self; 3] {
         let span = Span::between(self, next);

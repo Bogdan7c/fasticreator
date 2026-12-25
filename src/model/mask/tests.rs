@@ -1,6 +1,6 @@
 //! Форма контура во времени и смена привязки.
 use super::*;
-use crate::model::keyframe::{Curve, CurveHandle, Easing, TimeShift};
+use crate::model::keyframe::{Curve, CurveHandle, Easing, Retime, TimeShift};
 
 fn secs(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -98,7 +98,7 @@ fn a_cut_piece_keeps_the_motion_of_the_shape() {
         assert!(gap.abs() < 0.01, "{at}: {gap}");
     }
     let mut stretched = whole;
-    stretched.retime_animation(&|at| Time::from_ticks(at.ticks() * 2));
+    stretched.retime_animation(&Retime::all(&|at| Time::from_ticks(at.ticks() * 2)));
     check(&stretched);
     assert_eq!(size(&stretched, 4.0), 30.0);
 }

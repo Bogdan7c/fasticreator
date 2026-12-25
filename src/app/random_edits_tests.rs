@@ -25,8 +25,8 @@ use crate::model::creative::{EffectInstance, EffectKind};
 use crate::model::effects::BuiltInEffect;
 use crate::model::ids::ClipId;
 use crate::model::keyframe::{
-    Bend, Curve, CurveHandle, Easing, KeyframeParameter, OtherWhisker, StyleParameter, TimeShift,
-    Whisker,
+    Bend, Curve, CurveHandle, Easing, KeyframeParameter, OtherWhisker, RepeatWay, Spring,
+    StyleParameter, TimeShift, Whisker,
 };
 use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
@@ -331,7 +331,7 @@ fn edit_path(dice: &mut Dice, clip: ClipId) -> EditorCommand {
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(29), chosen) {
+    let command = match (dice.roll(31), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -370,6 +370,15 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
             ]),
         },
         (27 | 28, Some(clip)) => shift_keys(window, dice, clip),
+        (29 | 30, Some(clip)) => EditorCommand::RepeatClipKeyframes {
+            clip,
+            parameter: dice.pick(&[
+                StyleParameter::Scale.into(),
+                StyleParameter::Opacity.into(),
+                KeyframeParameter::Position,
+            ]),
+            way: dice.pick(&[None, Some(RepeatWay::Again), Some(RepeatWay::BackAndForth)]),
+        },
         (14.., _) => return titles::edit_title(window, dice),
         (10, Some(clip)) => {
             let found = window.app().document().clip(clip).and_then(|clip| {
@@ -391,7 +400,11 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
                 clip,
                 parameter,
                 at,
-                easing: dice.pick(&[Easing::Hold, Easing::Curve(curve)]),
+                easing: dice.pick(&[
+                    Easing::Hold,
+                    Easing::Curve(curve),
+                    Easing::Spring(Spring::USUAL),
+                ]),
             }
         }
         (5, Some(clip)) => EditorCommand::SetClipFades {

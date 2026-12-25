@@ -116,7 +116,7 @@ fn shape_rows(
         }
     }
     let edit = curve_editor(menu, ramp.easing, MENU_WIDTH, config);
-    let handles = [&edit.start, &edit.finish];
+    let handles = &edit.handles;
     if handles.iter().any(|handle| handle.drag_started()) {
         actions.push(EditorAction::BeginGesture.into());
     }

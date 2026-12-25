@@ -1,15 +1,26 @@
 //! Меню ключевых кадров: плавность хода и удаление. Одно и то же в инспекторе и на таймлайне.
 
 use crate::config::AppConfig;
+use crate::curve_shelf::{CurveRequest, CurveShelf, SavedCurve};
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::keyframe::{
-    Bend, Easing, EasingPreset, KeyframeParameter, ShownKey, StyleParameter,
+    Bend, Cycle, Easing, EasingPreset, KeyframeParameter, RepeatWay, ShownKey, Spring,
+    StyleParameter,
 };
 use crate::model::project::{Clip, PathEdit, PlaceAxes};
 use crate::model::time::Time;
+use crate::ui::name_field;
 use crate::widgets::curve_editor::curve_editor;
 use crate::widgets::menu::{MENU_WIDTH, menu_header, menu_marked_row, menu_row, menu_separator};
-use egui::{Popup, PopupCloseBehavior, Response, SetOpenCommand, Ui};
+use crate::widgets::segmented::segmented;
+use crate::widgets::{
+    chrome::report_button_accessibility,
+    control::Availability,
+    icons::{IconKind, draw_icon},
+};
+use egui::{
+    Popup, PopupCloseBehavior, Rect, Response, ScrollArea, Sense, SetOpenCommand, Ui, Vec2,
+};
 
 /// О каких ключах меню.
 #[derive(Clone, Copy)]
@@ -22,6 +33,8 @@ pub struct KeyMenu<'a> {
     pub segment: Option<(ShownKey, ShownKey)>,
     /// Момент проекта на курсоре: на его значении ручка останется без анимации.
     pub playhead: Time,
+    /// Свои плавности. `None` — полки под рукой нет.
+    pub curves: Option<&'a CurveShelf>,
 }
 
 /// По какой кнопке мыши меню открывается.
@@ -55,7 +68,12 @@ impl<'a> KeyMenu<'a> {
                 .then(|| track.segment_at(at).or_else(before))
                 .flatten(),
             playhead,
+            curves: None,
         })
+    }
+
+    pub const fn with_curves(self, curves: Option<&'a CurveShelf>) -> Self {
+        Self { curves, ..self }
     }
 
     pub fn show(
@@ -87,9 +105,10 @@ impl<'a> KeyMenu<'a> {
         popup
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|menu| {
-                menu.set_min_width(MENU_WIDTH);
+                // Ширина твёрдая: переключатель внутри занял бы всё окно.
+                menu.set_width(MENU_WIDTH);
                 menu.spacing_mut().item_spacing.y = 2.0;
-                self.rows(selected, menu, config, actions);
+                self.rows(selected, menu, response, config, actions);
             });
     }
 
@@ -106,6 +125,7 @@ impl<'a> KeyMenu<'a> {
         self,
         selected: &[(KeyframeParameter, Time)],
         menu: &mut Ui,
+        opener: &Response,
         config: &AppConfig,
         actions: &mut Vec<EditorAction>,
     ) {
@@ -116,8 +136,12 @@ impl<'a> KeyMenu<'a> {
         self.path_rows(menu, config, actions);
         if let Some((from, _)) = self.segment {
             self.easing_rows(menu, from, &keys, config, actions);
+            if let Some(shelf) = self.curves {
+                save_row(menu, opener, shelf, from.easing, config);
+            }
             menu_separator(menu, config);
         }
+        self.repeat_rows(menu, config, actions);
         let label = if keys.len() > 1 {
             "Delete selected keyframes"
         } else {
@@ -145,6 +169,30 @@ impl<'a> KeyMenu<'a> {
             }));
             menu.close();
         }
+    }
+
+    /// Что идёт после последнего ключа.
+    fn repeat_rows(self, menu: &mut Ui, config: &AppConfig, actions: &mut Vec<EditorAction>) {
+        let track = self.clip.keyframe_track(self.parameter);
+        let Some(track) = track.filter(|track| track.keys().len() > 1) else {
+            return;
+        };
+        if !self.parameter.can_repeat() {
+            return;
+        }
+        let current = track.cycle().map(Cycle::way);
+        menu_header(menu, "After the last keyframe", config);
+        let [again, back] = RepeatWay::ALL.map(|way| (Some(way), way.label()));
+        let mut way = current;
+        segmented(menu, &[(None, "Stay"), again, back], &mut way, config);
+        if way != current {
+            actions.push(EditorAction::Command(EditorCommand::RepeatClipKeyframes {
+                clip: self.clip.id(),
+                parameter: self.parameter,
+                way,
+            }));
+        }
+        menu_separator(menu, config);
     }
 
     /// То, что есть только у места клипа: изгиб пути, ровная скорость и раздельные оси.
@@ -221,8 +269,17 @@ impl<'a> KeyMenu<'a> {
                 actions.push(command(preset.easing()));
             }
         }
+        let is_spring = matches!(from.easing, Easing::Spring(_));
+        if menu_marked_row(menu, "Spring", is_spring, config).clicked() && !is_spring {
+            actions.push(command(Easing::Spring(Spring::USUAL)));
+        }
+        if let Some(shelf) = self.curves
+            && let Some(easing) = saved_rows(menu, shelf, from.easing, config)
+        {
+            actions.push(command(easing));
+        }
         let edit = curve_editor(menu, from.easing, MENU_WIDTH, config);
-        let handles = [&edit.start, &edit.finish];
+        let handles = &edit.handles;
         if handles.iter().any(|handle| handle.drag_started()) {
             actions.push(EditorAction::BeginGesture);
         }
@@ -230,5 +287,74 @@ impl<'a> KeyMenu<'a> {
         if handles.iter().any(|handle| handle.drag_stopped()) {
             actions.push(EditorAction::CommitGesture);
         }
+    }
+}
+
+const DELETE_BUTTON: f32 = 20.0;
+/// Место под четыре своих плавности, остальные прокручиваются: меню обязано влезать в окно.
+const SAVED_HEIGHT: f32 = 112.0;
+
+/// Строки своих плавностей. Отдаёт выбранную.
+fn saved_rows(
+    menu: &mut Ui,
+    shelf: &CurveShelf,
+    current: Easing,
+    config: &AppConfig,
+) -> Option<Easing> {
+    let mut chosen = None;
+    let list = ScrollArea::vertical().id_salt("saved-curves");
+    let list = list
+        .max_height(SAVED_HEIGHT)
+        .min_scrolled_height(SAVED_HEIGHT);
+    list.show(menu, |menu| {
+        for curve in shelf.saved() {
+            let marked = curve.easing == current;
+            let row = menu_marked_row(menu, &curve.name, marked, config);
+            // Корзина видна у строки под мышью: в покое список остаётся списком имён.
+            // Справа от неё остаётся место для галочки.
+            let center = row.rect.right_center() - Vec2::new(DELETE_BUTTON * 1.5, 0.0);
+            let place = Rect::from_center_size(center, Vec2::splat(DELETE_BUTTON));
+            let button = menu.interact(place, row.id.with("delete"), Sense::click());
+            let label = format!("Delete curve {}", curve.name);
+            report_button_accessibility(&button, Availability::enabled(), &label);
+            if row.contains_pointer() || button.hovered() {
+                let color = if button.hovered() {
+                    config.theme.text_primary
+                } else {
+                    config.theme.text_secondary
+                };
+                draw_icon(menu.painter(), place.shrink(3.0), IconKind::Trash, color);
+            }
+            if button.clicked() {
+                let name = curve.name.clone();
+                shelf.ask(CurveRequest::Forget { name });
+            } else if row.clicked() && !marked {
+                chosen = Some(curve.easing);
+            }
+        }
+    });
+    chosen
+}
+
+/// Сохранить показанный ход под именем. Строка стоит всегда: появись она посреди протяжки, меню
+/// выросло бы и точка кривой уехала бы из-под руки.
+fn save_row(
+    menu: &mut Ui,
+    opener: &Response,
+    shelf: &CurveShelf,
+    easing: Easing,
+    config: &AppConfig,
+) {
+    let id = opener.id.with("name-the-curve");
+    let is_naming = menu.data(|kept| kept.get_temp::<bool>(id)).unwrap_or(false);
+    if !is_naming {
+        if menu_row(menu, "Save this curve…", config).clicked() {
+            menu.data_mut(|kept| kept.insert_temp(id, true));
+        }
+        return;
+    }
+    if let Some(name) = name_field::show(menu, opener, "Curve name", config).entered {
+        shelf.ask(CurveRequest::Save(SavedCurve { name, easing }));
+        menu.data_mut(|kept| kept.insert_temp(id, false));
     }
 }

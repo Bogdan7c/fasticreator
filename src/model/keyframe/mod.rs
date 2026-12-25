@@ -10,6 +10,8 @@
 //! | `path`, `path_point` | Путь клипа по кадру: форма линии отдельно от скорости |
 //! | `axes` | Место одной ручкой или двумя и перевод между ними |
 //! | `clip_keys` | Ключи вида клипа: числовые ручки вместе с путём |
+//! | `spring` | Пружина с одной ручкой |
+//! | `repeat` | Повтор ключей после последнего |
 //! | `graph` | Ход ручки как график: высота, скорость, усы |
 //! | `any` | Дорожка, о значениях которой спрашивающий ничего не знает |
 //! | `track` | Ключи одной ручки: правка, вычисление, разрез вместе с клипом |
@@ -21,7 +23,9 @@ mod fit;
 mod graph;
 mod path;
 mod path_point;
+mod repeat;
 mod settled;
+mod spring;
 mod track;
 
 pub(crate) use any::TrackEdit;
@@ -31,8 +35,11 @@ pub use curve::{Curve, CurveHandle, Easing, EasingPreset};
 pub use graph::{Graph, Height, OtherHandle, Pull, Tip};
 pub use path::{MotionPath, OtherWhisker};
 pub use path_point::{Bend, PathPoint, Whisker};
+pub use repeat::{Cycle, Heading, Repeat, RepeatWay};
 pub use settled::settled;
+pub use spring::Spring;
 pub use track::{KeyValue, Keyframe, KeyframeTrack, ParameterTracks, TimeShift};
+pub(crate) use track::{RepeatedKeys, Retime};
 
 use property::{Id, Knob};
 
@@ -204,6 +211,21 @@ pub enum KeyframeParameter {
     },
     /// Ручка титра.
     Text(TextParameter),
+}
+
+impl KeyframeParameter {
+    /// Можно ли повторять ключи этой ручки. Позы контура лежат отдельно от ключей, а линию громкости
+    /// правят своими отрезками: обе повтора не понимают.
+    pub fn can_repeat(self) -> bool {
+        !matches!(
+            self,
+            Self::Style(StyleParameter::Volume)
+                | Self::Mask {
+                    parameter: MaskParameter::Path,
+                    ..
+                }
+        )
+    }
 }
 
 impl KeyframeParameter {

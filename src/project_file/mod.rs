@@ -42,6 +42,7 @@ mod write;
 
 // Отдаём наружу исполнителя записи и сохранение документа.
 pub use atomic::{AtomicProjectWriter, ProjectWriter, save_document};
+pub(crate) use keyframes::{EasingFile, easing_file, easing_of};
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
 // Отдаём наружу чтение проекта с диска.

@@ -30,7 +30,7 @@ use crate::model::time::TimeRange;
 use super::compounds::{MontageFile, compound_files, montage_file};
 use super::effects::{copy_files, effect_file, effect_kind_file, folder_file};
 use super::error::WriteError;
-use super::keyframes::{LegacyKeyframesFile, path_file, style_animation_file};
+use super::keyframes::{LegacyKeyframesFile, path_file, repeat_file, style_animation_file};
 use super::luts::lut_files;
 use super::masks::masks_file;
 use super::motions::motions_file;
@@ -315,6 +315,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         // Дорожки пишутся отдельно от постоянного style и сохраняют точные тики.
         animation: style_animation_file(clip.keyframes()),
         path: path_file(clip.keyframes().path()),
+        path_repeat: repeat_file(clip.keyframes().path().track().repeat()),
         ends: clip_ends_file(clip.ends()),
         keyframes: LegacyKeyframesFile::default(),
         // Effects/filters сохраняют порядок, ID и enabled-state.

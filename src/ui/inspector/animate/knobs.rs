@@ -1,8 +1,9 @@
 //! Ручки открытого движения. Сначала то, что крутят все, остальное — под «Details».
 use super::{Index, MotionRows};
+use crate::curve_shelf::CurveShelf;
 use crate::{
     model::{
-        keyframe::EasingPreset,
+        keyframe::{Easing, EasingPreset, Spring},
         motion::{
             Cycle, Edges, Motion, MotionKind, MotionParameter, MoveOrder, MovePreset, Movement,
             Subject, TextUnit, TravelPreset,
@@ -113,15 +114,25 @@ impl Panel<'_, '_, '_, '_> {
                 self.number(ui, parameter);
             }
         }
-        let presets = EasingPreset::ALL.map(|preset| (preset, preset.label()));
-        let current = movement.easing.preset();
-        if let Some(preset) = self.choice(ui, "Easing", &presets, current) {
-            self.change_movement(|movement| movement.easing = preset.easing());
+        let presets = EasingPreset::ALL.map(|preset| (preset.easing(), preset.label()));
+        let mut shapes = presets.to_vec();
+        // Пружина с другим отскоком — всё та же пружина.
+        let spring = match movement.easing {
+            Easing::Spring(_) => movement.easing,
+            Easing::Hold | Easing::Curve(_) => Easing::Spring(Spring::USUAL),
+        };
+        shapes.push((spring, "Spring"));
+        let shelf = self.rows.selection.curves();
+        let saved = shelf.map_or(&[][..], CurveShelf::saved).iter();
+        shapes.extend(saved.map(|curve| (curve.easing, curve.name.as_str())));
+        if let Some(easing) = self.choice(ui, "Easing", &shapes, Some(movement.easing)) {
+            self.change_movement(|movement| movement.easing = easing);
         }
         let width = ui.available_width();
         let edit = curve_editor(ui, movement.easing, width, self.rows.config);
-        self.rows.edits.drag.follow(&edit.start);
-        self.rows.edits.drag.follow(&edit.finish);
+        for handle in &edit.handles {
+            self.rows.edits.drag.follow(handle);
+        }
         let is_enabled = self.rows.availability.is_enabled();
         if let Some(easing) = edit.changed.filter(|_| is_enabled) {
             self.change_movement(|movement| movement.easing = easing);
@@ -243,7 +254,7 @@ impl Panel<'_, '_, '_, '_> {
         &self,
         ui: &mut Ui,
         label: &'static str,
-        choices: &[(T, &'static str)],
+        choices: &[(T, &str)],
         current: Option<T>,
     ) -> Option<T> {
         let config = self.rows.config;

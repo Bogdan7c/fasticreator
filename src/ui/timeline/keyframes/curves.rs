@@ -6,7 +6,8 @@ use super::{
     LaneContext, ends,
     hand::{self, carry, shift_to, show_menu},
     place_in,
-    plot::{Plot, STEPS, height_of, scale_of},
+    plot::{Plot, height_of, scale_of},
+    strokes::{WHOLE_CLIP_POINTS, moved_line, paint_grid, paint_line, paint_motions, tag, told},
 };
 use crate::{
     editor::{EditorAction, EditorCommand},
@@ -26,14 +27,12 @@ use crate::{
     widgets::diamond::{DiamondFill, paint_diamond},
 };
 use egui::{
-    Align2, CursorIcon, FontId, Label, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shape,
-    Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
+    CursorIcon, Label, Pos2, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui,
+    UiBuilder, Vec2, WidgetInfo, WidgetType,
 };
 
 const ROW: f32 = 20.0;
 const KEY_HALF: f32 = 7.0;
-/// Подписи шкалы стоят не чаще.
-const TICK_GAP: f32 = 34.0;
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -74,7 +73,13 @@ pub(super) fn show(
         return;
     };
     let scale = state.timeline.keys.held_scale;
-    let scale = scale.unwrap_or_else(|| scale_of(&graph, kind));
+    let scale = scale.unwrap_or_else(|| {
+        let (low, high) = scale_of(&graph, kind);
+        moved_line(context, active, &graph, kind, WHOLE_CLIP_POINTS)
+            .fold((low, high), |(low, high), (_, moved)| {
+                (low.min(moved), high.max(moved))
+            })
+    });
     let plot = Plot {
         area,
         scale,
@@ -184,104 +189,6 @@ fn names(
     });
 }
 
-fn paint_grid(ui: &Ui, plot: &Plot<'_>, active: KeyframeParameter, kind: CurveKind) {
-    let theme = &plot.context.config.theme;
-    let painter = ui.painter_at(plot.area);
-    let graph = plot.context.clip.keyframe_track(active).map(Graph::of);
-    let unit = plot.context.clip.parameter_unit(active);
-    // У цвета и формы высоты нет: числа на шкале ничего бы не значили.
-    let is_told = graph.is_some_and(|graph| graph.height() != Height::Steps);
-    for tick in plot.ticks(TICK_GAP) {
-        let y = plot.y(tick);
-        let color = if tick == 0.0 && kind == CurveKind::Speed {
-            theme.border_control
-        } else {
-            theme.panel_edge
-        };
-        painter.hline(plot.area.x_range(), y, Stroke::new(1.0, color));
-        if is_told {
-            painter.text(
-                Pos2::new(plot.area.left() + 4.0, y - 1.0),
-                Align2::LEFT_BOTTOM,
-                told(tick, unit, kind),
-                FontId::proportional(9.0),
-                theme.text_disabled,
-            );
-        }
-    }
-}
-
-/// Число со своей единицей; лишних нулей после точки нет.
-fn told(height: f64, unit: &str, kind: CurveKind) -> String {
-    let rounded = (height * 100.0).round() / 100.0;
-    let per = match kind {
-        CurveKind::Value => "",
-        CurveKind::Speed => "/s",
-    };
-    format!("{rounded}{unit}{per}")
-}
-
-fn paint_line(ui: &Ui, plot: &Plot<'_>, graph: &Graph, kind: CurveKind, stroke: Stroke) {
-    let keys = graph.keys();
-    let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
-        return;
-    };
-    let clip = plot.context.clip;
-    let still = |level: f64| match kind {
-        CurveKind::Value => level,
-        CurveKind::Speed => 0.0,
-    };
-    let painter = ui.painter_at(plot.area);
-    // До первого ключа и после последнего значение стоит.
-    let edge = |at: Time, level: f64| Pos2::new(plot.context.x_of(at), plot.y(still(level)));
-    let mut points = vec![edge(Time::ZERO, first.level), edge(first.at, first.level)];
-    for index in 0..keys.len().saturating_sub(1) {
-        let steps = (0..=STEPS).map(|step| f64::from(step) / f64::from(STEPS));
-        let line = steps.filter_map(|share| graph.point(index, share));
-        points.extend(line.map(|tip| plot.at(tip, kind)));
-    }
-    points.push(edge(last.at, last.level));
-    points.push(edge(clip.duration(), last.level));
-    painter.add(Shape::line(points, stroke));
-}
-
-/// Пунктир: каким значение становится вместе с движениями из раздела Animate.
-fn paint_motions(
-    ui: &Ui,
-    plot: &Plot<'_>,
-    active: KeyframeParameter,
-    graph: &Graph,
-    kind: CurveKind,
-) {
-    let KeyframeParameter::Style(parameter) = active else {
-        return;
-    };
-    if kind != CurveKind::Value || graph.height() != Height::Value {
-        return;
-    }
-    let context = plot.context;
-    let clip = context.clip;
-    let (from, to) = (
-        plot.seconds_at(plot.area.left()),
-        plot.seconds_at(plot.area.right()),
-    );
-    let (from, to) = (from.max(0.0), to.min(clip.duration().as_secs_f64()));
-    // Одна точка на пару точек экрана: тряска иначе превратилась бы в случайный зигзаг.
-    let count = ((plot.x(to) - plot.x(from)) / 2.0).max(1.0) as u32;
-    let points = (0..=count).filter_map(|step| {
-        let seconds = from + (to - from) * f64::from(step) / f64::from(count);
-        let local = Time::try_from_secs_f64(seconds).ok()?;
-        let at = clip.key_on_timeline(local);
-        let own = clip.parameter_at(active, at)?.number()?;
-        let moved = clip.moved_value(parameter, local, own, context.frame_size)?;
-        Some(Pos2::new(plot.x(seconds), plot.y(f64::from(moved))))
-    });
-    let points: Vec<Pos2> = points.collect();
-    let stroke = Stroke::new(1.0, context.config.theme.text_secondary);
-    ui.painter_at(plot.area)
-        .extend(Shape::dashed_line(&points, stroke, 4.0, 3.0));
-}
-
 /// Пустое место графика: щелчок берёт кривую под мышью или снимает выбор, двойной ставит ключ,
 /// протяжка выделяет рамкой.
 fn ground(
@@ -352,24 +259,8 @@ fn ground(
 
 /// Высота кривой в этот миг.
 fn height_under(graph: &Graph, seconds: f64, kind: CurveKind) -> Option<f64> {
-    let keys = graph.keys();
-    let next = keys
-        .iter()
-        .position(|key| key.at.as_secs_f64() > seconds)
-        .unwrap_or(keys.len());
-    let still = |level: f64| match kind {
-        CurveKind::Value => level,
-        CurveKind::Speed => 0.0,
-    };
-    let Some(index) = next.checked_sub(1) else {
-        return keys.first().map(|key| still(key.level));
-    };
-    if next == keys.len() {
-        return keys.last().map(|key| still(key.level));
-    }
-    let (from, to) = (keys[index].at.as_secs_f64(), keys[next].at.as_secs_f64());
-    let tip = graph.point(index, (seconds - from) / (to - from))?;
-    Some(height_of(tip, kind))
+    let at = Time::try_from_secs_f64(seconds.max(0.0)).ok()?;
+    graph.at(at).map(|tip| height_of(tip, kind))
 }
 
 /// Ставит ключ на саму кривую: ход не меняется.
@@ -670,26 +561,6 @@ fn pull_to(
             Pull::ToSpeed { seconds, speed }
         }
     }
-}
-
-/// Время и значение рядом с ключом.
-fn tag(ui: &Ui, plot: &Plot<'_>, place: Pos2, text: &str) {
-    let theme = &plot.context.config.theme;
-    let painter = ui.painter_at(plot.area);
-    let font = FontId::proportional(10.0);
-    let written = painter.layout_no_wrap(text.to_owned(), font, theme.text_primary);
-    let size = written.size() + Vec2::new(8.0, 4.0);
-    // Над ключом, а у верхнего и правого края — с другой стороны.
-    let left = (place.x + 8.0).min(plot.area.right() - size.x);
-    let above = place.y - size.y - 6.0;
-    let top = if above < plot.area.top() {
-        place.y + 8.0
-    } else {
-        above
-    };
-    let frame = Rect::from_min_size(Pos2::new(left, top), size);
-    painter.rect_filled(frame, SMALL_RADIUS, theme.panel_bg);
-    painter.galley(frame.min + Vec2::new(4.0, 2.0), written, theme.text_primary);
 }
 
 /// Правый щелчок по кривой: плавность отрезка под мышью.

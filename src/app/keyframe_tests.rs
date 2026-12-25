@@ -188,7 +188,7 @@ fn easing_is_chosen_and_then_shaped_by_hand() {
     assert!(under_hand.distance(hand) < 1.5, "точка идёт за рукой");
     let finish = match smooth {
         Easing::Curve(curve) => curve.finish,
-        Easing::Hold => panic!("плавный ход — кривая"),
+        Easing::Hold | Easing::Spring(_) => panic!("плавный ход — кривая"),
     };
     assert_eq!(curve.finish, finish, "вторая точка стояла на месте");
 

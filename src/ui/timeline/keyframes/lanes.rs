@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     model::{
-        keyframe::{Easing, EasingPreset, KeyframeParameter, ShownKey},
+        keyframe::{Cycle, Easing, EasingPreset, KeyframeParameter, ShownKey},
         time::Time,
     },
     state::{UiState, key_desk::KeyframeSelection},
@@ -16,14 +16,14 @@ use crate::{
     widgets::diamond::{DiamondFill, paint_diamond},
 };
 use egui::{
-    Label, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
+    Label, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, WidgetInfo,
+    WidgetType,
 };
 
 /// Высота хода между ключами внутри дорожки.
 const MOTION_HEIGHT: f32 = 10.0;
 /// Короче этого отрезок не нажать: ключи по бокам занимают его целиком.
 const MIN_SEGMENT_WIDTH: f32 = 4.0;
-const MOTION_POINTS: u32 = 24;
 
 /// Рисует одну параметрическую lane и переводит click/drag в document actions.
 pub(super) fn show_lane(
@@ -56,6 +56,9 @@ pub(super) fn show_lane(
         );
     }
     let painter = ui.painter_at(lane);
+    if let Some(cycle) = track.cycle() {
+        paint_echoes(&painter, (lane, levels), &keys, cycle, context);
+    }
     for key in &keys {
         let global = Time::from_ticks(context.clip.start().ticks().saturating_add(key.at.ticks()));
         let center = Pos2::new(
@@ -118,6 +121,42 @@ pub(super) fn show_lane(
         if let Some(drag) = hand::take(ui, &response, selection, state, actions, context) {
             hand::lead(&drag, &response, state, actions, context);
         }
+    }
+}
+
+/// Бледные ромбы там, где ключи повторятся. Слишком частые сливались бы в полосу и не рисуются.
+fn paint_echoes(
+    painter: &Painter,
+    (lane, levels): (Rect, Levels),
+    keys: &[ShownKey],
+    cycle: Cycle,
+    context: &LaneContext<'_>,
+) {
+    let color = context.config.theme.text_disabled;
+    let end = context.clip.duration();
+    let shown = context.frame.clips_x();
+    let mut occupied = f32::NEG_INFINITY;
+    let echoes = keys.iter().flat_map(|key| {
+        let places = cycle.echoes(key.at, end);
+        places.map(|at| (at, levels.y(key.value)))
+    });
+    let mut echoes: Vec<(Time, f32)> = echoes.collect();
+    echoes.sort_by_key(|(at, _)| *at);
+    for (at, y) in echoes {
+        let x = context.x_of(at);
+        if !shown.contains(x) || x - occupied < KEY_HALF_SIZE {
+            continue;
+        }
+        occupied = x;
+        let place = Pos2::new(x, y);
+        paint_diamond(painter, place, color, DiamondFill::Outline);
+    }
+    let from = context.x_of(cycle.end()).max(shown.min);
+    let to = context.x_of(end).min(shown.max);
+    if from < to {
+        let y = lane.center().y;
+        let line = [Pos2::new(from, y), Pos2::new(to, y)];
+        painter.extend(Shape::dashed_line(&line, Stroke::new(1.0, color), 3.0, 4.0));
     }
 }
 
@@ -217,8 +256,8 @@ fn show_segment(
     };
     let points: Vec<Pos2> = match from.easing {
         Easing::Hold => vec![point(0.0, 0.0), point(1.0, 0.0), point(1.0, 1.0)],
-        Easing::Curve(_) => (0..=MOTION_POINTS)
-            .map(|step| step as f32 / MOTION_POINTS as f32)
+        Easing::Curve(_) | Easing::Spring(_) => (0..=from.easing.detail())
+            .map(|step| step as f32 / from.easing.detail() as f32)
             .map(|time| point(time, from.easing.progress(f64::from(time)) as f32))
             .collect(),
     };

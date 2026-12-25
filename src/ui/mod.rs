@@ -9,6 +9,7 @@ pub mod preview;
 pub mod inspector;
 /// Меню ключевых кадров для инспектора и таймлайна.
 mod key_menu;
+pub(crate) mod name_field;
 // Нижний таймлайн: тулбар, линейка, дорожки.
 /// Цветовые приборы.
 pub mod scopes;

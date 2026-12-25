@@ -11,8 +11,9 @@ use crate::model::{
     clip_style::ClipStyle,
     creative::EffectKeyframes,
     keyframe::{
-        Bend, ClipKeyframes, Curve, CurveHandle, Easing, EasingPreset, Keyframe, KeyframeError,
-        KeyframeTrack, MotionPath, ParameterTracks, PathPoint, StyleParameter, Whisker,
+        Bend, ClipKeyframes, Curve, CurveHandle, Easing, EasingPreset, KeyValue, Keyframe,
+        KeyframeError, KeyframeTrack, MotionPath, ParameterTracks, PathPoint, Repeat, RepeatWay,
+        Spring, StyleParameter, Whisker,
     },
     mask::{MaskKeyframes, MaskParameter, MaskShape, MaskVector},
     text::{TextKeyframes, TextParameter},
@@ -26,6 +27,55 @@ use serde::{Deserialize, Serialize};
 pub struct AnimatedParameterFile<V = f32> {
     pub parameter: String,
     pub keys: Vec<KeyFile<V>>,
+    /// Без записи после последнего ключа значение стоит.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<RepeatFile>,
+}
+
+/// Повтор ключей после последнего.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RepeatFile {
+    pub way: RepeatWayFile,
+    /// Ключи раньше этого времени играются один раз.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub from_ticks: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepeatWayFile {
+    Again,
+    BackAndForth,
+}
+
+const fn is_zero(ticks: &i64) -> bool {
+    *ticks == 0
+}
+
+pub(super) fn repeat_file(repeat: Option<Repeat>) -> Option<RepeatFile> {
+    repeat.map(|repeat| RepeatFile {
+        way: match repeat.way {
+            RepeatWay::Again => RepeatWayFile::Again,
+            RepeatWay::BackAndForth => RepeatWayFile::BackAndForth,
+        },
+        from_ticks: repeat.from.ticks(),
+    })
+}
+
+/// Собирает дорожку вместе с повтором.
+fn track_of<V: KeyValue>(
+    keys: Vec<Keyframe<V>>,
+    repeat: Option<RepeatFile>,
+) -> Result<KeyframeTrack<V>, LoadError> {
+    let mut track = KeyframeTrack::from_keys(keys).map_err(LoadError::Keyframe)?;
+    track.set_repeat(repeat.map(|repeat| Repeat {
+        way: match repeat.way {
+            RepeatWayFile::Again => RepeatWay::Again,
+            RepeatWayFile::BackAndForth => RepeatWay::BackAndForth,
+        },
+        from: Time::from_ticks(repeat.from_ticks),
+    }));
+    Ok(track)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -44,6 +94,8 @@ pub enum EasingFile {
     Hold,
     /// Две точки кривой, у каждой доля времени и доля пути.
     Curve([[f32; 2]; 2]),
+    /// Пружина: отскок и часть хода, которая досталась отрезку.
+    Spring { bounce: f32, part: [f32; 2] },
 }
 
 pub(super) fn style_animation_file(keyframes: &ClipKeyframes) -> Vec<AnimatedParameterFile> {
@@ -67,6 +119,7 @@ pub(super) fn effect_animation_file(
                 easing: easing_file(key.easing),
             })
             .collect(),
+        repeat: repeat_file(track.repeat()),
     };
     keyframes.iter().map(file).collect()
 }
@@ -87,6 +140,7 @@ fn animation_file<'a, K: Copy>(
         .map(|(parameter, track)| AnimatedParameterFile {
             parameter: name(parameter).to_owned(),
             keys: track.keys().iter().map(key_file).collect(),
+            repeat: repeat_file(track.repeat()),
         })
         .collect()
 }
@@ -100,11 +154,15 @@ fn key_file(key: &Keyframe) -> KeyFile {
 }
 
 /// Ровный ход записи не имеет.
-pub(super) fn easing_file(easing: Easing) -> Option<EasingFile> {
+pub(crate) fn easing_file(easing: Easing) -> Option<EasingFile> {
     let point = |handle: CurveHandle| [handle.time(), handle.value()];
     let file = match easing {
         Easing::Hold => EasingFile::Hold,
         Easing::Curve(curve) => EasingFile::Curve([point(curve.start), point(curve.finish)]),
+        Easing::Spring(spring) => EasingFile::Spring {
+            bounce: spring.bounce(),
+            part: spring.part().into(),
+        },
     };
     (easing != Easing::default()).then_some(file)
 }
@@ -156,7 +214,7 @@ pub(super) fn path_file(path: &MotionPath) -> Vec<PathKeyFile> {
     .collect()
 }
 
-fn path_of(file: &[PathKeyFile]) -> Result<MotionPath, LoadError> {
+fn path_of(file: &[PathKeyFile], repeat: Option<RepeatFile>) -> Result<MotionPath, LoadError> {
     let vector = |[x, y]: [f32; 2]| MaskVector::new(x, y);
     let key = |key: &PathKeyFile| {
         let place = vector(key.place);
@@ -173,8 +231,7 @@ fn path_of(file: &[PathKeyFile]) -> Result<MotionPath, LoadError> {
         })
     };
     let keys: Result<Vec<_>, LoadError> = file.iter().map(key).collect();
-    let track = KeyframeTrack::from_keys(keys?).map_err(LoadError::Keyframe)?;
-    Ok(MotionPath::new(track))
+    Ok(MotionPath::new(track_of(keys?, repeat)?))
 }
 
 /// Ключи вида клипа. Путь вместе с ключами одной оси бывает только в испорченном файле: тогда
@@ -182,8 +239,9 @@ fn path_of(file: &[PathKeyFile]) -> Result<MotionPath, LoadError> {
 pub(super) fn style_animation_of(
     numbers: &[AnimatedParameterFile],
     path: &[PathKeyFile],
+    path_repeat: Option<RepeatFile>,
 ) -> Result<ClipKeyframes, LoadError> {
-    let path = path_of(path)?;
+    let path = path_of(path, path_repeat)?;
     let mut numbers = animation_of(numbers, |name| {
         let mut parameters = StyleParameter::ALL.into_iter();
         parameters.find(|parameter| parameter.described().key() == name)
@@ -208,7 +266,7 @@ pub(super) fn effect_animation_of(
             })
         };
         let keys: Result<Vec<_>, LoadError> = animated.keys.iter().map(key).collect();
-        let track = KeyframeTrack::from_keys(keys?).map_err(LoadError::Keyframe)?;
+        let track = track_of(keys?, animated.repeat)?;
         Ok((knob_id_of(&animated.parameter)?, track))
     };
     let tracks: Result<Vec<_>, LoadError> = file.iter().map(track).collect();
@@ -241,7 +299,7 @@ fn animation_of<K: Ord + Copy>(
             continue;
         };
         let keys: Result<Vec<_>, _> = animated.keys.iter().map(key_of).collect();
-        let track = KeyframeTrack::from_keys(keys?).map_err(LoadError::Keyframe)?;
+        let track = track_of(keys?, animated.repeat)?;
         tracks.push((parameter, track));
     }
     Ok(ParameterTracks::from_tracks(tracks))
@@ -255,7 +313,7 @@ fn key_of(file: &KeyFile) -> Result<Keyframe, LoadError> {
     })
 }
 
-pub(super) fn easing_of(file: Option<EasingFile>) -> Result<Easing, LoadError> {
+pub(crate) fn easing_of(file: Option<EasingFile>) -> Result<Easing, LoadError> {
     let point = |[time, value]: [f32; 2]| {
         CurveHandle::new(time, value).ok_or(LoadError::Keyframe(KeyframeError::NotFiniteValue))
     };
@@ -266,6 +324,10 @@ pub(super) fn easing_of(file: Option<EasingFile>) -> Result<Easing, LoadError> {
             start: point(start)?,
             finish: point(finish)?,
         }),
+        Some(EasingFile::Spring { bounce, part }) => {
+            let spring = Spring::piece(bounce, part[0], part[1]);
+            Easing::Spring(spring.ok_or(LoadError::Keyframe(KeyframeError::NotFiniteValue))?)
+        }
     })
 }
 
@@ -398,9 +460,10 @@ mod tests {
             easing: Some(EasingFile::Curve([[f32::NAN, 0.0], [1.0, 1.0]])),
         };
         let file = [AnimatedParameterFile {
+            repeat: None,
             parameter: "opacity".into(),
             keys: vec![key],
         }];
-        assert!(style_animation_of(&file, &[]).is_err());
+        assert!(style_animation_of(&file, &[], None).is_err());
     }
 }

@@ -5,7 +5,7 @@
 
 // Импортируем вывод и разбор: схему читает и пишет serde.
 use super::detail::DetailCareFile;
-use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile};
+use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, RepeatFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::masks::MaskFile;
 use super::motions::MotionFile;
@@ -22,7 +22,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 25;
+pub const FORMAT_VERSION: u32 = 26;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -303,6 +303,9 @@ pub struct ClipFile {
     /// Путь клипа по кадру.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<PathKeyFile>,
+    /// Повтор пути после последнего ключа.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_repeat: Option<RepeatFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<ClipEndsFile>,
     /// Ключи прежних версий: читаются, но больше не пишутся.

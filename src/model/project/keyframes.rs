@@ -7,8 +7,8 @@ use crate::model::{
     creative::EffectInstance,
     ids::ClipId,
     keyframe::{
-        Bend, ClipKeyframes, Easing, KeyframeError, KeyframeParameter, KeyframeTrack,
-        StyleParameter, TimeShift, TrackEdit, TrackRef,
+        Bend, ClipKeyframes, Easing, KeyframeError, KeyframeParameter, KeyframeTrack, RepeatWay,
+        Retime, StyleParameter, TimeShift, TrackEdit, TrackRef,
     },
     knobs,
     mask::{MaskOwner, MaskVector},
@@ -214,11 +214,11 @@ impl Clip {
                 .local_time(after.timeline_time_of(source))
                 .clamp(Time::ZERO, duration)
         };
-        self.retime_animation(&moved);
+        self.retime_animation(&Retime::all(&moved));
     }
 
     /// Ставит каждый ключ клипа на новое время.
-    pub(super) fn retime_animation(&mut self, moved: &impl Fn(Time) -> Time) {
+    pub(super) fn retime_animation(&mut self, moved: &Retime<'_>) {
         self.keyframes.retime(moved);
         self.effects.change_keyframes(|keys| keys.retime(moved));
         self.change_mask_animation(|mask| mask.retime_animation(moved));
@@ -493,6 +493,21 @@ impl Project {
                 clip.change_track(parameter, TrackEdit::Shift { keys: &own, by })?;
             }
             Ok(())
+        })
+    }
+
+    /// Повторяет ключи ручки до конца клипа. `None` — после последнего ключа значение стоит.
+    pub fn repeat_clip_keyframes(
+        &mut self,
+        clip: ClipId,
+        parameter: KeyframeParameter,
+        way: Option<RepeatWay>,
+    ) -> Result<EditOutcome, ClipOpError> {
+        self.edit_animation(clip, |clip| {
+            if !parameter.can_repeat() {
+                return Err(KeyframeError::KeyNotFound);
+            }
+            clip.change_track(parameter, TrackEdit::Repeat(way))
         })
     }
 

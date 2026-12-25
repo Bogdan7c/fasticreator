@@ -104,6 +104,7 @@ pub(super) fn keyframe_controls(
     if let Some(menu) = KeyMenu::of_key(clip, parameter, at, playhead)
         && availability.is_enabled()
     {
+        let menu = menu.with_curves(selection.curves());
         menu.show(&response, MenuButton::Secondary, config, &mut edits.ready);
     }
     response.on_hover_text(hint);

@@ -1,5 +1,6 @@
 //! Титры: шрифт из файла, свои стили и выделенные буквы.
 use super::{EditorApp, file_dialogs::FilePurpose};
+use crate::curve_shelf::CurveRequest;
 use crate::model::project::MotionEdit;
 use crate::{
     editor::{EditorAction, EditorCommand},
@@ -30,6 +31,22 @@ impl EditorApp {
             TitleRequest::ForgetStyle(name) => {
                 let forgotten = self.state.title_styles.forget(&name);
                 self.explain_keeping(forgotten, "Style deleted.");
+            }
+        }
+    }
+
+    /// Исполняет то, о чём попросило меню ключа.
+    pub(super) fn follow_curve_requests(&mut self) {
+        for request in self.state.curves.take_asked() {
+            match request {
+                CurveRequest::Save(curve) => {
+                    let saved = self.state.curves.save(curve);
+                    self.explain_keeping(saved, "Curve saved.");
+                }
+                CurveRequest::Forget { name } => {
+                    let forgotten = self.state.curves.forget(&name);
+                    self.explain_keeping(forgotten, "Curve deleted.");
+                }
             }
         }
     }

@@ -33,7 +33,7 @@ use anchor::AnchorChange;
 use crate::model::{
     clip_style::ClipStyle,
     ids::{EffectId, MaskId},
-    keyframe::{KeyframeError, KeyframeTrack, ParameterTracks},
+    keyframe::{KeyframeError, KeyframeTrack, ParameterTracks, Retime},
     time::Time,
     tracking::Follow,
 };
@@ -620,7 +620,7 @@ impl Mask {
         }
     }
 
-    pub(crate) fn retime_animation(&mut self, moved: &impl Fn(Time) -> Time) {
+    pub(crate) fn retime_animation(&mut self, moved: &Retime<'_>) {
         self.keyframes.retime(moved);
         self.match_poses();
     }

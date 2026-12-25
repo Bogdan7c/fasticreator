@@ -433,7 +433,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
     let keyframes = if file.animation.is_empty() && file.path.is_empty() {
         legacy_animation_of(&file.keyframes, &style)?
     } else {
-        style_animation_of(&file.animation, &file.path)?
+        style_animation_of(&file.animation, &file.path, file.path_repeat)?
     };
     // До появления пути оси всегда жили порознь: их ключи остаются на своих местах.
     let has_axis_keys = |parameter: &StyleParameter| keyframes.track(*parameter).is_some();

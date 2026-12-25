@@ -3,7 +3,7 @@
 //! Прямой ход с одинаковой плавностью переводится точно. Остальному подбираются кривые: ключей
 //! становится чуть больше, а разницы в движении не видно.
 use super::{
-    Bend, Easing, Keyframe, KeyframeTrack, MotionPath, PathPoint,
+    Bend, Easing, Keyframe, KeyframeTrack, MotionPath, PathPoint, Repeat,
     fit::{self, INVISIBLE, Samples},
     path_point::Span,
 };
@@ -22,6 +22,15 @@ impl Axes<'_> {
             moved.unwrap_or(self.still[axis])
         };
         MaskVector::new(part(0), part(1))
+    }
+
+    /// Повтор, общий для обеих осей. Проходы разной длины одним путём не выразить: он встанет
+    /// после последнего ключа.
+    fn shared_repeat(&self) -> Option<Repeat> {
+        let mut tracks = self.tracks.into_iter().flatten();
+        let first = tracks.next()?;
+        let is_same = tracks.all(|track| track.cycle() == first.cycle());
+        first.repeat().filter(|_| is_same)
     }
 
     /// Плавность, общая для обеих осей на отрезке, который начинается ключом `at`.
@@ -67,7 +76,9 @@ pub(super) fn separated(path: &MotionPath) -> [KeyframeTrack; 2] {
             }));
         }
         // Времена взяты у готового пути по порядку, а места конечны: отказа не бывает.
-        KeyframeTrack::from_keys(numbers).unwrap_or_default()
+        let mut track = KeyframeTrack::from_keys(numbers).unwrap_or_default();
+        track.set_repeat(path.track().repeat());
+        track
     })
 }
 
@@ -132,7 +143,9 @@ pub(super) fn joined(axes: &Axes<'_>) -> MotionPath {
         }
     });
     // Времена упорядочены и не повторяются, места конечны: отказа не бывает.
-    MotionPath::new(KeyframeTrack::from_keys(keys.collect()).unwrap_or_default())
+    let mut track = KeyframeTrack::from_keys(keys.collect()).unwrap_or_default();
+    track.set_repeat(axes.shared_repeat());
+    MotionPath::new(track)
 }
 
 /// Одна дуга, которая проходит образцы вовремя. `None` — не хватает.

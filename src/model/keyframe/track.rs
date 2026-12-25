@@ -1,5 +1,5 @@
 //! Дорожка ключей одной ручки и набор дорожек, который едет вместе со своим владельцем.
-use super::{KeyframeError, curve::Easing};
+use super::{KeyframeError, Repeat, curve::Easing};
 use crate::model::time::Time;
 use property::{Knob, KnobKind, KnobValue};
 use std::collections::BTreeMap;
@@ -15,6 +15,16 @@ pub trait KeyValue: Clone + PartialEq {
     /// ключа и следующего. Ход от этого не меняется.
     fn divided(&self, next: &Self, progress: f32) -> [Self; 3] {
         [self.clone(), self.blended(next, progress), next.clone()]
+    }
+
+    /// Тот же ключ, когда ход идёт назад.
+    fn turned(&self) -> Self {
+        self.clone()
+    }
+
+    /// Общий ключ двух проходов, которые здесь встретились. `None` — между ними скачок.
+    fn met(&self, next: &Self) -> Option<Self> {
+        (self == next).then(|| self.clone())
     }
 
     /// Ближайшее значение, которое принимает `knob`. `None` — оно другого вида или не число.
@@ -70,6 +80,30 @@ impl TimeShift {
     }
 }
 
+/// Перестановка ключей на новое время.
+pub(crate) struct Retime<'a> {
+    pub moved: &'a dyn Fn(Time) -> Time,
+    pub repeated: RepeatedKeys,
+}
+
+impl<'a> Retime<'a> {
+    pub(crate) const fn all(moved: &'a dyn Fn(Time) -> Time) -> Self {
+        Self {
+            moved,
+            repeated: RepeatedKeys::Move,
+        }
+    }
+}
+
+/// Что при этом делают ключи, которые повторяются до конца клипа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepeatedKeys {
+    /// Едут вместе с остальными.
+    Move,
+    /// Держатся за начало клипа: его новую длину заполнит сам повтор.
+    StayWithin(Time),
+}
+
 /// Один ключ. Время — от левого края клипа.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Keyframe<V = f32> {
@@ -86,11 +120,16 @@ pub struct Keyframe<V = f32> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeyframeTrack<V = f32> {
     keys: Vec<Keyframe<V>>,
+    /// Что идёт после последнего ключа. `None` — значение стоит.
+    pub(super) repeat: Option<Repeat>,
 }
 
 impl<V> Default for KeyframeTrack<V> {
     fn default() -> Self {
-        Self { keys: Vec::new() }
+        Self {
+            keys: Vec::new(),
+            repeat: None,
+        }
     }
 }
 
@@ -107,7 +146,7 @@ impl<V: KeyValue> KeyframeTrack<V> {
         if keys.iter().any(|key| !key.value.is_finite()) {
             return Err(KeyframeError::NotFiniteValue);
         }
-        Ok(Self { keys })
+        Ok(Self { keys, repeat: None })
     }
 
     pub fn keys(&self) -> &[Keyframe<V>] {
@@ -191,7 +230,9 @@ impl<V: KeyValue> KeyframeTrack<V> {
 
     pub fn remove(&mut self, at: Time) -> Result<Keyframe<V>, KeyframeError> {
         let index = self.position(at).map_err(|_| KeyframeError::KeyNotFound)?;
-        Ok(self.keys.remove(index))
+        let removed = self.keys.remove(index);
+        self.set_repeat(self.repeat);
+        Ok(removed)
     }
 
     /// Сдвигает названные ключи разом, вместе с плавностью. Место, занятое другим ключом,
@@ -206,7 +247,16 @@ impl<V: KeyValue> KeyframeTrack<V> {
             let index = self.position(*at).map_err(|_| KeyframeError::KeyNotFound)?;
             keys[index].at = by.applied_to(*at);
         }
-        *self = Self::from_keys(keys)?;
+        let mut repeat = self.repeat;
+        if let Some(repeat) = &mut repeat
+            && moved.contains(&repeat.from)
+        {
+            repeat.from = by.applied_to(repeat.from);
+        }
+        *self = Self {
+            repeat,
+            ..Self::from_keys(keys)?
+        };
         Ok(())
     }
 
@@ -242,6 +292,7 @@ impl<V: KeyValue> KeyframeTrack<V> {
     /// Это ещё не значение ручки: его вместе с пределами даёт [`super::settled`]. Поэтому снаружи
     /// модели хода ключей не видно — иначе просмотр и экспорт могли бы разойтись.
     pub(in crate::model) fn evaluate(&self, at: Time) -> Option<V> {
+        let at = self.cycle().map_or(at, |cycle| cycle.folded(at).0);
         let next = match self.position(at) {
             Ok(index) => return Some(self.keys[index].value.clone()),
             Err(index) => index,
@@ -261,7 +312,20 @@ impl<V: KeyValue> KeyframeTrack<V> {
         let Some(value) = self.evaluate(start) else {
             return self.clone();
         };
-        let mut cut = self.clone();
+        let cycle = self.cycle();
+        let mut cut = match cycle {
+            // Начало прохода остаётся за разрезом: дальше ключи нужны свои.
+            Some(cycle)
+                if end > cycle.end() && self.keys.first().is_some_and(|key| key.at < start) =>
+            {
+                self.unrolled(cycle, start, end)
+            }
+            _ => self.clone(),
+        };
+        // Отрезок кончается раньше самого прохода: повторять уже нечего.
+        if cycle.is_none_or(|cycle| end < cycle.end()) {
+            cut.repeat = None;
+        }
         for edge in [start, end] {
             let inside = cut.previous(edge).is_some() && cut.next(edge).is_some();
             if inside {
@@ -272,6 +336,9 @@ impl<V: KeyValue> KeyframeTrack<V> {
         cut.keys.retain(|key| key.at >= start && key.at <= end);
         for key in &mut cut.keys {
             key.at = minus(key.at, start);
+        }
+        if let Some(repeat) = &mut cut.repeat {
+            repeat.from = Time::from_ticks((repeat.from.ticks() - start.ticks()).max(0));
         }
         if cut.keys.is_empty() {
             // Весь отрезок лежит до первого ключа или после последнего: держится его значение.
@@ -315,7 +382,19 @@ impl<V: KeyValue> KeyframeTrack<V> {
         }
     }
 
-    pub(super) fn retime(&mut self, moved: &impl Fn(Time) -> Time) {
+    pub(super) fn retime(&mut self, retime: &Retime<'_>) {
+        if let RepeatedKeys::StayWithin(length) = retime.repeated
+            && self.cycle().is_some()
+        {
+            if self.keys.last().is_some_and(|key| key.at > length) {
+                *self = self.window(Time::ZERO, length);
+            }
+            return;
+        }
+        let moved = retime.moved;
+        if let Some(repeat) = &mut self.repeat {
+            repeat.from = moved(repeat.from);
+        }
         let mut retimed: Vec<Keyframe<V>> = Vec::with_capacity(self.keys.len());
         for mut key in self.keys.drain(..) {
             key.at = moved(key.at);
@@ -327,6 +406,9 @@ impl<V: KeyValue> KeyframeTrack<V> {
     }
 
     pub(super) fn shift_right(&mut self, amount: Time) {
+        if let Some(repeat) = &mut self.repeat {
+            repeat.from = Time::from_ticks(repeat.from.ticks().saturating_add(amount.ticks()));
+        }
         for key in &mut self.keys {
             key.at = Time::from_ticks(key.at.ticks().saturating_add(amount.ticks()));
         }
@@ -431,7 +513,7 @@ impl<K: Ord + Copy, V: KeyValue> ParameterTracks<K, V> {
         )
     }
 
-    pub(crate) fn retime(&mut self, moved: &impl Fn(Time) -> Time) {
+    pub(crate) fn retime(&mut self, moved: &Retime<'_>) {
         for track in self.0.values_mut() {
             track.retime(moved);
         }
@@ -614,7 +696,7 @@ mod tests {
                 (4.0, 100.0, EasingPreset::Linear),
             ]),
         )]);
-        keys.retime(&|at| Time::from_ticks(at.ticks() / 4));
+        keys.retime(&Retime::all(&|at| Time::from_ticks(at.ticks() / 4)));
         let track = keys.track("a").unwrap();
         let times: Vec<_> = track.keys().iter().map(|key| key.at).collect();
         assert_eq!(times, [Time::ZERO, secs(0.5), secs(1.0)]);

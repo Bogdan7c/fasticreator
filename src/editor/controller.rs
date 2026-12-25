@@ -810,6 +810,14 @@ fn run_command(
             .move_clip_keyframes(clip, &keys, by)
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::RepeatClipKeyframes {
+            clip,
+            parameter,
+            way,
+        } => document
+            .repeat_clip_keyframes(clip, parameter, way)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
         EditorCommand::SetClipKeyframeEasing {
             clip,
             parameter,

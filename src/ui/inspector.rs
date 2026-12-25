@@ -23,7 +23,6 @@ mod knobs;
 mod live_preview;
 mod lut;
 mod masks;
-mod name_field;
 mod network;
 mod object_fixes;
 mod object_mask;
@@ -191,7 +190,8 @@ pub fn show(
         selection_view::InspectorSelection::from_project(project, state.selection(), at)
             .with_path_tools(state.canvas.new_point_bend, state.canvas.pivot_subject())
             .with_document_before_drag(before_drag)
-            .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links);
+            .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links)
+            .with_curves(&state.curves);
     // Секции возвращают намерения, а не меняют Project во время рисования.
     let transitions = transitions::TransitionContext {
         document: project,

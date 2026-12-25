@@ -1,9 +1,10 @@
 //! Наборы настроек в меню эффекта: наведение примеряет набор в просмотре, щелчок надевает его.
-use super::{knob_owner::KnobOwner, live_preview::LivePreview, name_field, rows::Edits};
+use super::{knob_owner::KnobOwner, live_preview::LivePreview, rows::Edits};
 use crate::{
     config::AppConfig,
     effect_presets::EffectPresets,
     model::creative::EffectKind,
+    ui::name_field,
     widgets::{
         chrome::report_button_accessibility,
         control::Availability,

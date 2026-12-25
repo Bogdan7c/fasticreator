@@ -16,7 +16,7 @@ use crate::model::steadiness::Steadiness;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, Joint};
 use crate::model::effect_name::EffectName;
-use crate::model::keyframe::{Bend, Easing, KeyframeParameter, TimeShift};
+use crate::model::keyframe::{Bend, Easing, KeyframeParameter, RepeatWay, TimeShift};
 use crate::model::mask::MaskVector;
 use crate::model::project::ShareTarget;
 use crate::model::text::TextEdit;
@@ -300,6 +300,12 @@ pub enum EditorCommand {
         clip: ClipId,
         keys: Vec<(KeyframeParameter, Time)>,
         by: TimeShift,
+    },
+    /// Что идёт после последнего ключа ручки. `None` — значение стоит.
+    RepeatClipKeyframes {
+        clip: ClipId,
+        parameter: KeyframeParameter,
+        way: Option<RepeatWay>,
     },
     /// Изменить плавность хода от ключа к следующему.
     SetClipKeyframeEasing {

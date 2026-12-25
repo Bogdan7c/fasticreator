@@ -4,7 +4,9 @@
 //! кадре или вариант списка. Таймлайну и меню ключей важны время и плавность, поэтому они
 //! работают с любой дорожкой одинаково.
 use super::TimeShift;
-use super::{Easing, KeyValue, Keyframe, KeyframeError, KeyframeTrack, PathPoint};
+use super::{
+    Cycle, Easing, KeyValue, Keyframe, KeyframeError, KeyframeTrack, PathPoint, Repeat, RepeatWay,
+};
 use crate::model::time::Time;
 use property::KnobValue;
 
@@ -72,6 +74,14 @@ impl TrackRef<'_> {
         )
     }
 
+    pub fn cycle(self) -> Option<Cycle> {
+        match self {
+            Self::Numbers(track) => track.cycle(),
+            Self::Knob(track) => track.cycle(),
+            Self::Path(track) => track.cycle(),
+        }
+    }
+
     pub fn value_at(self, at: Time) -> Option<KnobValue> {
         match self {
             Self::Numbers(track) => track.evaluate(at).map(KnobValue::Number),
@@ -94,6 +104,8 @@ pub(crate) enum TrackEdit<'a> {
         at: Time,
         easing: Easing,
     },
+    /// Что делать после последнего ключа.
+    Repeat(Option<RepeatWay>),
     /// Убрать все ключи.
     Clear,
 }
@@ -107,6 +119,11 @@ impl TrackEdit<'_> {
             Self::Remove(at) => track.remove(at).map(|_| ()),
             Self::Shift { keys, by } => track.shift_keys(keys, by),
             Self::Ease { at, easing } => track.set_easing(at, easing),
+            Self::Repeat(_) if !track.is_animated() => Err(KeyframeError::KeyNotFound),
+            Self::Repeat(way) => {
+                track.set_repeat(way.map(Repeat::whole));
+                Ok(())
+            }
             Self::Clear => {
                 *track = KeyframeTrack::default();
                 Ok(())

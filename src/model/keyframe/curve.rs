@@ -3,6 +3,7 @@
 //! Обе оси отрезка идут от 0 до 1: по одной время, по другой путь от значения первого ключа к
 //! значению второго. Готовые виды плавности — частные случаи кривой, поэтому клип можно
 //! разрезать посреди разгона: каждая половина получит свой точный кусок.
+use super::Spring;
 
 /// Точка, которая тянет кривую к себе. Время и путь — в долях отрезка между ключами.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -47,6 +48,8 @@ pub enum Easing {
     /// Стоит до следующего ключа, затем меняется скачком.
     Hold,
     Curve(Curve),
+    /// Перелетает цель, качается и успокаивается.
+    Spring(Spring),
 }
 
 /// Готовые виды плавности.
@@ -122,6 +125,7 @@ impl Easing {
             Self::Hold if time < 1.0 => 0.0,
             Self::Hold => 1.0,
             Self::Curve(curve) => curve.progress(time),
+            Self::Spring(spring) => spring.progress(time),
         }
     }
 
@@ -130,6 +134,7 @@ impl Easing {
         match self {
             Self::Hold => 0.0,
             Self::Curve(curve) => curve.pace(time),
+            Self::Spring(spring) => spring.pace(time),
         }
     }
 
@@ -141,6 +146,37 @@ impl Easing {
                 let (before, after) = curve.split(time);
                 (Self::Curve(before), Self::Curve(after))
             }
+            Self::Spring(spring) => {
+                let (before, after) = spring.split(time);
+                (Self::Spring(before), Self::Spring(after))
+            }
+        }
+    }
+
+    /// Тот же ход, пройденный назад. Скачок назад так не записать: его делит на ключи тот, кто
+    /// переворачивает дорожку.
+    pub(super) fn reversed(self) -> Self {
+        match self {
+            Self::Hold => Self::Hold,
+            Self::Curve(curve) => {
+                let turned = |handle: CurveHandle| CurveHandle {
+                    time: 1.0 - handle.time,
+                    value: 1.0 - handle.value,
+                };
+                Self::Curve(Curve {
+                    start: turned(curve.finish),
+                    finish: turned(curve.start),
+                })
+            }
+            Self::Spring(spring) => Self::Spring(spring.reversed()),
+        }
+    }
+
+    /// Сколько отрезков прямой нужно, чтобы нарисовать ход гладко.
+    pub const fn detail(self) -> u32 {
+        match self {
+            Self::Hold | Self::Curve(_) => 40,
+            Self::Spring(_) => 160,
         }
     }
 }
