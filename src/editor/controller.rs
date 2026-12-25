@@ -617,6 +617,14 @@ fn apply_one(
         EditorCommand::Compound(super::CompoundEdit::Look { .. }) | EditorCommand::Frames(_) => {
             run_command(document, command)
         }
+        // Таблица одна на все виды и форматы, поэтому диаграммы обновляются в основе.
+        EditorCommand::EditTable(_)
+        | EditorCommand::Compound(
+            super::CompoundEdit::AddChart { .. } | super::CompoundEdit::EditChart { .. },
+        ) => document.edit_base(
+            |document| run_command(document, command.clone()),
+            |change| !change.is_unchanged(),
+        ),
         // Содержимое составных клипов живёт в основном кадре: собирают и разбирают их тоже в нём.
         EditorCommand::Compound(
             super::CompoundEdit::Fold { .. } | super::CompoundEdit::BreakApart { .. },

@@ -26,6 +26,12 @@ pub fn widest_word(clip: &Clip, at: Time, frame: FrameSize) -> Option<f32> {
     crate::engine::widest_word(clip, at, frame)
 }
 
+/// Ширина написанного в титре, если его ничто не теснит, в точках кадра. `None` — букв нет.
+pub fn words_width(clip: &Clip, frame: FrameSize) -> Option<f32> {
+    let area = crate::engine::letters_area(clip, clip.start(), frame)?;
+    Some(area.size.x)
+}
+
 /// Рамка графики: вокруг её деталей, какими их показывает эта копия.
 pub fn graphic_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     crate::engine::untouched_area(document, clip, at)

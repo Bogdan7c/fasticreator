@@ -3,6 +3,8 @@
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
 //! `FASTICUT_RANDOM_EDITS=200 cargo test random_edits`.
 
+#[path = "random_charts_tests.rs"]
+mod charts;
 #[path = "random_drawings_tests.rs"]
 mod drawings;
 #[path = "random_formats_tests.rs"]
@@ -475,6 +477,9 @@ fn compound_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     if dice.roll(6) == 0 {
         return formats::edit_formats(window, dice);
+    }
+    if dice.roll(4) == 0 {
+        return charts::edit_chart(window, dice);
     }
     match dice.roll(5) {
         0 => return drawings::edit_drawing(window, dice),

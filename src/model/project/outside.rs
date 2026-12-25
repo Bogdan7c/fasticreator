@@ -319,7 +319,13 @@ impl Project {
             knob.sockets.retain(is_alive);
         }
         list.retain(|knob| !knob.sockets.is_empty());
-        for socket in self.new_words(sequence, &list) {
+        // Надписи диаграммы пишет таблица: каждую из них снаружи не выносят.
+        let words = if entry.chart().is_some() {
+            Vec::new()
+        } else {
+            self.new_words(sequence, &list)
+        };
+        for socket in words {
             let id = fresh_id(socket, &list);
             list.extend(id.map(|id| OutsideKnob::new(id, socket)));
         }

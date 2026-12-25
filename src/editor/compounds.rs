@@ -1,6 +1,7 @@
 //! Команды составных клипов: свернуть, развернуть, отделить копию, назвать, убрать.
 
 use super::{CommandError, DocumentChange, DocumentRevision, EditorController};
+use crate::model::chart::ChartSpec;
 use crate::model::drawing::Drawing;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::mask::MaskVector;
@@ -37,6 +38,17 @@ pub enum CompoundEdit {
     AddDrawing {
         drawing: Box<Drawing>,
         length: Time,
+    },
+    /// Завести в библиотеке диаграмму по таблице.
+    AddChart {
+        name: String,
+        spec: Box<ChartSpec>,
+        length: Time,
+    },
+    /// Настроить диаграмму.
+    EditChart {
+        compound: CompoundId,
+        spec: Box<ChartSpec>,
     },
     /// Привести графику к новому содержимому её файла.
     UpdateDrawing {
@@ -119,6 +131,14 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
         CompoundEdit::AddDrawing { drawing, length } => document
             .add_drawing(*drawing, length)
             .map(|compound| DocumentChange::DrawingAdded { compound })
+            .map_err(CommandError::Clip),
+        CompoundEdit::AddChart { name, spec, length } => document
+            .add_chart(&name, *spec, length)
+            .map(|compound| DocumentChange::ChartAdded { compound })
+            .map_err(CommandError::Clip),
+        CompoundEdit::EditChart { compound, spec } => document
+            .edit_chart(compound, *spec)
+            .map(|outcome| or_unchanged(outcome, DocumentChange::ChartChanged))
             .map_err(CommandError::Clip),
         CompoundEdit::UpdateDrawing { compound, drawing } => document
             .update_drawing(compound, *drawing)

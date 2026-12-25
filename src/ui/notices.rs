@@ -160,6 +160,9 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::EffectUnsupportedForClip => "This clip cannot use the selected visual effect.",
         ClipOpError::MaskNotFound => "That mask no longer exists.",
         ClipOpError::ObjectNotFound => "That tracked object no longer exists.",
+        ClipOpError::ChartHasNoNumbers => {
+            "There are no numbers in this table. Choose another column or type some."
+        }
         ClipOpError::TableNotFound => "That table no longer exists.",
         ClipOpError::TableFollowsFile => {
             "This table follows its file. Turn off Follow the file to edit it here."

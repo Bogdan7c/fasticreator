@@ -205,6 +205,7 @@ pub struct CompoundRestore {
     pub length: Time,
     pub streams: MediaStreams,
     pub file: Option<DrawingFile>,
+    pub chart: Option<crate::model::chart::Chart>,
     pub outside: Vec<OutsideKnob>,
     pub ends: Option<EndLengths>,
     pub looks: Vec<LookRestore>,
@@ -349,7 +350,10 @@ impl Project {
                 compound.length,
                 compound.streams,
             );
-            let restored = restored.with_file(compound.file).with_ends(compound.ends);
+            let restored = restored
+                .with_file(compound.file)
+                .with_chart(compound.chart)
+                .with_ends(compound.ends);
             project.restore_compound(restored.with_outside(compound.outside));
         }
         for (sequence, montage) in montages {

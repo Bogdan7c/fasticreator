@@ -380,7 +380,7 @@ impl Clip {
         })
     }
 
-    fn upsert_key(
+    pub(super) fn upsert_key(
         &mut self,
         parameter: KeyframeParameter,
         at: Time,

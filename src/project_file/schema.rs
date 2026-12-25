@@ -831,6 +831,9 @@ pub struct CompoundFile {
     /// Файл, из которого графика пришла.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<DrawingFileFile>,
+    /// Диаграмма, по которой собрано содержимое.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<super::charts::ChartFile>,
     /// Ручки, вынесенные наружу, по порядку показа.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<OutsideKnobFile>,

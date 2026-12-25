@@ -9,6 +9,7 @@
 //! не делает проект изменённым.
 
 use super::{Clip, ClipContent, ClipOpError, ClipSpec, EndLengths, Project, Track, TrackCleanup};
+use crate::model::chart::Chart;
 use crate::model::creative::{EffectInstance, EffectKind, Transition};
 use crate::model::drawing::DrawingFile;
 use crate::model::ids::{ClipId, CompoundId, TrackId};
@@ -21,6 +22,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 mod center;
+mod chart;
 mod detach;
 mod drawing;
 mod dress;
@@ -76,6 +78,8 @@ pub struct Compound {
     ends: Option<EndLengths>,
     /// Виды: первый — само содержимое. Пусто — вид один.
     looks: Vec<Look>,
+    /// Диаграмма, по которой собрано содержимое. `None` — графику собрали руками.
+    chart: Option<Box<Chart>>,
 }
 
 impl Compound {
@@ -94,6 +98,7 @@ impl Compound {
             outside: Vec::new(),
             ends: None,
             looks: Vec::new(),
+            chart: None,
         }
     }
 

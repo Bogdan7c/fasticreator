@@ -52,6 +52,7 @@ impl Project {
             .ok_or(ClipOpError::CompoundNotFound)?;
         let (length, streams, file) = (source.length, source.streams, source.file.clone());
         let ends = source.ends;
+        let mut chart = source.chart.clone();
         let (looks, mut outside) = (source.looks.clone(), source.outside.clone());
         let source_name = source.name.clone();
         let looks: Vec<Look> = looks
@@ -65,6 +66,16 @@ impl Project {
                 copies.find_map(|(own, copy)| own.same_place_in(copy, socket))
             })
         });
+        if let Some(chart) = &mut chart {
+            // Детали диаграммы переезжают в копию вместе с самими клипами.
+            chart.clips = std::mem::take(&mut chart.clips)
+                .into_iter()
+                .filter_map(|(slot, clip)| {
+                    let mut pairs = copies.iter();
+                    pairs.find_map(|(own, copy)| (own.id() == clip).then(|| (slot, copy.id())))
+                })
+                .collect();
+        }
         let name = self.name_for_copy(&source_name);
         let copy = self.add_compound(name.clone(), montage);
         // Опустевший составной клип помнит прежнюю длину, и копия обязана помнить её же.
@@ -80,6 +91,7 @@ impl Project {
             copy.ends = ends;
             copy.outside = outside;
             copy.looks = looks;
+            copy.chart = chart;
         }
         for half in halves {
             let clip = self.editable_clip_mut(half)?;

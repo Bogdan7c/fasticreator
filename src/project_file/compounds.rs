@@ -1,5 +1,6 @@
 //! Составные клипы в файле проекта: каждый — отдельный монтаж со своим именем и длиной.
 
+use super::charts::{chart_file, chart_of};
 use super::drawings::{source_file, source_of};
 use super::effects::Shelf;
 use super::error::LoadError;
@@ -50,6 +51,7 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
                     audio: compound.streams().audio,
                 },
                 drawing: compound.file().map(source_file),
+                chart: compound.chart().map(chart_file),
                 outside: compound.outside().iter().map(outside::knob_file).collect(),
                 ends: compound.ends().map(|ends| EndLengthsFile {
                     entrance_ticks: ends.entrance.ticks(),
@@ -94,6 +96,7 @@ pub(super) fn compound_of(
         length: Time::from_ticks(file.length_ticks),
         streams: streams_file_of(file.streams),
         file: file.drawing.as_ref().map(source_of),
+        chart: file.chart.as_ref().map(chart_of),
         outside: file
             .outside
             .iter()

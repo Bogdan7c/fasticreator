@@ -88,6 +88,10 @@ pub enum DocumentChange {
         table: TableId,
     },
     TableChanged,
+    ChartAdded {
+        compound: CompoundId,
+    },
+    ChartChanged,
     /// Клипы переняли вид скопированного.
     AttributesPasted,
     // Клипы разрезаны: правые половины получили новые идентификаторы.

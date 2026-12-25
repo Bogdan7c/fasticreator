@@ -2,7 +2,7 @@
 use super::{ClipOpError, EditOutcome, Project};
 use crate::model::{
     ids::TableId,
-    table::{TableFile, TableSpec, Tables},
+    table::{Table, TableFile, TableSpec, Tables},
 };
 use sheets::{DecimalMark, Sheet};
 
@@ -74,6 +74,7 @@ impl Project {
 
     pub fn edit_table(&mut self, edit: TableEdit) -> Result<TableOutcome, ClipOpError> {
         let before = self.tables.clone();
+        let renamed = self.renamed_column(&edit);
         match edit {
             TableEdit::Add(mut spec) => {
                 spec.name = self.free_table_name(&spec.name);
@@ -85,6 +86,7 @@ impl Project {
                 if !self.tables.remove(table) {
                     return Err(ClipOpError::TableNotFound);
                 }
+                self.unlink_charts(table);
             }
             TableEdit::Rename { table, name } => {
                 let known = self.tables.get(table).ok_or(ClipOpError::TableNotFound)?;
@@ -105,8 +107,60 @@ impl Project {
             }
             TableEdit::Cells { table, edit } => self.edit_cells(table, edit)?,
         }
-        let outcome = EditOutcome::of(self.tables != before);
+        if let Some((table, was, column)) = renamed {
+            self.rename_chart_column(table, &was, column);
+        }
+        let is_changed = self.tables != before;
+        if is_changed {
+            self.refresh_charts()?;
+        }
+        let outcome = EditOutcome::of(is_changed);
         Ok(TableOutcome::Edited(outcome))
+    }
+
+    /// Колонку переименовывают: диаграммы находят её по имени.
+    fn renamed_column(&self, edit: &TableEdit) -> Option<(TableId, String, usize)> {
+        let TableEdit::Cells {
+            table,
+            edit: CellEdit::RenameColumn { column, .. },
+        } = edit
+        else {
+            return None;
+        };
+        let name = self.tables.get(*table)?.sheet().columns().get(*column)?;
+        Some((*table, name.clone(), *column))
+    }
+
+    /// Таблицы больше нет: диаграммы остаются с тем, что нарисовано.
+    fn unlink_charts(&mut self, table: TableId) {
+        let charts: Vec<_> = self.compounds().iter().map(|entry| entry.id()).collect();
+        for chart in charts {
+            self.change_chart(chart, |chart| {
+                if chart.spec.table == Some(table) {
+                    chart.spec.table = None;
+                }
+            });
+        }
+    }
+
+    fn rename_chart_column(&mut self, table: TableId, was: &str, column: usize) {
+        let known = self.tables.get(table).map(Table::sheet);
+        let Some(now) = known.and_then(|sheet| sheet.columns().get(column)).cloned() else {
+            return;
+        };
+        let charts: Vec<_> = self.compounds().iter().map(|entry| entry.id()).collect();
+        for chart in charts {
+            self.change_chart(chart, |chart| {
+                if chart.spec.table != Some(table) {
+                    return;
+                }
+                for name in [&mut chart.spec.names, &mut chart.spec.values] {
+                    if name == was {
+                        name.clone_from(&now);
+                    }
+                }
+            });
+        }
     }
 
     fn change_table<T>(

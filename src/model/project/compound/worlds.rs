@@ -51,6 +51,18 @@ impl Project {
         self.rebuild(&before, worn, told, seen, run)
     }
 
+    /// Правка основы, какой бы вид ни был открыт: остальные виды берут из неё всё, чего не меняли у себя.
+    pub fn edit_base<T, E>(
+        &mut self,
+        run: impl Fn(&mut Self) -> Result<T, E>,
+        did_change: impl Fn(&T) -> bool,
+    ) -> Result<T, E> {
+        let worn = self.compounds.worn.take();
+        let told = self.edit_seen(run, did_change);
+        self.compounds.worn = worn;
+        told
+    }
+
     /// Есть ли виды хоть у одной графики: закрытую правят и снаружи.
     fn has_looks(&self) -> bool {
         self.compounds().iter().any(|entry| entry.looks().len() > 1)
