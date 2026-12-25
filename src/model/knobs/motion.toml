@@ -102,6 +102,28 @@ limits = [0, 100]
 step = 1
 
 [[knob]]
+id = "fill_from"
+name = "Fill starts at"
+about = "How much of the drawing passes before the fill begins to show"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "pen"
+name = "Line width"
+about = "The width of the line that draws a part without its own outline"
+type = "float"
+unit = "pixels"
+default = 4
+slider = [1, 30]
+limits = [0, 500]
+step = 0.5
+
+[[knob]]
 id = "strength"
 name = "Strength"
 about = "How far the repeating motion goes"

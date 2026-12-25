@@ -9,10 +9,10 @@
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use super::{
-    detail::DetailSettings, noise::NoiseSettings, object_masks::ObjectMaskSettings,
-    originals::OriginalsSettings, proxies::ProxySettings, render_cache::RenderCacheSettings,
-    scopes::ScopeSettings, smooth::SmoothSettings, storage::StorageSettings,
-    tracking::TrackingSettings,
+    detail::DetailSettings, drawings::DrawingSettings, noise::NoiseSettings,
+    object_masks::ObjectMaskSettings, originals::OriginalsSettings, proxies::ProxySettings,
+    render_cache::RenderCacheSettings, scopes::ScopeSettings, smooth::SmoothSettings,
+    storage::StorageSettings, tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -335,6 +335,9 @@ pub struct WorkspaceSettings {
     /// Сколько секунд длятся новые появления и уходы. Без ключа у каждого движения длина своя.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_seconds: Option<f32>,
+    /// Ввоз рисунков SVG.
+    #[serde(default, skip_serializing_if = "DrawingSettings::is_usual")]
+    pub drawings: DrawingSettings,
     /// Где у готовых отрезков частот кончается бас и начинаются верхи. Своего поля в окне нет: у
     /// каждого движения под звук границы и так правятся.
     #[serde(default, skip_serializing_if = "PitchSettings::is_usual")]
@@ -477,6 +480,7 @@ impl WorkspaceSettings {
             round_paths: default_round_paths(),
             frame_snap: FrameSnapSettings::default(),
             motion_seconds: None,
+            drawings: DrawingSettings::default(),
             key_panel: KeyPanelSettings::default(),
             pitch: PitchSettings::default(),
             recording: RecordingSettings::default(),

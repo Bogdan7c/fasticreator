@@ -2,9 +2,11 @@
 //! Домен и контроллер отдают типизированные причины, а видимые надписи живут здесь:
 //! так модель не знает про надписи, а интерфейс не разбирает строки причин.
 
+mod drawings;
 mod effects;
 mod speech;
 
+pub(crate) use drawings::*;
 pub(crate) use effects::*;
 pub(crate) use speech::*;
 
@@ -223,6 +225,10 @@ pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
         }
         DocumentChange::CompoundDetached => "This copy now has its own content.",
         DocumentChange::CompoundRemoved { .. } => "Compound clip deleted.",
+        // О рисунках рассказывает тот, кто их читал: он знает, что в них не попало.
+        DocumentChange::DrawingAdded { .. }
+        | DocumentChange::DrawingUpdated { .. }
+        | DocumentChange::DrawingFollowed => return None,
         // Удаление клипа меняет состав таймлайна.
         DocumentChange::ClipsDeleted { .. } => "Deleted.",
         // Без своего сообщения внизу осталось бы «Copied».

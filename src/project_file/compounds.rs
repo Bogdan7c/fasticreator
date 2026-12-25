@@ -1,5 +1,6 @@
 //! Составные клипы в файле проекта: каждый — отдельный монтаж со своим именем и длиной.
 
+use super::drawings::{source_file, source_of};
 use super::effects::Shelf;
 use super::error::LoadError;
 use super::read::{montage_of, streams_file_of};
@@ -44,6 +45,7 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
                     video: compound.streams().video,
                     audio: compound.streams().audio,
                 },
+                drawing: compound.file().map(source_file),
                 tracks,
                 markers,
                 transitions,
@@ -61,6 +63,7 @@ pub(super) fn compound_of(
         name: file.name.clone(),
         length: Time::from_ticks(file.length_ticks),
         streams: streams_file_of(file.streams),
+        file: file.drawing.as_ref().map(source_of),
         montage: montage_of(&file.tracks, &file.markers, &file.transitions, shelf)?,
     })
 }

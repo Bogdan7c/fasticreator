@@ -144,6 +144,9 @@ impl Printer {
         }
         match content {
             VisualContent::Media(segment) => {
+                if let Some(parts) = &segment.parts {
+                    note(mark, &parts.parts_at(at));
+                }
                 self.media(mark, segment, passed, range.contains(at));
                 self.smooth(mark, clip, segment, passed);
                 if let Some(steadied) = steady {
@@ -195,6 +198,8 @@ impl Printer {
             frames,
             profile,
             retouch: _,
+            // Их записывает `clip`: у них своё время — время клипа, а не материала.
+            parts: _,
         } = segment;
         note(mark, &(segment.source_time(passed), profile));
         if frames.looks_around() {

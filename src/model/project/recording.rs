@@ -136,6 +136,12 @@ impl Clip {
                     shot.lay(shape.keyframes_mut(), key, taken, rest);
                 }
             }
+            KeyframeParameter::Paint(key) => {
+                if let Some(repaint) = self.repaint_mut() {
+                    let taken = recorded::knob_track(shot.moments, shot.values, shot.tolerance);
+                    shot.lay(repaint.keyframes_mut(), key, taken, rest);
+                }
+            }
         }
     }
 }

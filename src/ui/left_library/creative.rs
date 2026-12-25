@@ -17,6 +17,7 @@ use crate::widgets::control::{Availability, allocate_control};
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::menu::menu_row;
 use egui::text::{LayoutJob, TextWrapping};
+use egui::{Align, Layout};
 use egui::{
     FontId, LayerId, Order, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
@@ -78,6 +79,7 @@ pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
         effects: &state.effects,
         tiles: &state.effect_tiles,
         favorites: &state.library.favorites,
+        drawings: &state.library.drawings,
         shelf: state.library.effect_shelf,
     }
 }
@@ -136,13 +138,15 @@ fn show_group(
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
-    if group.is_empty() && (group.is_searched || group.owner != GroupOwner::User) {
+    let has_button = matches!(group.owner, GroupOwner::User | GroupOwner::Drawings);
+    if group.is_empty() && (group.is_searched || !has_button) {
         return;
     }
     match group.owner {
         GroupOwner::Program | GroupOwner::Favorites | GroupOwner::Tables => {
             list.colored_label(config.theme.text_secondary, group.title.as_ref());
         }
+        GroupOwner::Drawings => drawings_heading(list, group, config, actions),
         GroupOwner::User => {
             let is_empty = group.is_empty();
             own_effects::heading(
@@ -337,6 +341,29 @@ fn carry(
     }
 }
 
+/// Заголовок рисунков с кнопкой ввоза. Пока их нет, под ним сказано, что это такое.
+fn drawings_heading(
+    list: &mut Ui,
+    group: &GroupTiles<'_>,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
+    let size = Vec2::new(list.available_width(), list.spacing().interact_size.y);
+    list.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |row| {
+        let button = labelled_icon_button(row, IconKind::Plus, "Import SVG", config);
+        if button.clicked() {
+            actions.push(LibraryAction::ImportDrawing);
+        }
+        row.with_layout(Layout::left_to_right(Align::Center), |rest| {
+            rest.colored_label(config.theme.text_secondary, group.title.as_ref());
+        });
+    });
+    if group.is_empty() {
+        let about = "Logos and icons. Sharp at any size, and every part can move.";
+        list.colored_label(config.theme.text_secondary, about);
+    }
+}
+
 /// Кнопка субтитра. Плитка ради единственного вида заняла бы полпанели, а место здесь нужно
 /// тексту; умеет она то же самое.
 pub(super) fn subtitle_button(
@@ -372,7 +399,8 @@ fn show_menu(
         CreativeEntry::Title
         | CreativeEntry::Subtitle
         | CreativeEntry::TitleStyle(_)
-        | CreativeEntry::Shape(_) => return,
+        | CreativeEntry::Shape(_)
+        | CreativeEntry::Drawing(_) => return,
     };
     let own = entry.effect_id().and_then(|id| library.own_effect(id));
     tile.context_menu(|menu| {
@@ -408,6 +436,7 @@ const fn hint(entry: CreativeEntry) -> &'static str {
         CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
             "Click to add at the playhead or drag to the timeline"
         }
+        CreativeEntry::Drawing(_) => "Click to add at the playhead or drag to the timeline",
         CreativeEntry::Shape(_) => {
             "Click to put it in the middle, or drag it onto the picture or the timeline"
         }
@@ -426,6 +455,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::Subtitle => LibraryAction::CreateSubtitle,
         CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
         CreativeEntry::Shape(kind) => LibraryAction::CreateShape(kind),
+        CreativeEntry::Drawing(compound) => LibraryAction::PlaceDrawing(compound),
         CreativeEntry::Effect { id, .. } => LibraryAction::AddClipEffect { effect: id },
         CreativeEntry::LutFile => LibraryAction::PickLutFile,
         CreativeEntry::Lut(key) => LibraryAction::AddLut { table: key },

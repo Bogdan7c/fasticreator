@@ -4,6 +4,7 @@
 //! - [`scene`] — картинки, на которых эффекты показаны;
 //! - [`painter`] — рисование на видеокарте;
 //! - [`EffectTiles`] — очередь в фоне и готовые картинки.
+mod drawing;
 mod painter;
 mod scene;
 
@@ -22,9 +23,14 @@ use crate::{
     state::effect_tile::{EffectTile, TileKey},
     ui::notices,
 };
+use crate::{
+    engine::shelves::Shelves,
+    model::{ids::CompoundId, project::Project},
+};
 use color::Lut;
 use effect_catalog::{Effect, built_in};
-use media_engine::{effect_cost::EffectCost, playback::Wake};
+use egui::Color32;
+use media_engine::{effect_cost::EffectCost, playback::Wake, timeline::Timeline};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -38,6 +44,8 @@ use std::{
 enum Order {
     Effect(Arc<Effect>, EffectCost),
     Lut(LutKey, PathBuf),
+    /// Рисунок по отпечатку его файла: монтаж из одной графики.
+    Drawing(u64, Box<Timeline>),
 }
 
 /// Нарисованная плитка. `before` есть, если автор попросил сравнение.
@@ -54,6 +62,8 @@ pub(crate) trait TilePainter: Send {
     ) -> anyhow::Result<TileShot<FramePicture>>;
 
     fn paint_lut(&mut self, table: &Arc<Lut>) -> anyhow::Result<TileShot<FramePicture>>;
+
+    fn paint_drawing(&mut self, drawing: &Timeline) -> anyhow::Result<TileShot<FramePicture>>;
 }
 
 /// Почему плитки нет.
@@ -77,6 +87,13 @@ enum Place {
 pub(crate) struct Shelf<'a> {
     pub(crate) effects: Vec<&'a Arc<Effect>>,
     pub(crate) luts: &'a [OwnLut],
+    /// Рисунки проекта: отпечаток файла и составной клип.
+    pub(crate) drawings: Vec<(u64, CompoundId)>,
+    /// Где лежит содержимое рисунков.
+    pub(crate) document: &'a Project,
+    pub(crate) shelves: &'a Shelves,
+    /// Цвет под рисунком.
+    pub(crate) ground: Color32,
     /// Таблицы сейчас видны. Пока их вкладка закрыта, файлы не читаются.
     pub(crate) are_luts_shown: bool,
 }
@@ -126,6 +143,14 @@ impl EffectTiles {
                 continue;
             };
             self.order(key, Order::Effect(Arc::clone(effect), cost));
+        }
+        for (print, compound) in &shelf.drawings {
+            let key = TileKey::Drawing(*print);
+            if let Some(tile) = known.remove(&key) {
+                self.tiles.insert(key, tile);
+            } else if let Some(timeline) = drawing::timeline_of(shelf, *compound, permits) {
+                self.order(key, Order::Drawing(*print, Box::new(timeline)));
+            }
         }
         for lut in shelf.luts {
             let key = TileKey::Lut(lut.key());
@@ -205,6 +230,10 @@ fn fulfil(order: Order, painter: &mut dyn TilePainter) -> Answer {
                 .and_then(|table| painter.paint_lut(&table).map_err(TileError::Failed));
             (TileKey::Lut(key), shot)
         }
+        Order::Drawing(print, timeline) => {
+            let shot = painter.paint_drawing(&timeline).map_err(TileError::Failed);
+            (TileKey::Drawing(print), shot)
+        }
     }
 }
 
@@ -213,7 +242,7 @@ impl EditorApp {
     pub(super) fn follow_effect_tiles(&mut self, context: &egui::Context) {
         let is_tab_open = matches!(
             self.state.library.tab,
-            LibraryTab::Effects | LibraryTab::Color
+            LibraryTab::Effects | LibraryTab::Color | LibraryTab::Graphics
         );
         if is_tab_open || self.inspector_shows_tiles {
             let own = self
@@ -226,6 +255,16 @@ impl EditorApp {
             let shelf = Shelf {
                 effects: ours.chain(own).collect(),
                 luts: self.state.effects.luts().all(),
+                drawings: self
+                    .state
+                    .library
+                    .drawings
+                    .iter()
+                    .map(|drawing| (drawing.print, drawing.compound))
+                    .collect(),
+                document: self.controller.document(),
+                shelves: self.playback.shelves(),
+                ground: self.config.theme.sample.drawing,
                 are_luts_shown: self.state.library.tab == LibraryTab::Color,
             };
             self.effect_tiles
@@ -257,6 +296,10 @@ pub(crate) mod fake {
         fn paint_lut(&mut self, _: &Arc<Lut>) -> anyhow::Result<TileShot<FramePicture>> {
             anyhow::bail!("в проверке нет видеокарты")
         }
+
+        fn paint_drawing(&mut self, _: &Timeline) -> anyhow::Result<TileShot<FramePicture>> {
+            anyhow::bail!("в проверке нет видеокарты")
+        }
     }
 
     /// Плитки из одной точки: видно, что их просили и что они дошли до окна.
@@ -278,6 +321,14 @@ pub(crate) mod fake {
 
         fn paint_lut(&mut self, _: &Arc<Lut>) -> anyhow::Result<TileShot<FramePicture>> {
             let after = FramePicture::Pixels(FrameImage::new(1, 1, vec![5; 4]).unwrap());
+            Ok(TileShot {
+                before: None,
+                after,
+            })
+        }
+
+        fn paint_drawing(&mut self, _: &Timeline) -> anyhow::Result<TileShot<FramePicture>> {
+            let after = FramePicture::Pixels(FrameImage::new(1, 1, vec![7; 4]).unwrap());
             Ok(TileShot {
                 before: None,
                 after,

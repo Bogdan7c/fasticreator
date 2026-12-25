@@ -1,4 +1,5 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
+use super::parts::parts_of;
 use super::plan::{
     MontagePlan, PlaybackPlan, PlaybackTrack,
     track::{PlaybackClip, SelectedStream},
@@ -463,6 +464,10 @@ impl<'plan> Materials<'plan> {
                 speed_curve::FrameFill::Repeat => FrameFill::Repeat,
                 speed_curve::FrameFill::Blend => FrameFill::Blend,
                 speed_curve::FrameFill::Smooth => FrameFill::Smooth(self.shelves.smooth.clone()),
+            },
+            parts: match clip.content() {
+                ClipContent::Compound(inner) => parts_of(clip, self.plan.compound(*inner)),
+                _ => None,
             },
         })
     }

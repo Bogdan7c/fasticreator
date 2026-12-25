@@ -59,6 +59,8 @@ mod lut_tests;
 #[cfg(test)]
 mod nested_tests;
 #[cfg(test)]
+mod parts_tests;
+#[cfg(test)]
 mod pixelate_tests;
 #[cfg(test)]
 mod reference;
@@ -80,7 +82,7 @@ use crate::{
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
     timeline::{
-        BlendMode, Material, MediaSegment, PixelSize, ShapeContent, ShapeLook, Timeline,
+        BlendMode, Material, MediaSegment, PartsLook, PixelSize, ShapeContent, ShapeLook, Timeline,
         VisualClip, VisualContent, VisualStyle,
     },
 };
@@ -101,6 +103,7 @@ pub(crate) use source::{OriginalFrame, PACKING, is_jpeg_format};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
+    rc::Rc,
     time::Duration,
 };
 pub(crate) use transition::active as active_transition;
@@ -252,6 +255,8 @@ struct Scene<'timeline> {
     inside: ClipPath,
     /// Время идёт назад: составной клип снаружи развёрнут.
     backward: bool,
+    /// Что меняют у деталей составные клипы, внутри которых монтаж лежит.
+    parts: Rc<PartsLook>,
 }
 
 /// Всё, что копится за одну сборку кадра.
@@ -508,6 +513,7 @@ impl FrameRenderer {
                 backdrop: Backdrop::Black,
                 inside: ClipPath::new(),
                 backward: false,
+                parts: Rc::default(),
             },
             graph: Graph::default(),
             issues: Vec::new(),
@@ -575,6 +581,13 @@ impl FrameRenderer {
             backdrop: Backdrop::Unknown,
             inside: assembly.path_to(clip.id),
             backward: outer.backward != segment.pace.is_backward(),
+            parts: Rc::new(outer.parts.passed_to(
+                clip.id,
+                match &segment.parts {
+                    Some(parts) => parts.parts_at(outer.at),
+                    None => PartsLook::default(),
+                },
+            )),
         };
         let picture = self.draw_montage(assembly);
         assembly.scene = outer;
@@ -606,7 +619,11 @@ impl FrameRenderer {
         clip: &'timeline VisualClip,
         blending: Blending,
     ) -> Result<Image> {
-        let style = clip.style.visual_at(assembly.scene.at);
+        let mut style = clip.style.visual_at(assembly.scene.at);
+        if !matches!(clip.content, VisualContent::Shape(_)) && !clip.is_nested() {
+            // Линий у букв и видео нет: пока рисуются соседи, они проступают.
+            style.opacity *= assembly.scene.parts.sketch_of(clip.id).passed;
+        }
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
@@ -670,10 +687,11 @@ impl FrameRenderer {
                 (Chain::over(mixed, size), placement.pixels_per_unit)
             }
             ClipPicture::Text(content) => {
+                let content = assembly.scene.parts.text(content, assembly.scene.at);
                 let title = self.texts.picture(
                     &mut self.passes,
                     &mut assembly.graph,
-                    content,
+                    &content,
                     letters::TextMoment {
                         at: assembly.scene.at,
                         spoken_at: assembly.scene.at,
@@ -685,7 +703,8 @@ impl FrameRenderer {
                 (Chain::over(picture, title.size), title.pixels_per_unit)
             }
             ClipPicture::Shape(content, room) => {
-                let look = content.at(assembly.scene.at);
+                let scene = &assembly.scene;
+                let look = scene.parts.shape(clip.id, content.at(scene.at));
                 let picture = self.shape_picture(assembly, &look, &room)?;
                 (Chain::over(picture, room.size), room.pixels_per_unit)
             }

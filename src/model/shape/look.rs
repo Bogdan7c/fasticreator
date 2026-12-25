@@ -1,5 +1,6 @@
 //! Фигура в один момент времени.
 use super::{Shape, ShapeBuild, ShapeKind};
+use crate::model::repaint::Shade;
 use crate::model::{mask::MaskVector, project::LaidArea, time::Time};
 use figures::{Cap, Dashes, Figure, Join, Knot, Line, Side, Tip, Track};
 use property::{Gradient, Id, KnobValue};
@@ -268,6 +269,8 @@ impl Reader<'_> {
                 tail: point_of(self.vector(ShapeKnob::Tail)),
                 tail_width: self.pixels(ShapeKnob::TailWidth),
             },
+            // Рисунок без контуров — это порча файла: рисовать у него нечего.
+            ShapeKind::Drawing => Figure::Outlines(self.shape.outlines()?.clone()),
             // Линии строятся по точкам: их собирает `track`.
             ShapeKind::Line | ShapeKind::Arrow | ShapeKind::Path => return None,
         })
@@ -515,15 +518,30 @@ impl Shape {
         reader.vector(end.knob())
     }
 
-    /// Есть ли что рисовать по частям: линия или обводка.
-    pub fn has_line(&self) -> bool {
+    /// Цвета, которыми фигура покрашена постоянно, каждый один раз.
+    pub fn shades(&self) -> Vec<Shade> {
         let reader = Reader {
             shape: self,
             moment: Moment::Constant,
         };
-        self.kind().build() != ShapeBuild::Box
-            || reader.is_on(ShapeKnob::Outline)
-            || self.keyframes().track(ShapeKnob::Outline.id()).is_some()
+        let along = |colors: &Gradient| colors.stops().iter().map(|stop| stop.color).collect();
+        let mut colors: Vec<[f32; 4]> = match reader.fill() {
+            Some(ShapeFill::Color(color)) => vec![color],
+            Some(ShapeFill::Linear { colors, .. } | ShapeFill::Radial(colors)) => along(&colors),
+            None => Vec::new(),
+        };
+        match reader.outline().map(|outline| outline.ink) {
+            Some(ShapeLineInk::Color(color)) => colors.push(color),
+            Some(ShapeLineInk::Along(more)) => colors.extend::<Vec<_>>(along(&more)),
+            None => {}
+        }
+        let mut shades = Vec::new();
+        for shade in colors.into_iter().map(Shade::of) {
+            if !shades.contains(&shade) {
+                shades.push(shade);
+            }
+        }
+        shades
     }
 }
 

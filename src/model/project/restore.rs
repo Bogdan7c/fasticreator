@@ -8,9 +8,11 @@
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use super::ClipEnds;
 use crate::model::belonging::Belonging;
+use crate::model::drawing::DrawingFile;
 use crate::model::mask::MaskStack;
 use crate::model::motion::ClipMotions;
 use crate::model::motion_blur::ClipBlur;
+use crate::model::repaint::Repaint;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::source_color::SourceColor;
@@ -118,6 +120,7 @@ pub struct ClipRestore {
     pub follow: Option<Follow>,
     /// Кому клип принадлежит.
     pub belonging: Option<Belonging>,
+    pub repaint: Repaint,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
 }
@@ -186,6 +189,7 @@ pub struct CompoundRestore {
     pub name: String,
     pub length: Time,
     pub streams: MediaStreams,
+    pub file: Option<DrawingFile>,
     pub montage: MontageRestore,
 }
 
@@ -306,12 +310,13 @@ impl Project {
                 return Err(RestoreError::EmptyCompound);
             }
             montages.push((SequenceId::Compound(compound.id), compound.montage));
-            project.restore_compound(Compound::restored(
+            let restored = Compound::restored(
                 compound.id,
                 compound.name,
                 compound.length,
                 compound.streams,
-            ));
+            );
+            project.restore_compound(restored.with_file(compound.file));
         }
         for (sequence, montage) in montages {
             project
@@ -469,6 +474,7 @@ impl Project {
                     masks: clip.masks,
                     follow: clip.follow,
                     belonging: clip.belonging,
+                    repaint: clip.repaint,
                     steadiness: clip.steadiness,
                     // Метка связи с другими экземплярами того же материала.
                     link,
@@ -696,6 +702,7 @@ mod tests {
             masks: crate::model::mask::MaskStack::default(),
             follow: None,
             belonging: None,
+            repaint: Repaint::default(),
             // Клип описания ни с чем не связан.
             link: None,
         }

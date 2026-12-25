@@ -91,6 +91,8 @@ pub enum EditorActionRequest {
     /// Дать выделенному составному клипу собственное содержимое.
     MakeCompoundIndependent,
     OpenCompound,
+    /// Выбрать выделенной графике другой файл.
+    RelinkDrawing,
     /// Вернуться из составного клипа на уровень выше.
     CloseCompound,
     MirrorSelection,

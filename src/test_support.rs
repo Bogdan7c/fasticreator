@@ -303,6 +303,7 @@ pub(crate) fn project_with_asset_path(
                     effects: Default::default(),
                     masks: crate::model::mask::MaskStack::default(),
                     follow: None,
+                    repaint: Default::default(),
                     belonging: None,
                     // Клип ни с чем не связан.
                     link: None,

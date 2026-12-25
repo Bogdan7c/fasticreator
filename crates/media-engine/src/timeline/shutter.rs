@@ -1,5 +1,5 @@
 //! Затвор движущегося слоя: сколько времени слой «снимают» на один кадр.
-use super::{MediaSegment, VisualClip};
+use super::{Material, MediaSegment, VisualClip, VisualContent};
 use crate::time::{MediaRange, MediaTime};
 
 /// Сколько мест слоя помещается в один проход, больше в шейдере нет места.
@@ -16,6 +16,17 @@ pub struct LayerShutter {
 }
 
 impl VisualClip {
+    /// Лежит ли в клипе целый монтаж.
+    pub(crate) fn is_nested(&self) -> bool {
+        matches!(
+            &self.content,
+            VisualContent::Media(MediaSegment {
+                material: Material::Montage(_),
+                ..
+            })
+        )
+    }
+
     /// Пока затвор открыт. Он стоит посередине кадра, поэтому смаз не отстаёт от движения и не
     /// обгоняет его. За край клипа затвор не заглядывает. `None` — смаз выключен.
     ///

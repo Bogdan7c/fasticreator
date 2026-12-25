@@ -125,6 +125,8 @@ pub struct UiState {
     pub effect_choice: EffectChoice,
     /// Готовые плитки эффектов библиотеки.
     pub effect_tiles: HashMap<TileKey, EffectTile>,
+    /// Какие файлы рисунков сейчас не читаются и почему.
+    pub drawing_problems: HashMap<std::path::PathBuf, String>,
     /// Длина новых появлений и уходов: выбор человека из настроек. `None` — у каждого движения
     /// своя.
     pub motion_length: Option<Time>,

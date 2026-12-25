@@ -13,7 +13,6 @@ use crate::{
             Subject, TextUnit, TravelPreset,
         },
         project::{Clip, MotionEdit},
-        shape::Shape,
         time::{TICKS_PER_SECOND, Time},
     },
     state::effect_tile::TileKey,
@@ -151,8 +150,8 @@ fn joins(rows: &MotionRows<'_, '_>, subject: Subject, place: MotionPlace) -> Vec
 fn ready(rows: &MotionRows<'_, '_>, subject: Subject, place: MotionPlace) -> Vec<Offer> {
     match place.edge() {
         Some(edge) => MovePreset::for_subject(subject)
-            // Фигуре без обводки рисовать нечего.
-            .filter(|preset| *preset != MovePreset::Draw || has_line(rows))
+            // В составном клипе из одного видео рисовать нечего.
+            .filter(|preset| *preset != MovePreset::Draw || draws_itself(rows))
             .map(|preset| Offer::Move(edge, preset))
             .collect(),
         None => {
@@ -178,9 +177,13 @@ fn offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, place: M
     grid(ui, rows, subject, &joins);
 }
 
-fn has_line(rows: &MotionRows<'_, '_>) -> bool {
-    let mut shapes = rows.selection.clips().filter_map(Clip::shape);
-    shapes.any(Shape::has_line)
+/// Есть ли среди выделенного фигура или графика.
+fn draws_itself(rows: &MotionRows<'_, '_>) -> bool {
+    let document = rows.selection.document();
+    rows.selection.clips().any(|clip| {
+        let is_graphic = clip.compound().is_some_and(|id| document.is_graphic(id));
+        clip.shape().is_some() || is_graphic
+    })
 }
 
 /// Движение под звук, который есть под клипом. Под бас его просят чаще всего.

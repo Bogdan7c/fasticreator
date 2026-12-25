@@ -33,6 +33,7 @@ use crate::model::belonging::Belonging;
 use crate::model::ids::{
     ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
 };
+use crate::model::repaint::Repaint;
 // Импортируем маркер линейки: это содержимое проекта, а не состояние интерфейса.
 use crate::model::marker::Marker;
 // Импортируем реестр медиаисточников и сам источник.
@@ -89,6 +90,7 @@ mod ripple_start;
 // Разрез нескольких клипов в одной точке.
 mod belongs;
 mod lay;
+mod paints;
 mod path_edit;
 mod picture_spot;
 mod shapes;
@@ -133,6 +135,7 @@ pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 pub use motion::{ClipMotion, SpeedStretch};
 pub use operations::GapPolicy;
+pub use paints::Swatch;
 pub use path_edit::{PathEdit, PlaceAxes};
 pub use picture_spot::PictureSpot;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
@@ -612,6 +615,8 @@ pub struct Clip {
     follow: Option<Follow>,
     /// Клип, вместе с которым этот едет, растёт и поворачивается.
     belonging: Option<Belonging>,
+    /// Новые цвета графики. Пусто у всех, кроме составных клипов.
+    repaint: Repaint,
     /// Как убирать тряску камеры. `None` — картинка остаётся как снята.
     steadiness: Option<Steadiness>,
     // Связь с другими экземплярами того же материала.
@@ -664,6 +669,7 @@ impl Clip {
             masks: MaskStack::default(),
             follow: None,
             belonging: None,
+            repaint: Repaint::default(),
             steadiness: None,
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,

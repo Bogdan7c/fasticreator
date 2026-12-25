@@ -114,12 +114,13 @@ impl OutlineCache {
 }
 
 fn traced(key: &Key) -> Outline {
+    const NOTHING: Outline = Outline {
+        edges: None,
+        course: None,
+    };
     let traced = figures::trace(&key.figure, key.size, key.line.as_ref(), key.canvas);
     let Some([_, _, right, _]) = traced.bounds() else {
-        return Outline {
-            edges: None,
-            course: None,
-        };
+        return NOTHING;
     };
     let edges = |list: &figures::Edges, kind| {
         let edge = |ends: &[f32; 4]| Edge {
@@ -133,6 +134,10 @@ fn traced(key: &Key) -> Outline {
         list = edges(&traced.fill, FILL);
     }
     list.extend(edges(&traced.line, LINE));
+    // Контур есть, а рисовать нечего: заливки нет, а линия ещё не началась.
+    if list.is_empty() {
+        return NOTHING;
+    }
     let course = key.line.as_ref().filter(|_| key.flows).map(|line| {
         let steps = figures::steps(&key.figure, key.size, line, key.canvas);
         let steps = steps.iter().map(|step| Step {

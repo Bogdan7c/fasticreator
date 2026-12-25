@@ -937,6 +937,14 @@ fn run_command(
             .edit_clip_shape(clip, edit)
             .map(|outcome| edited(outcome, DocumentChange::ClipShapeChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::ResetPaint { clip } => document
+            .reset_paint(clip)
+            .map(|outcome| edited(outcome, DocumentChange::ClipShapeChanged { clip }))
+            .map_err(CommandError::Clip),
+        EditorCommand::RepaintClip { clip, colors } => document
+            .repaint_clip(clip, &colors)
+            .map(|outcome| edited(outcome, DocumentChange::ClipShapeChanged { clip }))
+            .map_err(CommandError::Clip),
         // Новый instance получает ID у документа; UI не придумывает его из позиции строки.
         EditorCommand::AddClipEffect {
             clip,

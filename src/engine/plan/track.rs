@@ -20,6 +20,7 @@ use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 use crate::model::steadiness::SteadyOrder;
 use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
+use crate::model::{motion::Sketch, repaint::Repaint};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
 use projection::Projection;
 
@@ -318,6 +319,18 @@ impl PlaybackClip {
         let length = self.clip.duration();
         let actor = Actor::new(subject, self.project_frame());
         self.motions().pose_at(local, length, actor)
+    }
+
+    /// Насколько движение Draw нарисовало каждую из `parts` деталей.
+    pub fn sketches_at(&self, project_time: Time, parts: usize) -> Vec<Sketch> {
+        let local = self.local_time(project_time);
+        self.motions()
+            .sketches_at(local, self.clip.duration(), parts)
+    }
+
+    /// Чем клип перекрасил свою графику. `None` — он не составной.
+    pub fn repaint(&self) -> Option<&Repaint> {
+        self.clip.repaint()
     }
 
     /// Где стоят буквы титра, пока его ручки не тронуты.

@@ -10,6 +10,7 @@
 //! «третий прямоугольник» после смены фильтра указывал бы на другой файл.
 
 // Импортируем типы библиотеки: вкладки, запрос показа и адрес карточки.
+use crate::library::ShelvedDrawing;
 use crate::library::{
     CardFilter, CardKey, CardSort, CardView, EffectShelf, LibraryQuery, LibraryTab,
 };
@@ -33,6 +34,8 @@ pub struct LibraryState {
     pub proxy_wishes: HashMap<MediaId, ProxyWish>,
     /// Избранные эффекты. Эффект, которого в библиотеке сейчас нет, остаётся в списке.
     pub favorites: BTreeSet<Id>,
+    /// Графика из файлов, какая сейчас есть в проекте.
+    pub drawings: Vec<ShelvedDrawing>,
     // Выбранная карточка: адрес устойчив к смене фильтра и сортировки.
     selected: Option<CardKey>,
     // Буфер адресов карточек: панель пересобирает его каждый кадр, а память берётся один раз.
@@ -56,6 +59,7 @@ impl Default for LibraryState {
             effect_shelf: EffectShelf::default(),
             hover_previews: true,
             proxy_wishes: HashMap::new(),
+            drawings: Vec::new(),
             favorites: BTreeSet::new(),
             // Карточка изначально не выбрана.
             selected: None,

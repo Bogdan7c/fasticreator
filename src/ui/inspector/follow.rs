@@ -2,8 +2,8 @@
 use super::{
     TrackRequest,
     rows::{
-        Edits, Home, NumberRowSpec, RIGHT_MARGIN, TALL_ROW_HEIGHT, TypedRange, combo_row,
-        label_column, number_row, section_header,
+        Edits, Home, NumberRowSpec, TALL_ROW_HEIGHT, TypedRange, combo_row, label_column,
+        number_row, section_header, segmented_row,
     },
     selection_view::{InspectorSelection, PropertyValue},
     tracks::{TrackPanel, push, search_row},
@@ -24,7 +24,6 @@ use crate::{
         chrome::{SliderScale, toggle_switch_with},
         control::{Availability, Selection},
         menu::{menu_marked_row, menu_row, menu_separator},
-        segmented::{self, segmented},
     },
 };
 use egui::{Align, Layout, Ui, Vec2};
@@ -402,20 +401,10 @@ fn when_hidden_row(
     choice: &mut WhenHidden,
     availability: Availability,
 ) {
-    let size = Vec2::new(ui.available_width(), segmented::HEIGHT);
-    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
-        label_column(row, "When hidden", config);
-        let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
-        row.allocate_ui(Vec2::new(width, segmented::HEIGHT), |place| {
-            if !availability.is_enabled() {
-                place.disable();
-            }
-            let choices = [
-                (WhenHidden::Fade, "Fade"),
-                (WhenHidden::Wait, "Wait"),
-                (WhenHidden::Continue, "Keep"),
-            ];
-            segmented(place, &choices, choice, config);
-        });
-    });
+    let choices = [
+        (WhenHidden::Fade, "Fade"),
+        (WhenHidden::Wait, "Wait"),
+        (WhenHidden::Continue, "Keep"),
+    ];
+    *choice = segmented_row(ui, config, "When hidden", &choices, *choice, availability);
 }

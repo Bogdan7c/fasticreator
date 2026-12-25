@@ -246,6 +246,7 @@ fn a_bounce_passes_its_place_and_returns() {
 fn every_knob_reads_back_what_was_written() {
     let kinds = [
         moving(Edge::In, MovePreset::Pop.movement(Subject::Letters)),
+        moving(Edge::In, MovePreset::Draw.movement(Subject::Graphic)),
         MotionKind::Join {
             edge: Edge::Out,
             duration: at(1.0),

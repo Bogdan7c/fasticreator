@@ -733,7 +733,7 @@ pub(crate) fn select_all(ui: &Ui, id: Id, text: &str) {
 mod tests {
     use super::*;
     use egui::epaint::ClippedShape;
-    use egui::{Color32, Context, RawInput, Shape};
+    use egui::{Color32, Context, Event, RawInput, Shape};
 
     // Рисуем поле в отдельном кадре без окна и собираем его фигуры.
     // Фокус можно запросить до кадра: так проверяется видимый клавиатурный фокус.
@@ -949,5 +949,64 @@ mod tests {
         assert_eq!(format_number(0.50, 2), "0.5");
         // Утверждаем, что ноль без знака: минус перед нулём путал бы пользователя.
         assert_eq!(format_number(-0.0, 2), "0");
+    }
+
+    /// Быстрая рука не теряет цифр: сколько бы нажатий ни попало в один кадр, число то, что набрано.
+    #[test]
+    fn digits_and_enter_may_share_a_frame() {
+        let config = AppConfig::default();
+        let typed = |text: &str| Event::Text(text.to_owned());
+        let enter = || Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let frames = [
+            vec![vec![typed("2"), typed("0"), typed("0"), enter()]],
+            vec![
+                vec![typed("2")],
+                vec![typed("0")],
+                vec![typed("0"), enter()],
+            ],
+            vec![vec![typed("2"), typed("0")], vec![typed("0"), enter()]],
+            vec![
+                vec![typed("2")],
+                vec![typed("0"), typed("0")],
+                vec![enter()],
+            ],
+        ];
+        for typed_by_frame in frames {
+            let context = Context::default();
+            let mut value = 100.0;
+            let mut show = |events: Vec<Event>, focus: bool| {
+                let input = RawInput {
+                    events,
+                    ..Default::default()
+                };
+                let mut output = context.run_ui(input, |ui| {
+                    let spec = NumberSpec::new("Scale", "Scale")
+                        .range(1.0..=400.0)
+                        .step(1.0);
+                    if focus {
+                        let id = ui.make_persistent_id(spec.id_salt);
+                        ui.memory_mut(|memory| memory.request_focus(id));
+                    }
+                    let shown = NumberField::new(spec, NumberValue::Single(value), &config)
+                        .show(ui, Availability::enabled());
+                    if let NumberEdit::Changed(next) = shown.edit {
+                        value = next;
+                    }
+                });
+                output.textures_delta.clear();
+            };
+            show(Vec::new(), true);
+            for events in typed_by_frame.clone() {
+                show(events, false);
+            }
+            show(Vec::new(), false);
+            assert_eq!(value, 200.0, "{typed_by_frame:?}");
+        }
     }
 }

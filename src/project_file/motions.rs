@@ -10,8 +10,8 @@ use crate::model::{
     ear::{Ear, EarParameter, EarSource, Hears},
     ids::{MotionId, TrackId},
     motion::{
-        ClipMotions, Cycle, CycleKind, Edge, Edges, Motion, MotionKind, MoveOrder, Movement, Pose,
-        TextUnit, Travel,
+        ClipMotions, Cycle, CycleKind, DrawStyle, Edge, Edges, Leaves, Motion, MotionKind,
+        MoveOrder, Movement, Pose, TextUnit, Travel,
     },
     time::Time,
 };
@@ -43,6 +43,9 @@ pub enum MotionKindFile {
         overlap: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         easing: Option<EasingFile>,
+        /// Как рисуются линии. Нет — как обычно.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draw: Option<DrawFile>,
     },
     /// Переход из каталога на краю клипа.
     Transition {
@@ -101,6 +104,13 @@ pub struct PoseFile {
     pub drawn: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DrawFile {
+    pub leaves: LeavesFile,
+    pub fill_from: f32,
+    pub pen: f32,
+}
+
 const fn whole_line() -> f32 {
     Pose::REST.drawn
 }
@@ -112,7 +122,8 @@ fn is_whole_line(drawn: &f32) -> bool {
 }
 
 named_in_file!(EdgeFile, Edge: In, Out);
-named_in_file!(TextUnitFile, TextUnit: Letter, Word, Line, Whole);
+named_in_file!(TextUnitFile, TextUnit: Letter, Word, Line, Whole, Part);
+named_in_file!(LeavesFile, Leaves: Fill, Lines);
 named_in_file!(MoveOrderFile, MoveOrder: Forward, Backward, FromCenter, ToCenter, Random);
 named_in_file!(HearsFile, Hears: Beats, Loudness);
 named_in_file!(CycleKindFile, CycleKind: Pulse, Wave, Swing, Shake, Blink);
@@ -182,6 +193,11 @@ fn motion_kind_file(kind: &MotionKind) -> MotionKindFile {
             duration_ticks: movement.duration.ticks(),
             overlap: movement.overlap,
             easing: easing_file(movement.easing),
+            draw: (movement.draw != DrawStyle::USUAL).then(|| DrawFile {
+                leaves: movement.draw.leaves.into(),
+                fill_from: movement.draw.fill_from,
+                pen: movement.draw.pen,
+            }),
         },
         MotionKind::Join {
             edge,
@@ -260,6 +276,7 @@ fn motion_kind_of(file: &MotionKindFile, shelf: &Shelf) -> Result<MotionKind, Lo
             duration_ticks,
             overlap,
             easing,
+            draw,
         } => MotionKind::Move {
             edge: (*edge).into(),
             movement: Movement {
@@ -277,6 +294,14 @@ fn motion_kind_of(file: &MotionKindFile, shelf: &Shelf) -> Result<MotionKind, Lo
                 duration: length(*duration_ticks),
                 overlap: finite(*overlap)?,
                 easing: easing_of(*easing)?,
+                draw: match draw {
+                    Some(draw) => DrawStyle {
+                        leaves: draw.leaves.into(),
+                        fill_from: finite(draw.fill_from)?,
+                        pen: finite(draw.pen)?,
+                    },
+                    None => DrawStyle::USUAL,
+                },
             },
         },
         MotionKindFile::Transition {

@@ -1,6 +1,6 @@
 //! Все движения клипа и то, как они складываются в один момент.
 use super::{
-    Actor, Edge, MIN_SECONDS, Motion, MotionKind, MotionPlace, Pose, Subject, TextUnit,
+    Actor, Edge, MIN_SECONDS, Motion, MotionKind, MotionPlace, Movement, Pose, Subject, TextUnit,
     during::Clock, movement::Heading, seconds_of,
 };
 use crate::model::{
@@ -68,14 +68,6 @@ impl ClipMotions {
     /// Включённые движения.
     pub fn active(&self) -> impl Iterator<Item = &Motion> {
         self.list.iter().filter(|motion| motion.is_on)
-    }
-
-    /// Рисует ли что-нибудь линию фигуры по частям.
-    pub fn draws(&self) -> bool {
-        self.active().any(|motion| match &motion.kind {
-            MotionKind::Move { movement, .. } => movement.pose.drawn != Pose::REST.drawn,
-            _ => false,
-        })
     }
 
     /// Сдвинется ли картинка или буква хоть раз. Переход из каталога рисуется отдельно.
@@ -193,12 +185,7 @@ impl ClipMotions {
         count: &impl Fn(TextUnit) -> usize,
         wanted: impl Fn(MotionPlace) -> bool,
     ) -> Vec<UnitPoses> {
-        let local = Time::from_ticks(local.ticks().saturating_add(self.ahead.ticks()));
-        let moment = Moment {
-            now: local.as_secs_f64(),
-            length: clip.as_secs_f64(),
-        };
-        let share = self.share(clip);
+        let local = self.moved_on(local);
         let count = |unit| {
             if actor.subject == Subject::Letters {
                 count(unit)
@@ -212,9 +199,8 @@ impl ClipMotions {
                 let passed = Time::from_ticks(local.ticks().saturating_add(motion.begun.ticks()));
                 let (unit, poses) = match &motion.kind {
                     MotionKind::Move { edge, movement } => {
-                        let length = movement.duration.as_secs_f64() * share;
-                        let (progress, heading) = moment.passed(*edge, length)?;
-                        let poses = movement.poses(count(movement.unit), progress, heading);
+                        let count = count(movement.unit);
+                        let poses = self.moved_poses(*edge, movement, (local, clip), count)?;
                         (movement.unit, poses)
                     }
                     MotionKind::Cycle(cycle) => {
@@ -231,6 +217,41 @@ impl ClipMotions {
                 Some(UnitPoses { unit, poses })
             })
             .collect()
+    }
+
+    /// Позы `count` частей под движением у края. `None` — оно уже кончилось или ещё не началось.
+    pub(super) fn edge_poses(
+        &self,
+        motion: &Motion,
+        local: Time,
+        clip: Time,
+        count: usize,
+    ) -> Option<Vec<Pose>> {
+        let MotionKind::Move { edge, movement } = &motion.kind else {
+            return None;
+        };
+        self.moved_poses(*edge, movement, (self.moved_on(local), clip), count)
+    }
+
+    /// Момент, в который движения смотрят: их могли пустить вперёд.
+    fn moved_on(&self, local: Time) -> Time {
+        Time::from_ticks(local.ticks().saturating_add(self.ahead.ticks()))
+    }
+
+    fn moved_poses(
+        &self,
+        edge: Edge,
+        movement: &Movement,
+        (local, clip): (Time, Time),
+        count: usize,
+    ) -> Option<Vec<Pose>> {
+        let moment = Moment {
+            now: local.as_secs_f64(),
+            length: clip.as_secs_f64(),
+        };
+        let length = movement.duration.as_secs_f64() * self.share(clip);
+        let (progress, heading) = moment.passed(edge, length)?;
+        Some(movement.poses(count, progress, heading))
     }
 
     // Правки.

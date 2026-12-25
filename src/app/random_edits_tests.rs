@@ -3,6 +3,8 @@
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
 //! `FASTICUT_RANDOM_EDITS=200 cargo test random_edits`.
 
+#[path = "random_drawings_tests.rs"]
+mod drawings;
 #[path = "random_groups_tests.rs"]
 mod groups;
 #[path = "random_motions_tests.rs"]
@@ -336,7 +338,7 @@ fn edit_path(dice: &mut Dice, clip: ClipId) -> EditorCommand {
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(48), chosen) {
+    let command = match (dice.roll(54), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -394,6 +396,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         },
         (35 | 36, Some(clip)) => motions::record_hand(window.app(), dice, clip),
         (31..=34, Some(clip)) => motions::edit_lead(window.app(), dice, clip),
+        (48.., _) => return drawings::edit_drawing(window, dice),
         (42.., _) => return groups::edit_family(window, dice),
         (38.., _) => return shapes::edit_shape(window, dice),
         (14.., _) => return titles::edit_title(window, dice),
@@ -463,6 +466,9 @@ fn shift_keys(window: &mut Window, dice: &mut Dice, clip: ClipId) -> EditorComma
 /// Свернуть, развернуть, войти, выйти, отделить копию или поставить ещё одну.
 fn compound_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
+    if dice.roll(4) == 0 {
+        return drawings::edit_drawing(window, dice);
+    }
     if dice.roll(4) == 0 {
         let compounds = window.app().document().compounds();
         let ids: Vec<_> = compounds.iter().map(|compound| compound.id()).collect();
@@ -924,6 +930,16 @@ fn montage_damage(document: &Project, montage: Montage) -> Option<String> {
     None
 }
 
+/// Первая строка, на которой файлы разошлись.
+fn first_difference(saved: &str, opened: &str) -> String {
+    let mut lines = saved.lines().zip(opened.lines()).enumerate();
+    let differing = lines.find(|(_, (one, other))| one != other);
+    differing.map_or_else(
+        || "один длиннее другого".to_owned(),
+        |(number, (one, other))| format!("строка {number}: {one} / {other}"),
+    )
+}
+
 fn play_run(seed: u64, montage: Montage) {
     let mut window = Window::new();
     let original = window.app().document().clone();
@@ -969,7 +985,8 @@ fn play_run(seed: u64, montage: Montage) {
     let [saved, opened] = [&path, &again].map(|file| std::fs::read_to_string(file).unwrap());
     assert!(
         saved == opened,
-        "прогон {seed}: файл отличается от проекта\n{story}"
+        "прогон {seed}: файл отличается от проекта, {}\n{story}",
+        first_difference(&saved, &opened)
     );
 
     // Проигрывателю и экспорту монтаж понятен.

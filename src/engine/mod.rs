@@ -25,6 +25,7 @@ pub(crate) mod models;
 mod motion;
 pub(crate) mod object_finding;
 pub(crate) mod object_tracking;
+mod parts;
 pub(crate) mod plan;
 pub(crate) mod playback;
 pub(crate) mod provider;

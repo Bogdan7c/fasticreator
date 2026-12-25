@@ -566,7 +566,8 @@ fn radii_of(shape: &Shape, stage: &Stage<'_>) -> Option<[f32; 4]> {
         | ShapeKind::Star
         | ShapeKind::Line
         | ShapeKind::Arrow
-        | ShapeKind::Path => None,
+        | ShapeKind::Path
+        | ShapeKind::Drawing => None,
     }
 }
 

@@ -8,6 +8,7 @@ mod cutout;
 mod gain_curve;
 mod look;
 mod pace;
+mod parts;
 mod retouch;
 mod shape;
 mod shutter;
@@ -26,6 +27,7 @@ pub use look::{
 };
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
+pub use parts::{PartsLook, PartsSource, Repaint, Sketch, faded};
 pub use retouch::{Retouch, RetouchMark, RetouchShelves};
 pub use shape::{
     GradientCourse, LineCap, LineDashes, LineInk, LineJoin, LineSide, LineTip, ShapeContent,

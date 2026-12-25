@@ -36,6 +36,7 @@ pub(crate) mod schema;
 mod tests;
 // Подмодуль кодирования документа в байты файла.
 mod detail;
+mod drawings;
 mod speed;
 mod steadiness;
 pub(crate) mod text;

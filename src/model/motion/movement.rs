@@ -2,7 +2,7 @@
 //!
 //! Общая длительность не зависит от длины текста: сколько бы букв ни было, титр появится за
 //! одно и то же время.
-use super::{Pose, Subject, scramble, seconds_of};
+use super::{DrawStyle, Pose, Subject, scramble, seconds_of};
 use crate::model::{
     keyframe::{Curve, CurveHandle, Easing, EasingPreset},
     time::Time,
@@ -15,9 +15,12 @@ pub enum TextUnit {
     Word,
     Line,
     Whole,
+    /// Деталь графики. У титра таких частей нет.
+    Part,
 }
 
 impl TextUnit {
+    /// Части титра.
     pub const ALL: [Self; 4] = [Self::Letter, Self::Word, Self::Line, Self::Whole];
 
     pub const fn label(self) -> &'static str {
@@ -26,6 +29,7 @@ impl TextUnit {
             Self::Word => "Words",
             Self::Line => "Lines",
             Self::Whole => "Whole text",
+            Self::Part => "Parts",
         }
     }
 }
@@ -96,6 +100,8 @@ pub struct Movement {
     /// 0 — части движутся строго по одной, 100 — все вместе.
     pub overlap: f32,
     pub easing: Easing,
+    /// Как рисуются линии, если движение их рисует.
+    pub draw: DrawStyle,
 }
 
 /// Приходит клип на своё место или уходит с него.
@@ -216,7 +222,7 @@ impl MovePreset {
         Self::ALL.into_iter().filter(move |preset| match subject {
             Subject::Letters => *preset != Self::Draw,
             Subject::Picture => !matches!(preset, Self::Typewriter | Self::Draw),
-            Subject::Drawing => *preset != Self::Typewriter,
+            Subject::Drawing | Subject::Graphic => *preset != Self::Typewriter,
             Subject::Group => !matches!(preset, Self::Typewriter | Self::Draw | Self::Blur),
             Subject::Layer => *preset == Self::Fade,
         })
@@ -240,9 +246,18 @@ impl MovePreset {
     pub fn movement(self, subject: Subject) -> Movement {
         match subject {
             Subject::Letters => self.of_letters(),
-            Subject::Picture | Subject::Drawing | Subject::Group | Subject::Layer => {
-                self.of_picture()
-            }
+            // Детали рисуются одна за другой: так видно, из чего рисунок сложен.
+            Subject::Graphic if self == Self::Draw => Movement {
+                unit: TextUnit::Part,
+                overlap: 70.0,
+                duration: seconds_of(1.6),
+                ..self.of_picture()
+            },
+            Subject::Picture
+            | Subject::Drawing
+            | Subject::Graphic
+            | Subject::Group
+            | Subject::Layer => self.of_picture(),
         }
     }
 
@@ -432,5 +447,6 @@ fn whole(pose: Pose, seconds: f64) -> Movement {
         duration: seconds_of(seconds),
         overlap: 80.0,
         easing: EasingPreset::SmoothFinish.easing(),
+        draw: DrawStyle::USUAL,
     }
 }

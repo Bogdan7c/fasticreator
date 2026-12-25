@@ -7,6 +7,7 @@ mod shortened;
 mod sound_keeper;
 mod transcript;
 
+use crate::library::CreativeEntry;
 use egui::{Key, Modifiers, ViewportCommand};
 use property::Id;
 
@@ -65,6 +66,7 @@ use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
 mod balance_actions;
 mod copy_desk;
+mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
 mod effect_preview;
@@ -212,6 +214,7 @@ pub struct EditorApp {
     /// `None` — хранить эффекты негде.
     effect_folder: Option<EffectFolder>,
     effect_tiles: effect_tiles::EffectTiles,
+    drawings: drawing_desk::DrawingDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
     inspector_shows_tiles: bool,
     pictures: presentation::PictureLoader,
@@ -330,7 +333,8 @@ impl EditorApp {
         app.state.effect_presets = EffectPresets::load(settings_folder.clone());
         app.state.curves = CurveShelf::load(settings_folder.clone());
         app.state.title_styles = TitleStyles::load(settings_folder);
-        app.watch_own_effects(wake)?;
+        app.watch_own_effects(wake.clone())?;
+        app.start_drawings(wake)?;
         if let Some(path) = run.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
             app.save.open_file(path, &mut app.save_events);
@@ -461,6 +465,7 @@ impl EditorApp {
             hovered_tile: None,
             lut_reading: None,
             effect_tiles: services.effect_tiles,
+            drawings: drawing_desk::DrawingDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,
             samples: services.samples,
@@ -732,6 +737,7 @@ impl EditorApp {
         self.pump_playback(ui.ctx());
         self.follow_sound_balance(ui.ctx());
         self.follow_effect_trials();
+        self.follow_drawings();
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();
         self.remember_key_panel();
@@ -1480,6 +1486,10 @@ impl EditorApp {
             match action {
                 // Ввоз файлов: диалог выбора открывает приложение, а не панель.
                 LibraryAction::ImportFiles => self.ask_for_file(FilePurpose::ImportMedia),
+                LibraryAction::ImportDrawing => self.ask_for_file(FilePurpose::ImportDrawing),
+                LibraryAction::PlaceDrawing(compound) => {
+                    self.create_text(CreativeEntry::Drawing(compound), self.edit_point());
+                }
                 // Удаление источника идёт командой владельца документа по политике удаления.
                 LibraryAction::DeleteSource { media } => {
                     // Политика удаления — одно место решения: команда несёт её с собой.
@@ -1984,6 +1994,8 @@ mod path_tests;
 // Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
 #[cfg(test)]
 mod compound_tests;
+#[cfg(test)]
+mod drawing_tests;
 #[cfg(test)]
 mod group_tests;
 #[cfg(test)]

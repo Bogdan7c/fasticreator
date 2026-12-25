@@ -15,7 +15,7 @@ use crate::model::ids::{ClipId, TrackId};
 use crate::model::lut::{LutSettings, fitting_input};
 use crate::model::motion::{Edge, MotionKind};
 use crate::model::project::{ClipOpError, ClipSpec, Project, stream_of};
-use crate::model::project::{LinkPolicy, MotionEdit};
+use crate::model::project::{LinkPolicy, Material, MotionEdit};
 use crate::model::shape::{Shape, ShapeBuild, ShapeKind};
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange, TimeSpan};
@@ -72,6 +72,17 @@ impl EditorApp {
             self.insert_text(ClipSpec::shape(Shape::fitting(kind, frame), range));
             return;
         }
+        if let CreativeEntry::Drawing(compound) = entry {
+            let whole = self
+                .controller
+                .document()
+                .whole_clip(Material::Compound(compound), start);
+            match whole {
+                Ok(spec) => self.insert_text(spec),
+                Err(error) => self.state.notify(notices::clip_error_text(error)),
+            }
+            return;
+        }
         let spec = match entry {
             CreativeEntry::Subtitle => ClipSpec::subtitle("Subtitle", "Subtitle", range),
             _ => ClipSpec::text("Title", "Title", range),
@@ -110,7 +121,8 @@ impl EditorApp {
                 CreativeEntry::Title
                 | CreativeEntry::Subtitle
                 | CreativeEntry::TitleStyle(_)
-                | CreativeEntry::Shape(_) => self.create_text(entry, at),
+                | CreativeEntry::Shape(_)
+                | CreativeEntry::Drawing(_) => self.create_text(entry, at),
             },
             CreativeDrop::Layer {
                 entry,
@@ -190,6 +202,7 @@ impl EditorApp {
             | CreativeEntry::Subtitle
             | CreativeEntry::TitleStyle(_)
             | CreativeEntry::Shape(_)
+            | CreativeEntry::Drawing(_)
             | CreativeEntry::Transition(_) => {}
         }
     }

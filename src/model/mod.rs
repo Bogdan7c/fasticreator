@@ -44,6 +44,10 @@ pub mod lead;
 pub mod lut;
 // Скорость клипа, которая меняется по ходу материала.
 /// Фигуры, нарисованные самим редактором.
+/// Рисунки из файлов.
+pub mod drawing;
+/// Перекраска графики снаружи.
+pub mod repaint;
 pub mod shape;
 pub mod sound_care;
 pub mod sound_mix;

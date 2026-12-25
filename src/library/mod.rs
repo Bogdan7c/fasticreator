@@ -36,7 +36,7 @@ mod tests;
 pub use card::{CardEntry, CardKey, CardState, collect_cards, resolve_card};
 pub use creative::{
     CreativeEntry, CreativeGroup, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION, GroupOwner,
-    Shelves, catalog,
+    ShelvedDrawing, Shelves, catalog,
 };
 // Отдаём наружу то, что переносят из библиотеки на таймлайн.
 pub use drag::DraggedMaterial;

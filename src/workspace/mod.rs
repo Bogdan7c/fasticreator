@@ -27,6 +27,7 @@ pub mod storage;
 pub mod store;
 // Как искать предметы.
 pub mod detail;
+mod drawings;
 pub mod frame_snap;
 pub mod noise;
 pub mod object_masks;
@@ -521,6 +522,7 @@ impl Workspace {
             round_paths: self.settings.round_paths,
             frame_snap: self.settings.frame_snap,
             motion_seconds: self.settings.motion_seconds,
+            drawings: self.settings.drawings,
             key_panel: self.settings.key_panel,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),

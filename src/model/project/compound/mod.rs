@@ -10,6 +10,7 @@
 
 use super::{Clip, ClipContent, ClipOpError, ClipSpec, Project, Track, TrackCleanup};
 use crate::model::creative::{EffectInstance, EffectKind, Transition};
+use crate::model::drawing::DrawingFile;
 use crate::model::ids::{ClipId, CompoundId, TrackId};
 use crate::model::marker::Marker;
 use crate::model::media::{MediaKind, MediaStreams};
@@ -18,6 +19,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 mod detach;
+mod drawing;
 mod fold;
 mod follow;
 mod library;
@@ -54,6 +56,8 @@ pub struct Compound {
     length: Time,
     /// Что в составном клипе есть или было: звук, раз появившись, материалом быть не перестаёт.
     streams: MediaStreams,
+    /// Файл, из которого графика пришла.
+    file: Option<DrawingFile>,
 }
 
 impl Compound {
@@ -68,7 +72,13 @@ impl Compound {
             name,
             length,
             streams,
+            file: None,
         }
+    }
+
+    pub(super) fn with_file(mut self, file: Option<DrawingFile>) -> Self {
+        self.file = file;
+        self
     }
 
     pub const fn id(&self) -> CompoundId {

@@ -16,6 +16,8 @@ mod config;
 mod editor;
 // Библиотека эффектов: встроенные и папка пользователя.
 mod curve_shelf;
+/// Рисунки из файлов SVG.
+mod drawings;
 mod effect_library;
 mod effect_presets;
 // Показ папки средствами рабочего стола.

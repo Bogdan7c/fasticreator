@@ -167,7 +167,7 @@ impl Project {
     ) -> Result<EditOutcome, ClipOpError> {
         let known = self.clip(clip).and_then(Clip::shape).map(Shape::kind);
         if let (Some(known), ShapeEdit::Become(kind)) = (known, &edit)
-            && known.build() != kind.build()
+            && !known.is_relative_of(*kind)
         {
             return Err(ClipOpError::ShapeUnrelated);
         }

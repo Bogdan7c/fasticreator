@@ -1,5 +1,5 @@
 //! Ход клипа по материалу: одна скорость на весь клип или меняющаяся по ходу.
-use super::{Material, PlaybackSpeed, Retouch};
+use super::{Material, PartsSource, PlaybackSpeed, Retouch};
 use crate::{smooth::SmoothShelf, time::MediaTime};
 use std::sync::Arc;
 
@@ -95,6 +95,8 @@ pub struct MediaSegment {
     pub profile: Option<color::Profile>,
     /// Что сделать с картинкой файла до монтажа.
     pub retouch: Box<Retouch>,
+    /// Что клип меняет у деталей вложенного монтажа. `None` — показывает их как есть.
+    pub parts: Option<Arc<dyn PartsSource>>,
 }
 
 impl MediaSegment {
@@ -108,6 +110,7 @@ impl MediaSegment {
             frames: FrameFill::default(),
             profile: None,
             retouch: Box::default(),
+            parts: None,
         }
     }
 

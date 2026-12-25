@@ -20,7 +20,8 @@ anyhow.workspace = true
 # Формат файла проекта: разбор и запись версионированного описания документа.
 serde = { version = "1", features = ["derive"] }
 # Текстовый JSON как формат файла проекта: файл читается глазами, ошибки разбора дают позицию.
-serde_json = "1"
+# Точное чтение дробных чисел: без него контуры фигур чуть меняются при каждом открытии проекта.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Числа таблиц цвета внутри файла проекта: текстом они заняли бы вдвое больше.
 base64 = "0.23"
 # Системные диалоги выбора файла: New/Open/Save As идут через диалог рабочего стола.
@@ -57,6 +58,8 @@ model-store = { path = "crates/model-store" }
 projection = { path = "crates/projection" }
 # Ручки клипа, масок, титров и эффектов: описание, пределы и вычисление значений.
 property = { path = "crates/property" }
+# Читает SVG: из файла получаются детали с красками и именами.
+svg-picture = { path = "crates/svg-picture" }
 
 [dev-dependencies]
 # Проверки с настоящей видеокартой и настоящими файлами.
@@ -67,7 +70,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/projection", "crates/property"]
+members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/projection", "crates/property", "crates/svg-picture"]
 resolver = "2"
 
 [workspace.package]

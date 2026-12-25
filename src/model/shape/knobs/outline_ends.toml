@@ -1,0 +1,15 @@
+# Концы обводки у рисунка из файла: линии в нём бывают незамкнутыми.
+
+[[knob]]
+id = "line_cap"
+name = "Line ends"
+about = "How the open ends of the line look"
+group = "More"
+type = "enum"
+default = "flat"
+options = [
+    { id = "flat", name = "Flat" },
+    { id = "round", name = "Round" },
+    { id = "square", name = "Square" },
+]
+show_when = { outline = [true] }

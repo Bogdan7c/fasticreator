@@ -34,6 +34,7 @@ mod settled;
 mod spring;
 mod track;
 
+use super::repaint::Repaint;
 pub(crate) use any::TrackEdit;
 pub use any::{ShownKey, TrackRef};
 pub use clip_keys::ClipKeyframes;
@@ -222,6 +223,8 @@ pub enum KeyframeParameter {
     Text(TextParameter),
     /// Ручка фигуры по её постоянному имени.
     Shape(Id),
+    /// Цвет графики: имя ручки — сам цвет, каким он лежит внутри.
+    Paint(Id),
 }
 
 impl KeyframeParameter {
@@ -253,6 +256,7 @@ impl KeyframeParameter {
             Self::Mask { parameter, .. } => Some(parameter.described().knob()),
             Self::Text(parameter) => Some(parameter.described().knob()),
             Self::Position => Some(&knobs::POSITION),
+            Self::Paint(key) => Repaint::knob(key),
             Self::Effect { .. } | Self::Shape(_) => None,
         }
     }

@@ -79,10 +79,14 @@ pub(super) fn choose(
 
 /// У фигур первая вкладка — о них самих: видео они не бывают.
 fn label_of(tab: InspectorTab, selection: &InspectorSelection<'_>) -> &'static str {
+    let document = selection.document();
+    let is_graphic = |clip: &Clip| clip.compound().is_some_and(|id| document.is_graphic(id));
     if tab == InspectorTab::Video && selection.clips().all(|clip| clip.shape().is_some()) {
         "Shape"
     } else if tab == InspectorTab::Video && selection.clips().all(|clip| clip.is_group()) {
         "Group"
+    } else if tab == InspectorTab::Video && selection.clips().all(is_graphic) {
+        "Graphic"
     } else {
         tab.label()
     }

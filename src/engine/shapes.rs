@@ -1,17 +1,17 @@
 //! Перевод фигур документа в язык движка.
-use super::{plan::track::PlaybackClip, timeline::to_project_time};
+use super::{parts::engine_sketch, plan::track::PlaybackClip, timeline::to_project_time};
 use crate::model::{
     mask::MaskVector,
+    motion::Sketch,
     shape::{Shape, ShapeFill, ShapeForm, ShapeKind, ShapeLineInk},
     time::Time,
 };
 use media_engine::{
     time::MediaTime,
     timeline::{
-        GradientCourse, LineInk, ShapeContent, ShapeInk, ShapeLine, ShapeLook, ShapeSource,
+        GradientCourse, LineInk, ShapeContent, ShapeInk, ShapeLine, ShapeLook, ShapeSource, faded,
     },
 };
-use property::{Gradient, GradientStop};
 use std::sync::Arc;
 
 /// Мельче этого масштаба линия больше не толстеет навстречу: иначе у исчезающей фигуры она заняла
@@ -47,8 +47,6 @@ impl ShapeSource for MovingShape {
 fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
     let local = clip.local_time(at);
     let held = clip.held_ends_at(at);
-    // Движение Draw: линия рисуется, а заливка проступает вместе с ней.
-    let drawn = clip.pose_at(at).drawn / 100.0;
     let ShapeForm {
         figure,
         area,
@@ -56,18 +54,13 @@ fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
         outline,
     } = shape.form_at(local, clip.style().pivot, held.shifts);
     let area = clip.fitted_area_at(at).unwrap_or(area);
+    let style = clip.evaluated_style_at(at);
+    let grown = [style.scale_x(), style.scale_y()]
+        .map(|percent| f64::from(percent.max(SMALLEST_SCALE)) / 100.0);
     let line = outline.map(|outline| {
-        let style = clip.evaluated_style_at(at);
-        let grown = |percent: f32| f64::from(percent.max(SMALLEST_SCALE)) / 100.0;
-        let stretch = if outline.scales {
-            [1.0; 2]
-        } else {
-            [grown(style.scale_x()), grown(style.scale_y())]
-        };
-        let [from, to] = outline.line.drawn;
+        let stretch = if outline.scales { [1.0; 2] } else { grown };
         let line = ShapeLine {
             stretch,
-            drawn: [from, from + (to - from) * f64::from(drawn)],
             ..outline.line
         };
         let ink = match outline.ink {
@@ -85,36 +78,27 @@ fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
         angle_degrees: f64::from(angle),
     };
     let sides = |place: MaskVector| [f64::from(place.x), f64::from(place.y)];
-    ShapeLook {
+    let whole = ShapeLook {
         figure,
         size: sides(area.size),
         shift: sides(area.center),
         fill: fill.map(|fill| match fill {
-            ShapeFill::Color([red, green, blue, alpha]) => {
-                ShapeInk::Flat([red, green, blue, alpha * drawn])
-            }
-            ShapeFill::Linear { colors, angle } => straight(faded(&colors, drawn), angle),
+            ShapeFill::Color(color) => ShapeInk::Flat(color),
+            ShapeFill::Linear { colors, angle } => straight(colors, angle),
             ShapeFill::Radial(colors) => ShapeInk::Gradient {
-                colors: faded(&colors, drawn),
+                colors,
                 course: GradientCourse::Round,
                 angle_degrees: 0.0,
             },
         }),
         line,
+    };
+    // Движение Draw: сначала линии, потом заливка.
+    let sketch = clip.sketches_at(at, 1).first().copied();
+    match sketch.filter(|sketch| *sketch != Sketch::WHOLE) {
+        Some(sketch) => whole.sketched(engine_sketch(sketch), grown),
+        None => whole,
     }
-}
-
-/// Те же цвета, но видимые лишь на долю `presence`.
-fn faded(colors: &Gradient, presence: f32) -> Gradient {
-    let stops = colors.stops().iter().map(|stop| {
-        let [red, green, blue, alpha] = stop.color;
-        GradientStop {
-            at: stop.at,
-            color: [red, green, blue, alpha * presence],
-        }
-    });
-    // Места цветов прежние, а годятся они уже такими.
-    Gradient::new(stops.collect()).unwrap_or_else(|| colors.clone())
 }
 
 #[cfg(test)]

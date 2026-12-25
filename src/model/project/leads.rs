@@ -89,6 +89,10 @@ macro_rules! with_knobs {
             KeyframeParameter::Shape($key) => {
                 $clip.shape().map(|it| it.keyframes()).map(|$knobs| $action)
             }
+            KeyframeParameter::Paint($key) => $clip
+                .repaint()
+                .map(|it| it.keyframes())
+                .map(|$knobs| $action),
             KeyframeParameter::Position => None,
         }
     };
@@ -143,8 +147,11 @@ impl Clip {
         let shape = self.shape().into_iter();
         let shape = shape.flat_map(|shape| shape.keyframes().leads());
         let shape = shape.map(|(key, lead)| (KeyframeParameter::Shape(key), lead));
+        let paint = self.repaint().into_iter();
+        let paint = paint.flat_map(|repaint| repaint.keyframes().leads());
+        let paint = paint.map(|(key, lead)| (KeyframeParameter::Paint(key), lead));
         let all = place.chain(style).chain(effects).chain(masks);
-        all.chain(text).chain(shape)
+        all.chain(text).chain(shape).chain(paint)
     }
 
     pub(super) fn lead_mut(&mut self, parameter: KeyframeParameter) -> Option<&mut Lead> {
@@ -163,6 +170,7 @@ impl Clip {
                 text.keyframes_mut().lead_mut(key)
             }
             KeyframeParameter::Shape(key) => self.shape_mut()?.keyframes_mut().lead_mut(key),
+            KeyframeParameter::Paint(key) => self.repaint_mut()?.keyframes_mut().lead_mut(key),
         }
     }
 
@@ -192,6 +200,10 @@ impl Clip {
             KeyframeParameter::Shape(key) => {
                 let shape = self.shape_mut();
                 put(shape.map(|it| it.keyframes_mut()), key, lead)
+            }
+            KeyframeParameter::Paint(key) => {
+                let repaint = self.repaint_mut();
+                put(repaint.map(|it| it.keyframes_mut()), key, lead)
             }
         }
     }
@@ -242,7 +254,7 @@ impl Clip {
                     Style::PositionX | Style::PositionY => is_apart,
                     Style::ScaleY => !self.style.uniform_scale,
                     Style::CropLeft | Style::CropRight | Style::CropTop | Style::CropBottom => {
-                        subject == Subject::Picture
+                        matches!(subject, Subject::Picture | Subject::Graphic)
                     }
                     _ => true,
                 },
@@ -252,7 +264,8 @@ impl Clip {
                 .any(|(owner, own)| own.id() == mask && parameter.works_for(owner)),
             KeyframeParameter::Effect { .. }
             | KeyframeParameter::Text(_)
-            | KeyframeParameter::Shape(_) => self.parameter_at(parameter, self.start()).is_some(),
+            | KeyframeParameter::Shape(_)
+            | KeyframeParameter::Paint(_) => self.parameter_at(parameter, self.start()).is_some(),
         }
     }
 

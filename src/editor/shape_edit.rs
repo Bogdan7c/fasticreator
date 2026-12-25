@@ -42,3 +42,22 @@ pub fn commands_for_shape_knobs(
     }
     commands
 }
+
+/// Команда, после которой цвет `paint` графики на курсоре стоит так, как просят. `None` — он так и стоит.
+pub fn command_for_paint(
+    clip: &Clip,
+    paint: Id,
+    color: KnobValue,
+    moment: EditMoment,
+) -> Option<EditorCommand> {
+    let parameter = KeyframeParameter::Paint(paint);
+    let own = clip.own_for_shown(parameter, color, moment.at())?;
+    if clip.keyframe_track(parameter).is_some() {
+        return Some(moment.key(clip, parameter, own));
+    }
+    let is_new = clip.repaint()?.constant(paint) != Some(own.clone());
+    is_new.then(|| EditorCommand::RepaintClip {
+        clip: clip.id(),
+        colors: KnobValues::from([(paint, own)]),
+    })
+}

@@ -14,6 +14,8 @@ pub enum ShapeKind {
     Callout,
     /// Путь пера: точки ставят рукой.
     Path,
+    /// Готовые контуры из файла. Плитки у такой фигуры нет: взять её неоткуда, кроме файла.
+    Drawing,
 }
 
 /// Из чего состоит фигура.
@@ -27,9 +29,9 @@ pub enum ShapeBuild {
     Path,
 }
 
-/// Ручки каждого вида в порядке [`ShapeKind::ALL`].
-static KNOBS: LazyLock<[Vec<Knob>; ShapeKind::ALL.len()]> =
-    LazyLock::new(|| ShapeKind::ALL.map(described));
+/// Ручки каждого вида в порядке [`ShapeKind::KNOWN`].
+static KNOBS: LazyLock<[Vec<Knob>; ShapeKind::KNOWN.len()]> =
+    LazyLock::new(|| ShapeKind::KNOWN.map(described));
 
 const FILL: &str = include_str!("knobs/fill.toml");
 const FILL_NONE: &str = include_str!("knobs/fill_none.toml");
@@ -42,6 +44,7 @@ const POLYGON: &str = include_str!("knobs/polygon.toml");
 const STAR: &str = include_str!("knobs/star.toml");
 const CALLOUT: &str = include_str!("knobs/callout.toml");
 const OUTLINE: &str = include_str!("knobs/outline.toml");
+const OUTLINE_ENDS: &str = include_str!("knobs/outline_ends.toml");
 const OUTLINE_DASHES: &str = include_str!("knobs/outline_dashes.toml");
 const LINE: &str = include_str!("knobs/line.toml");
 const DASHES: &str = include_str!("knobs/dashes.toml");
@@ -52,6 +55,19 @@ const ENDS: &str = include_str!("knobs/ends.toml");
 const CLOSED: &str = include_str!("knobs/closed.toml");
 
 impl ShapeKind {
+    /// Все виды, какие бывают в проекте.
+    const KNOWN: [Self; 9] = [
+        Self::Rectangle,
+        Self::Ellipse,
+        Self::Polygon,
+        Self::Star,
+        Self::Line,
+        Self::Arrow,
+        Self::Callout,
+        Self::Path,
+        Self::Drawing,
+    ];
+
     /// Порядок плиток на вкладке.
     pub const ALL: [Self; 8] = [
         Self::Rectangle,
@@ -71,9 +87,12 @@ impl ShapeKind {
 
     pub const fn build(self) -> ShapeBuild {
         match self {
-            Self::Rectangle | Self::Ellipse | Self::Polygon | Self::Star | Self::Callout => {
-                ShapeBuild::Box
-            }
+            Self::Rectangle
+            | Self::Ellipse
+            | Self::Polygon
+            | Self::Star
+            | Self::Callout
+            | Self::Drawing => ShapeBuild::Box,
             Self::Line | Self::Arrow => ShapeBuild::Line,
             Self::Path => ShapeBuild::Path,
         }
@@ -81,8 +100,14 @@ impl ShapeKind {
 
     /// Чем эта фигура может стать, не потеряв себя: прямоугольнику неоткуда взять точки пути.
     pub fn relatives(self) -> impl Iterator<Item = Self> {
-        let is_relative = move |other: &Self| other.build() == self.build();
-        Self::ALL.into_iter().filter(is_relative)
+        let is_relative = move |other: &Self| self.is_relative_of(*other);
+        Self::KNOWN.into_iter().filter(is_relative)
+    }
+
+    /// Контуры из файла ни во что не превращаются: вернуть их было бы неоткуда.
+    pub fn is_relative_of(self, other: Self) -> bool {
+        let is_drawn = |kind: Self| kind == Self::Drawing;
+        self.build() == other.build() && is_drawn(self) == is_drawn(other)
     }
 
     pub const fn label(self) -> &'static str {
@@ -95,6 +120,7 @@ impl ShapeKind {
             Self::Arrow => "Arrow",
             Self::Callout => "Callout",
             Self::Path => "Pen",
+            Self::Drawing => "Drawing",
         }
     }
 
@@ -109,11 +135,12 @@ impl ShapeKind {
             Self::Arrow => "arrow",
             Self::Callout => "callout",
             Self::Path => "path",
+            Self::Drawing => "drawing",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.key() == key)
+        Self::KNOWN.into_iter().find(|kind| kind.key() == key)
     }
 
     /// Ручки в порядке показа.
@@ -137,6 +164,7 @@ impl ShapeKind {
             Self::Line => &[LINE, DASHES, TAPER, TIPS_PLAIN, ENDS],
             Self::Arrow => &[LINE, DASHES, TAPER, TIPS_ARROW, ENDS],
             Self::Path => &[FILL_NONE, LINE, DASHES, TAPER, TIPS_PLAIN, CLOSED],
+            Self::Drawing => &[FILL, WIDE, OUTLINE, OUTLINE_ENDS, OUTLINE_DASHES],
         }
     }
 }

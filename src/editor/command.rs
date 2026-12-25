@@ -8,6 +8,7 @@ use crate::model::motion_blur::ClipBlur;
 use crate::model::project::ClipEnds;
 use crate::model::project::LaidArea;
 use effect_catalog::Effect;
+use effect_catalog::KnobValues;
 use std::sync::Arc;
 
 use crate::model::project::NewTrackPlace;
@@ -377,6 +378,15 @@ pub enum EditorCommand {
     EditClipShape {
         clip: ClipId,
         edit: ShapeEdit,
+    },
+    /// Меняет постоянные цвета графики снаружи: ключ — цвет, каким он лежит внутри.
+    RepaintClip {
+        clip: ClipId,
+        colors: KnobValues,
+    },
+    /// Возвращает графике цвета, с которыми её сделали, и снимает с них ключи.
+    ResetPaint {
+        clip: ClipId,
     },
     /// Поставить субтитры из речи вместо прежних таких же.
     PlaceCaptions {

@@ -17,6 +17,7 @@ pub use look::{EndShifts, LineEnd, ShapeFill, ShapeForm, ShapeKnob, ShapeLineInk
 pub use pen::PenPath;
 
 use super::{
+    drawing::Origin,
     ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_smoothly},
     mask::MaskVector,
@@ -25,6 +26,7 @@ use super::{
     tracking::Follow,
 };
 use effect_catalog::KnobValues;
+use figures::Outlines;
 use property::{Id, Knob, KnobValue};
 
 /// Высота кадра, под которую подобраны заводские размеры.
@@ -40,6 +42,10 @@ pub struct Shape {
     keyframes: KnobKeyframes,
     /// Точки пути. Есть только у пути пера.
     path: Option<PenPath>,
+    /// Контуры из файла. Есть только у рисунка.
+    outlines: Option<Outlines>,
+    /// Какой деталь пришла из файла.
+    origin: Option<Box<Origin>>,
     /// Предметы, за которыми едут концы линии: начало и конец.
     ties: [Option<Follow>; 2],
     /// Титры, которые фигура облегает; разрезанный титр — всеми своими кусками.
@@ -138,6 +144,8 @@ impl Shape {
             values,
             keyframes,
             path: (kind.build() == ShapeBuild::Path).then(PenPath::usual),
+            outlines: None,
+            origin: None,
             ties: [None; 2],
             wraps: Vec::new(),
         }
@@ -177,6 +185,71 @@ impl Shape {
     pub const fn with_ties(mut self, ties: [Option<Follow>; 2]) -> Self {
         self.ties = ties;
         self
+    }
+
+    /// Рисунок из готовых контуров, пока без красок. Размер у него свой, из файла.
+    pub fn traced(outlines: Outlines) -> Self {
+        let mut shape = Self::new(ShapeKind::Drawing);
+        for (knob, side) in ShapeKnob::SIZE.into_iter().zip(outlines.size()) {
+            shape.set_constant(knob.id(), &(side as f32).into());
+        }
+        shape.with_outlines(outlines)
+    }
+
+    #[must_use]
+    pub fn with_outlines(mut self, outlines: Outlines) -> Self {
+        self.outlines = (self.kind == ShapeKind::Drawing).then_some(outlines);
+        self
+    }
+
+    /// Контуры рисунка. `None` — фигура другая.
+    pub const fn outlines(&self) -> Option<&Outlines> {
+        self.outlines.as_ref()
+    }
+
+    /// Какой деталь пришла из файла. `None` — фигуру нарисовали в редакторе.
+    pub fn origin(&self) -> Option<&Origin> {
+        self.origin.as_deref()
+    }
+
+    #[must_use]
+    pub fn with_origin(mut self, origin: Option<Origin>) -> Self {
+        self.origin = origin.map(Box::new);
+        self
+    }
+
+    /// Запоминает нынешний вид как тот, что дал файл.
+    #[must_use]
+    pub fn came_from(self, name: String, place: MaskVector) -> Self {
+        let values = self.values.clone();
+        self.with_origin(Some(Origin {
+            name,
+            values,
+            place,
+        }))
+    }
+
+    /// Все ли ручки стоят так, как их поставил файл.
+    pub(crate) fn is_as_read(&self) -> bool {
+        let is_same = |origin: &Origin| origin.values == self.values;
+        !self.keyframes.is_animated() && self.origin().is_some_and(is_same)
+    }
+
+    /// Берёт из новой версии детали всё, чего не касалась рука.
+    pub(crate) fn reread(&mut self, fresh: Self, name: String, place: MaskVector) {
+        let Some(origin) = self.origin.take() else {
+            return;
+        };
+        for (key, value) in &fresh.values {
+            let is_untouched = self.values.get(key) == origin.values.get(key);
+            // У ручки с ключами постоянное значение не видно, но и оно не должно отстать.
+            if is_untouched {
+                self.set_constant(*key, value);
+            }
+        }
+        let fresh = fresh.came_from(name, place);
+        self.outlines = fresh.outlines;
+        self.origin = fresh.origin;
     }
 
     #[must_use]
@@ -338,9 +411,12 @@ impl Shape {
                 }
                 let (path, ties) = (self.path.take(), self.ties);
                 let wraps = std::mem::take(&mut self.wraps);
+                let (outlines, origin) = (self.outlines.take(), self.origin.take());
                 *self = Self::restored(kind, values, keyframes)
                     .with_ties(ties)
                     .with_wraps(wraps);
+                self.outlines = outlines;
+                self.origin = origin;
                 if path.is_some() {
                     self.path = path;
                 }
@@ -363,7 +439,11 @@ impl Shape {
                 self.keyframes.retain(|key| place.contains(&key));
                 for knob in self.kind.knobs() {
                     if !place.contains(&knob.id()) {
-                        self.values.insert(knob.id(), knob.default());
+                        // Деталь из файла возвращается к тому, что в файле.
+                        let origin = self.origin.as_ref();
+                        let home = origin.and_then(|origin| origin.values.get(&knob.id()));
+                        let home = home.cloned().unwrap_or_else(|| knob.default());
+                        self.values.insert(knob.id(), home);
                     }
                 }
             }

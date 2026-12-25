@@ -55,6 +55,7 @@ pub enum KnobFile {
     Mask { mask: u64, knob: String },
     Text { knob: String },
     Shape { knob: String },
+    Paint { knob: String },
 }
 
 named_in_file!(LeadWayFile, LeadWay: Instead, OnTop);
@@ -140,6 +141,9 @@ fn address_file(address: &KnobAddress) -> KnobAddressFile {
             KeyframeParameter::Shape(key) => KnobFile::Shape {
                 knob: key.as_str().to_owned(),
             },
+            KeyframeParameter::Paint(key) => KnobFile::Paint {
+                knob: key.as_str().to_owned(),
+            },
         },
     }
 }
@@ -161,6 +165,7 @@ fn address_of(file: &KnobAddressFile) -> Option<KnobAddress> {
         },
         KnobFile::Text { knob } => KeyframeParameter::Text(TextParameter::from_key(knob)?),
         KnobFile::Shape { knob } => KeyframeParameter::Shape(knob_id_of(knob).ok()?),
+        KnobFile::Paint { knob } => KeyframeParameter::Paint(knob_id_of(knob).ok()?),
     };
     Some(KnobAddress {
         clip: ClipId::from_value(file.clip),

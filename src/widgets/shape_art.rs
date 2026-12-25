@@ -61,6 +61,19 @@ pub fn paint(painter: &Painter, room: Rect, kind: ShapeKind, color: Color32) {
                 painter.line_segment([to, to + turn.inverse() * back], stroke);
             }
         }
+        // Чужой рисунок узнают по двум горам и солнцу.
+        ShapeKind::Drawing => {
+            let half = vec2((side * 0.75).min(room.width() / 2.0), side * 0.42);
+            let at = |x: f32, y: f32| center + vec2(x * half.x, y * half.y);
+            for hill in [
+                [at(-1.0, 1.0), at(-0.35, -0.6), at(0.35, 1.0)],
+                [at(-0.05, 1.0), at(0.4, 0.0), at(1.0, 1.0)],
+            ] {
+                let hill = Shape::convex_polygon(hill.to_vec(), color, egui::Stroke::NONE);
+                painter.add(hill);
+            }
+            painter.circle_filled(at(0.55, -0.65), side * 0.12, color);
+        }
         ShapeKind::Path => {
             let half = vec2((side * 0.7).min(room.width() / 2.0), side * 0.3);
             let wave = |share: f32| {

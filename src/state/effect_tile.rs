@@ -8,6 +8,8 @@ use egui::TextureId;
 pub enum TileKey {
     Effect(Fingerprint),
     Lut(LutKey),
+    /// Рисунок по отпечатку его файла.
+    Drawing(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

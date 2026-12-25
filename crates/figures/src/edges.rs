@@ -1,5 +1,5 @@
 //! Края для видеокарты: отрезки в пикселях картинки.
-use crate::{Figure, Line, Side, Step};
+use crate::{Figure, Line, Outlines, Rule, Side, Step};
 use i_overlay::{
     core::{fill_rule::FillRule, overlay_rule::OverlayRule},
     float::{simplify::SimplifyShape, single::SingleFloatOverlay},
@@ -61,7 +61,10 @@ pub fn trace(figure: &Figure, size: [f64; 2], line: Option<&Line>, canvas: Canva
     if path.is_empty() || !path.is_finite() {
         return Traced::default();
     }
-    let body = rings(&path, tolerance);
+    let body = match figure {
+        Figure::Outlines(outlines) => pieces(outlines, size, tolerance),
+        _ => rings(&path, tolerance),
+    };
     let line = line.filter(|line| line.is_visible()).map(|line| {
         let around = rings(&line.around(&path, tolerance), tolerance);
         let kept = match line.side {
@@ -127,6 +130,18 @@ pub(crate) fn path_of(rings: &Rings) -> BezPath {
         path.close_path();
     }
     path
+}
+
+/// Внутренность готовых контуров: у каждого куска правило дырок своё, а вместе куски складываются.
+fn pieces(outlines: &Outlines, size: [f64; 2], tolerance: f64) -> Rings {
+    let bodies = outlines.paths(size).flat_map(|(path, rule)| {
+        let rule = match rule {
+            Rule::Winding => FillRule::NonZero,
+            Rule::EvenOdd => FillRule::EvenOdd,
+        };
+        rings(&path, tolerance).simplify_shape(rule)
+    });
+    bodies.flatten().collect()
 }
 
 fn rings(path: &BezPath, tolerance: f64) -> Rings {

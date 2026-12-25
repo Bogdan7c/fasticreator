@@ -50,7 +50,7 @@ impl Project {
         let source = self
             .compound(original)
             .ok_or(ClipOpError::CompoundNotFound)?;
-        let (length, streams) = (source.length, source.streams);
+        let (length, streams, file) = (source.length, source.streams, source.file.clone());
         let name = self.name_for_copy(&source.name.clone());
         let copy = self.add_compound(name.clone(), montage);
         // Опустевший составной клип помнит прежнюю длину, и копия обязана помнить её же.
@@ -62,6 +62,7 @@ impl Project {
         {
             copy.length = length;
             copy.streams = streams;
+            copy.file = file;
         }
         for half in halves {
             let clip = self.editable_clip_mut(half)?;

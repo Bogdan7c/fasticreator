@@ -443,18 +443,34 @@ impl<'project> InspectorSelection<'project> {
         pack_commands(parts)
     }
 
+    /// Возвращает клипы на места, где они появились.
+    pub(crate) fn send_home(&self) -> Option<EditorCommand> {
+        let parts = self.items.iter().flat_map(|item| {
+            let mut look = self.look(item.clip);
+            let home = item.clip.home_place();
+            (look.pos_x, look.pos_y) = (home.x, home.y);
+            commands_for_look(item.clip, self.moment, &look)
+        });
+        pack_commands(parts.collect())
+    }
+
     /// Сбрасывает часть вида вместе с её ключевыми кадрами.
     pub(crate) fn reset_style(
         &self,
         parameters: &[StyleParameter],
-        reset: impl Fn(&mut ClipStyle),
+        reset: impl Fn(&Clip, &mut ClipStyle),
     ) -> Option<EditorCommand> {
         let parts = self.items.iter().flat_map(|item| {
             let mut initial = item.clip.style().clone();
-            reset(&mut initial);
+            reset(item.clip, &mut initial);
             commands_for_reset(item.clip, parameters, &initial)
         });
         pack_commands(parts.collect())
+    }
+
+    /// Вид клипа на курсоре.
+    pub(crate) fn style_of(&self, clip: &Clip) -> ClipStyle {
+        self.look(clip)
     }
 
     fn look(&self, clip: &Clip) -> ClipStyle {

@@ -231,7 +231,7 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
         && !resets_in_title(knob.kind())
         && reset_beside(ui, config, key_slot, knob.name(), free)
     {
-        edited = Some(knob.default());
+        edited = Some(owner.home(knob));
     }
     explain(ui, knob, Pos2::new(top_left.x, key_slot.center().y));
     if let Some(value) = edited {

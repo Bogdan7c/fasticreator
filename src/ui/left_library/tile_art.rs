@@ -4,6 +4,7 @@
 use crate::config::AppConfig;
 use crate::library::{CreativeEntry, Shelves};
 use crate::model::effects::{BuiltInEffect, EffectTarget};
+use crate::model::shape::ShapeKind;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::theme::UNTINTED;
 use crate::theme::shape::CARD_RADIUS;
@@ -40,6 +41,24 @@ pub(super) fn paint(
             painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
             let room = rect.shrink(rect.height() * SHAPE_MARGIN);
             shape_art::paint(&painter, room, kind, config.theme.text_primary);
+        }
+        CreativeEntry::Drawing(compound) => {
+            let mut drawings = shelves.drawings.iter();
+            let known = drawings.find(|drawing| drawing.compound == compound);
+            let key = known.map(|drawing| TileKey::Drawing(drawing.print));
+            match key.and_then(|key| shelves.tiles.get(&key)) {
+                Some(drawn) => paint_effect(&painter, rect, Some(drawn), config),
+                None => {
+                    painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
+                    let room = rect.shrink(rect.height() * SHAPE_MARGIN);
+                    shape_art::paint(
+                        &painter,
+                        room,
+                        ShapeKind::Drawing,
+                        config.theme.text_primary,
+                    );
+                }
+            }
         }
         CreativeEntry::Subtitle => {
             scene(&painter, rect, art.day);

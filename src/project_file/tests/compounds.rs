@@ -177,3 +177,56 @@ fn an_impossible_parent_is_forgotten() {
         assert_eq!(restored.clip(title).unwrap().belonging(), None);
     }
 }
+
+/// Графика из файла: контуры, цвета с ключами, прорисовка и память о самом файле.
+#[test]
+fn a_drawing_survives_a_round_trip() {
+    use crate::drawings::{ReadDrawing, fonts_with};
+    use crate::model::{
+        keyframe::KeyframeParameter,
+        motion::{Edge, Leaves, MotionKind, MovePreset, Subject},
+        project::MotionEdit,
+        repaint::Shade,
+    };
+    let file = br##"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60">
+        <path id="Ring" fill="#ff0000" fill-rule="evenodd" d="M0 0H40V40H0Z M9 9H30V30H9Z"/>
+        <path id="Wave" fill="none" stroke="#00f" d="M0 50 Q45 0 90 50"/></svg>"##;
+    let read = ReadDrawing::read(
+        std::path::Path::new("/art/logo.svg"),
+        file,
+        &fonts_with(None),
+    )
+    .unwrap();
+    let mut project = Project::new(ProjectSettings::default());
+    let drawing = read.fitted(project.settings().frame_size(), 0.6);
+    let seconds = |value| Time::try_from_secs_f64(value).unwrap();
+    let id = project.add_drawing(drawing, seconds(3.0)).unwrap();
+    let placed = project
+        .place_material(
+            Material::Compound(id),
+            SourceEdit::Connect,
+            Time::ZERO,
+            LinkPolicy::PreserveLinks,
+        )
+        .unwrap();
+    let clip = placed.main.clip;
+    let red = Shade([255, 0, 0]).id().unwrap();
+    let blue = property::KnobValue::Color([0.0, 0.0, 1.0, 0.5]);
+    project
+        .set_clip_keyframe(clip, KeyframeParameter::Paint(red), seconds(1.0), blue)
+        .unwrap();
+    let mut movement = MovePreset::Draw.movement(Subject::Graphic);
+    movement.draw.leaves = Leaves::Lines;
+    movement.draw.pen = 7.5;
+    let edge = Edge::In;
+    project
+        .edit_clip_motion(clip, MotionEdit::Add(MotionKind::Move { edge, movement }))
+        .unwrap();
+    let restored = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(restored, project);
+    let known = restored.compound(id).unwrap().file().unwrap();
+    assert_eq!(
+        (known.path.as_str(), known.names.len()),
+        ("/art/logo.svg", 2)
+    );
+}

@@ -15,6 +15,8 @@ pub enum MotionParameter {
     FromBlur,
     FromOpacity,
     FromDrawn,
+    FillFrom,
+    Pen,
     Strength,
     Period,
     SpeedX,
@@ -24,7 +26,7 @@ pub enum MotionParameter {
 }
 
 impl MotionParameter {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Length,
         Self::Bounce,
         Self::Overlap,
@@ -35,6 +37,8 @@ impl MotionParameter {
         Self::FromBlur,
         Self::FromOpacity,
         Self::FromDrawn,
+        Self::FillFrom,
+        Self::Pen,
         Self::Strength,
         Self::Period,
         Self::SpeedX,
@@ -63,6 +67,8 @@ impl MotionParameter {
                 Self::FromBlur => Some(movement.pose.blur),
                 Self::FromOpacity => Some(movement.pose.opacity),
                 Self::FromDrawn => Some(movement.pose.drawn),
+                Self::FillFrom => movement.draws().then_some(movement.draw.fill_from),
+                Self::Pen => movement.draws().then_some(movement.draw.pen),
                 _ => None,
             },
             MotionKind::Cycle(cycle) => match self {
@@ -89,6 +95,9 @@ impl MotionParameter {
             *kind = kind.clone().with_length(time);
             return;
         }
+        if self.read(kind).is_none() {
+            return;
+        }
         let place = match kind {
             MotionKind::Move { movement, .. } => match self {
                 Self::Bounce => return movement.set_bounce(value),
@@ -100,6 +109,8 @@ impl MotionParameter {
                 Self::FromBlur => &mut movement.pose.blur,
                 Self::FromOpacity => &mut movement.pose.opacity,
                 Self::FromDrawn => &mut movement.pose.drawn,
+                Self::FillFrom => &mut movement.draw.fill_from,
+                Self::Pen => &mut movement.draw.pen,
                 _ => return,
             },
             MotionKind::Cycle(cycle) => match self {

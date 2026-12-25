@@ -5,6 +5,7 @@
 //! сам системный диалог headless-тестами не проверяется и помечен как ручная проверка.
 
 // Импортируем путь файла проекта.
+use crate::drawings;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,6 +31,10 @@ pub trait FilePicker: Send + Sync {
     /// Куда записать готовое видео. О замене файла спрашивает сам диалог.
     fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf>;
     fn pick_subtitles_to_save(&self, suggested: &Path) -> Option<PathBuf>;
+    /// Рисунки SVG. Подставному выбору они обычно не нужны.
+    fn pick_drawings(&self, _: DrawingChoice) -> Vec<PathBuf> {
+        Vec::new()
+    }
     /// Папка, внутрь которой что-то положат. Подставному выбору она обычно не нужна.
     fn pick_folder(&self) -> Option<PathBuf> {
         None
@@ -47,6 +52,13 @@ const MEDIA_EXTENSIONS: [&str; 20] = [
     "wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", // звук
     "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", // картинки
 ];
+
+/// Сколько рисунков выбирают.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawingChoice {
+    One,
+    Many,
+}
 
 /// Системный диалог рабочего стола: на Linux он работает через xdg-desktop-portal.
 #[derive(Debug, Default, Clone)]
@@ -104,10 +116,23 @@ impl FilePicker for SystemFilePicker {
     fn pick_media_files(&self) -> Vec<PathBuf> {
         self.dialog()
             // Фильтр подсказывает привычные расширения; окончательный ответ даёт разбор.
-            .add_filter(MEDIA_FILTER_NAME, &MEDIA_EXTENSIONS)
+            .add_filter(
+                MEDIA_FILTER_NAME,
+                &[&MEDIA_EXTENSIONS[..], &drawings::EXTENSIONS].concat(),
+            )
             .add_filter("All files", &["*"])
             .pick_files()
             .unwrap_or_default()
+    }
+
+    fn pick_drawings(&self, choice: DrawingChoice) -> Vec<PathBuf> {
+        let dialog = self
+            .dialog()
+            .add_filter("SVG drawings", &drawings::EXTENSIONS);
+        match choice {
+            DrawingChoice::One => dialog.pick_file().into_iter().collect(),
+            DrawingChoice::Many => dialog.pick_files().unwrap_or_default(),
+        }
     }
 
     fn pick_lut_file(&self) -> Option<PathBuf> {

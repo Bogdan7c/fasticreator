@@ -51,6 +51,7 @@ mod wheels;
 mod creative;
 mod family;
 mod follow;
+mod graphic;
 mod selection_view;
 mod speed_presets;
 mod tracks;
@@ -245,6 +246,7 @@ pub fn show(
         steady_edges: state.steady_edges,
         smooth_frames: state.smooth_frames,
         enhance: state.enhance,
+        drawing_problems: &state.drawing_problems,
         effects: &state.effects,
         effect_notes: &state.effect_notes,
         effect_presets: &state.effect_presets,

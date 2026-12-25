@@ -11,8 +11,9 @@ use gpu::Texture;
 use media_engine::{
     Gpu,
     effect_cost::EffectCost,
-    render::{Exhibit, SamplePainter},
-    timeline::PixelSize,
+    render::{Exhibit, FrameRenderer, RenderPace, SamplePainter},
+    time::MediaTime,
+    timeline::{PixelSize, Timeline},
 };
 use std::sync::Arc;
 
@@ -92,6 +93,19 @@ impl TilePainter for GpuTilePainter {
         Ok(TileShot {
             before: Some(FramePicture::Gpu(sample)),
             after: FramePicture::Gpu(after),
+        })
+    }
+
+    fn paint_drawing(&mut self, drawing: &Timeline) -> anyhow::Result<TileShot<FramePicture>> {
+        // Рисунков единицы, и каждый рисуется один раз: держать ради них второй рендер незачем.
+        let mut renderer = FrameRenderer::new(self.gpu.clone(), RenderPace::Offline);
+        let frame = renderer.render(drawing, MediaTime::ZERO, self.size)?;
+        if let Some(issue) = frame.issues.into_iter().next() {
+            return Err(issue.error).context("плитка рисунка");
+        }
+        Ok(TileShot {
+            before: None,
+            after: FramePicture::Gpu(frame.texture),
         })
     }
 }

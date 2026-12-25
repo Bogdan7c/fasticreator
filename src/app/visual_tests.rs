@@ -558,6 +558,7 @@ fn every_tab_shows_its_whole_catalogue() {
         assert_eq!(ui.state().state.library.tab, tab);
         let (styles, effects, tiles, favorites) = Default::default();
         let shelves = crate::library::Shelves {
+            drawings: &[],
             styles: &styles,
             effects: &effects,
             tiles: &tiles,

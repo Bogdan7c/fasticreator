@@ -83,6 +83,8 @@ pub(super) fn show(
 fn cargo(context: &Context, document: &Project) -> Option<Cargo> {
     if let Some(entry) = DragAndDrop::payload::<CreativeEntry>(context) {
         return match *entry {
+            // Графику из файла кладут на кадр так же, как любой составной клип.
+            CreativeEntry::Drawing(compound) => Some(Cargo::Picture(Material::Compound(compound))),
             CreativeEntry::Title
             | CreativeEntry::Subtitle
             | CreativeEntry::TitleStyle(_)

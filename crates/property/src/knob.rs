@@ -52,6 +52,13 @@ impl Knob {
         self.group.as_deref()
     }
 
+    /// Та же ручка внутри раздела `group`.
+    #[must_use]
+    pub fn in_group(mut self, group: &str) -> Self {
+        self.group = Some(group.to_owned());
+        self
+    }
+
     pub const fn kind(&self) -> &KnobKind {
         &self.kind
     }

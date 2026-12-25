@@ -223,10 +223,11 @@ impl FrameRenderer {
             (assembly.scene.timeline.canvas, assembly.scene.output);
         let (picture, size) = match content {
             Redrawn::Title(content) => {
+                let content = assembly.scene.parts.text(content, at);
                 let title = self.texts.picture(
                     &mut self.passes,
                     &mut assembly.graph,
-                    content,
+                    &content,
                     TextMoment {
                         at,
                         spoken_at: assembly.scene.at,
@@ -239,7 +240,8 @@ impl FrameRenderer {
             Redrawn::Shape(content) => {
                 // Холст у всех мест один: в нём хватает места на всю выдержку.
                 let room = shape_room(&assembly.scene, clip, content, layer.style);
-                let picture = self.shape_picture(assembly, &content.at(at), &room)?;
+                let look = assembly.scene.parts.shape(clip.id, content.at(at));
+                let picture = self.shape_picture(assembly, &look, &room)?;
                 (picture, room.size)
             }
         };

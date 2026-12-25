@@ -22,6 +22,7 @@ use crate::widgets::chrome::{
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
+use crate::widgets::segmented::{self, segmented};
 use crate::workspace::scopes::ScopeKind;
 use egui::{
     Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Sense, Ui, UiBuilder, Vec2,
@@ -502,4 +503,28 @@ fn number_value(value: &NumberValue) -> Option<f64> {
         NumberValue::Single(value) => Some(*value),
         NumberValue::Mixed => None,
     }
+}
+
+/// Строка с выбором из двух-четырёх слов, которые видны сразу. Отдаёт то, что теперь выбрано.
+pub(super) fn segmented_row<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    config: &AppConfig,
+    label: &'static str,
+    choices: &[(T, &str)],
+    current: T,
+    availability: Availability,
+) -> T {
+    let mut wanted = current;
+    let size = Vec2::new(ui.available_width(), segmented::HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        label_column(row, label, config);
+        let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
+        row.allocate_ui(Vec2::new(width, segmented::HEIGHT), |place| {
+            if !availability.is_enabled() {
+                place.disable();
+            }
+            segmented(place, choices, &mut wanted, config);
+        });
+    });
+    wanted
 }

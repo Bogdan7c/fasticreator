@@ -6,6 +6,7 @@
 use crate::effect_library::{EffectLibrary, LutKey, OwnLut};
 use crate::library::{EffectShelf, LibraryTab, search::Facts};
 use crate::model::effects::EffectCategory;
+use crate::model::ids::CompoundId;
 use crate::model::shape::ShapeKind;
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::state::effect_tile::{EffectTile, TileKey};
@@ -31,8 +32,19 @@ pub struct Shelves<'a> {
     /// Готовые картинки эффектов.
     pub tiles: &'a HashMap<TileKey, EffectTile>,
     pub favorites: &'a BTreeSet<Id>,
+    /// Графика из файлов, какая есть в проекте.
+    pub drawings: &'a [ShelvedDrawing],
     /// Что показать из эффектов.
     pub shelf: EffectShelf,
+}
+
+/// Графика из файла на полке.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShelvedDrawing {
+    pub compound: CompoundId,
+    pub name: String,
+    /// Отпечаток файла: по нему находят картинку плитки.
+    pub print: u64,
 }
 
 /// Одна плитка каталога.
@@ -45,6 +57,8 @@ pub enum CreativeEntry {
     /// [`TitleStyles`]: crate::title_styles::TitleStyles
     TitleStyle(StylePlace),
     Shape(ShapeKind),
+    /// Графика из файла, которая лежит в проекте; имя знает [`Shelves::drawings`].
+    Drawing(CompoundId),
     /// Сам эффект знает [`EffectLibrary`]; цель нужна, пока плитку несут над дорожками.
     Effect {
         id: Id,
@@ -77,6 +91,7 @@ impl CreativeEntry {
             | Self::Subtitle
             | Self::TitleStyle(_)
             | Self::Shape(_)
+            | Self::Drawing(_)
             | Self::LutFile
             | Self::Lut(_) => None,
         }
@@ -121,6 +136,11 @@ impl CreativeEntry {
             Self::Subtitle => "Subtitle",
             Self::TitleStyle(place) => shelves.styles.get(place).map_or("", |style| &style.name),
             Self::Shape(kind) => kind.label(),
+            Self::Drawing(id) => {
+                let mut drawings = shelves.drawings.iter();
+                let known = drawings.find(|drawing| drawing.compound == id);
+                known.map_or("", |drawing| &drawing.name)
+            }
             Self::Effect { id, .. } | Self::Transition(id) => {
                 shelves.effects.effect(id).map_or("", |it| it.name())
             }
@@ -134,6 +154,8 @@ impl CreativeEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupOwner {
     Program,
+    /// Рисунки, которые ввёз человек.
+    Drawings,
     /// Эффекты из папки пользователя.
     User,
     /// Таблицы цвета из папки пользователя: отдельные или один набор.
@@ -188,7 +210,14 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
         }
         LibraryTab::Graphics => {
             let shapes = ShapeKind::ALL.map(CreativeEntry::Shape);
-            vec![group("Shapes", shapes.to_vec())]
+            let drawings = shelves.drawings.iter();
+            let drawings = drawings.map(|drawing| CreativeEntry::Drawing(drawing.compound));
+            let from_files = CreativeGroup {
+                title: "From a file".into(),
+                owner: GroupOwner::Drawings,
+                entries: drawings.collect(),
+            };
+            vec![from_files, group("Shapes", shapes.to_vec())]
         }
         LibraryTab::Effects => {
             let (picture, cut, sound) = (
@@ -279,6 +308,7 @@ mod tests {
     fn every_built_in_effect_and_transition_is_reachable_from_the_library() {
         let (styles, effects, tiles, favorites) = Default::default();
         let shelves = Shelves {
+            drawings: &[],
             styles: &styles,
             effects: &effects,
             tiles: &tiles,
@@ -301,6 +331,7 @@ mod tests {
     fn only_source_and_caption_tabs_have_no_catalogue() {
         let (styles, effects, tiles, favorites) = Default::default();
         let shelves = Shelves {
+            drawings: &[],
             styles: &styles,
             effects: &effects,
             tiles: &tiles,

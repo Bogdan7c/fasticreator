@@ -112,7 +112,11 @@ impl Cycle {
         };
         let share = match subject {
             Subject::Letters => 1.0,
-            Subject::Picture | Subject::Drawing | Subject::Group | Subject::Layer => PICTURE_SWEEP,
+            Subject::Picture
+            | Subject::Drawing
+            | Subject::Graphic
+            | Subject::Group
+            | Subject::Layer => PICTURE_SWEEP,
         };
         own * share * self.strength / 100.0
     }

@@ -1,6 +1,7 @@
 //! Команды составных клипов: свернуть, развернуть, отделить копию, назвать, убрать.
 
 use super::{CommandError, DocumentChange, DocumentRevision, EditorController};
+use crate::model::drawing::Drawing;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::mask::MaskVector;
 use crate::model::project::{CompoundOpError, EditOutcome, LinkPolicy, Project, SequenceId};
@@ -28,6 +29,21 @@ pub enum CompoundEdit {
     Rename {
         compound: CompoundId,
         name: String,
+    },
+    /// Завести в библиотеке графику из файла.
+    AddDrawing {
+        drawing: Box<Drawing>,
+        length: Time,
+    },
+    /// Привести графику к новому содержимому её файла.
+    UpdateDrawing {
+        compound: CompoundId,
+        drawing: Box<Drawing>,
+    },
+    /// Обновлять ли графику вслед за файлом.
+    FollowFile {
+        compound: CompoundId,
+        is_followed: bool,
     },
     /// Убрать из проекта составной клип, который нигде не стоит.
     Remove {
@@ -87,6 +103,21 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             .rename_compound(compound, &name)
             .map(|outcome| or_unchanged(outcome, DocumentChange::CompoundRenamed))
             .map_err(CommandError::Compound),
+        CompoundEdit::AddDrawing { drawing, length } => document
+            .add_drawing(*drawing, length)
+            .map(|compound| DocumentChange::DrawingAdded { compound })
+            .map_err(CommandError::Clip),
+        CompoundEdit::UpdateDrawing { compound, drawing } => document
+            .update_drawing(compound, *drawing)
+            .map(|update| DocumentChange::DrawingUpdated { compound, update })
+            .map_err(CommandError::Clip),
+        CompoundEdit::FollowFile {
+            compound,
+            is_followed,
+        } => document
+            .follow_drawing_file(compound, is_followed)
+            .map(|outcome| or_unchanged(outcome, DocumentChange::DrawingFollowed))
+            .map_err(CommandError::Clip),
         CompoundEdit::Remove { compound } => document
             .remove_compound(compound)
             .map(|()| DocumentChange::CompoundRemoved { compound })

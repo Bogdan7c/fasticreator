@@ -7,6 +7,7 @@ use super::{
     Clip, ClipOpError, ClipSpec, GapPolicy, InsertedMedia, LinkPolicy, MediaPlace, NewTrackPlace,
     Project, Speed, Track, TrackKind,
 };
+use crate::model::clip_style::ClipStyle;
 use crate::model::ids::{ClipId, CompoundId, MediaId, TrackId};
 use crate::model::time::{Time, TimeRange};
 use std::collections::HashMap;
@@ -50,7 +51,16 @@ impl Project {
             }
             Material::Compound(id) => {
                 let compound = self.compound(id).ok_or(ClipOpError::CompoundNotFound)?;
-                ClipSpec::compound(compound, start).ok_or(ClipOpError::TimelineOutOfRange)
+                let spec = ClipSpec::compound(compound, start);
+                let mut spec = spec.ok_or(ClipOpError::TimelineOutOfRange)?;
+                // Рисунок из файла вертится и растёт вокруг своей середины, а не середины кадра.
+                if let Some(area) = self.drawing_area(id) {
+                    spec.style = Some(Box::new(ClipStyle {
+                        pivot: area.center,
+                        ..ClipStyle::default()
+                    }));
+                }
+                Ok(spec)
             }
         }
     }

@@ -114,6 +114,14 @@ impl Project {
         })
     }
 
+    /// Имя файла, а если так уже что-то зовут — с номером.
+    pub(super) fn free_compound_name(&self, wanted: &str) -> String {
+        self.free_name(|number| match number {
+            1 => wanted.to_owned(),
+            _ => format!("{wanted} {number}"),
+        })
+    }
+
     fn free_name(&self, name: impl Fn(usize) -> String) -> String {
         let taken = |name: &String| self.compounds.list.iter().any(|entry| entry.name == *name);
         // Имён на одно больше, чем составных клипов: хотя бы одно свободно.

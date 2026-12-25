@@ -7,6 +7,7 @@
 // Импортируем работу с файлами: чтение байтов и время последней записи.
 use super::belonging::{belonging_of, numbers_of};
 use super::compounds::compound_of;
+use super::drawings::{drawing_of, origin_of};
 use super::effects::{Shelf, copies_of, effect_kind_of, effects_of};
 use super::keyframes::knob_animation_of;
 use super::knobs::knob_values_of;
@@ -25,6 +26,7 @@ use crate::model::mask::MaskVector;
 use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle};
 use crate::model::project::{ClipEnds, EndLengths, EndMarks};
 use crate::model::project::{ClipFades, ClipMotion};
+use crate::model::repaint::Repaint;
 use crate::model::settings::KeepEnds;
 use crate::model::shape::{PenPath, Shape, ShapeBuild, ShapeKind};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
@@ -513,6 +515,10 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         masks: masks_of(&file.masks, MaskOwner::Clip)?,
         follow: file.follow.as_ref().map(follow_of).transpose()?,
         belonging: file.belongs_to.as_ref().map(belonging_of).transpose()?,
+        repaint: Repaint::restored(
+            knob_values_of(&file.repaint.values)?,
+            knob_animation_of(&file.repaint.animation)?,
+        ),
         steadiness: file.steadiness.as_ref().map(steadiness_of),
         link: file.link.map(LinkGroupId::from_value),
     })
@@ -567,6 +573,8 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
             values,
             animation,
             path,
+            drawing,
+            origin,
             start_follow,
             end_follow,
             fits,
@@ -582,6 +590,12 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
             if kind.build() == ShapeBuild::Path {
                 let points = PenPath::new(points_of(path));
                 shape = shape.with_path(points.ok_or(LoadError::BrokenPath)?);
+            }
+            if kind == ShapeKind::Drawing {
+                let origin = origin.as_ref().map(origin_of).transpose()?;
+                shape = shape
+                    .with_outlines(drawing_of(drawing)?)
+                    .with_origin(origin);
             }
             ClipContent::Shape(Box::new(shape))
         }

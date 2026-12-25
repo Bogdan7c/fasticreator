@@ -3,7 +3,7 @@ use super::{
     family,
     knob_owner::KnobOwner,
     knobs::{self, KnobPanel},
-    rows::{Edits, RIGHT_MARGIN, combo_row, label_column, section_header},
+    rows::{Edits, combo_row, section_header, segmented_row},
     selection_view::{InspectorSelection, pack_commands},
 };
 use crate::{
@@ -14,14 +14,10 @@ use crate::{
         settings::FrameSize,
         shape::{Shape, ShapeBuild, ShapeEdit, ShapeKnob},
     },
-    widgets::{
-        control::Availability,
-        menu::menu_marked_row,
-        segmented::{self, segmented},
-    },
+    widgets::{control::Availability, menu::menu_marked_row},
 };
 use effect_catalog::KnobValues;
-use egui::{Align, Layout, Ui, Vec2};
+use egui::Ui;
 use property::{KnobKind, KnobValue};
 
 /// Показывается, когда выделены одни фигуры. Видны ручки первой, правка достаётся всем.
@@ -54,21 +50,24 @@ pub(super) fn show(
             .extend(for_all(selection, |_| Some(ShapeEdit::Reset)));
     }
     let mut chosen = None;
-    combo_row(
-        ui,
-        config,
-        "Kind",
-        shape.kind().label(),
-        availability,
-        |menu| {
-            for kind in shape.kind().relatives() {
-                let is_current = kind == shape.kind();
-                if menu_marked_row(menu, kind.label(), is_current, config).clicked() {
-                    chosen = Some(kind);
+    // Рисунок из файла другим не станет, и выбирать ему не из чего.
+    if shape.kind().relatives().nth(1).is_some() {
+        combo_row(
+            ui,
+            config,
+            "Kind",
+            shape.kind().label(),
+            availability,
+            |menu| {
+                for kind in shape.kind().relatives() {
+                    let is_current = kind == shape.kind();
+                    if menu_marked_row(menu, kind.label(), is_current, config).clicked() {
+                        chosen = Some(kind);
+                    }
                 }
-            }
-        },
-    );
+            },
+        );
+    }
     if let Some(kind) = chosen {
         let become_it = |clip: &Clip| {
             let is_other = clip.shape().is_some_and(|shape| shape.kind() != kind);
@@ -118,22 +117,11 @@ fn ends_row(
             |(tip, now)| matches!(now, Some(KnobValue::Choice(chosen)) if chosen.as_str() == *tip),
         )
     });
-    let mut wanted = current;
     let choices = ENDS.iter().enumerate();
     let choices: Vec<_> = choices
         .map(|(index, (_, sign))| (Some(index), *sign))
         .collect();
-    let size = Vec2::new(ui.available_width(), segmented::HEIGHT);
-    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
-        label_column(row, "Ends", config);
-        let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
-        row.allocate_ui(Vec2::new(width, segmented::HEIGHT), |place| {
-            if !availability.is_enabled() {
-                place.disable();
-            }
-            segmented(place, &choices, &mut wanted, config);
-        });
-    });
+    let wanted = segmented_row(ui, config, "Ends", &choices, current, availability);
     let Some((tips, _)) = wanted
         .filter(|_| wanted != current)
         .and_then(|one| ENDS.get(one))

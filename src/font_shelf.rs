@@ -57,6 +57,11 @@ impl FontShelf {
         }
     }
 
+    /// Где лежат добавленные шрифты.
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
     /// Подключает папку к общему каталогу шрифтов. Вызывается в начале программы.
     pub fn connect(&self) {
         if let Some(folder) = &self.folder {

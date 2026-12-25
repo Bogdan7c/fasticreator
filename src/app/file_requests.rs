@@ -2,6 +2,7 @@
 //! и место для готового видео. Диалог отвечает не сразу, поэтому просьба и ответ разделены.
 use super::file_dialogs::FilePurpose;
 use super::{EditorApp, split_media_paths};
+use crate::drawings::is_drawing;
 use crate::ui::{confirm, notices};
 use std::path::PathBuf;
 
@@ -24,6 +25,8 @@ impl EditorApp {
         };
         match answer.purpose {
             FilePurpose::ImportMedia => self.import_files(&answer.files),
+            FilePurpose::ImportDrawing => self.import_drawings(answer.files),
+            FilePurpose::RelinkDrawing(compound) => self.relink_drawing(compound, first),
             FilePurpose::RelinkMedia(media) => self.request_relink(media, first),
             FilePurpose::Lut(destination) => self.add_lut(destination, first.clone()),
             FilePurpose::Font(target) => self.import_font(target, first),
@@ -39,6 +42,10 @@ impl EditorApp {
     /// Ставит файлы в очередь импорта. Диалог и перетаскивание приходят сюда одним путём.
     /// Объяснение непригодных путей идёт последним: иначе его затёрла бы заметка об очереди.
     pub(super) fn import_files(&mut self, files: &[PathBuf]) {
+        // Рисунок — это не видео и не картинка: он становится графикой.
+        let (drawings, files): (Vec<_>, Vec<_>) =
+            files.iter().cloned().partition(|file| is_drawing(file));
+        self.import_drawings(drawings);
         let paths = files
             .iter()
             .map(|path| path.to_string_lossy().into_owned())

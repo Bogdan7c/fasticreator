@@ -22,10 +22,10 @@ pub(super) fn show(
     edits: &mut Edits,
 ) {
     let Some(id) = shown(selection) else { return };
-    let title = if document.is_graphic(id) {
-        "Graphic"
+    let (title, open) = if document.is_graphic(id) {
+        ("Graphic", "Open graphic")
     } else {
-        "Compound clip"
+        ("Compound clip", "Open")
     };
     section_header(ui, config, title, None, availability);
     name_row(ui, config, id, document, edits);
@@ -34,11 +34,11 @@ pub(super) fn show(
         .any(|clip| document.shares_compound(clip.id()));
     ui.horizontal_wrapped(|row| {
         for (label, request, offered) in [
-            ("Open", EditorActionRequest::OpenCompound, true),
+            (open, EditorActionRequest::OpenCompound, true),
             (
                 "Make independent",
                 EditorActionRequest::MakeCompoundIndependent,
-                shared && availability.is_enabled(),
+                availability.is_enabled(),
             ),
             (
                 "Break apart",
@@ -46,6 +46,10 @@ pub(super) fn show(
                 availability.is_enabled(),
             ),
         ] {
+            // Единственной копии отделяться не от чего.
+            if request == EditorActionRequest::MakeCompoundIndependent && !shared {
+                continue;
+            }
             if row.add_enabled(offered, Button::new(label)).clicked() {
                 edits.request = Some(request);
             }

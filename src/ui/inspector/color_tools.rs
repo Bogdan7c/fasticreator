@@ -88,7 +88,7 @@ pub(super) fn title_row(
             tooltip: &hint,
         };
         let is_clicked = icon_button_with(line, button, panel.availability, config).clicked();
-        is_clicked.then(|| knob.default())
+        is_clicked.then(|| panel.owner.home(knob))
     });
     let place = line.response.rect;
     let key_slot = key_slot(ui.max_rect().right(), place.center().y);
@@ -169,7 +169,7 @@ pub(super) fn range_rows(
             [places.least, places.most].map(hue_color),
         ),
     ];
-    let home = match knob.default() {
+    let home = match panel.owner.home(knob) {
         KnobValue::Vector4(home) => home,
         _ => value,
     };

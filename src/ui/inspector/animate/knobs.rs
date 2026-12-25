@@ -6,8 +6,8 @@ use crate::{
         ear::{Ear, PitchBorders, PitchRange},
         keyframe::{Easing, EasingPreset, Spring},
         motion::{
-            Cycle, Edges, Motion, MotionKind, MotionParameter, MoveOrder, MovePreset, Movement,
-            Subject, TextUnit, TravelPreset,
+            Cycle, Edges, Leaves, Motion, MotionKind, MotionParameter, MoveOrder, MovePreset,
+            Movement, Subject, TextUnit, TravelPreset,
         },
     },
     ui::inspector::{
@@ -15,7 +15,10 @@ use crate::{
         effect_presets::PresetMenu,
         knob_owner::KnobOwner,
         knobs::{self, KnobPanel},
-        rows::{Home, NumberRowSpec, combo_row, details_open, explain, label_column, number_row},
+        rows::{
+            Home, NumberRowSpec, combo_row, details_open, explain, label_column, number_row,
+            segmented_row,
+        },
         sections::SWITCH_INSET,
         selection_view::PropertyValue,
     },
@@ -34,8 +37,12 @@ const POSE: [MotionParameter; 6] = [
     MotionParameter::FromBlur,
     MotionParameter::FromOpacity,
 ];
-/// Своя ручка позы у фигур: какая часть линии нарисована.
-const DRAWN: MotionParameter = MotionParameter::FromDrawn;
+/// Свои ручки у фигур и графики: какая часть линии нарисована и когда проступает заливка.
+const DRAWING: [MotionParameter; 3] = [
+    MotionParameter::FromDrawn,
+    MotionParameter::FillFrom,
+    MotionParameter::Pen,
+];
 const TRAVEL: [MotionParameter; 4] = [
     MotionParameter::SpeedX,
     MotionParameter::SpeedY,
@@ -108,10 +115,15 @@ impl Panel<'_, '_, '_, '_> {
         if self.subject == Subject::Letters {
             self.unit(ui, movement.unit);
         }
+        if movement.draws() {
+            self.drawing(ui, movement);
+        }
         if !details_open(ui, "animate", self.rows.config) {
             return;
         }
-        if self.subject == Subject::Letters && movement.unit != TextUnit::Whole {
+        let is_drawn_in_turn = movement.draws() && movement.unit == TextUnit::Part;
+        let is_spelled = self.subject == Subject::Letters && movement.unit != TextUnit::Whole;
+        if is_spelled || is_drawn_in_turn {
             let orders = MoveOrder::ALL.map(|order| (order, order.label()));
             if let Some(order) = self.choice(ui, "Order", &orders, Some(movement.order)) {
                 self.change_movement(|movement| movement.order = order);
@@ -126,8 +138,10 @@ impl Panel<'_, '_, '_, '_> {
             for parameter in POSE.into_iter().filter(is_shown).collect::<Vec<_>>() {
                 self.number(ui, parameter);
             }
-            if self.subject == Subject::Drawing {
-                self.number(ui, DRAWN);
+            if matches!(self.subject, Subject::Drawing | Subject::Graphic) {
+                for parameter in DRAWING {
+                    self.number(ui, parameter);
+                }
             }
         }
         let presets = EasingPreset::ALL.map(|preset| (preset.easing(), preset.label()));
@@ -153,6 +167,33 @@ impl Panel<'_, '_, '_, '_> {
         if let Some(easing) = edit.changed.filter(|_| is_enabled) {
             self.change_movement(|movement| movement.easing = easing);
         }
+    }
+
+    /// Как рисуются линии: все детали разом или по очереди и что остаётся потом.
+    fn drawing(&mut self, ui: &mut Ui, movement: &Movement) {
+        if self.subject == Subject::Graphic {
+            let turns = [(TextUnit::Whole, "Together"), (TextUnit::Part, "In turn")];
+            if let Some(unit) = self.switch(ui, "Parts", &turns, movement.unit) {
+                self.change_movement(|movement| movement.unit = unit);
+            }
+        }
+        let leaves = Leaves::ALL.map(|leaves| (leaves, leaves.label()));
+        if let Some(leaves) = self.switch(ui, "Then", &leaves, movement.draw.leaves) {
+            self.change_movement(|movement| movement.draw.leaves = leaves);
+        }
+    }
+
+    /// Выбор из двух-трёх слов, которые видны сразу. `None` — выбор прежний.
+    fn switch<T: Copy + PartialEq>(
+        &self,
+        ui: &mut Ui,
+        label: &'static str,
+        choices: &[(T, &'static str)],
+        current: T,
+    ) -> Option<T> {
+        let (config, availability) = (self.rows.config, self.rows.availability);
+        let wanted = segmented_row(ui, config, label, choices, current, availability);
+        (wanted != current).then_some(wanted)
     }
 
     fn cycle(&mut self, ui: &mut Ui, cycle: &Cycle) {

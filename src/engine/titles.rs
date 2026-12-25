@@ -194,7 +194,7 @@ impl TextMotionSource for TitleSource {
                     .iter()
                     .map(|pose| {
                         let mut placed = engine_pose(pose, size);
-                        if part.unit == motion::TextUnit::Whole {
+                        if matches!(part.unit, motion::TextUnit::Whole | motion::TextUnit::Part) {
                             self.lean_on_pivot(&mut placed, at);
                         }
                         placed
@@ -227,7 +227,8 @@ const fn engine_unit(unit: motion::TextUnit) -> TextUnit {
         motion::TextUnit::Letter => TextUnit::Letter,
         motion::TextUnit::Word => TextUnit::Word,
         motion::TextUnit::Line => TextUnit::Line,
-        motion::TextUnit::Whole => TextUnit::Whole,
+        // Деталей у титра нет: он движется целиком.
+        motion::TextUnit::Whole | motion::TextUnit::Part => TextUnit::Whole,
     }
 }
 

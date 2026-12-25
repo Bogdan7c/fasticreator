@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use super::creative_actions::EffectDestination;
-use super::picker::FilePicker;
-use crate::model::ids::MediaId;
+use super::picker::{DrawingChoice, FilePicker};
+use crate::model::ids::{CompoundId, MediaId};
 use crate::ui::inspector::FontTarget;
 use effect_catalog::EffectFiles;
 use property::Id;
@@ -27,6 +27,10 @@ pub enum FilePurpose {
     ImportMedia,
     /// Новый файл для источника, который потерялся.
     RelinkMedia(MediaId),
+    /// Рисунки SVG.
+    ImportDrawing,
+    /// Другой файл для графики.
+    RelinkDrawing(CompoundId),
     /// Таблица цвета для этих клипов.
     Lut(EffectDestination),
     /// Шрифт для этих титров.
@@ -131,6 +135,8 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
             picker.pick_project_to_save(suggested).into_iter().collect()
         }
         FilePurpose::ImportMedia | FilePurpose::RelinkMedia(_) => picker.pick_media_files(),
+        FilePurpose::ImportDrawing => picker.pick_drawings(DrawingChoice::Many),
+        FilePurpose::RelinkDrawing(_) => picker.pick_drawings(DrawingChoice::One),
         FilePurpose::Lut(_) => picker.pick_lut_file().into_iter().collect(),
         FilePurpose::Font(_) => picker.pick_font_file().into_iter().collect(),
         FilePurpose::ExportVideo { suggested } => {

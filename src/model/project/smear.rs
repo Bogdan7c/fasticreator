@@ -52,7 +52,7 @@ impl Clip {
     pub fn moves_on_screen(&self) -> bool {
         if !matches!(
             self.motion_subject(),
-            Some(Subject::Picture | Subject::Drawing | Subject::Letters)
+            Some(Subject::Picture | Subject::Drawing | Subject::Graphic | Subject::Letters)
         ) {
             return false;
         }

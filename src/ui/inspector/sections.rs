@@ -15,6 +15,7 @@ use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::state::motion_sound::MotionSound;
 use egui::{Button, Ui};
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
@@ -48,8 +49,8 @@ use super::tabs::{self, InspectorTab};
 use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
-    InspectorOutcome, InspectorPage, animate, compound, creative, family, follow, info, shape,
-    source_color, steadiness, titles, voice,
+    InspectorOutcome, InspectorPage, animate, compound, creative, family, follow, graphic, info,
+    shape, source_color, steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
 
@@ -71,6 +72,8 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) steady_edges: PreparedView,
     pub(crate) smooth_frames: PreparedView,
     pub(crate) enhance: EnhanceView,
+    /// Какие файлы графики не читаются и почему.
+    pub(crate) drawing_problems: &'a HashMap<PathBuf, String>,
     pub(crate) effects: &'a EffectLibrary,
     pub(crate) effect_notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(crate) effect_presets: &'a EffectPresets,
@@ -181,6 +184,8 @@ impl ShownTab<'_> {
         let part = self.selection.part(EffectTarget::Picture);
         let (config, availability) = (self.config, self.availability);
         self.compound(ui, edits);
+        let document = self.context.document;
+        graphic::colors(ui, config, &part, document, availability, edits);
         follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);
         let animate = |ui: &mut Ui, edits: &mut Edits| {
             let panel = animate::AnimatePanel {
@@ -203,9 +208,10 @@ impl ShownTab<'_> {
             animate(ui, edits);
         }
         // Кому клип принадлежит — это о его месте в кадре, поэтому стоит рядом с ним.
-        let document = self.context.document;
         family::show(ui, config, &part, document, availability, edits);
         show_picture(ui, config, &part, self.panels.masks, availability, edits);
+        let problems = self.panels.drawing_problems;
+        graphic::file(ui, config, &part, document, problems, availability, edits);
         let tracks = self.panels.tracks;
         let enhance = self.panels.enhance;
         enhance::show(
@@ -619,7 +625,7 @@ fn show_crop(
     if section_header(ui, config, "Crop", Some("Reset Crop"), availability) {
         edits
             .commands
-            .extend(selection.reset_style(&edges, |style| {
+            .extend(selection.reset_style(&edges, |_, style| {
                 style.set_crop(ClipStyle::default().crop());
             }));
     }
@@ -658,13 +664,13 @@ fn show_opacity(
         section_header(ui, config, label, Some(reset.label), availability)
     };
     if is_reset {
-        edits
-            .commands
-            .extend(selection.reset_style(&[StyleParameter::Opacity], |style| {
+        edits.commands.extend(
+            selection.reset_style(&[StyleParameter::Opacity], |_, style| {
                 let default = ClipStyle::default();
                 style.opacity = default.opacity;
                 style.blend = default.blend;
-            }));
+            }),
+        );
     }
     let mut spec = clip_spec(StyleParameter::Opacity);
     spec.label = label;
@@ -687,7 +693,7 @@ fn show_audio(
 ) {
     let reset = reset_button("Reset clip sound");
     if header_with_record(ui, config, selection, "Audio", reset, availability, edits) {
-        let volume = selection.reset_style(&[StyleParameter::Volume], |style| {
+        let volume = selection.reset_style(&[StyleParameter::Volume], |_, style| {
             style.volume = ClipStyle::default().volume;
         });
         let voice = selection.change_voice_care(|_| VoiceCare::default());
@@ -744,8 +750,13 @@ fn show_global_reset(
     if ui.add_enabled(availability.is_enabled(), reset).clicked() {
         // Группа применяется целиком: вид, скорость и нарастания не расходятся.
         let parts: Vec<EditorCommand> = [
-            selection.reset_style(&StyleParameter::ALL, |current| {
-                *current = ClipStyle::default();
+            selection.reset_style(&StyleParameter::ALL, |clip, current| {
+                let home = clip.home_place();
+                *current = ClipStyle {
+                    pos_x: home.x,
+                    pos_y: home.y,
+                    ..ClipStyle::default()
+                };
             }),
             selection.set_reversed(false),
             selection.set_speed(Speed::NORMAL),
@@ -775,12 +786,12 @@ fn push_style_command(
 }
 
 /// Reset transform не касается crop, opacity, audio, коррекции и скорости.
-fn reset_transform(style: &mut ClipStyle) {
+fn reset_transform(clip: &Clip, style: &mut ClipStyle) {
     let default = ClipStyle::default();
     style.set_uniform_scale(default.uniform_scale);
     style.set_scale_axes(default.scale_x(), default.scale_y());
-    style.pos_x = default.pos_x;
-    style.pos_y = default.pos_y;
+    let home = clip.home_place();
+    (style.pos_x, style.pos_y) = (home.x, home.y);
     style.rotation = default.rotation;
     style.pivot = default.pivot;
     style.separate_axes = default.separate_axes;

@@ -200,4 +200,5 @@ const SAMPLE: SampleArt = SampleArt {
     ink: rgb(0xFFFFFF),
     shade: rgb(0x000000),
     title: rgb(0x343A43),
+    drawing: rgb(0x85858C),
 };

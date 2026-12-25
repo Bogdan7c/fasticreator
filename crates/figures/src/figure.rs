@@ -1,6 +1,7 @@
 //! Контур каждой фигуры по её числам.
 use crate::{
     edges::{joined, path_of},
+    outlines::Outlines,
     track::Track,
 };
 use kurbo::{Arc, BezPath, Ellipse, Point, Shape as _, Vec2};
@@ -50,6 +51,8 @@ pub enum Figure {
     },
     /// Линия или контур по точкам. Размер им не нужен: точки уже стоят на своих местах.
     Track(Track),
+    /// Готовые контуры из файла, растянутые до размера фигуры.
+    Outlines(Outlines),
 }
 
 impl Figure {
@@ -58,13 +61,20 @@ impl Figure {
         if let Self::Track(track) = self {
             return track.path();
         }
+        if let Self::Outlines(outlines) = self {
+            let mut path = BezPath::new();
+            outlines
+                .paths([width, height])
+                .for_each(|(piece, _)| path.extend(piece));
+            return path;
+        }
         if !(width >= SMALLEST && height >= SMALLEST) {
             return BezPath::new();
         }
         let half = Vec2::new(width / 2.0, height / 2.0);
         match *self {
             // Путь отдан выше: у него нет размера, от которого всё считается.
-            Self::Track(_) => BezPath::new(),
+            Self::Track(_) | Self::Outlines(_) => BezPath::new(),
             Self::Rectangle { corners } => rectangle(half, corners),
             Self::Ellipse {
                 hole,

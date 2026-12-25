@@ -6,6 +6,7 @@
 // Импортируем вывод и разбор: схему читает и пишет serde.
 use super::belonging::BelongingFile;
 use super::detail::DetailCareFile;
+use super::drawings::{DrawingFileFile, OriginFile, PieceFile};
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, RepeatFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::leads::LeadFile;
@@ -26,7 +27,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 32;
+pub const FORMAT_VERSION: u32 = 33;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -180,6 +181,21 @@ pub enum ClipEndsFile {
         entrance_ticks: i64,
         exit_ticks: i64,
     },
+}
+
+/// Какими цветами клип красит свою графику.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RepaintFile {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: KnobValuesFile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
+}
+
+impl RepaintFile {
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.animation.is_empty()
+    }
 }
 
 // Медиаисточник в файле.
@@ -373,6 +389,9 @@ pub struct ClipFile {
     /// Клип, вместе с которым этот едет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub belongs_to: Option<BelongingFile>,
+    /// Новые цвета графики.
+    #[serde(default, skip_serializing_if = "RepaintFile::is_empty")]
+    pub repaint: RepaintFile,
     /// Как убирать тряску камеры.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steadiness: Option<SteadinessFile>,
@@ -410,6 +429,12 @@ pub enum ClipContentFile {
         /// Точки пути пера: место и два уса.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         path: ContourFile,
+        /// Контуры рисунка из файла: куски, а в них контуры.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drawing: Vec<PieceFile>,
+        /// Какой деталь пришла из файла.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<OriginFile>,
         /// За какими предметами едут концы линии.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         start_follow: Option<Box<FollowFile>>,
@@ -757,6 +782,9 @@ pub struct CompoundFile {
     pub name: String,
     pub length_ticks: i64,
     pub streams: MediaStreamsFile,
+    /// Файл, из которого графика пришла.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<DrawingFileFile>,
     pub tracks: Vec<TrackFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<MarkerFile>,

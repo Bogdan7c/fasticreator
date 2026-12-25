@@ -4,6 +4,7 @@
 //! что сделать с выделением, а будущая история правок поймёт, что менять при отмене.
 
 // Импортируем устойчивые идентификаторы: описание называет объекты, которых коснулось изменение.
+use crate::model::drawing::DrawingUpdate;
 use crate::model::ids::{
     ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, ObjectId, TrackId, TransitionId,
 };
@@ -106,6 +107,16 @@ pub enum DocumentChange {
     CompoundRemoved {
         compound: CompoundId,
     },
+    /// В библиотеке появилась графика из файла.
+    DrawingAdded {
+        compound: CompoundId,
+    },
+    /// Графика стала такой, как её файл.
+    DrawingUpdated {
+        compound: CompoundId,
+        update: DrawingUpdate,
+    },
+    DrawingFollowed,
     ClipsSplit {
         rights: Vec<ClipId>,
     },

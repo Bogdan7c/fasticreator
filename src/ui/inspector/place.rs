@@ -19,7 +19,6 @@ use crate::{
     editor::{EditorAction, EditorCommand},
     engine::resting_area,
     model::{
-        clip_style::ClipStyle,
         keyframe::{KeyframeParameter, StyleParameter},
         knobs,
         mask::MaskVector,
@@ -62,7 +61,10 @@ pub(super) fn position_row(
         selection.style_value(|style| style.pos_x),
         selection.style_value(|style| style.pos_y),
     ];
-    let is_home = shown.iter().all(|part| part.single() == Some(&0.0));
+    let is_home = selection.clips().all(|clip| {
+        let (style, home) = (selection.style_of(clip), clip.home_place());
+        (style.pos_x, style.pos_y) == (home.x, home.y)
+    });
     let left = ui.max_rect().left();
     let line = ui.horizontal(|line| {
         line.set_width(line.available_width());
@@ -100,10 +102,7 @@ pub(super) fn position_row(
     }
     let slot = key_slot(right, line.response.rect.center().y);
     if !is_home && reset_beside(ui, config, slot, position.name(), free) {
-        edits.commands.extend(selection.change_style(|style| {
-            let home = ClipStyle::default();
-            (style.pos_x, style.pos_y) = (home.pos_x, home.pos_y);
-        }));
+        edits.commands.extend(selection.send_home());
     }
     let parameter = KeyframeParameter::Position;
     keyframe_controls(ui, config, selection, parameter, slot, availability, edits);

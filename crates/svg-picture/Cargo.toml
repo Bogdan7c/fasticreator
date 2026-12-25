@@ -1,0 +1,18 @@
+# Чтение SVG: файл превращается в детали — контуры, краски, обводки и имена. Картинку крейт не рисует и
+# про монтаж не знает: детали становятся обычными фигурами, и рисует их тот же движок.
+[package]
+name = "svg-picture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Контуры деталей: те же точки с усами, что у пера.
+figures = { path = "../figures" }
+# Разбирает файл: стили, размеры, повторы, буквы контурами. Сценарии и внешние файлы не трогает.
+usvg = { version = "0.51.0", default-features = false, features = ["svgz", "text", "system-fonts", "memmap-fonts"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true

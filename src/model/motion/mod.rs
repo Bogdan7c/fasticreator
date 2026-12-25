@@ -9,6 +9,7 @@ mod movement;
 mod parameter;
 mod pose;
 mod shift;
+mod sketch;
 
 pub use during::{Cycle, CycleKind, Edges, Travel, TravelPreset};
 pub use list::{ClipMotions, UnitPoses};
@@ -16,6 +17,7 @@ pub use movement::{MoveOrder, MovePreset, Movement, TextUnit};
 pub use parameter::MotionParameter;
 pub use pose::Pose;
 pub use shift::{PosedLook, Shift};
+pub use sketch::{DrawStyle, Leaves, Sketch};
 
 use super::{
     creative::EffectKind,
@@ -49,6 +51,8 @@ pub enum Subject {
     Picture,
     /// Фигура: та же картинка, но её линия умеет рисоваться сама.
     Drawing,
+    /// Составной клип: та же картинка, но фигуры внутри умеют рисоваться сами.
+    Graphic,
     /// Слой эффектов: своей картинки нет, меняется только сила.
     Layer,
     /// Группа: ведёт свои клипы, но размыть или сменить переходом ей нечего.
@@ -58,7 +62,10 @@ pub enum Subject {
 impl Subject {
     /// Движется ли всё одной картинкой, как видео. Титр двигает буквы, у слоя картинки нет.
     pub const fn is_picture(self) -> bool {
-        matches!(self, Self::Picture | Self::Drawing | Self::Group)
+        matches!(
+            self,
+            Self::Picture | Self::Drawing | Self::Graphic | Self::Group
+        )
     }
 }
 
@@ -251,7 +258,7 @@ impl MotionKind {
     /// Подходит ли движение тому, что движется.
     pub fn suits(&self, subject: Subject) -> bool {
         match (subject, self) {
-            (Subject::Drawing, _) => true,
+            (Subject::Drawing | Subject::Graphic, _) => true,
             // Рисовать сами себя буквы и видео не умеют.
             (Subject::Letters | Subject::Picture, Self::Move { movement, .. }) => {
                 movement.pose.drawn == Pose::REST.drawn

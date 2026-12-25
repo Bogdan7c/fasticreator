@@ -15,6 +15,7 @@ mod speech;
 mod style;
 mod template;
 
+use super::repaint::Shade;
 pub use edit::{FontChange, PART_SIZE_LIMITS, TextEdit, TextEditError, TextRange};
 pub use parameter::TextParameter;
 pub use parts::{PartStyle, TextPart, TextParts, text_edit};
@@ -71,6 +72,35 @@ const TITLE_SHARE: u32 = 10;
 const SUBTITLE_SHARE: u32 = 18;
 
 impl TextPresentation {
+    /// Цвета, которыми титр покрашен постоянно, каждый один раз.
+    pub fn shades(&self) -> Vec<Shade> {
+        let look = &self.style.look;
+        let layers = [
+            TextLayer::Gradient,
+            TextLayer::Outline,
+            TextLayer::Glow,
+            TextLayer::Shadow,
+            TextLayer::Plate,
+            TextLayer::Spoken,
+        ];
+        let layers = layers.into_iter().filter(|layer| look.is_on(*layer));
+        let inks = [TextInk::Fill]
+            .into_iter()
+            .chain(layers.map(TextInk::Layer));
+        let parts = self
+            .parts
+            .as_slice()
+            .iter()
+            .filter_map(|part| part.style.color);
+        let mut shades = Vec::new();
+        for shade in inks.map(|ink| look.ink(ink)).chain(parts).map(Shade::from) {
+            if !shades.contains(&shade) {
+                shades.push(shade);
+            }
+        }
+        shades
+    }
+
     pub fn title() -> Self {
         Self::new(TextKind::Title, TextStyle::default())
     }

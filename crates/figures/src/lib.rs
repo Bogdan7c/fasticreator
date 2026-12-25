@@ -5,6 +5,7 @@
 mod edges;
 mod figure;
 mod line;
+mod outlines;
 mod run;
 mod tip;
 mod track;
@@ -12,8 +13,11 @@ mod track;
 pub use edges::{Canvas, Edges, Segment, Traced, steps, trace};
 pub use figure::Figure;
 pub use line::{Cap, Dashes, Join, Line, Side, Step, reach};
+pub use outlines::{Outlines, Piece, Rule};
 pub use tip::Tip;
 pub use track::{Knot, Track};
 
 #[cfg(test)]
 mod line_tests;
+#[cfg(test)]
+mod outlines_tests;
