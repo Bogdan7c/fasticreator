@@ -96,3 +96,34 @@ fn children_stay_when_the_side_of_their_parent_is_pulled() {
     project.frame_clip_shape(plate, pulled, Time::ZERO).unwrap();
     assert!(shown(&project).minus(before).length() < 0.05);
 }
+
+/// Плашку нарисовали после титра, и она легла на него. Облегая титр, она встаёт под ним, а не прячет его.
+#[test]
+fn a_plate_drawn_over_its_title_goes_beneath_it() {
+    let mut project = Project::new(Default::default());
+    let range = TimeRange::new(Time::ZERO, Time::from_ticks(1_000_000)).unwrap();
+    let rows = ["T3", "T2", "T1"].map(|name| project.add_track(TrackKind::Text, name));
+    let plate = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), range);
+    let plate = project.add_clip(rows[0], plate).unwrap();
+    let mut title = |row, name: &str| {
+        let title = ClipSpec::text(name, name, range);
+        project.add_clip(row, title).unwrap()
+    };
+    let (title, stranger) = (title(rows[1], "Anna"), title(rows[2], "Other"));
+    project
+        .wrap_titles(plate, &[title], frames(FRAME), Time::ZERO)
+        .unwrap();
+    let order = |project: &Project| -> Vec<ClipId> {
+        let clips = project.tracks().iter().flat_map(|track| track.clips());
+        clips.map(Clip::id).collect()
+    };
+    assert_eq!(order(&project), [title, plate, stranger]);
+    // Подняли рукой и добавили второй титр: порядок остаётся за человеком.
+    let start = project.clip(plate).unwrap().start();
+    project.move_clip(plate, rows[0], start).unwrap();
+    let both = [title, stranger];
+    project
+        .wrap_titles(plate, &both, frames(FRAME), Time::ZERO)
+        .unwrap();
+    assert_eq!(order(&project), [plate, title, stranger]);
+}

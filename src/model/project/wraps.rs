@@ -2,7 +2,8 @@
 //!
 //! Модель знает титры, а буквы меряет движок: он набирает их тем же набором, каким рисует кадр.
 use super::{
-    Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project, leaning::Aspect,
+    Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, NewTrackPlace, Project,
+    leaning::Aspect,
 };
 use crate::model::{
     belonging::Stance,
@@ -165,6 +166,30 @@ impl Project {
         (!is_chosen).then(|| usual.map(|part| (part * largest / USUAL_TEXT).round()))
     }
 
+    /// Опускает плашку под титры, если она лежит на них: иначе текст, ради которого её рисовали, не виден.
+    fn put_beneath(&mut self, plate: ClipId, titles: &[ClipId]) -> Result<(), ClipOpError> {
+        let row = |clip: ClipId| {
+            let mut tracks = self.tracks.iter();
+            tracks.position(|track| track.clip(clip).is_some())
+        };
+        let lowest = titles.iter().filter_map(|title| row(*title)).max();
+        // Строки считаются сверху: чем больше номер, тем ниже дорожка.
+        let (Some(lowest), Some(own)) = (lowest, row(plate)) else {
+            return Ok(());
+        };
+        if own > lowest {
+            return Ok(());
+        }
+        let place = self
+            .tracks
+            .get(lowest + 1)
+            .map_or(NewTrackPlace::Bottom, |next| {
+                NewTrackPlace::Above(next.id())
+            });
+        let start = self.clip(plate).ok_or(ClipOpError::ClipNotFound)?.start();
+        self.move_clip_to_new_track(plate, start, place).map(|_| ())
+    }
+
     /// Велит фигуре облегать эти титры, а без них — остаться того размера, который у неё сейчас.
     /// Титры, которые ничьи, дальше едут вместе с ней, а отпущенные ею — сами по себе.
     pub fn wrap_titles(
@@ -203,6 +228,10 @@ impl Project {
             if is_ours {
                 self.set_clip_parent(title, None, seen_at)?;
             }
+        }
+        // Дальше порядок решает рука: плашку, которую подняли нарочно, никто не опускает.
+        if old.is_empty() {
+            self.put_beneath(plate, titles)?;
         }
         let padding = old
             .is_empty()

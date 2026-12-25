@@ -2,7 +2,6 @@
 use super::*;
 use crate::{
     model::{
-        ids::ClipId,
         keyframe::{KeyframeParameter, StyleParameter},
         mask::MaskVector,
         project::Clip,
@@ -117,17 +116,26 @@ fn clips_are_tied_to_each_other() {
          const photo = rect({ fill: '#ffffff' }).insideOf(name, { invert: true });",
     );
     let clips = clips(&project);
-    let id = |index: usize| -> ClipId { clips[index].id() };
-    assert_eq!(clips[1].shape().unwrap().wraps(), [vec![id(0)]]);
-    let owner = clips[0]
-        .belonging()
-        .map(|belonging| belonging.pieces.clone());
-    assert_eq!(owner, Some(vec![id(1)]));
-    let matte = clips[2].matte().unwrap();
+    let found = |suits: &dyn Fn(&Clip) -> bool| -> &Clip {
+        clips.iter().copied().find(|clip| suits(clip)).unwrap()
+    };
+    let name = found(&|clip| clip.shape().is_none());
+    let plate = found(&|clip| clip.shape().is_some_and(|shape| !shape.wraps().is_empty()));
+    let photo = found(&|clip| clip.matte().is_some());
+    assert_eq!(plate.shape().unwrap().wraps(), [vec![name.id()]]);
+    let owner = name.belonging().map(|own| own.pieces.clone());
+    assert_eq!(owner, Some(vec![plate.id()]));
+    let matte = photo.matte().unwrap();
     assert_eq!(
         (matte.pieces.as_slice(), matte.is_inverted),
-        (&[id(0)][..], true)
+        (&[name.id()][..], true)
     );
+    // Плашка написана в сценарии позже титра, но закрыть его собой не может.
+    let row = |clip: &Clip| {
+        let mut tracks = project.tracks().iter();
+        tracks.position(|track| track.clip(clip.id()).is_some())
+    };
+    assert!(row(plate) > row(name));
 }
 
 #[test]
