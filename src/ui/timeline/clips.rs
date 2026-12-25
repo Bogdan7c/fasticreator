@@ -127,6 +127,7 @@ pub fn show_clips(
     let bottom = (row.max.y - CLIP_VERTICAL_INSET_PX).max(top);
     // Клипы дорожки: соседей берём прямо из списка документа, без промежуточного набора.
     let clips = track.clips();
+    let only_masks = ctx.document.hidden_mattes();
     // Идентификатор клипа, за который тянет пользователь: он ведёт жест, даже уехав из вида.
     let speed_dragged = state.timeline.speed_line.drag().map(|drag| drag.clip);
     let volume_dragged = state.timeline.sound_hand.line().map(|drag| drag.clip);
@@ -186,6 +187,7 @@ pub fn show_clips(
                 inside: clip
                     .is_group()
                     .then(|| ctx.document.members_of(clip.id()).len()),
+                is_only_mask: only_masks.contains(&clip.id()),
             },
             clip_chip_state(&response, selection),
             |painter, body| {

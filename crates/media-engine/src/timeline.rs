@@ -7,6 +7,7 @@ mod cleaning;
 mod cutout;
 mod gain_curve;
 mod look;
+mod matte;
 mod pace;
 mod parts;
 mod retouch;
@@ -25,6 +26,7 @@ pub use gain_curve::{GainCurve, GainPoint};
 pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
 };
+pub use matte::{LayerMatte, MatteReading};
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use parts::{PartsLook, PartsSource, Repaint, Sketch, faded};
@@ -121,6 +123,9 @@ pub struct VisualClip {
     pub masks: Effects<Mask>,
     /// Что закрывает поверхность, на которой клип лежит.
     pub veil: Option<Arc<Veil>>,
+    /// Картинка другого клипа, которой этот вырезан. Сама собой она не вырезана ни прямо, ни через другие:
+    /// за этим следит документ.
+    pub matte: Option<Arc<LayerMatte>>,
     /// Путь камеры без тряски. `None` — кадр показан как снят.
     pub steady: Option<Arc<Steadied>>,
     pub blend: BlendMode,

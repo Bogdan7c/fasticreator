@@ -10,6 +10,7 @@ use super::ClipEnds;
 use crate::model::belonging::Belonging;
 use crate::model::drawing::DrawingFile;
 use crate::model::mask::MaskStack;
+use crate::model::matte::Matte;
 use crate::model::motion::ClipMotions;
 use crate::model::motion_blur::ClipBlur;
 use crate::model::repaint::Repaint;
@@ -120,6 +121,7 @@ pub struct ClipRestore {
     pub follow: Option<Follow>,
     /// Кому клип принадлежит.
     pub belonging: Option<Belonging>,
+    pub matte: Option<Matte>,
     pub repaint: Repaint,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
@@ -474,6 +476,7 @@ impl Project {
                     masks: clip.masks,
                     follow: clip.follow,
                     belonging: clip.belonging,
+                    matte: clip.matte,
                     repaint: clip.repaint,
                     steadiness: clip.steadiness,
                     // Метка связи с другими экземплярами того же материала.
@@ -702,6 +705,7 @@ mod tests {
             masks: crate::model::mask::MaskStack::default(),
             follow: None,
             belonging: None,
+            matte: None,
             repaint: Repaint::default(),
             // Клип описания ни с чем не связан.
             link: None,

@@ -4,6 +4,7 @@ use super::{CommandError, DocumentChange};
 use crate::model::{
     ids::ClipId,
     mask::MaskVector,
+    matte::Matte,
     project::{EditOutcome, FittedFrames, Project},
     time::Time,
 };
@@ -31,6 +32,11 @@ pub enum FamilyEdit {
     Fold {
         group: ClipId,
         folded: bool,
+    },
+    /// Чьей картинкой вырезать клип; `None` — показать его целиком.
+    SetMatte {
+        clip: ClipId,
+        matte: Option<Matte>,
     },
     /// Какие титры облегает плашка; пусто — размер снова задаёт рука.
     Wrap {
@@ -63,6 +69,9 @@ fn run_steps(
     match edit {
         FamilyEdit::SetParent { clip, parent, at } => {
             document.set_clip_parent(clip, parent, at).map(or_unchanged)
+        }
+        FamilyEdit::SetMatte { clip, matte } => {
+            document.set_clip_matte(clip, matte).map(or_unchanged)
         }
         FamilyEdit::Group { clips, middle, at } => document
             .group_clips(&clips, middle, at)

@@ -24,7 +24,7 @@ use crate::{
     error::{EngineError, Result},
     render::{FrameRenderer, LayerIssue, RenderPace},
     time::{FrameRate, MediaRange, MediaTime},
-    timeline::{Material, PixelSize, Timeline, VisualContent},
+    timeline::{PixelSize, Timeline},
 };
 use muxer::{Muxer, drain};
 use std::{
@@ -144,25 +144,6 @@ pub fn export(
     unfinished.publish()
 }
 
-/// Есть ли в отрезке клипы, файлов которых нет на месте, — в том числе внутри составных.
-fn loses_clips(timeline: &Timeline, range: MediaRange) -> bool {
-    let clips = timeline.visual_tracks.iter().flat_map(|track| &track.clips);
-    clips
-        .filter(|clip| clip.range.intersects(range))
-        .any(|clip| match &clip.content {
-            VisualContent::Missing => true,
-            VisualContent::Media(segment) => match &segment.material {
-                Material::File(_) => false,
-                // Какая часть содержимого видна, здесь неважно: потерянный файл всё равно найдётся
-                // при показе, а молча пропустить его нельзя.
-                Material::Montage(inner) => {
-                    loses_clips(inner, MediaRange::new(MediaTime::ZERO, inner.duration))
-                }
-            },
-            VisualContent::Text(_) | VisualContent::Shape(_) | VisualContent::Adjustment => false,
-        })
-}
-
 fn validate(timeline: &Timeline, settings: &ExportSettings) -> Result<()> {
     let invalid = |reason: &str| Err(EngineError::InvalidRequest(reason.to_owned()));
     if settings.range.duration() <= MediaTime::ZERO {
@@ -179,7 +160,7 @@ fn validate(timeline: &Timeline, settings: &ExportSettings) -> Result<()> {
     if settings.frame_rate.numerator == 0 || settings.frame_rate.denominator == 0 {
         return invalid("нулевая частота кадров");
     }
-    if loses_clips(timeline, settings.range) {
+    if timeline.loses_clips(settings.range) {
         return invalid("на таймлайне есть клипы без исходного файла");
     }
     Ok(())

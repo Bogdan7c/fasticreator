@@ -1,9 +1,10 @@
 //! Кому принадлежит клип.
-use super::{LoadError, text::finite};
+use super::{LoadError, schema::is_default, text::finite};
 use crate::model::{
     belonging::{Belonging, Stance},
     ids::ClipId,
     mask::MaskVector,
+    matte::{Matte, MatteReading},
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +14,54 @@ pub struct BelongingFile {
     pub pieces: Vec<u64>,
     /// Как родитель стоял, когда клип привязали: середина, размер осей в долях, поворот.
     pub home: [f32; 5],
+}
+
+/// Чьей картинкой клип вырезан.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatteFile {
+    pub pieces: Vec<u64>,
+    /// `shape` или `brightness`.
+    pub reading: MatteReadingFile,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub inverted: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shows_source: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatteReadingFile {
+    Shape,
+    Brightness,
+}
+
+pub(super) fn matte_file(matte: &Matte) -> MatteFile {
+    MatteFile {
+        pieces: matte.pieces.iter().map(|piece| piece.value()).collect(),
+        reading: match matte.reading {
+            MatteReading::Shape => MatteReadingFile::Shape,
+            MatteReading::Brightness => MatteReadingFile::Brightness,
+        },
+        inverted: matte.is_inverted,
+        shows_source: matte.shows_source,
+    }
+}
+
+pub(super) fn matte_of(file: &MatteFile) -> Matte {
+    Matte {
+        pieces: file
+            .pieces
+            .iter()
+            .copied()
+            .map(ClipId::from_value)
+            .collect(),
+        reading: match file.reading {
+            MatteReadingFile::Shape => MatteReading::Shape,
+            MatteReadingFile::Brightness => MatteReading::Brightness,
+        },
+        is_inverted: file.inverted,
+        shows_source: file.shows_source,
+    }
 }
 
 pub(super) fn belonging_file(own: &Belonging) -> BelongingFile {

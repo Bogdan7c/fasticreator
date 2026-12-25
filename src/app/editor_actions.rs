@@ -192,6 +192,7 @@ impl EditorApp {
             EditorActionRequest::BreakApartCompound => self.break_apart_selection(),
             EditorActionRequest::GroupSelection => self.group_selection(),
             EditorActionRequest::UngroupSelection => self.ungroup_selection(),
+            EditorActionRequest::ToggleMaskBelow => self.toggle_mask_below(),
             EditorActionRequest::MakeCompoundIndependent => self.make_selection_independent(),
             EditorActionRequest::OpenCompound => self.open_selected_compound(),
             EditorActionRequest::RelinkDrawing => self.choose_drawing_file(),
@@ -334,6 +335,7 @@ impl EditorApp {
             | EditorActionRequest::BreakApartCompound
             | EditorActionRequest::GroupSelection
             | EditorActionRequest::UngroupSelection
+            | EditorActionRequest::ToggleMaskBelow
             | EditorActionRequest::MakeCompoundIndependent
             | EditorActionRequest::OpenCompound
             | EditorActionRequest::MirrorSelection

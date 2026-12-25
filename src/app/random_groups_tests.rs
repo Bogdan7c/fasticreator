@@ -6,6 +6,7 @@ use crate::{
     engine::{area_on_frame, frames_when_wrapped},
     model::{
         ids::ClipId,
+        matte::{Matte, MatteReading},
         project::{Clip, LinkPolicy},
     },
 };
@@ -27,7 +28,7 @@ pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
         .map(|clip| clip.id())
         .collect();
     let group = groups.first().copied().unwrap_or(one);
-    let edit = match dice.roll(6) {
+    let edit = match dice.roll(7) {
         0 => FamilyEdit::SetParent {
             clip: one,
             parent: (dice.roll(4) > 0).then_some(other),
@@ -62,6 +63,15 @@ pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
                 titles,
                 frames,
                 at,
+            }
+        }
+        5 => {
+            let mut matte = Matte::new(other, MatteReading::Brightness);
+            matte.is_inverted = dice.roll(2) == 0;
+            matte.shows_source = dice.roll(3) == 0;
+            FamilyEdit::SetMatte {
+                clip: one,
+                matte: (dice.roll(4) > 0).then_some(matte),
             }
         }
         _ => {

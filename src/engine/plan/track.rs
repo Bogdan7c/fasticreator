@@ -5,6 +5,7 @@ use crate::model::creative::EffectStack;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::keyframe::{ClipKeyframes, StyleParameter};
 use crate::model::mask::{Mask, MaskLook, MaskStack};
+use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, MotionBlur, ShutterAngle};
@@ -326,6 +327,11 @@ impl PlaybackClip {
         let local = self.local_time(project_time);
         self.motions()
             .sketches_at(local, self.clip.duration(), parts)
+    }
+
+    /// Чьей картинкой клип вырезан.
+    pub fn matte(&self) -> Option<&Matte> {
+        self.clip.matte()
     }
 
     /// Чем клип перекрасил свою графику. `None` — он не составной.

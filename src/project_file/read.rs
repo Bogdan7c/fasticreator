@@ -5,7 +5,7 @@
 //! а документ приложения остаётся прежним: частично разобранный файл документом не становится.
 
 // Импортируем работу с файлами: чтение байтов и время последней записи.
-use super::belonging::{belonging_of, numbers_of};
+use super::belonging::{belonging_of, matte_of, numbers_of};
 use super::compounds::compound_of;
 use super::drawings::{drawing_of, origin_of};
 use super::effects::{Shelf, copies_of, effect_kind_of, effects_of};
@@ -515,6 +515,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         masks: masks_of(&file.masks, MaskOwner::Clip)?,
         follow: file.follow.as_ref().map(follow_of).transpose()?,
         belonging: file.belongs_to.as_ref().map(belonging_of).transpose()?,
+        matte: file.matte.as_ref().map(matte_of),
         repaint: Repaint::restored(
             knob_values_of(&file.repaint.values)?,
             knob_animation_of(&file.repaint.animation)?,

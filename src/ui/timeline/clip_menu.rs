@@ -51,7 +51,14 @@ pub(super) fn show(
     } else {
         &[("Group", Do::GroupSelection)]
     };
-    let groups: [&[(&str, EditorActionRequest)]; 7] = [
+    let mask: &[(&str, EditorActionRequest)] = if !ctx.document.cut_by(clip.id()).is_empty() {
+        &[("Stop masking the clip below", Do::ToggleMaskBelow)]
+    } else if ctx.document.clip_under(clip.id()).is_some() {
+        &[("Mask the clip below", Do::ToggleMaskBelow)]
+    } else {
+        &[]
+    };
+    let groups: [&[(&str, EditorActionRequest)]; 8] = [
         &[
             ("Split at playhead", Do::SplitAtPlayhead),
             (
@@ -74,6 +81,7 @@ pub(super) fn show(
         ],
         &[(presence, Do::ToggleClipsEnabled), link],
         family,
+        mask,
         compound,
         &[
             ("Delete", Do::DeleteSelection),
@@ -81,7 +89,8 @@ pub(super) fn show(
         ],
     ];
     response.context_menu(|menu| {
-        for (index, group) in groups.into_iter().enumerate() {
+        let groups = groups.into_iter().filter(|group| !group.is_empty());
+        for (index, group) in groups.enumerate() {
             if index > 0 {
                 menu.separator();
             }

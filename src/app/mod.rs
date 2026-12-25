@@ -2001,6 +2001,8 @@ mod group_tests;
 #[cfg(test)]
 mod lut_tests;
 #[cfg(test)]
+mod matte_tests;
+#[cfg(test)]
 mod own_lut_tests;
 #[cfg(test)]
 mod source_color_tests;

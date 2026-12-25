@@ -33,6 +33,7 @@ use crate::model::belonging::Belonging;
 use crate::model::ids::{
     ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
 };
+use crate::model::matte::Matte;
 use crate::model::repaint::Repaint;
 // Импортируем маркер линейки: это содержимое проекта, а не состояние интерфейса.
 use crate::model::marker::Marker;
@@ -71,6 +72,7 @@ mod fine_trim;
 mod first_clip;
 mod keyframes;
 pub(in crate::model) mod leads;
+mod mattes;
 mod media_insert;
 mod motion;
 mod operations;
@@ -615,6 +617,8 @@ pub struct Clip {
     follow: Option<Follow>,
     /// Клип, вместе с которым этот едет, растёт и поворачивается.
     belonging: Option<Belonging>,
+    /// Чьей картинкой клип вырезан.
+    matte: Option<Matte>,
     /// Новые цвета графики. Пусто у всех, кроме составных клипов.
     repaint: Repaint,
     /// Как убирать тряску камеры. `None` — картинка остаётся как снята.
@@ -669,6 +673,7 @@ impl Clip {
             masks: MaskStack::default(),
             follow: None,
             belonging: None,
+            matte: None,
             repaint: Repaint::default(),
             steadiness: None,
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
@@ -903,6 +908,8 @@ pub enum ClipOpError {
     ShapeUnrelated,
     /// Клип не может принадлежать этому: у того нет места в кадре либо он сам принадлежит этому клипу.
     ParentRejected,
+    /// Этой картинкой клип не вырезать: у неё нет своей картинки или вышел бы круг.
+    MatteRejected,
     /// Среди выбранного нет ничего, что видно в кадре.
     NothingToGroup,
     /// Действие относится к группе, а выбран другой клип.

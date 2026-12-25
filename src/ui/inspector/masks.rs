@@ -5,6 +5,7 @@ use super::creative::small_button;
 use super::follow::FollowSubject;
 use super::keys::keyframe_controls;
 use super::lead;
+use super::matte;
 use super::network::{NetworkAnswer, network_rows};
 use super::object_fixes::{fix_rows, title_row};
 use super::object_mask::{object_rows, progress_note};
@@ -104,8 +105,12 @@ pub(super) fn show_clip_masks(
         label: "Add mask",
     };
     if let Some(button) = section_header_with(ui, config, "Masks", Some(button), availability) {
-        add_mask_menu(&button, config, clip, MaskOwner::Clip, panel, edits);
+        Popup::menu(&button).show(|menu| {
+            shape_rows(menu, config, clip, MaskOwner::Clip, panel, edits);
+            matte::menu_item(menu, config, selection, clip, edits);
+        });
     }
+    matte::show(ui, config, selection, clip, availability, edits);
     show_masks(
         ui,
         config,
@@ -150,34 +155,43 @@ pub(super) fn add_mask_menu(
     panel: MaskPanel<'_>,
     edits: &mut Edits,
 ) {
-    Popup::menu(button).show(|menu| {
-        menu.set_min_width(MENU_WIDTH);
-        menu.spacing_mut().item_spacing.y = 2.0;
-        // Вырезать можно только из файла: у титра, слоя и составного клипа своей съёмки нет.
-        let has_footage = clip.media_source().is_some();
-        let fits =
-            |shape: &MaskShape| shape.fits(owner) && (*shape != MaskShape::Object || has_footage);
-        for shape in MaskShape::ALL.into_iter().filter(fits) {
-            if !menu_row(menu, shape.label(), config).clicked() {
-                continue;
-            }
-            let own = clip.id();
-            if shape == MaskShape::Contour {
-                edits.mask = Some(MaskRequest::Draw { clip: own, owner });
-                continue;
-            }
-            if shape == MaskShape::Object {
-                edits.mask = Some(MaskRequest::ShowObject { clip: own, owner });
-                continue;
-            }
-            let frame = (panel.frame.width() as f32, panel.frame.height() as f32);
-            let mut template = MaskTemplate::centered(shape, frame);
-            if let Some(stack) = clip.masks_of(owner) {
-                template = template.joining(stack);
-            }
-            push(edits, clip.id(), MaskEdit::Add { owner, template });
+    Popup::menu(button).show(|menu| shape_rows(menu, config, clip, owner, panel, edits));
+}
+
+fn shape_rows(
+    menu: &mut Ui,
+    config: &AppConfig,
+    clip: &Clip,
+    owner: MaskOwner,
+    panel: MaskPanel<'_>,
+    edits: &mut Edits,
+) {
+    menu.set_min_width(MENU_WIDTH);
+    menu.spacing_mut().item_spacing.y = 2.0;
+    // Вырезать можно только из файла: у титра, слоя и составного клипа своей съёмки нет.
+    let has_footage = clip.media_source().is_some();
+    let fits =
+        |shape: &MaskShape| shape.fits(owner) && (*shape != MaskShape::Object || has_footage);
+    for shape in MaskShape::ALL.into_iter().filter(fits) {
+        if !menu_row(menu, shape.label(), config).clicked() {
+            continue;
         }
-    });
+        let own = clip.id();
+        if shape == MaskShape::Contour {
+            edits.mask = Some(MaskRequest::Draw { clip: own, owner });
+            continue;
+        }
+        if shape == MaskShape::Object {
+            edits.mask = Some(MaskRequest::ShowObject { clip: own, owner });
+            continue;
+        }
+        let frame = (panel.frame.width() as f32, panel.frame.height() as f32);
+        let mut template = MaskTemplate::centered(shape, frame);
+        if let Some(stack) = clip.masks_of(owner) {
+            template = template.joining(stack);
+        }
+        push(edits, clip.id(), MaskEdit::Add { owner, template });
+    }
 }
 
 fn show_masks(
@@ -401,7 +415,7 @@ fn mask_follow(
     }
 }
 
-fn switch_row(
+pub(super) fn switch_row(
     ui: &mut Ui,
     config: &AppConfig,
     label: &str,

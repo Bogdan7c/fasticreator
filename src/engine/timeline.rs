@@ -1,4 +1,6 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
+mod picture;
+
 use super::parts::parts_of;
 use super::plan::{
     MontagePlan, PlaybackPlan, PlaybackTrack,
@@ -6,13 +8,8 @@ use super::plan::{
 };
 use super::shelves::Shelves;
 use super::{
-    automation::SoundAutomation,
-    cutouts::Footage,
-    effect_permits::EffectPermits,
-    effects,
-    frame_look::FrameLook,
-    masks::{self, Moment},
-    motion, titles,
+    automation::SoundAutomation, cutouts::Footage, effect_permits::EffectPermits, effects,
+    frame_look::FrameLook, masks::Moment, motion,
 };
 use crate::model::detail::{DetailQuality, DetailSize};
 use crate::model::source_color::SourceColor;
@@ -26,13 +23,13 @@ use crate::model::{
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
 use media_engine::timeline::AudioEffect;
-use media_engine::timeline::{Veil, VeilFrame};
 use media_engine::{
     denoise::NoiseCleaning,
     detail::{self, DetailLook, Detailing},
     time::{FrameRate, MediaRange, MediaTime},
     timeline::*,
 };
+use picture::MontagePicture;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -171,6 +168,7 @@ fn montage_timeline(
     let rate = settings.frame_rate().ratio();
     let transitions = Transitions::new(montage);
     let seams = Seams::of(montage);
+    let picture = MontagePicture::new(montage, materials, &transitions);
     Timeline {
         canvas: PixelSize {
             width: settings.frame_size().width(),
@@ -185,15 +183,7 @@ fn montage_timeline(
             channels: sound_channels(plan),
         },
         duration: to_media_time(montage.duration()),
-        // В документе верхняя дорожка первая, движок рисует снизу вверх.
-        visual_tracks: montage
-            .visual()
-            .tracks()
-            .iter()
-            .rev()
-            .filter(|track| track.contributes_to_output())
-            .map(|track| visual_track(track, materials, &transitions))
-            .collect(),
+        visual_tracks: picture.tracks(),
         audio_tracks: audio_tracks(montage, materials.automation).collect(),
         master: MasterOutput::default(),
         // Клипы молчащей дорожки остаются: выключить звук посреди волны без щелчка движок может,
@@ -544,103 +534,6 @@ impl<'plan> Transitions<'plan> {
     }
 }
 
-fn visual_track(
-    track: &PlaybackTrack,
-    materials: &Materials<'_>,
-    transitions: &Transitions<'_>,
-) -> VisualTrack {
-    VisualTrack {
-        clips: track
-            .clips()
-            .iter()
-            .filter(|clip| clip.enabled())
-            .filter_map(|clip| visual_clip(clip, materials))
-            .collect(),
-        transitions: transitions
-            .all
-            .iter()
-            .filter_map(|transition| {
-                // Без одной из сторон соединять нечего: остаётся обычная склейка.
-                let shown = |id| {
-                    track
-                        .clips()
-                        .iter()
-                        .find(|clip| clip.id() == id && clip.enabled())
-                };
-                // На свободном краю клипа переход — движение самого клипа: его ставит `motion`.
-                let creative::Joint::Cut { outgoing, incoming } = transition.joint() else {
-                    return None;
-                };
-                let half = MediaTime::from_ticks(transition.duration().ticks() / 2);
-                shown(incoming)?;
-                let cut = to_media_time(shown(outgoing)?.timeline().end());
-                let sides = Sides::Both {
-                    outgoing: outgoing.value(),
-                    incoming: incoming.value(),
-                };
-                let range = [cut.saturating_sub(half), cut.saturating_add(half)];
-                // Отсутствующий или ещё не проверенный переход хранится в проекте, но здесь его
-                // нет: видны сами клипы.
-                let (settings, cost) = effects::transition(transition.kind(), materials.permits)?;
-                Some(Transition {
-                    sides,
-                    range: MediaRange::new(range[0], range[1]),
-                    settings,
-                    cost,
-                })
-            })
-            .chain(motion::edge_transitions(track, materials.permits))
-            .collect(),
-    }
-}
-
-fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualClip> {
-    let content = match clip.content() {
-        ClipContent::Text { text } => {
-            VisualContent::Text(Box::new(titles::text_content(text, clip)))
-        }
-        ClipContent::Shape(shape) => {
-            VisualContent::Shape(super::shapes::shape_content(shape, clip))
-        }
-        ClipContent::Adjustment => VisualContent::Adjustment,
-        // Снимок монтажа групп не берёт: рисовать у них нечего.
-        ClipContent::Group { .. } => return None,
-        ClipContent::Media(_) | ClipContent::Compound(_) => {
-            // Звуковой поток на видимой дорожке картинки не даёт.
-            if clip.selected_stream().of_material() != Some(MediaKind::Video) {
-                return None;
-            }
-            materials
-                .segment(clip)
-                .map_or(VisualContent::Missing, VisualContent::Media)
-        }
-    };
-    let footage = materials.footage(clip);
-    Some(VisualClip {
-        id: clip.id().value(),
-        range: to_media_range(clip.timeline()),
-        content,
-        style: Arc::new(ClipLook(clip.clone())),
-        effects: motion::with_blur(
-            materials
-                .look
-                .effects(clip, footage.clone(), materials.permits),
-            clip,
-            materials.permits,
-        ),
-        masks: masks::clip_masks(clip, footage),
-        veil: veil_of(clip, materials),
-        steady: clip
-            .steady_order()
-            .and_then(|order| materials.shelves.steadied.get(&order).cloned()),
-        blend: masks::blend_mode(clip.style().blend),
-        shutter: clip.shutter().map(|shutter| LayerShutter {
-            share: shutter.angle.share(),
-            most_samples: u32::from(shutter.samples.count()),
-        }),
-    })
-}
-
 impl Materials<'_> {
     /// Файл, из которого маски клипа вырезают предметы. `None` — у титра, слоя и составного клипа его нет, а
     /// бывает, что он пропал.
@@ -656,24 +549,6 @@ impl Materials<'_> {
             shelf: self.shelves.cutouts.clone(),
         })
     }
-}
-
-/// Что проходит перед поверхностью, на которой клип лежит. Файл с ней мог пропасть: тогда закрывать
-/// клипу нечем.
-fn veil_of(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<Arc<Veil>> {
-    let watched = clip.surface_to_watch()?;
-    let file = materials.files.get(&watched.source)?;
-    let frames = watched.frames.iter().map(|frame| VeilFrame {
-        from: to_media_time(frame.from),
-        surface: frame.corners.into(),
-        is_sure: frame.is_sure,
-    });
-    Some(Arc::new(Veil {
-        source: file.path.clone(),
-        profile: file.color.profile(),
-        frames: frames.collect(),
-        shelf: materials.shelves.veils.clone(),
-    }))
 }
 
 /// Звуковой клип. Переход на звуковой дорожке — это наложение: оба клипа заходят

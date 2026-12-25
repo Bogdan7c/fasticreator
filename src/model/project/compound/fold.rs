@@ -34,7 +34,8 @@ impl Project {
         clips: &[ClipId],
         links: LinkPolicy,
     ) -> Result<FoldedClips, ClipOpError> {
-        let chosen = self.with_partners(clips, links);
+        // Маска уходит внутрь вместе с тем, что она вырезает: снаружи её было бы не достать.
+        let chosen = self.with_partners(&self.with_mattes(clips), links);
         for clip in &chosen {
             self.editable_track_of(*clip)?;
         }
@@ -96,6 +97,7 @@ impl Project {
         if folded.len() > 1 {
             self.link_clips(&folded)?;
         }
+        self.replace_mattes(&chosen, &folded);
         self.hand_over_transitions(transitions, &chosen, &folded);
         Ok(FoldedClips {
             compound,

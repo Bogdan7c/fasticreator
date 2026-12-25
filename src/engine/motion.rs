@@ -109,8 +109,12 @@ impl Blurred {
 }
 
 /// Переходы из каталога, которые стоят на свободных краях клипов дорожки.
-pub(super) fn edge_transitions(track: &PlaybackTrack, permits: &EffectPermits) -> Vec<Transition> {
-    let shown = track.clips().iter().filter(|clip| clip.enabled());
+pub(super) fn edge_transitions(
+    track: &PlaybackTrack,
+    is_shown: &dyn Fn(&&PlaybackClip) -> bool,
+    permits: &EffectPermits,
+) -> Vec<Transition> {
+    let shown = track.clips().iter().filter(|clip| is_shown(clip));
     let edges = shown.flat_map(|clip| Edge::BOTH.map(|edge| (clip, edge)));
     let found = edges.filter_map(|(clip, edge)| {
         let timeline = clip.timeline();

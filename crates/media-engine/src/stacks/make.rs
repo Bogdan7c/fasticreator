@@ -162,7 +162,8 @@ fn spots<'moments>(
     timeline: &Timeline,
     moments: &'moments [MediaTime],
 ) -> Vec<&'moments [MediaTime]> {
-    let clips = || timeline.visual_tracks.iter().flat_map(|track| &track.clips);
+    let tracks = timeline.drawn_tracks();
+    let clips = || tracks.iter().flat_map(|track| &track.clips);
     let shown = |at: MediaTime| clips().filter(move |clip| clip.range.contains(at));
     let is_same = |a: &MediaTime, b: &MediaTime| {
         shown(*a)

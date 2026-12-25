@@ -12,6 +12,7 @@ mod layers;
 mod letters;
 mod lut;
 mod mask;
+mod matte;
 mod object_film;
 mod object_mask;
 mod opener;
@@ -57,6 +58,8 @@ mod look_tests;
 #[cfg(test)]
 mod lut_tests;
 #[cfg(test)]
+mod matte_tests;
+#[cfg(test)]
 mod nested_tests;
 #[cfg(test)]
 mod parts_tests;
@@ -83,7 +86,7 @@ use crate::{
     time::{MediaRange, MediaTime},
     timeline::{
         BlendMode, Material, MediaSegment, PartsLook, PixelSize, ShapeContent, ShapeLook, Timeline,
-        VisualClip, VisualContent, VisualStyle,
+        VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
 };
 use colour::Picture;
@@ -265,6 +268,8 @@ struct Assembly<'timeline> {
     graph: Graph,
     issues: Vec<LayerIssue>,
     software_decoded: Vec<u64>,
+    /// Картинки-маски, уже нарисованные в этом кадре.
+    mattes: matte::DrawnMattes,
 }
 
 impl Assembly<'_> {
@@ -426,8 +431,10 @@ impl FrameRenderer {
         inside: &[u64],
         backward: bool,
     ) {
-        let tracks = timeline.visual_tracks.iter().skip(lowest);
+        // Готовая склейка нижних дорожек уже вырезана: её масок тоже не открывают.
+        let tracks = timeline.drawn_tracks_from(lowest);
         for clip in tracks
+            .into_iter()
             .flat_map(|track| &track.clips)
             .filter(|clip| clip.range.contains(at))
         {
@@ -518,6 +525,7 @@ impl FrameRenderer {
             graph: Graph::default(),
             issues: Vec::new(),
             software_decoded: Vec::new(),
+            mattes: matte::DrawnMattes::default(),
         }
     }
 
@@ -535,22 +543,30 @@ impl FrameRenderer {
         mut canvas: Image,
         lowest: usize,
     ) -> Result<Image> {
-        let (timeline, at) = (assembly.scene.timeline, assembly.scene.at);
+        let timeline = assembly.scene.timeline;
         for track in timeline.visual_tracks.iter().skip(lowest) {
-            match active_transition(track, at) {
-                Some((transition, sides)) => {
-                    canvas = self.draw_transition(assembly, canvas, transition, sides)?;
-                }
-                None => {
-                    for clip in track.clips.iter().filter(|clip| clip.range.contains(at)) {
-                        if matches!(clip.content, VisualContent::Adjustment) {
-                            canvas = self.adjust(assembly, canvas, clip)?;
-                        } else {
-                            let blending = Blending::One(clip.blend);
-                            canvas = self.draw_clip(assembly, canvas, clip, blending);
-                        }
-                    }
-                }
+            canvas = self.draw_track(assembly, canvas, track)?;
+        }
+        Ok(canvas)
+    }
+
+    /// Кладёт на `canvas` то, что дорожка показывает сейчас.
+    fn draw_track<'timeline>(
+        &mut self,
+        assembly: &mut Assembly<'timeline>,
+        mut canvas: Image,
+        track: &'timeline VisualTrack,
+    ) -> Result<Image> {
+        let at = assembly.scene.at;
+        if let Some((transition, sides)) = active_transition(track, at) {
+            return self.draw_transition(assembly, canvas, transition, sides);
+        }
+        for clip in track.clips.iter().filter(|clip| clip.range.contains(at)) {
+            if matches!(clip.content, VisualContent::Adjustment) {
+                canvas = self.adjust(assembly, canvas, clip)?;
+            } else {
+                let blending = Blending::One(clip.blend);
+                canvas = self.draw_clip(assembly, canvas, clip, blending);
             }
         }
         Ok(canvas)
@@ -743,7 +759,8 @@ impl FrameRenderer {
         let picture = self.finish_chain(assembly, clip, chain)?;
         if let Some(exposure) = exposure {
             let masks = self.swept_masks(assembly, clip, &style, &ground, &placement)?;
-            let [own_mask, mut canvas_mask] = masks;
+            let [own_mask, canvas_mask] = masks;
+            let mut canvas_mask = self.matted(assembly, clip, canvas_mask)?;
             if let Some((veil, sight)) = watched.filter(|(_, sight)| sight.hides) {
                 canvas_mask = self.veils.covered(
                     &mut self.passes,
@@ -782,6 +799,8 @@ impl FrameRenderer {
             mask = None;
             layer = Layer::whole(settled, output);
         }
+        mask = self.matted(assembly, clip, mask)?;
+        layer.mask = mask;
         if let Some((veil, sight)) = watched.filter(|(_, sight)| sight.hides) {
             layer.mask = self.veils.covered(
                 &mut self.passes,
@@ -853,11 +872,11 @@ impl FrameRenderer {
 
     /// Применяет корректирующий слой к холсту и отдаёт новый холст. Непрозрачность слоя —
     /// сила эффекта: на половине видна середина между прежней картинкой и обработанной.
-    fn adjust(
+    fn adjust<'timeline>(
         &mut self,
-        assembly: &mut Assembly<'_>,
+        assembly: &mut Assembly<'timeline>,
         canvas: Image,
-        clip: &VisualClip,
+        clip: &'timeline VisualClip,
     ) -> Result<Image> {
         let style = clip.style.visual_at(assembly.scene.at);
         if style.opacity <= 0.0 {
@@ -879,6 +898,7 @@ impl FrameRenderer {
         // Без эффектов слою нечего показать, но режим смешает картинку с ней самой.
         if !(plain && chain.is_still(below)) {
             let mask = self.clip_mask(assembly, clip, &ground.space, &ground.objects)?;
+            let mask = self.matted(assembly, clip, mask)?;
             if !plain || mask.is_some() || style.opacity < 1.0 {
                 let step = effects::strength(below, mask, style.opacity, clip.blend);
                 chain.push(&mut self.passes, &mut assembly.graph, step)?;

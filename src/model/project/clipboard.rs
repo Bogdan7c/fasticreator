@@ -282,6 +282,7 @@ impl Project {
         for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
             if pasted.contains(&clip.id) {
                 clip.move_parents(copy_of);
+                clip.move_matte(copy_of);
             }
         }
         Ok(pasted)

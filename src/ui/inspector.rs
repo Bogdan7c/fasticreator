@@ -25,6 +25,7 @@ mod lead;
 mod live_preview;
 mod lut;
 mod masks;
+mod matte;
 mod motion_blur;
 mod network;
 mod object_fixes;

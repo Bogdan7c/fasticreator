@@ -131,6 +131,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
         ClipOpError::ShapeExpected => "Only a shape has these settings.",
+        ClipOpError::MatteRejected => "That clip cannot be the mask here.",
         ClipOpError::ParentRejected => "This clip cannot belong to that one.",
         ClipOpError::NothingToGroup => "Select clips that are seen in the frame to group them.",
         ClipOpError::GroupExpected => "Only a group can be ungrouped.",
@@ -264,6 +265,8 @@ pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
     Some(text.into())
 }
 
+/// Под клипом нет картинки, которую он мог бы вырезать.
+pub const NOTHING_TO_MASK: &str = "There is no clip below to mask.";
 // Кнопка очистки строки поиска.
 pub const CLEAR_SEARCH_LABEL: &str = "Clear search";
 // Подпись кнопки ввоза файлов.

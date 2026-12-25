@@ -37,6 +37,7 @@ pub mod keyframe;
 pub mod knobs;
 // Маски клипов и эффектов.
 pub mod mask;
+pub mod matte;
 // Кто ведёт ручку: другая ручка или звук.
 pub mod lead;
 

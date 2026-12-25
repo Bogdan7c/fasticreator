@@ -279,7 +279,7 @@ impl Timeline {
     }
 
     fn collect_cutouts(&self, seen: &mut HashSet<u64>, needs: &mut Vec<CutoutNeed>) {
-        for track in &self.visual_tracks {
+        for track in self.drawn_tracks() {
             for clip in &track.clips {
                 // Один составной клип бывает показан много раз.
                 if !seen.insert(clip.id) {

@@ -100,7 +100,11 @@ impl Timeline {
     }
 
     fn collect_footage(&self, outer: Option<MediaRange>, used: &mut Vec<UsedFootage>) {
-        for clip in self.visual_tracks.iter().flat_map(|track| &track.clips) {
+        for clip in self
+            .drawn_tracks()
+            .into_iter()
+            .flat_map(|track| &track.clips)
+        {
             let VisualContent::Media(segment) = &clip.content else {
                 continue;
             };

@@ -88,6 +88,8 @@ pub enum EditorActionRequest {
     /// Собрать выделенные клипы в группу: каждый остаётся на своей дорожке.
     GroupSelection,
     UngroupSelection,
+    /// Вырезать картинкой выделенного клипа тот, что под ним, или перестать.
+    ToggleMaskBelow,
     /// Дать выделенному составному клипу собственное содержимое.
     MakeCompoundIndependent,
     OpenCompound,

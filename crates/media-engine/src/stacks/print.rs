@@ -114,6 +114,7 @@ impl Printer {
             effects,
             masks,
             veil,
+            matte,
             steady,
             blend,
             shutter,
@@ -172,6 +173,13 @@ impl Printer {
         masks_print(mark, masks, at);
         if let VisualContent::Media(segment) = content {
             self.cutouts(mark, clip, segment, at);
+        }
+        if let Some(matte) = matte {
+            note(mark, &("matte", matte.reading, matte.is_inverted));
+            for track in &matte.tracks {
+                self.track(mark, track, at, 0);
+            }
+            mark.add(b"matte end");
         }
         if let Some((veil, sight)) = veil.as_ref().zip(style.veil)
             && (sight.hides || sight.settles)

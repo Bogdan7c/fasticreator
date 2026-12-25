@@ -37,7 +37,7 @@ impl Timeline {
         seen: &mut HashSet<u64>,
         needs: &mut Vec<CopyNeed<L>>,
     ) {
-        for track in &self.visual_tracks {
+        for track in self.drawn_tracks() {
             for clip in &track.clips {
                 let VisualContent::Media(segment) = &clip.content else {
                     continue;

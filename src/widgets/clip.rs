@@ -210,6 +210,8 @@ pub struct ClipChipParams<'a> {
     pub track: TrackPresence,
     /// Сколько клипов внутри группы. `None` — клип не группа.
     pub inside: Option<usize>,
+    /// Клип нужен только своей формой: на экране его самого нет.
+    pub is_only_mask: bool,
 }
 
 /// Видно ли и слышно ли то, что лежит на дорожке.
@@ -245,6 +247,10 @@ pub fn clip_chip(
     let body = clip_body(rect);
     paint_body(painter, body);
     paint_edges(painter, body, params.clip, &params.config.theme);
+    // Маску на экране не видно, но она работает: её имя остаётся ярким.
+    if params.is_only_mask {
+        painter.rect_filled(rect, CARD_RADIUS, params.config.theme.clip_veil);
+    }
     paint_title(painter, rect, params);
     if !params.clip.enabled() || params.track == TrackPresence::Silenced {
         painter.rect_filled(rect, CARD_RADIUS, params.config.theme.clip_veil);
@@ -302,6 +308,9 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
         paint_arrow(&painter, arrow, params.clip.is_folded(), theme.clip_label);
         left = arrow.right() + TITLE_INSET / 2.0;
         title = format!("{title} · {inside} inside");
+    }
+    if params.is_only_mask {
+        title = format!("{title} · mask");
     }
     let mut name =
         LayoutJob::simple_singleline(title, FontId::proportional(11.0), theme.clip_label);

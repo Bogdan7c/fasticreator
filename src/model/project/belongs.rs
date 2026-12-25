@@ -35,7 +35,9 @@ impl Clip {
 
     /// Зависит ли клип от других клипов своего монтажа.
     fn leans_on_others(&self) -> bool {
-        self.belonging.is_some() || self.shape().is_some_and(|shape| !shape.wraps().is_empty())
+        self.belonging.is_some()
+            || self.matte.is_some()
+            || self.shape().is_some_and(|shape| !shape.wraps().is_empty())
     }
 
     /// Есть ли у клипа место в кадре. Слой эффектов накрывает кадр целиком, а звук не виден.
@@ -394,6 +396,7 @@ impl Project {
 
     /// Забывает родителей, которых рядом больше нет, и разрывает круги: в файле бывает что угодно.
     pub(super) fn drop_lost_parents(&mut self) {
+        self.drop_lost_mattes();
         let known: Vec<ClipId> = self
             .tracks
             .iter()

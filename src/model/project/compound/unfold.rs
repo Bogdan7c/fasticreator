@@ -117,6 +117,17 @@ impl Project {
         let transitions = self.transitions.clone();
         self.delete_clip(half)?;
         let placed = self.seat_contents(contents, &outer, home)?;
+        self.replace_mattes(&[half], &placed);
+        for clip in &placed {
+            // У детали может быть своя маска, а двух сразу не бывает.
+            if let Some(matte) = &outer.matte
+                && self
+                    .clip(*clip)
+                    .is_some_and(|clip| clip.has_picture() && clip.matte().is_none())
+            {
+                self.set_clip_matte(*clip, Some(matte.clone()))?;
+            }
+        }
         self.hand_over_transitions(transitions, &[half], &placed);
         Ok(placed)
     }

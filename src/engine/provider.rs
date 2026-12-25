@@ -341,6 +341,7 @@ fn single_frame(id: u64, segment: MediaSegment, size: PixelSize) -> Timeline {
                 effects: Effects::default(),
                 masks: Effects::default(),
                 veil: None,
+                matte: None,
                 steady: None,
                 blend: BlendMode::Normal,
                 shutter: None,

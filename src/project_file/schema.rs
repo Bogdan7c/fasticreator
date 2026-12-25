@@ -4,7 +4,7 @@
 //! Имена полей и их смысл — это контракт файла: их читает версия 1.
 
 // Импортируем вывод и разбор: схему читает и пишет serde.
-use super::belonging::BelongingFile;
+use super::belonging::{BelongingFile, MatteFile};
 use super::detail::DetailCareFile;
 use super::drawings::{DrawingFileFile, OriginFile, PieceFile};
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, RepeatFile};
@@ -388,6 +388,9 @@ pub struct ClipFile {
     /// Клип, вместе с которым этот едет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub belongs_to: Option<BelongingFile>,
+    /// Клип, картинкой которого вырезан этот.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte: Option<MatteFile>,
     /// Новые цвета графики.
     #[serde(default, skip_serializing_if = "RepaintFile::is_empty")]
     pub repaint: RepaintFile,

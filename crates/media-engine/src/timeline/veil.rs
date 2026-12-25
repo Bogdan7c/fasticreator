@@ -74,7 +74,11 @@ impl Timeline {
     }
 
     fn collect_veils(&self, seen: &mut HashSet<u64>, needs: &mut Vec<VeilNeed>) {
-        for clip in self.visual_tracks.iter().flat_map(|track| &track.clips) {
+        for clip in self
+            .drawn_tracks()
+            .into_iter()
+            .flat_map(|track| &track.clips)
+        {
             // Один составной клип бывает показан много раз.
             if !seen.insert(clip.id) {
                 continue;

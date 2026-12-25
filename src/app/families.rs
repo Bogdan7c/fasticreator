@@ -6,6 +6,7 @@ use crate::{
     engine,
     model::{
         ids::ClipId,
+        matte::Matte,
         project::{Clip, ClipOpError},
     },
     ui::notices,
@@ -59,6 +60,29 @@ impl EditorApp {
                 .state
                 .notify(notices::clip_error_text(ClipOpError::GroupExpected)),
             false => self.apply_command(EditorCommand::Group(commands)),
+        }
+    }
+
+    /// Кладёт клип под выделенным в его форму, а если он уже там — показывает оба как обычно.
+    pub(super) fn toggle_mask_below(&mut self) {
+        let document = self.controller.document();
+        let source = document.sole_subject(self.state.selection().clips());
+        let commands = source.map(|source| {
+            let cut = document.cut_by(source.id());
+            let released = cut.iter().map(|clip| (clip.id(), None));
+            let below = document.clip_under(source.id()).filter(|_| cut.is_empty());
+            let matte = below.map(|clip| {
+                let matte = Matte::new(source.id(), source.usual_reading());
+                (clip.id(), Some(matte))
+            });
+            let edits = released.chain(matte);
+            edits
+                .map(|(clip, matte)| EditorCommand::Family(FamilyEdit::SetMatte { clip, matte }))
+                .collect::<Vec<_>>()
+        });
+        match commands.filter(|commands| !commands.is_empty()) {
+            Some(commands) => self.apply_command(EditorCommand::Group(commands)),
+            None => self.state.notify(notices::NOTHING_TO_MASK),
         }
     }
 }

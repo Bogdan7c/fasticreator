@@ -77,6 +77,8 @@ pub(super) enum Shader {
     Dissolve,
     /// Маска без того, что закрывает поверхность.
     Veil,
+    /// Маска, взятая из картинки другого клипа.
+    Matte,
     /// Кадр без тряски камеры.
     Steady,
     /// Свет кадра, уложенный в числа ролика краёв.
@@ -132,6 +134,7 @@ impl Shader {
             Self::CleanColor => ("clean_color.wgsl", include_str!("shaders/clean_color.wgsl")),
             Self::Dissolve => ("dissolve.wgsl", include_str!("shaders/dissolve.wgsl")),
             Self::Veil => ("veil.wgsl", include_str!("shaders/veil.wgsl")),
+            Self::Matte => ("matte.wgsl", include_str!("shaders/matte.wgsl")),
             Self::Steady => ("steady.wgsl", include_str!("shaders/steady.wgsl")),
             Self::RimCode | Self::RimAround => ("rim.wgsl", include_str!("shaders/rim.wgsl")),
             Self::Smear | Self::SoftenLayer | Self::Relight => {
@@ -172,6 +175,7 @@ impl Shader {
             Self::CleanColor => ("fullscreen", "clean_color"),
             Self::Dissolve => ("fullscreen", "dissolve"),
             Self::Veil => ("fullscreen", "veil"),
+            Self::Matte => ("fullscreen", "matte"),
             Self::Steady => ("fullscreen", "steady"),
             Self::RimCode => ("fullscreen", "rim_code"),
             Self::RimAround => ("fullscreen", "rim_around"),
@@ -241,6 +245,7 @@ impl Shader {
             | Self::Blend
             | Self::Dissolve
             | Self::Veil
+            | Self::Matte
             | Self::Steady
             | Self::RimCode
             | Self::RimAround

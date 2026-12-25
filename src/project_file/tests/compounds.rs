@@ -1,5 +1,6 @@
 //! Составные клипы в файле: полный круг, версия и отказ от невозможных ссылок.
 use crate::model::mask::MaskVector;
+use crate::model::matte::{Matte, MatteReading};
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::restore::RestoreError;
 use crate::model::project::{
@@ -229,4 +230,37 @@ fn a_drawing_survives_a_round_trip() {
         (known.path.as_str(), known.names.len()),
         ("/art/logo.svg", 2)
     );
+}
+
+/// Маска из другого клипа возвращается со всеми своими настройками, а потерянная в файле — забывается.
+#[test]
+fn a_clip_mask_comes_back() {
+    let mut project = Project::new(Default::default());
+    let length = Time::try_from_secs_f64(4.0).unwrap();
+    let range = TimeRange::new(Time::ZERO, length).unwrap();
+    let mut clip = |name| {
+        let track = project.add_track(TrackKind::Text, name);
+        let spec = ClipSpec::text(name, name, range);
+        project.add_clip(track, spec).unwrap()
+    };
+    let (source, cut) = (clip("Mask"), clip("Picture"));
+    let matte = Matte {
+        is_inverted: true,
+        shows_source: true,
+        ..Matte::new(source, MatteReading::Brightness)
+    };
+    project.set_clip_matte(cut, Some(matte)).unwrap();
+    let text = encode(&project).unwrap();
+    assert_eq!(decode(&text).unwrap(), project);
+    let mut file: Value = serde_json::from_slice(&text).unwrap();
+    let matte = file
+        .pointer_mut("/project/tracks")
+        .and_then(Value::as_array_mut);
+    let clips = matte.unwrap().iter_mut();
+    let mut clips = clips.flat_map(|track| track["clips"].as_array_mut().unwrap());
+    let cut = clips.find(|clip| clip.get("matte").is_some()).unwrap();
+    let pieces = cut["matte"]["pieces"].as_array_mut().unwrap();
+    pieces.push(json!(987_654));
+    let restored = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
+    assert_eq!(restored, project, "чужой номер забыт");
 }
