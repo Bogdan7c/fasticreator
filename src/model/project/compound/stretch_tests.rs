@@ -214,8 +214,8 @@ fn marks_placed_by_hand_win() {
         entrance: secs(2.0),
         exit: secs(2.0),
     };
-    let known = lower.project.compounds.list.iter_mut();
-    known.for_each(|known| known.set_ends(Some(ends)));
+    let placed = lower.project.set_graphic_ends(lower.compound, Some(ends));
+    assert_eq!(placed, Ok(EditOutcome::Changed));
     lower.trim(ClipEdge::End, 6.0);
     // Имя кончалось внутри ухода: оно и осталось за полсекунды до конца.
     assert_eq!(lower.seen(lower.name), (0.5, 5.5));

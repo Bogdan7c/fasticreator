@@ -231,7 +231,8 @@ pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
         // О рисунках рассказывает тот, кто их читал: он знает, что в них не попало.
         DocumentChange::DrawingAdded { .. }
         | DocumentChange::DrawingUpdated { .. }
-        | DocumentChange::DrawingFollowed => return None,
+        | DocumentChange::DrawingFollowed
+        | DocumentChange::GraphicEndsChanged => return None,
         // Удаление клипа меняет состав таймлайна.
         DocumentChange::ClipsDeleted { .. } => "Deleted.",
         // Без своего сообщения внизу осталось бы «Copied».

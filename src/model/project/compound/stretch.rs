@@ -9,7 +9,10 @@ use crate::model::{
     keyframe::{RepeatedKeys, Retime},
     media::MediaKind,
     motion::Edge,
-    project::{ClipEnds, ClipMotion, EndLengths, editing::TrimmedContent, ends::Stretch},
+    project::{
+        ClipEnds, ClipMotion, CompoundOpError, EditOutcome, EndLengths, editing::TrimmedContent,
+        ends::Stretch,
+    },
     settings::KeepEnds,
     time::{Time, TimeRange},
 };
@@ -22,10 +25,6 @@ impl Compound {
     pub const fn ends(&self) -> Option<EndLengths> {
         self.ends
     }
-
-    pub(in crate::model::project) const fn set_ends(&mut self, ends: Option<EndLengths>) {
-        self.ends = ends;
-    }
 }
 
 impl Clip {
@@ -36,6 +35,23 @@ impl Clip {
 }
 
 impl Project {
+    /// Ставит отметки рукой. `None` возвращает их под содержимое.
+    pub fn set_graphic_ends(
+        &mut self,
+        compound: CompoundId,
+        ends: Option<EndLengths>,
+    ) -> Result<EditOutcome, CompoundOpError> {
+        let mut known = self.compounds.list.iter_mut();
+        let entry = known
+            .find(|entry| entry.id == compound)
+            .ok_or(CompoundOpError::NotFound)?;
+        if entry.ends == ends {
+            return Ok(EditOutcome::Unchanged);
+        }
+        entry.ends = ends;
+        Ok(EditOutcome::Changed)
+    }
+
     /// Появление и уход графики. `None` — в ней нет покоя: движение идёт от начала до конца.
     pub fn graphic_ends(&self, compound: CompoundId) -> Option<EndLengths> {
         let known = self.compound(compound)?;

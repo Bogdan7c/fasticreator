@@ -24,6 +24,8 @@ mod transitions;
 // Клипы дорожки: отрисовка плашек, выбор, перемещение, обрезка и предпросмотр жеста.
 mod clips;
 mod compound_body;
+mod end_marks;
+mod graphic_ends;
 // Видимая часть дорожки: какие клипы попадают в кадр и где стоят их плашки.
 mod visible;
 // Машина жеста: что отправить документу и когда жест заканчивается.
@@ -225,12 +227,14 @@ pub fn show(
     if options.mixer_visible {
         panel.max.x -= mixer::width(document, whole.width());
     }
+    // Полоса появления и ухода продолжает строку пути: вместе они и занимают место над линейкой.
+    let ends_height = graphic_ends::height(document);
     let sections = PanelSections::split(
         panel,
         layout,
         PanelHeights {
             toolbar: config.layout.timeline_toolbar_height,
-            path: path_bar::height(state),
+            path: path_bar::height(state) + ends_height,
             keyframes: keyframes::area_height(state, config),
         },
     );
@@ -280,7 +284,10 @@ pub fn show(
         },
         config,
     ));
-    actions.extend(path_bar::show(ui, sections.path, state, document, config));
+    let (path_area, ends_area) = sections
+        .path
+        .split_top_bottom_at_y(sections.path.bottom() - ends_height);
+    actions.extend(path_bar::show(ui, path_area, state, document, config));
     // Колесо мыши над телом: горизонтальная прокрутка и зум вокруг курсора.
     handle_wheel(ui, state, frame, project, clips_width);
     // Автопрокрутка: у краёв вида таймлайн сам везёт окно за курсором.
@@ -297,6 +304,7 @@ pub fn show(
     state.timeline.remember_view_start(view);
     // Видимый диапазон нужен линейке и полосе прокрутки: он считается от готового окна.
     let visible = view.visible_range(clips_width);
+    graphic_ends::show(ui, ends_area, (frame, view), document, config, &mut actions);
     // Lanes занимают собственную полосу между toolbar и ruler: их ключи используют тот же
     // TimelineView, что clip boxes, marker и playhead, поэтому координаты не расходятся.
     actions.extend(keyframes::show(

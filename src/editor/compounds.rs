@@ -4,7 +4,9 @@ use super::{CommandError, DocumentChange, DocumentRevision, EditorController};
 use crate::model::drawing::Drawing;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::mask::MaskVector;
-use crate::model::project::{CompoundOpError, EditOutcome, LinkPolicy, Project, SequenceId};
+use crate::model::project::{
+    CompoundOpError, EditOutcome, EndLengths, LinkPolicy, Project, SequenceId,
+};
 use crate::model::time::Time;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +46,11 @@ pub enum CompoundEdit {
     FollowFile {
         compound: CompoundId,
         is_followed: bool,
+    },
+    /// Где у графики кончается появление и начинается уход. `None` — пусть подскажет содержимое.
+    SetEnds {
+        compound: CompoundId,
+        ends: Option<EndLengths>,
     },
     /// Убрать из проекта составной клип, который нигде не стоит.
     Remove {
@@ -118,6 +125,10 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             .follow_drawing_file(compound, is_followed)
             .map(|outcome| or_unchanged(outcome, DocumentChange::DrawingFollowed))
             .map_err(CommandError::Clip),
+        CompoundEdit::SetEnds { compound, ends } => document
+            .set_graphic_ends(compound, ends)
+            .map(|outcome| or_unchanged(outcome, DocumentChange::GraphicEndsChanged))
+            .map_err(CommandError::Compound),
         CompoundEdit::Remove { compound } => document
             .remove_compound(compound)
             .map(|()| DocumentChange::CompoundRemoved { compound })

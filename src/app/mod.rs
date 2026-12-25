@@ -1990,6 +1990,8 @@ mod compound_tests;
 #[cfg(test)]
 mod drawing_tests;
 #[cfg(test)]
+mod graphic_ends_tests;
+#[cfg(test)]
 mod group_tests;
 #[cfg(test)]
 mod lut_tests;

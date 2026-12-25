@@ -120,6 +120,8 @@ pub enum DocumentChange {
         update: DrawingUpdate,
     },
     DrawingFollowed,
+    /// Появление и уход графики поставили по-другому.
+    GraphicEndsChanged,
     ClipsSplit {
         rights: Vec<ClipId>,
     },
