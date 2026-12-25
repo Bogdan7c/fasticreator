@@ -275,3 +275,43 @@ fn growth_fits_into_a_short_graphic() {
     let entry = office.project.compound(office.chart).unwrap();
     assert_eq!(entry.ends().unwrap().entrance, length);
 }
+
+/// Полосы стали столбцами, линией и кольцом: надписи стоят по-новому, а шрифт, выбранный рукой, остался.
+#[test]
+fn another_kind_moves_the_words_and_keeps_their_font() {
+    let mut office = Office::new(ChartKind::Bars);
+    let name = office.part(PartRole::Name, 0).unwrap().id();
+    office.inside(|project| {
+        let size = TextEdit::Values(vec![(TextParameter::Size, 50.0)]);
+        project.edit_clip_text(name, size).unwrap();
+    });
+    let frame = office.project.settings().frame_size();
+    for (kind, alignment) in [
+        (ChartKind::Columns, TextAlignment::Center),
+        (ChartKind::Line, TextAlignment::Center),
+        (ChartKind::Donut, TextAlignment::Left),
+        (ChartKind::Bars, TextAlignment::Right),
+    ] {
+        let entry = office.project.compound(office.chart).unwrap();
+        let spec = entry.chart().unwrap().spec.clone().turned_into(kind, frame);
+        office.project.edit_chart(office.chart, spec).unwrap();
+        let title = office.part(PartRole::Name, 0).unwrap();
+        assert_eq!(title.id(), name, "{kind:?}");
+        let style = title.text_presentation().unwrap().style();
+        assert_eq!(style.format.alignment, alignment, "{kind:?}");
+        assert_eq!(style.format.size, 50.0, "{kind:?}");
+    }
+    // Цвета в списке кольца — его цвета, а не точки прежней линии.
+    let entry = office.project.compound(office.chart).unwrap();
+    let spec = entry.chart().unwrap().spec.clone();
+    let line = spec.clone().turned_into(ChartKind::Line, frame);
+    office.project.edit_chart(office.chart, line).unwrap();
+    let donut = spec.turned_into(ChartKind::Donut, frame);
+    office.project.edit_chart(office.chart, donut).unwrap();
+    let fill = |role, index| {
+        let shape = office.part(role, index).unwrap().shape().unwrap();
+        shape.constant(ShapeKnob::FillColor.id()).cloned()
+    };
+    assert_eq!(fill(PartRole::Dot, 1), fill(PartRole::Slice, 1));
+    assert_ne!(fill(PartRole::Dot, 1), fill(PartRole::Dot, 0));
+}

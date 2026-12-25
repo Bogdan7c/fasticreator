@@ -7,6 +7,8 @@ pub(crate) const CHART_HAS_SAMPLE: &str =
     "The chart shows a sample table. Open it in the inspector to type your own numbers.";
 pub(crate) const TABLE_IS_OPEN: &str =
     "The table is in the Media library. Click a cell to edit it.";
+pub(crate) const TABLE_FOLLOWS_FILE: &str =
+    "The table is in the Media library and follows its file. Turn that off to edit it here.";
 
 pub(crate) fn unreadable_table(path: &Path, problem: &str) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());

@@ -1144,6 +1144,6 @@ pub fn io_error_text(
 }
 
 // Empty-state copy не обещает отсутствующий внешний каталог или настоящий decoder.
-pub const LIBRARY_IMPORT_HINT: &str = "Choose videos, photos, and audio files";
+pub const LIBRARY_IMPORT_HINT: &str = "Choose videos, photos, audio, or tables";
 pub const LIBRARY_EMPTY_CAPABILITIES: &str = "Or drop them here from a file manager.";
 pub const TIMELINE_EMPTY_HINT: &str = "Drag material here and start to create";

@@ -8,11 +8,13 @@ use crate::{
         ids::{CompoundId, TableId},
         project::{ClipOpError, ClipSpec, Material, TableEdit},
         table::{Table, TableSpec},
-        time::{Time, TimeRange},
+        time::{TICKS_PER_SECOND, Time, TimeRange},
     },
+    state::player::TransportAction,
     ui::notices,
 };
 use sheets::Sheet;
+use std::path::Path;
 
 /// Имя таблицы, которую редактор заводит сам.
 const SAMPLE_NAME: &str = "Numbers";
@@ -36,6 +38,13 @@ fn sample() -> TableSpec {
     }
 }
 
+/// Вид диаграммы меняют, поэтому в имени только таблица, и без расширения файла.
+fn chart_name(table: &str) -> String {
+    let stem = Path::new(table).file_stem();
+    let stem = stem.map_or(table.into(), |stem| stem.to_string_lossy());
+    format!("{stem} chart")
+}
+
 impl EditorApp {
     /// Ставит диаграмму на таймлайн. Таблица, диаграмма и клип — один шаг отмены.
     pub(super) fn create_chart(&mut self, kind: ChartKind, at: Time) {
@@ -53,8 +62,28 @@ impl EditorApp {
                 None => self.controller.cancel_gesture(),
             };
         }
+        if done.is_some() {
+            self.play_growth();
+        }
         if done.is_some() && table.is_none() {
             self.state.notify(notices::CHART_HAS_SAMPLE);
+        }
+    }
+
+    /// Показывает, как появляется то, что только что поставили: в первом кадре его ещё не видно.
+    fn play_growth(&mut self) {
+        let document = self.controller.document();
+        let placed = document.sole_subject(self.state.selection().clips());
+        let Some(clip) = placed else {
+            return;
+        };
+        let entrance = document.kept_ends(clip).map(|ends| ends.entrance);
+        let shown = entrance.unwrap_or(self.state.count_length);
+        // Чуть дольше самого движения: видно, чем оно кончилось.
+        let shown = shown.ticks().saturating_add(TICKS_PER_SECOND / 2);
+        let end = Time::from_ticks(clip.start().ticks().saturating_add(shown));
+        if let Ok(range) = TimeRange::new(clip.start(), end.min(clip.end())) {
+            self.apply_transport_action(TransportAction::PlayRange(range));
         }
     }
 
@@ -111,7 +140,7 @@ impl EditorApp {
             ..ChartSpec::fitting(kind, frame, settings.ink()).reading(table)
         };
         let add = CompoundEdit::AddChart {
-            name: format!("{}: {}", kind.label(), table.name()),
+            name: chart_name(table.name()),
             spec: Box::new(spec),
             length: settings.length(),
         };
@@ -169,5 +198,6 @@ impl EditorApp {
         self.apply_actions(vec![EditorAction::Command(EditorCommand::ConnectClip {
             spec,
         })]);
+        self.play_growth();
     }
 }

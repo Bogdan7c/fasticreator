@@ -111,43 +111,55 @@ impl ChartPanel<'_> {
         let (config, availability) = (self.config, self.availability);
         section_header(ui, config, "Chart", None, availability);
         let kinds = ChartKind::ALL.map(|kind| (kind, kind.label()));
-        let kind = choice_row(
-            ui,
-            config,
-            availability,
-            "Kind",
-            &kinds,
-            Some(self.spec.kind),
-        );
-        if let Some(kind) = kind {
-            self.spec.kind = kind;
+        if let Some(kind) = self.choice(ui, "Kind", &kinds, self.spec.kind) {
+            let frame = self.document.settings().material_frame();
+            self.spec = self.spec.clone().turned_into(kind, frame);
         }
         self.table_rows(ui);
         self.notes(ui, chart);
         if self.spec.kind != ChartKind::Line {
             let orders = [
                 (ChartOrder::AsInTable, "As in table"),
-                (ChartOrder::LargestFirst, "Largest"),
-                (ChartOrder::SmallestFirst, "Smallest"),
+                (ChartOrder::LargestFirst, "Largest first"),
+                (ChartOrder::SmallestFirst, "Smallest first"),
             ];
-            let current = Some(self.spec.order);
-            if let Some(order) = choice_row(ui, config, availability, "Order", &orders, current) {
+            if let Some(order) = self.choice(ui, "Order", &orders, self.spec.order) {
                 self.spec.order = order;
             }
         }
         let labels = [
             (ChartLabels::Values, "Numbers"),
-            (ChartLabels::Shares, "Shares"),
+            (ChartLabels::Shares, "Shares, %"),
             (ChartLabels::Nothing, "None"),
         ];
-        let current = Some(self.spec.labels);
-        if let Some(labels) = choice_row(ui, config, availability, "Labels", &labels, current) {
+        if let Some(labels) = self.choice(ui, "Labels", &labels, self.spec.labels) {
             self.spec.labels = labels;
         }
         if self.spec.labels == ChartLabels::Values {
             self.format_row(ui);
             self.ends_row(ui);
         }
+    }
+
+    /// Выбор из списка слов. `None` — остались при своём.
+    fn choice<T: Copy + PartialEq>(
+        &self,
+        ui: &mut Ui,
+        label: &str,
+        choices: &[(T, &str)],
+        current: T,
+    ) -> Option<T> {
+        let shown = choices.iter().find(|(value, _)| *value == current);
+        let shown = shown.map_or("", |(_, name)| name);
+        let mut chosen = None;
+        combo_row(ui, self.config, label, shown, self.availability, |menu| {
+            for (value, name) in choices {
+                if menu_marked_row(menu, name, *value == current, self.config).clicked() {
+                    chosen = Some(*value).filter(|value| *value != current);
+                }
+            }
+        });
+        chosen
     }
 
     fn table_rows(&mut self, ui: &mut Ui) {

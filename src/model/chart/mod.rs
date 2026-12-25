@@ -145,6 +145,25 @@ impl ChartSpec {
         self
     }
 
+    /// Та же диаграмма другого вида. Размеры и порядок, которых не меняли, становятся такими, какие этому виду
+    /// идут; изменённые остаются.
+    pub fn turned_into(mut self, kind: ChartKind, frame: FrameSize) -> Self {
+        let was = Self::fitting(self.kind, frame, ChartInk::default());
+        let now = Self::fitting(kind, frame, ChartInk::default());
+        fn follow<T: PartialEq>(own: &mut T, was: &T, now: T) {
+            if own == was {
+                *own = now;
+            }
+        }
+        follow(&mut self.thickness, &was.thickness, now.thickness);
+        follow(&mut self.gap, &was.gap, now.gap);
+        follow(&mut self.order, &was.order, now.order);
+        follow(&mut self.labels, &was.labels, now.labels);
+        follow(&mut self.most, &was.most, now.most);
+        self.kind = kind;
+        self
+    }
+
     /// Те же настройки, где каждое число в своих пределах.
     pub fn within_limits(mut self) -> Self {
         let kept = |value: f32, limits: RangeInclusive<f32>| {
@@ -176,6 +195,12 @@ impl ChartSpec {
         let (across, down) = (frame.width() as f32, frame.height() as f32);
         let ratio = across.min(down) / USUAL_FRAME;
         let is_donut = kind == ChartKind::Donut;
+        // Под столбцом стоит его имя, поэтому он шире полосы.
+        let (thickness, gap) = if kind == ChartKind::Columns {
+            (150.0, 70.0)
+        } else {
+            (56.0, 26.0)
+        };
         Self {
             kind,
             table: None,
@@ -202,8 +227,8 @@ impl ChartSpec {
             },
             width: (1400.0 * ratio).min(across * 0.85).round(),
             height: (640.0 * ratio).min(down * 0.7).round(),
-            thickness: (56.0 * ratio).round(),
-            gap: (26.0 * ratio).round(),
+            thickness: (thickness * ratio).round(),
+            gap: (gap * ratio).round(),
             text_size: (36.0 * ratio).round(),
             from_zero: false,
             growth: Some(Growth {

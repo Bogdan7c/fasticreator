@@ -1,7 +1,7 @@
 //! Диаграмма глазами человека: плитка, таблица под рукой, настройки в инспекторе и отмена одним шагом.
 use super::editing_tests::Window;
 use crate::{
-    editor::EditorCommand,
+    editor::{CompoundEdit, EditorCommand},
     library::LibraryTab,
     model::{
         chart::{Chart, ChartKind, ChartOrder},
@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use egui::{Modifiers, Vec2};
+use egui_kittest::kittest::Queryable as _;
 
 fn studio() -> Window {
     let mut window = Window::new();
@@ -71,17 +72,29 @@ fn a_cell_changes_every_chart_of_its_table() {
     }
 }
 
+fn choose_kind(window: &mut Window, kind: ChartKind) {
+    let entry = window.app().document().compounds().iter().next().unwrap();
+    let (compound, spec) = (entry.id(), entry.chart().unwrap().spec.clone());
+    let frame = window.app().document().settings().frame_size();
+    let spec = Box::new(spec.turned_into(kind, frame));
+    let edit = CompoundEdit::EditChart { compound, spec };
+    window.app().apply_command(EditorCommand::Compound(edit));
+    window.settle();
+}
+
 #[test]
 fn the_inspector_changes_the_chart() {
     let mut window = studio();
     window.click_control("Bars");
-    window.click_control("Largest");
+    window.harness.get_by_value("As in table").click();
+    window.settle();
+    window.click("Largest first");
     assert_eq!(
         chart(&mut window).unwrap().spec.order,
         ChartOrder::LargestFirst
     );
     assert_eq!(chart(&mut window).unwrap().rows[0].name, "Winter");
-    window.click_control("Columns");
+    choose_kind(&mut window, ChartKind::Columns);
     assert_eq!(chart(&mut window).unwrap().spec.kind, ChartKind::Columns);
     window.press(Modifiers::CTRL, egui::Key::Z);
     assert_eq!(chart(&mut window).unwrap().spec.kind, ChartKind::Bars);

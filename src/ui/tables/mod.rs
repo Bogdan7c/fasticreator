@@ -147,6 +147,7 @@ fn file_words(
             }
         }
         None if file.is_followed => {
+            row.add_space(8.0);
             row.colored_label(
                 theme.text_secondary,
                 "Edit it where it was made, it updates here",

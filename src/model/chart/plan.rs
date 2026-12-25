@@ -63,6 +63,7 @@ pub enum PartContent {
     Path(Vec<MaskVector>),
     Words {
         text: String,
+        size: f32,
         /// Какой точкой текст стоит на своём месте.
         hold: PivotSpot,
         /// Шире строка не бывает: дальше буквы ужимаются.
@@ -103,7 +104,7 @@ const LABEL_GAP: f32 = 0.55;
 /// Дыра кольца у нового куска, проценты.
 pub(in crate::model) const HOLE: f32 = 58.0;
 /// Сколько места по высоте остаётся над верхней точкой линии и под нижней.
-const LINE_MARGIN: f64 = 0.08;
+const LINE_MARGIN: f32 = 0.08;
 
 /// `measure` — ширина надписи обычным шрифтом диаграммы.
 pub fn plan(
@@ -208,6 +209,7 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
     }
 
     fn words(
+        &self,
         slot: Slot,
         text: &str,
         place: MaskVector,
@@ -219,6 +221,7 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
             place,
             content: PartContent::Words {
                 text: text.to_owned(),
+                size: self.spec.text_size,
                 hold,
                 longest,
             },
@@ -273,10 +276,10 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
             });
             let name = MaskVector::new(left - below_zero - gap, middle);
             let slot = Slot::new(PartRole::Name, index);
-            parts.extend(Self::words(slot, &row.name, name, PivotSpot::RIGHT, names));
+            parts.extend(self.words(slot, &row.name, name, PivotSpot::RIGHT, names));
             let value = MaskVector::new(zero + way * (length + gap), middle);
             let slot = Slot::new(PartRole::Value, index);
-            let value = Self::words(slot, &self.labels[index], value, hold, values);
+            let value = self.words(slot, &self.labels[index], value, hold, values);
             parts.extend(value.map(|part| PlannedPart {
                 beside: Some((bar, side, gap)),
                 grows: self.turn(Grown::Count, index),
@@ -329,16 +332,10 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
             let under = self.spec.height / 2.0 - line / 2.0;
             let name = MaskVector::new(middle, under);
             let slot = Slot::new(PartRole::Name, index);
-            parts.extend(Self::words(
-                slot,
-                &row.name,
-                name,
-                PivotSpot::CENTER,
-                longest,
-            ));
+            parts.extend(self.words(slot, &row.name, name, PivotSpot::CENTER, longest));
             let value = MaskVector::new(middle, zero + way * (length + label / 2.0));
             let slot = Slot::new(PartRole::Value, index);
-            let value = Self::words(slot, &self.labels[index], value, PivotSpot::CENTER, longest);
+            let value = self.words(slot, &self.labels[index], value, PivotSpot::CENTER, longest);
             parts.extend(value.map(|part| PlannedPart {
                 beside: Some((column, side, gap / 2.0)),
                 grows: self.turn(Grown::Count, index),
@@ -375,7 +372,15 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
         let has_values = self.labels.iter().any(|label| !label.is_empty());
         let top = -self.spec.height / 2.0 + if has_values { line } else { 0.0 };
         let bottom = self.spec.height / 2.0 - line * 1.5;
-        let room = f64::from((bottom - top).max(1.0)) * (1.0 - LINE_MARGIN * 2.0);
+        let margin = (bottom - top).max(1.0) * LINE_MARGIN;
+        // Под нижней точкой стоит её число: ему нужна целая строка до черты.
+        let floor = bottom
+            - if has_values {
+                margin.max(line * 1.4)
+            } else {
+                margin
+            };
+        let room = f64::from((floor - top - margin).max(1.0));
         let step = self.spec.width / (self.rows.len().max(2) - 1) as f32;
         let points: Vec<MaskVector> = self
             .rows
@@ -383,10 +388,9 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
             .enumerate()
             .map(|(index, row)| {
                 let up = (row.value - least) / span * room;
-                let floor = f64::from(bottom) - f64::from(bottom - top) * LINE_MARGIN;
                 MaskVector::new(
                     -self.spec.width / 2.0 + step * index as f32,
-                    (floor - up) as f32,
+                    (f64::from(floor) - up) as f32,
                 )
             })
             .collect();
@@ -427,7 +431,7 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
             let slot = Slot::new(PartRole::Name, index);
             // Подписи, которым тесно, стоят через одну: крайняя правая есть всегда.
             if (last - index).is_multiple_of(every(names)) {
-                let name = Self::words(
+                let name = self.words(
                     slot,
                     &self.rows[index].name,
                     name,
@@ -437,11 +441,13 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
                 parts.extend(name);
             }
             if (last - index).is_multiple_of(every(values)) {
-                let place = MaskVector::new(point.x, point.y - line * 0.8);
+                // Во впадине число стоит под точкой: над ней его перечеркнула бы сама линия.
+                let way = if is_hollow(&points, index) { 1.0 } else { -1.0 };
+                let place = MaskVector::new(point.x, point.y + way * line * 0.8);
                 let slot = Slot::new(PartRole::Value, index);
                 let longest = step * every(values) as f32;
                 let label = &self.labels[index];
-                let value = Self::words(slot, label, place, PivotSpot::CENTER, longest);
+                let value = self.words(slot, label, place, PivotSpot::CENTER, longest);
                 parts.extend(value.map(|part| PlannedPart {
                     grows: appear,
                     ..part
@@ -512,10 +518,10 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
             let start = dots + dot / 2.0 + gap;
             let slot = Slot::new(PartRole::Name, index);
             let name = MaskVector::new(start, middle);
-            parts.extend(Self::words(slot, &row.name, name, PivotSpot::LEFT, names));
+            parts.extend(self.words(slot, &row.name, name, PivotSpot::LEFT, names));
             let slot = Slot::new(PartRole::Value, index);
             let value = MaskVector::new(start + names + gap * 2.0 + values, middle);
-            let value = Self::words(slot, &self.labels[index], value, PivotSpot::RIGHT, values);
+            let value = self.words(slot, &self.labels[index], value, PivotSpot::RIGHT, values);
             parts.extend(value.map(|part| PlannedPart {
                 grows: self.turn(Grown::Count, 0),
                 ..part
@@ -523,6 +529,13 @@ impl<M: Fn(&str) -> f32> Bench<'_, M> {
         }
         parts
     }
+}
+
+/// Идёт ли линия от этой точки вверх в обе стороны. У крайней сторона одна.
+fn is_hollow(points: &[MaskVector], index: usize) -> bool {
+    let before = index.checked_sub(1).and_then(|before| points.get(before));
+    let mut around = before.into_iter().chain(points.get(index + 1)).peekable();
+    around.peek().is_some() && around.all(|other| other.y < points[index].y)
 }
 
 /// Какую долю пути перо прошло к каждой точке.

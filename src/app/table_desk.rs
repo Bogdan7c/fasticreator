@@ -163,6 +163,7 @@ impl EditorApp {
 
     /// Заводит таблицу и открывает её.
     pub(super) fn add_table(&mut self, spec: TableSpec) -> Option<TableId> {
+        let is_followed = spec.file.as_ref().is_some_and(|file| file.is_followed);
         let command = EditorCommand::EditTable(TableEdit::Add(spec));
         match self.controller.apply(command) {
             Ok(outcome) => {
@@ -172,7 +173,11 @@ impl EditorApp {
                 };
                 self.state.library.select_card(CardKey::Table(table));
                 self.open_table(table);
-                self.state.notify(notices::TABLE_IS_OPEN);
+                self.state.notify(if is_followed {
+                    notices::TABLE_FOLLOWS_FILE
+                } else {
+                    notices::TABLE_IS_OPEN
+                });
                 Some(table)
             }
             Err(error) => {

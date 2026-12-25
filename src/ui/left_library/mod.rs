@@ -216,6 +216,8 @@ pub fn show(
                 // Pending/failed imports остаются карточками: нельзя скрыть retry/cancel за tile.
                 if state.library.tab == LibraryTab::Media
                     && document.media_sources().is_empty()
+                    && document.compounds().is_empty()
+                    && document.tables().iter().next().is_none()
                     && inputs.imports.jobs().is_empty()
                     && !state.library.is_narrowed()
                 {

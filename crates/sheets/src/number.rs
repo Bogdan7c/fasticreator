@@ -68,7 +68,37 @@ impl NumberReader {
         let value = value_of(&cell[run], self.mark)?;
         // В бухгалтерии отрицательное пишут в скобках.
         let is_negative = is_minus(before) || before.ends_with('(') && after.starts_with(')');
-        is_alone.then_some(if is_negative { -value } else { value })
+        // «US$» перед числом — это валюта, а «about» или «Room» — уже слова, и ячейка не число.
+        let is_plain = before.chars().filter(|sign| sign.is_alphabetic()).count() <= MOST_LETTERS;
+        let value = value * size_of(after);
+        (is_alone && is_plain).then_some(if is_negative { -value } else { value })
+    }
+}
+
+/// Больше букв перед числом у валюты не бывает: «USD».
+const MOST_LETTERS: usize = 3;
+
+/// Во сколько раз число больше написанного: «1.4M» — это 1 400 000, а не 1.4.
+fn size_of(after: &str) -> f64 {
+    // Одиночная буква через пробел — единица измерения: «300 K» это кельвины.
+    let word = |text: &str| -> String {
+        text.chars()
+            .take_while(|sign| sign.is_alphabetic())
+            .collect()
+    };
+    match word(after).as_str() {
+        "k" | "K" => return 1e3,
+        "M" => return 1e6,
+        "B" => return 1e9,
+        "T" => return 1e12,
+        _ => {}
+    }
+    match word(after.trim_start()).to_lowercase().as_str() {
+        "thousand" | "thousands" | "тыс" => 1e3,
+        "mln" | "mn" | "million" | "millions" | "млн" => 1e6,
+        "bn" | "bln" | "billion" | "billions" | "млрд" => 1e9,
+        "tn" | "trillion" | "trillions" | "трлн" => 1e12,
+        _ => 1.0,
     }
 }
 
@@ -203,10 +233,27 @@ mod tests {
             ("−7", -7.0),
             ("(300)", -300.0),
             ("  8 ", 8.0),
+            ("1.4M", 1_400_000.0),
+            ("$2.5B", 2_500_000_000.0),
+            ("12k", 12_000.0),
+            ("−1,5 млн", -1_500_000.0),
+            ("3 million people", 3_000_000.0),
+            ("5 km", 5.0),
+            ("180 m", 180.0),
+            ("300 K", 300.0),
+            ("USD 40", 40.0),
         ] {
             assert_eq!(reader.read(cell), Some(value), "{cell}");
         }
-        for cell in ["", "none", "12 March 2026", "2024-2026", "5 12"] {
+        for cell in [
+            "",
+            "none",
+            "12 March 2026",
+            "2024-2026",
+            "5 12",
+            "about 1.4M",
+            "Room 5",
+        ] {
             assert_eq!(reader.read(cell), None, "{cell}");
         }
     }

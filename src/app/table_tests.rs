@@ -191,3 +191,21 @@ fn a_removed_table_closes_its_panel() {
     assert_eq!(studio.tables().count(), 0);
     assert!(!studio.shows("Back to timeline"));
 }
+
+/// Кроме таблицы в проекте ничего нет: её карточка всё равно видна.
+#[test]
+fn a_lonely_table_is_seen_in_the_library() {
+    let mut studio = Studio::new();
+    let empty = crate::model::project::Project::new(Default::default());
+    studio.window.app().controller = crate::editor::EditorController::new(empty);
+    studio.write(CITIES);
+    studio.import();
+    let cards = studio
+        .window
+        .harness
+        .query_all_by_label_contains("cities.csv");
+    // Имя стоит и в заголовке открытой таблицы, и на карточке.
+    assert!(cards.count() >= 2);
+    let empty = crate::ui::notices::LIBRARY_EMPTY;
+    assert!(studio.window.harness.query_by_label(empty).is_none());
+}

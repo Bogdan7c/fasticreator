@@ -193,8 +193,14 @@ impl Project {
         // Свои края графики человек мог поставить сам.
         let keeps_ends = entry.ends != ends(&was);
         let span = TimeRange::new(Time::ZERO, length).map_err(|_| ClipOpError::CompoundNotFound)?;
+        // Точка линии и цвет в списке кольца — разные вещи, хотя обе круглые: прежние уходят.
+        let is_other_kind = chart.spec.kind != spec.kind;
+        let is_stale = |part: &PlannedPart| is_other_kind && part.slot.role == PartRole::Dot;
+        let (stale, was): (Vec<_>, Vec<_>) = was.into_iter().partition(is_stale);
         let done = self.in_sequence(SequenceId::Compound(id), |project| {
-            project.redraw_parts(&spec, chart.clips, &was, &now, span)
+            let clips = project.erase_parts(chart.clips, &stale, &[])?;
+            let clips = project.erase_parts(clips, &was, &now)?;
+            project.redraw_parts(&spec, clips, &was, &now, span)
         });
         let clips = done.map_err(|_| ClipOpError::CompoundNotFound)??;
         let knobs = chart_knobs(&clips);
@@ -215,13 +221,12 @@ impl Project {
         Ok(())
     }
 
-    fn redraw_parts(
+    /// Убирает детали плана `was`, которых нет в плане `now`.
+    fn erase_parts(
         &mut self,
-        spec: &ChartSpec,
         mut clips: BTreeMap<Slot, ClipId>,
         was: &[PlannedPart],
         now: &[PlannedPart],
-        span: TimeRange,
     ) -> Result<BTreeMap<Slot, ClipId>, ClipOpError> {
         // Деталь, которую человек убрал сам, не возвращается.
         clips.retain(|_, clip| self.clip(*clip).is_some());
@@ -235,12 +240,23 @@ impl Project {
                 self.remove_tracks(|known| Some(known.id()) == track);
             }
         }
+        Ok(clips)
+    }
+
+    fn redraw_parts(
+        &mut self,
+        spec: &ChartSpec,
+        mut clips: BTreeMap<Slot, ClipId>,
+        was: &[PlannedPart],
+        now: &[PlannedPart],
+        span: TimeRange,
+    ) -> Result<BTreeMap<Slot, ClipId>, ClipOpError> {
         let mut sorted: Vec<&PlannedPart> = now.iter().collect();
         sorted.sort_by_key(|part| part.slot);
         for part in sorted {
             let known = clips.get(&part.slot).copied();
             match (known, was.iter().find(|old| old.slot == part.slot)) {
-                (Some(clip), Some(old)) => self.redraw_part(clip, spec, old, part)?,
+                (Some(clip), Some(old)) => self.redraw_part(clip, old, part)?,
                 (None, Some(_)) => {}
                 _ => {
                     let clip = self.draw_part(spec, part, &clips, span)?;
@@ -307,11 +323,9 @@ impl Project {
     fn redraw_part(
         &mut self,
         clip: ClipId,
-        spec: &ChartSpec,
         was: &PlannedPart,
         now: &PlannedPart,
     ) -> Result<(), ClipOpError> {
-        let frame = self.settings().material_frame();
         let known = self.editable_clip_mut(clip)?;
         let moved = now.place.minus(was.place);
         known.style.pos_x += moved.x;
@@ -322,29 +336,8 @@ impl Project {
         }
         let known = self.editable_clip_mut(clip)?;
         match (&was.content, &now.content) {
-            (
-                PartContent::Words {
-                    text: was_text,
-                    longest: was_longest,
-                    ..
-                },
-                PartContent::Words { text, longest, .. },
-            ) => {
-                if was_text != text {
-                    self.edit_clip_text(clip, TextEdit::Write(text.clone()))?;
-                }
-                let title = self.clip(clip).and_then(Clip::text_presentation);
-                let size = title.map_or(spec.text_size, |title| title.style().format.size);
-                let mut values = Vec::new();
-                if was_longest != longest {
-                    values.push((TextParameter::Longest, longest_share(*longest, frame)));
-                }
-                if (size - spec.text_size).abs() > f32::EPSILON {
-                    values.push((TextParameter::Size, spec.text_size));
-                }
-                if !values.is_empty() {
-                    self.edit_clip_text(clip, TextEdit::Values(values))?;
-                }
+            (PartContent::Words { .. }, PartContent::Words { .. }) => {
+                self.rewrite_words(clip, &was.content, &now.content)?;
             }
             (PartContent::Path(was), PartContent::Path(points)) => {
                 if was != points
@@ -371,6 +364,45 @@ impl Project {
         }
         if regrows {
             self.grow_part(clip, now)?;
+        }
+        Ok(())
+    }
+
+    fn rewrite_words(
+        &mut self,
+        clip: ClipId,
+        was: &PartContent,
+        now: &PartContent,
+    ) -> Result<(), ClipOpError> {
+        let frame = self.settings().material_frame();
+        let parts = |content: &PartContent| match content {
+            PartContent::Words {
+                text,
+                size,
+                hold,
+                longest,
+            } => Some((text.clone(), *size, *hold, longest_share(*longest, frame))),
+            _ => None,
+        };
+        let Some((was, (text, size, hold, longest))) = parts(was).zip(parts(now)) else {
+            return Ok(());
+        };
+        if was.0 != text {
+            self.edit_clip_text(clip, TextEdit::Write(text))?;
+        }
+        if was.2 != hold {
+            self.edit_clip_text(clip, TextEdit::Align(alignment_of(hold)))?;
+            self.edit_clip_text(clip, TextEdit::Hold(Some(hold)))?;
+        }
+        let mut values = Vec::new();
+        if was.1 != size {
+            values.push((TextParameter::Size, size));
+        }
+        if was.3 != longest {
+            values.push((TextParameter::Longest, longest));
+        }
+        if !values.is_empty() {
+            self.edit_clip_text(clip, TextEdit::Values(values))?;
         }
         Ok(())
     }
@@ -575,6 +607,14 @@ fn longest_share(longest: f32, frame: FrameSize) -> f32 {
     longest / frame.width() as f32 * 100.0
 }
 
+const fn alignment_of(hold: PivotSpot) -> TextAlignment {
+    match hold.sides() {
+        [-1, _] => TextAlignment::Left,
+        [1, _] => TextAlignment::Right,
+        _ => TextAlignment::Center,
+    }
+}
+
 /// `longest` — предел ширины строки. `None` — без предела.
 fn words_spec(
     text: &str,
@@ -588,11 +628,7 @@ fn words_spec(
     let mut style = title.style().clone();
     style.format.size = size;
     style.format.font.weight = VALUE_WEIGHT;
-    style.format.alignment = match hold.sides() {
-        [-1, _] => TextAlignment::Left,
-        [1, _] => TextAlignment::Right,
-        _ => TextAlignment::Center,
-    };
+    style.format.alignment = alignment_of(hold);
     style.room.hold = Some(hold);
     match longest {
         Some(longest) => {
@@ -656,12 +692,13 @@ fn fresh_part(spec: &ChartSpec, part: &PlannedPart, frame: FrameSize, span: Time
         (
             PartContent::Words {
                 text,
+                size,
                 hold,
                 longest,
             },
             _,
         ) => {
-            let mut words = words_spec(text, spec.text_size, *hold, Some(*longest), frame, span);
+            let mut words = words_spec(text, *size, *hold, Some(*longest), frame, span);
             if let Some(title) = &mut words.text_presentation {
                 let mut style = title.style().clone();
                 if role == PartRole::Name {
