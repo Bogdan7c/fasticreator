@@ -1,0 +1,108 @@
+//! Точка вращения в середине графики остаётся в середине, когда меняется то, что внутри.
+//!
+//! Место точки хранится числом, а середина зависит от содержимого: имя стало длиннее, и она уехала. Точку,
+//! которую поставили рукой в другое место, никто не трогает.
+use super::{Clip, Project, SequenceId, Track};
+use crate::model::{
+    ids::{ClipId, CompoundId},
+    mask::MaskVector,
+    project::EditOutcome,
+    ruler,
+    time::Time,
+};
+
+/// Ближе этого, в точках проекта, точка стоит в середине.
+const IN_THE_MIDDLE: f32 = 0.5;
+
+impl Project {
+    /// `before` — документ до правки. На экране при этом ничего не сдвигается.
+    pub fn keep_centered(&mut self, before: &Self) -> EditOutcome {
+        let mut outcome = EditOutcome::Unchanged;
+        let sequences: Vec<SequenceId> = self.sequences().map(|(sequence, _)| sequence).collect();
+        for sequence in sequences {
+            let moved = self.moved_centers(sequence, before);
+            if moved.is_empty() {
+                continue;
+            }
+            let done = self.in_sequence(sequence, |project| {
+                for (clip, pivot) in moved {
+                    let start = project.clip(clip).map(Clip::start).unwrap_or_default();
+                    // Запертая дорожка бережёт клип от руки, и здесь его тоже не трогают.
+                    if project.set_clip_pivot(clip, pivot, start).is_ok() {
+                        outcome = EditOutcome::Changed;
+                    }
+                }
+            });
+            debug_assert!(done.is_ok(), "монтаж только что перечислен");
+        }
+        outcome
+    }
+
+    /// Клипы монтажа, у которых середина уехала из-под точки вращения, и где она теперь.
+    fn moved_centers(&self, sequence: SequenceId, before: &Self) -> Vec<(ClipId, MaskVector)> {
+        let (Some(now), Some(then)) = (self.montage(sequence), before.montage(sequence)) else {
+            return Vec::new();
+        };
+        let same = now.tracks() == then.tracks();
+        now.clips()
+            .filter_map(|clip| {
+                let old = then.clips().find(|old| old.id() == clip.id())?;
+                let pivot = clip.style().pivot;
+                let is_touched = pivot != old.style().pivot;
+                let may_move = clip.compound().map_or_else(
+                    || !same && clip.shape().is_some_and(|shape| !shape.wraps().is_empty()),
+                    |inside| {
+                        clip.outside() != old.outside() || !self.shares_content(before, inside)
+                    },
+                );
+                if is_touched || !may_move {
+                    return None;
+                }
+                let was = before.middle_of(then.tracks(), old)?;
+                let is = self.middle_of(now.tracks(), clip)?;
+                let is_centered = pivot.minus(was).length() < IN_THE_MIDDLE;
+                (is_centered && is.minus(was).length() > f32::EPSILON).then_some((clip.id(), is))
+            })
+            .collect()
+    }
+
+    fn middle_of(&self, tracks: &[Track], clip: &Clip) -> Option<MaskVector> {
+        let at = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2);
+        let area = match clip.compound() {
+            Some(inside) if self.is_graphic(inside) => ruler::graphic_area(self, clip, at),
+            // Составной клип с видео вертится вокруг середины кадра, что бы в нём ни лежало.
+            Some(_) => None,
+            None => ruler::drawn_area(clip, at, &self.sights_among(tracks, clip)),
+        };
+        area.map(|area| area.center)
+    }
+
+    /// Одинаково ли содержимое графики в обоих документах, вместе со всем, что вложено глубже.
+    fn shares_content(&self, other: &Self, compound: CompoundId) -> bool {
+        let sequence = SequenceId::Compound(compound);
+        let shelves = [self, other].map(|project| project.compounds.shelf.get(&sequence));
+        let is_same = match shelves {
+            // Снимки делят закрытый монтаж, пока его не тронули.
+            [Some(own), Some(others)] if std::sync::Arc::ptr_eq(own, others) => true,
+            _ => {
+                let tracks = [self, other].map(|project| {
+                    let montage = project.montage(sequence);
+                    montage.map(|montage| montage.tracks())
+                });
+                tracks[0] == tracks[1]
+            }
+        };
+        // Составной клип сам себя не содержит, поэтому спуск кончается.
+        is_same
+            && self.montage(sequence).is_some_and(|montage| {
+                let nested = montage.clips().filter_map(Clip::compound);
+                nested
+                    .into_iter()
+                    .all(|inner| self.shares_content(other, inner))
+            })
+    }
+}
+
+#[cfg(test)]
+#[path = "center_tests.rs"]
+mod tests;

@@ -244,6 +244,7 @@ impl EditorController {
             // Дорожки не исчезают под рукой: уборка ждёт конца жеста.
             gesture.note(&change);
         } else {
+            self.document.keep_centered(self.history.current());
             self.document.remove_emptied_tracks(self.history.current());
             // Без жеста каждое изменение — своя запись истории, и только буквы складываются.
             let continues = self.typing && change.is_typing();
@@ -290,8 +291,9 @@ impl EditorController {
             return GestureOutcome::NothingChanged;
         }
         // Собираем описание всего жеста: промежуточные значения в историю не попадают.
+        let centers = self.document.keep_centered(self.history.current());
         let cleanup = self.document.remove_emptied_tracks(self.history.current());
-        if cleanup == TrackCleanup::Removed {
+        if cleanup == TrackCleanup::Removed || centers == EditOutcome::Changed {
             self.revision = self.revision.advanced();
             self.savepoint.refresh(&self.document);
         }

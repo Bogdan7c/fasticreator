@@ -19,6 +19,7 @@ use crate::model::time::{Time, TimeRange};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+mod center;
 mod detach;
 mod drawing;
 mod dress;

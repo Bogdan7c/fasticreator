@@ -81,6 +81,10 @@ impl TextContent {
 }
 
 /// Вид титра на всём клипе.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "титров в монтаже немного, а вид спрашивают на каждый кадр: лишний адрес в памяти дороже места"
+)]
 #[derive(Clone, Debug)]
 pub enum TextLooks {
     Constant(TextLook),
