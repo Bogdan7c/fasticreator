@@ -22,6 +22,7 @@ mod guides;
 mod hint;
 /// Ручки маски и рисование контура.
 mod line_canvas;
+mod looks_bar;
 mod mask_canvas;
 mod mask_figure;
 mod object_canvas;
@@ -112,6 +113,8 @@ pub enum PreviewAction {
     TogglePicturePicking,
     /// Показать отрезок так, как его отдаст экспорт, или вернуть обычный показ.
     CheckOriginals,
+    /// Открыть другой вид открытой графики: дальше правят его.
+    WearLook(property::Id),
     /// Показать, убрать или настроить цветовые приборы.
     SetScopes(ScopeSettings),
     // Editor-overlay возвращает command/gesture transaction, не меняя document во время paint.
@@ -188,6 +191,8 @@ pub fn show(
         if header.width() >= TITLE_AND_CROP_WIDTH || !is_cropping {
             row.label(fonts::strong("Player", 12.5, config.theme.text_primary));
         }
+        let room = header.width() - looks_room_taken(is_cropping);
+        looks_bar::show(row, config, document, room, &mut actions);
         // Прижимаем кнопку options к правому краю.
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             // Оставляем небольшой правый отступ.
@@ -363,6 +368,18 @@ pub fn show(
     // Полоса транспорта использует requested time из PlayerState, а не shown_at текстуры.
     transport::show(ui, state, config, settings, duration, &mut actions);
     actions
+}
+
+/// Сколько шапки занято названием и кнопками справа. Инструментам на кадре нужно ещё место.
+const fn looks_room_taken(is_cropping: bool) -> f32 {
+    const NAME_AND_BUTTONS: f32 = 330.0;
+    const DRAWING_TOOLS: f32 = 250.0;
+    const CROP_BUTTONS: f32 = 420.0;
+    if is_cropping {
+        NAME_AND_BUTTONS + CROP_BUTTONS
+    } else {
+        NAME_AND_BUTTONS + DRAWING_TOOLS
+    }
 }
 
 /// Соотношение сторон проекта и список готовых размеров.

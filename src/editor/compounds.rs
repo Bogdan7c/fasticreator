@@ -5,9 +5,10 @@ use crate::model::drawing::Drawing;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::mask::MaskVector;
 use crate::model::project::{
-    CompoundOpError, EditOutcome, EndLengths, LinkPolicy, Project, SequenceId,
+    CompoundOpError, EditOutcome, EndLengths, LinkPolicy, LookEdit, Project, SequenceId,
 };
 use crate::model::time::Time;
+use property::Id;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CompoundEdit {
@@ -51,6 +52,11 @@ pub enum CompoundEdit {
     SetEnds {
         compound: CompoundId,
         ends: Option<EndLengths>,
+    },
+    /// Список видов графики.
+    Look {
+        compound: CompoundId,
+        edit: LookEdit,
     },
     /// Убрать из проекта составной клип, который нигде не стоит.
     Remove {
@@ -129,6 +135,21 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             .set_graphic_ends(compound, ends)
             .map(|outcome| or_unchanged(outcome, DocumentChange::GraphicEndsChanged))
             .map_err(CommandError::Compound),
+        CompoundEdit::Look { compound, edit } => {
+            let is_new = matches!(edit, LookEdit::Add { .. });
+            document
+                .edit_looks(compound, edit)
+                .map(|outcome| {
+                    let entry = document.compound(compound);
+                    let last = entry.and_then(|entry| entry.looks().last());
+                    let change = match (is_new, last) {
+                        (true, Some(look)) => DocumentChange::LookAdded { look: look.id() },
+                        _ => DocumentChange::LooksChanged,
+                    };
+                    or_unchanged(outcome, change)
+                })
+                .map_err(CommandError::Clip)
+        }
         CompoundEdit::Remove { compound } => document
             .remove_compound(compound)
             .map(|()| DocumentChange::CompoundRemoved { compound })
@@ -153,6 +174,17 @@ impl EditorController {
         }
         self.finish_typing();
         self.show_sequence(sequence).map_err(EnterError::Compound)?;
+        Ok(self.revision())
+    }
+
+    /// Открывает вид открытой графики: дальше правки ложатся в него. `None` — первый. Как и вход в монтаж,
+    /// это не правка.
+    pub fn wear_look(&mut self, look: Option<Id>) -> Result<DocumentRevision, EnterError> {
+        if self.gesture_active() {
+            return Err(EnterError::GestureOpen);
+        }
+        self.finish_typing();
+        self.show_look(look);
         Ok(self.revision())
     }
 }

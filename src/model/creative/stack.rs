@@ -3,6 +3,7 @@
 //! Папка — это метка у подряд стоящих правок. Пустых папок не бывает: с последней правкой уходит
 //! и папка. Папки в папках не нужны, и их нет.
 use super::{EffectInstance, EffectKeyframes, EffectKind};
+use crate::model::inherit::{Inherit, pick, pick_listed};
 use crate::model::{
     effect_name::EffectName,
     effects::EffectTarget,
@@ -99,6 +100,17 @@ pub struct EffectStack {
 struct Seat {
     index: usize,
     folder: Option<FolderId>,
+}
+
+impl Inherit for EffectStack {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        let lists = [self, then, now].map(|stack| stack.instances.as_slice());
+        let folders = [self, then, now].map(|stack| stack.folders.as_slice());
+        Self {
+            instances: pick_listed(lists, EffectInstance::id, Inherit::inherited),
+            folders: pick_listed(folders, |folder| folder.id, pick),
+        }
+    }
 }
 
 impl EffectStack {
@@ -504,6 +516,29 @@ impl EffectStack {
     ///
     /// Номера правок, папок и масок адресуют конкретный стек. Их нельзя переносить вместе с
     /// копией, иначе одна команда могла бы обратиться сразу к двум клипам.
+    /// Тот же стек с номерами копии: что было в `own`, получает номер из `copy`, а остальное — новый.
+    pub(crate) fn numbered_as(&self, own: &Self, copy: &Self, ids: &mut IdAllocator) -> Self {
+        let mut numbered = self.clone();
+        let folders = own.folders.iter().zip(&copy.folders);
+        let mut renamed: HashMap<_, _> = folders.map(|(own, copy)| (own.id, copy.id)).collect();
+        for folder in &mut numbered.folders {
+            folder.id = *renamed.entry(folder.id).or_insert_with(|| ids.folder());
+        }
+        for instance in &mut numbered.instances {
+            let mut pairs = own.instances.iter().zip(&copy.instances);
+            let same = pairs.find(|(own, _)| own.id == instance.id);
+            (instance.id, instance.masks) = match same {
+                Some((own, copy)) => {
+                    let masks = instance.masks.numbered_as(&own.masks, &copy.masks, ids);
+                    (copy.id, masks)
+                }
+                None => (ids.effect(), instance.masks.with_fresh_ids(ids)),
+            };
+            instance.folder = instance.folder.and_then(|id| renamed.get(&id).copied());
+        }
+        numbered
+    }
+
     pub(crate) fn with_fresh_ids(&self, ids: &mut IdAllocator) -> Self {
         let mut copy = self.clone();
         let mut renamed = HashMap::new();

@@ -3,7 +3,11 @@
 //! Набор лежит у самого владельца — вида клипа, эффекта, маски, титра — и ездит вместе с ним:
 //! копируется, режется и исчезает.
 use super::{KeyValue, KeyframeError, KeyframeTrack, Retime, settled};
-use crate::model::{lead::Lead, time::Time};
+use crate::model::{
+    inherit::{Inherit, pick_each},
+    lead::Lead,
+    time::Time,
+};
 use property::Knob;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +24,15 @@ impl<K: Ord, V> Default for ParameterTracks<K, V> {
         Self {
             tracks: BTreeMap::new(),
             leads: BTreeMap::new(),
+        }
+    }
+}
+
+impl<K: Ord + Clone, V: Clone + PartialEq> Inherit for ParameterTracks<K, V> {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        Self {
+            tracks: pick_each(&self.tracks, &then.tracks, &now.tracks),
+            leads: pick_each(&self.leads, &then.leads, &now.leads),
         }
     }
 }

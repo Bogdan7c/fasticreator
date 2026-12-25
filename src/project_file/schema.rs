@@ -27,7 +27,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 36;
+pub const FORMAT_VERSION: u32 = 37;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -821,11 +821,23 @@ pub struct CompoundFile {
     /// Появление и уход, поставленные рукой.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<EndLengthsFile>,
+    /// Виды графики. Первый — само содержимое, у остальных записаны клипы, которые в них другие.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<LookFile>,
     pub tracks: Vec<TrackFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<MarkerFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transitions: Vec<TransitionFile>,
+}
+
+/// Один вид графики.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LookFile {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clips: Vec<ClipFile>,
 }
 
 // Тесты схемы: имена полей и версия формата — это контракт файла.

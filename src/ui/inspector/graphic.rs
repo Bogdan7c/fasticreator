@@ -52,7 +52,7 @@ fn swatches(document: &Project, clip: &Clip) -> Option<Vec<Knob>> {
     if !document.is_graphic(compound) {
         return None;
     }
-    let palette = document.palette(compound);
+    let palette = document.palette(compound, clip.look());
     let knobs = palette.iter().enumerate().filter_map(|(index, swatch)| {
         let knob = swatch.shade.knob(&name_of(index), &about(swatch))?;
         Some(if index < SHOWN_COLORS {

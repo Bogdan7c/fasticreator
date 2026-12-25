@@ -3,6 +3,7 @@ use super::{
     Actor, Edge, MIN_SECONDS, Motion, MotionKind, MotionPlace, Movement, Pose, Subject, TextUnit,
     during::Clock, movement::Heading, seconds_of,
 };
+use crate::model::inherit::{Inherit, pick, pick_listed};
 use crate::model::{
     creative::EffectKind,
     ids::{IdAllocator, MotionId},
@@ -30,6 +31,16 @@ pub struct UnitPoses {
 struct Moment {
     now: f64,
     length: f64,
+}
+
+impl Inherit for ClipMotions {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        let lists = [self, then, now].map(|motions| motions.list.as_slice());
+        Self {
+            list: pick_listed(lists, Motion::id, pick),
+            ahead: now.ahead,
+        }
+    }
 }
 
 impl ClipMotions {
@@ -288,6 +299,22 @@ impl ClipMotions {
     }
 
     /// Те же движения под новыми номерами: у двух клипов номера общими не бывают.
+    /// Те же движения с номерами копии: что было в `own`, получает номер из `copy`, а остальное — новый.
+    pub(in crate::model) fn numbered_as(
+        &self,
+        own: &Self,
+        copy: &Self,
+        ids: &mut IdAllocator,
+    ) -> Self {
+        let mut numbered = self.clone();
+        for motion in &mut numbered.list {
+            let mut pairs = own.list.iter().zip(&copy.list);
+            let same = pairs.find(|(own, _)| own.id == motion.id);
+            motion.id = same.map_or_else(|| ids.motion(), |(_, copy)| copy.id);
+        }
+        numbered
+    }
+
     pub(in crate::model) fn with_fresh_ids(&self, ids: &mut IdAllocator) -> Self {
         let renamed = self.list.iter().map(|motion| Motion {
             id: ids.motion(),

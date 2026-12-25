@@ -9,6 +9,7 @@ use super::{
     keyframe::{KeyframeError, KeyframeParameter, KnobKeyframes, TrackEdit},
     time::Time,
 };
+use crate::model::inherit::{Inherit, pick_each};
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue};
 use std::{
@@ -133,6 +134,18 @@ impl PartialEq for OutsideChoices {
             && self.pictures == other.pictures
             && self.values == other.values
             && self.keyframes == other.keyframes
+    }
+}
+
+impl Inherit for OutsideChoices {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        Self {
+            words: pick_each(&self.words, &then.words, &now.words),
+            pictures: pick_each(&self.pictures, &then.pictures, &now.pictures),
+            values: pick_each(&self.values, &then.values, &now.values),
+            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            face: now.face.clone(),
+        }
     }
 }
 

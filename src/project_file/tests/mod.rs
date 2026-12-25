@@ -15,6 +15,7 @@ mod branding;
 mod compounds;
 mod knobs;
 mod leads;
+mod looks;
 mod luts;
 mod mix;
 mod motions;

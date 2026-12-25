@@ -109,6 +109,7 @@ impl Project {
     pub fn clips_using_media(&self, media: MediaId) -> Vec<ClipId> {
         // Источник держат и клипы внутри составных клипов, открыты они или нет.
         self.clips_everywhere()
+            .chain(self.look_clips())
             .filter(|clip| {
                 // Копия графики держит и картинку, которую поставила у себя.
                 let outside = clip.outside().into_iter();

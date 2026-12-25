@@ -136,8 +136,8 @@ pub use animate::MotionEdit;
 pub use beside::LineUp;
 pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::{
-    Compound, CompoundOpError, Dressing, FoldedPicture, LostOnUnfold, MontageView, SequenceId,
-    Stage,
+    Compound, CompoundOpError, Dressing, FoldedPicture, Look, LookEdit, LostOnUnfold, MontageView,
+    SequenceId, Stage, Viewpoint,
 };
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind};
@@ -900,6 +900,10 @@ pub enum ClipOpError {
     TrimPointOutsideClip,
     /// Составного клипа с таким номером в проекте нет.
     CompoundNotFound,
+    /// Такого вида у графики нет.
+    LookNotFound,
+    /// В одном из видов эти клипы другие: в новой графике их значения пропали бы.
+    LooksDiffer,
     /// Такой ручки графика наружу не показывает, или вынести её нельзя.
     OutsideKnobNotFound,
     /// Составной клип оказался бы внутри самого себя.
@@ -1023,6 +1027,18 @@ pub struct Track {
 
 // Реализация создания и чтения дорожки.
 impl Track {
+    /// Одинаковы ли дорожки во всём, кроме клипов.
+    fn is_set_like(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.kind == other.kind
+            && self.name == other.name
+            && self.visible == other.visible
+            && self.locked == other.locked
+            && self.muted == other.muted
+            && self.mix == other.mix
+            && self.effects == other.effects
+    }
+
     // Создаём пустую дорожку заданного типа и имени.
     fn new(id: TrackId, kind: TrackKind, name: &str) -> Self {
         // Собираем структуру с пустым списком клипов.

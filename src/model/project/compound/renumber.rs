@@ -17,6 +17,31 @@ impl CopiedLinks {
     }
 }
 
+impl Clip {
+    /// Этот клип вида под номерами копии. `copies` — все клипы содержимого: какими были и какими стали.
+    pub(super) fn numbered_as(
+        &self,
+        copies: &[(Self, Self)],
+        ids: &mut IdAllocator,
+    ) -> Option<Self> {
+        let (own, copy) = copies.iter().find(|(own, _)| own.id == self.id)?;
+        let mut numbered = self.clone();
+        numbered.effects = self.effects.numbered_as(&own.effects, &copy.effects, ids);
+        numbered.masks = self.masks.numbered_as(&own.masks, &copy.masks, ids);
+        numbered.motions = self.motions.numbered_as(&own.motions, &copy.motions, ids);
+        numbered.stand_like(copy);
+        let copy_of = |id: ClipId| {
+            let mut copies = copies.iter();
+            copies.find_map(|(own, copy)| (own.id == id).then_some(copy.id))
+        };
+        numbered.move_leads(copies);
+        numbered.move_parents(copy_of);
+        numbered.move_matte(copy_of);
+        numbered.move_beside(copy_of);
+        Some(numbered)
+    }
+}
+
 impl Montage {
     /// Выдаёт новые номера всему содержимому. Возвращает пары «клип, каким он был, и он же под новым
     /// номером».

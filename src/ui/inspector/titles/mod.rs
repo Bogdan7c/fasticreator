@@ -146,7 +146,10 @@ fn title_rows<'a, 'project>(
         config,
         selection,
         availability,
-        usual: untouched.style().clone(),
+        // В виде графики обычное — то, что стоит в первом виде.
+        usual: super::own_look::beneath(selection)
+            .and_then(Clip::text_presentation)
+            .map_or_else(|| untouched.style().clone(), |text| text.style().clone()),
         part,
         edits,
     }

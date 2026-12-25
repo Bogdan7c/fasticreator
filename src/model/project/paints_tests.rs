@@ -62,7 +62,7 @@ fn color(parts: [f32; 4]) -> KnobValue {
 fn equal_colors_are_one_swatch() {
     let (project, clip) = graphic();
     let compound = project.clip(clip).unwrap().compound().unwrap();
-    let palette = project.palette(compound);
+    let palette = project.palette(compound, None);
     assert_eq!((palette[0].shade, palette[0].parts), (RED, 2));
     let mut rest: Vec<_> = palette[1..].iter().map(|one| one.shade).collect();
     rest.sort_unstable();
@@ -76,7 +76,7 @@ fn equal_colors_are_one_swatch() {
 fn a_repaint_belongs_to_its_clip() {
     let (mut project, clip) = graphic();
     let compound = project.clip(clip).unwrap().compound().unwrap();
-    let before = project.palette(compound);
+    let before = project.palette(compound, None);
     let green = KnobValues::from([(id(RED), color([0.0, 1.0, 0.0, 1.0]))]);
     assert_eq!(project.repaint_clip(clip, &green), Ok(EditOutcome::Changed));
     assert_eq!(
@@ -88,7 +88,11 @@ fn a_repaint_belongs_to_its_clip() {
         clip.repaint().unwrap().changes_at(Time::ZERO)
     };
     assert_eq!(changes(&project), [(RED, [0.0, 1.0, 0.0, 1.0])]);
-    assert_eq!(project.palette(compound), before, "внутри всё по-прежнему");
+    assert_eq!(
+        project.palette(compound, None),
+        before,
+        "внутри всё по-прежнему"
+    );
     project.reset_paint(clip).unwrap();
     assert!(changes(&project).is_empty());
 }

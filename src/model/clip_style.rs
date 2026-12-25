@@ -1,6 +1,7 @@
 //! Внешний вид клипа: параметры, которые крутит инспектор.
 //! Стиль не знает про время и идентификаторы: скорость и диапазоны живут в самом клипе.
 
+use crate::model::inherit::Inherit;
 use crate::model::project::LaidArea;
 // Импортируем размер проекта: выравнивание обязано считать реальные границы кадра.
 use crate::model::keyframe::StyleParameter;
@@ -186,6 +187,12 @@ pub struct ClipStyle {
     pub detail: DetailCare,
     // Автоматический рефрейминг.
     pub auto_reframe: bool,
+}
+
+impl Inherit for ClipStyle {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        now.with_changes(then, self)
+    }
 }
 
 // Реализация намеренных операций над transform: UI не должен знать внутреннее хранение crop и Y-масштаба.

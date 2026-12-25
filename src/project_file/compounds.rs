@@ -3,15 +3,16 @@
 use super::drawings::{source_file, source_of};
 use super::effects::Shelf;
 use super::error::LoadError;
+use super::knobs::knob_id_of;
 use super::outside;
-use super::read::{montage_of, streams_file_of};
+use super::read::{clip_of, montage_of, streams_file_of};
 use super::schema::{
-    CompoundFile, EndLengthsFile, MarkerFile, MediaStreamsFile, TrackFile, TransitionFile,
+    CompoundFile, EndLengthsFile, LookFile, MarkerFile, MediaStreamsFile, TrackFile, TransitionFile,
 };
-use super::write::{marker_file, track_file, transition_file};
+use super::write::{clip_file, marker_file, track_file, transition_file};
 use crate::model::ids::CompoundId;
-use crate::model::project::restore::CompoundRestore;
-use crate::model::project::{EndLengths, MontageView, Project, SequenceId};
+use crate::model::project::restore::{CompoundRestore, LookRestore};
+use crate::model::project::{EndLengths, Look, MontageView, Project, SequenceId};
 use crate::model::time::Time;
 
 /// Монтаж, разложенный по спискам файла: так записаны и главный, и содержимое составных клипов.
@@ -54,12 +55,33 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
                     entrance_ticks: ends.entrance.ticks(),
                     exit_ticks: ends.exit.ticks(),
                 }),
+                looks: compound.looks().iter().map(look_file).collect(),
                 tracks,
                 markers,
                 transitions,
             })
         })
         .collect()
+}
+
+fn look_file(look: &Look) -> LookFile {
+    LookFile {
+        id: look.id().as_str().to_owned(),
+        name: look.name().to_owned(),
+        clips: look.clips().map(clip_file).collect(),
+    }
+}
+
+fn look_of(file: &LookFile, shelf: &Shelf) -> Result<LookRestore, LoadError> {
+    Ok(LookRestore {
+        id: knob_id_of(&file.id)?,
+        name: file.name.clone(),
+        clips: file
+            .clips
+            .iter()
+            .map(|clip| clip_of(clip, shelf))
+            .collect::<Result<_, _>>()?,
+    })
 }
 
 pub(super) fn compound_of(
@@ -82,6 +104,11 @@ pub(super) fn compound_of(
             entrance: Time::from_ticks(ends.entrance_ticks.max(0)),
             exit: Time::from_ticks(ends.exit_ticks.max(0)),
         }),
+        looks: file
+            .looks
+            .iter()
+            .map(|look| look_of(look, shelf))
+            .collect::<Result<_, _>>()?,
         montage: montage_of(&file.tracks, &file.markers, &file.transitions, shelf)?,
     })
 }

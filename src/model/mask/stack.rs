@@ -1,5 +1,6 @@
 //! Список масок одного владельца: клипа или эффекта.
 use super::{Mask, MaskShape, MaskTemplate};
+use crate::model::inherit::{Inherit, pick, pick_listed};
 use crate::model::{
     ids::{IdAllocator, MaskId},
     keyframe::KeyframeError,
@@ -10,6 +11,15 @@ use crate::model::{
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MaskStack {
     masks: Vec<Mask>,
+}
+
+impl Inherit for MaskStack {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        let lists = [self, then, now].map(|stack| stack.masks.as_slice());
+        Self {
+            masks: pick_listed(lists, Mask::id, pick),
+        }
+    }
 }
 
 impl MaskStack {
@@ -45,6 +55,17 @@ impl MaskStack {
     }
 
     /// Копия для другого клипа: номера масок в документе не повторяются.
+    /// Те же маски с номерами копии: что было в `own`, получает номер из `copy`, а остальное — новый.
+    pub(crate) fn numbered_as(&self, own: &Self, copy: &Self, ids: &mut IdAllocator) -> Self {
+        let mut numbered = self.clone();
+        for mask in &mut numbered.masks {
+            let mut pairs = own.masks.iter().zip(&copy.masks);
+            let same = pairs.find(|(own, _)| own.id == mask.id);
+            mask.id = same.map_or_else(|| ids.mask(), |(_, copy)| copy.id);
+        }
+        numbered
+    }
+
     pub(crate) fn with_fresh_ids(&self, ids: &mut IdAllocator) -> Self {
         let mut copy = self.clone();
         for mask in &mut copy.masks {

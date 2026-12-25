@@ -122,6 +122,12 @@ pub enum DocumentChange {
     DrawingFollowed,
     /// Появление и уход графики поставили по-другому.
     GraphicEndsChanged,
+    /// У графики появился, переименован или убран вид.
+    LooksChanged,
+    /// Появился новый вид графики: его и открывают.
+    LookAdded {
+        look: property::Id,
+    },
     ClipsSplit {
         rights: Vec<ClipId>,
     },

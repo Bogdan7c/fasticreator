@@ -27,6 +27,7 @@ impl EditorApp {
                     self.state.library.hover_previews = self.workspace.settings().hover_previews;
                 }
                 PreviewAction::TogglePicturePicking => self.toggle_picture_picking(),
+                PreviewAction::WearLook(look) => self.wear_look(Some(look)),
                 PreviewAction::CheckOriginals => self.toggle_originals(),
                 PreviewAction::SetScopes(scopes) => {
                     self.set_scopes(scopes, context);

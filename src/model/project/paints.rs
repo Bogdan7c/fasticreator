@@ -6,6 +6,7 @@ use crate::model::{
     repaint::{Repaint, Shade},
 };
 use effect_catalog::KnobValues;
+use property::Id;
 
 /// Один цвет графики.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,22 +50,26 @@ impl Clip {
 
 impl Project {
     /// Цвета содержимого: сначала те, которыми покрашено больше деталей, а у равных — больше места.
-    pub fn palette(&self, compound: CompoundId) -> Vec<Swatch> {
+    /// `look` — вид, который показывает копия.
+    pub fn palette(&self, compound: CompoundId, look: Option<Id>) -> Vec<Swatch> {
         let mut palette: Vec<Swatch> = Vec::new();
-        self.gather_shades(compound, &mut palette);
+        self.gather_shades(compound, look, &mut palette);
         palette.sort_by_key(|swatch| std::cmp::Reverse((swatch.parts, swatch.area)));
         palette
     }
 
-    fn gather_shades(&self, compound: CompoundId, palette: &mut Vec<Swatch>) {
+    fn gather_shades(&self, compound: CompoundId, look: Option<Id>, palette: &mut Vec<Swatch>) {
         let Some(montage) = self.montage(SequenceId::Compound(compound)) else {
             return;
         };
+        let entry = self.compound(compound);
+        let look = look.and_then(|look| entry?.own_look(look));
         let from_below = montage.tracks().iter().rev();
         for clip in from_below.flat_map(|track| track.clips()) {
+            let clip = look.and_then(|look| look.clip(clip.id())).unwrap_or(clip);
             // Составной клип сам себя не содержит, поэтому спуск кончается.
             if let Some(inner) = clip.compound() {
-                self.gather_shades(inner, palette);
+                self.gather_shades(inner, clip.look(), palette);
             }
             let size = clip.shape().map(|shape| shape.own_area().size);
             let area = size.map_or(0, |size| (size.x * size.y).abs() as u64);

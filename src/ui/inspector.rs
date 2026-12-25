@@ -36,6 +36,7 @@ mod object_mask;
 mod open_correction;
 /// Ручки графики снаружи: значения копии и список внутри.
 mod outside;
+mod own_look;
 mod pins;
 mod place;
 mod record;

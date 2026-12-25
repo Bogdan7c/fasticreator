@@ -13,12 +13,14 @@
 // Импортируем системное время: время сохранения приходит от успешной записи файла.
 use std::time::SystemTime;
 
+use property::Id;
+
 // Импортируем типы документа, которые нужны применению команд.
 use crate::model::ear::HeardSounds;
 use crate::model::ids::ClipId;
 use crate::model::project::{
     ClipOpError, ClipPace, CompoundOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit,
-    Material, Project, SequenceId, TitleBehind, TrackCleanup, TrackingOutcome,
+    Material, Project, SequenceId, TitleBehind, TrackCleanup, TrackingOutcome, Viewpoint,
 };
 use crate::model::steadiness::SteadyPictures;
 
@@ -42,6 +44,10 @@ use super::{CommandOutcome, DocumentRevision};
 pub struct EditorController {
     // Единственный документ, который контроллер меняет командами.
     document: Project,
+    /// Документ, каким его видно, пока правят не первый вид графики. `None` — таким же.
+    seen: Option<Project>,
+    /// То же для основы жеста.
+    base_seen: Option<Project>,
     // Ревизия документа: растёт только на настоящем изменении и никогда не откатывается назад.
     revision: DocumentRevision,
     // История правок: состояния документа для Undo и Redo.
@@ -68,6 +74,8 @@ impl EditorController {
             savepoint: SavePoint::new(&document),
             // Документ проекта.
             document,
+            seen: None,
+            base_seen: None,
             // До первой команды документ стоит на начальной ревизии.
             revision: DocumentRevision::INITIAL,
             // Жеста на старте нет.
@@ -80,8 +88,15 @@ impl EditorController {
     }
 
     // Отдаём документ только для чтения: изменяемого доступа наружу у контроллера нет.
-    pub const fn document(&self) -> &Project {
+    //
+    // Если открыт не первый вид графики, это документ в этом виде: его видят и плеер, и инспектор.
+    pub fn document(&self) -> &Project {
         // Возвращаем документ без копирования и без права на правку.
+        self.seen.as_ref().unwrap_or(&self.document)
+    }
+
+    /// Документ, каким он хранится и записывается: виды графики в нём лежат отдельно от содержимого.
+    pub const fn stored_document(&self) -> &Project {
         &self.document
     }
 
@@ -89,6 +104,7 @@ impl EditorController {
     /// в файле их нет.
     pub fn show_steady_pictures(&mut self, pictures: SteadyPictures) {
         self.document.show_steady_pictures(pictures);
+        self.seen = self.document.seen();
     }
 
     /// Отдаёт документу услышанное в файлах: под него движутся клипы. Правкой это не становится, но
@@ -102,6 +118,7 @@ impl EditorController {
     /// только то, что было услышано к их времени.
     fn settle(&mut self) {
         self.document.hear(self.sounds.clone());
+        self.seen = self.document.seen();
     }
 
     // Отдаём текущую ревизию документа: по ней медиасервис проверяет актуальность ответов (шаг 05).
@@ -121,7 +138,9 @@ impl EditorController {
         // Применяем команду к единственному документу владельца.
         let change = match &mut self.gesture {
             Some(gesture) if gesture.base().is_some() => {
-                Self::apply_under_preview(&mut self.document, gesture, command)?
+                let change = Self::apply_under_preview(&mut self.document, gesture, command)?;
+                self.base_seen = gesture.base().and_then(Project::seen);
+                change
             }
             _ => apply_one(&mut self.document, command)?,
         };
@@ -185,6 +204,9 @@ impl EditorController {
         let Some(gesture) = self.gesture.as_mut() else {
             return self.apply(command);
         };
+        if gesture.base().is_none() {
+            self.base_seen.clone_from(&self.seen);
+        }
         let mut shown = gesture.base_or_remember(&self.document).clone();
         let change = apply_one(&mut shown, command.clone())?;
         gesture.show(command, change.clone());
@@ -222,10 +244,11 @@ impl EditorController {
 
     /// Документ, от которого считается перетаскивание: предпросмотр в него не входит.
     pub fn document_before_preview(&self) -> &Project {
-        self.gesture
-            .as_ref()
-            .and_then(OpenGesture::base)
-            .unwrap_or(&self.document)
+        let base = self.gesture.as_ref().and_then(OpenGesture::base);
+        base.map_or_else(
+            || self.document(),
+            |base| self.base_seen.as_ref().unwrap_or(base),
+        )
     }
 
     // Завершаем команду: ревизия и история меняются только тогда, когда документ действительно изменился.
@@ -317,7 +340,7 @@ impl EditorController {
             return GestureOutcome::NothingChanged;
         }
         // Возвращаем документ к состоянию на курсоре истории: это состояние до начала жеста.
-        let shown = self.document.open_sequence();
+        let shown = self.document.viewpoint();
         self.document = self.history.current().clone();
         self.keep_open(shown);
         self.settle();
@@ -375,17 +398,29 @@ impl EditorController {
             return Ok(());
         }
         self.document.enter_sequence(sequence)?;
+        self.seen = self.document.seen();
         self.revision = self.revision.advanced();
         Ok(())
     }
 
+    /// Открывает другой вид открытой графики.
+    pub(super) fn show_look(&mut self, look: Option<Id>) {
+        let before = self.document.viewpoint();
+        self.document.wear_look(look);
+        if self.document.viewpoint() != before {
+            self.seen = self.document.seen();
+            self.revision = self.revision.advanced();
+        }
+    }
+
     /// Возвращённый из истории документ открывается на том монтаже, где была правка.
-    fn keep_open(&mut self, place: SequenceId) {
-        if self.document.enter_sequence(place).is_err() {
+    fn keep_open(&mut self, place: Viewpoint) {
+        if self.document.enter_sequence(place.sequence).is_err() {
             // Этого составного клипа в прежнем документе ещё нет: показываем главный монтаж.
             let entered = self.document.enter_sequence(SequenceId::Root);
             debug_assert!(entered.is_ok(), "главный монтаж есть всегда");
         }
+        self.document.wear_look(place.look);
     }
 
     // Заменяем живой документ состоянием из истории.
@@ -565,7 +600,19 @@ fn apply_one(
     command: EditorCommand,
 ) -> Result<DocumentChange, CommandError> {
     let checkpoint = document.id_checkpoint();
-    let result = run_command(document, command);
+    // Список видов правят в самом документе, а остальное — так, как это видит человек.
+    let is_about_looks = matches!(
+        command,
+        EditorCommand::Compound(super::CompoundEdit::Look { .. })
+    );
+    let result = if is_about_looks {
+        run_command(document, command)
+    } else {
+        document.edit_seen(
+            |document| run_command(document, command.clone()),
+            |change| !change.is_unchanged(),
+        )
+    };
     if matches!(&result, Ok(change) if !change.is_unchanged()) {
         // Правка внутри составного клипа могла изменить его длину: клипы, которые показывают его
         // в других монтажах, следуют за ним той же правкой.

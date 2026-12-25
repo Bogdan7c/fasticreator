@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 
 // Импортируем документ проекта: история хранит его снимки.
-use crate::model::project::{Project, SequenceId};
+use crate::model::project::{Project, Viewpoint};
 
 // Импортируем результат команды и описание изменения.
 use super::outcome::{CommandOutcome, DocumentChange};
@@ -42,8 +42,8 @@ pub(super) struct HistorySnapshot {
     pub(super) document: Project,
     // Изменение, которое отменено (или повторено): его читает интерфейс для подписи.
     pub(super) change: DocumentChange,
-    /// Монтаж, в котором сделана правка: туда шаг истории и приводит.
-    pub(super) place: SequenceId,
+    /// Монтаж и вид графики, в которых сделана правка: туда шаг истории и приводит.
+    pub(super) place: Viewpoint,
 }
 
 // История правок документа: записи от старой к новой и курсор текущего состояния.
@@ -148,7 +148,7 @@ impl History {
             return None;
         }
         // Шагаем на запись назад по истории.
-        let undone = self.current().open_sequence();
+        let undone = self.current().viewpoint();
         self.cursor -= 1;
         // Возвращаем состояние, в которое вернётся документ.
         Some(self.snapshot(undone))
@@ -164,11 +164,11 @@ impl History {
         // Шагаем на запись вперёд по истории.
         self.cursor += 1;
         // Возвращаем состояние, в которое вернётся документ.
-        Some(self.snapshot(self.current().open_sequence()))
+        Some(self.snapshot(self.current().viewpoint()))
     }
 
     // Отдаём копию состояния на курсоре: контроллер заменит ею живой документ.
-    fn snapshot(&self, place: SequenceId) -> HistorySnapshot {
+    fn snapshot(&self, place: Viewpoint) -> HistorySnapshot {
         // Запись под курсором соответствует состоянию до (или после) отменяемого изменения.
         let entry = &self.entries[self.cursor];
         // Копия нужна потому, что история остаётся владельцем своих снимков.

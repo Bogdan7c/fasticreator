@@ -23,6 +23,7 @@ use crate::model::time::{Time, TimeRange};
 // Подмодуль тестов истории правок и жестов: шаг 04.
 mod compounds;
 mod history;
+mod looks;
 
 // Переводим секунды теста в точное время документа.
 fn seconds(value: f64) -> Time {

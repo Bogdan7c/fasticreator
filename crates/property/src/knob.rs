@@ -67,6 +67,21 @@ impl Knob {
         self
     }
 
+    /// Ручка со списком, который составила сама программа. Меняется скачком.
+    pub fn choice(id: Id, name: &str, choice: Choice) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            about: String::new(),
+            page: None,
+            group: None,
+            kind: KnobKind::Choice(choice),
+            interpolation: Interpolation::Step,
+            shown_when: Vec::new(),
+            scope: None,
+        }
+    }
+
     /// Та же ручка отдельно от соседей: без вкладки, раздела и условий показа, которых рядом с ней нет.
     #[must_use]
     pub fn on_its_own(mut self) -> Self {
@@ -390,6 +405,12 @@ pub struct Choice {
 }
 
 impl Choice {
+    /// `None` — вариантов нет или обычного среди них нет.
+    pub fn new(options: Vec<ChoiceOption>, default: Id) -> Option<Self> {
+        let is_listed = options.iter().any(|option| option.id == default);
+        is_listed.then_some(Self { options, default })
+    }
+
     pub fn options(&self) -> &[ChoiceOption] {
         &self.options
     }

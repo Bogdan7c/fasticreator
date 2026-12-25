@@ -2,7 +2,7 @@
 //!
 //! Сама графика при этом не меняется. Одетый монтаж — обычный монтаж, поэтому показу, рамкам и
 //! подложкам под титрами незачем знать, что значение пришло снаружи.
-use super::{Clip, Compounds, Project, SequenceId};
+use super::{Clip, Compounds, Project, SequenceId, looks::chosen_look};
 use crate::model::{
     ids::{CompoundId, IdAllocator},
     outside::{OutsideValue, OutsideWhat},
@@ -44,6 +44,9 @@ impl Project {
                 transitions: montage.transitions,
                 compounds: Compounds {
                     open: sequence,
+                    worn: None,
+                    is_one_look: false,
+                    beneath: None,
                     ..self.compounds.clone()
                 },
                 speech_fixes: self.speech_fixes.clone(),
@@ -68,6 +71,10 @@ impl Project {
 
     /// Ставит значения одной копии на открытое содержимое графики.
     pub(super) fn dress(&mut self, compound: CompoundId, changes: &[(Id, OutsideValue)]) {
+        // Сначала вид, а своё копия кладёт уже поверх него.
+        if let Some(look) = chosen_look(changes) {
+            self.put_on(look);
+        }
         let list = self
             .compound(compound)
             .map(|entry| entry.outside().to_vec());

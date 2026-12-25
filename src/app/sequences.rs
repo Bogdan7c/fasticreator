@@ -10,6 +10,7 @@ use crate::model::time::Time;
 use crate::state::player::TransportAction;
 use crate::state::sequence::SequencePlace;
 use crate::ui::notices;
+use property::Id;
 
 const NOTHING_SHARED: &str = "This compound clip already has its own content.";
 
@@ -27,8 +28,13 @@ impl EditorApp {
         };
         let playhead = self.state.player.playhead();
         let shown = opened.timeline().contains(playhead);
+        // Внутри открыт тот вид, который эта копия и показывает.
+        let look = opened.look_at(playhead.clamp(opened.start(), opened.end()));
         let playhead = shown.then(|| self.controller.document().shared_moment(opened, playhead));
         self.go_to_sequence(SequenceId::Compound(compound), Some(clip), playhead);
+        if self.controller.document().open_sequence() == SequenceId::Compound(compound) {
+            self.wear_look(look);
+        }
     }
 
     /// Открывает выделенный составной клип. Картинка и её звук ведут в одно место, но входим
@@ -116,6 +122,20 @@ impl EditorApp {
     }
 
     /// Возвращается на уровень выше.
+    /// Открывает другой вид открытой графики. Выделение и курсор остаются на месте.
+    pub(super) fn wear_look(&mut self, look: Option<Id>) {
+        if self.controller.wear_look(look).is_err() {
+            self.state.notify("Finish the current change first.");
+            return;
+        }
+        // Клип мог быть в прежнем виде другим: инструменты открывали его.
+        self.state.mask_tool.close();
+        self.state.pin_tool.close();
+        self.state.color_hand.put_away();
+        self.state.title_tool = Default::default();
+        self.preview = None;
+    }
+
     pub(super) fn close_compound(&mut self) {
         if let Some(parent) = self.state.sequences.parent() {
             self.open_sequence(parent);

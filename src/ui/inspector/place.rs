@@ -63,7 +63,7 @@ pub(super) fn position_row(
         selection.style_value(|style| style.pos_y),
     ];
     let is_home = selection.clips().all(|clip| {
-        let (style, home) = (selection.style_of(clip), clip.home_place());
+        let (style, home) = (selection.style_of(clip), selection.home_of(clip));
         (style.pos_x, style.pos_y) == (home.x, home.y)
     });
     let left = ui.max_rect().left();

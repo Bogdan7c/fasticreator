@@ -452,7 +452,7 @@ fn track_kind_of(kind: TrackKindFile) -> TrackKind {
 }
 
 // Читаем клип.
-fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
+pub(super) fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
     // Диапазон нужен и для проверки clip-local ключей: дальше он переносится без пересчёта.
     let timeline = range_of(file.timeline)?;
     let mut style = style_of(&file.style);

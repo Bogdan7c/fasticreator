@@ -464,10 +464,19 @@ impl<'project> InspectorSelection<'project> {
     }
 
     /// Возвращает клипы на места, где они появились.
+    /// Место, куда клип возвращает сброс: своё обычное, а в виде графики — то, что в первом виде.
+    pub(crate) fn home_of(&self, clip: &Clip) -> crate::model::mask::MaskVector {
+        let base = self.document().clip_beneath(clip.id());
+        base.map_or_else(
+            || clip.home_place(),
+            |base| crate::model::mask::MaskVector::new(base.style().pos_x, base.style().pos_y),
+        )
+    }
+
     pub(crate) fn send_home(&self) -> Option<EditorCommand> {
         let parts = self.items.iter().flat_map(|item| {
             let mut look = self.look(item.clip);
-            let home = item.clip.home_place();
+            let home = self.home_of(item.clip);
             (look.pos_x, look.pos_y) = (home.x, home.y);
             commands_for_look(item.clip, self.moment, &look)
         });

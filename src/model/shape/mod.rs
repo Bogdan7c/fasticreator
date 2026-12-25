@@ -25,6 +25,7 @@ use super::{
     time::Time,
     tracking::Follow,
 };
+use crate::model::inherit::{Inherit, pick, pick_each};
 use effect_catalog::KnobValues;
 use figures::Outlines;
 use property::{Form, Id, Knob, KnobValue, Passage};
@@ -49,6 +50,20 @@ pub struct Shape {
     ties: [Option<Follow>; 2],
     /// Титры, которые фигура облегает; разрезанный титр — всеми своими кусками.
     wraps: Vec<Vec<ClipId>>,
+}
+
+impl Inherit for Shape {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        Self {
+            kind: pick(&self.kind, &then.kind, &now.kind),
+            values: pick_each(&self.values, &then.values, &now.values),
+            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            outlines: pick(&self.outlines, &then.outlines, &now.outlines),
+            origin: pick(&self.origin, &then.origin, &now.origin),
+            ties: pick(&self.ties, &then.ties, &now.ties),
+            wraps: pick(&self.wraps, &then.wraps, &now.wraps),
+        }
+    }
 }
 
 /// Правка фигуры.

@@ -17,6 +17,7 @@ pub use stack::{
 use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, FolderId, TransitionId};
+use crate::model::inherit::{Inherit, inherits, pick, pick_each};
 use crate::model::keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_smoothly};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
@@ -210,6 +211,26 @@ pub struct EffectInstance {
 
 /// Ключи ручек одного эффекта.
 pub type EffectKeyframes = KnobKeyframes;
+
+impl Inherit for EffectKind {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        match (self, then, now) {
+            // Ручки одного и того же эффекта сливаются по одной.
+            (Self::Catalog(own), Self::Catalog(then), Self::Catalog(now))
+                if own.effect() == now.effect() && then.effect() == now.effect() =>
+            {
+                let values = pick_each(own.values(), then.values(), now.values());
+                Self::Catalog(Settings::restored(now.effect().clone(), values))
+            }
+            _ => pick(self, then, now),
+        }
+    }
+}
+
+inherits!(EffectInstance {
+    id, enabled, head_start, name, folder, shared;
+    kind, keyframes, masks,
+});
 
 impl EffectInstance {
     pub(crate) fn new(id: EffectId, kind: EffectKind) -> Self {

@@ -8,6 +8,7 @@ use super::{
     text::TextColor,
     time::Time,
 };
+use crate::model::inherit::{Inherit, pick_each};
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description};
 use std::sync::LazyLock;
@@ -80,6 +81,15 @@ static ANY: LazyLock<Knob> = LazyLock::new(|| {
 pub struct Repaint {
     values: KnobValues,
     keyframes: KnobKeyframes,
+}
+
+impl Inherit for Repaint {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        Self {
+            values: pick_each(&self.values, &then.values, &now.values),
+            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+        }
+    }
 }
 
 impl Repaint {

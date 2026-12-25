@@ -1,7 +1,7 @@
 //! Независимая копия: составной клип перестаёт делить содержимое с остальными.
 
 use super::renumber::CopiedLinks;
-use super::{Project, SequenceId};
+use super::{Look, Project, SequenceId};
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::project::{ClipContent, ClipOpError, EditOutcome};
 
@@ -51,15 +51,21 @@ impl Project {
             .compound(original)
             .ok_or(ClipOpError::CompoundNotFound)?;
         let (length, streams, file) = (source.length, source.streams, source.file.clone());
+        let ends = source.ends;
+        let (looks, mut outside) = (source.looks.clone(), source.outside.clone());
+        let source_name = source.name.clone();
+        let looks: Vec<Look> = looks
+            .into_iter()
+            .map(|look| look.for_copy(&copies, &mut self.ids))
+            .collect();
         // Имена ручек прежние: значения, которые выбрал клип, остаются при нём.
-        let mut outside = source.outside.clone();
         outside.retain_mut(|knob| {
             knob.move_to_copy(&|socket| {
                 let mut copies = copies.iter();
                 copies.find_map(|(own, copy)| own.same_place_in(copy, socket))
             })
         });
-        let name = self.name_for_copy(&source.name.clone());
+        let name = self.name_for_copy(&source_name);
         let copy = self.add_compound(name.clone(), montage);
         // Опустевший составной клип помнит прежнюю длину, и копия обязана помнить её же.
         if let Some(copy) = self
@@ -71,7 +77,9 @@ impl Project {
             copy.length = length;
             copy.streams = streams;
             copy.file = file;
+            copy.ends = ends;
             copy.outside = outside;
+            copy.looks = looks;
         }
         for half in halves {
             let clip = self.editable_clip_mut(half)?;

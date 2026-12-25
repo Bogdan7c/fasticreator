@@ -7,6 +7,7 @@ use super::{
     mask::MaskVector,
     time::Time,
 };
+use crate::model::inherit::{Inherit, pick_each};
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description};
 use std::{collections::BTreeMap, sync::LazyLock};
@@ -133,6 +134,16 @@ pub struct Pins {
     rests: BTreeMap<PinNumber, MaskVector>,
     values: KnobValues,
     keyframes: KnobKeyframes,
+}
+
+impl Inherit for Pins {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        Self {
+            rests: pick_each(&self.rests, &then.rests, &now.rests),
+            values: pick_each(&self.values, &then.values, &now.values),
+            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+        }
+    }
 }
 
 impl Pins {

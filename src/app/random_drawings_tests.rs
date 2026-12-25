@@ -63,7 +63,7 @@ pub(super) fn edit_drawing(window: &mut Window, dice: &mut Dice) -> String {
         return place(window, dice, compound);
     }
     let clip = painted[dice.roll(painted.len())];
-    let shades = clip.compound().map(|inside| document.palette(inside));
+    let shades = clip.compound().map(|inside| document.palette(inside, None));
     let paints = shades.into_iter().flatten().filter_map(|it| it.shade.id());
     let paints: Vec<Id> = paints.collect();
     let color = KnobValue::Color([dice.between(0.0, 1.0), 0.5, 0.2, 1.0]);

@@ -1,7 +1,7 @@
 //! Место титра: самая длинная строка и что делать с текстом, который в неё не влез.
 
 use super::{TextAlignment, TextStyle};
-use crate::model::pivot::PivotSpot;
+use crate::model::{inherit::inherits, pivot::PivotSpot};
 
 /// Что происходит со строкой длиннее [`TextRoom::longest`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -28,6 +28,8 @@ pub struct TextRoom {
     /// Точка, которая стоит на месте, когда текст меняет размер. `None` — её подсказывает выравнивание.
     pub hold: Option<PivotSpot>,
 }
+
+inherits!(TextRoom { longest, overflow, smallest, most_lines, hold; });
 
 impl Default for TextRoom {
     fn default() -> Self {

@@ -288,7 +288,7 @@ fn track_kind_file(kind: TrackKind) -> TrackKindFile {
 }
 
 // Описываем клип.
-fn clip_file(clip: &Clip) -> ClipFile {
+pub(super) fn clip_file(clip: &Clip) -> ClipFile {
     // Собираем описание клипа.
     ClipFile {
         // Устойчивый идентификатор клипа.

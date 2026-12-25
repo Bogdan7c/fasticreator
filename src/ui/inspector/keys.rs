@@ -3,6 +3,7 @@
 
 use super::lead::{self, ChainPlace};
 use super::outside;
+use super::own_look;
 use super::rows::Edits;
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
@@ -50,6 +51,7 @@ pub(super) fn keyframe_controls(
         let named = (parameter, knob);
         outside::explain_knob(ui, config, selection, named, label, &mut edits.ready);
     }
+    own_look::mark(ui, config, selection, parameter, slot);
     // У нескольких клипов разные шкалы времени, поэтому общего ключа у них нет.
     let Some(clip) = selection.single_clip() else {
         return;

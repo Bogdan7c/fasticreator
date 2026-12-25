@@ -17,6 +17,7 @@ mod style;
 mod template;
 
 use super::repaint::Shade;
+use crate::model::inherit::Inherit;
 pub use edit::{FontChange, PART_SIZE_LIMITS, TextEdit, TextEditError, TextRange};
 pub use parameter::TextParameter;
 pub use parts::{PartStyle, TextPart, TextParts, text_edit};
@@ -60,6 +61,25 @@ pub struct TextPresentation {
     parts: TextParts,
     keyframes: TextKeyframes,
     words: WordTimes,
+}
+
+impl TextPresentation {
+    /// Оформление вида поверх новой основы. `is_same_text` — буквы у вида те же, что были у основы: иначе
+    /// части текста и время слов относятся к его собственным буквам.
+    pub(crate) fn inherited(&self, then: &Self, now: &Self, is_same_text: bool) -> Self {
+        let letters = if is_same_text && self.parts == then.parts && self.words == then.words {
+            now
+        } else {
+            self
+        };
+        Self {
+            kind: now.kind,
+            style: self.style.inherited(&then.style, &now.style),
+            parts: letters.parts.clone(),
+            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            words: letters.words.clone(),
+        }
+    }
 }
 
 /// Какую часть ширины кадра занимает крупный титр.

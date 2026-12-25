@@ -110,6 +110,16 @@ impl Default for IdAllocator {
 
 // Реализация выдачи идентификаторов по видам объектов.
 impl IdAllocator {
+    /// Счётчик, который не выдаст ничего, что уже выдал любой из двоих.
+    #[must_use]
+    pub(crate) fn max(self, other: Self) -> Self {
+        if self.next_value < other.next_value {
+            other
+        } else {
+            self
+        }
+    }
+
     // Выдаём идентификатор клипа.
     pub fn clip(&mut self) -> ClipId {
         // Заворачиваем очередное значение в тип клипа.

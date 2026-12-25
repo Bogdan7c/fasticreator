@@ -1,6 +1,7 @@
 //! Вид титра. Все размеры оформления — в процентах кегля: сохранённый стиль одинаково смотрится
 //! на мелком и крупном тексте и в проекте любого размера.
 use super::room::TextRoom;
+use crate::model::inherit::inherits;
 
 /// Выравнивание строк внутри полосы текста.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,3 +344,14 @@ impl TextLook {
         }
     }
 }
+
+inherits!(TextFont { family, weight, italic; });
+inherits!(TextGradient { enabled, color, angle; });
+inherits!(TextOutline { enabled, color, width; });
+inherits!(TextGlow { enabled, color, radius; });
+inherits!(TextShadow { enabled, color, distance, angle, blur; });
+inherits!(TextPlate { enabled, color, shape, padding, roundness; });
+inherits!(TextSpoken { enabled, color, shape, padding, roundness; });
+inherits!(TextLook { color, blur; gradient, outline, glow, shadow, plate, spoken });
+inherits!(TextFormat { size, letter_spacing, line_spacing, alignment; font });
+inherits!(TextStyle { ; format, look, room });

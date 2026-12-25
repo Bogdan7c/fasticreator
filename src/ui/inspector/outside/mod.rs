@@ -223,9 +223,13 @@ fn first_line(words: &str) -> &str {
     words.lines().next().unwrap_or_default()
 }
 
+pub(super) fn dot_center(ui: &Ui, middle: f32) -> Pos2 {
+    Pos2::new(ui.max_rect().left() - DOT_GAP, middle)
+}
+
 /// Точка перед названием: ручка стоит не так, как внутри графики.
 pub(super) fn dot(ui: &Ui, config: &AppConfig, middle: f32) {
-    let center = Pos2::new(ui.max_rect().left() - DOT_GAP, middle);
+    let center = dot_center(ui, middle);
     ui.painter()
         .circle_filled(center, DOT_RADIUS, config.theme.accent);
 }

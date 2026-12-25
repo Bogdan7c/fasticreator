@@ -51,7 +51,7 @@ use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
     InspectorOutcome, InspectorPage, animate, compound, creative, family, follow, graphic, info,
-    outside, shape, source_color, steadiness, titles, voice,
+    outside, own_look, shape, source_color, steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
 
@@ -157,6 +157,8 @@ pub(crate) fn show(
                 },
                 revealed: reveal.map(|(_, effect)| effect),
             };
+            let availability = shown.availability;
+            own_look::summary(ui, config, selection, availability, &mut edits);
             let speed = match tab {
                 InspectorTab::Video => shown.video(ui, &mut edits),
                 InspectorTab::Color => {
@@ -610,10 +612,14 @@ pub(super) fn show_clip_number(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     parameter: StyleParameter,
-    spec: NumberRowSpec<'_>,
+    mut spec: NumberRowSpec<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
+    // Сброс в виде возвращает к первому виду, а не к заводскому.
+    if let Some(base) = own_look::beneath(selection) {
+        spec.home = Home::At(parameter.read(base.style()));
+    }
     let shown = selection.style_value(|style| parameter.read(style));
     let free = lead::availability(selection, parameter.into(), availability);
     let row = number_row(ui, config, spec, shown, free, &mut edits.drag);

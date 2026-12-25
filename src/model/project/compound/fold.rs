@@ -57,6 +57,9 @@ impl Project {
             .with_solo(self.any_on_solo(&chosen))
             .with_ducking(ducking);
         let holds_graphic = self.are_drawn(members());
+        if self.looks_with_own(&chosen) {
+            return Err(ClipOpError::LooksDiffer);
+        }
         let kind = if holds_graphic {
             TrackKind::Text
         } else {

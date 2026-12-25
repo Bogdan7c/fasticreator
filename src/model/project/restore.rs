@@ -22,7 +22,8 @@ use crate::model::sound_mix::TrackMix;
 use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::steadiness::Steadiness;
-use std::collections::{HashMap, HashSet};
+use property::Id;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 // Импортируем стиль клипа: описание приносит его целиком.
 use crate::model::clip_style::ClipStyle;
@@ -49,8 +50,8 @@ use crate::model::tracking::{Follow, ObjectSpec};
 
 // Импортируем типы документа, которые собираются из описания.
 use super::{
-    Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Compound, Project, SequenceId, Track,
-    TrackKind,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Compound, Look, Project, SequenceId,
+    Track, TrackKind,
 };
 // Импортируем правило совместимости дорожки и материала: им пользуется и команда вставки клипа.
 
@@ -200,7 +201,16 @@ pub struct CompoundRestore {
     pub file: Option<DrawingFile>,
     pub outside: Vec<OutsideKnob>,
     pub ends: Option<EndLengths>,
+    pub looks: Vec<LookRestore>,
     pub montage: MontageRestore,
+}
+
+/// Вид графики в прочитанном файле: клипы, которые в нём другие.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LookRestore {
+    pub id: Id,
+    pub name: String,
+    pub clips: Vec<ClipRestore>,
 }
 
 /// Описание transition из файла до проверки существования boundary внутри Project.
@@ -314,12 +324,14 @@ impl Project {
         }
         // Сначала заводим все составные клипы: они могут лежать друг в друге в любом порядке.
         let mut montages = vec![(SequenceId::Root, parts.montage)];
+        let mut looks = Vec::new();
         for compound in parts.compounds {
             claim_id(IdKind::Compound, compound.id.value(), &mut claims.ids)?;
             if compound.length <= Time::ZERO {
                 return Err(RestoreError::EmptyCompound);
             }
             montages.push((SequenceId::Compound(compound.id), compound.montage));
+            looks.push((compound.id, compound.looks));
             let restored = Compound::restored(
                 compound.id,
                 compound.name,
@@ -336,6 +348,9 @@ impl Project {
                 })
                 .map_err(|_| RestoreError::EmptyCompound)??;
         }
+        for (compound, looks) in looks {
+            project.restore_looks(compound, looks, &mut claims)?;
+        }
         // Привязка к предмету, которого в файле нет, не повод отнимать у человека проект.
         project.drop_lost_follows();
         project.drop_lost_parents_everywhere();
@@ -348,6 +363,132 @@ impl Project {
         project.follow_compounds();
         // Отдаём собранный документ.
         Ok(project)
+    }
+
+    /// Собирает клип из описания. `link` — связь, которую ему оставили.
+    fn build_clip(
+        &self,
+        clip: ClipRestore,
+        link: Option<LinkGroupId>,
+    ) -> Result<Clip, RestoreError> {
+        // Поток клипа: файл нового вида записывает его явно, у файла прежнего вида
+        // его выводит источник. Старый формат знал один поток на источник, поэтому
+        // поток клипа — основной вид источника; несовместимая пара «источник одного
+        // вида на дорожке другого» и сегодня отказывает прежней причиной
+        // (несовпадение вида дорожки), а не новой причиной про поток.
+        let stream = match clip.stream {
+            // Поток записан: сборка проверит его против потоков источника.
+            Some(stream) => stream,
+            // Файл прежнего вида поток не записывал: поток — основной вид источника.
+            None => match &clip.content {
+                // Медиаклип берёт основной поток своего источника.
+                ClipContent::Media(media) => self
+                    .media_source(*media)
+                    .map(|source| source.kind())
+                    // Оборванную ссылку отклонит проверка содержимого ниже.
+                    .unwrap_or(MediaKind::Video),
+                // Текстовому клипу поток не нужен: значение несущественно.
+                ClipContent::Text { .. }
+                | ClipContent::Shape(_)
+                | ClipContent::Adjustment
+                | ClipContent::Group { .. }
+                | ClipContent::Compound(_) => MediaKind::Video,
+            },
+        };
+        let text_presentation = match &clip.content {
+            ClipContent::Text { .. } => Some(Box::new(
+                clip.text_presentation
+                    .unwrap_or_else(TextPresentation::title),
+            )),
+            ClipContent::Media(_)
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Group { .. }
+            | ClipContent::Compound(_) => None,
+        };
+        // Собираем клип из описания.
+        let mut built = Clip {
+            ends: clip.ends,
+            blur: clip.blur,
+            // Идентификатор остаётся тем, что был записан в файле.
+            id: clip.id,
+            // Подпись клипа.
+            name: clip.name,
+            // Содержимое: ссылка на источник или собственный текст.
+            content: clip.content,
+            // Старый text-клип не имел отдельного presentation: читаем его как title
+            // с default style, но media никогда не получает фиктивные text properties.
+            text_presentation,
+            // Поток источника: записанный или выведенный из вида источника.
+            stream,
+            // Диапазон на таймлайне проверен при построении интервала.
+            timeline: clip.timeline,
+            // Точка входа в материал.
+            source_start: clip.source_start,
+            speed: clip.speed,
+            speed_rendering: clip.speed_rendering,
+            motion: clip.motion,
+            enabled: clip.enabled,
+            fades: clip.fades,
+            motions: ClipMotions::default(),
+            voice_care: VoiceCare::default(),
+            // Свойства inspector.
+            style: clip.style,
+            // Ключи были проверены файловым слоем до сборки документа.
+            keyframes: clip.keyframes,
+            // Файловый слой сохранил порядок instances; модель не пересортировывает stack.
+            effects: clip.effects,
+            masks: clip.masks,
+            follow: clip.follow,
+            belonging: clip.belonging,
+            beside: clip.beside,
+            matte: clip.matte,
+            pins: clip.pins,
+            repaint: clip.repaint,
+            outside: clip.outside,
+            content_length: clip.content_length,
+            steadiness: clip.steadiness,
+            // Метка связи с другими экземплярами того же материала.
+            link,
+        };
+        // Движение, которое клипу не подходит, в правках не встать не могло бы: файл правили
+        // руками. Клип от этого не пропадает.
+        built.accept_motions(clip.motions);
+        if built.has_own_voice() {
+            built.voice_care = clip.voice_care;
+        }
+        // `ProjectRestore` публичен и может прийти не только из JSON-reader.
+        // Повторяем проверку границы здесь, чтобы ни один внешний путь не собрал
+        // клип с ключами за его clip-local концом.
+        built
+            .validate_animation()
+            .map_err(|error| RestoreError::ClipRejected(ClipOpError::Keyframe(error)))?;
+        Ok(built)
+    }
+
+    /// Возвращает графике её виды. Клип, которого в содержимом нет, вид забывает.
+    fn restore_looks(
+        &mut self,
+        compound: CompoundId,
+        looks: Vec<LookRestore>,
+        claims: &mut Claims,
+    ) -> Result<(), RestoreError> {
+        let mut restored: Vec<Look> = Vec::with_capacity(looks.len());
+        for LookRestore { id, name, clips } in looks {
+            // Двух видов с одним номером не различить.
+            if restored.iter().any(|known| known.id() == id) {
+                continue;
+            }
+            let mut own = BTreeMap::new();
+            for clip in clips {
+                claims.note(&clip);
+                let id = clip.id;
+                own.insert(id, self.build_clip(clip, None)?);
+            }
+            restored.push(Look::restored(id, name, own));
+        }
+        self.set_looks(compound, restored);
+        Ok(())
     }
 
     /// Наполняет открытый монтаж: дорожки, клипы, переходы и маркеры.
@@ -415,98 +556,7 @@ impl Project {
                         link = None;
                     }
                 }
-                // Поток клипа: файл нового вида записывает его явно, у файла прежнего вида
-                // его выводит источник. Старый формат знал один поток на источник, поэтому
-                // поток клипа — основной вид источника; несовместимая пара «источник одного
-                // вида на дорожке другого» и сегодня отказывает прежней причиной
-                // (несовпадение вида дорожки), а не новой причиной про поток.
-                let stream = match clip.stream {
-                    // Поток записан: сборка проверит его против потоков источника.
-                    Some(stream) => stream,
-                    // Файл прежнего вида поток не записывал: поток — основной вид источника.
-                    None => match &clip.content {
-                        // Медиаклип берёт основной поток своего источника.
-                        ClipContent::Media(media) => self
-                            .media_source(*media)
-                            .map(|source| source.kind())
-                            // Оборванную ссылку отклонит проверка содержимого ниже.
-                            .unwrap_or(MediaKind::Video),
-                        // Текстовому клипу поток не нужен: значение несущественно.
-                        ClipContent::Text { .. }
-                        | ClipContent::Shape(_)
-                        | ClipContent::Adjustment
-                        | ClipContent::Group { .. }
-                        | ClipContent::Compound(_) => MediaKind::Video,
-                    },
-                };
-                let text_presentation = match &clip.content {
-                    ClipContent::Text { .. } => Some(Box::new(
-                        clip.text_presentation
-                            .unwrap_or_else(TextPresentation::title),
-                    )),
-                    ClipContent::Media(_)
-                    | ClipContent::Shape(_)
-                    | ClipContent::Adjustment
-                    | ClipContent::Group { .. }
-                    | ClipContent::Compound(_) => None,
-                };
-                // Собираем клип из описания.
-                let mut built = Clip {
-                    ends: clip.ends,
-                    blur: clip.blur,
-                    // Идентификатор остаётся тем, что был записан в файле.
-                    id: clip.id,
-                    // Подпись клипа.
-                    name: clip.name,
-                    // Содержимое: ссылка на источник или собственный текст.
-                    content: clip.content,
-                    // Старый text-клип не имел отдельного presentation: читаем его как title
-                    // с default style, но media никогда не получает фиктивные text properties.
-                    text_presentation,
-                    // Поток источника: записанный или выведенный из вида источника.
-                    stream,
-                    // Диапазон на таймлайне проверен при построении интервала.
-                    timeline: clip.timeline,
-                    // Точка входа в материал.
-                    source_start: clip.source_start,
-                    speed: clip.speed,
-                    speed_rendering: clip.speed_rendering,
-                    motion: clip.motion,
-                    enabled: clip.enabled,
-                    fades: clip.fades,
-                    motions: ClipMotions::default(),
-                    voice_care: VoiceCare::default(),
-                    // Свойства inspector.
-                    style: clip.style,
-                    // Ключи были проверены файловым слоем до сборки документа.
-                    keyframes: clip.keyframes,
-                    // Файловый слой сохранил порядок instances; модель не пересортировывает stack.
-                    effects: clip.effects,
-                    masks: clip.masks,
-                    follow: clip.follow,
-                    belonging: clip.belonging,
-                    beside: clip.beside,
-                    matte: clip.matte,
-                    pins: clip.pins,
-                    repaint: clip.repaint,
-                    outside: clip.outside,
-                    content_length: clip.content_length,
-                    steadiness: clip.steadiness,
-                    // Метка связи с другими экземплярами того же материала.
-                    link,
-                };
-                // Движение, которое клипу не подходит, в правках не встать не могло бы: файл правили
-                // руками. Клип от этого не пропадает.
-                built.accept_motions(clip.motions);
-                if built.has_own_voice() {
-                    built.voice_care = clip.voice_care;
-                }
-                // `ProjectRestore` публичен и может прийти не только из JSON-reader.
-                // Повторяем проверку границы здесь, чтобы ни один внешний путь не собрал
-                // клип с ключами за его clip-local концом.
-                built
-                    .validate_animation()
-                    .map_err(|error| RestoreError::ClipRejected(ClipOpError::Keyframe(error)))?;
+                let built = self.build_clip(clip, link)?;
                 // Проверяем содержимое теми же правилами, что и команда вставки клипа.
                 self.validate_clip_content(&built)
                     .map_err(RestoreError::ClipRejected)?;
@@ -586,6 +636,20 @@ struct Claims {
 }
 
 impl Claims {
+    /// Запоминает номера клипа из вида. Почти все они те же, что у самого содержимого, поэтому повтор здесь
+    /// норма; важно лишь не выдать их снова.
+    fn note(&mut self, clip: &ClipRestore) {
+        let effects = clip.effects.instances();
+        self.ids.extend(effects.iter().map(|one| one.id().value()));
+        let folders = clip.effects.folders();
+        self.ids.extend(folders.iter().map(|one| one.id.value()));
+        let of_effects = effects.iter().flat_map(|one| one.masks().masks());
+        let masks = clip.masks.masks().iter().chain(of_effects);
+        self.ids.extend(masks.map(|mask| mask.id().value()));
+        let motions = clip.motions.as_slice();
+        self.ids.extend(motions.iter().map(|one| one.id().value()));
+    }
+
     fn claim_effect(&mut self, effect: &EffectInstance) -> Result<(), RestoreError> {
         claim_id(IdKind::Effect, effect.id().value(), &mut self.ids)?;
         for mask in effect.masks().masks() {

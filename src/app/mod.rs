@@ -925,7 +925,11 @@ impl EditorApp {
             return;
         }
         // Отмена при открытом окне экспорта могла увести внутрь составного клипа.
-        let project = match self.controller.document().opened_at(SequenceId::Root) {
+        let project = match self
+            .controller
+            .stored_document()
+            .opened_at(SequenceId::Root)
+        {
             Ok(project) => project,
             Err(error) => return self.state.notify(notices::compound_error_text(error)),
         };
@@ -1866,6 +1870,7 @@ impl EditorApp {
             // Найденный предмет сразу виден на кадре вместе с путём.
             DocumentChange::ObjectTracked { object } => self.state.track_tool.open(*object),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
+            DocumentChange::LookAdded { look } => self.wear_look(Some(*look)),
             DocumentChange::FrameFrozen { clip } => self.state.select_clip(*clip),
             DocumentChange::ClipsGrouped { group } => self.state.select_clip(*group),
             DocumentChange::ClipsDeleted { clips } => {
@@ -1995,6 +2000,8 @@ mod drawing_tests;
 mod graphic_ends_tests;
 #[cfg(test)]
 mod group_tests;
+#[cfg(test)]
+mod look_tests;
 #[cfg(test)]
 mod lut_tests;
 #[cfg(test)]

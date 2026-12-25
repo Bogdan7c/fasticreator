@@ -105,6 +105,10 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         // Граница обрезки стоит вне клипа.
         ClipOpError::TrimPointOutsideClip => "Trim inside the clip, not outside it.",
         ClipOpError::CompoundNotFound => "This compound clip no longer exists.",
+        ClipOpError::LookNotFound => "This look no longer exists.",
+        ClipOpError::LooksDiffer => {
+            "These clips look different in another look. Reset them there first."
+        }
         ClipOpError::OutsideKnobNotFound => "This setting can't be shown outside the graphic.",
         ClipOpError::CompoundIntoItself => "A compound clip cannot go inside itself.",
         ClipOpError::CompoundExpected => "Select a compound clip first.",
@@ -232,7 +236,9 @@ pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
         DocumentChange::DrawingAdded { .. }
         | DocumentChange::DrawingUpdated { .. }
         | DocumentChange::DrawingFollowed
-        | DocumentChange::GraphicEndsChanged => return None,
+        | DocumentChange::GraphicEndsChanged
+        | DocumentChange::LooksChanged
+        | DocumentChange::LookAdded { .. } => return None,
         // Удаление клипа меняет состав таймлайна.
         DocumentChange::ClipsDeleted { .. } => "Deleted.",
         // Без своего сообщения внизу осталось бы «Copied».

@@ -2,7 +2,7 @@
 //!
 //! Место точки хранится числом, а середина зависит от содержимого: имя стало длиннее, и она уехала. Точку,
 //! которую поставили рукой в другое место, никто не трогает.
-use super::{Clip, ClipContent, Project, SequenceId, Track};
+use super::{Clip, ClipContent, Look, Project, SequenceId, Track};
 use crate::model::{
     ids::{ClipId, CompoundId},
     mask::MaskVector,
@@ -35,7 +35,28 @@ impl Project {
             });
             debug_assert!(done.is_ok(), "монтаж только что перечислен");
         }
+        if self.keep_look_centered(before) == EditOutcome::Changed {
+            outcome = EditOutcome::Changed;
+        }
         outcome
+    }
+
+    /// То же в открытом виде графики: середины там свои.
+    fn keep_look_centered(&mut self, before: &Self) -> EditOutcome {
+        let sequence = self.open_sequence();
+        let look = self.worn_look().map(Look::id);
+        let Some(look) = look.filter(|_| before.open_sequence() == sequence) else {
+            return EditOutcome::Unchanged;
+        };
+        let (mut seen, before) = (self.dressed_in(look), before.dressed_in(look));
+        let moved = seen.moved_centers(sequence, &before);
+        for (clip, pivot) in &moved {
+            let start = seen.clip(*clip).map(Clip::start).unwrap_or_default();
+            // Запертая дорожка бережёт клип от руки, и здесь его тоже не трогают.
+            let _ = seen.set_clip_pivot(*clip, *pivot, start);
+        }
+        self.keep_look(look, &seen);
+        EditOutcome::of(!moved.is_empty())
     }
 
     /// Клипы монтажа, у которых середина уехала из-под точки вращения, и где она теперь.

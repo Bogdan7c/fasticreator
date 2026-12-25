@@ -7,7 +7,9 @@ use super::{
     axes::{self, Axes},
     settled,
 };
-use crate::model::{clip_style::ClipStyle, knobs, lead::Lead, mask::MaskVector, time::Time};
+use crate::model::{
+    clip_style::ClipStyle, inherit::inherits, knobs, lead::Lead, mask::MaskVector, time::Time,
+};
 
 /// Подрезка хранится долями, а в ручках и ключах живёт в процентах.
 use super::PERCENT;
@@ -19,6 +21,8 @@ pub struct ClipKeyframes {
     /// Кто ведёт место клипа. У разведённых осей связи свои, среди числовых ручек.
     place_lead: Option<Lead>,
 }
+
+inherits!(ClipKeyframes { path, place_lead; numbers });
 
 impl ClipKeyframes {
     pub fn new(numbers: ParameterTracks<StyleParameter>, path: MotionPath) -> Self {

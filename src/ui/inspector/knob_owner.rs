@@ -4,6 +4,7 @@
 //! модуль. У перехода нет ключей: как он идёт, решает его ручка `pace`. Предложенного эффекта на
 //! клипе ещё нет: он появится от первой же правки.
 use super::applies_to::EditedClips;
+use super::own_look;
 use super::selection_view::{InspectorSelection, pack_commands};
 use crate::{
     editor::{
@@ -206,12 +207,30 @@ impl<'a> KnobOwner<'a> {
         if let (KnobKind::Form(_), Some(value)) = (knob.kind(), self.value(knob.id())) {
             return value;
         }
+        if let Some(base) = self.beneath(knob.id()) {
+            return base;
+        }
         let origin = match self {
             Self::Shape { shape, .. } => shape.origin(),
             _ => None,
         };
         let own = origin.and_then(|origin| origin.values.get(&knob.id()));
         own.cloned().unwrap_or_else(|| knob.default())
+    }
+
+    /// Что стоит на этой ручке в первом виде графики. `None` — открыт он сам, или такой ручки там нет.
+    fn beneath(self, id: Id) -> Option<KnobValue> {
+        let base = own_look::beneath(self.keyed_selection()?)?;
+        match self {
+            Self::Shape { .. } => base.shape()?.constant(id).cloned(),
+            Self::Clip { instance, .. } => {
+                let mut effects = base.effects().instances().iter();
+                let same = effects.find(|known| known.id() == instance.id())?;
+                same.value_at(id, crate::model::time::Time::ZERO)
+            }
+            Self::Pins { .. } => base.pins()?.constant(id),
+            _ => None,
+        }
     }
 
     /// Стоит ли ручка не там, куда её возвращает сброс.

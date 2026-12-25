@@ -194,7 +194,7 @@ fn the_graphic_follows_its_file() {
         let document = window.harness.state().document();
         let compound = document.clip(clip).unwrap().compound().unwrap();
         document
-            .palette(compound)
+            .palette(compound, None)
             .iter()
             .any(|one| one.shade == blue)
     };

@@ -16,6 +16,7 @@ use crate::model::marker::Marker;
 use crate::model::media::{MediaKind, MediaStreams};
 use crate::model::outside::{Face, FaceKnob, OutsideKnob};
 use crate::model::time::{Time, TimeRange};
+use property::Id;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -26,15 +27,20 @@ mod dress;
 mod fold;
 mod follow;
 mod library;
+mod looks;
+mod merge;
 mod renumber;
 mod seats;
 mod stacking;
 mod stretch;
 mod swap;
 mod unfold;
+mod worlds;
 
 pub use dress::{Dressing, Stage};
 pub use library::CompoundOpError;
+pub(in crate::model::project) use looks::look_knob_id;
+pub use looks::{Look, LookEdit, Viewpoint};
 pub use stacking::FoldedPicture;
 pub use unfold::LostOnUnfold;
 
@@ -53,7 +59,7 @@ pub enum SequenceId {
 }
 
 /// Составной клип как материал: имя, длина и что в нём есть.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Compound {
     id: CompoundId,
     name: String,
@@ -68,6 +74,8 @@ pub struct Compound {
     outside: Vec<OutsideKnob>,
     /// Где кончается появление и начинается уход. `None` — это подсказывает само содержимое.
     ends: Option<EndLengths>,
+    /// Виды: первый — само содержимое. Пусто — вид один.
+    looks: Vec<Look>,
 }
 
 impl Compound {
@@ -85,6 +93,7 @@ impl Compound {
             file: None,
             outside: Vec::new(),
             ends: None,
+            looks: Vec::new(),
         }
     }
 
@@ -210,8 +219,14 @@ pub(super) struct Compounds {
     /// Все монтажи, кроме открытого. Снимки истории делят их между собой.
     shelf: BTreeMap<SequenceId, Arc<Montage>>,
     open: SequenceId,
+    /// Какой вид открытой графики правят. Как и открытый монтаж — не часть документа.
+    worn: Option<Id>,
+    /// Правка идёт в отдельной копии одного вида: до остальных её донесёт тот, кто копию завёл.
+    is_one_look: bool,
+    /// Первый вид под тем, который сейчас показан. Есть только у документа для показа.
+    beneath: Option<Arc<[Track]>>,
     /// Ручки каждой графики, какими их видно снаружи. Не часть документа: находятся после каждой правки.
-    faces: BTreeMap<CompoundId, Face>,
+    faces: BTreeMap<(CompoundId, Option<Id>), Face>,
 }
 
 impl Compounds {
@@ -221,11 +236,15 @@ impl Compounds {
 
     #[cfg(test)]
     pub(super) fn face(&self, id: CompoundId) -> &[FaceKnob] {
-        self.faces.get(&id).map_or(&[], |face| face)
+        self.faces.get(&(id, None)).map_or(&[], |face| face)
     }
 
     /// Запоминает ручки графики. Те же самые остаются под прежним адресом: копиям незачем меняться.
-    pub(super) fn remember_face(&mut self, id: CompoundId, face: Vec<FaceKnob>) -> Face {
+    pub(super) fn remember_face(
+        &mut self,
+        id: (CompoundId, Option<Id>),
+        face: Vec<FaceKnob>,
+    ) -> Face {
         match self.faces.get(&id) {
             Some(known) if **known == *face => Arc::clone(known),
             _ => {
@@ -267,6 +286,7 @@ impl Project {
             .shelf
             .insert(self.compounds.open, Arc::new(closed));
         self.compounds.open = sequence;
+        self.compounds.worn = None;
         Ok(())
     }
 
@@ -283,10 +303,11 @@ impl Project {
         sequence: SequenceId,
         edit: impl FnOnce(&mut Self) -> R,
     ) -> Result<R, CompoundOpError> {
-        let shown = self.compounds.open;
+        let (shown, worn) = (self.compounds.open, self.compounds.worn);
         self.enter_sequence(sequence)?;
         let result = edit(self);
         self.enter_sequence(shown)?;
+        self.compounds.worn = worn;
         Ok(result)
     }
 
@@ -403,18 +424,26 @@ impl Project {
         self.sequences().flat_map(|(_, montage)| montage.clips())
     }
 
+    /// Клипы, какими их видно в видах графики, кроме первого.
+    pub fn look_clips(&self) -> impl Iterator<Item = &Clip> {
+        let looks = self.compounds().iter().flat_map(Compound::looks);
+        looks.flat_map(Look::clips)
+    }
+
     /// Эффекты всех клипов и переходов проекта.
     pub fn effect_kinds_everywhere(&self) -> impl Iterator<Item = &EffectKind> {
-        self.sequences()
-            .flat_map(|(_, montage)| {
-                let instances = montage.clips().flat_map(|clip| clip.effects().instances());
-                let joined = montage.transitions().iter().map(Transition::kind);
-                let edges = montage.clips().flat_map(|clip| clip.motions().effects());
-                instances
-                    .map(EffectInstance::kind)
-                    .chain(joined)
-                    .chain(edges)
-            })
+        fn of_clip(clip: &Clip) -> impl Iterator<Item = &EffectKind> {
+            let instances = clip.effects().instances().iter();
+            let instances = instances.map(EffectInstance::kind);
+            instances.chain(clip.motions().effects())
+        }
+        let joined = self
+            .sequences()
+            .flat_map(|(_, montage)| montage.transitions());
+        self.clips_everywhere()
+            .chain(self.look_clips())
+            .flat_map(of_clip)
+            .chain(joined.map(Transition::kind))
             .chain(self.source_corrections().map(EffectInstance::kind))
     }
 
