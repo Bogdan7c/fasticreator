@@ -12,6 +12,7 @@
 use crate::model::project::NewTrackPlace;
 use crate::model::time::Time;
 use crate::state::drag::{PendingTrack, TimelineDrag};
+use crate::ui::timeline::ClipChoice;
 use crate::widgets::hand::hand_modifiers;
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
 use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui};
@@ -346,7 +347,7 @@ fn select_and_open_menu(
 ) {
     // Двойной щелчок уже поставил на линии точку, второй раз выделять клип незачем.
     if line.clicked() && !line.double_clicked() {
-        choose_clip(ctx, state, clip, line);
+        choose(ctx, state, clip, line);
     }
     open_menu(ctx, state, clip, line, actions);
 }
@@ -529,40 +530,18 @@ fn handle_clip_click(
         actions.push(TimelineAction::OpenCompoundClip(clip.id()));
         return;
     }
-    choose_clip(ctx, state, clip, response);
+    choose(ctx, state, clip, response);
 }
 
 /// Щелчок выделяет клип, с модификатором — добавляет его к выделению или убирает оттуда.
-fn choose_clip(ctx: &ClipsContext<'_>, state: &mut UiState, clip: &Clip, response: &Response) {
-    // Модификаторы клавиатуры включают режим добавления к выделению.
+fn choose(ctx: &ClipsContext<'_>, state: &mut UiState, clip: &Clip, response: &Response) {
     let modifiers = response.ctx.input(hand_modifiers);
-    // Shift добавляет диапазон, Ctrl или Command — отдельный клип.
-    let additive = modifiers.shift || modifiers.command || modifiers.ctrl;
-    // Клик с модификатором дополняет выделение: при включённой связи — вместе с парой клипа.
-    if additive {
-        // Связь расширяет набор: пара выделяется целиком.
-        if ctx.modes.linked && ctx.document.has_link(clip.id()) {
-            // Собираем выделение группы вместе с клипом под курсором.
-            let mut clips = ctx.document.linked_partners(clip.id());
-            // Клип под курсором встаёт последним: он становится главным.
-            clips.push(clip.id());
-            if state.is_clip_selected(clip.id()) {
-                // Повторный клик по выделенной паре снимает выделение с обоих клипов.
-                state.retain_selection(|selected| !clips.contains(&selected));
-            } else {
-                state.set_selection(&clips, true);
-            }
-            // Выделение группы уже применено.
-            return;
-        }
-        // Повторный клик по выделенному клипу снимает выделение.
-        state.toggle_clip_selection(clip.id());
-        return;
-    }
-    // Обычный клик выделяет клип: при включённой связи — вместе с его парой.
-    let linked = ctx.modes.linked;
-    // Связь расширяет выделение всей группой клипа.
-    gesture::select_with_links(state, ctx.document, clip.id(), linked);
+    let choice = if modifiers.shift || modifiers.command || modifiers.ctrl {
+        ClipChoice::Toggle
+    } else {
+        ClipChoice::Only
+    };
+    gesture::choose_clip(state, ctx.document, clip.id(), ctx.modes.linked, choice);
 }
 
 // Рисуем полосы захвата у краёв плашки: за них клип обрезают.

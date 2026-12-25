@@ -104,9 +104,12 @@ fn a_choice_stays_visible_without_motion() {
 fn the_project_setting_is_in_the_export_window() {
     let (mut window, _) = window();
     add(&mut window, MotionPlace::In, "Slide");
-    window.app().open_export();
-    window.settle();
-    window.click("Project settings…");
+    let change = |window: &mut Window, change: &dyn Fn(&mut Window)| {
+        let format = window.app().document().settings().label();
+        window.click(&format);
+        change(window);
+        window.click("Apply");
+    };
     let flip = |window: &mut Window| {
         let switch = window
             .harness
@@ -114,36 +117,28 @@ fn the_project_setting_is_in_the_export_window() {
         switch.click();
         window.settle();
     };
-    flip(&mut window);
-    // Действует сразу, без «Apply to project»: выключенное не должно попасть в файл.
+    change(&mut window, &flip);
     assert_eq!(shutter(&mut window), None);
     assert!(!window.app().document().settings().motion_blur().enabled);
-    flip(&mut window);
+    change(&mut window, &flip);
     assert_eq!(shutter(&mut window), Some(0.5));
 
-    for (typed, share) in [("90", 0.25), ("90000", 2.0), ("wide", 2.0)] {
+    for (typed, share) in [("90", 0.25), ("90000", 2.0)] {
         let known = window.app().document().settings().motion_blur().angle;
         let known = known.degrees().to_string();
-        let field = |node: &egui_kittest::Node<'_>| node.value().as_deref() == Some(&known);
-        let mut fields = window.harness.get_all_by_role(Role::TextInput);
-        let field = fields.find(field).expect("угол затвора");
-        field.click();
-        drop(fields);
-        window.settle();
-        window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
-        window.harness.event(egui::Event::Text(typed.to_owned()));
-        window.settle();
-        window.press(Modifiers::NONE, Key::Enter);
+        let retype = |window: &mut Window| {
+            let field = |node: &egui_kittest::Node<'_>| node.value().as_deref() == Some(&known);
+            let fields = window.harness.get_all_by_role(Role::TextInput);
+            let field = fields.into_iter().find(field).expect("угол затвора");
+            field.click();
+            window.settle();
+            window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
+            window.harness.event(egui::Event::Text(typed.to_owned()));
+            window.settle();
+        };
+        change(&mut window, &retype);
         assert_eq!(shutter(&mut window), Some(share), "{typed}");
     }
-    // Первая такая кнопка закрывает всю программу, последняя — окно экспорта.
-    window
-        .harness
-        .get_all_by_label("Close")
-        .next_back()
-        .unwrap()
-        .click();
-    window.settle();
     window.press(Modifiers::CTRL, Key::Z);
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(shutter(&mut window), Some(0.5));

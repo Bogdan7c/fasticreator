@@ -571,9 +571,9 @@ fn show_alignment(
             )
             .clicked()
             {
-                push_style_command(selection, edits, |style| {
-                    style.align_to_frame(alignment, frame);
-                });
+                edits
+                    .commands
+                    .extend(selection.align_to_frame(alignment, frame));
             }
         }
     });

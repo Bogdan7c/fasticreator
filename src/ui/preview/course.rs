@@ -47,6 +47,11 @@ impl Course {
         }
     }
 
+    /// Нет ли у клипа линии: он не линия и не путь.
+    pub(super) fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+
     pub(super) fn is_under(&self, pointer: Pos2) -> bool {
         let sides = self.points.windows(2);
         sides

@@ -95,7 +95,9 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         .show_separator_line(false)
         .show(ui, |ui| {
             // Статус читает документ: у панели нет права менять его.
-            status_bar::show(ui, &app.state, &app.config, app.controller.document());
+            if status_bar::show(ui, &app.state, &app.config, app.controller.document()) {
+                app.open_project_settings();
+            }
         });
     // Инспектор занимает место раньше таймлайна, поэтому стоит во всю высоту окна.
     let inspector_place = inspector_panel::reserve(app, ui, inspector_slot, &margins);

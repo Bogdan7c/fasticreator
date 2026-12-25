@@ -68,7 +68,7 @@ fn export_button_writes_the_montage_of_that_moment_and_reports_the_file() {
     let settings = stage.app.document().settings().with_frame_size(vertical);
     stage
         .app
-        .apply_export_actions(vec![ExportUiAction::SetProjectSettings(settings)]);
+        .apply_command(EditorCommand::SetProjectSettings { settings });
     assert_ne!(*stage.app.document(), montage);
     {
         let script = stage.app.fake_exports.0.borrow();
@@ -188,7 +188,7 @@ fn unsaved_changes_are_asked_about_after_the_export() {
     let settings = stage.app.document().settings().with_frame_size(size);
     stage
         .app
-        .apply_export_actions(vec![ExportUiAction::SetProjectSettings(settings)]);
+        .apply_command(EditorCommand::SetProjectSettings { settings });
     stage.press("Close");
     stage.app.request_close();
     stage.press("Stop and Close");

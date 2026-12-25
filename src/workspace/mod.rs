@@ -267,6 +267,12 @@ impl Workspace {
         self.pending_at = Some(0.0);
     }
 
+    /// Выбор «выделять щелчком по картинке» переживает перезапуск.
+    pub fn toggle_picture_picking(&mut self) {
+        self.settings.picture_picking = !self.settings.picture_picking;
+        self.pending_at = Some(0.0);
+    }
+
     /// Избранные эффекты переживают перезапуск.
     pub fn remember_favorite_effects(&mut self, names: Vec<String>) {
         self.settings.favorite_effects = names;
@@ -517,6 +523,7 @@ impl Workspace {
             theme: self.settings.theme,
             autosave: self.settings.autosave,
             hover_previews: self.settings.hover_previews,
+            picture_picking: self.settings.picture_picking,
             favorite_effects: std::mem::take(&mut self.settings.favorite_effects),
             speech_model: self.settings.speech_model.take(),
             keep_music: self.settings.keep_music,

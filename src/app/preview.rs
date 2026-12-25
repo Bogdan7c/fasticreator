@@ -6,6 +6,12 @@ use crate::ui::preview::PreviewAction;
 
 // Интеграция preview pipeline с владельцем приложения.
 impl EditorApp {
+    /// Выбор «выделять щелчком по картинке» действует сразу и переживает перезапуск.
+    pub(super) fn toggle_picture_picking(&mut self) {
+        self.workspace.toggle_picture_picking();
+        self.state.canvas.picks_clips = self.workspace.settings().picture_picking;
+    }
+
     // Применяем действия preview по владельцам: транспорт, document settings и adapter sync.
     pub(super) fn apply_preview_actions(
         &mut self,
@@ -20,6 +26,7 @@ impl EditorApp {
                     self.workspace.toggle_hover_previews();
                     self.state.library.hover_previews = self.workspace.settings().hover_previews;
                 }
+                PreviewAction::TogglePicturePicking => self.toggle_picture_picking(),
                 PreviewAction::CheckOriginals => self.toggle_originals(),
                 PreviewAction::SetScopes(scopes) => {
                     self.set_scopes(scopes, context);

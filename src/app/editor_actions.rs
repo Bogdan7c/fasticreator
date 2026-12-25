@@ -25,6 +25,7 @@ impl EditorApp {
             || self.save.dialog_open()
             || self.close == super::close::CloseState::AsksAboutExport
             || self.export_ui.is_open()
+            || self.project_settings.is_open()
             || self.state.shortcuts_open()
             || self.state.settings.is_open()
             || self.state.effect_source.is_some()

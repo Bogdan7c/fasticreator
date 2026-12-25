@@ -1,6 +1,6 @@
 //! Тонкая служебная полоса внизу окна: параметры проекта и последний отклик команды.
 
-use egui::{Align, Layout, RichText, Ui};
+use egui::{Align, CursorIcon, Label, Layout, RichText, Sense, Ui};
 
 use crate::config::AppConfig;
 use crate::model::project::Project;
@@ -11,7 +11,9 @@ const TEXT_SIZE: f32 = 11.0;
 const SIDE_INSET: f32 = 18.0;
 const GROUP_GAP: f32 = 16.0;
 
-pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project) {
+/// Рисует полосу. `true` — щёлкнули по размеру кадра: человек хочет его сменить.
+pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project) -> bool {
+    let mut asks_for_settings = false;
     let quiet = |text: String| {
         RichText::new(text)
             .size(TEXT_SIZE)
@@ -20,7 +22,9 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
     ui.with_layout(Layout::left_to_right(Align::Center), |row| {
         row.spacing_mut().item_spacing.x = GROUP_GAP;
         row.add_space(SIDE_INSET);
-        row.label(quiet(project.settings().label()));
+        let format = Label::new(quiet(project.settings().label())).sense(Sense::click());
+        let format = row.add(format).on_hover_cursor(CursorIcon::PointingHand);
+        asks_for_settings = format.on_hover_text("Project settings").clicked();
         row.label(quiet(format!("Tracks: {}", project.tracks().len())));
         row.label(quiet(format!("Clips: {}", project.clip_count())));
         if state.dropped_frames > 0 {
@@ -52,4 +56,5 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
             right.label(quiet("Fasticut 0.1".to_owned()));
         });
     });
+    asks_for_settings
 }

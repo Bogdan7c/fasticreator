@@ -30,6 +30,8 @@ mod originals;
 mod path_canvas;
 mod pen_canvas;
 mod pen_draft;
+/// Выделение щелчком по картинке.
+mod pick_canvas;
 mod pick_ring;
 mod pins_canvas;
 mod pivot_canvas;
@@ -105,6 +107,8 @@ pub enum PreviewAction {
     SetFrameAspect(FrameAspectPreset),
     /// Показывать ли эффект, пока мышь стоит на его плитке.
     ToggleHoverPreviews,
+    /// Выделяет ли щелчок по картинке клип под курсором.
+    TogglePicturePicking,
     /// Показать отрезок так, как его отдаст экспорт, или вернуть обычный показ.
     CheckOriginals,
     /// Показать, убрать или настроить цветовые приборы.
@@ -244,6 +248,10 @@ pub fn show(
                 let is_on = state.library.hover_previews;
                 if menu_switch_row(menu, label, is_on, config).clicked() {
                     actions.push(PreviewAction::ToggleHoverPreviews);
+                }
+                let label = "Select clips on the picture";
+                if menu_switch_row(menu, label, state.canvas.picks_clips, config).clicked() {
+                    actions.push(PreviewAction::TogglePicturePicking);
                 }
                 menu_separator(menu, config);
                 menu_header(menu, "Small scope on the picture", config);

@@ -282,6 +282,39 @@ pub fn select_with_links(
     state.set_selection(&clips, false);
 }
 
+/// Что щелчок делает с прежним выделением.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipChoice {
+    /// Выделен только этот клип.
+    Only,
+    /// Клип добавляется к выделенным, а выделенный уходит из них.
+    Toggle,
+}
+
+/// Выделяет клип щелчком — на дорожке или на картинке. При включённой связи он идёт вместе с парой.
+pub fn choose_clip(
+    state: &mut UiState,
+    project: &Project,
+    clip: ClipId,
+    linked: bool,
+    choice: ClipChoice,
+) {
+    if choice == ClipChoice::Only {
+        return select_with_links(state, project, clip, linked);
+    }
+    if !linked || !project.has_link(clip) {
+        return state.toggle_clip_selection(clip);
+    }
+    let mut clips = project.linked_partners(clip);
+    // Клип под курсором встаёт последним: он становится главным.
+    clips.push(clip);
+    if state.is_clip_selected(clip) {
+        state.retain_selection(|selected| !clips.contains(&selected));
+    } else {
+        state.set_selection(&clips, true);
+    }
+}
+
 // Считаем предпросмотр жеста и решаем, что отправить документу.
 pub fn advance(
     // Состояние интерфейса: активный жест.

@@ -314,6 +314,9 @@ pub struct WorkspaceSettings {
     /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
     #[serde(default = "default_hover_previews")]
     pub hover_previews: bool,
+    /// Выделяет ли щелчок по картинке клип под курсором.
+    #[serde(default = "default_picture_picking")]
+    pub picture_picking: bool,
     /// Имена избранных эффектов.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorite_effects: Vec<String>,
@@ -474,6 +477,7 @@ impl WorkspaceSettings {
             mixer_visible: false,
             autosave: default_autosave(),
             hover_previews: default_hover_previews(),
+            picture_picking: default_picture_picking(),
             favorite_effects: Vec::new(),
             speech_model: None,
             keep_music: default_keep_music(),
@@ -643,6 +647,10 @@ const fn default_round_paths() -> bool {
 }
 
 const fn default_keep_music() -> bool {
+    true
+}
+
+const fn default_picture_picking() -> bool {
     true
 }
 

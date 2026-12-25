@@ -511,6 +511,25 @@ impl Shape {
         self.area_of(Moment::At(at), pivot, shifts)
     }
 
+    /// Залита ли фигура: сквозь пустую видно то, что под ней.
+    pub fn is_filled_at(&self, at: Time) -> bool {
+        let reader = Reader {
+            shape: self,
+            moment: Moment::At(at),
+        };
+        reader.fill().is_some()
+    }
+
+    /// Ширина обводки или линии; ноль — их нет.
+    pub fn line_width_at(&self, at: Time) -> f32 {
+        let reader = Reader {
+            shape: self,
+            moment: Moment::At(at),
+        };
+        let outline = reader.outline();
+        outline.map_or(0.0, |outline| outline.line.width as f32)
+    }
+
     /// На сколько линия выступает за рамку фигуры в момент `at`. У рисунка из одних линий без этого
     /// рамка была бы тоньше того, что видно.
     pub fn line_reach_at(&self, at: Time) -> LineReach {

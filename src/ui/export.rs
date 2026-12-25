@@ -3,14 +3,12 @@
 //! Панель собирает запрос и возвращает намерения владельцу приложения. Запуск, снимок монтажа
 //! и ход задач принадлежат [`ExportQueue`], а содержимое полей — [`draft`].
 mod draft;
-mod form;
-mod habits;
+pub(super) mod form;
 
 use crate::config::AppConfig;
 use crate::export::{ExportJobId, ExportPhase, ExportQueue, ExportRequest, ExportValidationError};
 use crate::library::{ImportId, ImportQueue};
 use crate::model::project::Project;
-use crate::model::settings::ProjectSettings;
 use crate::model::time::TimeRange;
 use crate::theme::fonts;
 use crate::theme::shape::CARD_RADIUS;
@@ -31,9 +29,6 @@ const PROGRESS_HEIGHT: f32 = 6.0;
 pub struct ExportUiState {
     open: bool,
     draft: ExportDraft,
-    show_project_settings: bool,
-    /// Угол затвора, который сейчас набирают. `None` — в поле стоит действующий.
-    shutter: Option<String>,
     /// Почему экспорт не начат.
     refusal: Option<String>,
     /// Файл, который уже есть на диске. Второе нажатие разрешает его заменить.
@@ -44,8 +39,6 @@ impl ExportUiState {
     /// Открывает окно; `target` — предложенный файл, расширение подставит формат.
     pub fn open(&mut self, project: &Project, target: &Path, range: Option<TimeRange>) {
         self.open = true;
-        self.show_project_settings = false;
-        self.shutter = None;
         self.refusal = None;
         self.replaces = None;
         self.draft.fill(project, target, range);
@@ -96,8 +89,6 @@ pub enum ExportUiAction {
     CancelExport(ExportJobId),
     CancelImport(ImportId),
     RetryImport(ImportId),
-    /// Сменить настройки проекта командой документа.
-    SetProjectSettings(ProjectSettings),
 }
 
 /// Что окно читает в одном кадре.
@@ -123,9 +114,6 @@ pub(crate) fn show(
         body.label(fonts::strong("Export", 16.0, config.theme.text_primary));
         body.add_space(10.0);
         form::show(body, &mut state.draft, config, view.project, &mut actions);
-        if state.show_project_settings {
-            project_settings(body, state, config, view.project, &mut actions);
-        }
         body.add_space(10.0);
         if let Some(refusal) = &state.refusal {
             body.colored_label(config.theme.conflict, refusal);
@@ -153,14 +141,6 @@ fn buttons(
         if secondary_button(row, "Close", config).clicked() {
             state.open = false;
         }
-        let settings = if state.show_project_settings {
-            "Hide project settings"
-        } else {
-            "Project settings…"
-        };
-        if secondary_button(row, settings, config).clicked() {
-            state.show_project_settings = !state.show_project_settings;
-        }
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {
             if button(right, "Export video", ButtonLook::Accent, config).clicked() {
                 match state.draft.request(project) {
@@ -170,42 +150,6 @@ fn buttons(
             }
         });
     });
-}
-
-/// Записывает размер, частоту кадров и звук из формы в сам проект отдельной командой.
-fn project_settings(
-    ui: &mut Ui,
-    state: &mut ExportUiState,
-    config: &AppConfig,
-    project: &Project,
-    actions: &mut Vec<ExportUiAction>,
-) {
-    let secondary = config.theme.text_secondary;
-    ui.add_space(6.0);
-    ui.separator();
-    form::row(ui, "Audio", config, |row| {
-        form::text_field(row, &mut state.draft.sample_rate, 72.0);
-        row.colored_label(secondary, "Hz");
-        form::text_field(row, &mut state.draft.channels, 36.0);
-        row.colored_label(secondary, "channels");
-    });
-    ui.horizontal_wrapped(|row| {
-        row.colored_label(
-            secondary,
-            "Make the frame size, frame rate and audio above the settings of the project itself.",
-        );
-        if secondary_button(row, "Apply to project", config).clicked() {
-            match state.draft.project_settings(project.settings()) {
-                Ok(settings) => {
-                    state.refusal = None;
-                    actions.push(ExportUiAction::SetProjectSettings(settings));
-                }
-                Err(error) => state.refusal = Some(error),
-            }
-        }
-    });
-    habits::show(ui, state, config, project.settings(), actions);
-    ui.separator();
 }
 
 /// Импорт и экспорт в одном списке. Пустой список окно не занимает.

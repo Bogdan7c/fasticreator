@@ -39,6 +39,15 @@ pub(super) fn show(
         config,
         "The player shows an effect while the mouse rests on its tile.",
     );
+    let picking = view.settings.picture_picking;
+    if switch(ui, config, "Select clips on the picture", picking) {
+        actions.push(SettingsAction::TogglePicturePicking);
+    }
+    hint(
+        ui,
+        config,
+        "A click in the player selects the clip under the mouse. Alt takes the one below, a double click goes inside a group.",
+    );
     originals(ui, config, view.settings.originals, actions);
 }
 

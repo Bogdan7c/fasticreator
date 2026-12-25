@@ -84,6 +84,8 @@ pub struct CanvasState {
     pub new_point_bend: Bend,
     /// К чему липнет то, что ведут рукой: выбор человека из настроек.
     pub snap: FrameSnapSettings,
+    /// Выделяет ли щелчок по картинке клип под курсором: выбор человека из настроек.
+    pub picks_clips: bool,
     /// Какую ручку фигуры держат.
     shape_grip: Option<ShapeGrip>,
     /// Точка пути, за которую брались последней: у неё видны усы.

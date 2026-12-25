@@ -426,16 +426,8 @@ impl Stage<'_> {
         self.actions.push(EditorAction::Command(command));
     }
 
-    /// Акцентная линия с тёмной подложкой: иначе она теряется на картинке того же цвета.
     fn paint_line(&self, path: Vec<Pos2>, width: f32) {
-        let theme = &self.config.theme;
-        let shade = Stroke::new(
-            width + 2.0 * SHADE_WIDTH,
-            theme.stage_bg.gamma_multiply(SHADE),
-        );
-        self.painter.add(Shape::line(path.clone(), shade));
-        let line = Stroke::new(width, theme.accent);
-        self.painter.add(Shape::line(path, line));
+        paint_accent_line(&self.painter, self.config, path, width);
     }
 
     fn paint_accent_dot(&self, place: Pos2, radius: f32) {
@@ -632,4 +624,20 @@ const fn cursor(hit: MaskHit) -> CursorIcon {
             MaskGrip::Point(_) | MaskGrip::Bend { .. } => CursorIcon::Move,
         },
     }
+}
+
+/// Акцентная линия с тёмной подложкой: иначе она теряется на картинке того же цвета.
+pub(super) fn paint_accent_line(
+    painter: &Painter,
+    config: &AppConfig,
+    path: Vec<Pos2>,
+    width: f32,
+) {
+    let theme = &config.theme;
+    let shade = Stroke::new(
+        width + 2.0 * SHADE_WIDTH,
+        theme.stage_bg.gamma_multiply(SHADE),
+    );
+    painter.add(Shape::line(path.clone(), shade));
+    painter.add(Shape::line(path, Stroke::new(width, theme.accent)));
 }

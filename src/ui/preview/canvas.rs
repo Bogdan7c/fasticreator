@@ -37,7 +37,7 @@ use super::{
     course::{self, Course},
     draw_canvas,
     guides::{self, GuideLine, Guides},
-    mask_canvas, path_canvas, pins_canvas, pivot_canvas, shape_canvas,
+    mask_canvas, path_canvas, pick_canvas, pins_canvas, pivot_canvas, shape_canvas,
     title_canvas::{self, TypingPlace},
     track_canvas,
 };
@@ -358,14 +358,22 @@ pub(super) fn show(
         config,
         &mut actions,
     );
-    // Несовместимый, locked, hidden или неактивный в playhead клип не получает ни hit-test, ни capture.
-    let Some(target) = target else {
-        return actions;
-    };
     // Painter явно режется областью preview: увеличенный zoom не рисует handles на соседних панелях.
     let painter = ui.painter().with_clip_rect(frame_area);
     // Актуальный style вычисляет домен в playhead: overlay не заводит вторую интерполяцию.
     let at = document.shown_time(state.player.playhead());
+    let picking = pick_canvas::PickStage {
+        painter: &painter,
+        viewport,
+        document,
+        at,
+        config,
+    };
+    // Несовместимый, locked, hidden или неактивный в playhead клип не получает ни hit-test, ни capture.
+    let Some(target) = target else {
+        pick_canvas::show(ui, &response, &picking, None, state);
+        return actions;
+    };
     let sights = document.sights_of(target.clip.id());
     let evaluated_style = target.clip.shown_style_at(at, &sights);
     let viewport = viewport.on_plane(target.clip.laid_at(at, &sights));
@@ -476,6 +484,7 @@ pub(super) fn show(
             config,
         );
     }
+    let held = state.canvas.gesture().map(|gesture| gesture.operation);
     // Release завершает pointer capture; crop transaction остаётся открытой до явного Apply/Cancel.
     if response.drag_stopped() {
         let was_transform = state.canvas.mode() == CanvasMode::Transform;
@@ -484,16 +493,19 @@ pub(super) fn show(
             actions.push(EditorAction::CommitGesture);
         }
     }
+    pick_canvas::show(ui, &response, &picking, held, state);
     // Возвращаем document actions после полного painter/input pass.
     actions
 }
 
 // Находим ровно один выбранный клип, совместимый с overlay и доступный на current playhead.
-/// За какой прямоугольник держат клип, пока он не увеличен. У группы и графики это их детали, у
-/// остального — весь кадр: по нему отсчитана и обрезка.
+/// За какой прямоугольник держат клип, пока он не увеличен. У титра это буквы, у группы и графики — их
+/// детали, у остального — весь кадр: по нему отсчитана и обрезка.
 fn held_area(document: &Project, clip: &Clip, at: Time, frame: FrameSize) -> LaidArea {
     let is_graphic = clip.compound().is_some_and(|it| document.is_graphic(it));
-    let inside = (clip.is_group() || is_graphic).then(|| untouched_area(document, clip, at));
+    let is_title = clip.text_presentation().is_some();
+    let is_tight = is_title || is_graphic || clip.is_group();
+    let inside = is_tight.then(|| untouched_area(document, clip, at));
     inside.flatten().unwrap_or(LaidArea {
         center: MaskVector::ZERO,
         size: MaskVector::new(frame.width() as f32, frame.height() as f32),

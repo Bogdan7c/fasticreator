@@ -50,6 +50,7 @@ pub enum SettingsAction {
     Workspace(WorkspaceAction),
     ToggleAutosave,
     ToggleHoverPreviews,
+    TogglePicturePicking,
     ToggleKeepMusic,
     ToggleRoundPaths,
     ToggleFrameSnap,

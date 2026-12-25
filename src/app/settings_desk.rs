@@ -117,6 +117,7 @@ impl EditorApp {
     /// Инструменты кадра узнают, как проходить новые точки пути и к чему липнуть.
     pub(super) fn follow_path_settings(&mut self) {
         self.state.canvas.snap = self.workspace.settings().frame_snap;
+        self.state.canvas.picks_clips = self.workspace.settings().picture_picking;
         self.state.canvas.new_point_bend = if self.workspace.settings().round_paths {
             Bend::Smooth
         } else {
@@ -133,6 +134,7 @@ impl EditorApp {
                 let now = context.input(|input| input.time);
                 self.apply_file_choice(crate::ui::file_menu::FileMenuChoice::ToggleAutosave, now);
             }
+            SettingsAction::TogglePicturePicking => self.toggle_picture_picking(),
             SettingsAction::ToggleHoverPreviews => {
                 self.workspace.toggle_hover_previews();
                 self.state.library.hover_previews = self.workspace.settings().hover_previews;

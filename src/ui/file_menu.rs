@@ -35,6 +35,8 @@ pub enum FileMenuChoice {
     SaveAs,
     // Включить или выключить автоматическое сохранение.
     ToggleAutosave,
+    /// Размер кадра, частота и звук этого проекта.
+    OpenProjectSettings,
     /// Открыть настройки редактора.
     OpenSettings,
 }
@@ -118,6 +120,9 @@ pub fn show(
         if menu_switch_row(ui, "Autosave", autosave, config).clicked() {
             // Запоминаем выбранный пункт.
             choice = Some(FileMenuChoice::ToggleAutosave);
+        }
+        if menu_hint_row(ui, "Project Settings…", "", config).clicked() {
+            choice = Some(FileMenuChoice::OpenProjectSettings);
         }
         if menu_hint_row(
             ui,

@@ -1,6 +1,7 @@
 //! Внешний вид клипа: параметры, которые крутит инспектор.
 //! Стиль не знает про время и идентификаторы: скорость и диапазоны живут в самом клипе.
 
+use crate::model::project::LaidArea;
 // Импортируем размер проекта: выравнивание обязано считать реальные границы кадра.
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
@@ -316,82 +317,29 @@ impl ClipStyle {
         self.crop = crop;
     }
 
-    // Ставим объект к выбранной границе настоящего кадра, учитывая его масштаб и поворот.
-    pub fn align_to_frame(&mut self, alignment: ObjectAlignment, frame: FrameSize) {
+    /// Ставит к выбранной границе кадра то, что у клипа видно: `area` — место картинки от середины
+    /// клипа, пока он не увеличен и не повёрнут. У титра это буквы, а не весь кадр.
+    pub fn align_to_frame(&mut self, alignment: ObjectAlignment, frame: FrameSize, area: LaidArea) {
         // Границы уже включают текущую позицию, scale и rotation объекта.
-        let bounds = self.transformed_bounds(frame);
+        let Some(bounds) = LaidArea::around(area.corners().map(|corner| self.on_frame(corner)))
+        else {
+            return;
+        };
+        let half = bounds.size.times(0.5);
+        let (low, high) = (bounds.center.minus(half), bounds.center.plus(half));
         // Половина кадра — проектная координата края, а не константа конкретного разрешения.
         let half_width = frame.width() as f32 * 0.5;
         // Половина кадра — проектная координата края, а не константа конкретного разрешения.
         let half_height = frame.height() as f32 * 0.5;
         // Смещаем объект ровно настолько, чтобы его реальная граница оказалась в цели.
         match alignment {
-            ObjectAlignment::Left => self.pos_x += -half_width - bounds.min_x,
-            ObjectAlignment::Center => self.pos_x -= (bounds.min_x + bounds.max_x) * 0.5,
-            ObjectAlignment::Right => self.pos_x += half_width - bounds.max_x,
-            ObjectAlignment::Top => self.pos_y += -half_height - bounds.min_y,
-            ObjectAlignment::Middle => self.pos_y -= (bounds.min_y + bounds.max_y) * 0.5,
-            ObjectAlignment::Bottom => self.pos_y += half_height - bounds.max_y,
+            ObjectAlignment::Left => self.pos_x += -half_width - low.x,
+            ObjectAlignment::Center => self.pos_x -= bounds.center.x,
+            ObjectAlignment::Right => self.pos_x += half_width - high.x,
+            ObjectAlignment::Top => self.pos_y += -half_height - low.y,
+            ObjectAlignment::Middle => self.pos_y -= bounds.center.y,
+            ObjectAlignment::Bottom => self.pos_y += half_height - high.y,
         }
-    }
-
-    // Считаем axis-aligned bounds повернутого объекта в координатах проекта.
-    fn transformed_bounds(&self, frame: FrameSize) -> TransformBounds {
-        let middle = self.middle();
-        // Полуразмер по X уже учитывает независимый масштаб.
-        let half_width = frame.width() as f32 * self.scale_x() / 200.0;
-        // Полуразмер по Y уже учитывает независимый масштаб.
-        let half_height = frame.height() as f32 * self.scale_y() / 200.0;
-        // Поворот переводим в радианы ровно один раз.
-        let radians = self.rotation.to_radians();
-        // Косинус и синус задают поворот всех четырёх вершин.
-        let (sin, cos) = radians.sin_cos();
-        // Начинаем с первой вершины, чтобы не требовать искусственных бесконечностей.
-        let mut bounds = TransformBounds::empty();
-        // Обходим локальные вершины прямоугольника объекта.
-        for (x, y) in [
-            (-half_width, -half_height),
-            (half_width, -half_height),
-            (half_width, half_height),
-            (-half_width, half_height),
-        ] {
-            // Поворачиваем локальную вершину и переносим её в позицию объекта.
-            bounds.include(middle.x + x * cos - y * sin, middle.y + x * sin + y * cos);
-        }
-        // Все четыре вершины обработаны.
-        bounds
-    }
-}
-
-// Временный внутренний accumulator истинных границ объекта.
-struct TransformBounds {
-    // Левая граница в проектных координатах.
-    min_x: f32,
-    // Правая граница в проектных координатах.
-    max_x: f32,
-    // Верхняя граница в проектных координатах.
-    min_y: f32,
-    // Нижняя граница в проектных координатах.
-    max_y: f32,
-}
-
-impl TransformBounds {
-    // Создаём пустой accumulator, который примет первую вершину.
-    fn empty() -> Self {
-        Self {
-            min_x: f32::INFINITY,
-            max_x: f32::NEG_INFINITY,
-            min_y: f32::INFINITY,
-            max_y: f32::NEG_INFINITY,
-        }
-    }
-
-    // Расширяем bounds одной уже преобразованной вершиной.
-    fn include(&mut self, x: f32, y: f32) {
-        self.min_x = self.min_x.min(x);
-        self.max_x = self.max_x.max(x);
-        self.min_y = self.min_y.min(y);
-        self.max_y = self.max_y.max(y);
     }
 }
 
@@ -486,12 +434,34 @@ mod tests {
         let mut style = ClipStyle::default();
         style.set_scale_axes(50.0, 50.0);
         style.rotation = 45.0;
-        style.align_to_frame(ObjectAlignment::Left, frame());
-        let bounds = style.transformed_bounds(frame());
-        assert!((bounds.min_x + 960.0).abs() < 0.01);
+        let whole = LaidArea {
+            center: MaskVector::ZERO,
+            size: MaskVector::new(1920.0, 1080.0),
+        };
+        style.align_to_frame(ObjectAlignment::Left, frame(), whole);
+        assert!((left_of(&style, whole) + 960.0).abs() < 0.01);
         assert_ne!(
             style.pos_x, -960.0,
             "object is not merely centred on the frame edge"
         );
+    }
+    fn left_of(style: &ClipStyle, area: LaidArea) -> f32 {
+        let corners = area.corners().map(|corner| style.on_frame(corner).x);
+        corners.into_iter().fold(f32::INFINITY, f32::min)
+    }
+
+    /// К краю встаёт то, что у клипа видно, а не прямоугольник во весь кадр.
+    #[test]
+    fn a_small_picture_reaches_the_edge() {
+        let mut style = ClipStyle::default();
+        style.set_scale_axes(200.0, 200.0);
+        let letters = LaidArea {
+            center: MaskVector::new(10.0, 0.0),
+            size: MaskVector::new(300.0, 80.0),
+        };
+        style.align_to_frame(ObjectAlignment::Left, frame(), letters);
+        assert!((left_of(&style, letters) + 960.0).abs() < 0.01);
+        style.align_to_frame(ObjectAlignment::Top, frame(), letters);
+        assert_eq!(style.on_frame(letters.corners()[0]).y, -540.0);
     }
 }

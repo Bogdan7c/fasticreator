@@ -5,6 +5,7 @@ pub mod left_library;
 pub mod top_bar;
 // Центр: холст превью и транспортная полоса.
 pub mod preview;
+pub mod project_settings;
 // Правая панель свойств выбранного клипа.
 pub mod inspector;
 /// Меню ключевых кадров для инспектора и таймлайна.

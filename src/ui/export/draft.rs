@@ -5,13 +5,10 @@ use crate::export::{
     ExportAudio, ExportFormat, ExportQuality, ExportRequest, ExportValidationError,
 };
 use crate::model::project::Project;
-use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
+use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 use crate::widgets::number_field::parse_value;
 use std::path::{Path, PathBuf};
-
-/// Сводить умеем моно и стерео.
-const MOST_CHANNELS: u16 = 2;
 
 /// Поле времени в секундах. В тексте только тысячные, поэтому нетронутое поле отдаёт
 /// точное время: иначе округление вынесло бы конец отрезка за конец монтажа.
@@ -48,8 +45,6 @@ pub(super) struct ExportDraft {
     pub(super) width: String,
     pub(super) height: String,
     pub(super) frame_rate: FrameRate,
-    pub(super) sample_rate: String,
-    pub(super) channels: String,
     pub(super) format: ExportFormat,
     pub(super) quality: ExportQuality,
     pub(super) include_audio: bool,
@@ -64,8 +59,6 @@ impl Default for ExportDraft {
             width: String::new(),
             height: String::new(),
             frame_rate: ProjectSettings::default().frame_rate(),
-            sample_rate: String::new(),
-            channels: String::new(),
             format: ExportFormat::ALL[0],
             quality: ExportQuality::Standard,
             include_audio: true,
@@ -83,8 +76,6 @@ impl ExportDraft {
         self.width = settings.frame_size().width().to_string();
         self.height = settings.frame_size().height().to_string();
         self.frame_rate = settings.frame_rate();
-        self.sample_rate = settings.audio().sample_rate_hz().to_string();
-        self.channels = settings.audio().channels().to_string();
     }
 
     pub(super) fn set_output(&mut self, target: &Path) {
@@ -119,29 +110,6 @@ impl ExportDraft {
         };
         request.validate(project).map_err(refusal_text)?;
         Ok(request)
-    }
-
-    pub(super) fn project_settings(
-        &self,
-        existing: ProjectSettings,
-    ) -> Result<ProjectSettings, String> {
-        let channels = u16::try_from(whole_number("Audio channels", &self.channels)?)
-            .map_err(|_| "There are too many audio channels.".to_owned())?;
-        let audio = AudioSettings::new(
-            whole_number("Audio sample rate", &self.sample_rate)?,
-            channels,
-        )
-        .map_err(|_| "Audio sample rate and channel count must be greater than zero.".to_owned())?
-        .with_output_of(existing.audio());
-        if channels > MOST_CHANNELS {
-            return Err("Audio can be mono (1) or stereo (2).".to_owned());
-        }
-        Ok(
-            ProjectSettings::new(self.frame_size()?, self.frame_rate, audio)
-                .with_preview_quality(existing.preview_quality())
-                .with_keep_ends(existing.keep_ends())
-                .with_motion_blur(existing.motion_blur()),
-        )
     }
 
     fn frame_size(&self) -> Result<FrameSize, String> {

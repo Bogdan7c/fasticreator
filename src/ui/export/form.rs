@@ -54,7 +54,7 @@ pub(super) fn show(
         text_field(row, &mut draft.height, SIDE_WIDTH);
         row.colored_label(secondary, "px");
         row.add_space(GROUP_GAP);
-        frame_rate(row, &mut draft.frame_rate);
+        frame_rate(row, "export_frame_rate", &mut draft.frame_rate);
         row.colored_label(secondary, "fps");
     });
     row(ui, "Format", config, |row| {
@@ -63,7 +63,12 @@ pub(super) fn show(
 }
 
 /// Ряд формы: подпись и поля на одной средней линии.
-pub(super) fn row(ui: &mut Ui, caption: &str, config: &AppConfig, fields: impl FnOnce(&mut Ui)) {
+pub(in crate::ui) fn row(
+    ui: &mut Ui,
+    caption: &str,
+    config: &AppConfig,
+    fields: impl FnOnce(&mut Ui),
+) {
     ui.allocate_ui_with_layout(
         Vec2::new(ui.available_width(), ROW_HEIGHT),
         Layout::left_to_right(Align::Center),
@@ -83,7 +88,7 @@ pub(super) fn row(ui: &mut Ui, caption: &str, config: &AppConfig, fields: impl F
 }
 
 /// Однострочное поле высотой с кнопку.
-pub(super) fn text_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
+pub(in crate::ui) fn text_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
     ui.add(
         TextEdit::singleline(text)
             .desired_width(width)
@@ -93,9 +98,9 @@ pub(super) fn text_field(ui: &mut Ui, text: &mut String, width: f32) -> Response
 }
 
 /// Частоту выбирают из употребительных. Необычная частота проекта остаётся первой в списке.
-fn frame_rate(ui: &mut Ui, chosen: &mut FrameRate) {
+pub(in crate::ui) fn frame_rate(ui: &mut Ui, id: &str, chosen: &mut FrameRate) {
     let unusual = (!FrameRate::common().any(|rate| rate == *chosen)).then_some(*chosen);
-    ComboBox::from_id_salt("export_frame_rate")
+    ComboBox::from_id_salt(id)
         .selected_text(chosen.label())
         .width(RATE_WIDTH)
         .height(RATE_LIST_HEIGHT)

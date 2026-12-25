@@ -54,7 +54,32 @@ pub fn text_origin(content: &TextContent, set: &Typeset, frame: PixelSize) -> [f
         TextPlacement::Middle => (height - f64::from(set.height())) / 2.0,
         TextPlacement::Bottom => height * SUBTITLE_BOTTOM - f64::from(set.height()),
     };
-    [f64::from(frame.width) * SAFE_MARGIN, top]
+    let margin = f64::from(frame.width) * SAFE_MARGIN;
+    let left = match content.placement {
+        TextPlacement::Middle => margin + to_middle(content.alignment, set, column_width(frame)),
+        TextPlacement::Bottom => margin,
+    };
+    [left, top]
+}
+
+/// Титр держится за середину своих строк, а выравнивание ставит их друг относительно друга. Без этого
+/// титр посередине кадра от одного нажатия Left улетал бы к левому краю.
+///
+/// Отдаёт сдвиг полосы набора, при котором середина строк приходится на середину полосы.
+fn to_middle(alignment: TextAlignment, set: &Typeset, column: f64) -> f64 {
+    let middle = match (alignment, set.bounds()) {
+        (TextAlignment::Center, _) => return 0.0,
+        (_, Some(bounds)) => f64::from(bounds.left + bounds.right) / 2.0,
+        // Букв ещё нет: курсор стоит там, где появится первая.
+        (TextAlignment::Left, None) => 0.0,
+        (TextAlignment::Right, None) => column,
+    };
+    column / 2.0 - middle
+}
+
+/// Ширина, на которой строка титра переносится.
+fn column_width(frame: PixelSize) -> f64 {
+    (f64::from(frame.width) * (1.0 - 2.0 * SAFE_MARGIN)).max(1.0)
 }
 
 fn text_block(content: &TextContent, look: &TextLook, frame: PixelSize) -> TextBlock {
@@ -85,7 +110,7 @@ fn text_block(content: &TextContent, look: &TextLook, frame: PixelSize) -> TextB
             TextAlignment::Right => Alignment::Right,
         },
         line_spacing: look.line_spacing.max(0.1) as f32,
-        width: (f64::from(frame.width) * (1.0 - 2.0 * SAFE_MARGIN)).max(1.0) as f32,
+        width: column_width(frame) as f32,
     }
 }
 

@@ -28,6 +28,7 @@ mod compound_body;
 mod visible;
 // Машина жеста: что отправить документу и когда жест заканчивается.
 pub(crate) mod gesture;
+pub use gesture::{ClipChoice, choose_clip};
 // Разбор нажатия по плашке: за что именно взялся пользователь.
 mod grab;
 mod groups;

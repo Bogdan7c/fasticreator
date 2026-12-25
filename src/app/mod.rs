@@ -155,6 +155,7 @@ use crate::ui::{confirm, file_menu::FileMenuChoice};
 use confirm::UnsavedAnswer;
 // Импортируем pipeline, который владеет последним RequestId preview.
 use crate::gpu_textures::GpuSession;
+use crate::ui::project_settings::{self, ProjectSettingsWindow};
 use editor_actions::EditorActionRequest;
 use export_ui::{ExportUiAction, ExportUiState};
 use services::EngineServices;
@@ -256,6 +257,7 @@ pub struct EditorApp {
     fake_exports: crate::export::fake::FakeRunner,
     // Draft modal относится к окну, а не к документу и не к export job.
     export_ui: ExportUiState,
+    project_settings: ProjectSettingsWindow,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
     /// Цветовые приборы.
@@ -499,6 +501,7 @@ impl EditorApp {
             fake_exports: services.fake_exports,
             // Диалог закрыт до явного нажатия Export.
             export_ui: ExportUiState::default(),
+            project_settings: ProjectSettingsWindow::default(),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(services.pictures.clone()),
             // Карточки библиотеки ещё не получили texture или форму волны.
@@ -801,6 +804,7 @@ impl EditorApp {
         // Справка shortcuts тоже является modal и потому рисуется выше обычных панелей.
         self.show_shortcuts_dialog(ui);
         self.show_settings(ui);
+        self.show_project_settings(ui);
         self.show_effect_source(ui);
         self.show_dialog_wait(ui);
         self.show_drop_hint(ui);
@@ -975,6 +979,19 @@ impl EditorApp {
         self.apply_export_actions(actions);
     }
 
+    fn open_project_settings(&mut self) {
+        let settings = self.controller.document().settings();
+        self.project_settings.open(settings);
+    }
+
+    fn show_project_settings(&mut self, ui: &mut egui::Ui) {
+        let known = self.controller.document().settings();
+        let window = &mut self.project_settings;
+        if let Some(settings) = project_settings::show(ui, window, &self.config, known) {
+            self.apply_command(EditorCommand::SetProjectSettings { settings });
+        }
+    }
+
     // Показываем shortcut table последним: modal перехватывает фокус и блокирует документный ввод.
     fn show_shortcuts_dialog(&mut self, ui: &mut egui::Ui) {
         if !self.state.shortcuts_open() {
@@ -1007,12 +1024,6 @@ impl EditorApp {
                 }
                 ExportUiAction::RetryImport(import) => {
                     self.apply_library_actions(vec![LibraryAction::RetryImport { import }]);
-                }
-                // Project settings всегда проходят command/controller/history, не в workspace.toml.
-                ExportUiAction::SetProjectSettings(settings) => {
-                    self.apply_actions(vec![EditorAction::Command(
-                        EditorCommand::SetProjectSettings { settings },
-                    )])
                 }
             }
         }
@@ -1057,6 +1068,7 @@ impl EditorApp {
                         .notify("Autosave starts after you save the project once.");
                 }
             }
+            FileMenuChoice::OpenProjectSettings => self.open_project_settings(),
             FileMenuChoice::OpenSettings => self.open_settings(),
         }
         // Применяем последствия выбора в этом же кадре.
@@ -1986,7 +1998,11 @@ mod matte_tests;
 #[cfg(test)]
 mod own_lut_tests;
 #[cfg(test)]
+mod picking_tests;
+#[cfg(test)]
 mod pin_tests;
+#[cfg(test)]
+mod project_settings_tests;
 #[cfg(test)]
 mod source_color_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.

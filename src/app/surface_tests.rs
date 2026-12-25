@@ -82,16 +82,15 @@ fn is_tilted(projection: &Projection) -> bool {
     across.hypot(down) > 1e-6
 }
 
+/// Место букв от середины кадра, точек окна: титр держат за них.
+const ON_LETTERS: Vec2 = Vec2::new(30.0, 4.0);
+
 /// Сколько пикселей проекта в точке окна: на столько уезжает плоский титр за рукой.
 fn pixels_per_point(window: &mut Window, title: ClipId, at: f64) -> f32 {
     const PULL: f32 = 50.0;
     let frame = window.harness.get_by_label("Project frame").rect();
     let before = flat_middle(window, title, at).x;
-    drag(
-        window,
-        frame.center() + Vec2::new(30.0, 20.0),
-        Vec2::new(PULL, 0.0),
-    );
+    drag(window, frame.center() + ON_LETTERS, Vec2::new(PULL, 0.0));
     let pixels = (flat_middle(window, title, at).x - before) / PULL;
     window.press(Modifiers::CTRL, Key::Z);
     pixels
@@ -124,7 +123,9 @@ fn a_title_is_laid_on_the_object_and_goes_where_the_hand_puts_it() {
 
     window.seek(1.0);
     let frame = window.harness.get_by_label("Project frame").rect();
-    let (from, hand) = (Vec2::new(30.0, 20.0), Vec2::new(24.0, 40.0));
+    // Предмет к этому времени ушёл от середины кадра, и буквы вместе с ним.
+    let MaskVector { x, y } = middle(&window, title, 1.0).times(1.0 / pixels);
+    let (from, hand) = (Vec2::new(x + 10.0, y), Vec2::new(24.0, 40.0));
     let laid = laid(&window, title, 1.0);
     let in_project = |place: Vec2| MaskVector::new(place.x, place.y).times(pixels);
     // Точка титра, за которую взялись, в его плоских координатах.

@@ -52,6 +52,8 @@ impl Window {
             .unwrap();
         app.replace_document(document, DocumentOrigin::New);
         app.state.activate_input_zone(EditorInputZone::Timeline);
+        // Настоящее окно читает настройки кадра при запуске.
+        app.follow_path_settings();
         let harness = Harness::builder()
             .with_size(Vec2::new(1360.0, 780.0))
             .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);

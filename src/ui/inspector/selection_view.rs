@@ -7,7 +7,8 @@
 use crate::curve_shelf::CurveShelf;
 use crate::editor::EditorCommand;
 use crate::editor::style_edit::{EditMoment, commands_for_look, commands_for_reset};
-use crate::model::clip_style::ClipStyle;
+use crate::engine::visible_area;
+use crate::model::clip_style::{ClipStyle, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, MediaId};
 use crate::model::keyframe::{Bend, StyleParameter};
@@ -17,6 +18,7 @@ use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipPace, GapPolicy, LinkPolicy, MotionEdit, Project,
     Speed,
 };
+use crate::model::settings::FrameSize;
 use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset, SpeedRendering};
 use crate::model::steadiness::Steadiness;
@@ -441,6 +443,23 @@ impl<'project> InspectorSelection<'project> {
             parts.extend(commands_for_look(item.clip, self.moment, &look));
         }
         pack_commands(parts)
+    }
+
+    /// Ставит каждый клип к краю кадра тем, что у него видно. Клип, у которого сейчас видеть нечего,
+    /// остаётся на месте.
+    pub(crate) fn align_to_frame(
+        &self,
+        alignment: ObjectAlignment,
+        frame: FrameSize,
+    ) -> Option<EditorCommand> {
+        let parts = self.items.iter().flat_map(|item| {
+            let mut look = self.look(item.clip);
+            if let Some(area) = visible_area(self.document(), item.clip, self.playhead()) {
+                look.align_to_frame(alignment, frame, area);
+            }
+            commands_for_look(item.clip, self.moment, &look)
+        });
+        pack_commands(parts.collect())
     }
 
     /// Возвращает клипы на места, где они появились.
