@@ -57,6 +57,17 @@ These rules apply to every part of the project: player-core, render, decoder, wo
 
 9. Before implementing a feature, briefly describe the architecture: which modules own the state, which methods form the boundaries, which invariants must not be broken, and which tests will enforce them.
 
+## GPU-first, CPU-orchestrated
+
+Owner's rule (26.12.2026). Every design in Fasticut starts from this principle. The processor decides what to do; the video card does the mass work.
+
+1. Work that grows with the number of pixels, copies, points or particles belongs on the video card, preferably inside the shader that uses the result. The processor owns the document, the order of work and values that are single per layer or per frame.
+2. Results stay in video memory and feed the next computation or drawing directly. Reading them back is allowed only for a consumer that lives on the processor (selection frames, clicks, files, tests), and only for the part it needs.
+3. Processor time spent on preparing a frame must stay almost flat when the number of objects grows from thousands to hundreds of thousands. A feature with many objects is measured for this, next to playing video, before it is merged.
+4. Where something is computed follows from where its result is needed, not from a tuned threshold. Preview and export compute the same thing in the same place.
+5. This is not a dogma: one number per frame is cheaper on the processor. Processor work that grows with the count needs a measurement and a written reason. Exceptions the owner has already approved: software decoding of what the card cannot decode, and proxies written by a processor encoder when the person picks one.
+6. Project files never depend on a processor, its instruction set or a video card maker. Shaders are written in WGSL so that other backends (Metal) stay possible.
+
 ## "Build it yourself": nothing the user could want to choose is hardcoded
 
 Owner's rule (24.12.2026). The editor is a set of parts the user assembles: every behavior a person may reasonably want different is a setting, with a sensible default, so nobody has to open Settings to get a good result.

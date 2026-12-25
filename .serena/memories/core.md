@@ -4,6 +4,7 @@ Rust/egui desktop video editor (Linux, Wayland, Radeon). Classic multi-track tim
 
 Owner decisions (binding):
 - Timeline mechanics stay classic (tracks, main track magnet); functions go towards professional editors.
+- **GPU-first, CPU-orchestrated** (26.12.2026, AGENTS.md): mass work runs in the shader that uses its result, results stay in video memory, processor time per frame stays flat as the object count grows.
 - Hardware zero-copy everywhere: frames never go to CPU memory, neither playback nor UI (thumbnails included).
 - Export runs in a separate helper process (`mem:export-background-tasks`). Tests that encode can hang the GPU video block: never run them without asking the owner.
 - `main` is the base branch. Risky or large work goes to its own branch, committed locally. Steps of an approved stage are merged and pushed right after the live check (AGENTS.md, Stage workflow); anything else only on request.

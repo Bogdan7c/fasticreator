@@ -22,6 +22,7 @@ Also report: a default written in two places, an engine crate that reads setting
 
 ## Other house rules worth a finding
 
+- Processor work or uploads per frame that grow with the number of pixels, copies, points or particles without a measurement and a reason; results read back from the video card with no consumer on the processor; a tuned threshold that picks where to compute (AGENTS.md, "GPU-first, CPU-orchestrated").
 - Frames that leave the video card without the owner's explicit choice.
 - Export that uses proxies, render cache or anything else made ahead (filled edges are the only exception: they are part of the picture).
 - Silent errors, positional `bool` arguments, files growing past 700-800 lines.
