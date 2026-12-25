@@ -28,8 +28,8 @@ pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use retouch::{Retouch, RetouchMark, RetouchShelves};
 pub use shape::{
-    GradientCourse, LineJoin, LineSide, ShapeContent, ShapeFigure, ShapeInk, ShapeLine, ShapeLook,
-    ShapeSource,
+    GradientCourse, LineCap, LineDashes, LineInk, LineJoin, LineSide, LineTip, ShapeContent,
+    ShapeFigure, ShapeInk, ShapeLine, ShapeLook, ShapeSource, ShapeTrack, TrackKnot,
 };
 pub use shutter::{LayerShutter, MOST_SAMPLES};
 pub use sound::{AudioTrack, Balance, MasterOutput};

@@ -1,5 +1,5 @@
 //! Края для видеокарты: отрезки в пикселях картинки.
-use crate::{Figure, Line, Side};
+use crate::{Figure, Line, Side, Step};
 use i_overlay::{
     core::{fill_rule::FillRule, overlay_rule::OverlayRule},
     float::{simplify::SimplifyShape, single::SingleFloatOverlay},
@@ -71,10 +71,37 @@ pub fn trace(figure: &Figure, size: [f64; 2], line: Option<&Line>, canvas: Canva
         };
         edges(kept, canvas)
     });
+    // У незамкнутой линии внутри ничего нет.
+    let has_body = !matches!(figure, Figure::Track(track) if !track.is_closed);
     Traced {
-        fill: edges(body.simplify_shape(FillRule::NonZero), canvas),
+        fill: if has_body {
+            edges(body.simplify_shape(FillRule::NonZero), canvas)
+        } else {
+            Edges::default()
+        },
         line: line.unwrap_or_default(),
     }
+}
+
+/// Куски линии `line` вокруг фигуры с их местом на ней, в пикселях картинки: по ним красят градиентом
+/// вдоль.
+pub fn steps(figure: &Figure, size: [f64; 2], line: &Line, canvas: Canvas) -> Vec<Step> {
+    let path = figure.path(size);
+    let is_sound = canvas.scale > 0.0 && line.is_visible();
+    if !is_sound || path.is_empty() || !path.is_finite() {
+        return Vec::new();
+    }
+    let onto =
+        |place: [f64; 2]| [0, 1].map(|axis| canvas.center[axis] + place[axis] * canvas.scale);
+    let steps = line.steps(&path, FLATNESS / canvas.scale).into_iter();
+    steps
+        .map(|step| Step {
+            from: onto(step.from),
+            to: onto(step.to),
+            half_width: step.half_width * canvas.scale,
+            ..step
+        })
+        .collect()
 }
 
 /// Общая область двух контуров.

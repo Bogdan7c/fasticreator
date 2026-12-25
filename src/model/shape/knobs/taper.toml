@@ -1,0 +1,33 @@
+# Сужение линии и её толщина на увеличенном клипе.
+
+[[knob]]
+id = "taper_start"
+name = "Taper start"
+about = "How much of the line it takes to reach its full width"
+group = "More"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "taper_end"
+name = "Taper end"
+about = "How much of the line it takes to narrow to a point"
+group = "More"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "outline_scales"
+name = "Line scales"
+about = "Lets the line grow together with the Scale of the clip"
+group = "More"
+type = "boolean"
+default = false

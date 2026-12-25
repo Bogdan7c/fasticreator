@@ -32,6 +32,7 @@ fn moves_something(kind: &MotionKind) -> bool {
             let at_rest = Pose {
                 blur: movement.pose.blur,
                 opacity: movement.pose.opacity,
+                drawn: movement.pose.drawn,
                 ..Pose::REST
             };
             movement.pose != at_rest
@@ -51,7 +52,7 @@ impl Clip {
     pub fn moves_on_screen(&self) -> bool {
         if !matches!(
             self.motion_subject(),
-            Some(Subject::Picture | Subject::Letters)
+            Some(Subject::Picture | Subject::Drawing | Subject::Letters)
         ) {
             return false;
         }
@@ -69,9 +70,10 @@ impl Clip {
                 moving.any(|parameter| letters.contains(&parameter))
             })
             || self.shape().is_some_and(|shape| {
-                let size = ShapeKnob::SIZE.map(ShapeKnob::id);
+                let place = ShapeKnob::SIZE.iter().chain(&ShapeKnob::ENDS);
+                let place: Vec<_> = place.map(|knob| knob.id()).collect();
                 let mut moving = shape.keyframes().moving();
-                moving.any(|knob| size.contains(&knob))
+                moving.any(|knob| place.contains(&knob)) || shape.ties().iter().any(Option::is_some)
             })
             || self
                 .motions()

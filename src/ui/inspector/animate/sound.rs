@@ -48,7 +48,7 @@ impl<'a> Panel<'_, 'a, '_, '_> {
         if cycle.kind == CycleKind::Shake {
             self.number(ui, MotionParameter::Period);
         }
-        if self.subject == Subject::Picture && self.kind.may_bare_edges() {
+        if self.subject.is_picture() && self.kind.may_bare_edges() {
             self.edges(ui, cycle.edges);
         }
     }

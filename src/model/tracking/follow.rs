@@ -167,6 +167,21 @@ impl Carry {
         self.flat?.straightened()
     }
 
+    /// Куда предмет увёл место, стоявшее в кадре в `place`.
+    pub fn show_place(&self, place: MaskVector) -> MaskVector {
+        self.moved(place, Way::ToScreen)
+    }
+
+    /// И обратно: где место стояло бы без предмета, если на экране оно в `place`.
+    pub fn place_for_shown(&self, place: MaskVector) -> MaskVector {
+        self.moved(place, Way::ToKnobs)
+    }
+
+    /// Насколько видно привязанное: предмет мог скрыться.
+    pub const fn presence(&self) -> f32 {
+        self.presence
+    }
+
     fn growth(&self) -> f32 {
         self.to.scale / self.follow.home.scale
     }

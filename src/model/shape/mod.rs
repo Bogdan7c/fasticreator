@@ -1,4 +1,4 @@
-//! Фигура: прямоугольник, круг, звезда и другие, нарисованные самим редактором.
+//! Фигура: прямоугольник, круг, звезда, линия, стрелка и путь пера, нарисованные самим редактором.
 //!
 //! Ручки фигуры описаны тем же текстом, что и ручки эффектов, поэтому цвет, градиент, ключи, связи и
 //! запись рукой достаются ей готовыми.
@@ -6,18 +6,22 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `kind` | Виды фигур и описания ручек |
+//! | `pen` | Точки пути, поставленные рукой |
 //! | `look` | Фигура в один момент: контур, цвета, обводка, место |
 mod kind;
 mod look;
+mod pen;
 
-pub use kind::ShapeKind;
-pub use look::{ShapeFill, ShapeForm, ShapeKnob};
+pub use kind::{ShapeBuild, ShapeKind};
+pub use look::{EndShifts, LineEnd, ShapeFill, ShapeForm, ShapeKnob, ShapeLineInk};
+pub use pen::PenPath;
 
 use super::{
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_smoothly},
     mask::MaskVector,
     settings::FrameSize,
     time::Time,
+    tracking::Follow,
 };
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue};
@@ -33,6 +37,10 @@ pub struct Shape {
     /// прежнему виду.
     values: KnobValues,
     keyframes: KnobKeyframes,
+    /// Точки пути. Есть только у пути пера.
+    path: Option<PenPath>,
+    /// Предметы, за которыми едут концы линии: начало и конец.
+    ties: [Option<Follow>; 2],
 }
 
 /// Правка фигуры.
@@ -42,7 +50,9 @@ pub enum ShapeEdit {
     Become(ShapeKind),
     /// Новые постоянные значения ручек.
     Values(KnobValues),
-    /// Вернуть заводской вид вместе с анимацией; размер остаётся.
+    /// Новые точки пути.
+    Path(PenPath),
+    /// Вернуть заводской вид вместе с анимацией; размер и место остаются.
     Reset,
 }
 
@@ -69,13 +79,17 @@ impl Shape {
                 shape.set_constant(knob.id(), &grown);
             }
         }
+        if let Some(path) = &shape.path {
+            let grown = MaskVector::new(ratio, ratio);
+            shape.path = Some(path.placed(|place| place.times(ratio), grown));
+        }
         shape
     }
 
     /// Фигура, которую обвели мышью: её рамка — `size`, а хвост выноски растёт вместе с рамкой.
     pub fn drawn(kind: ShapeKind, frame: FrameSize, size: MaskVector) -> Self {
         let mut shape = Self::fitting(kind, frame);
-        let usual = shape.own_size();
+        let usual = shape.own_area().size;
         for (knob, side) in ShapeKnob::SIZE.into_iter().zip([size.x, size.y]) {
             shape.set_constant(knob.id(), &side.into());
         }
@@ -92,6 +106,22 @@ impl Shape {
         shape
     }
 
+    /// Линия, которую провели мышью: места — от середины клипа.
+    pub fn between(kind: ShapeKind, frame: FrameSize, from: MaskVector, to: MaskVector) -> Self {
+        let mut shape = Self::fitting(kind, frame);
+        for (end, place) in LineEnd::BOTH.into_iter().zip([from, to]) {
+            shape.set_constant(end.knob().id(), &place.into());
+        }
+        shape
+    }
+
+    /// Путь, который поставили пером.
+    pub fn penned(path: PenPath, is_closed: bool, frame: FrameSize) -> Self {
+        let mut shape = Self::fitting(ShapeKind::Path, frame).with_path(path);
+        shape.set_constant(ShapeKnob::Closed.id(), &KnobValue::Flag(is_closed));
+        shape
+    }
+
     /// Значения из файла. Ручка без значения или со значением не своего вида получает заводское.
     pub fn restored(kind: ShapeKind, saved: KnobValues, keyframes: KnobKeyframes) -> Self {
         let mut values = saved;
@@ -104,7 +134,63 @@ impl Shape {
             kind,
             values,
             keyframes,
+            path: (kind.build() == ShapeBuild::Path).then(PenPath::usual),
+            ties: [None; 2],
         }
+    }
+
+    /// Та же фигура с точками пути. Остальным видам они ни к чему.
+    #[must_use]
+    pub fn with_path(mut self, path: PenPath) -> Self {
+        self.path = (self.kind.build() == ShapeBuild::Path).then_some(path);
+        self
+    }
+
+    /// Сдвигает линию или путь внутри клипа. У фигуры с шириной и высотой двигать нечего.
+    pub(crate) fn shift(&mut self, by: MaskVector) {
+        if self.kind.build() == ShapeBuild::Line {
+            for end in LineEnd::BOTH {
+                let knob = end.knob().id();
+                if let Some(&[x, y]) = self.constant(knob).and_then(KnobValue::vector) {
+                    self.set_constant(knob, &MaskVector::new(x, y).plus(by).into());
+                }
+            }
+        }
+        if let Some(path) = &self.path {
+            let still = MaskVector::new(1.0, 1.0);
+            self.path = Some(path.placed(|place| place.plus(by), still));
+        }
+    }
+
+    /// Ставит середину линии в ноль. Отдаёт, где она была.
+    pub fn centered(mut self) -> (Self, MaskVector) {
+        let middle = self.own_area().center;
+        self.shift(middle.times(-1.0));
+        (self, middle)
+    }
+
+    #[must_use]
+    pub const fn with_ties(mut self, ties: [Option<Follow>; 2]) -> Self {
+        self.ties = ties;
+        self
+    }
+
+    pub const fn path(&self) -> Option<&PenPath> {
+        self.path.as_ref()
+    }
+
+    /// За каким предметом едет конец линии. `None` — ни за каким или концов у фигуры нет.
+    pub fn tie(&self, end: LineEnd) -> Option<&Follow> {
+        let has_ends = self.kind.build() == ShapeBuild::Line;
+        self.ties[end as usize].as_ref().filter(|_| has_ends)
+    }
+
+    pub const fn ties(&self) -> &[Option<Follow>; 2] {
+        &self.ties
+    }
+
+    pub(crate) const fn tie_mut(&mut self, end: LineEnd) -> &mut Option<Follow> {
+        &mut self.ties[end as usize]
     }
 
     pub const fn kind(&self) -> ShapeKind {
@@ -203,34 +289,44 @@ impl Shape {
     pub(crate) fn edit(&mut self, edit: ShapeEdit) {
         match edit {
             ShapeEdit::Become(kind) => {
-                let values = std::mem::take(&mut self.values);
+                let mut values = std::mem::take(&mut self.values);
                 let keyframes = std::mem::take(&mut self.keyframes);
-                *self = Self::restored(kind, values, keyframes);
+                // Нетронутая ручка берёт заводское значение нового вида: у стрелки остриё есть сразу.
+                for knob in self.kind.knobs() {
+                    let is_size = ShapeKnob::SIZE.iter().any(|size| size.id() == knob.id());
+                    if !is_size && values.get(&knob.id()) == Some(&knob.default()) {
+                        values.remove(&knob.id());
+                    }
+                }
+                let (path, ties) = (self.path.take(), self.ties);
+                *self = Self::restored(kind, values, keyframes).with_ties(ties);
+                if path.is_some() {
+                    self.path = path;
+                }
             }
             ShapeEdit::Values(values) => {
                 for (key, value) in &values {
                     self.set_constant(*key, value);
                 }
             }
+            ShapeEdit::Path(path) => {
+                if self.kind.build() == ShapeBuild::Path {
+                    self.path = Some(path);
+                }
+            }
             ShapeEdit::Reset => {
-                let size = ShapeKnob::SIZE.map(ShapeKnob::id);
-                self.keyframes.retain(|key| size.contains(&key));
+                // Место фигуры — работа руки, и сброс вида её не трогает.
+                let place = ShapeKnob::SIZE.iter().chain(&ShapeKnob::ENDS);
+                let place = place.chain([&ShapeKnob::Closed]);
+                let place: Vec<Id> = place.map(|knob| knob.id()).collect();
+                self.keyframes.retain(|key| place.contains(&key));
                 for knob in self.kind.knobs() {
-                    if !size.contains(&knob.id()) {
+                    if !place.contains(&knob.id()) {
                         self.values.insert(knob.id(), knob.default());
                     }
                 }
             }
         }
-    }
-
-    /// Постоянный размер: от него считают, куда фигура растёт.
-    pub(crate) fn own_size(&self) -> MaskVector {
-        let [width, height] = ShapeKnob::SIZE.map(|knob| {
-            let value = self.values.get(&knob.id());
-            value.and_then(KnobValue::number).unwrap_or_default()
-        });
-        MaskVector::new(width, height)
     }
 }
 

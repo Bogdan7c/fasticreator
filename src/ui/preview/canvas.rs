@@ -31,7 +31,9 @@ use crate::state::UiState;
 use crate::workspace::FrameSnapSettings;
 
 use super::{
-    aim_canvas, color_canvas, draw_canvas,
+    aim_canvas, color_canvas,
+    course::{self, Course},
+    draw_canvas,
     guides::{self, GuideLine, Guides},
     mask_canvas, path_canvas, pivot_canvas, shape_canvas,
     title_canvas::{self, TypingPlace},
@@ -242,6 +244,8 @@ enum Grips {
     RotationAndScale,
     /// Углами рамки распоряжается сама фигура.
     Rotation,
+    /// Рамки нет вовсе.
+    Nothing,
 }
 
 // Совместимый выбранный клип: его можно править именно в текущем preview-кадре.
@@ -359,9 +363,18 @@ pub(super) fn show(
     let sights = document.sights_of(target.clip.id());
     let evaluated_style = target.clip.shown_style_at(at, &sights);
     let viewport = viewport.on_plane(target.clip.laid_at(at, &sights));
-    let area = target.clip.shape_area(at);
+    let area = target.clip.shape_area(at, &sights);
+    let course = Course::of(target.clip, at, &sights, viewport);
     let geometry = match area {
-        Some(area) => ObjectGeometry::of_area(&evaluated_style, area),
+        // У линии рамки нет: её держат за концы.
+        Some(area) if course::is_line(target.clip) => ObjectGeometry {
+            grips: Grips::Nothing,
+            ..ObjectGeometry::of_area(&evaluated_style, area)
+        },
+        Some(area) => {
+            let area = course::frame_around(target.clip, area, &evaluated_style, viewport);
+            ObjectGeometry::of_area(&evaluated_style, area)
+        }
         None => ObjectGeometry::from_style(&evaluated_style, viewport.frame_size()),
     };
     // Сначала рисуем контур, затем handles: handles остаются самыми читаемыми.
@@ -410,6 +423,7 @@ pub(super) fn show(
         geometry,
         &evaluated_style,
         state.canvas.mode(),
+        &course,
     );
     // Press, а не только drag_started, фиксирует origin пока указатель ещё стоит точно на handle.
     if response.is_pointer_button_down_on()
@@ -420,7 +434,7 @@ pub(super) fn show(
             viewport,
             geometry,
             &evaluated_style,
-            state.canvas.mode(),
+            (state.canvas.mode(), &course),
             pointer,
         )
     {
@@ -441,7 +455,7 @@ pub(super) fn show(
     if response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()
     {
-        let settings = guides::settings_in_hand(ui, state);
+        let settings = guides::settings_for_grab(ui, state);
         let lines = update_drag(document, state, viewport, pointer, settings, &mut actions);
         // Линии идут по кадру, а не по поверхности, на которой лежит клип.
         guides::paint(
@@ -558,6 +572,9 @@ fn draw_overlay(
     mode: CanvasMode,
     config: &AppConfig,
 ) {
+    if geometry.grips == Grips::Nothing {
+        return;
+    }
     let outer = project_polygon(viewport, geometry.outer_corners());
     // Только контур: сама картинка под рамкой должна оставаться видна.
     painter.add(Shape::closed_line(
@@ -653,7 +670,7 @@ fn sides(corners: &[Pos2]) -> impl Iterator<Item = (Pos2, Pos2)> {
     corners.iter().copied().zip(next.copied())
 }
 
-fn distance_to_side(point: Pos2, from: Pos2, to: Pos2) -> f32 {
+pub(super) fn distance_to_side(point: Pos2, from: Pos2, to: Pos2) -> f32 {
     let along = to - from;
     let length = along.length_sq();
     if length <= f32::EPSILON {
@@ -669,10 +686,13 @@ fn hit_test(
     viewport: ViewportTransform,
     geometry: ObjectGeometry,
     style: &ClipStyle,
-    mode: CanvasMode,
+    (mode, course): (CanvasMode, &Course),
     pointer: Pos2,
 ) -> Option<CanvasOperation> {
     match mode {
+        CanvasMode::Transform if geometry.grips == Grips::Nothing => {
+            course.is_under(pointer).then_some(CanvasOperation::Move)
+        }
         CanvasMode::Transform => {
             let outer = project_polygon(viewport, geometry.outer_corners());
             let center = viewport.project_to_viewport(geometry.center);
@@ -689,7 +709,8 @@ fn hit_test(
                     return Some(scale_operation(index));
                 }
             }
-            if geometry.contains_project_point(viewport.viewport_to_project(pointer)) {
+            let is_inside = geometry.contains_project_point(viewport.viewport_to_project(pointer));
+            if is_inside || course.is_under(pointer) {
                 Some(CanvasOperation::Move)
             } else {
                 None
@@ -763,11 +784,13 @@ fn set_cursor_for_hit(
     geometry: ObjectGeometry,
     style: &ClipStyle,
     mode: CanvasMode,
+    course: &Course,
 ) {
     let Some(pointer) = response.hover_pos() else {
         return;
     };
-    let Some(operation) = hit_test(interaction_rect, viewport, geometry, style, mode, pointer)
+    let way = (mode, course);
+    let Some(operation) = hit_test(interaction_rect, viewport, geometry, style, way, pointer)
     else {
         return;
     };
@@ -1072,7 +1095,7 @@ mod tests {
                 mapping,
                 geometry,
                 &style,
-                CanvasMode::Transform,
+                (CanvasMode::Transform, &Course::default()),
                 Pos2::new(1_100.0, 700.0),
             ),
             None

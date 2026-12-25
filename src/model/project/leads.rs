@@ -242,7 +242,7 @@ impl Clip {
                     Style::PositionX | Style::PositionY => is_apart,
                     Style::ScaleY => !self.style.uniform_scale,
                     Style::CropLeft | Style::CropRight | Style::CropTop | Style::CropBottom => {
-                        subject == Subject::Picture && self.shape().is_none()
+                        subject == Subject::Picture
                     }
                     _ => true,
                 },

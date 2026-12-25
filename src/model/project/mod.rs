@@ -137,7 +137,7 @@ pub use presence::ClipFades;
 pub use recording::{HandCare, KnobTake};
 pub use retime::ClipPace;
 pub use shared_effects::ShareTarget;
-pub use sights::{ClipSights, WatchedSurface};
+pub use sights::{ClipSights, HeldEnds, WatchedSurface};
 pub use source_edits::{Material, SourceEdit};
 pub use speech_edit::CutPlace;
 pub use title_behind::TitleBehind;
@@ -879,6 +879,8 @@ pub enum ClipOpError {
     TextContentExpected,
     // Правят фигуру, а клип показывает не её.
     ShapeExpected,
+    /// Прямоугольнику неоткуда взять концы линии, а линии — ширину и высоту.
+    ShapeUnrelated,
     /// Правка титра не подходит к его тексту.
     Text(TextEditError),
     /// Под слоем нет ничего, что он мог бы изменить.

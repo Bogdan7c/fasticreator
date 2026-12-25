@@ -7,6 +7,9 @@ use std::f32::consts::TAU;
 
 /// Талия звезды, доля её луча.
 const WAIST: f32 = 0.45;
+/// Угол между чертой стрелки и её усом.
+const ARROW_ANGLE: f32 = 0.65;
+const WAVE_STEPS: u8 = 24;
 
 /// Рисует фигуру как можно крупнее внутри `room`.
 pub fn paint(painter: &Painter, room: Rect, kind: ShapeKind, color: Color32) {
@@ -42,6 +45,36 @@ pub fn paint(painter: &Painter, room: Rect, kind: ShapeKind, color: Color32) {
                 color,
                 egui::Stroke::NONE,
             ));
+        }
+        ShapeKind::Line | ShapeKind::Arrow => {
+            let half = vec2((side * 0.62).min(room.width() / 2.0), side * 0.36);
+            let (from, to) = (
+                center + vec2(-half.x, half.y),
+                center + vec2(half.x, -half.y),
+            );
+            let stroke = egui::Stroke::new((side * 0.1).max(1.5), color);
+            painter.line_segment([from, to], stroke);
+            if kind == ShapeKind::Arrow {
+                let back = (from - to).normalized() * side * 0.36;
+                let turn = egui::emath::Rot2::from_angle(ARROW_ANGLE);
+                painter.line_segment([to, to + turn * back], stroke);
+                painter.line_segment([to, to + turn.inverse() * back], stroke);
+            }
+        }
+        ShapeKind::Path => {
+            let half = vec2((side * 0.7).min(room.width() / 2.0), side * 0.3);
+            let wave = |share: f32| {
+                let x = (share * 2.0 - 1.0) * half.x;
+                center + vec2(x, -(share * TAU).sin() * half.y)
+            };
+            let line = (0..=WAVE_STEPS).map(|step| wave(f32::from(step) / f32::from(WAVE_STEPS)));
+            let width = (side * 0.1).max(1.5);
+            let stroke = egui::Stroke::new(width, color);
+            painter.add(Shape::line(line.collect(), stroke));
+            for share in [0.0, 1.0] {
+                let knot = Rect::from_center_size(wave(share), Vec2::splat(width * 2.4));
+                painter.rect_filled(knot, 1.0, color);
+            }
         }
     }
 }

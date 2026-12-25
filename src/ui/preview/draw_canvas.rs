@@ -6,23 +6,22 @@ use super::{
     canvas::{CROP_BUTTON_WIDTH, CanvasPlacement, ViewportTransform},
     guides::{self, Guides},
     hint,
+    line_canvas::even_turn,
+    pen_draft::{self, PenStage},
 };
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
-    library::{DEFAULT_TEXT_DURATION, LibraryTab},
+    library::LibraryTab,
     model::{
-        clip_style::ClipStyle,
         mask::MaskVector,
-        project::{ClipSpec, LaidArea, Project},
-        settings::FrameSize,
-        shape::{Shape, ShapeKind},
-        time::{Time, TimeRange},
+        project::{LaidArea, Project},
+        shape::{Shape, ShapeBuild, ShapeKind},
     },
     state::{
         UiState,
         canvas::CanvasMode,
-        draw_tool::{DrawStart, DrawTool},
+        draw_tool::{DrawStart, DrawTool, shape_clip},
     },
     theme::shape::SMALL_RADIUS,
     widgets::shape_art,
@@ -33,7 +32,8 @@ const BUTTON: Vec2 = Vec2::new(30.0, 24.0);
 const GAP: f32 = 2.0;
 /// Мельче этого, в точках проекта, протяжка — ещё не фигура, а дрогнувшая рука.
 const LEAST_SIDE: f32 = 2.0;
-const HINT: &str = "Drag to draw · Shift: equal sides · Alt: from the middle · Ctrl: snapping";
+const LINE_HINT: &str = "Drag to draw · Shift: even angles · Alt: from the middle · Ctrl: snapping";
+const BOX_HINT: &str = "Drag to draw · Shift: equal sides · Alt: from the middle · Ctrl: snapping";
 
 /// Кнопки видны, только пока открыта вкладка Graphics: остальным они не нужны. Отдаёт правки, если
 /// инструмент взят: тогда кадр занят им.
@@ -80,20 +80,38 @@ pub(super) fn show(
     let snapped = pointer.map(|hand| {
         let guides = Guides::collect(document, own, at, viewport, settings);
         let found = guides.map(|guides| guides.point(hand, [true, true]));
-        let found = found.unwrap_or_default();
-        (hand.plus(found.by), found.lines)
+        (hand, found.unwrap_or_default())
     });
     let is_over = response.hovered() || response.dragged();
-    if let Some((_, lines)) = snapped.as_ref().filter(|_| is_over) {
-        guides::paint(&painter, viewport, lines, config);
+    if let Some((_, found)) = snapped.as_ref().filter(|_| is_over) {
+        guides::paint(&painter, viewport, &found.lines, config);
     }
-    hint::paint(&painter, placement.stage, HINT, config);
-    let Some((hand, _)) = snapped else {
+    let hint = match kind.build() {
+        ShapeBuild::Box => BOX_HINT,
+        ShapeBuild::Line => LINE_HINT,
+        ShapeBuild::Path => pen_draft::HINT,
+    };
+    hint::paint(&painter, placement.stage, hint, config);
+    let Some((hand, found)) = snapped else {
         return Some(actions);
     };
+    if kind.build() == ShapeBuild::Path {
+        let stage = PenStage {
+            painter: &painter,
+            viewport,
+            config,
+            at,
+        };
+        let drawn = stage.show(ui, &response, (hand, &found), &mut state.draw_tool);
+        if drawn.is_some() {
+            state.activate_player();
+        }
+        return Some(drawn.into_iter().collect());
+    }
+    let hand = hand.plus(found.by);
     if response.clicked() {
         let shape = Shape::fitting(kind, viewport.frame_size());
-        let spec = placed(shape, hand, at);
+        let spec = shape_clip(shape, hand, at);
         actions.push(EditorAction::Command(EditorCommand::ConnectClip { spec }));
         state.draw_tool.put_away();
         return Some(actions);
@@ -116,11 +134,19 @@ pub(super) fn show(
         return Some(actions);
     };
     if response.dragged() {
-        let area = drawn_area(start.place, hand, Way::of(modifiers));
-        actions.push(match area {
-            Some(area) => {
-                EditorAction::Preview(command(kind, area, start.at, viewport.frame_size()))
-            }
+        let way = Way::of(modifiers);
+        let frame = viewport.frame_size();
+        let drawn = if kind.build() == ShapeBuild::Line {
+            drawn_line(start.place, hand, way)
+                .map(|[from, to]| Shape::between(kind, frame, from, to).centered())
+        } else {
+            drawn_area(start.place, hand, way)
+                .map(|area| (Shape::drawn(kind, frame, area.size), area.center))
+        };
+        actions.push(match drawn {
+            Some((shape, middle)) => EditorAction::Preview(EditorCommand::ConnectClip {
+                spec: shape_clip(shape, middle, start.at),
+            }),
             None => EditorAction::PreviewNothing,
         });
     }
@@ -166,31 +192,41 @@ fn drawn_area(start: MaskVector, hand: MaskVector, way: Way) -> Option<LaidArea>
     is_drawn.then_some(LaidArea { center, size })
 }
 
-fn command(kind: ShapeKind, area: LaidArea, at: Time, frame: FrameSize) -> EditorCommand {
-    let shape = Shape::drawn(kind, frame, area.size);
-    EditorCommand::ConnectClip {
-        spec: placed(shape, area.center, at),
-    }
+/// Концы линии. `None` — рука ещё почти на месте.
+fn drawn_line(start: MaskVector, hand: MaskVector, way: Way) -> Option<[MaskVector; 2]> {
+    let hand = if way.even {
+        even_turn(start, hand)
+    } else {
+        hand
+    };
+    let reach = hand.minus(start);
+    let from = if way.from_middle {
+        start.minus(reach)
+    } else {
+        start
+    };
+    let whole = |place: MaskVector| MaskVector::new(place.x.round(), place.y.round());
+    (reach.length() >= LEAST_SIDE).then_some([whole(from), whole(hand)])
 }
 
-fn placed(shape: Shape, middle: MaskVector, at: Time) -> ClipSpec {
-    let end = Time::from_ticks(at.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks()));
-    let mut style = ClipStyle::default();
-    style.put_middle(middle);
-    ClipSpec::shape(shape, TimeRange::assume(at, end)).with_style(style)
-}
-
-/// Кнопки стоят левее места, которое у видео занимает кнопка обрезки. Не поместились — фигуру
-/// берут плиткой.
+/// Кнопки стоят левее места, которое у видео занимает кнопка обрезки. В узком окне остаются
+/// главные, а остальные фигуры берут плиткой.
 fn buttons(ui: &mut Ui, strip: Rect, tool: &mut DrawTool, config: &AppConfig) {
-    let count = ShapeKind::ALL.len() as f32;
-    let width = BUTTON.x * count + GAP * (count - 1.0);
-    let left = strip.right() - CROP_BUTTON_WIDTH - GAP * 4.0 - width;
-    if left < strip.left() + TITLE_WIDTH {
+    let right = strip.right() - CROP_BUTTON_WIDTH - GAP * 4.0;
+    let left_of = |kinds: &[ShapeKind]| {
+        let count = kinds.len() as f32;
+        let left = right - BUTTON.x * count - GAP * (count - 1.0);
+        (left >= strip.left() + TITLE_WIDTH).then_some(left)
+    };
+    let sets = [&ShapeKind::ALL[..], &MAIN_KINDS[..]];
+    let fitting = sets
+        .into_iter()
+        .find_map(|kinds| Some((kinds, left_of(kinds)?)));
+    let Some((kinds, left)) = fitting else {
         return;
-    }
+    };
     let theme = &config.theme;
-    for (index, kind) in ShapeKind::ALL.into_iter().enumerate() {
+    for (index, kind) in kinds.iter().copied().enumerate() {
         let corner = egui::pos2(
             left + index as f32 * (BUTTON.x + GAP),
             strip.center().y - BUTTON.y / 2.0,
@@ -215,6 +251,15 @@ fn buttons(ui: &mut Ui, strip: Rect, tool: &mut DrawTool, config: &AppConfig) {
         }
     }
 }
+
+/// Что рисуют чаще всего: эти кнопки остаются и в узком окне.
+const MAIN_KINDS: [ShapeKind; 5] = [
+    ShapeKind::Rectangle,
+    ShapeKind::Ellipse,
+    ShapeKind::Line,
+    ShapeKind::Arrow,
+    ShapeKind::Path,
+];
 
 /// Слева в полосе стоит название панели.
 const TITLE_WIDTH: f32 = 64.0;

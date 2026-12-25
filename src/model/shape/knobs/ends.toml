@@ -1,0 +1,31 @@
+# Место линии: от середины клипа, пока он не увеличен.
+
+[[knob]]
+id = "from"
+name = "Start point"
+about = "Where the line starts, counted from the middle of the clip"
+group = "More"
+type = "vector2"
+unit = "pixels"
+default = [-200, 60]
+limits = [-100000, 100000]
+
+[[knob]]
+id = "to"
+name = "End point"
+about = "Where the line ends, counted from the middle of the clip"
+group = "More"
+type = "vector2"
+unit = "pixels"
+default = [200, -60]
+limits = [-100000, 100000]
+
+[[knob]]
+id = "bend"
+name = "Bend"
+about = "How far the middle of the line is pulled aside"
+group = "More"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [-100000, 100000]

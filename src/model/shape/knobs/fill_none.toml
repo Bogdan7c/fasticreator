@@ -1,0 +1,56 @@
+# То же, что `fill.toml`, но путь пера сначала не залит.
+
+[[knob]]
+id = "fill"
+name = "Fill"
+about = "What the shape is filled with"
+type = "enum"
+default = "none"
+options = [
+    { id = "none", name = "None" },
+    { id = "color", name = "Color" },
+    { id = "gradient", name = "Gradient" },
+]
+
+[[knob]]
+id = "fill_color"
+name = "Fill color"
+about = "The color inside the shape"
+type = "color"
+space = "screen"
+opacity = true
+default = "#ff7a3d"
+show_when = { fill = ["color"] }
+
+[[knob]]
+id = "fill_gradient"
+name = "Fill colors"
+about = "The colors that flow across the shape"
+type = "gradient"
+space = "screen"
+opacity = true
+default = [
+    { at = 0, color = "#ff7a3d" },
+    { at = 1, color = "#ff4d8d" },
+]
+show_when = { fill = ["gradient"] }
+
+[[knob]]
+id = "gradient_course"
+name = "Gradient"
+about = "Whether the colors go across the shape or out of its middle"
+type = "enum"
+default = "linear"
+options = [{ id = "linear", name = "Linear" }, { id = "radial", name = "Radial" }]
+show_when = { fill = ["gradient"] }
+
+[[knob]]
+id = "gradient_angle"
+name = "Gradient angle"
+about = "Which way the colors flow: 0 is left to right, 90 is top to bottom"
+type = "float"
+unit = "degrees"
+default = 90
+slider = [-180, 180]
+limits = [-3600, 3600]
+show_when = { fill = ["gradient"], gradient_course = ["linear"] }

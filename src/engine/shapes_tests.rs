@@ -5,12 +5,13 @@ use crate::{
         clip_style::ClipStyle,
         keyframe::{KeyframeParameter, StyleParameter},
         mask::MaskVector,
-        project::{ClipSpec, Project, TrackKind},
+        motion::{Edge, MotionKind, MovePreset, Subject},
+        project::{ClipSpec, MotionEdit, Project, TrackKind},
         shape::{ShapeEdit, ShapeKind, ShapeKnob},
         time::{Time, TimeRange},
     },
 };
-use media_engine::timeline::LineSide;
+use media_engine::timeline::{LineSide, LineTip};
 use property::{Id, KnobValue};
 
 fn secs(value: f64) -> Time {
@@ -105,4 +106,57 @@ fn a_keyed_height_reaches_the_engine_growing_from_the_pivot() {
     assert_eq!(look.size, [480.0, 470.0]);
     assert_eq!(look.shift[0], 0.0);
     assert!((look.shift[1] + 100.0).abs() < 1e-3, "{:?}", look.shift);
+}
+
+fn at(seconds: f64) -> MediaTime {
+    crate::engine::timeline::to_media_time(secs(seconds))
+}
+
+/// Движение Draw доводит линию до целой, а на выходе стирает её. Концы и пунктир до движка доходят.
+#[test]
+fn an_arrow_draws_itself_at_the_start_of_the_clip() {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, secs(4.0)).unwrap();
+    let spec = ClipSpec::shape(Shape::new(ShapeKind::Arrow), range);
+    let clip = project.add_clip(track, spec).unwrap();
+    assert!(matches!(content_of(&project), ShapeContent::Constant(_)));
+    let dashed = [on(ShapeKnob::Dashed, KnobValue::Flag(true))];
+    project
+        .edit_clip_shape(clip, ShapeEdit::Values(dashed.into()))
+        .unwrap();
+    for edge in Edge::BOTH {
+        let movement = MovePreset::Draw.movement(Subject::Drawing);
+        let kind = MotionKind::Move { edge, movement };
+        project
+            .edit_clip_motion(clip, MotionEdit::Add(kind))
+            .unwrap();
+    }
+    let content = content_of(&project);
+    assert!(matches!(content, ShapeContent::Animated(_)));
+    let drawn = |seconds| {
+        let (line, _) = content.at(at(seconds)).into_owned().line.unwrap();
+        assert_eq!(line.tips, [LineTip::None, LineTip::Arrow]);
+        assert!(line.dashes.is_some());
+        line.drawn
+    };
+    assert_eq!(drawn(0.0), [0.0, 0.0]);
+    let half = drawn(0.4)[1];
+    assert!((half - 0.5).abs() < 0.05, "{half}");
+    assert_eq!(drawn(2.0), [0.0, 1.0]);
+    assert!(drawn(3.8)[1] < 0.3);
+}
+
+/// Титру и видео рисовать нечего: чужое движение документ не берёт.
+#[test]
+fn only_shapes_draw_themselves() {
+    for subject in [Subject::Letters, Subject::Picture, Subject::Layer] {
+        let movement = MovePreset::Draw.movement(Subject::Drawing);
+        let edge = Edge::In;
+        assert!(
+            !MotionKind::Move { edge, movement }.suits(subject),
+            "{subject:?}"
+        );
+        assert!(!MovePreset::for_subject(subject).any(|one| one == MovePreset::Draw));
+    }
 }

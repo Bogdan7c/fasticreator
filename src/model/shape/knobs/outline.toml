@@ -6,6 +6,16 @@ type = "boolean"
 default = false
 
 [[knob]]
+id = "line_ink"
+name = "Paint"
+about = "One color, or colors that change along the line"
+group = "More"
+type = "enum"
+default = "color"
+options = [{ id = "color", name = "Color" }, { id = "gradient", name = "Gradient" }]
+show_when = { outline = [true] }
+
+[[knob]]
 id = "outline_color"
 name = "Line color"
 about = "The color of the line along the edge"
@@ -13,7 +23,20 @@ type = "color"
 space = "screen"
 opacity = true
 default = "#ffffff"
-show_when = { outline = [true] }
+show_when = { outline = [true], line_ink = ["color"] }
+
+[[knob]]
+id = "line_gradient"
+name = "Line colors"
+about = "The colors that change around the shape"
+type = "gradient"
+space = "screen"
+opacity = true
+default = [
+    { at = 0, color = "#ff7a3d" },
+    { at = 1, color = "#ff4d8d" },
+]
+show_when = { outline = [true], line_ink = ["gradient"] }
 
 [[knob]]
 id = "outline_width"
@@ -44,6 +67,7 @@ show_when = { outline = [true] }
 id = "outline_corners"
 name = "Line corners"
 about = "How the line turns at a sharp corner"
+group = "More"
 type = "enum"
 default = "sharp"
 options = [
@@ -57,6 +81,32 @@ show_when = { outline = [true] }
 id = "outline_scales"
 name = "Line scales"
 about = "Lets the line grow together with the Scale of the clip"
+group = "More"
 type = "boolean"
 default = false
+show_when = { outline = [true] }
+
+[[knob]]
+id = "draw_to"
+name = "Draw on"
+about = "How much of the line is drawn: at 0 there is nothing yet"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+show_when = { outline = [true] }
+
+[[knob]]
+id = "draw_from"
+name = "Draw from"
+about = "Where the drawn part starts: erases the line from its beginning"
+group = "More"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 100]
+step = 1
 show_when = { outline = [true] }

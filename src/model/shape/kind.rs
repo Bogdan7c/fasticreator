@@ -8,26 +8,76 @@ pub enum ShapeKind {
     Ellipse,
     Polygon,
     Star,
+    Line,
+    /// Та же линия, но с остриём.
+    Arrow,
     Callout,
+    /// Путь пера: точки ставят рукой.
+    Path,
+}
+
+/// Из чего состоит фигура.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeBuild {
+    /// Ширина и высота.
+    Box,
+    /// Два конца и изгиб.
+    Line,
+    /// Свои точки.
+    Path,
 }
 
 /// Ручки каждого вида в порядке [`ShapeKind::ALL`].
-static KNOBS: LazyLock<[Vec<Knob>; 5]> = LazyLock::new(|| ShapeKind::ALL.map(described));
+static KNOBS: LazyLock<[Vec<Knob>; ShapeKind::ALL.len()]> =
+    LazyLock::new(|| ShapeKind::ALL.map(described));
 
 const FILL: &str = include_str!("knobs/fill.toml");
+const FILL_NONE: &str = include_str!("knobs/fill_none.toml");
 const WIDE: &str = include_str!("knobs/size_wide.toml");
 const EVEN: &str = include_str!("knobs/size_even.toml");
+const RECTANGLE: &str = include_str!("knobs/rectangle.toml");
+const ELLIPSE: &str = include_str!("knobs/ellipse.toml");
+const POLYGON: &str = include_str!("knobs/polygon.toml");
+const STAR: &str = include_str!("knobs/star.toml");
+const CALLOUT: &str = include_str!("knobs/callout.toml");
 const OUTLINE: &str = include_str!("knobs/outline.toml");
+const OUTLINE_DASHES: &str = include_str!("knobs/outline_dashes.toml");
+const LINE: &str = include_str!("knobs/line.toml");
+const DASHES: &str = include_str!("knobs/dashes.toml");
+const TAPER: &str = include_str!("knobs/taper.toml");
+const TIPS_PLAIN: &str = include_str!("knobs/tips_plain.toml");
+const TIPS_ARROW: &str = include_str!("knobs/tips_arrow.toml");
+const ENDS: &str = include_str!("knobs/ends.toml");
+const CLOSED: &str = include_str!("knobs/closed.toml");
 
 impl ShapeKind {
     /// Порядок плиток на вкладке.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Rectangle,
         Self::Ellipse,
         Self::Polygon,
         Self::Star,
+        Self::Line,
+        Self::Arrow,
         Self::Callout,
+        Self::Path,
     ];
+
+    pub const fn build(self) -> ShapeBuild {
+        match self {
+            Self::Rectangle | Self::Ellipse | Self::Polygon | Self::Star | Self::Callout => {
+                ShapeBuild::Box
+            }
+            Self::Line | Self::Arrow => ShapeBuild::Line,
+            Self::Path => ShapeBuild::Path,
+        }
+    }
+
+    /// Чем эта фигура может стать, не потеряв себя: прямоугольнику неоткуда взять точки пути.
+    pub fn relatives(self) -> impl Iterator<Item = Self> {
+        let is_relative = move |other: &Self| other.build() == self.build();
+        Self::ALL.into_iter().filter(is_relative)
+    }
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -35,7 +85,10 @@ impl ShapeKind {
             Self::Ellipse => "Ellipse",
             Self::Polygon => "Polygon",
             Self::Star => "Star",
+            Self::Line => "Line",
+            Self::Arrow => "Arrow",
             Self::Callout => "Callout",
+            Self::Path => "Pen",
         }
     }
 
@@ -46,7 +99,10 @@ impl ShapeKind {
             Self::Ellipse => "ellipse",
             Self::Polygon => "polygon",
             Self::Star => "star",
+            Self::Line => "line",
+            Self::Arrow => "arrow",
             Self::Callout => "callout",
+            Self::Path => "path",
         }
     }
 
@@ -63,31 +119,29 @@ impl ShapeKind {
         self.knobs().iter().find(|knob| knob.id() == key)
     }
 
-    const fn own_text(self) -> &'static str {
+    /// Описания ручек по порядку. У фигуры сначала цвет — его меняют чаще всего, — потом размер, своё
+    /// и обводка; у линии — она сама.
+    const fn texts(self) -> &'static [&'static str] {
         match self {
-            Self::Rectangle => include_str!("knobs/rectangle.toml"),
-            Self::Ellipse => include_str!("knobs/ellipse.toml"),
-            Self::Polygon => include_str!("knobs/polygon.toml"),
-            Self::Star => include_str!("knobs/star.toml"),
-            Self::Callout => include_str!("knobs/callout.toml"),
+            Self::Rectangle => &[FILL, WIDE, RECTANGLE, OUTLINE, OUTLINE_DASHES],
+            Self::Ellipse => &[FILL, EVEN, ELLIPSE, OUTLINE, OUTLINE_DASHES],
+            Self::Polygon => &[FILL, EVEN, POLYGON, OUTLINE, OUTLINE_DASHES],
+            Self::Star => &[FILL, EVEN, STAR, OUTLINE, OUTLINE_DASHES],
+            Self::Callout => &[FILL, WIDE, CALLOUT, OUTLINE, OUTLINE_DASHES],
+            Self::Line => &[LINE, DASHES, TAPER, TIPS_PLAIN, ENDS],
+            Self::Arrow => &[LINE, DASHES, TAPER, TIPS_ARROW, ENDS],
+            Self::Path => &[FILL_NONE, LINE, DASHES, TAPER, TIPS_PLAIN, CLOSED],
         }
     }
 }
 
-/// Сначала цвет — его меняют чаще всего, — потом размер, своё и обводка.
 fn described(kind: ShapeKind) -> Vec<Knob> {
-    let size = match kind {
-        ShapeKind::Rectangle | ShapeKind::Callout => WIDE,
-        ShapeKind::Ellipse | ShapeKind::Polygon | ShapeKind::Star => EVEN,
-    };
-    let texts = [FILL, size, kind.own_text(), OUTLINE];
-    let lists = texts.into_iter().flat_map(|text| {
-        #[expect(
-            clippy::expect_used,
-            reason = "описание встроено в программу и проверено тестом"
-        )]
-        let knobs = description::read_list(text).expect("ручки фигуры описаны верно");
-        knobs
-    });
-    lists.collect()
+    // Условия показа ссылаются на ручки выше, в том числе из соседних описаний: читают их вместе.
+    let text = kind.texts().join("\n");
+    #[expect(
+        clippy::expect_used,
+        reason = "описание встроено в программу и проверено тестом"
+    )]
+    let knobs = description::read_list(&text).expect("ручки фигуры описаны верно");
+    knobs
 }

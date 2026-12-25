@@ -9,7 +9,7 @@ fn secs(value: f64) -> Time {
 /// Ручка, которую программа зовёт по имени, действительно описана, а описанная — действительно читается.
 #[test]
 fn every_described_knob_has_a_name_the_program_knows() {
-    let named: Vec<&str> = (0..25).map(|index| look::known(index).as_str()).collect();
+    let named: Vec<&str> = (0..).map_while(look::known).map(|id| id.as_str()).collect();
     let mut described: Vec<&str> = ShapeKind::ALL
         .iter()
         .flat_map(|kind| kind.knobs())
@@ -47,7 +47,9 @@ fn another_kind_keeps_what_both_have() {
     assert_eq!(shape.constant(color), Some(&blue));
     assert_eq!(shape.constant(corners), None, "у звезды такой ручки нет");
     assert!(matches!(
-        shape.form_at(Time::ZERO).figure,
+        shape
+            .form_at(Time::ZERO, MaskVector::ZERO, EndShifts::default())
+            .figure,
         figures::Figure::Star { tips: 5, .. }
     ));
     shape.edit(ShapeEdit::Become(ShapeKind::Rectangle));
@@ -104,9 +106,10 @@ fn a_shape_grows_away_from_its_pivot() {
     let bottom = MaskVector::new(0.0, 50.0);
     for at in [0.0, 0.5, 1.0] {
         let at = secs(at);
-        let edge = bar.shift_at(at, bottom).y + bar.size_at(at).y / 2.0;
+        let area = |pivot| bar.area_at(at, pivot, EndShifts::default());
+        let edge = area(bottom).center.y + area(bottom).size.y / 2.0;
         assert!((edge - 50.0).abs() < 1e-3, "низ стоит: {edge}");
-        assert_eq!(bar.shift_at(at, MaskVector::ZERO), MaskVector::ZERO);
+        assert_eq!(area(MaskVector::ZERO).center, MaskVector::ZERO);
     }
 }
 
@@ -119,7 +122,7 @@ fn a_new_shape_fits_its_frame() {
     };
     assert_eq!(of(1920, 1080), Shape::new(ShapeKind::Callout));
     let large = of(3840, 2160);
-    assert_eq!(large.size_at(Time::ZERO), MaskVector::new(960.0, 540.0));
+    assert_eq!(large.own_area().size, MaskVector::new(960.0, 540.0));
     assert_eq!(
         large.constant(ShapeKnob::Tail.id()),
         Some(&KnobValue::Vector2([-280.0, 460.0]))
@@ -129,4 +132,68 @@ fn a_new_shape_fits_its_frame() {
         Shape::new(ShapeKind::Callout),
         "вертикальный кадр"
     );
+}
+
+/// Линия стала стрелкой: нетронутый конец получил остриё, а свой — остался своим.
+#[test]
+fn a_line_that_becomes_an_arrow_gets_a_tip() {
+    let choice = |name| KnobValue::Choice(Id::new(name).unwrap());
+    let tip = ShapeKnob::TipEnd.id();
+    let mut line = Shape::new(ShapeKind::Line);
+    line.edit(ShapeEdit::Become(ShapeKind::Arrow));
+    assert_eq!(line.constant(tip), Some(&choice("arrow")));
+    line.edit(ShapeEdit::Become(ShapeKind::Line));
+    assert_eq!(line.constant(tip), Some(&choice("none")));
+    line.set_constant(tip, &choice("dot"));
+    line.edit(ShapeEdit::Become(ShapeKind::Arrow));
+    assert_eq!(line.constant(tip), Some(&choice("dot")));
+    let relatives: Vec<_> = ShapeKind::Arrow.relatives().collect();
+    assert_eq!(relatives, [ShapeKind::Line, ShapeKind::Arrow]);
+}
+
+/// У линии на виду цвет, толщина и прорисовка; остальное лежит под «More».
+#[test]
+fn a_line_shows_little_at_first() {
+    let arrow = Shape::new(ShapeKind::Arrow);
+    let shown = arrow.shown_knobs(Time::ZERO).into_iter();
+    let first: Vec<_> = shown
+        .filter(|knob| knob.group().is_none())
+        .map(|knob| knob.name())
+        .collect();
+    assert_eq!(first, ["Color", "Width", "Draw on"]);
+}
+
+/// Сброс возвращает вид, но не место: концы и точки поставила рука.
+#[test]
+fn a_reset_keeps_the_line_where_it_was_drawn() {
+    let frame = FrameSize::new(1920, 1080).unwrap();
+    let (from, to) = (MaskVector::new(-10.0, 0.0), MaskVector::new(300.0, 40.0));
+    let mut line = Shape::between(ShapeKind::Arrow, frame, from, to);
+    line.set_constant(ShapeKnob::OutlineWidth.id(), &40.0.into());
+    line.edit(ShapeEdit::Reset);
+    assert_eq!(line.end_at(LineEnd::Finish, Time::ZERO), to);
+    assert_eq!(
+        line.constant(ShapeKnob::OutlineWidth.id()),
+        Some(&10.0.into())
+    );
+    let mut path = Shape::new(ShapeKind::Path);
+    let own = PenPath::new(vec![Default::default(); 3]).unwrap();
+    path.edit(ShapeEdit::Path(own.clone()));
+    path.edit(ShapeEdit::Reset);
+    assert_eq!(path.path(), Some(&own));
+}
+
+#[test]
+fn a_pen_path_grows_by_points_and_keeps_its_course() {
+    let path = PenPath::usual();
+    let longer = path.with_point_on_side(0, 0.5).unwrap();
+    assert_eq!(longer.points().len(), 4);
+    let ends = |path: &PenPath| {
+        let course = path.course(false, 0.1);
+        (course[0], *course.last().unwrap())
+    };
+    assert_eq!(ends(&path), ends(&longer));
+    assert_eq!(longer.without_point(1).unwrap().points().len(), 3);
+    let short = PenPath::new(path.points()[..2].to_vec()).unwrap();
+    assert_eq!(short.without_point(0), None, "из одной точки линии нет");
 }

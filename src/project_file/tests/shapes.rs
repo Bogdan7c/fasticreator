@@ -5,7 +5,7 @@ use crate::{
         keyframe::KeyframeParameter,
         lead::{KnobAddress, LeadSource},
         project::{ClipSpec, Project, TrackKind},
-        shape::{Shape, ShapeEdit, ShapeKind, ShapeKnob},
+        shape::{LineEnd, Shape, ShapeEdit, ShapeKind, ShapeKnob},
         time::{Time, TimeRange},
     },
     project_file::{LoadError, read::decode, write::encode},
@@ -112,5 +112,46 @@ fn a_missing_knob_gets_its_factory_value() {
     let read = decode(file.to_string().as_bytes()).unwrap();
     let shape = read.clip(clips[0]).unwrap().shape().unwrap();
     let factory = Shape::new(ShapeKind::Rectangle);
-    assert_eq!(shape.size_at(Time::ZERO), factory.size_at(Time::ZERO));
+    assert_eq!(
+        shape.constant(ShapeKnob::Width.id()),
+        factory.constant(ShapeKnob::Width.id())
+    );
+    assert_eq!(
+        shape.constant(ShapeKnob::Height.id()),
+        factory.constant(ShapeKnob::Height.id())
+    );
+}
+
+/// Точки пера и предметы на концах линии возвращаются, а путь без точек не молчит.
+#[test]
+fn paths_and_tied_ends_come_back() {
+    let mut scene = crate::model::tracking::scene::Scene::new();
+    let line = scene.add_arrow();
+    scene.hold_end(line, LineEnd::Finish, 1.0);
+    let track = scene.project.add_track(TrackKind::Text, "");
+    let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let spec = ClipSpec::shape(Shape::new(ShapeKind::Path), range);
+    let path = scene.project.add_clip(track, spec).unwrap();
+    let text = String::from_utf8(encode(&scene.project).unwrap()).unwrap();
+    let read = decode(text.as_bytes()).unwrap();
+    assert_eq!(read, scene.project);
+    assert!(
+        read.clip(line)
+            .unwrap()
+            .shape()
+            .unwrap()
+            .tie(LineEnd::Finish)
+            .is_some()
+    );
+
+    let mut file: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for track in file["project"]["tracks"].as_array_mut().unwrap() {
+        for clip in track["clips"].as_array_mut().unwrap() {
+            if clip["id"] == path.value() {
+                clip["content"]["path"] = serde_json::json!([]);
+            }
+        }
+    }
+    let broken = decode(file.to_string().as_bytes());
+    assert!(matches!(broken, Err(LoadError::BrokenPath)), "{broken:?}");
 }

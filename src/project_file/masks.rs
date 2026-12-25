@@ -131,7 +131,7 @@ pub enum MaskOperationFile {
 }
 
 /// Точки: место, ручка к предыдущей точке, ручка к следующей — по x и y.
-type ContourFile = Vec<[[f32; 2]; 3]>;
+pub(super) type ContourFile = Vec<[[f32; 2]; 3]>;
 
 pub(super) fn masks_file(stack: &MaskStack) -> Vec<MaskFile> {
     stack.masks().iter().map(mask_file).collect()
@@ -267,8 +267,13 @@ fn object_of(file: &MaskObjectFile) -> Option<MaskObject> {
 }
 
 fn contour_file(contour: &Contour) -> ContourFile {
+    points_file(contour.points())
+}
+
+/// Точки с усами: контур маски или путь пера.
+pub(super) fn points_file(points: &[ContourPoint]) -> ContourFile {
     let pair = |vector: MaskVector| [vector.x, vector.y];
-    let points = contour.points().iter();
+    let points = points.iter();
     points
         .map(|point| {
             [
@@ -352,13 +357,16 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
 }
 
 fn contour_of(file: &ContourFile) -> Option<Contour> {
+    Contour::new(points_of(file))
+}
+
+pub(super) fn points_of(file: &ContourFile) -> Vec<ContourPoint> {
     let vector = |[x, y]: [f32; 2]| MaskVector::new(x, y);
-    let points = file
-        .iter()
+    file.iter()
         .map(|[position, handle_in, handle_out]| ContourPoint {
             position: vector(*position),
             handle_in: vector(*handle_in),
             handle_out: vector(*handle_out),
-        });
-    Contour::new(points.collect())
+        })
+        .collect()
 }

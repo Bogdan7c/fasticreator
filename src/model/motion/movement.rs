@@ -193,10 +193,13 @@ pub enum MovePreset {
     Pop,
     Blur,
     Spin,
+    /// Линия фигуры рисуется сама.
+    Draw,
 }
 
 impl MovePreset {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
+        Self::Draw,
         Self::Fade,
         Self::Slide,
         Self::Pop,
@@ -211,8 +214,9 @@ impl MovePreset {
     /// Что из этого подходит титру, картинке или слою.
     pub fn for_subject(subject: Subject) -> impl Iterator<Item = Self> {
         Self::ALL.into_iter().filter(move |preset| match subject {
-            Subject::Letters => true,
-            Subject::Picture => *preset != Self::Typewriter,
+            Subject::Letters => *preset != Self::Draw,
+            Subject::Picture => !matches!(preset, Self::Typewriter | Self::Draw),
+            Subject::Drawing => *preset != Self::Typewriter,
             Subject::Layer => *preset == Self::Fade,
         })
     }
@@ -228,13 +232,14 @@ impl MovePreset {
             Self::Pop => "Pop",
             Self::Blur => "Blur",
             Self::Spin => "Spin",
+            Self::Draw => "Draw",
         }
     }
 
     pub fn movement(self, subject: Subject) -> Movement {
         match subject {
             Subject::Letters => self.of_letters(),
-            Subject::Picture | Subject::Layer => self.of_picture(),
+            Subject::Picture | Subject::Drawing | Subject::Layer => self.of_picture(),
         }
     }
 
@@ -245,6 +250,17 @@ impl MovePreset {
                 return Movement {
                     easing: EasingPreset::Linear.easing(),
                     ..whole(Pose::HIDDEN, 0.5)
+                };
+            }
+            Self::Draw => {
+                let pose = Pose {
+                    drawn: 0.0,
+                    ..Pose::REST
+                };
+                return Movement {
+                    // Рука разгоняется и тормозит: рывок в начале линии бросался бы в глаза.
+                    easing: EasingPreset::SmoothBoth.easing(),
+                    ..whole(pose, 0.8)
                 };
             }
             Self::Rise => (
@@ -318,7 +334,8 @@ impl MovePreset {
             ..whole(pose, 0.8)
         };
         match self {
-            Self::Fade => Movement {
+            // Рисовать себя буквы не умеют: титру это движение и не предлагают.
+            Self::Fade | Self::Draw => Movement {
                 easing: EasingPreset::Linear.easing(),
                 ..whole(hidden, 0.5)
             },
@@ -371,7 +388,7 @@ impl MovePreset {
 
     /// Чему равно это движение; `None` — его уже подправили руками. Длительность не в счёт.
     pub fn of(movement: &Movement, subject: Subject) -> Option<Self> {
-        Self::ALL.into_iter().find(|preset| {
+        Self::for_subject(subject).find(|preset| {
             let ready = preset.movement(subject);
             Movement {
                 duration: movement.duration,
@@ -385,9 +402,7 @@ impl MovePreset {
     pub fn nearest(movement: &Movement, subject: Subject) -> Option<Self> {
         let exact = Self::of(movement, subject);
         exact.or_else(|| {
-            let alike = Self::ALL
-                .into_iter()
-                .map(|one| (one, one.movement(subject)));
+            let alike = Self::for_subject(subject).map(|one| (one, one.movement(subject)));
             let alike = alike.filter(|(_, ready)| ready.pose == movement.pose);
             // Поза у Fade и у печатной машинки одна: их различает то, как буквы идут друг за другом.
             let closest = alike.min_by_key(|(_, ready)| {

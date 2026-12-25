@@ -17,7 +17,7 @@ use super::{
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
-    engine::visible_area,
+    engine::resting_area,
     model::{
         clip_style::ClipStyle,
         keyframe::{KeyframeParameter, StyleParameter},
@@ -210,7 +210,7 @@ pub(super) fn pivot_row(
     if let Some(spot) = chosen {
         let playhead = selection.playhead();
         let commands = selection.clips().filter_map(|clip| {
-            let area = visible_area(selection.document(), clip, playhead)?;
+            let area = resting_area(selection.document(), clip, playhead)?;
             Some(EditorCommand::SetClipPivot {
                 clip: clip.id(),
                 pivot: spot.within(&area),
@@ -235,7 +235,7 @@ pub(super) fn pivot_row(
 /// Готовое место, на котором точка стоит сейчас.
 fn current_spot(selection: &InspectorSelection<'_>, clip: &Clip) -> Option<PivotSpot> {
     let pivot = clip.style().pivot;
-    let area = visible_area(selection.document(), clip, selection.playhead());
+    let area = resting_area(selection.document(), clip, selection.playhead());
     let Some(area) = area else {
         // Пустому титру мерить нечего, но середина остаётся серединой.
         return PivotSpot::ALL

@@ -91,6 +91,17 @@ default = 100
 slider = [0, 100]
 
 [[knob]]
+id = "from_drawn"
+name = "Drawn"
+about = "How much of the line there is at the far end of the motion"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
 id = "strength"
 name = "Strength"
 about = "How far the repeating motion goes"

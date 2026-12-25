@@ -1,4 +1,4 @@
-//! Рука на кадре: когда её берут и убирают. Инструмент рисования фигур убирает тот же Escape.
+//! Рука на кадре: когда её берут и убирают.
 use super::EditorApp;
 use crate::ui::inspector::HandRequest;
 use egui::{Key, Modifiers};
@@ -17,15 +17,13 @@ impl EditorApp {
         }
     }
 
-    /// Escape убирает руку и инструмент рисования. Начатую протяжку он отменяет раньше, вместе с её жестом.
+    /// Escape убирает руку, а потом инструмент рисования. Начатую протяжку он отменяет раньше, вместе с её жестом.
     pub(super) fn follow_hand_keys(&mut self, ui: &egui::Ui) {
         let escape = || ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         if self.state.color_hand.is_out() && escape() {
             self.state.color_hand.put_away();
         }
-        if self.state.draw_tool.kind().is_some() && escape() {
-            self.state.draw_tool.put_away();
-        }
+        self.follow_draw_keys(ui);
     }
 }
 

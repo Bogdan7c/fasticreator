@@ -1,0 +1,7 @@
+[[knob]]
+id = "closed"
+name = "Closed"
+about = "Joins the last point of the path with the first one"
+group = "More"
+type = "boolean"
+default = false

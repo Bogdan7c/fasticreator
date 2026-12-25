@@ -10,6 +10,7 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::keyframe::{Bend, Whisker};
 use crate::model::mask::MaskVector;
 use crate::model::project::Clip;
+use crate::model::shape::LineEnd;
 use crate::model::time::Time;
 use crate::workspace::FrameSnapSettings;
 
@@ -83,6 +84,8 @@ pub struct CanvasState {
     pub snap: FrameSnapSettings,
     /// Какую ручку фигуры держат.
     shape_grip: Option<ShapeGrip>,
+    /// Точка пути, за которую брались последней: у неё видны усы.
+    chosen_knot: Option<(ClipId, usize)>,
     /// Что сейчас тянут на пути или точка вращения.
     path_grip: Option<PathGrip>,
     /// Клип, у которого точку вращения попросили показать на кадре.
@@ -111,7 +114,7 @@ pub struct PathGrip {
 }
 
 /// За что держат фигуру.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShapeHold {
     /// За угол или сторону рамки: знаки говорят, какие её края едут за рукой.
     Side { horizontal: i8, vertical: i8 },
@@ -119,6 +122,14 @@ pub enum ShapeHold {
     Corner(usize),
     /// За кончик хвоста выноски.
     Tail,
+    /// За конец линии.
+    End(LineEnd),
+    /// За середину линии: её гнут.
+    Bend,
+    /// За точку пути.
+    Knot(usize),
+    /// За ус точки пути.
+    KnotWhisker(usize, Whisker),
 }
 
 /// Начало протяжки: каждый кадр считается от него, а не от прошлого.
@@ -131,6 +142,15 @@ pub struct ShapeGrip {
 }
 
 impl CanvasState {
+    pub fn chosen_knot(&self, clip: ClipId) -> Option<usize> {
+        let chosen = self.chosen_knot.filter(|(owner, _)| *owner == clip);
+        chosen.map(|(_, index)| index)
+    }
+
+    pub const fn choose_knot(&mut self, clip: ClipId, index: usize) {
+        self.chosen_knot = Some((clip, index));
+    }
+
     pub const fn shape_grip(&self) -> Option<&ShapeGrip> {
         self.shape_grip.as_ref()
     }

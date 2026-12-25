@@ -98,7 +98,8 @@ impl EditorApp {
     ///
     /// `true` — действие на этом исчерпано.
     pub(super) fn undo_drawing_before(&mut self, action: EditorActionRequest) -> bool {
-        action == EditorActionRequest::Undo && self.undo_draft_point()
+        let undoes = action == EditorActionRequest::Undo;
+        undoes && (self.undo_draft_point() || self.state.draw_tool.undo_point())
     }
 
     fn undo_draft_point(&mut self) -> bool {

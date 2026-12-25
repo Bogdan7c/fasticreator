@@ -13,6 +13,7 @@ use crate::{
             Subject, TextUnit, TravelPreset,
         },
         project::{Clip, MotionEdit},
+        shape::Shape,
         time::{TICKS_PER_SECOND, Time},
     },
     state::effect_tile::TileKey,
@@ -147,6 +148,8 @@ fn joins(rows: &MotionRows<'_, '_>, subject: Subject, place: MotionPlace) -> Vec
 fn ready(rows: &MotionRows<'_, '_>, subject: Subject, place: MotionPlace) -> Vec<Offer> {
     match place.edge() {
         Some(edge) => MovePreset::for_subject(subject)
+            // Фигуре без обводки рисовать нечего.
+            .filter(|preset| *preset != MovePreset::Draw || has_line(rows))
             .map(|preset| Offer::Move(edge, preset))
             .collect(),
         None => {
@@ -170,6 +173,11 @@ fn offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, place: M
     ui.add_space(4.0);
     ui.colored_label(rows.config.theme.text_secondary, "Transitions");
     grid(ui, rows, subject, &joins);
+}
+
+fn has_line(rows: &MotionRows<'_, '_>) -> bool {
+    let mut shapes = rows.selection.clips().filter_map(Clip::shape);
+    shapes.any(Shape::has_line)
 }
 
 /// Движение под звук, который есть под клипом. Под бас его просят чаще всего.

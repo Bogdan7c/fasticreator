@@ -14,6 +14,7 @@ use crate::{
     model::{
         ids::{ClipId, ObjectId},
         project::{Follower, Laying, MaskEdit, TrackFor, TrackingEdit},
+        shape::{LineEnd, ShapeBuild},
         time::Time,
         tracking::{Follow, USUAL_SMOOTHING, WhenHidden},
     },
@@ -66,6 +67,26 @@ pub(super) fn show_clip_follow(
     if subject.is_offered(panel) {
         section_header(ui, config, "Follow", None, availability);
         subject.show(ui, config, panel, selection.playhead(), availability, edits);
+        let Some(shape) = clip
+            .shape()
+            .filter(|shape| shape.kind().build() == ShapeBuild::Line)
+        else {
+            return;
+        };
+        // У линии едет не только она вся, но и каждый её конец отдельно.
+        for end in LineEnd::BOTH {
+            let subject = FollowSubject {
+                follower: Follower::LineEnd {
+                    clip: clip.id(),
+                    end,
+                },
+                follow: shape.tie(end),
+            };
+            // У обоих концов строки одинаковые: без своего имени они нажимались бы вместе.
+            ui.push_id(("line-end", end), |ui| {
+                subject.show(ui, config, panel, selection.playhead(), availability, edits);
+            });
+        }
     }
 }
 
@@ -99,6 +120,14 @@ impl FollowSubject<'_> {
             return;
         };
         let mut wanted = *follow;
+        if let Follower::LineEnd { .. } = self.follower {
+            // Конец — это точка: перенять размер и поворот ей нечем.
+            self.show_manner(ui, config, &mut wanted, availability, edits);
+            if wanted != *follow {
+                self.set(Some(wanted), playhead, edits);
+            }
+            return;
+        }
         // Поверхность ведёт и место, и размер, и поворот сразу: по отдельности их не выбрать.
         let parts = if follow.surface {
             Availability::disabled(TAKEN_BY_SURFACE)
@@ -145,6 +174,21 @@ impl FollowSubject<'_> {
                 veil_note(ui, config, &panel.tool.veil);
             }
         }
+        self.show_manner(ui, config, &mut wanted, availability, edits);
+        if wanted != *follow {
+            self.set(Some(wanted), playhead, edits);
+        }
+    }
+
+    /// Насколько гладко едет привязанное и что с ним, пока предмета не видно.
+    fn show_manner(
+        &self,
+        ui: &mut Ui,
+        config: &AppConfig,
+        wanted: &mut Follow,
+        availability: Availability,
+        edits: &mut Edits,
+    ) {
         let smooth = number_row(
             ui,
             config,
@@ -159,15 +203,12 @@ impl FollowSubject<'_> {
                 scale: SliderScale::Linear,
                 home: Home::At(USUAL_SMOOTHING),
             },
-            PropertyValue::Single(follow.smoothing),
+            PropertyValue::Single(wanted.smoothing),
             availability,
             &mut edits.drag,
         );
         wanted.smoothing = smooth.value.unwrap_or(wanted.smoothing);
         when_hidden_row(ui, config, &mut wanted.when_hidden, availability);
-        if wanted != *follow {
-            self.set(Some(wanted), playhead, edits);
-        }
     }
 
     fn choose_object(
@@ -183,7 +224,18 @@ impl FollowSubject<'_> {
         let current = self.follow.map(|follow| follow.object);
         let shown = current.and_then(|object| objects.get(object));
         let shown = shown.map_or(NOTHING, |object| object.name());
-        combo_row(ui, config, "Follows", shown, availability, |menu| {
+        let label = match self.follower {
+            Follower::LineEnd {
+                end: LineEnd::Start,
+                ..
+            } => "Start follows",
+            Follower::LineEnd {
+                end: LineEnd::Finish,
+                ..
+            } => "End follows",
+            Follower::Clip(_) | Follower::Mask { .. } | Follower::Frame(_) => "Follows",
+        };
+        combo_row(ui, config, label, shown, availability, |menu| {
             if menu_marked_row(menu, NOTHING, current.is_none(), config).clicked() {
                 self.set(None, playhead, edits);
             }
@@ -232,6 +284,15 @@ impl FollowSubject<'_> {
                 edits,
                 TrackingEdit::Follow {
                     clip,
+                    follow,
+                    seen_at,
+                },
+            ),
+            Follower::LineEnd { clip, end } => push(
+                edits,
+                TrackingEdit::HoldEnd {
+                    clip,
+                    end,
                     follow,
                     seen_at,
                 },

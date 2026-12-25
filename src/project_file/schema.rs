@@ -8,6 +8,7 @@ use super::detail::DetailCareFile;
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, RepeatFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::leads::LeadFile;
+use super::masks::ContourFile;
 use super::masks::MaskFile;
 use super::motions::MotionFile;
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
@@ -24,7 +25,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 30;
+pub const FORMAT_VERSION: u32 = 31;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -402,6 +403,14 @@ pub enum ClipContentFile {
         values: KnobValuesFile,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         animation: Vec<AnimatedParameterFile<KnobValueFile>>,
+        /// Точки пути пера: место и два уса.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        path: ContourFile,
+        /// За какими предметами едут концы линии.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_follow: Option<Box<FollowFile>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_follow: Option<Box<FollowFile>>,
     },
     /// Слой эффектов; что он меняет, говорит поле `stream` клипа.
     Adjustment,

@@ -16,6 +16,7 @@ use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, epaint::RectShape}
 const CLIP_SHARE: f32 = 0.42;
 /// Насколько пройдено движение на стоящей плитке: по нему оно и узнаётся.
 const STILL_SHARE: f64 = 0.3;
+const STILL_LINE: f32 = 0.7;
 /// Длина воображаемого клипа, которому принадлежит движение на плитке.
 const CLIP: Time = Time::from_ticks(TICKS_PER_SECOND * 5);
 
@@ -65,6 +66,14 @@ pub(super) fn paint(
         }
         return;
     }
+    let actor = Actor::new(subject, ProjectSettings::default().frame_size());
+    let pose = kind.pose_at(moment, CLIP, actor);
+    if matches!(kind, MotionKind::Move { movement, .. } if movement.pose.drawn < Pose::REST.drawn) {
+        // На стоящей плитке линия нарисована больше чем наполовину: по огрызку её не узнать.
+        let share = playing.map_or(STILL_LINE, |_| pose.drawn / 100.0);
+        draw_line(painter, place, share, (trace, ink));
+        return;
+    }
     let clip = Part {
         center: place.center(),
         size: place.size() * CLIP_SHARE,
@@ -72,8 +81,40 @@ pub(super) fn paint(
         measure: place.size(),
     };
     painter.add(Shape::closed_line(clip.corners(&Pose::REST), trace));
-    let actor = Actor::new(subject, ProjectSettings::default().frame_size());
-    clip.paint(painter, &kind.pose_at(moment, CLIP, actor), ink);
+    clip.paint(painter, &pose, ink);
+}
+
+/// Стрелка, от которой нарисована доля `share`.
+fn draw_line(painter: &Painter, place: Rect, share: f32, (trace, ink): (Stroke, Color32)) {
+    const STEPS: u8 = 24;
+    const WIDTH: f32 = 2.5;
+    const HEAD: f32 = 7.0;
+    const HEAD_ANGLE: f32 = 0.6;
+    let half = place.size() * Vec2::new(0.32, 0.24);
+    let point = |share: f32| {
+        let across = share * 2.0 - 1.0;
+        let down = (share * std::f32::consts::PI).cos();
+        place.center() + half * Vec2::new(across, down)
+    };
+    let course = |share: f32| {
+        let step = share / f32::from(STEPS);
+        (0..=STEPS)
+            .map(|index| point(f32::from(index) * step))
+            .collect()
+    };
+    painter.add(Shape::line(course(1.0), trace));
+    if share <= 0.0 {
+        return;
+    }
+    let stroke = Stroke::new(WIDTH, ink);
+    painter.add(Shape::line(course(share), stroke));
+    let nose = point(share);
+    // Направление берут чуть позади кончика: в самой точке его ещё нет.
+    let back = (point((share - 0.05).max(0.0)) - nose).normalized() * HEAD;
+    for angle in [HEAD_ANGLE, -HEAD_ANGLE] {
+        let side = egui::emath::Rot2::from_angle(angle) * back;
+        painter.line_segment([nose, nose + side], stroke);
+    }
 }
 
 /// Прямоугольник, который движется как одно целое.

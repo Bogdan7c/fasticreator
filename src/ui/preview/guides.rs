@@ -90,6 +90,25 @@ pub(super) fn settings_in_hand(ui: &Ui, state: &UiState) -> FrameSnapSettings {
     }
 }
 
+/// То же для того, что уже взяли рукой. Нажатие без движения ни к чему не липнет: щелчок только
+/// выбирает, а не сдвигает.
+pub(super) fn settings_for_grab(ui: &Ui, state: &UiState) -> FrameSnapSettings {
+    let mut settings = settings_in_hand(ui, state);
+    settings.on &= has_moved(ui);
+    settings
+}
+
+/// Ушла ли рука с места нажатия. Дрожь на точку экрана — ещё не движение.
+pub(super) fn has_moved(ui: &Ui) -> bool {
+    const TREMBLE: f32 = 2.0;
+    ui.input(|input| {
+        let (origin, now) = (input.pointer.press_origin(), input.pointer.latest_pos());
+        origin
+            .zip(now)
+            .is_none_or(|(origin, now)| origin.distance(now) > TREMBLE)
+    })
+}
+
 /// Видимый прямоугольник клипа на кадре. `None` — видеть нечего.
 fn bounds_of(document: &Project, clip: &Clip, at: Time) -> Option<Bounds> {
     let area = visible_area(document, clip, at)?;

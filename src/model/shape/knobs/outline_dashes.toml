@@ -1,0 +1,49 @@
+# Пунктир обводки: то же, что `dashes.toml`, но виден, пока обводка включена.
+
+[[knob]]
+id = "dashed"
+name = "Dashes"
+about = "Breaks the line into dashes"
+group = "More"
+type = "boolean"
+default = false
+show_when = { outline = [true] }
+
+[[knob]]
+id = "dash"
+name = "Dash"
+about = "How long each dash is. Round ends make 0 a dot"
+group = "More"
+type = "float"
+unit = "pixels"
+default = 30
+slider = [0, 200]
+limits = [0, 10000]
+step = 1
+show_when = { outline = [true], dashed = [true] }
+
+[[knob]]
+id = "dash_gap"
+name = "Gap"
+about = "How far apart the dashes are"
+group = "More"
+type = "float"
+unit = "pixels"
+default = 24
+slider = [0, 200]
+limits = [0, 10000]
+step = 1
+show_when = { outline = [true], dashed = [true] }
+
+[[knob]]
+id = "dash_shift"
+name = "Dash shift"
+about = "Moves the dashes along the line: with keys they march"
+group = "More"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [-400, 400]
+limits = [-100000, 100000]
+step = 1
+show_when = { outline = [true], dashed = [true] }

@@ -97,6 +97,18 @@ pub struct PoseFile {
     pub rotation: f32,
     pub blur: f32,
     pub opacity: f32,
+    #[serde(default = "whole_line", skip_serializing_if = "is_whole_line")]
+    pub drawn: f32,
+}
+
+const fn whole_line() -> f32 {
+    Pose::REST.drawn
+}
+
+// Подпись такую требует serde.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "так зовёт serde")]
+fn is_whole_line(drawn: &f32) -> bool {
+    *drawn == whole_line()
 }
 
 named_in_file!(EdgeFile, Edge: In, Out);
@@ -163,6 +175,7 @@ fn motion_kind_file(kind: &MotionKind) -> MotionKindFile {
                 rotation: movement.pose.rotation,
                 blur: movement.pose.blur,
                 opacity: movement.pose.opacity,
+                drawn: movement.pose.drawn,
             },
             unit: movement.unit.into(),
             order: movement.order.into(),
@@ -257,6 +270,7 @@ fn motion_kind_of(file: &MotionKindFile, shelf: &Shelf) -> Result<MotionKind, Lo
                     rotation: finite(pose.rotation)?,
                     blur: finite(pose.blur)?,
                     opacity: finite(pose.opacity)?,
+                    drawn: finite(pose.drawn)?,
                 },
                 unit: (*unit).into(),
                 order: (*order).into(),

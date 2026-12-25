@@ -4,8 +4,11 @@
 //! Рамка не увеличивает клип, как у видео, а меняет саму фигуру: углы и обводка остаются прежними.
 use super::{
     canvas::{HANDLE_SIZE, overlay_name},
+    course::frame_around,
     guides::{self, Guides, corners_of},
+    line_canvas,
     path_canvas::Stage,
+    pen_canvas,
 };
 use crate::{
     editor::{
@@ -13,17 +16,17 @@ use crate::{
     },
     model::{
         clip_style::ClipStyle,
-        keyframe::KeyframeParameter,
+        keyframe::{KeyframeParameter, Whisker},
         mask::MaskVector,
         project::{Clip, LaidArea},
-        shape::{Shape, ShapeKind, ShapeKnob},
+        shape::{LineEnd, Shape, ShapeBuild, ShapeKind, ShapeKnob},
     },
     state::{
         UiState,
         canvas::{ProjectPoint, ShapeGrip, ShapeHold},
     },
 };
-use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use projection::Projection;
 use property::{Id, KnobValue};
 
@@ -32,6 +35,7 @@ const LEAST_SIDE: f32 = 1.0;
 /// Точка скругления не заходит на угол рамки: отступ от него, точек экрана.
 const CORNER_INSET: f32 = 16.0;
 const CORNER_RADIUS: f32 = 4.0;
+const KNOT_RADIUS: f32 = 3.5;
 /// У мелкой на экране фигуры остаются только углы рамки: остальные ручки лежали бы друг на друге.
 const ROOM_FOR_SIDES: f32 = 40.0;
 const ROOM_FOR_CORNERS: f32 = 64.0;
@@ -52,11 +56,14 @@ const SIDES: [(i8, i8); 8] = [
 /// Показывает ручки и отдаёт правки. Во время показа их нет: они закрывали бы картинку.
 pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<EditorAction> {
     let clip = stage.clip;
-    let (Some(shape), Some(area)) = (clip.shape(), clip.shape_area(stage.at)) else {
+    let (Some(shape), Some(area)) = (clip.shape(), clip.shape_area(stage.at, stage.sights)) else {
         return Vec::new();
     };
     if state.player.is_playing() {
         return Vec::new();
+    }
+    if shape.kind().build() == ShapeBuild::Line {
+        return line_canvas::show(ui, stage, shape, state);
     }
     let shown = clip.shown_style_at(stage.at, stage.sights);
     let screen = |place: MaskVector| {
@@ -70,14 +77,15 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         corners[0].distance(corners[3]),
     );
     let mut actions = Vec::new();
-    let mut handle = |ui: &mut Ui, at: Pos2, hold: ShapeHold, state: &mut UiState| {
-        let is_held = show_handle(ui, stage, at, hold, state, &mut actions);
+    let mut handle = |ui: &mut Ui, spot: Spot, hold: ShapeHold, state: &mut UiState| {
+        let is_held = show_handle(ui, stage, spot, hold, state, &mut actions);
         if is_held {
             drag(ui, stage, state, &mut actions);
         }
     };
     if let Some(tail) = tail_of(shape, stage) {
-        handle(ui, screen(area.center.plus(tail)), ShapeHold::Tail, state);
+        let spot = Spot::exact(screen(area.center.plus(tail)));
+        handle(ui, spot, ShapeHold::Tail, state);
     }
     if room.min_elem() >= ROOM_FOR_CORNERS {
         let radii = radii_of(shape, stage);
@@ -91,9 +99,17 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
                 |axis| CORNER_INSET / (points * axis).max(f32::MIN_POSITIVE),
                 grown,
             );
-            handle(ui, screen(place), ShapeHold::Corner(index), state);
+            handle(
+                ui,
+                Spot::exact(screen(place)),
+                ShapeHold::Corner(index),
+                state,
+            );
         }
     }
+    // Середины сторон у пути легли бы среди его точек: ему хватает углов.
+    let has_sides = shape.path().is_none();
+    let framed = frame_around(clip, area, &shown, stage.viewport);
     for (horizontal, vertical) in SIDES {
         let hold = ShapeHold::Side {
             horizontal,
@@ -101,32 +117,56 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         };
         // Середина стороны прячется, когда сторона коротка.
         let is_shown = match (horizontal, vertical) {
-            (0, _) => room.x >= ROOM_FOR_SIDES,
-            (_, 0) => room.y >= ROOM_FOR_SIDES,
+            (0, _) => has_sides && room.x >= ROOM_FOR_SIDES,
+            (_, 0) => has_sides && room.y >= ROOM_FOR_SIDES,
             _ => true,
         };
         if is_shown {
-            handle(
-                ui,
-                screen(edge_of(area, (horizontal, vertical))),
-                hold,
-                state,
-            );
+            let side = (horizontal, vertical);
+            let spot = Spot {
+                shown: screen(edge_of(framed, side)),
+                leads: screen(edge_of(area, side)),
+            };
+            handle(ui, spot, hold, state);
         }
+    }
+    // Точки пути лежат поверх рамки: крайние стоят прямо на ней.
+    if let Some(path) = shape.path() {
+        actions.extend(pen_canvas::show(ui, stage, path, state));
     }
     actions
 }
 
+/// Место ручки на экране.
+#[derive(Clone, Copy)]
+pub(super) struct Spot {
+    /// Где её видно.
+    shown: Pos2,
+    /// Какую точку фигуры она ведёт.
+    leads: Pos2,
+}
+
+impl Spot {
+    /// Ручка стоит прямо на том, что ведёт.
+    pub(super) const fn exact(at: Pos2) -> Self {
+        Self {
+            shown: at,
+            leads: at,
+        }
+    }
+}
+
 /// Рисует ручку и начинает протяжку. Отвечает, тянут ли сейчас именно её.
-fn show_handle(
+pub(super) fn show_handle(
     ui: &mut Ui,
     stage: &Stage<'_>,
-    at: Pos2,
+    spot: Spot,
     hold: ShapeHold,
     state: &mut UiState,
     actions: &mut Vec<EditorAction>,
 ) -> bool {
-    let id = ui.make_persistent_id(("shape-handle", stage.clip.id().value(), name_of(hold)));
+    let at = spot.shown;
+    let id = ui.make_persistent_id(("shape-handle", stage.clip.id().value(), hold));
     let place = Rect::from_center_size(at, Vec2::splat(HANDLE_SIZE));
     let response = ui.interact(place, id, Sense::drag());
     overlay_name(&response, name_of(hold));
@@ -146,7 +186,28 @@ fn show_handle(
                 .rect_filled(place.expand(1.0), 2.0, theme.overlay_bg);
             stage.painter.rect_filled(place, 2.0, ink);
         }
-        ShapeHold::Corner(_) | ShapeHold::Tail => {
+        // Залитая ручка закрыла бы остриё стрелки.
+        ShapeHold::End(_) => {
+            let place = Rect::from_center_size(at, Vec2::splat(11.0));
+            for (width, ink) in [(4.0, theme.overlay_bg), (2.0, ink)] {
+                let stroke = Stroke::new(width, ink);
+                stage
+                    .painter
+                    .rect_stroke(place, 2.0, stroke, StrokeKind::Middle);
+            }
+        }
+        ShapeHold::Knot(_) => {
+            stage
+                .painter
+                .circle_filled(at, KNOT_RADIUS + 1.5, theme.overlay_text);
+            let ink = if is_active {
+                theme.overlay_bg
+            } else {
+                theme.accent
+            };
+            stage.painter.circle_filled(at, KNOT_RADIUS, ink);
+        }
+        ShapeHold::Corner(_) | ShapeHold::Tail | ShapeHold::Bend | ShapeHold::KnotWhisker(..) => {
             let back = Stroke::new(3.0, theme.overlay_bg);
             stage.painter.circle_stroke(at, CORNER_RADIUS, back);
             stage
@@ -167,7 +228,7 @@ fn show_handle(
         state.canvas.hold_shape(ShapeGrip {
             clip: Box::new(stage.clip.clone()),
             hold,
-            offset: place(at).minus(place(press)),
+            offset: place(spot.leads).minus(place(press)),
         });
         actions.push(EditorAction::BeginGesture);
     }
@@ -175,6 +236,10 @@ fn show_handle(
     if response.drag_stopped() && is_held {
         state.canvas.release_shape();
         actions.push(EditorAction::CommitGesture);
+        return false;
+    }
+    if is_held && response.dragged() && !guides::has_moved(ui) {
+        actions.push(EditorAction::PreviewNothing);
         return false;
     }
     is_held && response.dragged()
@@ -186,9 +251,11 @@ fn drag(ui: &Ui, stage: &Stage<'_>, state: &UiState, actions: &mut Vec<EditorAct
         return;
     };
     let pointer = ui.input(|input| input.pointer.latest_pos());
-    let (Some(pointer), Some(shape), Some(area)) =
-        (pointer, clip.shape(), clip.shape_area(stage.at))
-    else {
+    let (Some(pointer), Some(shape), Some(area)) = (
+        pointer,
+        clip.shape(),
+        clip.shape_area(stage.at, stage.sights),
+    ) else {
         return;
     };
     let modifiers = ui.input(|input| input.modifiers);
@@ -228,6 +295,10 @@ fn drag(ui: &Ui, stage: &Stage<'_>, state: &UiState, actions: &mut Vec<EditorAct
             let tail = KnobValue::Vector2([tail.x.round(), tail.y.round()]);
             commands_for_shape_knobs(clip, &[(ShapeKnob::Tail.id(), tail)], moment)
         }
+        // Концы и точки ведут свои модули.
+        ShapeHold::End(_) | ShapeHold::Bend | ShapeHold::Knot(_) | ShapeHold::KnotWhisker(..) => {
+            return;
+        }
     };
     actions.push(match commands.len() {
         0 => EditorAction::PreviewNothing,
@@ -245,12 +316,24 @@ fn snap(
     hand: MaskVector,
     follows: [bool; 2],
 ) -> MaskVector {
-    let is_straight = shown.rotation % 360.0 == 0.0
-        && stage.clip.laid_at(stage.at, stage.sights) == Projection::STILL;
-    if !is_straight {
+    if shown.rotation % 360.0 != 0.0 {
         return MaskVector::ZERO;
     }
-    let settings = guides::settings_in_hand(ui, state);
+    snap_point(ui, stage, state, hand, follows)
+}
+
+/// То же для одной точки: поворот клипа ей не мешает.
+pub(super) fn snap_point(
+    ui: &Ui,
+    stage: &Stage<'_>,
+    state: &UiState,
+    hand: MaskVector,
+    follows: [bool; 2],
+) -> MaskVector {
+    if stage.clip.laid_at(stage.at, stage.sights) != Projection::STILL {
+        return MaskVector::ZERO;
+    }
+    let settings = guides::settings_for_grab(ui, state);
     let own = Some(stage.clip.id());
     let guides = Guides::collect(stage.document, own, stage.at, stage.viewport, settings);
     let found = guides.map(|guides| guides.point(hand, follows));
@@ -402,7 +485,12 @@ fn radii_of(shape: &Shape, stage: &Stage<'_>) -> Option<[f32; 4]> {
             false => Some([number(ShapeKnob::Corners)?; 4]),
         },
         ShapeKind::Callout => Some([number(ShapeKnob::Corners)?; 4]),
-        ShapeKind::Ellipse | ShapeKind::Polygon | ShapeKind::Star => None,
+        ShapeKind::Ellipse
+        | ShapeKind::Polygon
+        | ShapeKind::Star
+        | ShapeKind::Line
+        | ShapeKind::Arrow
+        | ShapeKind::Path => None,
     }
 }
 
@@ -505,7 +593,12 @@ const fn cursor_of(hold: ShapeHold) -> CursorIcon {
             vertical,
         } if horizontal == vertical => CursorIcon::ResizeNwSe,
         ShapeHold::Side { .. } => CursorIcon::ResizeNeSw,
-        ShapeHold::Corner(_) | ShapeHold::Tail => CursorIcon::Grab,
+        ShapeHold::Corner(_)
+        | ShapeHold::Tail
+        | ShapeHold::End(_)
+        | ShapeHold::Bend
+        | ShapeHold::Knot(_)
+        | ShapeHold::KnotWhisker(..) => CursorIcon::Grab,
     }
 }
 
@@ -532,6 +625,12 @@ const fn name_of(hold: ShapeHold) -> &'static str {
             _ => "Round the bottom left corner",
         },
         ShapeHold::Tail => "Callout tail",
+        ShapeHold::End(LineEnd::Start) => "Line start",
+        ShapeHold::End(LineEnd::Finish) => "Line end",
+        ShapeHold::Bend => "Bend the line",
+        ShapeHold::Knot(_) => "Path point",
+        ShapeHold::KnotWhisker(_, Whisker::Arriving) => "Bend before the point",
+        ShapeHold::KnotWhisker(_, Whisker::Leaving) => "Bend after the point",
     }
 }
 

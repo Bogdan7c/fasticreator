@@ -74,7 +74,7 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
 
 /// Угол, сторона или середина того, что у клипа видно, если рука рядом.
 fn snapped(stage: &Stage<'_>, shown: &ClipStyle, pointer: Pos2) -> Option<MaskVector> {
-    let area = crate::engine::visible_area(stage.document, stage.clip, stage.at)?;
+    let area = crate::engine::resting_area(stage.document, stage.clip, stage.at)?;
     let reach = stage.config.layout.motion_path.point_reach;
     let distance = |spot: &MaskVector| screen_of(stage, shown.on_frame(*spot)).distance(pointer);
     let spots = PivotSpot::ALL.map(|spot| spot.within(&area));

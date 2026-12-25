@@ -34,6 +34,8 @@ const POSE: [MotionParameter; 6] = [
     MotionParameter::FromBlur,
     MotionParameter::FromOpacity,
 ];
+/// Своя ручка позы у фигур: какая часть линии нарисована.
+const DRAWN: MotionParameter = MotionParameter::FromDrawn;
 const TRAVEL: [MotionParameter; 4] = [
     MotionParameter::SpeedX,
     MotionParameter::SpeedY,
@@ -63,7 +65,7 @@ pub(super) fn show(
             for parameter in TRAVEL {
                 panel.number(ui, parameter);
             }
-            if subject == Subject::Picture {
+            if subject.is_picture() {
                 panel.edges(ui, travel.edges);
             }
         }
@@ -119,6 +121,9 @@ impl Panel<'_, '_, '_, '_> {
         if self.subject != Subject::Layer {
             for parameter in POSE {
                 self.number(ui, parameter);
+            }
+            if self.subject == Subject::Drawing {
+                self.number(ui, DRAWN);
             }
         }
         let presets = EasingPreset::ALL.map(|preset| (preset.easing(), preset.label()));

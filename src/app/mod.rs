@@ -112,6 +112,7 @@ mod aim_effect;
 mod color_hand;
 mod color_probe;
 mod cutout_work;
+mod draw_keys;
 /// Маска: клавиши и открытие из инспектора.
 pub(crate) mod lut_file;
 mod mask_actions;

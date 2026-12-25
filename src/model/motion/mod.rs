@@ -47,8 +47,17 @@ pub enum Subject {
     Letters,
     /// Видео, фото, составной клип.
     Picture,
+    /// Фигура: та же картинка, но её линия умеет рисоваться сама.
+    Drawing,
     /// Слой эффектов: своей картинки нет, меняется только сила.
     Layer,
+}
+
+impl Subject {
+    /// Движется ли всё одной картинкой, как видео. Титр двигает буквы, у слоя картинки нет.
+    pub const fn is_picture(self) -> bool {
+        matches!(self, Self::Picture | Self::Drawing)
+    }
 }
 
 /// Что движется и в кадре какой формы.
@@ -240,6 +249,11 @@ impl MotionKind {
     /// Подходит ли движение тому, что движется.
     pub fn suits(&self, subject: Subject) -> bool {
         match (subject, self) {
+            (Subject::Drawing, _) => true,
+            // Рисовать сами себя буквы и видео не умеют.
+            (Subject::Letters | Subject::Picture, Self::Move { movement, .. }) => {
+                movement.pose.drawn == Pose::REST.drawn
+            }
             (Subject::Letters | Subject::Picture, _) => true,
             (Subject::Layer, Self::Move { movement, .. }) => movement.only_fades(),
             // Слой эффектов мигает своей силой: свечение вспыхивает под бит.

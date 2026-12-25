@@ -129,6 +129,9 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
         ClipOpError::ShapeExpected => "Only a shape has these settings.",
+        ClipOpError::ShapeUnrelated => {
+            "A line and a shape with an inside cannot turn into each other."
+        }
         ClipOpError::TextContentExpected => "Only a text clip has editable text.",
         ClipOpError::Text(TextEditError::WrongRange) => "The text has changed. Select it again.",
         ClipOpError::Text(TextEditError::NotFiniteValue) => "This value is not a number.",
@@ -823,6 +826,7 @@ fn load_error_text(
         LoadError::UnknownShape(name) => {
             format!("the file uses the shape \"{name}\", which this version does not know")
         }
+        LoadError::BrokenPath => "the file contains a broken pen path".to_string(),
         LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
         LoadError::BrokenEffectFolder => "the file contains a broken effect folder".to_string(),
         LoadError::BrokenTrackedObject { name } => {

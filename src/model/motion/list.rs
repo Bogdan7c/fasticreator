@@ -70,6 +70,14 @@ impl ClipMotions {
         self.list.iter().filter(|motion| motion.is_on)
     }
 
+    /// Рисует ли что-нибудь линию фигуры по частям.
+    pub fn draws(&self) -> bool {
+        self.active().any(|motion| match &motion.kind {
+            MotionKind::Move { movement, .. } => movement.pose.drawn != Pose::REST.drawn,
+            _ => false,
+        })
+    }
+
     /// Сдвинется ли картинка или буква хоть раз. Переход из каталога рисуется отдельно.
     pub fn poses_something(&self) -> bool {
         self.active()

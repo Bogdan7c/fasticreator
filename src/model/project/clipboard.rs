@@ -145,8 +145,12 @@ impl Project {
             target.keyframes = sample.keyframes.clone();
             target.effects = effects;
             target.masks = masks;
-            if target.motion_subject() == sample.motion_subject() {
-                target.motions = motions;
+            // Буквы меряют движение кеглем, а картинки — кадром: между собой они не меняются.
+            let subjects = (target.motion_subject(), sample.motion_subject());
+            let is_alike = subjects.0 == subjects.1
+                || matches!(subjects, (Some(own), Some(copied)) if own.is_picture() && copied.is_picture());
+            if is_alike {
+                target.accept_motions(motions);
             }
             target.follow = sample.follow;
             target.blur = sample.blur;

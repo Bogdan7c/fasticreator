@@ -3,6 +3,7 @@
 //! сериализации не может испортить уже записанный файл.
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
+use super::masks::points_file;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
 use super::speed::speed_points_file;
@@ -374,6 +375,11 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
             shape: shape.kind().key().to_owned(),
             values: knob_values_file(shape.values()),
             animation: knob_animation_file(shape.keyframes()),
+            path: shape
+                .path()
+                .map_or_else(Vec::new, |path| points_file(path.points())),
+            start_follow: shape.ties()[0].as_ref().map(follow_file).map(Box::new),
+            end_follow: shape.ties()[1].as_ref().map(follow_file).map(Box::new),
         },
         ClipContent::Adjustment => ClipContentFile::Adjustment,
         ClipContent::Compound(compound) => ClipContentFile::Compound {

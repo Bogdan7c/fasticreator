@@ -2,7 +2,7 @@
 use super::{
     knob_owner::KnobOwner,
     knobs::{self, KnobPanel},
-    rows::{Edits, combo_row, section_header},
+    rows::{Edits, RIGHT_MARGIN, combo_row, label_column, section_header},
     selection_view::{InspectorSelection, pack_commands},
 };
 use crate::{
@@ -11,11 +11,17 @@ use crate::{
     model::{
         project::Clip,
         settings::FrameSize,
-        shape::{ShapeEdit, ShapeKind},
+        shape::{Shape, ShapeBuild, ShapeEdit, ShapeKnob},
     },
-    widgets::{control::Availability, menu::menu_marked_row},
+    widgets::{
+        control::Availability,
+        menu::menu_marked_row,
+        segmented::{self, segmented},
+    },
 };
-use egui::Ui;
+use effect_catalog::KnobValues;
+use egui::{Align, Layout, Ui, Vec2};
+use property::{KnobKind, KnobValue};
 
 /// Показывается, когда выделены одни фигуры. Видны ручки первой, правка достаётся всем.
 pub(super) fn show(
@@ -54,7 +60,7 @@ pub(super) fn show(
         shape.kind().label(),
         availability,
         |menu| {
-            for kind in ShapeKind::ALL {
+            for kind in shape.kind().relatives() {
                 let is_current = kind == shape.kind();
                 if menu_marked_row(menu, kind.label(), is_current, config).clicked() {
                     chosen = Some(kind);
@@ -69,6 +75,9 @@ pub(super) fn show(
         };
         edits.commands.extend(for_all(selection, become_it));
     }
+    if shape.kind().build() == ShapeBuild::Line {
+        ends_row(ui, config, selection, shape, availability, edits);
+    }
     let owner = KnobOwner::Shape {
         selection,
         clip,
@@ -81,6 +90,72 @@ pub(super) fn show(
         frame_aspect: frame.aspect_ratio(),
     };
     knobs::show(ui, &panel, edits);
+}
+
+/// Готовые пары концов: их хватает почти всегда, остальные лежат в «More».
+const ENDS: [([&str; 2], &str); 4] = [
+    (["none", "none"], "—"),
+    (["none", "arrow"], "→"),
+    (["arrow", "arrow"], "↔"),
+    (["dot", "arrow"], "•→"),
+];
+
+fn ends_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    shape: &Shape,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    const TIPS: [ShapeKnob; 2] = [ShapeKnob::TipStart, ShapeKnob::TipEnd];
+    let current = TIPS.map(|knob| shape.constant(knob.id()));
+    let current = ENDS.iter().position(|(tips, _)| {
+        let mut pairs = tips.iter().zip(&current);
+        pairs.all(
+            |(tip, now)| matches!(now, Some(KnobValue::Choice(chosen)) if chosen.as_str() == *tip),
+        )
+    });
+    let mut wanted = current;
+    let choices = ENDS.iter().enumerate();
+    let choices: Vec<_> = choices
+        .map(|(index, (_, sign))| (Some(index), *sign))
+        .collect();
+    let size = Vec2::new(ui.available_width(), segmented::HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        label_column(row, "Ends", config);
+        let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
+        row.allocate_ui(Vec2::new(width, segmented::HEIGHT), |place| {
+            if !availability.is_enabled() {
+                place.disable();
+            }
+            segmented(place, &choices, &mut wanted, config);
+        });
+    });
+    let Some((tips, _)) = wanted
+        .filter(|_| wanted != current)
+        .and_then(|one| ENDS.get(one))
+    else {
+        return;
+    };
+    let values = TIPS.iter().zip(tips).filter_map(|(knob, tip)| {
+        let KnobKind::Choice(choice) = shape.knob(knob.id())?.kind() else {
+            return None;
+        };
+        let tip = choice
+            .options()
+            .iter()
+            .find(|one| one.id.as_str() == *tip)?;
+        Some((knob.id(), KnobValue::Choice(tip.id)))
+    });
+    let values: KnobValues = values.collect();
+    let set = |clip: &Clip| {
+        let is_line = clip
+            .shape()
+            .is_some_and(|shape| shape.kind().build() == ShapeBuild::Line);
+        is_line.then(|| ShapeEdit::Values(values.clone()))
+    };
+    edits.commands.extend(for_all(selection, set));
 }
 
 /// Одна команда на все выделенные фигуры.

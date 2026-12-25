@@ -28,11 +28,10 @@ fn outlined(look: ShapeLook, width: f64, side: LineSide, color: [f32; 4]) -> Sha
     let line = ShapeLine {
         width,
         side,
-        join: LineJoin::Sharp,
-        stretch: [1.0; 2],
+        ..ShapeLine::default()
     };
     ShapeLook {
-        line: Some((line, color)),
+        line: Some((line, LineInk::Flat(color))),
         ..look
     }
 }
@@ -272,6 +271,63 @@ fn a_shape_looks_the_same_inside_a_compound_clip() {
     let nested = clip(7, VisualContent::Media(inside), VisualStyle::default());
     let nested = shoot(&timeline(vec![vec![nested]]));
     assert!(likeness(&shoot(&alone), &nested) > 60.0);
+}
+
+/// Дуга со стрелкой, цвет вдоль неё меняется от красного к синему.
+fn colored_arc(bend: f64) -> ShapeLook {
+    let track = ShapeTrack::arc([-120.0, 0.0], [120.0, 0.0], [0.0, bend]);
+    let line = ShapeLine {
+        width: 12.0,
+        ..ShapeLine::default()
+    };
+    let stop = |at, color| GradientStop { at, color };
+    let colors = Gradient::new(vec![stop(0.0, RED), stop(1.0, BLUE)]).unwrap();
+    ShapeLook {
+        figure: ShapeFigure::Track(track),
+        size: [240.0, 1.0],
+        fill: None,
+        line: Some((line, LineInk::Along(colors))),
+        ..plate([0.0; 2], RED)
+    }
+}
+
+/// Градиент идёт вдоль линии: и на прямой, и на дуге цвет в середине пути — средний.
+#[test]
+fn colors_flow_along_the_line() {
+    for bend in [0.0, -60.0] {
+        let pixels = draw(shape(colored_arc(bend), VisualStyle::default()));
+        let [red, _, blue] = point(&pixels, 0.5, bend + 0.5);
+        assert!((i32::from(red) - 128).abs() < 12, "{bend}: {red}");
+        assert!((i32::from(blue) - 128).abs() < 12, "{bend}: {blue}");
+        let start = point(&pixels, -117.5, if bend == 0.0 { 0.5 } else { -5.5 });
+        assert!(start[0] > 230 && start[2] < 25, "{bend}: {start:?}");
+        let end = point(&pixels, 117.5, if bend == 0.0 { 0.5 } else { -5.5 });
+        assert!(end[2] > 230 && end[0] < 25, "{bend}: {end:?}");
+    }
+}
+
+/// Стрелка до видеокарты доходит целиком, а на нуле прорисовки кадр пуст.
+#[test]
+fn an_arrow_is_drawn_part_by_part() {
+    let arrow = |to: f64| {
+        let mut look = colored_arc(0.0);
+        let Some((line, ink)) = &mut look.line else {
+            panic!("линия есть");
+        };
+        line.tips = [LineTip::None, LineTip::Triangle];
+        line.drawn = [0.0, to];
+        *ink = LineInk::Flat(WHITE);
+        draw(shape(look, VisualStyle::default()))
+    };
+    let whole = arrow(1.0);
+    assert_color(point(&whole, 0.5, 0.5), seen(WHITE));
+    assert_color(point(&whole, 82.5, 16.5), seen(WHITE));
+    assert_color(point(&whole, 40.5, 16.5), BLACK);
+    let half = arrow(0.5);
+    assert_color(point(&half, 30.5, 0.5), BLACK);
+    assert_color(point(&half, -37.5, 16.5), seen(WHITE));
+    let nothing = arrow(0.0);
+    assert_color(point(&nothing, -119.5, 0.5), BLACK);
 }
 
 /// Сколько стоят сто фигур в кадре 1080p. Запускать без проверки Vulkan: `FASTICUT_GPU_CHECK=0`.

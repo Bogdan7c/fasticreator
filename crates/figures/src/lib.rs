@@ -5,7 +5,15 @@
 mod edges;
 mod figure;
 mod line;
+mod run;
+mod tip;
+mod track;
 
-pub use edges::{Canvas, Edges, Segment, Traced, trace};
+pub use edges::{Canvas, Edges, Segment, Traced, steps, trace};
 pub use figure::Figure;
-pub use line::{Join, Line, Side, reach};
+pub use line::{Cap, Dashes, Join, Line, Side, Step, reach};
+pub use tip::Tip;
+pub use track::{Knot, Track};
+
+#[cfg(test)]
+mod line_tests;

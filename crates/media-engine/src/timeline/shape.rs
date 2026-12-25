@@ -1,6 +1,9 @@
 //! Фигура: прямоугольник, круг, звезда. Размеры — в пикселях проекта, отсчёт от середины кадра.
 use crate::time::{MediaRange, MediaTime};
-pub use figures::{Figure as ShapeFigure, Join as LineJoin, Line as ShapeLine, Side as LineSide};
+pub use figures::{
+    Cap as LineCap, Dashes as LineDashes, Figure as ShapeFigure, Join as LineJoin,
+    Knot as TrackKnot, Line as ShapeLine, Side as LineSide, Tip as LineTip, Track as ShapeTrack,
+};
 use property::Gradient;
 use std::{borrow::Cow, sync::Arc};
 
@@ -23,6 +26,14 @@ pub enum ShapeInk {
     },
 }
 
+/// Чем нарисована линия.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LineInk {
+    Flat([f32; 4]),
+    /// Цвета сменяют друг друга вдоль линии.
+    Along(Gradient),
+}
+
 /// Фигура в один момент времени.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShapeLook {
@@ -31,7 +42,7 @@ pub struct ShapeLook {
     /// Куда сдвинута середина фигуры от середины клипа.
     pub shift: [f64; 2],
     pub fill: Option<ShapeInk>,
-    pub line: Option<(ShapeLine, [f32; 4])>,
+    pub line: Option<(ShapeLine, LineInk)>,
 }
 
 /// Отвечает, как выглядит фигура в конкретный момент проекта.

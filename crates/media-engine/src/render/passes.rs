@@ -104,6 +104,8 @@ pub(super) enum Shader {
     LettersUnited,
     /// Какую долю точки занимают заливка и обводка фигуры.
     ShapeCover,
+    /// Доля линии в каждой точке рядом с ней.
+    ShapeCourse,
     /// Фигура, закрашенная по этим долям.
     ShapePaint,
 }
@@ -144,6 +146,10 @@ impl Shader {
                 ("letters.wgsl", include_str!("shaders/letters.wgsl"))
             }
             Self::ShapeCover => ("shape_cover.wgsl", include_str!("shaders/shape_cover.wgsl")),
+            Self::ShapeCourse => (
+                "shape_course.wgsl",
+                include_str!("shaders/shape_course.wgsl"),
+            ),
             Self::ShapePaint => ("shape_paint.wgsl", include_str!("shaders/shape_paint.wgsl")),
         };
         EmbeddedShader { file, text }
@@ -180,6 +186,7 @@ impl Shader {
             Self::GlyphSheet => ("place_cell", "distances"),
             Self::Letters | Self::LettersUnited => ("place_shape", "paint"),
             Self::ShapeCover => ("place_edge", "cover"),
+            Self::ShapeCourse => ("place_step", "paint_step"),
             Self::ShapePaint => ("fullscreen", "paint_shape"),
         }
     }
@@ -202,9 +209,11 @@ impl Shader {
     fn topology(self) -> Topology {
         match self {
             // Фигур много, и полосой их не нарисовать.
-            Self::GlyphSheet | Self::Letters | Self::LettersUnited | Self::ShapeCover => {
-                Topology::Triangles
-            }
+            Self::GlyphSheet
+            | Self::Letters
+            | Self::LettersUnited
+            | Self::ShapeCover
+            | Self::ShapeCourse => Topology::Triangles,
             _ => Topology::TriangleStrip,
         }
     }
@@ -223,6 +232,7 @@ impl Shader {
             | Self::Letters
             | Self::LettersUnited
             | Self::ShapeCover
+            | Self::ShapeCourse
             | Self::ShapePaint => None,
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
             Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),

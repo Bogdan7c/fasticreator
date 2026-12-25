@@ -5,15 +5,26 @@
 use super::titles::letters_area;
 use crate::model::{
     mask::MaskVector,
-    project::{Clip, ClipContent, LaidArea, Project},
+    project::{Clip, ClipContent, ClipSights, LaidArea, Project},
     time::Time,
 };
 
 /// `None` — у клипа нет картинки: это звук или пустой титр.
 pub(crate) fn untouched_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+    // Предметы ищут по всему монтажу, а нужны они только линии с привязанным концом.
+    let ties = clip.shape().into_iter().flat_map(|shape| shape.ties());
+    let sights = if ties.flatten().next().is_some() {
+        document.sights_of(clip.id())
+    } else {
+        ClipSights::default()
+    };
+    area_among(document, clip, at, &sights)
+}
+
+fn area_among(document: &Project, clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
     match clip.content() {
         ClipContent::Text { .. } => letters_area(clip, at, document.settings().frame_size()),
-        ClipContent::Shape(_) => clip.shape_area(at),
+        ClipContent::Shape(_) => clip.shape_area(at, sights),
         ClipContent::Compound(_) => Some(whole_frame(document)),
         ClipContent::Media(_) | ClipContent::Adjustment => document.untouched_area(clip.id()),
     }
@@ -29,7 +40,23 @@ fn whole_frame(document: &Project) -> LaidArea {
 
 /// То же, но без обрезанного: углы и стороны того, что действительно видно.
 pub(crate) fn visible_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
-    let area = match (untouched_area(document, clip, at), clip.content()) {
+    cropped(document, clip, at, untouched_area(document, clip, at))
+}
+
+/// То же, пока линию никуда не увели предметы: от этого места считают точку вращения, а она за
+/// концом линии не ходит.
+pub(crate) fn resting_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+    let area = area_among(document, clip, at, &ClipSights::default());
+    cropped(document, clip, at, area)
+}
+
+fn cropped(
+    document: &Project,
+    clip: &Clip,
+    at: Time,
+    untouched: Option<LaidArea>,
+) -> Option<LaidArea> {
+    let area = match (untouched, clip.content()) {
         (Some(area), _) => area,
         // Файл ещё не разобран или пропал: пока мерой ему служит сам кадр.
         (None, ClipContent::Media(_)) => whole_frame(document),

@@ -1,5 +1,8 @@
 //! Контур каждой фигуры по её числам.
-use crate::edges::{joined, path_of};
+use crate::{
+    edges::{joined, path_of},
+    track::Track,
+};
 use kurbo::{Arc, BezPath, Ellipse, Point, Shape as _, Vec2};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -11,7 +14,7 @@ const SMALLEST: f64 = 1e-3;
 const SMALLEST_SWEEP: f64 = 1e-3;
 
 /// Вид фигуры и его собственные числа. Размер у всех общий и хранится отдельно.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Figure {
     Rectangle {
         /// Радиусы углов по кругу от левого верхнего.
@@ -45,16 +48,23 @@ pub enum Figure {
         tail: [f64; 2],
         tail_width: f64,
     },
+    /// Линия или контур по точкам. Размер им не нужен: точки уже стоят на своих местах.
+    Track(Track),
 }
 
 impl Figure {
     /// Контур фигуры размером `size`. Пустой, если смотреть не на что.
     pub(crate) fn path(&self, [width, height]: [f64; 2]) -> BezPath {
+        if let Self::Track(track) = self {
+            return track.path();
+        }
         if !(width >= SMALLEST && height >= SMALLEST) {
             return BezPath::new();
         }
         let half = Vec2::new(width / 2.0, height / 2.0);
         match *self {
+            // Путь отдан выше: у него нет размера, от которого всё считается.
+            Self::Track(_) => BezPath::new(),
             Self::Rectangle { corners } => rectangle(half, corners),
             Self::Ellipse {
                 hole,

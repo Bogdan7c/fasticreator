@@ -15,6 +15,8 @@ pub struct Pose {
     pub blur: f32,
     /// Проценты.
     pub opacity: f32,
+    /// Какая часть линии фигуры нарисована, проценты.
+    pub drawn: f32,
 }
 
 impl Pose {
@@ -26,6 +28,7 @@ impl Pose {
         rotation: 0.0,
         blur: 0.0,
         opacity: 100.0,
+        drawn: 100.0,
     };
 
     /// На своём месте, но не видно.
@@ -46,6 +49,7 @@ impl Pose {
             rotation: mix(self.rotation, 0.0),
             blur: mix(self.blur, 0.0).max(0.0),
             opacity: mix(self.opacity, 100.0).clamp(0.0, 100.0),
+            drawn: mix(self.drawn, 100.0).clamp(0.0, 100.0),
         }
     }
 
@@ -58,6 +62,7 @@ impl Pose {
             rotation: self.rotation + other.rotation,
             blur: self.blur + other.blur,
             opacity: self.opacity * other.opacity / 100.0,
+            drawn: self.drawn * other.drawn / 100.0,
         }
     }
 }

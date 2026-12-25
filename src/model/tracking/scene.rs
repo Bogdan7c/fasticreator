@@ -1,10 +1,12 @@
 //! Сцена для тестов: ролик, титр над ним и предмет с известным путём.
 use super::*;
 use crate::model::{
+    clip_style::ClipStyle,
     ids::{ClipId, TrackId},
     media::{MediaKind, MediaSourceSpec, MediaStreams},
     project::{ClipSpec, Project, Speed, TrackKind, TrackingEdit, TrackingOutcome},
     settings::FrameSize,
+    shape::{LineEnd, Shape, ShapeKind},
     time::TimeRange,
 };
 
@@ -157,6 +159,50 @@ impl Scene {
             seen_at: at,
         };
         self.project.edit_tracking(edit).unwrap();
+    }
+
+    /// Стрелка поверх ролика, от левой части кадра к его середине.
+    pub(crate) fn add_arrow(&mut self) -> ClipId {
+        let track = self.project.add_track(TrackKind::Text, "Lines");
+        let range = TimeRange::new(seconds(0.0), seconds(10.0)).unwrap();
+        let frame = self.project.settings().frame_size();
+        let from = MaskVector::new(-600.0, 200.0);
+        let shape = Shape::between(ShapeKind::Arrow, frame, from, MaskVector::ZERO);
+        let (shape, middle) = shape.centered();
+        let mut style = ClipStyle::default();
+        style.put_middle(middle);
+        let spec = ClipSpec::shape(shape, range).with_style(style);
+        self.project.add_clip(track, spec).unwrap()
+    }
+
+    /// Привязывает конец линии к предмету в момент `at`.
+    pub(crate) fn hold_end(&mut self, clip: ClipId, end: LineEnd, at: f64) {
+        use crate::model::project::Follower;
+        let at = seconds(at);
+        let follower = Follower::LineEnd { clip, end };
+        let follow = self.project.follow_from_here(follower, self.object, at);
+        let follow = Follow {
+            smoothing: 0.0,
+            ..follow.unwrap()
+        };
+        let edit = TrackingEdit::HoldEnd {
+            clip,
+            end,
+            follow: Some(follow),
+            seen_at: at,
+        };
+        self.project.edit_tracking(edit).unwrap();
+    }
+
+    /// Где конец линии стоит в кадре.
+    pub(crate) fn end_at(&self, clip: ClipId, end: LineEnd, at: f64) -> MaskVector {
+        let sights = self.project.sights_of(clip);
+        let clip = self.project.clip(clip).unwrap();
+        let at = seconds(at);
+        let own = clip.shape().unwrap().end_at(end, clip.local_time(at));
+        let shifts = clip.held_ends_at(at, &sights).shifts;
+        let place = own.plus(shifts.0[end as usize]);
+        clip.shown_style_at(at, &sights).on_frame(place)
     }
 
     /// Вид титра на экране.

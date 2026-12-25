@@ -8,8 +8,8 @@ use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, MotionBlur, ShutterAngle};
 use crate::model::project::{
-    Clip, ClipContent, ClipFades, ClipMotion, ClipSights, LaidArea, Project, SpeedStretch, Track,
-    TrackKind,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
+    SpeedStretch, Track, TrackKind,
 };
 use crate::model::settings::FrameSize;
 use crate::model::shape::Shape;
@@ -277,6 +277,11 @@ impl PlaybackClip {
             && self.clip.is_led_like(&other.clip)
     }
 
+    /// Концы линии, уехавшие за своими предметами.
+    pub fn held_ends_at(&self, project_time: Time) -> HeldEnds {
+        self.clip.held_ends_at(project_time, &self.sights)
+    }
+
     /// Вид картинки вместе со всеми движениями и предметом, за которым она едет.
     pub fn posed_look_at(&self, project_time: Time) -> PosedLook {
         self.clip.posed_look_at(project_time, &self.sights)
@@ -289,7 +294,7 @@ impl PlaybackClip {
 
     /// Движется ли клип одной картинкой. Титр двигает свои буквы, у слоя картинки нет.
     pub fn moves_as_picture(&self) -> bool {
-        self.clip.motion_subject() == Some(Subject::Picture)
+        self.clip.motion_subject().is_some_and(Subject::is_picture)
     }
 
     /// Куда движения отклонили картинку от её места.

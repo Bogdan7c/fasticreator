@@ -39,7 +39,7 @@ fn line(width: f64, side: Side) -> Line {
         width,
         side,
         join: Join::Sharp,
-        stretch: [1.0, 1.0],
+        ..Line::default()
     }
 }
 

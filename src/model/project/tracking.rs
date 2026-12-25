@@ -3,7 +3,8 @@ use super::{Clip, ClipOpError, ClipSights, EditOutcome, LaidArea, Laying, MaskEd
 use crate::model::{
     effects::EffectTarget,
     ids::{ClipId, MaskId, MediaId, ObjectId},
-    keyframe::StyleParameter,
+    keyframe::{KeyframeParameter, StyleParameter},
+    shape::{EndShifts, LineEnd, ShapeBuild},
     steadiness::SteadyMode,
     time::Time,
     tracking::{FitEdit, Follow, MotionPath, NOWHERE, ObjectSpec, TrackedObjects, WhenHidden},
@@ -17,6 +18,11 @@ pub enum Follower {
         clip: ClipId,
         mask: MaskId,
     },
+    /// Конец линии: остальная её часть стоит, где стояла.
+    LineEnd {
+        clip: ClipId,
+        end: LineEnd,
+    },
     /// Кадр самого клипа: стабилизация держит предмет на месте.
     Frame(ClipId),
 }
@@ -24,7 +30,10 @@ pub enum Follower {
 impl Follower {
     pub const fn clip(self) -> ClipId {
         match self {
-            Self::Clip(clip) | Self::Mask { clip, .. } | Self::Frame(clip) => clip,
+            Self::Clip(clip)
+            | Self::Mask { clip, .. }
+            | Self::LineEnd { clip, .. }
+            | Self::Frame(clip) => clip,
         }
     }
 }
@@ -77,6 +86,13 @@ pub enum TrackingEdit {
         clip: ClipId,
         follow: Option<Follow>,
         /// Момент монтажа на экране: отпущенный клип остаётся там, где его видят.
+        seen_at: Time,
+    },
+    /// Конец линии едет за предметом или, без привязки, стоит сам.
+    HoldEnd {
+        clip: ClipId,
+        end: LineEnd,
+        follow: Option<Follow>,
         seen_at: Time,
     },
 }
@@ -136,6 +152,12 @@ impl Project {
                 follow,
                 seen_at,
             } => self.set_clip_follow(clip, follow, seen_at),
+            TrackingEdit::HoldEnd {
+                clip,
+                end,
+                follow,
+                seen_at,
+            } => self.set_end_follow((clip, end), follow, seen_at),
         };
         outcome.map(TrackingOutcome::Edited)
     }
@@ -174,6 +196,7 @@ impl Project {
             // Кадр держится за предмет стабилизацией, а не привязкой.
             Follower::Frame(_) => Err(ClipOpError::FollowRejected),
             Follower::Clip(clip) => self.set_clip_follow(clip, Some(follow), at),
+            Follower::LineEnd { clip, end } => self.set_end_follow((clip, end), Some(follow), at),
             Follower::Mask { clip, mask } => {
                 let follow = Some(follow);
                 let seen_at = at;
@@ -326,6 +349,44 @@ impl Project {
         Ok(EditOutcome::Changed)
     }
 
+    /// Привязывает конец линии к предмету или отпускает его там, где его видят в момент `seen_at`.
+    fn set_end_follow(
+        &mut self,
+        (clip, end): (ClipId, LineEnd),
+        follow: Option<Follow>,
+        seen_at: Time,
+    ) -> Result<EditOutcome, ClipOpError> {
+        if let Some(follow) = &follow {
+            self.ensure_object(follow.object)?;
+        }
+        let sights = self.sights_of(clip);
+        let clip = self.editable_clip_mut(clip)?;
+        let shape = clip.shape().ok_or(ClipOpError::ShapeExpected)?;
+        if shape.kind().build() != ShapeBuild::Line {
+            return Err(ClipOpError::FollowRejected);
+        }
+        let before = shape.tie(end).copied();
+        if before == follow {
+            return Ok(EditOutcome::Unchanged);
+        }
+        let object = |follow: Option<Follow>| follow.map(|follow| follow.object);
+        let is_same_object = object(before) == object(follow);
+        // Одним кадром ключи не пересчитать: анимированный конец остаётся при них.
+        let is_keyed = clip.moves(KeyframeParameter::Shape(end.knob().id()));
+        let released = (!is_same_object && !is_keyed).then(|| {
+            let EndShifts(shifts) = clip.held_ends_at(seen_at, &sights).shifts;
+            let own = shape.end_at(end, clip.local_time(seen_at));
+            own.plus(shifts[end as usize])
+        });
+        clip.change_shape(|shape| {
+            if let Some(place) = released {
+                shape.set_constant(end.knob().id(), &place.into());
+            }
+            *shape.tie_mut(end) = follow;
+        });
+        Ok(EditOutcome::Changed)
+    }
+
     /// Привязка, при которой ничего не сдвинется с места в момент `at`. `None` — предмета рядом
     /// с привязываемым нет.
     pub fn follow_from_here(
@@ -336,7 +397,9 @@ impl Project {
     ) -> Option<Follow> {
         let corners = self.objects.get(object)?.outline().corners();
         let follow = match follower {
-            Follower::Clip(_) => Follow::beside(object, NOWHERE, corners),
+            Follower::Clip(_) | Follower::LineEnd { .. } => {
+                Follow::beside(object, NOWHERE, corners)
+            }
             Follower::Mask { .. } => Follow::covering(object, NOWHERE, corners),
             Follower::Frame(_) => return None,
         };
@@ -357,6 +420,7 @@ impl Project {
         let target = trial.editable_clip_mut(clip).ok()?;
         match follower {
             Follower::Clip(_) => target.follow = Some(plain),
+            Follower::LineEnd { end, .. } => *target.shape_mut()?.tie_mut(end) = Some(plain),
             Follower::Mask { mask, .. } => target.mask_mut(mask)?.set_follow(Some(plain)),
             Follower::Frame(_) => return None,
         }
@@ -364,6 +428,7 @@ impl Project {
         let target = trial.clip(clip)?;
         let carry = match follower {
             Follower::Clip(_) => target.carry_at(at, &sights)?,
+            Follower::LineEnd { end, .. } => target.end_carry_at(end, at, &sights)?,
             Follower::Mask { mask, .. } => target.mask_carry_at(target.mask(mask)?, at, &sights)?,
             Follower::Frame(_) => return None,
         };
@@ -423,12 +488,22 @@ impl Clip {
                 SteadyMode::Object(object) => objects.get(object).is_some(),
                 SteadyMode::Smooth | SteadyMode::Tripod => true,
             });
+        if let Some(shape) = self.shape_mut() {
+            for end in LineEnd::BOTH {
+                let tie = shape.tie_mut(end);
+                *tie = tie.filter(exists);
+            }
+        }
         self.change_mask_animation(|mask| {
             let kept = mask.follow().copied().filter(exists);
             mask.set_follow(kept);
         });
     }
 }
+
+#[cfg(test)]
+#[path = "line_ends_tests.rs"]
+mod line_ends_tests;
 
 #[cfg(test)]
 #[path = "tracking_tests.rs"]

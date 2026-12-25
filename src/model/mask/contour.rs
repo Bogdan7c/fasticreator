@@ -47,7 +47,7 @@ impl MaskVector {
         self.x.hypot(self.y)
     }
 
-    fn is_finite(self) -> bool {
+    pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }
 }
@@ -85,6 +85,11 @@ impl ContourPoint {
     pub fn place_toward(&self, next: &Self, share: f32) -> MaskVector {
         let [_, middle, _] = split(*self, *next, share);
         middle.position
+    }
+
+    /// Делит сторону от этой точки к `next`: обе её точки с новыми усами и точка между ними.
+    pub fn split_toward(&self, next: Self, share: f32) -> [Self; 3] {
+        split(*self, next, share)
     }
 
     fn toward(&self, other: &Self, share: f32) -> Self {

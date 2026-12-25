@@ -69,7 +69,7 @@ fn has_slider(window: &Window, name: &str) -> bool {
     sliders.next().is_some()
 }
 
-fn double_click(window: &mut Window, at: Pos2) {
+pub(super) fn double_click(window: &mut Window, at: Pos2) {
     // Кадр в тестах длится четверть секунды, и обычного срока двойному щелчку мало.
     window.harness.ctx.options_mut(|options| {
         options.input_options.max_double_click_delay = 1.5;

@@ -10,14 +10,14 @@ use super::effects::{Shelf, copies_of, effect_kind_of, effects_of};
 use super::keyframes::knob_animation_of;
 use super::knobs::knob_values_of;
 use super::luts::luts_of;
-use super::masks::masks_of;
+use super::masks::{masks_of, points_of};
 use super::motions::motions_of;
 use super::schema::ClipMotionFile;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile, MotionBlurFile};
 use super::speed::speed_curve_of;
 use super::steadiness::steadiness_of;
 use super::text::text_presentation_of;
-use super::tracking::{follow_of, object_of};
+use super::tracking::{FollowFile, follow_of, object_of};
 use crate::model::blend::BlendMode;
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
@@ -25,7 +25,7 @@ use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle}
 use crate::model::project::{ClipEnds, EndLengths, EndMarks};
 use crate::model::project::{ClipFades, ClipMotion};
 use crate::model::settings::KeepEnds;
-use crate::model::shape::{Shape, ShapeKind};
+use crate::model::shape::{PenPath, Shape, ShapeBuild, ShapeKind};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::source_color::SourceColor;
@@ -564,11 +564,21 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
             shape,
             values,
             animation,
+            path,
+            start_follow,
+            end_follow,
         } => {
             let kind = ShapeKind::from_key(shape);
             let kind = kind.ok_or_else(|| LoadError::UnknownShape(shape.clone()))?;
             let (values, keyframes) = (knob_values_of(values)?, knob_animation_of(animation)?);
-            ClipContent::Shape(Box::new(Shape::restored(kind, values, keyframes)))
+            let tie = |file: &Option<Box<FollowFile>>| file.as_deref().map(follow_of).transpose();
+            let ties = [tie(start_follow)?, tie(end_follow)?];
+            let mut shape = Shape::restored(kind, values, keyframes).with_ties(ties);
+            if kind.build() == ShapeBuild::Path {
+                let points = PenPath::new(points_of(path));
+                shape = shape.with_path(points.ok_or(LoadError::BrokenPath)?);
+            }
+            ClipContent::Shape(Box::new(shape))
         }
         ClipContentFile::Adjustment => ClipContent::Adjustment,
         ClipContentFile::Compound { compound } => {

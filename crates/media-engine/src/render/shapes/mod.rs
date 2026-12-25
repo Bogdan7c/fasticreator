@@ -9,7 +9,7 @@ mod tests;
 use super::passes::{self, Inputs, ListRequest, Passes, Shader, TRANSPARENT};
 use crate::{
     error::Result,
-    timeline::{GradientCourse, LineSide, PixelSize, ShapeInk, ShapeLook},
+    timeline::{GradientCourse, LineInk, LineSide, PixelSize, ShapeInk, ShapeLook},
 };
 use figures::Canvas;
 use gpu::{Draw, Graph, Image, Load};
@@ -28,6 +28,15 @@ struct Edge {
     reach: [f32; 4],
 }
 
+/// Кусок линии. Поля те же, что у `Step` в `shape_course.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Step {
+    ends: [f32; 4],
+    /// Доля линии в начале и в конце, ширина полосы в каждую сторону.
+    course: [f32; 4],
+}
+
 /// Поля те же, что у `Ink` в `shape_paint.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -36,12 +45,22 @@ struct Ink {
     area: [f32; 4],
     /// Вид заливки, число цветов, направление градиента.
     fill: [f32; 4],
+    /// Лежит ли обводка на заливке; число её цветов.
     line: [f32; 4],
-    /// Лежит ли обводка на заливке.
-    line_place: [f32; 4],
-    colors: [[f32; 4]; Gradient::MOST_STOPS],
+    /// Сначала цвета заливки, за ними цвета линии.
+    colors: [[f32; 4]; 2 * Gradient::MOST_STOPS],
     /// Места цветов: по одному в первом числе.
-    places: [[f32; 4]; Gradient::MOST_STOPS],
+    places: [[f32; 4]; 2 * Gradient::MOST_STOPS],
+}
+
+impl Ink {
+    /// Кладёт цвета градиента в список, начиная с места `first`.
+    fn put(&mut self, colors: &Gradient, first: usize) {
+        for (index, stop) in colors.stops().iter().enumerate() {
+            self.colors[first + index] = stop.color;
+            self.places[first + index][0] = stop.at;
+        }
+    }
 }
 
 const EMPTY: f32 = 0.0;
@@ -98,6 +117,7 @@ pub(super) fn picture(
             parameters,
         },
     )?;
+    let course = course(passes, graph, look, (size, place))?;
     let ink = ink(look, center, pixels_per_unit);
     passes.add_inputs(
         graph,
@@ -105,12 +125,55 @@ pub(super) fn picture(
             label: "Shape",
             shader: Shader::ShapePaint,
             target,
-            images: vec![cover],
+            // Одноцветной линии её путь не нужен, но место под картинку в шейдере есть всегда.
+            images: vec![cover, course.unwrap_or(cover)],
             parameters: bytemuck::bytes_of(&ink),
             bands: Draw::WHOLE,
         },
     )?;
     Ok(target)
+}
+
+/// Какая доля линии пройдена в каждой точке рядом с ней. `None` — цвет вдоль неё не меняется.
+fn course(
+    passes: &mut Passes,
+    graph: &mut Graph,
+    look: &ShapeLook,
+    (size, place): (PixelSize, Canvas),
+) -> Result<Option<Image>> {
+    let Some((line, LineInk::Along(_))) = &look.line else {
+        return Ok(None);
+    };
+    let steps = figures::steps(&look.figure, look.size, line, place);
+    let list: Vec<Step> = steps
+        .iter()
+        .map(|step| Step {
+            ends: [step.from[0], step.from[1], step.to[0], step.to[1]].map(|side| side as f32),
+            course: [
+                step.shares[0] as f32,
+                step.shares[1] as f32,
+                step.half_width as f32,
+                0.0,
+            ],
+        })
+        .collect();
+    let target = passes::canvas(graph, size);
+    let sizes = [size.width as f32, size.height as f32, 0.0, 0.0];
+    let mut parameters = bytemuck::bytes_of(&sizes).to_vec();
+    parameters.extend_from_slice(bytemuck::cast_slice(&list));
+    passes.add_list(
+        graph,
+        ListRequest {
+            label: "Shape course",
+            shader: Shader::ShapeCourse,
+            target,
+            load: Load::Clear(TRANSPARENT),
+            input: None,
+            count: list.len(),
+            parameters,
+        },
+    )?;
+    Ok(Some(target))
 }
 
 fn ink(look: &ShapeLook, center: [f64; 2], pixels_per_unit: f64) -> Ink {
@@ -123,9 +186,8 @@ fn ink(look: &ShapeLook, center: [f64; 2], pixels_per_unit: f64) -> Ink {
         ],
         fill: [EMPTY, 0.0, 0.0, 0.0],
         line: [0.0; 4],
-        line_place: [0.0; 4],
-        colors: [[0.0; 4]; Gradient::MOST_STOPS],
-        places: [[0.0; 4]; Gradient::MOST_STOPS],
+        colors: [[0.0; 4]; 2 * Gradient::MOST_STOPS],
+        places: [[0.0; 4]; 2 * Gradient::MOST_STOPS],
     };
     match &look.fill {
         Some(ShapeInk::Flat(color)) => {
@@ -143,17 +205,20 @@ fn ink(look: &ShapeLook, center: [f64; 2], pixels_per_unit: f64) -> Ink {
                 GradientCourse::Round => ROUND,
             };
             ink.fill = [course, colors.stops().len() as f32, cos, sin];
-            for (index, stop) in colors.stops().iter().enumerate() {
-                ink.colors[index] = stop.color;
-                ink.places[index][0] = stop.at;
-            }
+            ink.put(colors, 0);
         }
         None => {}
     }
-    if let Some((line, color)) = &look.line {
-        ink.line = *color;
+    if let Some((line, paint)) = &look.line {
         // Наружная обводка заливки не касается: на стыке они делят точку, а не лежат друг на друге.
-        ink.line_place[0] = f32::from(u8::from(line.side != LineSide::Outside));
+        ink.line[0] = f32::from(u8::from(line.side != LineSide::Outside));
+        match paint {
+            LineInk::Flat(color) => ink.colors[Gradient::MOST_STOPS] = *color,
+            LineInk::Along(colors) => {
+                ink.line[1] = colors.stops().len() as f32;
+                ink.put(colors, Gradient::MOST_STOPS);
+            }
+        }
     }
     ink
 }

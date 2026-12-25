@@ -1,7 +1,7 @@
 //! Фигура в один момент времени.
-use super::{Shape, ShapeKind};
-use crate::model::{mask::MaskVector, time::Time};
-use figures::{Figure, Join, Side};
+use super::{Shape, ShapeBuild, ShapeKind};
+use crate::model::{mask::MaskVector, project::LaidArea, time::Time};
+use figures::{Cap, Dashes, Figure, Join, Knot, Line, Side, Tip, Track};
 use property::{Gradient, Id, KnobValue};
 use std::sync::LazyLock;
 
@@ -33,12 +33,32 @@ pub enum ShapeKnob {
     OutlineSide,
     OutlineCorners,
     OutlineScales,
+    From,
+    To,
+    Bend,
+    Closed,
+    LineInk,
+    LineGradient,
+    LineCap,
+    DrawFrom,
+    DrawTo,
+    Dashed,
+    Dash,
+    DashGap,
+    DashShift,
+    TaperStart,
+    TaperEnd,
+    TipStart,
+    TipEnd,
+    TipSize,
 }
 
 impl ShapeKnob {
     pub const SIZE: [Self; 2] = [Self::Width, Self::Height];
+    /// Ручки, которые ставят линию на место.
+    pub const ENDS: [Self; 3] = [Self::From, Self::To, Self::Bend];
 
-    const ALL: [(Self, &'static str); 25] = [
+    const ALL: [(Self, &'static str); 43] = [
         (Self::Fill, "fill"),
         (Self::FillColor, "fill_color"),
         (Self::FillGradient, "fill_gradient"),
@@ -64,11 +84,29 @@ impl ShapeKnob {
         (Self::OutlineSide, "outline_side"),
         (Self::OutlineCorners, "outline_corners"),
         (Self::OutlineScales, "outline_scales"),
+        (Self::From, "from"),
+        (Self::To, "to"),
+        (Self::Bend, "bend"),
+        (Self::Closed, "closed"),
+        (Self::LineInk, "line_ink"),
+        (Self::LineGradient, "line_gradient"),
+        (Self::LineCap, "line_cap"),
+        (Self::DrawFrom, "draw_from"),
+        (Self::DrawTo, "draw_to"),
+        (Self::Dashed, "dashed"),
+        (Self::Dash, "dash"),
+        (Self::DashGap, "dash_gap"),
+        (Self::DashShift, "dash_shift"),
+        (Self::TaperStart, "taper_start"),
+        (Self::TaperEnd, "taper_end"),
+        (Self::TipStart, "tip_start"),
+        (Self::TipEnd, "tip_end"),
+        (Self::TipSize, "tip_size"),
     ];
 
     /// Постоянное имя ручки: им она названа в описании и в файле проекта.
     pub fn id(self) -> Id {
-        static IDS: LazyLock<[Id; 25]> = LazyLock::new(|| {
+        static IDS: LazyLock<[Id; ShapeKnob::ALL.len()]> = LazyLock::new(|| {
             ShapeKnob::ALL.map(|(_, name)| {
                 #[expect(clippy::expect_used, reason = "имена встроены и проверены тестом")]
                 let id = Id::new(name).expect("имя ручки годное");
@@ -87,21 +125,51 @@ pub enum ShapeFill {
     Radial(Gradient),
 }
 
+/// Чем нарисована линия.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShapeLineInk {
+    Color([f32; 4]),
+    /// Цвета сменяют друг друга вдоль линии.
+    Along(Gradient),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapeOutline {
-    pub color: [f32; 4],
-    pub width: f32,
-    pub side: Side,
-    pub join: Join,
+    pub ink: ShapeLineInk,
+    /// Линия без оглядки на масштаб клипа.
+    pub line: Line,
     /// Растёт ли линия вместе с масштабом клипа.
     pub scales: bool,
 }
+
+/// Конец линии.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineEnd {
+    Start,
+    Finish,
+}
+
+impl LineEnd {
+    pub const BOTH: [Self; 2] = [Self::Start, Self::Finish];
+
+    pub const fn knob(self) -> ShapeKnob {
+        match self {
+            Self::Start => ShapeKnob::From,
+            Self::Finish => ShapeKnob::To,
+        }
+    }
+}
+
+/// Насколько концы линии уехали за своими предметами, в точках клипа: начало и конец.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EndShifts(pub [MaskVector; 2]);
 
 /// Что рисовать.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapeForm {
     pub figure: Figure,
-    pub size: MaskVector,
+    /// Где стоит рамка фигуры относительно середины клипа и какая она.
+    pub area: LaidArea,
     pub fill: Option<ShapeFill>,
     pub outline: Option<ShapeOutline>,
 }
@@ -109,12 +177,23 @@ pub struct ShapeForm {
 /// Чтение ручек на один момент.
 struct Reader<'a> {
     shape: &'a Shape,
-    at: Time,
+    moment: Moment,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Moment {
+    /// Время от начала клипа.
+    At(Time),
+    /// Постоянные значения, как будто ключей и связей нет.
+    Constant,
 }
 
 impl Reader<'_> {
     fn value(&self, knob: ShapeKnob) -> Option<KnobValue> {
-        self.shape.value_at(knob.id(), self.at)
+        match self.moment {
+            Moment::At(at) => self.shape.value_at(knob.id(), at),
+            Moment::Constant => self.shape.constant(knob.id()).cloned(),
+        }
     }
 
     /// Ручки, которой у этого вида нет, в этом виде и не спрашивают; ноль — безобидный ответ.
@@ -129,6 +208,14 @@ impl Reader<'_> {
 
     fn share(&self, knob: ShapeKnob) -> f64 {
         self.pixels(knob) / 100.0
+    }
+
+    fn vector(&self, knob: ShapeKnob) -> MaskVector {
+        let value = self.value(knob);
+        match value.as_ref().and_then(KnobValue::vector) {
+            Some(&[x, y]) => MaskVector::new(x, y),
+            _ => MaskVector::ZERO,
+        }
     }
 
     fn count(&self, knob: ShapeKnob) -> u32 {
@@ -153,8 +240,9 @@ impl Reader<'_> {
         }
     }
 
-    fn figure(&self) -> Figure {
-        match self.shape.kind() {
+    /// Фигура с шириной и высотой. `None` — это линия.
+    fn figure(&self) -> Option<Figure> {
+        Some(match self.shape.kind() {
             ShapeKind::Rectangle => Figure::Rectangle {
                 corners: self.corners(),
             },
@@ -173,18 +261,32 @@ impl Reader<'_> {
                 tip_rounding: self.pixels(ShapeKnob::Corners),
                 notch_rounding: self.pixels(ShapeKnob::NotchCorners),
             },
-            ShapeKind::Callout => {
-                let tail = self.value(ShapeKnob::Tail);
-                let tail = tail.as_ref().and_then(KnobValue::vector);
-                let tail = match tail {
-                    Some(&[x, y]) => [f64::from(x), f64::from(y)],
-                    _ => [0.0; 2],
-                };
-                Figure::Callout {
-                    rounding: self.pixels(ShapeKnob::Corners),
-                    tail,
-                    tail_width: self.pixels(ShapeKnob::TailWidth),
-                }
+            ShapeKind::Callout => Figure::Callout {
+                rounding: self.pixels(ShapeKnob::Corners),
+                tail: point_of(self.vector(ShapeKnob::Tail)),
+                tail_width: self.pixels(ShapeKnob::TailWidth),
+            },
+            // Линии строятся по точкам: их собирает `track`.
+            ShapeKind::Line | ShapeKind::Arrow | ShapeKind::Path => return None,
+        })
+    }
+
+    /// Линия или путь в точках клипа. `None` — у фигуры ширина и высота.
+    fn track(&self, shifts: EndShifts) -> Option<Track> {
+        match self.shape.kind().build() {
+            ShapeBuild::Box => None,
+            ShapeBuild::Line => {
+                let [start, finish] = LineEnd::BOTH.map(|end| self.vector(end.knob()));
+                let EndShifts([start_shift, finish_shift]) = shifts;
+                Some(Track::arc(
+                    point_of(start.plus(start_shift)),
+                    point_of(finish.plus(finish_shift)),
+                    point_of(self.vector(ShapeKnob::Bend)),
+                ))
+            }
+            ShapeBuild::Path => {
+                let is_closed = self.is_on(ShapeKnob::Closed);
+                self.shape.path().map(|path| path.track(is_closed))
             }
         }
     }
@@ -218,49 +320,164 @@ impl Reader<'_> {
     }
 
     fn outline(&self) -> Option<ShapeOutline> {
-        if !self.is_on(ShapeKnob::Outline) {
+        let is_line = self.shape.kind().build() != ShapeBuild::Box;
+        if !is_line && !self.is_on(ShapeKnob::Outline) {
             return None;
         }
+        let gradient = match self.value(ShapeKnob::LineGradient) {
+            Some(KnobValue::Gradient(colors)) if self.choice(ShapeKnob::LineInk) == "gradient" => {
+                Some(colors)
+            }
+            _ => None,
+        };
+        let color = || ShapeLineInk::Color(self.color(ShapeKnob::OutlineColor));
+        let tip = |knob| match self.choice(knob) {
+            "arrow" => Tip::Arrow,
+            "triangle" => Tip::Triangle,
+            "dot" => Tip::Dot,
+            "bar" => Tip::Bar,
+            _ => Tip::None,
+        };
+        let dashes = self.is_on(ShapeKnob::Dashed).then(|| Dashes {
+            dash: self.pixels(ShapeKnob::Dash),
+            gap: self.pixels(ShapeKnob::DashGap),
+            shift: self.pixels(ShapeKnob::DashShift),
+        });
+        // У обводки концов и сужения нет: там, где у неё начало, человек ничего не ставил.
+        let line_only = |[one, other]: [ShapeKnob; 2]| {
+            if is_line {
+                [self.share(one), self.share(other)]
+            } else {
+                [0.0; 2]
+            }
+        };
         Some(ShapeOutline {
-            color: self.color(ShapeKnob::OutlineColor),
-            width: self.number(ShapeKnob::OutlineWidth),
-            side: match self.choice(ShapeKnob::OutlineSide) {
-                "outside" => Side::Outside,
-                "center" => Side::Middle,
-                _ => Side::Inside,
-            },
-            join: match self.choice(ShapeKnob::OutlineCorners) {
-                "round" => Join::Round,
-                "cut" => Join::Cut,
-                _ => Join::Sharp,
-            },
+            ink: gradient.map_or_else(color, ShapeLineInk::Along),
             scales: self.is_on(ShapeKnob::OutlineScales),
+            line: Line {
+                width: self.pixels(ShapeKnob::OutlineWidth),
+                side: match self.choice(ShapeKnob::OutlineSide) {
+                    _ if is_line => Side::Middle,
+                    "outside" => Side::Outside,
+                    "center" => Side::Middle,
+                    _ => Side::Inside,
+                },
+                join: match self.choice(ShapeKnob::OutlineCorners) {
+                    "round" => Join::Round,
+                    "cut" => Join::Cut,
+                    _ => Join::Sharp,
+                },
+                stretch: [1.0; 2],
+                cap: match self.choice(ShapeKnob::LineCap) {
+                    "round" => Cap::Round,
+                    "square" => Cap::Square,
+                    _ => Cap::Flat,
+                },
+                dashes,
+                taper: line_only([ShapeKnob::TaperStart, ShapeKnob::TaperEnd]),
+                drawn: [
+                    self.share(ShapeKnob::DrawFrom),
+                    self.share(ShapeKnob::DrawTo),
+                ],
+                tips: [tip(ShapeKnob::TipStart), tip(ShapeKnob::TipEnd)],
+                tip_size: if is_line {
+                    self.share(ShapeKnob::TipSize)
+                } else {
+                    1.0
+                },
+            },
         })
     }
 }
 
+pub(super) fn point_of(place: MaskVector) -> [f64; 2] {
+    [f64::from(place.x), f64::from(place.y)]
+}
+
+/// Путь ломаной, которая отходит от него не дальше `flatness`.
+pub(super) fn course_of(track: &Track, flatness: f64) -> Vec<MaskVector> {
+    let points = track.polyline(flatness).into_iter();
+    points
+        .map(|[x, y]| MaskVector::new(x as f32, y as f32))
+        .collect()
+}
+
+/// Рамка вокруг пути, от середины клипа.
+fn area_around(track: &Track) -> LaidArea {
+    // Пути без единой точки не бывает; рамка в точку — безобидный ответ.
+    let [low, high] = track.bounds().unwrap_or_default();
+    let vector = |[x, y]: [f64; 2]| MaskVector::new(x as f32, y as f32);
+    let (low, high) = (vector(low), vector(high));
+    LaidArea {
+        center: low.plus(high).times(0.5),
+        size: high.minus(low),
+    }
+}
+
+/// Тот же путь, отсчитанный от `center`.
+fn counted_from(track: &Track, center: MaskVector) -> Track {
+    let center = point_of(center);
+    let knots = track.knots.iter().map(|knot| Knot {
+        at: [0, 1].map(|axis| knot.at[axis] - center[axis]),
+        ..*knot
+    });
+    Track {
+        knots: knots.collect(),
+        is_closed: track.is_closed,
+    }
+}
+
 impl Shape {
-    /// Фигура в момент `at` от начала клипа.
-    pub fn form_at(&self, at: Time) -> ShapeForm {
-        let reader = Reader { shape: self, at };
+    /// Фигура в момент `at` от начала клипа, у которого точка вращения — `pivot`. Концы линии уже
+    /// уехали на `shifts`.
+    pub fn form_at(&self, at: Time, pivot: MaskVector, shifts: EndShifts) -> ShapeForm {
+        let reader = Reader {
+            shape: self,
+            moment: Moment::At(at),
+        };
+        let area = self.area_at(at, pivot, shifts);
+        let figure = reader.figure().or_else(|| {
+            let track = reader.track(shifts)?;
+            Some(Figure::Track(counted_from(&track, area.center)))
+        });
         ShapeForm {
-            figure: reader.figure(),
-            size: self.size_at(at),
+            // Каждая фигура — либо с размером, либо путь.
+            figure: figure.unwrap_or(Figure::Rectangle { corners: [0.0; 4] }),
+            area,
             fill: reader.fill(),
             outline: reader.outline(),
         }
     }
 
-    pub fn size_at(&self, at: Time) -> MaskVector {
-        let reader = Reader { shape: self, at };
-        let [width, height] = ShapeKnob::SIZE.map(|knob| reader.number(knob));
-        MaskVector::new(width, height)
+    /// Рамка фигуры от середины клипа. Меняя размер по ключам или под музыку, фигура с шириной и
+    /// высотой растёт от точки вращения `pivot`: столбик с точкой внизу стоит на месте и тянется
+    /// вверх. Линия стоит там, где её точки.
+    pub fn area_at(&self, at: Time, pivot: MaskVector, shifts: EndShifts) -> LaidArea {
+        self.area_of(Moment::At(at), pivot, shifts)
     }
 
-    /// Где середина фигуры относительно середины клипа. Меняя размер по ключам или под музыку, фигура
-    /// растёт от точки вращения `pivot`: столбик с точкой внизу стоит на месте и тянется вверх.
-    pub fn shift_at(&self, at: Time, pivot: MaskVector) -> MaskVector {
-        let (own, now) = (self.own_size(), self.size_at(at));
+    /// То же по одним постоянным значениям, без ключей и связей.
+    pub(crate) fn own_area(&self) -> LaidArea {
+        self.area_of(Moment::Constant, MaskVector::ZERO, EndShifts::default())
+    }
+
+    fn area_of(&self, moment: Moment, pivot: MaskVector, shifts: EndShifts) -> LaidArea {
+        let size_in = |moment| {
+            let reader = Reader {
+                shape: self,
+                moment,
+            };
+            let [width, height] = ShapeKnob::SIZE.map(|knob| reader.number(knob));
+            MaskVector::new(width, height)
+        };
+        let reader = Reader {
+            shape: self,
+            moment,
+        };
+        if let Some(track) = reader.track(shifts) {
+            return area_around(&track);
+        }
+        let (own, now) = (size_in(Moment::Constant), size_in(moment));
         let away = |pivot: f32, own: f32, now: f32| {
             if own > 0.0 {
                 pivot * (1.0 - now / own)
@@ -268,15 +485,51 @@ impl Shape {
                 0.0
             }
         };
-        MaskVector::new(away(pivot.x, own.x, now.x), away(pivot.y, own.y, now.y))
+        LaidArea {
+            center: MaskVector::new(away(pivot.x, own.x, now.x), away(pivot.y, own.y, now.y)),
+            size: now,
+        }
+    }
+
+    /// Сама линия ломаной, в точках клипа: по ней узнают, попала ли в неё рука. У фигуры с шириной и
+    /// высотой линии нет.
+    pub fn course_at(&self, at: Time, shifts: EndShifts) -> Vec<MaskVector> {
+        /// Полточки проекта глаз на экране не различит.
+        const FLATNESS: f64 = 0.5;
+        let reader = Reader {
+            shape: self,
+            moment: Moment::At(at),
+        };
+        let track = reader.track(shifts);
+        track.map_or_else(Vec::new, |track| course_of(&track, FLATNESS))
+    }
+
+    /// Место конца линии от середины клипа, без предмета.
+    pub fn end_at(&self, end: LineEnd, at: Time) -> MaskVector {
+        let reader = Reader {
+            shape: self,
+            moment: Moment::At(at),
+        };
+        reader.vector(end.knob())
+    }
+
+    /// Есть ли что рисовать по частям: линия или обводка.
+    pub fn has_line(&self) -> bool {
+        let reader = Reader {
+            shape: self,
+            moment: Moment::Constant,
+        };
+        self.kind().build() != ShapeBuild::Box
+            || reader.is_on(ShapeKnob::Outline)
+            || self.keyframes().track(ShapeKnob::Outline.id()).is_some()
     }
 }
 
 /// Имя ручки по её месту в списке: проверке нужны все.
 #[cfg(test)]
-pub(super) fn known(index: usize) -> Id {
-    let (knob, name) = ShapeKnob::ALL[index];
+pub(super) fn known(index: usize) -> Option<Id> {
+    let (knob, name) = *ShapeKnob::ALL.get(index)?;
     assert_eq!(knob as usize, index, "порядок списка — порядок вариантов");
     assert_eq!(knob.id().as_str(), name);
-    knob.id()
+    Some(knob.id())
 }

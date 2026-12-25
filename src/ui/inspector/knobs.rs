@@ -38,6 +38,8 @@ const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
 const NARROWEST_FIELD: f32 = 34.0;
 const REROLL_BUTTON: f32 = 20.0;
 const GROUP_ARROW: f32 = 4.0;
+/// Группа для ручек, которые нужны редко: сначала она свёрнута.
+const RARE: &str = "More";
 
 /// Чьи ручки рисуются и где лежат их правки.
 pub(super) struct KnobPanel<'a> {
@@ -123,7 +125,11 @@ fn sections(knobs: Vec<&Knob>) -> Vec<Section<'_>> {
 /// Заголовок группы. Отдаёт, раскрыта ли она; помнит это до закрытия программы.
 fn group_header(ui: &mut Ui, title: &str, config: &AppConfig) -> bool {
     let id = ui.make_persistent_id(("knob-group", title));
-    let was_folded = ui.data(|kept| kept.get_temp::<bool>(id)).unwrap_or(false);
+    // Тонкости лежат под «More» и сами наружу не лезут.
+    let is_folded_at_first = title == RARE;
+    let was_folded = ui
+        .data(|kept| kept.get_temp::<bool>(id))
+        .unwrap_or(is_folded_at_first);
     let size = Vec2::new(ui.available_width() - RIGHT_MARGIN, ROW_HEIGHT);
     let (place, _) = ui.allocate_exact_size(size, Sense::hover());
     let response = ui.interact(place, id, Sense::click());

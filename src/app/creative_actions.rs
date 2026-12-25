@@ -16,7 +16,7 @@ use crate::model::lut::{LutSettings, fitting_input};
 use crate::model::motion::{Edge, MotionKind};
 use crate::model::project::{ClipOpError, ClipSpec, Project, stream_of};
 use crate::model::project::{LinkPolicy, MotionEdit};
-use crate::model::shape::{Shape, ShapeKind};
+use crate::model::shape::{Shape, ShapeBuild, ShapeKind};
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::title_styles::StylePlace;
@@ -53,6 +53,11 @@ impl EditorApp {
     }
 
     pub(super) fn create_shape(&mut self, kind: ShapeKind) {
+        // Путь ведут рукой: плитка пера даёт само перо, а не готовую линию.
+        if kind.build() == ShapeBuild::Path {
+            self.state.draw_tool.pick(kind);
+            return;
+        }
         self.create_text(CreativeEntry::Shape(kind), self.edit_point());
     }
 

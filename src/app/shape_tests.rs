@@ -1,5 +1,6 @@
 //! Фигуры глазами человека: рисование мышью, ручки в кадре, направляющие и инспектор.
 use super::editing_tests::{PRIMARY, Window};
+use super::effect_list_tests::double_click;
 use super::mask_tests::drag;
 use super::sound_tests::undo;
 use super::tests::text_center;
@@ -7,9 +8,10 @@ use crate::library::LibraryTab;
 use crate::model::{
     ids::ClipId,
     keyframe::KeyframeParameter,
-    mask::MaskVector,
-    project::{Clip, LaidArea, TrackKind},
-    shape::{ShapeKind, ShapeKnob},
+    mask::{ContourPoint, MaskVector},
+    project::{Clip, ClipSights, LaidArea, TrackKind},
+    shape::{LineEnd, ShapeKind, ShapeKnob},
+    time::Time,
 };
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
@@ -34,7 +36,9 @@ fn shape(window: &Window, clip: ClipId) -> &Clip {
 
 /// Рамка фигуры в кадре, точки проекта.
 fn area(clip: &Clip) -> LaidArea {
-    let area = clip.shape_area(clip.start()).unwrap();
+    let area = clip
+        .shape_area(clip.start(), &ClipSights::default())
+        .unwrap();
     LaidArea {
         center: clip.style().on_frame(area.center),
         size: area.size,
@@ -280,7 +284,267 @@ fn the_inspector_shows_the_shape_and_its_height_takes_keys() {
     window.settle();
     assert_eq!(keys(&window), 2);
     let clip = shape(&window, clip);
-    let later = clip.shape_area(super::editing_tests::seconds(2.0)).unwrap();
+    let at = super::editing_tests::seconds(2.0);
+    let later = clip.shape_area(at, &ClipSights::default()).unwrap();
     assert!((later.size.y - 300.0).abs() < 4.0, "{later:?}");
     assert_eq!(later.center, MaskVector::ZERO, "растёт от точки вращения");
+}
+
+/// Конец линии в кадре проекта.
+fn line_end(clip: &Clip, end: LineEnd) -> MaskVector {
+    let place = clip.shape().unwrap().end_at(end, Time::ZERO);
+    clip.style().on_frame(place)
+}
+
+/// Стрелку ведут от точки к точке, потом тянут за конец и гнут за середину. Другой конец стоит.
+#[test]
+fn an_arrow_is_drawn_pulled_and_bent() {
+    let mut window = open();
+    let clip = draw(
+        &mut window,
+        ShapeKind::Arrow,
+        (-400.0, 200.0),
+        (200.0, -100.0),
+    );
+    let ends = |window: &Window| LineEnd::BOTH.map(|end| line_end(shape(window, clip), end));
+    let [start, finish] = ends(&window);
+    assert!(close(start, (-400.0, 200.0)), "{start:?}");
+    assert!(close(finish, (200.0, -100.0)), "{finish:?}");
+    assert_eq!(shapes(&window).len(), 1);
+
+    let from = center(&window, "Line end");
+    let by = Vec2::new(150.0, 170.0) * points(&window);
+    drag(&mut window, from, by);
+    window.settle();
+    let [start, finish] = ends(&window);
+    assert!(close(start, (-400.0, 200.0)), "{start:?}");
+    assert!(close(finish, (350.0, 70.0)), "{finish:?}");
+
+    let middle = center(&window, "Bend the line");
+    let up = Vec2::new(0.0, -120.0) * points(&window);
+    drag(&mut window, middle, up);
+    window.settle();
+    let bend = shape(&window, clip).shape().unwrap();
+    let bend = bend.constant(ShapeKnob::Bend.id()).cloned();
+    let Some(KnobValue::Vector2([across, down])) = bend else {
+        panic!("{bend:?}");
+    };
+    assert!(
+        across.abs() < 3.0 && (down + 120.0).abs() < 4.0,
+        "{across} {down}"
+    );
+    // Вернули почти на прямую — изгиба нет совсем.
+    let middle = center(&window, "Bend the line");
+    drag(&mut window, middle, -up);
+    window.settle();
+    let bend = shape(&window, clip).shape().unwrap();
+    assert_eq!(
+        bend.constant(ShapeKnob::Bend.id()),
+        Some(&KnobValue::Vector2([0.0, 0.0]))
+    );
+}
+
+/// С Shift линия поворачивается через 45°, а с Alt растёт в обе стороны.
+#[test]
+fn modifiers_guide_a_new_line() {
+    let mut window = open();
+    let line = |window: &mut Window, modifiers| {
+        window.click("Draw: Line");
+        let from = on_screen(window, 0.0, 0.0);
+        let by = Vec2::new(300.0, 40.0) * points(window);
+        drag_with(window, from, by, modifiers);
+        let clip = window.harness.state().state.selection().primary().unwrap();
+        LineEnd::BOTH.map(|end| line_end(shape(window, clip), end))
+    };
+    let [start, finish] = line(&mut window, Modifiers::SHIFT);
+    assert!((start.y - finish.y).abs() < 1.0, "{start:?} {finish:?}");
+    let [start, finish] = line(&mut window, Modifiers::ALT);
+    assert!(close(start, (-finish.x, -finish.y)), "{start:?} {finish:?}");
+}
+
+/// Перо: щелчок — угол, протяжка — изгиб, Backspace убирает точку, Enter кончает путь.
+#[test]
+fn the_pen_places_points_until_enter() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let at = |window: &Window, x, y| on_screen(window, x, y);
+    let first = at(&window, -300.0, 0.0);
+    window.click_at(first, PRIMARY, Modifiers::NONE);
+    let second = at(&window, 0.0, -200.0);
+    let pull = Vec2::new(100.0, 0.0) * points(&window);
+    drag(&mut window, second, pull);
+    let third = at(&window, 300.0, 100.0);
+    window.click_at(third, PRIMARY, Modifiers::NONE);
+    let extra = at(&window, 100.0, 300.0);
+    window.click_at(extra, PRIMARY, Modifiers::NONE);
+    window.press(Modifiers::NONE, Key::Backspace);
+    assert!(shapes(&window).is_empty(), "до конца это только черновик");
+    window.press(Modifiers::NONE, Key::Enter);
+    let made = shapes(&window);
+    let [clip] = made[..] else {
+        panic!("путь один: {}", made.len());
+    };
+    let path = clip.shape().unwrap().path().unwrap();
+    let places: Vec<_> = path.points().iter().collect();
+    assert_eq!(places.len(), 3);
+    let place = |index: usize| clip.style().on_frame(places[index].position);
+    assert!(close(place(0), (-300.0, 0.0)), "{:?}", place(0));
+    assert!(close(place(1), (0.0, -200.0)), "{:?}", place(1));
+    assert!(places[0].is_corner() && !places[1].is_corner());
+    assert!(close(places[1].handle_out, (100.0, 0.0)));
+    assert_eq!(window.harness.state().state.draw_tool.kind(), None);
+    undo(&mut window);
+    assert!(shapes(&window).is_empty(), "весь путь — один шаг истории");
+}
+
+/// Щелчок по первой точке замыкает путь, а его точку потом двигают.
+#[test]
+fn the_pen_closes_on_its_first_point_and_points_move() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let corners = [
+        (-200.0, 100.0),
+        (200.0, 100.0),
+        (0.0, -150.0),
+        (-200.0, 100.0),
+    ];
+    for (x, y) in corners {
+        let place = on_screen(&window, x, y);
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.settle();
+    let clip = shapes(&window)[0].id();
+    let own = shape(&window, clip).shape().unwrap();
+    assert_eq!(
+        own.constant(ShapeKnob::Closed.id()),
+        Some(&KnobValue::Flag(true))
+    );
+    assert_eq!(own.path().unwrap().points().len(), 3);
+    let top = on_screen(&window, 0.0, -150.0);
+    let by = Vec2::new(60.0, -50.0) * points(&window);
+    drag(&mut window, top, by);
+    window.settle();
+    let clip = shape(&window, clip);
+    let moved = clip.shape().unwrap().path().unwrap().points()[2];
+    let moved = clip.style().on_frame(moved.position);
+    assert!(close(moved, (60.0, -200.0)), "{moved:?}");
+}
+
+/// Концы выбирают одной кнопкой, а редкое не лезет на глаза, пока не раскроют «More».
+#[test]
+fn the_inspector_changes_the_ends_of_a_line() {
+    let mut window = open();
+    let clip = draw(&mut window, ShapeKind::Line, (-200.0, 0.0), (200.0, 0.0));
+    let tips = |window: &Window| {
+        let own = shape(window, clip).shape().unwrap();
+        [ShapeKnob::TipStart, ShapeKnob::TipEnd].map(|knob| match own.constant(knob.id()) {
+            Some(KnobValue::Choice(tip)) => tip.as_str(),
+            other => panic!("{other:?}"),
+        })
+    };
+    assert_eq!(tips(&window), ["none", "none"]);
+    window.click("↔");
+    window.settle();
+    assert_eq!(tips(&window), ["arrow", "arrow"]);
+    assert!(window.harness.query_by_label("Dashes").is_none());
+    window.click("Show More settings");
+    window.settle();
+    assert!(window.harness.query_all_by_label_contains("Dashes").count() > 0);
+}
+
+/// Усы видны только у выбранной точки, и за них её гнут. А угол рамки растягивает путь без прыжка,
+/// хотя сама ручка стоит чуть снаружи.
+#[test]
+fn a_path_is_bent_by_whiskers_and_stretched_by_its_frame() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let first = on_screen(&window, -200.0, -100.0);
+    window.click_at(first, PRIMARY, Modifiers::NONE);
+    let second = on_screen(&window, 200.0, 100.0);
+    let pull = Vec2::new(80.0, 0.0) * points(&window);
+    drag(&mut window, second, pull);
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let last = |window: &Window| {
+        let path = shape(window, clip).shape().unwrap().path().unwrap();
+        path.points()[1]
+    };
+    let whisker = "Bend after the point";
+    assert!(window.harness.query_by_label(whisker).is_none());
+    window.click_at(second, PRIMARY, Modifiers::NONE);
+    let from = center(&window, whisker);
+    let down = Vec2::new(0.0, 60.0) * points(&window);
+    drag(&mut window, from, down);
+    window.settle();
+    let bent = last(&window);
+    assert!(close(bent.handle_out, (80.0, 60.0)), "{bent:?}");
+    let opposite = bent.handle_in.plus(bent.handle_out).length();
+    let turned = bent.handle_in.x * bent.handle_out.y - bent.handle_in.y * bent.handle_out.x;
+    assert!(
+        turned.abs() < 50.0 && opposite < 30.0,
+        "усы на одной прямой: {bent:?}"
+    );
+
+    let before = area(shape(&window, clip));
+    let from = center(&window, "Shape: bottom right");
+    let by = Vec2::new(100.0, 50.0) * points(&window);
+    drag(&mut window, from, by);
+    window.settle();
+    let after = area(shape(&window, clip));
+    let grown = after.size.minus(before.size);
+    assert!(close(grown, (100.0, 50.0)), "{grown:?}");
+    assert_eq!(shape(&window, clip).style().scale_x(), 100.0);
+}
+
+/// Двойной щелчок по линии ставит на неё точку, а сам путь остаётся на месте.
+#[test]
+fn a_new_point_leaves_the_path_where_it_was() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let first = on_screen(&window, -850.0, 278.0);
+    window.click_at(first, PRIMARY, Modifiers::NONE);
+    let second = on_screen(&window, -630.0, -270.0);
+    let pull = Vec2::new(173.0, 25.0) * points(&window);
+    drag(&mut window, second, pull);
+    let third = on_screen(&window, -380.0, 302.0);
+    let pull = Vec2::new(-124.0, 99.0) * points(&window);
+    drag(&mut window, third, pull);
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let ends = |window: &Window| {
+        let clip = shape(window, clip);
+        let points = clip.shape().unwrap().path().unwrap().points();
+        let place = |point: &ContourPoint| clip.style().on_frame(point.position);
+        [place(&points[0]), place(points.last().unwrap())]
+    };
+    let before = ends(&window);
+    let own = shape(&window, clip);
+    let points = own.shape().unwrap().path().unwrap().points();
+    let on_line = own
+        .style()
+        .on_frame(points[1].place_toward(&points[2], 0.6));
+    let at = on_screen(&window, on_line.x, on_line.y);
+    window.click_at(at, PRIMARY, Modifiers::NONE);
+    assert_eq!(ends(&window), before, "щелчок только выбирает");
+    double_click(&mut window, at);
+    let own = shape(&window, clip).shape().unwrap().path().unwrap();
+    assert_eq!(own.points().len(), 4);
+    let after = ends(&window);
+    for (one, other) in before.iter().zip(after) {
+        assert!(one.minus(other).length() < 0.5, "{before:?} {after:?}");
+    }
+}
+
+/// В узком окне все кнопки не помещаются: остаются главные, а не пропадают все сразу.
+#[test]
+fn a_narrow_window_keeps_the_main_drawing_buttons() {
+    let mut window = open();
+    let has = |window: &Window, name: &str| window.harness.query_by_label(name).is_some();
+    assert!(has(&window, "Draw: Star") && has(&window, "Draw: Pen"));
+    window.harness.set_size(Vec2::new(1440.0, 900.0));
+    window.settle();
+    assert!(!has(&window, "Draw: Star"));
+    for name in ["Draw: Rectangle", "Draw: Arrow", "Draw: Pen"] {
+        assert!(has(&window, name), "{name}");
+    }
 }

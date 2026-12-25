@@ -14,6 +14,7 @@ pub enum MotionParameter {
     FromAngle,
     FromBlur,
     FromOpacity,
+    FromDrawn,
     Strength,
     Period,
     SpeedX,
@@ -23,7 +24,7 @@ pub enum MotionParameter {
 }
 
 impl MotionParameter {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Length,
         Self::Bounce,
         Self::Overlap,
@@ -33,6 +34,7 @@ impl MotionParameter {
         Self::FromAngle,
         Self::FromBlur,
         Self::FromOpacity,
+        Self::FromDrawn,
         Self::Strength,
         Self::Period,
         Self::SpeedX,
@@ -60,6 +62,7 @@ impl MotionParameter {
                 Self::FromAngle => Some(movement.pose.rotation),
                 Self::FromBlur => Some(movement.pose.blur),
                 Self::FromOpacity => Some(movement.pose.opacity),
+                Self::FromDrawn => Some(movement.pose.drawn),
                 _ => None,
             },
             MotionKind::Cycle(cycle) => match self {
@@ -96,6 +99,7 @@ impl MotionParameter {
                 Self::FromAngle => &mut movement.pose.rotation,
                 Self::FromBlur => &mut movement.pose.blur,
                 Self::FromOpacity => &mut movement.pose.opacity,
+                Self::FromDrawn => &mut movement.pose.drawn,
                 _ => return,
             },
             MotionKind::Cycle(cycle) => match self {

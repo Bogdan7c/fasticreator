@@ -104,7 +104,7 @@ impl Project {
             TrackFor::Follower(Follower::Mask { .. }) => asking.media_source().is_some(),
             // Кадр держится за то, что на нём самом.
             TrackFor::Follower(Follower::Frame(_)) => true,
-            TrackFor::Follower(Follower::Clip(_)) => false,
+            TrackFor::Follower(Follower::Clip(_) | Follower::LineEnd { .. }) => false,
         };
         if looks_at_itself {
             return Some(asking)
@@ -157,7 +157,8 @@ impl Project {
         let own = own.into_iter().flat_map(|source| self.objects.of(source));
         let mut found: Vec<&TrackedObject> = own.collect();
         let masks = clip.all_masks().filter_map(|(_, mask)| mask.follow());
-        for follow in clip.follow().into_iter().chain(masks) {
+        let ends = clip.shape().into_iter().flat_map(|shape| shape.ties());
+        for follow in clip.follow().into_iter().chain(masks).chain(ends.flatten()) {
             let known = self.objects.get(follow.object).map(AsRef::as_ref);
             let is_new = |object: &&TrackedObject| found.iter().all(|it| it.id() != object.id());
             found.extend(known.filter(is_new));
@@ -209,7 +210,9 @@ impl Project {
         host: &Clip,
         shown: &[&Clip],
     ) -> TimeSpan {
-        let TrackFor::Follower(Follower::Clip(follower)) = subject else {
+        let (TrackFor::Follower(Follower::Clip(follower))
+        | TrackFor::Follower(Follower::LineEnd { clip: follower, .. })) = subject
+        else {
             return host.source_range();
         };
         let Some(range) = self.clip(follower).map(Clip::timeline) else {

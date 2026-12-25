@@ -12,6 +12,7 @@ use crate::model::{
     media::MediaKind,
     motion::{self, Actor, PosedLook, Shift, Subject},
     settings::{FrameSize, ProjectSettings},
+    shape::{EndShifts, LineEnd},
     steadiness::SteadyPicture,
     time::{TICKS_PER_SECOND, Time, TimeRange},
     tracking::{
@@ -53,6 +54,14 @@ struct Stage {
     sights: ClipSights,
 }
 
+/// Концы линии, уехавшие за своими предметами.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeldEnds {
+    pub shifts: EndShifts,
+    /// Насколько видно линию: предмет одного из концов мог скрыться.
+    pub presence: f32,
+}
+
 /// Все клипы рядом с привязанным, где предмет виден. Ближний слой стоит раньше.
 #[derive(Debug, Clone, PartialEq)]
 struct ObjectView {
@@ -70,6 +79,8 @@ struct ObjectView {
 pub struct ClipSights {
     carrier: Option<Arc<ObjectView>>,
     masks: Vec<Arc<ObjectView>>,
+    /// За чем едут концы линии: начало и конец.
+    ends: [Option<Arc<ObjectView>>; 2],
     /// Куда стабилизация сдвигает картинку самого клипа.
     steady: Option<SteadyPicture>,
     /// Кадр проекта: движения клипа меряются его долями.
@@ -82,6 +93,7 @@ impl Default for ClipSights {
         Self {
             carrier: None,
             masks: Vec::new(),
+            ends: [None, None],
             steady: None,
             frame: ProjectSettings::default().frame_size(),
         }
@@ -320,6 +332,54 @@ impl Clip {
         Some(follow.carry(&sight))
     }
 
+    /// Что предмет делает с концом линии в момент `at`. `None` — конец стоит сам.
+    pub fn end_carry_at(&self, end: LineEnd, at: Time, sights: &ClipSights) -> Option<Carry> {
+        let follow = self.shape()?.tie(end)?;
+        let view = sights.ends[end as usize].as_ref()?;
+        let sight = view.sight_at(at, follow.smoothing, follow.when_hidden)?;
+        Some(follow.carry(&sight))
+    }
+
+    /// Куда в точках клипа уехали концы линии. Предмет ходит по экрану, а концы заданы в самом
+    /// клипе, поэтому его увеличение и поворот вычитаются.
+    pub fn held_ends_at(&self, at: Time, sights: &ClipSights) -> HeldEnds {
+        let mut held = HeldEnds {
+            shifts: EndShifts::default(),
+            presence: 1.0,
+        };
+        let Some(shape) = self.shape() else {
+            return held;
+        };
+        for end in LineEnd::BOTH {
+            let Some(carry) = self.end_carry_at(end, at, sights) else {
+                continue;
+            };
+            let style = self.shown_style_at(at, sights);
+            let own = shape.end_at(end, self.local_time(at));
+            let shown = carry.show_place(style.on_frame(own));
+            let place = style.untouched(shown);
+            // Клип, сжатый в точку, места в себе не различает.
+            if place.is_finite() {
+                held.shifts.0[end as usize] = place.minus(own);
+            }
+            held.presence = held.presence.min(carry.presence());
+        }
+        held
+    }
+
+    /// Где в клипе должен стоять конец линии, чтобы в момент `at` его видели в кадре в `shown`.
+    pub fn end_for_shown(
+        &self,
+        end: LineEnd,
+        shown: MaskVector,
+        at: Time,
+        sights: &ClipSights,
+    ) -> MaskVector {
+        let carry = self.end_carry_at(end, at, sights);
+        let place = carry.map_or(shown, |carry| carry.place_for_shown(shown));
+        self.shown_style_at(at, sights).untouched(place)
+    }
+
     /// Вид клипа на экране: ручки, ключи и движение предмета вместе. Наклон поверхности, если клип
     /// на ней лежит, добавляет [`Self::laid_at`].
     ///
@@ -354,7 +414,7 @@ impl Clip {
     /// Куда клип отклонили движения без начала и конца. Титр двигается внутри своей рамки.
     fn steady_shift_at(&self, at: Time, sights: &ClipSights) -> Shift {
         let subject = self.motion_subject();
-        let subject = subject.filter(|subject| *subject == Subject::Picture);
+        let subject = subject.filter(|subject| subject.is_picture());
         let pose = subject.map_or(motion::Pose::REST, |subject| {
             let local = self.local_time(at);
             self.motions()
@@ -471,6 +531,12 @@ impl Project {
         if let Some(follow) = clip.follow() {
             let view = self.view_of_others(tracks, clip, follow.object, ancestors);
             sights.carrier = view.map(Arc::new);
+        }
+        for end in LineEnd::BOTH {
+            let tie = clip.shape().and_then(|shape| shape.tie(end));
+            let view =
+                tie.and_then(|follow| self.view_of_others(tracks, clip, follow.object, ancestors));
+            sights.ends[end as usize] = view.map(Arc::new);
         }
         let mut wanted: Vec<ObjectId> = Vec::new();
         for (_, mask) in clip.all_masks() {

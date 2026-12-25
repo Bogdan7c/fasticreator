@@ -1,0 +1,43 @@
+# Концы линии. У линии сначала их нет, у стрелки — остриё в конце.
+
+[[knob]]
+id = "tip_start"
+name = "Start tip"
+about = "What the line starts with"
+group = "More"
+type = "enum"
+default = "none"
+options = [
+    { id = "none", name = "None" },
+    { id = "arrow", name = "Arrow" },
+    { id = "triangle", name = "Triangle" },
+    { id = "dot", name = "Dot" },
+    { id = "bar", name = "Bar" },
+]
+
+[[knob]]
+id = "tip_end"
+name = "End tip"
+about = "What the line ends with"
+group = "More"
+type = "enum"
+default = "arrow"
+options = [
+    { id = "none", name = "None" },
+    { id = "arrow", name = "Arrow" },
+    { id = "triangle", name = "Triangle" },
+    { id = "dot", name = "Dot" },
+    { id = "bar", name = "Bar" },
+]
+
+[[knob]]
+id = "tip_size"
+name = "Tip size"
+about = "How large the tips are next to the width of the line"
+group = "More"
+type = "float"
+unit = "percent"
+default = 100
+slider = [30, 300]
+limits = [1, 2000]
+step = 1
