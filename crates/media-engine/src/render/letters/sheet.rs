@@ -173,7 +173,7 @@ fn draw_plan(passes: &mut Passes, graph: &mut Graph, plan: &Plan) -> Result<Text
             shader: Shader::GlyphSheet,
             target,
             load: Load::Clear([FAR; 4]),
-            input: None,
+            inputs: Vec::new(),
             count: plan.cells.len(),
             parameters: bytemuck::cast_slice(&plan.parameters).to_vec(),
         },

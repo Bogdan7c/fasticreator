@@ -379,6 +379,11 @@ pub enum EditorCommand {
         clip: ClipId,
         edit: ShapeEdit,
     },
+    /// Прикалывает картинку, вынимает булавки и правит их ручки.
+    EditPins {
+        clip: ClipId,
+        edit: super::PinEdit,
+    },
     /// Меняет постоянные цвета графики снаружи: ключ — цвет, каким он лежит внутри.
     RepaintClip {
         clip: ClipId,

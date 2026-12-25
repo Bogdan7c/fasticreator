@@ -59,6 +59,14 @@ impl Knob {
         self
     }
 
+    /// Та же ручка, но не общая, а чья-то: со своим постоянным именем и названием.
+    #[must_use]
+    pub fn called(mut self, id: Id, name: &str) -> Self {
+        self.id = id;
+        self.name = name.to_owned();
+        self
+    }
+
     pub const fn kind(&self) -> &KnobKind {
         &self.kind
     }

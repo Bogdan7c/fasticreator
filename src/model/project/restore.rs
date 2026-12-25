@@ -13,6 +13,7 @@ use crate::model::mask::MaskStack;
 use crate::model::matte::Matte;
 use crate::model::motion::ClipMotions;
 use crate::model::motion_blur::ClipBlur;
+use crate::model::pins::Pins;
 use crate::model::repaint::Repaint;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
@@ -122,6 +123,7 @@ pub struct ClipRestore {
     /// Кому клип принадлежит.
     pub belonging: Option<Belonging>,
     pub matte: Option<Matte>,
+    pub pins: Pins,
     pub repaint: Repaint,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
@@ -477,6 +479,7 @@ impl Project {
                     follow: clip.follow,
                     belonging: clip.belonging,
                     matte: clip.matte,
+                    pins: clip.pins,
                     repaint: clip.repaint,
                     steadiness: clip.steadiness,
                     // Метка связи с другими экземплярами того же материала.
@@ -706,6 +709,7 @@ mod tests {
             follow: None,
             belonging: None,
             matte: None,
+            pins: Pins::default(),
             repaint: Repaint::default(),
             // Клип описания ни с чем не связан.
             link: None,

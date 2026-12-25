@@ -96,7 +96,7 @@ pub(super) fn picture(
             shader,
             target,
             load: Load::Clear(TRANSPARENT),
-            input: None,
+            inputs: Vec::new(),
             count: strokes.count,
             parameters: strokes.parameters.clone(),
         };

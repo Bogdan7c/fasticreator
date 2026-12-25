@@ -110,6 +110,20 @@ pub(super) enum Shader {
     ShapeCourse,
     /// Фигура, закрашенная по этим долям.
     ShapePaint,
+    /// Где в картинке на булавках что-то есть.
+    PinsGround,
+    /// Как далеко узлы сетки от булавок напрямик.
+    PinsAhead,
+    /// Как далеко, если идти по непрозрачному.
+    PinsAround,
+    /// Те же расстояния без дрожи.
+    PinsEvened,
+    /// Они же вместе с пустыми местами у краёв.
+    PinsSpread,
+    /// Куда узлы уехали.
+    PinsPlaces,
+    /// Картинка на этой сетке.
+    PinsMesh,
 }
 
 impl Shader {
@@ -154,6 +168,13 @@ impl Shader {
                 include_str!("shaders/shape_course.wgsl"),
             ),
             Self::ShapePaint => ("shape_paint.wgsl", include_str!("shaders/shape_paint.wgsl")),
+            Self::PinsGround
+            | Self::PinsAhead
+            | Self::PinsAround
+            | Self::PinsEvened
+            | Self::PinsSpread
+            | Self::PinsPlaces => ("pins.wgsl", include_str!("shaders/pins.wgsl")),
+            Self::PinsMesh => ("pins_mesh.wgsl", include_str!("shaders/pins_mesh.wgsl")),
         };
         EmbeddedShader { file, text }
     }
@@ -192,6 +213,13 @@ impl Shader {
             Self::ShapeCover => ("place_edge", "cover"),
             Self::ShapeCourse => ("place_step", "paint_step"),
             Self::ShapePaint => ("fullscreen", "paint_shape"),
+            Self::PinsGround => ("fullscreen", "ground"),
+            Self::PinsAhead => ("fullscreen", "ahead"),
+            Self::PinsAround => ("fullscreen", "around"),
+            Self::PinsEvened => ("fullscreen", "evened"),
+            Self::PinsSpread => ("fullscreen", "spread"),
+            Self::PinsPlaces => ("fullscreen", "places"),
+            Self::PinsMesh => ("place_node", "paint_mesh"),
         }
     }
 
@@ -202,7 +230,7 @@ impl Shader {
 
     fn blend(self) -> Blend {
         match self {
-            Self::Letters => Blend::Over,
+            Self::Letters | Self::PinsMesh => Blend::Over,
             Self::LettersUnited => Blend::Union,
             Self::ShapeCover => Blend::Sum,
             _ if self.lays_over() => Blend::Over,
@@ -217,7 +245,8 @@ impl Shader {
             | Self::Letters
             | Self::LettersUnited
             | Self::ShapeCover
-            | Self::ShapeCourse => Topology::Triangles,
+            | Self::ShapeCourse
+            | Self::PinsMesh => Topology::Triangles,
             _ => Topology::TriangleStrip,
         }
     }
@@ -237,7 +266,14 @@ impl Shader {
             | Self::LettersUnited
             | Self::ShapeCover
             | Self::ShapeCourse
-            | Self::ShapePaint => None,
+            | Self::ShapePaint
+            | Self::PinsGround
+            | Self::PinsAhead
+            | Self::PinsAround
+            | Self::PinsEvened
+            | Self::PinsSpread
+            | Self::PinsPlaces
+            | Self::PinsMesh => None,
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
             Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),
             Self::Composite
@@ -301,7 +337,7 @@ pub(super) struct ListRequest<'a> {
     pub(super) shader: Shader,
     pub(super) target: Image,
     pub(super) load: Load,
-    pub(super) input: Option<Image>,
+    pub(super) inputs: Vec<Image>,
     pub(super) parameters: Vec<u8>,
     pub(super) count: usize,
 }
@@ -446,7 +482,7 @@ impl Passes {
             pipeline,
             target: request.target,
             load: request.load,
-            inputs: request.input.into_iter().collect(),
+            inputs: request.inputs,
             sampler: Sampler::LINEAR,
             parameters: request.parameters,
             vertices: request.count as u32 * QUAD_VERTICES,

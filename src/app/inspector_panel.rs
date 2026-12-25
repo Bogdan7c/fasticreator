@@ -67,7 +67,11 @@ pub(super) fn show(app: &mut EditorApp, ui: &mut Ui, place: Option<Rect>) {
 
 /// Документ и окно меняются только здесь: сам инспектор их лишь читает.
 fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Context) {
-    if !outcome.actions.is_empty() || outcome.mask.is_some() || outcome.title.is_some() {
+    if !outcome.actions.is_empty()
+        || outcome.mask.is_some()
+        || outcome.title.is_some()
+        || outcome.pins.is_some()
+    {
         // Иначе правка вошла бы в незаконченную обрезку и отменялась вместе с ней.
         app.finish_open_crop();
     }
@@ -91,6 +95,9 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
         Some(PivotRequest::Show(clip)) => app.state.canvas.show_pivot_of(Some(clip)),
         Some(PivotRequest::Hide) => app.state.canvas.show_pivot_of(None),
         None => {}
+    }
+    if let Some(request) = outcome.pins {
+        app.follow_pin_request(request);
     }
     if let Some(request) = outcome.track {
         app.follow_track_request(request);

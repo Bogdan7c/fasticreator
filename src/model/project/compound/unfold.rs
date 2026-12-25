@@ -17,6 +17,7 @@ use std::collections::HashMap;
 pub enum LostOnUnfold {
     Effects,
     Masks,
+    Pins,
     /// Положение, размер, прозрачность, обрезка, наложение, громкость.
     Look,
     Animation,
@@ -275,6 +276,7 @@ fn own_settings(clip: &Clip) -> impl Iterator<Item = LostOnUnfold> {
     let settings = [
         (!clip.effects.instances().is_empty(), LostOnUnfold::Effects),
         (!clip.masks.masks().is_empty(), LostOnUnfold::Masks),
+        (!clip.pins.is_empty(), LostOnUnfold::Pins),
         (clip.style != plain, LostOnUnfold::Look),
         (
             clip.keyframes != Default::default() || !clip.motions.is_empty(),

@@ -121,6 +121,7 @@ mod mask_actions;
 mod model_pair;
 mod object_desk;
 mod object_fix_desk;
+mod pin_actions;
 mod preview;
 mod settings_desk;
 mod steadiness;
@@ -1770,6 +1771,7 @@ impl EditorApp {
             }
             self.follow_track_keys(ui);
             self.follow_mask_keys(ui);
+            self.follow_pin_keys(ui);
             self.follow_hand_keys(ui);
             return;
         }
@@ -2004,6 +2006,8 @@ mod lut_tests;
 mod matte_tests;
 #[cfg(test)]
 mod own_lut_tests;
+#[cfg(test)]
+mod pin_tests;
 #[cfg(test)]
 mod source_color_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.

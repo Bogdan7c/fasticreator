@@ -36,6 +36,7 @@ pub mod color_pick;
 pub mod follow_edit;
 mod history;
 pub mod mask_edit;
+pub mod pin_edit;
 pub mod shape_edit;
 pub mod speed_edit;
 pub mod style_edit;
@@ -57,6 +58,7 @@ pub use action::EditorAction;
 pub use command::EditorCommand;
 pub use compounds::{CompoundEdit, EnterError};
 pub use family::FamilyEdit;
+pub use pin_edit::PinEdit;
 // Отдаём наружу причины отказа команд.
 pub use error::CommandError;
 // Отдаём наружу итоги жеста и причину отказа его начала.

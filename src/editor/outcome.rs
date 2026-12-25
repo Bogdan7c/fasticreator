@@ -65,6 +65,9 @@ pub enum DocumentChange {
     },
     /// Клипы включены или выключены.
     ClipsEnabledChanged,
+    ClipPinsChanged {
+        clip: ClipId,
+    },
     ClipFadesChanged,
     ClipMotionsChanged,
     ClipVolumeChanged,

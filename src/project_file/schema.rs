@@ -182,6 +182,17 @@ pub enum ClipEndsFile {
     },
 }
 
+/// Булавки клипа.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PinsFile {
+    /// Место каждой на несогнутой картинке, в точках клипа, по номеру булавки.
+    pub rests: BTreeMap<u32, [f32; 2]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: KnobValuesFile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
+}
+
 /// Какими цветами клип красит свою графику.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RepaintFile {
@@ -391,6 +402,9 @@ pub struct ClipFile {
     /// Клип, картинкой которого вырезан этот.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matte: Option<MatteFile>,
+    /// Булавки, за которыми картинка гнётся.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<PinsFile>,
     /// Новые цвета графики.
     #[serde(default, skip_serializing_if = "RepaintFile::is_empty")]
     pub repaint: RepaintFile,

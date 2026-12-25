@@ -131,6 +131,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
         ClipOpError::ShapeExpected => "Only a shape has these settings.",
+        ClipOpError::PinRejected => "This clip cannot take another pin.",
         ClipOpError::MatteRejected => "That clip cannot be the mask here.",
         ClipOpError::ParentRejected => "This clip cannot belong to that one.",
         ClipOpError::NothingToGroup => "Select clips that are seen in the frame to group them.",
@@ -293,6 +294,7 @@ fn broken_apart_notice(lost: &[LostOnUnfold]) -> String {
         .map(|lost| match lost {
             LostOnUnfold::Effects => "effects",
             LostOnUnfold::Masks => "masks",
+            LostOnUnfold::Pins => "pins",
             LostOnUnfold::Look => "look and volume",
             LostOnUnfold::Animation => "animation",
             LostOnUnfold::Fades => "fades",

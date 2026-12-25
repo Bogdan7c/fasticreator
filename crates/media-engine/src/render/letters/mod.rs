@@ -480,7 +480,7 @@ impl Easel<'_> {
                 },
                 target,
                 load: Load::Keep,
-                input: Some(input),
+                inputs: vec![input],
                 count: shapes.len(),
                 parameters,
             },

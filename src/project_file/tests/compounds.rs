@@ -1,7 +1,9 @@
 //! Составные клипы в файле: полный круг, версия и отказ от невозможных ссылок.
+use crate::model::keyframe::KeyframeParameter;
 use crate::model::mask::MaskVector;
 use crate::model::matte::{Matte, MatteReading};
 use crate::model::media::{MediaSourceSpec, MediaStreams};
+use crate::model::pins::PinKnob;
 use crate::model::project::restore::RestoreError;
 use crate::model::project::{
     ClipOpError, ClipSpec, FittedFrames, LaidArea, LinkPolicy, Material, Project, SequenceId,
@@ -263,4 +265,48 @@ fn a_clip_mask_comes_back() {
     pieces.push(json!(987_654));
     let restored = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
     assert_eq!(restored, project, "чужой номер забыт");
+}
+
+/// Булавки возвращаются вместе с местами, ручками и ключами, а чужие ручки не остаются.
+#[test]
+fn pins_come_back() {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let second = |value| Time::try_from_secs_f64(value).unwrap();
+    let range = TimeRange::new(Time::ZERO, second(4.0)).unwrap();
+    let clip = project
+        .add_clip(track, ClipSpec::text("Title", "Anna", range))
+        .unwrap();
+    let place = MaskVector::new(-12.5, 40.0);
+    let first = project.add_pin(clip, place, Time::ZERO).unwrap();
+    let other = project
+        .add_pin(clip, MaskVector::new(80.0, 0.0), Time::ZERO)
+        .unwrap();
+    let values = [
+        (PinKnob::Stiffness.id(), 80.0.into()),
+        (PinKnob::Turn(other).id(), 15.0.into()),
+    ];
+    project.set_pin_values(clip, &values.into()).unwrap();
+    let shift = KeyframeParameter::Pin(PinKnob::Shift(first).id());
+    for (at, shift_by) in [(0.0, [0.0, 0.0]), (1.0, [30.0, -5.0])] {
+        project
+            .set_clip_keyframe(
+                clip,
+                shift,
+                second(at),
+                property::KnobValue::Vector2(shift_by),
+            )
+            .unwrap();
+    }
+    let text = encode(&project).unwrap();
+    let pins = |project: &Project| project.clip(clip).unwrap().pins().unwrap().clone();
+    assert_eq!(pins(&decode(&text).unwrap()), pins(&project));
+    assert_eq!(decode(&text).unwrap(), project);
+    let mut file: Value = serde_json::from_slice(&text).unwrap();
+    let pins = file.pointer_mut("/project/tracks/0/clips/0/pins").unwrap();
+    let turn = pins["values"]["pin-2-turn"].clone();
+    assert!(turn.is_object() || turn.is_number(), "{turn}");
+    pins["values"]["pin-9-turn"] = turn;
+    let restored = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
+    assert_eq!(restored, project, "девятой булавки нет");
 }

@@ -29,7 +29,7 @@ use crate::model::project::{Clip, Follower, MaskEdit};
 use crate::model::settings::FrameSize;
 use crate::state::object_search::CutoutsView;
 use crate::state::track_tool::NetworkView;
-use crate::state::{mask_tool::MaskTool, object_fix::FixTool};
+use crate::state::{mask_tool::MaskTool, object_fix::FixTool, pin_tool::PinTool};
 use crate::ui::notices;
 use crate::widgets::chrome::SliderTrack;
 use crate::widgets::chrome::toggle_switch_with;
@@ -82,6 +82,7 @@ pub enum MaskRequest {
 /// Всё, что нужно спискам масок одного клипа.
 #[derive(Clone, Copy)]
 pub(super) struct MaskPanel<'a> {
+    pub pins: &'a PinTool,
     pub tool: &'a MaskTool,
     pub cutouts: &'a CutoutsView,
     pub frame: FrameSize,

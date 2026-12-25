@@ -8,6 +8,7 @@ use super::selection_view::{InspectorSelection, pack_commands};
 use crate::{
     editor::{
         EditorCommand,
+        pin_edit::command_for_pin,
         shape_edit::{command_for_paint, commands_for_shape_knobs},
         style_edit::{command_for_knob, commands_for_effect_reset, commands_for_knobs},
     },
@@ -55,6 +56,12 @@ pub(super) enum KnobOwner<'a> {
         clip: &'a Clip,
         knobs: &'a [Knob],
     },
+    /// Булавки клипа: ручки одной из них или общие для всех.
+    Pins {
+        selection: &'a InspectorSelection<'a>,
+        clip: &'a Clip,
+        knobs: &'a [Knob],
+    },
 }
 
 impl<'a> KnobOwner<'a> {
@@ -65,7 +72,7 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => Some(transition.kind()),
             Self::Edge { effect, .. } => Some(effect),
             Self::Offered { kind, .. } => Some(kind),
-            Self::Shape { .. } | Self::Paint { .. } => None,
+            Self::Shape { .. } | Self::Paint { .. } | Self::Pins { .. } => None,
         }
     }
 
@@ -73,7 +80,7 @@ impl<'a> KnobOwner<'a> {
     pub(super) fn knobs(self) -> &'a [Knob] {
         match self {
             Self::Shape { shape, .. } => shape.kind().knobs(),
-            Self::Paint { knobs, .. } => knobs,
+            Self::Paint { knobs, .. } | Self::Pins { knobs, .. } => knobs,
             _ => self.effect().map_or(&[], EffectKind::knobs),
         }
     }
@@ -83,6 +90,7 @@ impl<'a> KnobOwner<'a> {
         match self {
             Self::Shape { shape, .. } => Some(shape.kind().key()),
             Self::Paint { .. } => Some("graphic-colors"),
+            Self::Pins { .. } => Some("pins"),
             _ => {
                 let settings = self.effect()?.settings()?;
                 Some(settings.effect().id().as_str())
@@ -95,7 +103,8 @@ impl<'a> KnobOwner<'a> {
         match self {
             Self::Clip { selection, .. }
             | Self::Shape { selection, .. }
-            | Self::Paint { selection, .. } => Some(selection),
+            | Self::Paint { selection, .. }
+            | Self::Pins { selection, .. } => Some(selection),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
@@ -106,7 +115,9 @@ impl<'a> KnobOwner<'a> {
             Self::Clip { instance, .. } => Some(EffectSubject::Placed(instance.id())),
             Self::Cut(transition) => Some(EffectSubject::Joining(transition.id())),
             Self::Edge { motion, .. } => Some(EffectSubject::OnEdge(motion.id())),
-            Self::Offered { .. } | Self::Shape { .. } | Self::Paint { .. } => None,
+            Self::Offered { .. } | Self::Shape { .. } | Self::Paint { .. } | Self::Pins { .. } => {
+                None
+            }
         }
     }
 
@@ -126,7 +137,7 @@ impl<'a> KnobOwner<'a> {
                 clip,
                 shape,
             } => shape.shown_knobs(clip.local_time(selection.playhead())),
-            Self::Paint { knobs, .. } => knobs.iter().collect(),
+            Self::Paint { knobs, .. } | Self::Pins { knobs, .. } => knobs.iter().collect(),
         }
     }
 
@@ -139,6 +150,7 @@ impl<'a> KnobOwner<'a> {
             }),
             Self::Shape { .. } => Some(KeyframeParameter::Shape(key)),
             Self::Paint { .. } => Some(KeyframeParameter::Paint(key)),
+            Self::Pins { .. } => Some(KeyframeParameter::Pin(key)),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
@@ -162,6 +174,9 @@ impl<'a> KnobOwner<'a> {
             Self::Paint {
                 selection, clip, ..
             } => clip.parameter_at(KeyframeParameter::Paint(key), selection.playhead()),
+            Self::Pins {
+                selection, clip, ..
+            } => clip.parameter_at(KeyframeParameter::Pin(key), selection.playhead()),
         }
     }
 
@@ -215,6 +230,9 @@ impl<'a> KnobOwner<'a> {
             Self::Paint {
                 selection, clip, ..
             } => command_for_paint(clip, key, value, selection.moment()),
+            Self::Pins {
+                selection, clip, ..
+            } => command_for_pin(clip, key, &value, selection.moment()),
         }
     }
 
@@ -235,7 +253,7 @@ impl<'a> KnobOwner<'a> {
             Self::Edge { effect, .. } => self.change_edge(effect.with_values(values)),
             Self::Offered { clips, kind } => Self::accept(clips, kind, kind.with_values(values)),
             // Наборы настроек есть только у эффектов.
-            Self::Shape { .. } | Self::Paint { .. } => None,
+            Self::Shape { .. } | Self::Paint { .. } | Self::Pins { .. } => None,
         }
     }
 
@@ -250,7 +268,9 @@ impl<'a> KnobOwner<'a> {
             }
             Self::Edge { effect, .. } => self.change_edge(effect.with_factory_values()),
             // Предложенный эффект и так стоит как с завода, а фигуры сбрасывает их раздел.
-            Self::Offered { .. } | Self::Shape { .. } | Self::Paint { .. } => None,
+            Self::Offered { .. } | Self::Shape { .. } | Self::Paint { .. } | Self::Pins { .. } => {
+                None
+            }
         }
     }
 
@@ -264,7 +284,9 @@ impl<'a> KnobOwner<'a> {
             }),
             Self::Cut(transition) => Self::change(transition, transition.kind().with_code(code)?),
             Self::Edge { effect, .. } => self.change_edge(effect.with_code(code)?),
-            Self::Offered { .. } | Self::Shape { .. } | Self::Paint { .. } => None,
+            Self::Offered { .. } | Self::Shape { .. } | Self::Paint { .. } | Self::Pins { .. } => {
+                None
+            }
         }
     }
 

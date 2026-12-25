@@ -217,6 +217,7 @@ impl EditorApp {
     /// На кадре работает что-то одно.
     pub(super) fn clear_frame_for_tracking(&mut self) {
         self.state.mask_tool.close();
+        self.state.pin_tool.close();
         self.state.color_hand.put_away();
         self.finish_open_crop();
     }

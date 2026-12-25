@@ -1,5 +1,6 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
 mod picture;
+mod pins;
 
 use super::parts::parts_of;
 use super::plan::{

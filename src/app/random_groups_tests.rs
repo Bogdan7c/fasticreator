@@ -2,12 +2,16 @@
 use super::super::editing_tests::{Window, seconds};
 use super::Dice;
 use crate::{
-    editor::{CompoundEdit, EditorAction, EditorCommand, FamilyEdit},
+    editor::{CompoundEdit, EditorAction, EditorCommand, FamilyEdit, PinEdit},
     engine::{area_on_frame, frames_when_wrapped},
     model::{
         ids::ClipId,
+        keyframe::KeyframeParameter,
+        mask::MaskVector,
         matte::{Matte, MatteReading},
+        pins::PinKnob,
         project::{Clip, LinkPolicy},
+        time::Time,
     },
 };
 
@@ -28,7 +32,7 @@ pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
         .map(|clip| clip.id())
         .collect();
     let group = groups.first().copied().unwrap_or(one);
-    let edit = match dice.roll(7) {
+    let edit = match dice.roll(8) {
         0 => FamilyEdit::SetParent {
             clip: one,
             parent: (dice.roll(4) > 0).then_some(other),
@@ -65,6 +69,7 @@ pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
                 at,
             }
         }
+        6 => return edit_pins(window, dice, one, at),
         5 => {
             let mut matte = Matte::new(other, MatteReading::Brightness);
             matte.is_inverted = dice.roll(2) == 0;
@@ -93,4 +98,32 @@ fn apply(window: &mut Window, command: EditorCommand) -> String {
         .apply_actions(vec![EditorAction::Command(command)]);
     window.settle();
     told
+}
+
+/// Прикалывает, тянет, крутит и вынимает булавки.
+fn edit_pins(window: &mut Window, dice: &mut Dice, clip: ClipId, at: Time) -> String {
+    let known = window.app().document().clip(clip).and_then(Clip::pins);
+    let pins: Vec<_> = known.map_or_else(Vec::new, |pins| pins.numbers().collect());
+    let place = MaskVector::new(dice.between(-400.0, 400.0), dice.between(-300.0, 300.0));
+    let edit = match (dice.roll(5), pins.first()) {
+        (0, Some(pin)) => PinEdit::Remove(*pin),
+        (1, Some(pin)) => {
+            PinEdit::Values([(PinKnob::Turn(*pin).id(), dice.between(-90.0, 90.0).into())].into())
+        }
+        (2, Some(pin)) => {
+            let parameter = KeyframeParameter::Pin(PinKnob::Shift(*pin).id());
+            return apply(
+                window,
+                EditorCommand::SetClipKeyframe {
+                    clip,
+                    parameter,
+                    at,
+                    value: place.into(),
+                },
+            );
+        }
+        (3, _) if dice.roll(4) == 0 => PinEdit::Clear,
+        _ => PinEdit::Add { place, at },
+    };
+    apply(window, EditorCommand::EditPins { clip, edit })
 }

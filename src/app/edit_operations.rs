@@ -518,6 +518,7 @@ impl EditorApp {
                     return;
                 }
                 self.state.mask_tool.close();
+                self.state.pin_tool.close();
                 self.state.color_hand.put_away();
                 self.state.track_tool.close();
                 self.state.canvas.enter_crop_mode(clip);

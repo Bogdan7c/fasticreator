@@ -39,7 +39,7 @@ const NARROWEST_FIELD: f32 = 34.0;
 const REROLL_BUTTON: f32 = 20.0;
 const GROUP_ARROW: f32 = 4.0;
 /// Группа для ручек, которые нужны редко: сначала она свёрнута.
-const RARE: &str = "More";
+pub(super) const RARE: &str = "More";
 
 /// Чьи ручки рисуются и где лежат их правки.
 pub(super) struct KnobPanel<'a> {

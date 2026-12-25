@@ -93,6 +93,9 @@ macro_rules! with_knobs {
                 .repaint()
                 .map(|it| it.keyframes())
                 .map(|$knobs| $action),
+            KeyframeParameter::Pin($key) => {
+                $clip.pins().map(|it| it.keyframes()).map(|$knobs| $action)
+            }
             KeyframeParameter::Position => None,
         }
     };
@@ -150,8 +153,10 @@ impl Clip {
         let paint = self.repaint().into_iter();
         let paint = paint.flat_map(|repaint| repaint.keyframes().leads());
         let paint = paint.map(|(key, lead)| (KeyframeParameter::Paint(key), lead));
+        let pins = self.pins.keyframes().leads();
+        let pins = pins.map(|(key, lead)| (KeyframeParameter::Pin(key), lead));
         let all = place.chain(style).chain(effects).chain(masks);
-        all.chain(text).chain(shape).chain(paint)
+        all.chain(text).chain(shape).chain(paint).chain(pins)
     }
 
     pub(super) fn lead_mut(&mut self, parameter: KeyframeParameter) -> Option<&mut Lead> {
@@ -171,6 +176,7 @@ impl Clip {
             }
             KeyframeParameter::Shape(key) => self.shape_mut()?.keyframes_mut().lead_mut(key),
             KeyframeParameter::Paint(key) => self.repaint_mut()?.keyframes_mut().lead_mut(key),
+            KeyframeParameter::Pin(key) => self.pins_mut()?.keyframes_mut().lead_mut(key),
         }
     }
 
@@ -204,6 +210,10 @@ impl Clip {
             KeyframeParameter::Paint(key) => {
                 let repaint = self.repaint_mut();
                 put(repaint.map(|it| it.keyframes_mut()), key, lead)
+            }
+            KeyframeParameter::Pin(key) => {
+                let pins = self.pins_mut();
+                put(pins.map(|it| it.keyframes_mut()), key, lead)
             }
         }
     }
@@ -265,7 +275,8 @@ impl Clip {
             KeyframeParameter::Effect { .. }
             | KeyframeParameter::Text(_)
             | KeyframeParameter::Shape(_)
-            | KeyframeParameter::Paint(_) => self.parameter_at(parameter, self.start()).is_some(),
+            | KeyframeParameter::Paint(_)
+            | KeyframeParameter::Pin(_) => self.parameter_at(parameter, self.start()).is_some(),
         }
     }
 

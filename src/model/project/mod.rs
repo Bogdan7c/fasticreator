@@ -34,6 +34,7 @@ use crate::model::ids::{
     ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
 };
 use crate::model::matte::Matte;
+use crate::model::pins::Pins;
 use crate::model::repaint::Repaint;
 // Импортируем маркер линейки: это содержимое проекта, а не состояние интерфейса.
 use crate::model::marker::Marker;
@@ -76,6 +77,7 @@ mod mattes;
 mod media_insert;
 mod motion;
 mod operations;
+mod pinning;
 mod placement;
 mod presence;
 mod recording;
@@ -619,6 +621,8 @@ pub struct Clip {
     belonging: Option<Belonging>,
     /// Чьей картинкой клип вырезан.
     matte: Option<Matte>,
+    /// Точки, приколотые к картинке. Пусто у всех, кому гнуться незачем.
+    pins: Pins,
     /// Новые цвета графики. Пусто у всех, кроме составных клипов.
     repaint: Repaint,
     /// Как убирать тряску камеры. `None` — картинка остаётся как снята.
@@ -674,6 +678,7 @@ impl Clip {
             follow: None,
             belonging: None,
             matte: None,
+            pins: Pins::default(),
             repaint: Repaint::default(),
             steadiness: None,
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
@@ -910,6 +915,8 @@ pub enum ClipOpError {
     ParentRejected,
     /// Этой картинкой клип не вырезать: у неё нет своей картинки или вышел бы круг.
     MatteRejected,
+    /// Приколоть нечего, такой булавки нет или их уже слишком много.
+    PinRejected,
     /// Среди выбранного нет ничего, что видно в кадре.
     NothingToGroup,
     /// Действие относится к группе, а выбран другой клип.

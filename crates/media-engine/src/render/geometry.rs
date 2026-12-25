@@ -198,7 +198,7 @@ impl Placement {
             return None;
         }
         let fit = fitted.0 / source.0;
-        let visible = visible(style, extent);
+        let visible = crop_window(style, extent);
         let size = (fitted.0 * style.scale_x, fitted.1 * style.scale_y);
         if visible[2] <= visible[0] || visible[3] <= visible[1] || size.0 <= 0.0 || size.1 <= 0.0 {
             return None;
@@ -251,6 +251,13 @@ pub(super) struct Stand {
 }
 
 impl Stand {
+    /// Весь холст: картинка на нём уже стоит где надо.
+    pub(super) fn whole_canvas(project: PixelSize, output: PixelSize) -> Self {
+        let (width, height) = sides(project);
+        let extent = Extent::drawn([width, height]);
+        Self::of(extent, &VisualStyle::default(), project, output)
+    }
+
     pub(super) fn of(
         extent: Extent,
         style: &VisualStyle,
@@ -259,7 +266,7 @@ impl Stand {
     ) -> Self {
         Self {
             to_canvas: from_uv(extent.laid).then(&onto_canvas(style, project, output)),
-            visible: visible(style, extent),
+            visible: crop_window(style, extent),
         }
     }
 
@@ -293,8 +300,19 @@ pub(super) fn onto_canvas(
     ]))
 }
 
+/// Точка клипа → холст -1..1, вместе с глубиной.
+pub(super) fn clip_rows(style: &VisualStyle, project: PixelSize) -> [[f32; 4]; 3] {
+    let project = sides(project);
+    let to_canvas = Projection::from_rows([
+        [2.0 / project.0, 0.0, 0.0],
+        [0.0, -2.0 / project.1, 0.0],
+        NEAR,
+    ]);
+    shader_rows(&clip_to_frame(style).then(&to_canvas))
+}
+
 /// Видимая после кадрирования часть картинки в её uv.
-fn visible(style: &VisualStyle, extent: Extent) -> [f64; 4] {
+pub(super) fn crop_window(style: &VisualStyle, extent: Extent) -> [f64; 4] {
     let Extent { laid, cropped, .. } = extent;
     [
         crop_edge(style.crop.left, cropped.0, laid.0),

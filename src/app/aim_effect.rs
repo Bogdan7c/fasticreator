@@ -129,6 +129,7 @@ impl EditorApp {
         let since = self.complete(pending.since, EditorCommand::EditClipMask { clip, edit });
         // Ручки маски поверх лица мешали бы смотреть, а поправлять тут обычно нечего.
         self.state.mask_tool.close();
+        self.state.pin_tool.close();
         let document = self.controller.document();
         let masks = document.clip(clip).and_then(|clip| clip.masks_of(owner));
         let mask = masks.and_then(|stack| stack.masks().last().map(|mask| mask.id()));

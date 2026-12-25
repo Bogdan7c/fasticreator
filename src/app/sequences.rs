@@ -175,6 +175,7 @@ impl EditorApp {
         // Выделение, инструменты и начатые движения относятся к клипам прежнего монтажа.
         self.state.canvas.reset();
         self.state.mask_tool.close();
+        self.state.pin_tool.close();
         self.state.color_hand.put_away();
         self.state.track_tool.close();
         self.state.title_tool = Default::default();

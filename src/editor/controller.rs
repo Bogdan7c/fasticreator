@@ -937,6 +937,7 @@ fn run_command(
             .edit_clip_shape(clip, edit)
             .map(|outcome| edited(outcome, DocumentChange::ClipShapeChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::EditPins { clip, edit } => super::pin_edit::run(document, clip, edit),
         EditorCommand::ResetPaint { clip } => document
             .reset_paint(clip)
             .map(|outcome| edited(outcome, DocumentChange::ClipShapeChanged { clip }))

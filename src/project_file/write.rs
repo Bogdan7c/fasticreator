@@ -5,9 +5,9 @@
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
 use super::belonging::{belonging_file, matte_file, numbers_file};
 use super::drawings::{drawing_file, origin_file};
-use super::schema::RepaintFile;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
+use super::schema::{PinsFile, RepaintFile};
 use super::speed::speed_points_file;
 use super::steadiness::steadiness_file;
 use super::text::text_presentation_file;
@@ -347,6 +347,17 @@ fn clip_file(clip: &Clip) -> ClipFile {
         follow: clip.follow().map(follow_file),
         belongs_to: clip.belonging().map(belonging_file),
         matte: clip.matte().map(matte_file),
+        pins: clip
+            .pins()
+            .filter(|pins| !pins.is_empty())
+            .map(|pins| PinsFile {
+                rests: pins
+                    .rests()
+                    .map(|(pin, rest)| (pin.value(), [rest.x, rest.y]))
+                    .collect(),
+                values: knob_values_file(pins.values()),
+                animation: knob_animation_file(pins.keyframes()),
+            }),
         repaint: clip
             .repaint()
             .map_or_else(RepaintFile::default, |repaint| RepaintFile {
@@ -592,6 +603,7 @@ mod tests {
                         follow: None,
                         belonging: None,
                         matte: None,
+                        pins: Default::default(),
                         repaint: Default::default(),
                         // Клип ни с чем не связан.
                         link: None,

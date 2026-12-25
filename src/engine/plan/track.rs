@@ -9,6 +9,7 @@ use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, MotionBlur, ShutterAngle};
+use crate::model::pins::Pins;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
     SpeedStretch, Track, TrackKind,
@@ -332,6 +333,11 @@ impl PlaybackClip {
     /// Чьей картинкой клип вырезан.
     pub fn matte(&self) -> Option<&Matte> {
         self.clip.matte()
+    }
+
+    /// Булавки, за которыми картинка гнётся. `None` — их нет.
+    pub fn pins(&self) -> Option<&Pins> {
+        self.clip.pins().filter(|pins| !pins.is_empty())
     }
 
     /// Чем клип перекрасил свою графику. `None` — он не составной.

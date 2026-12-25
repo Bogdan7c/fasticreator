@@ -41,6 +41,7 @@ pub mod object_fix;
 pub mod object_search;
 pub mod originals;
 pub mod outline_pull;
+pub mod pin_tool;
 /// Лёгкие копии: сколько готово и облегчён ли кадр.
 pub mod proxies;
 /// Что готово впрок.

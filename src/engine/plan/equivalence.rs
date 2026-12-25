@@ -120,6 +120,7 @@ fn same_clip(left: &PlaybackClip, right: &PlaybackClip) -> bool {
         && left.effects() == right.effects()
         && left.masks() == right.masks()
         && left.matte() == right.matte()
+        && left.pins() == right.pins()
         && left.repaint() == right.repaint()
         && left.follows_same_as(right)
 }

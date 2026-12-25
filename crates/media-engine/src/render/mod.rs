@@ -18,6 +18,7 @@ mod object_mask;
 mod opener;
 mod output;
 mod passes;
+mod pins;
 mod proxy;
 mod readers;
 mod retouch;
@@ -757,6 +758,10 @@ impl FrameRenderer {
         };
         self.apply_effects(assembly, &mut chain, clip, &ground)?;
         let picture = self.finish_chain(assembly, clip, chain)?;
+        let pinned = clip
+            .pins
+            .as_ref()
+            .map(|pins| pins.pins_at(assembly.scene.at));
         if let Some(exposure) = exposure {
             let masks = self.swept_masks(assembly, clip, &style, &ground, &placement)?;
             let [own_mask, canvas_mask] = masks;
@@ -770,7 +775,11 @@ impl FrameRenderer {
                     (project, output),
                 )?;
             }
+            let own = (picture, own_mask);
+            let rubber =
+                pinned.map(|pinned| self.rubber(&mut assembly.graph, own, extent, &style, &pinned));
             let layer = sweep::Finished {
+                rubber: rubber.transpose()?,
                 picture,
                 extent,
                 style: &style,
@@ -781,8 +790,23 @@ impl FrameRenderer {
             return self.lay_swept(assembly, canvas, clip, &layer, &exposure, blending);
         }
         let space = MaskSpace::on_canvas(&style, project);
-        let mut mask = self.clip_mask(assembly, clip, &space, &ground.objects)?;
-        let mut layer = Layer::placed(picture, &placement, style.opacity, mask, output);
+        let mut mask;
+        let mut layer;
+        if let Some(pinned) = pinned.filter(|pinned| !pinned.is_at_rest()) {
+            // Маска, которая едет с клипом, гнётся вместе с ним.
+            let masks = self.swept_masks(assembly, clip, &style, &ground, &placement)?;
+            let [own_mask, canvas_mask] = masks;
+            let graph = &mut assembly.graph;
+            let own = (picture, own_mask);
+            let rubber = self.rubber(graph, own, extent, &style, &pinned)?;
+            let bent = self.bent(graph, &rubber, &style, &pinned, (project, output))?;
+            mask = canvas_mask;
+            layer = Layer::whole(bent, output).with_opacity(style.opacity);
+            layer.mask = mask;
+        } else {
+            mask = self.clip_mask(assembly, clip, &space, &ground.objects)?;
+            layer = Layer::placed(picture, &placement, style.opacity, mask, output);
+        }
         if let Some((veil, sight)) = watched.filter(|(_, sight)| sight.settles) {
             let own = passes::canvas(&mut assembly.graph, output);
             assembly.graph.clear(own, TRANSPARENT);

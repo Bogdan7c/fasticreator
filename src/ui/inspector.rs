@@ -32,6 +32,7 @@ mod object_fixes;
 mod object_mask;
 /// Открытая коррекция для руки на кадре.
 mod open_correction;
+mod pins;
 mod place;
 mod record;
 mod rows;
@@ -89,6 +90,7 @@ pub struct InspectorOutcome {
     pub request: Option<EditorActionRequest>,
     pub hand: Option<HandRequest>,
     pub pivot: Option<PivotRequest>,
+    pub pins: Option<PinRequest>,
     /// Взвести запись движения рукой или настроить её.
     pub recording: Option<RecordRequest>,
     pub track: Option<TrackRequest>,
@@ -134,6 +136,17 @@ pub enum RepairWay {
 
 /// Показать на кадре точку, вокруг которой вертится клип, или убрать её.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinRequest {
+    /// Прикалывать картинку этого клипа.
+    Open(ClipId),
+    /// Показать булавку на кадре; `None` — снять выбор.
+    Choose {
+        clip: ClipId,
+        pin: Option<PinNumber>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PivotRequest {
     Show(ClipId),
     Hide,
@@ -149,6 +162,7 @@ pub enum HandRequest {
 use crate::config::AppConfig;
 use crate::editor::EditorAction;
 use crate::model::ids::{ClipId, ObjectId};
+use crate::model::pins::PinNumber;
 use crate::model::project::{ClipContent, GapPolicy, Laying, LinkPolicy, Project, TrackFor};
 use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
@@ -217,6 +231,7 @@ pub fn show(
     };
     let masks = masks::MaskPanel {
         tool: &state.mask_tool,
+        pins: &state.pin_tool,
         cutouts: &state.cutouts,
         frame: project.settings().frame_size(),
         tracks: tracks::TrackPanel {

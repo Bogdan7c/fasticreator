@@ -292,7 +292,10 @@ fn create_bindings(device: &Device, interface: &Interface) -> Result<vk::Descrip
     };
     let fragment = vk::ShaderStageFlags::FRAGMENT;
     let mut bindings: Vec<_> = (0..interface.textures)
-        .map(|number| binding(number, vk::DescriptorType::SAMPLED_IMAGE, fragment))
+        .map(|number| {
+            // Готовые числа из текстуры берёт и вершинная ступень: по ним она ставит узлы сетки.
+            binding(number, vk::DescriptorType::SAMPLED_IMAGE, CONSTANT_STAGES)
+        })
         .collect();
     bindings.push(binding(
         interface.textures,

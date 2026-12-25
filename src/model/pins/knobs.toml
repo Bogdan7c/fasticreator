@@ -1,0 +1,56 @@
+# Ручки одной булавки: у каждой булавки клипа они свои, а описание общее. Имена в файле проекта —
+# `pin-3`, `pin-3-turn`, `pin-3-size`.
+
+[[knob]]
+id = "shift"
+name = "Position"
+about = "How far the pin is pulled from its place on the picture. Zero puts the picture back"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [-20000, 20000]
+
+[[knob]]
+id = "turn"
+name = "Turn"
+about = "Turns the picture around the pin: a hand, a head, a tail"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-3600, 3600]
+step = 1
+
+[[knob]]
+id = "size"
+name = "Size"
+about = "Makes the picture around the pin larger or smaller"
+type = "float"
+unit = "percent"
+default = 100
+slider = [10, 300]
+limits = [5, 1000]
+step = 1
+
+# Общие для всех булавок клипа.
+
+[[knob]]
+id = "stiffness"
+name = "Stiffness"
+about = "Soft bends like rubber, stiff keeps straight pieces between the joints"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "mesh"
+name = "Mesh"
+about = "How finely the picture bends. More for a small figure in a large frame or a narrow gap between an arm and the body"
+type = "integer"
+default = 128
+slider = [32, 256]
+limits = [8, 256]
+step = 8

@@ -30,6 +30,7 @@ Owner decisions (binding):
 - Shapes, drawing in the player, guides on the picture: `mem:shapes`.
 - SVG drawings as graphics, repaint of a graphic, drawing by parts: `mem:svg-drawings`.
 - Parents, groups, plates that fit text, graphics: `mem:families`.
+- A clip as a mask for another one, puppet pins: `mem:mattes-pins`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.
 - Voice recording (microphone, countdown, takes, sync): `mem:voice-recording`.
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.

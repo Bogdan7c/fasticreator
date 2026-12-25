@@ -3,7 +3,7 @@ use super::editing_tests::Window;
 use crate::{
     engine::{build_timeline, plan::PlaybackPlan, shelves::Shelves},
     library::LibraryTab,
-    model::{ids::ClipId, matte::MatteReading, project::Clip, shape::ShapeKind},
+    model::{ids::ClipId, mask::MaskVector, matte::MatteReading, project::Clip, shape::ShapeKind},
     ui::editor_request::EditorActionRequest,
 };
 use egui::{Key, Modifiers, Vec2, accesskit::Role};
@@ -54,8 +54,8 @@ fn toggle_mask(window: &mut Window) {
     window.settle();
 }
 
-/// Цвет середины кадра и точки рядом с верхним углом плашки: звезда туда не достаёт.
-fn middle_and_corner(window: &mut Window) -> [[u8; 3]; 2] {
+/// Цвет готового кадра в точке `place` от его середины, в пикселях проекта.
+pub(super) fn color_at(window: &mut Window, place: MaskVector) -> [u8; 3] {
     let document = window.app().document().clone();
     let plan = PlaybackPlan::snapshot(&document).unwrap();
     // Ролика из учебного проекта на диске нет: остаются только фигуры.
@@ -76,8 +76,22 @@ fn middle_and_corner(window: &mut Window) -> [[u8; 3]; 2] {
     let at = media_engine::time::MediaTime::from_secs_f64(0.5);
     let frame = renderer.render(&timeline, at, size).unwrap();
     assert_eq!(frame.issues, vec![]);
-    let pixels = read_pixels(&frame);
-    [pixels.at(0.5, 0.5), pixels.at(0.44, 0.40)]
+    let project = document.settings().frame_size();
+    let share = |offset: f32, side: u32| f64::from(offset) / f64::from(side) + 0.5;
+    read_pixels(&frame).at(
+        share(place.x, project.width()),
+        share(place.y, project.height()),
+    )
+}
+
+/// Цвет середины кадра и точки рядом с верхним углом плашки: звезда туда не достаёт.
+fn middle_and_corner(window: &mut Window) -> [[u8; 3]; 2] {
+    let project = window.app().document().settings().frame_size();
+    let corner = MaskVector::new(
+        project.width() as f32 * -0.06,
+        project.height() as f32 * -0.1,
+    );
+    [MaskVector::ZERO, corner].map(|place| color_at(window, place))
 }
 
 const BLACK: [u8; 3] = [0, 0, 0];

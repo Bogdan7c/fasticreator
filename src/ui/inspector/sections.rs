@@ -6,6 +6,7 @@
 use super::blend::show_blend_mode;
 use super::masks::{MaskPanel, show_clip_masks};
 use super::motion_blur;
+use super::pins;
 use super::place::{axis_rows, pivot_row, position_row};
 use super::tracks::{self, TrackPanel};
 use crate::model::project::Clip;
@@ -315,6 +316,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         title,
         hand,
         pivot,
+        pins,
         recording,
         track,
         effect,
@@ -346,6 +348,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         title,
         hand,
         pivot,
+        pins,
         recording,
         track,
         effect,
@@ -398,6 +401,7 @@ fn show_picture(
     }
     show_opacity(ui, config, part, availability, edits);
     show_clip_masks(ui, config, part, masks, availability, edits);
+    pins::show(ui, config, part, masks.pins, availability, edits);
     if capabilities.video {
         show_crop(ui, config, part, availability, edits);
     }

@@ -24,6 +24,7 @@ use crate::model::blend::BlendMode;
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
 use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle};
+use crate::model::pins::{PinNumber, Pins};
 use crate::model::project::{ClipEnds, EndLengths, EndMarks};
 use crate::model::project::{ClipFades, ClipMotion};
 use crate::model::repaint::Repaint;
@@ -78,7 +79,7 @@ use super::keyframes::{legacy_animation_of, style_animation_of};
 // Импортируем структуры файла и его константы.
 use super::schema::{
     ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FileHeader,
-    FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile, MediaStreamsFile,
+    FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile, MediaStreamsFile, PinsFile,
     PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
     SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
 };
@@ -516,6 +517,12 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         follow: file.follow.as_ref().map(follow_of).transpose()?,
         belonging: file.belongs_to.as_ref().map(belonging_of).transpose()?,
         matte: file.matte.as_ref().map(matte_of),
+        pins: file
+            .pins
+            .as_ref()
+            .map(pins_of)
+            .transpose()?
+            .unwrap_or_default(),
         repaint: Repaint::restored(
             knob_values_of(&file.repaint.values)?,
             knob_animation_of(&file.repaint.animation)?,
@@ -523,6 +530,18 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         steadiness: file.steadiness.as_ref().map(steadiness_of),
         link: file.link.map(LinkGroupId::from_value),
     })
+}
+
+fn pins_of(file: &PinsFile) -> Result<Pins, LoadError> {
+    let rests = file
+        .rests
+        .iter()
+        .filter_map(|(number, [x, y])| Some((PinNumber::new(*number)?, MaskVector::new(*x, *y))));
+    Ok(Pins::restored(
+        rests,
+        knob_values_of(&file.values)?,
+        knob_animation_of(&file.animation)?,
+    ))
 }
 
 fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>, LoadError> {

@@ -16,6 +16,7 @@ impl EditorApp {
         // На кадре работает что-то одно.
         self.state.color_hand.put_away();
         self.state.track_tool.close();
+        self.state.pin_tool.close();
         match request {
             MaskRequest::ShowPlace(is_shown) => self.state.mask_tool.show_place(is_shown),
             MaskRequest::Open(mask) => self.state.mask_tool.edit(mask),

@@ -31,6 +31,7 @@ mod path_canvas;
 mod pen_canvas;
 mod pen_draft;
 mod pick_ring;
+mod pins_canvas;
 mod pivot_canvas;
 mod shape_canvas;
 mod step_back;

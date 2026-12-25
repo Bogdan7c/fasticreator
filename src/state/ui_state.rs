@@ -69,6 +69,8 @@ pub struct UiState {
     pub sequences: SequenceTrail,
     /// Открытая маска или контур, который рисуют.
     pub mask_tool: MaskTool,
+    /// Булавки, которые ставят и тянут на кадре.
+    pub pin_tool: super::pin_tool::PinTool,
     /// Сети для вырезания предметов и ход счёта у масок выделенного клипа.
     pub cutouts: super::object_search::CutoutsView,
     /// Правка цвета прямо на кадре.

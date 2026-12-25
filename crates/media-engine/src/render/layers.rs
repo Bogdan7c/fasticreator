@@ -107,6 +107,11 @@ impl Layer {
         }
     }
 
+    pub(super) fn with_opacity(mut self, opacity: f64) -> Self {
+        self.slots[3][0] = opacity.clamp(0.0, 1.0) as f32;
+        self
+    }
+
     /// Кладёт слой на `canvas` и отдаёт холст с ним: прежний или новый.
     pub(super) fn lay(
         &self,

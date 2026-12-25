@@ -85,6 +85,8 @@ pub struct MotionPathLayout {
     /// Точки кадров теснее этого не показываются: скорость по ним уже не прочесть.
     pub frame_dot_gap: f32,
     pub pivot_radius: f32,
+    /// Булавка, которой картинка приколота.
+    pub pin_radius: f32,
 }
 
 /// Геометрия общих рисованных элементов, в egui points (не системных пикселях).
@@ -229,6 +231,7 @@ impl Default for LayoutConfig {
                 frame_dot_radius: 1.2,
                 frame_dot_gap: 5.0,
                 pivot_radius: 5.0,
+                pin_radius: 5.0,
             },
             curves: CurvesLayout {
                 height: 200.0,

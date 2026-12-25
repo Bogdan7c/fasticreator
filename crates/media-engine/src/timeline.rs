@@ -10,6 +10,7 @@ mod look;
 mod matte;
 mod pace;
 mod parts;
+mod pins;
 mod retouch;
 mod shape;
 mod shutter;
@@ -30,6 +31,7 @@ pub use matte::{LayerMatte, MatteReading};
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use parts::{PartsLook, PartsSource, Repaint, Sketch, faded};
+pub use pins::{MOST_PINS, Pin, Pinned, PinsSource};
 pub use retouch::{Retouch, RetouchMark, RetouchShelves};
 pub use shape::{
     GradientCourse, LineCap, LineDashes, LineInk, LineJoin, LineSide, LineTip, ShapeContent,
@@ -123,6 +125,8 @@ pub struct VisualClip {
     pub masks: Effects<Mask>,
     /// Что закрывает поверхность, на которой клип лежит.
     pub veil: Option<Arc<Veil>>,
+    /// Булавки, за которыми картинка гнётся.
+    pub pins: Option<Arc<dyn PinsSource>>,
     /// Картинка другого клипа, которой этот вырезан. Сама собой она не вырезана ни прямо, ни через другие:
     /// за этим следит документ.
     pub matte: Option<Arc<LayerMatte>>,

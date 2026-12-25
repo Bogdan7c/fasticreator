@@ -16,18 +16,21 @@ use super::{
     geometry::{self, Extent, MaskSpace, Placement, Stand},
     layers::Blending,
     letters::TextMoment,
-    mask, shape_room,
+    mask,
+    pins::Rubber,
+    shape_room,
 };
 use crate::{
     error::Result,
     time::MediaTime,
     timeline::{
-        LayerShutter, Mask, MaskAnchor, PixelSize, ShapeContent, TextContent, VisualClip,
-        VisualContent, VisualStyle,
+        LayerShutter, Mask, MaskAnchor, PinsSource, PixelSize, ShapeContent, TextContent,
+        VisualClip, VisualContent, VisualStyle,
     },
 };
 use gpu::Image;
 use pass::{Sweeping, SweptLook};
+use std::sync::Arc;
 use travel::travel;
 
 /// Через сколько пикселей пути ставить следующее место слоя: чаще глаз не различит.
@@ -48,6 +51,8 @@ pub(super) struct Exposure {
 /// Готовый слой, которому осталось лечь на холст.
 pub(super) struct Finished<'a> {
     pub(super) picture: Image,
+    /// Картинка на булавках: на каждом месте она согнута по-своему.
+    pub(super) rubber: Option<Rubber>,
     pub(super) extent: Extent,
     pub(super) style: &'a VisualStyle,
     pub(super) ground: &'a effects::Ground,
@@ -94,7 +99,15 @@ impl FrameRenderer {
         let (project, output) = (scene.timeline.canvas, scene.output);
         let middle = [project.width, project.height].map(|side| f64::from(side) / 2.0);
         // Точки самой картинки от середины клипа. `None` — картинка у клипа одна на все места.
+        let bent_points = |pins: &Arc<dyn PinsSource>, at| {
+            let (width, height) = extent.laid();
+            let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+            let corners = corners.map(|[x, y]| [x * width / 2.0, y * height / 2.0]);
+            let places = pins.pins_at(at).pins.into_iter().map(|pin| pin.place);
+            places.chain(corners).collect::<Vec<_>>()
+        };
         let mut own_points = |at| match source {
+            _ if clip.pins.is_some() => clip.pins.as_ref().map(|pins| bent_points(pins, at)),
             ClipPicture::Text(content) => {
                 let letters = self.texts.letters_at(content, at, project).into_iter();
                 Some(
@@ -116,7 +129,8 @@ impl FrameRenderer {
             let onto = geometry::onto_canvas(&style, project, output);
             places.into_iter().map(|place| onto.apply(place)).collect()
         })?;
-        let redrawn = travel(found.open, scene.at, own_points).is_some();
+        // Согнутую картинку на каждое место кладут заново, даже если сами булавки стоят.
+        let redrawn = clip.pins.is_some() || travel(found.open, scene.at, own_points).is_some();
         let (step, most) = if redrawn {
             (
                 REDRAWN_STEP,
@@ -174,6 +188,25 @@ impl FrameRenderer {
         blending: Blending,
     ) -> Result<Image> {
         let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
+        if let Some((rubber, pins)) = layer.rubber.as_ref().zip(clip.pins.as_ref()) {
+            let look = SweptLook {
+                opacity: layer.style.opacity,
+                backdrop: assembly.scene.backdrop,
+                // Своя маска уже согнута вместе с картинкой.
+                on_picture: None,
+                on_canvas: layer.canvas_mask,
+            };
+            let stand = [Stand::whole_canvas(project, output)];
+            let stands = stand.repeat(exposure.times.len());
+            let mut sweeping = Sweeping::new((canvas, output), &stands, look, blending);
+            for at in &exposure.times {
+                let (style, pinned) = (clip.style.visual_at(*at), pins.pins_at(*at));
+                let sizes = (project, output);
+                let bent = self.bent(&mut assembly.graph, rubber, &style, &pinned, sizes)?;
+                sweeping.add(&mut self.passes, &mut assembly.graph, bent, &stand)?;
+            }
+            return Ok(sweeping.finish());
+        }
         let stands: Vec<Stand> = exposure
             .times
             .iter()

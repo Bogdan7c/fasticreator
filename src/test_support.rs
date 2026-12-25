@@ -306,6 +306,7 @@ pub(crate) fn project_with_asset_path(
                     repaint: Default::default(),
                     belonging: None,
                     matte: None,
+                    pins: Default::default(),
                     // Клип ни с чем не связан.
                     link: None,
                 }],

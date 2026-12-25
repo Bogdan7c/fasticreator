@@ -34,6 +34,7 @@ mod settled;
 mod spring;
 mod track;
 
+use super::pins::PinKnob;
 use super::repaint::Repaint;
 pub(crate) use any::TrackEdit;
 pub use any::{ShownKey, TrackRef};
@@ -225,6 +226,8 @@ pub enum KeyframeParameter {
     Shape(Id),
     /// Цвет графики: имя ручки — сам цвет, каким он лежит внутри.
     Paint(Id),
+    /// Ручка булавок: у каждой булавки свои, имя складывается из её номера.
+    Pin(Id),
 }
 
 impl KeyframeParameter {
@@ -257,6 +260,7 @@ impl KeyframeParameter {
             Self::Text(parameter) => Some(parameter.described().knob()),
             Self::Position => Some(&knobs::POSITION),
             Self::Paint(key) => Repaint::knob(key),
+            Self::Pin(key) => PinKnob::from_id(key).map(PinKnob::knob),
             Self::Effect { .. } | Self::Shape(_) => None,
         }
     }

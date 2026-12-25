@@ -47,7 +47,9 @@ impl Access {
     const fn stage(self) -> vk::PipelineStageFlags2 {
         match self {
             Self::Sampled => vk::PipelineStageFlags2::from_raw(
-                vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw()
+                // Сетке с картинкой места узлов читает вершинная ступень.
+                vk::PipelineStageFlags2::VERTEX_SHADER.as_raw()
+                    | vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw()
                     | vk::PipelineStageFlags2::COMPUTE_SHADER.as_raw(),
             ),
             Self::Target => vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
