@@ -1,5 +1,5 @@
 //! Что у клипа своё в открытом виде графики: точка у ручки и строка, которая возвращает всё как в первом.
-use super::{outside, rows::Edits, selection_view::InspectorSelection};
+use super::{outside, selection_view::InspectorSelection};
 use crate::{
     config::AppConfig,
     editor::{CompoundEdit, EditorCommand},
@@ -7,9 +7,8 @@ use crate::{
         keyframe::KeyframeParameter,
         project::{Clip, LookEdit, SequenceId},
     },
-    widgets::control::Availability,
 };
-use egui::{Link, Rect, Sense, Ui, Vec2};
+use egui::{Label, Link, Rect, RichText, Sense, Ui, Vec2};
 
 /// Место, где точку легко поймать указателем.
 const DOT_AREA: f32 = 12.0;
@@ -46,43 +45,36 @@ pub(super) fn mark(
     }
 }
 
-/// Строка под именем клипа: он в этом виде другой, и всё своё можно снять.
+/// У правого края строки с именем: клип в этом виде другой, и всё своё можно снять. Место закреплено, и
+/// ручки от появления надписи не сдвигаются.
 pub(super) fn summary(
-    ui: &mut Ui,
+    line: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    availability: Availability,
-    edits: &mut Edits,
-) {
+) -> Option<EditorCommand> {
     let document = selection.document();
     let SequenceId::Compound(compound) = document.open_sequence() else {
-        return;
+        return None;
     };
-    let Some(look) = document.worn_look() else {
-        return;
-    };
+    let look = document.worn_look()?;
     let is_own = |clip: &&Clip| {
         let base = document.clip_beneath(clip.id());
         base.is_some_and(|base| !clip.looks_like(base))
     };
     let clips: Vec<_> = selection.clips().filter(is_own).map(Clip::id).collect();
     if clips.is_empty() {
-        return;
+        return None;
     }
-    ui.horizontal(|line| {
-        let note = format!("Different in “{}”", look.name());
-        line.colored_label(config.theme.text_secondary, note);
-        let reset = line.add_enabled(availability.is_enabled(), Link::new("Reset"));
-        if reset
-            .on_hover_text("Take everything from the first look again")
-            .clicked()
-        {
-            let edit = LookEdit::Forget {
-                look: look.id(),
-                clips,
-            };
-            let edit = CompoundEdit::Look { compound, edit };
-            edits.commands.push(EditorCommand::Compound(edit));
-        }
-    });
+    let reset = line
+        .add_enabled(selection.is_editable(), Link::new("Reset"))
+        .on_hover_text("Take everything from the first look again");
+    let note = format!("Different in “{}”", look.name());
+    let note = RichText::new(note).color(config.theme.text_secondary);
+    line.add(Label::new(note).truncate());
+    let edit = LookEdit::Forget {
+        look: look.id(),
+        clips,
+    };
+    let edit = CompoundEdit::Look { compound, edit };
+    reset.clicked().then_some(EditorCommand::Compound(edit))
 }

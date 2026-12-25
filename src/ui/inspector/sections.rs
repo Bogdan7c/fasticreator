@@ -14,7 +14,7 @@ use crate::model::time::Time;
 use crate::state::effect_choice::EffectChoice;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::state::motion_sound::MotionSound;
-use egui::{Button, Ui};
+use egui::{Align, Button, Layout, Ui, Vec2};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -56,6 +56,8 @@ use super::{
 use crate::state::enhance::EnhanceView;
 
 pub(super) const SWITCH_INSET: f32 = 6.0;
+/// Строка с именем выделенного клипа.
+const NAME_HEIGHT: f32 = 17.0;
 
 /// Что инспектору нужно знать об инструментах окна, кроме самих клипов.
 pub(crate) struct ToolPanels<'a> {
@@ -134,17 +136,17 @@ pub(crate) fn show(
         return InspectorOutcome::default();
     }
     let reveal = effect_to_reveal(ui, selection, added_effect);
-    let tab = tabs::pinned(ui, |ui| {
+    let (tab, reset_look) = tabs::pinned(ui, |ui| {
         let tab = reveal.map(|(target, _)| InspectorTab::of_effects(target));
         let tab = tabs::choose(ui, config, selection, tab);
-        selection_summary(ui, config, selection);
-        tab
+        (tab, selection_summary(ui, config, selection))
     });
     // Новый scope — ключ защиты от stale number/text draft после смены одного selection на другой.
     let scope = ("inspector-selection", selection.scope_key());
     tabs::scrolled(ui, page, Some(tab), |ui| {
         ui.push_id((scope, tab.label()), |ui| {
             let mut edits = Edits::default();
+            edits.commands.extend(reset_look);
             let shown = ShownTab {
                 config,
                 selection,
@@ -157,8 +159,6 @@ pub(crate) fn show(
                 },
                 revealed: reveal.map(|(_, effect)| effect),
             };
-            let availability = shown.availability;
-            own_look::summary(ui, config, selection, availability, &mut edits);
             let speed = match tab {
                 InspectorTab::Video => shown.video(ui, &mut edits),
                 InspectorTab::Color => {
@@ -422,7 +422,12 @@ fn show_picture(
 }
 
 /// Показать, относится ли панель к одному объекту или к атомарной multi-edit операции.
-fn selection_summary(ui: &mut Ui, config: &AppConfig, selection: &InspectorSelection<'_>) {
+/// Имя выделенного. Отдаёт правку, которая возвращает клип к первому виду графики, если о ней попросили.
+fn selection_summary(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+) -> Option<EditorCommand> {
     ui.add_space(8.0);
     // У пары «видео и его звук» имя общее, поэтому считаем только клипы одной природы.
     let part = selection.part(if selection.part(EffectTarget::Picture).is_empty() {
@@ -434,10 +439,17 @@ fn selection_summary(ui: &mut Ui, config: &AppConfig, selection: &InspectorSelec
         || format!("{} clips selected", selection.len()),
         |clip| clip.title().to_owned(),
     );
-    ui.add(egui::Label::new(fonts::strong(label, 13.0, config.theme.text_primary)).truncate());
+    let name = egui::Label::new(fonts::strong(label, 13.0, config.theme.text_primary)).truncate();
+    let line = Vec2::new(ui.available_width(), NAME_HEIGHT);
+    let line = ui.allocate_ui_with_layout(line, Layout::right_to_left(Align::Center), |line| {
+        let reset = own_look::summary(line, config, selection);
+        line.with_layout(Layout::left_to_right(Align::Center), |rest| rest.add(name));
+        reset
+    });
     if !selection.is_editable() {
         ui.colored_label(config.theme.text_secondary, TRACK_LOCKED_REASON);
     }
+    line.inner
 }
 
 /// Секция transform: reset меняет только scale/position/rotation, без audio и speed.
