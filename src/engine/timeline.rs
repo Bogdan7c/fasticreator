@@ -89,7 +89,12 @@ struct Built {
     /// Проверенный эффект обязан появиться и внутри составного клипа.
     permits: EffectPermits,
     montages: HashMap<CompoundId, Arc<Timeline>>,
+    dressed: DressedMontages,
 }
+
+/// Собственное содержимое копий по номеру клипа. Внутри вложенной графики клип с одним номером бывает
+/// одет по-разному, поэтому рядом лежит и сам клип.
+type DressedMontages = HashMap<ClipId, Vec<(PlaybackClip, Arc<Timeline>)>>;
 
 impl TimelineBuilder {
     /// Другой вид монтажа, который только что собран. Вид меняет эффекты самих клипов, поэтому
@@ -105,6 +110,7 @@ impl TimelineBuilder {
         let mut materials =
             Materials::new(&built.plan, offline, &built.automation, shelves, permits);
         materials.montages = RefCell::new(built.montages.clone());
+        materials.dressed = RefCell::new(built.dressed.clone());
         materials.look = look;
         Some(open_timeline(&built.plan, &materials))
     }
@@ -128,6 +134,7 @@ impl TimelineBuilder {
             automation: automation.clone(),
             permits: permits.clone(),
             montages: materials.montages.into_inner(),
+            dressed: materials.dressed.into_inner(),
         });
         timeline
     }
@@ -298,6 +305,7 @@ struct Materials<'plan> {
     permits: &'plan EffectPermits,
     /// Каждый составной клип собирается один раз, сколько бы копий его ни показывало.
     montages: RefCell<HashMap<CompoundId, Arc<Timeline>>>,
+    dressed: RefCell<DressedMontages>,
     /// Прошлая сборка, из которой можно взять неизменившееся.
     previous: Option<Built>,
     /// Каким показать монтаж.
@@ -331,6 +339,7 @@ impl<'plan> Materials<'plan> {
                 })
                 .collect(),
             montages: RefCell::default(),
+            dressed: RefCell::default(),
             previous: None,
             look: FrameLook::Finished,
         }
@@ -357,15 +366,41 @@ impl<'plan> Materials<'plan> {
             .plan
             .compound(compound)?
             .has_same_playback_as(montage)
-            && previous.automation.sounds_same_in(self.automation, montage)
+            && self.keeps_insides_of(montage, previous);
+        same.then(|| previous.montages.get(&compound).cloned())?
+    }
+
+    /// Прежними ли остались звук монтажа и всё, что в него вложено.
+    fn keeps_insides_of(&self, montage: &MontagePlan, previous: &Built) -> bool {
+        previous.automation.sounds_same_in(self.automation, montage)
             && montage.compounds().iter().all(|inner| {
                 let before = previous.montages.get(inner);
                 let now = self.montage(*inner);
                 before
                     .zip(now)
                     .is_some_and(|(before, now)| Arc::ptr_eq(before, &now))
-            });
-        same.then(|| previous.montages.get(&compound).cloned())?
+            })
+    }
+
+    /// Собственное содержимое копии графики.
+    fn dressed(&self, clip: &PlaybackClip, montage: &MontagePlan) -> Arc<Timeline> {
+        let known = |shelf: &DressedMontages| {
+            let mut copies = shelf.get(&clip.id())?.iter();
+            let found = copies.find(|(known, _)| clip.is_dressed_like(known));
+            found.map(|(_, ready)| ready.clone())
+        };
+        if let Some(ready) = known(&self.dressed.borrow()) {
+            return ready;
+        }
+        let previous = self.previous.as_ref();
+        let previous = previous.filter(|previous| self.keeps_insides_of(montage, previous));
+        let built = previous
+            .and_then(|previous| known(&previous.dressed))
+            .unwrap_or_else(|| Arc::new(montage_timeline(self.plan, montage, self)));
+        let mut shelf = self.dressed.borrow_mut();
+        let copies = shelf.entry(clip.id()).or_default();
+        copies.push((clip.clone(), built.clone()));
+        built
     }
 
     /// Материал клипа. `None` — у клипа его нет или файл недоступен.
@@ -375,7 +410,10 @@ impl<'plan> Materials<'plan> {
                 let file = self.files.get(media)?;
                 Some(Material::File(file.path.clone()))
             }
-            ClipContent::Compound(compound) => self.montage(*compound).map(Material::Montage),
+            ClipContent::Compound(compound) => match clip.dressed() {
+                Some(own) => Some(Material::Montage(self.dressed(clip, own))),
+                None => self.montage(*compound).map(Material::Montage),
+            },
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
@@ -458,7 +496,7 @@ impl<'plan> Materials<'plan> {
                 speed_curve::FrameFill::Smooth => FrameFill::Smooth(self.shelves.smooth.clone()),
             },
             parts: match clip.content() {
-                ClipContent::Compound(inner) => parts_of(clip, self.plan.compound(*inner)),
+                ClipContent::Compound(_) => parts_of(clip, self.plan.inside_of(clip)),
                 _ => None,
             },
         })
@@ -658,7 +696,9 @@ pub(super) fn clip_effects<E: SideBySide + Debug + Clone + 'static>(
     let start = Moment::start_of(clip, footage.as_ref());
     let is_animated = clip.effects().instances().iter().any(|effect| {
         let animated = effect.changes_over_time() || effect.masks().changes_over_time();
-        animated && effect.enabled() && translate(effect, &start).is_some()
+        (animated || clip.changes_from_outside())
+            && effect.enabled()
+            && translate(effect, &start).is_some()
     });
     let at_start = (!is_animated).then(|| translated(clip, &translate, &start));
     at_start.map_or_else(
@@ -696,8 +736,9 @@ fn translated<E: SideBySide>(
 
 impl<E: SideBySide> EffectSource<E> for ClipEffects<E> {
     fn effects_at(&self, at: media_engine::timeline::Moment<'_>) -> Vec<E> {
-        let moment = Moment::new(&self.clip, to_project_time(at.at), self.footage.as_ref());
-        translated(&self.clip, &self.translate, &moment)
+        let clip = self.clip.worn_at(at);
+        let moment = Moment::new(&clip, to_project_time(at.at), self.footage.as_ref());
+        translated(&clip, &self.translate, &moment)
     }
 }
 
@@ -732,7 +773,7 @@ struct ClipLook(PlaybackClip);
 
 impl StyleSource for ClipLook {
     fn visual_at(&self, at: media_engine::timeline::Moment<'_>) -> VisualStyle {
-        motion::look_at(&self.0, at.at)
+        motion::look_at(&self.0.worn_at(at), at.at)
     }
 
     fn gain_at(&self, at: MediaTime) -> f32 {

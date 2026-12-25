@@ -21,7 +21,8 @@ pub(super) fn shape_content(shape: &Shape, clip: &PlaybackClip) -> ShapeContent 
     // Линия держит толщину на экране, поэтому зависит и от масштаба клипа.
     // А плашка по тексту — от титров.
     let is_tied = shape.ties().iter().any(Option::is_some) || !shape.wraps().is_empty();
-    if shape.changes_over_time() || clip.scale_moves() || is_tied || clip.motions().draws() {
+    let moves = shape.changes_over_time() || clip.scale_moves() || clip.changes_from_outside();
+    if moves || is_tied || clip.motions().draws() {
         return ShapeContent::Animated(Arc::new(MovingShape(clip.clone())));
     }
     let start = clip.timeline().start();
@@ -34,11 +35,12 @@ struct MovingShape(PlaybackClip);
 
 impl ShapeSource for MovingShape {
     fn look_at(&self, at: media_engine::timeline::Moment<'_>) -> ShapeLook {
+        let clip = self.0.worn_at(at);
         let at = to_project_time(at.at);
-        match self.0.shape() {
-            Some(shape) => look(shape, &self.0, at),
+        match clip.shape() {
+            Some(shape) => look(shape, &clip, at),
             // Источник создаётся только для клипа с фигурой, и сменить её в копии некому.
-            None => look(&Shape::new(ShapeKind::Rectangle), &self.0, at),
+            None => look(&Shape::new(ShapeKind::Rectangle), &clip, at),
         }
     }
 }

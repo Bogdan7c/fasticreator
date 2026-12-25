@@ -124,4 +124,5 @@ fn same_clip(left: &PlaybackClip, right: &PlaybackClip) -> bool {
         && left.pins() == right.pins()
         && left.repaint() == right.repaint()
         && left.follows_same_as(right)
+        && left.wears_same_as(right)
 }

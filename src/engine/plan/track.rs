@@ -1,4 +1,5 @@
 //! Owned экземпляры клипов и порядок дорожек без editing APIs и lazy caches.
+use super::wardrobe::{Dressed, Surroundings, Wardrobe};
 use crate::engine::fit::fitted_area;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::EffectStack;
@@ -8,7 +9,7 @@ use crate::model::mask::{Mask, MaskLook, MaskStack};
 use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Pose, PosedLook, Subject};
-use crate::model::motion_blur::{BlurSamples, MotionBlur, ShutterAngle};
+use crate::model::motion_blur::{BlurSamples, ShutterAngle};
 use crate::model::pins::Pins;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
@@ -25,6 +26,7 @@ use crate::model::time::{Time, TimeRange};
 use crate::model::{motion::Sketch, repaint::Repaint};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
 use projection::Projection;
+use std::sync::Arc;
 
 /// Текст не заявляет несуществующий video stream, в отличие от legacy Clip::stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,13 +59,17 @@ impl SelectedStream {
 /// не зависит от будущего появления команд редактирования в доменной модели.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackClip {
-    clip: Clip,
+    pub(super) clip: Clip,
     /// Предметы, за которыми едут клип и его маски.
     sights: ClipSights,
     /// Просьба убрать тряску вместе с соседними кусками того же ролика.
     steady: Option<SteadyOrder>,
     /// Каким затвором его снимают, пока он движется по кадру. `None` — он резкий или стоит.
     shutter: Option<Shutter>,
+    /// Собственное содержимое графики, если копия поменяла в ней что-то своё.
+    pub(super) inside: Option<Arc<Dressed>>,
+    /// Откуда брать значения, которые движутся снаружи графики, внутри которой клип лежит.
+    pub(super) wardrobe: Option<Arc<Wardrobe>>,
 }
 
 /// Затвор клипа вместе с тем, из скольких мест складывать смаз.
@@ -96,6 +102,7 @@ impl PlaybackTrack {
         track: &Track,
         layer_order: usize,
         neighbours: &[Track],
+        around: &Surroundings,
     ) -> Self {
         Self {
             id: track.id(),
@@ -111,11 +118,14 @@ impl PlaybackTrack {
                 .iter()
                 // Группа только ведёт клипы: рисовать и озвучивать у неё нечего.
                 .filter(|clip| !clip.is_group())
-                .map(|clip| PlaybackClip {
-                    clip: clip.clone(),
-                    sights: project.sights_among(neighbours, clip),
-                    steady: track.steady_order_of(clip),
-                    shutter: shutter_of(clip, project.settings().motion_blur()),
+                .map(|clip| {
+                    let mut own = PlaybackClip::alone(project, track, neighbours, clip);
+                    own.wardrobe.clone_from(&around.wardrobe);
+                    if around.drives(clip.id()) {
+                        own.shutter = own.shutter.or_else(|| shutter_of(clip, project));
+                    }
+                    own.inside = Dressed::of(project, &own, around);
+                    own
                 })
                 .collect(),
         }
@@ -159,13 +169,37 @@ impl PlaybackTrack {
     }
 }
 
-fn shutter_of(clip: &Clip, project: MotionBlur) -> Option<Shutter> {
-    let angle = clip.blur().shutter(project)?;
-    let samples = project.samples;
-    clip.moves_on_screen().then_some(Shutter { angle, samples })
+fn shutter_of(clip: &Clip, project: &Project) -> Option<Shutter> {
+    let blur = project.settings().motion_blur();
+    let angle = clip.blur().shutter(blur)?;
+    let samples = blur.samples;
+    Some(Shutter { angle, samples })
 }
 
 impl PlaybackClip {
+    /// Клип сам по себе: без того, что он или его монтаж берут снаружи.
+    fn alone(project: &Project, track: &Track, neighbours: &[Track], clip: &Clip) -> Self {
+        let shutter = shutter_of(clip, project).filter(|_| clip.moves_on_screen());
+        Self {
+            clip: clip.clone(),
+            sights: project.sights_among(neighbours, clip),
+            steady: track.steady_order_of(clip),
+            shutter,
+            inside: None,
+            wardrobe: None,
+        }
+    }
+
+    /// Все клипы открытого монтажа по отдельности.
+    pub(super) fn alone_in(project: &Project) -> Vec<Self> {
+        let tracks = project.tracks();
+        let clips = tracks.iter().flat_map(|track| {
+            let clips = track.clips().iter();
+            clips.map(move |clip| Self::alone(project, track, tracks, clip))
+        });
+        clips.collect()
+    }
+
     pub fn shutter(&self) -> Option<Shutter> {
         self.shutter
     }

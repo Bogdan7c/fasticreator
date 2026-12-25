@@ -149,14 +149,25 @@ impl<'a> Scene<'a> {
         at: Time,
         measure: Measure,
     ) -> Vec<MaskVector> {
-        let Some(montage) = self.document.montage(SequenceId::Compound(compound)) else {
-            return Vec::new();
+        // Копия со своим текстом другой ширины, поэтому меряют её собственное содержимое.
+        let changes = clip.outside().filter(|_| clip.dressing().is_some());
+        let own = changes.and_then(|outside| {
+            let changes = outside.changes_at(clip.local_time(at));
+            Some(self.document.stage_of(compound)?.dressed(&changes))
+        });
+        let inside = match &own {
+            Some(own) => Scene::open(own),
+            None => {
+                let Some(montage) = self.document.montage(SequenceId::Compound(compound)) else {
+                    return Vec::new();
+                };
+                Self {
+                    tracks: montage.tracks(),
+                    ..self
+                }
+            }
         };
-        let inside = Self {
-            tracks: montage.tracks(),
-            ..self
-        };
-        let shown = montage.tracks().iter().filter(|track| track.visible());
+        let shown = inside.tracks.iter().filter(|track| track.visible());
         let clips = shown.flat_map(|track| track.clips());
         let clips = clips.filter(|clip| clip.enabled());
         let points = inside.seen_points(clips, clip.source_time_at(at), measure);

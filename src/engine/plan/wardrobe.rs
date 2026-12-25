@@ -1,0 +1,221 @@
+//! Содержимое графики, у которой одна копия поменяла что-то своё.
+//!
+//! Копия без изменений показывает общее содержимое. Копия с изменениями получает собственный монтаж, где
+//! эти значения уже стоят. Если они ещё и движутся, у каждого клипа внутри есть **гардероб**: по часам
+//! монтажа, где лежит копия, он отдаёт тот же клип, каким тот выглядит в этот момент.
+use super::{MontagePlan, track::PlaybackClip};
+use crate::{
+    engine::timeline::to_project_time,
+    model::{
+        ids::ClipId,
+        outside::OutsideChoices,
+        project::{ClipContent, Dressing, Project, Stage},
+        time::Time,
+    },
+};
+use media_engine::timeline::Moment;
+use std::{
+    collections::{HashSet, VecDeque},
+    ops::Deref,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+/// Сколько переодеваний помнит гардероб. Смаз спрашивает каждую деталь о нескольких десятках моментов
+/// одного кадра, и без памяти каждая деталь переодевала бы графику заново. Предел бережёт только память.
+const REMEMBERED: usize = 96;
+
+/// Собственное содержимое одной копии.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dressed {
+    /// Каким оно стоит в начале клипа.
+    pub(in crate::engine) montage: MontagePlan,
+    /// `None` — значения стоят на месте.
+    wardrobe: Option<Arc<Wardrobe>>,
+}
+
+/// Откуда у клипа внутри графики значения, которые движутся снаружи.
+#[derive(Debug)]
+pub(super) struct Wardrobe {
+    /// Копия графики, внутри которой лежит клип.
+    holder: PlaybackClip,
+    stage: Stage,
+    worn: Mutex<VecDeque<(Vec<Time>, Arc<[PlaybackClip]>)>>,
+}
+
+/// Одинаковы гардеробы, которые в любой момент отдадут одно и то же. Само содержимое графики сравнивают
+/// отдельно.
+impl PartialEq for Wardrobe {
+    fn eq(&self, other: &Self) -> bool {
+        self.holder.timeline() == other.holder.timeline()
+            && self.holder.wears_same_as(&other.holder)
+    }
+}
+
+/// Что для клипов монтажа значит копия, внутри которой они лежат.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Surroundings {
+    pub(super) wardrobe: Option<Arc<Wardrobe>>,
+    /// Клипы, чьи ручки двигают прямо снаружи.
+    driven: HashSet<ClipId>,
+}
+
+impl Surroundings {
+    /// Двигают ли снаружи ручки самого этого клипа.
+    pub(super) fn drives(&self, clip: ClipId) -> bool {
+        self.driven.contains(&clip)
+    }
+}
+
+impl Dressed {
+    /// `None` — копия показывает графику как есть.
+    pub(super) fn of(
+        project: &Project,
+        holder: &PlaybackClip,
+        around: &Surroundings,
+    ) -> Option<Arc<Self>> {
+        let ClipContent::Compound(compound) = holder.content() else {
+            return None;
+        };
+        let outside = holder.outside()?;
+        let is_driven = around.drives(holder.id());
+        let moves = is_driven || holder.clip.dressing() == Some(Dressing::Moving);
+        if holder.clip.dressing().is_none() && !moves {
+            return None;
+        }
+        let stage = project.stage_of(*compound)?;
+        let content = stage.dressed(&outside.changes_at(Time::ZERO));
+        let wardrobe = moves.then(|| {
+            Arc::new(Wardrobe {
+                holder: holder.clone(),
+                stage,
+                worn: Mutex::default(),
+            })
+        });
+        let inside = Surroundings {
+            driven: if moves {
+                driven_inside(project, holder, outside, is_driven)
+            } else {
+                HashSet::new()
+            },
+            wardrobe: wardrobe.clone(),
+        };
+        let view = content.montage(content.open_sequence())?;
+        Some(Arc::new(Self {
+            montage: MontagePlan::snapshot(&content, &view, &inside),
+            wardrobe,
+        }))
+    }
+}
+
+/// Клипы, ручки которых копия двигает. Если двигают саму копию, под подозрением все её ручки.
+fn driven_inside(
+    project: &Project,
+    holder: &PlaybackClip,
+    outside: &OutsideChoices,
+    is_driven: bool,
+) -> HashSet<ClipId> {
+    let ClipContent::Compound(compound) = holder.content() else {
+        return HashSet::new();
+    };
+    let list = project.compound(*compound).into_iter();
+    let list = list.flat_map(|known| known.outside());
+    let moving =
+        list.filter(|knob| is_driven || outside.keyframes().moving().any(|id| id == knob.id));
+    let sockets = moving.flat_map(|knob| &knob.sockets);
+    sockets.map(|socket| socket.clip).collect()
+}
+
+impl Wardrobe {
+    /// Клипы графики, какими их видно в момент `outer` по часам монтажа, где лежит копия.
+    fn clips_at(&self, outer: Moment<'_>) -> Arc<[PlaybackClip]> {
+        let clocks: Vec<Time> = std::iter::successors(Some(outer), |moment| moment.outside())
+            .map(|moment| to_project_time(moment.at))
+            .collect();
+        // Паника соседа память не портит: в ней только готовые ответы.
+        let mut worn = self.worn.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, ready)) = worn.iter().find(|(known, _)| *known == clocks) {
+            return ready.clone();
+        }
+        let holder = self.holder.worn_at(outer);
+        let local = holder.local_time(to_project_time(outer.at));
+        let changes = holder.outside().map(|outside| outside.changes_at(local));
+        let content = self.stage.dressed(&changes.unwrap_or_default());
+        let clips: Arc<[PlaybackClip]> = PlaybackClip::alone_in(&content).into();
+        if worn.len() == REMEMBERED {
+            worn.pop_front();
+        }
+        worn.push_back((clocks, clips.clone()));
+        clips
+    }
+}
+
+/// Клип, каким его видно в спрошенный момент.
+pub enum Worn<'a> {
+    Own(&'a PlaybackClip),
+    Dressed {
+        clips: Arc<[PlaybackClip]>,
+        place: usize,
+    },
+}
+
+impl Deref for Worn<'_> {
+    type Target = PlaybackClip;
+
+    fn deref(&self) -> &PlaybackClip {
+        match self {
+            Self::Own(clip) => clip,
+            Self::Dressed { clips, place } => &clips[*place],
+        }
+    }
+}
+
+impl PlaybackClip {
+    /// Меняет ли клип то, что стоит снаружи графики, по ходу показа.
+    pub fn changes_from_outside(&self) -> bool {
+        self.wardrobe.is_some()
+    }
+
+    /// Этот же клип в момент `at` вместе со значениями, которые движутся снаружи.
+    pub fn worn_at(&self, at: Moment<'_>) -> Worn<'_> {
+        let dressed = self.wardrobe.as_ref().zip(at.outside());
+        let dressed = dressed.and_then(|(wardrobe, outer)| {
+            let clips = wardrobe.clips_at(outer);
+            let place = clips.iter().position(|clip| clip.id() == self.id())?;
+            Some(Worn::Dressed { clips, place })
+        });
+        dressed.unwrap_or(Worn::Own(self))
+    }
+
+    /// Собственное содержимое этой копии графики. `None` — оно такое же, как у всех.
+    pub fn dressed(&self) -> Option<&MontagePlan> {
+        self.inside.as_deref().map(|inside| &inside.montage)
+    }
+
+    /// Можно ли взять содержимое, собранное для прежнего вида этой же копии.
+    pub(in crate::engine) fn is_dressed_like(&self, other: &Self) -> bool {
+        self.inside.is_some() && self.wears_same_as(other)
+    }
+
+    /// Поставили ли обе копии у себя одно и то же.
+    pub(super) fn wears_same_as(&self, other: &Self) -> bool {
+        let same_inside = match (&self.inside, &other.inside) {
+            (Some(own), Some(others)) => {
+                own.wardrobe == others.wardrobe && own.montage.has_same_playback_as(&others.montage)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        self.outside() == other.outside()
+            && self.clip.is_led_like(&other.clip)
+            && self.wardrobe == other.wardrobe
+            && same_inside
+    }
+
+    pub fn outside(&self) -> Option<&OutsideChoices> {
+        self.clip.outside()
+    }
+}
+
+#[cfg(test)]
+#[path = "wardrobe_tests.rs"]
+mod tests;

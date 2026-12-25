@@ -64,7 +64,7 @@ pub(super) fn masked_effect(
 }
 
 pub(super) fn clip_masks(clip: &PlaybackClip, footage: Option<Footage>) -> Effects<engine::Mask> {
-    if clip.masks().changes_over_time() {
+    if clip.masks().changes_over_time() || clip.changes_from_outside() {
         let clip = clip.clone();
         Effects::Animated(Arc::new(AnimatedMasks { clip, footage }))
     } else {
@@ -84,8 +84,9 @@ struct AnimatedMasks {
 
 impl EffectSource<engine::Mask> for AnimatedMasks {
     fn effects_at(&self, at: media_engine::timeline::Moment<'_>) -> Vec<engine::Mask> {
-        let moment = Moment::new(&self.clip, to_project_time(at.at), self.footage.as_ref());
-        masks_at(self.clip.masks(), &moment)
+        let clip = self.clip.worn_at(at);
+        let moment = Moment::new(&clip, to_project_time(at.at), self.footage.as_ref());
+        masks_at(clip.masks(), &moment)
     }
 }
 

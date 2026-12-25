@@ -15,7 +15,7 @@ pub(super) fn parts_of(
 ) -> Option<Arc<dyn PartsSource>> {
     let montage = montage?;
     let is_painted = clip.repaint().is_some_and(|repaint| !repaint.is_empty());
-    if !is_painted && !clip.motions().draws() {
+    if !is_painted && !clip.motions().draws() && !clip.changes_from_outside() {
         return None;
     }
     // Первой в списке стоит верхняя дорожка, а рисуются детали снизу вверх, как лежат в файле.
@@ -37,11 +37,12 @@ struct Parts {
 
 impl PartsSource for Parts {
     fn parts_at(&self, at: media_engine::timeline::Moment<'_>) -> PartsLook {
+        let clip = self.clip.worn_at(at);
         let at = to_project_time(at.at);
-        let local = self.clip.local_time(at);
-        let changes = self.clip.repaint().map(|repaint| repaint.changes_at(local));
+        let local = clip.local_time(at);
+        let changes = clip.repaint().map(|repaint| repaint.changes_at(local));
         let changes = changes.unwrap_or_default().into_iter();
-        let sketches = self.clip.sketches_at(at, self.order.len());
+        let sketches = clip.sketches_at(at, self.order.len());
         PartsLook {
             repaints: changes
                 .map(|(shade, to)| Repaint { from: shade.0, to })

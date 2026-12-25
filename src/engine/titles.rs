@@ -14,9 +14,10 @@ use media_engine::{
     render::{text_origin, typeset},
     time::MediaTime,
     timeline::{
-        PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount, TextFill, TextFont,
-        TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline,
-        TextPart, TextPlacement, TextPlate, TextPose, TextShadow, TextSpoken, TextUnit, UnitPoses,
+        Moment, PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount, TextFill,
+        TextFont, TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource,
+        TextOutline, TextPart, TextPlacement, TextPlate, TextPose, TextShadow, TextSpoken,
+        TextUnit, UnitPoses,
     },
 };
 use std::sync::Arc;
@@ -27,7 +28,7 @@ pub(crate) fn text_content(text: &str, clip: &PlaybackClip) -> TextContent {
     let presentation = clip.text_presentation().unwrap_or(&plain);
     let source = || Arc::new(TitleSource(clip.clone()));
     TextContent {
-        look: if presentation.changes_over_time() {
+        look: if presentation.changes_over_time() || clip.changes_from_outside() {
             TextLooks::Animated(source())
         } else {
             TextLooks::Constant(engine_look(presentation.style()))
@@ -145,50 +146,44 @@ fn still_content(text: &str, presentation: &TextPresentation, style: &TextStyle)
 #[derive(Debug)]
 struct TitleSource(PlaybackClip);
 
-impl TitleSource {
-    fn style_at(&self, at: MediaTime) -> TextStyle {
-        let local = self.0.local_time(to_project_time(at));
-        let presentation = self.0.text_presentation();
-        presentation.map_or_else(TextStyle::default, |text| text.style_at(local))
-    }
+/// Стиль титра в момент монтажа.
+fn style_at(clip: &PlaybackClip, at: MediaTime) -> TextStyle {
+    let local = clip.local_time(to_project_time(at));
+    let presentation = clip.text_presentation();
+    presentation.map_or_else(TextStyle::default, |text| text.style_at(local))
 }
 
-impl TitleSource {
-    /// Движок растит и вертит титр вокруг середины букв, а человек мог выбрать другую точку. Разницу
-    /// между ними даёт один сдвиг.
-    fn lean_on_pivot(&self, pose: &mut TextPose, at: MediaTime) {
-        let pivot = self.0.style().pivot;
-        if pivot == MaskVector::ZERO || (pose.scale, pose.rotation_degrees) == (1.0, 0.0) {
-            return;
-        }
-        let Some(letters) = self.0.letters_area(to_project_time(at)) else {
-            return;
-        };
-        let arm = pivot.minus(letters.center);
-        let turned = arm.turned(pose.rotation_degrees as f32);
-        let kept = arm.minus(turned.times(pose.scale as f32));
-        pose.offset[0] += f64::from(kept.x);
-        pose.offset[1] += f64::from(kept.y);
+/// Движок растит и вертит титр вокруг середины букв, а человек мог выбрать другую точку. Разницу
+/// между ними даёт один сдвиг.
+fn lean_on_pivot(clip: &PlaybackClip, pose: &mut TextPose, at: MediaTime) {
+    let pivot = clip.style().pivot;
+    if pivot == MaskVector::ZERO || (pose.scale, pose.rotation_degrees) == (1.0, 0.0) {
+        return;
     }
+    let Some(letters) = clip.letters_area(to_project_time(at)) else {
+        return;
+    };
+    let arm = pivot.minus(letters.center);
+    let turned = arm.turned(pose.rotation_degrees as f32);
+    let kept = arm.minus(turned.times(pose.scale as f32));
+    pose.offset[0] += f64::from(kept.x);
+    pose.offset[1] += f64::from(kept.y);
 }
 
 impl TextLookSource for TitleSource {
-    fn look_at(&self, at: media_engine::timeline::Moment<'_>) -> TextLook {
-        engine_look(&self.style_at(at.at))
+    fn look_at(&self, at: Moment<'_>) -> TextLook {
+        engine_look(&style_at(&self.0.worn_at(at), at.at))
     }
 }
 
 impl TextMotionSource for TitleSource {
-    fn poses_at(
-        &self,
-        at: media_engine::timeline::Moment<'_>,
-        count: &TextCount,
-    ) -> Vec<UnitPoses> {
-        let local = self.0.local_time(to_project_time(at.at));
-        let size = f64::from(self.style_at(at.at).format.size);
+    fn poses_at(&self, at: Moment<'_>, count: &TextCount) -> Vec<UnitPoses> {
+        let clip = self.0.worn_at(at);
+        let local = clip.local_time(to_project_time(at.at));
+        let size = f64::from(style_at(&clip, at.at).format.size);
         let count = |unit| count.of(engine_unit(unit));
-        let length = self.0.timeline().duration();
-        let moves = self.0.motions().poses_at(local, length, count);
+        let length = clip.timeline().duration();
+        let moves = clip.motions().poses_at(local, length, count);
         moves
             .into_iter()
             .map(|part| UnitPoses {
@@ -199,7 +194,7 @@ impl TextMotionSource for TitleSource {
                     .map(|pose| {
                         let mut placed = engine_pose(pose, size);
                         if matches!(part.unit, motion::TextUnit::Whole | motion::TextUnit::Part) {
-                            self.lean_on_pivot(&mut placed, at.at);
+                            lean_on_pivot(&clip, &mut placed, at.at);
                         }
                         placed
                     })
@@ -208,17 +203,15 @@ impl TextMotionSource for TitleSource {
             .collect()
     }
 
-    fn most_blur(&self, at: media_engine::timeline::Moment<'_>) -> f64 {
+    fn most_blur(&self, at: Moment<'_>) -> f64 {
+        let clip = self.0.worn_at(at);
         // Размытия нескольких движений складываются: запас нужен под худший случай.
-        let moves = self
-            .0
-            .motions()
-            .active()
-            .filter_map(|one| match one.kind() {
-                MotionKind::Move { movement, .. } => Some(movement.pose.blur),
-                _ => None,
-            });
-        percent(moves.sum()) * f64::from(self.style_at(at.at).format.size)
+        let moves = clip.motions().active();
+        let blurs = moves.filter_map(|one| match one.kind() {
+            MotionKind::Move { movement, .. } => Some(movement.pose.blur),
+            _ => None,
+        });
+        percent(blurs.sum()) * f64::from(style_at(&clip, at.at).format.size)
     }
 }
 

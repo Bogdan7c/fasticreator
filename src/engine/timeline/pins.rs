@@ -24,9 +24,10 @@ pub(super) fn source_of(clip: &PlaybackClip) -> Arc<dyn PinsSource> {
 
 impl PinsSource for ClipPins {
     fn pins_at(&self, at: media_engine::timeline::Moment<'_>) -> Pinned {
-        let local = self.0.local_time(to_project_time(at.at));
+        let clip = self.0.worn_at(at);
+        let local = clip.local_time(to_project_time(at.at));
         let point = |MaskVector { x, y }| [x, y].map(f64::from);
-        let Some(pins) = self.0.pins() else {
+        let Some(pins) = clip.pins() else {
             return Pinned {
                 pins: Vec::new(),
                 falloff: 1.0,
