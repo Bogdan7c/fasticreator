@@ -14,12 +14,14 @@ use crate::model::drawing::DrawingFile;
 use crate::model::ids::{ClipId, CompoundId, TrackId};
 use crate::model::marker::Marker;
 use crate::model::media::{MediaKind, MediaStreams};
+use crate::model::outside::{Face, FaceKnob, OutsideKnob};
 use crate::model::time::{Time, TimeRange};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 mod detach;
 mod drawing;
+mod dress;
 mod fold;
 mod follow;
 mod library;
@@ -28,6 +30,7 @@ mod seats;
 mod stacking;
 mod unfold;
 
+pub use dress::{Dressing, Stage};
 pub use library::CompoundOpError;
 pub use stacking::FoldedPicture;
 pub use unfold::LostOnUnfold;
@@ -58,6 +61,8 @@ pub struct Compound {
     streams: MediaStreams,
     /// Файл, из которого графика пришла.
     file: Option<DrawingFile>,
+    /// Что внутри можно поменять снаружи, по порядку показа.
+    outside: Vec<OutsideKnob>,
 }
 
 impl Compound {
@@ -73,7 +78,22 @@ impl Compound {
             length,
             streams,
             file: None,
+            outside: Vec::new(),
         }
+    }
+
+    pub(super) fn with_outside(mut self, outside: Vec<OutsideKnob>) -> Self {
+        self.outside = outside;
+        self
+    }
+
+    /// Ручки, вынесенные наружу, вместе со спрятанными.
+    pub fn outside(&self) -> &[OutsideKnob] {
+        &self.outside
+    }
+
+    pub(in crate::model::project) fn set_outside(&mut self, outside: Vec<OutsideKnob>) {
+        self.outside = outside;
     }
 
     pub(super) fn with_file(mut self, file: Option<DrawingFile>) -> Self {
@@ -179,6 +199,30 @@ pub(super) struct Compounds {
     /// Все монтажи, кроме открытого. Снимки истории делят их между собой.
     shelf: BTreeMap<SequenceId, Arc<Montage>>,
     open: SequenceId,
+    /// Ручки каждой графики, какими их видно снаружи. Не часть документа: находятся после каждой правки.
+    faces: BTreeMap<CompoundId, Face>,
+}
+
+impl Compounds {
+    pub(super) fn find_mut(&mut self, id: CompoundId) -> Option<&mut Compound> {
+        self.list.iter_mut().find(|compound| compound.id == id)
+    }
+
+    pub(super) fn face(&self, id: CompoundId) -> &[FaceKnob] {
+        self.faces.get(&id).map_or(&[], |face| face)
+    }
+
+    /// Запоминает ручки графики. Те же самые остаются под прежним адресом: копиям незачем меняться.
+    pub(super) fn remember_face(&mut self, id: CompoundId, face: Vec<FaceKnob>) -> Face {
+        match self.faces.get(&id) {
+            Some(known) if **known == *face => Arc::clone(known),
+            _ => {
+                let face = Face::from(face);
+                self.faces.insert(id, Arc::clone(&face));
+                face
+            }
+        }
+    }
 }
 
 impl Project {

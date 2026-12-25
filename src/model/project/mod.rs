@@ -34,6 +34,7 @@ use crate::model::ids::{
     ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
 };
 use crate::model::matte::Matte;
+use crate::model::outside::OutsideChoices;
 use crate::model::pins::Pins;
 use crate::model::repaint::Repaint;
 // Импортируем маркер линейки: это содержимое проекта, а не состояние интерфейса.
@@ -94,6 +95,7 @@ mod ripple_start;
 // Разрез нескольких клипов в одной точке.
 mod belongs;
 mod lay;
+mod outside;
 mod paints;
 mod path_edit;
 mod picture_spot;
@@ -130,7 +132,8 @@ pub use adjustment::stream_of;
 pub use animate::MotionEdit;
 pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::{
-    Compound, CompoundOpError, FoldedPicture, LostOnUnfold, MontageView, SequenceId,
+    Compound, CompoundOpError, Dressing, FoldedPicture, LostOnUnfold, MontageView, SequenceId,
+    Stage,
 };
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind};
@@ -140,6 +143,7 @@ pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 pub use motion::{ClipMotion, SpeedStretch};
 pub use operations::GapPolicy;
+pub use outside::{OutsideEdit, OutsideListEdit};
 pub use paints::Swatch;
 pub use path_edit::{PathEdit, PlaceAxes};
 pub use picture_spot::PictureSpot;
@@ -634,6 +638,8 @@ pub struct Clip {
     pins: Pins,
     /// Новые цвета графики. Пусто у всех, кроме составных клипов.
     repaint: Repaint,
+    /// Что эта копия графики поменяла у себя. Пусто у всех, кроме составных клипов.
+    outside: OutsideChoices,
     /// Как убирать тряску камеры. `None` — картинка остаётся как снята.
     steadiness: Option<Steadiness>,
     // Связь с другими экземплярами того же материала.
@@ -689,6 +695,7 @@ impl Clip {
             matte: None,
             pins: Pins::default(),
             repaint: Repaint::default(),
+            outside: OutsideChoices::default(),
             steadiness: None,
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,
@@ -884,6 +891,8 @@ pub enum ClipOpError {
     TrimPointOutsideClip,
     /// Составного клипа с таким номером в проекте нет.
     CompoundNotFound,
+    /// Такой ручки графика наружу не показывает, или вынести её нельзя.
+    OutsideKnobNotFound,
     /// Составной клип оказался бы внутри самого себя.
     CompoundIntoItself,
     /// Действие относится к составному клипу, а выбран другой.

@@ -144,6 +144,10 @@ impl Project {
         let mut inner = self
             .opened_at(sequence)
             .map_err(|_| ClipOpError::CompoundNotFound)?;
+        // Детали остаются такими, какими их показывала эта копия.
+        if let (SequenceId::Compound(compound), Some(outside)) = (sequence, outer.outside()) {
+            inner.dress(compound, &outside.changes_at(Time::ZERO));
+        }
         // Замок бережёт содержимое составного клипа, а здесь режется его копия.
         inner
             .tracks
@@ -288,9 +292,14 @@ fn own_settings(clip: &Clip) -> impl Iterator<Item = LostOnUnfold> {
         (!clip.effects.instances().is_empty(), LostOnUnfold::Effects),
         (!clip.masks.masks().is_empty(), LostOnUnfold::Masks),
         (!clip.pins.is_empty(), LostOnUnfold::Pins),
-        (clip.style != plain, LostOnUnfold::Look),
         (
-            clip.keyframes != Default::default() || !clip.motions.is_empty(),
+            clip.style != plain || !clip.repaint.is_empty(),
+            LostOnUnfold::Look,
+        ),
+        (
+            clip.keyframes != Default::default()
+                || !clip.motions.is_empty()
+                || clip.outside.moves(),
             LostOnUnfold::Animation,
         ),
         (clip.fades != Default::default(), LostOnUnfold::Fades),

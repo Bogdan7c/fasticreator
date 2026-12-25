@@ -168,6 +168,10 @@ pub enum DocumentChange {
     ClipShapeChanged {
         clip: ClipId,
     },
+    /// Изменился список ручек, которые графика показывает снаружи.
+    OutsideListChanged {
+        compound: CompoundId,
+    },
     // Изменился ordered stack effects/filters одного клипа.
     ClipEffectsChanged {
         clip: ClipId,

@@ -1,6 +1,6 @@
 //! Новые номера для копии монтажа: в документе ни один номер не встречается дважды.
 
-use super::Montage;
+use super::{Clip, Montage};
 use crate::model::creative::Transition;
 use crate::model::ids::{ClipId, IdAllocator, LinkGroupId};
 use crate::model::marker::Marker;
@@ -18,8 +18,13 @@ impl CopiedLinks {
 }
 
 impl Montage {
-    /// Выдаёт новые номера всему содержимому.
-    pub(super) fn renumber(&mut self, ids: &mut IdAllocator, links: &mut CopiedLinks) {
+    /// Выдаёт новые номера всему содержимому. Возвращает пары «клип, каким он был, и он же под новым
+    /// номером».
+    pub(super) fn renumber(
+        &mut self,
+        ids: &mut IdAllocator,
+        links: &mut CopiedLinks,
+    ) -> Vec<(Clip, Clip)> {
         let mut clips: HashMap<ClipId, ClipId> = HashMap::new();
         let mut copies = Vec::new();
         for track in &mut self.tracks {
@@ -64,5 +69,6 @@ impl Montage {
                 copy
             })
             .collect();
+        copies
     }
 }

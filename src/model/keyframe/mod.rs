@@ -228,6 +228,8 @@ pub enum KeyframeParameter {
     Paint(Id),
     /// Ручка булавок: у каждой булавки свои, имя складывается из её номера.
     Pin(Id),
+    /// Ручка графики, вынесенная наружу: у каждой копии она стоит по-своему.
+    Outside(Id),
 }
 
 impl KeyframeParameter {
@@ -252,7 +254,7 @@ impl KeyframeParameter {
         self.can_repeat()
     }
 
-    /// Описание ручки клипа, маски или титра. Ручки эффекта и фигуры описывают они сами.
+    /// Описание ручки клипа, маски или титра. Ручки эффекта, фигуры и графики описывают они сами.
     pub fn knob(self) -> Option<&'static Knob> {
         match self {
             Self::Style(parameter) => Some(parameter.described().knob()),
@@ -261,7 +263,7 @@ impl KeyframeParameter {
             Self::Position => Some(&knobs::POSITION),
             Self::Paint(key) => Repaint::knob(key),
             Self::Pin(key) => PinKnob::from_id(key).map(PinKnob::knob),
-            Self::Effect { .. } | Self::Shape(_) => None,
+            Self::Effect { .. } | Self::Shape(_) | Self::Outside(_) => None,
         }
     }
 }

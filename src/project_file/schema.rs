@@ -12,6 +12,7 @@ use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::leads::LeadFile;
 use super::masks::MaskFile;
 use super::motions::MotionFile;
+use super::outside::{OutsideChoicesFile, OutsideKnobFile};
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use super::steadiness::SteadinessFile;
 use super::text::{TextDesignFile, TextPartFile, WordTimeFile};
@@ -26,7 +27,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 34;
+pub const FORMAT_VERSION: u32 = 35;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -408,6 +409,9 @@ pub struct ClipFile {
     /// Новые цвета графики.
     #[serde(default, skip_serializing_if = "RepaintFile::is_empty")]
     pub repaint: RepaintFile,
+    /// Что копия графики поменяла у себя.
+    #[serde(default, skip_serializing_if = "OutsideChoicesFile::is_empty")]
+    pub outside: OutsideChoicesFile,
     /// Как убирать тряску камеры.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steadiness: Option<SteadinessFile>,
@@ -798,6 +802,9 @@ pub struct CompoundFile {
     /// Файл, из которого графика пришла.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<DrawingFileFile>,
+    /// Ручки, вынесенные наружу, по порядку показа.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<OutsideKnobFile>,
     pub tracks: Vec<TrackFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<MarkerFile>,

@@ -462,6 +462,7 @@ impl Project {
         // порядок начал и одновременно сбрасывает индекс изменённой дорожки.
         self.tracks[track_index].insert_clip(right);
         self.share_leading(clip_id, right_id);
+        self.share_outside(clip_id, right_id);
         self.share_children(clip_id, right_id);
         self.share_mattes(clip_id, right_id);
         // Переход стоял на правом краю, а этот край теперь у новой части.

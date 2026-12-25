@@ -67,6 +67,15 @@ impl Knob {
         self
     }
 
+    /// Та же ручка отдельно от соседей: без вкладки, раздела и условий показа, которых рядом с ней нет.
+    #[must_use]
+    pub fn on_its_own(mut self) -> Self {
+        self.page = None;
+        self.group = None;
+        self.shown_when.clear();
+        self
+    }
+
     pub const fn kind(&self) -> &KnobKind {
         &self.kind
     }

@@ -14,6 +14,7 @@ use super::knobs::knob_values_of;
 use super::luts::luts_of;
 use super::masks::masks_of;
 use super::motions::motions_of;
+use super::outside::choices_of;
 use super::schema::ClipMotionFile;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile, MotionBlurFile};
 use super::speed::speed_curve_of;
@@ -527,6 +528,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
             knob_values_of(&file.repaint.values)?,
             knob_animation_of(&file.repaint.animation)?,
         ),
+        outside: choices_of(&file.outside)?,
         steadiness: file.steadiness.as_ref().map(steadiness_of),
         link: file.link.map(LinkGroupId::from_value),
     })

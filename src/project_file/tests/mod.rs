@@ -18,6 +18,7 @@ mod leads;
 mod luts;
 mod mix;
 mod motions;
+mod outside;
 mod shapes;
 mod source_color;
 mod speech;

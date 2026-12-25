@@ -28,7 +28,7 @@ use crate::model::project::{HandCare, KnobTake};
 use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
 use crate::model::ids::{
-    ClipId, EffectId, FolderId, MarkerId, MaskId, MediaId, TrackId, TransitionId,
+    ClipId, CompoundId, EffectId, FolderId, MarkerId, MaskId, MediaId, TrackId, TransitionId,
 };
 // Импортируем описание источника и политику его удаления: импорт и чистка библиотеки.
 use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
@@ -37,8 +37,8 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 use crate::model::project::{
     Caption, CaptionDress, CaptionEdit, ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec,
     CutPlace, FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, MotionEdit,
-    PathEdit, PlaceAxes, SourceEdit, TakePlace, TrackEffectChange, TrackState, TrackingEdit,
-    VolumeLine,
+    OutsideEdit, OutsideListEdit, PathEdit, PlaceAxes, SourceEdit, TakePlace, TrackEffectChange,
+    TrackState, TrackingEdit, VolumeLine,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::ProjectSettings;
@@ -388,6 +388,16 @@ pub enum EditorCommand {
     RepaintClip {
         clip: ClipId,
         colors: KnobValues,
+    },
+    /// Меняет список ручек, которые графика показывает снаружи.
+    EditOutsideList {
+        compound: CompoundId,
+        edit: OutsideListEdit,
+    },
+    /// Меняет вынесенные ручки у одной копии графики.
+    EditOutside {
+        clip: ClipId,
+        edit: OutsideEdit,
     },
     /// Возвращает графике цвета, с которыми её сделали, и снимает с них ключи.
     ResetPaint {

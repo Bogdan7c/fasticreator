@@ -57,6 +57,7 @@ pub enum KnobFile {
     Shape { knob: String },
     Paint { knob: String },
     Pin { knob: String },
+    Outside { knob: String },
 }
 
 named_in_file!(LeadWayFile, LeadWay: Instead, OnTop);
@@ -120,7 +121,7 @@ pub(super) fn lead_of(file: &LeadFile) -> Result<Lead, LoadError> {
     Ok(lead)
 }
 
-fn address_file(address: &KnobAddress) -> KnobAddressFile {
+pub(super) fn address_file(address: &KnobAddress) -> KnobAddressFile {
     KnobAddressFile {
         clip: address.clip.value(),
         knob: match address.knob {
@@ -148,11 +149,14 @@ fn address_file(address: &KnobAddress) -> KnobAddressFile {
             KeyframeParameter::Pin(key) => KnobFile::Pin {
                 knob: key.as_str().to_owned(),
             },
+            KeyframeParameter::Outside(key) => KnobFile::Outside {
+                knob: key.as_str().to_owned(),
+            },
         },
     }
 }
 
-fn address_of(file: &KnobAddressFile) -> Option<KnobAddress> {
+pub(super) fn address_of(file: &KnobAddressFile) -> Option<KnobAddress> {
     let knob = match &file.knob {
         KnobFile::Position => KeyframeParameter::Position,
         KnobFile::Style { knob } => {
@@ -171,6 +175,7 @@ fn address_of(file: &KnobAddressFile) -> Option<KnobAddress> {
         KnobFile::Shape { knob } => KeyframeParameter::Shape(knob_id_of(knob).ok()?),
         KnobFile::Paint { knob } => KeyframeParameter::Paint(knob_id_of(knob).ok()?),
         KnobFile::Pin { knob } => KeyframeParameter::Pin(knob_id_of(knob).ok()?),
+        KnobFile::Outside { knob } => KeyframeParameter::Outside(knob_id_of(knob).ok()?),
     };
     Some(KnobAddress {
         clip: ClipId::from_value(file.clip),

@@ -96,6 +96,10 @@ macro_rules! with_knobs {
             KeyframeParameter::Pin($key) => {
                 $clip.pins().map(|it| it.keyframes()).map(|$knobs| $action)
             }
+            KeyframeParameter::Outside($key) => $clip
+                .outside()
+                .map(|it| it.keyframes())
+                .map(|$knobs| $action),
             KeyframeParameter::Position => None,
         }
     };
@@ -155,8 +159,11 @@ impl Clip {
         let paint = paint.map(|(key, lead)| (KeyframeParameter::Paint(key), lead));
         let pins = self.pins.keyframes().leads();
         let pins = pins.map(|(key, lead)| (KeyframeParameter::Pin(key), lead));
+        let outside = self.outside.keyframes().leads();
+        let outside = outside.map(|(key, lead)| (KeyframeParameter::Outside(key), lead));
         let all = place.chain(style).chain(effects).chain(masks);
-        all.chain(text).chain(shape).chain(paint).chain(pins)
+        let all = all.chain(text).chain(shape).chain(paint).chain(pins);
+        all.chain(outside)
     }
 
     pub(super) fn lead_mut(&mut self, parameter: KeyframeParameter) -> Option<&mut Lead> {
@@ -177,10 +184,11 @@ impl Clip {
             KeyframeParameter::Shape(key) => self.shape_mut()?.keyframes_mut().lead_mut(key),
             KeyframeParameter::Paint(key) => self.repaint_mut()?.keyframes_mut().lead_mut(key),
             KeyframeParameter::Pin(key) => self.pins_mut()?.keyframes_mut().lead_mut(key),
+            KeyframeParameter::Outside(key) => self.outside_mut()?.keyframes_mut().lead_mut(key),
         }
     }
 
-    fn set_lead(
+    pub(super) fn set_lead(
         &mut self,
         parameter: KeyframeParameter,
         lead: Option<Lead>,
@@ -215,6 +223,10 @@ impl Clip {
                 let pins = self.pins_mut();
                 put(pins.map(|it| it.keyframes_mut()), key, lead)
             }
+            KeyframeParameter::Outside(key) => {
+                let outside = self.outside_mut();
+                put(outside.map(|it| it.keyframes_mut()), key, lead)
+            }
         }
     }
 
@@ -226,7 +238,8 @@ impl Clip {
                 .next()
                 .is_some_and(|(known, another)| known == parameter && lead.leads_like(another))
         });
-        same && others.next().is_none()
+        // Ручка графики, которой копия не касалась, стоит так, как стоит внутри.
+        same && others.next().is_none() && self.outside.face() == other.outside.face()
     }
 
     /// Описание ручки: своё у клипа, маски и титра или у эффекта.
@@ -234,6 +247,7 @@ impl Clip {
         match parameter {
             KeyframeParameter::Effect { effect, key } => self.effects.instance(effect)?.knob(key),
             KeyframeParameter::Shape(key) => self.shape()?.knob(key),
+            KeyframeParameter::Outside(key) => self.outside()?.knob(key),
             _ => parameter.knob(),
         }
     }
@@ -248,7 +262,7 @@ impl Clip {
 
     /// Показывает ли клип эту ручку человеку. Вид хранит каждый клип, но у звука нет размера, у
     /// титра — обрезки, а у слоя эффектов — ничего, кроме силы.
-    fn has_knob(&self, parameter: KeyframeParameter) -> bool {
+    pub(super) fn has_knob(&self, parameter: KeyframeParameter) -> bool {
         use StyleParameter as Style;
         // Место — одна ручка или две, но не всё сразу.
         let is_apart = self.style.separate_axes;
@@ -276,7 +290,8 @@ impl Clip {
             | KeyframeParameter::Text(_)
             | KeyframeParameter::Shape(_)
             | KeyframeParameter::Paint(_)
-            | KeyframeParameter::Pin(_) => self.parameter_at(parameter, self.start()).is_some(),
+            | KeyframeParameter::Pin(_)
+            | KeyframeParameter::Outside(_) => self.parameter_at(parameter, self.start()).is_some(),
         }
     }
 
@@ -319,7 +334,7 @@ impl Clip {
 
     /// Та же ручка у другой половины разрезанного клипа: эффекты и маски там под новыми номерами,
     /// но в том же порядке.
-    fn same_knob_in(
+    pub(super) fn same_knob_in(
         &self,
         other: &Self,
         parameter: KeyframeParameter,
@@ -553,17 +568,22 @@ impl Project {
     pub(super) fn tie_leads(&mut self) {
         let sequences: Vec<SequenceId> = self.sequences().map(|(sequence, _)| sequence).collect();
         for sequence in sequences {
-            let readers = self.led_knobs(sequence);
-            if readers.is_empty() {
-                continue;
-            }
-            let readers: Vec<Reader> = readers
-                .into_iter()
-                .filter(|reader| self.keep_living_pieces(*reader))
-                .collect();
-            for reader in self.leaders_first(sequence, readers) {
-                self.tie_lead(reader);
-            }
+            self.tie_leads_in(sequence);
+        }
+    }
+
+    /// То же для одного монтажа.
+    pub(super) fn tie_leads_in(&mut self, sequence: SequenceId) {
+        let readers = self.led_knobs(sequence);
+        if readers.is_empty() {
+            return;
+        }
+        let readers: Vec<Reader> = readers
+            .into_iter()
+            .filter(|reader| self.keep_living_pieces(*reader))
+            .collect();
+        for reader in self.leaders_first(sequence, readers) {
+            self.tie_lead(reader);
         }
     }
 

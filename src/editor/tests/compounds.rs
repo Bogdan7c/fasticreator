@@ -2,7 +2,10 @@
 use super::*;
 use crate::editor::{CompoundEdit, EnterError};
 use crate::model::ids::CompoundId;
-use crate::model::project::{CompoundOpError, LinkPolicy, Material, SequenceId};
+use crate::model::outside::OutsideValue;
+use crate::model::project::{
+    CompoundOpError, LinkPolicy, Material, OutsideEdit, OutsideListEdit, SequenceId,
+};
 
 const LINKS: LinkPolicy = LinkPolicy::PreserveLinks;
 
@@ -144,4 +147,40 @@ fn a_refused_compound_command_changes_nothing() {
     // В истории по-прежнему одна запись — само сворачивание.
     test.controller.undo().unwrap();
     assert_eq!(*test.controller.document(), original);
+}
+
+/// Текст копии набирают снаружи: буквы складываются в одну отмену, а отмена спрятанной ручки
+/// возвращает её вместе со значениями.
+#[test]
+fn words_typed_outside_are_one_undo() {
+    let mut test = test_document();
+    let controller = &mut test.controller;
+    let title = controller.document().tracks();
+    let title = title.iter().find(|track| track.id() == test.text_track);
+    let title = title.unwrap().clips()[0].id();
+    let (inside, copy) = fold(controller, vec![title]);
+    let SequenceId::Compound(compound) = inside else {
+        panic!("ожидали составной клип")
+    };
+    let id = controller.document().face_of(compound)[0].id;
+    let words = |controller: &EditorController| {
+        let clip = controller.document().clip(copy).unwrap();
+        clip.outside().unwrap().words_of(id).unwrap().to_owned()
+    };
+    let before = words(controller);
+    for typed in ["A", "An", "Anna"] {
+        let edit = OutsideEdit::Put(vec![(id, OutsideValue::Words(typed.to_owned()))]);
+        apply_ok(controller, EditorCommand::EditOutside { clip: copy, edit });
+    }
+    controller.finish_typing();
+    let edit = OutsideListEdit::Hide(id);
+    apply_ok(
+        controller,
+        EditorCommand::EditOutsideList { compound, edit },
+    );
+    assert!(controller.document().face_of(compound).is_empty());
+    controller.undo().unwrap();
+    assert_eq!(words(controller), "Anna");
+    controller.undo().unwrap();
+    assert_eq!(words(controller), before);
 }

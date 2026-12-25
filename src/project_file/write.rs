@@ -44,6 +44,7 @@ use super::leads::lead_file;
 use super::luts::lut_files;
 use super::masks::masks_file;
 use super::motions::motions_file;
+use super::outside::choices_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FrameRateFile,
@@ -364,6 +365,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
                 values: knob_values_file(repaint.values()),
                 animation: knob_animation_file(repaint.keyframes()),
             }),
+        outside: clip.outside().map(choices_file).unwrap_or_default(),
         steadiness: clip.steadiness().map(steadiness_file),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
@@ -605,6 +607,7 @@ mod tests {
                         matte: None,
                         pins: Default::default(),
                         repaint: Default::default(),
+                        outside: Default::default(),
                         // Клип ни с чем не связан.
                         link: None,
                     }],

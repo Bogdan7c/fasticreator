@@ -105,6 +105,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         // Граница обрезки стоит вне клипа.
         ClipOpError::TrimPointOutsideClip => "Trim inside the clip, not outside it.",
         ClipOpError::CompoundNotFound => "This compound clip no longer exists.",
+        ClipOpError::OutsideKnobNotFound => "This setting can't be shown outside the graphic.",
         ClipOpError::CompoundIntoItself => "A compound clip cannot go inside itself.",
         ClipOpError::CompoundExpected => "Select a compound clip first.",
         ClipOpError::CompoundRetimed => {

@@ -46,11 +46,19 @@ impl Project {
             .montage(SequenceId::Compound(original))
             .ok_or(ClipOpError::CompoundNotFound)?
             .to_montage();
-        montage.renumber(&mut self.ids, &mut CopiedLinks::default());
+        let copies = montage.renumber(&mut self.ids, &mut CopiedLinks::default());
         let source = self
             .compound(original)
             .ok_or(ClipOpError::CompoundNotFound)?;
         let (length, streams, file) = (source.length, source.streams, source.file.clone());
+        // Имена ручек прежние: значения, которые выбрал клип, остаются при нём.
+        let mut outside = source.outside.clone();
+        outside.retain_mut(|knob| {
+            knob.move_to_copy(&|socket| {
+                let mut copies = copies.iter();
+                copies.find_map(|(own, copy)| own.same_place_in(copy, socket))
+            })
+        });
         let name = self.name_for_copy(&source.name.clone());
         let copy = self.add_compound(name.clone(), montage);
         // Опустевший составной клип помнит прежнюю длину, и копия обязана помнить её же.
@@ -63,6 +71,7 @@ impl Project {
             copy.length = length;
             copy.streams = streams;
             copy.file = file;
+            copy.outside = outside;
         }
         for half in halves {
             let clip = self.editable_clip_mut(half)?;

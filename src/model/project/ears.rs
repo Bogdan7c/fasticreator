@@ -238,8 +238,11 @@ impl Project {
     /// их ведут. Вызывается после любой правки.
     pub fn tie_together(&mut self) {
         self.drop_lost_parents_everywhere();
+        self.tie_outside();
         self.tie_ears();
         self.tie_leads();
+        // Ручку внутри могла вести другая: снаружи показывают то, что она отдала.
+        self.tie_outside();
     }
 
     /// Отдаёт каждому движению под звук его звук: клип с музыкой могли сдвинуть, порезать или

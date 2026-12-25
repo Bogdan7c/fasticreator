@@ -9,9 +9,11 @@ use crate::model::{
     keyframe::{
         Bend, ClipKeyframes, Easing, KeyframeError, KeyframeParameter, KeyframeTrack,
         KnobKeyframes, RepeatWay, Retime, StyleParameter, TimeShift, TrackEdit, TrackRef,
+        changes_smoothly,
     },
     knobs,
     mask::{MaskOwner, MaskVector},
+    outside::OutsideValue,
     pins::PinKnob,
     repaint::Shade,
     shape::Shape,
@@ -66,6 +68,9 @@ impl Clip {
                 self.repaint()?.keyframes().track(key).map(TrackRef::Knob)
             }
             KeyframeParameter::Pin(key) => self.pins()?.keyframes().track(key).map(TrackRef::Knob),
+            KeyframeParameter::Outside(key) => {
+                self.outside()?.keyframes().track(key).map(TrackRef::Knob)
+            }
         }
     }
 
@@ -86,6 +91,9 @@ impl Clip {
             || self
                 .repaint()
                 .is_some_and(|repaint| repaint.keyframes().is_animated())
+            || self
+                .outside()
+                .is_some_and(|outside| outside.keyframes().is_animated())
     }
 
     /// Анимированные ручки, которые сейчас на что-то влияют, в порядке показа.
@@ -122,7 +130,13 @@ impl Clip {
             .map(|(key, _)| KeyframeParameter::Paint(key));
         let pins = self.pins.keyframes().iter();
         let pins = pins.map(|(key, _)| KeyframeParameter::Pin(key));
+        let outside = self.outside().into_iter().flat_map(|outside| {
+            let keys = outside.keyframes().iter().map(|(key, _)| key);
+            keys.filter(|key| outside.knob(*key).is_some())
+                .map(KeyframeParameter::Outside)
+        });
         path.chain(style)
+            .chain(outside)
             .chain(text)
             .chain(shape)
             .chain(paint)
@@ -170,6 +184,9 @@ impl Clip {
             KeyframeParameter::Pin(key) => {
                 return self.pins()?.value_at(key, self.local_time(at));
             }
+            KeyframeParameter::Outside(key) => {
+                return self.outside()?.value_at(key, self.local_time(at));
+            }
         };
         Some(KnobValue::Number(number))
     }
@@ -184,6 +201,10 @@ impl Clip {
             KeyframeParameter::Shape(key) => self
                 .shape()
                 .is_some_and(|shape| shape.changes_smoothly(key)),
+            KeyframeParameter::Outside(key) => self
+                .outside()
+                .and_then(|outside| outside.knob(key))
+                .is_some_and(changes_smoothly),
             KeyframeParameter::Position
             | KeyframeParameter::Style(_)
             | KeyframeParameter::Mask { .. }
@@ -217,6 +238,7 @@ impl Clip {
             // Роль цвета знает только содержимое, поэтому ключи подписаны самим цветом.
             KeyframeParameter::Paint(key) => Some(Shade::from_id(key)?.label()),
             KeyframeParameter::Pin(key) => Some(PinKnob::from_id(key)?.label()),
+            KeyframeParameter::Outside(key) => Some(self.outside()?.find(key)?.name.clone()),
         }
     }
 
@@ -230,7 +252,8 @@ impl Clip {
             KeyframeParameter::Effect { .. }
             | KeyframeParameter::Shape(_)
             | KeyframeParameter::Paint(_)
-            | KeyframeParameter::Pin(_) => {
+            | KeyframeParameter::Pin(_)
+            | KeyframeParameter::Outside(_) => {
                 return match self.knob_of(parameter).map(Knob::kind) {
                     Some(KnobKind::Number(number)) => number.unit().suffix(),
                     _ => "",
@@ -301,6 +324,7 @@ impl Clip {
             repaint.freeze_at(local);
         }
         self.pins.freeze_at(local);
+        self.outside.freeze_at(local);
     }
 
     /// Слова титра остаются на своём звуке, когда начало клипа уходит от него.
@@ -316,9 +340,10 @@ impl Clip {
         }
     }
 
-    /// Ключи булавок и того, что клип рисует сам: фигуры или новых цветов графики.
+    /// Ключи булавок, вынесенных ручек и того, что клип рисует сам: фигуры или новых цветов графики.
     fn change_knob_animation(&mut self, change: impl Fn(&mut KnobKeyframes)) {
         change(self.pins.keyframes_mut());
+        change(self.outside.keyframes_mut());
         if let Some(shape) = self.shape_mut() {
             change(shape.keyframes_mut());
         } else if let Some(repaint) = self.repaint_mut() {
@@ -341,6 +366,7 @@ impl Clip {
             repaint.keyframes().validate_duration(duration)?;
         }
         self.pins.keyframes().validate_duration(duration)?;
+        self.outside.keyframes().validate_duration(duration)?;
         let mut effects = self.effects.instances().iter();
         effects.try_for_each(|effect| {
             effect.keyframes().validate_duration(duration)?;
@@ -371,6 +397,9 @@ impl Clip {
         if let KeyframeParameter::Pin(key) = parameter {
             return self.keyed_pins()?.upsert_key(key, at, value);
         }
+        if let KeyframeParameter::Outside(key) = parameter {
+            return self.keyed_outside()?.upsert_key(key, at, value);
+        }
         if parameter == KeyframeParameter::Position {
             let place = place_of(value).ok_or(KeyframeError::NotFiniteValue)?;
             return self.set_path_point(at, place, Bend::default());
@@ -382,7 +411,8 @@ impl Clip {
             | KeyframeParameter::Effect { .. }
             | KeyframeParameter::Shape(_)
             | KeyframeParameter::Paint(_)
-            | KeyframeParameter::Pin(_) => Err(KeyframeError::ParameterNotAnimated),
+            | KeyframeParameter::Pin(_)
+            | KeyframeParameter::Outside(_) => Err(KeyframeError::ParameterNotAnimated),
             KeyframeParameter::Style(parameter) => {
                 if StyleParameter::PLACE.contains(&parameter) {
                     // Ключ на одной оси и значит, что оси живут порознь. Путь при этом
@@ -406,7 +436,7 @@ impl Clip {
         }
     }
 
-    fn change_track(
+    pub(super) fn change_track(
         &mut self,
         parameter: KeyframeParameter,
         edit: TrackEdit,
@@ -430,6 +460,7 @@ impl Clip {
             KeyframeParameter::Shape(key) => self.keyed_shape()?.change_track(key, edit),
             KeyframeParameter::Paint(key) => self.keyed_repaint()?.change_track(key, edit),
             KeyframeParameter::Pin(key) => self.keyed_pins()?.change_track(key, edit),
+            KeyframeParameter::Outside(key) => self.keyed_outside()?.change_track(key, edit),
         }
     }
 
@@ -461,6 +492,10 @@ impl Clip {
             self.pins.set_constant(key, value);
             return;
         }
+        if let KeyframeParameter::Outside(key) = parameter {
+            self.outside.put(key, OutsideValue::Knob(value.clone()));
+            return;
+        }
         if parameter == KeyframeParameter::Position {
             if let Some(place) = place_of(value) {
                 (self.style.pos_x, self.style.pos_y) = (place.x, place.y);
@@ -476,7 +511,8 @@ impl Clip {
             | KeyframeParameter::Effect { .. }
             | KeyframeParameter::Shape(_)
             | KeyframeParameter::Paint(_)
-            | KeyframeParameter::Pin(_) => {}
+            | KeyframeParameter::Pin(_)
+            | KeyframeParameter::Outside(_) => {}
             KeyframeParameter::Style(parameter) => parameter.write(&mut self.style, value),
             KeyframeParameter::Mask { mask, parameter } => {
                 if let Some(mask) = self.mask_mut(mask) {
@@ -552,7 +588,8 @@ impl Project {
             | KeyframeParameter::Text(_)
             | KeyframeParameter::Shape(_)
             | KeyframeParameter::Paint(_)
-            | KeyframeParameter::Pin(_) => None,
+            | KeyframeParameter::Pin(_)
+            | KeyframeParameter::Outside(_) => None,
         };
         match effect {
             Some(effect) => {

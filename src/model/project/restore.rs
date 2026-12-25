@@ -13,6 +13,7 @@ use crate::model::mask::MaskStack;
 use crate::model::matte::Matte;
 use crate::model::motion::ClipMotions;
 use crate::model::motion_blur::ClipBlur;
+use crate::model::outside::{OutsideChoices, OutsideKnob};
 use crate::model::pins::Pins;
 use crate::model::repaint::Repaint;
 use crate::model::sound_care::VoiceCare;
@@ -124,6 +125,7 @@ pub struct ClipRestore {
     pub matte: Option<Matte>,
     pub pins: Pins,
     pub repaint: Repaint,
+    pub outside: OutsideChoices,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
 }
@@ -193,6 +195,7 @@ pub struct CompoundRestore {
     pub length: Time,
     pub streams: MediaStreams,
     pub file: Option<DrawingFile>,
+    pub outside: Vec<OutsideKnob>,
     pub montage: MontageRestore,
 }
 
@@ -319,7 +322,8 @@ impl Project {
                 compound.length,
                 compound.streams,
             );
-            project.restore_compound(restored.with_file(compound.file));
+            let restored = restored.with_file(compound.file);
+            project.restore_compound(restored.with_outside(compound.outside));
         }
         for (sequence, montage) in montages {
             project
@@ -480,6 +484,7 @@ impl Project {
                     matte: clip.matte,
                     pins: clip.pins,
                     repaint: clip.repaint,
+                    outside: clip.outside,
                     steadiness: clip.steadiness,
                     // Метка связи с другими экземплярами того же материала.
                     link,
@@ -709,6 +714,7 @@ mod tests {
             matte: None,
             pins: Pins::default(),
             repaint: Repaint::default(),
+            outside: OutsideChoices::default(),
             // Клип описания ни с чем не связан.
             link: None,
         }

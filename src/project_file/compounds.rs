@@ -3,6 +3,7 @@
 use super::drawings::{source_file, source_of};
 use super::effects::Shelf;
 use super::error::LoadError;
+use super::outside;
 use super::read::{montage_of, streams_file_of};
 use super::schema::{CompoundFile, MarkerFile, MediaStreamsFile, TrackFile, TransitionFile};
 use super::write::{marker_file, track_file, transition_file};
@@ -46,6 +47,7 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
                     audio: compound.streams().audio,
                 },
                 drawing: compound.file().map(source_file),
+                outside: compound.outside().iter().map(outside::knob_file).collect(),
                 tracks,
                 markers,
                 transitions,
@@ -64,6 +66,11 @@ pub(super) fn compound_of(
         length: Time::from_ticks(file.length_ticks),
         streams: streams_file_of(file.streams),
         file: file.drawing.as_ref().map(source_of),
+        outside: file
+            .outside
+            .iter()
+            .map(outside::knob_of)
+            .collect::<Result<_, _>>()?,
         montage: montage_of(&file.tracks, &file.markers, &file.transitions, shelf)?,
     })
 }
