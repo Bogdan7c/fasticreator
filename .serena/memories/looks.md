@@ -3,6 +3,7 @@
 - Shared by all looks: clip ids, time, source, speed, order, transitions, markers, track settings. Only knob-like things differ (`Clip::stands_like` / `looks_like` / `has_same_knob` in `compound/merge.rs`).
 - The worn look is a view, like the open sequence: `Compounds.worn`, `Viewpoint{sequence, look}`. Not saved, not part of equality; history stores it so undo returns to the look of the edit.
 - `EditorController::document()` = the document dressed in the worn look (what UI, preview, inspector read). `stored_document()` = the canonical one; export, save and any whole-project comparison must use it.
+- Frame formats use the same split, see `mem:formats` (`edit_shown` wraps `edit_seen`).
 - Edits go through `Project::edit_seen` (`compound/worlds.rs`): knob edits stay in the worn look; edits of the first look flow to the others by a three-way merge; structural edits run in every look and the differences are recomputed. Flag `is_one_look` makes commands nested in a group run plainly. `CompoundEdit::Look` bypasses `edit_seen`.
 - Merge rules: trait `Inherit::inherited(own, then, now)` and macro `inherits!` (`model/inherit.rs`). A NEW field of a clip, style, shape, effect or motion must be listed there and in `merge.rs`, otherwise looks silently lose or freeze it.
 - Outside: a synthetic first face knob "Look" (`look_knob_id()`, Choice, step keys) appears when there are 2+ looks; `dress()` applies it first; `Clip::look_at(time)`. Opening a copy opens the look it shows at the playhead.

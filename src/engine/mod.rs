@@ -20,6 +20,7 @@ mod fit;
 pub(crate) mod format_trials;
 pub(crate) mod frame_costs;
 mod frame_look;
+mod letter_measures;
 mod masks;
 pub(crate) mod models;
 mod motion;

@@ -1,5 +1,6 @@
 //! Перевод титров документа в язык движка. Проценты кегля становятся пикселями проекта здесь.
 use super::{
+    letter_measures::{Letters, letters_of},
     plan::track::PlaybackClip,
     timeline::{to_media_time, to_project_time},
 };
@@ -79,13 +80,13 @@ pub(crate) fn letters_on_frame(
 /// Где стоят буквы титра, пока его ручки не тронуты: от середины кадра, как считает [`LaidArea`].
 /// `None` — букв нет.
 pub(crate) fn letters_area(clip: &Clip, at: Time, frame: FrameSize) -> Option<LaidArea> {
-    measured(clip, at, frame, Typeset::bounds)
+    measured(clip, at, frame, |letters| letters.bounds)
 }
 
 /// То же без хвостов под строкой: от верха заглавных до опорной линии. По этому месту плашка держит
 /// отступы.
 pub(super) fn letters_box(clip: &Clip, at: Time, frame: FrameSize) -> Option<LaidArea> {
-    measured(clip, at, frame, Typeset::letter_box)
+    measured(clip, at, frame, |letters| letters.letter_box)
 }
 
 /// Ширина самого длинного слова титра, если его ничто не теснит. `None` — букв нет.
@@ -98,23 +99,24 @@ pub(crate) fn widest_word(clip: &Clip, at: Time, frame: FrameSize) -> Option<f32
     style.room.overflow = Overflow::Free;
     // Каждое слово на своей строке. Длина текста прежняя: слова со своим видом остаются на местах.
     let words = text.replace(' ', "\n");
-    let (set, _) = letters_on_frame(&words, presentation, &style, frame);
-    set.bounds().map(|bounds| bounds.width())
+    let letters = letters_of(&words, presentation, &style, frame);
+    letters.bounds.map(|bounds| bounds.width())
 }
 
 fn measured(
     clip: &Clip,
     at: Time,
     frame: FrameSize,
-    measure: impl Fn(&Typeset) -> Option<Rect>,
+    pick: impl Fn(&Letters) -> Option<Rect>,
 ) -> Option<LaidArea> {
     let ClipContent::Text { text } = clip.content() else {
         return None;
     };
     let presentation = clip.text_presentation()?;
     let style = presentation.style_at(clip.local_time(at));
-    let (set, [left, top]) = letters_on_frame(text, presentation, &style, frame);
-    let bounds = measure(&set)?;
+    let letters = letters_of(text, presentation, &style, frame);
+    let bounds = pick(&letters)?;
+    let [left, top] = letters.origin;
     let middle = |from: f32, to: f32| (from + to) / 2.0;
     // Полосу набора движок ставит от угла кадра.
     let half = MaskVector::new(frame.width() as f32, frame.height() as f32).times(0.5);
