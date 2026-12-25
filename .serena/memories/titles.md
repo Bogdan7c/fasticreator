@@ -17,6 +17,7 @@ Own GPU letter renderer, no `drawtext`. Font files are not stored in the project
 - Limitation: COLRv1-only emoji fonts draw nothing.
 
 ## Document
+- Room, shrinking and the held point: `mem:layout`.
 - `model/text/`: `TextPresentation` (style, parts, animation; motions live on the clip, `mem:motions`), `TextEdit` (the only way to change it), `TextParts` ranges in bytes. Commands: `EditClipText`, groups for several clips.
 - File version 7, `project_file/text.rs`; simple titles are still written as version 1. Every float goes through `finite()`.
 - `font_shelf.rs`: copies of added fonts in `$XDG_DATA_HOME/fasticut/fonts`, connected at start by the editor AND the export helper. `title_styles.rs`: own styles in `title-styles.json` next to the layout file; an unreadable file is never overwritten (rule lives in `personal_file.rs`, shared with effect presets).
