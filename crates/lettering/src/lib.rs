@@ -9,6 +9,7 @@
 //! Все размеры — в единицах того, кто спрашивает: рендер и окно передают пиксели проекта,
 //! поэтому переносы в уменьшенном предпросмотре и в готовом файле совпадают.
 mod coverage;
+mod font_files;
 mod fonts;
 mod outline;
 mod picture;
@@ -17,6 +18,7 @@ mod selection;
 mod typeset;
 
 pub use coverage::Coverage;
+pub use font_files::{FontFile, FontLuggage};
 pub use fonts::{DEFAULT_FAMILY, DEFAULT_FONT, FontError, FontFamily, FontOrigin, Fonts};
 pub use outline::{Contour, Outlines, Segment};
 pub use picture::GlyphPicture;

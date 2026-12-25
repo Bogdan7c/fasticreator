@@ -152,6 +152,18 @@ impl Fonts {
         state.describe(id)
     }
 
+    /// Содержимое файлов семейства. Файл, который не прочёлся, пропущен.
+    pub(crate) fn bytes_of(&self, name: &str) -> Vec<Vec<u8>> {
+        let mut state = self.lock();
+        let State { fonts, .. } = &mut *state;
+        let family = fonts.collection.family_by_name(name);
+        let family = family
+            .into_iter()
+            .flat_map(|family| family.fonts().to_vec());
+        let files = family.filter_map(|font| font.load(Some(&mut fonts.source_cache)));
+        files.map(|blob| blob.as_ref().to_vec()).collect()
+    }
+
     /// Все семейства по алфавиту.
     pub fn families(&self) -> Arc<[FontFamily]> {
         let mut state = self.lock();
