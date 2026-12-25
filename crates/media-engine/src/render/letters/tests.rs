@@ -676,6 +676,7 @@ fn title_gallery() {
             VisualStyle::default(),
         )]]);
         timeline.canvas = size;
+        timeline.material_frame = timeline.canvas;
         let frame = renderer.render(&timeline, seconds(0.5), size).unwrap();
         assert_eq!(frame.issues, vec![]);
         let rgb: Vec<u8> = read_pixels(&frame)

@@ -508,6 +508,7 @@ fn bench_two_animated_layers() {
         width: 1920,
         height: 1080,
     };
+    timeline.material_frame = timeline.canvas;
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     renderer
         .render(&timeline, seconds(0.0), timeline.canvas)

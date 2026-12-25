@@ -234,6 +234,15 @@ impl Compounds {
         self.list.iter_mut().find(|compound| compound.id == id)
     }
 
+    /// Запоминает, каким открытый монтаж был бы без своего у показанного вида или формата.
+    pub(super) fn show_beneath(&mut self, tracks: Vec<Track>) {
+        self.beneath = Some(tracks.into());
+    }
+
+    pub(super) fn forget_beneath(&mut self) {
+        self.beneath = None;
+    }
+
     #[cfg(test)]
     pub(super) fn face(&self, id: CompoundId) -> &[FaceKnob] {
         self.faces.get(&(id, None)).map_or(&[], |face| face)

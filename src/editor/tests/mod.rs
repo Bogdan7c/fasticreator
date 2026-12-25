@@ -22,6 +22,7 @@ use crate::model::time::{Time, TimeRange};
 
 // Подмодуль тестов истории правок и жестов: шаг 04.
 mod compounds;
+mod formats;
 mod history;
 mod looks;
 

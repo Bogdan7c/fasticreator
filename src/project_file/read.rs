@@ -76,7 +76,9 @@ use crate::model::time::{Time, TimeRange};
 
 // Импортируем причину отказа чтения.
 use super::error::LoadError;
+use super::formats::{format_of, places_of, size_of, zone_of};
 use super::keyframes::{legacy_animation_of, style_animation_of};
+use crate::model::project::Formats;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FileHeader,
@@ -192,6 +194,13 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
     Ok(ProjectRestore {
         // Настройки проекта читаются с проверкой значений.
         settings: settings_of(file.settings)?,
+        formats: Formats::restored(
+            file.safe_zone.as_ref().and_then(zone_of),
+            file.formats
+                .iter()
+                .map(format_of)
+                .collect::<Result<_, _>>()?,
+        ),
         // Источники документа.
         sources: file
             .sources
@@ -251,6 +260,7 @@ fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
     let frame_size = FrameSize::new(file.frame_size.width, file.frame_size.height)
         // Отказ модели переносится в причину чтения.
         .map_err(LoadError::Value)?;
+    let material_frame = file.material_frame.as_ref().map(size_of).transpose()?;
     // Частота кадров читается точной дробью.
     let frame_rate = FrameRate::new(file.frame_rate.numerator, file.frame_rate.denominator)
         // Нулевая частота кадров отклоняется моделью.
@@ -269,7 +279,8 @@ fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
             KeepEndsFile::Everything => KeepEnds::Everything,
             KeepEndsFile::Nothing => KeepEnds::Nothing,
         })
-        .with_motion_blur(motion_blur_of(file.motion_blur)))
+        .with_motion_blur(motion_blur_of(file.motion_blur))
+        .with_material_frame(material_frame.unwrap_or(frame_size)))
 }
 
 fn clip_ends_of(file: Option<ClipEndsFile>) -> ClipEnds {
@@ -536,6 +547,7 @@ pub(super) fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, Loa
             .filter(|ticks| *ticks > 0)
             .map(Time::from_ticks),
         steadiness: file.steadiness.as_ref().map(steadiness_of),
+        frames: places_of(&file.formats)?,
         link: file.link.map(LinkGroupId::from_value),
     })
 }
@@ -655,7 +667,7 @@ pub(super) fn rational_of(file: RationalFile) -> Result<Rational, LoadError> {
 }
 
 // Читаем свойства клипа.
-fn style_of(file: &StyleFile) -> ClipStyle {
+pub(super) fn style_of(file: &StyleFile) -> ClipStyle {
     let finite = |part: f32| if part.is_finite() { part } else { 0.0 };
     // Собираем legacy-свойства вместе с выбранной анимацией появления.
     let mut style = ClipStyle {

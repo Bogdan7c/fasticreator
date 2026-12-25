@@ -87,7 +87,7 @@ impl<'a> Scene<'a> {
     }
 
     fn area_among(self, clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
-        let frame = self.document.settings().frame_size();
+        let frame = self.document.frame_of(self.tracks);
         match clip.content() {
             ClipContent::Text { .. } => letters_area(clip, at, frame),
             ClipContent::Shape(_) => shape_area(clip, at, sights),
@@ -228,8 +228,9 @@ impl<'a> Scene<'a> {
     }
 }
 
+/// Весь кадр материала: столько места занимает составной клип.
 fn whole_frame(document: &Project) -> LaidArea {
-    let frame = document.settings().frame_size();
+    let frame = document.settings().material_frame();
     LaidArea {
         center: MaskVector::ZERO,
         size: MaskVector::new(frame.width() as f32, frame.height() as f32),
@@ -273,7 +274,7 @@ fn cropped(
     if is_drawn && crop == CropInsets::NONE {
         return Some(area);
     }
-    let frame = document.settings().frame_size();
+    let frame = document.settings().material_frame();
     // Обрезка отсчитывается от краёв кадра, а картинка бывает уже него.
     let kept = |center: f32, size: f32, frame: f32, (before, after): (f32, f32)| {
         let start = (center - size / 2.0).max(frame * (before - 0.5));

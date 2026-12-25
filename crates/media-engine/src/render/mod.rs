@@ -163,12 +163,12 @@ enum ClipPicture<'timeline> {
 }
 
 impl ClipPicture<'_> {
-    /// Место картинки в кадре `project`, пока клип не двигали.
-    fn extent(&self, project: PixelSize) -> geometry::Extent {
+    /// Место картинки в кадре `project`, пока клип не двигали. Снятое вписано в `material_frame`.
+    fn extent(&self, project: PixelSize, material_frame: PixelSize) -> geometry::Extent {
         if let Self::Shape(_, room) | Self::Text(_, room) = self {
             return room.extent;
         }
-        geometry::Extent::fitted(self.display_size(project), project)
+        geometry::Extent::fitted(self.display_size(project), material_frame)
     }
 
     /// `project` — кадр, в котором лежит клип.
@@ -672,7 +672,7 @@ impl FrameRenderer {
             return Ok(canvas);
         };
         let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
-        let extent = source.extent(project);
+        let extent = source.extent(project, assembly.scene.timeline.material_frame);
         let Some(placement) =
             Placement::of_sharper(extent, source.sharpness(), &style, project, output)
         else {
@@ -752,9 +752,10 @@ impl FrameRenderer {
                 (Chain::over(picture, room.size), room.pixels_per_unit)
             }
             ClipPicture::Montage(segment, montage) => {
-                let size = geometry::montage_raster(&style, project, output);
+                let size = geometry::montage_raster(&style, montage.canvas, project, output);
                 let picture = self.nested_picture(assembly, clip, segment, montage, size)?;
-                let pixels_per_unit = f64::from(size.width) / f64::from(project.width.max(1));
+                let pixels_per_unit =
+                    f64::from(size.width) / f64::from(montage.canvas.width.max(1));
                 (
                     Chain::over(Picture::on_screen(picture), size),
                     pixels_per_unit,

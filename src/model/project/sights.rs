@@ -621,6 +621,16 @@ impl Project {
             .unwrap_or_default()
     }
 
+    /// Кадр монтажа с дорожками `tracks`. Открытый монтаж бывает показан в другом формате, а вложенные живут в
+    /// кадре материала.
+    pub fn frame_of(&self, tracks: &[Track]) -> FrameSize {
+        if std::ptr::eq(tracks, self.tracks.as_slice()) {
+            self.settings().frame_size()
+        } else {
+            self.settings().material_frame()
+        }
+    }
+
     /// То же для клипа любого монтажа: `tracks` — дорожки, среди которых он стоит.
     pub fn sights_among(&self, tracks: &[Track], clip: &Clip) -> ClipSights {
         self.sights_seen_by(tracks, clip, &mut Vec::new())
@@ -636,7 +646,7 @@ impl Project {
     ) -> ClipSights {
         let mut sights = ClipSights {
             steady: self.steady_picture(tracks, clip).cloned(),
-            frame: self.settings().frame_size(),
+            frame: self.frame_of(tracks),
             ..ClipSights::default()
         };
         ancestors.push(clip.id());

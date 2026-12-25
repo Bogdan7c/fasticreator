@@ -4,6 +4,7 @@
 //! обязан знать размер соседа в любой момент, и передавать его отовсюду, где спрашивают место клипа,
 //! было бы негде.
 use super::{
+    ids::ClipId,
     project::{Clip, ClipSights, LaidArea, Project},
     time::Time,
 };
@@ -12,6 +13,11 @@ use super::{
 /// или букв в титре нет.
 pub fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
     crate::engine::drawn_area(clip, at, sights)
+}
+
+/// Прямоугольник вокруг всего, что видно у клипов `clips`, в кадре открытого монтажа.
+pub fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> Option<LaidArea> {
+    crate::engine::area_on_frame(document, clips, at)
 }
 
 /// Рамка графики: вокруг её деталей, какими их показывает эта копия.

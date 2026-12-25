@@ -19,7 +19,7 @@ use crate::model::{
     ids::{ClipId, CompoundId, MediaId},
     media::MediaKind,
     project::{ClipContent, ClipMotion},
-    settings::AudioSettings,
+    settings::{AudioSettings, FrameSize},
     speed_curve::{self, SoundPitch},
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
@@ -146,7 +146,7 @@ impl Built {
         let format = |plan: &PlaybackPlan| {
             let settings = plan.settings();
             (
-                settings.frame_size(),
+                settings.material_frame(),
                 settings.frame_rate(),
                 settings.audio().with_output_of(AudioSettings::default()),
             )
@@ -162,14 +162,27 @@ fn open_timeline(plan: &PlaybackPlan, materials: &Materials<'_>) -> Timeline {
             gain: plan.settings().audio().master().gain(),
             ceiling: plan.settings().audio().ceiling().gain(),
         },
-        ..montage_timeline(plan, plan.montage(), materials)
+        ..montage_timeline(
+            plan,
+            plan.montage(),
+            plan.settings().frame_size(),
+            materials,
+        )
     }
 }
 
-/// Один монтаж: открытый или вложенный. Кадр, частота и звук у них общие — проектные.
+fn pixels(frame: FrameSize) -> PixelSize {
+    PixelSize {
+        width: frame.width(),
+        height: frame.height(),
+    }
+}
+
+/// Один монтаж с кадром `frame`: открытый или вложенный. Частота и звук у них общие — проектные.
 fn montage_timeline(
     plan: &PlaybackPlan,
     montage: &MontagePlan,
+    frame: FrameSize,
     materials: &Materials<'_>,
 ) -> Timeline {
     let settings = plan.settings();
@@ -178,10 +191,8 @@ fn montage_timeline(
     let seams = Seams::of(montage);
     let picture = MontagePicture::new(montage, materials, &transitions);
     Timeline {
-        canvas: PixelSize {
-            width: settings.frame_size().width(),
-            height: settings.frame_size().height(),
-        },
+        canvas: pixels(frame),
+        material_frame: pixels(settings.material_frame()),
         frame_rate: FrameRate {
             numerator: u32::try_from(rate.numerator()).unwrap_or(u32::MAX),
             denominator: u32::try_from(rate.denominator()).unwrap_or(u32::MAX),
@@ -354,9 +365,15 @@ impl<'plan> Materials<'plan> {
         let montage = self.plan.compound(compound)?;
         let built = self
             .unchanged(compound, montage)
-            .unwrap_or_else(|| Arc::new(montage_timeline(self.plan, montage, self)));
+            .unwrap_or_else(|| Arc::new(self.nested_timeline(montage)));
         self.montages.borrow_mut().insert(compound, built.clone());
         Some(built)
+    }
+
+    /// Вложенный монтаж живёт в кадре материала, в каком бы формате ни показали главный.
+    fn nested_timeline(&self, montage: &MontagePlan) -> Timeline {
+        let frame = self.plan.settings().material_frame();
+        montage_timeline(self.plan, montage, frame, self)
     }
 
     /// Составной клип из прошлой сборки, если ни он, ни вложенное в него не изменилось.
@@ -396,7 +413,7 @@ impl<'plan> Materials<'plan> {
         let previous = previous.filter(|previous| self.keeps_insides_of(montage, previous));
         let built = previous
             .and_then(|previous| known(&previous.dressed))
-            .unwrap_or_else(|| Arc::new(montage_timeline(self.plan, montage, self)));
+            .unwrap_or_else(|| Arc::new(self.nested_timeline(montage)));
         let mut shelf = self.dressed.borrow_mut();
         let copies = shelf.entry(clip.id()).or_default();
         copies.push((clip.clone(), built.clone()));

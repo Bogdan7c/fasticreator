@@ -27,7 +27,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 37;
+pub const FORMAT_VERSION: u32 = 38;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -64,6 +64,10 @@ pub struct FileEnvelope {
 pub struct SettingsFile {
     // Размер кадра проекта.
     pub frame_size: FrameSizeFile,
+    /// Кадр, которым меряют материал, если он другой. Так бывает у проекта, отданного на экспорт в другом
+    /// формате.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_frame: Option<FrameSizeFile>,
     // Частота кадров проекта точной дробью.
     pub frame_rate: FrameRateFile,
     // Параметры звука проекта.
@@ -428,6 +432,9 @@ pub struct ClipFile {
     /// Как убирать тряску камеры.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steadiness: Option<SteadinessFile>,
+    /// Своё место в других форматах кадра.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formats: Vec<OwnPlaceFile>,
     // Метка связи с другими экземплярами того же материала.
     //
     // Поле добавлено после версии 1: старый файл его не знает, и это нормально —
@@ -749,6 +756,12 @@ pub struct MarkerFile {
 pub struct ProjectFile {
     // Настройки проекта.
     pub settings: SettingsFile,
+    /// Другие форматы кадра.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formats: Vec<FormatFile>,
+    /// Зона площадки в основном кадре.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safe_zone: Option<SafeZoneFile>,
     // Источники документа.
     pub sources: Vec<SourceFile>,
     // Дорожки документа вместе с клипами.
@@ -840,6 +853,84 @@ pub struct LookFile {
     pub clips: Vec<ClipFile>,
 }
 
+/// Другой формат кадра того же монтажа.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FormatFile {
+    pub id: String,
+    pub name: String,
+    pub size: FrameSizeFile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<SafeZoneFile>,
+}
+
+/// Место у краёв, которое закроет площадка, долями кадра.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SafeZoneFile {
+    pub name: String,
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+/// Своё место клипа в одном формате. Действуют только части из `parts`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OwnPlaceFile {
+    pub format: String,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub fit: FitFile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PlacePartFile>,
+    pub style: StyleFile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<PathKeyFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_repeat: Option<RepeatFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_link: Option<LeadFile>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<RoomFile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlacePartFile {
+    Position,
+    Size,
+    Rotation,
+    Crop,
+    Shown,
+    Room,
+}
+
+/// Как клип встаёт в кадр формата. Сторона — −1, 0 или 1 по ширине и по высоте.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FitFile {
+    #[default]
+    Auto,
+    Fill,
+    Whole,
+    Hold {
+        at: [i8; 2],
+    },
+}
+
+/// Сколько места у строк титра.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct RoomFile {
+    pub longest: f32,
+    pub overflow: super::text::OverflowFile,
+    pub smallest: f32,
+    pub most_lines: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<[i8; 2]>,
+}
+
 // Тесты схемы: имена полей и версия формата — это контракт файла.
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
@@ -861,8 +952,11 @@ mod tests {
             version: FORMAT_VERSION,
             // Пустой документ с эталонными настройками.
             project: ProjectFile {
+                formats: Vec::new(),
+                safe_zone: None,
                 // Настройки записываются тремя разделами.
                 settings: SettingsFile {
+                    material_frame: None,
                     // Размер кадра.
                     frame_size: FrameSizeFile {
                         width: 1920,

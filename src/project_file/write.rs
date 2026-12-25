@@ -36,6 +36,7 @@ use crate::model::time::TimeRange;
 use super::compounds::{MontageFile, compound_files, montage_file};
 use super::effects::{copy_files, effect_file, effect_kind_file, folder_file};
 use super::error::WriteError;
+use super::formats::{format_file, places_file, size_file, zone_file};
 use super::keyframes::{
     LegacyKeyframesFile, knob_animation_file, path_file, repeat_file, style_animation_file,
 };
@@ -85,6 +86,8 @@ fn project_file(project: &Project) -> ProjectFile {
         .unwrap_or_default();
     ProjectFile {
         settings: settings_file(project.settings()),
+        formats: project.formats().iter().map(format_file).collect(),
+        safe_zone: project.formats().main_zone().map(zone_file),
         sources: project.media_sources().iter().map(source_file).collect(),
         tracks,
         markers,
@@ -119,6 +122,8 @@ fn settings_file(settings: ProjectSettings) -> SettingsFile {
             // Высота кадра в пикселях.
             height: settings.frame_size().height(),
         },
+        material_frame: (settings.material_frame() != settings.frame_size())
+            .then(|| size_file(settings.material_frame())),
         // Частота кадров проекта.
         frame_rate: frame_rate_file(settings.frame_rate()),
         // Параметры звука проекта.
@@ -369,6 +374,7 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
         outside: clip.outside().map(choices_file).unwrap_or_default(),
         content_ticks: clip.content_length().map(|length| length.ticks()),
         steadiness: clip.steadiness().map(steadiness_file),
+        formats: places_file(clip),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
     }
@@ -424,7 +430,7 @@ fn shape_values(shape: &Shape) -> KnobValuesFile {
 }
 
 // Описываем свойства клипа из инспектора.
-fn style_file(style: &ClipStyle) -> StyleFile {
+pub(super) fn style_file(style: &ClipStyle) -> StyleFile {
     // Собираем описание всех свойств.
     StyleFile {
         // Масштаб объекта.
@@ -527,6 +533,7 @@ mod tests {
     fn exact_time_and_speed_reach_the_file() {
         // Собираем документ с клипом, который начинается на дробной секунде.
         let project = Project::restore(ProjectRestore {
+            formats: Default::default(),
             // Настройки по умолчанию.
             settings: ProjectSettings::default(),
             // Один источник.
@@ -568,6 +575,7 @@ mod tests {
                     effects: Default::default(),
                     // Клип со скоростью 1.25 и дробным началом.
                     clips: vec![ClipRestore {
+                        frames: Default::default(),
                         // Идентификатор клипа.
                         id: ClipId::from_value(3),
                         // Подпись клипа.

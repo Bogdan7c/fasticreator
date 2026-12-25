@@ -90,6 +90,7 @@ impl Clip {
             repaint: self.repaint.inherited(&then.repaint, &now.repaint),
             outside: self.outside.inherited(&then.outside, &now.outside),
             content_length: now.content_length,
+            frames: pick(&self.frames, &then.frames, &now.frames),
             steadiness: pick(&self.steadiness, &then.steadiness, &now.steadiness),
             link: now.link,
         }

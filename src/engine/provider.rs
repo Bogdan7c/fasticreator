@@ -337,6 +337,7 @@ fn single_frame(id: u64, segment: MediaSegment, size: PixelSize) -> Timeline {
     Timeline {
         after_end: AfterEnd::Empty,
         canvas: size,
+        material_frame: size,
         duration,
         visual_tracks: vec![VisualTrack {
             clips: vec![VisualClip {

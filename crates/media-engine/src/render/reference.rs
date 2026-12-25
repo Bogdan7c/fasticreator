@@ -419,6 +419,7 @@ fn reference_speed() {
         };
         let mut timeline = timeline(tracks);
         timeline.canvas = PixelSize { width, height };
+        timeline.material_frame = timeline.canvas;
         let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
         let mut times = Vec::new();
         for index in 0..200u32 {

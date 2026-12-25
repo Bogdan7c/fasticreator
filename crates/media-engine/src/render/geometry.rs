@@ -117,9 +117,9 @@ pub(super) struct Extent {
 }
 
 impl Extent {
-    /// Снятая картинка вписана в кадр проекта целиком, пропорции сохраняются.
-    pub(super) fn fitted(own: (f64, f64), project: PixelSize) -> Self {
-        let frame = sides(project);
+    /// Снятая картинка вписана в кадр материала целиком, пропорции сохраняются.
+    pub(super) fn fitted(own: (f64, f64), material_frame: PixelSize) -> Self {
+        let frame = sides(material_frame);
         Self {
             own,
             laid: fitted(own, frame),
@@ -433,16 +433,21 @@ fn drawn_raster(
     (size, ratio)
 }
 
-/// Размер холста вложенного монтажа. Без увеличения он равен холсту снаружи: составной клип
-/// выглядит в точности как его содержимое. Шаг — четверть масштаба, чтобы при плавном
-/// увеличении холст не менялся каждый кадр.
+/// Размер холста вложенного монтажа с кадром `inner`. Без увеличения точек в нём столько же, сколько
+/// на холсте снаружи: составной клип выглядит в точности как его содержимое. Шаг — четверть масштаба,
+/// чтобы при плавном увеличении холст не менялся каждый кадр.
 pub(super) fn montage_raster(
     style: &VisualStyle,
+    inner: PixelSize,
     project: PixelSize,
     output: PixelSize,
 ) -> PixelSize {
-    let (width, height) = (f64::from(output.width), f64::from(output.height));
-    let stepped = (largest_growth(style, sides(project)) * 4.0).ceil() / 4.0;
+    let on_screen = f64::from(output.width) / f64::from(project.width.max(1));
+    let (width, height) = (
+        f64::from(inner.width) * on_screen,
+        f64::from(inner.height) * on_screen,
+    );
+    let stepped = (largest_growth(style, sides(inner)) * 4.0).ceil() / 4.0;
     let ratio = stepped.clamp(0.25, (MAX_SIDE / 2.0 / width.max(height)).max(1.0));
     PixelSize {
         width: (width * ratio).round().max(1.0) as u32,

@@ -258,10 +258,10 @@ impl Project {
         })
     }
 
-    /// Картинка файла, вписанная в кадр проекта.
+    /// Картинка файла при масштабе 100 %: она вписана в кадр материала.
     pub(super) fn picture_size(&self, source: MediaId) -> Option<MaskVector> {
         let picture = self.media_source(source)?.frame_size()?;
-        let frame = self.settings.frame_size();
+        let frame = self.settings.material_frame();
         let (width, height) = (picture.width() as f32, picture.height() as f32);
         let fit = (frame.width() as f32 / width).min(frame.height() as f32 / height);
         Some(MaskVector::new(width * fit, height * fit))

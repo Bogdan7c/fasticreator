@@ -71,7 +71,10 @@ impl Printer {
         let moments = StackGrid::of(timeline).moments(part, timeline.duration);
         let mut mark = Fingerprint::default();
         mark.add(&VERSION.to_le_bytes());
-        note(&mut mark, &(timeline.canvas, moments.len()));
+        note(
+            &mut mark,
+            &(timeline.canvas, timeline.material_frame, moments.len()),
+        );
         self.frame = timeline.frame_rate.frame_start(1);
         self.shown = self.frame;
         self.above = Rc::default();
@@ -248,7 +251,7 @@ impl Printer {
             }
             Material::Montage(inner) => {
                 let at = inner.shown_moment(segment.source_time(passed), is_inside);
-                note(mark, &("montage", inner.canvas));
+                note(mark, &("montage", inner.canvas, inner.material_frame));
                 let usual = inner.frame_rate.frame_start(1);
                 let outer = (self.frame, self.shown);
                 let level = Level {

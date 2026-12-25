@@ -227,6 +227,7 @@ pub(crate) fn project_with_asset_path(
 ) -> Project {
     // Собираем описание: один видеоисточник, одна дорожка, один клип.
     let parts = ProjectRestore {
+        formats: Default::default(),
         // Настройки проекта по умолчанию.
         settings: ProjectSettings::default(),
         // Источник с путём к файлу материала.
@@ -269,6 +270,7 @@ pub(crate) fn project_with_asset_path(
                 mix: Default::default(),
                 // Один клип на дорожке.
                 clips: vec![ClipRestore {
+                    frames: Default::default(),
                     // Идентификатор клипа.
                     id: ClipId::from_value(3),
                     // Подпись клипа.

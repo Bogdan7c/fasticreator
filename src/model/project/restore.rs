@@ -6,10 +6,12 @@
 //! Частично разобранное описание документом не становится: при первой ошибке возвращается отказ.
 
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
+use super::frames::Formats;
 use super::{ClipEnds, EndLengths};
 use crate::model::belonging::Belonging;
 use crate::model::beside::Beside;
 use crate::model::drawing::DrawingFile;
+use crate::model::frame_place::FramePlaces;
 use crate::model::mask::MaskStack;
 use crate::model::matte::Matte;
 use crate::model::motion::ClipMotions;
@@ -113,6 +115,7 @@ pub struct ClipRestore {
     pub blur: ClipBlur,
     pub voice_care: VoiceCare,
     pub steadiness: Option<Steadiness>,
+    pub frames: FramePlaces,
     // Внешний вид клипа: свойства инспектора.
     pub style: ClipStyle,
     // Проверенные keyframe-дорожки клипа.
@@ -171,6 +174,7 @@ pub struct MarkerRestore {
 pub struct ProjectRestore {
     // Настройки проекта: размер кадра, частота кадров и звук.
     pub settings: ProjectSettings,
+    pub formats: Formats,
     // Источники документа.
     pub sources: Vec<SourceRestore>,
     pub montage: MontageRestore,
@@ -311,6 +315,7 @@ impl Project {
         }
         let mut project = Self::new(parts.settings);
         project.media = media;
+        project.formats = parts.formats;
         for (source, fix) in parts.speech_fixes {
             project
                 .remember_speech_fix(source, fix)
@@ -448,6 +453,7 @@ impl Project {
             outside: clip.outside,
             content_length: clip.content_length,
             steadiness: clip.steadiness,
+            frames: clip.frames,
             // Метка связи с другими экземплярами того же материала.
             link,
         };
@@ -772,6 +778,7 @@ mod tests {
             motions: Default::default(),
             voice_care: Default::default(),
             steadiness: None,
+            frames: FramePlaces::default(),
             // Свойства по умолчанию.
             style: ClipStyle::default(),
             // Тестовый клип без анимации хранит только постоянный style.
@@ -845,6 +852,7 @@ mod tests {
         ProjectRestore {
             // Настройки проекта по умолчанию.
             settings: ProjectSettings::default(),
+            formats: Formats::default(),
             // Один источник.
             sources: vec![source_restore(1)],
             // Одна дорожка с клипом.

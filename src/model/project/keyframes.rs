@@ -266,6 +266,8 @@ impl Clip {
     /// Оставляет анимацию отрезка `[start, end]` шкалы клипа; его начало станет нулём.
     pub(super) fn keep_animation(&mut self, start: Time, end: Time) {
         self.keyframes = self.keyframes.window(start, end);
+        self.frames
+            .change_keyframes(|keys| *keys = keys.window(start, end));
         self.effects.keep_animation(start, end);
         self.change_mask_animation(|mask| mask.keep_animation(start, end));
         self.change_text_animation(|keys| *keys = keys.window(start, end));
@@ -294,6 +296,7 @@ impl Clip {
     /// Ставит каждый ключ клипа на новое время.
     pub(super) fn retime_animation(&mut self, moved: &Retime<'_>) {
         self.keyframes.retime(moved);
+        self.frames.change_keyframes(|keys| keys.retime(moved));
         self.effects.change_keyframes(|keys| keys.retime(moved));
         self.change_mask_animation(|mask| mask.retime_animation(moved));
         self.change_text_animation(|keys| keys.retime(moved));
@@ -303,6 +306,8 @@ impl Clip {
     /// Клип вырос влево: прежние ключи остаются на своих кадрах.
     pub(super) fn shift_animation(&mut self, amount: Time) {
         self.keyframes.shift_right(amount);
+        self.frames
+            .change_keyframes(|keys| keys.shift_right(amount));
         self.effects.shift_animation(amount);
         self.change_mask_animation(|mask| mask.shift_animation(amount));
         self.change_text_animation(|keys| keys.shift_right(amount));
@@ -314,6 +319,7 @@ impl Clip {
     pub(super) fn freeze_animation(&mut self, local: Time) {
         self.style = self.keyframes.evaluate_style(&self.style, local);
         self.keyframes = ClipKeyframes::default();
+        self.frames.freeze_at(local);
         self.effects.freeze_at(local);
         self.change_mask_animation(|mask| mask.freeze_at(local));
         if let Some(text) = &mut self.text_presentation {

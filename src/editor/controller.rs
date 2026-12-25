@@ -19,8 +19,9 @@ use property::Id;
 use crate::model::ear::HeardSounds;
 use crate::model::ids::ClipId;
 use crate::model::project::{
-    ClipOpError, ClipPace, CompoundOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit,
-    Material, Project, SequenceId, TitleBehind, TrackCleanup, TrackingOutcome, Viewpoint,
+    ClipOpError, ClipPace, CompoundOpError, EditOutcome, FrameEdit, FrameFormat, InsertedClip,
+    InsertedMedia, MaskEdit, Material, Project, SequenceId, TitleBehind, TrackCleanup,
+    TrackingOutcome, Viewpoint,
 };
 use crate::model::steadiness::SteadyPictures;
 
@@ -413,6 +414,16 @@ impl EditorController {
         }
     }
 
+    /// Показывает монтаж в другом формате кадра. `None` — в основном.
+    pub(super) fn show_format(&mut self, format: Option<Id>) {
+        let before = self.document.viewpoint();
+        self.document.wear_format(format);
+        if self.document.viewpoint() != before {
+            self.seen = self.document.seen();
+            self.revision = self.revision.advanced();
+        }
+    }
+
     /// Возвращённый из истории документ открывается на том монтаже, где была правка.
     fn keep_open(&mut self, place: Viewpoint) {
         if self.document.enter_sequence(place.sequence).is_err() {
@@ -421,6 +432,7 @@ impl EditorController {
             debug_assert!(entered.is_ok(), "главный монтаж есть всегда");
         }
         self.document.wear_look(place.look);
+        self.document.wear_format(place.format);
     }
 
     // Заменяем живой документ состоянием из истории.
@@ -600,18 +612,22 @@ fn apply_one(
     command: EditorCommand,
 ) -> Result<DocumentChange, CommandError> {
     let checkpoint = document.id_checkpoint();
-    // Список видов правят в самом документе, а остальное — так, как это видит человек.
-    let is_about_looks = matches!(
-        command,
-        EditorCommand::Compound(super::CompoundEdit::Look { .. })
-    );
-    let result = if is_about_looks {
-        run_command(document, command)
-    } else {
-        document.edit_seen(
+    // Списки видов и форматов правят в самом документе, а остальное — так, как это видит человек.
+    let result = match command {
+        EditorCommand::Compound(super::CompoundEdit::Look { .. }) | EditorCommand::Frames(_) => {
+            run_command(document, command)
+        }
+        // Содержимое составных клипов живёт в основном кадре: собирают и разбирают их тоже в нём.
+        EditorCommand::Compound(
+            super::CompoundEdit::Fold { .. } | super::CompoundEdit::BreakApart { .. },
+        ) => document.edit_seen(
             |document| run_command(document, command.clone()),
             |change| !change.is_unchanged(),
-        )
+        ),
+        command => document.edit_shown(
+            |document| run_command(document, command.clone()),
+            |change| !change.is_unchanged(),
+        ),
     };
     if matches!(&result, Ok(change) if !change.is_unchanged()) {
         // Правка внутри составного клипа могла изменить его длину: клипы, которые показывают его
@@ -621,6 +637,17 @@ fn apply_one(
         document.return_ids(checkpoint);
     }
     result
+}
+
+fn edit_formats(document: &mut Project, edit: FrameEdit) -> Result<DocumentChange, CommandError> {
+    let is_new = matches!(edit, FrameEdit::Add { .. });
+    let outcome = document.edit_formats(edit).map_err(CommandError::Clip)?;
+    let added = document.formats().iter().last().map(FrameFormat::id);
+    Ok(match (outcome, added.filter(|_| is_new)) {
+        (EditOutcome::Unchanged, _) => DocumentChange::Unchanged,
+        (EditOutcome::Changed, Some(format)) => DocumentChange::FormatAdded { format },
+        (EditOutcome::Changed, None) => DocumentChange::FormatsChanged,
+    })
 }
 
 fn run_command(
@@ -633,6 +660,7 @@ fn run_command(
     match command {
         // Группу применяем на копии документа: части не должны расходиться.
         EditorCommand::Group(parts) => apply_parts(document, parts),
+        EditorCommand::Frames(edit) => edit_formats(document, edit),
         EditorCommand::ConnectClip { spec } => document
             .connect_clip(spec)
             .map(media_placed)

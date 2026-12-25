@@ -120,6 +120,7 @@ fn a_film_plays_in_an_ordinary_montage() {
     );
     let mut montage = timeline(vec![vec![only]]);
     montage.canvas = SIDE;
+    montage.material_frame = montage.canvas;
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     for frame in JUMPS {
         let shown = renderer.render(&montage, film_moment(frame), SIDE).unwrap();

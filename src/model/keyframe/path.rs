@@ -7,7 +7,7 @@
 use super::{
     Bend, KeyValue, KeyframeError, KeyframeTrack, PathPoint, TrackEdit, Whisker, path_point::Span,
 };
-use crate::model::{mask::MaskVector, time::Time};
+use crate::model::{frame_place::Refit, mask::MaskVector, time::Time};
 
 /// Насколько линия вправе измениться, чтобы ключ, поставленный на неё, остался плавным, а не
 /// получил усы от разреза. В пикселях проекта.
@@ -181,6 +181,16 @@ impl MotionPath {
     pub(crate) fn shift(&mut self, by: MaskVector) {
         for key in self.0.keys_mut() {
             key.value.place = key.value.place.plus(by);
+        }
+    }
+
+    /// Переносит весь путь в другой кадр: форма прежняя, размер другой.
+    pub(crate) fn refit(&mut self, refit: Refit) {
+        for key in self.0.keys_mut() {
+            let point = &mut key.value;
+            point.place = refit.point(point.place);
+            point.arriving = point.arriving.times(refit.growth);
+            point.leaving = point.leaving.times(refit.growth);
         }
     }
 

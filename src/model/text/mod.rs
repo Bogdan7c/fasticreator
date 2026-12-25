@@ -180,6 +180,10 @@ impl TextPresentation {
     }
 
     /// Стиль без учёта анимации.
+    pub(crate) const fn set_room(&mut self, room: TextRoom) {
+        self.style.room = room;
+    }
+
     pub const fn style(&self) -> &TextStyle {
         &self.style
     }

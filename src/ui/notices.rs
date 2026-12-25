@@ -105,6 +105,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         // Граница обрезки стоит вне клипа.
         ClipOpError::TrimPointOutsideClip => "Trim inside the clip, not outside it.",
         ClipOpError::CompoundNotFound => "This compound clip no longer exists.",
+        ClipOpError::FormatNotFound => "This frame format no longer exists.",
         ClipOpError::LookNotFound => "This look no longer exists.",
         ClipOpError::LooksDiffer => {
             "These clips look different in another look. Reset them there first."
@@ -238,6 +239,8 @@ pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
         | DocumentChange::DrawingFollowed
         | DocumentChange::GraphicEndsChanged
         | DocumentChange::LooksChanged
+        | DocumentChange::FormatsChanged
+        | DocumentChange::FormatAdded { .. }
         | DocumentChange::LookAdded { .. } => return None,
         // Удаление клипа меняет состав таймлайна.
         DocumentChange::ClipsDeleted { .. } => "Deleted.",

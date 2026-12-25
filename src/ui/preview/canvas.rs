@@ -378,7 +378,7 @@ pub(super) fn show(
     let evaluated_style = target.clip.shown_style_at(at, &sights);
     let viewport = viewport.on_plane(target.clip.laid_at(at, &sights));
     let area = shape_area(target.clip, at, &sights);
-    let held = held_area(document, target.clip, at, viewport.frame_size());
+    let held = held_area(document, target.clip, at);
     let course = Course::of(target.clip, at, &sights, viewport);
     let geometry = match area {
         // У линии рамки нет: её держат за концы.
@@ -503,7 +503,8 @@ pub(super) fn show(
 // Находим ровно один выбранный клип, совместимый с overlay и доступный на current playhead.
 /// За какой прямоугольник держат клип, пока он не увеличен. У титра это буквы, у группы и графики — их
 /// детали, у остального — весь кадр: по нему отсчитана и обрезка.
-fn held_area(document: &Project, clip: &Clip, at: Time, frame: FrameSize) -> LaidArea {
+fn held_area(document: &Project, clip: &Clip, at: Time) -> LaidArea {
+    let frame = document.settings().material_frame();
     let is_graphic = clip.compound().is_some_and(|it| document.is_graphic(it));
     let is_title = clip.text_presentation().is_some();
     let is_tight = is_title || is_graphic || clip.is_group();

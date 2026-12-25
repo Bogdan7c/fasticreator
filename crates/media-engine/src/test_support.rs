@@ -171,6 +171,7 @@ pub fn audio_clip(id: u64, path: PathBuf, start: f64, end: f64, source_start: f6
 pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
     Timeline {
         canvas: CANVAS,
+        material_frame: CANVAS,
         frame_rate: FrameRate {
             numerator: 30,
             denominator: 1,

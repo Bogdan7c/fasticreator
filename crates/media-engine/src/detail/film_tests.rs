@@ -81,6 +81,7 @@ fn shown_by(source: MediaSegment) -> Timeline {
     clip.range = range(0.0, 2.0);
     let mut timeline = timeline(vec![vec![clip]]);
     timeline.canvas = SIZE;
+    timeline.material_frame = timeline.canvas;
     timeline
 }
 

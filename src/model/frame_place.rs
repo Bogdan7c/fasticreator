@@ -1,0 +1,302 @@
+//! Место клипа в кадре и то, что у него своё в другом формате кадра.
+//!
+//! Монтаж у всех форматов один. Место в новом формате редактор считает сам, а здесь лежит только то, что
+//! человек поправил руками.
+use crate::model::{
+    clip_style::ClipStyle,
+    keyframe::{ClipKeyframes, StyleParameter},
+    mask::MaskVector,
+    pivot::PivotSpot,
+    text::TextRoom,
+    time::Time,
+};
+use property::Id;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Что из места клипа меняют отдельно: поправленный размер не мешает месту считаться дальше.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PlacePart {
+    Position,
+    Size,
+    Rotation,
+    Crop,
+    /// Виден ли клип в этом формате.
+    Shown,
+    /// Сколько места у строк титра.
+    Room,
+}
+
+impl PlacePart {
+    pub const ALL: [Self; 6] = [
+        Self::Position,
+        Self::Size,
+        Self::Rotation,
+        Self::Crop,
+        Self::Shown,
+        Self::Room,
+    ];
+
+    /// Числовые ручки этой части.
+    const fn parameters(self) -> &'static [StyleParameter] {
+        match self {
+            Self::Position => &[StyleParameter::PositionX, StyleParameter::PositionY],
+            Self::Size => &[StyleParameter::Scale, StyleParameter::ScaleY],
+            Self::Rotation => &[StyleParameter::Rotation],
+            Self::Crop => &[
+                StyleParameter::CropLeft,
+                StyleParameter::CropRight,
+                StyleParameter::CropTop,
+                StyleParameter::CropBottom,
+            ],
+            Self::Shown | Self::Room => &[],
+        }
+    }
+}
+
+/// Где клип стоит, какого он размера и виден ли.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placement {
+    /// Из вида здесь важно только место: остальное у форматов общее.
+    pub style: ClipStyle,
+    pub keyframes: ClipKeyframes,
+    pub is_shown: bool,
+    /// `None` — клип не титр.
+    pub room: Option<TextRoom>,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            style: ClipStyle::default(),
+            keyframes: ClipKeyframes::default(),
+            is_shown: true,
+            room: None,
+        }
+    }
+}
+
+impl Placement {
+    /// Берёт часть `part` у другого места вместе с ключами и связями.
+    pub(crate) fn take(&mut self, part: PlacePart, from: &Self) {
+        for parameter in part.parameters() {
+            parameter.write(&mut self.style, parameter.read(&from.style));
+        }
+        match part {
+            PlacePart::Position => {
+                self.style.pivot = from.style.pivot;
+                self.style.separate_axes = from.style.separate_axes;
+                self.keyframes.take_place(&from.keyframes);
+            }
+            PlacePart::Size => {
+                self.style.uniform_scale = from.style.uniform_scale;
+                self.style.scale_y = from.style.scale_y;
+            }
+            // Края подрезки ставятся вместе: по одному они упирались бы в прежнее место соседа.
+            PlacePart::Crop => self.style.crop = from.style.crop,
+            PlacePart::Shown => self.is_shown = from.is_shown,
+            PlacePart::Room => self.room = from.room,
+            PlacePart::Rotation => {}
+        }
+        self.keyframes.take(part.parameters(), &from.keyframes);
+    }
+
+    pub fn has_same(&self, part: PlacePart, other: &Self) -> bool {
+        // Сравниваются два пустых места, в которых есть только эта часть.
+        let only = |place: &Self| {
+            let mut alone = Self::default();
+            alone.take(part, place);
+            alone
+        };
+        only(self) == only(other)
+    }
+
+    pub(crate) fn change_keyframes(&mut self, change: impl FnOnce(&mut ClipKeyframes)) {
+        change(&mut self.keyframes);
+    }
+}
+
+/// Как клип встаёт в кадр другого формата.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Fit {
+    /// Съёмка на весь кадр снова закрывает кадр, титр и плашка держатся за свой край.
+    #[default]
+    Auto,
+    /// Закрывает кадр целиком, лишнее уходит за край.
+    Fill,
+    /// Видно целиком, по краям остаётся место.
+    Whole,
+    /// Держится за край, угол или середину свободного места.
+    Hold(PivotSpot),
+}
+
+/// Что у клипа своё в одном формате.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnPlace {
+    pub fit: Fit,
+    parts: BTreeSet<PlacePart>,
+    place: Placement,
+}
+
+impl OwnPlace {
+    /// Своё место из файла проекта.
+    pub(crate) fn restored(fit: Fit, parts: BTreeSet<PlacePart>, place: &Placement) -> Self {
+        let mut own = Self {
+            fit,
+            ..Self::default()
+        };
+        for part in parts {
+            own.keep(part, place);
+        }
+        own
+    }
+
+    pub fn parts(&self) -> impl Iterator<Item = PlacePart> {
+        self.parts.iter().copied()
+    }
+
+    pub fn has(&self, part: PlacePart) -> bool {
+        self.parts.contains(&part)
+    }
+
+    /// Действуют только части из [`OwnPlace::parts`].
+    pub const fn place(&self) -> &Placement {
+        &self.place
+    }
+
+    pub(crate) fn keep(&mut self, part: PlacePart, place: &Placement) {
+        self.parts.insert(part);
+        self.place.take(part, place);
+    }
+
+    pub(crate) fn forget(&mut self, part: PlacePart) {
+        if self.parts.remove(&part) {
+            self.place.take(part, &Placement::default());
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.fit == Fit::Auto && self.parts.is_empty()
+    }
+}
+
+/// Клип, показанный в другом формате: откуда он взялся. Есть только у документа для показа.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Fitted {
+    pub(crate) format: Id,
+    /// Место в основном кадре.
+    pub(crate) base: Placement,
+    /// Место, которое посчитал редактор.
+    pub(crate) auto: Placement,
+    /// Место на экране: посчитанное и поверх него своё.
+    pub(crate) shown: Placement,
+    pub(crate) refit: Refit,
+}
+
+/// Своё у клипа во всех форматах.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FramePlaces {
+    own: BTreeMap<Id, OwnPlace>,
+    pub(crate) fitted: Option<Box<Fitted>>,
+}
+
+impl FramePlaces {
+    pub(crate) fn restored(own: BTreeMap<Id, OwnPlace>) -> Self {
+        Self { own, fitted: None }
+    }
+
+    pub fn own(&self, format: Id) -> Option<&OwnPlace> {
+        self.own.get(&format)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (Id, &OwnPlace)> {
+        self.own.iter().map(|(format, own)| (*format, own))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.own.is_empty()
+    }
+
+    /// Меняет своё в формате. Опустевшее забывается.
+    pub(crate) fn change(&mut self, format: Id, change: impl FnOnce(&mut OwnPlace)) {
+        let mut own = self.own.remove(&format).unwrap_or_default();
+        change(&mut own);
+        if !own.is_empty() {
+            self.own.insert(format, own);
+        }
+    }
+
+    pub(crate) fn retain(&mut self, keep: impl Fn(Id) -> bool) {
+        self.own.retain(|format, _| keep(*format));
+    }
+
+    /// Время ключей сменилось: своё едет вместе с клипом. Так половинки разрезанного клипа сохраняют и
+    /// общее место, и своё у каждого формата.
+    pub(crate) fn change_keyframes(&mut self, change: impl Fn(&mut ClipKeyframes)) {
+        for own in self.own.values_mut() {
+            own.place.change_keyframes(&change);
+        }
+        if let Some(fitted) = &mut self.fitted {
+            for place in [&mut fitted.base, &mut fitted.auto, &mut fitted.shown] {
+                place.change_keyframes(&change);
+            }
+        }
+    }
+
+    /// Останавливает движение на том, что видно в момент `local`.
+    pub(crate) fn freeze_at(&mut self, local: Time) {
+        let freeze = |place: &mut Placement| {
+            place.style = place.keyframes.evaluate_style(&place.style, local);
+            place.keyframes = ClipKeyframes::default();
+        };
+        for own in self.own.values_mut() {
+            freeze(&mut own.place);
+        }
+        if let Some(fitted) = &mut self.fitted {
+            for place in [&mut fitted.base, &mut fitted.auto, &mut fitted.shown] {
+                freeze(place);
+            }
+        }
+    }
+}
+
+/// Перевод места из основного кадра в другой: рост и сдвиг, одинаковые у всей связки клипов.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Refit {
+    pub(crate) growth: f32,
+    pub(crate) shift: MaskVector,
+}
+
+impl Refit {
+    pub(crate) const NONE: Self = Self {
+        growth: 1.0,
+        shift: MaskVector::ZERO,
+    };
+
+    pub(crate) fn point(self, place: MaskVector) -> MaskVector {
+        place.times(self.growth).plus(self.shift)
+    }
+
+    pub(crate) fn back(self) -> Self {
+        let growth = 1.0 / self.growth;
+        Self {
+            growth,
+            shift: self.shift.times(-growth),
+        }
+    }
+
+    pub(crate) fn place(self, from: &Placement) -> Placement {
+        let mut place = from.clone();
+        // Место отсчитано от точки вращения, а она меряется самим клипом и не растёт.
+        let pivot = from.style.pivot.times(self.growth - 1.0);
+        let refit = Self {
+            shift: self.shift.plus(pivot),
+            ..self
+        };
+        let stands = refit.point(MaskVector::new(from.style.pos_x, from.style.pos_y));
+        (place.style.pos_x, place.style.pos_y) = (stands.x, stands.y);
+        place.style.scale *= self.growth;
+        place.style.scale_y *= self.growth;
+        place.keyframes.refit(refit);
+        place
+    }
+}

@@ -90,6 +90,10 @@ pub enum AfterEnd {
 #[derive(Clone, Debug)]
 pub struct Timeline {
     pub canvas: PixelSize,
+    /// Кадр, в который вписан материал при масштабе 100 % и от краёв которого отсчитана обрезка. Обычно
+    /// это сам холст. У вертикальной версии монтажа холст другой, а материал меряют прежним кадром: маски,
+    /// булавки и обрезка остаются на тех же местах картинки.
+    pub material_frame: PixelSize,
     pub frame_rate: FrameRate,
     pub audio: AudioFormat,
     pub duration: MediaTime,

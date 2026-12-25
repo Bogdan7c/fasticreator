@@ -8,7 +8,8 @@ use super::{
     settled,
 };
 use crate::model::{
-    clip_style::ClipStyle, inherit::inherits, knobs, lead::Lead, mask::MaskVector, time::Time,
+    clip_style::ClipStyle, frame_place::Refit, inherit::inherits, knobs, lead::Lead,
+    mask::MaskVector, time::Time,
 };
 
 /// Подрезка хранится долями, а в ручках и ключах живёт в процентах.
@@ -113,6 +114,46 @@ impl ClipKeyframes {
         self.path = axes::joined(&Axes { tracks, still });
         for parameter in StyleParameter::PLACE {
             self.numbers.replace(parameter, KeyframeTrack::default());
+        }
+    }
+
+    /// Берёт у другого клипа ключи и связи ручек `parameters`.
+    pub(crate) fn take(&mut self, parameters: &[StyleParameter], from: &Self) {
+        for parameter in parameters {
+            let track = from.numbers.track(*parameter).cloned();
+            self.numbers.replace(*parameter, track.unwrap_or_default());
+            self.numbers
+                .set_lead(*parameter, from.numbers.lead(*parameter).cloned());
+        }
+    }
+
+    /// Берёт у другого клипа путь по кадру и того, кто его ведёт.
+    pub(crate) fn take_place(&mut self, from: &Self) {
+        self.path.clone_from(&from.path);
+        self.place_lead.clone_from(&from.place_lead);
+    }
+
+    /// Переносит место и размер в другой кадр.
+    pub(crate) fn refit(&mut self, refit: Refit) {
+        self.path.refit(refit);
+        let moved = |parameter, value: f32| match parameter {
+            StyleParameter::PositionX => value * refit.growth + refit.shift.x,
+            StyleParameter::PositionY => value * refit.growth + refit.shift.y,
+            StyleParameter::Scale | StyleParameter::ScaleY => value * refit.growth,
+            _ => value,
+        };
+        let tracks: Vec<_> = self
+            .numbers
+            .iter()
+            .map(|(parameter, track)| {
+                (
+                    parameter,
+                    track.with_values(|key| moved(parameter, key.value)),
+                )
+            })
+            .collect();
+        for (parameter, track) in tracks {
+            self.numbers.replace(parameter, track);
         }
     }
 

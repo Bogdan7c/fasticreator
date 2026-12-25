@@ -391,6 +391,7 @@ fn price_of_a_hundred_shapes() {
         };
         let mut scene = timeline((0..count).map(star).collect());
         scene.canvas = size;
+        scene.material_frame = scene.canvas;
         let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
         let mut took = Vec::new();
         for _ in 0..12 {

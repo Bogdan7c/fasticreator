@@ -124,6 +124,12 @@ pub enum DocumentChange {
     GraphicEndsChanged,
     /// У графики появился, переименован или убран вид.
     LooksChanged,
+    /// Поменялись форматы кадра или то, как в них стоят клипы.
+    FormatsChanged,
+    /// Появился новый формат кадра: его и показывают.
+    FormatAdded {
+        format: property::Id,
+    },
     /// Появился новый вид графики: его и открывают.
     LookAdded {
         look: property::Id,

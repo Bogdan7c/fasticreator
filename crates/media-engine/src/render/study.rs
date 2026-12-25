@@ -188,6 +188,7 @@ fn only_clip(segment: MediaSegment, size: PixelSize) -> Timeline {
     Timeline {
         after_end: AfterEnd::Empty,
         canvas: size,
+        material_frame: size,
         duration: endless,
         visual_tracks: vec![VisualTrack {
             clips: vec![VisualClip {

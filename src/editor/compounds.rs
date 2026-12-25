@@ -177,6 +177,16 @@ impl EditorController {
         Ok(self.revision())
     }
 
+    /// Показывает монтаж в другом формате кадра: дальше место клипов правят в нём. `None` — основной кадр.
+    pub fn wear_format(&mut self, format: Option<Id>) -> Result<DocumentRevision, EnterError> {
+        if self.gesture_active() {
+            return Err(EnterError::GestureOpen);
+        }
+        self.finish_typing();
+        self.show_format(format);
+        Ok(self.revision())
+    }
+
     /// Открывает вид открытой графики: дальше правки ложатся в него. `None` — первый. Как и вход в монтаж,
     /// это не правка.
     pub fn wear_look(&mut self, look: Option<Id>) -> Result<DocumentRevision, EnterError> {

@@ -458,6 +458,7 @@ fn price_of_the_blur() {
             clip.shutter = shutter;
             let mut timeline = timeline(vec![vec![plain(9, "336699")], vec![clip]]);
             timeline.canvas = size;
+            timeline.material_frame = timeline.canvas;
             let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
             let mut took = Vec::new();
             for _ in 0..12 {

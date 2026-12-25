@@ -92,6 +92,8 @@ pub struct Viewpoint {
     pub sequence: SequenceId,
     /// `None` — первый вид.
     pub look: Option<Id>,
+    /// Формат кадра; `None` — основной.
+    pub format: Option<Id>,
 }
 
 impl Compound {
@@ -200,6 +202,7 @@ impl Project {
         Viewpoint {
             sequence: self.open_sequence(),
             look: self.worn_look().map(Look::id),
+            format: self.chosen_format(),
         }
     }
 
@@ -209,10 +212,13 @@ impl Project {
         self.compounds.worn = self.worn_look().map(Look::id);
     }
 
-    /// Документ, каким его видно и правят в открытом виде. `None` — открыт первый вид, и документ таким уже
-    /// и показан.
+    /// Документ, каким его видно и правят в открытом виде и формате. `None` — открыты первый вид и основной
+    /// кадр, и документ таким уже и показан.
     #[must_use]
     pub fn seen(&self) -> Option<Self> {
+        if let Some(shown) = self.seen_in_format() {
+            return Some(shown);
+        }
         let look = self.worn_look()?.id;
         let mut seen = self.dressed_in(look);
         seen.compounds.beneath = Some(self.tracks.clone().into());

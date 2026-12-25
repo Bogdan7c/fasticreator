@@ -1,0 +1,350 @@
+//! Документ, показанный в другом формате, и правка в нём.
+//!
+//! Показанный документ — обычный проект с другим размером кадра: плеер, инструменты и экспорт о форматах
+//! не знают. После правки отличия места ложатся в формат, а всё остальное — в общий монтаж.
+use super::{
+    super::{Clip, Project, SequenceId},
+    FrameFormat, SafeZone,
+    fit::{Target, bundles, refit, whole},
+};
+use crate::model::{
+    belonging::Belonging,
+    frame_place::{Fitted, PlacePart, Placement, Refit},
+    ids::ClipId,
+    project::LaidArea,
+};
+use property::Id;
+use std::collections::HashMap;
+
+/// С такой точностью место нового клипа считается тем же, что посчитал редактор: в пикселях, процентах и
+/// градусах.
+const SAME_PLACE: f32 = 0.5;
+
+impl Clip {
+    fn placement(&self) -> Placement {
+        Placement {
+            style: self.style.clone(),
+            keyframes: self.keyframes.clone(),
+            is_shown: self.enabled,
+            room: self
+                .text_presentation
+                .as_ref()
+                .map(|text| text.style().room),
+        }
+    }
+
+    /// Ставит клип на место `place`. Прозрачность, громкость и остальное не меняются.
+    fn stand(&mut self, place: &Placement) {
+        let mut now = self.placement();
+        for part in PlacePart::ALL {
+            now.take(part, place);
+        }
+        self.style = now.style;
+        self.keyframes = now.keyframes;
+        self.enabled = now.is_shown;
+        if let (Some(text), Some(room)) = (&mut self.text_presentation, now.room) {
+            text.set_room(room);
+        }
+    }
+
+    /// Возвращает клипу место в основном кадре. Что на экране изменили, становится своим у формата.
+    fn settle_place(&mut self) {
+        let Some(fitted) = self.frames.fitted.take() else {
+            return;
+        };
+        let now = self.placement();
+        for part in PlacePart::ALL {
+            if now.has_same(part, &fitted.shown) {
+                continue;
+            }
+            self.frames.change(fitted.format, |own| {
+                if now.has_same(part, &fitted.auto) {
+                    own.forget(part);
+                } else {
+                    own.keep(part, &now);
+                }
+            });
+        }
+        self.stand(&fitted.base);
+    }
+
+    /// Переносит в другой кадр то, что клип помнит о соседях.
+    fn refit_ties(&mut self, parent: Refit, own: Refit) {
+        if let Some(Belonging { home, .. }) = &mut self.belonging {
+            home.middle = parent.point(home.middle);
+            home.scale = home.scale.map(|scale| scale * parent.growth);
+        }
+        if let Some(beside) = &mut self.beside {
+            beside.gap *= own.growth;
+        }
+    }
+}
+
+impl FrameFormat {
+    fn free_area(&self) -> LaidArea {
+        free_area(whole(self.size), self.zone.as_ref())
+    }
+}
+
+fn free_area(frame: LaidArea, zone: Option<&SafeZone>) -> LaidArea {
+    let Some(zone) = zone else {
+        return frame;
+    };
+    let across = (zone.left - zone.right) / 2.0 * frame.size.x;
+    let down = (zone.top - zone.bottom) / 2.0 * frame.size.y;
+    LaidArea {
+        center: crate::model::mask::MaskVector::new(across, down),
+        size: crate::model::mask::MaskVector::new(
+            frame.size.x * (1.0 - zone.left - zone.right),
+            frame.size.y * (1.0 - zone.top - zone.bottom),
+        ),
+    }
+}
+
+impl Project {
+    fn clips_mut(&mut self) -> impl Iterator<Item = &mut Clip> {
+        self.tracks.iter_mut().flat_map(|track| {
+            track.invalidate_clip_intervals();
+            &mut track.clips
+        })
+    }
+
+    /// Проект, каким его видно в формате `format`: для показа и экспорта. `None` — такого формата нет.
+    #[must_use]
+    pub fn in_format(&self, format: Id) -> Option<Self> {
+        let format = self.formats.get(format)?.clone();
+        let mut root = self.clone();
+        // Форматы бывают только у главного монтажа.
+        root.enter_sequence(SequenceId::Root).ok()?;
+        Some(root.framed(&format))
+    }
+
+    /// Открытый главный монтаж в другом кадре.
+    fn framed(&self, format: &FrameFormat) -> Self {
+        let mut raw = self.clone();
+        let main = self.settings.frame_size();
+        raw.settings = self
+            .settings
+            .with_frame_size(format.size)
+            .with_material_frame(main);
+        // Своя ширина строк меняет размер титра, поэтому стоит уже при замере.
+        for clip in raw.clips_mut() {
+            let own = clip.frames.own(format.id);
+            let room = own.filter(|own| own.has(PlacePart::Room));
+            if let (Some(room), Some(text)) = (
+                room.and_then(|own| own.place().room),
+                &mut clip.text_presentation,
+            ) {
+                text.set_room(room);
+            }
+        }
+        let target = Target {
+            project: &raw,
+            free: format.free_area(),
+        };
+        let mut refits: HashMap<ClipId, Refit> = HashMap::new();
+        for bundle in bundles(self) {
+            let refit = refit(self, &bundle, &target, Some(format.id));
+            refits.extend(bundle.into_iter().map(|clip| (clip, refit)));
+        }
+
+        let mut shown = raw;
+        // Сначала все клипы встают туда, куда их поставил редактор: с этим сравнивают поправленное.
+        for clip in shown.clips_mut() {
+            let Some(refit) = refits.get(&clip.id).copied() else {
+                continue;
+            };
+            let base = self
+                .clip(clip.id)
+                .map_or_else(|| clip.placement(), Clip::placement);
+            let auto = refit.place(&base);
+            let mut place = auto.clone();
+            if let Some(own) = clip.frames.own(format.id) {
+                for part in own.parts() {
+                    place.take(part, own.place());
+                }
+            }
+            clip.refit_ties(refit, refit);
+            clip.stand(&auto);
+            clip.frames.fitted = Some(Box::new(Fitted {
+                format: format.id,
+                base,
+                auto,
+                shown: place,
+                refit,
+            }));
+        }
+        shown.compounds.show_beneath(shown.tracks.clone());
+        for clip in shown.clips_mut() {
+            if let Some(fitted) = clip.frames.fitted.clone() {
+                clip.stand(&fitted.shown);
+            }
+        }
+        shown.tie_together();
+        shown
+    }
+
+    /// Документ в показанном сейчас формате. `None` — показан основной кадр.
+    pub(in crate::model::project) fn seen_in_format(&self) -> Option<Self> {
+        Some(self.framed(self.worn_format()?))
+    }
+
+    /// Правка, которую человек делает, глядя на показанный кадр. `did_change` говорит, было ли что
+    /// запоминать. При отказе документ остаётся прежним.
+    pub fn edit_shown<T, E>(
+        &mut self,
+        run: impl Fn(&mut Self) -> Result<T, E>,
+        did_change: impl Fn(&T) -> bool,
+    ) -> Result<T, E> {
+        let Some(format) = self.worn_format().cloned() else {
+            let told = self.edit_seen(run, did_change)?;
+            // Скопированное в другом формате вставили в основной.
+            for clip in self.clips_mut() {
+                clip.settle_place();
+            }
+            return Ok(told);
+        };
+        let mut shown = self.framed(&format);
+        let told = shown.edit_seen(run, &did_change)?;
+        if did_change(&told) {
+            *self = shown.unframed(self, &format);
+        }
+        Ok(told)
+    }
+
+    /// Возвращает поправленный документ в основной кадр. `before` — каким он хранился до правки.
+    fn unframed(mut self, before: &Self, format: &FrameFormat) -> Self {
+        let size = self.settings.frame_size();
+        self.settings = self
+            .settings
+            .with_frame_size(before.settings.frame_size())
+            .with_material_frame(before.settings.frame_size());
+        self.compounds.forget_beneath();
+        // Размер кадра поменяли у того формата, который был на экране.
+        if let Ok(known) = self.formats.get_mut(format.id) {
+            known.size = size;
+        }
+        let fresh = self.take_fresh(before, format);
+        for clip in self.clips_mut() {
+            clip.settle_place();
+        }
+        self.keep_fresh_places(&fresh, format.id);
+        self
+    }
+
+    /// Ставит в основной кадр клипы, которых до правки не было, и связи, которых у клипов не было. Отдаёт
+    /// места новых клипов на экране.
+    fn take_fresh(&mut self, before: &Self, format: &FrameFormat) -> Vec<(ClipId, Placement)> {
+        let refits: HashMap<ClipId, Refit> = self
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .filter_map(|clip| Some((clip.id, clip.frames.fitted.as_ref()?.refit)))
+            .collect();
+        // Тот же монтаж глазами показанного формата: из него новые клипы переезжают в основной кадр.
+        let mut seen = self.clone();
+        seen.settings = seen
+            .settings
+            .with_frame_size(format.size)
+            .with_material_frame(before.settings.frame_size());
+        let target = Target {
+            project: self,
+            free: whole(before.settings.frame_size()),
+        };
+        let mut backs: HashMap<ClipId, Refit> = HashMap::new();
+        let mut fresh = Vec::new();
+        for bundle in bundles(&seen) {
+            let known = bundle.iter().find_map(|clip| refits.get(clip));
+            let news: Vec<ClipId> = bundle
+                .iter()
+                .copied()
+                .filter(|clip| !refits.contains_key(clip))
+                .collect();
+            let back = match known {
+                Some(refit) => refit.back(),
+                None if news.iter().all(|id| seen.is_untouched(*id)) => Refit::NONE,
+                None => refit(&seen, &bundle, &target, None),
+            };
+            backs.extend(bundle.iter().map(|clip| (*clip, back)));
+            fresh.extend(news);
+        }
+        let shown_ties: HashMap<ClipId, Clip> = before
+            .framed(format)
+            .tracks
+            .into_iter()
+            .flat_map(|track| track.clips)
+            .map(|clip| (clip.id, clip))
+            .collect();
+        let mut places = Vec::new();
+        for clip in self.clips_mut() {
+            let back = backs.get(&clip.id).copied().unwrap_or(Refit::NONE);
+            let is_known = shown_ties.get(&clip.id);
+            let stored = before.clip(clip.id);
+            // Прежняя связь возвращается точь-в-точь, новая пересчитывается.
+            let (was_belonging, was_beside) = (clip.belonging.clone(), clip.beside.clone());
+            clip.refit_ties(back, back);
+            if let Some((shown, stored)) = is_known.zip(stored) {
+                if shown.belonging == was_belonging {
+                    clip.belonging.clone_from(&stored.belonging);
+                }
+                if shown.beside == was_beside {
+                    clip.beside.clone_from(&stored.beside);
+                }
+            }
+            if fresh.contains(&clip.id) {
+                let place = clip.placement();
+                clip.stand(&back.place(&place));
+                places.push((clip.id, place));
+            }
+        }
+        places
+    }
+
+    /// Стоит ли клип там, где его ставит обычная вставка.
+    fn is_untouched(&self, clip: ClipId) -> bool {
+        self.clip(clip).is_some_and(|clip| {
+            let style = clip.style();
+            let home = clip.home_place();
+            (style.pos_x, style.pos_y) == (home.x, home.y)
+                && [style.scale_x(), style.scale_y()] == [100.0, 100.0]
+                && !clip.keyframes.is_animated()
+        })
+    }
+
+    /// Новый клип стоит на экране там, куда его положили: если редактор поставил бы его иначе, место
+    /// становится своим у формата.
+    fn keep_fresh_places(&mut self, fresh: &[(ClipId, Placement)], format: Id) {
+        if fresh.is_empty() {
+            return;
+        }
+        let Some(shown) = self.in_format(format) else {
+            return;
+        };
+        for (id, wanted) in fresh {
+            let Some(auto) = shown.clip(*id).map(Clip::placement) else {
+                continue;
+            };
+            if self.is_untouched(*id) {
+                continue;
+            }
+            for clip in self.clips_mut().filter(|clip| clip.id == *id) {
+                for part in [PlacePart::Position, PlacePart::Size] {
+                    if !is_near(&auto, wanted, part) {
+                        clip.frames.change(format, |own| own.keep(part, wanted));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn is_near(one: &Placement, other: &Placement, part: PlacePart) -> bool {
+    let numbers = |place: &Placement| match part {
+        PlacePart::Position => [place.style.pos_x, place.style.pos_y],
+        _ => [place.style.scale_x(), place.style.scale_y()],
+    };
+    let (own, others) = (numbers(one), numbers(other));
+    let is_still = !one.keyframes.is_animated() && !other.keyframes.is_animated();
+    is_still && (0..2).all(|axis| (own[axis] - others[axis]).abs() < SAME_PLACE)
+        || one.has_same(part, other)
+}

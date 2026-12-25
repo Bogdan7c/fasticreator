@@ -37,11 +37,12 @@ impl Project {
         Some(Stage {
             compound,
             content: Self {
-                settings: self.settings,
+                settings: self.settings.of_nested(),
                 media: self.media.clone(),
                 tracks: montage.tracks,
                 markers: montage.markers,
                 transitions: montage.transitions,
+                formats: Default::default(),
                 compounds: Compounds {
                     open: sequence,
                     worn: None,

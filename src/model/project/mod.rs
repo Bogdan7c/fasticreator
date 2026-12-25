@@ -23,6 +23,7 @@ use crate::model::steadiness::{Steadiness, SteadyPictures};
 use crate::model::creative::{EffectStack, Transition};
 use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation, WordTimes};
 // Импортируем типизированные keyframe-дорожки и их причины отказа.
+use crate::model::frame_place::FramePlaces;
 use crate::model::keyframe::{ClipKeyframes, KeyframeError};
 use crate::model::mask::MaskStack;
 use crate::model::motion::{ClipMotions, Motion, MotionKind};
@@ -73,6 +74,7 @@ mod animate;
 pub(in crate::model) mod ears;
 mod fine_trim;
 mod first_clip;
+mod frames;
 mod keyframes;
 pub(in crate::model) mod leads;
 mod leaning;
@@ -141,6 +143,7 @@ pub use compound::{
 };
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind};
+pub use frames::{Formats, FrameEdit, FrameFormat, SafeZone};
 pub use lay::{LaidArea, Laying};
 pub use magnetic_move::{LiftPlan, MagneticMove};
 pub use masks::MaskEdit;
@@ -650,6 +653,8 @@ pub struct Clip {
     content_length: Option<Time>,
     /// Как убирать тряску камеры. `None` — картинка остаётся как снята.
     steadiness: Option<Steadiness>,
+    /// Своё место в других форматах кадра.
+    frames: FramePlaces,
     // Связь с другими экземплярами того же материала.
     //
     // Связь — это явная метка группы, а не «сосед по дорожке»: видео и его звук лежат
@@ -707,6 +712,7 @@ impl Clip {
             outside: OutsideChoices::default(),
             content_length: None,
             steadiness: None,
+            frames: FramePlaces::default(),
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,
         }
@@ -902,6 +908,8 @@ pub enum ClipOpError {
     CompoundNotFound,
     /// Такого вида у графики нет.
     LookNotFound,
+    /// Такого формата кадра в проекте нет.
+    FormatNotFound,
     /// В одном из видов эти клипы другие: в новой графике их значения пропали бы.
     LooksDiffer,
     /// Такой ручки графика наружу не показывает, или вынести её нельзя.
@@ -1149,6 +1157,8 @@ pub struct Project {
     transitions: Vec<Transition>,
     /// Составные клипы и закрытые монтажи; дорожки, маркеры и переходы выше — открытый.
     compounds: compound::Compounds,
+    /// Другие форматы того же монтажа.
+    formats: frames::Formats,
     speech_fixes: SpeechFixes,
     /// Предметы, отслеженные в файлах проекта.
     objects: TrackedObjects,
@@ -1169,6 +1179,7 @@ impl PartialEq for Project {
             && self.ids == other.ids
             && self.speech_fixes == other.speech_fixes
             && self.objects == other.objects
+            && self.formats == other.formats
             && self.same_montages(other)
     }
 }
@@ -1201,6 +1212,7 @@ impl Project {
             markers: Vec::new(),
             transitions: Vec::new(),
             compounds: compound::Compounds::default(),
+            formats: frames::Formats::default(),
             speech_fixes: SpeechFixes::default(),
             objects: TrackedObjects::default(),
             steady_pictures: SteadyPictures::default(),

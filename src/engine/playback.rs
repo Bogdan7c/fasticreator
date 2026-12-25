@@ -58,14 +58,18 @@ pub(crate) trait PlaybackDevice {
     fn poll(&mut self) -> DeviceStatus;
 }
 
+/// Пустому таймлайну кадр нужен только для размера чёрной картинки.
+const EMPTY_FRAME: PixelSize = PixelSize {
+    width: 1920,
+    height: 1080,
+};
+
 /// Таймлайн, пока проект не открыт.
 pub(crate) fn empty_timeline() -> Timeline {
     Timeline {
         after_end: AfterEnd::Empty,
-        canvas: PixelSize {
-            width: 1920,
-            height: 1080,
-        },
+        canvas: EMPTY_FRAME,
+        material_frame: EMPTY_FRAME,
         frame_rate: media_engine::time::FrameRate {
             numerator: 30,
             denominator: 1,

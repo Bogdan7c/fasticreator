@@ -179,8 +179,8 @@ impl Project {
 
     /// Попадает ли точка кадра в картинку клипа.
     fn shows(&self, clip: &Clip, at: Time, place: MaskVector) -> bool {
-        let frame = self.settings().frame_size();
-        // Составной клип снят в кадре самого проекта.
+        let frame = self.settings().material_frame();
+        // Составной клип снят в кадре материала.
         let whole = MaskVector::new(frame.width() as f32, frame.height() as f32);
         let own = clip.media_source().and_then(|id| self.picture_size(id));
         let sights = self.sights_of(clip.id());

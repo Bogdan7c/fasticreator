@@ -411,6 +411,9 @@ impl KeepEnds {
 pub struct ProjectSettings {
     // Размер кадра проекта.
     frame_size: FrameSize,
+    /// Кадр, в который вписан материал при 100 %, если он не тот, что на экране. Так бывает только у
+    /// документа, показанного в другом формате: маски, булавки и обрезка меряют картинку, а она прежняя.
+    material_frame: Option<FrameSize>,
     // Частота кадров проекта.
     frame_rate: FrameRate,
     // Параметры звуковой дорожки проекта.
@@ -429,6 +432,7 @@ impl Default for ProjectSettings {
         Self {
             // Эталонный размер кадра 1920×1080.
             frame_size: DEFAULT_FRAME_SIZE,
+            material_frame: None,
             // Эталонная частота 30 кадров в секунду.
             frame_rate: DEFAULT_FRAME_RATE,
             // Эталонный звук 48 кГц стерео.
@@ -473,6 +477,7 @@ impl ProjectSettings {
         Self {
             // Размер кадра проекта.
             frame_size,
+            material_frame: None,
             // Частота кадров проекта.
             frame_rate,
             // Параметры звука проекта.
@@ -538,6 +543,31 @@ impl ProjectSettings {
     pub const fn with_audio(mut self, audio: AudioSettings) -> Self {
         self.audio = audio;
         self
+    }
+
+    /// Кадр, которым меряют материал: в него он вписан при масштабе 100 %, и от его краёв отсчитана обрезка.
+    pub const fn material_frame(self) -> FrameSize {
+        match self.material_frame {
+            Some(frame) => frame,
+            None => self.frame_size,
+        }
+    }
+
+    /// Те же настройки, где материал меряют кадром `frame`.
+    pub fn with_material_frame(self, frame: FrameSize) -> Self {
+        Self {
+            material_frame: (frame != self.frame_size).then_some(frame),
+            ..self
+        }
+    }
+
+    /// Настройки содержимого составных клипов: оно живёт в кадре материала.
+    pub const fn of_nested(self) -> Self {
+        Self {
+            frame_size: self.material_frame(),
+            material_frame: None,
+            ..self
+        }
     }
 
     pub const fn with_frame_size(self, frame_size: FrameSize) -> Self {
