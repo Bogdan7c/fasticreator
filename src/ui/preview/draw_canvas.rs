@@ -45,10 +45,7 @@ pub(super) fn show(
     document: &Project,
     config: &AppConfig,
 ) -> Option<Vec<EditorAction>> {
-    let is_offered = state.library.tab == LibraryTab::Graphics
-        && state.canvas.mode() == CanvasMode::Transform
-        && state.title_tool.writing().is_none();
-    if !is_offered {
+    if !is_offered(state) {
         state.draw_tool.put_away();
         return None;
     }
@@ -212,12 +209,28 @@ fn drawn_line(start: MaskVector, hand: MaskVector, way: Way) -> Option<[MaskVect
 
 /// Кнопки стоят левее места, которое у видео занимает кнопка обрезки. В узком окне остаются
 /// главные, а остальные фигуры берут плиткой.
+/// Рисуют ли сейчас: кнопки фигур видны, пока открыта вкладка графики.
+fn is_offered(state: &UiState) -> bool {
+    state.library.tab == LibraryTab::Graphics
+        && state.canvas.mode() == CanvasMode::Transform
+        && state.title_tool.writing().is_none()
+}
+
+/// Сколько места в шапке нужно главным фигурам. Ноль — сейчас не рисуют.
+pub(super) fn least_width(state: &UiState) -> f32 {
+    if is_offered(state) {
+        GAP * 4.0 + (BUTTON.x + GAP) * MAIN_KINDS.len() as f32
+    } else {
+        0.0
+    }
+}
+
 fn buttons(ui: &mut Ui, strip: Rect, tool: &mut DrawTool, config: &AppConfig) {
     let right = strip.right() - CROP_BUTTON_WIDTH - GAP * 4.0;
     let left_of = |kinds: &[ShapeKind]| {
         let count = kinds.len() as f32;
         let left = right - BUTTON.x * count - GAP * (count - 1.0);
-        (left >= strip.left() + TITLE_WIDTH).then_some(left)
+        (left >= strip.left()).then_some(left)
     };
     let sets = [&ShapeKind::ALL[..], &MAIN_KINDS[..]];
     let fitting = sets
@@ -261,9 +274,6 @@ const MAIN_KINDS: [ShapeKind; 5] = [
     ShapeKind::Arrow,
     ShapeKind::Path,
 ];
-
-/// Слева в полосе стоит название панели.
-const TITLE_WIDTH: f32 = 64.0;
 
 #[cfg(test)]
 mod tests {

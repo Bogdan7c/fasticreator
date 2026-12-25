@@ -123,6 +123,11 @@ pub fn toggle_width(ui: &Ui, label: &str) -> f32 {
     (TOGGLE_INSET * 2.0 + measured.size().x).ceil()
 }
 
+/// То же для [`list_button`].
+pub fn list_width(ui: &Ui, label: &str) -> f32 {
+    toggle_width(ui, label) + ARROW_ROOM
+}
+
 /// Небольшая кнопка, которая остаётся нажатой: включает вид или панель.
 pub fn toggle_button(
     ui: &mut Ui,

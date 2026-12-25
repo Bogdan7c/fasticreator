@@ -2,20 +2,20 @@
 //!
 //! Выбранный подсвечен, правый щелчок переименовывает и удаляет. Когда места мало, ряд сворачивается в одну
 //! кнопку со списком. Что делать с нажатым, решает хозяин ряда: он получает номер и намерение.
+use super::header_plan::{BarNeeds, BarUse};
 use crate::{
     config::AppConfig,
     widgets::{
-        button::{list_button, toggle_button, toggle_width},
+        button::{list_button, list_width, toggle_button, toggle_width},
         control::Selection,
-        menu::{MENU_WIDTH, menu_marked_row, menu_row, menu_separator},
+        menu::{MENU_WIDTH, menu_header, menu_marked_row, menu_row, menu_separator},
     },
 };
 use egui::{Key, Popup, PopupCloseBehavior, Response, TextEdit, Ui, WidgetInfo, WidgetType};
 use std::{fmt::Debug, hash::Hash};
 
-/// Столько места ряду достаётся всегда: два-три коротких имени видны рядом и в небольшом окне, а
-/// инструменты рисования ужимаются сами.
-const LEAST_ROOM: f32 = 170.0;
+/// Отступ ряда от названия панели.
+const BAR_INSET: f32 = 8.0;
 /// Имя длиннее на кнопке укорачивается: целиком оно в меню и в подсказке.
 const LONGEST_NAME: usize = 16;
 
@@ -37,6 +37,8 @@ pub(super) struct Chip<K> {
 
 /// Слова ряда.
 pub(super) struct Words {
+    /// Заголовок в меню просмотра.
+    pub(super) title: &'static str,
     /// Кнопка нового, пока в ряду ничего нет.
     pub(super) first: &'static str,
     /// Как её зовут вслух и в списке.
@@ -58,32 +60,80 @@ pub(super) enum ChipEvent<K> {
     Delete(K),
 }
 
+/// Где стоит ряд.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum BarPlace {
+    /// В шапке: `room` — сколько места ему досталось.
+    Header { room: f32 },
+    /// В меню просмотра: в шапке ряду тесно.
+    Menu,
+}
+
 pub(super) struct ChipsBar<'a, K> {
     pub(super) config: &'a AppConfig,
     pub(super) words: Words,
-    pub(super) chips: &'a [Chip<K>],
+    pub(super) chips: Vec<Chip<K>>,
     pub(super) current: K,
 }
 
 impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
-    /// `room` — сколько места в шапке свободно. `add` наполняет то, что открывает кнопка нового, или сразу
-    /// заводит его.
+    /// Сколько места нужно самому короткому виду ряда.
+    pub(super) fn needs(&self, ui: &Ui) -> BarNeeds {
+        let gap = ui.spacing().item_spacing.x;
+        if self.chips.is_empty() {
+            let only = BAR_INSET + toggle_width(ui, self.words.first) + gap;
+            return BarNeeds {
+                least: only,
+                full: only,
+                use_of_bar: BarUse::Offer,
+            };
+        }
+        let list = list_width(ui, &short(self.current_name()));
+        BarNeeds {
+            least: BAR_INSET + list.min(self.row_width(ui)) + gap,
+            full: BAR_INSET + self.row_width(ui) + gap,
+            use_of_bar: BarUse::Choice,
+        }
+    }
+
+    /// Все имена рядом и кнопка «+».
+    fn row_width(&self, ui: &Ui) -> f32 {
+        let gap = ui.spacing().item_spacing.x;
+        let chips = self.chips.iter();
+        let names: f32 = chips
+            .map(|chip| toggle_width(ui, &short(&chip.name)) + gap)
+            .sum();
+        names + toggle_width(ui, "+")
+    }
+
+    fn current_name(&self) -> &str {
+        let current = self.chips.iter().find(|chip| self.current == chip.key);
+        current.map_or("", |chip| chip.name.as_str())
+    }
+
+    /// `add` наполняет то, что открывает кнопка нового, или сразу заводит его.
     pub(super) fn show(
+        &self,
+        ui: &mut Ui,
+        place: BarPlace,
+        add: impl FnMut(&mut Ui, NewPress<'_>),
+    ) -> Vec<ChipEvent<K>> {
+        match place {
+            BarPlace::Header { room } => self.show_in_header(ui, room, add),
+            BarPlace::Menu => self.show_in_menu(ui, add),
+        }
+    }
+
+    fn show_in_header(
         &self,
         row: &mut Ui,
         room: f32,
         mut add: impl FnMut(&mut Ui, NewPress<'_>),
     ) -> Vec<ChipEvent<K>> {
         let mut events = Vec::new();
-        row.add_space(8.0);
-        let gap = row.spacing().item_spacing.x;
-        let wanted: f32 = self
-            .chips
-            .iter()
-            .map(|chip| toggle_width(row, &short(&chip.name)) + gap)
-            .sum();
-        // Кнопка «+» стоит в том же ряду. Где не помещается всё, остаётся одна кнопка со списком.
-        let fits = wanted + toggle_width(row, "+") <= room.max(LEAST_ROOM);
+        row.add_space(BAR_INSET);
+        // Где не помещается всё, остаётся одна кнопка со списком.
+        let fits = BAR_INSET + self.row_width(row) + row.spacing().item_spacing.x <= room;
         if self.chips.is_empty() || fits {
             self.chips_in_row(row, &mut events, &mut add);
         } else {
@@ -98,7 +148,7 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
         events: &mut Vec<ChipEvent<K>>,
         add: &mut impl FnMut(&mut Ui, NewPress<'_>),
     ) {
-        for chip in self.chips {
+        for chip in &self.chips {
             let is_current = Selection::of(self.current == chip.key);
             let button = toggle_button(row, &short(&chip.name), is_current, self.config);
             if button.clicked() {
@@ -128,23 +178,44 @@ impl<K: Copy + PartialEq + Hash + Debug> ChipsBar<'_, K> {
         add: &mut impl FnMut(&mut Ui, NewPress<'_>),
     ) {
         let current = self.chips.iter().find(|chip| self.current == chip.key);
-        let name = current.map_or("", |chip| chip.name.as_str());
-        let button = list_button(row, &short(name), self.config);
+        let button = list_button(row, &short(self.current_name()), self.config);
         // По правому щелчку у той же кнопки открывается другое меню: номера у них должны быть разные.
         let list = Popup::menu(&button).id(button.id.with("chips"));
-        list.show(|menu| {
-            for chip in self.chips {
-                let is_current = self.current == chip.key;
-                if menu_marked_row(menu, &chip.name, is_current, self.config).clicked() {
-                    events.push(ChipEvent::Choose(chip.key));
-                }
-            }
-            menu_separator(menu, self.config);
-            add(menu, NewPress::Menu);
-        });
+        list.show(|menu| self.rows(menu, events, add));
         if let Some(current) = current.filter(|chip| chip.is_own) {
             self.menu(&button, current, events);
         }
+    }
+
+    /// Весь ряд внутри меню просмотра: в шапке ему не хватило места.
+    fn show_in_menu(
+        &self,
+        menu: &mut Ui,
+        mut add: impl FnMut(&mut Ui, NewPress<'_>),
+    ) -> Vec<ChipEvent<K>> {
+        let mut events = Vec::new();
+        menu_header(menu, self.words.title, self.config);
+        self.rows(menu, &mut events, &mut add);
+        menu_separator(menu, self.config);
+        events
+    }
+
+    fn rows(
+        &self,
+        menu: &mut Ui,
+        events: &mut Vec<ChipEvent<K>>,
+        add: &mut impl FnMut(&mut Ui, NewPress<'_>),
+    ) {
+        for chip in &self.chips {
+            let is_current = self.current == chip.key;
+            if menu_marked_row(menu, &chip.name, is_current, self.config).clicked() {
+                events.push(ChipEvent::Choose(chip.key));
+            }
+        }
+        if !self.chips.is_empty() {
+            menu_separator(menu, self.config);
+        }
+        add(menu, NewPress::Menu);
     }
 
     fn menu(&self, button: &Response, chip: &Chip<K>, events: &mut Vec<ChipEvent<K>>) {

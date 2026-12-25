@@ -1,7 +1,7 @@
 //! Виды открытой графики в шапке просмотра: какой сейчас правят, и кнопка нового.
 use super::{
     PreviewAction,
-    chips_bar::{Chip, ChipEvent, ChipsBar, NewPress, Words},
+    chips_bar::{BarPlace, Chip, ChipEvent, ChipsBar, NewPress, Words},
 };
 use crate::{
     config::AppConfig,
@@ -10,26 +10,22 @@ use crate::{
     widgets::menu::menu_row,
 };
 use egui::Ui;
+use property::Id;
 
 const NEW_LOOK: &str = "New look";
 
-/// `room` — сколько места в шапке свободно.
-pub(super) fn show(
-    row: &mut Ui,
-    config: &AppConfig,
+/// Виды открытой графики. `None` — открыта не она.
+pub(super) fn bar<'a>(
+    config: &'a AppConfig,
     document: &Project,
-    room: f32,
-    actions: &mut Vec<PreviewAction>,
-) {
+) -> Option<ChipsBar<'a, Option<Id>>> {
     let SequenceId::Compound(compound) = document.open_sequence() else {
-        return;
+        return None;
     };
     // Виды — это про графику. Видео в составном клипе цветокорректируют, а не переодевают.
-    let Some(entry) = document.compound(compound) else {
-        return;
-    };
+    let entry = document.compound(compound)?;
     if !document.is_graphic(compound) && entry.looks().is_empty() {
-        return;
+        return None;
     }
     let looks = entry.looks().iter();
     let chips: Vec<_> = looks
@@ -41,9 +37,10 @@ pub(super) fn show(
         .collect();
     let first = entry.looks().first().map(Look::id);
     let current = document.worn_look().map(Look::id).or(first);
-    let bar = ChipsBar {
+    Some(ChipsBar {
         config,
         words: Words {
+            title: "Looks",
             first: "+ Look",
             new: NEW_LOOK,
             new_hint: "Another look of the same graphic: a light one, a small one",
@@ -51,11 +48,24 @@ pub(super) fn show(
             copy: Some("Copy this look"),
             delete: "Delete this look",
         },
-        chips: &chips,
+        chips,
         current,
+    })
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    bar: &ChipsBar<'_, Option<Id>>,
+    document: &Project,
+    place: BarPlace,
+    actions: &mut Vec<PreviewAction>,
+) {
+    let SequenceId::Compound(compound) = document.open_sequence() else {
+        return;
     };
+    let (config, current) = (bar.config, bar.current);
     let mut wants_new = false;
-    let events = bar.show(row, room, |ui, press| {
+    let events = bar.show(ui, place, |ui, press| {
         wants_new |= match press {
             NewPress::Button(button) => button.clicked(),
             NewPress::Menu => menu_row(ui, NEW_LOOK, config).clicked(),

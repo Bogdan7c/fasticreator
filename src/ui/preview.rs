@@ -21,6 +21,7 @@ mod course;
 mod draw_canvas;
 mod formats_bar;
 mod guides;
+mod header_plan;
 mod hint;
 /// Ручки маски и рисование контура.
 mod line_canvas;
@@ -75,9 +76,12 @@ use crate::state::{UiState, format_timecode};
 use crate::widgets::chrome::icon_button;
 // Импортируем выбор для подсветки включённого монитора.
 use crate::ui::scopes::{PictureStage, PointerWords, show_on_picture};
-use crate::widgets::button::toggle_button;
+use crate::widgets::button::{toggle_button, toggle_width};
 use crate::widgets::control::Selection;
+use crate::workspace::FrameFormatSettings;
 use crate::workspace::scopes::{ScopeSettings, SmallScope};
+use chips_bar::{BarPlace, ChipsBar};
+use header_plan::{BarNeeds, HeaderNeeds, HeaderPlan};
 // Импортируем рисованные иконки транспорта.
 use crate::widgets::icons::IconKind;
 // Импортируем общее оформление и строки всплывающих меню.
@@ -86,6 +90,14 @@ use crate::widgets::menu::{menu_header, menu_marked_row, menu_separator, menu_sw
 // Наименьшая высота, которую оставляем кадру даже в низком окне.
 /// Зазор между кнопками заголовка.
 const HEADER_GAP: f32 = 6.0;
+const TITLE: &str = "Player";
+const TITLE_SIZE: f32 = 12.5;
+const SCOPES: &str = "Scopes";
+const COMPARE: &str = "Compare";
+const ORIGINAL: &str = "Original";
+const ZONE: &str = "Safe zone";
+/// Отступ кнопки меню от правого края.
+const MENU_INSET: f32 = 8.0;
 /// С такой ширины заголовок вмещает и название, и все кнопки обрезки.
 const TITLE_AND_CROP_WIDTH: f32 = 310.0;
 const STAGE_MARGIN: f32 = 10.0;
@@ -191,23 +203,30 @@ pub fn show(
     // Заголовок Player и меню параметров preview.
     let header_layout = Layout::left_to_right(Align::Center);
     let mut controls_right = header.right();
+    let mut controls_left = header.left();
     ui.allocate_ui_with_layout(header.size(), header_layout, |row| {
         // Отделяем заголовок от края панели.
         row.add_space(12.0);
+        let bars = HeaderBars::of(config, document);
+        // Пока формат один, зона лежит в меню просмотра: новичку она не нужна.
+        let wants_zone = !document.formats().is_empty() || document.shown_zone().is_some();
+        let on_picture = picture_buttons_width(state);
+        let plan = header_plan(row, bars.needs(row), on_picture, wants_zone);
         // В узком просмотре место названия нужно кнопкам Cancel и Apply.
         let is_cropping = matches!(state.canvas.mode(), CanvasMode::Crop);
-        if header.width() >= TITLE_AND_CROP_WIDTH || !is_cropping {
-            row.label(fonts::strong("Player", 12.5, config.theme.text_primary));
+        if plan.has_title && (header.width() >= TITLE_AND_CROP_WIDTH || !is_cropping) {
+            row.label(fonts::strong(TITLE, TITLE_SIZE, config.theme.text_primary));
         }
-        let room = header.width() - looks_room_taken(is_cropping);
-        let has_zone_button = !document.formats().is_empty() || document.shown_zone().is_some();
-        looks_bar::show(row, config, document, room, &mut actions);
-        let offered = &state.canvas.formats;
-        formats_bar::show(row, config, document, offered, room, &mut actions);
+        let offered = state.canvas.formats.clone();
+        if let Some(room) = plan.bar {
+            let place = BarPlace::Header { room };
+            bars.show(row, document, &offered, place, &mut actions);
+        }
+        controls_left = row.min_rect().right() + HEADER_GAP;
         // Прижимаем кнопку options к правому краю.
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             // Оставляем небольшой правый отступ.
-            right.add_space(8.0);
+            right.add_space(MENU_INSET);
             // Кнопка открывает реальное меню качества и масштаба.
             let response = icon_button(
                 right,
@@ -220,6 +239,9 @@ pub fn show(
             );
             // Всплывающее меню использует общий стиль всех меню окна.
             Popup::menu(&response).show(|menu| {
+                if plan.bar.is_none() {
+                    bars.show(menu, document, &offered, BarPlace::Menu, &mut actions);
+                }
                 // Подписываем группу качества проекта.
                 menu_header(menu, "Preview quality", config);
                 // Перебираем все сохраняемые режимы качества.
@@ -271,7 +293,7 @@ pub fn show(
                     actions.push(PreviewAction::TogglePicturePicking);
                 }
                 menu_separator(menu, config);
-                if !has_zone_button {
+                if !plan.has_zone {
                     menu_header(menu, "Safe zone", config);
                     let zones = state.canvas.formats.zones();
                     safe_zone::menu(menu, document, &zones, config, &mut actions);
@@ -289,7 +311,7 @@ pub fn show(
                 }
             });
             let is_open = Selection::of(surface.scopes.open);
-            let scopes = toggle_button(right, "Scopes", is_open, config)
+            let scopes = toggle_button(right, SCOPES, is_open, config)
                 .on_hover_text("Waveform, parade, vectorscope and histogram");
             if scopes.clicked() {
                 actions.push(PreviewAction::SetScopes(ScopeSettings {
@@ -298,13 +320,13 @@ pub fn show(
                 }));
             }
             let is_comparing = Selection::of(state.compare.is_open);
-            let compare = toggle_button(right, "Compare", is_comparing, config)
+            let compare = toggle_button(right, COMPARE, is_comparing, config)
                 .on_hover_text("Put the picture beside itself before corrections or a sample");
             if compare.clicked() {
                 state.compare.toggle();
             }
             let is_checking = Selection::of(state.originals.is_some());
-            let original = toggle_button(right, "Original", is_checking, config).on_hover_text(
+            let original = toggle_button(right, ORIGINAL, is_checking, config).on_hover_text(
                 "Show the range, the selected clip or this moment as export will render it: \
                  from the original files, at full size",
             );
@@ -312,10 +334,9 @@ pub fn show(
                 actions.push(PreviewAction::CheckOriginals);
             }
             let mut leftmost = original;
-            // Пока формат один, зона лежит в меню просмотра: новичку она не нужна.
-            if has_zone_button {
+            if plan.has_zone {
                 let is_shown = Selection::of(document.shown_zone().is_some());
-                let button = toggle_button(right, "Safe zone", is_shown, config)
+                let button = toggle_button(right, ZONE, is_shown, config)
                     .on_hover_text("What the platform covers with its own buttons and text");
                 Popup::menu(&button)
                     .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -383,6 +404,7 @@ pub fn show(
         canvas::CanvasPlacement {
             stage: frame_area_rect,
             controls: header
+                .with_min_x(controls_left.min(controls_right))
                 .with_max_x(controls_right)
                 .shrink2(Vec2::new(0.0, 4.0)),
         },
@@ -402,16 +424,69 @@ pub fn show(
     actions
 }
 
-/// Сколько шапки занято названием и кнопками справа. Инструментам на кадре нужно ещё место.
-const fn looks_room_taken(is_cropping: bool) -> f32 {
-    const NAME_AND_BUTTONS: f32 = 330.0;
-    const DRAWING_TOOLS: f32 = 250.0;
-    const CROP_BUTTONS: f32 = 420.0;
-    if is_cropping {
-        NAME_AND_BUTTONS + CROP_BUTTONS
-    } else {
-        NAME_AND_BUTTONS + DRAWING_TOOLS
+/// Ряд имён в шапке: у монтажа — форматы кадра, у открытой графики — её виды.
+struct HeaderBars<'a> {
+    formats: Option<ChipsBar<'a, Option<property::Id>>>,
+    looks: Option<ChipsBar<'a, Option<property::Id>>>,
+}
+
+impl<'a> HeaderBars<'a> {
+    fn of(config: &'a AppConfig, document: &Project) -> Self {
+        Self {
+            formats: formats_bar::bar(config, document),
+            looks: looks_bar::bar(config, document),
+        }
     }
+
+    fn needs(&self, ui: &Ui) -> Option<BarNeeds> {
+        let bar = self.formats.as_ref().or(self.looks.as_ref());
+        bar.map(|bar| bar.needs(ui))
+    }
+
+    fn show(
+        &self,
+        ui: &mut Ui,
+        document: &Project,
+        offered: &FrameFormatSettings,
+        place: BarPlace,
+        actions: &mut Vec<PreviewAction>,
+    ) {
+        if let Some(bar) = &self.formats {
+            formats_bar::show(ui, bar, document, offered, place, actions);
+        }
+        if let Some(bar) = &self.looks {
+            looks_bar::show(ui, bar, document, place, actions);
+        }
+    }
+}
+
+/// Место под кнопки правки на кадре. «Crop» появляется от выделения, а ряд имён от него прыгать не должен,
+/// поэтому место под неё есть всегда.
+fn picture_buttons_width(state: &UiState) -> f32 {
+    let buttons = match state.canvas.mode() {
+        // «Cancel» и «Apply».
+        CanvasMode::Crop => 2.0,
+        CanvasMode::Transform => 1.0,
+    };
+    (canvas::CROP_BUTTON_WIDTH + HEADER_GAP) * buttons + draw_canvas::least_width(state)
+}
+
+/// Меряет части шапки и раздаёт им место.
+fn header_plan(row: &Ui, bar: Option<BarNeeds>, on_picture: f32, wants_zone: bool) -> HeaderPlan {
+    let gap = row.spacing().item_spacing.x;
+    let button = |label: &str| toggle_width(row, label) + gap;
+    let title = fonts::strong_width(row.painter(), TITLE, TITLE_SIZE);
+    HeaderPlan::of(HeaderNeeds {
+        whole: row.available_width(),
+        title: title + gap,
+        buttons: MENU_INSET
+            + ICON_BUTTON
+            + gap
+            + [SCOPES, COMPARE, ORIGINAL].map(button).iter().sum::<f32>(),
+        zone: wants_zone.then(|| button(ZONE)),
+        on_picture,
+        bar,
+    })
 }
 
 /// Соотношение сторон проекта и список готовых размеров.

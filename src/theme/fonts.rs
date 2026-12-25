@@ -6,8 +6,8 @@
 
 use egui::epaint::text::VariationCoords;
 use egui::{
-    Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect,
-    RichText, TextFormat, text::LayoutJob,
+    Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Galley, Painter, Pos2,
+    Rect, RichText, TextFormat, text::LayoutJob,
 };
 use std::sync::Arc;
 
@@ -53,6 +53,23 @@ pub fn strong(text: impl Into<String>, size: f32, color: Color32) -> RichText {
         .variation(WEIGHT_AXIS, STRONG_WEIGHT)
 }
 
+/// Сколько места по ширине займёт [`strong`].
+pub fn strong_width(painter: &Painter, text: &str, size: f32) -> f32 {
+    // Цвет на ширину не влияет.
+    let galley = strong_galley(painter, text, size, Color32::PLACEHOLDER);
+    galley.size().x.ceil()
+}
+
+fn strong_galley(painter: &Painter, text: &str, size: f32, color: Color32) -> Arc<Galley> {
+    let format = TextFormat {
+        font_id: FontId::proportional(size),
+        color,
+        coords: VariationCoords::new([(WEIGHT_AXIS, STRONG_WEIGHT)]),
+        ..TextFormat::default()
+    };
+    painter.layout_job(LayoutJob::single_section(text.to_owned(), format))
+}
+
 /// То же для виджетов, которые рисуют себя сами.
 pub fn paint_strong(
     painter: &Painter,
@@ -62,13 +79,7 @@ pub fn paint_strong(
     size: f32,
     color: Color32,
 ) -> Rect {
-    let format = TextFormat {
-        font_id: FontId::proportional(size),
-        color,
-        coords: VariationCoords::new([(WEIGHT_AXIS, STRONG_WEIGHT)]),
-        ..TextFormat::default()
-    };
-    let galley = painter.layout_job(LayoutJob::single_section(text.to_owned(), format));
+    let galley = strong_galley(painter, text, size, color);
     let rect = anchor.anchor_size(at, galley.size());
     painter.galley(rect.min, galley, color);
     rect

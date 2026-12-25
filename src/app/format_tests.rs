@@ -160,3 +160,48 @@ fn chosen_formats_are_exported_together() {
     let expected = expected.map(|(name, size, title)| (name.to_owned(), size.to_owned(), title));
     assert_eq!(jobs, expected);
 }
+
+/// Чему в узкой шапке не хватило места, то лежит в меню просмотра, а не под соседними кнопками.
+#[test]
+fn a_narrow_header_hides_nothing_under_its_buttons() {
+    let (mut window, _) = window_with_title();
+    let names = [
+        "New format",
+        "9:16",
+        "Safe zone",
+        "Original",
+        "Compare",
+        "Scopes",
+    ];
+    for with_format in [false, true] {
+        if with_format {
+            let add = FrameEdit::Add {
+                size: FrameAspectPreset::Portrait.frame_size(),
+                name: String::new(),
+            };
+            window.app().apply_command(EditorCommand::Frames(add));
+        }
+        for width in [1900.0, 1360.0, 1200.0, 1050.0, 960.0, 900.0] {
+            window.harness.set_size(egui::vec2(width, 780.0));
+            window.settle();
+            let header = window.harness.get_by_label("Preview options").rect();
+            let mut taken: Vec<egui::Rect> = names
+                .iter()
+                .flat_map(|name| window.harness.query_all_by_label(name))
+                .map(|node| node.rect())
+                .filter(|place| (place.center().y - header.center().y).abs() < 4.0)
+                .collect();
+            taken.sort_by(|one, other| one.left().total_cmp(&other.left()));
+            for pair in taken.windows(2) {
+                assert!(pair[0].right() <= pair[1].left(), "{width}: {pair:?}");
+            }
+        }
+    }
+    // Самое узкое окно: формат выбирают и заводят в меню.
+    window.click("Preview options");
+    choose(&mut window, "16:9");
+    assert!(window.app().document().worn_format().is_none());
+    window.click("Preview options");
+    window.click("1:1  ·  1080×1080");
+    assert_eq!(window.app().document().formats().iter().count(), 2);
+}
