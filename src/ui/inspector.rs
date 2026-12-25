@@ -49,6 +49,7 @@ mod voice;
 mod wheels;
 // Титры, эффекты и переходы.
 mod creative;
+mod family;
 mod follow;
 mod selection_view;
 mod speed_presets;
@@ -164,6 +165,7 @@ enum InspectorPage {
     Media,
     Text,
     Shape,
+    Group,
     Layer,
 }
 
@@ -180,6 +182,7 @@ fn page(state: &UiState, project: &Project) -> InspectorPage {
         Some(ClipContent::Media(_) | ClipContent::Compound(_)) => InspectorPage::Media,
         Some(ClipContent::Text { .. }) => InspectorPage::Text,
         Some(ClipContent::Shape(_)) => InspectorPage::Shape,
+        Some(ClipContent::Group { .. }) => InspectorPage::Group,
         Some(ClipContent::Adjustment) => InspectorPage::Layer,
     }
 }

@@ -4,6 +4,7 @@
 //! Имена полей и их смысл — это контракт файла: их читает версия 1.
 
 // Импортируем вывод и разбор: схему читает и пишет serde.
+use super::belonging::BelongingFile;
 use super::detail::DetailCareFile;
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, RepeatFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
@@ -25,7 +26,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 31;
+pub const FORMAT_VERSION: u32 = 32;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -369,6 +370,9 @@ pub struct ClipFile {
     /// Предмет, за которым клип едет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowFile>,
+    /// Клип, вместе с которым этот едет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub belongs_to: Option<BelongingFile>,
     /// Как убирать тряску камеры.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steadiness: Option<SteadinessFile>,
@@ -411,9 +415,17 @@ pub enum ClipContentFile {
         start_follow: Option<Box<FollowFile>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         end_follow: Option<Box<FollowFile>>,
+        /// Титры, которые фигура облегает, каждый — номерами своих кусков.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fits: Vec<Vec<u64>>,
     },
     /// Слой эффектов; что он меняет, говорит поле `stream` клипа.
     Adjustment,
+    /// Группа: своей картинки нет.
+    Group {
+        #[serde(default, skip_serializing_if = "is_default")]
+        folded: bool,
+    },
     /// Составной клип: номер одной из записей `compounds` проекта.
     Compound { compound: u64 },
 }

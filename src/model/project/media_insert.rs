@@ -88,7 +88,10 @@ impl Project {
         let streams = match &spec.content {
             ClipContent::Media(media) => self.media_source(*media)?.streams(),
             ClipContent::Compound(compound) => self.compound(*compound)?.streams(),
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => {
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Group { .. } => {
                 return None;
             }
         };

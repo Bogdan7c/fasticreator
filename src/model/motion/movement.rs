@@ -217,6 +217,7 @@ impl MovePreset {
             Subject::Letters => *preset != Self::Draw,
             Subject::Picture => !matches!(preset, Self::Typewriter | Self::Draw),
             Subject::Drawing => *preset != Self::Typewriter,
+            Subject::Group => !matches!(preset, Self::Typewriter | Self::Draw | Self::Blur),
             Subject::Layer => *preset == Self::Fade,
         })
     }
@@ -239,7 +240,9 @@ impl MovePreset {
     pub fn movement(self, subject: Subject) -> Movement {
         match subject {
             Subject::Letters => self.of_letters(),
-            Subject::Picture | Subject::Drawing | Subject::Layer => self.of_picture(),
+            Subject::Picture | Subject::Drawing | Subject::Group | Subject::Layer => {
+                self.of_picture()
+            }
         }
     }
 

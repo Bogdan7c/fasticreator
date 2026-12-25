@@ -22,7 +22,12 @@ pub(super) fn show(
     edits: &mut Edits,
 ) {
     let Some(id) = shown(selection) else { return };
-    section_header(ui, config, "Compound clip", None, availability);
+    let title = if document.is_graphic(id) {
+        "Graphic"
+    } else {
+        "Compound clip"
+    };
+    section_header(ui, config, title, None, availability);
     name_row(ui, config, id, document, edits);
     let shared = selection
         .clips()

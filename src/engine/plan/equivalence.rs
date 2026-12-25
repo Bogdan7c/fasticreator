@@ -55,6 +55,7 @@ impl PlaybackPlan {
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
+                | ClipContent::Group { .. }
                 | ClipContent::Compound(_) => None,
             })
             .collect()

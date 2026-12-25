@@ -13,6 +13,7 @@
 use egui::style::ScrollAnimation;
 use egui::{Id, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
 
+use super::groups;
 use crate::config::{AppConfig, AppTheme};
 use crate::model::ids::ClipId;
 use crate::model::project::{LinkPolicy, Project, Track};
@@ -104,7 +105,12 @@ pub fn show(
                 let top = content.cursor().top();
                 // Раскладку строк считает один владелец высот: строки, поиск строки под
                 // курсором, видимые строки и предпросмотр перетаскивания пользуются ей же.
-                rows::fill_row_offsets(document.tracks(), config, &mut row_offsets);
+                rows::fill_row_offsets(
+                    document.tracks(),
+                    config,
+                    |track| groups::is_tucked_away(document, track),
+                    &mut row_offsets,
+                );
                 let lanes = object_lanes(content, state, document);
                 let room = lanes.as_ref().map(ObjectLanes::room);
                 if let Some((row, height)) = room {

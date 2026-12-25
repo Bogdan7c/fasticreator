@@ -11,6 +11,7 @@ fn fold(controller: &mut EditorController, clips: Vec<ClipId>) -> (SequenceId, C
     let edit = CompoundEdit::Fold {
         clips,
         links: LINKS,
+        center: None,
     };
     let change = apply_ok(controller, EditorCommand::Compound(edit));
     let DocumentChange::CompoundFolded { clips, .. } = change else {
@@ -112,6 +113,7 @@ fn a_refused_compound_command_changes_nothing() {
         EditorCommand::Compound(CompoundEdit::Fold {
             clips: Vec::new(),
             links: LINKS,
+            center: None,
         }),
         EditorCommand::Compound(CompoundEdit::BreakApart {
             clips: vec![test.audio_clip],

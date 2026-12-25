@@ -15,6 +15,7 @@ pub enum ShapeKnob {
     GradientAngle,
     Width,
     Height,
+    Padding,
     Corners,
     CornerRadii,
     EachCorner,
@@ -58,7 +59,7 @@ impl ShapeKnob {
     /// Ручки, которые ставят линию на место.
     pub const ENDS: [Self; 3] = [Self::From, Self::To, Self::Bend];
 
-    const ALL: [(Self, &'static str); 43] = [
+    const ALL: [(Self, &'static str); 44] = [
         (Self::Fill, "fill"),
         (Self::FillColor, "fill_color"),
         (Self::FillGradient, "fill_gradient"),
@@ -66,6 +67,7 @@ impl ShapeKnob {
         (Self::GradientAngle, "gradient_angle"),
         (Self::Width, "width"),
         (Self::Height, "height"),
+        (Self::Padding, "padding"),
         (Self::Corners, "corners"),
         (Self::CornerRadii, "corner_radii"),
         (Self::EachCorner, "each_corner"),

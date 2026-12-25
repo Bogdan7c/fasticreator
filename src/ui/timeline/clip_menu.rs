@@ -43,7 +43,15 @@ pub(super) fn show(
     } else {
         &[("New compound clip", Do::CompoundSelection)]
     };
-    let groups: [&[(&str, EditorActionRequest)]; 6] = [
+    let family: &[(&str, EditorActionRequest)] = if clip.is_group() {
+        &[
+            ("Group", Do::GroupSelection),
+            ("Ungroup", Do::UngroupSelection),
+        ]
+    } else {
+        &[("Group", Do::GroupSelection)]
+    };
+    let groups: [&[(&str, EditorActionRequest)]; 7] = [
         &[
             ("Split at playhead", Do::SplitAtPlayhead),
             (
@@ -65,6 +73,7 @@ pub(super) fn show(
             ("Speed line", Do::ToggleSpeedLine),
         ],
         &[(presence, Do::ToggleClipsEnabled), link],
+        family,
         compound,
         &[
             ("Delete", Do::DeleteSelection),

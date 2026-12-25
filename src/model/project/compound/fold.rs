@@ -58,13 +58,15 @@ impl Project {
         let seat = self.picture_seat_for(&chosen);
         let transitions = self.transitions.clone();
 
+        let holds_graphic = self.are_drawn(members());
+        self.release_children_of(&chosen);
         let mut montage = self.lift_out(&chosen, span.start());
         if ducking.is_on() {
             for track in &mut montage.tracks {
                 track.mix.ducking = Ducking::OFF;
             }
         }
-        let name = self.next_compound_name();
+        let name = self.next_compound_name(holds_graphic);
         let compound = self.add_compound(name.clone(), montage);
         let streams = self
             .compound(compound)

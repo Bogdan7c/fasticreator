@@ -1,10 +1,13 @@
 //! Составные клипы в файле: полный круг, версия и отказ от невозможных ссылок.
+use crate::model::mask::MaskVector;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::restore::RestoreError;
 use crate::model::project::{
-    ClipOpError, ClipSpec, LinkPolicy, Material, Project, SequenceId, SourceEdit, TrackKind,
+    ClipOpError, ClipSpec, FittedFrames, LaidArea, LinkPolicy, Material, Project, SequenceId,
+    SourceEdit, TrackKind,
 };
 use crate::model::settings::ProjectSettings;
+use crate::model::shape::{Shape, ShapeKind};
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::LoadError;
 use crate::project_file::read::decode;
@@ -120,4 +123,57 @@ fn impossible_references_are_refused() {
     let mut empty = file.clone();
     empty["project"]["compounds"][0]["length_ticks"] = json!(0);
     assert!(reopen(&empty).is_err());
+}
+
+/// Группа, родитель и плашка по тексту возвращаются из файла, и внутри составного клипа тоже.
+#[test]
+fn families_survive_a_round_trip() {
+    let seconds = |value| Time::try_from_secs_f64(value).unwrap();
+    let mut project = Project::new(ProjectSettings::default());
+    let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let above = project.add_track(TrackKind::Text, "T2");
+    let below = project.add_track(TrackKind::Text, "T1");
+    let title = project.add_clip(above, ClipSpec::text("Name", "Anna", range));
+    let plate = Shape::new(ShapeKind::Rectangle);
+    let plate = project.add_clip(below, ClipSpec::shape(plate, range));
+    let (title, plate) = (title.unwrap(), plate.unwrap());
+    let area = LaidArea {
+        center: MaskVector::new(5.0, -7.5),
+        size: MaskVector::new(300.0, 80.0),
+    };
+    let frames = FittedFrames {
+        before: area,
+        after: area,
+    };
+    project
+        .wrap_titles(plate, &[title], frames, Time::ZERO)
+        .unwrap();
+    let group = project
+        .group_clips(&[title, plate], MaskVector::new(12.0, 3.0), Time::ZERO)
+        .unwrap();
+    project.fold_group(group, true).unwrap();
+    assert_eq!(reopen(&file_of(&project)).unwrap(), project);
+    project
+        .fold_into_compound(&[group], LinkPolicy::IgnoreLinks)
+        .unwrap();
+    assert_eq!(reopen(&file_of(&project)).unwrap(), project);
+}
+
+/// Файл правили руками: родитель пропал или замкнул круг. Проект открывается, клипы ничьи.
+#[test]
+fn an_impossible_parent_is_forgotten() {
+    let mut project = Project::new(ProjectSettings::default());
+    let range = TimeRange::new(Time::ZERO, Time::from_ticks(1000)).unwrap();
+    let track = project.add_track(TrackKind::Text, "T1");
+    let title = project.add_clip(track, ClipSpec::text("Name", "Anna", range));
+    let title = title.unwrap();
+    for parent in [title.value(), 9_999] {
+        let mut file = file_of(&project);
+        let home = [0.0, 0.0, 1.0, 1.0, 0.0];
+        let clip = file.pointer_mut("/project/tracks/0/clips/0");
+        let clip = clip.expect("клип лежит на первой дорожке");
+        clip["belongs_to"] = json!({ "pieces": [parent], "home": home });
+        let restored = reopen(&file).unwrap();
+        assert_eq!(restored.clip(title).unwrap().belonging(), None);
+    }
 }

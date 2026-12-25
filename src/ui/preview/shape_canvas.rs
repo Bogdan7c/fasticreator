@@ -5,15 +5,17 @@
 use super::{
     canvas::{HANDLE_SIZE, overlay_name},
     course::frame_around,
-    guides::{self, Guides, corners_of},
+    guides::{self, Guides},
     line_canvas,
     path_canvas::Stage,
     pen_canvas,
 };
+use crate::theme::shape::SMALL_RADIUS;
 use crate::{
     editor::{
         EditorAction, EditorCommand, shape_edit::commands_for_shape_knobs, style_edit::EditMoment,
     },
+    engine::{shape_area, text_area},
     model::{
         clip_style::ClipStyle,
         keyframe::{KeyframeParameter, Whisker},
@@ -26,7 +28,7 @@ use crate::{
         canvas::{ProjectPoint, ShapeGrip, ShapeHold},
     },
 };
-use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{CursorIcon, FontId, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use projection::Projection;
 use property::{Id, KnobValue};
 
@@ -35,6 +37,8 @@ const LEAST_SIDE: f32 = 1.0;
 /// Точка скругления не заходит на угол рамки: отступ от него, точек экрана.
 const CORNER_INSET: f32 = 16.0;
 const CORNER_RADIUS: f32 = 4.0;
+/// Кегль подписи отступа.
+const PADDING_LABEL: f32 = 10.0;
 const KNOT_RADIUS: f32 = 3.5;
 /// У мелкой на экране фигуры остаются только углы рамки: остальные ручки лежали бы друг на друге.
 const ROOM_FOR_SIDES: f32 = 40.0;
@@ -56,7 +60,7 @@ const SIDES: [(i8, i8); 8] = [
 /// Показывает ручки и отдаёт правки. Во время показа их нет: они закрывали бы картинку.
 pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<EditorAction> {
     let clip = stage.clip;
-    let (Some(shape), Some(area)) = (clip.shape(), clip.shape_area(stage.at, stage.sights)) else {
+    let (Some(shape), Some(area)) = (clip.shape(), shape_area(clip, stage.at, stage.sights)) else {
         return Vec::new();
     };
     if state.player.is_playing() {
@@ -71,11 +75,12 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         let (x, y) = (place.x, place.y);
         stage.viewport.project_to_viewport(ProjectPoint { x, y })
     };
-    let corners = corners_of(area).map(screen);
+    let corners = area.corners().map(screen);
     let room = Vec2::new(
         corners[0].distance(corners[1]),
         corners[0].distance(corners[3]),
     );
+    label_padding(stage, area, screen);
     let mut actions = Vec::new();
     let mut handle = |ui: &mut Ui, spot: Spot, hold: ShapeHold, state: &mut UiState| {
         let is_held = show_handle(ui, stage, spot, hold, state, &mut actions);
@@ -254,7 +259,7 @@ fn drag(ui: &Ui, stage: &Stage<'_>, state: &UiState, actions: &mut Vec<EditorAct
     let (Some(pointer), Some(shape), Some(area)) = (
         pointer,
         clip.shape(),
-        clip.shape_area(stage.at, stage.sights),
+        shape_area(clip, stage.at, stage.sights),
     ) else {
         return;
     };
@@ -283,7 +288,10 @@ fn drag(ui: &Ui, stage: &Stage<'_>, state: &UiState, actions: &mut Vec<EditorAct
                 is_even: modifiers.shift,
                 from_middle: modifiers.alt,
             };
-            resize(clip, area, &pull, moment)
+            match text_area(clip, stage.at, stage.sights) {
+                Some(text) => pad(clip, text, &pull, moment),
+                None => resize(clip, area, &pull, moment),
+            }
         }
         ShapeHold::Corner(index) => {
             let radius = radius_under(area, *index, local);
@@ -433,6 +441,74 @@ fn pulled(area: LaidArea, pull: &Pull) -> LaidArea {
     }
 }
 
+/// Плашка облегает текст, и её край ведёт отступ: с обеих сторон сразу, иначе текст встал бы криво.
+fn pad(clip: &Clip, text: LaidArea, pull: &Pull, moment: EditMoment) -> Vec<EditorCommand> {
+    let own = clip.padding_at(moment.at());
+    let away = pull.hand.minus(text.center);
+    let reach = |side: i8, away: f32, length: f32, own: f32| match side {
+        0 => own,
+        side => (f32::from(side) * away - length / 2.0).round().max(0.0),
+    };
+    let mut padding = [
+        reach(pull.side.0, away.x, text.size.x, own.x),
+        reach(pull.side.1, away.y, text.size.y, own.y),
+    ];
+    if pull.is_even {
+        let widest = match pull.side {
+            (_, 0) => padding[0],
+            (0, _) => padding[1],
+            _ => padding[0].max(padding[1]),
+        };
+        padding = [widest; 2];
+    }
+    let padding = (ShapeKnob::Padding.id(), KnobValue::Vector2(padding));
+    commands_for_shape_knobs(clip, &[padding], moment)
+}
+
+/// Подписывает отступы плашки: сбоку от текста и под ним. Там, где числу нет места, его не видно.
+fn label_padding(stage: &Stage<'_>, area: LaidArea, screen: impl Fn(MaskVector) -> Pos2) {
+    let Some(text) = text_area(stage.clip, stage.at, stage.sights) else {
+        return;
+    };
+    /// Какую долю половины стороны отступить от её середины.
+    const ASIDE: f32 = 0.5;
+    let padding = area.size.minus(text.size).times(0.5);
+    let half = text.size.times(0.5);
+    let spots = [
+        // Ниже и левее середин сторон: там стоят ручки рамки.
+        (
+            padding.x,
+            MaskVector::new(half.x, half.y * ASIDE),
+            MaskVector::new(half.x + padding.x, half.y * ASIDE),
+        ),
+        (
+            padding.y,
+            MaskVector::new(-half.x * ASIDE, half.y),
+            MaskVector::new(-half.x * ASIDE, half.y + padding.y),
+        ),
+    ];
+    for (length, from, to) in spots {
+        let [from, to] = [from, to].map(|place| screen(area.center.plus(place)));
+        let color = stage.config.theme.overlay_text;
+        let label = stage.painter.layout_no_wrap(
+            format!("{length:.0}"),
+            FontId::proportional(PADDING_LABEL),
+            color,
+        );
+        if from.distance(to) < label.size().min_elem() {
+            continue;
+        }
+        stage
+            .painter
+            .line_segment([from, to], Stroke::new(1.0, color));
+        let place = Rect::from_center_size(from.lerp(to, 0.5), label.size());
+        stage
+            .painter
+            .rect_filled(place, SMALL_RADIUS, stage.config.theme.overlay_bg);
+        stage.painter.galley(place.min, label, color);
+    }
+}
+
 /// Команды новой рамки. Сторона с ключами получает ключ на курсоре, остальное — постоянную рамку.
 fn resize(clip: &Clip, area: LaidArea, pull: &Pull, moment: EditMoment) -> Vec<EditorCommand> {
     let wanted = pulled(area, pull);
@@ -552,7 +628,7 @@ fn corner_place(
     inset: impl Fn(f32) -> f32,
     grown: MaskVector,
 ) -> MaskVector {
-    let corner = corners_of(area)[index];
+    let corner = area.corners()[index];
     let (across, down) = inward(index);
     let most = area.size.x.min(area.size.y) / 2.0;
     let radius = radius.min(most);
@@ -566,7 +642,7 @@ fn corner_place(
 /// Какое скругление просит рука у угла `index`.
 fn radius_under(area: LaidArea, index: usize, hand: MaskVector) -> f32 {
     let (across, down) = inward(index);
-    let away = hand.minus(corners_of(area)[index]);
+    let away = hand.minus(area.corners()[index]);
     let most = area.size.x.min(area.size.y) / 2.0;
     let reach = f32::midpoint(away.x * across, away.y * down);
     reach.round().clamp(0.0, most)

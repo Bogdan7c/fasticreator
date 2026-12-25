@@ -16,6 +16,7 @@ pub(crate) mod face_finding;
 #[cfg(test)]
 pub(crate) mod fake;
 pub(crate) mod file_paces;
+mod fit;
 pub(crate) mod format_trials;
 pub(crate) mod frame_costs;
 mod frame_look;
@@ -40,6 +41,7 @@ pub(crate) mod titles;
 pub(crate) mod veil_making;
 pub(crate) mod voice_cleaning;
 
-pub(crate) use clip_area::{resting_area, untouched_area, visible_area};
+pub(crate) use clip_area::{area_on_frame, resting_area, untouched_area, visible_area};
+pub(crate) use fit::{frames_when_wrapped, shape_area, text_area};
 pub(crate) use frame_look::{FrameLook, ToolInput, Unapplied, layers_above};
 pub(crate) use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};

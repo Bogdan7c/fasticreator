@@ -4,6 +4,10 @@ use parley::{
     AlignmentOptions, Cluster, FontContext, FontData, FontFamily, FontFamilyName, FontStyle,
     FontWeight, Layout, LayoutContext, LineHeight, OverflowWrap, StyleProperty,
 };
+use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{LocationRef, NormalizedCoord, Size},
+};
 use std::{
     borrow::Cow,
     hash::{Hash, Hasher},
@@ -80,10 +84,28 @@ pub struct Face {
     emboldened: bool,
 }
 
+/// Высота заглавной у обычного шрифта, в долях кегля: на случай файла, который не читается.
+const USUAL_CAPITAL: f32 = 0.7;
 /// Утолщение каждого края в долях кегля. Столько же добавляет FreeType.
 const SWELL: f32 = 1.0 / 48.0;
 
 impl Face {
+    /// Высота заглавной буквы в долях кегля. Шрифт без заглавных отвечает высотой своих знаков.
+    fn cap_height(&self) -> f32 {
+        let Ok(font) = FontRef::from_index(self.font.data.as_ref(), self.font.index) else {
+            return USUAL_CAPITAL;
+        };
+        let coords: Vec<_> = self
+            .coords
+            .iter()
+            .copied()
+            .map(NormalizedCoord::from_bits)
+            .collect();
+        let metrics = font.metrics(Size::new(1.0), LocationRef::new(&coords));
+        let capital = metrics.cap_height.filter(|height| *height > 0.0);
+        capital.unwrap_or(metrics.ascent)
+    }
+
     /// На сколько раздвинуть края буквы, в долях кегля.
     pub fn swell(&self) -> f32 {
         if self.emboldened { SWELL } else { 0.0 }
@@ -223,6 +245,27 @@ impl Typeset {
                 right: all.right.max(line.right),
                 bottom: all.bottom.max(line.bottom),
             })
+    }
+
+    /// Место букв на глаз: от верха заглавных первой строки до опорной линии последней. Хвосты вроде
+    /// «р» и «у» сюда не входят: по этому месту подложку ставят вокруг текста. `None` — букв нет.
+    pub fn letter_box(&self) -> Option<Rect> {
+        let whole = self.bounds()?;
+        let heights: Vec<f32> = self.faces.iter().map(Face::cap_height).collect();
+        let extent = |glyph: &PlacedGlyph| {
+            let top = glyph.baseline - heights[glyph.face] * glyph.size;
+            (top, glyph.baseline)
+        };
+        let (top, bottom) = self
+            .glyphs
+            .iter()
+            .map(extent)
+            .reduce(|all, one| (all.0.min(one.0), all.1.max(one.1)))?;
+        Some(Rect {
+            top,
+            bottom,
+            ..whole
+        })
     }
 
     /// Перекладывает раскладку parley в плоский список знаков.

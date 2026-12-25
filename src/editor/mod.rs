@@ -20,6 +20,7 @@ mod action;
 // Подмодуль типизированных команд монтажа.
 mod command;
 mod compounds;
+mod family;
 // Подмодуль владельца документа: применение команд, жесты и история.
 mod controller;
 // Подмодуль причин отказа команд.
@@ -55,6 +56,7 @@ pub use action::EditorAction;
 // Отдаём наружу команды и причины отказа команд.
 pub use command::EditorCommand;
 pub use compounds::{CompoundEdit, EnterError};
+pub use family::FamilyEdit;
 // Отдаём наружу причины отказа команд.
 pub use error::CommandError;
 // Отдаём наружу итоги жеста и причину отказа его начала.

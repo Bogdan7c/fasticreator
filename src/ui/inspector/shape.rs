@@ -1,5 +1,6 @@
 //! Раздел «Shape»: вид фигуры и её ручки.
 use super::{
+    family,
     knob_owner::KnobOwner,
     knobs::{self, KnobPanel},
     rows::{Edits, RIGHT_MARGIN, combo_row, label_column, section_header},
@@ -78,6 +79,7 @@ pub(super) fn show(
     if shape.kind().build() == ShapeBuild::Line {
         ends_row(ui, config, selection, shape, availability, edits);
     }
+    family::size_row(ui, config, selection, shape, availability, edits);
     let owner = KnobOwner::Shape {
         selection,
         clip,

@@ -62,7 +62,10 @@ impl Guess<'_> {
                 })
             }
             ClipContent::Compound(compound) => self.compound(*compound),
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => None,
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Group { .. } => None,
         }
     }
 

@@ -49,6 +49,7 @@ impl Project {
         links: LinkPolicy,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let clips = self.with_partners(clips, links);
+        self.release_children_of(&clips);
         let transitions = self.transitions.clone();
         let mut freed = Vec::with_capacity(clips.len());
         for clip in &clips {
@@ -247,8 +248,9 @@ impl Project {
 
     /// Клипы вместе с их парами, каждый по одному разу; без связи — ровно те, что названы.
     pub fn with_partners(&self, clips: &[ClipId], links: LinkPolicy) -> Vec<ClipId> {
+        let clips = self.with_members(clips);
         let mut all: Vec<ClipId> = Vec::with_capacity(clips.len());
-        for clip in clips {
+        for clip in &clips {
             let partners = match links {
                 LinkPolicy::PreserveLinks => self.linked_partners(*clip),
                 LinkPolicy::IgnoreLinks => Vec::new(),

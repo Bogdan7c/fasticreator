@@ -1,6 +1,7 @@
 //! Фигуры на таймлайне: правка, место в кадре и то, куда фигура растёт.
 use super::{Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project};
 use crate::model::{
+    belonging::Stance,
     ids::ClipId,
     keyframe::{KeyframeError, KeyframeParameter},
     mask::MaskVector,
@@ -183,12 +184,12 @@ impl Project {
         self.change_clip_shape(clip, |clip| clip.frame_shape(area, at))
     }
 
-    fn change_clip_shape(
+    pub(super) fn change_clip_shape(
         &mut self,
-        clip: ClipId,
+        clip_id: ClipId,
         change: impl FnOnce(&mut Clip),
     ) -> Result<EditOutcome, ClipOpError> {
-        let clip = self.editable_clip_mut(clip)?;
+        let clip = self.editable_clip_mut(clip_id)?;
         if clip.shape().is_none() {
             return Err(ClipOpError::ShapeExpected);
         }
@@ -197,7 +198,11 @@ impl Project {
         if changed == *clip {
             return Ok(EditOutcome::Unchanged);
         }
+        let at = clip.start();
+        let stance = |clip: &Clip| Stance::of_style(&clip.evaluated_style_at(at));
+        let (before, after) = (stance(clip), stance(&changed));
         *clip = changed;
+        self.hold_children(clip_id, before, after);
         Ok(EditOutcome::Changed)
     }
 }

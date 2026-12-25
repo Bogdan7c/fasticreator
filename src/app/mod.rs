@@ -135,6 +135,7 @@ mod voice_recording;
 pub(crate) mod cache_desk;
 mod edit_operations;
 mod editor_actions;
+mod families;
 mod filmstrip;
 mod history_steps;
 
@@ -1853,6 +1854,7 @@ impl EditorApp {
             // Paste возвращает весь набор новых IDs: выбор не остаётся на исходных клипах.
             DocumentChange::ClipsPasted { clips }
             | DocumentChange::CompoundFolded { clips, .. }
+            | DocumentChange::GroupReleased { clips }
             | DocumentChange::CompoundBrokenApart { clips, .. } => {
                 self.state.set_selection(clips, false);
             }
@@ -1862,6 +1864,7 @@ impl EditorApp {
             DocumentChange::ObjectTracked { object } => self.state.track_tool.open(*object),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
             DocumentChange::FrameFrozen { clip } => self.state.select_clip(*clip),
+            DocumentChange::ClipsGrouped { group } => self.state.select_clip(*group),
             DocumentChange::ClipsDeleted { clips } => {
                 self.state.retain_selection(|clip| !clips.contains(&clip));
             }
@@ -1981,6 +1984,8 @@ mod path_tests;
 // Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
 #[cfg(test)]
 mod compound_tests;
+#[cfg(test)]
+mod group_tests;
 #[cfg(test)]
 mod lut_tests;
 #[cfg(test)]

@@ -92,6 +92,15 @@ pub enum DocumentChange {
         clips: Vec<ClipId>,
         lost: Vec<LostOnUnfold>,
     },
+    /// Клипы собраны в группу: интерфейс выделяет её.
+    ClipsGrouped {
+        group: ClipId,
+    },
+    GroupReleased {
+        clips: Vec<ClipId>,
+    },
+    /// Сменился родитель клипа или то, что облегает плашка.
+    FamilyChanged,
     CompoundDetached,
     CompoundRenamed,
     CompoundRemoved {

@@ -43,8 +43,9 @@ impl Project {
             return Err(ClipOpError::ClipboardEmpty);
         }
 
+        let clips = self.with_members(clips);
         let mut copied = Vec::with_capacity(clips.len());
-        for clip_id in clips {
+        for clip_id in &clips {
             let Some(track) = self.track_of_clip(*clip_id) else {
                 return Err(ClipOpError::ClipNotFound);
             };
@@ -274,6 +275,15 @@ impl Project {
         let copies = fragment.clips.iter().map(|copied| copied.clip.clone());
         let copies: Vec<_> = copies.zip(pasted.iter().copied()).collect();
         self.move_leads_to_copies(&copies);
+        let copy_of = |parent| {
+            let mut known = copies.iter();
+            known.find_map(|(own, copy)| (own.id() == parent).then_some(*copy))
+        };
+        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+            if pasted.contains(&clip.id) {
+                clip.move_parents(copy_of);
+            }
+        }
         Ok(pasted)
     }
 

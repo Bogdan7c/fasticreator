@@ -91,6 +91,7 @@ fn kind_of(selection: &InspectorSelection<'_>, clip: &Clip) -> &'static str {
         ClipContent::Text { .. } => "Title",
         ClipContent::Shape(shape) => shape.kind().label(),
         ClipContent::Adjustment => "Effect layer",
+        ClipContent::Group { .. } => "Group",
         ClipContent::Compound(_) => "Compound clip",
         ClipContent::Media(_) if !is_picture(clip) => "Sound",
         ClipContent::Media(_) if source.is_some_and(MediaSource::is_still) => "Image",

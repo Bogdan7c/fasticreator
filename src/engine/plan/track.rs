@@ -1,4 +1,5 @@
 //! Owned экземпляры клипов и порядок дорожек без editing APIs и lazy caches.
+use crate::engine::fit::fitted_area;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::EffectStack;
 use crate::model::ids::{ClipId, TrackId};
@@ -29,6 +30,8 @@ pub enum SelectedStream {
     GeneratedText,
     /// Фигура: её рисует сам редактор.
     GeneratedShape,
+    /// Группа: своей картинки у неё нет.
+    Nothing,
     /// Слой эффектов: материала нет, есть только то, что он меняет.
     Adjustment(MediaKind),
     /// Картинка или звук другого монтажа.
@@ -40,7 +43,9 @@ impl SelectedStream {
     pub fn of_material(self) -> Option<MediaKind> {
         match self {
             Self::Media(kind) | Self::Compound(kind) => Some(kind),
-            Self::GeneratedText | Self::GeneratedShape | Self::Adjustment(_) => None,
+            Self::GeneratedText | Self::GeneratedShape | Self::Nothing | Self::Adjustment(_) => {
+                None
+            }
         }
     }
 }
@@ -101,6 +106,8 @@ impl PlaybackTrack {
             clips: track
                 .clips()
                 .iter()
+                // Группа только ведёт клипы: рисовать и озвучивать у неё нечего.
+                .filter(|clip| !clip.is_group())
                 .map(|clip| PlaybackClip {
                     clip: clip.clone(),
                     sights: project.sights_among(neighbours, clip),
@@ -173,6 +180,7 @@ impl PlaybackClip {
             ClipContent::Media(_) => SelectedStream::Media(self.clip.stream()),
             ClipContent::Text { .. } => SelectedStream::GeneratedText,
             ClipContent::Shape(_) => SelectedStream::GeneratedShape,
+            ClipContent::Group { .. } => SelectedStream::Nothing,
             ClipContent::Adjustment => SelectedStream::Adjustment(self.clip.stream()),
             ClipContent::Compound(_) => SelectedStream::Compound(self.clip.stream()),
         }
@@ -273,6 +281,7 @@ impl PlaybackClip {
     /// Идут ли клипы, их маски и ручки за одним и тем же, и одинаково ли это видно.
     pub(super) fn follows_same_as(&self, other: &Self) -> bool {
         self.clip.follow() == other.clip.follow()
+            && self.clip.belonging() == other.clip.belonging()
             && self.sights == other.sights
             && self.clip.is_led_like(&other.clip)
     }
@@ -280,6 +289,11 @@ impl PlaybackClip {
     /// Концы линии, уехавшие за своими предметами.
     pub fn held_ends_at(&self, project_time: Time) -> HeldEnds {
         self.clip.held_ends_at(project_time, &self.sights)
+    }
+
+    /// Рамка фигуры, которая облегает текст. `None` — у неё свой размер.
+    pub fn fitted_area_at(&self, project_time: Time) -> Option<LaidArea> {
+        fitted_area(&self.clip, project_time, &self.sights)
     }
 
     /// Вид картинки вместе со всеми движениями и предметом, за которым она едет.

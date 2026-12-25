@@ -20,7 +20,8 @@ const SMALLEST_SCALE: f32 = 1.0;
 
 pub(super) fn shape_content(shape: &Shape, clip: &PlaybackClip) -> ShapeContent {
     // Линия держит толщину на экране, поэтому зависит и от масштаба клипа.
-    let is_tied = shape.ties().iter().any(Option::is_some);
+    // А плашка по тексту — от титров.
+    let is_tied = shape.ties().iter().any(Option::is_some) || !shape.wraps().is_empty();
     if shape.changes_over_time() || clip.scale_moves() || is_tied || clip.motions().draws() {
         return ShapeContent::Animated(Arc::new(MovingShape(clip.clone())));
     }
@@ -54,6 +55,7 @@ fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
         fill,
         outline,
     } = shape.form_at(local, clip.style().pivot, held.shifts);
+    let area = clip.fitted_area_at(at).unwrap_or(area);
     let line = outline.map(|outline| {
         let style = clip.evaluated_style_at(at);
         let grown = |percent: f32| f64::from(percent.max(SMALLEST_SCALE)) / 100.0;

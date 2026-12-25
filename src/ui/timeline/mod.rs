@@ -30,6 +30,9 @@ mod visible;
 pub(crate) mod gesture;
 // Разбор нажатия по плашке: за что именно взялся пользователь.
 mod grab;
+mod groups;
+#[cfg(test)]
+pub use groups::rows_shown;
 // Вертикальная раскладка дорожек: где стоит строка и что под курсором.
 mod range_band;
 mod ready_strip;

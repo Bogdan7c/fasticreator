@@ -100,8 +100,11 @@ impl Project {
     }
 
     /// «Compound 1», «Compound 2»…: первое имя, которого ещё нет.
-    pub(super) fn next_compound_name(&self) -> String {
-        self.free_name(|number| format!("Compound {number}"))
+    ///
+    /// Собранное из титров и фигур зовётся графикой.
+    pub(super) fn next_compound_name(&self, holds_graphic: bool) -> String {
+        let kind = if holds_graphic { "Graphic" } else { "Compound" };
+        self.free_name(|number| format!("{kind} {number}"))
     }
 
     pub(super) fn name_for_copy(&self, original: &str) -> String {

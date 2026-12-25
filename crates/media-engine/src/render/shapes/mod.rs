@@ -3,6 +3,7 @@
 //! Два прохода. Первый складывает по точкам, какую долю каждой занимает заливка и какую обводка:
 //! каждый отрезок края прибавляет или вычитает площадь справа от себя, и в сумме выходит точная
 //! доля без лесенок. Второй по этим долям красит.
+mod outlines;
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +14,8 @@ use crate::{
 };
 use figures::Canvas;
 use gpu::{Draw, Graph, Image, Load};
+pub(super) use outlines::OutlineCache;
+use outlines::Strokes;
 use property::Gradient;
 
 /// Чем занята часть цели: заливка пишет в красный, обводка в зелёный.
@@ -69,7 +72,7 @@ const ROUND: f32 = 2.0;
 
 /// Картинка фигуры размером `size`; в единице проекта `pixels_per_unit` её пикселей.
 pub(super) fn picture(
-    passes: &mut Passes,
+    (passes, outlines): (&mut Passes, &mut OutlineCache),
     graph: &mut Graph,
     look: &ShapeLook,
     (size, pixels_per_unit): (PixelSize, f64),
@@ -81,43 +84,29 @@ pub(super) fn picture(
         center,
         scale: pixels_per_unit,
     };
-    let line = look.line.as_ref().map(|(line, _)| line);
-    let traced = figures::trace(&look.figure, look.size, line, place);
-    let Some([_, _, right, _]) = traced.bounds() else {
+    let outline = outlines.outline(look, size, place);
+    let Some(edges) = &outline.edges else {
         graph.clear(target, TRANSPARENT);
         return Ok(target);
     };
-    let edges = |list: &figures::Edges, kind| -> Vec<Edge> {
-        let segments = list.0.iter();
-        segments
-            .map(|ends| Edge {
-                ends: *ends,
-                reach: [right, kind, 0.0, 0.0],
-            })
-            .collect()
-    };
-    let mut list = Vec::new();
-    if look.fill.is_some() {
-        list = edges(&traced.fill, FILL);
-    }
-    list.extend(edges(&traced.line, LINE));
-    let cover = passes::canvas(graph, size);
-    let sizes = [size.width as f32, size.height as f32, 0.0, 0.0];
-    let mut parameters = bytemuck::bytes_of(&sizes).to_vec();
-    parameters.extend_from_slice(bytemuck::cast_slice(&list));
-    passes.add_list(
-        graph,
-        ListRequest {
-            label: "Shape cover",
-            shader: Shader::ShapeCover,
-            target: cover,
+    let mut stroke = |label, shader, strokes: &Strokes| {
+        let target = passes::canvas(graph, size);
+        let request = ListRequest {
+            label,
+            shader,
+            target,
             load: Load::Clear(TRANSPARENT),
             input: None,
-            count: list.len(),
-            parameters,
-        },
-    )?;
-    let course = course(passes, graph, look, (size, place))?;
+            count: strokes.count,
+            parameters: strokes.parameters.clone(),
+        };
+        passes.add_list(graph, request).map(|()| target)
+    };
+    let cover = stroke("Shape cover", Shader::ShapeCover, edges)?;
+    let course = outline.course.as_ref();
+    let course = course
+        .map(|steps| stroke("Shape course", Shader::ShapeCourse, steps))
+        .transpose()?;
     let ink = ink(look, center, pixels_per_unit);
     passes.add_inputs(
         graph,
@@ -132,48 +121,6 @@ pub(super) fn picture(
         },
     )?;
     Ok(target)
-}
-
-/// Какая доля линии пройдена в каждой точке рядом с ней. `None` — цвет вдоль неё не меняется.
-fn course(
-    passes: &mut Passes,
-    graph: &mut Graph,
-    look: &ShapeLook,
-    (size, place): (PixelSize, Canvas),
-) -> Result<Option<Image>> {
-    let Some((line, LineInk::Along(_))) = &look.line else {
-        return Ok(None);
-    };
-    let steps = figures::steps(&look.figure, look.size, line, place);
-    let list: Vec<Step> = steps
-        .iter()
-        .map(|step| Step {
-            ends: [step.from[0], step.from[1], step.to[0], step.to[1]].map(|side| side as f32),
-            course: [
-                step.shares[0] as f32,
-                step.shares[1] as f32,
-                step.half_width as f32,
-                0.0,
-            ],
-        })
-        .collect();
-    let target = passes::canvas(graph, size);
-    let sizes = [size.width as f32, size.height as f32, 0.0, 0.0];
-    let mut parameters = bytemuck::bytes_of(&sizes).to_vec();
-    parameters.extend_from_slice(bytemuck::cast_slice(&list));
-    passes.add_list(
-        graph,
-        ListRequest {
-            label: "Shape course",
-            shader: Shader::ShapeCourse,
-            target,
-            load: Load::Clear(TRANSPARENT),
-            input: None,
-            count: list.len(),
-            parameters,
-        },
-    )?;
-    Ok(Some(target))
 }
 
 fn ink(look: &ShapeLook, center: [f64; 2], pixels_per_unit: f64) -> Ink {

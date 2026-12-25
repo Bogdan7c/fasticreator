@@ -5,6 +5,7 @@
 //! него паузы и переставить куски — титр останется при предмете.
 use super::{Clip, ClipMotion, Project, Track};
 use crate::model::{
+    belonging::{Hitch, Stance},
     clip_style::ClipStyle,
     creative::EffectStack,
     ids::{ClipId, MediaId, ObjectId},
@@ -47,11 +48,28 @@ pub struct WatchedFrame {
 
 /// Клип, который показывает предмет.
 #[derive(Debug, Clone, PartialEq)]
-struct Stage {
+pub(super) struct Stage {
     /// Без эффектов и масок: месту предмета они безразличны.
-    clip: Clip,
+    pub(super) clip: Clip,
     /// Клип с предметом и сам может за чем-нибудь ехать.
-    sights: ClipSights,
+    pub(super) sights: ClipSights,
+}
+
+/// Другой клип вместе со всем, от чего зависит его место. Разрезанный — кусками по порядку времени.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PiecesView {
+    pieces: Vec<Stage>,
+}
+
+impl PiecesView {
+    /// Кусок, который виден в момент `at`, а за краями клипа — ближайший.
+    pub(super) fn piece_at(&self, at: Time) -> Option<&Stage> {
+        let away = |stage: &&Stage| {
+            let before = stage.clip.start().ticks() - at.ticks();
+            before.max(at.ticks() - stage.clip.end().ticks() + 1).max(0)
+        };
+        self.pieces.iter().min_by_key(away)
+    }
 }
 
 /// Концы линии, уехавшие за своими предметами.
@@ -79,6 +97,10 @@ struct ObjectView {
 pub struct ClipSights {
     carrier: Option<Arc<ObjectView>>,
     masks: Vec<Arc<ObjectView>>,
+    /// Клип, которому этот принадлежит.
+    parent: Option<Arc<PiecesView>>,
+    /// Титры, которые фигура облегает.
+    pub(super) wrapped: Vec<Arc<PiecesView>>,
     /// За чем едут концы линии: начало и конец.
     ends: [Option<Arc<ObjectView>>; 2],
     /// Куда стабилизация сдвигает картинку самого клипа.
@@ -93,6 +115,8 @@ impl Default for ClipSights {
         Self {
             carrier: None,
             masks: Vec::new(),
+            parent: None,
+            wrapped: Vec::new(),
             ends: [None, None],
             steady: None,
             frame: ProjectSettings::default().frame_size(),
@@ -319,6 +343,63 @@ impl Clip {
         }
     }
 
+    /// Куда родитель увёл клип в момент `at`, без появления и ухода самого родителя. `None` — клип сам
+    /// по себе или едет за предметом: место у него одно.
+    pub(super) fn hitch_at(&self, at: Time, sights: &ClipSights) -> Option<Hitch> {
+        self.hitch_by(sights, at, |parent, sights| {
+            let style = parent.shown_style_at(at, sights);
+            (Stance::of_style(&style), style.opacity / 100.0)
+        })
+    }
+
+    /// Как стоял `parent`, когда к нему привязали этот клип или того, кому он принадлежит. `None` —
+    /// клип с этим родителем не едет.
+    pub(super) fn home_on<'a>(
+        &'a self,
+        parent: ClipId,
+        at: Time,
+        sights: &'a ClipSights,
+    ) -> Option<&'a Stance> {
+        if self.follow.is_some() {
+            return None;
+        }
+        let own = self.belonging()?;
+        if own.pieces.contains(&parent) {
+            return Some(&own.home);
+        }
+        let above = sights.parent.as_ref()?.piece_at(at)?;
+        above.clip.home_on(parent, at, &above.sights)
+    }
+
+    /// То же вместе с появлением и уходом родителя: так его рисует движок.
+    fn posed_hitch_at(&self, at: Time, sights: &ClipSights) -> Option<Hitch> {
+        self.hitch_by(sights, at, |parent, sights| {
+            let look = parent.posed_look_at(at, sights);
+            (Stance::of_look(&look), look.opacity)
+        })
+    }
+
+    fn hitch_by(
+        &self,
+        sights: &ClipSights,
+        at: Time,
+        stance: impl Fn(&Self, &ClipSights) -> (Stance, f32),
+    ) -> Option<Hitch> {
+        if self.follow.is_some() {
+            return None;
+        }
+        let home = self.belonging()?.home;
+        let parent = sights.parent.as_ref()?.piece_at(at)?;
+        let (now, opacity) = stance(&parent.clip, &parent.sights);
+        // Полупрозрачная плашка букв на себе не гасит, а группа гаснет вся.
+        let presence = match (parent.clip.is_group(), parent.clip.enabled()) {
+            (true, true) => opacity,
+            (true, false) => 0.0,
+            (false, _) => 1.0,
+        };
+        Some(Hitch::new(home, now, presence))
+    }
+
     /// Предмет, за которым едет клип.
     pub const fn follow(&self) -> Option<&Follow> {
         self.follow.as_ref()
@@ -392,22 +473,31 @@ impl Clip {
     /// Каким в момент `at` на экране стал бы клип с ручками `own`.
     pub fn show_knobs(&self, own: ClipStyle, at: Time, sights: &ClipSights) -> ClipStyle {
         let own = self.steady_shift_at(at, sights).apply(own);
-        match self.carry_at(at, sights) {
+        let own = match self.carry_at(at, sights) {
             Some(carry) => carry.show_style(&own),
+            None => own,
+        };
+        match self.hitch_at(at, sights) {
+            Some(hitch) => hitch.show_style(&own),
             None => own,
         }
     }
 
     /// Ставят ли клип на экране одни его ручки: ни предмета, ни движения сейчас нет.
     pub fn stands_by_knobs(&self, at: Time, sights: &ClipSights) -> bool {
-        self.carry_at(at, sights).is_none() && self.steady_shift_at(at, sights).is_none()
+        self.carry_at(at, sights).is_none()
+            && self.hitch_at(at, sights).is_none()
+            && self.steady_shift_at(at, sights).is_none()
     }
 
     /// Обратно к [`Self::shown_style_at`]: какие ручки поставят клип на экране так, как в `shown`.
     pub fn knobs_for_shown(&self, shown: &ClipStyle, at: Time, sights: &ClipSights) -> ClipStyle {
+        let shown = self
+            .hitch_at(at, sights)
+            .map_or_else(|| shown.clone(), |hitch| hitch.knobs_for_style(shown));
         let own = self
             .carry_at(at, sights)
-            .map_or_else(|| shown.clone(), |carry| carry.knobs_for_style(shown));
+            .map_or_else(|| shown.clone(), |carry| carry.knobs_for_style(&shown));
         self.steady_shift_at(at, sights).undo(own)
     }
 
@@ -437,14 +527,26 @@ impl Clip {
         let shown = self
             .carry_at(at, sights)
             .map_or_else(|| own.clone(), |carry| carry.show_style(&own));
-        PosedLook::new(shown, pose)
+        let look = PosedLook::new(shown, pose);
+        match self.posed_hitch_at(at, sights) {
+            Some(hitch) => hitch.show_look(look),
+            None => look,
+        }
     }
 
     /// Как клип, уже поставленный своими ручками, ложится на поверхность предмета. Без привязки к
     /// поверхности кадр остаётся как есть.
     pub fn laid_at(&self, at: Time, sights: &ClipSights) -> Projection {
-        self.carry_at(at, sights)
-            .map_or(Projection::STILL, |carry| carry.laid())
+        if let Some(carry) = self.carry_at(at, sights) {
+            return carry.laid();
+        }
+        // Плашка лежит на стене — и всё, что ей принадлежит, лежит там же.
+        let parent = self.belonging().and(sights.parent.as_ref());
+        parent
+            .and_then(|parent| parent.piece_at(at))
+            .map_or(Projection::STILL, |parent| {
+                parent.clip.laid_at(at, &parent.sights)
+            })
     }
 
     /// Поверхность, на которой клип лежит, во всех кадрах файла: по ней узнают, что проходит перед
@@ -538,6 +640,13 @@ impl Project {
                 tie.and_then(|follow| self.view_of_others(tracks, clip, follow.object, ancestors));
             sights.ends[end as usize] = view.map(Arc::new);
         }
+        if let Some(own) = clip.belonging() {
+            sights.parent = self.view_of_pieces(tracks, &own.pieces, ancestors);
+        }
+        for pieces in clip.shape().into_iter().flat_map(|shape| shape.wraps()) {
+            let view = self.view_of_pieces(tracks, pieces, ancestors);
+            sights.wrapped.extend(view);
+        }
         let mut wanted: Vec<ObjectId> = Vec::new();
         for (_, mask) in clip.all_masks() {
             if let Some(follow) = mask.follow()
@@ -552,6 +661,27 @@ impl Project {
         }
         ancestors.pop();
         sights
+    }
+
+    /// Куски одного клипа. Кусок, который сам ждёт этого ответа, закрывает и остальные: иначе титр
+    /// мерил бы свою плашку по чужой её половине.
+    fn view_of_pieces(
+        &self,
+        tracks: &[Track],
+        pieces: &[ClipId],
+        ancestors: &mut Vec<ClipId>,
+    ) -> Option<Arc<PiecesView>> {
+        if pieces.iter().any(|piece| ancestors.contains(piece)) {
+            return None;
+        }
+        let clips = tracks.iter().flat_map(|track| track.clips());
+        let mut stages: Vec<Stage> = Vec::new();
+        for piece in clips.filter(|clip| pieces.contains(&clip.id())) {
+            let sights = self.sights_seen_by(tracks, piece, ancestors);
+            stages.push(Stage::new(piece, sights));
+        }
+        stages.sort_by_key(|stage| stage.clip.start().ticks());
+        (!stages.is_empty()).then(|| Arc::new(PiecesView { pieces: stages }))
     }
 
     /// Предмет для маски. На клипе с файлом она знает только предметы этого файла: общая правка

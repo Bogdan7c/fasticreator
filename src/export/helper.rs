@@ -437,7 +437,10 @@ fn collect_lost(
                     collect_lost(plan, inner, whole, visit);
                 }
             }
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => {}
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Group { .. } => {}
         }
     }
 }

@@ -1,7 +1,6 @@
 //! Правка отслеженных предметов и привязок к ним.
 use super::{Clip, ClipOpError, ClipSights, EditOutcome, LaidArea, Laying, MaskEdit, Project};
 use crate::model::{
-    effects::EffectTarget,
     ids::{ClipId, MaskId, MediaId, ObjectId},
     keyframe::{KeyframeParameter, StyleParameter},
     shape::{EndShifts, LineEnd, ShapeBuild},
@@ -452,8 +451,7 @@ pub(super) const PLACE_KNOBS: [StyleParameter; 5] = [
 impl Clip {
     /// Ехать за предметом может всё, что видно, кроме слоя эффектов: у него нет места.
     pub fn can_follow(&self) -> bool {
-        self.accepts_effects_on(EffectTarget::Picture)
-            && !matches!(self.content(), super::ClipContent::Adjustment)
+        self.has_place()
     }
 
     /// Ставит ручки без ключей туда, где клип показала привязка.

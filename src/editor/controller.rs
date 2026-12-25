@@ -584,6 +584,7 @@ fn run_command(
                 .map(media_placed)
         }),
         EditorCommand::Compound(edit) => super::compounds::run(document, edit),
+        EditorCommand::Family(edit) => super::family::run(document, edit),
         EditorCommand::PlaceSource {
             material,
             edit,

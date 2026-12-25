@@ -14,7 +14,7 @@ use crate::{
         clip_style::ClipStyle,
         ids::ClipId,
         mask::MaskVector,
-        project::{Clip, LaidArea, Project, TrackKind},
+        project::{Clip, Project, TrackKind},
         settings::FrameSize,
         time::Time,
         tracking::projected,
@@ -115,19 +115,10 @@ fn bounds_of(document: &Project, clip: &Clip, at: Time) -> Option<Bounds> {
     let sights = document.sights_of(clip.id());
     let shown = clip.shown_style_at(at, &sights);
     let laid = clip.laid_at(at, &sights);
-    let corners = corners_of(area).map(|corner| shown.on_frame(corner));
+    let corners = area.corners().map(|corner| shown.on_frame(corner));
     // Угол за горизонтом поверхности ни на одну сторону кадра не ложится.
     let corners = corners.into_iter().filter_map(|it| projected(&laid, it));
     Bounds::around(corners)
-}
-
-/// Углы по часовой стрелке от левого верхнего.
-pub(super) fn corners_of(area: LaidArea) -> [MaskVector; 4] {
-    let half = area.size.times(0.5);
-    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
-        let away = MaskVector::new(half.x * x, half.y * y);
-        area.center.plus(away)
-    })
 }
 
 /// Что показать, пока рука прилипла.

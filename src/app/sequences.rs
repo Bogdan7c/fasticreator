@@ -2,6 +2,7 @@
 
 use super::EditorApp;
 use crate::editor::{CompoundEdit, EditorCommand, EnterError};
+use crate::engine;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::media::MediaKind;
 use crate::model::project::{Clip, ClipOpError, SequenceId};
@@ -57,8 +58,12 @@ impl EditorApp {
     }
 
     pub(super) fn compound_selection(&mut self) {
+        let document = self.controller.document();
+        let clips = self.state.selection().clips().to_vec();
+        let at = document.shown_time(self.state.player.playhead());
         let edit = CompoundEdit::Fold {
-            clips: self.state.selection().clips().to_vec(),
+            center: engine::area_on_frame(document, &clips, at).map(|area| area.center),
+            clips,
             links: self.link_policy(),
         };
         self.apply_command(EditorCommand::Compound(edit));

@@ -9,7 +9,7 @@ use crate::model::project::{Clip, ClipContent, LaidArea};
 use crate::model::settings::FrameSize;
 use crate::model::text::{self, SpokenShape, TextInk, TextLayer, TextPresentation, TextStyle};
 use crate::model::time::{Time, TimeRange};
-use lettering::{Fonts, Typeset};
+use lettering::{Fonts, Rect, Typeset};
 use media_engine::{
     render::{text_origin, typeset},
     time::MediaTime,
@@ -76,13 +76,28 @@ pub(crate) fn letters_on_frame(
 /// Где стоят буквы титра, пока его ручки не тронуты: от середины кадра, как считает [`LaidArea`].
 /// `None` — букв нет.
 pub(crate) fn letters_area(clip: &Clip, at: Time, frame: FrameSize) -> Option<LaidArea> {
+    measured(clip, at, frame, Typeset::bounds)
+}
+
+/// То же без хвостов под строкой: от верха заглавных до опорной линии. По этому месту плашка держит
+/// отступы.
+pub(super) fn letters_box(clip: &Clip, at: Time, frame: FrameSize) -> Option<LaidArea> {
+    measured(clip, at, frame, Typeset::letter_box)
+}
+
+fn measured(
+    clip: &Clip,
+    at: Time,
+    frame: FrameSize,
+    measure: impl Fn(&Typeset) -> Option<Rect>,
+) -> Option<LaidArea> {
     let ClipContent::Text { text } = clip.content() else {
         return None;
     };
     let presentation = clip.text_presentation()?;
     let style = presentation.style_at(clip.local_time(at));
     let (set, [left, top]) = letters_on_frame(text, presentation, &style, frame);
-    let bounds = set.bounds()?;
+    let bounds = measure(&set)?;
     let middle = |from: f32, to: f32| (from + to) / 2.0;
     // Полосу набора движок ставит от угла кадра.
     let half = MaskVector::new(frame.width() as f32, frame.height() as f32).times(0.5);

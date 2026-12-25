@@ -42,12 +42,13 @@ impl Clip {
 
     /// Что у клипа движется. `None` — у звука картинки нет.
     pub fn motion_subject(&self) -> Option<Subject> {
-        if !self.accepts_effects_on(EffectTarget::Picture) {
+        if !self.is_group() && !self.accepts_effects_on(EffectTarget::Picture) {
             return None;
         }
         Some(match self.content {
             ClipContent::Text { .. } => Subject::Letters,
             ClipContent::Media(_) | ClipContent::Compound(_) => Subject::Picture,
+            ClipContent::Group { .. } => Subject::Group,
             ClipContent::Shape(_) => Subject::Drawing,
             ClipContent::Adjustment => Subject::Layer,
         })

@@ -350,6 +350,8 @@ pub(super) fn combo_row(
         ComboBox::from_id_salt(label)
             .selected_text(shown)
             .width(width)
+            // Длинное имя не раздвигает панель.
+            .truncate()
             .height(LIST_HEIGHT)
             .show_ui(row, |list| {
                 list.spacing_mut().item_spacing.y = 2.0;

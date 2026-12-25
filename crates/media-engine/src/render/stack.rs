@@ -251,6 +251,7 @@ impl FrameRenderer {
     fn finish_frame(&mut self) {
         self.masks.finish_frame();
         self.texts.finish_frame();
+        self.outlines.finish_frame();
         self.close_idle_readers();
     }
 }

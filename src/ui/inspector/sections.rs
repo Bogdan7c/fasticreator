@@ -8,6 +8,7 @@ use super::masks::{MaskPanel, show_clip_masks};
 use super::motion_blur;
 use super::place::{axis_rows, pivot_row, position_row};
 use super::tracks::{self, TrackPanel};
+use crate::model::project::Clip;
 use crate::model::time::Time;
 use crate::state::effect_choice::EffectChoice;
 use crate::state::effect_tile::{EffectTile, TileKey};
@@ -47,7 +48,7 @@ use super::tabs::{self, InspectorTab};
 use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
-    InspectorOutcome, InspectorPage, animate, compound, creative, follow, info, shape,
+    InspectorOutcome, InspectorPage, animate, compound, creative, family, follow, info, shape,
     source_color, steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
@@ -201,6 +202,9 @@ impl ShownTab<'_> {
             shape::show(ui, config, &part, frame, availability, edits);
             animate(ui, edits);
         }
+        // Кому клип принадлежит — это о его месте в кадре, поэтому стоит рядом с ним.
+        let document = self.context.document;
+        family::show(ui, config, &part, document, availability, edits);
         show_picture(ui, config, &part, self.panels.masks, availability, edits);
         let tracks = self.panels.tracks;
         let enhance = self.panels.enhance;
@@ -268,8 +272,15 @@ impl ShownTab<'_> {
             timing::show_fades(ui, config, part, availability, edits);
         }
         // Скорость есть у материала, а у слоя и у фигуры его нет.
-        let has_no_material =
-            selection.capabilities().layer || selection.clips().all(|clip| clip.shape().is_some());
+        let is_drawn = |clip: &Clip| {
+            clip.shape().is_some() || clip.is_group() || clip.text_presentation().is_some()
+        };
+        // Один титр скорость имеет: с ней идут его слова.
+        let has_no_material = selection.capabilities().layer
+            || selection.clips().all(is_drawn)
+                && !selection
+                    .clips()
+                    .all(|clip| clip.text_presentation().is_some());
         let speed = if has_no_material {
             None
         } else {
@@ -659,7 +670,10 @@ fn show_opacity(
     spec.label = label;
     let parameter = StyleParameter::Opacity;
     show_clip_number(ui, config, selection, parameter, spec, availability, edits);
-    show_blend_mode(ui, config, selection, availability, edits);
+    // Группа ничего не рисует, и смешивать у неё нечего.
+    if !selection.clips().all(Clip::is_group) {
+        show_blend_mode(ui, config, selection, availability, edits);
+    }
 }
 
 /// Звуковая секция показывается только audio clips и явно называет уровень клипа.

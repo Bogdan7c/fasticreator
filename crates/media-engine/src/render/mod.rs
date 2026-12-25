@@ -213,6 +213,7 @@ pub struct FrameRenderer {
     objects: object_mask::ObjectCache,
     veils: veil::VeilCache,
     texts: letters::TextCache,
+    outlines: shapes::OutlineCache,
     readers: HashMap<ClipPath, OpenReader>,
     /// Холсты прошлых кадров служат следующим.
     canvases: CanvasPool,
@@ -294,6 +295,7 @@ impl FrameRenderer {
             objects: object_mask::ObjectCache::default(),
             veils: veil::VeilCache::default(),
             texts: letters::TextCache::default(),
+            outlines: shapes::OutlineCache::default(),
             readers: HashMap::new(),
             canvases: CanvasPool::default(),
             frame_number: 0,
@@ -329,6 +331,7 @@ impl FrameRenderer {
         self.hand_to_encoder(graph, canvas, surface)?;
         self.masks.finish_frame();
         self.texts.finish_frame();
+        self.outlines.finish_frame();
         self.close_idle_readers();
         Ok(issues)
     }
@@ -495,6 +498,7 @@ impl FrameRenderer {
         self.masks.begin_frame();
         self.objects.begin_frame();
         self.texts.begin_frame();
+        self.outlines.begin_frame();
         Assembly {
             scene: Scene {
                 timeline,
@@ -885,7 +889,12 @@ impl FrameRenderer {
         room: &geometry::Room,
     ) -> Result<Picture> {
         let raster = (room.size, room.pixels_per_unit);
-        let image = shapes::picture(&mut self.passes, &mut assembly.graph, look, raster)?;
+        let image = shapes::picture(
+            (&mut self.passes, &mut self.outlines),
+            &mut assembly.graph,
+            look,
+            raster,
+        )?;
         Ok(Picture::on_screen(image))
     }
 

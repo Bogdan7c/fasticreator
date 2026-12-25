@@ -190,6 +190,8 @@ impl EditorApp {
             EditorActionRequest::NudgeFrames(frames) => self.nudge_selection(frames),
             EditorActionRequest::CompoundSelection => self.compound_selection(),
             EditorActionRequest::BreakApartCompound => self.break_apart_selection(),
+            EditorActionRequest::GroupSelection => self.group_selection(),
+            EditorActionRequest::UngroupSelection => self.ungroup_selection(),
             EditorActionRequest::MakeCompoundIndependent => self.make_selection_independent(),
             EditorActionRequest::OpenCompound => self.open_selected_compound(),
             EditorActionRequest::CloseCompound => self.close_compound(),
@@ -329,6 +331,8 @@ impl EditorApp {
             | EditorActionRequest::NudgeFrames(_)
             | EditorActionRequest::CompoundSelection
             | EditorActionRequest::BreakApartCompound
+            | EditorActionRequest::GroupSelection
+            | EditorActionRequest::UngroupSelection
             | EditorActionRequest::MakeCompoundIndependent
             | EditorActionRequest::OpenCompound
             | EditorActionRequest::MirrorSelection

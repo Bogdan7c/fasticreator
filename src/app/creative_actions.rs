@@ -52,7 +52,9 @@ impl EditorApp {
         self.create_text(CreativeEntry::TitleStyle(style), self.edit_point());
     }
 
+    /// Пока выделена графика, новая фигура ложится внутрь неё.
     pub(super) fn create_shape(&mut self, kind: ShapeKind) {
+        self.enter_selected_graphic();
         // Путь ведут рукой: плитка пера даёт само перо, а не готовую линию.
         if kind.build() == ShapeBuild::Path {
             self.state.draw_tool.pick(kind);
@@ -120,6 +122,7 @@ impl EditorApp {
     }
 
     fn insert_text(&mut self, spec: ClipSpec) {
+        let spec = self.controller.document().fitted_inside(spec);
         self.apply_actions(vec![EditorAction::Command(EditorCommand::ConnectClip {
             spec,
         })]);

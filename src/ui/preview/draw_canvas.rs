@@ -100,6 +100,7 @@ pub(super) fn show(
             painter: &painter,
             viewport,
             config,
+            document,
             at,
         };
         let drawn = stage.show(ui, &response, (hand, &found), &mut state.draw_tool);
@@ -111,7 +112,7 @@ pub(super) fn show(
     let hand = hand.plus(found.by);
     if response.clicked() {
         let shape = Shape::fitting(kind, viewport.frame_size());
-        let spec = shape_clip(shape, hand, at);
+        let spec = document.fitted_inside(shape_clip(shape, hand, at));
         actions.push(EditorAction::Command(EditorCommand::ConnectClip { spec }));
         state.draw_tool.put_away();
         return Some(actions);
@@ -145,7 +146,7 @@ pub(super) fn show(
         };
         actions.push(match drawn {
             Some((shape, middle)) => EditorAction::Preview(EditorCommand::ConnectClip {
-                spec: shape_clip(shape, middle, start.at),
+                spec: document.fitted_inside(shape_clip(shape, middle, start.at)),
             }),
             None => EditorAction::PreviewNothing,
         });

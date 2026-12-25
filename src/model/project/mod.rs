@@ -29,6 +29,7 @@ use crate::model::motion::{ClipMotions, Motion, MotionKind};
 // Импортируем причину отказа модели: производные величины клипа тоже проверяются.
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
+use crate::model::belonging::Belonging;
 use crate::model::ids::{
     ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
 };
@@ -86,6 +87,7 @@ mod retime;
 mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
+mod belongs;
 mod lay;
 mod path_edit;
 mod picture_spot;
@@ -105,6 +107,7 @@ mod trackable;
 mod tracking;
 mod transitions;
 mod voice_takes;
+mod wraps;
 // Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
 pub mod restore;
 // Подмодуль тестов документа: собирается только для cargo test.
@@ -148,6 +151,7 @@ pub use trackable::{DrawnBox, ObjectOnClip, TrackFor, TrackPlace};
 pub use tracking::{Follower, TrackingEdit, TrackingOutcome};
 pub use voice_takes::TakePlace;
 pub use volume_line::VolumeLine;
+pub use wraps::{FittedFrames, WrappedTitle};
 // Буфер clipboard остаётся модельным значением: UI хранит его, но не видит внутренности клипов.
 pub use clipboard::ClipClipboard;
 // Отдаём наружу правку главной дорожки, политику связи и ответ магнита на неё.
@@ -323,6 +327,11 @@ pub enum ClipContent {
     Adjustment,
     /// Другой монтаж проекта, показанный одним клипом.
     Compound(CompoundId),
+    /// Своей картинки нет: группа ведёт клипы, которые ей принадлежат.
+    Group {
+        /// Спрятаны ли на таймлайне дорожки её клипов.
+        is_folded: bool,
+    },
 }
 
 // Описание нового клипа: то, что команда вставки передаёт владельцу документа.
@@ -601,6 +610,8 @@ pub struct Clip {
     masks: MaskStack,
     /// Предмет, за которым клип едет.
     follow: Option<Follow>,
+    /// Клип, вместе с которым этот едет, растёт и поворачивается.
+    belonging: Option<Belonging>,
     /// Как убирать тряску камеры. `None` — картинка остаётся как снята.
     steadiness: Option<Steadiness>,
     // Связь с другими экземплярами того же материала.
@@ -652,6 +663,7 @@ impl Clip {
             effects: EffectStack::default(),
             masks: MaskStack::default(),
             follow: None,
+            belonging: None,
             steadiness: None,
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,
@@ -681,6 +693,7 @@ impl Clip {
             ClipContent::Media(_)
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
+            | ClipContent::Group { .. }
             | ClipContent::Compound(_) => &self.name,
         }
     }
@@ -719,6 +732,7 @@ impl Clip {
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
+            | ClipContent::Group { .. }
             | ClipContent::Compound(_) => None,
         }
     }
@@ -881,6 +895,12 @@ pub enum ClipOpError {
     ShapeExpected,
     /// Прямоугольнику неоткуда взять концы линии, а линии — ширину и высоту.
     ShapeUnrelated,
+    /// Клип не может принадлежать этому: у того нет места в кадре либо он сам принадлежит этому клипу.
+    ParentRejected,
+    /// Среди выбранного нет ничего, что видно в кадре.
+    NothingToGroup,
+    /// Действие относится к группе, а выбран другой клип.
+    GroupExpected,
     /// Правка титра не подходит к его тексту.
     Text(TextEditError),
     /// Под слоем нет ничего, что он мог бы изменить.

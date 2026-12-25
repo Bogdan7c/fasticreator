@@ -167,7 +167,11 @@ impl Project {
             frame.height() as f32 * NEAR_CORNER,
         );
         let corners = [(-x, -y), (x, -y), (x, y), (-x, y)].map(|(x, y)| MaskVector::new(x, y));
-        clip.style().crop() == CropInsets::NONE
+        // Вокруг деталей графики и группы и так виден нижний слой.
+        let is_drawn = clip.compound().is_some_and(|it| self.is_graphic(it));
+        !clip.is_group()
+            && !is_drawn
+            && clip.style().crop() == CropInsets::NONE
             && corners
                 .into_iter()
                 .all(|corner| self.shows(clip, clip.start(), corner))

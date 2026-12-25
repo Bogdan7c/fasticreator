@@ -96,7 +96,10 @@ impl<'a> SpokenMontage<'a> {
                         self.collect_needs(inside, focus, seen, needs);
                     }
                 }
-                ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => {}
+                ClipContent::Text { .. }
+                | ClipContent::Shape(_)
+                | ClipContent::Adjustment
+                | ClipContent::Group { .. } => {}
             }
         }
     }
@@ -155,7 +158,10 @@ impl<'a> SpokenMontage<'a> {
                             TranscriptLine { run: own, ..line }
                         }));
                     }
-                    ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => {}
+                    ClipContent::Text { .. }
+                    | ClipContent::Shape(_)
+                    | ClipContent::Adjustment
+                    | ClipContent::Group { .. } => {}
                 }
             }
         }

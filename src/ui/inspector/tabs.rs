@@ -6,6 +6,7 @@ use super::InspectorPage;
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::model::effects::EffectTarget;
+use crate::model::project::Clip;
 use crate::widgets::segmented::segmented;
 use egui::{Context, Margin, ScrollArea, Ui};
 
@@ -80,6 +81,8 @@ pub(super) fn choose(
 fn label_of(tab: InspectorTab, selection: &InspectorSelection<'_>) -> &'static str {
     if tab == InspectorTab::Video && selection.clips().all(|clip| clip.shape().is_some()) {
         "Shape"
+    } else if tab == InspectorTab::Video && selection.clips().all(|clip| clip.is_group()) {
+        "Group"
     } else {
         tab.label()
     }
@@ -104,6 +107,8 @@ fn offered(selection: &InspectorSelection<'_>) -> Vec<InspectorTab> {
     let is_useful = |tab: &InspectorTab| {
         tab.target()
             .is_none_or(|target| !selection.part(target).is_empty())
+            // У группы нет картинки: красить и украшать нечего.
+            && (*tab != InspectorTab::Color || !selection.clips().all(Clip::is_group))
     };
     InspectorTab::ALL.into_iter().filter(is_useful).collect()
 }

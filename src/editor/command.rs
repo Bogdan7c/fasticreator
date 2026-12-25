@@ -57,6 +57,8 @@ pub enum EditorCommand {
     },
     /// Правка составного клипа.
     Compound(super::CompoundEdit),
+    /// Родитель клипа, группа, плашка по размеру текста.
+    Family(super::FamilyEdit),
     /// Поставить материал библиотеки: вставить, перезаписать, добавить в конец, подсоединить.
     PlaceSource {
         material: Material,

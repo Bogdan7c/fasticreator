@@ -1,0 +1,10 @@
+# Действует вместо ширины и высоты, пока фигура облегает текст.
+
+[[knob]]
+id = "padding"
+name = "Padding"
+about = "How far the edges stay from the text: to the sides, then above and below. Capital letters and the line they stand on are measured, tails like p and y are not"
+type = "vector2"
+unit = "pixels"
+default = [26, 18]
+limits = [0, 10000]

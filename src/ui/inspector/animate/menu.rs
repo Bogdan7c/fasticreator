@@ -136,7 +136,10 @@ fn tab_height(rows: &MotionRows<'_, '_>, subject: Subject, place: MotionPlace) -
 
 /// Переходы каталога, которым есть место на этом краю.
 fn joins(rows: &MotionRows<'_, '_>, subject: Subject, place: MotionPlace) -> Vec<Offer> {
-    let Some(edge) = place.edge().filter(|_| subject != Subject::Layer) else {
+    let Some(edge) = place
+        .edge()
+        .filter(|_| !matches!(subject, Subject::Layer | Subject::Group))
+    else {
         return Vec::new();
     };
     let joins = rows.panel.tools.library.transitions();

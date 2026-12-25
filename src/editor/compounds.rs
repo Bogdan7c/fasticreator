@@ -2,7 +2,9 @@
 
 use super::{CommandError, DocumentChange, DocumentRevision, EditorController};
 use crate::model::ids::{ClipId, CompoundId};
+use crate::model::mask::MaskVector;
 use crate::model::project::{CompoundOpError, EditOutcome, LinkPolicy, Project, SequenceId};
+use crate::model::time::Time;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CompoundEdit {
@@ -10,6 +12,9 @@ pub enum CompoundEdit {
     Fold {
         clips: Vec<ClipId>,
         links: LinkPolicy,
+        /// Середина того, что видно: вокруг неё вертится и растёт графика. Составной клип с видео
+        /// вертится вокруг середины кадра.
+        center: Option<MaskVector>,
     },
     /// Вернуть содержимое на дорожки вместо самих составных клипов.
     BreakApart {
@@ -47,13 +52,26 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
         EditOutcome::Unchanged => DocumentChange::Unchanged,
     };
     match edit {
-        CompoundEdit::Fold { clips, links } => document
-            .fold_into_compound(&clips, links)
-            .map(|folded| DocumentChange::CompoundFolded {
+        CompoundEdit::Fold {
+            clips,
+            links,
+            center,
+        } => {
+            let folded = document
+                .fold_into_compound(&clips, links)
+                .map_err(CommandError::Clip)?;
+            if let (Some(pivot), Some(clip)) = (center, folded.clips.first())
+                && document.is_graphic(folded.compound)
+            {
+                document
+                    .set_clip_pivot(*clip, pivot, Time::ZERO)
+                    .map_err(CommandError::Clip)?;
+            }
+            Ok(DocumentChange::CompoundFolded {
                 clips: folded.clips,
                 picture: folded.picture,
             })
-            .map_err(CommandError::Clip),
+        }
         CompoundEdit::BreakApart { clips, links } => document
             .unfold_compounds(&clips, links)
             .map(|unfolded| DocumentChange::CompoundBrokenApart {

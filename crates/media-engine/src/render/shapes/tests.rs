@@ -330,6 +330,39 @@ fn an_arrow_is_drawn_part_by_part() {
     assert_color(point(&nothing, -119.5, 0.5), BLACK);
 }
 
+/// Неподвижный контур считают один раз: ни новый цвет, ни новое место, ни прозрачность его не меняют.
+/// А новый размер — меняет, и старый контур при этом забыт.
+#[test]
+fn a_still_outline_is_traced_once() {
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut draw = |looks: Vec<(ShapeLook, f64)>| {
+        let clips = looks.into_iter().map(|(look, offset_x)| {
+            let style = VisualStyle {
+                offset_x,
+                ..VisualStyle::default()
+            };
+            vec![shape(look, style)]
+        });
+        let scene = timeline(clips.collect());
+        renderer.render(&scene, seconds(0.5), CANVAS).unwrap();
+        renderer.outlines.traced
+    };
+    let two = |color| {
+        let plate = |side| plate([side, 40.0], color);
+        vec![(plate(80.0), -20.0), (plate(60.0), 30.0)]
+    };
+    assert_eq!(draw(two(RED)), 2);
+    assert_eq!(draw(two(RED)), 2);
+    assert_eq!(draw(two(BLUE)), 2, "другой цвет");
+    let mut moved = two(BLUE);
+    moved[1].1 = -35.0;
+    moved.reverse();
+    assert_eq!(draw(moved), 2, "другое место и порядок");
+    let grown = plate([90.0, 40.0], RED);
+    assert_eq!(draw(vec![(grown, 0.0)]), 3);
+    assert_eq!(draw(two(RED)), 5, "ненужное забыто");
+}
+
 /// Сколько стоят сто фигур в кадре 1080p. Запускать без проверки Vulkan: `FASTICUT_GPU_CHECK=0`.
 #[test]
 #[ignore = "замер скорости"]

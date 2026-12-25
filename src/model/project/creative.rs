@@ -36,6 +36,8 @@ impl Clip {
     /// Есть ли у клипа то, что меняет эффект: картинка или звук.
     pub fn accepts_effects_on(&self, target: EffectTarget) -> bool {
         match target {
+            // Группа ведёт клипы, но своей картинки, которую можно менять, у неё нет.
+            EffectTarget::Picture if self.is_group() => false,
             EffectTarget::Picture => self.is_drawn() || self.stream() == MediaKind::Video,
             EffectTarget::Sound => !self.is_drawn() && self.stream() == MediaKind::Audio,
         }

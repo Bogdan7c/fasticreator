@@ -237,6 +237,7 @@ impl Project {
     /// Доводит до порядка всё, что клипы берут у других: звук, под который они идут, и ручки, которые
     /// их ведут. Вызывается после любой правки.
     pub fn tie_together(&mut self) {
+        self.drop_lost_parents_everywhere();
         self.tie_ears();
         self.tie_leads();
     }
@@ -411,7 +412,10 @@ impl Project {
                     let montage = self.sound_montage(inner, EarSource::Everything, ear, inside);
                     PieceSound::Montage(Arc::new(montage))
                 }
-                ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => {
+                ClipContent::Text { .. }
+                | ClipContent::Shape(_)
+                | ClipContent::Adjustment
+                | ClipContent::Group { .. } => {
                     continue;
                 }
             };

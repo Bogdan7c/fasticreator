@@ -119,7 +119,11 @@ impl Panel<'_, '_, '_, '_> {
             self.number(ui, MotionParameter::Overlap);
         }
         if self.subject != Subject::Layer {
-            for parameter in POSE {
+            // Группе размывать нечего: картинки у неё нет.
+            let is_shown = |parameter: &MotionParameter| {
+                self.subject != Subject::Group || *parameter != MotionParameter::FromBlur
+            };
+            for parameter in POSE.into_iter().filter(is_shown).collect::<Vec<_>>() {
                 self.number(ui, parameter);
             }
             if self.subject == Subject::Drawing {

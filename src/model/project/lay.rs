@@ -2,7 +2,7 @@
 //!
 //! Перспективу добавляет привязка, а здесь меняются обычные ручки клипа: место, размер и поворот.
 //! Поэтому уложенное дальше правят как всегда.
-use super::{ClipOpError, EditOutcome, Follower, Project};
+use super::{Clip, ClipOpError, EditOutcome, Follower, Project};
 use crate::model::{
     clip_style::ClipStyle, ids::ClipId, keyframe::StyleParameter, mask::MaskVector, time::Time,
     tracking::Outline,
@@ -28,10 +28,38 @@ pub struct LaidArea {
     pub size: MaskVector,
 }
 
+impl LaidArea {
+    /// Прямоугольник вокруг точек. `None` — точек нет или их места не числа.
+    pub fn around(points: impl IntoIterator<Item = MaskVector>) -> Option<Self> {
+        let mut points = points.into_iter().filter(|point| point.is_finite());
+        let first = points.next()?;
+        let (low, high) = points.fold((first, first), |(low, high), it| {
+            (
+                MaskVector::new(low.x.min(it.x), low.y.min(it.y)),
+                MaskVector::new(high.x.max(it.x), high.y.max(it.y)),
+            )
+        });
+        Some(Self {
+            center: low.plus(high).times(0.5),
+            size: high.minus(low),
+        })
+    }
+
+    /// Углы по часовой стрелке от левого верхнего.
+    pub fn corners(self) -> [MaskVector; 4] {
+        let half = self.size.times(0.5);
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
+            let away = MaskVector::new(half.x * x, half.y * y);
+            self.center.plus(away)
+        })
+    }
+}
+
 impl Project {
-    /// Картинка клипа, пока его ручки не тронуты. `None` — у клипа нет картинки из файла.
-    pub fn untouched_area(&self, clip: ClipId) -> Option<LaidArea> {
-        let size = self.picture_size(self.clip(clip)?.media_source()?)?;
+    /// Картинка клипа, пока его ручки не тронуты. `None` — у клипа нет картинки из файла. Клип
+    /// может стоять и не в открытом монтаже.
+    pub fn area_of_file(&self, clip: &Clip) -> Option<LaidArea> {
+        let size = self.picture_size(clip.media_source()?)?;
         Some(LaidArea {
             center: MaskVector::ZERO,
             size,

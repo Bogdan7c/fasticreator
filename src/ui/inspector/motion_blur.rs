@@ -22,7 +22,10 @@ pub(super) fn show(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let moving = |clip: &Clip| clip.moves_on_screen() || clip.blur() != ClipBlur::default();
+    // Движение группы смазывает её клипы, у каждого из которых свой затвор.
+    let moving = |clip: &Clip| {
+        !clip.is_group() && clip.moves_on_screen() || clip.blur() != ClipBlur::default()
+    };
     if !selection.clips().any(moving) {
         return;
     }

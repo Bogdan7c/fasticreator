@@ -5,6 +5,7 @@
 //! а документ приложения остаётся прежним: частично разобранный файл документом не становится.
 
 // Импортируем работу с файлами: чтение байтов и время последней записи.
+use super::belonging::{belonging_of, numbers_of};
 use super::compounds::compound_of;
 use super::effects::{Shelf, copies_of, effect_kind_of, effects_of};
 use super::keyframes::knob_animation_of;
@@ -511,6 +512,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         // Метка связи с другими экземплярами того же материала.
         masks: masks_of(&file.masks, MaskOwner::Clip)?,
         follow: file.follow.as_ref().map(follow_of).transpose()?,
+        belonging: file.belongs_to.as_ref().map(belonging_of).transpose()?,
         steadiness: file.steadiness.as_ref().map(steadiness_of),
         link: file.link.map(LinkGroupId::from_value),
     })
@@ -567,13 +569,16 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
             path,
             start_follow,
             end_follow,
+            fits,
         } => {
             let kind = ShapeKind::from_key(shape);
             let kind = kind.ok_or_else(|| LoadError::UnknownShape(shape.clone()))?;
             let (values, keyframes) = (knob_values_of(values)?, knob_animation_of(animation)?);
             let tie = |file: &Option<Box<FollowFile>>| file.as_deref().map(follow_of).transpose();
             let ties = [tie(start_follow)?, tie(end_follow)?];
-            let mut shape = Shape::restored(kind, values, keyframes).with_ties(ties);
+            let mut shape = Shape::restored(kind, values, keyframes)
+                .with_ties(ties)
+                .with_wraps(numbers_of(fits));
             if kind.build() == ShapeBuild::Path {
                 let points = PenPath::new(points_of(path));
                 shape = shape.with_path(points.ok_or(LoadError::BrokenPath)?);
@@ -581,6 +586,7 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
             ClipContent::Shape(Box::new(shape))
         }
         ClipContentFile::Adjustment => ClipContent::Adjustment,
+        ClipContentFile::Group { folded } => ClipContent::Group { is_folded: *folded },
         ClipContentFile::Compound { compound } => {
             ClipContent::Compound(CompoundId::from_value(*compound))
         }

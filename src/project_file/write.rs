@@ -3,6 +3,7 @@
 //! сериализации не может испортить уже записанный файл.
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
+use super::belonging::{belonging_file, numbers_file};
 use super::masks::points_file;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
@@ -304,7 +305,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
                 Some(media_kind_file(clip.stream()))
             }
             // Текстовый клип поток не записывает.
-            ClipContent::Text { .. } | ClipContent::Shape(_) => None,
+            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Group { .. } => None,
         },
         // Диапазон клипа на таймлайне.
         timeline: range_file(clip.timeline()),
@@ -341,6 +342,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         effect_folders: clip.effects().folders().iter().map(folder_file).collect(),
         masks: masks_file(clip.masks()),
         follow: clip.follow().map(follow_file),
+        belongs_to: clip.belonging().map(belonging_file),
         steadiness: clip.steadiness().map(steadiness_file),
         // Метка связи с другими экземплярами того же материала.
         link: clip.link().map(|group| group.value()),
@@ -380,8 +382,10 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
                 .map_or_else(Vec::new, |path| points_file(path.points())),
             start_follow: shape.ties()[0].as_ref().map(follow_file).map(Box::new),
             end_follow: shape.ties()[1].as_ref().map(follow_file).map(Box::new),
+            fits: numbers_file(shape.wraps()),
         },
         ClipContent::Adjustment => ClipContentFile::Adjustment,
+        ClipContent::Group { is_folded } => ClipContentFile::Group { folded: *is_folded },
         ClipContent::Compound(compound) => ClipContentFile::Compound {
             compound: compound.value(),
         },
@@ -570,6 +574,7 @@ mod tests {
                         effects: crate::model::creative::EffectStack::default(),
                         masks: crate::model::mask::MaskStack::default(),
                         follow: None,
+                        belonging: None,
                         // Клип ни с чем не связан.
                         link: None,
                     }],

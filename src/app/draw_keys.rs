@@ -10,6 +10,10 @@ impl EditorApp {
         if self.state.draw_tool.kind().is_none() {
             return;
         }
+        // Пока выделена графика, новая фигура ложится внутрь неё.
+        if self.state.draw_tool.start().is_none() {
+            self.enter_selected_graphic();
+        }
         let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
         let has_points = self.state.draw_tool.pen().is_some();
         if has_points && (pressed(Key::Backspace) || pressed(Key::Delete)) {
@@ -29,6 +33,7 @@ impl EditorApp {
         let pen = self.state.draw_tool.pen();
         let path = pen.and_then(|pen| pen.finished(/* is_closed */ false, frame));
         if let Some(spec) = path {
+            let spec = self.controller.document().fitted_inside(spec);
             let command = EditorCommand::ConnectClip { spec };
             self.apply_actions(vec![EditorAction::Command(command)]);
         }

@@ -51,12 +51,14 @@ pub enum Subject {
     Drawing,
     /// Слой эффектов: своей картинки нет, меняется только сила.
     Layer,
+    /// Группа: ведёт свои клипы, но размыть или сменить переходом ей нечего.
+    Group,
 }
 
 impl Subject {
     /// Движется ли всё одной картинкой, как видео. Титр двигает буквы, у слоя картинки нет.
     pub const fn is_picture(self) -> bool {
-        matches!(self, Self::Picture | Self::Drawing)
+        matches!(self, Self::Picture | Self::Drawing | Self::Group)
     }
 }
 
@@ -255,6 +257,11 @@ impl MotionKind {
                 movement.pose.drawn == Pose::REST.drawn
             }
             (Subject::Letters | Subject::Picture, _) => true,
+            (Subject::Group, Self::Move { movement, .. }) => {
+                movement.pose.drawn == Pose::REST.drawn && movement.pose.blur == Pose::REST.blur
+            }
+            (Subject::Group, Self::Join { .. }) => false,
+            (Subject::Group, _) => true,
             (Subject::Layer, Self::Move { movement, .. }) => movement.only_fades(),
             // Слой эффектов мигает своей силой: свечение вспыхивает под бит.
             (Subject::Layer, Self::Cycle(cycle)) => cycle.kind == CycleKind::Blink,

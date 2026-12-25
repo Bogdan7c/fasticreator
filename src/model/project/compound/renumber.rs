@@ -40,6 +40,7 @@ impl Montage {
         }
         for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
             clip.move_leads(&copies);
+            clip.move_parents(|parent| clips.get(&parent).copied());
         }
         self.transitions = self
             .transitions

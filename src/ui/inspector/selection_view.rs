@@ -224,7 +224,12 @@ impl<'project> InspectorSelection<'project> {
         let items = self
             .items
             .iter()
-            .filter(|item| item.clip.accepts_effects_on(target));
+            // Группа своей картинки не имеет, но место в кадре у неё есть.
+            .filter(|item| {
+                let clip = item.clip;
+                clip.accepts_effects_on(target)
+                    || target == EffectTarget::Picture && clip.is_group()
+            });
         let mut part = Self::from_items(self.document, items.copied().collect(), self.moment);
         part.pivot_subject = self.pivot_subject;
         part.curves = self.curves;
@@ -580,7 +585,7 @@ fn is_text(clip: &Clip) -> bool {
 
 /// Визуальные свойства применимы к видеоматериалу, тексту и фигурам.
 fn is_visual(clip: &Clip) -> bool {
-    is_video(clip) || is_text(clip) || clip.shape().is_some()
+    is_video(clip) || is_text(clip) || clip.shape().is_some() || clip.is_group()
 }
 
 /// Свести набор по равенству, не подменяя mixed первым значением.

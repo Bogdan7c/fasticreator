@@ -2,6 +2,7 @@
 
 use super::TimelineAction;
 use super::clips::ClipsContext;
+use super::groups;
 use super::toolbar::report_control_accessibility;
 use super::track_role;
 use super::track_sound::{FaderPlace, SoundDocuments, letter_button, show_volume, sound_name};
@@ -30,6 +31,10 @@ const SOUND_ROW_BOTTOM: f32 = 6.0;
 const SOLO_SIZE: Vec2 = Vec2::new(18.0, 16.0);
 const VALUE_WIDTH: f32 = 30.0;
 const VALUE_SIZE: f32 = 9.5;
+/// На сколько правее стоит заголовок дорожки, которая лежит в группе.
+const GROUP_INSET: f32 = 10.0;
+/// Глубже заголовок не сдвигается: имени не осталось бы места.
+const DEEPEST_INSET: usize = 3;
 const SOUND_GAP: f32 = 5.0;
 
 /// Рисует заголовок в `area` и собирает нажатия.
@@ -139,7 +144,9 @@ fn show_name_row(
     );
     row.set_clip_rect(row.clip_rect().intersect(area));
     row.spacing_mut().item_spacing.x = 0.0;
-    row.add_space(SIDE_INSET);
+    // Дорожки того, что внутри группы, стоят правее её самой.
+    let depth = groups::depth_of(ctx.document, track).min(DEEPEST_INSET);
+    row.add_space(SIDE_INSET + GROUP_INSET * depth as f32);
     // Выключенная дорожка гаснет и в заголовке, а не только на клипах.
     let ink = if silenced {
         config.theme.text_disabled

@@ -673,7 +673,11 @@ fn balance_waits_for_the_return_from_a_compound() {
     let mut tracks = document.tracks().iter();
     let clip = tracks.find(|known| known.id() == track).unwrap().clips()[0].id();
     let (clips, links) = (vec![clip], LinkPolicy::PreserveLinks);
-    let fold = EditorCommand::Compound(CompoundEdit::Fold { clips, links });
+    let fold = EditorCommand::Compound(CompoundEdit::Fold {
+        clips,
+        links,
+        center: None,
+    });
     window.app().controller.apply(fold).unwrap();
     window.settle();
     let document = window.app().document();

@@ -9,7 +9,7 @@ use crate::model::ids::ClipId;
 use crate::model::clip_style::ClipStyle;
 use crate::model::keyframe::{Bend, Whisker};
 use crate::model::mask::MaskVector;
-use crate::model::project::Clip;
+use crate::model::project::{Clip, LaidArea};
 use crate::model::shape::LineEnd;
 use crate::model::time::Time;
 use crate::workspace::FrameSnapSettings;
@@ -67,6 +67,8 @@ pub struct CanvasGesture {
     pub start_pointer: ProjectPoint,
     // Полный стиль до pointer-жеста: отмена и update не накапливают плавающую погрешность.
     pub start_style: ClipStyle,
+    /// За какой прямоугольник держат клип, пока он не увеличен.
+    pub area: LaidArea,
 }
 
 // Владелец временного canvas-состояния.
@@ -260,6 +262,10 @@ mod tests {
             },
             start_pointer: ProjectPoint { x: 0.0, y: 0.0 },
             start_style: ClipStyle::default(),
+            area: LaidArea {
+                center: MaskVector::ZERO,
+                size: MaskVector::new(1920.0, 1080.0),
+            },
         }));
         canvas.finish_pointer_gesture();
         assert_eq!(canvas.mode(), CanvasMode::Crop);

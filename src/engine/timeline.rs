@@ -383,7 +383,10 @@ impl<'plan> Materials<'plan> {
                 Some(Material::File(file.path.clone()))
             }
             ClipContent::Compound(compound) => self.montage(*compound).map(Material::Montage),
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => None,
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Group { .. } => None,
         }
     }
 
@@ -595,6 +598,8 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
             VisualContent::Shape(super::shapes::shape_content(shape, clip))
         }
         ClipContent::Adjustment => VisualContent::Adjustment,
+        // Снимок монтажа групп не берёт: рисовать у них нечего.
+        ClipContent::Group { .. } => return None,
         ClipContent::Media(_) | ClipContent::Compound(_) => {
             // Звуковой поток на видимой дорожке картинки не даёт.
             if clip.selected_stream().of_material() != Some(MediaKind::Video) {

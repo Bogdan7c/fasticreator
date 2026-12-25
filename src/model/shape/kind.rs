@@ -35,6 +35,7 @@ const FILL: &str = include_str!("knobs/fill.toml");
 const FILL_NONE: &str = include_str!("knobs/fill_none.toml");
 const WIDE: &str = include_str!("knobs/size_wide.toml");
 const EVEN: &str = include_str!("knobs/size_even.toml");
+const PADDING: &str = include_str!("knobs/padding.toml");
 const RECTANGLE: &str = include_str!("knobs/rectangle.toml");
 const ELLIPSE: &str = include_str!("knobs/ellipse.toml");
 const POLYGON: &str = include_str!("knobs/polygon.toml");
@@ -62,6 +63,11 @@ impl ShapeKind {
         Self::Callout,
         Self::Path,
     ];
+
+    /// Может ли фигура облегать текст.
+    pub const fn holds_text(self) -> bool {
+        matches!(self, Self::Rectangle | Self::Ellipse | Self::Callout)
+    }
 
     pub const fn build(self) -> ShapeBuild {
         match self {
@@ -123,11 +129,11 @@ impl ShapeKind {
     /// и обводка; у линии — она сама.
     const fn texts(self) -> &'static [&'static str] {
         match self {
-            Self::Rectangle => &[FILL, WIDE, RECTANGLE, OUTLINE, OUTLINE_DASHES],
-            Self::Ellipse => &[FILL, EVEN, ELLIPSE, OUTLINE, OUTLINE_DASHES],
+            Self::Rectangle => &[FILL, WIDE, PADDING, RECTANGLE, OUTLINE, OUTLINE_DASHES],
+            Self::Ellipse => &[FILL, EVEN, PADDING, ELLIPSE, OUTLINE, OUTLINE_DASHES],
             Self::Polygon => &[FILL, EVEN, POLYGON, OUTLINE, OUTLINE_DASHES],
             Self::Star => &[FILL, EVEN, STAR, OUTLINE, OUTLINE_DASHES],
-            Self::Callout => &[FILL, WIDE, CALLOUT, OUTLINE, OUTLINE_DASHES],
+            Self::Callout => &[FILL, WIDE, PADDING, CALLOUT, OUTLINE, OUTLINE_DASHES],
             Self::Line => &[LINE, DASHES, TAPER, TIPS_PLAIN, ENDS],
             Self::Arrow => &[LINE, DASHES, TAPER, TIPS_ARROW, ENDS],
             Self::Path => &[FILL_NONE, LINE, DASHES, TAPER, TIPS_PLAIN, CLOSED],

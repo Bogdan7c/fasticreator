@@ -64,6 +64,7 @@ impl Clip {
             TextParameter::LineSpacing,
         ];
         self.follow().is_some()
+            || self.belonging().is_some()
             || style.any(|parameter| moves_picture(parameter) && keys.drives(parameter))
             || self.text_presentation().is_some_and(|text| {
                 let mut moving = text.keyframes().moving();

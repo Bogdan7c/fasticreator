@@ -129,6 +129,9 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
         ClipOpError::ShapeExpected => "Only a shape has these settings.",
+        ClipOpError::ParentRejected => "This clip cannot belong to that one.",
+        ClipOpError::NothingToGroup => "Select clips that are seen in the frame to group them.",
+        ClipOpError::GroupExpected => "Only a group can be ungrouped.",
         ClipOpError::ShapeUnrelated => {
             "A line and a shape with an inside cannot turn into each other."
         }
@@ -206,14 +209,17 @@ pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
     // Разбираем описание изменения: подтверждение есть только у заметных команд.
     let text = match change {
         DocumentChange::CompoundFolded { picture, .. } => match picture {
-            FoldedPicture::Same => "Compound clip created. Double-click it to look inside.",
+            FoldedPicture::Same => "Folded into one clip. Double-click it to look inside.",
             FoldedPicture::Changed => {
-                "Compound clip created, but the picture changed: some clips you left out were \
+                "Folded into one clip, but the picture changed: some clips you left out were \
                  layered with the chosen ones."
             }
         },
         DocumentChange::CompoundBrokenApart { lost, .. } => {
             return Some(broken_apart_notice(lost).into());
+        }
+        DocumentChange::ClipsGrouped { .. } => {
+            "Grouped. Move the group and everything inside goes along."
         }
         DocumentChange::CompoundDetached => "This copy now has its own content.",
         DocumentChange::CompoundRemoved { .. } => "Compound clip deleted.",

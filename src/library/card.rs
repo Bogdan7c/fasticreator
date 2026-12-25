@@ -320,7 +320,10 @@ fn cover(document: &Project, compound: CompoundId) -> Option<PictureKey> {
             .media_source(*media)
             .map(|found| found.picture_key()),
         ClipContent::Compound(inner) => cover(document, *inner),
-        ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => None,
+        ClipContent::Text { .. }
+        | ClipContent::Shape(_)
+        | ClipContent::Adjustment
+        | ClipContent::Group { .. } => None,
     })
 }
 

@@ -17,6 +17,7 @@ pub use look::{EndShifts, LineEnd, ShapeFill, ShapeForm, ShapeKnob, ShapeLineInk
 pub use pen::PenPath;
 
 use super::{
+    ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_smoothly},
     mask::MaskVector,
     settings::FrameSize,
@@ -41,6 +42,8 @@ pub struct Shape {
     path: Option<PenPath>,
     /// Предметы, за которыми едут концы линии: начало и конец.
     ties: [Option<Follow>; 2],
+    /// Титры, которые фигура облегает; разрезанный титр — всеми своими кусками.
+    wraps: Vec<Vec<ClipId>>,
 }
 
 /// Правка фигуры.
@@ -136,6 +139,7 @@ impl Shape {
             keyframes,
             path: (kind.build() == ShapeBuild::Path).then(PenPath::usual),
             ties: [None; 2],
+            wraps: Vec::new(),
         }
     }
 
@@ -173,6 +177,32 @@ impl Shape {
     pub const fn with_ties(mut self, ties: [Option<Follow>; 2]) -> Self {
         self.ties = ties;
         self
+    }
+
+    #[must_use]
+    pub fn with_wraps(mut self, wraps: Vec<Vec<ClipId>>) -> Self {
+        self.wraps = wraps;
+        self
+    }
+
+    /// Титры, которые фигура облегает. Пусто — размер у неё свой. Звезде и многоугольнику текст не
+    /// облечь: они держат прежний список на случай, если фигуру вернут.
+    pub fn wraps(&self) -> &[Vec<ClipId>] {
+        if self.kind.holds_text() {
+            &self.wraps
+        } else {
+            &[]
+        }
+    }
+
+    pub(crate) fn set_wraps(&mut self, wraps: Vec<Vec<ClipId>>) {
+        self.wraps = wraps;
+    }
+
+    /// Правит куски каждого титра. Титр, от которого ничего не осталось, фигура забывает.
+    pub(crate) fn change_wraps(&mut self, change: impl FnMut(&mut Vec<ClipId>)) {
+        self.wraps.iter_mut().for_each(change);
+        self.wraps.retain(|pieces| !pieces.is_empty());
     }
 
     pub const fn path(&self) -> Option<&PenPath> {
@@ -239,7 +269,15 @@ impl Shape {
             value.unwrap_or_else(|| knob.default())
         };
         let knobs = self.kind.knobs();
-        let shown = |knob: &&Knob| property::holds(knobs, knob.shown_when(), &value_of);
+        // Плашке по тексту размер задают отступы, а остальным отступы ни к чему.
+        let unused: &[ShapeKnob] = match self.wraps().is_empty() {
+            true => &[ShapeKnob::Padding],
+            false => &ShapeKnob::SIZE,
+        };
+        let shown = |knob: &&Knob| {
+            unused.iter().all(|unused| unused.id() != knob.id())
+                && property::holds(knobs, knob.shown_when(), &value_of)
+        };
         knobs.iter().filter(shown).collect()
     }
 
@@ -299,7 +337,10 @@ impl Shape {
                     }
                 }
                 let (path, ties) = (self.path.take(), self.ties);
-                *self = Self::restored(kind, values, keyframes).with_ties(ties);
+                let wraps = std::mem::take(&mut self.wraps);
+                *self = Self::restored(kind, values, keyframes)
+                    .with_ties(ties)
+                    .with_wraps(wraps);
                 if path.is_some() {
                     self.path = path;
                 }

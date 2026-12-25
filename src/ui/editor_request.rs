@@ -85,6 +85,9 @@ pub enum EditorActionRequest {
     /// Собрать выделенные клипы в один составной.
     CompoundSelection,
     BreakApartCompound,
+    /// Собрать выделенные клипы в группу: каждый остаётся на своей дорожке.
+    GroupSelection,
+    UngroupSelection,
     /// Дать выделенному составному клипу собственное содержимое.
     MakeCompoundIndependent,
     OpenCompound,
@@ -380,6 +383,13 @@ pub const SHORTCUTS: &[Shortcut] = {
             &[(NONE, Key::V)],
         ),
         Shortcut::new(Do::FreezeFrame, "Freeze frame", EDITING, &[(ALT, Key::F)]),
+        Shortcut::new(Do::GroupSelection, "Group", EDITING, &[(CTRL, Key::G)]),
+        Shortcut::new(
+            Do::UngroupSelection,
+            "Ungroup",
+            EDITING,
+            &[(CTRL_SHIFT, Key::G)],
+        ),
         Shortcut::new(
             Do::CompoundSelection,
             "New compound clip",

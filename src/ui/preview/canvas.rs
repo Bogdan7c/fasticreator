@@ -14,6 +14,7 @@ use crate::config::AppConfig;
 use crate::theme::shape::SMALL_RADIUS;
 // Импортируем документальное действие: жесты возвращают его владельцу controller/history.
 use crate::editor::EditorAction;
+use crate::engine::{shape_area, untouched_area};
 // Импортируем transform с валидацией crop и тип выравнивания остаётся в модели.
 use crate::model::clip_style::{ClipStyle, CropEdge, CropInsets};
 // Импортируем клип и дорожку для проверки совместимости и доступности в текущем кадре.
@@ -23,6 +24,7 @@ use crate::model::media::MediaKind;
 use crate::model::project::{Clip, LaidArea, Project, TrackKind};
 // Импортируем точный размер кадра проекта: mapping не использует фиксированный 16:9.
 use crate::model::settings::FrameSize;
+use crate::model::time::Time;
 use crate::model::tracking::projected;
 // Импортируем состояние pointer-жеста и независимый режим crop.
 use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPoint};
@@ -363,7 +365,8 @@ pub(super) fn show(
     let sights = document.sights_of(target.clip.id());
     let evaluated_style = target.clip.shown_style_at(at, &sights);
     let viewport = viewport.on_plane(target.clip.laid_at(at, &sights));
-    let area = target.clip.shape_area(at, &sights);
+    let area = shape_area(target.clip, at, &sights);
+    let held = held_area(document, target.clip, at, viewport.frame_size());
     let course = Course::of(target.clip, at, &sights, viewport);
     let geometry = match area {
         // У линии рамки нет: её держат за концы.
@@ -375,7 +378,10 @@ pub(super) fn show(
             let area = course::frame_around(target.clip, area, &evaluated_style, viewport);
             ObjectGeometry::of_area(&evaluated_style, area)
         }
-        None => ObjectGeometry::from_style(&evaluated_style, viewport.frame_size()),
+        None => ObjectGeometry {
+            grips: Grips::RotationAndScale,
+            ..ObjectGeometry::of_area(&evaluated_style, held)
+        },
     };
     // Сначала рисуем контур, затем handles: handles остаются самыми читаемыми.
     draw_overlay(
@@ -445,6 +451,7 @@ pub(super) fn show(
             operation,
             start_pointer: viewport.viewport_to_project(pointer),
             start_style: evaluated_style.clone(),
+            area: held,
         };
         if state.canvas.begin_gesture(gesture) && state.canvas.mode() == CanvasMode::Transform {
             // Обычный transform drag — отдельная history transaction.
@@ -478,6 +485,17 @@ pub(super) fn show(
 }
 
 // Находим ровно один выбранный клип, совместимый с overlay и доступный на current playhead.
+/// За какой прямоугольник держат клип, пока он не увеличен. У группы и графики это их детали, у
+/// остального — весь кадр: по нему отсчитана и обрезка.
+fn held_area(document: &Project, clip: &Clip, at: Time, frame: FrameSize) -> LaidArea {
+    let is_graphic = clip.compound().is_some_and(|it| document.is_graphic(it));
+    let inside = (clip.is_group() || is_graphic).then(|| untouched_area(document, clip, at));
+    inside.flatten().unwrap_or(LaidArea {
+        center: MaskVector::ZERO,
+        size: MaskVector::new(frame.width() as f32, frame.height() as f32),
+    })
+}
+
 fn editable_target<'a>(document: &'a Project, state: &UiState) -> Option<EditableTarget<'a>> {
     // Видео выделяется вместе со своим звуком: рамку получает картинка этой пары.
     let selected = document.sole_subject(state.selection().clips())?.id();
@@ -840,7 +858,7 @@ fn update_drag(
     let current_pointer = viewport.viewport_to_project(pointer);
     let mut next_style = style_after_drag(
         &gesture.start_style,
-        viewport.frame_size(),
+        gesture.area,
         gesture.operation,
         gesture.start_pointer,
         current_pointer,
@@ -876,23 +894,21 @@ fn update_drag(
 fn editable_target_by_id(
     document: &Project,
     clip: ClipId,
-    playhead: crate::model::time::Time,
+    playhead: Time,
 ) -> Option<EditableTarget<'_>> {
     // У слоя нет ни места, ни размера: двигать в кадре нечего.
     let clip = clip_in_sight(document, clip, playhead).filter(|clip| !clip.is_adjustment())?;
     Some(EditableTarget {
         // Обрезать можно только видео: у титра своих краёв нет.
-        crop_supported: clip.has_material() && clip.stream() == MediaKind::Video,
+        crop_supported: clip.has_material()
+            && clip.stream() == MediaKind::Video
+            && !clip.compound().is_some_and(|it| document.is_graphic(it)),
         clip,
     })
 }
 
 /// Клип, который сейчас в кадре и открыт для правки: дорожка видна, не заперта и рисует картинку.
-pub(super) fn clip_in_sight(
-    document: &Project,
-    clip: ClipId,
-    playhead: crate::model::time::Time,
-) -> Option<&Clip> {
+pub(super) fn clip_in_sight(document: &Project, clip: ClipId, playhead: Time) -> Option<&Clip> {
     let mut tracks = document.tracks().iter();
     let track = tracks.find(|track| track.clip(clip).is_some())?;
     let draws = matches!(track.kind(), TrackKind::Video | TrackKind::Text);
@@ -913,7 +929,7 @@ fn from_pivot(style: &ClipStyle, pointer: ProjectPoint) -> MaskVector {
 // Применяем одну pointer-операцию к start style в координатах проекта.
 fn style_after_drag(
     start: &ClipStyle,
-    frame: FrameSize,
+    area: LaidArea,
     operation: CanvasOperation,
     start_pointer: ProjectPoint,
     current_pointer: ProjectPoint,
@@ -930,10 +946,10 @@ fn style_after_drag(
         } => {
             // Клип растёт от своей точки вращения: сама она стоит, а угол идёт за рукой.
             let reach = from_pivot(start, current_pointer).turned(-start.rotation);
-            let half = Vec2::new(frame.width() as f32, frame.height() as f32) * 0.5;
+            let half = area.size.times(0.5);
             let corner = MaskVector::new(
-                f32::from(horizontal) * half.x - start.pivot.x,
-                f32::from(vertical) * half.y - start.pivot.y,
+                area.center.x + f32::from(horizontal) * half.x - start.pivot.x,
+                area.center.y + f32::from(vertical) * half.y - start.pivot.y,
             );
             // Когда точка стоит почти на самой стороне, по этой оси масштаб уже не измерить.
             let along = |reach: f32, corner: f32, half: f32| {
@@ -967,7 +983,7 @@ fn style_after_drag(
             horizontal,
             vertical,
         } => {
-            let geometry = ObjectGeometry::from_style(start, frame);
+            let geometry = ObjectGeometry::of_area(start, area);
             let local = geometry.project_to_local(current_pointer);
             let mut crop = start.crop();
             let width = geometry.half_size.x * 2.0;
@@ -1011,6 +1027,14 @@ mod tests {
         FrameSize::new(width, height).expect("test project frame is valid")
     }
 
+    /// Весь кадр: за него держат видео.
+    fn whole() -> LaidArea {
+        LaidArea {
+            center: MaskVector::ZERO,
+            size: MaskVector::new(1920.0, 1080.0),
+        }
+    }
+
     #[test]
     fn project_viewport_round_trip_survives_fit_and_zoom_for_landscape_and_portrait() {
         for (rect, size) in [
@@ -1051,7 +1075,7 @@ mod tests {
         let source = ClipStyle::default();
         let next = style_after_drag(
             &source,
-            frame(1920, 1080),
+            whole(),
             CanvasOperation::Scale {
                 horizontal: 1,
                 vertical: 1,
@@ -1067,7 +1091,7 @@ mod tests {
         independent.set_uniform_scale(false);
         let next = style_after_drag(
             &independent,
-            frame(1920, 1080),
+            whole(),
             CanvasOperation::Scale {
                 horizontal: 1,
                 vertical: 1,
@@ -1107,7 +1131,7 @@ mod tests {
         let source = ClipStyle::default();
         let next = style_after_drag(
             &source,
-            frame(1920, 1080),
+            whole(),
             CanvasOperation::Crop {
                 horizontal: Some(-1),
                 vertical: None,

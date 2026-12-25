@@ -8,12 +8,12 @@
 //! Какой монтаж открыт — это взгляд на документ, а не его содержимое: вход в составной клип
 //! не делает проект изменённым.
 
-use super::{Clip, ClipContent, ClipOpError, Project, Track, TrackCleanup};
+use super::{Clip, ClipContent, ClipOpError, ClipSpec, Project, Track, TrackCleanup};
 use crate::model::creative::{EffectInstance, EffectKind, Transition};
 use crate::model::ids::{ClipId, CompoundId, TrackId};
 use crate::model::marker::Marker;
 use crate::model::media::{MediaKind, MediaStreams};
-use crate::model::time::Time;
+use crate::model::time::{Time, TimeRange};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -256,6 +256,45 @@ impl Project {
         })
     }
 
+    /// Графика ли это: всё, что внутри видно, нарисовал сам редактор. Такой клип держат за рамку вокруг
+    /// деталей, а не за целый кадр.
+    pub fn is_graphic(&self, compound: CompoundId) -> bool {
+        let Some(montage) = self.montage(SequenceId::Compound(compound)) else {
+            return false;
+        };
+        self.are_drawn(montage.clips())
+    }
+
+    /// Нарисовал ли сам редактор всё, что видно у этих клипов.
+    pub(super) fn are_drawn<'a>(&self, clips: impl Iterator<Item = &'a Clip>) -> bool {
+        let mut seen = clips.filter(|clip| clip.has_place()).peekable();
+        seen.peek().is_some()
+            && seen.all(|clip| match clip.content() {
+                ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Group { .. } => {
+                    true
+                }
+                // Составной клип сам себя не содержит, поэтому спуск кончается.
+                ClipContent::Compound(inner) => self.is_graphic(*inner),
+                ClipContent::Media(_) | ClipContent::Adjustment => false,
+            })
+    }
+
+    /// Новый титр или фигура внутри составного клипа его не удлиняет: кончается вместе с ним. У самого
+    /// конца, где на такой клип осталось слишком мало, он остаётся своей длины.
+    pub fn fitted_inside(&self, spec: ClipSpec) -> ClipSpec {
+        const LEAST: i64 = crate::model::time::TICKS_PER_SECOND / 2;
+        let range = spec.timeline;
+        let end = self.content_duration();
+        let room = end.ticks() - range.start().ticks();
+        if self.compounds.open == SequenceId::Root || room < LEAST || range.end() <= end {
+            return spec;
+        }
+        ClipSpec {
+            timeline: TimeRange::assume(range.start(), end),
+            ..spec
+        }
+    }
+
     /// Все монтажи проекта: главный, затем составные клипы в порядке появления.
     pub fn sequences(&self) -> impl Iterator<Item = (SequenceId, MontageView<'_>)> {
         std::iter::once(SequenceId::Root)
@@ -408,7 +447,8 @@ impl Clip {
             ClipContent::Media(_)
             | ClipContent::Text { .. }
             | ClipContent::Shape(_)
-            | ClipContent::Adjustment => None,
+            | ClipContent::Adjustment
+            | ClipContent::Group { .. } => None,
         }
     }
 
@@ -417,7 +457,10 @@ impl Clip {
     pub const fn has_material(&self) -> bool {
         match self.content {
             ClipContent::Media(_) | ClipContent::Compound(_) => true,
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => false,
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Group { .. } => false,
         }
     }
 }
@@ -428,7 +471,10 @@ impl Project {
         match clip.content() {
             ClipContent::Media(media) => self.media_source(*media).map(|source| source.duration()),
             ClipContent::Compound(compound) => self.compound(*compound).map(Compound::length),
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => None,
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Group { .. } => None,
         }
     }
 }

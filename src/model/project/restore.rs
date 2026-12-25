@@ -7,6 +7,7 @@
 
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use super::ClipEnds;
+use crate::model::belonging::Belonging;
 use crate::model::mask::MaskStack;
 use crate::model::motion::ClipMotions;
 use crate::model::motion_blur::ClipBlur;
@@ -115,6 +116,8 @@ pub struct ClipRestore {
     pub masks: MaskStack,
     /// Предмет, за которым клип едет.
     pub follow: Option<Follow>,
+    /// Кому клип принадлежит.
+    pub belonging: Option<Belonging>,
     // Метка связи с другими экземплярами того же материала.
     pub link: Option<LinkGroupId>,
 }
@@ -319,6 +322,7 @@ impl Project {
         }
         // Привязка к предмету, которого в файле нет, не повод отнимать у человека проект.
         project.drop_lost_follows();
+        project.drop_lost_parents_everywhere();
         // Продолжаем нумерацию после самого большого номера документа:
         // иначе новые объекты получили бы уже занятые номера.
         project.ids = IdAllocator::after(claims.ids.iter().copied().max())
@@ -415,6 +419,7 @@ impl Project {
                         ClipContent::Text { .. }
                         | ClipContent::Shape(_)
                         | ClipContent::Adjustment
+                        | ClipContent::Group { .. }
                         | ClipContent::Compound(_) => MediaKind::Video,
                     },
                 };
@@ -426,6 +431,7 @@ impl Project {
                     ClipContent::Media(_)
                     | ClipContent::Shape(_)
                     | ClipContent::Adjustment
+                    | ClipContent::Group { .. }
                     | ClipContent::Compound(_) => None,
                 };
                 // Собираем клип из описания.
@@ -462,6 +468,7 @@ impl Project {
                     effects: clip.effects,
                     masks: clip.masks,
                     follow: clip.follow,
+                    belonging: clip.belonging,
                     steadiness: clip.steadiness,
                     // Метка связи с другими экземплярами того же материала.
                     link,
@@ -688,6 +695,7 @@ mod tests {
             effects: crate::model::creative::EffectStack::default(),
             masks: crate::model::mask::MaskStack::default(),
             follow: None,
+            belonging: None,
             // Клип описания ни с чем не связан.
             link: None,
         }

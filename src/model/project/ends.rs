@@ -136,7 +136,7 @@ impl Clip {
     /// что держаться, кроме краёв клипа.
     fn has_no_footage(&self) -> bool {
         match self.content {
-            ClipContent::Text { .. } | ClipContent::Shape(_) => true,
+            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Group { .. } => true,
             ClipContent::Adjustment => self.stream == MediaKind::Video,
             ClipContent::Media(_) => {
                 self.stream == MediaKind::Video && self.motion == ClipMotion::Hold

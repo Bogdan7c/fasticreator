@@ -6,7 +6,7 @@ use super::{
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
-    model::{mask::MaskVector, shape::PenPath, time::Time},
+    model::{mask::MaskVector, project::Project, shape::PenPath, time::Time},
     state::{canvas::ProjectPoint, draw_tool::DrawTool},
 };
 use egui::{Painter, PointerButton, Pos2, Response, Shape, Stroke, Ui};
@@ -24,6 +24,7 @@ pub(super) struct PenStage<'a> {
     pub(super) painter: &'a Painter,
     pub(super) viewport: ViewportTransform,
     pub(super) config: &'a AppConfig,
+    pub(super) document: &'a Project,
     /// Когда появится путь, начатый сейчас.
     pub(super) at: Time,
 }
@@ -94,6 +95,7 @@ impl PenStage<'_> {
         let is_closed = ending == Ending::Closed;
         let spec = tool.pen()?.finished(is_closed, frame)?;
         tool.put_away();
+        let spec = self.document.fitted_inside(spec);
         Some(EditorAction::Command(EditorCommand::ConnectClip { spec }))
     }
 

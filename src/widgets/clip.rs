@@ -208,6 +208,8 @@ pub struct ClipChipParams<'a> {
     pub config: &'a AppConfig,
     /// Участвует ли дорожка в результате: скрытая и заглушённая бледнеют, как выключенный клип.
     pub track: TrackPresence,
+    /// Сколько клипов внутри группы. `None` — клип не группа.
+    pub inside: Option<usize>,
 }
 
 /// Видно ли и слышно ли то, что лежит на дорожке.
@@ -294,11 +296,15 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
         shape_art::paint(&painter, place, shape.kind(), theme.clip_meta);
         left = place.right() + TITLE_INSET;
     }
-    let mut name = LayoutJob::simple_singleline(
-        params.clip.title().to_owned(),
-        FontId::proportional(11.0),
-        theme.clip_label,
-    );
+    let mut title = params.clip.title().to_owned();
+    if let Some(inside) = params.inside {
+        let arrow = group_arrow(shown);
+        paint_arrow(&painter, arrow, params.clip.is_folded(), theme.clip_label);
+        left = arrow.right() + TITLE_INSET / 2.0;
+        title = format!("{title} · {inside} inside");
+    }
+    let mut name =
+        LayoutJob::simple_singleline(title, FontId::proportional(11.0), theme.clip_label);
     name.wrap = TextWrapping::truncate_at_width((right - left).max(0.0));
     let name = painter.layout_job(name);
     painter.galley(
@@ -314,6 +320,30 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
 }
 
 /// Сколько на клипе правок. Точка полая, когда все они выключены. Возвращает левый край отметки.
+/// Место стрелки, которая сворачивает группу, на видимой части её плашки.
+pub fn group_arrow(shown: Rect) -> Rect {
+    const SIDE: f32 = 16.0;
+    let middle = shown.top() + CLIP_TITLE_HEIGHT / 2.0;
+    let center = Pos2::new(shown.left() + TITLE_INSET / 2.0 + SIDE / 2.0, middle);
+    Rect::from_center_size(center, egui::Vec2::splat(SIDE)).intersect(shown)
+}
+
+/// Стрелка смотрит вниз, пока группа раскрыта, и вправо, пока свёрнута.
+fn paint_arrow(painter: &Painter, place: Rect, is_folded: bool, ink: Color32) {
+    let (center, reach) = (place.center(), 3.5);
+    let points = if is_folded {
+        [(-0.6, -1.0), (0.8, 0.0), (-0.6, 1.0)]
+    } else {
+        [(-1.0, -0.6), (1.0, -0.6), (0.0, 0.8)]
+    };
+    let points = points.map(|(x, y)| center + egui::vec2(x, y) * reach);
+    painter.add(egui::Shape::convex_polygon(
+        points.to_vec(),
+        ink,
+        Stroke::NONE,
+    ));
+}
+
 fn paint_effect_count(
     painter: &Painter,
     params: ClipChipParams<'_>,

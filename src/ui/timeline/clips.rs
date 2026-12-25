@@ -56,7 +56,7 @@ use crate::state::timeline::TimelineTool;
 // но этому модулю нужно вернуть только документные действия.
 use super::keyframes;
 use super::volume_line::{self, VolumeLineView};
-use super::{blade, clip_menu, fade_handles, fine_trim, speed_line};
+use super::{blade, clip_menu, fade_handles, fine_trim, groups, speed_line};
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
 
@@ -183,6 +183,9 @@ pub fn show_clips(
                 fill: clip_color(track.kind(), clip, ctx.config),
                 config: ctx.config,
                 track: presence_of(track, ctx.document),
+                inside: clip
+                    .is_group()
+                    .then(|| ctx.document.members_of(clip.id()).len()),
             },
             clip_chip_state(&response, selection),
             |painter, body| {
@@ -299,6 +302,7 @@ pub fn show_clips(
             }
         }
         // Обычный клик меняет выделение; разрез инструментом остаётся на месте.
+        groups::show_arrow(ui, &ctx, clip, rect.intersect(clip_area), actions);
         handle_clip_click(&ctx, state, actions, clip, &response);
         blade::show_guide(ui, &ctx, state, &response, rect);
         let selecting = state.timeline.tool == TimelineTool::Select;
@@ -836,6 +840,9 @@ pub fn clip_color(kind: TrackKind, clip: &Clip, config: &AppConfig) -> Color32 {
     }
     if clip.shape().is_some() {
         return config.theme.clip_shape;
+    }
+    if clip.is_group() {
+        return config.theme.clip_compound;
     }
     if clip.compound().is_some() && kind != TrackKind::Audio {
         return config.theme.clip_compound;

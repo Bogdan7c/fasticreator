@@ -1,32 +1,136 @@
 //! Какой прямоугольник у клипа видно, пока его ручки не тронуты.
 //!
-//! У титра это буквы, у фигуры — она сама, у файла — его картинка, у составного клипа — весь кадр. Буквы ставит тот же
+//! У титра это буквы, у фигуры — она сама, у файла — его картинка, у составного клипа — весь кадр, а у графики — её детали. Буквы ставит тот же
 //! набор, что рисует кадр, поэтому ответ живёт в движке.
-use super::titles::letters_area;
+use super::{fit::shape_area, titles::letters_area};
 use crate::model::{
+    ids::{ClipId, CompoundId},
     mask::MaskVector,
-    project::{Clip, ClipContent, ClipSights, LaidArea, Project},
+    project::{Clip, ClipContent, ClipSights, LaidArea, Project, SequenceId, Track},
+    shape::Shape,
     time::Time,
 };
 
 /// `None` — у клипа нет картинки: это звук или пустой титр.
 pub(crate) fn untouched_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
-    // Предметы ищут по всему монтажу, а нужны они только линии с привязанным концом.
-    let ties = clip.shape().into_iter().flat_map(|shape| shape.ties());
-    let sights = if ties.flatten().next().is_some() {
-        document.sights_of(clip.id())
-    } else {
-        ClipSights::default()
-    };
-    area_among(document, clip, at, &sights)
+    Scene::open(document).untouched(clip, at)
 }
 
-fn area_among(document: &Project, clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
-    match clip.content() {
-        ClipContent::Text { .. } => letters_area(clip, at, document.settings().frame_size()),
-        ClipContent::Shape(_) => clip.shape_area(at, sights),
-        ClipContent::Compound(_) => Some(whole_frame(document)),
-        ClipContent::Media(_) | ClipContent::Adjustment => document.untouched_area(clip.id()),
+/// Прямоугольник вокруг всего, что видно у этих клипов, в кадре проекта.
+pub(crate) fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> Option<LaidArea> {
+    let scene = Scene::open(document);
+    // У группы своей картинки нет: меряют то, что внутри.
+    let clips = document.with_members(clips);
+    let clips = clips.iter().filter_map(|id| document.clip(*id));
+    LaidArea::around(scene.seen_corners(clips, at))
+}
+
+/// Монтаж, в котором меряют клип: открытый или вложенный.
+#[derive(Clone, Copy)]
+struct Scene<'a> {
+    document: &'a Project,
+    tracks: &'a [Track],
+}
+
+impl<'a> Scene<'a> {
+    fn open(document: &'a Project) -> Self {
+        Self {
+            document,
+            tracks: document.tracks(),
+        }
+    }
+
+    fn sights_of(self, clip: &Clip) -> ClipSights {
+        self.document.sights_among(self.tracks, clip)
+    }
+
+    fn untouched(self, clip: &Clip, at: Time) -> Option<LaidArea> {
+        // Предметы ищут по всему монтажу, а нужны они только линии с привязанным концом
+        // и плашке, которая облегает текст.
+        let depends =
+            |shape: &Shape| shape.ties().iter().any(Option::is_some) || !shape.wraps().is_empty();
+        let sights = if clip.shape().is_some_and(depends) {
+            self.sights_of(clip)
+        } else {
+            ClipSights::default()
+        };
+        self.area_among(clip, at, &sights)
+    }
+
+    fn area_among(self, clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
+        let frame = self.document.settings().frame_size();
+        match clip.content() {
+            ClipContent::Text { .. } => letters_area(clip, at, frame),
+            ClipContent::Shape(_) => shape_area(clip, at, sights),
+            ClipContent::Compound(compound) => {
+                let graphic = self.document.is_graphic(*compound);
+                let inside = graphic.then(|| self.graphic_area(clip, *compound, at));
+                Some(inside.flatten().unwrap_or(whole_frame(self.document)))
+            }
+            ClipContent::Group { .. } => self.group_area(clip, at),
+            ClipContent::Media(_) | ClipContent::Adjustment => self.document.area_of_file(clip),
+        }
+    }
+
+    /// Прямоугольник вокруг всего, что ведёт группа, в точках самой группы: повёрнутая группа
+    /// повёрнута вместе с рамкой.
+    fn group_area(self, group: &Clip, at: Time) -> Option<LaidArea> {
+        let shown = group.shown_style_at(at, &self.sights_of(group));
+        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips: Vec<&Clip> = clips.collect();
+        let members = clips.iter().copied().filter(|clip| {
+            let mut above = Some(*clip);
+            // Кругов среди родителей не бывает, но счёт всё равно ограничен числом клипов.
+            clips.iter().any(|_| {
+                let own = above.and_then(Clip::belonging);
+                let is_inside = own.is_some_and(|own| own.pieces.contains(&group.id()));
+                let parent = own.and_then(|own| own.pieces.first());
+                above = parent.and_then(|id| clips.iter().copied().find(|it| it.id() == *id));
+                is_inside
+            })
+        });
+        let corners = self.seen_corners(members, at);
+        LaidArea::around(corners.into_iter().map(|corner| shown.untouched(corner)))
+    }
+
+    /// Прямоугольник вокруг деталей графики. За кадром детали не видны, и рамка туда не заходит.
+    fn graphic_area(self, clip: &Clip, compound: CompoundId, at: Time) -> Option<LaidArea> {
+        let montage = self.document.montage(SequenceId::Compound(compound))?;
+        let inside = Self {
+            tracks: montage.tracks(),
+            ..self
+        };
+        let shown = montage.tracks().iter().filter(|track| track.visible());
+        let clips = shown.flat_map(|track| track.clips());
+        let clips = clips.filter(|clip| clip.enabled());
+        let corners = inside.seen_corners(clips, clip.source_time_at(at));
+        let half = whole_frame(self.document).size.times(0.5);
+        LaidArea::around(corners.into_iter().map(|corner| {
+            let (x, y) = (
+                corner.x.clamp(-half.x, half.x),
+                corner.y.clamp(-half.y, half.y),
+            );
+            MaskVector::new(x, y)
+        }))
+    }
+
+    /// Углы картинок в кадре проекта. Клип, которого сейчас нет на экране, меряют в его ближайшем
+    /// кадре: рамка не прыгает от того, что титр появляется позже плашки.
+    fn seen_corners<'c>(self, clips: impl Iterator<Item = &'c Clip>, at: Time) -> Vec<MaskVector> {
+        // Группа своей картинки не имеет: её клипы лежат в том же списке.
+        let clips = clips.filter(|clip| clip.has_place() && !clip.is_group());
+        clips
+            .flat_map(|clip| {
+                let last = Time::from_ticks(clip.end().ticks() - 1);
+                let moment = at.clamp(clip.start(), last);
+                let area = cropped(self.document, clip, moment, self.untouched(clip, moment));
+                let style = clip.shown_style_at(moment, &self.sights_of(clip));
+                let corners = area.into_iter().flat_map(LaidArea::corners);
+                corners
+                    .map(|corner| style.on_frame(corner))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 }
 
@@ -46,7 +150,11 @@ pub(crate) fn visible_area(document: &Project, clip: &Clip, at: Time) -> Option<
 /// То же, пока линию никуда не увели предметы: от этого места считают точку вращения, а она за
 /// концом линии не ходит.
 pub(crate) fn resting_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
-    let area = area_among(document, clip, at, &ClipSights::default());
+    let is_tied = |shape: &Shape| shape.ties().iter().any(Option::is_some);
+    if !clip.shape().is_some_and(is_tied) {
+        return visible_area(document, clip, at);
+    }
+    let area = Scene::open(document).area_among(clip, at, &ClipSights::default());
     cropped(document, clip, at, area)
 }
 
