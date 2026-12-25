@@ -2,9 +2,11 @@
 //!
 //! Посылка сама по себе проект, где на главном монтаже стоит один этот клип. Её пишут в файл шаблона и
 //! вливают в другой проект. Номера у неё к этому времени уже другие: сдвинуть их — дело чтения файла.
-use super::{Clip, ClipOpError, GapPolicy, LinkPolicy, Project, compound::TemplateMark};
+use super::{
+    Clip, ClipContent, ClipOpError, GapPolicy, LinkPolicy, Project, compound::TemplateMark,
+};
 use crate::model::{
-    ids::{ClipId, CompoundId, MediaId},
+    ids::{ClipId, CompoundId, MediaId, TableId},
     media::MediaRemovalPolicy,
     project::frames::land_in,
     time::Time,
@@ -13,10 +15,12 @@ use crate::model::{
 /// Куда и как вливают посылку.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
-    /// Поставить клип в открытый монтаж.
+    /// Поставить клип в открытый монтаж. Графика, которая в проекте уже есть, остаётся какой была.
     Place { at: Time, links: LinkPolicy },
     /// Заменить содержимое графики, которая в проекте уже есть. Клипы и всё, что у копий своё, остаются.
     Renew,
+    /// Показать графику из посылки в этом клипе: у остальных копий остаётся прежняя.
+    Swap { clip: ClipId },
 }
 
 impl Project {
@@ -84,8 +88,7 @@ impl Project {
         }
         let tables: Vec<_> = self.tables.iter().map(|table| table.id()).collect();
         for table in tables {
-            let mut charts = self.compounds().iter().filter_map(|entry| entry.chart());
-            if !charts.any(|chart| chart.spec.table == Some(table)) {
+            if !self.is_charted(table) {
                 self.tables.remove(table);
             }
         }
@@ -93,7 +96,7 @@ impl Project {
     }
 
     /// Следы чужого компьютера: где лежал рисунок и таблица. Обновлять их из посылки уже не за чем.
-    fn forget_origins(&mut self) {
+    pub(crate) fn forget_origins(&mut self) {
         self.forget_drawing_files();
         let tables: Vec<_> = self.tables.iter().map(|table| table.id()).collect();
         for table in tables {
@@ -119,47 +122,43 @@ impl Project {
         clips.find_map(Clip::compound)
     }
 
-    /// Вливает посылку. Номера её объектов не должны совпадать с номерами проекта: совпавшее считается
-    /// тем же самым — файл остаётся здешним, а содержимое графики заменяется.
+    /// Меняет пути файлов. `None` — путь остаётся.
+    pub(crate) fn relocate_media(&mut self, place_of: impl Fn(&str) -> Option<String>) {
+        for source in self.media.sources_mut() {
+            let place = source.asset_path().and_then(&place_of);
+            if let Some(Err(error)) = place.map(|place| source.relink_asset_path(&place)) {
+                eprintln!("Файл шаблона: {error:?}");
+            }
+        }
+    }
+
+    /// Вливает посылку и отдаёт поставленные клипы. Номера её объектов не должны совпадать с номерами
+    /// проекта: совпавшее считается тем же самым.
     pub fn accept_parcel(
         &mut self,
         parcel: &Self,
         mark: TemplateMark,
         delivery: Delivery,
     ) -> Result<Vec<ClipId>, ClipOpError> {
-        let subject = parcel
-            .parcel_subject()
-            .ok_or(ClipOpError::CompoundExpected)?;
+        let subject = parcel.parcel_subject();
+        let subject = subject.ok_or(ClipOpError::CompoundExpected)?;
+        // Правка многошаговая: отказ на полпути не должен оставить следа.
         let mut staged = self.clone();
-        let standing = staged.standing_compounds();
         staged.ids = staged.ids.max(parcel.ids.clone());
-        for source in parcel.media_sources() {
-            if staged.media_source(source.id()).is_none() {
-                let added = staged.media.add(source.clone());
-                added.map_err(|_| ClipOpError::MediaSourceNotFound)?;
+        staged.take_belongings(parcel)?;
+        let is_renewed = delivery == Delivery::Renew;
+        for entry in parcel.compounds() {
+            if is_renewed || staged.compound(entry.id()).is_none() {
+                staged.take_compound(parcel, entry.id())?;
             }
         }
-        for table in parcel.tables.iter() {
-            let mut spec = table.spec().clone();
-            spec.name = staged.free_table_name(&spec.name);
-            staged.tables.put(table.id(), spec);
-        }
-        for object in parcel.objects.iter() {
-            staged.objects.put(object.id(), object.spec().clone());
-        }
-        for (media, fix) in parcel.speech_fixes.iter() {
-            staged.speech_fixes.put(media, fix.clone());
-        }
-        for entry in parcel.compounds() {
-            staged.take_compound(parcel, entry.id())?;
-        }
         staged.mark_template(subject, Some(mark));
-        // Вложенная графика прежнего издания больше нигде не стоит.
-        for gone in standing {
-            let _still_needed = staged.remove_compound(gone);
-        }
         let placed = match delivery {
             Delivery::Renew => Vec::new(),
+            Delivery::Swap { clip } => {
+                staged.show_instead(clip, subject)?;
+                vec![clip]
+            }
             Delivery::Place { at, links } => {
                 let landed = land_in(parcel, &staged);
                 let clips = landed.tracks.iter().flat_map(|track| track.clips());
@@ -168,10 +167,95 @@ impl Project {
                 staged.paste_clip_fragment(&fragment, at, links)?
             }
         };
+        staged.drop_leftovers(self, parcel);
         staged.follow_compounds();
         staged.tie_together();
         *self = staged;
         Ok(placed)
+    }
+
+    /// Берёт из посылки файлы, таблицы и предметы.
+    fn take_belongings(&mut self, parcel: &Self) -> Result<(), ClipOpError> {
+        for source in parcel.media_sources() {
+            if self.media_source(source.id()).is_none() {
+                let added = self.media.add(source.clone());
+                added.map_err(|_| ClipOpError::MediaSourceNotFound)?;
+            }
+        }
+        for table in parcel.tables.iter() {
+            let mut spec = table.spec().clone();
+            spec.name = self.free_table_name(&spec.name);
+            self.tables.put(table.id(), spec);
+        }
+        for object in parcel.objects.iter() {
+            self.objects.put(object.id(), object.spec().clone());
+        }
+        for (media, fix) in parcel.speech_fixes.iter() {
+            self.speech_fixes.put(media, fix.clone());
+        }
+        Ok(())
+    }
+
+    /// Клип `clip` и его звук показывают теперь графику `compound`. Всё, что у клипа своё, остаётся.
+    fn show_instead(&mut self, clip: ClipId, compound: CompoundId) -> Result<(), ClipOpError> {
+        let before = self.compound_of(clip)?;
+        self.editable_track_of(clip)?;
+        self.ensure_compound_fits(compound)?;
+        let names = [before, compound].map(|id| self.compound(id).map(|it| it.name().to_owned()));
+        let [was, now] = names;
+        let halves = self.compound_halves(clip)?;
+        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+            if !halves.contains(&clip.id) {
+                continue;
+            }
+            clip.content = ClipContent::Compound(compound);
+            // Имя, которое дал человек, остаётся.
+            if Some(&clip.name) == was.as_ref()
+                && let Some(now) = &now
+            {
+                clip.name.clone_from(now);
+            }
+        }
+        Ok(())
+    }
+
+    /// Убирает то, что в проекте `before` не лежало или стояло, а теперь никому не нужно.
+    fn drop_leftovers(&mut self, before: &Self, parcel: &Self) {
+        let is_new = |compound: CompoundId| before.compound(compound).is_none();
+        let standing = before.standing_compounds();
+        // Графика, лежавшая в библиотеке без дела, и дальше лежит: её положил туда человек.
+        let suspects: Vec<CompoundId> = self
+            .compounds()
+            .iter()
+            .map(|entry| entry.id())
+            .filter(|id| is_new(*id) || standing.contains(id))
+            .collect();
+        let mut removed = true;
+        while removed {
+            let gone = suspects
+                .iter()
+                .filter(|id| self.remove_compound(**id).is_ok());
+            removed = gone.count() > 0;
+        }
+        let sources: Vec<MediaId> = parcel.media_sources().iter().map(|it| it.id()).collect();
+        for media in sources {
+            if before.media_source(media).is_none() {
+                // Занятый файл остаётся: отказ здесь и есть ответ на вопрос, нужен ли он.
+                let _still_needed =
+                    self.remove_media_source(media, MediaRemovalPolicy::RefuseWhenInUse);
+            }
+        }
+        let tables: Vec<_> = parcel.tables.iter().map(|table| table.id()).collect();
+        for table in tables {
+            if !self.is_charted(table) {
+                self.tables.remove(table);
+            }
+        }
+    }
+
+    fn is_charted(&self, table: TableId) -> bool {
+        let mut charts = self.compounds().iter().filter_map(|entry| entry.chart());
+        charts.any(|chart| chart.spec.table == Some(table))
     }
 }
 

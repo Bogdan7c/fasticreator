@@ -6,11 +6,13 @@ mod drawings;
 mod effects;
 mod speech;
 mod tables;
+mod templates;
 
 pub(crate) use drawings::*;
 pub(crate) use effects::*;
 pub(crate) use speech::*;
 pub(crate) use tables::*;
+pub(crate) use templates::*;
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
 use crate::app::lut_file::LutFileError;
@@ -241,6 +243,9 @@ pub fn change_notice(change: &DocumentChange) -> Option<Cow<'static, str>> {
         DocumentChange::ClipsGrouped { .. } => {
             "Grouped. Move the group and everything inside goes along."
         }
+        DocumentChange::TemplateUpdated => "The graphic is as in its template now.",
+        // Об этом уже сказал тот, кто сохранил шаблон.
+        DocumentChange::TemplateMarked => return None,
         DocumentChange::CompoundDetached => "This copy now has its own content.",
         DocumentChange::CompoundRemoved { .. } => "Compound clip deleted.",
         // О рисунках рассказывает тот, кто их читал: он знает, что в них не попало.

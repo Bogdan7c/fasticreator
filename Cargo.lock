@@ -1261,6 +1261,7 @@ dependencies = [
  "sheets",
  "svg-picture",
  "template-file",
+ "thiserror 2.0.20",
  "toml 0.9.12+spec-1.1.0",
  "wayland-client",
  "winit",

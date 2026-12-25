@@ -117,6 +117,10 @@ pub enum DocumentChange {
     /// Сменился родитель клипа или то, что облегает плашка.
     FamilyChanged,
     CompoundDetached,
+    /// Графика приняла новое издание своего шаблона.
+    TemplateUpdated,
+    /// Графика помнит, в какой шаблон её сохранили.
+    TemplateMarked,
     CompoundRenamed,
     CompoundRemoved {
         compound: CompoundId,

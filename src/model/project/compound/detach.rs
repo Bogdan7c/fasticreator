@@ -17,7 +17,10 @@ impl Project {
         Ok(std::iter::once(clip).chain(same).collect())
     }
 
-    pub(super) fn compound_of(&self, clip: ClipId) -> Result<CompoundId, ClipOpError> {
+    pub(in crate::model::project) fn compound_of(
+        &self,
+        clip: ClipId,
+    ) -> Result<CompoundId, ClipOpError> {
         self.clip(clip)
             .ok_or(ClipOpError::ClipNotFound)?
             .compound()

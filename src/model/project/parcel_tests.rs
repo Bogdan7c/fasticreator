@@ -251,6 +251,77 @@ fn a_new_edition_keeps_what_copies_own() {
     assert_eq!(encode(&read).unwrap(), encode(&home).unwrap());
 }
 
+/// Та же плитка второй раз — ещё одна копия той же графики, а не вторая графика с теми же файлами. Что внутри
+/// уже поправили, остаётся.
+#[test]
+fn the_same_template_again_is_one_more_copy() {
+    let Workshop {
+        project: from,
+        clip,
+        ..
+    } = workshop();
+    let parcel = from.parcel_of(clip).unwrap();
+    let mut home = project(frame(1920, 1080));
+    place(&mut home, &parcel, 0.0);
+    let mine = home.compound_of_template(MARK.key).unwrap().id();
+    home.enter_sequence(SequenceId::Compound(mine)).unwrap();
+    let star = home.tracks().iter().flat_map(|track| track.clips());
+    let star = star
+        .filter(|clip| clip.shape().is_some())
+        .map(Clip::id)
+        .next()
+        .unwrap();
+    home.delete_clip(star).unwrap();
+    home.enter_sequence(SequenceId::Root).unwrap();
+    let numbers = Renumbering {
+        shift: home.free_number(),
+        known: [(parcel.parcel_subject().unwrap().value(), mine.value())].into(),
+    };
+    let again = decode_renumbered(&encode(&parcel).unwrap(), numbers).unwrap();
+    let delivery = Delivery::Place {
+        at: seconds(5.0),
+        links: LinkPolicy::PreserveLinks,
+    };
+    home.accept_parcel(&again, MARK, delivery).unwrap();
+    assert_eq!(home.clips_using_compound(mine).len(), 2);
+    assert_eq!((home.compounds().len(), home.media_sources().len()), (1, 1));
+    let inside = home.montage(SequenceId::Compound(mine)).unwrap();
+    assert!(inside.clips().all(|clip| clip.shape().is_none()));
+}
+
+/// Обновить можно и одну копию: у остальных графика прежняя.
+#[test]
+fn one_copy_can_take_the_new_edition_alone() {
+    let Workshop {
+        project: from,
+        clip,
+        words,
+    } = workshop();
+    let parcel = from.parcel_of(clip).unwrap();
+    let mut home = project(frame(1920, 1080));
+    let first = place(&mut home, &parcel, 0.0);
+    let old = home.compound_of_template(MARK.key).unwrap().id();
+    let fragment = home.copy_clip_fragment(&[first]).unwrap();
+    let second = home
+        .paste_clip_fragment(&fragment, seconds(5.0), LinkPolicy::PreserveLinks)
+        .unwrap()[0];
+    let newer = TemplateMark { edition: 2, ..MARK };
+    let parcel = delivered(&parcel, &home);
+    home.accept_parcel(&parcel, newer, Delivery::Swap { clip: second })
+        .unwrap();
+    assert_eq!(home.clip(first).unwrap().compound(), Some(old));
+    let new = home.clip(second).unwrap().compound().unwrap();
+    assert_ne!(new, old);
+    assert_eq!(home.compound(new).unwrap().template(), Some(newer));
+    let changes = home
+        .clip(second)
+        .unwrap()
+        .outside()
+        .unwrap()
+        .changes_at(Time::ZERO);
+    assert_eq!(changes, [(words, OutsideValue::Words("Oleh".to_owned()))]);
+}
+
 /// Диаграмма увозит свою таблицу, а откуда та взялась, получателю знать незачем.
 #[test]
 fn a_chart_takes_its_table_along() {

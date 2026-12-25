@@ -65,6 +65,8 @@ sheets = { path = "crates/sheets" }
 svg-picture = { path = "crates/svg-picture" }
 # Шаблон графики одним файлом: опись, монтаж, картинки и шрифты.
 template-file = { path = "crates/template-file" }
+# Причины отказа с текстом для человека.
+thiserror.workspace = true
 
 [dev-dependencies]
 # Проверки с настоящей видеокартой и настоящими файлами.

@@ -52,6 +52,7 @@ mod timeline;
 mod theme;
 // Сохранённые стили титров и шрифты из файлов.
 mod font_shelf;
+mod template_shelf;
 mod title_styles;
 // Декларируем общие средства тестов: они собираются только для cargo test.
 #[cfg(test)]

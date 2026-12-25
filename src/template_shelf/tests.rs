@@ -1,0 +1,275 @@
+//! Шаблон целиком: сохранить, найти на полке, прочитать в другом проекте.
+use super::{folder::Keeper, *};
+use crate::{
+    model::{
+        ids::MediaId,
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, LinkPolicy, Speed, TrackKind},
+        settings::{FrameSize, ProjectSettings},
+        text::{FontChange, TextEdit},
+        time::{Time, TimeRange},
+    },
+    project_file::Renumbering,
+    test_support::TempDir,
+};
+use lettering::Fonts;
+
+const MONO: &[u8] = include_bytes!("../theme/fonts/JetBrainsMono-Regular.ttf");
+
+struct Studio {
+    folder: TempDir,
+    keeper: Keeper,
+    fonts: Fonts,
+}
+
+impl Studio {
+    fn new(name: &str) -> Self {
+        let folder = TempDir::new(name);
+        let fonts = Fonts::new();
+        Self {
+            keeper: Keeper::new(places(&folder), fonts.clone()),
+            fonts,
+            folder,
+        }
+    }
+
+    /// Плашка: титр своим шрифтом и картинка с диска.
+    fn plate(&self) -> Project {
+        let family = self.fonts.import(MONO.to_vec()).unwrap().remove(0);
+        let picture = self.folder.file("face.png");
+        std::fs::write(&picture, b"not really a picture").unwrap();
+        let mut project = Project::new(ProjectSettings::default());
+        let span = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(3.0).unwrap()).unwrap();
+        let media = still(&mut project, &picture);
+        let picture = ClipSpec::media("face", media, span, Time::ZERO, Speed::NORMAL);
+        let mut clips = Vec::new();
+        for (kind, spec) in [
+            (TrackKind::Video, picture),
+            (TrackKind::Text, ClipSpec::text("Name", "Anna", span)),
+        ] {
+            let track = project.add_track(kind, "");
+            clips.push(project.add_clip(track, spec).unwrap());
+        }
+        let font = TextEdit::Font(FontChange::Family(family));
+        project.edit_clip_text(clips[1], font).unwrap();
+        let folded = project
+            .fold_into_compound(&clips, LinkPolicy::PreserveLinks)
+            .unwrap();
+        project.tie_together();
+        project.parcel_of(folded.clips[0]).unwrap()
+    }
+
+    fn save(&mut self, name: &str, parcel: Project) -> Result<TemplateMark, PackError> {
+        let draft = TemplateDraft {
+            name: name.to_owned(),
+            parcel,
+            instead_of: None,
+        };
+        self.order_save(draft)
+    }
+
+    fn order_save(&mut self, draft: TemplateDraft) -> Result<TemplateMark, PackError> {
+        let draft = Box::new(draft);
+        match self.keeper.fulfil(ShelfOrder::Save { ticket: 1, draft }) {
+            Some(ShelfNews::Saved { saved, .. }) => saved.map(|saved| saved.mark),
+            other => panic!("ожидался ответ о записи: {other:?}"),
+        }
+    }
+
+    /// Содержимое полки, когда папка успокоилась.
+    fn shelf(&mut self) -> Vec<ShelvedTemplate> {
+        let looks = (0..3).filter_map(|_| self.keeper.look()).last();
+        match looks {
+            Some(ShelfNews::Content(content)) => content,
+            other => panic!("ожидалось содержимое полки: {other:?}"),
+        }
+    }
+}
+
+fn places(folder: &TempDir) -> ShelfPlaces {
+    ShelfPlaces {
+        templates: folder.file("templates"),
+        files: folder.file("files"),
+        fonts: Some(folder.file("fonts")),
+        most_bytes: 1 << 20,
+    }
+}
+
+fn still(project: &mut Project, path: &Path) -> MediaId {
+    let streams = MediaStreams::only(MediaKind::Video);
+    let length = Time::try_from_secs_f64(10.0).unwrap();
+    let spec = MediaSourceSpec::new("face.png", streams, length).into_still_image();
+    let spec = spec.with_video_frame_size(FrameSize::new(640, 480).unwrap());
+    let spec = spec.with_path(path.to_str().unwrap());
+    project.add_source(spec).unwrap()
+}
+
+/// На другом компьютере нет ни картинки, ни шрифта: оба приезжают внутри файла.
+#[test]
+fn a_template_brings_its_picture_and_its_font() {
+    let mut author = Studio::new("template-author");
+    let plate = author.plate();
+    let family = plate.font_families().remove(0);
+    let mark = author.save("Lower: third?", plate).unwrap();
+    let file = author
+        .folder
+        .file("templates")
+        .join("Lower  third.fcuttemplate");
+    std::fs::remove_file(author.folder.file("face.png")).unwrap();
+
+    let mut reader = Studio::new("template-reader");
+    assert!(!reader.fonts.has_family(&family));
+    let news = reader.keeper.fulfil(ShelfOrder::Import(file));
+    assert!(
+        matches!(news, Some(ShelfNews::Imported { name: Ok(_), .. })),
+        "{news:?}"
+    );
+    let shelf = reader.shelf();
+    let [shelved] = shelf.as_slice() else {
+        panic!("на полке один шаблон: {shelf:?}")
+    };
+    assert_eq!(
+        (shelved.name.as_str(), shelved.trouble()),
+        ("Lower  third", None)
+    );
+    let template = shelved.content.as_ref().unwrap();
+    assert_eq!(template.mark, mark);
+    assert!(reader.fonts.has_family(&family));
+    let shift = 100;
+    let numbers = Renumbering {
+        shift,
+        ..Renumbering::default()
+    };
+    for project in [&template.project, &template.renumbered(numbers).unwrap()] {
+        let source = &project.media_sources()[0];
+        let content = std::fs::read(source.asset_path().unwrap()).unwrap();
+        assert_eq!(content, b"not really a picture");
+    }
+    // Шрифт остаётся и после перезапуска.
+    assert_eq!(
+        std::fs::read_dir(reader.folder.file("fonts"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+/// Новое издание ложится в тот же файл: номер прежний, издание другое.
+#[test]
+fn a_new_edition_replaces_the_file() {
+    let mut studio = Studio::new("template-edition");
+    let first = studio.save("Plate", studio.plate()).unwrap();
+    let path = studio.shelf()[0].path.clone();
+    let mut changed = studio.plate();
+    let subject = changed.parcel_subject().unwrap();
+    changed.rename_compound(subject, "Other").unwrap();
+    let draft = TemplateDraft {
+        name: "Ignored".into(),
+        parcel: changed,
+        instead_of: Some((path.clone(), first.key)),
+    };
+    let second = studio.order_save(draft).unwrap();
+    assert_eq!(second.key, first.key);
+    assert_ne!(second.edition, first.edition);
+    let shelf = studio.shelf();
+    assert_eq!(shelf.len(), 1);
+    assert_eq!(shelf[0].path, path);
+    assert_eq!(shelf[0].content.as_ref().unwrap().mark, second);
+}
+
+#[test]
+fn a_missing_picture_and_a_heavy_one_are_named() {
+    let mut studio = Studio::new("template-refusals");
+    let plate = studio.plate();
+    std::fs::write(studio.folder.file("face.png"), vec![1; 2 << 20]).unwrap();
+    let heavy = studio.save("Plate", plate.clone());
+    assert!(
+        matches!(heavy, Err(PackError::TooLarge { .. })),
+        "{heavy:?}"
+    );
+    std::fs::remove_file(studio.folder.file("face.png")).unwrap();
+    let missing = studio.save("Plate", plate).unwrap_err().to_string();
+    assert_eq!(missing, "“face.png” is missing");
+    // Неудача не оставляет ни файла, ни черновика.
+    let left = std::fs::read_dir(studio.folder.file("templates"));
+    assert_eq!(left.map_or(0, Iterator::count), 0);
+}
+
+/// Убранный шаблон не стёрт, а картинка, на которую ссылаются проекты, остаётся на месте.
+#[test]
+fn removing_a_template_keeps_what_projects_use() {
+    let mut studio = Studio::new("template-removed");
+    studio.save("Plate", studio.plate()).unwrap();
+    let shelved = studio.shelf().remove(0);
+    let template = shelved.content.unwrap();
+    let picture = template.project.media_sources()[0]
+        .asset_path()
+        .unwrap()
+        .to_owned();
+    assert!(
+        studio
+            .keeper
+            .fulfil(ShelfOrder::Remove(shelved.path))
+            .is_none()
+    );
+    assert!(studio.shelf().is_empty());
+    assert!(Path::new(&picture).exists());
+    let removed = studio.folder.file("templates").join(REMOVED_FOLDER);
+    assert_eq!(std::fs::read_dir(removed).unwrap().count(), 1);
+}
+
+#[test]
+fn a_renamed_template_is_the_same_template() {
+    let mut studio = Studio::new("template-renamed");
+    let mark = studio.save("Plate", studio.plate()).unwrap();
+    studio.save("Second", studio.plate()).unwrap();
+    let path = studio.shelf()[0].path.clone();
+    let name = "Second".to_owned();
+    assert!(
+        studio
+            .keeper
+            .fulfil(ShelfOrder::Rename { path, name })
+            .is_none()
+    );
+    let shelf = studio.shelf();
+    let names: Vec<_> = shelf.iter().map(|it| it.name.as_str()).collect();
+    // Занятое имя получает номер: чужой файл не затёрт.
+    assert_eq!(names, ["Second", "Second 2"]);
+    assert_eq!(shelf[1].content.as_ref().unwrap().mark, mark);
+}
+
+/// Испорченный и чужой файлы видны на полке вместе с причиной и не мешают остальным.
+#[test]
+fn a_broken_file_tells_why() {
+    let mut studio = Studio::new("template-broken");
+    studio.save("Good", studio.plate()).unwrap();
+    let folder = studio.folder.file("templates");
+    std::fs::write(folder.join("Bad.fcuttemplate"), b"plain text").unwrap();
+    std::fs::write(folder.join(".hidden.fcuttemplate"), b"draft").unwrap();
+    std::fs::write(folder.join("notes.txt"), b"text").unwrap();
+    let shelf = studio.shelf();
+    let troubles: Vec<_> = shelf.iter().map(ShelvedTemplate::trouble).collect();
+    let refusal = "It cannot be used: it is not a template.".to_owned();
+    assert_eq!(troubles, [Some(refusal), None]);
+    let news = studio
+        .keeper
+        .fulfil(ShelfOrder::Import(folder.join("notes.txt")));
+    assert!(matches!(
+        news,
+        Some(ShelfNews::Imported { name: Err(_), .. })
+    ));
+}
+
+#[test]
+fn awkward_names_become_ordinary_file_names() {
+    for (name, file) in [
+        ("Lower third", "Lower third"),
+        ("../../.bashrc", "bashrc"),
+        ("a/b\\c", "a b c"),
+        ("  ...  ", "Template"),
+        ("", "Template"),
+    ] {
+        assert_eq!(file_name(name), file);
+    }
+    assert!(file_name(&"я".repeat(500)).len() <= 180);
+}

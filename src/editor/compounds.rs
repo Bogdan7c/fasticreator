@@ -6,7 +6,8 @@ use crate::model::drawing::Drawing;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::mask::MaskVector;
 use crate::model::project::{
-    CompoundOpError, EditOutcome, EndLengths, LinkPolicy, LookEdit, Project, SequenceId,
+    CompoundOpError, Delivery, EditOutcome, EndLengths, LinkPolicy, LookEdit, Project, SequenceId,
+    TemplateMark,
 };
 use crate::model::time::Time;
 use property::Id;
@@ -69,6 +70,18 @@ pub enum CompoundEdit {
     Look {
         compound: CompoundId,
         edit: LookEdit,
+    },
+    /// Поставить графику из шаблона или обновить её до нового издания.
+    AcceptTemplate {
+        /// Шаблон как отдельный проект. Его номера уже не пересекаются с номерами документа.
+        parcel: Box<Project>,
+        mark: TemplateMark,
+        delivery: Delivery,
+    },
+    /// Запомнить, в какой шаблон графику сохранили.
+    MarkTemplate {
+        compound: CompoundId,
+        mark: TemplateMark,
     },
     /// Убрать из проекта составной клип, который нигде не стоит.
     Remove {
@@ -136,6 +149,24 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             .add_chart(&name, *spec, length)
             .map(|compound| DocumentChange::ChartAdded { compound })
             .map_err(CommandError::Clip),
+        CompoundEdit::AcceptTemplate {
+            parcel,
+            mark,
+            delivery,
+        } => document
+            .accept_parcel(&parcel, mark, delivery)
+            .map(|clips| match delivery {
+                Delivery::Place { .. } => DocumentChange::ClipsPasted { clips },
+                Delivery::Renew | Delivery::Swap { .. } => DocumentChange::TemplateUpdated,
+            })
+            .map_err(CommandError::Clip),
+        CompoundEdit::MarkTemplate { compound, mark } => {
+            if document.mark_template(compound, Some(mark)) {
+                Ok(DocumentChange::TemplateMarked)
+            } else {
+                Ok(DocumentChange::Unchanged)
+            }
+        }
         CompoundEdit::EditChart { compound, spec } => {
             let known = document.compound(compound).and_then(|entry| entry.chart());
             let is_typing = known.is_some_and(|chart| chart.spec.is_retyped_as(&spec));

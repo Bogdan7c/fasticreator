@@ -50,11 +50,14 @@ impl FontShelf {
         }
     }
 
+    /// `None` — хранить негде.
+    pub const fn in_folder(folder: Option<PathBuf>) -> Self {
+        Self { folder }
+    }
+
     #[cfg(test)]
     pub fn at(folder: PathBuf) -> Self {
-        Self {
-            folder: Some(folder),
-        }
+        Self::in_folder(Some(folder))
     }
 
     /// Где лежат добавленные шрифты.
@@ -72,6 +75,16 @@ impl FontShelf {
     /// Добавляет шрифт из файла в `fonts` и оставляет себе копию. Отдаёт имена семейств.
     pub fn add(&self, file: &Path, fonts: &Fonts) -> Result<AddedFont, ShelfError> {
         let bytes = std::fs::read(file).map_err(ShelfError::Unreadable)?;
+        self.take(file, bytes, fonts)
+    }
+
+    /// То же, когда содержимое уже прочитано; `file` нужен ради имени копии.
+    pub fn take(
+        &self,
+        file: &Path,
+        bytes: Vec<u8>,
+        fonts: &Fonts,
+    ) -> Result<AddedFont, ShelfError> {
         let families = fonts.import(bytes.clone()).map_err(ShelfError::WrongFile)?;
         let kept = self
             .folder

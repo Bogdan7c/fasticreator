@@ -18,6 +18,7 @@ use property::Id;
 // Импортируем типы документа, которые нужны применению команд.
 use crate::model::ear::HeardSounds;
 use crate::model::ids::ClipId;
+use crate::model::project::Delivery;
 use crate::model::project::{
     ClipOpError, ClipPace, CompoundOpError, EditOutcome, FrameEdit, FrameFormat, InsertedClip,
     InsertedMedia, MaskEdit, Material, Project, SequenceId, TableOutcome, TitleBehind,
@@ -614,9 +615,16 @@ fn apply_one(
     let checkpoint = document.id_checkpoint();
     // Списки видов и форматов правят в самом документе, а остальное — так, как это видит человек.
     let result = match command {
-        EditorCommand::Compound(super::CompoundEdit::Look { .. }) | EditorCommand::Frames(_) => {
-            run_command(document, command)
-        }
+        // Новое издание шаблона приносит свои виды сразу все.
+        EditorCommand::Compound(
+            super::CompoundEdit::Look { .. }
+            | super::CompoundEdit::MarkTemplate { .. }
+            | super::CompoundEdit::AcceptTemplate {
+                delivery: Delivery::Renew | Delivery::Swap { .. },
+                ..
+            },
+        )
+        | EditorCommand::Frames(_) => run_command(document, command),
         // Таблица одна на все виды и форматы, поэтому диаграммы обновляются в основе.
         EditorCommand::EditTable(_)
         | EditorCommand::Compound(

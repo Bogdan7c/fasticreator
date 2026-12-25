@@ -5,7 +5,9 @@ use crate::model::{ids::ClipId, motion::MotionKind, text::TextEdit};
 impl Project {
     /// Шрифты всех титров, в том числе внутри составных клипов, без повторов.
     pub fn font_families(&self) -> Vec<String> {
-        let titles = self.clips_everywhere().filter_map(Clip::text_presentation);
+        // Другой вид графики бывает набран другим шрифтом.
+        let clips = self.clips_everywhere().chain(self.look_clips());
+        let titles = clips.filter_map(Clip::text_presentation);
         let mut names: Vec<String> = titles
             .flat_map(|title| {
                 let common = &title.style().format.font.family;
