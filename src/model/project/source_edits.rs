@@ -5,7 +5,7 @@
 
 use super::{
     Clip, ClipOpError, ClipSpec, GapPolicy, InsertedMedia, LinkPolicy, MediaPlace, NewTrackPlace,
-    Project, Speed, Track, TrackKind,
+    Project, Seating, Speed, Track, TrackKind,
 };
 use crate::model::clip_style::ClipStyle;
 use crate::model::ids::{ClipId, CompoundId, MediaId, TrackId};
@@ -85,7 +85,7 @@ impl Project {
                 ..whole.clone()
             })
         };
-        let home = match Self::track_kind_for_media(kind) {
+        let home = match Seating::of_stream(kind).home() {
             TrackKind::Audio => self.audio_home(),
             TrackKind::Video | TrackKind::Text => self.main_track(),
         };
@@ -121,7 +121,7 @@ impl Project {
     /// Ставит клип поверх всего, что есть в его время: картинка не прячется под чужой.
     /// Звук ищет свободную звуковую дорожку.
     pub fn connect_clip(&mut self, spec: ClipSpec) -> Result<InsertedMedia, ClipOpError> {
-        let kind = self.track_kind_for_spec(&spec)?;
+        let kind = self.seating_of_spec(&spec)?.home();
         let place = self.free_place(kind, spec.timeline);
         self.insert_media(spec, place)
     }

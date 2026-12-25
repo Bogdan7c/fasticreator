@@ -29,7 +29,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::media::MediaKind;
 use crate::model::project::{
     Clip, ClipOpError, ClipSpec, LinkPolicy, Material, MediaPlace, NewTrackPlace, Placement,
-    Project, SourceEdit, Speed,
+    Project, Seating, SourceEdit, Speed,
 };
 use crate::timeline::snap;
 use crate::ui::timeline::gesture::EditModes;
@@ -56,6 +56,7 @@ struct Dragged {
     material: Material,
     /// Картинка главнее звука: по ней выбирается дорожка.
     kind: MediaKind,
+    seating: Seating,
     duration: Time,
 }
 
@@ -75,6 +76,7 @@ impl Dragged {
         Some(Self {
             material,
             kind,
+            seating: document.seating_of_material(material, kind),
             duration,
         })
     }
@@ -271,9 +273,7 @@ fn resolve_target(
         return target;
     }
     let at = snapped_start(ctx, pointed, source.duration);
-    let new_track = ctx
-        .document
-        .place_for_new_track(Project::track_kind_for_media(source.kind));
+    let new_track = ctx.document.place_for_new_track(source.seating.home());
     // Дорожка под курсором: строки дорожек знают свои границы.
     let Some(index) = ctx.rows.index_at(pointer.y) else {
         // Дорожки под курсором нет: клип встанет на новую дорожку.
@@ -297,7 +297,7 @@ fn resolve_target(
     // Проверяем место тем же правилом, что и команда вставки.
     match ctx
         .document
-        .plan_insert(track.id(), Some(source.kind), target.start(), duration)
+        .plan_insert(track.id(), source.seating, target.start(), duration)
     {
         // Место свободно: клип встанет на эту дорожку.
         Placement::Free => DropTarget::Existing {
@@ -346,9 +346,7 @@ fn magnet_target(
     let Some(main) = ctx.document.main_track() else {
         return Some(DropTarget::NewTrack {
             at: Time::ZERO,
-            place: ctx
-                .document
-                .place_for_new_track(Project::track_kind_for_media(source.kind)),
+            place: ctx.document.place_for_new_track(source.seating.home()),
         });
     };
     let track = ctx.document.tracks().get(ctx.rows.index_at(pointer.y)?)?;
@@ -545,7 +543,7 @@ fn preview_label(
         DropTarget::Insert { .. } => format!("{time} · insert"),
         DropTarget::NewTrack { .. } => {
             // Вид новой дорожки определяет материал клипа, а не строка под курсором.
-            let kind = Project::track_kind_for_media(source.kind).label();
+            let kind = source.seating.home().label();
             // Подпись называет время и вид новой дорожки.
             format!("{time} · new {kind} track")
         }
@@ -660,7 +658,7 @@ mod tests {
             project
                 .plan_insert(
                     project.tracks()[0].id(),
-                    Some(media.kind),
+                    Seating::of_stream(media.kind),
                     timeline.start(),
                     duration
                 )
@@ -682,7 +680,7 @@ mod tests {
         // Проверяем место на видеодорожке.
         let placement = project.plan_insert(
             project.tracks()[0].id(),
-            Some(media.kind()),
+            Seating::of_stream(media.kind()),
             Time::ZERO,
             media.duration(),
         );
@@ -716,7 +714,12 @@ mod tests {
         // Источник читается из документа.
         let media = &Dragged::find(&project, Material::Media(source)).expect("источник на месте");
         // Место второго клипа внутри первого занято.
-        let placement = project.plan_insert(track, Some(media.kind), seconds(2.0), seconds(3.0));
+        let placement = project.plan_insert(
+            track,
+            Seating::of_stream(media.kind),
+            seconds(2.0),
+            seconds(3.0),
+        );
         // Причина отказа называет мешающий клип.
         assert!(matches!(placement, Placement::Blocked { .. }));
     }

@@ -23,8 +23,8 @@ use crate::model::time::{Time, TimeRange};
 // Импортируем типы владельца документа из родительского модуля.
 use super::ends::start_shift;
 use super::{
-    Clip, ClipContent, ClipEdge, ClipFades, ClipMotion, ClipOpError, ClipSpec, EditOutcome,
-    Placement, Project, SpeedCurve, Track, TrackKind, TrackState,
+    Clip, ClipEdge, ClipFades, ClipMotion, ClipOpError, ClipSpec, EditOutcome, Placement, Project,
+    SpeedCurve, Track, TrackKind, TrackState,
 };
 
 // Реализация правок клипа: их зовёт только владелец документа.
@@ -250,15 +250,8 @@ impl Project {
         if source.locked() {
             return Err(ClipOpError::TrackLocked);
         }
-        // Вид новой дорожки задаёт материал клипа: текст живёт на текстовой дорожке.
-        let kind = match self.media_kind_of(source.clip(clip).ok_or(ClipOpError::ClipNotFound)?) {
-            // Видео и звук требуют дорожку своего вида.
-            Ok(Some(kind)) => super::placement::track_kind_for(kind),
-            // Текстовый клип требует текстовую дорожку.
-            Ok(None) => TrackKind::Text,
-            // Клип ссылается на исчезнувший источник.
-            Err(error) => return Err(error),
-        };
+        let moved = source.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+        let kind = self.seating_of(moved)?.home();
         // Якорная дорожка обязана существовать: над ней встанет новая.
         let position = self.new_track_index(place)?;
         // Имя новой дорожки придумывает модель: это содержимое документа.
@@ -318,8 +311,7 @@ impl Project {
         }
         // Проверяем содержимое: ссылку на источник и доступный диапазон материала.
         self.validate_clip_content(&clip)?;
-        // Узнаём вид материала клипа: он обязан подойти виду дорожки.
-        let media_kind = self.media_kind_of(&clip)?;
+        let seating = self.seating_of(&clip)?;
         // Находим дорожку, иначе сообщаем точную причину отказа.
         let Some(track) = self.track_mut(track_id) else {
             return Err(ClipOpError::TrackNotFound);
@@ -328,8 +320,7 @@ impl Project {
         if track.locked {
             return Err(ClipOpError::TrackLocked);
         }
-        // Дорожка обязана принимать материал такого вида.
-        if !track_accepts_media_kind(track.kind(), media_kind) {
+        if !seating.accepts(track.kind()) {
             return Err(ClipOpError::TrackKindMismatch);
         }
         // Запоминаем идентификатор до передачи клипа дорожке.
@@ -352,15 +343,14 @@ impl Project {
         // Описание клипа: содержимое задаёт вид материала.
         spec: &ClipSpec,
     ) -> Result<Placement, ClipOpError> {
-        // Вид материала решает, примет ли клип эта дорожка.
-        let media = self.media_kind_for_spec(spec)?;
+        let seating = self.seating_of_spec(spec)?;
         // Место проверяется тем же правилом, что и перемещение клипа.
         if spec.is_adjustment() && self.is_main_track(track) {
             return Ok(Placement::Refused(ClipOpError::LayerOnMainTrack));
         }
         Ok(self.plan_insert(
             track,
-            media,
+            seating,
             spec.timeline.start(),
             spec.timeline.duration(),
         ))
@@ -391,35 +381,6 @@ impl Project {
         }
         // Дальше вставка идёт обычным путём владельца документа.
         self.add_clip(track, spec)
-    }
-
-    // Узнаём вид материала по описанию клипа.
-    pub(super) fn media_kind_for_spec(
-        &self,
-        spec: &ClipSpec,
-    ) -> Result<Option<MediaKind>, ClipOpError> {
-        // Разбираем содержимое описания: у текста источника нет.
-        match &spec.content {
-            // Медиаклип ссылается на источник: вид задаёт выбранный поток.
-            ClipContent::Media(media) => {
-                // Источник обязан существовать: иначе клип ссылался бы в пустоту.
-                let source = self
-                    .media_source(*media)
-                    .ok_or(ClipOpError::MediaSourceNotFound)?;
-                // Выбранный поток обязан быть у источника: у звукового файла нет кадров,
-                // и клип не может взять у него видео.
-                if !source.streams().has(spec.stream()) {
-                    return Err(ClipOpError::StreamNotInSource);
-                }
-                // Отдаём вид материала клипа: им проверяется дорожка.
-                Ok(Some(spec.stream()))
-            }
-            // Текстовый клип материала не имеет.
-            ClipContent::Adjustment | ClipContent::Compound(_) => Ok(Some(spec.stream())),
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Group { .. } => {
-                Ok(None)
-            }
-        }
     }
 
     // Удаляем клип по идентификатору и возвращаем его вызывающему коду.
@@ -548,10 +509,8 @@ impl Project {
         let clip = self.tracks[from_index]
             .clip(clip_id)
             .ok_or(ClipOpError::ClipNotFound)?;
-        // Читаем вид материала до изменений: проверка отказа не должна ничего трогать.
-        let media_kind = self.media_kind_of(clip)?;
         // Несовместимый вид дорожки отклоняем до любых правок.
-        if !track_accepts_media_kind(self.tracks[to_index].kind(), media_kind) {
+        if !self.seating_of(clip)?.accepts(self.tracks[to_index].kind()) {
             return Err(ClipOpError::TrackKindMismatch);
         }
         // Переезд в ту же точку той же дорожки ничего не меняет.
@@ -1025,32 +984,6 @@ impl Project {
             .position(|track| track.clip(clip_id).is_some())
     }
 
-    // Определяем вид материала клипа: у текста материала нет.
-    // Проверка открыта подмодулю сборки документа: файл проекта проходит те же правила.
-    pub(super) fn media_kind_of(&self, clip: &Clip) -> Result<Option<MediaKind>, ClipOpError> {
-        // Текстовый клип не ссылается на источник.
-        // Слой живёт на дорожке того, что он меняет.
-        if clip.is_adjustment() || clip.compound().is_some() {
-            return Ok(Some(clip.stream()));
-        }
-        let Some(source_id) = clip.media_source() else {
-            return Ok(None);
-        };
-        // Медиаклип обязан ссылаться на существующий источник.
-        let source = self
-            .media_source(source_id)
-            .ok_or(ClipOpError::MediaSourceNotFound)?;
-        // Вид материала клипа — выбранный поток, а не основной вид источника:
-        // у файла с кадрами и звуком клип может брать либо одно, либо другое.
-        let stream = clip.stream();
-        // Поток обязан существовать в источнике: иначе клип ссылался бы в пустоту.
-        if !source.streams().has(stream) {
-            return Err(ClipOpError::StreamNotInSource);
-        }
-        // Поток определяет, на какую дорожку клип имеет право встать.
-        Ok(Some(stream))
-    }
-
     // Проверяем содержимое клипа до вставки в документ.
     // Тот же свод правил применяется к клипам, прочитанным из файла проекта.
     pub(super) fn validate_clip_content(&self, clip: &Clip) -> Result<(), ClipOpError> {
@@ -1163,23 +1096,6 @@ pub(super) fn trimmed_geometry(
         }
     }
     Ok((timeline, source_start))
-}
-
-// Проверяем, принимает ли дорожка материал этого вида.
-// Текст живёт только на текстовых дорожках, видео и звук — на своих.
-// Правило общее для команд монтажа и сборки документа из файла.
-pub(super) fn track_accepts_media_kind(track: TrackKind, media: Option<MediaKind>) -> bool {
-    // Сопоставляем вид дорожки виду материала.
-    match (track, media) {
-        // Видеодорожка принимает видеоматериал.
-        (TrackKind::Video, Some(MediaKind::Video)) => true,
-        // Аудиодорожка принимает звуковой материал.
-        (TrackKind::Audio, Some(MediaKind::Audio)) => true,
-        // Текстовая дорожка принимает клипы без источника.
-        (TrackKind::Text, None) => true,
-        // Остальные сочетания не описывают монтаж.
-        _ => false,
-    }
 }
 
 /// Записывает значение и отвечает, стало ли оно другим.

@@ -56,10 +56,15 @@ impl Project {
         let presence = Presence::NORMAL
             .with_solo(self.any_on_solo(&chosen))
             .with_ducking(ducking);
-        let seat = self.picture_seat_for(&chosen);
+        let holds_graphic = self.are_drawn(members());
+        let kind = if holds_graphic {
+            TrackKind::Text
+        } else {
+            TrackKind::Video
+        };
+        let seat = self.picture_seat_for(&chosen, kind);
         let transitions = self.transitions.clone();
 
-        let holds_graphic = self.are_drawn(members());
         self.release_children_of(&chosen);
         let mut montage = self.lift_out(&chosen, span.start());
         if ducking.is_on() {
@@ -87,7 +92,7 @@ impl Project {
         };
         let mut folded = Vec::new();
         if streams.video {
-            let track = self.picture_seat(seat.beside, span)?;
+            let track = self.picture_seat(seat.beside, kind, span)?;
             folded.push(self.add_clip(track, spec(MediaKind::Video))?);
         }
         if streams.audio {
@@ -185,18 +190,18 @@ impl Project {
         montage.tracks.insert(below_pictures, main);
     }
 
-    /// Дорожка для картинки: своя, если на ней свободно, иначе прямо над ней. Одни титры
-    /// видеодорожки не имеют и встают поверх всего.
+    /// Дорожка для картинки: своя, если на ней свободно, иначе прямо над ней.
     fn picture_seat(
         &mut self,
         own: Option<TrackId>,
+        kind: TrackKind,
         span: TimeRange,
     ) -> Result<TrackId, ClipOpError> {
-        let newcomers = Newcomers::one_clip(TrackKind::Video, span);
+        let newcomers = Newcomers::one_clip(kind, span);
         let Some(own) = own else {
-            return match self.free_place(TrackKind::Video, span) {
+            return match self.free_place(kind, span) {
                 MediaPlace::Track(track) => Ok(track),
-                MediaPlace::NewTrack(place) => self.add_track_at(TrackKind::Video, place),
+                MediaPlace::NewTrack(place) => self.add_track_at(kind, place),
             };
         };
         match self.track(own) {

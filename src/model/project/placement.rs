@@ -24,11 +24,11 @@ use super::ClipEdge;
 // Импортируем причину отказа команды: план отвечает ею же, чтобы не заводить второй словарь.
 use super::ClipOpError;
 // Импортируем проверку геометрии края: план обрезки обязан считать её тем же кодом.
-use super::editing::{track_accepts_media_kind, trimmed_geometry};
+use super::editing::trimmed_geometry;
+use super::seating::Seating;
 // Импортируем устойчивые идентификаторы: адресация идёт значениями, а не позициями.
 use crate::model::ids::{ClipId, TrackId};
 // Импортируем вид материала: вставка проверяет, примет ли дорожка такой клип.
-use crate::model::media::MediaKind;
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
@@ -258,15 +258,13 @@ impl Project {
         if moved.is_adjustment() && self.is_main_track(to_track) {
             return Placement::Refused(ClipOpError::LayerOnMainTrack);
         }
-        // Вид материала клипа: у текста источника нет, у медиаклипа он обязан существовать.
-        let media_kind = match self.media_kind_of(moved) {
-            // Вид источника решает, на какую дорожку клип имеет право встать.
-            Ok(kind) => kind,
+        let seating = match self.seating_of(moved) {
+            Ok(seating) => seating,
             // Клип ссылается на исчезнувший источник.
             Err(error) => return Placement::Refused(error),
         };
         // Несовместимый вид дорожки отклоняем до проверки места.
-        if !track_accepts_media_kind(destination.kind(), media_kind) {
+        if !seating.accepts(destination.kind()) {
             // Причина отказа та же, что у команды перемещения.
             return Placement::Refused(ClipOpError::TrackKindMismatch);
         }
@@ -361,8 +359,7 @@ impl Project {
         &self,
         // Дорожка, на которую хотят поставить новый клип.
         track: TrackId,
-        // Вид материала нового клипа: `None` — у клипа нет источника (текст).
-        media: Option<MediaKind>,
+        seating: Seating,
         // Начало нового клипа на таймлайне.
         at: Time,
         // Длительность нового клипа на таймлайне.
@@ -389,7 +386,7 @@ impl Project {
             return Placement::Refused(ClipOpError::SourceRangeExceedsMedia);
         }
         // Несовместимый вид дорожки отклоняем до проверки места.
-        if !track_accepts_media_kind(destination.kind(), media) {
+        if !seating.accepts(destination.kind()) {
             // Причина отказа та же, что у команды вставки.
             return Placement::Refused(ClipOpError::TrackKindMismatch);
         }
@@ -600,12 +597,8 @@ impl Project {
                     // Клип исчез из документа: сообщаем честную причину.
                     return ShiftPlan::Refused(ClipOpError::ClipNotFound);
                 };
-                // Переводим вид материала в вид дорожки: текст живёт на текстовой дорожке.
-                let kind = match self.media_kind_of(clip) {
-                    // Видео и звук требуют дорожку своего вида.
-                    Ok(Some(kind)) => track_kind_for(kind),
-                    // Текстовый клип требует текстовую дорожку.
-                    Ok(None) => TrackKind::Text,
+                let kind = match self.seating_of(clip) {
+                    Ok(seating) => seating.home(),
                     // Клип ссылается на исчезнувший источник.
                     Err(error) => return ShiftPlan::Refused(error),
                 };
@@ -688,15 +681,6 @@ fn shifted_index(index: usize, delta: i64) -> Option<usize> {
     let shifted = i64::try_from(index).ok()?.checked_add(delta)?;
     // Отрицательный номер дорожки не существует.
     usize::try_from(shifted).ok()
-}
-
-// Переводим вид материала в вид дорожки, которая его принимает.
-pub(super) fn track_kind_for(kind: MediaKind) -> TrackKind {
-    // Видеоматериал живёт на видеодорожке, звук — на звуковой.
-    match kind {
-        MediaKind::Video => TrackKind::Video,
-        MediaKind::Audio => TrackKind::Audio,
-    }
 }
 
 // Считаем будущее положение клипа при перемещении: длительность сохраняется.

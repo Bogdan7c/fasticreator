@@ -26,6 +26,7 @@ use crate::media::mock::MockOutcome;
 use crate::media::{MediaService, MockMediaProvider, MockScenario};
 // Импортируем виды материала и политику удаления источника.
 use crate::model::media::{MediaKind, MediaRemovalPolicy};
+use crate::model::project::Seating;
 // Импортируем типы документа: документы тестов собираются настоящими командами.
 use crate::model::project::{ClipSpec, Speed, TrackKind};
 use crate::model::settings::{FrameSize, ProjectSettings};
@@ -768,12 +769,12 @@ fn notices_label_all() -> &'static str {
 fn track_kind_follows_the_material() {
     // Видеоматериал живёт на видеодорожке.
     assert_eq!(
-        Project::track_kind_for_media(MediaKind::Video),
+        Seating::of_stream(MediaKind::Video).home(),
         TrackKind::Video
     );
     // Звук живёт на звуковой дорожке.
     assert_eq!(
-        Project::track_kind_for_media(MediaKind::Audio),
+        Seating::of_stream(MediaKind::Audio).home(),
         TrackKind::Audio
     );
 }
@@ -783,7 +784,7 @@ impl MediaKind {
     // Вид дорожки, принимающей этот материал: правило одно для документа и панели.
     fn track_kind(self) -> TrackKind {
         // Перевод живёт в модели: панель не заводит второй таблицы.
-        Project::track_kind_for_media(self)
+        Seating::of_stream(self).home()
     }
 }
 

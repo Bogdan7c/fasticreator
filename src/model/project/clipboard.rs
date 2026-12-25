@@ -9,7 +9,7 @@ use crate::model::creative::Transition;
 use crate::model::ids::{ClipId, LinkGroupId, TrackId};
 use crate::model::time::{Time, TimeRange};
 
-use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, MediaPlace, Project, TrackKind};
+use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, MediaPlace, Project};
 use crate::model::effects::EffectTarget;
 
 /// Независимый фрагмент таймлайна, доступный только через API `Project`.
@@ -353,9 +353,7 @@ impl Project {
 
     /// Дорожка для копии: прежняя, а если её удалили или место занято — свободная или новая.
     fn track_for_paste(&mut self, home: TrackId, copy: &Clip) -> Result<TrackId, ClipOpError> {
-        let kind = self
-            .media_kind_of(copy)?
-            .map_or(TrackKind::Text, Self::track_kind_for_media);
+        let kind = self.seating_of(copy)?.home();
         if let Some(track) = self.track(home) {
             if track.locked() {
                 return Err(ClipOpError::TrackLocked);
@@ -380,6 +378,7 @@ impl Project {
 mod tests {
     use super::*;
     use crate::model::media::MediaKind;
+    use crate::model::project::TrackKind;
     use crate::model::project::{ClipSpec, Speed};
     use crate::model::settings::ProjectSettings;
 

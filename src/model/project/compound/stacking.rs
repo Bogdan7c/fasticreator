@@ -19,7 +19,7 @@ pub enum FoldedPicture {
 /// Слой, рядом с которым встанет картинка составного клипа.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PictureSeat {
-    /// `None` — среди выбранных нет ничего, что лежит на видеодорожке.
+    /// `None` — среди выбранных нет ничего, что лежит на дорожке нужного вида.
     pub(super) beside: Option<TrackId>,
     pub(super) picture: FoldedPicture,
 }
@@ -28,13 +28,14 @@ pub(super) struct PictureSeat {
 type Layer<'a> = (usize, &'a Clip);
 
 impl Project {
-    pub(super) fn picture_seat_for(&self, chosen: &[ClipId]) -> PictureSeat {
+    /// `kind` — дорожки, на которых живёт такой составной клип.
+    pub(super) fn picture_seat_for(&self, chosen: &[ClipId], kind: TrackKind) -> PictureSeat {
         let is_chosen = |clip: &Clip| chosen.contains(&clip.id);
         let rows = || self.tracks.iter().enumerate();
         // Скрытое тоже переезжает внутрь, поэтому место считается по всем выбранным, а порядок —
         // только по тому, что видно.
-        let videos: Vec<usize> = rows()
-            .filter(|(_, track)| track.kind == TrackKind::Video)
+        let seats: Vec<usize> = rows()
+            .filter(|(_, track)| track.kind == kind)
             .map(|(row, _)| row)
             .collect();
         let taken: Vec<usize> = rows()
@@ -48,10 +49,10 @@ impl Project {
             .filter(|(_, clip)| clip.enabled)
             .partition(|(_, clip)| is_chosen(clip));
 
-        let lowest = videos.iter().rev().copied().find(|row| taken.contains(row));
+        let lowest = seats.iter().rev().copied().find(|row| taken.contains(row));
         let top = taken.first().copied().unwrap_or_default();
         // Снизу вверх: чем ниже встанет составной клип, тем привычнее он лежит.
-        let mut candidates = videos
+        let mut candidates = seats
             .iter()
             .rev()
             .copied()

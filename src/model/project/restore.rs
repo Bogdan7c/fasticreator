@@ -51,7 +51,6 @@ use super::{
     TrackKind,
 };
 // Импортируем правило совместимости дорожки и материала: им пользуется и команда вставки клипа.
-use super::editing::track_accepts_media_kind;
 
 // Описание медиаисточника в прочитанном файле.
 #[derive(Debug, Clone, PartialEq)]
@@ -500,12 +499,11 @@ impl Project {
                 // Проверяем содержимое теми же правилами, что и команда вставки клипа.
                 self.validate_clip_content(&built)
                     .map_err(RestoreError::ClipRejected)?;
-                // Узнаём вид материала клипа: у текста материала нет.
-                let media_kind = self
-                    .media_kind_of(&built)
+                let seating = self
+                    .seating_of(&built)
                     .map_err(RestoreError::ClipRejected)?;
-                // Дорожка обязана принимать материал такого вида.
-                if !track_accepts_media_kind(track_kind, media_kind) {
+                // Дорожка обязана принимать такой клип.
+                if !seating.accepts(track_kind) {
                     // Отказ тот же, что и у команды: причина для пользователя одна.
                     return Err(RestoreError::ClipRejected(ClipOpError::TrackKindMismatch));
                 }

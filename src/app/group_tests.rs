@@ -2,19 +2,23 @@
 //! на таймлайне.
 use super::editing_tests::Window;
 use super::mask_tests::drag;
+use super::matte_tests::color_at;
+use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::shape_area;
 use crate::library::LibraryTab;
 use crate::model::{
     ids::ClipId,
     mask::MaskVector,
-    project::{Clip, SequenceId, TrackKind},
-    shape::{ShapeKind, ShapeKnob},
+    project::{Clip, Material, SequenceId, Track, TrackKind},
+    shape::{ShapeEdit, ShapeKind, ShapeKnob},
     text::TextEdit,
     time::Time,
 };
+use crate::project_file::{decode, encode};
 use crate::ui::timeline::rows_shown;
 use egui::{Key, Modifiers, Rect, Vec2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use property::KnobValue;
 
 /// Плашка, а на дорожке над ней титр. Окно большое: тогда видны все разделы.
 fn lower_third() -> (Window, ClipId, ClipId) {
@@ -194,6 +198,72 @@ fn a_graphic_is_made_by_one_button_and_takes_new_shapes() {
     assert_eq!(inside.len(), 3);
     let star = clip(&window, selected(&window)[0]);
     assert_eq!(star.shape().unwrap().kind(), ShapeKind::Star);
+}
+
+/// Графика встаёт туда, где лежали её детали: над плашкой, а не под неё. Съёмка потом кладётся внутрь, и
+/// проект с такой графикой открывается из файла.
+#[test]
+fn folding_shapes_does_not_change_the_picture() {
+    let (mut window, plate, title) = lower_third();
+    window.app().create_shape(ShapeKind::Ellipse);
+    window.settle();
+    let circle = selected(&window)[0];
+    let white = KnobValue::Color([1.0; 4]);
+    window
+        .app()
+        .apply_actions(vec![EditorAction::Command(EditorCommand::EditClipShape {
+            clip: circle,
+            edit: ShapeEdit::Values([(ShapeKnob::FillColor.id(), white)].into()),
+        })]);
+    let middle = MaskVector::new(0.0, 0.0);
+    let before = color_at(&mut window, middle);
+    assert!(before.iter().all(|part| *part > 250), "{before:?}");
+
+    select(&mut window, &[title, circle]);
+    window.click("Make graphic");
+    let graphic = selected(&window)[0];
+    assert_eq!(color_at(&mut window, middle), before);
+    let kinds: Vec<_> = window
+        .app()
+        .document()
+        .tracks()
+        .iter()
+        .map(Track::kind)
+        .collect();
+    let row = |window: &Window, id: ClipId| {
+        let tracks = window.harness.state().document().tracks();
+        tracks
+            .iter()
+            .position(|track| track.clip(id).is_some())
+            .unwrap()
+    };
+    assert_eq!(kinds[row(&window, graphic)], TrackKind::Text);
+    assert!(row(&window, graphic) < row(&window, plate));
+
+    // Внутрь графики кладут съёмку: она перестаёт быть графикой, но с места не сходит.
+    let document = window.app().document();
+    let footage = document
+        .media_sources()
+        .iter()
+        .find(|source| source.streams().video);
+    let footage = footage.unwrap().id();
+    let compound = document.clip(graphic).unwrap().compound().unwrap();
+    window.app().open_compound_clip(graphic);
+    window.settle();
+    let document = window.app().document();
+    let spec = document.whole_clip(Material::Media(footage), Time::ZERO);
+    let spec = spec.unwrap();
+    let place = EditorCommand::ConnectClip { spec };
+    window
+        .app()
+        .apply_actions(vec![EditorAction::Command(place)]);
+    window.app().close_compound();
+    window.settle();
+    let project = window.app().document().clone();
+    assert!(!project.is_graphic(compound));
+    assert!(project.tracks()[row(&window, graphic)].kind() == TrackKind::Text);
+    let again = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(again.tracks(), project.tracks());
 }
 
 /// Родителя выбирают из списка, и там нет тех, кто сам принадлежит этому клипу.

@@ -23,10 +23,9 @@ use crate::model::error::ModelError;
 use crate::model::ids::{ClipId, MediaId, TrackId};
 // Импортируем вид содержимого, описание источника, политику удаления и план удаления.
 use crate::model::media::{
-    MediaKind, MediaOpError, MediaRemovalPlan, MediaRemovalPolicy, MediaSource, MediaSourceSpec,
+    MediaOpError, MediaRemovalPlan, MediaRemovalPolicy, MediaSource, MediaSourceSpec,
 };
 // Импортируем вид дорожки: он решает, какой вид дорожки нужен новому клипу.
-use super::placement::track_kind_for;
 // Импортируем типы владельца документа из родительского модуля.
 use super::{ClipOpError, ClipSpec, EditOutcome, NewTrackPlace, Project, Track, TrackKind};
 
@@ -177,7 +176,7 @@ impl Project {
         place: NewTrackPlace,
     ) -> Result<(TrackId, ClipId), ClipOpError> {
         // Вид материала задаёт вид дорожки: видео, звук и текст живут на разных дорожках.
-        let kind = self.track_kind_for_spec(&spec)?;
+        let kind = self.seating_of_spec(&spec)?.home();
         let track_id = self.add_track_at(kind, place)?;
         // Ставим клип на новую дорожку теми же проверками, что и любая вставка.
         match self.add_clip(track_id, spec) {
@@ -204,24 +203,5 @@ impl Project {
         let track = self.ids.track();
         self.tracks.insert(position, Track::new(track, kind, &name));
         Ok(track)
-    }
-
-    // Узнаём вид дорожки, которая примет клип по описанию.
-    //
-    // Текстовое содержимое живёт на текстовой дорожке, материал — на дорожке своего вида.
-    pub(super) fn track_kind_for_spec(&self, spec: &ClipSpec) -> Result<TrackKind, ClipOpError> {
-        // Вид материала описания: у медиа это выбранный поток, у текста материала нет.
-        match self.media_kind_for_spec(spec)? {
-            // Медиаклип встаёт на дорожку своего потока тем же правилом, что и переезд.
-            Some(kind) => Ok(track_kind_for(kind)),
-            // Текст живёт только на текстовой дорожке.
-            None => Ok(TrackKind::Text),
-        }
-    }
-
-    // Отдаём вид дорожки для вида материала: одним правилом пользуются все команды.
-    pub fn track_kind_for_media(kind: MediaKind) -> TrackKind {
-        // Перевод один и тот же: он живёт в модуле размещения, а не в каждом вызывающем коде.
-        track_kind_for(kind)
     }
 }

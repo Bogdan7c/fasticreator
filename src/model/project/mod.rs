@@ -97,6 +97,7 @@ mod lay;
 mod paints;
 mod path_edit;
 mod picture_spot;
+mod seating;
 mod shapes;
 mod shared_effects;
 mod sights;
@@ -146,6 +147,7 @@ pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, Shif
 pub use presence::ClipFades;
 pub use recording::{HandCare, KnobTake};
 pub use retime::ClipPace;
+pub use seating::Seating;
 pub use shared_effects::ShareTarget;
 pub use sights::{ClipSights, HeldEnds, WatchedSurface};
 pub use source_edits::{Material, SourceEdit};

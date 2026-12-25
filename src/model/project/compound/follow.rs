@@ -11,7 +11,7 @@ use crate::model::ids::{ClipId, TrackId};
 use crate::model::media::MediaKind;
 use crate::model::project::motion::MATERIAL_ROUNDING;
 use crate::model::project::{
-    Clip, ClipMotion, ClipOpError, EditOutcome, GapPolicy, LinkPolicy, MediaPlace, TrackKind,
+    Clip, ClipMotion, ClipOpError, EditOutcome, GapPolicy, LinkPolicy, MediaPlace,
 };
 use crate::model::time::{Time, TimeRange};
 
@@ -203,10 +203,12 @@ impl Project {
         let new = half.id;
         let track = match stream {
             MediaKind::Audio => Ok(self.sound_seat(half.timeline(), Presence::NORMAL)),
-            MediaKind::Video => match self.free_place(TrackKind::Video, half.timeline()) {
-                MediaPlace::Track(track) => Ok(track),
-                MediaPlace::NewTrack(place) => self.add_track_at(TrackKind::Video, place),
-            },
+            MediaKind::Video => self.seating_of(&half).and_then(|seating| {
+                match self.free_place(seating.home(), half.timeline()) {
+                    MediaPlace::Track(track) => Ok(track),
+                    MediaPlace::NewTrack(place) => self.add_track_at(seating.home(), place),
+                }
+            }),
         };
         let placed = track.and_then(|track| self.insert_prepared_clip(track, half));
         debug_assert!(placed.is_ok(), "место выбрано свободным: {placed:?}");

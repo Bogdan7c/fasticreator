@@ -6,7 +6,7 @@ use super::drop_creative::row_under;
 use crate::library::CreativeEntry;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::TrackId;
-use crate::model::project::{MediaPlace, NewTrackPlace, Project, stream_of};
+use crate::model::project::{MediaPlace, NewTrackPlace, Project, Seating, stream_of};
 use crate::model::time::{TICKS_PER_SECOND, Time, TimeRange};
 use crate::timeline::snap;
 use crate::timeline::view::TimelineView;
@@ -57,7 +57,7 @@ pub(super) fn wants_layer(ctx: ClipsContext<'_>, target: EffectTarget, y: f32) -
     let Some(index) = row_under(ctx, y) else {
         return true;
     };
-    let kind = Project::track_kind_for_media(stream_of(target));
+    let kind = Seating::of_stream(stream_of(target)).home();
     let at_edge = ctx
         .rows
         .span(index)

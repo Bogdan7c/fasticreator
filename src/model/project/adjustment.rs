@@ -6,7 +6,7 @@
 
 use super::{
     Clip, ClipContent, ClipOpError, ClipSpec, InsertedMedia, MediaPlace, NewTrackPlace, Project,
-    Track,
+    Seating, Track,
 };
 use crate::model::creative::EffectKind;
 use crate::model::effects::EffectTarget;
@@ -66,7 +66,7 @@ impl Project {
         range: TimeRange,
         pointed: Option<TrackId>,
     ) -> Result<MediaPlace, ClipOpError> {
-        let kind = Self::track_kind_for_media(stream);
+        let kind = Seating::of_stream(stream).home();
         let mut material = self
             .tracks()
             .iter()
