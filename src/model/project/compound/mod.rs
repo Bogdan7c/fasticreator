@@ -38,6 +38,7 @@ mod seats;
 mod stacking;
 mod stretch;
 mod swap;
+mod template;
 mod unfold;
 mod worlds;
 
@@ -46,6 +47,7 @@ pub use library::CompoundOpError;
 pub(in crate::model::project) use looks::look_knob_id;
 pub use looks::{Look, LookEdit, Viewpoint};
 pub use stacking::FoldedPicture;
+pub use template::TemplateMark;
 pub use unfold::LostOnUnfold;
 
 const NO_STREAMS: MediaStreams = MediaStreams {
@@ -84,6 +86,8 @@ pub struct Compound {
     chart: Option<Box<Chart>>,
     /// Кадр содержимого. `None` — тот же, что у проекта.
     frame: Option<FrameSize>,
+    /// Шаблон, из которого графика пришла.
+    template: Option<TemplateMark>,
 }
 
 impl Compound {
@@ -104,6 +108,7 @@ impl Compound {
             looks: Vec::new(),
             chart: None,
             frame: None,
+            template: None,
         }
     }
 

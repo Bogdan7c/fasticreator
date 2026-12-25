@@ -1,4 +1,5 @@
 //! Отслеженные предметы и привязки в файле проекта.
+use super::numbers::Number;
 use super::{error::LoadError, schema::is_default};
 use crate::model::{
     ids::{MediaId, ObjectId},
@@ -13,9 +14,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackedObjectFile {
-    pub id: u64,
+    pub id: Number,
     pub name: String,
-    pub source: u64,
+    pub source: Number,
     /// Кадр, на котором предмет обвели.
     pub drawn_at_ticks: i64,
     /// Середина и стороны рамки в долях ширины картинки, поворот в градусах.
@@ -50,7 +51,7 @@ pub struct FitKeyFile {
 /// Привязка клипа или маски.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FollowFile {
-    pub object: u64,
+    pub object: Number,
     /// Где предмет был при привязке: x, y, размер, поворот.
     pub home: [f32; 4],
     /// Где тогда стояли углы его рамки.
@@ -89,9 +90,9 @@ pub(super) fn object_file(object: &TrackedObject) -> TrackedObjectFile {
     } = *object.outline();
     let points = object.path().points().iter().map(point_text);
     TrackedObjectFile {
-        id: object.id().value(),
+        id: object.id().into(),
         name: object.name().to_owned(),
-        source: object.source().value(),
+        source: object.source().into(),
         drawn_at_ticks: object.drawn_at().ticks(),
         outline: [center.x, center.y, size.x, size.y, rotation],
         fit: object.surface().main().map(|main| FitFile {
@@ -176,7 +177,7 @@ pub(super) fn object_of(file: &TrackedObjectFile) -> Result<(ObjectId, ObjectSpe
     }
     let spec = ObjectSpec {
         name: file.name.clone(),
-        source: MediaId::from_value(file.source),
+        source: MediaId::from(file.source),
         drawn_at: Time::from_ticks(file.drawn_at_ticks),
         outline,
         surface: match &file.fit {
@@ -186,7 +187,7 @@ pub(super) fn object_of(file: &TrackedObjectFile) -> Result<(ObjectId, ObjectSpe
         checked,
         path: points.and_then(MotionPath::new).ok_or_else(broken)?,
     };
-    Ok((ObjectId::from_value(file.id), spec))
+    Ok((ObjectId::from(file.id), spec))
 }
 
 fn point_of(text: &str) -> Option<PathPoint> {
@@ -230,7 +231,7 @@ pub(super) fn follow_file(follow: &Follow) -> FollowFile {
         rotation,
     } = follow.home;
     FollowFile {
-        object: follow.object.value(),
+        object: follow.object.into(),
         home: [place.x, place.y, scale, rotation],
         home_corners: numbers_of(follow.home_corners),
         ignores_position: !follow.position,
@@ -256,13 +257,13 @@ pub(super) fn follow_of(file: &FollowFile) -> Result<Follow, LoadError> {
         rotation,
     };
     let broken = || LoadError::BrokenFollow {
-        object: file.object,
+        object: file.object.get(),
     };
     if !home.is_sound() || !file.smoothing.is_finite() {
         return Err(broken());
     }
     Ok(Follow {
-        object: ObjectId::from_value(file.object),
+        object: ObjectId::from(file.object),
         home,
         home_corners: corners_of(file.home_corners).ok_or_else(broken)?,
         surface: file.lies_on_surface,

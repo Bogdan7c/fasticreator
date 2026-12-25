@@ -1,4 +1,5 @@
 //! Диаграммы в файле проекта: настройки, нарисованные строки и клипы, в которых живут детали.
+use super::numbers::Number;
 use super::tables::{DecimalMarkFile, mark_file, mark_of};
 use crate::model::{
     chart::{
@@ -102,14 +103,14 @@ pub struct ChartRowFile {
 pub struct ChartPartFile {
     pub role: PartRoleFile,
     pub index: usize,
-    pub clip: u64,
+    pub clip: Number,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChartFile {
     pub kind: ChartKindFile,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub table: Option<u64>,
+    pub table: Option<Number>,
     pub names: String,
     pub values: String,
     pub order: ChartOrderFile,
@@ -164,7 +165,7 @@ pub(super) fn chart_file(chart: &Chart) -> ChartFile {
     let spec = &chart.spec;
     ChartFile {
         kind: ChartKindFile::of(spec.kind),
-        table: spec.table.map(TableId::value),
+        table: spec.table.map(Number::from),
         names: spec.names.clone(),
         values: spec.values.clone(),
         order: ChartOrderFile::of(spec.order),
@@ -197,7 +198,7 @@ pub(super) fn chart_file(chart: &Chart) -> ChartFile {
             .map(|(slot, clip)| ChartPartFile {
                 role: PartRoleFile::of(slot.role),
                 index: slot.index,
-                clip: clip.value(),
+                clip: clip.into(),
             })
             .collect(),
     }
@@ -206,7 +207,7 @@ pub(super) fn chart_file(chart: &Chart) -> ChartFile {
 pub(super) fn chart_of(file: &ChartFile) -> Chart {
     let spec = ChartSpec {
         kind: file.kind.model(),
-        table: file.table.map(TableId::from_value),
+        table: file.table.map(TableId::from),
         names: file.names.clone(),
         values: file.values.clone(),
         order: file.order.model(),
@@ -250,7 +251,7 @@ pub(super) fn chart_of(file: &ChartFile) -> Chart {
                     role,
                     index: part.index,
                 };
-                (slot, ClipId::from_value(part.clip))
+                (slot, ClipId::from(part.clip))
             })
             .collect(),
     }

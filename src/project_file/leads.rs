@@ -1,4 +1,5 @@
 //! Связи ручек в файле проекта: кто ведёт, как пересчитать, на сколько опоздать.
+use super::numbers::Number;
 use super::{
     error::LoadError,
     knobs::knob_id_of,
@@ -41,7 +42,7 @@ pub enum LeadSourceFile {
 /// Ручка другого клипа.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KnobAddressFile {
-    pub clip: u64,
+    pub clip: Number,
     #[serde(flatten)]
     pub knob: KnobFile,
 }
@@ -51,8 +52,8 @@ pub struct KnobAddressFile {
 pub enum KnobFile {
     Position,
     Style { knob: String },
-    Effect { effect: u64, knob: String },
-    Mask { mask: u64, knob: String },
+    Effect { effect: Number, knob: String },
+    Mask { mask: Number, knob: String },
     Text { knob: String },
     Shape { knob: String },
     Paint { knob: String },
@@ -123,18 +124,18 @@ pub(super) fn lead_of(file: &LeadFile) -> Result<Lead, LoadError> {
 
 pub(super) fn address_file(address: &KnobAddress) -> KnobAddressFile {
     KnobAddressFile {
-        clip: address.clip.value(),
+        clip: address.clip.into(),
         knob: match address.knob {
             KeyframeParameter::Position => KnobFile::Position,
             KeyframeParameter::Style(knob) => KnobFile::Style {
                 knob: knob.described().key().to_owned(),
             },
             KeyframeParameter::Effect { effect, key } => KnobFile::Effect {
-                effect: effect.value(),
+                effect: effect.into(),
                 knob: key.as_str().to_owned(),
             },
             KeyframeParameter::Mask { mask, parameter } => KnobFile::Mask {
-                mask: mask.value(),
+                mask: mask.into(),
                 knob: parameter.key().to_owned(),
             },
             KeyframeParameter::Text(knob) => KnobFile::Text {
@@ -164,11 +165,11 @@ pub(super) fn address_of(file: &KnobAddressFile) -> Option<KnobAddress> {
             KeyframeParameter::Style(known.find(|one| one.described().key() == knob)?)
         }
         KnobFile::Effect { effect, knob } => KeyframeParameter::Effect {
-            effect: EffectId::from_value(*effect),
+            effect: EffectId::from(*effect),
             key: knob_id_of(knob).ok()?,
         },
         KnobFile::Mask { mask, knob } => KeyframeParameter::Mask {
-            mask: MaskId::from_value(*mask),
+            mask: MaskId::from(*mask),
             parameter: MaskParameter::from_key(knob)?,
         },
         KnobFile::Text { knob } => KeyframeParameter::Text(TextParameter::from_key(knob)?),
@@ -178,7 +179,7 @@ pub(super) fn address_of(file: &KnobAddressFile) -> Option<KnobAddress> {
         KnobFile::Outside { knob } => KeyframeParameter::Outside(knob_id_of(knob).ok()?),
     };
     Some(KnobAddress {
-        clip: ClipId::from_value(file.clip),
+        clip: ClipId::from(file.clip),
         knob,
     })
 }

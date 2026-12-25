@@ -7,6 +7,8 @@ mod fit;
 mod reframe;
 mod view;
 
+pub(super) use fit::land_in;
+
 use super::{Clip, ClipOpError, EditOutcome, Project, SequenceId, Track};
 use crate::model::{
     frame_place::{Fit, PlacePart},

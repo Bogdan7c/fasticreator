@@ -104,6 +104,7 @@ mod beside;
 mod lay;
 mod outside;
 mod paints;
+mod parcel;
 mod path_edit;
 mod per_row;
 mod picture_spot;
@@ -142,7 +143,7 @@ pub use beside::LineUp;
 pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::{
     Compound, CompoundOpError, Dressing, FoldedPicture, Look, LookEdit, LostOnUnfold, MontageView,
-    SequenceId, Stage, Viewpoint,
+    SequenceId, Stage, TemplateMark, Viewpoint,
 };
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind};
@@ -155,6 +156,7 @@ pub use motion::{ClipMotion, SpeedStretch};
 pub use operations::GapPolicy;
 pub use outside::{ListedKnob, OutsideEdit, OutsideListEdit};
 pub use paints::Swatch;
+pub use parcel::Delivery;
 pub use path_edit::{PathEdit, PlaceAxes};
 pub use picture_spot::PictureSpot;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};

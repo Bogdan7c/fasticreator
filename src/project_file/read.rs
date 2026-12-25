@@ -14,6 +14,7 @@ use super::knobs::knob_values_of;
 use super::luts::luts_of;
 use super::masks::masks_of;
 use super::motions::motions_of;
+use super::numbers::Renumbering;
 use super::outside::choices_of;
 use super::schema::ClipMotionFile;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile, MotionBlurFile};
@@ -136,6 +137,12 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
     })
 }
 
+/// Разбирает файл, у которого все номера заменены по правилу `numbers`: такой документ можно влить в
+/// другой.
+pub fn decode_renumbered(bytes: &[u8], numbers: Renumbering) -> Result<Project, LoadError> {
+    numbers.during(|| decode(bytes))
+}
+
 // Разбираем байты файла в документ.
 pub fn decode(bytes: &[u8]) -> Result<Project, LoadError> {
     // Читаем шапку: имя формата и версию.
@@ -231,7 +238,7 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
 fn speech_fix_of(file: &SpeechFixFile) -> Result<(MediaId, SpeechFix), LoadError> {
     let [start, end] = [file.start_ticks, file.end_ticks].map(Time::from_ticks);
     let fix = SpeechFix::new(start, end, &file.text).ok_or(LoadError::BrokenSpeechFix)?;
-    Ok((MediaId::from_value(file.source), fix))
+    Ok((MediaId::from(file.source), fix))
 }
 
 /// Читает один монтаж. Связи между его объектами проверит `Project::restore`.
@@ -334,7 +341,7 @@ fn source_of(file: &SourceFile, shelf: &Shelf) -> Result<SourceRestore, LoadErro
     // Собираем описание источника: значения проверит сборка документа.
     Ok(SourceRestore {
         // Идентификатор источника заворачивается в тип вида.
-        id: MediaId::from_value(file.id),
+        id: MediaId::from(file.id),
         // Имя источника для библиотеки.
         name: file.name.clone(),
         // Вид содержимого.
@@ -417,7 +424,7 @@ fn track_of(file: &TrackFile, shelf: &Shelf) -> Result<TrackRestore, LoadError> 
     // Собираем описание дорожки вместе с клипами.
     Ok(TrackRestore {
         // Идентификатор дорожки заворачивается в тип вида.
-        id: TrackId::from_value(file.id),
+        id: TrackId::from(file.id),
         // Вид дорожки.
         kind: track_kind_of(file.kind),
         // Подпись дорожки.
@@ -488,7 +495,7 @@ pub(super) fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, Loa
     // Собираем описание клипа.
     Ok(ClipRestore {
         // Идентификатор клипа заворачивается в тип вида.
-        id: ClipId::from_value(file.id),
+        id: ClipId::from(file.id),
         // Подпись клипа.
         name: file.name.clone(),
         // Содержимое: ссылка на источник или собственный текст проекта.
@@ -550,7 +557,7 @@ pub(super) fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, Loa
             .map(Time::from_ticks),
         steadiness: file.steadiness.as_ref().map(steadiness_of),
         frames: places_of(&file.formats)?,
-        link: file.link.map(LinkGroupId::from_value),
+        link: file.link.map(LinkGroupId::from),
     })
 }
 
@@ -581,7 +588,7 @@ fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>
 }
 
 fn transition_of(file: &TransitionFile, shelf: &Shelf) -> Result<TransitionRestore, LoadError> {
-    let [outgoing, incoming] = [file.outgoing, file.incoming].map(|id| id.map(ClipId::from_value));
+    let [outgoing, incoming] = [file.outgoing, file.incoming].map(|id| id.map(ClipId::from));
     let joint = match (outgoing, incoming) {
         (Some(outgoing), Some(incoming)) => Joint::Cut { outgoing, incoming },
         (None, Some(clip)) => Joint::Entrance(clip),
@@ -592,7 +599,7 @@ fn transition_of(file: &TransitionFile, shelf: &Shelf) -> Result<TransitionResto
         }
     };
     Ok(TransitionRestore {
-        id: TransitionId::from_value(file.id),
+        id: TransitionId::from(file.id),
         joint,
         duration: Time::from_ticks(file.duration_ticks),
         kind: effect_kind_of(&file.kind, Role::Cut, shelf)?,
@@ -604,7 +611,7 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
     // Сопоставляем вариант файла содержимому клипа.
     Ok(match content {
         // Медиаклип ссылается на источник по идентификатору.
-        ClipContentFile::Media { source } => ClipContent::Media(MediaId::from_value(*source)),
+        ClipContentFile::Media { source } => ClipContent::Media(MediaId::from(*source)),
         // Текстовый клип хранит собственный текст проекта.
         ClipContentFile::Text { text } => ClipContent::Text {
             // Текст клипа.
@@ -642,7 +649,7 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
         ClipContentFile::Adjustment => ClipContent::Adjustment,
         ClipContentFile::Group { folded } => ClipContent::Group { is_folded: *folded },
         ClipContentFile::Compound { compound } => {
-            ClipContent::Compound(CompoundId::from_value(*compound))
+            ClipContent::Compound(CompoundId::from(*compound))
         }
     })
 }
@@ -723,7 +730,7 @@ fn marker_of(file: &MarkerFile) -> MarkerRestore {
     // Собираем описание маркера.
     MarkerRestore {
         // Идентификатор маркера заворачивается в тип вида.
-        id: MarkerId::from_value(file.id),
+        id: MarkerId::from(file.id),
         // Время маркера в тиках.
         at: Time::from_ticks(file.at_ticks),
         // Подпись маркера: отсутствие поля означает «без подписи».

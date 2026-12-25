@@ -1,4 +1,5 @@
 //! Стабилизация клипа в файле проекта. Сами замеры сюда не попадают: они посчитаются заново.
+use super::numbers::Number;
 use crate::model::{
     ids::ObjectId,
     steadiness::{EdgeCover, Steadiness, SteadyMode},
@@ -26,7 +27,7 @@ pub enum EdgeCoverFile {
 pub enum SteadyModeFile {
     Smooth,
     Tripod,
-    Object { object: u64 },
+    Object { object: Number },
 }
 
 pub(super) fn steadiness_file(steadiness: &Steadiness) -> SteadinessFile {
@@ -35,7 +36,7 @@ pub(super) fn steadiness_file(steadiness: &Steadiness) -> SteadinessFile {
             SteadyMode::Smooth => SteadyModeFile::Smooth,
             SteadyMode::Tripod => SteadyModeFile::Tripod,
             SteadyMode::Object(object) => SteadyModeFile::Object {
-                object: object.value(),
+                object: object.into(),
             },
         },
         strength: steadiness.strength(),
@@ -52,7 +53,7 @@ pub(super) fn steadiness_of(file: &SteadinessFile) -> Steadiness {
     let mode = match file.mode {
         SteadyModeFile::Smooth => SteadyMode::Smooth,
         SteadyModeFile::Tripod => SteadyMode::Tripod,
-        SteadyModeFile::Object { object } => SteadyMode::Object(ObjectId::from_value(object)),
+        SteadyModeFile::Object { object } => SteadyMode::Object(ObjectId::from(object)),
     };
     Steadiness::default()
         .with_mode(mode)

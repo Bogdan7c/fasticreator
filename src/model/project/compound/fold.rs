@@ -292,7 +292,7 @@ fn name_tracks(tracks: &mut [Track]) {
 
 impl Clip {
     /// Тот же клип в другом месте монтажа.
-    pub(super) fn shifted_by(mut self, ticks: i64) -> Self {
+    pub(in crate::model::project) fn shifted_by(mut self, ticks: i64) -> Self {
         let moved = |time: Time| Time::from_ticks(time.ticks().saturating_add(ticks));
         self.timeline = TimeRange::assume(moved(self.start()), moved(self.end()));
         self

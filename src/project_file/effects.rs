@@ -164,7 +164,7 @@ pub(super) fn effects_of(
 
 fn shared_of(file: SharedEffectFile) -> SharedEffect {
     SharedEffect {
-        id: ShareId::from_value(file.id),
+        id: ShareId::from(file.id),
         scope: match file.scope {
             ShareScopeFile::Clips => ShareScope::Clips,
             ShareScopeFile::Source => ShareScope::Source,
@@ -174,7 +174,7 @@ fn shared_of(file: SharedEffectFile) -> SharedEffect {
 
 fn shared_file(shared: SharedEffect) -> SharedEffectFile {
     SharedEffectFile {
-        id: shared.id.value(),
+        id: shared.id.into(),
         scope: match shared.scope {
             ShareScope::Clips => ShareScopeFile::Clips,
             ShareScope::Source => ShareScopeFile::Source,
@@ -184,7 +184,7 @@ fn shared_file(shared: SharedEffect) -> SharedEffectFile {
 
 fn folder_of(file: &EffectFolderFile) -> Option<EffectFolder> {
     Some(EffectFolder {
-        id: FolderId::from_value(file.id),
+        id: FolderId::from(file.id),
         name: EffectName::new(&file.name)?,
         enabled: file.enabled,
         order: match file.order {
@@ -196,7 +196,7 @@ fn folder_of(file: &EffectFolderFile) -> Option<EffectFolder> {
 
 pub(super) fn folder_file(folder: &EffectFolder) -> EffectFolderFile {
     EffectFolderFile {
-        id: folder.id.value(),
+        id: folder.id.into(),
         name: folder.name.as_str().to_owned(),
         enabled: folder.enabled,
         order: match folder.order {
@@ -264,7 +264,7 @@ pub(super) fn effect_kind_of(
 }
 
 fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadError> {
-    let id = EffectId::from_value(file.id);
+    let id = EffectId::from(file.id);
     Ok(EffectInstance::restored(
         id,
         effect_kind_of(&file.kind, Role::Clip, shelf)?,
@@ -274,7 +274,7 @@ fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadErr
     )
     .started_before(Time::from_ticks(file.head_start_ticks))
     // Пустое имя из правленого руками файла значит то же, что и никакое.
-    .inside(file.folder.map(FolderId::from_value))
+    .inside(file.folder.map(FolderId::from))
     .sharing(file.shared.map(shared_of))
     .named(file.name.as_deref().and_then(EffectName::new)))
 }
@@ -303,11 +303,11 @@ pub(super) fn effect_kind_file(kind: &EffectKind) -> EffectKindFile {
 
 pub(super) fn effect_file(instance: &EffectInstance) -> EffectFile {
     EffectFile {
-        id: instance.id().value(),
+        id: instance.id().into(),
         kind: effect_kind_file(instance.kind()),
         enabled: instance.enabled(),
         name: instance.name().map(|name| name.as_str().to_owned()),
-        folder: instance.folder().map(|folder| folder.value()),
+        folder: instance.folder().map(|folder| folder.into()),
         shared: instance.shared().map(shared_file),
         animation: knob_animation_file(instance.keyframes()),
         masks: masks_file(instance.masks()),

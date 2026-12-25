@@ -1,5 +1,6 @@
 //! Таблицы проекта. Ячейки пишутся целиком: диаграммы живут и без файла, из которого они пришли.
 use super::LoadError;
+use super::numbers::Number;
 use crate::model::{
     ids::TableId,
     table::{Table, TableFile, TableSpec},
@@ -9,7 +10,7 @@ use sheets::{DecimalMark, Sheet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableEntryFile {
-    pub id: u64,
+    pub id: Number,
     pub name: String,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
@@ -48,7 +49,7 @@ pub(super) const fn mark_of(file: DecimalMarkFile) -> DecimalMark {
 
 pub(super) fn table_file(table: &Table) -> TableEntryFile {
     TableEntryFile {
-        id: table.id().value(),
+        id: table.id().into(),
         name: table.name().to_owned(),
         columns: table.sheet().columns().to_vec(),
         rows: table.sheet().rows().to_vec(),
@@ -75,5 +76,5 @@ pub(super) fn table_of(file: &TableEntryFile) -> Result<(TableId, TableSpec), Lo
         }),
         mark: file.decimal_mark.map(mark_of),
     };
-    Ok((TableId::from_value(file.id), spec))
+    Ok((TableId::from(file.id), spec))
 }

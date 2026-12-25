@@ -1,4 +1,5 @@
 //! Ручки графики, вынесенные наружу, в файле проекта: их список у графики и значения у каждой копии.
+use super::numbers::Number;
 use super::{
     error::LoadError,
     keyframes::{AnimatedParameterFile, knob_animation_file, knob_animation_of},
@@ -31,9 +32,9 @@ pub struct OutsideKnobFile {
 #[serde(rename_all = "snake_case")]
 pub enum SocketFile {
     /// Текст титра.
-    Words(u64),
+    Words(Number),
     /// Картинка клипа.
-    Picture(u64),
+    Picture(Number),
     Knob(KnobAddressFile),
 }
 
@@ -43,7 +44,7 @@ pub struct OutsideChoicesFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub words: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub pictures: BTreeMap<String, u64>,
+    pub pictures: BTreeMap<String, Number>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -60,8 +61,8 @@ pub(super) fn knob_file(knob: &OutsideKnob) -> OutsideKnobFile {
     let sockets = knob.sockets.iter().map(|socket| {
         let clip = socket.clip;
         match socket.what {
-            OutsideWhat::Words => SocketFile::Words(clip.value()),
-            OutsideWhat::Picture => SocketFile::Picture(clip.value()),
+            OutsideWhat::Words => SocketFile::Words(clip.into()),
+            OutsideWhat::Picture => SocketFile::Picture(clip.into()),
             OutsideWhat::Knob(knob) => SocketFile::Knob(address_file(&KnobAddress { clip, knob })),
         }
     });
@@ -76,8 +77,8 @@ pub(super) fn knob_file(knob: &OutsideKnob) -> OutsideKnobFile {
 /// Ручка, которой редактор не знает, пропускается: на картинке её просто нечем крутить.
 pub(super) fn knob_of(file: &OutsideKnobFile) -> Result<OutsideKnob, LoadError> {
     let sockets = file.sockets.iter().filter_map(|socket| {
-        let place = |clip: u64, what| Socket {
-            clip: ClipId::from_value(clip),
+        let place = |clip: Number, what| Socket {
+            clip: ClipId::from(clip),
             what,
         };
         Some(match socket {
@@ -105,7 +106,7 @@ pub(super) fn choices_file(choices: &OutsideChoices) -> OutsideChoicesFile {
     OutsideChoicesFile {
         words: words.map(|(id, words)| (name(id), words.clone())).collect(),
         pictures: pictures
-            .map(|(id, media)| (name(id), media.value()))
+            .map(|(id, media)| (name(id), media.into()))
             .collect(),
         values: knob_values_file(choices.values()),
         animation: knob_animation_file(choices.keyframes()),
@@ -116,7 +117,7 @@ pub(super) fn choices_of(file: &OutsideChoicesFile) -> Result<OutsideChoices, Lo
     let words = file.words.iter();
     let words = words.map(|(id, words)| Ok((knob_id_of(id)?, words.clone())));
     let pictures = file.pictures.iter();
-    let pictures = pictures.map(|(id, media)| Ok((knob_id_of(id)?, MediaId::from_value(*media))));
+    let pictures = pictures.map(|(id, media)| Ok((knob_id_of(id)?, MediaId::from(*media))));
     Ok(OutsideChoices::restored(
         words.collect::<Result<_, LoadError>>()?,
         pictures.collect::<Result<_, LoadError>>()?,

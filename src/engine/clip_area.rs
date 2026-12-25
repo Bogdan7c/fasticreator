@@ -27,6 +27,16 @@ pub(crate) fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> O
     LaidArea::around(scene.seen_points(clips, at, Measure::Frames))
 }
 
+/// Прямоугольник вокруг того, что нарисовано внутри составного клипа, в кадре открытого монтажа. Рамка
+/// такого клипа — целый кадр, а нарисована в нём бывает одна карточка. `None` — это не составной клип, или
+/// рисовать в нём нечего.
+pub(crate) fn content_on_frame(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+    let scene = Scene::open(document);
+    let points = scene.graphic_points(clip, clip.compound()?, at, Measure::Frames);
+    let style = clip.shown_style_at(at, &scene.sights_of(clip));
+    LaidArea::around(points.into_iter().map(|point| style.on_frame(point)))
+}
+
 /// Рамка титра или фигуры, пока ручки клипа не тронуты: им не нужен проект. `None` — размер клипа
 /// другого вида зависит от того, что вокруг него.
 pub(crate) fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {

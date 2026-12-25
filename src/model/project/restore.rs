@@ -7,7 +7,7 @@
 
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use super::frames::Formats;
-use super::{ClipEnds, EndLengths};
+use super::{ClipEnds, EndLengths, TemplateMark};
 use crate::model::belonging::Belonging;
 use crate::model::beside::Beside;
 use crate::model::drawing::DrawingFile;
@@ -208,6 +208,7 @@ pub struct CompoundRestore {
     pub chart: Option<crate::model::chart::Chart>,
     /// Свой кадр содержимого.
     pub frame: Option<FrameSize>,
+    pub template: Option<TemplateMark>,
     pub outside: Vec<OutsideKnob>,
     pub ends: Option<EndLengths>,
     pub looks: Vec<LookRestore>,
@@ -356,7 +357,8 @@ impl Project {
                 .with_file(compound.file)
                 .with_chart(compound.chart)
                 .with_ends(compound.ends)
-                .with_frame(compound.frame);
+                .with_frame(compound.frame)
+                .with_template(compound.template);
             project.restore_compound(restored.with_outside(compound.outside));
         }
         for (sequence, montage) in montages {

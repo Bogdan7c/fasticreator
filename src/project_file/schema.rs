@@ -12,6 +12,7 @@ use super::knobs::{KnobValueFile, KnobValuesFile};
 use super::leads::LeadFile;
 use super::masks::MaskFile;
 use super::motions::MotionFile;
+use super::numbers::Number;
 use super::outside::{OutsideChoicesFile, OutsideKnobFile};
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use super::steadiness::SteadinessFile;
@@ -28,7 +29,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 39;
+pub const FORMAT_VERSION: u32 = 40;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -225,7 +226,7 @@ impl RepaintFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceFile {
     // Устойчивый идентификатор источника.
-    pub id: u64,
+    pub id: Number,
     // Имя источника для библиотеки.
     pub name: String,
     // Вид содержимого: видео или звук. Для источника с двумя потоками это основной вид.
@@ -278,7 +279,7 @@ pub enum MediaKindFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackFile {
     // Устойчивый идентификатор дорожки.
-    pub id: u64,
+    pub id: Number,
     // Вид дорожки.
     pub kind: TrackKindFile,
     // Подпись дорожки в заголовке.
@@ -336,7 +337,7 @@ pub enum SoundRoleFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClipFile {
     // Устойчивый идентификатор клипа.
-    pub id: u64,
+    pub id: Number,
     // Подпись клипа.
     pub name: String,
     // Содержимое: ссылка на источник или собственный текст проекта.
@@ -441,7 +442,7 @@ pub struct ClipFile {
     // Поле добавлено после версии 1: старый файл его не знает, и это нормально —
     // отсутствующее поле означает «клип ни с чем не связан».
     #[serde(default)]
-    pub link: Option<u64>,
+    pub link: Option<Number>,
 }
 
 // Содержимое клипа в файле: размеченное объединение по полю `kind`.
@@ -452,7 +453,7 @@ pub enum ClipContentFile {
     // Экземпляр медиаисточника документа.
     Media {
         // Идентификатор источника, на который ссылается клип.
-        source: u64,
+        source: Number,
     },
     // Собственный текст проекта.
     Text {
@@ -480,7 +481,7 @@ pub enum ClipContentFile {
         end_follow: Option<Box<FollowFile>>,
         /// Титры, которые фигура облегает, каждый — номерами своих кусков.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        fits: Vec<Vec<u64>>,
+        fits: Vec<Vec<Number>>,
     },
     /// Слой эффектов; что он меняет, говорит поле `stream` клипа.
     Adjustment,
@@ -490,7 +491,7 @@ pub enum ClipContentFile {
         folded: bool,
     },
     /// Составной клип: номер одной из записей `compounds` проекта.
-    Compound { compound: u64 },
+    Compound { compound: Number },
 }
 
 /// Текстовая presentation часть клипа. Она отделена от geometry и transform `StyleFile`.
@@ -552,7 +553,7 @@ pub enum TextAlignmentFile {
 /// Один назначенный клипу эффект.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EffectFile {
-    pub id: u64,
+    pub id: Number,
     pub kind: EffectKindFile,
     pub enabled: bool,
     /// Имя, которое дал пользователь.
@@ -560,7 +561,7 @@ pub struct EffectFile {
     pub name: Option<String>,
     /// Папка из [`ClipFile::effect_folders`], в которой лежит правка.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<u64>,
+    pub folder: Option<Number>,
     /// Отметка правки, общей для нескольких клипов.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<SharedEffectFile>,
@@ -576,7 +577,7 @@ pub struct EffectFile {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct SharedEffectFile {
-    pub id: u64,
+    pub id: Number,
     pub scope: ShareScopeFile,
 }
 
@@ -590,7 +591,7 @@ pub enum ShareScopeFile {
 /// Папка правок: подряд стоящие правки с её номером.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EffectFolderFile {
-    pub id: u64,
+    pub id: Number,
     pub name: String,
     pub enabled: bool,
     pub order: FolderOrderFile,
@@ -657,12 +658,12 @@ pub enum EffectKindFile {
 /// Переход хранит IDs обоих клипов boundary, а не хрупкую позицию в списке дорожки.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransitionFile {
-    pub id: u64,
+    pub id: Number,
     /// Без одного из клипов это край: так до версии 24 писались появление и уход.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outgoing: Option<u64>,
+    pub outgoing: Option<Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub incoming: Option<u64>,
+    pub incoming: Option<Number>,
     pub duration_ticks: i64,
     pub kind: EffectKindFile,
 }
@@ -744,7 +745,7 @@ pub struct StyleFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarkerFile {
     // Устойчивый идентификатор маркера.
-    pub id: u64,
+    pub id: Number,
     // Время маркера на общей линейке в тиках.
     pub at_ticks: i64,
     // Подпись маркера: поле добавлено после версии 1, отсутствие означает «без подписи».
@@ -815,7 +816,7 @@ pub struct LutStageFile {
 /// Верный текст отрезка файла.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeechFixFile {
-    pub source: u64,
+    pub source: Number,
     pub start_ticks: i64,
     pub end_ticks: i64,
     pub text: String,
@@ -824,7 +825,7 @@ pub struct SpeechFixFile {
 /// Составной клип: имя, длина и собственный монтаж.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompoundFile {
-    pub id: u64,
+    pub id: Number,
     pub name: String,
     pub length_ticks: i64,
     pub streams: MediaStreamsFile,
@@ -837,6 +838,9 @@ pub struct CompoundFile {
     /// Кадр содержимого, когда он не такой, как у проекта.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<FrameSizeFile>,
+    /// Шаблон, из которого графика пришла.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<TemplateMarkFile>,
     /// Ручки, вынесенные наружу, по порядку показа.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<OutsideKnobFile>,
@@ -851,6 +855,13 @@ pub struct CompoundFile {
     pub markers: Vec<MarkerFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transitions: Vec<TransitionFile>,
+}
+
+/// Номер шаблона и его издание. Числа во всю ширину u64 пишутся строками: не всякая программа читает их точно.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateMarkFile {
+    pub key: String,
+    pub edition: String,
 }
 
 /// Один вид графики.

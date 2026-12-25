@@ -112,6 +112,11 @@ impl Default for IdAllocator {
 
 // Реализация выдачи идентификаторов по видам объектов.
 impl IdAllocator {
+    /// Номер, который будет выдан следующим: он и все после него свободны.
+    pub(crate) const fn next(&self) -> u64 {
+        self.next_value
+    }
+
     /// Счётчик, который не выдаст ничего, что уже выдал любой из двоих.
     #[must_use]
     pub(crate) fn max(self, other: Self) -> Self {

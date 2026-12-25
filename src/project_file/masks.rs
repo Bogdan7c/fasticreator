@@ -1,4 +1,5 @@
 //! Маски в файле проекта. Клип и эффект хранят их одинаково.
+use super::numbers::Number;
 use super::{
     error::LoadError,
     keyframes::{AnimatedParameterFile, mask_animation_file, mask_animation_of},
@@ -21,7 +22,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MaskFile {
-    pub id: u64,
+    pub id: Number,
     pub shape: MaskShapeFile,
     #[serde(default, skip_serializing_if = "is_default")]
     pub disabled: bool,
@@ -140,7 +141,7 @@ pub(super) fn masks_file(stack: &MaskStack) -> Vec<MaskFile> {
 fn mask_file(mask: &Mask) -> MaskFile {
     let settings = mask.settings();
     MaskFile {
-        id: mask.id().value(),
+        id: mask.id().into(),
         shape: match mask.shape() {
             MaskShape::Object => MaskShapeFile::Object,
             MaskShape::Ellipse => MaskShapeFile::Ellipse,
@@ -304,7 +305,9 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
         MaskShapeFile::Contour => MaskShape::Contour,
         MaskShapeFile::Color => MaskShape::Color,
     };
-    let broken = || LoadError::BrokenMask { mask: file.id };
+    let broken = || LoadError::BrokenMask {
+        mask: file.id.get(),
+    };
     let mut values = MaskValues::default();
     for (name, value) in &file.values {
         // Незнакомая ручка — из более нового файла: остальная маска работает и без неё.
@@ -346,7 +349,7 @@ fn mask_of(file: &MaskFile) -> Result<Mask, LoadError> {
         return Err(broken());
     }
     let mut mask = Mask::restored(
-        MaskId::from_value(file.id),
+        MaskId::from(file.id),
         template,
         mask_animation_of(&file.animation, shape)?,
         poses.ok_or_else(broken)?,

@@ -21,6 +21,11 @@ pub fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> Option<L
     crate::engine::area_on_frame(document, clips, at)
 }
 
+/// То, что видно внутри составного клипа, в кадре открытого монтажа. `None` — это другой клип или пустой.
+pub fn content_on_frame(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+    crate::engine::content_on_frame(document, clip, at)
+}
+
 /// Ширина самого длинного слова титра в точках кадра. `None` — это не титр или букв в нём нет.
 pub fn widest_word(clip: &Clip, at: Time, frame: FrameSize) -> Option<f32> {
     crate::engine::widest_word(clip, at, frame)

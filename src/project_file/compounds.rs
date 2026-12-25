@@ -9,12 +9,13 @@ use super::knobs::knob_id_of;
 use super::outside;
 use super::read::{clip_of, montage_of, streams_file_of};
 use super::schema::{
-    CompoundFile, EndLengthsFile, LookFile, MarkerFile, MediaStreamsFile, TrackFile, TransitionFile,
+    CompoundFile, EndLengthsFile, LookFile, MarkerFile, MediaStreamsFile, TemplateMarkFile,
+    TrackFile, TransitionFile,
 };
 use super::write::{clip_file, marker_file, track_file, transition_file};
 use crate::model::ids::CompoundId;
 use crate::model::project::restore::{CompoundRestore, LookRestore};
-use crate::model::project::{EndLengths, Look, MontageView, Project, SequenceId};
+use crate::model::project::{EndLengths, Look, MontageView, Project, SequenceId, TemplateMark};
 use crate::model::time::Time;
 
 /// Монтаж, разложенный по спискам файла: так записаны и главный, и содержимое составных клипов.
@@ -44,7 +45,7 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
                 transitions,
             } = montage_file(montage);
             Some(CompoundFile {
-                id: compound.id().value(),
+                id: compound.id().into(),
                 name: compound.name().to_owned(),
                 length_ticks: compound.length().ticks(),
                 streams: MediaStreamsFile {
@@ -54,6 +55,7 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
                 drawing: compound.file().map(source_file),
                 chart: compound.chart().map(chart_file),
                 frame: compound.frame().map(size_file),
+                template: compound.template().map(mark_file),
                 outside: compound.outside().iter().map(outside::knob_file).collect(),
                 ends: compound.ends().map(|ends| EndLengthsFile {
                     entrance_ticks: ends.entrance.ticks(),
@@ -66,6 +68,20 @@ pub(super) fn compound_files(project: &Project) -> Vec<CompoundFile> {
             })
         })
         .collect()
+}
+
+pub(super) fn mark_file(mark: TemplateMark) -> TemplateMarkFile {
+    let [key, edition] = [mark.key, mark.edition].map(|number| format!("{number:016x}"));
+    TemplateMarkFile { key, edition }
+}
+
+/// `None` — отметку испортили. Без неё графика просто живёт сама по себе.
+pub(super) fn mark_of(file: &TemplateMarkFile) -> Option<TemplateMark> {
+    let number = |text: &str| u64::from_str_radix(text, 16).ok();
+    Some(TemplateMark {
+        key: number(&file.key)?,
+        edition: number(&file.edition)?,
+    })
 }
 
 fn look_file(look: &Look) -> LookFile {
@@ -93,13 +109,14 @@ pub(super) fn compound_of(
     shelf: &Shelf,
 ) -> Result<CompoundRestore, LoadError> {
     Ok(CompoundRestore {
-        id: CompoundId::from_value(file.id),
+        id: CompoundId::from(file.id),
         name: file.name.clone(),
         length: Time::from_ticks(file.length_ticks),
         streams: streams_file_of(file.streams),
         file: file.drawing.as_ref().map(source_of),
         chart: file.chart.as_ref().map(chart_of),
         frame: file.frame.as_ref().map(size_of).transpose()?,
+        template: file.template.as_ref().and_then(mark_of),
         outside: file
             .outside
             .iter()

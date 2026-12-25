@@ -35,6 +35,10 @@ pub struct Table {
 }
 
 impl Table {
+    pub(super) const fn spec(&self) -> &TableSpec {
+        &self.spec
+    }
+
     fn new(id: TableId, spec: TableSpec) -> Self {
         let mut table = Self {
             id,

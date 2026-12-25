@@ -204,7 +204,7 @@ impl Project {
         self.tables.put(id, spec);
     }
 
-    fn free_table_name(&self, wanted: &str) -> String {
+    pub(super) fn free_table_name(&self, wanted: &str) -> String {
         let wanted = wanted.trim();
         let base = if wanted.is_empty() { "Table" } else { wanted };
         let is_taken = |name: &String| self.tables.iter().any(|table| table.name() == name);

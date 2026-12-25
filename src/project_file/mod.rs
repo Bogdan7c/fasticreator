@@ -29,6 +29,7 @@ mod luts;
 /// Маски клипов и эффектов.
 mod masks;
 pub(crate) mod motions;
+mod numbers;
 mod outside;
 // Подмодуль разбора файла в документ.
 mod read;
@@ -57,4 +58,4 @@ pub use read::{load_document, unresolved_sources};
 // Отдаём наружу имя файла по умолчанию и расширение файла проекта.
 pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, LEGACY_FILE_EXTENSION};
 // Экспорт передаёт монтаж своему процессу в том же формате, что и файл проекта.
-pub(crate) use {read::decode, write::encode};
+pub(crate) use {numbers::Renumbering, read::decode, read::decode_renumbered, write::encode};

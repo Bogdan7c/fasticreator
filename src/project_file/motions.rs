@@ -1,4 +1,5 @@
 //! Движения клипа в файле проекта и в сохранённых видах титров.
+use super::numbers::Number;
 use super::{
     effects::{Shelf, effect_kind_file, effect_kind_of},
     error::LoadError,
@@ -21,7 +22,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MotionFile {
-    pub id: u64,
+    pub id: Number,
     #[serde(default, skip_serializing_if = "is_default")]
     pub disabled: bool,
     /// Сколько движение шло до начала клипа.
@@ -80,7 +81,7 @@ pub enum MotionKindFile {
 pub struct EarFile {
     /// `None` — всё, что звучит в монтаже.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub track: Option<u64>,
+    pub track: Option<Number>,
     pub low_hz: f32,
     pub high_hz: f32,
     pub hears: HearsFile,
@@ -130,7 +131,7 @@ named_in_file!(CycleKindFile, CycleKind: Pulse, Wave, Swing, Shake, Blink);
 
 pub(super) fn motions_file(motions: &ClipMotions) -> Vec<MotionFile> {
     let motions = motions.as_slice().iter().map(|motion| MotionFile {
-        id: motion.id().value(),
+        id: motion.id().into(),
         disabled: !motion.is_on(),
         begun_ticks: motion.begun().ticks(),
         kind: motion_kind_file(motion.kind()),
@@ -141,7 +142,7 @@ pub(super) fn motions_file(motions: &ClipMotions) -> Vec<MotionFile> {
 pub(super) fn motions_of(files: &[MotionFile], shelf: &Shelf) -> Result<ClipMotions, LoadError> {
     let motions = files.iter().map(|file| {
         let kind = motion_kind_of(&file.kind, shelf)?;
-        let motion = Motion::new(MotionId::from_value(file.id), kind);
+        let motion = Motion::new(MotionId::from(file.id), kind);
         let begun = Time::from_ticks(file.begun_ticks.max(0));
         Ok(motion.switched(!file.disabled).begun_earlier(begun))
     });
@@ -229,7 +230,7 @@ fn motion_kind_file(kind: &MotionKind) -> MotionKindFile {
 pub(super) fn ear_file(ear: &Ear) -> EarFile {
     EarFile {
         track: match ear.from {
-            EarSource::Track(track) => Some(track.value()),
+            EarSource::Track(track) => Some(track.into()),
             EarSource::Everything => None,
         },
         low_hz: ear.low,
@@ -245,7 +246,7 @@ pub(super) fn ear_file(ear: &Ear) -> EarFile {
 /// Числа проходят через пределы ручек: в файле может лежать что угодно.
 pub(super) fn ear_of(file: &EarFile) -> Result<Ear, LoadError> {
     let from = file.track.map_or(EarSource::Everything, |track| {
-        EarSource::Track(TrackId::from_value(track))
+        EarSource::Track(TrackId::from(track))
     });
     let mut ear = Ear::new(from, (finite(file.low_hz)?, finite(file.high_hz)?));
     ear.hears = file.hears.into();

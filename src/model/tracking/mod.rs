@@ -98,6 +98,10 @@ pub struct TrackedObject {
 }
 
 impl TrackedObject {
+    pub(super) const fn spec(&self) -> &ObjectSpec {
+        &self.spec
+    }
+
     pub const fn id(&self) -> ObjectId {
         self.id
     }

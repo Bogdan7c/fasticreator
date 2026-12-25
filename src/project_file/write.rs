@@ -5,6 +5,7 @@
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
 use super::belonging::{belonging_file, beside_file, matte_file, numbers_file};
 use super::drawings::{drawing_file, origin_file};
+use super::numbers::Number;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
 use super::schema::{PinsFile, RepaintFile};
@@ -16,7 +17,6 @@ use super::tracking::{follow_file, object_file};
 use crate::model::blend::BlendMode;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::Transition;
-use crate::model::ids::ClipId;
 use crate::model::motion_blur::ClipBlur;
 use crate::model::project::ClipMotion;
 use crate::model::project::{ClipEnds, EndMarks};
@@ -100,7 +100,7 @@ fn project_file(project: &Project) -> ProjectFile {
             .speech_fixes()
             .iter()
             .map(|(source, fix)| SpeechFixFile {
-                source: source.value(),
+                source: source.into(),
                 start_ticks: fix.start().ticks(),
                 end_ticks: fix.end().ticks(),
                 text: fix.text().to_owned(),
@@ -186,7 +186,7 @@ fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
     // Собираем описание источника.
     SourceFile {
         // Устойчивый идентификатор источника.
-        id: source.id().value(),
+        id: source.id().into(),
         // Имя источника для библиотеки.
         name: source.name().to_string(),
         // Вид содержимого записывается словом.
@@ -249,7 +249,7 @@ pub(super) fn track_file(track: &Track) -> TrackFile {
     // Собираем описание дорожки.
     TrackFile {
         // Устойчивый идентификатор дорожки.
-        id: track.id().value(),
+        id: track.id().into(),
         // Вид дорожки записывается словом.
         kind: track_kind_file(track.kind()),
         // Подпись дорожки.
@@ -299,7 +299,7 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
     // Собираем описание клипа.
     ClipFile {
         // Устойчивый идентификатор клипа.
-        id: clip.id().value(),
+        id: clip.id().into(),
         // Подпись клипа.
         name: clip.name().to_string(),
         // Содержимое: ссылка на источник или собственный текст проекта.
@@ -378,15 +378,15 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
         steadiness: clip.steadiness().map(steadiness_file),
         formats: places_file(clip),
         // Метка связи с другими экземплярами того же материала.
-        link: clip.link().map(|group| group.value()),
+        link: clip.link().map(|group| group.into()),
     }
 }
 
 pub(super) fn transition_file(transition: &Transition) -> TransitionFile {
     TransitionFile {
-        id: transition.id().value(),
-        outgoing: transition.joint().outgoing().map(ClipId::value),
-        incoming: transition.joint().incoming().map(ClipId::value),
+        id: transition.id().into(),
+        outgoing: transition.joint().outgoing().map(Number::from),
+        incoming: transition.joint().incoming().map(Number::from),
         duration_ticks: transition.duration().ticks(),
         kind: effect_kind_file(transition.kind()),
     }
@@ -399,7 +399,7 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
         // Медиаклип ссылается на источник по идентификатору.
         ClipContent::Media(source) => ClipContentFile::Media {
             // Идентификатор источника.
-            source: source.value(),
+            source: source.into(),
         },
         // Текстовый клип хранит собственный текст проекта.
         ClipContent::Text { text } => ClipContentFile::Text {
@@ -419,7 +419,7 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
         ClipContent::Adjustment => ClipContentFile::Adjustment,
         ClipContent::Group { is_folded } => ClipContentFile::Group { folded: *is_folded },
         ClipContent::Compound(compound) => ClipContentFile::Compound {
-            compound: compound.value(),
+            compound: compound.into(),
         },
     }
 }
@@ -480,7 +480,7 @@ pub(super) fn marker_file(marker: &crate::model::marker::Marker) -> MarkerFile {
     // Собираем описание маркера.
     MarkerFile {
         // Устойчивый идентификатор маркера.
-        id: marker.id().value(),
+        id: marker.id().into(),
         // Время маркера в тиках.
         at_ticks: marker.at().ticks(),
         // Подпись маркера: маркер без подписи в файл не пишется.

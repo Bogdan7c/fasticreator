@@ -124,7 +124,13 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
         target.project.settings().frame_size(),
     );
     let shorter = |frame: FrameSize| frame.width().min(frame.height()) as f32;
-    let usual = shorter(new) / shorter(old);
+    // Графика со своим кадром в новом кадре уже выросла сама: она в него вписана.
+    let laid = |project: &Project| {
+        let inside = only(&members).and_then(Clip::compound);
+        inside.map_or(1.0, |inside| project.growth_of(inside))
+    };
+    let grown = laid(target.project) / laid(from);
+    let usual = shorter(new) / shorter(old) / grown;
     if let Some(refit) = carried(&members, usual) {
         return refit;
     }
@@ -148,7 +154,11 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
     let at = middle_of(first);
     let measured = |project: &Project| {
         let end = only(&members).and_then(|clip| free_end(clip, at));
-        end.or_else(|| ruler::area_on_frame(project, clips, at))
+        // Карточку с фото меряют ею самой, а не пустым кадром вокруг неё.
+        let inside = only(&members)
+            .and_then(|clip| ruler::content_on_frame(project, project.clip(clip.id())?, at));
+        end.or(inside)
+            .or_else(|| ruler::area_on_frame(project, clips, at))
     };
     let (Some(was), Some(now)) = (measured(from), measured(target.project)) else {
         return Refit {
@@ -161,7 +171,14 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
     let is_footage = members.len() == 1 && fills(from, first, seen, frames[0]);
     if matches!(fit, Fit::Fill | Fit::Whole) || (fit == Fit::Auto && is_footage) {
         // Съёмку меряют тем, что от неё было видно, остальное — целиком.
-        let area = if is_footage { seen } else { now };
+        let area = if is_footage {
+            LaidArea {
+                center: seen.center.times(grown),
+                size: seen.size.times(grown),
+            }
+        } else {
+            now
+        };
         let (x, y) = (
             frames[1].size.x / area.size.x.max(1.0),
             frames[1].size.y / area.size.y.max(1.0),
@@ -200,7 +217,7 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
             old: axis.of(frames[0]).size,
             new: axis.of(frames[1]).size,
             free: axis.of(target.free),
-            growth,
+            growth: growth * grown,
             margin: shorter(new) * USUAL_MARGIN,
         };
         stand.middle(spot[axis as usize]) - axis.of(now).middle * growth
@@ -209,6 +226,31 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
         growth,
         shift: MaskVector::new(shift[0], shift[1]),
     }
+}
+
+/// Монтаж `parcel`, вставший в кадр открытого монтажа `home` по тем же правилам, что и в другой формат.
+pub(in crate::model::project) fn land_in(parcel: &Project, home: &Project) -> Project {
+    let settings = home.settings();
+    let mut moved = parcel.clone();
+    let inside: Vec<_> = parcel.compounds().iter().map(|entry| entry.id()).collect();
+    for compound in inside {
+        moved.set_frame_inside(compound, parcel.frame_inside(compound));
+    }
+    moved.settings = settings;
+    let mut landed = moved.clone();
+    let target = Target {
+        project: &moved,
+        free: whole(settings.frame_size()),
+    };
+    for bundle in bundles(parcel) {
+        let refit = refit(parcel, &bundle, &target, Care::Usual);
+        let clips = landed.tracks.iter_mut().flat_map(|track| &mut track.clips);
+        for clip in clips.filter(|clip| bundle.contains(&clip.id)) {
+            let place = refit.place(&clip.placement());
+            clip.stand(&place);
+        }
+    }
+    landed
 }
 
 /// Клип, который едет за предметом: место ему даёт предмет, а он в новом кадре уже стоит где надо.
