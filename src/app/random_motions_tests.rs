@@ -93,7 +93,7 @@ pub(super) fn edit_lead(app: &EditorApp, dice: &mut Dice, clip: ClipId) -> Edito
         clip,
         knob: parameter,
     };
-    let lead = match dice.roll(6) {
+    let lead = match dice.roll(8) {
         0 => return EditorCommand::BakeClipLead { clip, parameter },
         1 => None,
         2 => Some(Lead::new(
@@ -104,6 +104,7 @@ pub(super) fn edit_lead(app: &EditorApp, dice: &mut Dice, clip: ClipId) -> Edito
                 to: [0.0, dice.between(-50.0, 50.0)],
             },
         )),
+        6 | 7 => random_formula(document, dice, reader, leading),
         _ if sources.is_empty() => None,
         _ => {
             let source = KnobAddress {
@@ -128,6 +129,40 @@ pub(super) fn edit_lead(app: &EditorApp, dice: &mut Dice, clip: ClipId) -> Edito
         parameter,
         lead: lead.map(Box::new),
     }
+}
+
+/// Формула от своего значения, времени и чужой ручки; спящая — будит себя сама.
+fn random_formula(
+    document: &Project,
+    dice: &mut Dice,
+    reader: KnobAddress,
+    leading: &Clip,
+) -> Option<Lead> {
+    let known = document.clip(reader.clip)?.lead(reader.knob);
+    if let Some(sleeping) = known.filter(|lead| lead.formula().is_some() && !lead.is_on) {
+        let mut awake = sleeping.clone();
+        awake.is_on = true;
+        return Some(awake);
+    }
+    let sources = leading.leading_knobs();
+    let source = (!sources.is_empty()).then(|| KnobAddress {
+        clip: leading.id(),
+        knob: dice.pick(&sources),
+    });
+    let link = source.and_then(|source| document.formula_link(source, &[]));
+    let usual = document.usual_formula(reader)?;
+    let part = match link.as_ref().map(|link| (link.kind, &link.name)) {
+        Some((formula::Kind::Number, name)) => format!("{name} / 4 + {name}.at(time - 1)"),
+        Some((formula::Kind::Vector(_), name)) => format!("{name}.x"),
+        _ => "time * 5".to_owned(),
+    };
+    let text = match usual.gives() {
+        formula::Kind::Flag => format!("{part} > 20 || value"),
+        _ => format!("value * 0.5 + {part}"),
+    };
+    Some(Lead::by_formula(
+        usual.rewritten(text, link.into_iter().collect()),
+    ))
 }
 
 /// Дубль рукой: случайная ручка, случайный отрезок, дёрганое движение.
@@ -172,11 +207,15 @@ pub(super) fn broken_lead(document: &Project) -> Option<String> {
     let clips = document.tracks().iter().flat_map(|track| track.clips());
     clips.into_iter().find_map(|clip| {
         clip.leads().find_map(|(parameter, lead)| {
-            let pieces = lead.pieces();
-            let lost = pieces
-                .iter()
+            let lost = lead
+                .groups()
+                .flatten()
                 .find(|piece| document.clip(piece.clip).is_none());
-            if lost.is_some() || (lead.ear().is_none() && pieces.is_empty()) {
+            // Спящая формула вправе ждать пропавшую ручку: она ничего не ведёт.
+            let is_led = lead.is_on && lead.groups().all(|pieces| !pieces.is_empty());
+            let is_asleep = lead.formula().is_some() && !lead.is_on;
+            let is_right = lead.formula().is_none_or(|formula| formula.is_right());
+            if lost.is_some() || !is_right || !(is_led || is_asleep) {
                 return Some(format!("ручку {parameter:?} некому вести: {lead:?}"));
             }
             let middle = Time::from_ticks((clip.start().ticks() + clip.end().ticks()) / 2);

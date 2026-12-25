@@ -60,6 +60,8 @@ mod wheels;
 mod creative;
 mod family;
 mod follow;
+/// Формула на ручке.
+mod formula;
 mod frame_fit;
 mod graphic;
 mod selection_view;
@@ -79,6 +81,8 @@ use egui::Ui;
 #[derive(Debug, Default)]
 pub struct InspectorOutcome {
     pub actions: Vec<EditorAction>,
+    /// Клип, который пора выбрать.
+    pub select: Option<ClipId>,
     /// Куда поставить курсор: к соседнему ключу.
     pub seek: Option<Time>,
     pub mask: Option<MaskRequest>,
@@ -280,6 +284,7 @@ pub fn show(
         effect_choice: &state.effect_choice,
         color_hand: Selection::of(state.color_hand.is_out()),
     };
+    let returning = formula::banner(ui, config, project);
     let mut outcome = sections::show(
         ui,
         config,
@@ -289,6 +294,7 @@ pub fn show(
         panels,
         added,
     );
+    outcome.select = outcome.select.or(returning);
     outcome.actions.extend(name.into_iter().chain(object_name));
     outcome
 }

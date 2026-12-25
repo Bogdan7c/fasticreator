@@ -1,6 +1,7 @@
 //! Ключевые кадры рядом со своей ручкой: ромбик ставит и убирает ключ на курсоре, стрелки по
 //! бокам ведут курсор к соседним ключам, правая кнопка открывает плавность.
 
+use super::formula;
 use super::lead::{self, ChainPlace};
 use super::outside;
 use super::own_look;
@@ -59,6 +60,9 @@ pub(super) fn keyframe_controls(
     let Some(label) = clip.parameter_label(parameter) else {
         return;
     };
+    if formula::pick_row(ui, config, selection, parameter, slot, edits) {
+        return;
+    }
     let place = lead::show(ui, config, selection, parameter, slot, availability, edits);
     if place == ChainPlace::OverDiamond {
         return;

@@ -11,6 +11,7 @@ use crate::{
         project::{OutsideListEdit, SequenceId},
     },
     ui::inspector::{
+        formula, lead,
         rows::{Edits, LABEL_WIDTH, ROW_HEIGHT, label_column, section_header},
         selection_view::InspectorSelection,
     },
@@ -21,10 +22,11 @@ use crate::{
     },
 };
 use egui::{Popup, Pos2, Rect, Sense, Ui, Vec2};
-use property::{Id, Knob};
+use property::{Id, Knob, KnobKind};
 
 const LABEL: &str = "Show outside";
 const HINT: &str = "Right click: show this control outside the graphic";
+const FORMULA_HINT: &str = "Right click: set it with a formula";
 
 /// Ручка, которую можно вынести.
 #[derive(Debug, Clone, Copy)]
@@ -117,7 +119,7 @@ pub(in crate::ui::inspector) fn offer_picture(
         .on_hover_text("Every copy of the graphic can show its own photo or video in this place");
 }
 
-/// Название ручки: подсказка, а внутри графики ещё и меню.
+/// Название ручки: подсказка и меню с формулой, а внутри графики ещё и с выносом наружу.
 pub(in crate::ui::inspector) fn explain_knob(
     ui: &Ui,
     config: &AppConfig,
@@ -126,10 +128,13 @@ pub(in crate::ui::inspector) fn explain_knob(
     left_middle: Pos2,
     ready: &mut Vec<EditorAction>,
 ) {
-    let Some(offer) = Offer::of(selection, OutsideWhat::Knob(parameter)) else {
+    // У кривых и диапазонов на месте названия стоят свои кнопки: меню закрыло бы их собой. Оно есть у ромбика.
+    let has_label = !matches!(knob.kind(), KnobKind::Curve(_) | KnobKind::Range(_));
+    let offer = Offer::of(selection, OutsideWhat::Knob(parameter));
+    if !has_label || offer.is_none() && !formula::suits(selection, parameter) {
         super::super::rows::explain(ui, knob, left_middle);
         return;
-    };
+    }
     let center = left_middle + Vec2::new(LABEL_WIDTH / 2.0, 0.0);
     let place = Rect::from_center_size(center, Vec2::new(LABEL_WIDTH, ROW_HEIGHT));
     let id = ui.make_persistent_id(("knob-label", parameter));
@@ -137,7 +142,11 @@ pub(in crate::ui::inspector) fn explain_knob(
     Popup::context_menu(&label).show(|menu| {
         menu.set_width(MENU_WIDTH);
         menu_header(menu, knob.name(), config);
-        offer.row(menu, config, ready);
+        lead::offer_formula(menu, config, selection, parameter, ready);
+        if let Some(offer) = offer {
+            offer.row(menu, config, ready);
+        }
     });
-    label.on_hover_text(format!("{}\n{HINT}", knob.about()));
+    let hint = if offer.is_some() { HINT } else { FORMULA_HINT };
+    label.on_hover_text(format!("{}\n{hint}", knob.about()));
 }

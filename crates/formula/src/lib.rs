@@ -22,7 +22,7 @@ mod tests;
 
 pub use batch::{Batch, Room, WrongLanes};
 pub use functions::{FUNCTIONS, FunctionHelp};
-pub use mistake::Mistake;
+pub use mistake::{Mistake, MistakeKind, similar};
 
 use graph::{Ask, Graph, Op};
 

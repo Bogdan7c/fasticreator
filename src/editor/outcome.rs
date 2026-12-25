@@ -188,6 +188,10 @@ pub enum DocumentChange {
     ClipKeyframesChanged {
         clip: ClipId,
     },
+    /// Набирают формулу ручки.
+    FormulaTyped {
+        clip: ClipId,
+    },
     // Изменился собственный текст текстового клипа.
     ClipTextChanged {
         // Идентификатор клипа.
@@ -305,7 +309,9 @@ impl DocumentChange {
     /// Набор текста: буквы одной правки складываются в одну запись истории.
     pub(super) fn is_typing(&self) -> bool {
         match self {
-            Self::ClipTextChanged { .. } | Self::ChartWordsTyped => true,
+            Self::ClipTextChanged { .. } | Self::ChartWordsTyped | Self::FormulaTyped { .. } => {
+                true
+            }
             Self::Group(parts) => !parts.is_empty() && parts.iter().all(Self::is_typing),
             _ => false,
         }

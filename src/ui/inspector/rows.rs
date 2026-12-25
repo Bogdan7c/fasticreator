@@ -10,6 +10,7 @@ use super::titles::TitleRequest;
 use super::{HandRequest, PinRequest, PivotRequest, TrackRequest};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::ids::ClipId;
 use crate::model::knobs::Number;
 use crate::model::time::{Time, TimeRange};
 use crate::state::effect_note::{EffectAction, EffectSubject};
@@ -121,6 +122,8 @@ pub(super) struct Edits {
     pub(super) commands: Vec<EditorCommand>,
     /// Готовые действия со своим жестом: меню ключей.
     pub(super) ready: Vec<EditorAction>,
+    /// Клип, который пора выбрать: ручку для его формулы нашли в другом.
+    pub(super) select: Option<ClipId>,
     /// Куда поставить курсор.
     pub(super) seek: Option<Time>,
     pub(super) mask: Option<MaskRequest>,

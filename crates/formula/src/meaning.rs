@@ -3,7 +3,7 @@ use crate::{
     Input, Kind, Words,
     functions::FUNCTIONS,
     graph::{Draft, Graph, Id, Op},
-    mistake::{Mistake, similar},
+    mistake::{Mistake, MistakeKind, similar},
     numbers,
     tree::{Binary, Body, Expr, ExprKind},
 };
@@ -193,11 +193,16 @@ impl Builder<'_> {
         let references = self.words.references.iter().map(|it| it.name);
         let ready = ["value", "time", "seed", "pi", "true", "false"];
         let advice = similar(name, own.chain(references).chain(ready));
-        let advice = advice.map_or_else(
-            || ". Click another knob to use its value".to_owned(),
-            |word| format!(". Did you mean “{word}”?"),
-        );
-        Mistake::new(at.clone(), format!("Nothing is called “{name}”{advice}"))
+        let kind = if advice.is_some() {
+            MistakeKind::Other
+        } else {
+            MistakeKind::UnknownName
+        };
+        let advice = advice.map_or_else(String::new, |word| format!(". Did you mean “{word}”?"));
+        Mistake {
+            kind,
+            ..Mistake::new(at.clone(), format!("Nothing is called “{name}”{advice}"))
+        }
     }
 
     fn numbers(&mut self, expr: &Expr) -> Result<Value, Mistake> {

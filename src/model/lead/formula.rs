@@ -88,7 +88,8 @@ impl LeadFormula {
     /// Та же формула с другим текстом. Ссылки, которых в новом тексте нет, забыты; версия становится нынешней:
     /// человек правит то, что видит сейчас.
     pub fn rewritten(&self, text: String, links: Vec<FormulaLink>) -> Self {
-        let mut changed = Self::new(text, self.seed, self.gives, links);
+        let changed = Self::new(text, self.seed, self.gives, links);
+        let mut changed = changed.with_before(self.before.clone());
         changed.forget_unused();
         changed
     }
@@ -227,11 +228,10 @@ fn make(
 ) -> Result<Arc<Formula>, Mistake> {
     let Some(version) = Version::known(version) else {
         // Чужой счёт угадывать нельзя: картинка молча стала бы другой.
-        return Err(Mistake {
-            at: 0..text.len(),
-            text: "This formula was made in a newer Fasticut. The control keeps its own value"
-                .to_owned(),
-        });
+        return Err(Mistake::new(
+            0..text.len(),
+            "This formula was made in a newer Fasticut. The control keeps its own value",
+        ));
     };
     let references = links.iter().map(|link| Reference {
         name: &link.name,

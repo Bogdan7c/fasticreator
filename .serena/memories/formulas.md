@@ -9,3 +9,13 @@ Plan and reasons: `docs/expressions-plan.md`; measurements: `docs/expressions-re
 - `Width.at(time - 1)` = `Op::Read`: works on the CPU, refused by WGSL (`NotOnCard`) until knob curves live in video memory (stage 4).
 - No loops; limits: text length, nesting, operations (constants: protection, not settings).
 - Tests: `crates/formula/src/tests.rs`, `crates/formula/tests/on_card.rs` (CPU = video card; keeps the language possible on the card).
+
+## In the app (step 7 of stage 3)
+- A formula is one more kind of link: `LeadSource::Formula(Box<LeadFormula>)` in `src/model/lead/formula.rs`; decided only in `keyframe/settled.rs` through `Lead::shown`. `LeadFormula` keeps text, language version, seed, links (name in the text + `pieces` by permanent ids) and compiles once; the compiled part is not in equality or the file.
+- `Lead::groups()` = every leading knob with its pieces (one for a plain link, any number for a formula). Circles, cuts, copies and lost sources in `src/model/project/leads.rs` work with groups; use it, not `pieces()`, for anything about dependencies.
+- `src/model/project/formulas.rs`: `check_formula`, `unusable_link`, names (`plain_name`, `links_by_name`), baking with return (`KeptMotion`, `awake`). Baked or orphaned formula stays asleep (`is_on == false`) and remembers what was under it; a sleeping one may have dead links, but never a circle.
+- A wrong text or an unknown newer version never stops the project: the knob keeps its own value and the text is saved back untouched.
+- File: `src/project_file/formulas.rs`, `FORMAT_VERSION` 41.
+- Window: `src/ui/inspector/formula/` (`draft` = text being typed, `pick` = choosing a knob by a click, `words` = examples and functions). Only an understood formula goes to the document; the typed one lives in egui memory.
+- A label menu must not cover rows that have buttons in the label place (curves, ranges): see `explain_knob`.
+- Tests: `src/app/formula_tests.rs`, `formulas_tests.rs`, `project_file/tests/leads.rs`, `parcel_tests.rs`, random edits.

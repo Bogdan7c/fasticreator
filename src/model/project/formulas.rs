@@ -111,8 +111,10 @@ impl KeyframeTrack<KnobValue> {
 
 impl Project {
     /// Годится ли формула этой ручке: текст понятен, вид значения тот, ссылки живы и круга не выйдет.
+    /// Спящей пропавшие ручки простительны: она ничего не считает и ждёт, пока её свяжут снова.
     pub(super) fn check_formula(
         &self,
+        lead: &Lead,
         formula: &LeadFormula,
         clip: ClipId,
         parameter: KeyframeParameter,
@@ -125,24 +127,101 @@ impl Project {
             .clip(clip)
             .and_then(|clip| clip.parameter_at(parameter, clip.start()));
         let fits = gives.as_ref().and_then(kind_of) == Some(formula.gives());
-        let is_alive = |link: &FormulaLink| {
-            let mut pieces = link.pieces.iter();
-            !link.pieces.is_empty() && pieces.all(|piece| self.can_feed(*piece, reader))
+        let is_linked = match self.unusable_link(reader, formula) {
+            None => true,
+            Some(link) => !lead.is_on && link.pieces.is_empty(),
         };
-        if formula.is_right() && fits && formula.links().iter().all(is_alive) {
+        if formula.is_right() && fits && is_linked {
             Ok(())
         } else {
             Err(ClipOpError::FormulaRejected)
         }
     }
 
-    /// Новая формула для ручки. Пока её не правили, картинка прежняя.
-    pub fn usual_formula(&self, reader: KnobAddress) -> Option<LeadFormula> {
+    /// Ссылка, с которой формула работать не сможет: ручку удалили, или она сама зависит от `reader`. Круг важнее
+    /// пропажи: его не прощают и спящей формуле.
+    pub fn unusable_link<'a>(
+        &self,
+        reader: KnobAddress,
+        formula: &'a LeadFormula,
+    ) -> Option<&'a FormulaLink> {
+        let closes_circle = |link: &&FormulaLink| {
+            let mut pieces = link.pieces.iter();
+            pieces.any(|piece| !self.can_feed(*piece, reader))
+        };
+        let mut links = formula.links().iter();
+        links
+            .clone()
+            .find(closes_circle)
+            .or_else(|| links.find(|link| link.pieces.is_empty()))
+    }
+
+    /// Имена, которыми в формуле можно сразу звать ручки того же клипа.
+    pub fn link_names(&self, reader: KnobAddress) -> Vec<String> {
+        let Some(clip) = self.clip(reader.clip) else {
+            return Vec::new();
+        };
+        let others = clip.leading_knobs().into_iter();
+        let others = others.filter(|knob| *knob != reader.knob);
+        let labels = others.filter_map(|knob| clip.parameter_label(knob));
+        labels.map(|label| plain_name(&label)).collect()
+    }
+
+    /// Ссылки набранного текста: прежние и те, что человек просто назвал. Имя ручки того же клипа понятно и без
+    /// выбора мышью.
+    pub fn links_by_name(
+        &self,
+        reader: KnobAddress,
+        text: &str,
+        known: &[FormulaLink],
+    ) -> Vec<FormulaLink> {
+        let mut links = known.to_vec();
+        let Some(clip) = self.clip(reader.clip) else {
+            return links;
+        };
+        let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        // С большой буквы в формулах пишутся только ссылки: остальное — слова языка.
+        let names = words.filter(|word| word.starts_with(char::is_uppercase));
+        let mut unknown: Vec<&str> = names
+            .filter(|name| links.iter().all(|link| link.name != *name))
+            .collect();
+        unknown.sort_unstable();
+        unknown.dedup();
+        if unknown.is_empty() {
+            return links;
+        }
+        for knob in clip.leading_knobs() {
+            let label = clip.parameter_label(knob).unwrap_or_default();
+            let source = KnobAddress { knob, ..reader };
+            let name = plain_name(&label);
+            if !unknown.contains(&name.as_str())
+                || knob == reader.knob
+                || links.iter().any(|link| link.name == name)
+            {
+                continue;
+            }
+            // Та же ручка могла быть связана под другим именем: тогда нужна вторая ссылка.
+            links.extend(self.formula_link(source, &[]));
+        }
+        links
+    }
+
+    /// Можно ли ручку записать формулой: кривую или вариант списка числами не выразить.
+    pub fn takes_formula(&self, reader: KnobAddress) -> bool {
+        self.kind_for_formula(reader).is_some()
+    }
+
+    fn kind_for_formula(&self, reader: KnobAddress) -> Option<formula::Kind> {
         let clip = self.clip(reader.clip)?;
         if !clip.takes_lead(reader.knob) {
             return None;
         }
-        let gives = kind_of(&clip.parameter_at(reader.knob, clip.start())?)?;
+        kind_of(&clip.parameter_at(reader.knob, clip.start())?)
+    }
+
+    /// Новая формула для ручки. Пока её не правили, картинка прежняя.
+    pub fn usual_formula(&self, reader: KnobAddress) -> Option<LeadFormula> {
+        let gives = self.kind_for_formula(reader)?;
         let seed = seed_of(reader);
         Some(LeadFormula::new(
             "value".to_owned(),

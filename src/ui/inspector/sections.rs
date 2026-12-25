@@ -342,6 +342,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         drag,
         commands,
         ready,
+        select,
         seek,
         mask,
         title,
@@ -374,6 +375,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
     actions.extend(ready);
     InspectorOutcome {
         actions,
+        select,
         seek,
         mask,
         title,

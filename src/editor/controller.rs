@@ -962,12 +962,17 @@ fn run_command(
             parameter,
             lead,
         } => {
+            let is_formula = lead.as_ref().is_some_and(|lead| lead.formula().is_some());
             let outcome = document
                 .lead_clip_knob(clip, parameter, lead.map(|lead| *lead))
                 .map_err(CommandError::Clip)?;
             Ok(edited(
                 outcome,
-                DocumentChange::ClipKeyframesChanged { clip },
+                if is_formula {
+                    DocumentChange::FormulaTyped { clip }
+                } else {
+                    DocumentChange::ClipKeyframesChanged { clip }
+                },
             ))
         }
         EditorCommand::RecordClipKnobs { clip, takes, care } => document

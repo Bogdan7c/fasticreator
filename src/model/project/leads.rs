@@ -451,8 +451,10 @@ impl Project {
         lead: Option<Lead>,
     ) -> Result<EditOutcome, ClipOpError> {
         let known = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
-        if let Some(formula) = lead.as_ref().and_then(Lead::formula) {
-            self.check_formula(formula, clip, parameter)?;
+        if let Some(lead) = &lead
+            && let Some(formula) = lead.formula()
+        {
+            self.check_formula(lead, formula, clip, parameter)?;
         }
         if let Some(lead) = &lead {
             let refused = ClipOpError::Keyframe(KeyframeError::ParameterNotAnimated);

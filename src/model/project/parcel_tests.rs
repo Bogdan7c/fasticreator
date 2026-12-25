@@ -2,6 +2,8 @@ use super::*;
 use crate::{
     model::{
         chart::ChartKind,
+        keyframe::StyleParameter,
+        lead::{KnobAddress, Lead},
         mask::MaskVector,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         outside::{OutsideValue, OutsideWhat},
@@ -145,6 +147,67 @@ fn a_parcel_holds_only_what_the_graphic_needs() {
     assert_eq!(parcel.compounds().len(), 1);
     let clips: Vec<_> = parcel.tracks().iter().flat_map(|it| it.clips()).collect();
     assert_eq!((clips.len(), clips[0].start()), (1, Time::ZERO));
+}
+
+/// Формула внутри графики едет вместе с ней и в чужом проекте читает уже свою ручку, а не тёзку по номеру.
+#[test]
+fn a_formula_travels_inside_the_graphic() {
+    let mut from = project(frame(1920, 1080));
+    let span = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let star = ClipSpec::shape(Shape::new(ShapeKind::Star), span);
+    let leading = put(&mut from, TrackKind::Text, star);
+    let led = put(
+        &mut from,
+        TrackKind::Text,
+        ClipSpec::text("Led", "Led", span),
+    );
+    let knob = |key| crate::model::keyframe::KeyframeParameter::Style(key);
+    let (scale, rotation) = (knob(StyleParameter::Scale), knob(StyleParameter::Rotation));
+    for (at, value) in [(0.0, 100.0), (4.0, 200.0)] {
+        from.set_clip_keyframe(leading, scale, seconds(at), value)
+            .unwrap();
+    }
+    let (source, reader) = (
+        KnobAddress {
+            clip: leading,
+            knob: scale,
+        },
+        KnobAddress {
+            clip: led,
+            knob: rotation,
+        },
+    );
+    let link = from.formula_link(source, &[]).unwrap();
+    let formula = from.usual_formula(reader).unwrap();
+    let formula = formula.rewritten("Scale / 10 + shake(2, 8)".to_owned(), vec![link]);
+    from.lead_clip_knob(led, rotation, Some(Lead::by_formula(formula)))
+        .unwrap();
+    let folded = from
+        .fold_into_compound(&[leading, led], LinkPolicy::PreserveLinks)
+        .unwrap();
+    from.tie_together();
+    // Поворот титра внутри первой попавшейся графики проекта.
+    let turned = |project: &Project| {
+        let inside = SequenceId::Compound(project.compounds()[0].id());
+        let clips: Vec<&Clip> = project.montage(inside).unwrap().clips().collect();
+        let led = clips.iter().find(|clip| clip.lead(rotation).is_some());
+        let led = led.expect("формула доехала");
+        let lead = led.lead(rotation).unwrap();
+        let source = lead.formula().unwrap().links()[0].pieces[0].clip;
+        assert!(clips.iter().any(|clip| clip.id() == source));
+        led.parameter_at(rotation, seconds(2.0)).unwrap()
+    };
+    let was = turned(&from);
+    assert!(was.number().unwrap() > 5.0, "{was:?}");
+    let mut home = project(frame(1280, 720));
+    put(
+        &mut home,
+        TrackKind::Text,
+        ClipSpec::text("Here", "Here", span),
+    );
+    place(&mut home, &from.parcel_of(folded.clips[0]).unwrap(), 5.0);
+    home.tie_together();
+    assert_eq!(turned(&home), was);
 }
 
 /// Плашка приезжает в чужой проект со своими словами, картинкой и местом у края.

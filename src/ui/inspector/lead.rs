@@ -4,6 +4,7 @@
 //! ведомой ручки вместо ромбика стоит цепочка, и щелчок по ней раскрывает настройку прямо под
 //! строкой. Пересчёт записан так, как о нём говорят: «пока та идёт от — до, эта идёт от — до».
 use super::ear_rows::EarRows;
+use super::formula::{self, FormulaRows};
 use super::outside;
 use super::rows::{
     Edits, Home, LABEL_WIDTH, NumberRowSpec, ROW_HEIGHT, TypedRange, combo_row, details_open,
@@ -92,7 +93,13 @@ pub(super) fn availability(
     let lead = selection
         .single_clip()
         .and_then(|clip| clip.lead(parameter));
-    if usual.is_enabled() && lead.is_some_and(Lead::decides) {
+    let decides = usual.is_enabled() && lead.is_some_and(Lead::decides);
+    if decides && lead.is_some_and(|lead| lead.formula().is_some()) {
+        return Availability::disabled(
+            "A formula sets this control. Click the chain to change it.",
+        );
+    }
+    if decides {
         return Availability::disabled(
             "Another control leads this one. Click the chain to change it.",
         );
@@ -154,7 +161,10 @@ pub(super) fn show(
     let chain = ui.interact(slot, id, Sense::click());
     let hint = match (lead, shown.is_some()) {
         (_, true) => format!("Close the link of {label}"),
-        (Some(lead), false) => format!("{label} follows {}", leader_name(selection, lead)),
+        (Some(lead), false) => match lead.formula() {
+            Some(formula) => format!("{label} = {}", formula.text()),
+            None => format!("{label} follows {}", leader_name(selection, lead)),
+        },
         (None, false) => String::new(),
     };
     report_button_accessibility(&chain, Availability::enabled(), &hint);
@@ -211,19 +221,10 @@ pub(super) fn offers(
     if !clip.takes_lead(parameter) {
         return;
     }
-    let reader = KnobAddress {
-        clip: clip.id(),
-        knob: parameter,
-    };
-    let open = |menu: &Ui| {
-        open(
-            menu,
-            Some(Opened {
-                reader,
-                browsing: None,
-            }),
-        );
-    };
+    let open = |menu: &Ui| open(menu, Some(usual_view(clip.id(), parameter)));
+    if formula::offer_row(menu, config, selection, parameter, ready) {
+        open(menu);
+    }
     if let Some(number) = number_of(clip, parameter)
         && menu_row(menu, "Follow sound", config).clicked()
     {
@@ -239,6 +240,29 @@ pub(super) fn offers(
     if menu_row(menu, "Follow another control\u{2026}", config).clicked() {
         open(menu);
         menu.close();
+    }
+}
+
+/// Одна строка про формулу для меню на названии ручки.
+pub(super) fn offer_formula(
+    menu: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    parameter: KeyframeParameter,
+    ready: &mut Vec<EditorAction>,
+) {
+    if let Some(clip) = selection.single_clip()
+        && formula::offer_row(menu, config, selection, parameter, ready)
+    {
+        open(menu, Some(usual_view(clip.id(), parameter)));
+    }
+}
+
+/// Раскрытая настройка, в которой ещё ничего не искали.
+const fn usual_view(clip: ClipId, knob: KeyframeParameter) -> Opened {
+    Opened {
+        reader: KnobAddress { clip, knob },
+        browsing: None,
     }
 }
 
@@ -323,6 +347,18 @@ impl LeadRows<'_> {
 
     /// Настройка существующей связи.
     fn lead(&self, ui: &mut Ui, shown: Opened, lead: &Lead, edits: &mut Edits) {
+        if let Some(formula) = lead.formula() {
+            let rows = FormulaRows {
+                config: self.config,
+                selection: self.selection,
+                clip: self.clip,
+                parameter: self.parameter,
+                availability: self.availability,
+            };
+            rows.show(ui, lead, formula, edits);
+            self.farewell(ui, lead, edits);
+            return;
+        }
         let mut changed = lead.clone();
         ui.horizontal(|row| {
             label_column(row, "Linked", self.config);
@@ -339,26 +375,49 @@ impl LeadRows<'_> {
                 self.delay(ui, *delay, &mut changed, edits);
             }
             LeadSource::Sound(ear) => self.sound(ui, lead, ear, &mut changed, edits),
+            // Её строки показаны выше.
             LeadSource::Formula(_) => {}
         }
         if changed != *lead {
             self.put(changed, edits);
         }
+        self.farewell(ui, lead, edits);
+    }
+
+    /// Как расстаться со связью: оставить движение или вернуться к своему значению.
+    fn farewell(&self, ui: &mut Ui, lead: &Lead, edits: &mut Edits) {
+        let is_formula = lead.formula().is_some();
+        let (kept, parting) = if is_formula {
+            (
+                "Makes ordinary keyframes. The formula stays here, turned off, and can be turned on again",
+                "Remove formula",
+            )
+        } else {
+            (
+                "Keeps the movement and forgets where it came from",
+                "Unlink",
+            )
+        };
         ui.horizontal(|row| {
-            if row
-                .link("Turn into keyframes")
-                .on_hover_text("Keeps the movement and forgets where it came from")
-                .clicked()
+            // Спящую формулу в ключи уже превратили.
+            let can_bake = lead.is_on || !is_formula;
+            if can_bake
+                && row
+                    .link("Turn into keyframes")
+                    .on_hover_text(kept)
+                    .clicked()
             {
                 edits.commands.push(EditorCommand::BakeClipLead {
                     clip: self.clip.id(),
                     parameter: self.parameter,
                 });
-                open(row, None);
+                if !is_formula {
+                    open(row, None);
+                }
             }
             row.with_layout(Layout::right_to_left(Align::Center), |end| {
                 end.add_space(INDENT);
-                if end.link("Unlink").clicked() {
+                if end.link(parting).clicked() {
                     edits.commands.push(EditorCommand::LeadClipKnob {
                         clip: self.clip.id(),
                         parameter: self.parameter,

@@ -7,13 +7,23 @@ pub struct Mistake {
     /// Байты текста, которые надо подчеркнуть.
     pub at: Range<usize>,
     pub text: String,
+    pub kind: MistakeKind,
+}
+
+/// Чем окну отличать одну ошибку от другой: слова для этого не годятся.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MistakeKind {
+    /// Такого имени нет, и на известные формуле слова оно не похоже. Хозяин ручек может знать больше.
+    UnknownName,
+    Other,
 }
 
 impl Mistake {
-    pub(crate) fn new(at: Range<usize>, text: impl Into<String>) -> Self {
+    pub fn new(at: Range<usize>, text: impl Into<String>) -> Self {
         Self {
             at,
             text: text.into(),
+            kind: MistakeKind::Other,
         }
     }
 }
@@ -27,7 +37,7 @@ impl fmt::Display for Mistake {
 impl std::error::Error for Mistake {}
 
 /// Самое похожее слово из `known`, если человек, судя по всему, просто опечатался.
-pub(crate) fn similar<'a>(typed: &str, known: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub fn similar<'a>(typed: &str, known: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let letters = |word: &str| word.to_lowercase().chars().collect::<Vec<_>>();
     let typed = letters(typed);
     let distances = known.map(|word| (distance(&typed, &letters(word)), word));

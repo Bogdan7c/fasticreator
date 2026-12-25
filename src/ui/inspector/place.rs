@@ -168,6 +168,7 @@ fn axes_menu(
             edits.ready.push(EditorAction::Command(group));
             menu.close();
         }
+        lead::offer_formula(menu, config, selection, parameter, &mut edits.ready);
         offer_row(menu, config, selection, parameter, &mut edits.ready);
     });
     response.on_hover_text(format!("{hint}\nRight click: {}", action.to_lowercase()));
