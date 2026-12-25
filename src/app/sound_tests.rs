@@ -255,6 +255,34 @@ fn solo_silences_the_other_track_until_it_is_released() {
     assert_eq!(heard(&mut window), 2);
 }
 
+/// Дорожка, наполовину ушедшая под край панели, остаётся целой: её кнопки не сползают на соседнюю.
+#[test]
+fn buttons_stay_on_a_track_that_goes_under_the_edge() {
+    let mut window = window();
+    let name = format!("Solo {}", track(&window).name());
+    // Насколько соло ниже клипа своей дорожки: клип лежит по всей её высоте.
+    let offset = |window: &Window| {
+        let solo = window.harness.query_by_label(&name)?;
+        let clips = window.harness.get_all_by_label_contains("talk.mp4");
+        let lowest = clips.map(|node| node.rect().top()).fold(0.0, f32::max);
+        Some(solo.rect().center().y - lowest)
+    };
+    let whole = offset(&window).unwrap();
+    let mut shown_times = 0;
+    for height in (400..1100).step_by(8) {
+        window.harness.set_size(Vec2::new(1360.0, height as f32));
+        window.settle();
+        if let Some(shown) = offset(&window) {
+            assert!(
+                (shown - whole).abs() < 0.5,
+                "{height}: {shown} вместо {whole}"
+            );
+            shown_times += 1;
+        }
+    }
+    assert!(shown_times > 0);
+}
+
 /// Кладёт звуковой файл на новую нижнюю дорожку. Монтаж в окне длиной 12 секунд.
 pub(super) fn add_sound(window: &mut Window, path: &str) -> TrackId {
     let streams = MediaStreams::only(MediaKind::Audio);

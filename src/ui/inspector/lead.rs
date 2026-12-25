@@ -31,6 +31,7 @@ use crate::{
 };
 use egui::{Align, Id, Layout, Popup, Pos2, Rect, Response, Sense, Ui, Vec2};
 use property::{KnobKind, NumberKnob};
+use std::cmp::Reverse;
 
 /// Отступ раскрытой настройки: видно, к какой ручке она относится.
 const INDENT: f32 = 10.0;
@@ -457,17 +458,19 @@ impl LeadRows<'_> {
         sources.filter(|source| self.selection.document().can_lead(*source, self.reader()))
     }
 
-    /// Клипы, которым есть чем вести: сначала этот, дальше — чем ближе по времени, тем выше.
+    /// Клипы, которым есть чем вести: сначала этот, дальше — чем дольше они на экране вместе с ним,
+    /// тем выше. Сосед по склейке касается его только краем и стоит уже после них.
     fn nearest_clips(&self) -> impl Iterator<Item = &Clip> {
-        let away = |clip: &Clip| {
-            let before = clip.start().ticks() - self.clip.end().ticks();
-            let after = self.clip.start().ticks() - clip.end().ticks();
-            before.max(after).max(0)
+        // У разошедшихся клипов общее время отрицательное: чем дальше клип, тем он ниже.
+        let together = |clip: &Clip| {
+            let start = clip.start().max(self.clip.start());
+            let end = clip.end().min(self.clip.end());
+            end.ticks() - start.ticks()
         };
         let tracks = self.selection.document().tracks().iter();
         let clips = tracks.flat_map(|track| track.clips());
         let mut clips: Vec<&Clip> = clips.collect();
-        clips.sort_by_key(|clip| (clip.id() != self.clip.id(), away(clip)));
+        clips.sort_by_key(|clip| (clip.id() != self.clip.id(), Reverse(together(clip))));
         let clips = clips.into_iter();
         clips.filter(|clip| self.suited(clip).next().is_some())
     }

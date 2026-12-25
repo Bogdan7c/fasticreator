@@ -226,6 +226,17 @@ impl MotionKind {
         }
     }
 
+    /// То же движение, но картинка остаётся своего размера, даже если покажется край кадра.
+    #[must_use]
+    pub fn with_bare_edges(mut self) -> Self {
+        match &mut self {
+            Self::Cycle(cycle) => cycle.edges = Edges::Bare,
+            Self::Travel(travel) => travel.edges = Edges::Bare,
+            Self::Move { .. } | Self::Join { .. } => {}
+        }
+        self
+    }
+
     /// Подходит ли движение тому, что движется.
     pub fn suits(&self, subject: Subject) -> bool {
         match (subject, self) {

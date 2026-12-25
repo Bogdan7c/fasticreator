@@ -124,6 +124,10 @@ impl Project {
         if let MotionEdit::Replace(kinds) = &edit {
             fresh.extend(kinds.iter().map(|_| self.ids.motion()));
         }
+        let edit = match edit {
+            MotionEdit::Add(kind) => MotionEdit::Add(self.suited_to_frame(id, kind)),
+            other => other,
+        };
         let clip = self.editable_clip_mut(id)?;
         let subject = clip.motion_subject().ok_or(ClipOpError::MotionRejected)?;
         // На склейке с переходом край уже занят: два перехода разом не нарисовать.
@@ -180,10 +184,20 @@ impl Project {
 
     /// Показ под мышью: у клипа одно движение, и оно опережает плеер на `ahead`.
     pub fn show_only_motion(&mut self, id: ClipId, kind: MotionKind, ahead: Time) {
+        let kind = self.suited_to_frame(id, kind);
         let motion = Motion::new(self.ids.motion(), kind);
         // Запертый клип остаётся прежним: у него и меню закрыто.
         if let Ok(clip) = self.editable_clip_mut(id) {
             clip.motions = ClipMotions::shown_ahead(motion, ahead);
+        }
+    }
+
+    /// Новое движение прячет край кадра, только если картинка его закрывала: маленькую оно раздуло
+    /// бы без всякой пользы. Дальше переключатель в руках человека.
+    fn suited_to_frame(&self, clip: ClipId, kind: MotionKind) -> MotionKind {
+        match self.clip(clip) {
+            Some(clip) if !self.fills_frame(clip) => kind.with_bare_edges(),
+            _ => kind,
         }
     }
 

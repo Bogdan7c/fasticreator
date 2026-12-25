@@ -8,7 +8,8 @@ use crate::model::{
     ids::ClipId,
     keyframe::{KeyframeParameter, StyleParameter},
     lead::{Lead, LeadScale, LeadWay},
-    project::Clip,
+    project::{Clip, ClipSpec, MediaPlace, NewTrackPlace, Speed},
+    time::{Time, TimeRange},
 };
 use egui::{Key, Modifiers, PointerButton, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
@@ -208,4 +209,38 @@ fn a_position_is_offered_a_neighbour_at_once() {
         LeadWay::OnTop,
         "едет рядом, а не прыгает на чужое место"
     );
+}
+
+/// Первым предложен тот, кто на экране вместе с клипом: сосед по склейке касается его лишь краем,
+/// хотя и стоит в монтаже выше.
+#[test]
+fn a_clip_seen_together_is_offered_before_a_neighbour() {
+    let mut scene = scene();
+    let start = scene.clip().end();
+    let mut project = scene.window.app().document().clone();
+    let media = project.media_sources()[0].id();
+    let range = TimeRange::new(start, start.checked_add(seconds(2.0)).unwrap()).unwrap();
+    let spec = ClipSpec::media("below", media, range, Time::ZERO, Speed::NORMAL);
+    let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    project.insert_media(spec, place).unwrap();
+    let origin = crate::editor::DocumentOrigin::New;
+    scene.window.app().replace_document(project, origin);
+    // Выбран второй клип: первый кончается ровно там, где он начинается.
+    scene.clip = scene.window.video(1);
+    let selected = scene.clip;
+    scene.window.app().state.select_clip(selected);
+    scene.window.seek(start.as_secs_f64() + 0.5);
+    let diamond = "Add Position keyframe at the playhead";
+    scene.window.harness.get_by_label(diamond).click_secondary();
+    scene.window.settle();
+    scene.click("Follow another control\u{2026}");
+    scene.choose("Choose", "Position");
+    let leader = scene
+        .clip()
+        .lead(KeyframeParameter::Position)
+        .unwrap()
+        .pieces()[0]
+        .clip;
+    let document = scene.window.app().document();
+    assert_eq!(document.clip(leader).unwrap().name(), "below");
 }

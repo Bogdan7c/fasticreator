@@ -1,6 +1,7 @@
 //! Картинка файла на экране в один момент: что под рукой, если смотреть глазами файла.
 use super::{Clip, Project, TrackFor, TrackKind, TrackPlace, sights::ShownPicture};
 use crate::model::{
+    clip_style::CropInsets,
     ids::{ClipId, MediaId, ObjectId},
     mask::MaskVector,
     time::{Time, TimeSpan},
@@ -153,6 +154,23 @@ impl Project {
         clips
             .find(|clip| self.shows(clip, at, place))
             .map(|clip| clip.id())
+    }
+
+    /// Закрывает ли картинка клипа весь кадр, пока на неё не поставили движение. Вывеске в углу и
+    /// вырезанному предмету беречь край кадра незачем: он и так виден вокруг них.
+    pub(super) fn fills_frame(&self, clip: &Clip) -> bool {
+        // Углы чуть внутри кадра: у картинки ровно в кадр они спорили бы с округлением.
+        const NEAR_CORNER: f32 = 0.499;
+        let frame = self.settings().frame_size();
+        let (x, y) = (
+            frame.width() as f32 * NEAR_CORNER,
+            frame.height() as f32 * NEAR_CORNER,
+        );
+        let corners = [(-x, -y), (x, -y), (x, y), (-x, y)].map(|(x, y)| MaskVector::new(x, y));
+        clip.style().crop() == CropInsets::NONE
+            && corners
+                .into_iter()
+                .all(|corner| self.shows(clip, clip.start(), corner))
     }
 
     /// Попадает ли точка кадра в картинку клипа.

@@ -340,7 +340,9 @@ fn show_track(
     row_ui
         .painter()
         .rect_filled(lane, 0.0, ctx.config.theme.lane_bg);
-    let header = ctx.frame.header().intersect(row);
+    // Заголовок раскладывается по целой строке, а у края панели его обрезает прокрутка. Если сначала
+    // обрезать место, кнопки сползут из ушедшей под край дорожки на соседнюю.
+    let header = Rect::from_x_y_ranges(ctx.frame.header().x_range(), row.y_range());
     track_header::show(&mut row_ui, &ctx, state, track, header, actions);
     // Клипы дорожки рисуются в области времени по абсолютным координатам.
     clips::show_clips(

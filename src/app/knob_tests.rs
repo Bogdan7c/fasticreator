@@ -1,6 +1,7 @@
 //! Ручки незнакомого эффекта в настоящем окне: каждый вид настраивается, попадает в документ
 //! и доходит до движка.
 
+use super::compound_tests::double_click;
 use super::editing_tests::{PRIMARY, Window};
 use crate::model::creative::EffectInstance;
 use crate::model::ids::ClipId;
@@ -105,6 +106,34 @@ fn every_kind_of_knob_is_adjusted_and_reaches_the_engine() {
         value(&window, clip, "center"),
         KnobValue::Vector2([0.5, 0.5])
     );
+}
+
+/// Двойной щелчок по числу привычен не меньше одиночного: знак и дробь старого числа
+/// не должны приписаться к новому.
+#[test]
+fn a_double_click_replaces_the_whole_number() {
+    // Дольше двойного порога двойного щелчка из помощника: кадр теста длится четверть секунды.
+    const PAUSE_FRAMES: usize = 20;
+    let mut window = Window::new();
+    let clip = window.video(0);
+    window.app().state.select_clip(clip);
+    window.settle();
+    let rotation = |window: &Window| {
+        let document = window.harness.state().document();
+        document.clip(clip).unwrap().style().rotation
+    };
+    for (before, typed) in [("0°", "-128.5"), ("-128.5°", "-88"), ("-88°", "15")] {
+        // Пауза: иначе щелчки соседних заходов сложились бы в тройной, а он выделяет всю строку.
+        for _ in 0..PAUSE_FRAMES {
+            window.harness.step();
+        }
+        let name = format!("Rotation: {before}");
+        let field = window.harness.get_by_label(&name).rect().center();
+        double_click(&mut window, field);
+        window.harness.event(Event::Text(typed.into()));
+        window.press(Modifiers::NONE, Key::Enter);
+        assert_eq!(rotation(&window), typed.parse::<f32>().unwrap());
+    }
 }
 
 #[test]

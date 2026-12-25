@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
     model::{
+        clip_style::{ClipStyle, CropInsets},
         ids::ClipId,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        motion::{Actor, Cycle, CycleKind, TravelPreset},
+        motion::{Actor, Cycle, CycleKind, Edges, TravelPreset},
         project::{ClipEdge, ClipFades, ClipSpec, LinkPolicy, Speed, TrackKind, TrackState},
         time::TimeRange,
     },
@@ -259,6 +260,51 @@ fn copies_carry_the_motions_under_their_own_numbers() {
     assert_eq!(copied.len(), 1);
     assert_eq!(copied[0].kind(), motions(&project, clip)[0].kind());
     assert_ne!(copied[0].id(), own);
+}
+
+/// Край кадра прячут у картинки на весь кадр. Вывеску в углу или вырезанный предмет то же движение
+/// раздуло бы без причины.
+#[test]
+fn only_a_picture_that_fills_the_frame_is_enlarged_to_hide_its_edges() {
+    let swing = || MotionKind::Cycle(Cycle::new(CycleKind::Swing, Subject::Picture));
+    let drift = || MotionKind::Travel(TravelPreset::Drift.travel(Subject::Picture));
+    let small = |style: &mut ClipStyle| style.set_scale_axes(42.0, 42.0);
+    let cropped = |style: &mut ClipStyle| style.set_crop(CropInsets::new(0.0, 0.2, 0.0, 0.0));
+    type Change = fn(&mut ClipStyle);
+    let whole: Change = |_| {};
+    let shapes: [(Change, bool); 3] = [(whole, true), (small, false), (cropped, false)];
+    for (shape, is_enlarged) in shapes {
+        for kind in [swing(), drift()] {
+            let (mut project, clip) = filmed();
+            shape(&mut project.editable_clip_mut(clip).unwrap().style);
+            // Под мышью в меню клип показан таким же, каким станет.
+            let mut audition = project.clone();
+            audition.show_only_motion(clip, kind.clone(), Time::ZERO);
+            add(&mut project, clip, kind);
+            for shown in [&project, &audition] {
+                let scale = pose(shown, clip, 2.0).scale;
+                assert_eq!(scale > 100.0, is_enlarged, "размер {scale}");
+            }
+        }
+    }
+}
+
+/// Решает человек: включённый руками переключатель остаётся включённым.
+#[test]
+fn hide_edges_turned_on_by_hand_stays_on() {
+    let (mut project, clip) = filmed();
+    let sign = project.editable_clip_mut(clip).unwrap();
+    sign.style.set_scale_axes(42.0, 42.0);
+    let mut cycle = Cycle::new(CycleKind::Swing, Subject::Picture);
+    let motion = add(&mut project, clip, MotionKind::Cycle(cycle.clone()));
+    cycle.edges = Edges::Covered;
+    let kind = MotionKind::Cycle(cycle);
+    let edit = MotionEdit::Change {
+        motion,
+        kind: kind.clone(),
+    };
+    project.edit_clip_motion(clip, edit).unwrap();
+    assert_eq!(motions(&project, clip)[0].kind(), &kind);
 }
 
 /// Показ под мышью трогает только свою копию монтажа и опережает плеер.
