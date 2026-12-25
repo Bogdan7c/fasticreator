@@ -1,7 +1,7 @@
 //! Кнопка с подписью: одна на верхнюю полосу, библиотеку и диалоги.
 
 use egui::{
-    Align2, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    Align2, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
     WidgetType,
 };
 
@@ -20,6 +20,9 @@ const LABEL_SIZE: f32 = 12.5;
 const TOGGLE_HEIGHT: f32 = 24.0;
 const TOGGLE_INSET: f32 = 9.0;
 const TOGGLE_LABEL_SIZE: f32 = 11.0;
+/// Место под стрелку у кнопки, которая открывает список, и сама стрелка.
+const ARROW_ROOM: f32 = 12.0;
+const ARROW: Vec2 = Vec2::new(7.0, 4.5);
 
 /// Вес кнопки среди соседей.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +107,22 @@ pub fn labelled_button(
     }
 }
 
+/// Что стоит в кнопке после подписи.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tail {
+    Nothing,
+    /// Стрелка вниз: по щелчку откроется список.
+    Arrow,
+}
+
+/// Сколько места займёт `toggle_button` с такой подписью.
+pub fn toggle_width(ui: &Ui, label: &str) -> f32 {
+    let font = FontId::proportional(TOGGLE_LABEL_SIZE);
+    let color = ui.visuals().text_color();
+    let measured = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+    (TOGGLE_INSET * 2.0 + measured.size().x).ceil()
+}
+
 /// Небольшая кнопка, которая остаётся нажатой: включает вид или панель.
 pub fn toggle_button(
     ui: &mut Ui,
@@ -111,15 +130,28 @@ pub fn toggle_button(
     selection: Selection,
     config: &AppConfig,
 ) -> Response {
+    toggle_with(ui, label, selection, Tail::Nothing, config)
+}
+
+/// Такая же кнопка, но со стрелкой: в ней выбранное, а по щелчку — список остального.
+pub fn list_button(ui: &mut Ui, label: &str, config: &AppConfig) -> Response {
+    toggle_with(ui, label, Selection::Selected, Tail::Arrow, config)
+}
+
+fn toggle_with(
+    ui: &mut Ui,
+    label: &str,
+    selection: Selection,
+    tail: Tail,
+    config: &AppConfig,
+) -> Response {
     let theme = &config.theme;
     let font = FontId::proportional(TOGGLE_LABEL_SIZE);
-    let measured = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), theme.text_primary);
-    let size = Vec2::new(
-        (TOGGLE_INSET * 2.0 + measured.size().x).ceil(),
-        TOGGLE_HEIGHT,
-    );
+    let tail_room = match tail {
+        Tail::Nothing => 0.0,
+        Tail::Arrow => ARROW_ROOM,
+    };
+    let size = Vec2::new(toggle_width(ui, label) + tail_room, TOGGLE_HEIGHT);
     let enabled = Availability::enabled();
     let response = allocate_control(ui, size, Sense::click(), enabled);
     let rect = response.rect;
@@ -130,8 +162,16 @@ pub fn toggle_button(
         (false, false) => (theme.surface_raised, theme.text_primary),
     };
     ui.painter().rect_filled(rect, SMALL_RADIUS, fill);
+    let words = rect.with_max_x(rect.right() - tail_room);
     ui.painter()
-        .text(rect.center(), Align2::CENTER_CENTER, label, font, ink);
+        .text(words.center(), Align2::CENTER_CENTER, label, font, ink);
+    if tail == Tail::Arrow {
+        let middle = Pos2::new(words.right(), rect.center().y);
+        let arrow = Rect::from_center_size(middle, ARROW);
+        let corners = vec![arrow.left_top(), arrow.right_top(), arrow.center_bottom()];
+        ui.painter()
+            .add(Shape::convex_polygon(corners, ink, Stroke::NONE));
+    }
     draw_focus_ring(ui, rect, SMALL_RADIUS, state, config);
     response.widget_info(|| {
         WidgetInfo::selected(

@@ -31,6 +31,7 @@ Owner decisions (binding):
 - SVG drawings as graphics, repaint of a graphic, drawing by parts: `mem:svg-drawings`.
 - Knobs shown outside, own values of every copy of a graphic: `mem:outside-knobs`.
 - Parents, groups, plates that fit text, graphics: `mem:families`.
+- Several looks (variants) of one graphic, seen vs stored document: `mem:looks`.
 - Text room, rows and columns, middle and length of a graphic: `mem:layout`.
 - A clip as a mask for another one, puppet pins: `mem:mattes-pins`.
 - Building a project by a JavaScript scene script: `mem:scene-scripts`.

@@ -1,0 +1,11 @@
+# Looks: several variants of one graphic
+- `Compound.looks: Vec<Look{id,name,clips}>` (`model/project/compound/looks.rs`). Empty = one look. The FIRST look is the content itself, its `clips` is always empty. Every other look stores a whole own version of each clip that differs from the content. Ids "look-N".
+- Shared by all looks: clip ids, time, source, speed, order, transitions, markers, track settings. Only knob-like things differ (`Clip::stands_like` / `looks_like` / `has_same_knob` in `compound/merge.rs`).
+- The worn look is a view, like the open sequence: `Compounds.worn`, `Viewpoint{sequence, look}`. Not saved, not part of equality; history stores it so undo returns to the look of the edit.
+- `EditorController::document()` = the document dressed in the worn look (what UI, preview, inspector read). `stored_document()` = the canonical one; export, save and any whole-project comparison must use it.
+- Edits go through `Project::edit_seen` (`compound/worlds.rs`): knob edits stay in the worn look; edits of the first look flow to the others by a three-way merge; structural edits run in every look and the differences are recomputed. Flag `is_one_look` makes commands nested in a group run plainly. `CompoundEdit::Look` bypasses `edit_seen`.
+- Merge rules: trait `Inherit::inherited(own, then, now)` and macro `inherits!` (`model/inherit.rs`). A NEW field of a clip, style, shape, effect or motion must be listed there and in `merge.rs`, otherwise looks silently lose or freeze it.
+- Outside: a synthetic first face knob "Look" (`look_knob_id()`, Choice, step keys) appears when there are 2+ looks; `dress()` applies it first; `Clip::look_at(time)`. Opening a copy opens the look it shows at the playhead.
+- UI: chips over the player `ui/preview/looks_bar.rs` (fold into a list button when narrow; the list and the context menu of one button need different popup ids), dots and "Different in …" `ui/inspector/own_look.rs`. Reset of a knob in a look = value of the first look (`own_look::beneath`).
+- Known limits: folding clips that have own values in a look is refused (`ClipOpError::LooksDiffer`); reset with several clips selected goes to the factory value (backlog).
+- Tests: `editor/tests/looks.rs`, `project_file/tests/looks.rs`, `app/look_tests.rs`, random edits (`app/random_outside_tests.rs::look_step`).

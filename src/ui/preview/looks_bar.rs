@@ -8,7 +8,7 @@ use crate::{
         project::{Look, LookEdit, Project, SequenceId},
     },
     widgets::{
-        button::toggle_button,
+        button::{list_button, toggle_button, toggle_width},
         control::Selection,
         menu::{MENU_WIDTH, menu_marked_row, menu_row, menu_separator},
     },
@@ -17,10 +17,19 @@ use egui::{Key, Popup, PopupCloseBehavior, Response, TextEdit, Ui};
 use property::Id;
 
 const NEW_LOOK: &str = "New look";
-/// Уже этого места чипы не показывают: вместо них одна кнопка со списком.
-const CHIPS_LEAST_WIDTH: f32 = 150.0;
-/// Сколько в среднем занимает один вид с именем.
-const CHIP_WIDTH: f32 = 72.0;
+/// Столько места видам достаётся всегда: два-три коротких имени видны рядом и в небольшом окне, а
+/// инструменты рисования ужимаются сами.
+const LEAST_ROOM: f32 = 170.0;
+/// Имя длиннее на кнопке укорачивается: целиком оно в меню и в подсказке.
+const LONGEST_NAME: usize = 16;
+
+fn short(name: &str) -> String {
+    if name.chars().count() <= LONGEST_NAME {
+        return name.to_owned();
+    }
+    let kept: String = name.chars().take(LONGEST_NAME - 1).collect();
+    format!("{}…", kept.trim_end())
+}
 
 struct LooksBar<'a> {
     config: &'a AppConfig,
@@ -56,8 +65,13 @@ pub(super) fn show(
         current: document.worn_look().map(Look::id).or(first),
     };
     row.add_space(8.0);
-    let wanted = CHIP_WIDTH * entry.looks().len() as f32;
-    if entry.looks().is_empty() || wanted <= room.max(CHIPS_LEAST_WIDTH) {
+    let gap = row.spacing().item_spacing.x;
+    let chips = entry.looks().iter();
+    let wanted: f32 = chips
+        .map(|look| toggle_width(row, &short(look.name())) + gap)
+        .sum();
+    // Кнопка «+» стоит в том же ряду. Где не помещается всё, остаётся одна кнопка со списком.
+    if entry.looks().is_empty() || wanted + toggle_width(row, "+") <= room.max(LEAST_ROOM) {
         bar.chips(row, actions);
     } else {
         bar.list(row, actions);
@@ -68,14 +82,15 @@ impl LooksBar<'_> {
     fn chips(&self, row: &mut Ui, actions: &mut Vec<PreviewAction>) {
         for look in self.looks {
             let is_current = Selection::of(self.current == Some(look.id()));
-            let chip = toggle_button(row, look.name(), is_current, self.config);
+            let chip = toggle_button(row, &short(look.name()), is_current, self.config);
             if chip.clicked() {
                 actions.push(PreviewAction::WearLook(look.id()));
             }
             self.menu(&chip, look, actions);
-            chip.on_hover_text(
-                "What you change here stays in this look. Right click to rename, copy or delete it",
-            );
+            chip.on_hover_text(format!(
+                "{}: what you change here stays in this look. Right click to rename, copy or delete it",
+                look.name()
+            ));
         }
         let label = if self.looks.is_empty() { "+ Look" } else { "+" };
         let add = toggle_button(row, label, Selection::Normal, self.config);
@@ -95,8 +110,10 @@ impl LooksBar<'_> {
             .iter()
             .find(|look| self.current == Some(look.id()));
         let name = current.map_or("Look", Look::name);
-        let button = toggle_button(row, name, Selection::Selected, self.config);
-        Popup::menu(&button).show(|menu| {
+        let button = list_button(row, &short(name), self.config);
+        // По правому щелчку у той же кнопки открывается другое меню: номера у них должны быть разные.
+        let list = Popup::menu(&button).id(button.id.with("looks"));
+        list.show(|menu| {
             for look in self.looks {
                 let is_current = self.current == Some(look.id());
                 if menu_marked_row(menu, look.name(), is_current, self.config).clicked() {

@@ -7,7 +7,7 @@ use crate::{
     editor::{CompoundEdit, EditorCommand},
     model::{
         ids::{ClipId, CompoundId},
-        project::{ClipSpec, LinkPolicy, SequenceId, TrackKind},
+        project::{ClipSpec, LinkPolicy, LookEdit, SequenceId, TrackKind},
         shape::{Shape, ShapeEdit, ShapeKind, ShapeKnob},
         time::{Time, TimeRange},
     },
@@ -130,4 +130,36 @@ fn a_copy_opens_in_the_look_it_shows() {
     window.click("Look 1");
     undo(&mut window);
     assert_eq!(worn(&mut window), Some(look));
+}
+
+/// В тесном просмотре вместо ряда кнопок одна, и через неё можно открыть любой вид.
+#[test]
+fn many_looks_fold_into_a_list() {
+    let (mut window, _, _, compound) = open_graphic();
+    window.click("New look");
+    for index in 0..9 {
+        let look = window.app().document().viewpoint().look.unwrap();
+        let name = format!("A rather long name {index}");
+        for edit in [
+            LookEdit::Rename { look, name },
+            LookEdit::Add { like: None },
+        ] {
+            let edit = CompoundEdit::Look { compound, edit };
+            window.app().apply_command(EditorCommand::Compound(edit));
+        }
+        window.settle();
+    }
+    assert!(!shows(&window, "Look 1"));
+    let shown = window
+        .app()
+        .document()
+        .worn_look()
+        .unwrap()
+        .name()
+        .to_owned();
+    window.click(&shown);
+    window.click("Look 1");
+    // Первый вид — само содержимое, отдельно его никто не «носит».
+    assert!(window.app().document().worn_look().is_none());
+    assert!(shows(&window, "Look 1"));
 }

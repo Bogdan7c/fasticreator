@@ -57,7 +57,7 @@ use crate::state::enhance::EnhanceView;
 
 pub(super) const SWITCH_INSET: f32 = 6.0;
 /// Строка с именем выделенного клипа.
-const NAME_HEIGHT: f32 = 17.0;
+const NAME_HEIGHT: f32 = 16.0;
 
 /// Что инспектору нужно знать об инструментах окна, кроме самих клипов.
 pub(crate) struct ToolPanels<'a> {
