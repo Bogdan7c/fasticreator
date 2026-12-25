@@ -209,3 +209,43 @@ fn letters_are_measured_from_the_middle_of_the_frame() {
     assert!(area.center.x.abs() < 10.0, "{area:?}");
     assert!((250.0..540.0).contains(&area.center.y), "{area:?}");
 }
+
+/// Число бежит к написанному, а место титра всё это время меряют по итогу: плашка вокруг не дрожит.
+#[test]
+fn a_counting_number_changes_the_text_but_not_its_place() {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(seconds(1.0), seconds(5.0)).unwrap();
+    let spec = ClipSpec::text("title", "$12 500", range);
+    let title = project.add_clip(track, spec).unwrap();
+    project
+        .edit_clip_text(title, TextEdit::Count(Some(0.0)))
+        .unwrap();
+    let counted = KeyframeParameter::Text(TextParameter::Counted);
+    for (at, value) in [(0.0, 0.0_f32), (2.0, 100.0)] {
+        project
+            .set_clip_keyframe(title, counted, seconds(at), value)
+            .unwrap();
+    }
+    let plan = PlaybackPlan::snapshot(&project).unwrap();
+    let clip = &plan.montage().visual().tracks()[0].clips()[0];
+    let content = text_content("$12 500", clip);
+    let shown = |at: f64| {
+        let at = to_media_time(seconds(at));
+        content.shown_at(at.into()).text.clone()
+    };
+    assert_eq!(
+        (shown(1.0), shown(3.0)),
+        ("$0".to_owned(), "$12 500".to_owned())
+    );
+    let middle = shown(2.0);
+    assert!(middle != "$0" && middle != "$12 500", "{middle}");
+    assert_eq!(content.digits, Digits::Even);
+
+    let frame = project.settings().frame_size();
+    let clip = project.clip(title).unwrap();
+    assert_eq!(
+        letters_area(clip, seconds(1.0), frame),
+        letters_area(clip, seconds(4.0), frame)
+    );
+}

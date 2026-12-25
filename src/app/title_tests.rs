@@ -461,3 +461,26 @@ fn a_left_aligned_title_grows_to_the_right() {
     window.state_mut().apply_command(edit);
     assert!((side(&window, 0.5) - after.1).abs() < 1.0);
 }
+
+/// Счёт включают одной кнопкой: число сразу бежит от нуля, а выключенный не оставляет следов.
+#[test]
+fn a_number_counts_up_by_one_switch() {
+    let (mut window, clip) = window("12 500");
+    window.state_mut().follow_motion_settings();
+    let switch = |window: &mut Window| {
+        press(window, Role::CheckBox, "Count up");
+    };
+    let before = title(&window, clip).clone();
+    switch(&mut window);
+    let counting = title(&window, clip);
+    assert!(counting.style().counter.enabled);
+    let keys = counting.keyframes().track(TextParameter::Counted).unwrap();
+    let keys: Vec<_> = keys.keys().iter().map(|key| (key.at, key.value)).collect();
+    assert_eq!(keys, [(Time::ZERO, 0.0), (seconds(1.5), 100.0)]);
+    assert!(window.query_all_by_label("From").next().is_some());
+    switch(&mut window);
+    assert_eq!(title(&window, clip), &before);
+    // Без числа считать нечего.
+    let (window, _) = self::window("Hello");
+    assert!(window.query_all_by_label("Count up").next().is_none());
+}

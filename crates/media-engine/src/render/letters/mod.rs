@@ -22,8 +22,8 @@ use crate::{
     error::Result,
     time::MediaTime,
     timeline::{
-        Moment, PixelSize, TextAlignment, TextContent, TextFont, TextLook, TextPlacement, TextRoom,
-        UnitPoses,
+        Digits, Moment, PixelSize, TextAlignment, TextContent, TextFont, TextLook, TextPlacement,
+        TextRoom, UnitPoses,
     },
 };
 use emoji::Emojis;
@@ -135,6 +135,10 @@ fn text_block(content: &TextContent, look: &TextLook, frame: PixelSize) -> TextB
         },
         line_spacing: look.line_spacing.max(0.1) as f32,
         room: room_of(look.room, frame),
+        digits: match content.digits {
+            Digits::AsDrawn => lettering::Digits::AsDrawn,
+            Digits::Even => lettering::Digits::Even,
+        },
     }
 }
 
@@ -224,6 +228,7 @@ impl TextCache {
         frame: PixelSize,
     ) -> [f64; 2] {
         self.follow_fonts();
+        let content = &*content.shown_at(at);
         let look = *content.look.at(at);
         let set = self.set(&text_block(content, &look, frame));
         let Some(bounds) = set.bounds() else {
@@ -258,6 +263,7 @@ impl TextCache {
         let (size, pixels_per_unit) = (room.size, room.pixels_per_unit);
         self.follow_fonts();
         let TextMoment { at, spoken_at } = at;
+        let content = &*content.shown_at(at);
         let look = *content.look.at(at);
         let block = text_block(content, &look, frame);
         let set = self.set(&block);
@@ -343,6 +349,7 @@ impl TextCache {
         frame: PixelSize,
     ) -> Vec<[f64; 2]> {
         self.follow_fonts();
+        let content = &*content.shown_at(at);
         let set = self.set(&text_block(content, &content.look.at(at), frame));
         let Some(whole) = set.bounds() else {
             return Vec::new();

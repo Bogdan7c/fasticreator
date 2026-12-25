@@ -17,6 +17,8 @@ fn content(size: f64) -> TextContent {
         placement: TextPlacement::MIDDLE,
         motion: None,
         word_starts: Vec::new(),
+        digits: Digits::AsDrawn,
+        counting: None,
         look: TextLooks::Constant(TextLook::plain(size, white)),
     }
 }

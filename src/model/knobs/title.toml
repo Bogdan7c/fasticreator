@@ -63,6 +63,16 @@ limits = [1, 100]
 step = 1
 
 [[knob]]
+id = "counted"
+name = "Counted"
+about = "How far the number has run: at 100 it is the one you typed"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+limits = [-100, 200]
+
+[[knob]]
 id = "fill_opacity"
 name = "Text opacity"
 about = "How solid the letters are"

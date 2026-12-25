@@ -412,7 +412,11 @@ fn masks_print(mark: &mut Fingerprint, masks: &Effects<Mask>, at: Moment<'_>) {
 }
 
 fn text_print(mark: &mut Fingerprint, content: &TextContent, at: Moment<'_>) {
+    let content = &*content.shown_at(at);
     let TextContent {
+        digits,
+        // Бегущее число уже подставлено в текст.
+        counting: _,
         text,
         font,
         parts,
@@ -422,7 +426,7 @@ fn text_print(mark: &mut Fingerprint, content: &TextContent, at: Moment<'_>) {
         motion,
         word_starts: _,
     } = content;
-    note(mark, &(text, font, parts, alignment, placement));
+    note(mark, &(text, font, parts, alignment, placement, digits));
     note(mark, &(look.at(at), content.spoken_word(at.at)));
     if let Some(motion) = motion {
         // Сколько строк выйдет, решит вёрстка. Движению хватает и приблизительного счёта: другое

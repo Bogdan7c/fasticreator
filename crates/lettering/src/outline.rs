@@ -222,6 +222,7 @@ mod tests {
             alignment: Alignment::Left,
             line_spacing: 1.0,
             room: Room::Wrap(1000.0),
+            digits: crate::Digits::AsDrawn,
         });
         let glyph = set.glyphs[0];
         Outlines::default().contour(&set.faces[glyph.face], glyph.glyph, pixels)

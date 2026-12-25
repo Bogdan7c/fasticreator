@@ -353,6 +353,8 @@ fn title(motion: Option<Flight>) -> VisualClip {
         placement: TextPlacement::MIDDLE,
         motion: motion.map(|motion| Arc::new(motion) as Arc<dyn TextMotionSource>),
         word_starts: Vec::new(),
+        digits: Digits::AsDrawn,
+        counting: None,
         look: TextLooks::Constant(look),
     };
     let content = VisualContent::Text(Box::new(content));

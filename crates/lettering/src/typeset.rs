@@ -55,6 +55,17 @@ pub struct TextBlock {
     /// Множитель к обычной высоте строки шрифта.
     pub line_spacing: f32,
     pub room: Room,
+    pub digits: Digits,
+}
+
+/// Какой ширины цифры.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Digits {
+    /// Как их нарисовали в шрифте.
+    #[default]
+    AsDrawn,
+    /// Все одинаковые, если шрифт это умеет.
+    Even,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -210,6 +221,9 @@ fn lay(
         block.line_spacing,
     )));
     builder.push_default(StyleProperty::OverflowWrap(long_words));
+    if block.digits == Digits::Even {
+        builder.push_default(StyleProperty::FontFeatures("\"tnum\" 1".into()));
+    }
     for (index, part) in block.parts.iter().enumerate() {
         for property in properties(&part.style, index + 1) {
             builder.push(property, part.range.clone());
@@ -580,6 +594,7 @@ mod tests {
             alignment: Alignment::Center,
             line_spacing: 1.0,
             room: Room::Wrap(width),
+            digits: Digits::AsDrawn,
         }
     }
 

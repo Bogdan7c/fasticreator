@@ -11,6 +11,7 @@ pub enum TextParameter {
     Longest,
     Smallest,
     MostLines,
+    Counted,
     FillOpacity,
     Blur,
     GradientAngle,
@@ -31,13 +32,14 @@ pub enum TextParameter {
 }
 
 impl TextParameter {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Size,
         Self::LetterSpacing,
         Self::LineSpacing,
         Self::Longest,
         Self::Smallest,
         Self::MostLines,
+        Self::Counted,
         Self::FillOpacity,
         Self::Blur,
         Self::GradientAngle,
@@ -83,6 +85,7 @@ impl TextParameter {
             | Self::Longest
             | Self::Smallest
             | Self::MostLines
+            | Self::Counted
             | Self::FillOpacity
             | Self::Blur => None,
             Self::GradientAngle => Some(TextLayer::Gradient),
@@ -114,7 +117,12 @@ impl TextParameter {
     }
 
     fn place(self, style: &mut TextStyle) -> Option<&mut f32> {
-        let TextStyle { format, look, room } = style;
+        let TextStyle {
+            format,
+            look,
+            room,
+            counter,
+        } = style;
         Some(match self {
             Self::Size => &mut format.size,
             Self::LetterSpacing => &mut format.letter_spacing,
@@ -122,6 +130,7 @@ impl TextParameter {
             Self::Longest => &mut room.longest,
             Self::Smallest => &mut room.smallest,
             Self::MostLines => &mut room.most_lines,
+            Self::Counted => &mut counter.done,
             Self::Blur => &mut look.blur,
             Self::GradientAngle => &mut look.gradient.angle,
             Self::OutlineWidth => &mut look.outline.width,
@@ -143,7 +152,12 @@ impl TextParameter {
     }
 
     pub fn read(self, style: &TextStyle) -> f32 {
-        let TextStyle { format, look, room } = style;
+        let TextStyle {
+            format,
+            look,
+            room,
+            counter,
+        } = style;
         match self {
             Self::Size => format.size,
             Self::LetterSpacing => format.letter_spacing,
@@ -151,6 +165,7 @@ impl TextParameter {
             Self::Longest => room.longest,
             Self::Smallest => room.smallest,
             Self::MostLines => room.most_lines,
+            Self::Counted => counter.done,
             Self::Blur => look.blur,
             Self::GradientAngle => look.gradient.angle,
             Self::OutlineWidth => look.outline.width,

@@ -15,8 +15,8 @@ use crate::model::{
     pivot::PivotSpot,
     text::{
         Overflow, PartStyle, PlateShape, SpokenShape, SubtitleOrigin, TextAlignment, TextColor,
-        TextFont, TextFormat, TextInk, TextKind, TextLayer, TextLook, TextParameter, TextPart,
-        TextParts, TextPresentation, TextRoom, TextStyle, WordTime, WordTimes,
+        TextCounter, TextFont, TextFormat, TextInk, TextKind, TextLayer, TextLook, TextParameter,
+        TextPart, TextParts, TextPresentation, TextRoom, TextStyle, WordTime, WordTimes,
     },
     time::Time,
 };
@@ -50,6 +50,9 @@ pub struct TextDesignFile {
     /// За какую точку держится текст: стороны от −1 до 1. Нет — по выравниванию.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<[i8; 2]>,
+    /// С какого числа начинает счётчик. Без записи число в тексте стоит на месте.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_from: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -228,6 +231,7 @@ fn basic_of(file: &TextStyleFile) -> TextStyle {
             ..TextLook::default()
         },
         room: TextRoom::default(),
+        counter: TextCounter::default(),
     }
 }
 
@@ -262,6 +266,7 @@ pub(crate) fn design_file(style: &TextStyle) -> Option<TextDesignFile> {
         spoken: Some(look.spoken.shape.into()),
         overflow: Some(style.room.overflow.into()),
         hold: style.room.hold.map(PivotSpot::sides),
+        counts_from: style.counter.enabled.then_some(style.counter.from),
     })
 }
 
@@ -302,6 +307,10 @@ pub(crate) fn style_of(
     }
     if let Some(overflow) = design.overflow {
         style.room.overflow = overflow.into();
+    }
+    if let Some(from) = design.counts_from {
+        style.counter.enabled = true;
+        style.counter.from = from;
     }
     // Незнакомая точка не мешает открыть проект: текст держится, как обычно.
     style.room.hold = design.hold.and_then(PivotSpot::restored);

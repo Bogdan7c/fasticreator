@@ -42,9 +42,10 @@ pub use shape::{
 pub use shutter::{LayerShutter, MOST_SAMPLES};
 pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use text::{
-    PlateShape, TextAlignment, TextContent, TextCount, TextFill, TextFont, TextGlow, TextGradient,
-    TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement,
-    TextPlate, TextPose, TextRoom, TextShadow, TextSpoken, TextUnit, UnitPoses,
+    Digits, PlateShape, TextAlignment, TextContent, TextCount, TextCountingSource, TextFill,
+    TextFont, TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource,
+    TextOutline, TextPart, TextPlacement, TextPlate, TextPose, TextRoom, TextShadow, TextSpoken,
+    TextUnit, UnitPoses,
 };
 pub use veil::{Veil, VeilFrame, VeilNeed, VeilShelf, VeilSight};
 

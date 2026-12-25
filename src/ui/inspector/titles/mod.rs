@@ -8,6 +8,7 @@
 //! | `font` | Список шрифтов и начертаний |
 //! | `styles` | Плитки готовых и сохранённых стилей |
 //! | `layers` | Заливка, градиент, обводка, свечение, тень, подложка |
+mod counter;
 mod font;
 mod layers;
 mod rows;
@@ -19,6 +20,7 @@ use super::{
     rows::{Edits, section_header},
     selection_view::InspectorSelection,
 };
+use crate::model::time::Time;
 use crate::{
     config::AppConfig,
     model::{
@@ -40,6 +42,8 @@ use egui::Ui;
 pub struct TitlePanel<'a> {
     pub tool: &'a TitleTool,
     pub styles: &'a TitleStyles,
+    /// Сколько бежит число, которому только что включили счёт.
+    pub count_length: Time,
 }
 
 /// Буквы, которым достанется шрифт.
@@ -91,6 +95,7 @@ pub(super) fn show_writing(
     rows.knob(ui, TextParameter::LetterSpacing, "Letter spacing");
     rows.knob(ui, TextParameter::LineSpacing, "Line spacing");
     rows.alignment(ui);
+    counter::show(ui, &mut rows, panel.count_length);
     styles::show(ui, &mut rows, panel.styles);
 }
 

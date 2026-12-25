@@ -146,6 +146,8 @@ fn scenes(table: Arc<Lut>) -> Vec<(String, Timeline, f64)> {
         parts: Vec::new(),
         motion: None,
         word_starts: Vec::new(),
+        digits: Digits::AsDrawn,
+        counting: None,
         look: TextLooks::Constant(TextLook::plain(44.0, color(255, 200, 40))),
         alignment: TextAlignment::Center,
         placement: TextPlacement::MIDDLE,
@@ -318,6 +320,8 @@ fn rich_title(moves: bool) -> VisualClip {
         },
         motion: moves.then(|| std::sync::Arc::new(Spin) as std::sync::Arc<dyn TextMotionSource>),
         word_starts: Vec::new(),
+        digits: Digits::AsDrawn,
+        counting: None,
     };
     let mut title = clip(
         9,

@@ -96,6 +96,7 @@ impl EditorApp {
 
     /// Раздел Animate узнаёт, сколько длятся новые движения. Нелепое число из файла прижато.
     pub(super) fn follow_motion_settings(&mut self) {
+        self.state.count_length = self.workspace.settings().tables.count_length();
         let limits = MotionParameter::Length.described().limits();
         let seconds = self.workspace.settings().motion_seconds;
         let seconds = seconds.filter(|seconds| seconds.is_finite());

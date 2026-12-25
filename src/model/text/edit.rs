@@ -1,7 +1,7 @@
 //! Правки титра. Каждая — одна команда редактора и один шаг отмены.
 use super::{
     Overflow, PartStyle, PlateShape, SpokenShape, TextAlignment, TextColor, TextInk, TextLayer,
-    TextParameter, TextPresentation, TextTemplate, text_edit,
+    TextParameter, TextPresentation, TextTemplate, counter::TextCounter, text_edit,
 };
 use crate::model::pivot::PivotSpot;
 use std::ops::Range;
@@ -37,6 +37,8 @@ pub enum TextEdit {
         on: bool,
     },
     Align(TextAlignment),
+    /// Вести число в тексте от этого значения. `None` — число стоит, как написано.
+    Count(Option<f64>),
     /// Что делать со слишком длинной строкой.
     Overflow(Overflow),
     /// За какую точку держать текст. `None` — по выравниванию.
@@ -131,6 +133,17 @@ impl TextPresentation {
             TextEdit::Ink { ink, color } => self.style.look.set_ink(ink, color),
             TextEdit::Switch { layer, on } => self.style.look.switch(layer, on),
             TextEdit::Align(alignment) => self.style.format.alignment = alignment,
+            TextEdit::Count(from) => {
+                if from.is_some_and(|from| !from.is_finite()) {
+                    return Err(TextEditError::NotFiniteValue);
+                }
+                let counter = &mut self.style.counter;
+                counter.enabled = from.is_some();
+                counter.from = from.unwrap_or(counter.from);
+                if from.is_none() {
+                    counter.done = TextCounter::default().done;
+                }
+            }
             TextEdit::Overflow(overflow) => self.style.room.overflow = overflow,
             TextEdit::Hold(spot) => self.style.room.hold = spot,
             TextEdit::Plate(shape) => self.style.look.plate.shape = shape,

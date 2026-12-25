@@ -158,6 +158,7 @@ mod tests {
             alignment: Alignment::Left,
             line_spacing: 1.0,
             room: Room::Wrap(1000.0),
+            digits: crate::Digits::AsDrawn,
         });
         let shot = Coverage::of(&set, &mut Outlines::default(), (40, 30), 1.0, [-10.0, 2.0]);
         assert!(shot.levels.iter().any(|level| *level > 0.99));

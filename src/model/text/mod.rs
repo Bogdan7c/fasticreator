@@ -8,6 +8,7 @@
 //! | `template` | Готовые и сохранённые виды |
 //! | `speech` | Когда звучит каждое слово |
 //! | `edit` | Правки титра одной командой |
+mod counter;
 mod edit;
 mod parameter;
 mod parts;
@@ -18,6 +19,7 @@ mod template;
 
 use super::repaint::Shade;
 use crate::model::inherit::Inherit;
+pub use counter::{TextCounter, can_count, counted};
 pub use edit::{FontChange, PART_SIZE_LIMITS, TextEdit, TextEditError, TextRange};
 pub use parameter::TextParameter;
 pub use parts::{PartStyle, TextPart, TextParts, text_edit};

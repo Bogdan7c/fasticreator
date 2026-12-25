@@ -221,6 +221,7 @@ mod tests {
             alignment: lettering::Alignment::Left,
             line_spacing: 1.0,
             room: lettering::Room::Wrap(900.0),
+            digits: Default::default(),
         });
         let caret = set.caret_before(7);
         assert_eq!(around("Раз два", caret, 2, 1), 4..9);

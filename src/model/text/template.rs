@@ -41,8 +41,10 @@ impl TextPresentation {
         let (size, alignment) = (format.size, format.alignment);
         // Место текста — дело раскладки, а не вида.
         let room = self.style.room;
+        let counter = self.style.counter;
         self.style = template.style.clone();
         self.style.room = room;
+        self.style.counter = counter;
         self.style.format.size = size;
         self.style.format.alignment = alignment;
         self.keyframes.retain(|parameter| {
@@ -52,6 +54,7 @@ impl TextPresentation {
                     | TextParameter::Longest
                     | TextParameter::Smallest
                     | TextParameter::MostLines
+                    | TextParameter::Counted
             )
         });
     }

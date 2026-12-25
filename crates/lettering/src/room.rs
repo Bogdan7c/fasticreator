@@ -85,6 +85,7 @@ mod tests {
             alignment: Alignment::Center,
             line_spacing: 1.0,
             room,
+            digits: crate::Digits::AsDrawn,
         }
     }
 

@@ -250,6 +250,7 @@ pub fn show(
     let titles = titles::TitlePanel {
         tool: &state.title_tool,
         styles: &state.title_styles,
+        count_length: state.motion_length.unwrap_or(state.count_length),
     };
     let tracks = tracks::TrackPanel {
         tool: &state.track_tool,

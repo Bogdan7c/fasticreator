@@ -23,5 +23,5 @@ pub use picture::GlyphPicture;
 pub use room::Room;
 pub use selection::{CaretStep, Erase, LetterSelection, Pick, Reach};
 pub use typeset::{
-    Alignment, Face, LetterStyle, Line, PlacedGlyph, Rect, StyledRange, TextBlock, Typeset,
+    Alignment, Digits, Face, LetterStyle, Line, PlacedGlyph, Rect, StyledRange, TextBlock, Typeset,
 };

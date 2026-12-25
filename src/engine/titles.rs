@@ -17,10 +17,10 @@ use media_engine::{
     render::{text_origin, typeset},
     time::MediaTime,
     timeline::{
-        Moment, PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount, TextFill,
-        TextFont, TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource,
-        TextOutline, TextPart, TextPlacement, TextPlate, TextPose, TextRoom, TextShadow,
-        TextSpoken, TextUnit, UnitPoses,
+        Digits, Moment, PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount,
+        TextCountingSource, TextFill, TextFont, TextGlow, TextGradient, TextLook, TextLookSource,
+        TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement, TextPlate, TextPose,
+        TextRoom, TextShadow, TextSpoken, TextUnit, UnitPoses,
     },
 };
 use std::sync::Arc;
@@ -41,6 +41,11 @@ pub(crate) fn text_content(text: &str, clip: &PlaybackClip) -> TextContent {
             .poses_something()
             .then(|| source() as Arc<dyn TextMotionSource>),
         word_starts: word_starts(text, presentation, clip.timeline()),
+        counting: presentation
+            .style()
+            .counter
+            .enabled
+            .then(|| source() as Arc<dyn TextCountingSource>),
         ..still_content(text, presentation, presentation.style())
     }
 }
@@ -160,18 +165,10 @@ pub(crate) fn letters_shift(clip: &Clip, at: Time, frame: FrameSize, edit: TextE
 
 /// Титр, каким он выглядит со стилем `style`, без движения.
 fn still_content(text: &str, presentation: &TextPresentation, style: &TextStyle) -> TextContent {
-    let parts = presentation.parts().as_slice().iter();
     TextContent {
         text: text.to_owned(),
         font: engine_font(&style.format.font),
-        parts: parts
-            .map(|part| TextPart {
-                range: part.range.clone(),
-                font: engine_font(&part.style.font(&style.format.font)),
-                size_ratio: part.style.size.map_or(1.0, percent),
-                color: part.style.color.map(engine_color),
-            })
-            .collect(),
+        parts: engine_parts(presentation.parts(), style),
         alignment: match style.format.alignment {
             text::TextAlignment::Left => TextAlignment::Left,
             text::TextAlignment::Center => TextAlignment::Center,
@@ -184,12 +181,41 @@ fn still_content(text: &str, presentation: &TextPresentation, style: &TextStyle)
         look: TextLooks::Constant(engine_look(style)),
         motion: None,
         word_starts: Vec::new(),
+        // Меряют и рисуют одинаково: у бегущего числа все цифры одной ширины.
+        digits: if style.counter.enabled {
+            Digits::Even
+        } else {
+            Digits::AsDrawn
+        },
+        counting: None,
     }
+}
+
+fn engine_parts(parts: &text::TextParts, style: &TextStyle) -> Vec<TextPart> {
+    let parts = parts.as_slice().iter().map(|part| TextPart {
+        range: part.range.clone(),
+        font: engine_font(&part.style.font(&style.format.font)),
+        size_ratio: part.style.size.map_or(1.0, percent),
+        color: part.style.color.map(engine_color),
+    });
+    parts.collect()
 }
 
 /// Отвечает движку, как титр выглядит и где стоят его буквы. Ключи и движение считает модель.
 #[derive(Debug)]
 struct TitleSource(PlaybackClip);
+
+impl TextCountingSource for TitleSource {
+    fn text_at(&self, at: Moment<'_>) -> Option<(String, Vec<TextPart>)> {
+        let worn = self.0.worn_at(at);
+        let ClipContent::Text { text } = worn.content() else {
+            return None;
+        };
+        let style = style_at(&worn, at.at);
+        let (text, parts) = text::counted(text, worn.text_presentation()?.parts(), &style)?;
+        Some((text, engine_parts(&parts, &style)))
+    }
+}
 
 /// Стиль титра в момент монтажа.
 fn style_at(clip: &PlaybackClip, at: MediaTime) -> TextStyle {

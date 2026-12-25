@@ -75,6 +75,7 @@ pub(super) fn style_image(
             alignment: Alignment::Center,
             line_spacing: format.line_spacing / 100.0,
             room: Room::Wrap(width),
+            digits: Default::default(),
         })
     };
     // Широкий набор уменьшается, чтобы встать в плитку одной строкой.

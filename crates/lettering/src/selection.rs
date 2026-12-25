@@ -180,6 +180,7 @@ mod tests {
             alignment: Alignment::Center,
             line_spacing: 1.0,
             room: Room::Wrap(400.0),
+            digits: crate::Digits::AsDrawn,
         })
     }
 

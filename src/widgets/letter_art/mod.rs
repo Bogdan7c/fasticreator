@@ -141,6 +141,7 @@ fn name_image(
         alignment: Alignment::Left,
         line_spacing: 1.0,
         room: Room::Wrap(ONE_LINE),
+        digits: Default::default(),
     });
     let baseline = set.lines.first().map_or(0.0, |line| line.baseline);
     // Линия букв у всех строк одна, какие бы поля ни были у шрифта.

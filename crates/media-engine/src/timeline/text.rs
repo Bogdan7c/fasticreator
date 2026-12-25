@@ -69,9 +69,41 @@ pub struct TextContent {
     /// Когда на монтаже начинает звучать каждое слово, по порядку чтения. Слова разделяют
     /// пробелы и переносы. Пусто — текст никто не произносит.
     pub word_starts: Vec<MediaTime>,
+    pub digits: Digits,
+    /// Число в тексте бежит. `None` — текст не меняется.
+    pub counting: Option<Arc<dyn TextCountingSource>>,
+}
+
+/// Какой ширины цифры.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Digits {
+    /// Как их нарисовали в шрифте.
+    #[default]
+    AsDrawn,
+    /// Все одинаковые: бегущее число не дрожит.
+    Even,
+}
+
+/// Отвечает, что написано в титре, пока его число бежит.
+pub trait TextCountingSource: Send + Sync + std::fmt::Debug {
+    /// Текст и части с его байтами. `None` — в титре то, что написано.
+    fn text_at(&self, at: Moment<'_>) -> Option<(String, Vec<TextPart>)>;
 }
 
 impl TextContent {
+    /// Титр с тем текстом, который видно в момент `at`.
+    pub fn shown_at(&self, at: Moment<'_>) -> Cow<'_, Self> {
+        let shown = self.counting.as_deref().and_then(|count| count.text_at(at));
+        shown.map_or(Cow::Borrowed(self), |(text, parts)| {
+            Cow::Owned(Self {
+                text,
+                parts,
+                counting: None,
+                ..self.clone()
+            })
+        })
+    }
+
     /// Номер слова, которое звучит в момент `at`. В паузе звучащим считается последнее сказанное:
     /// иначе выделение мигало бы между словами.
     pub fn spoken_word(&self, at: MediaTime) -> Option<usize> {

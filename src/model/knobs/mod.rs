@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 pub static CLIP: LazyLock<[Number; 11]> = LazyLock::new(|| read(include_str!("clip.toml")));
 pub static MASK: LazyLock<[Number; 20]> = LazyLock::new(|| read(include_str!("mask.toml")));
-pub static TITLE: LazyLock<[Number; 23]> = LazyLock::new(|| read(include_str!("title.toml")));
+pub static TITLE: LazyLock<[Number; 24]> = LazyLock::new(|| read(include_str!("title.toml")));
 pub static MOTION: LazyLock<[Number; 18]> = LazyLock::new(|| read(include_str!("motion.toml")));
 pub static EAR: LazyLock<[Number; 6]> = LazyLock::new(|| read(include_str!("ear.toml")));
 

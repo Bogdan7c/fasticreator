@@ -1,22 +1,59 @@
 //! Как ввозить таблицы: раздел `[tables]` файла настроек. Своих полей в окне у него нет: обновление
 //! включают у каждой таблицы отдельно.
+use crate::model::time::{TICKS_PER_SECOND, Time};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TableSettings {
     /// Обновлять ли новую таблицу, когда её файл меняется.
     pub follows_file: bool,
+    /// Сколько секунд бежит число нового счётчика, если длина движений не задана в настройках.
+    pub count_seconds: f32,
 }
 
 impl Default for TableSettings {
     fn default() -> Self {
-        Self { follows_file: true }
+        Self {
+            follows_file: true,
+            count_seconds: 1.5,
+        }
     }
 }
 
 impl TableSettings {
+    /// Быстрее числа не разглядеть, а дольше минуты за ними не следят.
+    const COUNT_LENGTHS: std::ops::RangeInclusive<f32> = 0.1..=60.0;
+
+    /// Нелепое число из файла прижато.
+    pub fn count_length(&self) -> Time {
+        let seconds = if self.count_seconds.is_finite() {
+            self.count_seconds
+        } else {
+            Self::default().count_seconds
+        };
+        let seconds = seconds.clamp(*Self::COUNT_LENGTHS.start(), *Self::COUNT_LENGTHS.end());
+        Time::from_ticks((f64::from(seconds) * TICKS_PER_SECOND as f64) as i64)
+    }
+
     pub(super) fn is_usual(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silly_length_is_clamped() {
+        for (seconds, length) in [(1.5, 1.5), (-3.0, 0.1), (1e9, 60.0), (f32::NAN, 1.5)] {
+            let settings = TableSettings {
+                count_seconds: seconds,
+                ..TableSettings::default()
+            };
+            let shown = settings.count_length().as_secs_f64();
+            assert!((shown - length).abs() < 1e-3, "{seconds}: {shown}");
+        }
     }
 }
