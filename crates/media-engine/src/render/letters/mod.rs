@@ -1,7 +1,7 @@
 //! Титры: буквы рисует видеокарта прямо по контурам шрифта.
 //!
 //! Набор ([`lettering`]) считается в единицах проекта, поэтому в уменьшенном предпросмотре и в
-//! готовом файле строки переносятся одинаково. Картинка титра размером с кадр: рамка, маски,
+//! готовом файле строки переносятся одинаково. Картинка титра не меньше кадра: рамка, маски,
 //! кадрирование и переходы работают с ним так же, как с видео.
 #[cfg(test)]
 mod cache_tests;
@@ -15,19 +15,20 @@ mod tests;
 use super::{
     catalog, colour,
     fusion::Chain,
-    geometry,
+    geometry::{self, Room as Canvas},
     passes::{self, ListRequest, PassRequest, Passes, Shader, TRANSPARENT, WORKING_FORMAT},
 };
 use crate::{
     error::Result,
     time::MediaTime,
     timeline::{
-        Moment, PixelSize, TextAlignment, TextContent, TextFont, TextLook, TextPlacement, UnitPoses,
+        Moment, PixelSize, TextAlignment, TextContent, TextFont, TextLook, TextPlacement, TextRoom,
+        UnitPoses,
     },
 };
 use emoji::Emojis;
 use gpu::{Graph, Image, Load, Purpose, Texture};
-use lettering::{Alignment, Fonts, LetterStyle, Outlines, StyledRange, TextBlock, Typeset};
+use lettering::{Alignment, Fonts, LetterStyle, Outlines, Room, StyledRange, TextBlock, Typeset};
 use shapes::{Ground, Ink, Layer, Shape};
 use sheet::{Demand, Needs, Sheet};
 use std::rc::Rc;
@@ -49,37 +50,60 @@ pub fn typeset(fonts: &Fonts, content: &TextContent, look: &TextLook, frame: Pix
 
 /// Левый верхний угол полосы набора в кадре проекта.
 pub fn text_origin(content: &TextContent, set: &Typeset, frame: PixelSize) -> [f64; 2] {
-    let height = f64::from(frame.height);
-    let top = match content.placement {
-        TextPlacement::Middle => (height - f64::from(set.height())) / 2.0,
-        TextPlacement::Bottom => height * SUBTITLE_BOTTOM - f64::from(set.height()),
-    };
-    let margin = f64::from(frame.width) * SAFE_MARGIN;
-    let left = match content.placement {
-        TextPlacement::Middle => margin + to_middle(content.alignment, set, column_width(frame)),
-        TextPlacement::Bottom => margin,
-    };
-    [left, top]
+    let (width, height) = (f64::from(frame.width), f64::from(frame.height));
+    let (column, rows) = (f64::from(set.column()), f64::from(set.height()));
+    match content.placement {
+        TextPlacement::Held([across, down]) => [
+            width / 2.0 - held_at(across, content.alignment, set),
+            height / 2.0 - rows * down,
+        ],
+        TextPlacement::Bottom => {
+            let left = match content.alignment {
+                TextAlignment::Left => width * SAFE_MARGIN,
+                TextAlignment::Center => (width - column) / 2.0,
+                TextAlignment::Right => width * (1.0 - SAFE_MARGIN) - column,
+            };
+            [left, height * SUBTITLE_BOTTOM - rows]
+        }
+    }
 }
 
-/// Титр держится за середину своих строк, а выравнивание ставит их друг относительно друга. Без этого
-/// титр посередине кадра от одного нажатия Left улетал бы к левому краю.
-///
-/// Отдаёт сдвиг полосы набора, при котором середина строк приходится на середину полосы.
-fn to_middle(alignment: TextAlignment, set: &Typeset, column: f64) -> f64 {
-    let middle = match (alignment, set.bounds()) {
-        (TextAlignment::Center, _) => return 0.0,
-        (_, Some(bounds)) => f64::from(bounds.left + bounds.right) / 2.0,
+/// Где в полосе набора стоит точка строк, за которую держат титр. Держат сами строки, а не полосу:
+/// иначе титр посередине кадра от одного нажатия Left улетал бы к левому краю.
+fn held_at(across: f64, alignment: TextAlignment, set: &Typeset) -> f64 {
+    let column = f64::from(set.column());
+    match (alignment, set.bounds()) {
+        // Середина строк и есть середина полосы. Строку, которая шире полосы, набор начинает от левого
+        // края.
+        (TextAlignment::Center, Some(bounds))
+            if across == 0.5 && f64::from(bounds.width()) <= column =>
+        {
+            column / 2.0
+        }
+        (_, Some(bounds)) => f64::from(bounds.left) + f64::from(bounds.width()) * across,
         // Букв ещё нет: курсор стоит там, где появится первая.
         (TextAlignment::Left, None) => 0.0,
+        (TextAlignment::Center, None) => column / 2.0,
         (TextAlignment::Right, None) => column,
-    };
-    column / 2.0 - middle
+    }
 }
 
-/// Ширина, на которой строка титра переносится.
-fn column_width(frame: PixelSize) -> f64 {
-    (f64::from(frame.width) * (1.0 - 2.0 * SAFE_MARGIN)).max(1.0)
+/// Место для строк в кадре проекта.
+fn room_of(room: TextRoom, frame: PixelSize) -> Room {
+    let across = |share: f64| (f64::from(frame.width) * share).max(1.0) as f32;
+    match room {
+        TextRoom::Wrap { width } => Room::Wrap(across(width)),
+        TextRoom::Shrink {
+            width,
+            least,
+            lines,
+        } => Room::Shrink {
+            width: across(width),
+            least: least as f32,
+            lines,
+        },
+        TextRoom::Free => Room::Free,
+    }
 }
 
 fn text_block(content: &TextContent, look: &TextLook, frame: PixelSize) -> TextBlock {
@@ -110,7 +134,7 @@ fn text_block(content: &TextContent, look: &TextLook, frame: PixelSize) -> TextB
             TextAlignment::Right => Alignment::Right,
         },
         line_spacing: look.line_spacing.max(0.1) as f32,
-        width: column_width(frame) as f32,
+        room: room_of(look.room, frame),
     }
 }
 
@@ -126,7 +150,7 @@ struct PictureKey {
     spoken: Option<usize>,
     poses: Vec<UnitPoses>,
     frame: PixelSize,
-    size: PixelSize,
+    room: Canvas,
 }
 
 /// То, что лежит в видеопамяти, живёт, пока нужно каждому кадру.
@@ -168,13 +192,6 @@ pub(super) struct TextMoment<'a> {
     pub(super) spoken_at: MediaTime,
 }
 
-/// Готовый титр: картинка с кадр проекта и число её пикселей на единицу проекта.
-pub(super) struct TextPicture {
-    pub(super) image: Image,
-    pub(super) size: PixelSize,
-    pub(super) pixels_per_unit: f64,
-}
-
 impl TextCache {
     pub(super) fn begin_frame(&mut self) {
         if self.unfinished {
@@ -199,6 +216,36 @@ impl TextCache {
         self.emoji = Emojis::default();
     }
 
+    /// На сколько титр с оформлением отходит от середины кадра по каждой оси.
+    pub(super) fn reach(
+        &mut self,
+        content: &TextContent,
+        at: Moment<'_>,
+        frame: PixelSize,
+    ) -> [f64; 2] {
+        self.follow_fonts();
+        let look = *content.look.at(at);
+        let set = self.set(&text_block(content, &look, frame));
+        let Some(bounds) = set.bounds() else {
+            return [0.0; 2];
+        };
+        let scale = f64::from(set.scale());
+        let blur = content.motion.as_deref().map(|motion| motion.most_blur(at));
+        let around =
+            shapes::margin(&look.scaled(scale)) + blur.unwrap_or(0.0).max(0.0) * scale / 2.0;
+        let [left, top] = text_origin(content, &set, frame);
+        let sides = [
+            (left, bounds.left, bounds.right, frame.width),
+            (top, bounds.top, bounds.bottom, frame.height),
+        ];
+        sides.map(|(origin, from, to, frame)| {
+            let middle = f64::from(frame) / 2.0;
+            let away = |edge: f32| (origin + f64::from(edge) - middle).abs();
+            away(from).max(away(to)) + around
+        })
+    }
+
+    /// Готовый титр на холсте `room`.
     pub(super) fn picture(
         &mut self,
         passes: &mut Passes,
@@ -206,19 +253,15 @@ impl TextCache {
         content: &TextContent,
         at: TextMoment<'_>,
         frame: PixelSize,
-        raster: (PixelSize, f64),
-    ) -> Result<TextPicture> {
-        let (size, pixels_per_unit) = raster;
-        let ready = |image| TextPicture {
-            image,
-            size,
-            pixels_per_unit,
-        };
+        room: &Canvas,
+    ) -> Result<Image> {
+        let (size, pixels_per_unit) = (room.size, room.pixels_per_unit);
         self.follow_fonts();
         let TextMoment { at, spoken_at } = at;
         let look = *content.look.at(at);
         let block = text_block(content, &look, frame);
         let set = self.set(&block);
+        let look = look.scaled(f64::from(set.scale()));
         let motion = content.motion.as_deref();
         let key = PictureKey {
             block,
@@ -228,22 +271,23 @@ impl TextCache {
             spoken: look.spoken.and_then(|_| content.spoken_word(spoken_at)),
             poses: motion.map_or_else(Vec::new, |motion| motion.poses_at(at, &motion::count(&set))),
             frame,
-            size,
+            room: *room,
         };
         let index = self.picture_index(&key);
         if let Some(texture) = &self.pictures[index].value.texture {
-            return Ok(ready(graph.external(texture)));
+            return Ok(graph.external(texture));
         }
         let demand = Demand {
             pixels_per_unit: pixels_per_unit as f32,
             // Мягкий край уходит от буквы на половину своей ширины.
             reach: shapes::reach(&look)
-                + motion.map_or(0.0, |motion| motion.most_blur(at).max(0.0) as f32) / 2.0,
+                + motion.map_or(0.0, |motion| motion.most_blur(at).max(0.0) as f32) * set.scale()
+                    / 2.0,
         };
         let demand = demand.stepped();
         let sheet = self.sheet(passes, graph, &set, demand)?;
         let ground = Ground {
-            origin: text_origin(content, &set, frame).map(|side| side as f32),
+            origin: room.place(text_origin(content, &set, frame), frame),
             pixels_per_unit: pixels_per_unit as f32,
         };
         let keeps = self.pictures[index].value.seen >= SEEN_BEFORE_KEEPING;
@@ -287,7 +331,7 @@ impl TextCache {
         }
         // В запас идёт только дорисованное: при ошибке выше титр начнётся заново.
         self.pictures[index].value.texture = texture;
-        Ok(ready(target))
+        Ok(target)
     }
 
     /// Где в момент `at` стоит каждая буква: два противоположных угла, в пикселях проекта от левого

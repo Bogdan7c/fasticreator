@@ -206,7 +206,7 @@ impl OutlinePen for Tracer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Alignment, Fonts, LetterStyle, TextBlock, fonts::DEFAULT_FAMILY};
+    use crate::{Alignment, Fonts, LetterStyle, Room, TextBlock, fonts::DEFAULT_FAMILY};
 
     fn contour_of(letter: &str, weight: u16, pixels: f32) -> Arc<Contour> {
         let set = Fonts::new().typeset(&TextBlock {
@@ -221,7 +221,7 @@ mod tests {
             parts: Vec::new(),
             alignment: Alignment::Left,
             line_spacing: 1.0,
-            width: 1000.0,
+            room: Room::Wrap(1000.0),
         });
         let glyph = set.glyphs[0];
         Outlines::default().contour(&set.faces[glyph.face], glyph.glyph, pixels)

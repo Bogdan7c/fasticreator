@@ -2,7 +2,7 @@
 use super::handbook::line;
 use super::values::{PLACING, Refusal, Taking, color, unknown};
 use crate::model::text::{
-    FontChange, TextAlignment, TextColor, TextEdit, TextInk, TextLayer, TextParameter,
+    FontChange, Overflow, TextAlignment, TextColor, TextEdit, TextInk, TextLayer, TextParameter,
     ready_templates,
 };
 use serde_json::Value;
@@ -14,7 +14,9 @@ const LAYERS: [(&str, TextLayer); 4] = [
     ("shadow", TextLayer::Shadow),
     ("plate", TextLayer::Plate),
 ];
-const WORDS: [&str; 6] = ["style", "font", "weight", "italic", "color", "align"];
+const WORDS: [&str; 7] = [
+    "style", "font", "weight", "italic", "color", "align", "overflow",
+];
 
 /// Слова титра, которых нет среди его числовых ручек.
 pub(super) fn handbook() -> String {
@@ -31,6 +33,10 @@ pub(super) fn handbook() -> String {
         ("italic", "true or false".into()),
         ("color", "color".into()),
         ("align", "left | center | right".into()),
+        (
+            "overflow",
+            "wrap | shrink | free; what a line longer than 'longest' does".into(),
+        ),
     ] {
         line(&mut text, name, &about);
     }
@@ -94,6 +100,18 @@ pub(super) fn edits(mut options: Taking) -> Result<Vec<TextEdit>, Refusal> {
             _ => {
                 return Err(format!(
                     "`align` does not take \"{align}\", use left, center or right"
+                ));
+            }
+        }));
+    }
+    if let Some(overflow) = options.word("overflow")? {
+        edits.push(TextEdit::Overflow(match overflow.as_str() {
+            "wrap" => Overflow::Wrap,
+            "shrink" => Overflow::Shrink,
+            "free" => Overflow::Free,
+            _ => {
+                return Err(format!(
+                    "`overflow` does not take \"{overflow}\", use wrap, shrink or free"
                 ));
             }
         }));

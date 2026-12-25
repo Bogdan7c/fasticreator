@@ -8,6 +8,9 @@ pub enum TextParameter {
     Size,
     LetterSpacing,
     LineSpacing,
+    Longest,
+    Smallest,
+    MostLines,
     FillOpacity,
     Blur,
     GradientAngle,
@@ -28,10 +31,13 @@ pub enum TextParameter {
 }
 
 impl TextParameter {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::Size,
         Self::LetterSpacing,
         Self::LineSpacing,
+        Self::Longest,
+        Self::Smallest,
+        Self::MostLines,
         Self::FillOpacity,
         Self::Blur,
         Self::GradientAngle,
@@ -74,6 +80,9 @@ impl TextParameter {
             Self::Size
             | Self::LetterSpacing
             | Self::LineSpacing
+            | Self::Longest
+            | Self::Smallest
+            | Self::MostLines
             | Self::FillOpacity
             | Self::Blur => None,
             Self::GradientAngle => Some(TextLayer::Gradient),
@@ -105,11 +114,14 @@ impl TextParameter {
     }
 
     fn place(self, style: &mut TextStyle) -> Option<&mut f32> {
-        let TextStyle { format, look } = style;
+        let TextStyle { format, look, room } = style;
         Some(match self {
             Self::Size => &mut format.size,
             Self::LetterSpacing => &mut format.letter_spacing,
             Self::LineSpacing => &mut format.line_spacing,
+            Self::Longest => &mut room.longest,
+            Self::Smallest => &mut room.smallest,
+            Self::MostLines => &mut room.most_lines,
             Self::Blur => &mut look.blur,
             Self::GradientAngle => &mut look.gradient.angle,
             Self::OutlineWidth => &mut look.outline.width,
@@ -131,11 +143,14 @@ impl TextParameter {
     }
 
     pub fn read(self, style: &TextStyle) -> f32 {
-        let (format, look) = (&style.format, &style.look);
+        let TextStyle { format, look, room } = style;
         match self {
             Self::Size => format.size,
             Self::LetterSpacing => format.letter_spacing,
             Self::LineSpacing => format.line_spacing,
+            Self::Longest => room.longest,
+            Self::Smallest => room.smallest,
+            Self::MostLines => room.most_lines,
             Self::Blur => look.blur,
             Self::GradientAngle => look.gradient.angle,
             Self::OutlineWidth => look.outline.width,

@@ -7,6 +7,7 @@ pub(super) fn count(set: &Typeset) -> TextCount {
         letters: set.letter_count,
         words: set.word_count,
         lines: set.lines.len(),
+        scale: f64::from(set.scale()),
     }
 }
 

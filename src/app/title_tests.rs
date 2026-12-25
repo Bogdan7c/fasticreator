@@ -3,11 +3,15 @@ use crate::{
     app::EditorApp,
     config::AppConfig,
     editor::{DocumentOrigin, EditorAction, EditorCommand},
+    engine::area_on_frame,
     font_shelf::FontShelf,
     model::{
+        clip_style::ClipStyle,
         ids::ClipId,
         project::{ClipSpec, Project, TrackKind},
-        text::{TextColor, TextEdit, TextInk, TextLayer, TextParameter, TextPresentation},
+        text::{
+            Overflow, TextColor, TextEdit, TextInk, TextLayer, TextParameter, TextPresentation,
+        },
         time::{Time, TimeRange},
     },
     test_support::TempDir,
@@ -59,6 +63,15 @@ fn click(window: &mut Window, label: &str) {
 /// Щелчок по элементу, у которого есть подпись с тем же текстом.
 pub(super) fn press(window: &mut Window, role: Role, label: &str) {
     window.get_by_role_and_label(role, label).click();
+    window.run_steps(6);
+}
+
+/// Открывает список, который сейчас показывает `value`.
+fn press_value(window: &mut Window, value: &str) {
+    let combos = window.get_all_by_role(Role::ComboBox);
+    let mut found = combos.filter(|combo| combo.value().as_deref() == Some(value));
+    found.next().expect("список с таким значением").click();
+    drop(found);
     window.run_steps(6);
 }
 
@@ -376,4 +389,75 @@ fn title_rows_return_to_the_plain_title() {
     assert_eq!(style.look.color, TextColor::BLACK, "только своё");
     click(&mut window, "Reset Color");
     assert_eq!(title(&window, clip).style().look.color, TextColor::WHITE);
+}
+
+/// Место текста: ручки появляются тогда, когда они нужны, и правка доходит до документа.
+#[test]
+fn a_long_title_can_shrink_instead_of_wrapping() {
+    let (mut window, clip) = window("A very long name of a very important person");
+    assert!(window.query_all_by_label("Not below").count() == 0);
+    click(&mut window, "Shrink");
+    assert_eq!(title(&window, clip).style().room.overflow, Overflow::Shrink);
+    assert!(window.query_all_by_label("Not below").count() > 0);
+    click(&mut window, "Let it be");
+    assert_eq!(title(&window, clip).style().room.overflow, Overflow::Free);
+    assert!(window.query_all_by_label("Longest line").count() == 0);
+    undo(&mut window);
+    assert_eq!(title(&window, clip).style().room.overflow, Overflow::Shrink);
+}
+
+/// Выровняли влево — титр остался на месте, а новые буквы растут от его левого края.
+#[test]
+fn a_left_aligned_title_grows_to_the_right() {
+    let (mut window, clip) = window("Anna");
+    let side = |window: &Window, across: f32| {
+        let area = area_on_frame(window.state().document(), &[clip], Time::ZERO).unwrap();
+        area.center.x + area.size.x * across
+    };
+    let turned = ClipStyle {
+        rotation: 30.0,
+        pos_x: -200.0,
+        ..ClipStyle::default()
+    };
+    let style = EditorCommand::SetClipStyle {
+        clip,
+        style: turned,
+    };
+    window.state_mut().apply_command(style);
+    let before = (side(&window, -0.5), side(&window, 0.5));
+    press(&mut window, Role::Button, "Left");
+    let after = (side(&window, -0.5), side(&window, 0.5));
+    assert!((before.0 - after.0).abs() < 0.5 && (before.1 - after.1).abs() < 0.5);
+    let still = EditorCommand::SetClipStyle {
+        clip,
+        style: ClipStyle {
+            rotation: 0.0,
+            ..window
+                .state()
+                .document()
+                .clip(clip)
+                .unwrap()
+                .style()
+                .clone()
+        },
+    };
+    window.state_mut().apply_command(still);
+    let before = (side(&window, -0.5), side(&window, 0.5));
+    let longer = TextEdit::Write("Anna Petrovskaya".to_owned());
+    let edit = EditorCommand::EditClipText { clip, edit: longer };
+    window.state_mut().apply_command(edit);
+    let after = (side(&window, -0.5), side(&window, 0.5));
+    assert!((before.0 - after.0).abs() < 1.0, "{before:?} и {after:?}");
+    assert!(after.1 > before.1 + 100.0);
+    // Держать можно и за другой край: на месте теперь правый.
+    // Точку показывает сам список: по его значению его и находят.
+    press_value(&mut window, "Auto");
+    press(&mut window, Role::Button, "Hold: Right");
+    let shorter = TextEdit::Write("Anna".to_owned());
+    let edit = EditorCommand::EditClipText {
+        clip,
+        edit: shorter,
+    };
+    window.state_mut().apply_command(edit);
+    assert!((side(&window, 0.5) - after.1).abs() < 1.0);
 }

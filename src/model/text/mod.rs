@@ -11,6 +11,7 @@
 mod edit;
 mod parameter;
 mod parts;
+mod room;
 mod speech;
 mod style;
 mod template;
@@ -19,6 +20,7 @@ use super::repaint::Shade;
 pub use edit::{FontChange, PART_SIZE_LIMITS, TextEdit, TextEditError, TextRange};
 pub use parameter::TextParameter;
 pub use parts::{PartStyle, TextPart, TextParts, text_edit};
+pub use room::{Overflow, TextRoom};
 pub(crate) use speech::shared_by_letters;
 pub use speech::{WordTime, WordTimes, words_of};
 pub use style::{

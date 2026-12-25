@@ -112,7 +112,7 @@ impl FrameRenderer {
         };
         let mut own_points = |at| match source {
             _ if clip.pins.is_some() => clip.pins.as_ref().map(|pins| bent_points(pins, at)),
-            ClipPicture::Text(content) => {
+            ClipPicture::Text(content, _) => {
                 let letters = self
                     .texts
                     .letters_at(content, scene.near(at), project)
@@ -265,6 +265,10 @@ impl FrameRenderer {
         let (picture, size) = match content {
             Redrawn::Title(content) => {
                 let content = assembly.scene.parts.text(content, assembly.scene.near(at));
+                // Холст у всех мест один, по тому виду, какой у титра сейчас.
+                let now = assembly.scene.now();
+                let reach = self.texts.reach(&content, now, project);
+                let room = geometry::text_room(reach, layer.style, project, output);
                 let title = self.texts.picture(
                     &mut self.passes,
                     &mut assembly.graph,
@@ -274,9 +278,9 @@ impl FrameRenderer {
                         spoken_at: assembly.scene.at,
                     },
                     project,
-                    geometry::text_raster(layer.style, project, output),
+                    &room,
                 )?;
-                (Picture::on_screen(title.image), title.size)
+                (Picture::on_screen(title), room.size)
             }
             Redrawn::Shape(content) => {
                 // Холст у всех мест один: в нём хватает места на всю выдержку.

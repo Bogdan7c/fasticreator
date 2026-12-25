@@ -350,7 +350,7 @@ fn title(motion: Option<Flight>) -> VisualClip {
         font: TextFont::default(),
         parts: Vec::new(),
         alignment: TextAlignment::Center,
-        placement: TextPlacement::Middle,
+        placement: TextPlacement::MIDDLE,
         motion: motion.map(|motion| Arc::new(motion) as Arc<dyn TextMotionSource>),
         word_starts: Vec::new(),
         look: TextLooks::Constant(look),

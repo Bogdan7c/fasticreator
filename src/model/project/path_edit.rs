@@ -153,6 +153,23 @@ impl Project {
 
     /// Переносит точку, вокруг которой клип растёт и вертится: `pivot` — от середины клипа, пока
     /// он не увеличен и не повёрнут. Картинка в момент `seen_at` не двигается.
+    /// Содержимое клипа переехало внутри него на `by`, а на экране обязано остаться, где было: вместе с
+    /// ним едет точка вращения, а клип — навстречу.
+    pub fn hold_in_place(
+        &mut self,
+        clip: ClipId,
+        by: MaskVector,
+    ) -> Result<EditOutcome, ClipOpError> {
+        self.edit_animation(clip, |clip| {
+            if !(by.x.is_finite() && by.y.is_finite()) {
+                return Err(KeyframeError::NotFiniteValue);
+            }
+            clip.style.pivot = clip.style.pivot.plus(by);
+            clip.shift_place(by.times(-1.0));
+            Ok(())
+        })
+    }
+
     pub fn set_clip_pivot(
         &mut self,
         clip: ClipId,

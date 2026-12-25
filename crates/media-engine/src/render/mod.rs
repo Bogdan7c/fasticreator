@@ -152,7 +152,8 @@ type ClipPath = Vec<u64>;
 enum ClipPicture<'timeline> {
     /// Кадр файла: картинка уже в видеопамяти.
     Decoded(Box<SourcePicture>),
-    Text(&'timeline crate::timeline::TextContent),
+    /// Титр и холст, в который он помещается.
+    Text(&'timeline crate::timeline::TextContent, geometry::Room),
     /// Фигура и холст, в который она помещается.
     Shape(&'timeline ShapeContent, geometry::Room),
     /// Несколько кадров файла, которые смешаются в один.
@@ -164,20 +165,20 @@ enum ClipPicture<'timeline> {
 impl ClipPicture<'_> {
     /// Место картинки в кадре `project`, пока клип не двигали.
     fn extent(&self, project: PixelSize) -> geometry::Extent {
-        if let Self::Shape(_, room) = self {
+        if let Self::Shape(_, room) | Self::Text(_, room) = self {
             return room.extent;
         }
         geometry::Extent::fitted(self.display_size(project), project)
     }
 
-    /// `project` — кадр, в котором лежит клип: титр занимает его целиком.
+    /// `project` — кадр, в котором лежит клип.
     fn display_size(&self, project: PixelSize) -> (f64, f64) {
         match self {
             Self::Decoded(picture) => picture.display_size(),
             Self::Exposed(pictures) => pictures
                 .first()
                 .map_or((0.0, 0.0), |(picture, _)| picture.display_size()),
-            Self::Text(_) | Self::Shape(..) => {
+            Self::Text(..) | Self::Shape(..) => {
                 (f64::from(project.width), f64::from(project.height))
             }
             Self::Montage(_, montage) => (
@@ -195,7 +196,7 @@ impl ClipPicture<'_> {
                 .iter()
                 .map(|(picture, _)| picture.sharpness())
                 .fold(1.0, f64::max),
-            Self::Text(_) | Self::Shape(..) | Self::Montage(..) => 1.0,
+            Self::Text(..) | Self::Shape(..) | Self::Montage(..) => 1.0,
         }
     }
 
@@ -207,7 +208,7 @@ impl ClipPicture<'_> {
                 .iter()
                 .map(|(picture, share)| (picture.from(), *share))
                 .collect(),
-            Self::Text(_) | Self::Shape(..) | Self::Montage(..) => Vec::new(),
+            Self::Text(..) | Self::Shape(..) | Self::Montage(..) => Vec::new(),
         }
     }
 }
@@ -726,7 +727,7 @@ impl FrameRenderer {
                 };
                 (Chain::over(mixed, size), placement.pixels_per_unit)
             }
-            ClipPicture::Text(content) => {
+            ClipPicture::Text(content, room) => {
                 let content = assembly.scene.parts.text(content, assembly.scene.now());
                 let title = self.texts.picture(
                     &mut self.passes,
@@ -737,10 +738,12 @@ impl FrameRenderer {
                         spoken_at: assembly.scene.at,
                     },
                     project,
-                    geometry::text_raster(&style, project, output),
+                    &room,
                 )?;
-                let picture = Picture::on_screen(title.image);
-                (Chain::over(picture, title.size), title.pixels_per_unit)
+                (
+                    Chain::over(Picture::on_screen(title), room.size),
+                    room.pixels_per_unit,
+                )
             }
             ClipPicture::Shape(content, room) => {
                 let scene = &assembly.scene;
@@ -994,7 +997,14 @@ impl FrameRenderer {
         match &clip.content {
             // Корректирующий слой меняет готовый холст в `adjust`.
             VisualContent::Missing | VisualContent::Adjustment => Ok(None),
-            VisualContent::Text(content) => Ok(Some(ClipPicture::Text(content))),
+            VisualContent::Text(content) => {
+                let scene = &assembly.scene;
+                let (now, frame) = (scene.now(), scene.timeline.canvas);
+                let shown = scene.parts.text(content, now);
+                let reach = self.texts.reach(&shown, now, frame);
+                let room = geometry::text_room(reach, style, frame, scene.output);
+                Ok(Some(ClipPicture::Text(content, room)))
+            }
             VisualContent::Shape(content) => {
                 let scene = &assembly.scene;
                 Ok(Some(ClipPicture::Shape(

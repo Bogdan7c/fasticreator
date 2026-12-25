@@ -1,8 +1,9 @@
 //! Правки титра. Каждая — одна команда редактора и один шаг отмены.
 use super::{
-    PartStyle, PlateShape, SpokenShape, TextAlignment, TextColor, TextInk, TextLayer,
+    Overflow, PartStyle, PlateShape, SpokenShape, TextAlignment, TextColor, TextInk, TextLayer,
     TextParameter, TextPresentation, TextTemplate, text_edit,
 };
+use crate::model::pivot::PivotSpot;
 use std::ops::Range;
 
 /// Что поменять в начертании.
@@ -36,6 +37,10 @@ pub enum TextEdit {
         on: bool,
     },
     Align(TextAlignment),
+    /// Что делать со слишком длинной строкой.
+    Overflow(Overflow),
+    /// За какую точку держать текст. `None` — по выравниванию.
+    Hold(Option<PivotSpot>),
     Plate(PlateShape),
     /// Как выделять слово, которое сейчас звучит.
     Spoken(SpokenShape),
@@ -126,6 +131,8 @@ impl TextPresentation {
             TextEdit::Ink { ink, color } => self.style.look.set_ink(ink, color),
             TextEdit::Switch { layer, on } => self.style.look.switch(layer, on),
             TextEdit::Align(alignment) => self.style.format.alignment = alignment,
+            TextEdit::Overflow(overflow) => self.style.room.overflow = overflow,
+            TextEdit::Hold(spot) => self.style.room.hold = spot,
             TextEdit::Plate(shape) => self.style.look.plate.shape = shape,
             TextEdit::Spoken(shape) => self.style.look.spoken.shape = shape,
             TextEdit::PartFont { range, change } => {

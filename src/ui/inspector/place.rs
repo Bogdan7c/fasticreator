@@ -200,7 +200,7 @@ pub(super) fn pivot_row(
     let shown_on_picture = selection.pivot_on_picture();
     let row = combo_row(ui, config, "Pivot", label, availability, |menu| {
         menu.set_min_width(MENU_WIDTH);
-        chosen = spot_grid(menu, config, current);
+        chosen = spot_grid(menu, config, "Pivot", current);
         if selection.single_clip().is_some() {
             menu_separator(menu, config);
             let marked = shown_on_picture;
@@ -249,7 +249,13 @@ fn current_spot(selection: &InspectorSelection<'_>, clip: &Clip) -> Option<Pivot
     PivotSpot::ALL.into_iter().find(is_on)
 }
 
-fn spot_grid(ui: &mut Ui, config: &AppConfig, current: Option<PivotSpot>) -> Option<PivotSpot> {
+/// Девять точек клипа. `purpose` — для чего выбирают: этим словом их называет доступность.
+pub(super) fn spot_grid(
+    ui: &mut Ui,
+    config: &AppConfig,
+    purpose: &str,
+    current: Option<PivotSpot>,
+) -> Option<PivotSpot> {
     let theme = &config.theme;
     let size = Vec2::splat(SPOT_CELL * 3.0);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -264,7 +270,7 @@ fn spot_grid(ui: &mut Ui, config: &AppConfig, current: Option<PivotSpot>) -> Opt
         let cell = Rect::from_min_size(area.min + corner, Vec2::splat(SPOT_CELL));
         let id = ui.make_persistent_id(("pivot-spot", index));
         let response = ui.interact(cell, id, Sense::click());
-        let name = format!("Pivot: {}", spot.label());
+        let name = format!("{purpose}: {}", spot.label());
         report_button_accessibility(&response, Availability::enabled(), &name);
         let is_current = current == Some(spot);
         let color = match (is_current, response.hovered()) {

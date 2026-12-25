@@ -3,6 +3,7 @@ use crate::{
     model::{
         ids::ClipId,
         keyframe::KeyframeParameter,
+        pivot::PivotSpot,
         project::{ClipSpec, Project, TrackKind},
         text::*,
         time::{Time, TimeRange},
@@ -49,6 +50,8 @@ fn unusual_style() -> TextStyle {
     }
     style.look.plate.shape = PlateShape::Word;
     style.look.spoken.shape = SpokenShape::Said;
+    style.room.overflow = Overflow::Shrink;
+    style.room.hold = Some(PivotSpot::RIGHT);
     style.format.alignment = TextAlignment::Right;
     style.format.font = TextFont {
         family: "Шрифт, которого нет".to_owned(),

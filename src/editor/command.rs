@@ -302,6 +302,11 @@ pub enum EditorCommand {
         pivot: MaskVector,
         seen_at: Time,
     },
+    /// Содержимое клипа переехало внутри него на `by`, а на экране должно остаться, где было.
+    HoldClipInPlace {
+        clip: ClipId,
+        by: MaskVector,
+    },
     // Удалить один ключ. После последнего ручка остаётся на его значении.
     DeleteClipKeyframe {
         clip: ClipId,

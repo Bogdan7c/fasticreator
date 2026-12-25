@@ -10,12 +10,18 @@ pub enum TextAlignment {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TextPlacement {
-    /// Заголовок по центру рамки.
-    Middle,
+    /// Посреди кадра стоит эта точка текста, в долях его ширины и высоты. Она неподвижна, а текст растёт
+    /// от неё.
+    Held([f64; 2]),
     /// Субтитр у нижнего края рамки.
     Bottom,
+}
+
+impl TextPlacement {
+    /// Заголовок по центру рамки.
+    pub const MIDDLE: Self = Self::Held([0.5, 0.5]);
 }
 
 /// Начертание. Семейства, которого нет на компьютере, не бывает ошибкой: его заменяет
@@ -96,11 +102,13 @@ pub enum TextUnit {
 }
 
 /// Сколько в набранном титре частей каждого вида.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextCount {
     pub letters: usize,
     pub words: usize,
     pub lines: usize,
+    /// Во сколько раз набор ужал буквы: движение меряют от их настоящего размера.
+    pub scale: f64,
 }
 
 impl TextCount {
@@ -139,7 +147,7 @@ pub trait TextMotionSource: Send + Sync + std::fmt::Debug {
     /// Позы в момент `at`. Пусто — текст стоит на месте.
     fn poses_at(&self, at: Moment<'_>, count: &TextCount) -> Vec<UnitPoses>;
 
-    /// Самое сильное размытие буквы за всё движение: запас под него готовится один раз.
+    /// Самое сильное размытие неужатой буквы за всё движение: запас под него готовится один раз.
     fn most_blur(&self, at: Moment<'_>) -> f64;
 }
 
@@ -152,11 +160,34 @@ impl TextLooks {
     }
 }
 
+/// Сколько места у строк титра. Ширины — в долях ширины кадра.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextRoom {
+    /// Длинная строка переносится.
+    Wrap { width: f64 },
+    /// Буквы ужимаются, пока абзац не встанет в `lines` строк, но не меньше `least` от своего размера.
+    Shrink {
+        width: f64,
+        least: f64,
+        lines: usize,
+    },
+    /// Строка идёт, пока её не оборвёт человек.
+    Free,
+}
+
+impl Default for TextRoom {
+    /// Кадр без полей: вплотную к краю экрана текст плохо читается.
+    fn default() -> Self {
+        Self::Wrap { width: 0.9 }
+    }
+}
+
 /// Вид титра в один момент.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextLook {
-    /// Кегль.
+    /// Кегль. Если текст ужимают по месту, на экране он меньше.
     pub size: f64,
+    pub room: TextRoom,
     /// Добавка к промежутку между буквами, в долях кегля.
     pub letter_spacing: f64,
     /// Множитель к обычной высоте строки шрифта.
@@ -176,6 +207,7 @@ impl TextLook {
     pub fn plain(size: f64, color: Rgba) -> Self {
         Self {
             size,
+            room: TextRoom::default(),
             letter_spacing: 0.0,
             line_spacing: 1.0,
             fill: TextFill {
@@ -189,6 +221,31 @@ impl TextLook {
             plate: None,
             spoken: None,
         }
+    }
+
+    /// Тот же вид у букв, ужатых в `scale` раз: обводка, тень и подложка остаются им по росту.
+    #[must_use]
+    pub fn scaled(mut self, scale: f64) -> Self {
+        self.size *= scale;
+        self.blur *= scale;
+        if let Some(outline) = &mut self.outline {
+            outline.width *= scale;
+        }
+        if let Some(glow) = &mut self.glow {
+            glow.radius *= scale;
+        }
+        if let Some(shadow) = &mut self.shadow {
+            shadow.offset = shadow.offset.map(|side| side * scale);
+            shadow.blur *= scale;
+        }
+        let spoken = match &mut self.spoken {
+            Some(TextSpoken::Plate(plate)) => Some(plate),
+            Some(TextSpoken::Letters(_) | TextSpoken::Said(_)) | None => None,
+        };
+        for plate in self.plate.as_mut().into_iter().chain(spoken) {
+            plate.padding *= scale;
+        }
+        self
     }
 }
 

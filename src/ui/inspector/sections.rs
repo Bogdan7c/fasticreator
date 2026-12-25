@@ -408,6 +408,9 @@ fn show_picture(
     if !capabilities.layer {
         show_transform(ui, config, part, masks.frame, availability, edits);
     }
+    if capabilities.text {
+        titles::show_room(ui, config, part, masks.frame, availability, edits);
+    }
     show_opacity(ui, config, part, availability, edits);
     show_clip_masks(ui, config, part, masks, availability, edits);
     pins::show(ui, config, part, masks.pins, availability, edits);

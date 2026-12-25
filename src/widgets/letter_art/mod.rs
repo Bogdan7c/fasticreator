@@ -6,7 +6,7 @@ mod picture;
 
 use crate::model::text::TextStyle;
 use egui::{ColorImage, Context, Painter, Pos2, Rect, TextureHandle, TextureOptions, Vec2};
-use lettering::{Alignment, Coverage, Fonts, LetterStyle, Outlines, TextBlock};
+use lettering::{Alignment, Coverage, Fonts, LetterStyle, Outlines, Room, TextBlock};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
@@ -140,7 +140,7 @@ fn name_image(
         parts: Vec::new(),
         alignment: Alignment::Left,
         line_spacing: 1.0,
-        width: ONE_LINE,
+        room: Room::Wrap(ONE_LINE),
     });
     let baseline = set.lines.first().map_or(0.0, |line| line.baseline);
     // Линия букв у всех строк одна, какие бы поля ни были у шрифта.

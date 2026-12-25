@@ -72,7 +72,8 @@ pub(super) fn show_writing(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let mut rows = title_rows(config, selection, panel, frame, availability, edits);
+    let part = selected_letters(selection, panel);
+    let mut rows = title_rows(config, selection, part, frame, availability, edits);
     writing::heading(ui, &mut rows);
     writing::text_editor(ui, &mut rows);
     if rows.part.is_none() && selection.clips().any(Clip::is_caption) {
@@ -103,21 +104,41 @@ pub(super) fn show_layers(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    let mut rows = title_rows(config, selection, panel, frame, availability, edits);
+    let part = selected_letters(selection, panel);
+    let mut rows = title_rows(config, selection, part, frame, availability, edits);
     layers::show(ui, &mut rows);
+}
+
+/// Место для строк. Стоит рядом с местом клипа: это о раскладке, а не о виде букв.
+pub(super) fn show_room(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    frame: FrameSize,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    section_header(ui, config, "Text box", None, availability);
+    title_rows(config, selection, None, frame, availability, edits).room(ui);
+}
+
+/// Буквы, выделенные у единственного титра.
+fn selected_letters(
+    selection: &InspectorSelection<'_>,
+    panel: TitlePanel<'_>,
+) -> Option<TextRange> {
+    let clip = selection.single_clip()?;
+    panel.tool.part_of(clip)
 }
 
 fn title_rows<'a, 'project>(
     config: &'a AppConfig,
     selection: &'a InspectorSelection<'project>,
-    panel: TitlePanel<'_>,
+    part: Option<TextRange>,
     frame: FrameSize,
     availability: Availability,
     edits: &'a mut Edits,
 ) -> rows::TitleRows<'a, 'project> {
-    let part = selection
-        .single_clip()
-        .and_then(|clip| panel.tool.part_of(clip));
     let mut titles = selection.clips().filter_map(Clip::text_presentation);
     let kind = titles.next().map_or(TextKind::Title, |text| text.kind());
     let untouched = TextPresentation::new(kind, TextStyle::default()).fitted_to(frame);

@@ -135,6 +135,22 @@ pub(super) fn reach(look: &TextLook) -> f32 {
     outline.max(0.0) as f32 + glow.max(0.0)
 }
 
+/// Насколько оформление выходит за буквы: столько холста нужно вокруг текста.
+pub(super) fn margin(look: &TextLook) -> f64 {
+    let outline = look.outline.map_or(0.0, |outline| outline.width);
+    let glow = look.glow.map_or(0.0, |glow| glow.radius);
+    let shadow = look.shadow.map_or(0.0, |shadow| {
+        let [x, y] = shadow.offset.map(f64::abs);
+        x.max(y) + shadow.blur
+    });
+    let spoken = match look.spoken {
+        Some(TextSpoken::Plate(plate)) => plate.padding,
+        Some(TextSpoken::Letters(_) | TextSpoken::Said(_)) | None => 0.0,
+    };
+    let plate = look.plate.map_or(0.0, |plate| plate.padding);
+    outline.max(0.0) + look.blur + glow.max(shadow) + plate.max(spoken)
+}
+
 /// Титр в один момент времени.
 pub(super) struct Moment<'a> {
     pub(super) look: &'a TextLook,

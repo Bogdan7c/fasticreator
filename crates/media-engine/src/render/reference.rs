@@ -148,7 +148,7 @@ fn scenes(table: Arc<Lut>) -> Vec<(String, Timeline, f64)> {
         word_starts: Vec::new(),
         look: TextLooks::Constant(TextLook::plain(44.0, color(255, 200, 40))),
         alignment: TextAlignment::Center,
-        placement: TextPlacement::Middle,
+        placement: TextPlacement::MIDDLE,
     }));
     let title = clip(3, title, VisualStyle::default());
     add(
@@ -310,7 +310,7 @@ fn rich_title(moves: bool) -> VisualClip {
         font: TextFont::default(),
         parts: Vec::new(),
         alignment: TextAlignment::Center,
-        placement: TextPlacement::Middle,
+        placement: TextPlacement::MIDDLE,
         look: if moves {
             TextLooks::Animated(std::sync::Arc::new(Growth))
         } else {

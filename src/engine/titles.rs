@@ -7,7 +7,9 @@ use crate::model::mask::MaskVector;
 use crate::model::motion::{self, MotionKind};
 use crate::model::project::{Clip, ClipContent, LaidArea};
 use crate::model::settings::FrameSize;
-use crate::model::text::{self, SpokenShape, TextInk, TextLayer, TextPresentation, TextStyle};
+use crate::model::text::{
+    self, Overflow, SpokenShape, TextEdit, TextInk, TextLayer, TextPresentation, TextStyle,
+};
 use crate::model::time::{Time, TimeRange};
 use lettering::{Fonts, Rect, Typeset};
 use media_engine::{
@@ -16,8 +18,8 @@ use media_engine::{
     timeline::{
         Moment, PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount, TextFill,
         TextFont, TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource,
-        TextOutline, TextPart, TextPlacement, TextPlate, TextPose, TextShadow, TextSpoken,
-        TextUnit, UnitPoses,
+        TextOutline, TextPart, TextPlacement, TextPlate, TextPose, TextRoom, TextShadow,
+        TextSpoken, TextUnit, UnitPoses,
     },
 };
 use std::sync::Arc;
@@ -113,6 +115,33 @@ fn measured(
     })
 }
 
+/// На сколько правка вида `edit` сдвинет середину букв, если клип останется, где стоит. Субтитры стоят у
+/// нижнего края кадра, и правка обязана двигать их сама.
+pub(crate) fn letters_shift(clip: &Clip, at: Time, frame: FrameSize, edit: TextEdit) -> MaskVector {
+    let (ClipContent::Text { text }, Some(before)) = (clip.content(), clip.text_presentation())
+    else {
+        return MaskVector::ZERO;
+    };
+    let (mut words, mut after) = (text.clone(), before.clone());
+    if clip.is_caption() || after.edit(&mut words, edit).is_err() {
+        return MaskVector::ZERO;
+    }
+    let middle = |text: &str, presentation: &TextPresentation| {
+        let style = presentation.style_at(clip.local_time(at));
+        let (set, [left, top]) = letters_on_frame(text, presentation, &style, frame);
+        let bounds = set.bounds()?;
+        Some(MaskVector::new(
+            left as f32 + (bounds.left + bounds.right) / 2.0,
+            top as f32 + (bounds.top + bounds.bottom) / 2.0,
+        ))
+    };
+    match (middle(text, before), middle(&words, &after)) {
+        (Some(before), Some(after)) => after.minus(before),
+        // Букв нет: двигать нечего.
+        _ => MaskVector::ZERO,
+    }
+}
+
 /// Титр, каким он выглядит со стилем `style`, без движения.
 fn still_content(text: &str, presentation: &TextPresentation, style: &TextStyle) -> TextContent {
     let parts = presentation.parts().as_slice().iter();
@@ -133,7 +162,7 @@ fn still_content(text: &str, presentation: &TextPresentation, style: &TextStyle)
             text::TextAlignment::Right => TextAlignment::Right,
         },
         placement: match presentation.kind() {
-            text::TextKind::Title => TextPlacement::Middle,
+            text::TextKind::Title => TextPlacement::Held(style.held_spot().share().map(f64::from)),
             text::TextKind::Subtitle { .. } => TextPlacement::Bottom,
         },
         look: TextLooks::Constant(engine_look(style)),
@@ -181,6 +210,8 @@ impl TextMotionSource for TitleSource {
         let clip = self.0.worn_at(at);
         let local = clip.local_time(to_project_time(at.at));
         let size = f64::from(style_at(&clip, at.at).format.size);
+        // Сдвиг в долях кегля ужатым буквам нужен тоже ужатый.
+        let size = size * count.scale;
         let count = |unit| count.of(engine_unit(unit));
         let length = clip.timeline().duration();
         let moves = clip.motions().poses_at(local, length, count);
@@ -256,6 +287,20 @@ const fn engine_color(color: text::TextColor) -> Rgba {
     }
 }
 
+/// Доли кадра и кегля вместо процентов.
+fn engine_room(room: text::TextRoom) -> TextRoom {
+    let width = percent(room.longest);
+    match room.overflow {
+        Overflow::Wrap => TextRoom::Wrap { width },
+        Overflow::Shrink => TextRoom::Shrink {
+            width,
+            least: percent(room.smallest),
+            lines: room.most_lines.round() as usize,
+        },
+        Overflow::Free => TextRoom::Free,
+    }
+}
+
 fn engine_look(style: &TextStyle) -> TextLook {
     let (format, look) = (&style.format, &style.look);
     let size = f64::from(format.size);
@@ -263,6 +308,7 @@ fn engine_look(style: &TextStyle) -> TextLook {
     let color = |layer| engine_color(look.ink(TextInk::Layer(layer)));
     TextLook {
         size,
+        room: engine_room(style.room),
         letter_spacing: percent(format.letter_spacing),
         line_spacing: percent(format.line_spacing),
         fill: TextFill {

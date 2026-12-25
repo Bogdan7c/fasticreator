@@ -12,10 +12,11 @@ use super::{
 };
 use crate::model::{
     keyframe::KeyframeError,
+    pivot::PivotSpot,
     text::{
-        PartStyle, PlateShape, SpokenShape, SubtitleOrigin, TextAlignment, TextColor, TextFont,
-        TextFormat, TextInk, TextKind, TextLayer, TextLook, TextParameter, TextPart, TextParts,
-        TextPresentation, TextStyle, WordTime, WordTimes,
+        Overflow, PartStyle, PlateShape, SpokenShape, SubtitleOrigin, TextAlignment, TextColor,
+        TextFont, TextFormat, TextInk, TextKind, TextLayer, TextLook, TextParameter, TextPart,
+        TextParts, TextPresentation, TextRoom, TextStyle, WordTime, WordTimes,
     },
     time::Time,
 };
@@ -43,6 +44,12 @@ pub struct TextDesignFile {
     /// Чем выделяется звучащее слово; нет — заводским способом.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken: Option<SpokenShapeFile>,
+    /// Что делать со слишком длинной строкой; нет — перенести.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overflow: Option<OverflowFile>,
+    /// За какую точку держится текст: стороны от −1 до 1. Нет — по выравниванию.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<[i8; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -103,6 +110,7 @@ macro_rules! named_in_file {
 pub(super) use named_in_file;
 
 named_in_file!(SpokenShapeFile, SpokenShape: Letters, Said, Plate);
+named_in_file!(OverflowFile, Overflow: Wrap, Shrink, Free);
 
 /// Имена частей оформления в файле. Менять нельзя: старые проекты потеряют вид.
 const LAYERS: [(TextLayer, &str); 6] = [
@@ -219,6 +227,7 @@ fn basic_of(file: &TextStyleFile) -> TextStyle {
             color: color_of(file.color),
             ..TextLook::default()
         },
+        room: TextRoom::default(),
     }
 }
 
@@ -251,6 +260,8 @@ pub(crate) fn design_file(style: &TextStyle) -> Option<TextDesignFile> {
             PlateShape::Word => PlateShapeFile::Word,
         }),
         spoken: Some(look.spoken.shape.into()),
+        overflow: Some(style.room.overflow.into()),
+        hold: style.room.hold.map(PivotSpot::sides),
     })
 }
 
@@ -289,6 +300,11 @@ pub(crate) fn style_of(
     if let Some(shape) = design.spoken {
         style.look.spoken.shape = shape.into();
     }
+    if let Some(overflow) = design.overflow {
+        style.room.overflow = overflow.into();
+    }
+    // Незнакомая точка не мешает открыть проект: текст держится, как обычно.
+    style.room.hold = design.hold.and_then(PivotSpot::restored);
     Ok(style)
 }
 

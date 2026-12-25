@@ -11,7 +11,7 @@ use crate::{
         ids::ClipId,
         project::{TrackKind, TrackState},
         shape::{ShapeEdit, ShapeKind, ShapeKnob},
-        text::{TextAlignment, TextEdit},
+        text::TextEdit,
         time::Time,
     },
 };
@@ -288,17 +288,15 @@ fn a_title_keeps_its_place_when_lines_are_aligned() {
         crate::engine::area_on_frame(document, &[clip], Time::ZERO).unwrap()
     };
     let before = area(&mut scene);
-    for alignment in [TextAlignment::Left, TextAlignment::Right] {
-        let edit = TextEdit::Align(alignment);
-        scene.apply(EditorCommand::EditClipText { clip, edit });
+    scene.click(TITLE, Modifiers::NONE);
+    for alignment in ["Left", "Right"] {
+        scene.window.click(alignment);
         let after = area(&mut scene);
         assert!(
             after.center.minus(before.center).length() < 0.5,
-            "{alignment:?}"
+            "{alignment}: {before:?} и {after:?}"
         );
-        assert_eq!(scene.place(clip), TITLE);
     }
-    scene.click(TITLE, Modifiers::NONE);
     scene.window.click("Align left");
     let left = area(&mut scene);
     assert!(

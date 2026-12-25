@@ -102,6 +102,7 @@ fn letters_move_only_while_the_title_appears() {
     let content = sent(&project);
     let source = content.motion.as_ref().unwrap();
     let count = TextCount {
+        scale: 1.0,
         letters: 6,
         words: 2,
         lines: 1,
@@ -113,6 +114,17 @@ fn letters_move_only_while_the_title_appears() {
     assert_eq!(start[0].poses[0].opacity, 0.0);
     assert!(start[0].poses[0].offset[1] > 0.0);
     assert!(poses(3.0).is_empty());
+    // Буквы ужались вдвое — вдвое короче и их путь.
+    let squeezed = TextCount {
+        scale: 0.5,
+        ..count
+    };
+    let at = MediaTime::from_ticks(seconds(1.0).ticks());
+    let half = source.poses_at(at.into(), &squeezed);
+    assert_eq!(
+        half[0].poses[0].offset[1],
+        start[0].poses[0].offset[1] / 2.0
+    );
 }
 
 /// Когда звучат слова титра, который занимает секунды с 1 по 5.

@@ -164,7 +164,7 @@ fn rect(bounds: BoundingBox) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Alignment, DEFAULT_FAMILY, Fonts, LetterStyle, TextBlock};
+    use crate::{Alignment, DEFAULT_FAMILY, Fonts, LetterStyle, Room, TextBlock};
 
     fn set(text: &str) -> Typeset {
         Fonts::new().typeset(&TextBlock {
@@ -179,7 +179,7 @@ mod tests {
             parts: Vec::new(),
             alignment: Alignment::Center,
             line_spacing: 1.0,
-            width: 400.0,
+            room: Room::Wrap(400.0),
         })
     }
 

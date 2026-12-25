@@ -1,7 +1,7 @@
 //! Готовые места точки, вокруг которой клип растёт и вертится.
 use super::{mask::MaskVector, project::LaidArea};
 
-/// Угол, сторона или середина того, что у клипа видно.
+/// Угол, сторона или середина того, что у клипа видно. Вокруг неё он вертится, за неё держится текст.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PivotSpot {
     /// −1 — слева, 0 — посередине, 1 — справа.
@@ -23,6 +23,26 @@ impl PivotSpot {
         Self::at(0, 1),
         Self::at(1, 1),
     ];
+
+    pub const LEFT: Self = Self::at(-1, 0);
+    pub const CENTER: Self = Self::at(0, 0);
+    pub const RIGHT: Self = Self::at(1, 0);
+
+    /// Точка из файла проекта. `None` — такой нет.
+    pub fn restored([across, down]: [i8; 2]) -> Option<Self> {
+        let known = |side| (-1..=1).contains(&side);
+        (known(across) && known(down)).then(|| Self::at(across, down))
+    }
+
+    /// Стороны для файла проекта, см. [`PivotSpot::restored`].
+    pub const fn sides(self) -> [i8; 2] {
+        [self.across, self.down]
+    }
+
+    /// Доли ширины и высоты от левого верхнего угла.
+    pub fn share(self) -> [f32; 2] {
+        self.sides().map(|side| f32::from(side + 1) / 2.0)
+    }
 
     const fn at(across: i8, down: i8) -> Self {
         Self { across, down }

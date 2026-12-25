@@ -428,6 +428,7 @@ fn text_print(mark: &mut Fingerprint, content: &TextContent, at: Moment<'_>) {
             letters: text.chars().count(),
             words: text.split_whitespace().count(),
             lines: text.lines().count(),
+            scale: 1.0,
         };
         note(mark, &(motion.poses_at(at, &count), motion.most_blur(at)));
     }

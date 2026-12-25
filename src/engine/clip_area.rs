@@ -252,6 +252,14 @@ fn cropped(
         (None, _) => return None,
     };
     let crop = clip.evaluated_style_at(at).crop();
+    let is_drawn = matches!(
+        clip.content(),
+        ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Group { .. }
+    );
+    // Нарисованное бывает больше кадра: клип сдвинут, и покажется то, чего сейчас не видно.
+    if is_drawn && crop == CropInsets::NONE {
+        return Some(area);
+    }
     let frame = document.settings().frame_size();
     // Обрезка отсчитывается от краёв кадра, а картинка бывает уже него.
     let kept = |center: f32, size: f32, frame: f32, (before, after): (f32, f32)| {

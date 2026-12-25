@@ -842,6 +842,10 @@ fn run_command(
             .set_clip_pivot(clip, pivot, seen_at)
             .map(|outcome| edited(outcome, DocumentChange::ClipStyleChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::HoldClipInPlace { clip, by } => document
+            .hold_in_place(clip, by)
+            .map(|outcome| edited(outcome, DocumentChange::ClipStyleChanged { clip }))
+            .map_err(CommandError::Clip),
         // Удаление адресует только выбранный ключ и сохраняет остальные дорожки.
         EditorCommand::DeleteClipKeyframe {
             clip,

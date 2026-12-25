@@ -23,7 +23,7 @@ fn title(text: &str, look: TextLook) -> TextContent {
         },
         parts: Vec::new(),
         alignment: TextAlignment::Center,
-        placement: TextPlacement::Middle,
+        placement: TextPlacement::MIDDLE,
         motion: None,
         word_starts: Vec::new(),
         look: TextLooks::Constant(look),
@@ -102,6 +102,87 @@ fn an_outline_of_an_empty_letter_is_a_ring() {
     let pixels = shoot(title("I", look));
     assert_color(pixels.at(0.5, 0.5), [0, 0, 0]);
     assert!(count(&pixels, |color| color[1] > 200) > 500);
+}
+
+/// Ужатый титр не отличить от набранного сразу мелко: обводка, тень и подложка уменьшились с буквами.
+#[test]
+fn a_squeezed_title_looks_like_a_small_one() {
+    let mut look = TextLook::plain(120.0, WHITE_INK);
+    look.outline = Some(TextOutline {
+        color: rgba(255, 0, 0, 255),
+        width: 12.0,
+    });
+    look.shadow = Some(TextShadow {
+        color: GREEN,
+        offset: [0.0, 24.0],
+        blur: 0.0,
+    });
+    look.plate = Some(TextPlate {
+        color: rgba(0, 0, 255, 255),
+        shape: PlateShape::Block,
+        padding: 30.0,
+        roundness: 0.5,
+    });
+    let small = shoot(title("M", look.scaled(0.5)));
+    // Места нет совсем: буква упирается в предел, и она шире своей полосы.
+    look.room = TextRoom::Shrink {
+        width: 0.001,
+        least: 0.5,
+        lines: 1,
+    };
+    let squeezed = shoot(title("M", look));
+    assert!(count(&small, |color| color != [0, 0, 0]) > 2000);
+    let (one, other) = (small.tight(), squeezed.tight());
+    let farthest = one
+        .iter()
+        .zip(other.iter())
+        .map(|(one, other)| one.abs_diff(*other));
+    assert!(farthest.max().unwrap() <= 2);
+}
+
+/// Текст шире кадра сдвинули вместе с клипом: видны буквы, которым на холсте с кадр не хватило бы места.
+#[test]
+fn a_moved_title_shows_letters_that_were_outside_the_frame() {
+    let mut look = TextLook::plain(80.0, WHITE_INK);
+    look.room = TextRoom::Free;
+    let letters = title(&"M".repeat(40), look);
+    let away = VisualStyle {
+        offset_x: f64::from(CANVAS.width),
+        ..VisualStyle::default()
+    };
+    let share = |pixels: &Pixels| count(pixels, |color| color == [255; 3]);
+    let (middle, side) = (
+        share(&shoot(letters.clone())),
+        share(&shoot_styled(letters, away)),
+    );
+    assert!(middle > 2000 && side * 10 > middle * 9, "{middle} и {side}");
+}
+
+/// Текст держат за левый край: он начинается с середины кадра, какой бы длины ни был.
+#[test]
+fn a_title_grows_from_the_point_it_is_held_by() {
+    let look = TextLook::plain(60.0, WHITE_INK);
+    let columns = |text: &str, held: [f64; 2]| {
+        let mut content = title(text, look);
+        content.placement = TextPlacement::Held(held);
+        let pixels = shoot(content);
+        let lit = |x: u32| {
+            let across = (f64::from(x) + 0.5) / f64::from(CANVAS.width);
+            (0..CANVAS.height).any(|y| {
+                let down = (f64::from(y) + 0.5) / f64::from(CANVAS.height);
+                pixels.at(across, down)[0] > 128
+            })
+        };
+        let lit: Vec<u32> = (0..CANVAS.width).filter(|x| lit(*x)).collect();
+        (lit[0], lit[lit.len() - 1])
+    };
+    let middle = CANVAS.width / 2;
+    for text in ["H", "HHH"] {
+        let (left, _) = columns(text, [0.0, 0.5]);
+        assert!(left.abs_diff(middle) < 8, "{text}: слева {left}");
+        let (_, right) = columns(text, [1.0, 0.5]);
+        assert!(right.abs_diff(middle) < 8, "{text}: справа {right}");
+    }
 }
 
 #[test]

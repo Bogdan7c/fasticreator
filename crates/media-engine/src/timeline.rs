@@ -44,7 +44,7 @@ pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use text::{
     PlateShape, TextAlignment, TextContent, TextCount, TextFill, TextFont, TextGlow, TextGradient,
     TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement,
-    TextPlate, TextPose, TextShadow, TextSpoken, TextUnit, UnitPoses,
+    TextPlate, TextPose, TextRoom, TextShadow, TextSpoken, TextUnit, UnitPoses,
 };
 pub use veil::{Veil, VeilFrame, VeilNeed, VeilShelf, VeilSight};
 

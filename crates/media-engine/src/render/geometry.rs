@@ -339,23 +339,50 @@ pub(super) fn full_canvas_slots() -> Slots {
     slots
 }
 
-/// Размер картинки титра и число её пикселей на пиксель проекта. Титр рисуется сразу
-/// в экранном масштабе, чтобы увеличенные буквы оставались чёткими.
-pub(super) fn text_raster(
+/// Холст титра. Обычно он с кадр, а текст, который в кадр не помещается, получает больше: клип могут
+/// сдвинуть, и невидимое сейчас станет видно. Титр рисуется сразу в экранном масштабе, чтобы увеличенные
+/// буквы оставались чёткими.
+///
+/// `reach` — на сколько текст с оформлением отходит от середины кадра вправо или влево и вверх или вниз.
+pub(super) fn text_room(
+    reach: [f64; 2],
     style: &VisualStyle,
     project: PixelSize,
     output: PixelSize,
-) -> (PixelSize, f64) {
-    let extent = Extent::drawn([f64::from(project.width), f64::from(project.height)]);
-    drawn_raster(extent, style, project, output)
+) -> Room {
+    let frame = [f64::from(project.width), f64::from(project.height)];
+    if (0..2).all(|axis| reach[axis] * 2.0 <= frame[axis]) {
+        let extent = Extent::drawn(frame);
+        let (size, pixels_per_unit) = drawn_raster(extent, style, project, output);
+        return Room {
+            extent,
+            size,
+            pixels_per_unit,
+        };
+    }
+    // Меньше кадра холст не бывает: буквы могут прилететь и с пустого места.
+    let wanted = [0, 1].map(|axis| frame[axis].max(reach[axis] * 2.0));
+    drawn_room(wanted, style, project, output)
 }
 
-/// Холст фигуры: она бывает и меньше, и больше кадра.
+/// Холст нарисованного: фигура бывает и меньше, и больше кадра, титр — не меньше.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Room {
     pub(super) extent: Extent,
     pub(super) size: PixelSize,
     pub(super) pixels_per_unit: f64,
+}
+
+impl Room {
+    /// Точка кадра `frame` на этом холсте: их середины совпадают.
+    pub(super) fn place(&self, point: [f64; 2], frame: PixelSize) -> [f32; 2] {
+        let (width, height) = self.extent.laid;
+        let aside = [
+            width - f64::from(frame.width),
+            height - f64::from(frame.height),
+        ];
+        [0, 1].map(|axis| (point[axis] + aside[axis] / 2.0) as f32)
+    }
 }
 
 /// Холст, на который ложатся `sides` единиц проекта.
@@ -481,7 +508,7 @@ mod tests {
         // Ближний край крупнее обычного: ему нужно больше точек, чем кадру без наклона.
         assert!(placement.picture_size.width > PROJECT.width);
         assert!(placement.picture_size.width <= PROJECT.width * 2);
-        let (text, _) = text_raster(&style, PROJECT, PROJECT);
+        let text = text_room([0.0; 2], &style, PROJECT, PROJECT).size;
         assert!(text.width > PROJECT.width);
     }
 

@@ -33,6 +33,36 @@ slider = [40, 200]
 limits = [40, 400]
 
 [[knob]]
+id = "longest"
+name = "Longest line"
+about = "How wide a line of text can get, in parts of the frame"
+type = "float"
+unit = "percent"
+default = 90
+slider = [5, 100]
+limits = [1, 1000]
+
+[[knob]]
+id = "smallest"
+name = "Smallest size"
+about = "Long text never gets smaller than this part of its size. After that it wraps"
+type = "float"
+unit = "percent"
+default = 60
+slider = [10, 100]
+limits = [1, 100]
+
+[[knob]]
+id = "most_lines"
+name = "Lines to fill"
+about = "Long text shrinks until every paragraph fits in this many lines"
+type = "float"
+default = 1
+slider = [1, 6]
+limits = [1, 100]
+step = 1
+
+[[knob]]
 id = "fill_opacity"
 name = "Text opacity"
 about = "How solid the letters are"

@@ -1,7 +1,9 @@
 //! Приблизительный вид стиля на плитке: те же слои, что рисует видеокарта, но маленькие.
 use crate::model::text::{PlateShape, SpokenShape, TextColor, TextLayer, TextStyle};
 use egui::{Color32, ColorImage};
-use lettering::{Alignment, Coverage, Fonts, LetterStyle, Outlines, Rect, TextBlock, Typeset};
+use lettering::{
+    Alignment, Coverage, Fonts, LetterStyle, Outlines, Rect, Room, TextBlock, Typeset,
+};
 
 /// Кегль относительно ширины плитки.
 const LETTERS: f32 = 0.2;
@@ -72,7 +74,7 @@ pub(super) fn style_image(
             parts: Vec::new(),
             alignment: Alignment::Center,
             line_spacing: format.line_spacing / 100.0,
-            width,
+            room: Room::Wrap(width),
         })
     };
     // Широкий набор уменьшается, чтобы встать в плитку одной строкой.

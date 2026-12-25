@@ -12,6 +12,7 @@ mod coverage;
 mod fonts;
 mod outline;
 mod picture;
+mod room;
 mod selection;
 mod typeset;
 
@@ -19,6 +20,7 @@ pub use coverage::Coverage;
 pub use fonts::{DEFAULT_FAMILY, DEFAULT_FONT, FontError, FontFamily, FontOrigin, Fonts};
 pub use outline::{Contour, Outlines, Segment};
 pub use picture::GlyphPicture;
+pub use room::Room;
 pub use selection::{CaretStep, Erase, LetterSelection, Pick, Reach};
 pub use typeset::{
     Alignment, Face, LetterStyle, Line, PlacedGlyph, Rect, StyledRange, TextBlock, Typeset,

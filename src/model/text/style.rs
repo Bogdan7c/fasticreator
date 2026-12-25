@@ -1,5 +1,6 @@
 //! Вид титра. Все размеры оформления — в процентах кегля: сохранённый стиль одинаково смотрится
 //! на мелком и крупном тексте и в проекте любого размера.
+use super::room::TextRoom;
 
 /// Выравнивание строк внутри полосы текста.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,6 +272,7 @@ impl Default for TextFormat {
 pub struct TextStyle {
     pub format: TextFormat,
     pub look: TextLook,
+    pub room: TextRoom,
 }
 
 /// Часть оформления, которую включают отдельно.

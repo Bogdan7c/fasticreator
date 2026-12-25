@@ -14,7 +14,7 @@ fn content(size: f64) -> TextContent {
         font: TextFont::default(),
         parts: Vec::new(),
         alignment: TextAlignment::Center,
-        placement: TextPlacement::Middle,
+        placement: TextPlacement::MIDDLE,
         motion: None,
         word_starts: Vec::new(),
         look: TextLooks::Constant(TextLook::plain(size, white)),
@@ -32,7 +32,11 @@ fn key(size: f64) -> PictureKey {
         spoken: None,
         poses: Vec::new(),
         frame: CANVAS,
-        size: CANVAS,
+        room: Canvas {
+            extent: geometry::Extent::drawn([f64::from(CANVAS.width), f64::from(CANVAS.height)]),
+            size: CANVAS,
+            pixels_per_unit: 1.0,
+        },
     }
 }
 

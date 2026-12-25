@@ -35,15 +35,25 @@ impl TextTemplate {
 
 impl TextPresentation {
     /// Надевает вид. Анимация прежних ручек снимается: иначе она тут же перекрыла бы новый вид.
-    /// Анимация размера остаётся вместе с самим размером.
+    /// Размер и место остаются вместе со своей анимацией.
     pub(crate) fn wear(&mut self, template: &TextTemplate) {
         let format = &self.style.format;
         let (size, alignment) = (format.size, format.alignment);
+        // Место текста — дело раскладки, а не вида.
+        let room = self.style.room;
         self.style = template.style.clone();
+        self.style.room = room;
         self.style.format.size = size;
         self.style.format.alignment = alignment;
-        self.keyframes
-            .retain(|parameter| parameter == TextParameter::Size);
+        self.keyframes.retain(|parameter| {
+            matches!(
+                parameter,
+                TextParameter::Size
+                    | TextParameter::Longest
+                    | TextParameter::Smallest
+                    | TextParameter::MostLines
+            )
+        });
     }
 }
 
@@ -191,7 +201,7 @@ pub(crate) fn whole_style(style: TextStyle) -> [super::TextEdit; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::text::{TextAlignment, TextEdit};
+    use crate::model::text::{Overflow, TextAlignment, TextEdit};
 
     #[test]
     fn a_style_changes_the_look_and_keeps_the_size_and_the_place_of_lines() {
@@ -200,15 +210,19 @@ mod tests {
         for edit in [
             TextEdit::Values(vec![(TextParameter::Size, 120.0)]),
             TextEdit::Align(TextAlignment::Left),
+            TextEdit::Overflow(Overflow::Shrink),
+            TextEdit::Values(vec![(TextParameter::Longest, 40.0)]),
         ] {
             title.edit(&mut text, edit).unwrap();
         }
+        let room = title.style().room;
         for template in ready_templates() {
             title
                 .edit(&mut text, TextEdit::Dress(Box::new(template.clone())))
                 .unwrap();
             assert_eq!(title.style().format.size, 120.0, "{}", template.name);
             assert_eq!(title.style().format.alignment, TextAlignment::Left);
+            assert_eq!(title.style().room, room);
             assert_eq!(title.style().look, template.style.look);
         }
     }

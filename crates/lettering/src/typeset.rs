@@ -1,5 +1,8 @@
 //! Расстановка букв: переносы, выравнивание и место каждого знака.
-use crate::fonts::DEFAULT_FAMILY;
+use crate::{
+    fonts::DEFAULT_FAMILY,
+    room::{Room, squeeze},
+};
 use parley::{
     AlignmentOptions, Cluster, FontContext, FontData, FontFamily, FontFamilyName, FontStyle,
     FontWeight, Layout, LayoutContext, LineHeight, OverflowWrap, StyleProperty,
@@ -51,8 +54,7 @@ pub struct TextBlock {
     pub alignment: Alignment,
     /// Множитель к обычной высоте строки шрифта.
     pub line_spacing: f32,
-    /// Строка длиннее этой ширины переносится.
-    pub width: f32,
+    pub room: Room,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -171,7 +173,7 @@ pub struct Line {
     pub baseline: f32,
 }
 
-/// Набранный текст. Начало координат — левый верхний угол полосы шириной [`TextBlock::width`].
+/// Набранный текст. Начало координат — левый верхний угол полосы шириной [`Typeset::column`].
 #[derive(Clone)]
 pub struct Typeset {
     pub(crate) layout: Layout<usize>,
@@ -180,10 +182,66 @@ pub struct Typeset {
     pub lines: Vec<Line>,
     pub letter_count: usize,
     pub word_count: usize,
+    column: f32,
+    scale: f32,
 }
 
 /// Кисть parley — номер части плюс один; ноль — основной стиль.
 const MAIN_STYLE: usize = 0;
+
+/// Запас на округление: строка, набранная ровно по своей ширине, не должна перенестись.
+const ROUNDING: f32 = 0.01;
+
+/// Набирает строки не шире `width`. `long_words` — резать ли слово, которое длиннее строки.
+fn lay(
+    fonts: &mut FontContext,
+    scratch: &mut LayoutContext<usize>,
+    block: &TextBlock,
+    width: f32,
+    long_words: OverflowWrap,
+) -> Layout<usize> {
+    // Соседние пиксели при наборе не важны: титр рисуется в любом масштабе.
+    let quantize = false;
+    let mut builder = scratch.ranged_builder(fonts, &block.text, 1.0, quantize);
+    for property in properties(&block.style, MAIN_STYLE) {
+        builder.push_default(property);
+    }
+    builder.push_default(StyleProperty::LineHeight(LineHeight::MetricsRelative(
+        block.line_spacing,
+    )));
+    builder.push_default(StyleProperty::OverflowWrap(long_words));
+    for (index, part) in block.parts.iter().enumerate() {
+        for property in properties(&part.style, index + 1) {
+            builder.push(property, part.range.clone());
+        }
+    }
+    let mut layout = builder.build(&block.text);
+    let alignment = match block.alignment {
+        Alignment::Left => parley::Alignment::Left,
+        Alignment::Center => parley::Alignment::Center,
+        Alignment::Right => parley::Alignment::Right,
+    };
+    // Выравнивание применяется при разбивке на строки, поэтому задаётся до неё.
+    layout.set_alignment(alignment, AlignmentOptions::default());
+    layout.break_all_lines(Some(width));
+    layout
+}
+
+/// Влезли ли все строки: ни одна не шире `width`, и в каждом абзаце их не больше `lines`.
+fn fits(layout: &Layout<usize>, text: &str, width: f32, lines: usize) -> bool {
+    let mut paragraph = (0, 0);
+    layout.lines().all(|line| {
+        let metrics = line.metrics();
+        let start = line.text_range().start;
+        let number = text[..start].matches('\n').count();
+        paragraph = match paragraph {
+            (known, count) if known == number => (known, count + 1),
+            _ => (number, 1),
+        };
+        let long = metrics.advance - metrics.hanging_advance > width + ROUNDING;
+        !long && paragraph.1 <= lines.max(1)
+    })
+}
 
 impl Typeset {
     pub(crate) fn new(
@@ -191,31 +249,51 @@ impl Typeset {
         scratch: &mut LayoutContext<usize>,
         block: &TextBlock,
     ) -> Self {
-        // Соседние пиксели при наборе не важны: титр рисуется в любом масштабе.
-        let quantize = false;
-        let mut builder = scratch.ranged_builder(fonts, &block.text, 1.0, quantize);
-        for property in properties(&block.style, MAIN_STYLE) {
-            builder.push_default(property);
-        }
-        builder.push_default(StyleProperty::LineHeight(LineHeight::MetricsRelative(
-            block.line_spacing,
-        )));
-        // Слово длиннее строки режется, а не уходит за край кадра.
-        builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
-        for (index, part) in block.parts.iter().enumerate() {
-            for property in properties(&part.style, index + 1) {
-                builder.push(property, part.range.clone());
+        let (layout, column, scale) = match block.room {
+            Room::Wrap(width) => (
+                lay(fonts, scratch, block, width, OverflowWrap::Anywhere),
+                width,
+                1.0,
+            ),
+            Room::Shrink {
+                width,
+                least,
+                lines,
+            } => {
+                let scale = squeeze(least, |scale| {
+                    // Слово, которое пришлось бы резать, ещё не влезло.
+                    let smaller = block.squeezed(scale);
+                    let layout = lay(
+                        fonts,
+                        scratch,
+                        &smaller,
+                        width + ROUNDING,
+                        OverflowWrap::Normal,
+                    );
+                    fits(&layout, &block.text, width, lines)
+                });
+                let smaller = block.squeezed(scale);
+                (
+                    lay(
+                        fonts,
+                        scratch,
+                        &smaller,
+                        width + ROUNDING,
+                        OverflowWrap::Anywhere,
+                    ),
+                    width,
+                    scale,
+                )
             }
-        }
-        let mut layout = builder.build(&block.text);
-        let alignment = match block.alignment {
-            Alignment::Left => parley::Alignment::Left,
-            Alignment::Center => parley::Alignment::Center,
-            Alignment::Right => parley::Alignment::Right,
+            Room::Free => {
+                let mut layout = lay(fonts, scratch, block, f32::MAX, OverflowWrap::Anywhere);
+                // Выравнивать строки в бесконечной полосе не по чему: её шириной станет самая длинная.
+                let widest = layout.lines().map(|line| line.metrics().advance);
+                let widest = widest.fold(0.0, f32::max) + ROUNDING;
+                layout.break_all_lines(Some(widest));
+                (layout, widest, 1.0)
+            }
         };
-        // Выравнивание применяется при разбивке на строки, поэтому задаётся до неё.
-        layout.set_alignment(alignment, AlignmentOptions::default());
-        layout.break_all_lines(Some(block.width));
         let mut typeset = Self {
             layout,
             faces: Vec::new(),
@@ -223,9 +301,21 @@ impl Typeset {
             lines: Vec::new(),
             letter_count: 0,
             word_count: 0,
+            column,
+            scale,
         };
         typeset.collect(&block.text);
         typeset
+    }
+
+    /// Ширина полосы, в которой стоят строки.
+    pub const fn column(&self) -> f32 {
+        self.column
+    }
+
+    /// Во сколько раз буквы меньше, чем просили.
+    pub const fn scale(&self) -> f32 {
+        self.scale
     }
 
     /// Высота всех строк.
@@ -489,7 +579,7 @@ mod tests {
             parts: Vec::new(),
             alignment: Alignment::Center,
             line_spacing: 1.0,
-            width,
+            room: Room::Wrap(width),
         }
     }
 

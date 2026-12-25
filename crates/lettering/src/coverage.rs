@@ -114,7 +114,7 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Alignment, DEFAULT_FAMILY, Fonts, LetterStyle, TextBlock};
+    use crate::{Alignment, DEFAULT_FAMILY, Fonts, LetterStyle, Room, TextBlock};
 
     fn canvas(edges: &[[f32; 4]]) -> Coverage {
         let mut canvas = Canvas {
@@ -157,7 +157,7 @@ mod tests {
             parts: Vec::new(),
             alignment: Alignment::Left,
             line_spacing: 1.0,
-            width: 1000.0,
+            room: Room::Wrap(1000.0),
         });
         let shot = Coverage::of(&set, &mut Outlines::default(), (40, 30), 1.0, [-10.0, 2.0]);
         assert!(shot.levels.iter().any(|level| *level > 0.99));

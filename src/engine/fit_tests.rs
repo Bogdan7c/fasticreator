@@ -5,7 +5,7 @@ use crate::{
         clip_style::ClipStyle,
         project::{ClipSpec, EditOutcome, GapPolicy, LinkPolicy, TrackKind},
         shape::{Shape, ShapeEdit, ShapeKnob},
-        text::{TextEdit, TextParameter},
+        text::{Overflow, TextEdit, TextParameter},
         time::TimeRange,
     },
 };
@@ -268,4 +268,28 @@ fn the_first_padding_suits_the_size_of_the_letters() {
     };
     assert_eq!(padding(&scene), MaskVector::new(52.0, 36.0));
     assert_eq!(padding(&chosen), MaskVector::new(5.0, 6.0));
+}
+
+/// Длинное имя ужимается по своей ширине, и плашка обнимает его таким, каким оно видно.
+#[test]
+fn a_plate_hugs_a_name_that_had_to_shrink() {
+    let mut scene = Scene::new();
+    scene.wrap_tightly(&[scene.name]);
+    for edit in [
+        TextEdit::Overflow(Overflow::Shrink),
+        TextEdit::Values(vec![
+            (TextParameter::Longest, 20.0),
+            (TextParameter::Smallest, 30.0),
+        ]),
+    ] {
+        scene.project.edit_clip_text(scene.name, edit).unwrap();
+    }
+    let short = scene.seen(scene.name, 2.0);
+    scene.write(scene.name, "Alexandra Konstantinopolskaya");
+    let (name, plate) = (scene.seen(scene.name, 2.0), scene.seen(scene.plate, 2.0));
+    let room = 1920.0 * 0.2;
+    assert!(name.size.x <= room && name.size.x > room * 0.97, "{name:?}");
+    assert!(name.size.y < short.size.y, "буквы стали ниже");
+    near(plate.size.x, name.size.x + 52.0);
+    near(plate.center.x, name.center.x);
 }
