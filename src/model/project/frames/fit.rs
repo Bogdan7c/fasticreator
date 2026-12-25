@@ -10,6 +10,7 @@ use crate::model::{
     mask::MaskVector,
     ruler,
     settings::FrameSize,
+    shape::LineEnd,
     text::TextKind,
     time::Time,
 };
@@ -143,9 +144,11 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
     };
 
     let at = middle_of(first);
-    let was = ruler::area_on_frame(from, clips, at);
-    let now = ruler::area_on_frame(target.project, clips, at);
-    let (Some(was), Some(now)) = (was, now) else {
+    let measured = |project: &Project| {
+        let end = only(&members).and_then(|clip| free_end(clip, at));
+        end.or_else(|| ruler::area_on_frame(project, clips, at))
+    };
+    let (Some(was), Some(now)) = (measured(from), measured(target.project)) else {
         return Refit {
             growth: resized.unwrap_or(usual),
             shift: MaskVector::ZERO,
@@ -208,22 +211,40 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
 
 /// Клип, который едет за предметом: место ему даёт предмет, а он в новом кадре уже стоит где надо.
 fn carried(members: &[&Clip], usual: f32) -> Option<Refit> {
-    let is_tied = |clip: &&&Clip| {
-        let shape = clip.shape();
-        shape.is_some_and(|shape| shape.ties().iter().any(Option::is_some))
-    };
-    if members.iter().any(|clip| is_tied(&clip)) {
-        return Some(Refit::NONE);
-    }
     let follow = members.iter().find_map(|clip| clip.follow())?;
     if follow.surface || follow.size {
         return Some(Refit::NONE);
     }
-    // Отступ от предмета растёт вместе с клипом.
-    follow.position.then(|| Refit {
+    // Откуда отсчитан отступ от предмета, переезжает вместе с местом.
+    follow.position.then_some(Refit {
         growth: usual,
-        shift: follow.home.place.times(1.0 - usual),
+        shift: MaskVector::ZERO,
     })
+}
+
+/// Свободный конец линии, у которой за предметом едет только второй. Место в кадре у такой линии одно — это
+/// он. `None` — это не такая линия.
+fn free_end(clip: &Clip, at: Time) -> Option<LaidArea> {
+    let shape = clip.shape()?;
+    let mut free = LineEnd::BOTH
+        .into_iter()
+        .filter(|end| shape.tie(*end).is_none());
+    let (Some(end), None) = (free.next(), free.next()) else {
+        return None;
+    };
+    let place = shape.end_at(end, clip.local_time(at));
+    Some(LaidArea {
+        center: clip.evaluated_style_at(at).on_frame(place),
+        size: MaskVector::ZERO,
+    })
+}
+
+/// Единственный клип связки.
+fn only<'a>(members: &[&'a Clip]) -> Option<&'a Clip> {
+    match members {
+        [single] => Some(single),
+        _ => None,
+    }
 }
 
 /// Клип меряют посередине: появление и уход к этому времени закончены.

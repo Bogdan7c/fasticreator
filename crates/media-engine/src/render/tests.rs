@@ -632,11 +632,11 @@ fn footage_keeps_its_measure_in_another_frame() {
         assert_eq!(frame.issues, vec![]);
         read_pixels(&frame)
     };
-    let plain = shoot(quadrant_clip(1, filling.clone()));
+    let plain = shoot(quadrant_clip(1, filling));
     for (x, y, color) in [(0.1, 0.02, RED), (0.9, 0.02, GREEN), (0.1, 0.98, BLUE)] {
         assert_color(plain.at(x, y), color);
     }
-    let mut cropped = filling.clone();
+    let mut cropped = filling;
     cropped.crop.left = 0.5;
     let cropped = shoot(quadrant_clip(1, cropped));
     assert_color(cropped.at(0.25, 0.25), [0, 0, 0]);

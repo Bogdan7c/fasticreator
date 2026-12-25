@@ -135,3 +135,70 @@ fn a_vertical_frame_keeps_the_object_in_sight() {
         assert!(place.abs() < 45.0 || is_by_the_edge, "{tenth}: {place}");
     }
 }
+
+/// Подпись, которая едет за предметом, и стрелка к нему держатся за него и в вертикальном кадре. Правка в
+/// нём связей основного кадра не трогает.
+#[test]
+fn followers_stay_with_their_object_in_another_frame() {
+    use crate::model::{project::FrameEdit, shape::LineEnd};
+    let mut scene = Scene::new();
+    scene.follow_from(2.0, |_| {});
+    let arrow = scene.add_arrow();
+    scene.hold_end(arrow, LineEnd::Finish, 2.0);
+    let (title, clip, object) = (scene.title, scene.clip, scene.object);
+    let mut project = scene.project;
+    let at = Time::try_from_secs_f64(5.0).unwrap();
+    // Где подпись и конец стрелки стоят от предмета, в его собственном масштабе.
+    let apart = |project: &Project| {
+        let known = project.tracked_objects().get(object).unwrap();
+        let on_clip = project.object_on_clip(clip, known.path(), known.outline());
+        let object = on_clip.unwrap().pose_at(at).place;
+        let shown = |id| {
+            let sights = project.sights_of(id);
+            (
+                project.clip(id).unwrap().shown_style_at(at, &sights),
+                sights,
+            )
+        };
+        let line = project.clip(arrow).unwrap();
+        let (style, sights) = shown(arrow);
+        let held = line.held_ends_at(at, &sights).shifts.0[1];
+        let end = line
+            .shape()
+            .unwrap()
+            .end_at(LineEnd::Finish, line.local_time(at));
+        [
+            shown(title).0.middle().minus(object),
+            style.on_frame(end.plus(held)).minus(object),
+        ]
+    };
+    let was = apart(&project);
+    // И в таком же кадре, и в подробном: отступ растёт ровно как предмет.
+    for (width, height) in [(1080, 1920), (2160, 3840)] {
+        let size = crate::model::settings::FrameSize::new(width, height).unwrap();
+        let name = String::new();
+        project.edit_formats(FrameEdit::Add { size, name }).unwrap();
+        let format = project.formats().iter().last().map(|format| format.id());
+        project.wear_format(format);
+        let shown = project.seen().unwrap();
+        let growth = shown.clip(clip).unwrap().style().scale / 100.0;
+        for (was, now) in was.into_iter().zip(apart(&shown)) {
+            let away = was.times(growth).minus(now).length();
+            assert!(away < 1.0, "{width}: {was:?} {now:?}");
+        }
+    }
+    let before = project.clone();
+    let split = |project: &mut Project| {
+        project.set_clips_enabled(
+            &[title],
+            false,
+            crate::model::project::LinkPolicy::IgnoreLinks,
+        )
+    };
+    project.edit_shown(split, |_| true).unwrap();
+    let ties = |project: &Project| {
+        let line = project.clip(arrow).unwrap().shape().unwrap();
+        (project.clip(title).unwrap().follow().copied(), *line.ties())
+    };
+    assert_eq!(ties(&project), ties(&before));
+}

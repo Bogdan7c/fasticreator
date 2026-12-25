@@ -3,15 +3,18 @@
 //! Показанный документ — обычный проект с другим размером кадра: плеер, инструменты и экспорт о форматах
 //! не знают. После правки отличия места ложатся в формат, а всё остальное — в общий монтаж.
 use super::{
-    super::{Clip, Project, SequenceId},
+    super::{Clip, ClipContent, Project, SequenceId},
     FrameFormat, SafeZone,
     fit::{Care, Target, bundles, refit, whole},
 };
 use crate::model::{
     belonging::Belonging,
+    beside::Beside,
     frame_place::{Fitted, PlacePart, Placement, Refit},
     ids::ClipId,
     project::LaidArea,
+    shape::LineEnd,
+    tracking::Follow,
 };
 use property::Id;
 use std::collections::HashMap;
@@ -77,7 +80,63 @@ impl Clip {
         if let Some(beside) = &mut self.beside {
             beside.gap *= own.growth;
         }
+        // Предмет на экране уже стоит в новом кадре, а место, где его видели при привязке, — ещё в прежнем.
+        // Отступ от предмета растёт вместе с предметом, поэтому свой рост клипа из него вычитается.
+        let refit_home = |follow: &mut Follow| {
+            follow.home.place = own.point(follow.home.place);
+            follow.home.scale *= own.growth;
+        };
+        if let Some(follow) = self.follow.as_mut().filter(|follow| !follow.surface) {
+            refit_home(follow);
+        }
+        if let ClipContent::Shape(shape) = &mut self.content {
+            for end in LineEnd::BOTH {
+                if let Some(tie) = shape.tie_mut(end) {
+                    refit_home(tie);
+                }
+            }
+        }
     }
+
+    /// За что клип держится: у родителя, у соседа и у предметов.
+    fn ties(&self) -> Ties {
+        Ties {
+            belonging: self.belonging.clone(),
+            beside: self.beside.clone(),
+            follow: self.follow,
+            ends: self.shape().map(|shape| *shape.ties()),
+        }
+    }
+
+    /// Возвращает связи, которых правка не касалась: `shown` — какими они были на экране, `stored` — в
+    /// документе. Пересчитанные туда и обратно, они отличались бы в последнем знаке.
+    fn restore_ties(&mut self, seen: &Ties, shown: &Ties, stored: &Ties) {
+        if seen.belonging == shown.belonging {
+            self.belonging.clone_from(&stored.belonging);
+        }
+        if seen.beside == shown.beside {
+            self.beside.clone_from(&stored.beside);
+        }
+        if seen.follow == shown.follow {
+            self.follow = stored.follow;
+        }
+        if let (ClipContent::Shape(shape), Some(ends)) = (&mut self.content, stored.ends)
+            && seen.ends == shown.ends
+        {
+            for end in LineEnd::BOTH {
+                *shape.tie_mut(end) = ends[end as usize];
+            }
+        }
+    }
+}
+
+/// Связи клипа с другими клипами и предметами.
+#[derive(PartialEq)]
+struct Ties {
+    belonging: Option<Belonging>,
+    beside: Option<Beside>,
+    follow: Option<Follow>,
+    ends: Option<[Option<Follow>; 2]>,
 }
 
 impl FrameFormat {
@@ -304,15 +363,10 @@ impl Project {
             let is_known = shown_ties.get(&clip.id);
             let stored = before.clip(clip.id);
             // Прежняя связь возвращается точь-в-точь, новая пересчитывается.
-            let (was_belonging, was_beside) = (clip.belonging.clone(), clip.beside.clone());
+            let seen = clip.ties();
             clip.refit_ties(back, back);
             if let Some((shown, stored)) = is_known.zip(stored) {
-                if shown.belonging == was_belonging {
-                    clip.belonging.clone_from(&stored.belonging);
-                }
-                if shown.beside == was_beside {
-                    clip.beside.clone_from(&stored.beside);
-                }
+                clip.restore_ties(&seen, &shown.ties(), &stored.ties());
             }
             if fresh.contains(&clip.id) {
                 let place = clip.placement();
