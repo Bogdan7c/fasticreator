@@ -33,6 +33,8 @@ impl EditorApp {
             FilePurpose::Lut(destination) => self.add_lut(destination, first.clone()),
             FilePurpose::Font(target) => self.import_font(target, first),
             FilePurpose::ExportVideo { .. } => self.export_ui.set_output(first),
+            FilePurpose::ExportFolder => self.export_ui.set_folder(first),
+            FilePurpose::RowPicture { cell } => self.locate_row_picture(cell, first.clone()),
             FilePurpose::ExportEffect { id, files } => self.export_effect(id, &files, first),
             FilePurpose::CacheFolder => self.choose_cache_folder(first),
             FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first),

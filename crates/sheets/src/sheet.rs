@@ -6,6 +6,34 @@ pub const MOST_CELLS: usize = 200_000;
 /// Колонки перебирают на экране, поэтому предел у них свой.
 pub const MOST_COLUMNS: usize = 256;
 
+/// Длиннее ячейка не бывает: титр в тысячи букв не прочесть, а набирать его пришлось бы каждый кадр.
+pub const MOST_LETTERS: usize = 2_000;
+
+/// Сколько строк помещается в таблицу такой ширины.
+pub(crate) fn most_rows(width: usize) -> usize {
+    MOST_CELLS / width.clamp(1, MOST_COLUMNS)
+}
+
+pub(crate) fn is_too_long(cell: &str) -> bool {
+    // Букв не больше, чем байтов: короткую ячейку считать не нужно.
+    cell.len() > MOST_LETTERS && cell.chars().nth(MOST_LETTERS).is_some()
+}
+
+/// Ячейка, какой её можно показать: без невидимых управляющих знаков и не длиннее предела.
+fn clean(cell: String) -> String {
+    let is_plain = |sign: char| !sign.is_control() || sign == '\n';
+    if cell.chars().all(is_plain) && !is_too_long(&cell) {
+        return cell;
+    }
+    let signs = cell
+        .chars()
+        .map(|sign| if sign == '\t' { ' ' } else { sign });
+    signs
+        .filter(|sign| is_plain(*sign))
+        .take(MOST_LETTERS)
+        .collect()
+}
+
 /// Прямоугольная таблица: в каждой строке столько ячеек, сколько имён у колонок. Имена не повторяются и не
 /// бывают пустыми: по ним колонку находят, даже если в файле её переставили.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -26,11 +54,13 @@ impl Sheet {
             let name = sheet.free_name(&wanted);
             sheet.columns.push(name);
         }
-        let most_rows = MOST_CELLS / width.max(1);
-        sheet.rows = rows.into_iter().take(most_rows).collect();
-        for row in &mut sheet.rows {
+        let rows = rows.into_iter().take(most_rows(width));
+        let rows = rows.map(|row| {
+            let mut row: Vec<String> = row.into_iter().take(width).map(clean).collect();
             row.resize(width, String::new());
-        }
+            row
+        });
+        sheet.rows = rows.collect();
         sheet
     }
 
@@ -60,7 +90,7 @@ impl Sheet {
     /// `false` — такой ячейки нет.
     pub fn write(&mut self, row: usize, column: usize, text: &str) -> bool {
         let cell = self.rows.get_mut(row).and_then(|row| row.get_mut(column));
-        cell.map(|cell| text.clone_into(cell)).is_some()
+        cell.map(|cell| *cell = clean(text.to_owned())).is_some()
     }
 
     /// Кладёт ячейки, начиная с этого места. Чего не хватает, то добавляется. `false` — поместилось не всё.
@@ -141,6 +171,7 @@ impl Sheet {
 
     fn free_name(&self, wanted: &str) -> String {
         // Перенос строки в имени не уместился бы ни в списке, ни в `{Имя}`.
+        let wanted = clean(wanted.to_owned());
         let wanted = wanted.split_whitespace().collect::<Vec<_>>().join(" ");
         let base = if wanted.is_empty() {
             format!("Column {}", self.columns.len() + 1)

@@ -1,6 +1,7 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
 mod playback_bridge;
+mod row_desk;
 mod sequences;
 mod services;
 mod shortened;
@@ -298,6 +299,7 @@ pub struct EditorApp {
     applied_theme: Option<ThemeMode>,
     /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
     actions_after_typing: Vec<EditorActionRequest>,
+    rows: row_desk::RowDesk,
     cache_care: CacheCare,
     /// Когда в последний раз смотрели, умещается ли кеш в предел.
     cache_checked_at: Option<f64>,
@@ -539,6 +541,7 @@ impl EditorApp {
             // Тема ещё не отдана контексту: это случится в первом кадре.
             applied_theme: None,
             actions_after_typing: Vec::new(),
+            rows: row_desk::RowDesk::default(),
             cache_care: services.cache_care,
             cache_checked_at: None,
             is_clearing_cache: false,
@@ -749,6 +752,7 @@ impl EditorApp {
         self.follow_effect_trials();
         self.follow_drawings();
         self.follow_tables(ui.ctx());
+        self.follow_rows(ui.ctx());
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();
         self.remember_key_panel();
@@ -926,6 +930,12 @@ impl EditorApp {
         );
     }
 
+    /// То же окно для набора видео: по файлу на строку таблицы.
+    fn open_export_of(&mut self, files: Vec<export_ui::RowFile>) {
+        self.open_export();
+        self.export_ui.take_rows(files);
+    }
+
     /// Каждый запрос — свой файл. Начинаются либо все, либо ни один.
     fn start_export(&mut self, requests: Vec<ExportRequest>) {
         let known = requests.iter().map(|request| &request.output);
@@ -953,8 +963,14 @@ impl EditorApp {
         let shelves = self.playback.shelves();
         for request in requests {
             // Формат могли удалить, пока окно открыто: тогда выводится основной кадр.
+            let filled = match request.row.as_ref().map(|row| project.with_row(row)) {
+                Some(Err(error)) => return self.state.notify(notices::clip_error_text(error)),
+                Some(Ok(filled)) => Some(filled),
+                None => None,
+            };
+            let project = filled.as_ref().unwrap_or(&project);
             let framed = request.frame.and_then(|frame| project.in_format(frame));
-            let project = framed.as_ref().unwrap_or(&project);
+            let project = framed.as_ref().unwrap_or(project);
             if let Err(error) = self.exports.submit(request, project, prepared, shelves) {
                 return self.export_ui.refuse(error);
             }
@@ -1032,6 +1048,7 @@ impl EditorApp {
                 ExportUiAction::ChooseFile { suggested } => {
                     self.ask_for_file(FilePurpose::ExportVideo { suggested });
                 }
+                ExportUiAction::ChooseFolder => self.ask_for_file(FilePurpose::ExportFolder),
                 ExportUiAction::RetryExport(id) => match self.exports.retry(id) {
                     Ok(()) => {
                         self.export_ui.accept();
@@ -2057,6 +2074,8 @@ mod picking_tests;
 mod pin_tests;
 #[cfg(test)]
 mod project_settings_tests;
+#[cfg(test)]
+mod row_tests;
 #[cfg(test)]
 mod source_color_tests;
 #[cfg(test)]

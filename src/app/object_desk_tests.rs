@@ -330,6 +330,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
     let request = ExportRequest {
         spare: Default::default(),
         frame: None,
+        row: None,
         output: folder.path().join("film.mp4"),
         range: TimeRange::new(Time::ZERO, document.content_duration()).unwrap(),
         frame_size: document.settings().frame_size(),

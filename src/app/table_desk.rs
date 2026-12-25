@@ -15,13 +15,13 @@ use crate::{
     state::{EditorInputZone, table_view::CellPlace},
     ui::{
         notices,
-        tables::{self, TableAction},
+        tables::{self, TableAction, TableHealth},
     },
     workspace::PanelId,
 };
 use anyhow::Context as _;
 use media_engine::playback::Wake;
-use sheets::Sheet;
+use sheets::{Oddity, ReadSheet, Sheet};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -30,9 +30,11 @@ use std::{
 #[derive(Default)]
 pub(super) struct TableDesk {
     /// `None` — поток не запустили.
-    watch: Option<FileWatch<Sheet>>,
+    watch: Option<FileWatch<ReadSheet>>,
     /// Почему файл сейчас не читается.
     problems: HashMap<PathBuf, String>,
+    /// Что показалось странным, когда таблицу читали. Правка ячеек руками этот список снимает.
+    oddities: HashMap<TableId, Vec<Oddity>>,
     /// Таблицы, которым выбирают другой файл.
     relinking: Vec<(PathBuf, TableId)>,
     /// Таблица стоит на месте таймлайна: спрятанную панель надо показать.
@@ -105,14 +107,14 @@ impl EditorApp {
         }
     }
 
-    fn take_table_news(&mut self, news: FileNews<Sheet>) {
+    fn take_table_news(&mut self, news: FileNews<ReadSheet>) {
         let FileNews {
             path,
             wanted,
             content,
         } = news;
-        let sheet = match content {
-            Ok(sheet) => sheet,
+        let ReadSheet { sheet, oddities } = match content {
+            Ok(read) => read,
             Err(problem) => {
                 if wanted == Wanted::Import {
                     self.tables.relinking.retain(|(file, _)| *file != path);
@@ -128,13 +130,14 @@ impl EditorApp {
         let mut relinked = self.tables.relinking.iter();
         let relinked = relinked.position(|(file, _)| *file == path);
         match (wanted, relinked) {
-            (Wanted::Watched, _) => self.update_tables(&path, &sheet),
+            (Wanted::Watched, _) => self.update_tables(&path, &sheet, &oddities),
             (Wanted::Import, Some(index)) => {
                 let (_, table) = self.tables.relinking.remove(index);
                 let file = TableFile {
                     path: path.to_string_lossy().into_owned(),
                     is_followed: true,
                 };
+                self.tables.oddities.insert(table, oddities);
                 self.edit_tables(vec![
                     TableEdit::Refill { table, sheet },
                     TableEdit::SetFile {
@@ -143,11 +146,11 @@ impl EditorApp {
                     },
                 ]);
             }
-            (Wanted::Import, None) => self.add_table_from(&path, sheet),
+            (Wanted::Import, None) => self.add_table_from(&path, sheet, oddities),
         }
     }
 
-    fn add_table_from(&mut self, path: &Path, sheet: Sheet) {
+    fn add_table_from(&mut self, path: &Path, sheet: Sheet, oddities: Vec<Oddity>) {
         let name = path.file_name().unwrap_or(path.as_os_str());
         let spec = TableSpec {
             name: name.to_string_lossy().into_owned(),
@@ -158,7 +161,20 @@ impl EditorApp {
             }),
             mark: None,
         };
-        self.add_table(spec);
+        if let Some(table) = self.add_table(spec) {
+            self.tables.oddities.insert(table, oddities);
+            self.tell_oddities(table);
+        }
+    }
+
+    /// Говорит, что таблицу прочитали не без вопросов: сам список стоит над ячейками.
+    fn tell_oddities(&mut self, table: TableId) {
+        let odd = self.tables.oddities.get(&table).map_or(0, Vec::len);
+        let unclear = self.controller.document().tables().get(table);
+        let unclear = unclear.is_some_and(|table| table.two_ways().next().is_some());
+        if odd > 0 || unclear {
+            self.state.notify(notices::TABLE_IS_ODD);
+        }
     }
 
     /// Заводит таблицу и открывает её.
@@ -194,7 +210,13 @@ impl EditorApp {
     }
 
     /// Файл изменился: меняются все таблицы, которые за ним идут.
-    fn update_tables(&mut self, path: &Path, sheet: &Sheet) {
+    fn update_tables(&mut self, path: &Path, sheet: &Sheet, oddities: &[Oddity]) {
+        let tables = self.controller.document().tables().iter();
+        let followers = tables.filter(|table| table.followed_file() == Some(path));
+        let followers: Vec<_> = followers.map(|table| table.id()).collect();
+        for table in &followers {
+            self.tables.oddities.insert(*table, oddities.to_vec());
+        }
         let tables = self.controller.document().tables().iter();
         let stale =
             tables.filter(|table| table.followed_file() == Some(path) && table.sheet() != sheet);
@@ -206,6 +228,7 @@ impl EditorApp {
             let rows = sheet.rows().len();
             if self.edit_tables(vec![TableEdit::Refill { table, sheet }]) {
                 self.state.notify(notices::table_updated(&name, rows));
+                self.tell_oddities(table);
             }
         }
     }
@@ -233,8 +256,15 @@ impl EditorApp {
         let Some(table) = open.and_then(|open| tables.get(open)) else {
             return false;
         };
-        let actions = tables::show(ui, &mut self.state, &self.config, table, problem.as_deref());
-        self.apply_table_actions(actions);
+        let oddities = self.tables.oddities.get(&table.id());
+        let health = TableHealth {
+            problem: problem.as_deref(),
+            oddities: oddities.map_or(&[], Vec::as_slice),
+        };
+        let plan = self.rows.plan();
+        let answer = tables::show(ui, &mut self.state, &self.config, table, health, plan);
+        self.apply_table_actions(answer.table);
+        self.apply_row_actions(answer.rows);
         true
     }
 
@@ -251,6 +281,10 @@ impl EditorApp {
             };
             match action {
                 TableAction::Edit(edit) => {
+                    if matches!(edit, TableEdit::Cells { .. }) {
+                        // Номера строк в списке после правки были бы уже не те.
+                        self.tables.oddities.remove(&table);
+                    }
                     self.edit_tables(vec![edit]);
                 }
                 TableAction::Paste { at, text } => self.paste_cells(table, at, &text),
@@ -273,8 +307,15 @@ impl EditorApp {
             self.state.notify(notices::PASTE_IS_NOT_CELLS);
             return;
         }
+        self.tables.oddities.remove(&table);
         let edit = if is_whole {
-            CellEdit::Replace(Sheet::with_names_from_first_row(cells))
+            match sheets::read_cells(text) {
+                Ok(ReadSheet { sheet, oddities }) => {
+                    self.tables.oddities.insert(table, oddities);
+                    CellEdit::Replace(sheet)
+                }
+                Err(_) => return self.state.notify(notices::PASTE_IS_NOT_CELLS),
+            }
         } else {
             let place = at.unwrap_or(CellPlace {
                 row: None,
@@ -288,5 +329,6 @@ impl EditorApp {
         };
         self.state.tables.pen = None;
         self.edit_tables(vec![TableEdit::Cells { table, edit }]);
+        self.tell_oddities(table);
     }
 }

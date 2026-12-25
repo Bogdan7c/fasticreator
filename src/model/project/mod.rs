@@ -105,6 +105,7 @@ mod lay;
 mod outside;
 mod paints;
 mod path_edit;
+mod per_row;
 mod picture_spot;
 mod seating;
 mod shapes;

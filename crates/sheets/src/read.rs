@@ -1,5 +1,9 @@
 //! Файл или вставленный текст → ячейки. Кодировку и разделитель человек не выбирает: их видно по самому тексту.
-use crate::sheet::Sheet;
+use crate::{
+    oddity::{Oddity, is_error, lacks_names, uneven},
+    sheet::{MOST_COLUMNS, Sheet, is_too_long, most_rows},
+    unclosed::has_open_quote,
+};
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::Encoding;
 use std::fmt;
@@ -15,6 +19,15 @@ pub enum ReadError {
     Empty,
     /// Это не текст: например, книга Excel.
     NotText,
+    /// Вместо таблицы скачалась страница сайта: так бывает, если доступ к ней закрыт.
+    WebPage,
+}
+
+/// Таблица и всё, что в ней показалось странным.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadSheet {
+    pub sheet: Sheet,
+    pub oddities: Vec<Oddity>,
 }
 
 impl fmt::Display for ReadError {
@@ -22,6 +35,9 @@ impl fmt::Display for ReadError {
         out.write_str(match self {
             Self::Empty => "there are no cells in it",
             Self::NotText => "it is not a text table. In Excel choose Save as → CSV",
+            Self::WebPage => {
+                "it is a web page, not a table. Check that the link opens for everyone"
+            }
         })
     }
 }
@@ -29,27 +45,95 @@ impl fmt::Display for ReadError {
 impl std::error::Error for ReadError {}
 
 /// Читает файл CSV. Первая строка — имена колонок.
-pub fn read_file(bytes: &[u8]) -> Result<Sheet, ReadError> {
-    read_cells(&decoded(bytes)?)
+pub fn read_file(bytes: &[u8]) -> Result<ReadSheet, ReadError> {
+    let text = decoded(bytes)?;
+    if is_garbage(&text) {
+        return Err(ReadError::NotText);
+    }
+    let start = text
+        .trim_start()
+        .get(..15)
+        .unwrap_or_default()
+        .to_lowercase();
+    if start.starts_with("<!doctype html") || start.starts_with("<html") {
+        return Err(ReadError::WebPage);
+    }
+    read_cells(&text)
+}
+
+/// Управляющих знаков в тексте почти не бывает, а в чужом формате их полно.
+fn is_garbage(text: &str) -> bool {
+    let strange = |sign: &char| sign.is_control() && !matches!(sign, '\n' | '\r' | '\t');
+    let looked = text.chars().take(4096);
+    let count = looked.clone().filter(strange).count();
+    count * 50 > looked.count()
 }
 
 /// Ячейки вставленного текста как есть, без имён колонок: их кладут внутрь готовой таблицы.
 pub fn read_grid(text: &str) -> Vec<Vec<String>> {
     let text = text.trim_start_matches('\u{feff}');
-    rows_of(text, delimiter_of(text), usize::MAX)
+    rows_of(text, delimiter_of(text), Quotes::Wrap, usize::MAX)
 }
 
 /// Читает текст, скопированный из Excel, Google Sheets или файла.
-pub fn read_cells(text: &str) -> Result<Sheet, ReadError> {
+pub fn read_cells(text: &str) -> Result<ReadSheet, ReadError> {
     let text = text.trim_start_matches('\u{feff}');
     // Excel иногда сам называет разделитель первой строкой.
     let (named, text) = named_delimiter(text);
     let delimiter = named.unwrap_or_else(|| delimiter_of(text));
-    let rows = rows_of(text, delimiter, usize::MAX);
+    let mut oddities = Vec::new();
+    let quotes = if has_open_quote(text, delimiter) {
+        oddities.push(Oddity::UnclosedQuote);
+        Quotes::AreLetters
+    } else {
+        Quotes::Wrap
+    };
+    let rows = rows_of(text, delimiter, quotes, usize::MAX);
     if rows.is_empty() {
         return Err(ReadError::Empty);
     }
-    Ok(Sheet::with_names_from_first_row(rows))
+    if text.contains(char::REPLACEMENT_CHARACTER) {
+        oddities.push(Oddity::LostLetters);
+    }
+    let odd_rows = uneven(&rows);
+    let long = rows
+        .iter()
+        .flatten()
+        .filter(|cell| is_too_long(cell))
+        .count();
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let has_names = !lacks_names(&rows);
+    // Без имён первая строка тоже данные, и номера остальных сдвигаются на неё.
+    let shift = usize::from(!has_names);
+    let all = rows.len() - 1 + shift;
+    let sheet = if has_names {
+        Sheet::with_names_from_first_row(rows)
+    } else {
+        oddities.push(Oddity::NoNames);
+        Sheet::new(Vec::new(), rows)
+    };
+    if !odd_rows.is_empty() {
+        let rows = odd_rows.into_iter().map(|row| row + shift);
+        oddities.push(Oddity::UnevenRows(rows.collect()));
+    }
+    let broken = sheet.rows().iter().enumerate();
+    let broken = broken.filter(|(_, row)| row.iter().any(|cell| is_error(cell)));
+    let broken: Vec<_> = broken.map(|(row, _)| row).collect();
+    if !broken.is_empty() {
+        oddities.push(Oddity::Errors(broken));
+    }
+    if long > 0 {
+        oddities.push(Oddity::CellsCut(long));
+    }
+    if width > MOST_COLUMNS {
+        let kept = MOST_COLUMNS;
+        oddities.push(Oddity::ColumnsCut { kept, all: width });
+    }
+    if all > most_rows(width) {
+        let kept = sheet.rows().len();
+        oddities.push(Oddity::RowsCut { kept, all });
+    }
+    Ok(ReadSheet { sheet, oddities })
 }
 
 fn decoded(bytes: &[u8]) -> Result<String, ReadError> {
@@ -82,7 +166,7 @@ fn named_delimiter(text: &str) -> (Option<u8>, &str) {
 /// Верный разделитель делит строки на одинаковое число ячеек, и ячеек этих больше одной.
 fn delimiter_of(text: &str) -> u8 {
     let score = |delimiter: u8| {
-        let rows = rows_of(text, delimiter, LOOKED_ROWS);
+        let rows = rows_of(text, delimiter, Quotes::Wrap, LOOKED_ROWS);
         let width = rows.first().map_or(0, Vec::len);
         let alike = rows.iter().filter(|row| row.len() == width).count();
         // Доля одинаковых строк важнее числа колонок: запятая внутри слов делит их как попало.
@@ -97,12 +181,21 @@ fn delimiter_of(text: &str) -> u8 {
     best.map_or(b',', |(_, delimiter)| delimiter)
 }
 
+/// Что значат кавычки в тексте.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quotes {
+    /// Обнимают ячейку, в которой есть разделитель или перенос строки.
+    Wrap,
+    AreLetters,
+}
+
 /// Непустые строки таблицы.
-fn rows_of(text: &str, delimiter: u8, most: usize) -> Vec<Vec<String>> {
+fn rows_of(text: &str, delimiter: u8, quotes: Quotes, most: usize) -> Vec<Vec<String>> {
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)
         .flexible(true)
+        .quoting(quotes == Quotes::Wrap)
         .trim(csv::Trim::All)
         .from_reader(text.as_bytes());
     let records = reader.records().map_while(Result::ok);
@@ -113,63 +206,5 @@ fn rows_of(text: &str, delimiter: u8, most: usize) -> Vec<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn told(sheet: &Sheet) -> String {
-        let rows = std::iter::once(sheet.columns()).chain(sheet.rows().iter().map(Vec::as_slice));
-        rows.map(|row| row.join("|")).collect::<Vec<_>>().join("/")
-    }
-
-    #[test]
-    fn the_delimiter_is_seen_in_the_text() {
-        for text in [
-            "City,People\nKyiv,2950000\n",
-            "City;People\r\nKyiv;2950000\r\n",
-            "City\tPeople\nKyiv\t2950000",
-            "sep=;\nCity;People\nKyiv;2950000",
-            "\u{feff}City,People\n\n,\nKyiv, 2950000 \n",
-        ] {
-            assert_eq!(
-                told(&read_cells(text).unwrap()),
-                "City|People/Kyiv|2950000",
-                "{text:?}"
-            );
-        }
-    }
-
-    /// Запятые в дробях и в тексте разделителем не становятся.
-    #[test]
-    fn commas_inside_cells_stay_inside() {
-        let sheet = read_cells("Name;Share\nTea, black;12,5\nCoffee;7,25").unwrap();
-        assert_eq!(told(&sheet), "Name|Share/Tea, black|12,5/Coffee|7,25");
-        let sheet = read_cells("Name,Note\nTea,\"hot, \"\"fresh\"\"\nnew line\"").unwrap();
-        assert_eq!(sheet.cell(0, 1), "hot, \"fresh\"\nnew line");
-    }
-
-    #[test]
-    fn a_file_is_read_in_its_own_encoding() {
-        let text = "Город;Люди\nКиев;2950000\nОдесса;1010000\n";
-        let (old, _, _) = encoding_rs::WINDOWS_1251.encode(text);
-        let wide: Vec<u8> = [0xFF, 0xFE]
-            .into_iter()
-            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
-            .collect();
-        for bytes in [text.as_bytes(), old.as_ref(), wide.as_slice()] {
-            let sheet = read_file(bytes).unwrap();
-            assert_eq!(told(&sheet), "Город|Люди/Киев|2950000/Одесса|1010000");
-        }
-    }
-
-    #[test]
-    fn what_is_not_a_table_is_refused() {
-        assert_eq!(read_file(b"PK\x03\x04\x00\x00"), Err(ReadError::NotText));
-        assert_eq!(read_file(b""), Err(ReadError::Empty));
-        assert_eq!(read_cells("\n \n"), Err(ReadError::Empty));
-        // Одна колонка — тоже таблица.
-        assert_eq!(
-            told(&read_cells("Name\nAnna\nOleg").unwrap()),
-            "Name/Anna/Oleg"
-        );
-    }
-}
+#[path = "read_tests.rs"]
+mod tests;

@@ -4,6 +4,7 @@
 use crate::export::{
     ExportAudio, ExportFormat, ExportQuality, ExportRequest, ExportValidationError,
 };
+use crate::model::per_row::FilledRow;
 use crate::model::project::Project;
 use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
@@ -49,6 +50,14 @@ pub(super) struct FrameChoice {
     pub(super) is_chosen: bool,
 }
 
+/// Видео одной строки таблицы.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowFile {
+    /// Имя файла без расширения.
+    pub name: String,
+    pub fill: FilledRow,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct ExportDraft {
     /// Кадры проекта. Пока он один, выбирать не из чего.
@@ -66,6 +75,8 @@ pub(super) struct ExportDraft {
     pub(super) format: ExportFormat,
     pub(super) quality: ExportQuality,
     pub(super) include_audio: bool,
+    /// По видео на строку таблицы. Пусто — выводится сам монтаж, и `output` — его файл; иначе это папка.
+    pub(super) rows: Vec<RowFile>,
 }
 
 impl Default for ExportDraft {
@@ -83,6 +94,7 @@ impl Default for ExportDraft {
             format: ExportFormat::ALL[0],
             quality: ExportQuality::Standard,
             include_audio: true,
+            rows: Vec::new(),
         }
     }
 }
@@ -91,6 +103,7 @@ impl ExportDraft {
     /// Начинает с настроек документа. Формат, качество и звук остаются от прошлого экспорта.
     pub(super) fn fill(&mut self, project: &Project, target: &Path, range: Option<TimeRange>) {
         let settings = project.settings();
+        self.rows.clear();
         self.set_output(target);
         self.start = SecondsField::new(range.map_or(Time::ZERO, TimeRange::start));
         self.end = SecondsField::new(range.map_or(project.content_duration(), TimeRange::end));
@@ -152,13 +165,30 @@ impl ExportDraft {
         self.output = named.to_string_lossy().into_owned();
     }
 
+    /// Выводит по видео на строку. Папка — та, где лежал бы один файл.
+    pub(super) fn take_rows(&mut self, rows: Vec<RowFile>) {
+        let folder = Path::new(self.output.trim()).parent().map(Path::to_owned);
+        self.output = folder.unwrap_or_default().to_string_lossy().into_owned();
+        self.rows = rows;
+    }
+
     /// Меняет формат вместе с расширением файла.
     pub(super) fn set_format(&mut self, format: ExportFormat) {
         self.format = format;
+        if !self.rows.is_empty() {
+            return;
+        }
         self.set_output(&PathBuf::from(self.output.trim()));
     }
 
-    /// По одному запросу на каждый выбранный кадр.
+    /// Имена будущих видео вместе с расширением.
+    pub(super) fn row_files(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        let folder = Path::new(self.output.trim());
+        let files = self.rows.iter();
+        files.map(move |row| self.format.name_file(&folder.join(&row.name)))
+    }
+
+    /// По одному запросу на каждый выбранный кадр, а у набора — ещё и на каждую строку.
     pub(super) fn requests(&self, project: &Project) -> Result<Vec<ExportRequest>, String> {
         if project.content_duration() == Time::ZERO {
             return Err("The timeline is empty: there is nothing to export.".to_owned());
@@ -170,6 +200,7 @@ impl ExportDraft {
         let whole = ExportRequest {
             output: output.clone(),
             range,
+            row: None,
             frame: chosen.first().and_then(|frame| frame.id),
             spare: self.spare,
             frame_size: self.frame_size()?,
@@ -182,19 +213,32 @@ impl ExportDraft {
                 ExportAudio::Muted
             },
         };
-        let requests = match chosen.as_slice() {
-            [] | [_] => vec![whole],
+        let framed = |whole: ExportRequest| match chosen.as_slice() {
+            [] | [_] => Ok(vec![whole]),
             several => several
                 .iter()
                 .map(|frame| {
                     Ok(ExportRequest {
-                        output: named_after(&output, &frame.name),
+                        output: named_after(&whole.output, &frame.name),
                         frame: frame.id,
                         frame_size: self.scaled(frame.size)?,
                         ..whole.clone()
                     })
                 })
-                .collect::<Result<_, String>>()?,
+                .collect::<Result<Vec<_>, String>>(),
+        };
+        let requests = if self.rows.is_empty() {
+            framed(whole)?
+        } else {
+            let mut requests = Vec::new();
+            for (row, output) in self.rows.iter().zip(self.row_files()) {
+                requests.extend(framed(ExportRequest {
+                    output,
+                    row: Some(row.fill.clone()),
+                    ..whole.clone()
+                })?);
+            }
+            requests
         };
         for request in &requests {
             request.validate(project).map_err(refusal_text)?;

@@ -45,8 +45,9 @@ use crate::model::settings::ProjectSettings;
 use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 // Импортируем точное время: границы и позиции команд — время документа, а не пиксели.
+use crate::model::outside::OutsideValue;
 use crate::model::time::{Time, TimeRange};
-use property::KnobValue;
+use property::{Id, KnobValue};
 
 // Команда монтажа: одно осмысленное изменение документа.
 // Команды пригодны для истории правок: они сравнимы, клонируемы и не зависят от состояния UI.
@@ -216,6 +217,12 @@ pub enum EditorCommand {
     PasteClipEffects {
         fragment: ClipClipboard,
         clips: Vec<ClipId>,
+    },
+    /// Наполняет графику первой строкой таблицы, а за ней кладёт по копии на каждую следующую.
+    PlaceRows {
+        clip: ClipId,
+        rows: Vec<Vec<(Id, OutsideValue)>>,
+        links: LinkPolicy,
     },
     // Вставить ранее скопированный фрагмент: новые IDs выдаёт только Project.
     PasteClipFragment {

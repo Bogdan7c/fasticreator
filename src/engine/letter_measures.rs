@@ -24,6 +24,8 @@ pub(super) struct Letters {
     /// То же без хвостов под строкой.
     pub(super) letter_box: Option<Rect>,
     pub(super) origin: [f64; 2],
+    /// Во сколько раз буквы ужаты, чтобы поместиться. Единица — стоят в свой размер.
+    pub(super) scale: f32,
 }
 
 /// Всё, от чего зависит набор.
@@ -101,6 +103,7 @@ pub(super) fn letters_of(
         Letters {
             bounds: set.bounds(),
             letter_box: set.letter_box(),
+            scale: set.scale(),
             origin,
         }
     })
@@ -127,6 +130,7 @@ mod tests {
         bounds: None,
         letter_box: None,
         origin: [0.0; 2],
+        scale: 1.0,
     };
 
     #[test]

@@ -33,16 +33,24 @@ pub(super) fn show(
     actions: &mut Vec<ExportUiAction>,
 ) {
     let secondary = config.theme.text_secondary;
-    row(ui, "File", config, |row| {
+    let is_set = !draft.rows.is_empty();
+    row(ui, if is_set { "Folder" } else { "File" }, config, |row| {
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             if secondary_button(right, "Choose…", config).clicked() {
-                actions.push(ExportUiAction::ChooseFile {
-                    suggested: PathBuf::from(draft.output.trim()),
+                actions.push(if is_set {
+                    ExportUiAction::ChooseFolder
+                } else {
+                    ExportUiAction::ChooseFile {
+                        suggested: PathBuf::from(draft.output.trim()),
+                    }
                 });
             }
             text_field(right, &mut draft.output, f32::INFINITY);
         });
     });
+    if is_set {
+        row(ui, "Files", config, |row| row_names(row, draft, config));
+    }
     row(ui, "Range", config, |row| {
         text_field(row, &mut draft.start.text, TIME_WIDTH);
         row.colored_label(secondary, "to");
@@ -73,6 +81,27 @@ pub(super) fn show(
     row(ui, "Format", config, |row| {
         format_and_quality(row, draft, config)
     });
+}
+
+/// Первые имена набора; остальные — в подсказке.
+fn row_names(ui: &mut Ui, draft: &ExportDraft, config: &AppConfig) {
+    const NAMED: usize = 3;
+    let names: Vec<String> = draft
+        .row_files()
+        .filter_map(|file| Some(file.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    let mut words = names
+        .iter()
+        .take(NAMED)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > NAMED {
+        words.push_str(&format!(" and {} more", names.len() - NAMED));
+    }
+    let label = egui::RichText::new(words).color(config.theme.text_secondary);
+    ui.add(egui::Label::new(label).truncate())
+        .on_hover_text(names.join("\n"));
 }
 
 /// Каждый выбранный кадр становится отдельным файлом.

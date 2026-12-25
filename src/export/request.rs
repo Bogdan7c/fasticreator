@@ -1,4 +1,5 @@
 //! Параметры одного экспорта и проверки, которые нужны до запуска.
+use crate::model::per_row::FilledRow;
 use crate::model::project::Project;
 use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::time::TimeRange;
@@ -132,7 +133,7 @@ pub(crate) enum ExportAudio {
     Muted,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExportRequest {
     pub(crate) output: PathBuf,
     pub(crate) range: TimeRange,
@@ -143,6 +144,8 @@ pub(crate) struct ExportRequest {
     pub(crate) audio: ExportAudio,
     /// Чем занять место, если у файла другие пропорции, чем у кадра.
     pub(crate) spare: SpareSpace,
+    /// Строка таблицы, которую показывает это видео.
+    pub(crate) row: Option<FilledRow>,
     /// Какой формат кадра выводится. `None` — основной.
     pub(crate) frame: Option<Id>,
 }
@@ -232,6 +235,7 @@ pub(super) mod tests {
         ExportRequest {
             spare: SpareSpace::default(),
             frame: None,
+            row: None,
             output: PathBuf::from(output),
             range: TimeRange::new(Time::ZERO, project.content_duration()).unwrap(),
             frame_size: FrameSize::new(1920, 1080).unwrap(),

@@ -9,6 +9,7 @@ use crate::model::settings::FrameRate;
 pub mod key_desk;
 pub mod motion_sound;
 pub mod recording;
+pub mod row_maker;
 pub mod ui_state;
 // Реэкспорт корневого состояния для удобных путей `state::UiState`.
 pub use ui_state::{EditorInputZone, UiState};

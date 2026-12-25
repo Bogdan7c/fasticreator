@@ -857,6 +857,10 @@ fn run_command(
             .paste_clip_fragment(&fragment, at, links)
             .map(|clips| DocumentChange::ClipsPasted { clips })
             .map_err(CommandError::Clip),
+        EditorCommand::PlaceRows { clip, rows, links } => document
+            .place_rows(clip, rows, links)
+            .map(|clips| DocumentChange::ClipsPasted { clips })
+            .map_err(CommandError::Clip),
         // Переезд клипа: описание называет клип и дорожку, на которой он оказался.
         EditorCommand::MoveClip {
             clip,

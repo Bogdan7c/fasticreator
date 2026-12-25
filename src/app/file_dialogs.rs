@@ -43,6 +43,12 @@ pub enum FilePurpose {
     ExportVideo {
         suggested: PathBuf,
     },
+    /// Папка для набора видео.
+    ExportFolder,
+    /// Картинка вместо той, которой не нашлось: в ячейке написано `cell`.
+    RowPicture {
+        cell: String,
+    },
     /// Папка, в которую выгрузить эффект.
     ExportEffect {
         id: Id,
@@ -145,7 +151,8 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
         FilePurpose::ExportVideo { suggested } => {
             picker.pick_video_to_save(suggested).into_iter().collect()
         }
-        FilePurpose::CacheFolder | FilePurpose::ExportEffect { .. } => {
+        FilePurpose::RowPicture { .. } => picker.pick_media_files(),
+        FilePurpose::CacheFolder | FilePurpose::ExportFolder | FilePurpose::ExportEffect { .. } => {
             picker.pick_folder().into_iter().collect()
         }
         FilePurpose::ExportSubtitles { suggested } => picker

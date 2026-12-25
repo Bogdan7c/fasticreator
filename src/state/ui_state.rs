@@ -71,6 +71,8 @@ pub struct UiState {
     pub sequences: SequenceTrail,
     /// Таблица, открытая вместо таймлайна.
     pub tables: super::table_view::TableView,
+    /// Что выбрано в панели «по одному на строку».
+    pub rows: super::row_maker::RowMaker,
     /// Открытая маска или контур, который рисуют.
     pub mask_tool: MaskTool,
     /// Булавки, которые ставят и тянут на кадре.

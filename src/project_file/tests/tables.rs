@@ -15,7 +15,9 @@ fn a_table_comes_back_with_its_file() {
     let mut project = Project::new(Default::default());
     let own = TableSpec {
         name: "Cities".to_owned(),
-        sheet: read_cells("City\tPeople\nKyiv\t2 950 000\nОдеса\t").unwrap(),
+        sheet: read_cells("City\tPeople\nKyiv\t2 950 000\nОдеса\t")
+            .unwrap()
+            .sheet,
         ..TableSpec::default()
     };
     let from_file = TableSpec {
@@ -48,7 +50,9 @@ fn with_chart(kind: ChartKind) -> (Project, TableId) {
     let mut project = Project::new(Default::default());
     let cities = TableSpec {
         name: "Cities".to_owned(),
-        sheet: read_cells("City\tPeople\nKyiv\t100\nLviv\t50").unwrap(),
+        sheet: read_cells("City\tPeople\nKyiv\t100\nLviv\t50")
+            .unwrap()
+            .sheet,
         ..TableSpec::default()
     };
     let Ok(TableOutcome::Added(table)) = project.edit_table(TableEdit::Add(cities)) else {
@@ -80,7 +84,9 @@ fn a_chart_comes_back_and_still_follows_its_table() {
         let mut opened = decode(&encode(&project).unwrap()).unwrap();
         opened.tie_together();
         assert!(opened == project, "{kind:?}");
-        let sheet = read_cells("City\tPeople\nKyiv\t10\nLviv\t50").unwrap();
+        let sheet = read_cells("City\tPeople\nKyiv\t10\nLviv\t50")
+            .unwrap()
+            .sheet;
         for project in [&mut opened, &mut project.clone()] {
             let sheet = sheet.clone();
             project

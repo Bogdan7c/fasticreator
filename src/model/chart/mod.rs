@@ -12,7 +12,7 @@ mod rows;
 
 pub(in crate::model) use plan::HOLE;
 pub use plan::{Grown, PartContent, PartRole, PlannedPart, Slot, plan};
-pub use rows::{ChartRow, chart_rows, spoiled_rows, usual_columns};
+pub use rows::{ChartRow, chart_rows, skipped_rows, usual_columns};
 
 use crate::model::{
     ids::{ClipId, TableId},

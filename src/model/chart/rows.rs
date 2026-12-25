@@ -1,6 +1,7 @@
 //! Строки таблицы, которые попадут на диаграмму.
 use super::{ChartKind, ChartOrder, ChartSpec, MOST_PARTS};
 use crate::model::table::Table;
+use sheets::Reading;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartRow {
@@ -15,12 +16,15 @@ pub fn chart_rows(spec: &ChartSpec, table: &Table) -> Vec<ChartRow> {
         return Vec::new();
     };
     let names = sheet.column(&spec.names);
-    let numbers = table.numbers_of(values).into_iter().enumerate();
-    let rows = numbers.filter_map(|(row, value)| {
-        Some(ChartRow {
-            name: names.map_or("", |names| sheet.cell(row, names)).to_owned(),
-            value: value?,
-        })
+    let numbers = table.readings_of(values).iter().enumerate();
+    let rows = numbers.filter_map(|(row, reading)| {
+        let Reading::Number(value) = *reading else {
+            return None;
+        };
+        // Подпись стоит в одну строку, а перенос в ячейке наехал бы на соседнюю полосу.
+        let name = names.map_or("", |names| sheet.cell(row, names));
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(ChartRow { name, value })
     });
     // Доли целого отрицательными не бывают.
     let mut rows: Vec<_> = rows
@@ -39,16 +43,30 @@ pub fn chart_rows(spec: &ChartSpec, table: &Table) -> Vec<ChartRow> {
     rows
 }
 
-/// Номера строк, где вместо числа что-то другое. Пустая ячейка — не ошибка.
-pub fn spoiled_rows(spec: &ChartSpec, table: &Table) -> Vec<usize> {
+/// Строки, которых на диаграмме нет.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkippedRows {
+    /// Вместо числа что-то другое. Пустая ячейка — не ошибка.
+    pub not_numbers: Vec<usize>,
+    /// Число можно понять двояко.
+    pub two_ways: Vec<usize>,
+}
+
+pub fn skipped_rows(spec: &ChartSpec, table: &Table) -> SkippedRows {
     let sheet = table.sheet();
+    let mut skipped = SkippedRows::default();
     let Some(values) = sheet.column(&spec.values) else {
-        return Vec::new();
+        return skipped;
     };
-    let numbers = table.numbers_of(values).into_iter().enumerate();
-    let spoiled = numbers
-        .filter(|(row, value)| value.is_none() && !sheet.cell(*row, values).trim().is_empty());
-    spoiled.map(|(row, _)| row).collect()
+    for (row, reading) in table.readings_of(values).iter().enumerate() {
+        match reading {
+            Reading::Number(_) => {}
+            Reading::TwoWays { .. } => skipped.two_ways.push(row),
+            Reading::Nothing if sheet.cell(row, values).trim().is_empty() => {}
+            Reading::Nothing => skipped.not_numbers.push(row),
+        }
+    }
+    skipped
 }
 
 /// Какие колонки взять новой диаграмме: числа — первая, где их большинство, имена — первая, где их нет.
@@ -58,7 +76,11 @@ pub fn usual_columns(table: &Table) -> (String, String) {
         let written = sheet
             .cells_of(column)
             .filter(|cell| !cell.trim().is_empty());
-        let numbers = table.numbers_of(column).into_iter().flatten().count();
+        // Двоякое число — всё-таки число: колонку берут, а спор решает человек.
+        let readings = table.readings_of(column).iter();
+        let numbers = readings
+            .filter(|reading| **reading != Reading::Nothing)
+            .count();
         numbers > 0 && numbers * 2 > written.count()
     };
     let kinds: Vec<bool> = (0..sheet.columns().len()).map(is_numeric).collect();

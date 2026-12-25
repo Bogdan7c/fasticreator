@@ -4,7 +4,7 @@ use crate::{
     editor::{CompoundEdit, DocumentChange, EditorAction, EditorCommand},
     library::creative::DEFAULT_TEXT_DURATION,
     model::{
-        chart::{ChartKind, ChartSpec},
+        chart::{ChartKind, ChartSpec, chart_rows, skipped_rows},
         ids::{CompoundId, TableId},
         project::{ClipOpError, ClipSpec, Material, TableEdit},
         table::{Table, TableSpec},
@@ -13,7 +13,7 @@ use crate::{
     state::player::TransportAction,
     ui::notices,
 };
-use sheets::Sheet;
+use sheets::{Reading, Sheet};
 use std::path::Path;
 
 /// Имя таблицы, которую редактор заводит сам.
@@ -93,8 +93,12 @@ impl EditorApp {
         let open = self.state.tables.open_table();
         let open = open.filter(|open| tables.get(*open).is_some());
         let has_numbers = |table: &&Table| {
-            (0..table.sheet().columns().len())
-                .any(|column| table.numbers_of(column).iter().any(Option::is_some))
+            (0..table.sheet().columns().len()).any(|column| {
+                table
+                    .readings_of(column)
+                    .iter()
+                    .any(|it| *it != Reading::Nothing)
+            })
         };
         // Таблица слов для диаграммы не годится, но открытую человек выбрал сам: о ней скажут.
         let mut newest = tables.iter().filter(has_numbers).map(Table::id);
@@ -139,6 +143,14 @@ impl EditorApp {
             growth: settings.growth(),
             ..ChartSpec::fitting(kind, frame, settings.ink()).reading(table)
         };
+        let is_unclear = !skipped_rows(&spec, table).two_ways.is_empty();
+        if is_unclear && chart_rows(&spec, table).is_empty() {
+            // Рисовать наугад нельзя: пусть человек сначала скажет, что в таблице значит запятая.
+            let table = table.id();
+            self.open_table(table);
+            self.state.notify(notices::NUMBERS_TWO_WAYS);
+            return None;
+        }
         let add = CompoundEdit::AddChart {
             name: chart_name(table.name()),
             spec: Box::new(spec),

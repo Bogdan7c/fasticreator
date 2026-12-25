@@ -1,7 +1,9 @@
 //! Таблица на месте таймлайна: ячейки правят, вставляют из Excel, а плеер рядом сразу показывает итог.
 //!
 //! Панель читает документ и возвращает просьбы. Файлы и следит за ними [`crate::app`].
+mod checks;
 mod grid;
+mod rows;
 
 use crate::{
     config::AppConfig,
@@ -9,7 +11,7 @@ use crate::{
         project::{CellEdit, TableEdit},
         table::{Table, TableFile},
     },
-    state::{UiState, table_view::CellPlace},
+    state::{UiState, row_maker::RowPlan, table_view::CellPlace},
     theme::fonts,
     widgets::{
         button::{ButtonLook, labelled_button, list_button, toggle_button},
@@ -18,10 +20,27 @@ use crate::{
         menu::menu_marked_row,
     },
 };
-use egui::{Align, Key, Layout, Popup, PopupCloseBehavior, TextEdit, Ui};
-use sheets::DecimalMark;
+use egui::{Align, Key, Layout, Popup, PopupCloseBehavior, Stroke, TextEdit, Ui, UiBuilder, Vec2};
+use sheets::{DecimalMark, Oddity};
+use std::path::PathBuf;
 
-/// Просьбы панели.
+/// Что с таблицей не так.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TableHealth<'a> {
+    /// Почему файл таблицы сейчас не читается.
+    pub problem: Option<&'a str>,
+    /// Что показалось странным при чтении.
+    pub oddities: &'a [Oddity],
+}
+
+/// О чём панель просит за кадр.
+#[derive(Debug, Default)]
+pub struct TableAnswer {
+    pub table: Vec<TableAction>,
+    pub rows: Vec<RowAction>,
+}
+
+/// Просьбы таблицы.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TableAction {
     Edit(TableEdit),
@@ -38,25 +57,42 @@ pub enum TableAction {
     Close,
 }
 
+/// Просьбы панели «по одному на строку».
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowAction {
+    /// Ввезти картинки, которые лежат рядом с таблицей.
+    Import(Vec<PathBuf>),
+    /// Показать файл вместо картинки, которой не нашлось; внутри — слово из ячейки.
+    Locate(String),
+    MakeClips,
+    MakeVideos,
+}
+
 const HEADER_HEIGHT: f32 = 40.0;
+/// Какую часть ширины занимают ячейки, если рядом есть место для строк.
+const CELLS_SHARE: f32 = 0.5;
+/// Уже этого панель строк не читается: остаются одни ячейки.
+const LEAST_ROWS_WIDTH: f32 = 420.0;
 const EDGE: f32 = 12.0;
 
-/// `problem` — почему файл таблицы сейчас не читается.
+/// `plan` — проверенные строки для выделенной графики.
 pub fn show(
     ui: &mut Ui,
     state: &mut UiState,
     config: &AppConfig,
     table: &Table,
-    problem: Option<&str>,
-) -> Vec<TableAction> {
+    health: TableHealth<'_>,
+    plan: Option<&RowPlan>,
+) -> TableAnswer {
     let mut actions = Vec::new();
+    let mut row_actions = Vec::new();
     let is_locked = table.followed_file().is_some();
     ui.add_space(4.0);
     ui.horizontal(|row| {
         row.set_min_height(HEADER_HEIGHT);
         row.add_space(EDGE);
         name_button(row, config, table, &mut actions);
-        file_words(row, config, table, problem, &mut actions);
+        file_words(row, config, table, health.problem, &mut actions);
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.add_space(EDGE);
             let look = ButtonLook::Contrast;
@@ -71,8 +107,37 @@ pub fn show(
             mark_menu(right, config, table, &mut actions);
         });
     });
-    grid::show(ui, &mut state.tables, config, table, &mut actions);
-    actions
+    checks::show(ui, config, table, health.oddities, &mut actions);
+    let room = ui.available_rect_before_wrap();
+    let rows_width = room.width() * (1.0 - CELLS_SHARE);
+    let (cells, beside) = if rows::is_offered(table) && rows_width >= LEAST_ROWS_WIDTH {
+        let (cells, beside) = room.split_left_right_at_x(room.right() - rows_width);
+        (cells, Some(beside))
+    } else {
+        (room, None)
+    };
+    let mut left = ui.new_child(UiBuilder::new().max_rect(cells));
+    left.set_clip_rect(cells.intersect(ui.clip_rect()));
+    grid::show(&mut left, &mut state.tables, config, table, &mut actions);
+    if let Some(beside) = beside {
+        let line = Stroke::new(1.0, config.theme.panel_edge);
+        ui.painter().vline(beside.left(), beside.y_range(), line);
+        let inside = beside.shrink2(Vec2::new(EDGE, 4.0));
+        let mut right = ui.new_child(UiBuilder::new().max_rect(inside));
+        rows::show(
+            &mut right,
+            &mut state.rows,
+            plan,
+            config,
+            table,
+            &mut row_actions,
+        );
+    }
+    ui.advance_cursor_after_rect(room);
+    TableAnswer {
+        table: actions,
+        rows: row_actions,
+    }
 }
 
 /// Имя таблицы: по щелчку его меняют.

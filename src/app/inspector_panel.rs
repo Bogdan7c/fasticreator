@@ -116,7 +116,7 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
         app.follow_preset_request(request);
     }
     let hovered = app.take_effect_preview(context);
-    let preview = app.with_still_title(outcome.preview.or(hovered));
+    let preview = app.with_still_title(outcome.preview.or(hovered).or(app.shown_row()));
     app.show_live_preview(preview, context);
     if let Some(request) = outcome.request {
         app.invoke_editor_action(request, context);

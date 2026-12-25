@@ -15,6 +15,7 @@ use crate::theme::shape::CARD_RADIUS;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::Availability;
 use crate::widgets::dialog::dialog;
+pub use draft::RowFile;
 use draft::{ExportDraft, refusal_text};
 use egui::{CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
 use std::path::{Path, PathBuf};
@@ -46,6 +47,18 @@ impl ExportUiState {
 
     pub const fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Выводит набор видео вместо одного.
+    pub fn take_rows(&mut self, rows: Vec<RowFile>) {
+        self.draft.take_rows(rows);
+    }
+
+    /// Папка набора выбрана в системном окне.
+    pub fn set_folder(&mut self, folder: &Path) {
+        self.draft.output = folder.to_string_lossy().into_owned();
+        self.replaces.clear();
+        self.refusal = None;
     }
 
     /// Файл выбран в системном окне: о замене оно уже спросило само.
@@ -96,6 +109,8 @@ pub enum ExportUiAction {
     ChooseFile {
         suggested: PathBuf,
     },
+    /// Выбрать папку для набора видео.
+    ChooseFolder,
     RetryExport(ExportJobId),
     CancelExport(ExportJobId),
     CancelImport(ImportId),
@@ -153,7 +168,11 @@ fn buttons(
             state.open = false;
         }
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {
-            if button(right, "Export video", ButtonLook::Accent, config).clicked() {
+            let label = match state.draft.rows.len() {
+                0 | 1 => "Export video".to_owned(),
+                count => format!("Export {} videos", count * state.draft.chosen().len()),
+            };
+            if button(right, &label, ButtonLook::Accent, config).clicked() {
                 match state.draft.requests(project) {
                     Ok(requests) => actions.push(ExportUiAction::Start(requests)),
                     Err(refusal) => state.refusal = Some(refusal),

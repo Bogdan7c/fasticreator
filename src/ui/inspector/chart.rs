@@ -14,7 +14,7 @@ use crate::{
     model::{
         chart::{
             Chart, ChartKind, ChartLabels, ChartOrder, ChartSpec, GAP_LIMITS, Growth, MOST_PARTS,
-            SIZE_LIMITS, TEXT_LIMITS, spoiled_rows,
+            SIZE_LIMITS, TEXT_LIMITS, skipped_rows,
         },
         ids::CompoundId,
         project::{Clip, Project},
@@ -34,8 +34,6 @@ use std::ops::RangeInclusive;
 
 /// Число, на котором показаны виды записи: в нём есть и тройки, и дробь.
 const SAMPLE_NUMBER: f64 = 1_234_567.5;
-/// Больше строк с ошибкой поимённо не перечисляют.
-const NAMED_ROWS: usize = 4;
 /// Размах ползунков: набрать руками можно больше.
 const SIZE_SLIDER: RangeInclusive<f32> = 100.0..=1920.0;
 const THICKNESS_SLIDER: RangeInclusive<f32> = 4.0..=200.0;
@@ -231,22 +229,18 @@ impl ChartPanel<'_> {
             );
             return warn(ui, text);
         }
-        let spoiled = spoiled_rows(&chart.spec, table);
-        if spoiled.is_empty() {
-            return;
+        let skipped = skipped_rows(&chart.spec, table);
+        for (rows, why) in [
+            (
+                skipped.two_ways,
+                "can mean two numbers, choose which in the table",
+            ),
+            (skipped.not_numbers, "not a number, skipped"),
+        ] {
+            if !rows.is_empty() {
+                warn(ui, format!("{}: {why}", sheets::named_rows(&rows)));
+            }
         }
-        let named = spoiled.iter().take(NAMED_ROWS);
-        // Строки таблицы подписаны с единицы.
-        let named: Vec<_> = named.map(|row| (row + 1).to_string()).collect();
-        let rest = spoiled.len().saturating_sub(NAMED_ROWS);
-        let rest = if rest > 0 {
-            format!(" and {rest} more")
-        } else {
-            String::new()
-        };
-        let rows = if spoiled.len() == 1 { "Row" } else { "Rows" };
-        let text = format!("{rows} {}{rest}: not a number, skipped", named.join(", "));
-        warn(ui, text);
     }
 
     fn format_row(&mut self, ui: &mut Ui) {

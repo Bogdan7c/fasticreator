@@ -14,7 +14,7 @@ use egui::{
     ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType, text::CCursor,
     text::CCursorRange,
 };
-use sheets::NumberReader;
+use sheets::{Reading, is_error};
 
 const ROW_HEIGHT: f32 = 26.0;
 /// Колонка с номерами строк.
@@ -202,8 +202,12 @@ fn show_cell(
     }
     let text = text_of(table, place);
     // Числа стоят у правого края: разряд под разрядом.
-    let is_number = !is_name && NumberReader::default().read(text).is_some();
-    let ink = if is_name {
+    let reading = place.row.map(|row| table.reading(row, place.column));
+    let is_number = !matches!(reading, None | Some(Reading::Nothing));
+    let is_doubtful = matches!(reading, Some(Reading::TwoWays { .. })) || is_error(text);
+    let ink = if is_doubtful {
+        config.theme.conflict
+    } else if is_name {
         config.theme.text_secondary
     } else {
         config.theme.text_primary

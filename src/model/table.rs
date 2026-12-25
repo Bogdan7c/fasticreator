@@ -3,7 +3,7 @@
 //! Ячейки живут в самом проекте. Файл рядом нужен, только чтобы следить за его правками: потеряется файл —
 //! диаграммы останутся.
 use crate::model::ids::TableId;
-use sheets::{DecimalMark, NumberReader, Sheet};
+use sheets::{DecimalMark, NumberReader, Reading, Sheet};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 /// Файл, из которого взята таблица.
@@ -28,9 +28,35 @@ pub struct TableSpec {
 pub struct Table {
     id: TableId,
     spec: TableSpec,
+    /// Прочитанные числа, по колонкам. Их спрашивают каждый кадр и диаграммы, и окно, а таблица бывает
+    /// большой: читается она один раз на правку.
+    readings: Vec<Vec<Reading>>,
 }
 
 impl Table {
+    fn new(id: TableId, spec: TableSpec) -> Self {
+        let mut table = Self {
+            id,
+            spec,
+            readings: Vec::new(),
+        };
+        table.read_again();
+        table
+    }
+
+    fn read_again(&mut self) {
+        let (sheet, mark) = (&self.spec.sheet, self.spec.mark);
+        let columns = (0..sheet.columns().len()).map(|column| {
+            let by_cells = || NumberReader::of(sheet.cells_of(column));
+            let reader = mark.map_or_else(by_cells, NumberReader::with_mark);
+            sheet
+                .cells_of(column)
+                .map(|cell| reader.look(cell))
+                .collect()
+        });
+        self.readings = columns.collect();
+    }
+
     pub const fn id(&self) -> TableId {
         self.id
     }
@@ -57,19 +83,27 @@ impl Table {
         Some(Path::new(&file.path))
     }
 
-    /// Как читать числа этой колонки.
-    pub fn reader_of(&self, column: usize) -> NumberReader {
-        let by_cells = || NumberReader::of(self.sheet().cells_of(column));
-        self.spec
-            .mark
-            .map_or_else(by_cells, NumberReader::with_mark)
+    /// Что за число в ячейке.
+    pub fn reading(&self, row: usize, column: usize) -> Reading {
+        let cells = self.readings.get(column);
+        let reading = cells.and_then(|cells| cells.get(row));
+        reading.copied().unwrap_or(Reading::Nothing)
     }
 
-    /// Числа колонки сверху вниз. `None` — в ячейке не число.
-    pub fn numbers_of(&self, column: usize) -> Vec<Option<f64>> {
-        let reader = self.reader_of(column);
-        let cells = self.sheet().cells_of(column);
-        cells.map(|cell| reader.read(cell)).collect()
+    /// Ячейки колонки сверху вниз, прочитанные как числа.
+    pub fn readings_of(&self, column: usize) -> &[Reading] {
+        self.readings.get(column).map_or(&[], Vec::as_slice)
+    }
+
+    /// Ячейки, которые можно понять двояко: строка и колонка. Пока человек не сказал, что значит запятая,
+    /// такие числа не берутся никуда.
+    pub fn two_ways(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let columns = self.readings.iter().enumerate();
+        columns.flat_map(|(column, cells)| {
+            let cells = cells.iter().enumerate();
+            let unclear = cells.filter(|(_, reading)| matches!(reading, Reading::TwoWays { .. }));
+            unclear.map(move |(row, _)| (row, column))
+        })
     }
 }
 
@@ -88,7 +122,7 @@ impl Tables {
     }
 
     pub(super) fn put(&mut self, id: TableId, spec: TableSpec) {
-        let table = Arc::new(Table { id, spec });
+        let table = Arc::new(Table::new(id, spec));
         Arc::make_mut(&mut self.0).insert(id, table);
     }
 
@@ -99,7 +133,10 @@ impl Tables {
         change: impl FnOnce(&mut TableSpec) -> T,
     ) -> Option<T> {
         let table = Arc::make_mut(&mut self.0).get_mut(&id)?;
-        Some(change(&mut Arc::make_mut(table).spec))
+        let table = Arc::make_mut(table);
+        let answer = change(&mut table.spec);
+        table.read_again();
+        Some(answer)
     }
 
     pub(super) fn remove(&mut self, id: TableId) -> bool {

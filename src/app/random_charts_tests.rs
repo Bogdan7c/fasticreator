@@ -60,7 +60,7 @@ fn add_table(window: &mut Window) -> String {
     let cells = "City\tPeople\tArea\nKyiv\t2 950 000\t839\nLviv\t717000\t182\nOdesa\t-5\t162";
     let spec = TableSpec {
         name: "Cities".to_owned(),
-        sheet: sheets::read_cells(cells).unwrap(),
+        sheet: sheets::read_cells(cells).unwrap().sheet,
         ..TableSpec::default()
     };
     apply(window, EditorCommand::EditTable(TableEdit::Add(spec)))

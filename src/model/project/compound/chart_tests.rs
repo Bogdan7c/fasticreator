@@ -29,7 +29,7 @@ impl Office {
         let sheet = "City\tPeople\nKyiv\t100\nLviv\t50\nOdesa\t25";
         let spec = TableSpec {
             name: "cities".to_owned(),
-            sheet: sheets::read_cells(sheet).unwrap(),
+            sheet: sheets::read_cells(sheet).unwrap().sheet,
             ..TableSpec::default()
         };
         let Ok(TableOutcome::Added(table)) = project.edit_table(TableEdit::Add(spec)) else {
@@ -230,7 +230,7 @@ fn a_renamed_column_is_still_found() {
 #[test]
 fn a_lost_table_leaves_the_last_picture() {
     let mut office = Office::new(ChartKind::Bars);
-    let replace = |text: &str| CellEdit::Replace(sheets::read_cells(text).unwrap());
+    let replace = |text: &str| CellEdit::Replace(sheets::read_cells(text).unwrap().sheet);
     let bar = office.part(PartRole::Bar, 0).unwrap().id();
     office.cells(replace("City\tPeople\nKyiv\tnone"));
     assert_eq!(office.words(PartRole::Value, 0), "100");

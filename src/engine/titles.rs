@@ -108,6 +108,15 @@ pub(crate) fn widest_word(clip: &Clip, at: Time, frame: FrameSize) -> Option<f32
     letters.bounds.map(|bounds| bounds.width())
 }
 
+/// Во сколько раз ужмутся слова `text` на месте титра `clip`. Единица — помещаются как есть.
+pub(crate) fn squeeze_of(text: &str, clip: &Clip, frame: FrameSize) -> f32 {
+    let Some(presentation) = clip.text_presentation() else {
+        return 1.0;
+    };
+    let style = presentation.style_at(Time::ZERO);
+    letters_of(text, presentation, &style, frame).scale
+}
+
 fn measured(
     clip: &Clip,
     at: Time,

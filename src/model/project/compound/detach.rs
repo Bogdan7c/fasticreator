@@ -7,7 +7,10 @@ use crate::model::project::{ClipContent, ClipOpError, EditOutcome};
 
 impl Project {
     /// Клип и его пара, которые показывают один составной клип: картинка и её звук.
-    pub(super) fn compound_halves(&self, clip: ClipId) -> Result<Vec<ClipId>, ClipOpError> {
+    pub(in crate::model::project) fn compound_halves(
+        &self,
+        clip: ClipId,
+    ) -> Result<Vec<ClipId>, ClipOpError> {
         let compound = self.compound_of(clip)?;
         let partners = self.linked_partners(clip).into_iter();
         let same = partners.filter(|other| self.compound_of(*other) == Ok(compound));

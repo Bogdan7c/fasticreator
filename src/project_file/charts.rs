@@ -2,8 +2,8 @@
 use super::tables::{DecimalMarkFile, mark_file, mark_of};
 use crate::model::{
     chart::{
-        Chart, ChartInk, ChartKind, ChartLabels, ChartOrder, ChartRow, ChartSpec, Growth, PartRole,
-        Slot,
+        Chart, ChartInk, ChartKind, ChartLabels, ChartOrder, ChartRow, ChartSpec, Growth,
+        MOST_PARTS, PartRole, Slot,
     },
     ids::{ClipId, TableId},
     repaint::Shade,
@@ -234,6 +234,8 @@ pub(super) fn chart_of(file: &ChartFile) -> Chart {
         rows: file
             .rows
             .iter()
+            .filter(|row| row.value.is_finite())
+            .take(MOST_PARTS)
             .map(|row| ChartRow {
                 name: row.name.clone(),
                 value: row.value,

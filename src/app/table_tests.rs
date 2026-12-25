@@ -1,7 +1,10 @@
 //! Таблица глазами человека: файл в библиотеку, ячейки на месте таймлайна, вставка из Excel, слежение за файлом.
 use super::editing_tests::Window;
 use crate::{
-    model::table::Table, test_support::TempDir, workspace::PanelId, workspace::WorkspaceAction,
+    model::{chart::ChartKind, table::Table, time::Time},
+    test_support::TempDir,
+    workspace::PanelId,
+    workspace::WorkspaceAction,
 };
 use egui::{Event, Key, Modifiers, Vec2};
 use egui_kittest::kittest::Queryable as _;
@@ -208,4 +211,97 @@ fn a_lonely_table_is_seen_in_the_library() {
     assert!(cards.count() >= 2);
     let empty = crate::ui::notices::LIBRARY_EMPTY;
     assert!(studio.window.harness.query_by_label(empty).is_none());
+}
+
+/// Таблица, в которой сломано всё сразу: прочитана, странности перечислены, проект цел.
+#[test]
+fn a_crooked_table_is_read_and_its_troubles_are_listed() {
+    let mut studio = Studio::new();
+    studio.write("City,People,Note\nKyiv,2,950,000,big\nLviv,#REF!,\"old\nOdesa,24.12.2026,sea\n");
+    studio.import();
+    let table = studio.tables().next().unwrap();
+    assert_eq!(table.sheet().rows().len(), 3, "кавычка ничего не съела");
+    for words in ["quote", "Row 1:", "Row 2: an error"] {
+        let shown = studio.window.harness.query_all_by_label_contains(words);
+        assert!(shown.count() > 0, "{words}");
+    }
+    // Рисовать по такой колонке можно только то, что в ней и правда числа.
+    studio
+        .window
+        .app()
+        .create_chart(ChartKind::Bars, Time::ZERO);
+    studio.window.settle();
+    let charts = studio.window.app().document().compounds().iter();
+    for chart in charts.filter_map(|entry| entry.chart()) {
+        assert!(
+            chart.rows.iter().all(|row| row.value.abs() < 1e6),
+            "{:?}",
+            chart.rows
+        );
+    }
+}
+
+/// Двоякое число не угадывают: диаграммы нет, пока человек не выбрал.
+#[test]
+fn a_number_with_two_meanings_waits_for_an_answer() {
+    let mut studio = Studio::new();
+    studio.write("City;People\nKyiv;2,950\nLviv;717,000\n");
+    studio.import();
+    studio
+        .window
+        .app()
+        .create_chart(ChartKind::Bars, Time::ZERO);
+    studio.window.settle();
+    let has_chart = |studio: &mut Studio| {
+        let mut compounds = studio.window.app().document().compounds().iter();
+        compounds.any(|entry| entry.chart().is_some())
+    };
+    assert!(!has_chart(&mut studio));
+    studio.window.click_control("2\u{a0}950");
+    studio
+        .window
+        .app()
+        .create_chart(ChartKind::Bars, Time::ZERO);
+    studio.window.settle();
+    assert!(has_chart(&mut studio));
+    let mut compounds = studio.window.app().document().compounds().iter();
+    let rows = compounds
+        .find_map(|entry| entry.chart())
+        .unwrap()
+        .rows
+        .clone();
+    assert_eq!(rows[0].value, 2_950.0);
+    assert_eq!(rows[1].value, 717_000.0);
+}
+
+/// Файл испортили, пока за ним следят: таблица и диаграмма остаются прежними, а беда названа.
+#[test]
+fn a_spoiled_file_does_not_touch_the_project() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    studio
+        .window
+        .app()
+        .create_chart(ChartKind::Bars, Time::ZERO);
+    studio.window.settle();
+    let before = studio.window.app().document().clone();
+    std::fs::write(studio.file(), b"PK\x03\x04\x00\x00\x08\x00").unwrap();
+    studio.wait("беда названа", |studio| {
+        let words = studio
+            .window
+            .harness
+            .query_all_by_label_contains("cannot be read");
+        words.count() > 0
+    });
+    assert!(*studio.window.app().document() == before);
+    studio.write("City;People\nKyiv;5\n");
+    studio.wait("файл починили", |studio| {
+        studio.tables().next().unwrap().sheet().rows().len() == 1
+    });
+    let mut compounds = studio.window.app().document().compounds().iter();
+    assert_eq!(
+        compounds.find_map(|entry| entry.chart()).unwrap().rows[0].value,
+        5.0
+    );
 }

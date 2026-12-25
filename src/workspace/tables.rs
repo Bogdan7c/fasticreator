@@ -10,6 +10,9 @@ pub struct TableSettings {
     pub follows_file: bool,
     /// Сколько секунд бежит число нового счётчика, если длина движений не задана в настройках.
     pub count_seconds: f32,
+    /// Больше клипов или видео из одной таблицы за раз не делать: случайная выгрузка на тысячи строк забила бы
+    /// монтаж.
+    pub most_copies: usize,
 }
 
 impl Default for TableSettings {
@@ -17,6 +20,7 @@ impl Default for TableSettings {
         Self {
             follows_file: true,
             count_seconds: 1.5,
+            most_copies: 500,
         }
     }
 }
@@ -36,6 +40,12 @@ impl TableSettings {
         Time::from_ticks((f64::from(seconds) * TICKS_PER_SECOND as f64) as i64)
     }
 
+    /// Нелепое число из файла прижато: тысячи клипов редактор ещё тянет, а десятки тысяч уже нет.
+    pub fn copies_limit(&self) -> usize {
+        const LIMITS: std::ops::RangeInclusive<usize> = 1..=5_000;
+        self.most_copies.clamp(*LIMITS.start(), *LIMITS.end())
+    }
+
     pub(super) fn is_usual(&self) -> bool {
         *self == Self::default()
     }
@@ -44,6 +54,17 @@ impl TableSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silly_number_of_copies_is_clamped() {
+        for (copies, limit) in [(0, 1), (20, 20), (usize::MAX, 5_000)] {
+            let settings = TableSettings {
+                most_copies: copies,
+                ..TableSettings::default()
+            };
+            assert_eq!(settings.copies_limit(), limit);
+        }
+    }
 
     #[test]
     fn a_silly_length_is_clamped() {

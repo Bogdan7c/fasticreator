@@ -1,4 +1,5 @@
 //! Числа, записанные людьми: «2 950 000», «1,234.5», «$12», «(300)», «45 %».
+use crate::oddity::is_error;
 use crate::write::{Decimals, Grouping, NumberFormat};
 use std::ops::Range;
 
@@ -36,10 +37,23 @@ pub struct FoundNumber {
     pub format: NumberFormat,
 }
 
+/// Что написано в ячейке.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reading {
+    /// Это не число, или чисел несколько: «12 March 2026».
+    Nothing,
+    Number(f64),
+    /// «1,234» — это и тысяча с лишним, и единица с дробью. Угадывать нельзя: выбирает человек.
+    TwoWays {
+        with_dot: f64,
+        with_comma: f64,
+    },
+}
+
 /// Читает числа одной колонки. Одинокая «1,234» двусмысленна, но рядом «7,5» — и ясно, что запятая дробная.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NumberReader {
-    /// `None` — решать по каждому числу отдельно.
+    /// `None` — колонка не объясняет, что в ней запятая и точка, и каждое число отвечает за себя.
     mark: Option<DecimalMark>,
 }
 
@@ -48,33 +62,69 @@ impl NumberReader {
         Self { mark: Some(mark) }
     }
 
-    /// Смотрит, что в этих ячейках запятая и точка.
+    /// Смотрит, что в этих ячейках запятая и точка. Ячейки, которые спорят друг с другом, ничего не объясняют.
     pub fn of<'a>(cells: impl Iterator<Item = &'a str>) -> Self {
-        let mark = cells
-            .filter_map(|cell| {
-                let run = longest_run(cell)?;
-                sure_mark(&cell[run])
-            })
-            .next();
-        Self { mark }
+        let mut marks = cells.filter_map(|cell| {
+            // Дата или адрес похожи на число, но о записи чисел не говорят.
+            let run = longest_run(cell).filter(|_| Self::default().read(cell).is_some())?;
+            sure_mark(&cell[run])
+        });
+        let first = marks.next();
+        let agrees = marks.all(|mark| Some(mark) == first);
+        Self {
+            mark: first.filter(|_| agrees),
+        }
     }
 
-    /// Число ячейки. `None` — его там нет или чисел несколько: «12 March 2026» — не число.
+    /// Число ячейки. `None` — его там нет или понять его можно двояко.
     pub fn read(self, cell: &str) -> Option<f64> {
-        let cell = cell.trim();
-        let run = longest_run(cell)?;
-        let is_alone = runs(cell).count() == 1;
-        let (before, after) = (&cell[..run.start], &cell[run.end..]);
-        let value = value_of(&cell[run], self.mark)?;
-        // В бухгалтерии отрицательное пишут в скобках.
-        let is_negative = is_minus(before) || before.ends_with('(') && after.starts_with(')');
-        // «US$» перед числом — это валюта, а «about» или «Room» — уже слова, и ячейка не число.
-        let is_plain = before.chars().filter(|sign| sign.is_alphabetic()).count() <= MOST_LETTERS;
-        let value = value * size_of(after);
-        (is_alone && is_plain).then_some(if is_negative { -value } else { value })
+        match self.look(cell) {
+            Reading::Number(value) => Some(value),
+            Reading::Nothing | Reading::TwoWays { .. } => None,
+        }
+    }
+
+    pub fn look(self, cell: &str) -> Reading {
+        let digits = longest_run(cell.trim()).map(|run| &cell.trim()[run]);
+        let is_clear = digits.is_none_or(|digits| {
+            let has_mark = digits.contains(|sign| DecimalMark::of(sign).is_some());
+            !has_mark || sure_mark(digits).is_some()
+        });
+        if self.mark.is_some() || is_clear {
+            return number_in(cell, self.mark).map_or(Reading::Nothing, Reading::Number);
+        }
+        let ways = [DecimalMark::Dot, DecimalMark::Comma].map(|mark| number_in(cell, Some(mark)));
+        match ways {
+            [Some(with_dot), Some(with_comma)] => Reading::TwoWays {
+                with_dot,
+                with_comma,
+            },
+            [Some(only), None] | [None, Some(only)] => Reading::Number(only),
+            [None, None] => Reading::Nothing,
+        }
     }
 }
 
+fn number_in(cell: &str, mark: Option<DecimalMark>) -> Option<f64> {
+    let cell = cell.trim();
+    // «#DIV/0!» — это не ноль.
+    if is_error(cell) {
+        return None;
+    }
+    let run = longest_run(cell)?;
+    let is_alone = runs(cell).count() == 1;
+    let (before, after) = (&cell[..run.start], &cell[run.end..]);
+    let value = value_of(&cell[run], mark)? * size_of(after);
+    // В бухгалтерии отрицательное пишут в скобках.
+    let is_negative = is_minus(before) || before.ends_with('(') && after.starts_with(')');
+    // «US$» перед числом — это валюта, а «about» или «Room» — уже слова, и ячейка не число.
+    let is_plain = before.chars().filter(|sign| sign.is_alphabetic()).count() <= MOST_LETTERS;
+    let is_real = value.abs() <= MOST_VALUE;
+    (is_alone && is_plain && is_real).then_some(if is_negative { -value } else { value })
+}
+
+/// Дальше считать нечего: это склеившиеся цифры, а не величина, и сумма таких чисел перестала бы быть числом.
+const MOST_VALUE: f64 = 1e18;
 /// Больше букв перед числом у валюты не бывает: «USD».
 const MOST_LETTERS: usize = 3;
 
@@ -189,7 +239,10 @@ fn sure_mark(run: &str) -> Option<DecimalMark> {
     }
     let has_other_groups = run[..last].contains(|sign: char| Grouping::of(sign).is_some());
     let is_triple = run.len() - last - 1 == 3;
-    (has_other_groups || !is_triple || run.starts_with('0')).then(|| DecimalMark::of(sign))?
+    // Перед тысячами стоит не больше трёх цифр: в «1234,567» запятая дробная.
+    let is_long = last > 3;
+    (has_other_groups || !is_triple || is_long || run.starts_with('0'))
+        .then(|| DecimalMark::of(sign))?
 }
 
 /// Одинокий знак перед тремя цифрами: «1,234» — это тысяча, а «1.234» — дробь.
@@ -197,8 +250,34 @@ fn usual_mark(run: &str) -> Option<DecimalMark> {
     run.contains('.').then_some(DecimalMark::Dot)
 }
 
+/// Разделены ли тройки как положено. «24.12.2026» и «192.168.1.1» — не числа, хотя состоят из цифр и точек.
+fn is_grouped_right(run: &str, mark: Option<DecimalMark>) -> bool {
+    let whole = match mark.and_then(|mark| run.split_once(mark.sign())) {
+        // После дробного знака других уже не бывает.
+        Some((_, fraction)) if !fraction.bytes().all(|sign| sign.is_ascii_digit()) => return false,
+        Some((whole, _)) => whole,
+        None => run,
+    };
+    let groups: Vec<usize> = whole
+        .split(|sign: char| Grouping::of(sign).is_some())
+        .map(str::len)
+        .collect();
+    match groups.as_slice() {
+        [_] => true,
+        // В Индии группы по две цифры, но последняя и там тройка: «12,34,567».
+        [first, middle @ .., last] => {
+            let is_group = |size: &usize| (2..=3).contains(size);
+            (1..=3).contains(first) && middle.iter().all(is_group) && *last == 3
+        }
+        [] => false,
+    }
+}
+
 fn value_of(run: &str, mark: Option<DecimalMark>) -> Option<f64> {
     let mark = mark.or_else(|| sure_mark(run)).or_else(|| usual_mark(run));
+    if !is_grouped_right(run, mark) {
+        return None;
+    }
     let plain: String = run
         .chars()
         .filter_map(|sign| match sign {
@@ -224,8 +303,14 @@ mod tests {
             ("1.234.567,89", 1_234_567.89),
             ("1.234.567", 1_234_567.0),
             ("1'234'567", 1_234_567.0),
-            ("1,234", 1_234.0),
-            ("1.234", 1.234),
+            ("1 234,56", 1_234.56),
+            ("1\u{a0}234,56", 1_234.56),
+            ("1\u{202f}234,56", 1_234.56),
+            ("1\u{2009}234,56", 1_234.56),
+            ("1 234.56", 1_234.56),
+            ("−1\u{a0}234,56 ₴", -1_234.56),
+            ("1234,567", 1_234.567),
+            ("12\u{a0}345\u{a0}678,9", 12_345_678.9),
             ("0,125", 0.125),
             ("12,5", 12.5),
             ("$12", 12.0),
@@ -242,6 +327,7 @@ mod tests {
             ("180 m", 180.0),
             ("300 K", 300.0),
             ("USD 40", 40.0),
+            ("12,34,567", 1_234_567.0),
         ] {
             assert_eq!(reader.read(cell), Some(value), "{cell}");
         }
@@ -253,9 +339,46 @@ mod tests {
             "5 12",
             "about 1.4M",
             "Room 5",
+            "24.12.2026",
+            "24.12.26",
+            "192.168.1.1",
+            "1,2,3",
+            "#DIV/0!",
+            "2024 123",
+            "99999999999999999999999",
         ] {
             assert_eq!(reader.read(cell), None, "{cell}");
         }
+    }
+
+    /// Двоякое число не угадывают: оно остаётся человеку вместе с обоими значениями.
+    #[test]
+    fn a_number_with_two_meanings_is_not_guessed() {
+        let reader = NumberReader::default();
+        for (cell, with_dot, with_comma) in [
+            ("1,234", 1_234.0, 1.234),
+            ("1.234", 1.234, 1_234.0),
+            ("$717,000", 717_000.0, 717.0),
+            ("-12.500", -12.5, -12_500.0),
+        ] {
+            let two = Reading::TwoWays {
+                with_dot,
+                with_comma,
+            };
+            assert_eq!(reader.look(cell), two, "{cell}");
+            assert_eq!(reader.read(cell), None, "{cell}");
+        }
+        // Выбор человека снимает вопрос.
+        let chosen = NumberReader::with_mark(DecimalMark::Comma);
+        assert_eq!(chosen.look("1,234"), Reading::Number(1.234));
+        // Соседи спорят: сами по себе ясные числа читаются, двоякое — нет.
+        let mixed = NumberReader::of(["1.5", "2,5", "1,234"].into_iter());
+        assert_eq!(mixed.read("1.5"), Some(1.5));
+        assert_eq!(mixed.read("2,5"), Some(2.5));
+        assert_eq!(mixed.read("1,234"), None);
+        // Дата с точками о дробях не говорит.
+        let dated = NumberReader::of(["24.12.2026", "1.234"].into_iter());
+        assert_eq!(dated.read("1.234"), None);
     }
 
     /// Соседние ячейки объясняют двусмысленную.

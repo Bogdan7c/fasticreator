@@ -32,6 +32,11 @@ pub fn words_width(clip: &Clip, frame: FrameSize) -> Option<f32> {
     Some(area.size.x)
 }
 
+/// Во сколько раз ужмутся слова `text` на месте титра `clip`. Единица — помещаются как есть.
+pub fn squeeze_of(text: &str, clip: &Clip, frame: FrameSize) -> f32 {
+    crate::engine::squeeze_of(text, clip, frame)
+}
+
 /// Рамка графики: вокруг её деталей, какими их показывает эта копия.
 pub fn graphic_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     crate::engine::untouched_area(document, clip, at)
