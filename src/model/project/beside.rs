@@ -1,5 +1,7 @@
 //! Кто за кем стоит: связь «рядом» и правки, которые собирают клипы в ряд или столбик.
-use super::{Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project};
+use super::{
+    Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project, leaning::Aspect,
+};
 use crate::model::{
     beside::{Beside, GAP_LIMIT, Side},
     clip_style::ClipStyle,
@@ -64,28 +66,74 @@ impl Clip {
     fn line_shift(&self, own: &ClipStyle, at: Time, sights: &ClipSights) -> MaskVector {
         let shift = || {
             let beside = self.beside.as_ref()?;
+            // Плашка, которая ловит чужой титр по кадру, стоит там, где он: в ряд её не поставить.
+            if self.hugs_strangers(at, sights) {
+                return None;
+            }
             let neighbour = sights.neighbour.as_ref()?.piece_at(at)?;
-            let their = neighbour.clip.area_in_line(at, &neighbour.sights)?;
+            let their = if self.rides_with(&neighbour.clip) {
+                neighbour.clip.area_in_line(at, &neighbour.sights)?
+            } else {
+                self.area_beneath(&neighbour.clip, at, &neighbour.sights, sights)?
+            };
             Some(beside.shift(&their, &self.area_with(own, at, sights)?))
         };
         // Соседа не видно или мерить нечего: клип стоит там, где его поставили.
         shift().unwrap_or(MaskVector::ZERO)
     }
 
+    /// Облегает ли клип титры, которые с ним не едут.
+    fn hugs_strangers(&self, at: Time, sights: &ClipSights) -> bool {
+        let titles = sights.wrapped.iter().filter_map(|title| title.piece_at(at));
+        titles.into_iter().any(|title| {
+            let moment = title.clip.nearest_moment(at);
+            title
+                .clip
+                .home_on(self.id(), moment, &title.sights)
+                .is_none()
+        })
+    }
+
+    /// Где сосед, который едет не так, как этот клип, стоял бы у этого клипа под ним: его видимое место без
+    /// того, что несёт сам клип.
+    fn area_beneath(
+        &self,
+        neighbour: &Self,
+        at: Time,
+        their: &ClipSights,
+        own: &ClipSights,
+    ) -> Option<LaidArea> {
+        let moment = neighbour.nearest_moment(at);
+        let area = ruler::drawn_area(neighbour, moment, their)?;
+        let style = neighbour.shown_style_at(moment, their);
+        let (carry, hitch) = (self.carry_at(at, own), self.hitch_at(at, own));
+        let beneath = |corner| {
+            let shown = style.on_frame(corner);
+            let shown = hitch.map_or(shown, |hitch| hitch.place_for_shown(shown));
+            carry
+                .as_ref()
+                .map_or(shown, |carry| carry.place_for_shown(shown))
+        };
+        LaidArea::around(area.corners().map(beneath))
+    }
+
+    /// Ближайший к `at` момент, когда клип на экране. Клип, которого сейчас нет, меряют в нём: ряд не прыгает
+    /// от того, что одна строка появляется позже другой.
+    fn nearest_moment(&self, at: Time) -> Time {
+        let last = Time::from_ticks(self.end().ticks() - 1);
+        at.clamp(self.start(), last.max(self.start()))
+    }
+
     /// Место клипа в кадре вместе с его местом в ряду, но без родителя и предмета: сосед и клип едут за
     /// ними одинаково.
     fn area_in_line(&self, at: Time, sights: &ClipSights) -> Option<LaidArea> {
-        // Клип, которого сейчас нет на экране, меряют в ближайшем его кадре: ряд не прыгает от того, что
-        // одна строка появляется позже другой.
-        let last = Time::from_ticks(self.end().ticks() - 1);
-        let at = at.clamp(self.start(), last.max(self.start()));
+        let at = self.nearest_moment(at);
         let style = self.lined_up(self.evaluated_style_at(at), at, sights);
         self.area_with(&style, at, sights)
     }
 
     fn area_with(&self, style: &ClipStyle, at: Time, sights: &ClipSights) -> Option<LaidArea> {
-        let last = Time::from_ticks(self.end().ticks() - 1);
-        let at = at.clamp(self.start(), last.max(self.start()));
+        let at = self.nearest_moment(at);
         let area = ruler::drawn_area(self, at, sights)?;
         LaidArea::around(area.corners().map(|corner| style.on_frame(corner)))
     }
@@ -125,30 +173,14 @@ impl Project {
         clips
             .filter(|other| other.has_drawn_size() && other.id() != clip)
             .filter(|other| other.start() < own.end() && own.start() < other.end())
-            .filter(|other| !self.stands_on(other.id(), clip))
+            .filter(|other| !self.waits_for_itself(clip, other.id()))
             .collect()
     }
 
-    /// Зависит ли место или размер клипа от `other`: через ряд или потому, что он его облегает.
-    fn stands_on(&self, clip: ClipId, other: ClipId) -> bool {
-        let mut waiting = vec![clip];
-        let mut seen = Vec::new();
-        while let Some(next) = waiting.pop() {
-            if next == other {
-                return true;
-            }
-            if seen.contains(&next) {
-                continue;
-            }
-            seen.push(next);
-            let Some(known) = self.clip(next) else {
-                continue;
-            };
-            waiting.extend(known.beside().into_iter().flat_map(|beside| &beside.pieces));
-            let shape = known.shape().into_iter();
-            waiting.extend(shape.flat_map(|shape| shape.wraps()).flatten());
-        }
-        false
+    /// Зависит ли сосед от самого клипа: встань тот рядом, вышел бы круг.
+    fn waits_for_itself(&self, clip: ClipId, neighbour: ClipId) -> bool {
+        let asked = self.asked_of_neighbour(clip, neighbour, None);
+        self.leans_on(&asked, (Aspect::Place, clip), None)
     }
 
     /// Связь, с которой клип останется там, где он сейчас: сторона та, с которой просвет шире, а просвет —
@@ -341,7 +373,7 @@ impl Project {
             let pieces = pieces
                 .map(|beside| beside.pieces.clone())
                 .unwrap_or_default();
-            if pieces.iter().any(|piece| self.stands_on(*piece, id)) {
+            if pieces.iter().any(|piece| self.waits_for_itself(id, *piece)) {
                 let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
                 if let Some(clip) = clips.find(|clip| clip.id == id) {
                     clip.beside = None;

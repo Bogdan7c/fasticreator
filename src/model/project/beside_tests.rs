@@ -221,3 +221,119 @@ fn a_line_closes_over_a_deleted_one() {
     assert!((card.area(2).center.y - before.center.y).abs() < 0.01);
     assert_eq!(card.project.clip(card.lines[2]).unwrap().beside(), None);
 }
+
+impl Card {
+    /// Плашка под названными строками; она их обнимает.
+    fn plate(&mut self, lines: &[usize]) -> ClipId {
+        let span = TimeRange::new(Time::ZERO, secs(4.0)).unwrap();
+        let track = self.project.add_track(TrackKind::Text, "Plate");
+        let plate = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), span);
+        let plate = self.project.add_clip(track, plate).unwrap();
+        let titles: Vec<_> = lines.iter().map(|line| self.lines[*line]).collect();
+        let frames = frames_when_wrapped(&self.project, plate, &titles, Time::ZERO).unwrap();
+        self.project
+            .wrap_titles(plate, &titles, frames, Time::ZERO)
+            .unwrap();
+        plate
+    }
+
+    fn shift(&mut self, clip: ClipId, by: (f32, f32)) {
+        let mut style = self.project.clip(clip).unwrap().style().clone();
+        style.pos_x += by.0;
+        style.pos_y += by.1;
+        self.project.set_clip_style(clip, style).unwrap();
+    }
+}
+
+/// Плашка несёт одно имя, а должность стоит за именем сама. Плашку сдвинули и увеличили — просвет прежний.
+#[test]
+fn a_line_follows_a_neighbour_that_someone_else_carries() {
+    let mut card = Card::column();
+    let gap = card.gap(0);
+    let plate = card.plate(&[0]);
+    assert!((card.gap(0) - gap).abs() < 0.01);
+    let before = card.area(1);
+    card.shift(plate, (40.0, -60.0));
+    assert!((card.gap(0) - gap).abs() < 0.01);
+    assert!((card.area(1).center.y - before.center.y + 60.0).abs() < 0.01);
+    // И наоборот: едет должность, а имя стоит.
+    let mut card = Card::column();
+    let plate = card.plate(&[1]);
+    card.shift(plate, (40.0, -60.0));
+    assert!((card.gap(0) - gap).abs() < 0.01);
+}
+
+/// Плашка со столбиком внутри едет вся, и просветы от этого не меняются.
+#[test]
+fn a_plate_carries_the_whole_column() {
+    let mut card = Card::column();
+    let (gap, before) = (card.gap(0), card.area(2));
+    let plate = card.plate(&[0, 1, 2]);
+    card.shift(plate, (100.0, -50.0));
+    assert!((card.gap(0) - gap).abs() < 0.01 && (card.gap(1) - gap).abs() < 0.01);
+    assert!((card.area(2).center.x - before.center.x - 100.0).abs() < 0.01);
+    assert!((card.area(2).center.y - before.center.y + 50.0).abs() < 0.01);
+}
+
+/// Две плашки со своими именами стоят в ряд: первое имя выросло, вторая плашка со своим именем отъехала.
+#[test]
+fn plates_stand_in_a_line_with_what_they_carry() {
+    let mut card = Card::new();
+    let (first, second) = (card.plate(&[0]), card.plate(&[2]));
+    assert_eq!(
+        card.project
+            .line_up(&[first, second], LineUp::Column, Time::ZERO),
+        Ok(EditOutcome::Changed)
+    );
+    let plates = |card: &Card| {
+        [first, second].map(|id| area_on_frame(&card.project, &[id], Time::ZERO).unwrap())
+    };
+    let gap = |card: &Card| {
+        let [upper, lower] = plates(card);
+        Side::Below.gap_between(&upper, &lower)
+    };
+    let (before, name) = (gap(&card), card.area(2));
+    card.write(0, "Anna\nPetrovskaya");
+    assert!((gap(&card) - before).abs() < 0.01);
+    assert!(card.area(2).center.y > name.center.y + 10.0);
+}
+
+/// Кругов не предлагают: плашка не встаёт за своим титром, а титр не едет на том, кто стоит за ним.
+#[test]
+fn nobody_leans_on_themselves_through_a_plate() {
+    let mut card = Card::column();
+    let plate = card.plate(&[0]);
+    let [name, role, _] = card.lines;
+    let offered = card.project.neighbours_for(plate);
+    assert!(offered.iter().all(|clip| clip.id() != name));
+    assert!(card.project.can_belong(role, name));
+    assert!(!card.project.can_belong(name, role));
+    // Столбик целиком такой плашке отдать можно.
+    assert!(card.project.can_adopt(&card.lines, plate));
+}
+
+/// Плашка обнимает титр, который едет за другим, и сама стоит в ряду. Место ей даёт титр, а не ряд.
+#[test]
+fn a_plate_that_catches_a_stranger_is_not_lined_up() {
+    let mut card = Card::new();
+    let carrier = card.plate(&[2]);
+    let [name, _, city] = card.lines;
+    // Титр уже принадлежит `carrier`, поэтому вторая плашка ловит его по кадру.
+    let catcher = card.plate(&[2]);
+    let beside = Beside {
+        pieces: vec![name],
+        side: Side::Below,
+        gap: 300.0,
+    };
+    let _ = card
+        .project
+        .set_clip_beside(catcher, Some(beside), Time::ZERO);
+    let inside = |card: &Card| {
+        let plate = area_on_frame(&card.project, &[catcher], Time::ZERO).unwrap();
+        plate.center.minus(card.area(2).center).length()
+    };
+    assert!(inside(&card) < 1.0);
+    card.shift(carrier, (0.0, 70.0));
+    assert!(inside(&card) < 1.0);
+    assert!(card.project.clip(city).unwrap().belonging().is_some());
+}

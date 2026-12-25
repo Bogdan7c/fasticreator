@@ -5,6 +5,7 @@
 use super::{
     Clip, ClipContent, ClipEdge, ClipOpError, ClipSights, ClipSpec, EditOutcome, NewTrackPlace,
     Project, Speed, TrackKind,
+    leaning::{Adoption, Aspect},
 };
 use crate::model::{
     belonging::{Belonging, Hitch, Stance},
@@ -140,11 +141,21 @@ impl Project {
 
     /// Можно ли отдать клип этому родителю.
     pub fn can_belong(&self, child: ClipId, parent: ClipId) -> bool {
+        self.can_adopt(&[child], parent)
+    }
+
+    /// То же для нескольких клипов сразу: ряд, который переезжает целиком, круга не даёт, а по одному дал бы.
+    pub(super) fn can_adopt(&self, children: &[ClipId], parent: ClipId) -> bool {
         let has_place = |id| self.clip(id).is_some_and(Clip::has_place);
-        child != parent
-            && has_place(child)
-            && has_place(parent)
-            && !self.members_of(child).contains(&parent)
+        let adoption = Some(Adoption { children, parent });
+        let asked = [(Aspect::Place, parent), (Aspect::Ride, parent)];
+        has_place(parent)
+            && children.iter().all(|child| {
+                *child != parent
+                    && has_place(*child)
+                    && !self.members_of(*child).contains(&parent)
+                    && !self.leans_on(&asked, (Aspect::Ride, *child), adoption)
+            })
     }
 
     /// Клипы, которым этот может принадлежать: они видны с ним в одно время. Снятому видео предлагают
@@ -183,6 +194,16 @@ impl Project {
         if parent.is_some_and(|parent| !self.can_belong(child, parent)) {
             return Err(ClipOpError::ParentRejected);
         }
+        self.give_parent(child, parent, seen_at)
+    }
+
+    /// То же без проверки на круги: их вызывающий исключил сам, глядя на все переезжающие клипы сразу.
+    pub(super) fn give_parent(
+        &mut self,
+        child: ClipId,
+        parent: Option<ClipId>,
+        seen_at: Time,
+    ) -> Result<EditOutcome, ClipOpError> {
         let sights = self.sights_of(child);
         let home = parent.and_then(|parent| Some((parent, self.stance_of(parent, seen_at)?)));
         let clip = self.editable_clip_mut(child)?;

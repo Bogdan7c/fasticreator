@@ -75,6 +75,7 @@ mod fine_trim;
 mod first_clip;
 mod keyframes;
 pub(in crate::model) mod leads;
+mod leaning;
 mod mattes;
 mod media_insert;
 mod motion;

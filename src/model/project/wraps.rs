@@ -1,7 +1,9 @@
 //! Плашка по размеру текста: какие титры фигура облегает и где они стоят в её точках.
 //!
 //! Модель знает титры, а буквы меряет движок: он набирает их тем же набором, каким рисует кадр.
-use super::{Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project};
+use super::{
+    Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project, leaning::Aspect,
+};
 use crate::model::{
     belonging::Stance,
     clip_style::ClipStyle,
@@ -134,6 +136,10 @@ impl Project {
             .filter(|clip| clip.start() < plate.end() && plate.start() < clip.end())
             // Плашка, которая едет за своим же титром, меряла бы саму себя.
             .filter(|clip| !self.members_of(clip.id()).contains(&plate.id()))
+            .filter(|clip| {
+                let asked = [(Aspect::Place, clip.id()), (Aspect::Size, clip.id())];
+                !self.leans_on(&asked, (Aspect::Size, plate.id()), None)
+            })
             .collect()
     }
 
@@ -216,12 +222,18 @@ impl Project {
                 clip.keep_pivot_centered(frames);
             }
         })?;
-        for title in titles {
-            let is_nobodys = self
-                .clip(*title)
-                .is_some_and(|clip| clip.belonging().is_none() && clip.follow().is_none());
-            if is_nobodys && self.can_belong(*title, plate) {
-                self.set_clip_parent(*title, Some(plate), seen_at)?;
+        let nobodys: Vec<ClipId> = titles
+            .iter()
+            .copied()
+            .filter(|title| {
+                self.clip(*title)
+                    .is_some_and(|clip| clip.belonging().is_none() && clip.follow().is_none())
+            })
+            .collect();
+        let goes_whole = self.can_adopt(&nobodys, plate);
+        for title in nobodys {
+            if goes_whole || self.can_belong(title, plate) {
+                self.give_parent(title, Some(plate), seen_at)?;
             }
         }
         Ok(EditOutcome::Changed)

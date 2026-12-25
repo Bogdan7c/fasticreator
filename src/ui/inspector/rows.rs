@@ -351,16 +351,18 @@ pub(super) fn combo_row(
             row.disable();
         }
         let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
-        ComboBox::from_id_salt(label)
-            .selected_text(shown)
-            .width(width)
-            // Длинное имя не раздвигает панель.
-            .truncate()
-            .height(LIST_HEIGHT)
-            .show_ui(row, |list| {
-                list.spacing_mut().item_spacing.y = 2.0;
-                menu(list);
-            });
+        // Длинное имя обрывается у правого края поля и не заходит на место ромба ключа.
+        row.allocate_ui(Vec2::new(width, TALL_ROW_HEIGHT), |field| {
+            ComboBox::from_id_salt(label)
+                .selected_text(shown)
+                .width(width)
+                .truncate()
+                .height(LIST_HEIGHT)
+                .show_ui(field, |list| {
+                    list.spacing_mut().item_spacing.y = 2.0;
+                    menu(list);
+                });
+        });
     });
     Rect::from_min_size(line.response.rect.min, size)
 }
