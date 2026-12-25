@@ -13,6 +13,7 @@ use crate::model::{
     text::TextKind,
     time::Time,
 };
+use property::Id;
 use std::collections::BTreeMap;
 
 /// Насколько картинка может не дотянуться до края, чтобы всё ещё считаться картинкой на весь кадр. Доля
@@ -89,14 +90,28 @@ pub(super) fn bundles(project: &Project) -> Vec<Vec<ClipId>> {
         .collect()
 }
 
-/// Переезд связки `clips` из кадра `from` в кадр `target`. `format` — чьи поправки размера и посадки
-/// учитывать.
-pub(super) fn refit(
-    from: &Project,
-    clips: &[ClipId],
-    target: &Target<'_>,
-    format: Option<property::Id>,
-) -> Refit {
+/// Какие поправки формата учесть.
+#[derive(Clone, Copy)]
+pub(super) enum Care {
+    /// Никаких: клип встаёт, как обычно.
+    Usual,
+    /// Как человек велел стоять клипу.
+    Fit(Id),
+    /// И размер, который он поставил руками: место считается уже с ним.
+    FitAndSize(Id),
+}
+
+impl Care {
+    const fn format(self) -> Option<Id> {
+        match self {
+            Self::Usual => None,
+            Self::Fit(format) | Self::FitAndSize(format) => Some(format),
+        }
+    }
+}
+
+/// Переезд связки `clips` из кадра `from` в кадр `target`.
+pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care: Care) -> Refit {
     let members: Vec<&Clip> = clips.iter().filter_map(|id| from.clip(*id)).collect();
     let Some(first) = members.first() else {
         return Refit::NONE;
@@ -110,18 +125,19 @@ pub(super) fn refit(
     if let Some(refit) = carried(&members, usual) {
         return refit;
     }
-    let own_places = members.iter().filter_map(|clip| clip.frames().own(format?));
+    let own_places = members
+        .iter()
+        .filter_map(|clip| clip.frames().own(care.format()?));
     let fit = own_places
         .clone()
         .map(|own| own.fit)
         .find(|fit| *fit != Fit::Auto)
         .unwrap_or_default();
-    // Размер, который поставили руками: место считается уже с ним.
     let resized = match members.as_slice() {
-        [single] => own_places
+        [_] if matches!(care, Care::FitAndSize(_)) => own_places
             .into_iter()
             .find(|own| own.has(PlacePart::Size))
-            .map(|own| own.place().style.scale / single.style().scale)
+            .map(|own| own.place().style.scale / first.style().scale)
             .filter(|growth| growth.is_finite() && *growth > 0.0),
         _ => None,
     };

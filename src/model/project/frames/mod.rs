@@ -4,6 +4,7 @@
 //! ([`fit`]), а поправленное руками лежит на самом клипе. Какой формат сейчас показан — это взгляд на
 //! документ, как и открытый монтаж ([`view`]).
 mod fit;
+mod reframe;
 mod view;
 
 use super::{Clip, ClipOpError, EditOutcome, Project, SequenceId, Track};

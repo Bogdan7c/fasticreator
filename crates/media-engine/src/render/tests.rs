@@ -647,3 +647,49 @@ fn footage_keeps_its_measure_in_another_frame() {
     let nested = shoot(clip(1, VisualContent::Media(inner), filling));
     assert!(likeness(&plain, &nested) > 0.99);
 }
+
+/// Файл других пропорций картинку не сплющивает: по краям полосы или обрезанное лишнее.
+#[test]
+fn a_file_of_another_shape_is_never_squashed() {
+    use crate::reshape::SpareSpace;
+    let square = PixelSize {
+        width: CANVAS.width,
+        height: CANVAS.width,
+    };
+    let shoot = |spare| {
+        // Слой за краем кадра в полосы не заглядывает.
+        let aside = VisualStyle {
+            offset_y: f64::from(CANVAS.height),
+            ..VisualStyle::default()
+        };
+        let clips = vec![
+            vec![quadrant_clip(1, VisualStyle::default())],
+            vec![quadrant_clip(2, aside)],
+        ];
+        let timeline = timeline(clips).in_shape_of(square, spare);
+        let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+        let frame = renderer.render(&timeline, seconds(0.5), square).unwrap();
+        assert_eq!(frame.issues, vec![]);
+        read_pixels(&frame)
+    };
+    let bars = shoot(SpareSpace::Bars);
+    // Кадр 640×360 стоит посередине квадрата: сверху и снизу по 140 точек.
+    for (y, color) in [(0.1, [0, 0, 0]), (0.25, RED), (0.7, BLUE), (0.9, [0, 0, 0])] {
+        assert_color(bars.at(0.25, y), color);
+    }
+    let cut = shoot(SpareSpace::Crop);
+    for (x, y, color) in [(0.05, 0.05, RED), (0.95, 0.05, GREEN), (0.05, 0.95, BLUE)] {
+        assert_color(cut.at(x, y), color);
+    }
+    let same = timeline(vec![]).in_shape_of(
+        PixelSize {
+            width: 1280,
+            height: 720,
+        },
+        SpareSpace::Bars,
+    );
+    assert!(
+        same.visual_tracks.is_empty(),
+        "те же пропорции монтаж не меняют"
+    );
+}

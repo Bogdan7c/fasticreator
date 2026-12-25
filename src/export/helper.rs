@@ -22,6 +22,7 @@ use media_engine::{
     copies::{CopyLook, CopyNeed, CopyPart, CopyShelf},
     error::EngineError,
     export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
+    reshape::SpareSpace,
     smooth::{SmoothNeed, SmoothShelf},
     steady::steady_known,
     time::{FrameRate, MediaRange, MediaTime},
@@ -205,6 +206,13 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         })?;
     }
     let cleaned = prepared;
+    // Последним: всё, что готовилось выше, меряло сам монтаж.
+    let spare = if task.crops {
+        SpareSpace::Crop
+    } else {
+        SpareSpace::Bars
+    };
+    let timeline = timeline.in_shape_of(settings.size, spare);
     export(&gpu, &timeline, &settings, cancel, &mut |done| {
         report(cleaned + (1.0 - cleaned) * done);
     })?;

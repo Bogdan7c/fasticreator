@@ -7,7 +7,7 @@ use super::request::ExportFormat;
 use crate::engine::{cutouts::CutoutRecipe, smooth_frames::SmoothRecipe};
 use crate::model::project::Project;
 use crate::project_file;
-use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle};
+use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle, reshape::SpareSpace};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -23,6 +23,8 @@ pub(super) struct ExportTask {
     pub(super) end_ticks: i64,
     pub(super) width: u32,
     pub(super) height: u32,
+    /// Обрезать лишнее, а не добавлять полосы, если пропорции файла другие.
+    pub(super) crops: bool,
     pub(super) frame_rate_numerator: u32,
     pub(super) frame_rate_denominator: u32,
     pub(super) format: ExportFormat,
@@ -55,6 +57,7 @@ impl ExportTask {
             end_ticks: request.range.end().ticks(),
             width: request.frame_size.width(),
             height: request.frame_size.height(),
+            crops: request.spare == SpareSpace::Crop,
             frame_rate_numerator: rate_part(rate.numerator())?,
             frame_rate_denominator: rate_part(rate.denominator())?,
             format: request.format,

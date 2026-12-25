@@ -142,6 +142,17 @@ impl ExportQueue {
         &self.jobs
     }
 
+    /// Можно ли начинать такой экспорт прямо сейчас.
+    pub(crate) fn check(
+        &self,
+        request: &ExportRequest,
+        project: &Project,
+    ) -> Result<(), ExportValidationError> {
+        request.validate(project)?;
+        request.check_destination(project)?;
+        self.check_free(request)
+    }
+
     /// Ставит экспорт в очередь. Запустит его ближайший [`Self::poll`].
     pub(crate) fn submit(
         &mut self,
@@ -150,9 +161,7 @@ impl ExportQueue {
         prepared: FilmStyle,
         shelves: &Shelves,
     ) -> Result<ExportJobId, ExportValidationError> {
-        request.validate(project)?;
-        request.check_destination(project)?;
-        self.check_free(&request)?;
+        self.check(&request, project)?;
         let id = ExportJobId(self.next_id);
         self.next_id += 1;
         self.jobs.push(ExportJob {

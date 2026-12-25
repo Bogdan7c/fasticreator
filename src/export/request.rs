@@ -2,6 +2,8 @@
 use crate::model::project::Project;
 use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::time::TimeRange;
+use media_engine::reshape::SpareSpace;
+use property::Id;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -139,6 +141,10 @@ pub(crate) struct ExportRequest {
     pub(crate) format: ExportFormat,
     pub(crate) quality: ExportQuality,
     pub(crate) audio: ExportAudio,
+    /// Чем занять место, если у файла другие пропорции, чем у кадра.
+    pub(crate) spare: SpareSpace,
+    /// Какой формат кадра выводится. `None` — основной.
+    pub(crate) frame: Option<Id>,
 }
 
 /// Почему экспорт нельзя начинать.
@@ -224,6 +230,8 @@ pub(super) mod tests {
 
     pub(in crate::export) fn request(project: &Project, output: &str) -> ExportRequest {
         ExportRequest {
+            spare: SpareSpace::default(),
+            frame: None,
             output: PathBuf::from(output),
             range: TimeRange::new(Time::ZERO, project.content_duration()).unwrap(),
             frame_size: FrameSize::new(1920, 1080).unwrap(),

@@ -5,7 +5,7 @@
 use super::{
     super::{Clip, Project, SequenceId},
     FrameFormat, SafeZone,
-    fit::{Target, bundles, refit, whole},
+    fit::{Care, Target, bundles, refit, whole},
 };
 use crate::model::{
     belonging::Belonging,
@@ -150,9 +150,17 @@ impl Project {
             free: format.free_area(),
         };
         let mut refits: HashMap<ClipId, Refit> = HashMap::new();
+        // Место клипа, которому размер поставили руками.
+        let mut resized: HashMap<ClipId, Refit> = HashMap::new();
         for bundle in bundles(self) {
-            let refit = refit(self, &bundle, &target, Some(format.id));
-            refits.extend(bundle.into_iter().map(|clip| (clip, refit)));
+            let usual = refit(self, &bundle, &target, Care::Fit(format.id));
+            if let [single] = bundle.as_slice()
+                && raw.has_own_size(*single, format.id)
+            {
+                let care = Care::FitAndSize(format.id);
+                resized.insert(*single, refit(self, &bundle, &target, care));
+            }
+            refits.extend(bundle.into_iter().map(|clip| (clip, usual)));
         }
 
         let mut shown = raw;
@@ -164,7 +172,10 @@ impl Project {
             let base = self
                 .clip(clip.id)
                 .map_or_else(|| clip.placement(), Clip::placement);
-            let auto = refit.place(&base);
+            let mut auto = refit.place(&base);
+            if let Some(resized) = resized.get(&clip.id) {
+                auto.take(PlacePart::Position, &resized.place(&base));
+            }
             let mut place = auto.clone();
             if let Some(own) = clip.frames.own(format.id) {
                 for part in own.parts() {
@@ -189,6 +200,11 @@ impl Project {
         }
         shown.tie_together();
         shown
+    }
+
+    fn has_own_size(&self, clip: ClipId, format: Id) -> bool {
+        let own = self.clip(clip).and_then(|clip| clip.frames.own(format));
+        own.is_some_and(|own| own.has(PlacePart::Size))
     }
 
     /// Документ в показанном сейчас формате. `None` — показан основной кадр.
@@ -270,7 +286,7 @@ impl Project {
             let back = match known {
                 Some(refit) => refit.back(),
                 None if news.iter().all(|id| seen.is_untouched(*id)) => Refit::NONE,
-                None => refit(&seen, &bundle, &target, None),
+                None => refit(&seen, &bundle, &target, Care::Usual),
             };
             backs.extend(bundle.iter().map(|clip| (*clip, back)));
             fresh.extend(news);

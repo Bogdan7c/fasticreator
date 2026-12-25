@@ -36,6 +36,14 @@ impl PlacePart {
         Self::Room,
     ];
 
+    /// Часть, к которой относится ручка. `None` — ручка не о месте: она у всех форматов общая.
+    pub fn of(parameter: StyleParameter) -> Option<Self> {
+        let parts = Self::ALL.into_iter();
+        parts
+            .into_iter()
+            .find(|part| part.parameters().contains(&parameter))
+    }
+
     /// Числовые ручки этой части.
     const fn parameters(self) -> &'static [StyleParameter] {
         match self {
@@ -212,6 +220,7 @@ impl FramePlaces {
         self.own.iter().map(|(format, own)| (*format, own))
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.own.is_empty()
     }

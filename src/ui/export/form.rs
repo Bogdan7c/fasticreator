@@ -11,6 +11,8 @@ use crate::config::AppConfig;
 use crate::export::{ExportFormat, ExportQuality};
 use crate::model::project::Project;
 use crate::model::settings::FrameRate;
+use crate::widgets::{button::toggle_button, control::Selection};
+use media_engine::reshape::SpareSpace;
 
 /// Все подписи одной ширины: поля стоят ровным столбцом.
 const CAPTION_WIDTH: f32 = 76.0;
@@ -48,18 +50,65 @@ pub(super) fn show(
         let whole = format_seconds(project.content_duration());
         row.colored_label(secondary, format!("of {whole} seconds"));
     });
+    if draft.frames.len() > 1 {
+        row(ui, "Formats", config, |row| frames(row, draft, config));
+    }
     row(ui, "Frame", config, |row| {
-        text_field(row, &mut draft.width, SIDE_WIDTH);
-        row.colored_label(secondary, "×");
-        text_field(row, &mut draft.height, SIDE_WIDTH);
-        row.colored_label(secondary, "px");
+        if draft.chosen().len() > 1 {
+            text_field(row, &mut draft.scale, SIDE_WIDTH);
+            row.colored_label(secondary, "% of each frame");
+        } else {
+            text_field(row, &mut draft.width, SIDE_WIDTH);
+            row.colored_label(secondary, "×");
+            text_field(row, &mut draft.height, SIDE_WIDTH);
+            row.colored_label(secondary, "px");
+        }
         row.add_space(GROUP_GAP);
         frame_rate(row, "export_frame_rate", &mut draft.frame_rate);
         row.colored_label(secondary, "fps");
     });
+    if draft.changes_shape() {
+        row(ui, "", config, |row| spare_space(row, draft, config));
+    }
     row(ui, "Format", config, |row| {
         format_and_quality(row, draft, config)
     });
+}
+
+/// Каждый выбранный кадр становится отдельным файлом.
+fn frames(ui: &mut Ui, draft: &mut ExportDraft, config: &AppConfig) {
+    let mut toggled = None;
+    egui::ScrollArea::horizontal().show(ui, |line| {
+        for (index, frame) in draft.frames.iter().enumerate() {
+            let is_on = Selection::of(frame.is_chosen);
+            let chip = toggle_button(line, &frame.name, is_on, config);
+            if chip
+                .on_hover_text("Each chosen format is its own file")
+                .clicked()
+            {
+                toggled = Some(index);
+            }
+        }
+    });
+    if let Some(index) = toggled {
+        draft.toggle(index);
+    }
+}
+
+/// У файла другие пропорции: картинку не сплющивают, а спрашивают, чем занять место.
+fn spare_space(ui: &mut Ui, draft: &mut ExportDraft, config: &AppConfig) {
+    let choices = [
+        (SpareSpace::Bars, "Black bars"),
+        (SpareSpace::Crop, "Crop to fill"),
+    ];
+    for (spare, label) in choices {
+        let is_on = Selection::of(draft.spare == spare);
+        if toggle_button(ui, label, is_on, config).clicked() {
+            draft.spare = spare;
+        }
+    }
+    let note = "The file has another shape than the frame.";
+    ui.colored_label(config.theme.text_secondary, note);
 }
 
 /// Ряд формы: подпись и поля на одной средней линии.

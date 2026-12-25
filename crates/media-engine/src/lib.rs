@@ -24,6 +24,7 @@ pub mod playback;
 pub mod proxies;
 pub mod recording;
 pub mod render;
+pub mod reshape;
 pub mod scopes;
 pub mod smooth;
 pub mod stacks;

@@ -12,7 +12,7 @@ use crate::model::mask::MaskVector;
 use crate::model::project::{Clip, LaidArea};
 use crate::model::shape::LineEnd;
 use crate::model::time::Time;
-use crate::workspace::FrameSnapSettings;
+use crate::workspace::{FrameFormatSettings, FrameSnapSettings};
 
 // Режим инструмента preview: обычное transform-редактирование или отдельная crop-сессия.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -84,6 +84,8 @@ pub struct CanvasState {
     pub new_point_bend: Bend,
     /// К чему липнет то, что ведут рукой: выбор человека из настроек.
     pub snap: FrameSnapSettings,
+    /// Готовые форматы кадра и зоны площадок: выбор человека из настроек.
+    pub formats: FrameFormatSettings,
     /// Выделяет ли щелчок по картинке клип под курсором: выбор человека из настроек.
     pub picks_clips: bool,
     /// Какую ручку фигуры держат.

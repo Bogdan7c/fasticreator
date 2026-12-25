@@ -919,9 +919,12 @@ impl EditorApp {
         );
     }
 
-    fn start_export(&mut self, request: ExportRequest) {
-        if request.output.exists() && !self.export_ui.may_replace(&request.output) {
-            self.export_ui.ask_to_replace(request.output);
+    /// Каждый запрос — свой файл. Начинаются либо все, либо ни один.
+    fn start_export(&mut self, requests: Vec<ExportRequest>) {
+        let known = requests.iter().map(|request| &request.output);
+        let taken: Vec<_> = known.filter(|file| file.exists()).cloned().collect();
+        if taken.iter().any(|file| !self.export_ui.may_replace(file)) {
+            self.export_ui.ask_to_replace(taken);
             return;
         }
         // Отмена при открытом окне экспорта могла увести внутрь составного клипа.
@@ -935,16 +938,24 @@ impl EditorApp {
         };
         let render_cache = self.workspace.settings().render_cache;
         let prepared = render_cache.style(self.cache_desk.trials());
-        let shelves = self.playback.shelves();
-        match self.exports.submit(request, &project, prepared, shelves) {
-            Ok(_) => {
-                self.export_ui.accept();
-                self.state.notify("Export started.");
-                // Сразу, не дожидаясь следующего кадра: без событий окна его может и не быть.
-                self.pump_exports();
+        for request in &requests {
+            if let Err(error) = self.exports.check(request, &project) {
+                return self.export_ui.refuse(error);
             }
-            Err(error) => self.export_ui.refuse(error),
         }
+        let shelves = self.playback.shelves();
+        for request in requests {
+            // Формат могли удалить, пока окно открыто: тогда выводится основной кадр.
+            let framed = request.frame.and_then(|frame| project.in_format(frame));
+            let project = framed.as_ref().unwrap_or(&project);
+            if let Err(error) = self.exports.submit(request, project, prepared, shelves) {
+                return self.export_ui.refuse(error);
+            }
+        }
+        self.export_ui.accept();
+        self.state.notify("Export started.");
+        // Сразу, не дожидаясь следующего кадра: без событий окна его может и не быть.
+        self.pump_exports();
     }
 
     /// Двигает очередь экспорта и рассказывает, чем закончились задачи.
@@ -1870,6 +1881,7 @@ impl EditorApp {
             // Найденный предмет сразу виден на кадре вместе с путём.
             DocumentChange::ObjectTracked { object } => self.state.track_tool.open(*object),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
+            DocumentChange::FormatAdded { format } => self.wear_format(Some(*format)),
             DocumentChange::LookAdded { look } => self.wear_look(Some(*look)),
             DocumentChange::FrameFrozen { clip } => self.state.select_clip(*clip),
             DocumentChange::ClipsGrouped { group } => self.state.select_clip(*group),
@@ -1996,6 +2008,8 @@ mod beside_tests;
 mod compound_tests;
 #[cfg(test)]
 mod drawing_tests;
+#[cfg(test)]
+mod format_tests;
 #[cfg(test)]
 mod graphic_ends_tests;
 #[cfg(test)]

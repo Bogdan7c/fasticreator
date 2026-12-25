@@ -13,9 +13,9 @@ mod titles;
 // Совместимость документов после переименования приложения.
 mod branding;
 mod compounds;
+mod formats;
 mod knobs;
 mod leads;
-mod formats;
 mod looks;
 mod luts;
 mod mix;

@@ -1,7 +1,7 @@
 //! Переходы между монтажами проекта: войти в составной клип, вернуться, пойти за отменой.
 
 use super::EditorApp;
-use crate::editor::{CompoundEdit, EditorCommand, EnterError};
+use crate::editor::{CompoundEdit, DocumentRevision, EditorCommand, EnterError};
 use crate::engine;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::media::MediaKind;
@@ -123,11 +123,22 @@ impl EditorApp {
 
     /// Открывает другой вид открытой графики. Выделение и курсор остаются на месте.
     pub(super) fn wear_look(&mut self, look: Option<Id>) {
-        if self.controller.wear_look(look).is_err() {
+        let worn = self.controller.wear_look(look);
+        self.see_differently(worn);
+    }
+
+    /// Показывает монтаж в другом формате кадра. Выделение и курсор остаются на месте.
+    pub(super) fn wear_format(&mut self, format: Option<Id>) {
+        let worn = self.controller.wear_format(format);
+        self.see_differently(worn);
+    }
+
+    fn see_differently(&mut self, worn: Result<DocumentRevision, EnterError>) {
+        if worn.is_err() {
             self.state.notify("Finish the current change first.");
             return;
         }
-        // Клип мог быть в прежнем виде другим: инструменты открывали его.
+        // Клип мог быть прежде другим: инструменты открывали его.
         self.state.mask_tool.close();
         self.state.pin_tool.close();
         self.state.color_hand.put_away();

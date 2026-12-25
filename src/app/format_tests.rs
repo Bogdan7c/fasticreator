@@ -1,0 +1,162 @@
+//! Форматы кадра руками: кнопка нового, ряд над плеером, зона площадки, посадка клипа и экспорт.
+use super::editing_tests::{Window, seconds};
+use crate::{
+    editor::EditorCommand,
+    model::{
+        clip_style::ClipStyle,
+        ids::ClipId,
+        project::{ClipSpec, FrameEdit, TrackKind},
+        settings::FrameAspectPreset,
+        time::{Time, TimeRange},
+    },
+    test_support::TempDir,
+};
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+fn shows(window: &Window, label: &str) -> bool {
+    window.harness.query_all_by_label(label).next().is_some()
+}
+
+/// Кнопка ряда: такая же подпись стоит и у пропорций кадра под плеером.
+fn choose(window: &mut Window, label: &str) {
+    {
+        let nodes = window.harness.get_all_by_label(label);
+        // Подпись строки стоит раньше самого переключателя.
+        let is_words = |node: &egui_kittest::Node<'_>| {
+            node.accesskit_node().role() == egui::accesskit::Role::Label
+        };
+        let mut controls = nodes.filter(|node| !is_words(node));
+        controls.next().unwrap().click();
+    }
+    window.settle();
+}
+
+fn window_with_title() -> (Window, ClipId) {
+    let mut window = Window::new();
+    // Высокое окно: все ручки видны без прокрутки.
+    window.harness.set_size(egui::vec2(1360.0, 1900.0));
+    let span = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let style = ClipStyle {
+        pos_y: 400.0,
+        ..ClipStyle::default()
+    };
+    let spec = ClipSpec::text("Name", "Anna", span).with_style(style);
+    window
+        .app()
+        .apply_command(EditorCommand::ConnectClip { spec });
+    window.settle();
+    let title = window.clips(TrackKind::Text)[0].id();
+    (window, title)
+}
+
+#[test]
+fn a_new_format_is_shown_and_keeps_its_own_place() {
+    let (mut window, title) = window_with_title();
+    window.click("New format");
+    window.click("9:16  ·  1080×1920");
+    assert!(shows(&window, "16:9"));
+    let size = |window: &mut Window| window.app().document().settings().frame_size().label();
+    assert_eq!(size(&mut window), "1080×1920");
+
+    window.app().state.select_clip(title);
+    window.settle();
+    assert!(shows(&window, "Show in 9:16") && !shows(&window, "Different in “9:16”"));
+    choose(&mut window, "Show in 9:16");
+    assert!(shows(&window, "Different in “9:16”"));
+    choose(&mut window, "16:9");
+    assert!(window.app().document().clip(title).unwrap().enabled());
+    assert!(!shows(&window, "Show in 9:16"));
+    choose(&mut window, "9:16");
+    window.click("Reset");
+    assert!(!shows(&window, "Different in “9:16”"));
+    assert!(window.app().document().clip(title).unwrap().enabled());
+}
+
+/// Прозрачность у форматов общая, поэтому и сбрасывают её к обычной, а место — к посчитанному.
+#[test]
+fn reset_in_a_format_returns_the_place_the_editor_chose() {
+    let (mut window, title) = window_with_title();
+    window.click("New format");
+    window.click("9:16  ·  1080×1920");
+    let auto = window.app().document().clip(title).unwrap().style().clone();
+    let mut style = auto.clone();
+    style.pos_y = -200.0;
+    style.scale = 150.0;
+    style.opacity = 30.0;
+    let clip = title;
+    window
+        .app()
+        .apply_command(EditorCommand::SetClipStyle { clip, style });
+    window.app().state.select_clip(title);
+    window.settle();
+    window.click("Reset Scale");
+    window.click("Reset Position");
+    window.click("Reset Opacity");
+    let now = window.app().document().clip(title).unwrap().style().clone();
+    assert_eq!(now, auto);
+    assert!(!shows(&window, "Different in “9:16”"));
+}
+
+#[test]
+fn a_safe_zone_is_chosen_in_the_player() {
+    let (mut window, title) = window_with_title();
+    window.click("New format");
+    window.click("9:16  ·  1080×1920");
+    let place = |window: &mut Window| window.app().document().clip(title).unwrap().style().pos_y;
+    let before = place(&mut window);
+    window.click("Safe zone");
+    window.click("Reels");
+    let zone = window.app().document().shown_zone().unwrap().name.clone();
+    assert_eq!(zone, "Reels");
+    assert!(place(&mut window) < before - 300.0);
+    // В основном кадре зона своя.
+    choose(&mut window, "16:9");
+    assert!(window.app().document().shown_zone().is_none());
+}
+
+/// Один клик выводит все форматы: у каждого свой файл, свой размер и свой монтаж.
+#[test]
+fn chosen_formats_are_exported_together() {
+    let (mut window, title) = window_with_title();
+    let add = FrameEdit::Add {
+        size: FrameAspectPreset::Portrait.frame_size(),
+        name: String::new(),
+    };
+    window.app().apply_command(EditorCommand::Frames(add));
+    window.settle();
+    let hide = EditorCommand::SetClipsEnabled {
+        clips: vec![title],
+        enabled: false,
+        links: crate::model::project::LinkPolicy::IgnoreLinks,
+    };
+    window.app().apply_command(hide);
+    let folder = TempDir::new("format-export");
+    window.app().open_export();
+    let file = folder.path().join("film.mp4");
+    window.app().export_ui.set_output(&file);
+    window.settle();
+    // Открыт вертикальный: он и выбран. Добавляется основной.
+    let chips = window.harness.get_all_by_label("16:9");
+    chips.last().unwrap().click();
+    window.settle();
+    window.click("Export video");
+    let jobs: Vec<_> = {
+        let jobs = window.app().exports.jobs().iter();
+        jobs.map(|job| {
+            let snapshot = job.snapshot();
+            let request = snapshot.request();
+            let title = snapshot.project().clip(title).unwrap().enabled();
+            let name = request.output.file_name().unwrap().to_string_lossy();
+            let frame = snapshot.project().settings().frame_size();
+            assert_eq!(frame, request.frame_size);
+            (name.into_owned(), frame.label(), title)
+        })
+        .collect()
+    };
+    let expected = [
+        ("film 16x9.mp4", "1920×1080", true),
+        ("film 9x16.mp4", "1080×1920", false),
+    ];
+    let expected = expected.map(|(name, size, title)| (name.to_owned(), size.to_owned(), title));
+    assert_eq!(jobs, expected);
+}

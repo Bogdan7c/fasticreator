@@ -328,6 +328,8 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
     let document = window.app().document().clone();
     let folder = TempDir::new("object-export");
     let request = ExportRequest {
+        spare: Default::default(),
+        frame: None,
         output: folder.path().join("film.mp4"),
         range: TimeRange::new(Time::ZERO, document.content_duration()).unwrap(),
         frame_size: document.settings().frame_size(),
@@ -336,7 +338,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
         quality: ExportQuality::Standard,
         audio: ExportAudio::Muted,
     };
-    window.app().start_export(request);
+    window.app().start_export(vec![request]);
     window.settle();
     assert!(window.app().fake_cutouts.state().wanted.is_empty());
     assert!(is_shown(&window, "Continues after the export"));

@@ -17,7 +17,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
-use super::FrameSnapSettings;
+use super::{FrameFormatSettings, FrameSnapSettings};
 use crate::config::LayoutConfig;
 use crate::model::ear::{EarParameter, PitchBorders};
 use crate::model::project::HandCare;
@@ -332,6 +332,9 @@ pub struct WorkspaceSettings {
     /// К чему липнет то, что ведут рукой по кадру.
     #[serde(default, skip_serializing_if = "FrameSnapSettings::is_usual")]
     pub frame_snap: FrameSnapSettings,
+    /// Готовые форматы кадра и зоны площадок.
+    #[serde(default, skip_serializing_if = "FrameFormatSettings::is_usual")]
+    pub frame_formats: FrameFormatSettings,
     /// Что показывает панель ключей и какой она высоты.
     #[serde(default, skip_serializing_if = "KeyPanelSettings::is_usual")]
     pub key_panel: KeyPanelSettings,
@@ -483,6 +486,7 @@ impl WorkspaceSettings {
             keep_music: default_keep_music(),
             round_paths: default_round_paths(),
             frame_snap: FrameSnapSettings::default(),
+            frame_formats: FrameFormatSettings::default(),
             motion_seconds: None,
             drawings: DrawingSettings::default(),
             key_panel: KeyPanelSettings::default(),

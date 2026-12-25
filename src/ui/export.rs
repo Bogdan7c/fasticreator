@@ -31,8 +31,8 @@ pub struct ExportUiState {
     draft: ExportDraft,
     /// Почему экспорт не начат.
     refusal: Option<String>,
-    /// Файл, который уже есть на диске. Второе нажатие разрешает его заменить.
-    replaces: Option<PathBuf>,
+    /// Файлы, которые уже есть на диске. Второе нажатие разрешает их заменить.
+    replaces: Vec<PathBuf>,
 }
 
 impl ExportUiState {
@@ -40,7 +40,7 @@ impl ExportUiState {
     pub fn open(&mut self, project: &Project, target: &Path, range: Option<TimeRange>) {
         self.open = true;
         self.refusal = None;
-        self.replaces = None;
+        self.replaces.clear();
         self.draft.fill(project, target, range);
     }
 
@@ -52,18 +52,28 @@ impl ExportUiState {
     pub fn set_output(&mut self, file: &Path) {
         self.draft.set_output(file);
         // Дописанное расширение даёт другой файл, и про него ещё никто не спрашивал.
-        self.replaces = (Path::new(&self.draft.output) == file).then(|| file.to_owned());
+        let is_same = Path::new(&self.draft.output) == file;
+        self.replaces = is_same.then(|| file.to_owned()).into_iter().collect();
         self.refusal = None;
     }
 
     pub fn may_replace(&self, file: &Path) -> bool {
-        self.replaces.as_deref() == Some(file)
+        self.replaces.iter().any(|known| known == file)
     }
 
     /// Файл уже есть: просит подтвердить замену вторым нажатием.
-    pub fn ask_to_replace(&mut self, file: PathBuf) {
-        self.refusal = Some("This file already exists. Export again to replace it.".to_owned());
-        self.replaces = Some(file);
+    pub fn ask_to_replace(&mut self, files: Vec<PathBuf>) {
+        let text = match files.as_slice() {
+            [_] => "This file already exists. Export again to replace it.".to_owned(),
+            several => {
+                let names = several.iter().filter_map(|file| file.file_name());
+                let names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
+                let names = names.join(", ");
+                format!("These files already exist: {names}. Export again to replace them.")
+            }
+        };
+        self.refusal = Some(text);
+        self.replaces = files;
     }
 
     pub fn refuse(&mut self, error: ExportValidationError) {
@@ -73,14 +83,15 @@ impl ExportUiState {
     /// Экспорт принят: разрешение на замену было одноразовым.
     pub fn accept(&mut self) {
         self.refusal = None;
-        self.replaces = None;
+        self.replaces.clear();
     }
 }
 
 /// Намерения окна экспорта и его списка задач.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExportUiAction {
-    Start(ExportRequest),
+    /// По одному файлу на каждый выбранный формат кадра.
+    Start(Vec<ExportRequest>),
     /// Открыть системное окно сохранения.
     ChooseFile {
         suggested: PathBuf,
@@ -143,8 +154,8 @@ fn buttons(
         }
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {
             if button(right, "Export video", ButtonLook::Accent, config).clicked() {
-                match state.draft.request(project) {
-                    Ok(request) => actions.push(ExportUiAction::Start(request)),
+                match state.draft.requests(project) {
+                    Ok(requests) => actions.push(ExportUiAction::Start(requests)),
                     Err(refusal) => state.refusal = Some(refusal),
                 }
             }

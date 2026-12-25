@@ -12,12 +12,14 @@ mod voice;
 // Подмодуль overlay: painter и pointer-жесты остаются вне preview transport и media pipeline.
 mod aim_canvas;
 mod canvas;
+mod chips_bar;
 /// Правка цвета рукой на кадре.
 mod color_canvas;
 mod color_mask_canvas;
 mod compare;
 mod course;
 mod draw_canvas;
+mod formats_bar;
 mod guides;
 mod hint;
 /// Ручки маски и рисование контура.
@@ -36,6 +38,7 @@ mod pick_canvas;
 mod pick_ring;
 mod pins_canvas;
 mod pivot_canvas;
+mod safe_zone;
 mod shape_canvas;
 mod step_back;
 mod surface_canvas;
@@ -46,7 +49,10 @@ mod track_canvas;
 mod track_fix_canvas;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
-use egui::{Align, Align2, FontId, Layout, Popup, Pos2, Rect, Sense, Ui, Vec2, load::SizedTexture};
+use egui::{
+    Align, Align2, FontId, Layout, Popup, PopupCloseBehavior, Pos2, Rect, Sense, Ui, Vec2,
+    load::SizedTexture,
+};
 
 // Импортируем конфиг темы окна.
 use crate::config::AppConfig;
@@ -113,6 +119,8 @@ pub enum PreviewAction {
     TogglePicturePicking,
     /// Показать отрезок так, как его отдаст экспорт, или вернуть обычный показ.
     CheckOriginals,
+    /// Показать монтаж в другом формате кадра. `None` — в основном.
+    WearFormat(Option<property::Id>),
     /// Открыть другой вид открытой графики: дальше правят его.
     WearLook(property::Id),
     /// Показать, убрать или настроить цветовые приборы.
@@ -192,7 +200,10 @@ pub fn show(
             row.label(fonts::strong("Player", 12.5, config.theme.text_primary));
         }
         let room = header.width() - looks_room_taken(is_cropping);
+        let has_zone_button = !document.formats().is_empty() || document.shown_zone().is_some();
         looks_bar::show(row, config, document, room, &mut actions);
+        let offered = &state.canvas.formats;
+        formats_bar::show(row, config, document, offered, room, &mut actions);
         // Прижимаем кнопку options к правому краю.
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             // Оставляем небольшой правый отступ.
@@ -260,6 +271,12 @@ pub fn show(
                     actions.push(PreviewAction::TogglePicturePicking);
                 }
                 menu_separator(menu, config);
+                if !has_zone_button {
+                    menu_header(menu, "Safe zone", config);
+                    let zones = state.canvas.formats.zones();
+                    safe_zone::menu(menu, document, &zones, config, &mut actions);
+                    menu_separator(menu, config);
+                }
                 menu_header(menu, "Small scope on the picture", config);
                 for choice in SmallScope::ALL {
                     let is_current = surface.scopes.on_picture == choice;
@@ -294,8 +311,22 @@ pub fn show(
             if original.clicked() {
                 actions.push(PreviewAction::CheckOriginals);
             }
+            let mut leftmost = original;
+            // Пока формат один, зона лежит в меню просмотра: новичку она не нужна.
+            if has_zone_button {
+                let is_shown = Selection::of(document.shown_zone().is_some());
+                let button = toggle_button(right, "Safe zone", is_shown, config)
+                    .on_hover_text("What the platform covers with its own buttons and text");
+                Popup::menu(&button)
+                    .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|menu| {
+                        let zones = state.canvas.formats.zones();
+                        safe_zone::menu(menu, document, &zones, config, &mut actions);
+                    });
+                leftmost = button;
+            }
             // Левее стоят кнопки правки на кадре.
-            controls_right = original.rect.left() - HEADER_GAP;
+            controls_right = leftmost.rect.left() - HEADER_GAP;
         });
     });
     // Соотношение сторон кадра берём из сохранённых настроек документа, а не из выделения.
@@ -328,6 +359,7 @@ pub fn show(
             UNTINTED,
         );
     }
+    safe_zone::show(ui, frame_rect, document, config);
     let compare_stage = compare::CompareStage {
         frame: frame_rect,
         visible: frame_area_rect,

@@ -28,6 +28,7 @@ pub mod store;
 // Как искать предметы.
 pub mod detail;
 mod drawings;
+pub mod frame_formats;
 pub mod frame_snap;
 pub mod noise;
 pub mod object_masks;
@@ -54,6 +55,7 @@ pub use settings::{KeyPanelSettings, PanelId, RecordingSettings, UiScale, Worksp
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use detail::DetailSettings;
 pub use drawings::DrawingSettings;
+pub use frame_formats::{FrameFormatSettings, KeepCare};
 pub use frame_snap::FrameSnapSettings;
 pub use noise::NoiseSettings;
 pub use object_masks::{CutoutOrder, ObjectMaskSettings};
@@ -529,6 +531,7 @@ impl Workspace {
             keep_music: self.settings.keep_music,
             round_paths: self.settings.round_paths,
             frame_snap: self.settings.frame_snap,
+            frame_formats: std::mem::take(&mut self.settings.frame_formats),
             motion_seconds: self.settings.motion_seconds,
             drawings: self.settings.drawings,
             key_panel: self.settings.key_panel,

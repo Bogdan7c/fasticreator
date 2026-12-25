@@ -8,6 +8,8 @@ use crate::model::project::Project;
 use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 use crate::widgets::number_field::parse_value;
+use media_engine::reshape::SpareSpace;
+use property::Id;
 use std::path::{Path, PathBuf};
 
 /// Поле времени в секундах. В тексте только тысячные, поэтому нетронутое поле отдаёт
@@ -37,8 +39,24 @@ impl SecondsField {
     }
 }
 
+/// Кадр, который можно вывести: основной или один из форматов.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct FrameChoice {
+    /// `None` — основной кадр.
+    id: Option<Id>,
+    pub(super) name: String,
+    size: FrameSize,
+    pub(super) is_chosen: bool,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct ExportDraft {
+    /// Кадры проекта. Пока он один, выбирать не из чего.
+    pub(super) frames: Vec<FrameChoice>,
+    /// Размер файлов в процентах кадра, когда их сразу несколько.
+    pub(super) scale: String,
+    /// Чем занять место, если у файла другие пропорции.
+    pub(super) spare: SpareSpace,
     pub(super) output: String,
     pub(super) start: SecondsField,
     pub(super) end: SecondsField,
@@ -53,6 +71,9 @@ pub(super) struct ExportDraft {
 impl Default for ExportDraft {
     fn default() -> Self {
         Self {
+            frames: Vec::new(),
+            scale: "100".to_owned(),
+            spare: SpareSpace::default(),
             output: String::new(),
             start: SecondsField::default(),
             end: SecondsField::default(),
@@ -73,9 +94,57 @@ impl ExportDraft {
         self.set_output(target);
         self.start = SecondsField::new(range.map_or(Time::ZERO, TimeRange::start));
         self.end = SecondsField::new(range.map_or(project.content_duration(), TimeRange::end));
-        self.width = settings.frame_size().width().to_string();
-        self.height = settings.frame_size().height().to_string();
         self.frame_rate = settings.frame_rate();
+        // Выводят то, что сейчас на экране; остальные форматы добавляют сами.
+        let shown = project.viewpoint().format;
+        let main = std::iter::once((None, None, settings.material_frame()));
+        let others = project.formats().iter();
+        let others = others.map(|format| (Some(format.id()), Some(format.name()), format.size()));
+        self.frames = main
+            .chain(others)
+            .map(|(id, name, size)| FrameChoice {
+                id,
+                name: name.map_or_else(|| size.aspect_label(), str::to_owned),
+                size,
+                is_chosen: id == shown,
+            })
+            .collect();
+        self.take_size();
+    }
+
+    /// Ставит в поля размер единственного выбранного кадра.
+    fn take_size(&mut self) {
+        if let [frame] = self.chosen().as_slice() {
+            let size = frame.size;
+            self.width = size.width().to_string();
+            self.height = size.height().to_string();
+        }
+    }
+
+    pub(super) fn chosen(&self) -> Vec<&FrameChoice> {
+        self.frames.iter().filter(|frame| frame.is_chosen).collect()
+    }
+
+    /// Добавляет кадр к выводу или убирает его. Последний выбранный остаётся: выводить что-то надо.
+    pub(super) fn toggle(&mut self, index: usize) {
+        let is_last = self.chosen().len() == 1;
+        if let Some(frame) = self.frames.get_mut(index)
+            && !(frame.is_chosen && is_last)
+        {
+            frame.is_chosen = !frame.is_chosen;
+            self.take_size();
+        }
+    }
+
+    /// Другие ли пропорции у файла, чем у единственного выбранного кадра.
+    pub(super) fn changes_shape(&self) -> bool {
+        let chosen = self.chosen();
+        let ([frame], Ok(size)) = (chosen.as_slice(), self.frame_size()) else {
+            return false;
+        };
+        let [wide, tall] = [size.width(), size.height()].map(f64::from);
+        let [width, height] = [frame.size.width(), frame.size.height()].map(f64::from);
+        (wide * height / width - tall).abs() > 1.0
     }
 
     pub(super) fn set_output(&mut self, target: &Path) {
@@ -89,15 +158,20 @@ impl ExportDraft {
         self.set_output(&PathBuf::from(self.output.trim()));
     }
 
-    pub(super) fn request(&self, project: &Project) -> Result<ExportRequest, String> {
+    /// По одному запросу на каждый выбранный кадр.
+    pub(super) fn requests(&self, project: &Project) -> Result<Vec<ExportRequest>, String> {
         if project.content_duration() == Time::ZERO {
             return Err("The timeline is empty: there is nothing to export.".to_owned());
         }
         let range = TimeRange::new(self.start.time("Range start")?, self.end.time("Range end")?)
             .map_err(|_| "The export range must start before it ends.".to_owned())?;
-        let request = ExportRequest {
-            output: self.format.name_file(Path::new(self.output.trim())),
+        let output = self.format.name_file(Path::new(self.output.trim()));
+        let chosen = self.chosen();
+        let whole = ExportRequest {
+            output: output.clone(),
             range,
+            frame: chosen.first().and_then(|frame| frame.id),
+            spare: self.spare,
             frame_size: self.frame_size()?,
             frame_rate: self.frame_rate,
             format: self.format,
@@ -108,8 +182,37 @@ impl ExportDraft {
                 ExportAudio::Muted
             },
         };
-        request.validate(project).map_err(refusal_text)?;
-        Ok(request)
+        let requests = match chosen.as_slice() {
+            [] | [_] => vec![whole],
+            several => several
+                .iter()
+                .map(|frame| {
+                    Ok(ExportRequest {
+                        output: named_after(&output, &frame.name),
+                        frame: frame.id,
+                        frame_size: self.scaled(frame.size)?,
+                        ..whole.clone()
+                    })
+                })
+                .collect::<Result<_, String>>()?,
+        };
+        for request in &requests {
+            request.validate(project).map_err(refusal_text)?;
+        }
+        Ok(requests)
+    }
+
+    /// Размер файла в процентах кадра. Стороны чётные: цвет хранится по одному на два пикселя.
+    pub(super) fn scaled(&self, size: FrameSize) -> Result<FrameSize, String> {
+        let percent = parse_value(&self.scale)
+            .filter(|percent| *percent > 0.0)
+            .ok_or("Size must be a number of percent.")?;
+        let side = |side: u32| {
+            let half = (f64::from(side) * percent / 200.0).round();
+            half.max(1.0) as u32 * 2
+        };
+        FrameSize::new(side(size.width()), side(size.height()))
+            .map_err(|_| "This size is too large.".to_owned())
     }
 
     fn frame_size(&self) -> Result<FrameSize, String> {
@@ -119,6 +222,25 @@ impl ExportDraft {
         )
         .map_err(|_| "Frame width and height must be greater than zero.".to_owned())
     }
+}
+
+/// Файл кадра `name` рядом с `output`: «film 9x16.mp4».
+fn named_after(output: &Path, name: &str) -> PathBuf {
+    let name: String = name
+        .chars()
+        .map(|letter| match letter {
+            ':' => 'x',
+            '/' | '\\' | '\0' => '-',
+            letter => letter,
+        })
+        .collect();
+    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
+    let mut file = format!("{stem} {name}");
+    if let Some(extension) = output.extension() {
+        file.push('.');
+        file.push_str(&extension.to_string_lossy());
+    }
+    output.with_file_name(file)
 }
 
 fn whole_number(label: &str, text: &str) -> Result<u32, String> {
@@ -166,7 +288,7 @@ mod tests {
     fn untouched_form_exports_the_whole_timeline_with_project_settings() {
         for fixture in [FixtureId::Demo, FixtureId::FractionalFrameRate] {
             let project = Fixture::load(fixture).into_project();
-            let request = draft(&project).request(&project).unwrap();
+            let request = draft(&project).requests(&project).unwrap().remove(0);
             assert_eq!(request.output, Path::new("/videos/My film.mp4"));
             assert_eq!(request.frame_rate, project.settings().frame_rate());
             assert_eq!(request.frame_size, project.settings().frame_size());
@@ -202,7 +324,7 @@ mod tests {
             .find(|format| format.label() == "MKV · AV1")
             .unwrap();
         draft.set_format(mkv);
-        let request = draft.request(&project).unwrap();
+        let request = draft.requests(&project).unwrap().remove(0);
         assert_eq!(request.range, range);
         assert_eq!(request.output, Path::new("/videos/film.mkv"));
     }
@@ -213,7 +335,7 @@ mod tests {
         let refuse = |change: &dyn Fn(&mut ExportDraft)| {
             let mut draft = draft(&project);
             change(&mut draft);
-            draft.request(&project).unwrap_err()
+            draft.requests(&project).unwrap_err()
         };
         assert!(refuse(&|draft| draft.end.text = "0".into()).contains("start before"));
         assert!(refuse(&|draft| draft.end.text = "99999".into()).contains("inside the timeline"));
@@ -221,7 +343,7 @@ mod tests {
         assert!(refuse(&|draft| draft.width = "1281".into()).contains("even"));
         assert!(refuse(&|draft| draft.output = " ".into()).contains("file name"));
         let empty = Fixture::load(FixtureId::EmptyProject).into_project();
-        let refusal = self::draft(&empty).request(&empty).unwrap_err();
+        let refusal = self::draft(&empty).requests(&empty).unwrap_err();
         assert!(refusal.contains("empty"));
     }
 }

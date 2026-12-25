@@ -9,6 +9,7 @@ use super::motion_blur;
 use super::pins;
 use super::place::{axis_rows, pivot_row, position_row};
 use super::tracks::{self, TrackPanel};
+use crate::model::frame_place::PlacePart;
 use crate::model::project::Clip;
 use crate::model::time::Time;
 use crate::state::effect_choice::EffectChoice;
@@ -50,10 +51,11 @@ use super::tabs::{self, InspectorTab};
 use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
-    InspectorOutcome, InspectorPage, animate, compound, creative, family, follow, graphic, info,
-    outside, own_look, shape, source_color, steadiness, titles, voice,
+    InspectorOutcome, InspectorPage, animate, compound, creative, family, follow, frame_fit,
+    graphic, info, outside, own_look, shape, source_color, steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
+use crate::workspace::KeepCare;
 
 pub(super) const SWITCH_INSET: f32 = 6.0;
 /// Строка с именем выделенного клипа.
@@ -77,6 +79,8 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) enhance: EnhanceView,
     /// Какие файлы графики не читаются и почему.
     pub(crate) drawing_problems: &'a HashMap<PathBuf, String>,
+    /// Как съёмка в другом формате едет за предметом.
+    pub(crate) keep: KeepCare,
     pub(crate) effects: &'a EffectLibrary,
     pub(crate) effect_notes: &'a HashMap<EffectSubject, Vec<EffectNote>>,
     pub(crate) effect_presets: &'a EffectPresets,
@@ -221,7 +225,8 @@ impl ShownTab<'_> {
         }
         // Кому клип принадлежит — это о его месте в кадре, поэтому стоит рядом с ним.
         family::show(ui, config, &part, document, availability, edits);
-        show_picture(ui, config, &part, self.panels.masks, availability, edits);
+        let (masks, keep) = (self.panels.masks, self.panels.keep);
+        show_picture(ui, config, &part, masks, keep, availability, edits);
         let problems = self.panels.drawing_problems;
         graphic::file(ui, config, &part, document, problems, availability, edits);
         let tracks = self.panels.tracks;
@@ -403,12 +408,13 @@ fn show_picture(
     config: &AppConfig,
     part: &InspectorSelection<'_>,
     masks: MaskPanel<'_>,
+    keep: KeepCare,
     availability: Availability,
     edits: &mut Edits,
 ) {
     let capabilities = part.capabilities();
     if !capabilities.layer {
-        show_transform(ui, config, part, masks.frame, availability, edits);
+        show_transform(ui, config, part, masks.frame, keep, availability, edits);
     }
     if capabilities.text {
         titles::show_room(ui, config, part, masks.frame, availability, edits);
@@ -458,6 +464,7 @@ fn show_transform(
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
     frame: FrameSize,
+    keep: KeepCare,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -471,18 +478,24 @@ fn show_transform(
         availability,
         edits,
     ) {
-        edits.commands.extend(selection.reset_style(
-            &[
-                StyleParameter::PositionX,
-                StyleParameter::PositionY,
-                StyleParameter::Scale,
-                StyleParameter::ScaleY,
-                StyleParameter::Rotation,
-            ],
-            reset_transform,
-        ));
+        // В другом формате обычное место — то, которое посчитал редактор.
+        let parts = [PlacePart::Position, PlacePart::Size, PlacePart::Rotation];
+        let reset = frame_fit::forget_place(selection, &parts).or_else(|| {
+            selection.reset_style(
+                &[
+                    StyleParameter::PositionX,
+                    StyleParameter::PositionY,
+                    StyleParameter::Scale,
+                    StyleParameter::ScaleY,
+                    StyleParameter::Rotation,
+                ],
+                reset_transform,
+            )
+        });
+        edits.commands.extend(reset);
     }
 
+    frame_fit::show(ui, config, selection, keep, availability, edits);
     let uniform = selection.style_value(|style| style.uniform_scale);
     let scale_label = if uniform.single() == Some(&true) {
         "Scale"
@@ -629,7 +642,7 @@ pub(super) fn show_clip_number(
     edits: &mut Edits,
 ) {
     // Сброс в виде возвращает к первому виду, а не к заводскому.
-    if let Some(base) = own_look::beneath(selection) {
+    if let Some(base) = own_look::beneath_knob(selection, parameter) {
         spec.home = Home::At(parameter.read(base.style()));
     }
     let shown = selection.style_value(|style| parameter.read(style));
@@ -783,14 +796,13 @@ fn show_global_reset(
     let reset = Button::new("Reset all clip properties");
     if ui.add_enabled(availability.is_enabled(), reset).clicked() {
         // Группа применяется целиком: вид, скорость и нарастания не расходятся.
+        // Место в другом формате своё, и общий сброс его не касается: его возвращает «Reset» у имени клипа.
+        let is_placed_by_format = selection.document().worn_format().is_some();
+        let mut shared = StyleParameter::ALL.to_vec();
+        shared.retain(|knob| !is_placed_by_format || PlacePart::of(*knob).is_none());
         let parts: Vec<EditorCommand> = [
-            selection.reset_style(&StyleParameter::ALL, |clip, current| {
-                let home = clip.home_place();
-                *current = ClipStyle {
-                    pos_x: home.x,
-                    pos_y: home.y,
-                    ..ClipStyle::default()
-                };
+            selection.reset_style(&shared, |clip, current| {
+                *current = usual_style(clip, is_placed_by_format);
             }),
             selection.set_reversed(false),
             selection.set_speed(Speed::NORMAL),
@@ -817,6 +829,21 @@ fn push_style_command(
     if let Some(command) = selection.change_style(change) {
         edits.commands.push(command);
     }
+}
+
+/// Обычный вид клипа. `keeps_place` — место, размер и обрезка остаются как есть.
+fn usual_style(clip: &Clip, keeps_place: bool) -> ClipStyle {
+    let mut style = ClipStyle::default();
+    let home = clip.home_place();
+    (style.pos_x, style.pos_y) = (home.x, home.y);
+    if keeps_place {
+        let own = clip.style();
+        style = own.clone();
+        style.opacity = ClipStyle::default().opacity;
+        style.volume = ClipStyle::default().volume;
+        style.blend = ClipStyle::default().blend;
+    }
+    style
 }
 
 /// Reset transform не касается crop, opacity, audio, коррекции и скорости.

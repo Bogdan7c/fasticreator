@@ -89,3 +89,49 @@ fn a_title_needs_only_what_is_under_it() {
     let span = own.unwrap().span;
     assert_eq!((span.start(), span.end()), (seconds(6.0), seconds(10.0)));
 }
+
+/// Вертикальный кадр едет за предметом: предмет виден, а картинка закрывает весь кадр.
+#[test]
+fn a_vertical_frame_keeps_the_object_in_sight() {
+    use crate::model::project::{FrameEdit, HandCare};
+    let scene = Scene::new();
+    let mut project = scene.project;
+    let size = crate::model::settings::FrameAspectPreset::Portrait.frame_size();
+    let name = String::new();
+    project.edit_formats(FrameEdit::Add { size, name }).unwrap();
+    let format = project.formats().iter().next().map(|format| format.id());
+    project.wear_format(format);
+    let shown = project.seen().unwrap();
+    let names = shown.objects_to_keep(scene.clip);
+    assert_eq!(names.len(), 1);
+    let take = shown.take_keeping(scene.clip, scene.object, 0.01).unwrap();
+    let care = HandCare {
+        smoothing: Time::ZERO,
+        looseness: 0.01,
+    };
+    let takes = vec![take];
+    project
+        .edit_shown(
+            |project| project.record_clip_knobs(scene.clip, &takes, care),
+            |_| true,
+        )
+        .unwrap();
+    // Основной кадр стоит, как стоял.
+    assert!(!project.clip(scene.clip).unwrap().keyframes().is_animated());
+    let shown = project.seen().unwrap();
+    let object = shown.tracked_objects().get(scene.object).unwrap();
+    let on_clip = shown.object_on_clip(scene.clip, object.path(), object.outline());
+    let on_clip = on_clip.unwrap();
+    for tenth in 0..99 {
+        let at = Time::try_from_secs_f64(f64::from(tenth) / 10.0).unwrap();
+        let area = crate::model::ruler::area_on_frame(&shown, &[scene.clip], at).unwrap();
+        let (left, right) = (
+            area.center.x - area.size.x / 2.0,
+            area.center.x + area.size.x / 2.0,
+        );
+        assert!(left <= -539.0 && right >= 539.0, "{tenth}: {area:?}");
+        let place = on_clip.pose_at(at).place.x;
+        let is_by_the_edge = left > -565.0 || right < 565.0;
+        assert!(place.abs() < 45.0 || is_by_the_edge, "{tenth}: {place}");
+    }
+}

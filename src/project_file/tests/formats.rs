@@ -65,7 +65,10 @@ fn formats_and_own_places_come_back() {
     let read = decode(&encode(&project).unwrap()).unwrap();
     assert!(read == project);
     let stored = read.formats().get(format).unwrap();
-    assert_eq!((stored.name(), stored.zone().unwrap().bottom), ("Stories", 0.3));
+    assert_eq!(
+        (stored.name(), stored.zone().unwrap().bottom),
+        ("Stories", 0.3)
+    );
     let own = read.clip(title).unwrap().frames().own(format).unwrap();
     assert_eq!(own.fit, Fit::Hold(spot));
     assert!(own.has(PlacePart::Position) && own.has(PlacePart::Rotation));

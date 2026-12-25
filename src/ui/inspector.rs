@@ -58,6 +58,7 @@ mod wheels;
 mod creative;
 mod family;
 mod follow;
+mod frame_fit;
 mod graphic;
 mod selection_view;
 mod speed_presets;
@@ -258,6 +259,7 @@ pub fn show(
     let panels = sections::ToolPanels {
         tiles: &state.effect_tiles,
         motion_length: state.motion_length,
+        keep: state.canvas.formats.keep_care(),
         motion_sound: &state.motion_sound,
         tracks,
         masks,
