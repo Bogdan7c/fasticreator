@@ -25,17 +25,19 @@ pub(super) fn missing_place(missing: MissingPlace) -> ClipOpError {
 }
 
 impl Clip {
+    /// Рисует ли картинку сам редактор: титр или фигура. Своего потока у таких клипов нет.
+    fn is_drawn(&self) -> bool {
+        matches!(
+            self.content(),
+            ClipContent::Text { .. } | ClipContent::Shape(_)
+        )
+    }
+
     /// Есть ли у клипа то, что меняет эффект: картинка или звук.
     pub fn accepts_effects_on(&self, target: EffectTarget) -> bool {
         match target {
-            EffectTarget::Picture => {
-                matches!(self.content(), ClipContent::Text { .. })
-                    || self.stream() == MediaKind::Video
-            }
-            EffectTarget::Sound => {
-                !matches!(self.content(), ClipContent::Text { .. })
-                    && self.stream() == MediaKind::Audio
-            }
+            EffectTarget::Picture => self.is_drawn() || self.stream() == MediaKind::Video,
+            EffectTarget::Sound => !self.is_drawn() && self.stream() == MediaKind::Audio,
         }
     }
 }

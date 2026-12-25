@@ -130,6 +130,12 @@ impl Clip {
                     shot.lay(text.keyframes_mut(), key, numbers(), rest);
                 }
             }
+            KeyframeParameter::Shape(key) => {
+                if let Some(shape) = self.shape_mut() {
+                    let taken = recorded::knob_track(shot.moments, shot.values, shot.tolerance);
+                    shot.lay(shape.keyframes_mut(), key, taken, rest);
+                }
+            }
         }
     }
 }

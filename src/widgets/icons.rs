@@ -14,9 +14,9 @@ pub fn for_tab(tab: LibraryTab) -> IconKind {
         LibraryTab::Audio => IconKind::Audio,
         // Текст рисуем буквой.
         LibraryTab::Text => IconKind::Text,
+        LibraryTab::Graphics => IconKind::Graphics,
         // Эффекты рисуем искрой.
         LibraryTab::Effects => IconKind::Effects,
-        LibraryTab::Transitions => IconKind::Transitions,
         LibraryTab::Subtitles => IconKind::Captions,
         LibraryTab::Color => IconKind::Filters,
         // Настройку рисуем ползунками.

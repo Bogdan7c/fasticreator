@@ -12,6 +12,7 @@ use crate::{
 /// Что несут.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cargo {
+    /// Титр или фигура: их рисует сам редактор.
     Text(CreativeEntry),
     /// Эффект или таблица цвета: ложится на клип под рукой.
     Effect(CreativeEntry),

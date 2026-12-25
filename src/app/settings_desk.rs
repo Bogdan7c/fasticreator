@@ -114,8 +114,9 @@ impl EditorApp {
         };
     }
 
-    /// Инструменты кадра узнают, как проходить новые точки пути.
+    /// Инструменты кадра узнают, как проходить новые точки пути и к чему липнуть.
     pub(super) fn follow_path_settings(&mut self) {
+        self.state.canvas.snap = self.workspace.settings().frame_snap;
         self.state.canvas.new_point_bend = if self.workspace.settings().round_paths {
             Bend::Smooth
         } else {
@@ -139,6 +140,10 @@ impl EditorApp {
             SettingsAction::ToggleKeepMusic => self.workspace.toggle_keep_music(),
             SettingsAction::ToggleRoundPaths => {
                 self.workspace.toggle_round_paths();
+                self.follow_path_settings();
+            }
+            SettingsAction::ToggleFrameSnap => {
+                self.workspace.toggle_frame_snap();
                 self.follow_path_settings();
             }
             SettingsAction::SetMotionSeconds(seconds) => {

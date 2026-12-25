@@ -6,10 +6,12 @@
 
 use crate::model::motion_blur::ClipBlur;
 use crate::model::project::ClipEnds;
+use crate::model::project::LaidArea;
 use effect_catalog::Effect;
 use std::sync::Arc;
 
 use crate::model::project::NewTrackPlace;
+use crate::model::shape::ShapeEdit;
 use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::SpeedRendering;
 use crate::model::steadiness::Steadiness;
@@ -362,6 +364,17 @@ pub enum EditorCommand {
     EditClipText {
         clip: ClipId,
         edit: TextEdit,
+    },
+    /// Ставит рамку фигуры туда, куда её дотянули в момент `at`; `area` — в точках самого клипа.
+    FrameClipShape {
+        clip: ClipId,
+        area: LaidArea,
+        at: Time,
+    },
+    /// Правит фигуру: её вид или ручки.
+    EditClipShape {
+        clip: ClipId,
+        edit: ShapeEdit,
     },
     /// Поставить субтитры из речи вместо прежних таких же.
     PlaceCaptions {

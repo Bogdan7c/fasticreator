@@ -24,7 +24,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 29;
+pub const FORMAT_VERSION: u32 = 30;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -393,6 +393,15 @@ pub enum ClipContentFile {
     Text {
         // Текст клипа.
         text: String,
+    },
+    /// Фигура, нарисованная самим редактором.
+    Shape {
+        /// Её вид: `rectangle`, `ellipse`…
+        shape: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        values: KnobValuesFile,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        animation: Vec<AnimatedParameterFile<KnobValueFile>>,
     },
     /// Слой эффектов; что он меняет, говорит поле `stream` клипа.
     Adjustment,

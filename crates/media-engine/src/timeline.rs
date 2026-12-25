@@ -9,6 +9,7 @@ mod gain_curve;
 mod look;
 mod pace;
 mod retouch;
+mod shape;
 mod shutter;
 mod sound;
 mod text;
@@ -26,6 +27,10 @@ pub use look::{
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use retouch::{Retouch, RetouchMark, RetouchShelves};
+pub use shape::{
+    GradientCourse, LineJoin, LineSide, ShapeContent, ShapeFigure, ShapeInk, ShapeLine, ShapeLook,
+    ShapeSource,
+};
 pub use shutter::{LayerShutter, MOST_SAMPLES};
 pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use text::{
@@ -125,6 +130,7 @@ pub struct VisualClip {
 pub enum VisualContent {
     Media(MediaSegment),
     Text(Box<TextContent>),
+    Shape(ShapeContent),
     /// Своей картинки нет: эффекты клипа меняют всё, что нарисовано под ним.
     Adjustment,
     /// Файл недоступен: слой пропускается, остальной монтаж продолжает работать.

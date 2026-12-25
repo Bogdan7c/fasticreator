@@ -80,6 +80,7 @@ impl Project {
             source_start: Time::ZERO,
             speed: Speed::NORMAL,
             motions: Vec::new(),
+            style: None,
         };
         let mut folded = Vec::new();
         if streams.video {

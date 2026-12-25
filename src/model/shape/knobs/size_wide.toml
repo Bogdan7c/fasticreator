@@ -1,0 +1,23 @@
+# Размер в пикселях проекта. Масштаб клипа действует поверх него.
+
+[[knob]]
+id = "width"
+name = "Width"
+about = "How wide the shape is. The outline and the corners keep their size"
+type = "float"
+unit = "pixels"
+default = 480
+slider = [1, 1920]
+limits = [0, 20000]
+step = 1
+
+[[knob]]
+id = "height"
+name = "Height"
+about = "How tall the shape is. The outline and the corners keep their size"
+type = "float"
+unit = "pixels"
+default = 270
+slider = [1, 1080]
+limits = [0, 20000]
+step = 1

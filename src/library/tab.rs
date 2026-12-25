@@ -5,7 +5,7 @@
 //! вкладки совпадает с тем, как она называется в окне.
 
 // Импортируем вид материала: вкладка сама говорит, какой материал показывает.
-use crate::model::media::MediaKind;
+use crate::model::{effects::EffectCategory, media::MediaKind};
 
 // Вкладка верхней полосы библиотеки: что показываем в сетке.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,10 +16,10 @@ pub enum LibraryTab {
     Audio,
     // Ручной текст.
     Text,
-    // Видеоэффекты-пресеты.
+    /// Фигуры.
+    Graphics,
+    /// Эффекты и переходы.
     Effects,
-    // Переходы между клипами.
-    Transitions,
     // Субтитры.
     Subtitles,
     // Цветовые фильтры.
@@ -38,8 +38,8 @@ impl LibraryTab {
         Self::Audio,
         // Ручной текст.
         Self::Text,
+        Self::Graphics,
         Self::Effects,
-        Self::Transitions,
         Self::Subtitles,
         // Фильтры.
         Self::Color,
@@ -55,10 +55,9 @@ impl LibraryTab {
             Self::Audio => "Audio",
             // Подпись для текста.
             Self::Text => "Text",
+            Self::Graphics => "Graphics",
             // Подпись для эффектов.
             Self::Effects => "Effects",
-            // Подпись для переходов.
-            Self::Transitions => "Transitions",
             // Подпись для подписей.
             Self::Subtitles => "Captions",
             // Подпись для фильтров.
@@ -72,8 +71,8 @@ impl LibraryTab {
             Self::Media => "Search media",
             Self::Audio => "Search audio",
             Self::Text => "Search text",
-            Self::Effects => "Search effects",
-            Self::Transitions => "Search transitions",
+            Self::Graphics => "Search graphics",
+            Self::Effects => "Search effects and transitions",
             Self::Subtitles => "Search captions",
             Self::Color => "Search color",
         }
@@ -87,8 +86,6 @@ impl LibraryTab {
 
     // Показывает ли вкладка источники документа вообще.
     //
-    // Эффекты, переходы и фильтры пока не имеют содержимого: их панели придут шагом 17.
-    // Показывать в них файлы проекта нельзя — это выдало бы файл за пресет эффекта.
     pub const fn shows_sources(self) -> bool {
         // Источники показывают только две вкладки: медиа и звук.
         matches!(self, Self::Media | Self::Audio)
@@ -108,6 +105,36 @@ impl LibraryTab {
             Self::Audio => matches!(kind, MediaKind::Audio),
             // Остальные вкладки ждут своего содержимого.
             _ => false,
+        }
+    }
+}
+
+/// Какие плитки вкладки эффектов показать. Переходы нужны часто, а лежат ниже эффектов: до них
+/// один щелчок, а не прокрутка.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EffectShelf {
+    #[default]
+    All,
+    Picture,
+    Transitions,
+    Sound,
+}
+
+impl EffectShelf {
+    pub const CHOICES: [(Self, &'static str); 4] = [
+        (Self::All, "All"),
+        (Self::Picture, "Video"),
+        (Self::Transitions, "Transitions"),
+        (Self::Sound, "Audio"),
+    ];
+
+    /// Есть ли на этой полке такие эффекты.
+    pub fn holds(self, category: EffectCategory) -> bool {
+        match self {
+            Self::All => true,
+            Self::Picture => category == EffectCategory::Effect,
+            Self::Transitions => category == EffectCategory::Transition,
+            Self::Sound => category == EffectCategory::Sound,
         }
     }
 }

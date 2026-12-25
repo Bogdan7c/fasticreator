@@ -83,9 +83,10 @@ pub(super) fn show(
 fn cargo(context: &Context, document: &Project) -> Option<Cargo> {
     if let Some(entry) = DragAndDrop::payload::<CreativeEntry>(context) {
         return match *entry {
-            CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
-                Some(Cargo::Text(*entry))
-            }
+            CreativeEntry::Title
+            | CreativeEntry::Subtitle
+            | CreativeEntry::TitleStyle(_)
+            | CreativeEntry::Shape(_) => Some(Cargo::Text(*entry)),
             CreativeEntry::Lut(_)
             | CreativeEntry::Effect {
                 target: EffectTarget::Picture,

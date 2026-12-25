@@ -29,6 +29,7 @@ pub(crate) mod playback;
 pub(crate) mod provider;
 pub(crate) mod recipe_check;
 pub(crate) mod recorder;
+mod shapes;
 pub(crate) mod shelves;
 pub(crate) mod smooth_frames;
 pub(crate) mod speech;

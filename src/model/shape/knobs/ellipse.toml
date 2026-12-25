@@ -1,0 +1,30 @@
+[[knob]]
+id = "hole"
+name = "Hole"
+about = "How much of the middle is cut out: this makes a ring"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 99]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "sweep"
+name = "Sweep"
+about = "How much of the circle is left: less than 360 makes a slice"
+type = "float"
+unit = "degrees"
+default = 360
+slider = [0, 360]
+limits = [-360, 360]
+
+[[knob]]
+id = "start"
+name = "Start"
+about = "Where the slice begins: 0 is the top, then clockwise"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [0, 360]
+limits = [-3600, 3600]

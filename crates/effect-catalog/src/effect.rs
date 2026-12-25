@@ -119,12 +119,7 @@ impl Effect {
         conditions: &[Visibility],
         value_of: &impl Fn(&Knob) -> KnobValue,
     ) -> bool {
-        conditions.iter().all(|condition| {
-            // Описание проверено: ручка из условия есть и стоит выше, поэтому круга не бывает.
-            self.knob(condition.knob).is_some_and(|master| {
-                condition.values.contains(&value_of(master)) && self.is_shown(master, value_of)
-            })
-        })
+        property::holds(&self.knobs, conditions, value_of)
     }
 }
 

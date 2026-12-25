@@ -45,4 +45,4 @@ pub use import::{ImportId, ImportQueue};
 // Отдаём наружу запрос показа: панель хранит его в состоянии интерфейса.
 pub use query::{CardFilter, CardSort, CardView, LibraryQuery};
 // Отдаём наружу вкладки и подразделы панели.
-pub use tab::LibraryTab;
+pub use tab::{EffectShelf, LibraryTab};

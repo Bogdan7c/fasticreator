@@ -213,7 +213,7 @@ impl EditorApp {
     pub(super) fn follow_effect_tiles(&mut self, context: &egui::Context) {
         let is_tab_open = matches!(
             self.state.library.tab,
-            LibraryTab::Effects | LibraryTab::Color | LibraryTab::Transitions
+            LibraryTab::Effects | LibraryTab::Color
         );
         if is_tab_open || self.inspector_shows_tiles {
             let own = self

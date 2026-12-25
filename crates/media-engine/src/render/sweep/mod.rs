@@ -13,17 +13,17 @@ use super::{
     colour::Picture,
     effects,
     fusion::Chain,
-    geometry::{self, MaskSpace, Placement, Stand},
+    geometry::{self, Extent, MaskSpace, Placement, Stand},
     layers::Blending,
     letters::TextMoment,
-    mask,
+    mask, shape_room,
 };
 use crate::{
     error::Result,
     time::MediaTime,
     timeline::{
-        LayerShutter, Mask, MaskAnchor, PixelSize, TextContent, VisualClip, VisualContent,
-        VisualStyle,
+        LayerShutter, Mask, MaskAnchor, PixelSize, ShapeContent, TextContent, VisualClip,
+        VisualContent, VisualStyle,
     },
 };
 use gpu::Image;
@@ -32,27 +32,35 @@ use travel::travel;
 
 /// Через сколько пикселей пути ставить следующее место слоя: чаще глаз не различит.
 const STEP: f64 = 1.5;
-/// У титра с летящими буквами каждое место — это заново набранная картинка, а не одно чтение.
-const LETTER_STEP: f64 = 2.5;
-const MOST_LETTER_SAMPLES: usize = 48;
+/// У титра с летящими буквами и у растущей фигуры каждое место — это заново нарисованная картинка, а
+/// не одно чтение.
+const REDRAWN_STEP: f64 = 2.5;
+const MOST_REDRAWN_SAMPLES: usize = 48;
 
 /// Что делал слой, пока затвор был открыт.
 pub(super) struct Exposure {
     /// Моменты, в которые слой складывается; каждый — середина своей доли выдержки.
     times: Vec<MediaTime>,
-    /// Движутся и сами буквы титра: картинка на каждом месте своя.
-    letters_move: bool,
+    /// Движутся и сами буквы титра или края фигуры: картинка на каждом месте своя.
+    redrawn: bool,
 }
 
 /// Готовый слой, которому осталось лечь на холст.
 pub(super) struct Finished<'a> {
     pub(super) picture: Image,
-    pub(super) source_size: (f64, f64),
+    pub(super) extent: Extent,
     pub(super) style: &'a VisualStyle,
     pub(super) ground: &'a effects::Ground,
     /// Чего касаться накидке: маска во весь холст, если она есть.
     pub(super) canvas_mask: Option<Image>,
     pub(super) own_mask: Option<Image>,
+}
+
+/// Картинка, которую для каждого места рисуют заново.
+#[derive(Clone, Copy)]
+enum Redrawn<'a> {
+    Title(&'a TextContent),
+    Shape(&'a ShapeContent),
 }
 
 /// Какая маска движется с клипом, а какая стоит в кадре.
@@ -79,45 +87,48 @@ impl FrameRenderer {
         scene: &Scene<'_>,
         clip: &VisualClip,
         source: &ClipPicture<'_>,
-        source_size: (f64, f64),
+        extent: Extent,
     ) -> Option<Exposure> {
         let LayerShutter { most_samples, .. } = clip.shutter?;
         let open = clip.open_shutter(scene.at, scene.frame)?;
         let (project, output) = (scene.timeline.canvas, scene.output);
-        let content: Option<&TextContent> = match source {
-            ClipPicture::Text(content) => Some(content),
+        let middle = [project.width, project.height].map(|side| f64::from(side) / 2.0);
+        // Точки самой картинки от середины клипа. `None` — картинка у клипа одна на все места.
+        let mut own_points = |at| match source {
+            ClipPicture::Text(content) => {
+                let letters = self.texts.letters_at(content, at, project).into_iter();
+                Some(
+                    letters
+                        .map(|[x, y]| [x - middle[0], y - middle[1]])
+                        .collect::<Vec<_>>(),
+                )
+            }
+            ClipPicture::Shape(content, _) => Some(content.at(at).corners().to_vec()),
             _ => None,
-        };
-        let mut letters = |at| {
-            content.map_or_else(Vec::new, |content| {
-                self.texts.letters_at(content, at, project)
-            })
         };
         let found = travel(open, scene.at, |at| {
             let style = clip.style.visual_at(at);
-            if content.is_none() {
-                let stand = Stand::of(source_size, &style, project, output);
+            let Some(places) = own_points(at) else {
+                let stand = Stand::of(extent, &style, project, output);
                 return stand.corners().map(Vec::from);
-            }
-            // От титра видны одни буквы: по пустым углам его картинки судить нельзя.
+            };
+            // От титра видны одни буквы, а от фигуры она сама: по пустым углам картинки судить нельзя.
             let onto = geometry::onto_canvas(&style, project, output);
-            let middle = [project.width, project.height].map(|side| f64::from(side) / 2.0);
-            let places = letters(at).into_iter();
-            places
-                .map(|[x, y]| onto.apply([x - middle[0], y - middle[1]]))
-                .collect()
+            places.into_iter().map(|place| onto.apply(place)).collect()
         })?;
-        let letters_move =
-            content.is_some() && travel(found.open, scene.at, |at| Some(letters(at))).is_some();
-        let (step, most) = if letters_move {
-            (LETTER_STEP, MOST_LETTER_SAMPLES.min(most_samples as usize))
+        let redrawn = travel(found.open, scene.at, own_points).is_some();
+        let (step, most) = if redrawn {
+            (
+                REDRAWN_STEP,
+                MOST_REDRAWN_SAMPLES.min(most_samples as usize),
+            )
         } else {
             (STEP, most_samples as usize)
         };
         let count = ((found.pixels / step).ceil() as usize).clamp(2, most.max(2));
         Some(Exposure {
             times: travel::middles(found.open, count),
-            letters_move,
+            redrawn,
         })
     }
 
@@ -168,7 +179,7 @@ impl FrameRenderer {
             .iter()
             .map(|at| {
                 let style = clip.style.visual_at(*at);
-                Stand::of(layer.source_size, &style, project, output)
+                Stand::of(layer.extent, &style, project, output)
             })
             .collect();
         let look = SweptLook {
@@ -178,15 +189,20 @@ impl FrameRenderer {
             on_canvas: layer.canvas_mask,
         };
         let mut sweeping = Sweeping::new((canvas, output), &stands, look, blending);
-        match &clip.content {
-            VisualContent::Text(content) if exposure.letters_move => {
+        let redrawn = match &clip.content {
+            VisualContent::Text(content) if exposure.redrawn => Some(Redrawn::Title(content)),
+            VisualContent::Shape(content) if exposure.redrawn => Some(Redrawn::Shape(content)),
+            _ => None,
+        };
+        match redrawn {
+            Some(content) => {
                 for (at, stand) in exposure.times.iter().zip(&stands) {
-                    let picture = self.title_at(assembly, clip, content, layer, *at)?;
+                    let picture = self.drawn_at(assembly, clip, content, layer, *at)?;
                     let stand = std::slice::from_ref(stand);
                     sweeping.add(&mut self.passes, &mut assembly.graph, picture, stand)?;
                 }
             }
-            _ => {
+            None => {
                 let (passes, graph) = (&mut self.passes, &mut assembly.graph);
                 sweeping.add(passes, graph, layer.picture, &stands)?;
             }
@@ -194,29 +210,40 @@ impl FrameRenderer {
         Ok(sweeping.finish())
     }
 
-    /// Титр с буквами на их местах в момент `at`, вместе с эффектами клипа.
-    fn title_at(
+    /// Картинка клипа в момент `at`, вместе с его эффектами.
+    fn drawn_at(
         &mut self,
         assembly: &mut Assembly<'_>,
         clip: &VisualClip,
-        content: &TextContent,
+        content: Redrawn<'_>,
         layer: &Finished<'_>,
         at: MediaTime,
     ) -> Result<Image> {
         let (project, output): (PixelSize, PixelSize) =
             (assembly.scene.timeline.canvas, assembly.scene.output);
-        let title = self.texts.picture(
-            &mut self.passes,
-            &mut assembly.graph,
-            content,
-            TextMoment {
-                at,
-                spoken_at: assembly.scene.at,
-            },
-            project,
-            geometry::text_raster(layer.style, project, output),
-        )?;
-        let mut chain = Chain::over(Picture::on_screen(title.image), title.size);
+        let (picture, size) = match content {
+            Redrawn::Title(content) => {
+                let title = self.texts.picture(
+                    &mut self.passes,
+                    &mut assembly.graph,
+                    content,
+                    TextMoment {
+                        at,
+                        spoken_at: assembly.scene.at,
+                    },
+                    project,
+                    geometry::text_raster(layer.style, project, output),
+                )?;
+                (Picture::on_screen(title.image), title.size)
+            }
+            Redrawn::Shape(content) => {
+                // Холст у всех мест один: в нём хватает места на всю выдержку.
+                let room = shape_room(&assembly.scene, clip, content, layer.style);
+                let picture = self.shape_picture(assembly, &content.at(at), &room)?;
+                (picture, room.size)
+            }
+        };
+        let mut chain = Chain::over(picture, size);
         self.apply_effects(assembly, &mut chain, clip, layer.ground)?;
         // Об эффекте, который не получился, уже сказала картинка самого кадра.
         let (picture, _) = chain.finish(&mut self.passes, &mut assembly.graph)?;

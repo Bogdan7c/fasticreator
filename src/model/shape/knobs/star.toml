@@ -1,0 +1,41 @@
+[[knob]]
+id = "tips"
+name = "Tips"
+about = "How many tips the star has"
+type = "integer"
+default = 5
+slider = [3, 12]
+limits = [3, 60]
+
+[[knob]]
+id = "waist"
+name = "Depth"
+about = "How far the notches are from the middle: less makes the tips longer"
+type = "float"
+unit = "percent"
+default = 45
+slider = [5, 95]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "corners"
+name = "Tip corners"
+about = "How round the tips are"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [0, 100]
+limits = [0, 10000]
+step = 1
+
+[[knob]]
+id = "notch_corners"
+name = "Notch corners"
+about = "How round the notches between the tips are"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [0, 100]
+limits = [0, 10000]
+step = 1

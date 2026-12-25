@@ -27,6 +27,8 @@ pub enum Blend {
     /// Объединение: из двух значений остаётся большее. Соседние свечения и тени не
     /// складываются в пятна там, где перекрылись.
     Union,
+    /// Числа складываются: так доли, посчитанные по частям, дают целое.
+    Sum,
     /// Как [`Blend::Over`], но прозрачность складывается по правилу egui.
     Interface,
 }
@@ -341,20 +343,25 @@ fn blend_state(blend: Blend) -> vk::PipelineColorBlendAttachmentState {
     if blend == Blend::Replace {
         return state;
     }
-    if blend == Blend::Union {
+    let together = match blend {
         // Множители при выборе большего не действуют.
+        Blend::Union => Some(vk::BlendOp::MAX),
+        Blend::Sum => Some(vk::BlendOp::ADD),
+        Blend::Replace | Blend::Over | Blend::Interface => None,
+    };
+    if let Some(operation) = together {
         return state
             .blend_enable(true)
             .src_color_blend_factor(vk::BlendFactor::ONE)
             .dst_color_blend_factor(vk::BlendFactor::ONE)
-            .color_blend_op(vk::BlendOp::MAX)
+            .color_blend_op(operation)
             .src_alpha_blend_factor(vk::BlendFactor::ONE)
             .dst_alpha_blend_factor(vk::BlendFactor::ONE)
-            .alpha_blend_op(vk::BlendOp::MAX);
+            .alpha_blend_op(operation);
     }
     let (alpha_source, alpha_target) = match blend {
         Blend::Interface => (vk::BlendFactor::ONE_MINUS_DST_ALPHA, vk::BlendFactor::ONE),
-        Blend::Over | Blend::Replace | Blend::Union => {
+        Blend::Over | Blend::Replace | Blend::Union | Blend::Sum => {
             (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
         }
     };

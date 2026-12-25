@@ -1556,6 +1556,7 @@ impl EditorApp {
                     self.place_material(material, edit)
                 }
                 LibraryAction::CreateTitle => self.create_title(),
+                LibraryAction::CreateShape(kind) => self.create_shape(kind),
                 LibraryAction::CreateStyledTitle(style) => self.create_styled_title(style),
                 LibraryAction::CreateSubtitle => self.create_subtitle(),
                 LibraryAction::Transcript(action) => self.apply_transcript_action(action),
@@ -2062,6 +2063,8 @@ mod range_tests;
 mod reset_tests;
 #[cfg(test)]
 mod shape_knob_tests;
+#[cfg(test)]
+mod shape_tests;
 #[cfg(test)]
 mod shared_effect_tests;
 #[cfg(test)]

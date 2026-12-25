@@ -1,11 +1,12 @@
-//! Содержимое вкладок «Text», «Effects», «Color» и «Transitions».
+//! Содержимое вкладок «Text», «Graphics», «Effects» и «Color».
 //!
 //! Здесь только перечень: что показать и под каким заголовком. Рисует его левая панель,
 //! а применяет приложение.
 
 use crate::effect_library::{EffectLibrary, LutKey, OwnLut};
-use crate::library::{LibraryTab, search::Facts};
+use crate::library::{EffectShelf, LibraryTab, search::Facts};
 use crate::model::effects::EffectCategory;
+use crate::model::shape::ShapeKind;
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::title_styles::{StylePlace, TitleStyles};
@@ -30,6 +31,8 @@ pub struct Shelves<'a> {
     /// Готовые картинки эффектов.
     pub tiles: &'a HashMap<TileKey, EffectTile>,
     pub favorites: &'a BTreeSet<Id>,
+    /// Что показать из эффектов.
+    pub shelf: EffectShelf,
 }
 
 /// Одна плитка каталога.
@@ -41,6 +44,7 @@ pub enum CreativeEntry {
     ///
     /// [`TitleStyles`]: crate::title_styles::TitleStyles
     TitleStyle(StylePlace),
+    Shape(ShapeKind),
     /// Сам эффект знает [`EffectLibrary`]; цель нужна, пока плитку несут над дорожками.
     Effect {
         id: Id,
@@ -69,9 +73,12 @@ impl CreativeEntry {
     pub const fn effect_id(self) -> Option<Id> {
         match self {
             Self::Effect { id, .. } | Self::Transition(id) => Some(id),
-            Self::Title | Self::Subtitle | Self::TitleStyle(_) | Self::LutFile | Self::Lut(_) => {
-                None
-            }
+            Self::Title
+            | Self::Subtitle
+            | Self::TitleStyle(_)
+            | Self::Shape(_)
+            | Self::LutFile
+            | Self::Lut(_) => None,
         }
     }
 
@@ -113,6 +120,7 @@ impl CreativeEntry {
             Self::Title => "Title",
             Self::Subtitle => "Subtitle",
             Self::TitleStyle(place) => shelves.styles.get(place).map_or("", |style| &style.name),
+            Self::Shape(kind) => kind.label(),
             Self::Effect { id, .. } | Self::Transition(id) => {
                 shelves.effects.effect(id).map_or("", |it| it.name())
             }
@@ -178,12 +186,40 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
             entries.extend(styled);
             vec![group("Titles", entries)]
         }
-        LibraryTab::Effects => vec![
-            favorites(&[EffectCategory::Effect, EffectCategory::Sound]),
-            group("Video", effects_of(EffectCategory::Effect)),
-            own("My effects", EffectCategory::Effect),
-            group("Audio", effects_of(EffectCategory::Sound)),
-        ],
+        LibraryTab::Graphics => {
+            let shapes = ShapeKind::ALL.map(CreativeEntry::Shape);
+            vec![group("Shapes", shapes.to_vec())]
+        }
+        LibraryTab::Effects => {
+            let (picture, cut, sound) = (
+                EffectCategory::Effect,
+                EffectCategory::Transition,
+                EffectCategory::Sound,
+            );
+            let shelf = shelves.shelf;
+            let parts = [picture, cut, sound].into_iter();
+            let shown: Vec<_> = parts.filter(|part| shelf.holds(*part)).collect();
+            let mut groups = vec![favorites(&shown)];
+            for category in shown {
+                groups.push(match category {
+                    EffectCategory::Transition => group("Transitions", effects_of(category)),
+                    EffectCategory::Sound => group("Audio", effects_of(category)),
+                    _ => group("Video", effects_of(category)),
+                });
+                // Свой раздел на полке один: у него кнопка папки и список того, что не читается.
+                match (shelf, category) {
+                    (EffectShelf::All, EffectCategory::Effect) => {
+                        let mut mine = own("My effects", picture);
+                        mine.entries.extend(own_effects(shelves.effects, cut));
+                        groups.push(mine);
+                    }
+                    (EffectShelf::Picture, _) => groups.push(own("My effects", category)),
+                    (EffectShelf::Transitions, _) => groups.push(own("My transitions", category)),
+                    _ => {}
+                }
+            }
+            groups
+        }
         LibraryTab::Color => {
             let mut entries = effects_of(EffectCategory::Color);
             entries.push(CreativeEntry::LutFile);
@@ -195,11 +231,6 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
             groups.extend(own_tables(shelves.effects));
             groups
         }
-        LibraryTab::Transitions => vec![
-            favorites(&[EffectCategory::Transition]),
-            group("Transitions", effects_of(EffectCategory::Transition)),
-            own("My transitions", EffectCategory::Transition),
-        ],
     }
 }
 
@@ -252,6 +283,7 @@ mod tests {
             effects: &effects,
             tiles: &tiles,
             favorites: &favorites,
+            shelf: EffectShelf::default(),
         };
         let shown: Vec<_> = LibraryTab::ALL
             .into_iter()
@@ -273,6 +305,7 @@ mod tests {
             effects: &effects,
             tiles: &tiles,
             favorites: &favorites,
+            shelf: EffectShelf::default(),
         };
         for tab in LibraryTab::ALL {
             assert_eq!(

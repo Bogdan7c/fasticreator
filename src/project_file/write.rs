@@ -31,7 +31,10 @@ use crate::model::time::TimeRange;
 use super::compounds::{MontageFile, compound_files, montage_file};
 use super::effects::{copy_files, effect_file, effect_kind_file, folder_file};
 use super::error::WriteError;
-use super::keyframes::{LegacyKeyframesFile, path_file, repeat_file, style_animation_file};
+use super::keyframes::{
+    LegacyKeyframesFile, knob_animation_file, path_file, repeat_file, style_animation_file,
+};
+use super::knobs::knob_values_file;
 use super::leads::lead_file;
 use super::luts::lut_files;
 use super::masks::masks_file;
@@ -300,7 +303,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
                 Some(media_kind_file(clip.stream()))
             }
             // Текстовый клип поток не записывает.
-            ClipContent::Text { .. } => None,
+            ClipContent::Text { .. } | ClipContent::Shape(_) => None,
         },
         // Диапазон клипа на таймлайне.
         timeline: range_file(clip.timeline()),
@@ -366,6 +369,11 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
         ClipContent::Text { text } => ClipContentFile::Text {
             // Текст клипа.
             text: text.clone(),
+        },
+        ClipContent::Shape(shape) => ClipContentFile::Shape {
+            shape: shape.kind().key().to_owned(),
+            values: knob_values_file(shape.values()),
+            animation: knob_animation_file(shape.keyframes()),
         },
         ClipContent::Adjustment => ClipContentFile::Adjustment,
         ClipContent::Compound(compound) => ClipContentFile::Compound {

@@ -1,0 +1,30 @@
+[[knob]]
+id = "corners"
+name = "Corners"
+about = "How round the corners are. They never grow past half of a side"
+type = "float"
+unit = "pixels"
+default = 24
+slider = [0, 200]
+limits = [0, 10000]
+step = 1
+
+[[knob]]
+id = "tail"
+name = "Tail"
+about = "Where the tail points, from the middle of the shape. Drag its end in the player"
+type = "vector2"
+unit = "pixels"
+default = [-140, 230]
+limits = [-20000, 20000]
+
+[[knob]]
+id = "tail_width"
+name = "Tail width"
+about = "How wide the tail is where it leaves the shape"
+type = "float"
+unit = "pixels"
+default = 70
+slider = [0, 300]
+limits = [0, 10000]
+step = 1

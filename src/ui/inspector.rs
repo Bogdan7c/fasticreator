@@ -35,6 +35,7 @@ mod place;
 mod record;
 mod rows;
 mod sections;
+mod shape;
 /// Ручки-кривые, градиенты и сетки.
 mod shape_knobs;
 mod source_color;
@@ -162,6 +163,7 @@ enum InspectorPage {
     Transition,
     Media,
     Text,
+    Shape,
     Layer,
 }
 
@@ -177,6 +179,7 @@ fn page(state: &UiState, project: &Project) -> InspectorPage {
         None => InspectorPage::Empty,
         Some(ClipContent::Media(_) | ClipContent::Compound(_)) => InspectorPage::Media,
         Some(ClipContent::Text { .. }) => InspectorPage::Text,
+        Some(ClipContent::Shape(_)) => InspectorPage::Shape,
         Some(ClipContent::Adjustment) => InspectorPage::Layer,
     }
 }

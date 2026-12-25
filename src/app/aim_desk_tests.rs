@@ -167,6 +167,21 @@ fn a_title_dropped_on_a_face_stands_above_it_and_follows_it_in_one_undo() {
     assert_eq!(window.harness.state().document(), &after);
 }
 
+/// Фигурой лицо обводят и закрывают: она остаётся под рукой и едет за ним.
+#[test]
+fn a_shape_dropped_on_a_face_stays_on_it() {
+    let mut window = stage();
+    window.app().state.library.select_tab(LibraryTab::Graphics);
+    window.settle();
+    drop_tile(&mut window, "Ellipse", ON_FACE, Modifiers::NONE);
+    finish(&mut window);
+    let shape = dropped(&window).unwrap();
+    assert_eq!(shape.follow().unwrap().object, objects(&window)[0].0);
+    let place = shape.style().middle();
+    let away = place.minus(MaskVector::new(ON_FACE[0], ON_FACE[1]));
+    assert!(away.length() < 2.0, "{place:?}");
+}
+
 #[test]
 fn on_an_object_the_title_stays_under_the_hand() {
     let mut window = stage();

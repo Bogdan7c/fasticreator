@@ -86,6 +86,9 @@ macro_rules! with_knobs {
                 .text_presentation()
                 .map(|it| it.keyframes())
                 .map(|$knobs| $action),
+            KeyframeParameter::Shape($key) => {
+                $clip.shape().map(|it| it.keyframes()).map(|$knobs| $action)
+            }
             KeyframeParameter::Position => None,
         }
     };
@@ -137,7 +140,11 @@ impl Clip {
         let text = self.text_presentation().into_iter();
         let text = text.flat_map(|text| text.keyframes().leads());
         let text = text.map(|(key, lead)| (KeyframeParameter::Text(key), lead));
-        place.chain(style).chain(effects).chain(masks).chain(text)
+        let shape = self.shape().into_iter();
+        let shape = shape.flat_map(|shape| shape.keyframes().leads());
+        let shape = shape.map(|(key, lead)| (KeyframeParameter::Shape(key), lead));
+        let all = place.chain(style).chain(effects).chain(masks);
+        all.chain(text).chain(shape)
     }
 
     pub(super) fn lead_mut(&mut self, parameter: KeyframeParameter) -> Option<&mut Lead> {
@@ -155,6 +162,7 @@ impl Clip {
                 let text = self.text_presentation.as_deref_mut()?;
                 text.keyframes_mut().lead_mut(key)
             }
+            KeyframeParameter::Shape(key) => self.shape_mut()?.keyframes_mut().lead_mut(key),
         }
     }
 
@@ -181,6 +189,10 @@ impl Clip {
                 let text = self.text_presentation.as_deref_mut();
                 put(text.map(|it| it.keyframes_mut()), key, lead)
             }
+            KeyframeParameter::Shape(key) => {
+                let shape = self.shape_mut();
+                put(shape.map(|it| it.keyframes_mut()), key, lead)
+            }
         }
     }
 
@@ -199,6 +211,7 @@ impl Clip {
     pub fn knob_of(&self, parameter: KeyframeParameter) -> Option<&Knob> {
         match parameter {
             KeyframeParameter::Effect { effect, key } => self.effects.instance(effect)?.knob(key),
+            KeyframeParameter::Shape(key) => self.shape()?.knob(key),
             _ => parameter.knob(),
         }
     }
@@ -229,7 +242,7 @@ impl Clip {
                     Style::PositionX | Style::PositionY => is_apart,
                     Style::ScaleY => !self.style.uniform_scale,
                     Style::CropLeft | Style::CropRight | Style::CropTop | Style::CropBottom => {
-                        subject == Subject::Picture
+                        subject == Subject::Picture && self.shape().is_none()
                     }
                     _ => true,
                 },
@@ -237,9 +250,9 @@ impl Clip {
             KeyframeParameter::Mask { mask, parameter } => self
                 .all_masks()
                 .any(|(owner, own)| own.id() == mask && parameter.works_for(owner)),
-            KeyframeParameter::Effect { .. } | KeyframeParameter::Text(_) => {
-                self.parameter_at(parameter, self.start()).is_some()
-            }
+            KeyframeParameter::Effect { .. }
+            | KeyframeParameter::Text(_)
+            | KeyframeParameter::Shape(_) => self.parameter_at(parameter, self.start()).is_some(),
         }
     }
 
@@ -782,7 +795,11 @@ impl Clip {
                     parameter,
                 })
         });
-        let all = place.chain(style).chain(text).chain(effects).chain(masks);
+        let shape = self.shape().into_iter();
+        let shape = shape.flat_map(|shape| shape.kind().knobs());
+        let shape = shape.map(|knob| KeyframeParameter::Shape(knob.id()));
+        let all = place.chain(style).chain(text).chain(shape);
+        let all = all.chain(effects).chain(masks);
         all.filter(|knob| self.takes_lead(*knob)).collect()
     }
 }

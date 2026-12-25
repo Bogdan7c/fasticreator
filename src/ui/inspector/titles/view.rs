@@ -15,7 +15,10 @@ impl InspectorSelection<'_> {
     pub(super) fn text_value(&self) -> PropertyValue<String> {
         common_value(self.clips().filter_map(|clip| match clip.content() {
             ClipContent::Text { text } => Some(text.clone()),
-            ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Compound(_) => None,
+            ClipContent::Media(_)
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Compound(_) => None,
         }))
     }
 

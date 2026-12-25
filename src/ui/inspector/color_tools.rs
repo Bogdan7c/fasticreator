@@ -43,7 +43,7 @@ pub(super) fn beside(panel: &KnobPanel<'_>, shown: &Knob) -> Vec<(Curve, Option<
     let Some(name) = graph(shown) else {
         return Vec::new();
     };
-    let knobs = panel.owner.kind().knobs().iter();
+    let knobs = panel.owner.knobs().iter();
     knobs
         .filter(|knob| knob.id() != shown.id() && graph(knob).as_deref() == Some(&name))
         .filter(|knob| mark(panel, knob) == Mark::Changed)

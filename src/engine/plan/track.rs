@@ -2,7 +2,7 @@
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::EffectStack;
 use crate::model::ids::{ClipId, TrackId};
-use crate::model::keyframe::ClipKeyframes;
+use crate::model::keyframe::{ClipKeyframes, StyleParameter};
 use crate::model::mask::{Mask, MaskLook, MaskStack};
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Pose, PosedLook, Subject};
@@ -12,6 +12,7 @@ use crate::model::project::{
     TrackKind,
 };
 use crate::model::settings::FrameSize;
+use crate::model::shape::Shape;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
@@ -26,6 +27,8 @@ use projection::Projection;
 pub enum SelectedStream {
     Media(MediaKind),
     GeneratedText,
+    /// Фигура: её рисует сам редактор.
+    GeneratedShape,
     /// Слой эффектов: материала нет, есть только то, что он меняет.
     Adjustment(MediaKind),
     /// Картинка или звук другого монтажа.
@@ -37,7 +40,7 @@ impl SelectedStream {
     pub fn of_material(self) -> Option<MediaKind> {
         match self {
             Self::Media(kind) | Self::Compound(kind) => Some(kind),
-            Self::GeneratedText | Self::Adjustment(_) => None,
+            Self::GeneratedText | Self::GeneratedShape | Self::Adjustment(_) => None,
         }
     }
 }
@@ -169,6 +172,7 @@ impl PlaybackClip {
         match self.clip.content() {
             ClipContent::Media(_) => SelectedStream::Media(self.clip.stream()),
             ClipContent::Text { .. } => SelectedStream::GeneratedText,
+            ClipContent::Shape(_) => SelectedStream::GeneratedShape,
             ClipContent::Adjustment => SelectedStream::Adjustment(self.clip.stream()),
             ClipContent::Compound(_) => SelectedStream::Compound(self.clip.stream()),
         }
@@ -244,6 +248,15 @@ impl PlaybackClip {
     /// Оформление title/subtitle и его origin; для media отсутствует.
     pub fn text_presentation(&self) -> Option<&TextPresentation> {
         self.clip.text_presentation()
+    }
+    pub fn shape(&self) -> Option<&Shape> {
+        self.clip.shape()
+    }
+    /// Движет ли масштаб клипа что-нибудь: ключи или другая ручка.
+    pub fn scale_moves(&self) -> bool {
+        [StyleParameter::Scale, StyleParameter::ScaleY]
+            .into_iter()
+            .any(|knob| self.clip.moves(knob.into()))
     }
     /// Ordered stack с IDs, enabled-state и неизвестными видами.
     pub fn masks(&self) -> &MaskStack {

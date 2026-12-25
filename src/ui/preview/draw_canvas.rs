@@ -1,0 +1,264 @@
+//! Рисование фигур мышью: кнопки над кадром и сама протяжка.
+//!
+//! Пока ведут мышь, фигура уже настоящая: каждый кадр — это документ до нажатия и новый клип в нём.
+//! Поэтому видно то же, что останется, и отменяется всё одним шагом.
+use super::{
+    canvas::{CROP_BUTTON_WIDTH, CanvasPlacement, ViewportTransform},
+    guides::{self, Guides},
+    hint,
+};
+use crate::{
+    config::AppConfig,
+    editor::{EditorAction, EditorCommand},
+    library::{DEFAULT_TEXT_DURATION, LibraryTab},
+    model::{
+        clip_style::ClipStyle,
+        mask::MaskVector,
+        project::{ClipSpec, LaidArea, Project},
+        settings::FrameSize,
+        shape::{Shape, ShapeKind},
+        time::{Time, TimeRange},
+    },
+    state::{
+        UiState,
+        canvas::CanvasMode,
+        draw_tool::{DrawStart, DrawTool},
+    },
+    theme::shape::SMALL_RADIUS,
+    widgets::shape_art,
+};
+use egui::{CursorIcon, PointerButton, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
+
+const BUTTON: Vec2 = Vec2::new(30.0, 24.0);
+const GAP: f32 = 2.0;
+/// Мельче этого, в точках проекта, протяжка — ещё не фигура, а дрогнувшая рука.
+const LEAST_SIDE: f32 = 2.0;
+const HINT: &str = "Drag to draw · Shift: equal sides · Alt: from the middle · Ctrl: snapping";
+
+/// Кнопки видны, только пока открыта вкладка Graphics: остальным они не нужны. Отдаёт правки, если
+/// инструмент взят: тогда кадр занят им.
+pub(super) fn show(
+    ui: &mut Ui,
+    placement: &CanvasPlacement,
+    viewport: ViewportTransform,
+    state: &mut UiState,
+    document: &Project,
+    config: &AppConfig,
+) -> Option<Vec<EditorAction>> {
+    let is_offered = state.library.tab == LibraryTab::Graphics
+        && state.canvas.mode() == CanvasMode::Transform
+        && state.title_tool.writing().is_none();
+    if !is_offered {
+        state.draw_tool.put_away();
+        return None;
+    }
+    buttons(ui, placement.controls, &mut state.draw_tool, config);
+    let kind = state.draw_tool.kind()?;
+    let id = ui.make_persistent_id("draw-shape");
+    let response = ui.interact(placement.stage, id, Sense::click_and_drag());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Draw a shape"));
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+    }
+    let painter = ui.painter().with_clip_rect(placement.stage);
+    let mut actions = Vec::new();
+    let modifiers = ui.input(|input| input.modifiers);
+    let settings = guides::settings_in_hand(ui, state);
+    let at = document.edit_point(state.player.playhead());
+    let pointer = ui.input(|input| input.pointer.latest_pos());
+    let pointer = pointer.map(|pointer| {
+        let place = viewport.viewport_to_project(pointer);
+        MaskVector::new(place.x, place.y)
+    });
+    // Новая фигура сама себе направляющей не служит.
+    let own = state.draw_tool.start().and_then(|_| {
+        let clips = state.selection().clips();
+        document
+            .sole_subject(clips)
+            .map(crate::model::project::Clip::id)
+    });
+    let snapped = pointer.map(|hand| {
+        let guides = Guides::collect(document, own, at, viewport, settings);
+        let found = guides.map(|guides| guides.point(hand, [true, true]));
+        let found = found.unwrap_or_default();
+        (hand.plus(found.by), found.lines)
+    });
+    let is_over = response.hovered() || response.dragged();
+    if let Some((_, lines)) = snapped.as_ref().filter(|_| is_over) {
+        guides::paint(&painter, viewport, lines, config);
+    }
+    hint::paint(&painter, placement.stage, HINT, config);
+    let Some((hand, _)) = snapped else {
+        return Some(actions);
+    };
+    if response.clicked() {
+        let shape = Shape::fitting(kind, viewport.frame_size());
+        let spec = placed(shape, hand, at);
+        actions.push(EditorAction::Command(EditorCommand::ConnectClip { spec }));
+        state.draw_tool.put_away();
+        return Some(actions);
+    }
+    if response.drag_started_by(PointerButton::Primary) {
+        // Рука уже ушла с места нажатия: фигура начинается там, где нажали.
+        let press = ui.input(|input| input.pointer.press_origin());
+        let press = press.map_or(hand, |press| {
+            let place = viewport.viewport_to_project(press);
+            let place = MaskVector::new(place.x, place.y);
+            let guides = Guides::collect(document, None, at, viewport, settings);
+            let found = guides.map(|guides| guides.point(place, [true, true]));
+            place.plus(found.unwrap_or_default().by)
+        });
+        state.draw_tool.begin(DrawStart { place: press, at });
+        state.activate_player();
+        actions.push(EditorAction::BeginGesture);
+    }
+    let Some(start) = state.draw_tool.start() else {
+        return Some(actions);
+    };
+    if response.dragged() {
+        let area = drawn_area(start.place, hand, Way::of(modifiers));
+        actions.push(match area {
+            Some(area) => {
+                EditorAction::Preview(command(kind, area, start.at, viewport.frame_size()))
+            }
+            None => EditorAction::PreviewNothing,
+        });
+    }
+    if response.drag_stopped() {
+        actions.push(EditorAction::CommitGesture);
+        state.draw_tool.put_away();
+    }
+    Some(actions)
+}
+
+/// Как протяжка становится прямоугольником.
+#[derive(Debug, Clone, Copy, Default)]
+struct Way {
+    /// Стороны равны.
+    even: bool,
+    /// Нажали не в угол, а в середину.
+    from_middle: bool,
+}
+
+impl Way {
+    const fn of(modifiers: egui::Modifiers) -> Self {
+        Self {
+            even: modifiers.shift,
+            from_middle: modifiers.alt,
+        }
+    }
+}
+
+/// `None` — рука ещё почти на месте.
+fn drawn_area(start: MaskVector, hand: MaskVector, way: Way) -> Option<LaidArea> {
+    let mut reach = hand.minus(start);
+    if way.even {
+        let side = reach.x.abs().max(reach.y.abs());
+        reach = MaskVector::new(side.copysign(reach.x), side.copysign(reach.y));
+    }
+    let (center, size) = if way.from_middle {
+        (start, reach.times(2.0))
+    } else {
+        (start.plus(reach.times(0.5)), reach)
+    };
+    let size = MaskVector::new(size.x.abs().round(), size.y.abs().round());
+    let is_drawn = size.x >= LEAST_SIDE && size.y >= LEAST_SIDE;
+    is_drawn.then_some(LaidArea { center, size })
+}
+
+fn command(kind: ShapeKind, area: LaidArea, at: Time, frame: FrameSize) -> EditorCommand {
+    let shape = Shape::drawn(kind, frame, area.size);
+    EditorCommand::ConnectClip {
+        spec: placed(shape, area.center, at),
+    }
+}
+
+fn placed(shape: Shape, middle: MaskVector, at: Time) -> ClipSpec {
+    let end = Time::from_ticks(at.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks()));
+    let mut style = ClipStyle::default();
+    style.put_middle(middle);
+    ClipSpec::shape(shape, TimeRange::assume(at, end)).with_style(style)
+}
+
+/// Кнопки стоят левее места, которое у видео занимает кнопка обрезки. Не поместились — фигуру
+/// берут плиткой.
+fn buttons(ui: &mut Ui, strip: Rect, tool: &mut DrawTool, config: &AppConfig) {
+    let count = ShapeKind::ALL.len() as f32;
+    let width = BUTTON.x * count + GAP * (count - 1.0);
+    let left = strip.right() - CROP_BUTTON_WIDTH - GAP * 4.0 - width;
+    if left < strip.left() + TITLE_WIDTH {
+        return;
+    }
+    let theme = &config.theme;
+    for (index, kind) in ShapeKind::ALL.into_iter().enumerate() {
+        let corner = egui::pos2(
+            left + index as f32 * (BUTTON.x + GAP),
+            strip.center().y - BUTTON.y / 2.0,
+        );
+        let place = Rect::from_min_size(corner, BUTTON);
+        let id = ui.make_persistent_id(("draw-shape-button", kind));
+        let response = ui.interact(place, id, Sense::click());
+        let is_taken = tool.kind() == Some(kind);
+        let name = format!("Draw: {}", kind.label());
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, is_taken, &name)
+        });
+        let (fill, ink) = match (is_taken, response.hovered()) {
+            (true, _) => (theme.accent, theme.on_accent),
+            (false, true) => (theme.surface_hover, theme.text_primary),
+            (false, false) => (theme.surface_raised, theme.text_secondary),
+        };
+        ui.painter().rect_filled(place, SMALL_RADIUS, fill);
+        shape_art::paint(ui.painter(), place.shrink2(Vec2::new(5.0, 5.5)), kind, ink);
+        if response.on_hover_text(name).clicked() {
+            tool.pick(kind);
+        }
+    }
+}
+
+/// Слева в полосе стоит название панели.
+const TITLE_WIDTH: f32 = 64.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(hand: (f32, f32), way: Way) -> Option<LaidArea> {
+        let start = MaskVector::new(100.0, 50.0);
+        drawn_area(start, MaskVector::new(hand.0, hand.1), way)
+    }
+
+    fn laid(center: (f32, f32), size: (f32, f32)) -> Option<LaidArea> {
+        Some(LaidArea {
+            center: MaskVector::new(center.0, center.1),
+            size: MaskVector::new(size.0, size.1),
+        })
+    }
+
+    #[test]
+    fn a_pull_becomes_a_box_whichever_way_it_goes() {
+        let plain = Way::default();
+        assert_eq!(
+            area((300.0, 150.0), plain),
+            laid((200.0, 100.0), (200.0, 100.0))
+        );
+        assert_eq!(
+            area((-100.0, -50.0), plain),
+            laid((0.0, 0.0), (200.0, 100.0))
+        );
+        assert_eq!(area((101.0, 300.0), plain), None, "дрогнула рука");
+        let even = Way {
+            even: true,
+            ..plain
+        };
+        assert_eq!(area((0.0, 80.0), even), laid((50.0, 100.0), (100.0, 100.0)));
+        let middle = Way {
+            from_middle: true,
+            ..plain
+        };
+        assert_eq!(
+            area((150.0, 60.0), middle),
+            laid((100.0, 50.0), (100.0, 20.0))
+        );
+    }
+}

@@ -1176,6 +1176,7 @@ dependencies = [
  "egui-winit",
  "egui_kittest",
  "fasticut-ui",
+ "figures",
  "futures-util",
  "gpu",
  "image",
@@ -1251,6 +1252,14 @@ dependencies = [
  "num_cpus",
  "pkg-config",
  "vcpkg",
+]
+
+[[package]]
+name = "figures"
+version = "0.1.0"
+dependencies = [
+ "i_overlay",
+ "kurbo",
 ]
 
 [[package]]
@@ -2079,6 +2088,7 @@ dependencies = [
  "cpal",
  "effect-catalog",
  "ffmpeg-next",
+ "figures",
  "gpu",
  "half",
  "lettering",

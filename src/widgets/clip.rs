@@ -28,9 +28,12 @@ use crate::model::time::Time;
 use crate::state::format_timecode_short;
 use crate::widgets::chrome::draw_focus_ring_in;
 use crate::widgets::control::{Availability, ControlState, Selection, selection_stroke};
+use crate::widgets::shape_art;
 
 /// Высота строки с названием и длительностью.
 const CLIP_TITLE_HEIGHT: f32 = 18.0;
+/// Силуэт фигуры перед именем клипа.
+const SHAPE_MARK: Vec2 = Vec2::new(13.0, 9.0);
 const TITLE_INSET: f32 = 8.0;
 /// Уже этого длительность не помещается рядом с именем.
 const DURATION_MIN_WIDTH: f32 = 96.0;
@@ -283,7 +286,14 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
         right = place.left() - TITLE_INSET;
         right = paint_effect_count(&painter, params, right, middle) - TITLE_INSET;
     }
-    let left = shown.left() + TITLE_INSET;
+    let mut left = shown.left() + TITLE_INSET;
+    // Фигуру узнают по силуэту: имена у них похожие, а клипов в сцене много.
+    if let Some(shape) = params.clip.shape() {
+        let corner = Pos2::new(left, middle - SHAPE_MARK.y / 2.0);
+        let place = Rect::from_min_size(corner, SHAPE_MARK);
+        shape_art::paint(&painter, place, shape.kind(), theme.clip_meta);
+        left = place.right() + TITLE_INSET;
+    }
     let mut name = LayoutJob::simple_singleline(
         params.clip.title().to_owned(),
         FontId::proportional(11.0),

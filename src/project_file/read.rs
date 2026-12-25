@@ -7,6 +7,8 @@
 // Импортируем работу с файлами: чтение байтов и время последней записи.
 use super::compounds::compound_of;
 use super::effects::{Shelf, copies_of, effect_kind_of, effects_of};
+use super::keyframes::knob_animation_of;
+use super::knobs::knob_values_of;
 use super::luts::luts_of;
 use super::masks::masks_of;
 use super::motions::motions_of;
@@ -23,6 +25,7 @@ use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle}
 use crate::model::project::{ClipEnds, EndLengths, EndMarks};
 use crate::model::project::{ClipFades, ClipMotion};
 use crate::model::settings::KeepEnds;
+use crate::model::shape::{Shape, ShapeKind};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::source_color::SourceColor;
@@ -471,7 +474,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         // Подпись клипа.
         name: file.name.clone(),
         // Содержимое: ссылка на источник или собственный текст проекта.
-        content: content_of(&file.content),
+        content: content_of(&file.content)?,
         // Отсутствующее поле compatible со старым text-клипом и будет выведено моделью.
         text_presentation: text_presentation_of_clip(file)?,
         // Поток источника: отсутствующее поле оставляет вывод дорожкой при сборке.
@@ -547,9 +550,9 @@ fn transition_of(file: &TransitionFile, shelf: &Shelf) -> Result<TransitionResto
 }
 
 // Читаем содержимое клипа.
-fn content_of(content: &ClipContentFile) -> ClipContent {
+fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
     // Сопоставляем вариант файла содержимому клипа.
-    match content {
+    Ok(match content {
         // Медиаклип ссылается на источник по идентификатору.
         ClipContentFile::Media { source } => ClipContent::Media(MediaId::from_value(*source)),
         // Текстовый клип хранит собственный текст проекта.
@@ -557,11 +560,21 @@ fn content_of(content: &ClipContentFile) -> ClipContent {
             // Текст клипа.
             text: text.clone(),
         },
+        ClipContentFile::Shape {
+            shape,
+            values,
+            animation,
+        } => {
+            let kind = ShapeKind::from_key(shape);
+            let kind = kind.ok_or_else(|| LoadError::UnknownShape(shape.clone()))?;
+            let (values, keyframes) = (knob_values_of(values)?, knob_animation_of(animation)?);
+            ClipContent::Shape(Box::new(Shape::restored(kind, values, keyframes)))
+        }
         ClipContentFile::Adjustment => ClipContent::Adjustment,
         ClipContentFile::Compound { compound } => {
             ClipContent::Compound(CompoundId::from_value(*compound))
         }
-    }
+    })
 }
 
 // Читаем полуоткрытый интервал времени.

@@ -65,12 +65,24 @@ pub(super) fn choose(
     let offered = offered(selection);
     let shown = one_of(&offered, reveal.unwrap_or_else(|| remembered(ui.ctx())));
     let mut open = shown;
-    let choices: Vec<_> = offered.iter().map(|tab| (*tab, tab.label())).collect();
+    let choices: Vec<_> = offered
+        .iter()
+        .map(|tab| (*tab, label_of(*tab, selection)))
+        .collect();
     segmented(ui, &choices, &mut open, config);
     if reveal.is_some() || open != shown {
         ui.data_mut(|memory| memory.insert_temp(memory_key(), open));
     }
     open
+}
+
+/// У фигур первая вкладка — о них самих: видео они не бывают.
+fn label_of(tab: InspectorTab, selection: &InspectorSelection<'_>) -> &'static str {
+    if tab == InspectorTab::Video && selection.clips().all(|clip| clip.shape().is_some()) {
+        "Shape"
+    } else {
+        tab.label()
+    }
 }
 
 /// Вкладка, которая открыта для этого выделения.

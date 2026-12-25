@@ -383,7 +383,7 @@ impl<'plan> Materials<'plan> {
                 Some(Material::File(file.path.clone()))
             }
             ClipContent::Compound(compound) => self.montage(*compound).map(Material::Montage),
-            ClipContent::Text { .. } | ClipContent::Adjustment => None,
+            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => None,
         }
     }
 
@@ -590,6 +590,9 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
     let content = match clip.content() {
         ClipContent::Text { text } => {
             VisualContent::Text(Box::new(titles::text_content(text, clip)))
+        }
+        ClipContent::Shape(shape) => {
+            VisualContent::Shape(super::shapes::shape_content(shape, clip))
         }
         ClipContent::Adjustment => VisualContent::Adjustment,
         ClipContent::Media(_) | ClipContent::Compound(_) => {

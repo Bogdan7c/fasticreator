@@ -9,12 +9,15 @@ use crate::theme::UNTINTED;
 use crate::theme::shape::CARD_RADIUS;
 use crate::theme::{SampleArt, SceneColors};
 use crate::widgets::icons::{IconKind, draw_icon};
-use crate::widgets::letter_art;
+use crate::widgets::{letter_art, shape_art};
 use egui::epaint::RectShape;
 use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, pos2, vec2,
 };
 use property::Id;
+
+/// Поле вокруг фигуры на плитке, доля её высоты.
+const SHAPE_MARGIN: f32 = 0.2;
 
 pub(super) fn paint(
     painter: &Painter,
@@ -32,6 +35,11 @@ pub(super) fn paint(
             if let Some(template) = shelves.styles.get(place) {
                 letter_art::style_sample(&painter, rect, &template.style, "My title");
             }
+        }
+        CreativeEntry::Shape(kind) => {
+            painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
+            let room = rect.shrink(rect.height() * SHAPE_MARGIN);
+            shape_art::paint(&painter, room, kind, config.theme.text_primary);
         }
         CreativeEntry::Subtitle => {
             scene(&painter, rect, art.day);

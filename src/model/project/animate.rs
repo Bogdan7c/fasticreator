@@ -47,7 +47,9 @@ impl Clip {
         }
         Some(match self.content {
             ClipContent::Text { .. } => Subject::Letters,
-            ClipContent::Media(_) | ClipContent::Compound(_) => Subject::Picture,
+            ClipContent::Media(_) | ClipContent::Shape(_) | ClipContent::Compound(_) => {
+                Subject::Picture
+            }
             ClipContent::Adjustment => Subject::Layer,
         })
     }

@@ -7,11 +7,12 @@ use crate::model::{
     creative::EffectInstance,
     ids::ClipId,
     keyframe::{
-        Bend, ClipKeyframes, Easing, KeyframeError, KeyframeParameter, KeyframeTrack, RepeatWay,
-        Retime, StyleParameter, TimeShift, TrackEdit, TrackRef,
+        Bend, ClipKeyframes, Easing, KeyframeError, KeyframeParameter, KeyframeTrack,
+        KnobKeyframes, RepeatWay, Retime, StyleParameter, TimeShift, TrackEdit, TrackRef,
     },
     knobs,
     mask::{MaskOwner, MaskVector},
+    shape::Shape,
     text::{TextKeyframes, TextPresentation},
     time::Time,
 };
@@ -56,6 +57,9 @@ impl Clip {
                 let keyframes = self.text_presentation()?.keyframes();
                 keyframes.track(parameter).map(TrackRef::Numbers)
             }
+            KeyframeParameter::Shape(key) => {
+                self.shape()?.keyframes().track(key).map(TrackRef::Knob)
+            }
         }
     }
 
@@ -69,6 +73,9 @@ impl Clip {
             || self
                 .text_presentation()
                 .is_some_and(|text| text.keyframes().is_animated())
+            || self
+                .shape()
+                .is_some_and(|shape| shape.keyframes().is_animated())
     }
 
     /// Анимированные ручки, которые сейчас на что-то влияют, в порядке показа.
@@ -95,8 +102,13 @@ impl Clip {
             .into_iter()
             .flat_map(TextPresentation::animated_parameters)
             .map(KeyframeParameter::Text);
+        let shape = self.shape().into_iter();
+        let shape = shape
+            .flat_map(Shape::animated_knobs)
+            .map(KeyframeParameter::Shape);
         path.chain(style)
             .chain(text)
+            .chain(shape)
             .chain(effects)
             .chain(masks)
             .collect()
@@ -131,6 +143,9 @@ impl Clip {
                 let style = self.text_presentation()?.style_at(self.local_time(at));
                 parameter.read(&style)
             }
+            KeyframeParameter::Shape(key) => {
+                return self.shape()?.value_at(key, self.local_time(at));
+            }
         };
         Some(KnobValue::Number(number))
     }
@@ -142,6 +157,9 @@ impl Clip {
                 .effects
                 .instance(effect)
                 .is_some_and(|instance| instance.changes_smoothly(key)),
+            KeyframeParameter::Shape(key) => self
+                .shape()
+                .is_some_and(|shape| shape.changes_smoothly(key)),
             KeyframeParameter::Position
             | KeyframeParameter::Style(_)
             | KeyframeParameter::Mask { .. }
@@ -169,6 +187,7 @@ impl Clip {
                 .text_presentation
                 .is_some()
                 .then(|| parameter.described().knob().name().to_owned()),
+            KeyframeParameter::Shape(key) => Some(self.shape()?.knob(key)?.name().to_owned()),
         }
     }
 
@@ -179,9 +198,8 @@ impl Clip {
             KeyframeParameter::Style(parameter) => parameter.described().number(),
             KeyframeParameter::Mask { parameter, .. } => parameter.described().number(),
             KeyframeParameter::Text(parameter) => parameter.described().number(),
-            KeyframeParameter::Effect { effect, key } => {
-                let knob = self.effects.instance(effect).and_then(|it| it.knob(key));
-                return match knob.map(Knob::kind) {
+            KeyframeParameter::Effect { .. } | KeyframeParameter::Shape(_) => {
+                return match self.knob_of(parameter).map(Knob::kind) {
                     Some(KnobKind::Number(number)) => number.unit().suffix(),
                     _ => "",
                 };
@@ -196,6 +214,7 @@ impl Clip {
         self.effects.keep_animation(start, end);
         self.change_mask_animation(|mask| mask.keep_animation(start, end));
         self.change_text_animation(|keys| *keys = keys.window(start, end));
+        self.change_shape_animation(|keys| *keys = keys.window(start, end));
         self.shift_words(Time::from_ticks(start.ticks().saturating_neg()));
     }
 
@@ -223,6 +242,7 @@ impl Clip {
         self.effects.change_keyframes(|keys| keys.retime(moved));
         self.change_mask_animation(|mask| mask.retime_animation(moved));
         self.change_text_animation(|keys| keys.retime(moved));
+        self.change_shape_animation(|keys| keys.retime(moved));
     }
 
     /// Клип вырос влево: прежние ключи остаются на своих кадрах.
@@ -231,6 +251,7 @@ impl Clip {
         self.effects.shift_animation(amount);
         self.change_mask_animation(|mask| mask.shift_animation(amount));
         self.change_text_animation(|keys| keys.shift_right(amount));
+        self.change_shape_animation(|keys| keys.shift_right(amount));
         self.shift_words(amount);
     }
 
@@ -243,6 +264,7 @@ impl Clip {
         if let Some(text) = &mut self.text_presentation {
             text.freeze_at(local);
         }
+        self.change_shape(|shape| shape.freeze_at(local));
     }
 
     /// Слова титра остаются на своём звуке, когда начало клипа уходит от него.
@@ -258,6 +280,12 @@ impl Clip {
         }
     }
 
+    fn change_shape_animation(&mut self, change: impl FnOnce(&mut KnobKeyframes)) {
+        if let Some(shape) = self.shape_mut() {
+            change(shape.keyframes_mut());
+        }
+    }
+
     /// Все ключи лежат внутри клипа.
     pub(super) fn validate_animation(&self) -> Result<(), KeyframeError> {
         let duration = self.duration();
@@ -265,6 +293,9 @@ impl Clip {
         self.masks.validate_duration(duration)?;
         if let Some(text) = &self.text_presentation {
             text.keyframes().validate_duration(duration)?;
+        }
+        if let Some(shape) = self.shape() {
+            shape.keyframes().validate_duration(duration)?;
         }
         let mut effects = self.effects.instances().iter();
         effects.try_for_each(|effect| {
@@ -287,6 +318,9 @@ impl Clip {
             let instance = instance.ok_or(KeyframeError::ParameterNotAnimated)?;
             return instance.upsert_key(key, at, value);
         }
+        if let KeyframeParameter::Shape(key) = parameter {
+            return self.keyed_shape()?.upsert_key(key, at, value);
+        }
         if parameter == KeyframeParameter::Position {
             let place = place_of(value).ok_or(KeyframeError::NotFiniteValue)?;
             return self.set_path_point(at, place, Bend::default());
@@ -294,9 +328,9 @@ impl Clip {
         // Всё остальное — числа.
         let value = value.number().ok_or(KeyframeError::NotFiniteValue)?;
         match parameter {
-            KeyframeParameter::Position | KeyframeParameter::Effect { .. } => {
-                Err(KeyframeError::ParameterNotAnimated)
-            }
+            KeyframeParameter::Position
+            | KeyframeParameter::Effect { .. }
+            | KeyframeParameter::Shape(_) => Err(KeyframeError::ParameterNotAnimated),
             KeyframeParameter::Style(parameter) => {
                 if StyleParameter::PLACE.contains(&parameter) {
                     // Ключ на одной оси и значит, что оси живут порознь. Путь при этом
@@ -341,6 +375,7 @@ impl Clip {
                 .ok_or(KeyframeError::ParameterNotAnimated)?
                 .change_track(parameter, change),
             KeyframeParameter::Text(parameter) => self.text_keyframes()?.change(parameter, change),
+            KeyframeParameter::Shape(key) => self.keyed_shape()?.change_track(key, edit),
         }
     }
 
@@ -358,6 +393,10 @@ impl Clip {
             }
             return;
         }
+        if let KeyframeParameter::Shape(key) = parameter {
+            self.set_shape_constant(key, value);
+            return;
+        }
         if parameter == KeyframeParameter::Position {
             if let Some(place) = place_of(value) {
                 (self.style.pos_x, self.style.pos_y) = (place.x, place.y);
@@ -369,7 +408,9 @@ impl Clip {
             return;
         };
         match parameter {
-            KeyframeParameter::Position | KeyframeParameter::Effect { .. } => {}
+            KeyframeParameter::Position
+            | KeyframeParameter::Effect { .. }
+            | KeyframeParameter::Shape(_) => {}
             KeyframeParameter::Style(parameter) => parameter.write(&mut self.style, value),
             KeyframeParameter::Mask { mask, parameter } => {
                 if let Some(mask) = self.mask_mut(mask) {
@@ -442,7 +483,8 @@ impl Project {
             }),
             KeyframeParameter::Position
             | KeyframeParameter::Style(_)
-            | KeyframeParameter::Text(_) => None,
+            | KeyframeParameter::Text(_)
+            | KeyframeParameter::Shape(_) => None,
         };
         match effect {
             Some(effect) => {

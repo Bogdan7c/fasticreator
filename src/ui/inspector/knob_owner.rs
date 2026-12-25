@@ -1,4 +1,4 @@
-//! Чьи ручки показывает панель: эффекта на клипе, перехода на склейке или на краю клипа.
+//! Чьи ручки показывает панель: эффекта на клипе, перехода на склейке или на краю клипа, фигуры.
 //!
 //! Строкам ручек, меню и наборам настроек всё равно, где стоит эффект; разницу знает только этот
 //! модуль. У перехода нет ключей: как он идёт, решает его ручка `pace`. Предложенного эффекта на
@@ -8,6 +8,7 @@ use super::selection_view::{InspectorSelection, pack_commands};
 use crate::{
     editor::{
         EditorCommand,
+        shape_edit::commands_for_shape_knobs,
         style_edit::{command_for_knob, commands_for_effect_reset, commands_for_knobs},
     },
     model::{
@@ -16,6 +17,7 @@ use crate::{
         keyframe::KeyframeParameter,
         motion::{Motion, MotionKind},
         project::{Clip, MotionEdit},
+        shape::Shape,
     },
     state::effect_note::EffectSubject,
 };
@@ -41,15 +43,50 @@ pub(super) enum KnobOwner<'a> {
         clips: &'a EditedClips<'a>,
         kind: &'a EffectKind,
     },
+    /// Фигуры выделения: видны ручки первой, а правка достаётся всем, у кого такая ручка есть.
+    Shape {
+        selection: &'a InspectorSelection<'a>,
+        clip: &'a Clip,
+        shape: &'a Shape,
+    },
 }
 
 impl<'a> KnobOwner<'a> {
-    pub(super) const fn kind(self) -> &'a EffectKind {
+    /// Эффект, чьи это ручки. `None` — ручки не эффекта, а фигуры.
+    pub(super) const fn effect(self) -> Option<&'a EffectKind> {
         match self {
-            Self::Clip { instance, .. } => instance.kind(),
-            Self::Cut(transition) => transition.kind(),
-            Self::Edge { effect, .. } => effect,
-            Self::Offered { kind, .. } => kind,
+            Self::Clip { instance, .. } => Some(instance.kind()),
+            Self::Cut(transition) => Some(transition.kind()),
+            Self::Edge { effect, .. } => Some(effect),
+            Self::Offered { kind, .. } => Some(kind),
+            Self::Shape { .. } => None,
+        }
+    }
+
+    /// Все ручки владельца, видны они сейчас или нет.
+    pub(super) fn knobs(self) -> &'a [Knob] {
+        match self {
+            Self::Shape { shape, .. } => shape.kind().knobs(),
+            _ => self.effect().map_or(&[], EffectKind::knobs),
+        }
+    }
+
+    /// Имя того, чьи это ручки: по нему помнят открытую вкладку.
+    pub(super) fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Shape { shape, .. } => Some(shape.kind().key()),
+            _ => {
+                let settings = self.effect()?.settings()?;
+                Some(settings.effect().id().as_str())
+            }
+        }
+    }
+
+    /// Выделение, на курсоре которого стоят ручки с ключами. `None` — ключей здесь не бывает.
+    pub(super) const fn keyed_selection(self) -> Option<&'a InspectorSelection<'a>> {
+        match self {
+            Self::Clip { selection, .. } | Self::Shape { selection, .. } => Some(selection),
+            Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
 
@@ -59,7 +96,7 @@ impl<'a> KnobOwner<'a> {
             Self::Clip { instance, .. } => Some(EffectSubject::Placed(instance.id())),
             Self::Cut(transition) => Some(EffectSubject::Joining(transition.id())),
             Self::Edge { motion, .. } => Some(EffectSubject::OnEdge(motion.id())),
-            Self::Offered { .. } => None,
+            Self::Offered { .. } | Self::Shape { .. } => None,
         }
     }
 
@@ -74,6 +111,11 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => transition.kind().shown_knobs(),
             Self::Edge { effect, .. } => effect.shown_knobs(),
             Self::Offered { kind, .. } => kind.shown_knobs(),
+            Self::Shape {
+                selection,
+                clip,
+                shape,
+            } => shape.shown_knobs(clip.local_time(selection.playhead())),
         }
     }
 
@@ -84,6 +126,7 @@ impl<'a> KnobOwner<'a> {
                 effect: instance.id(),
                 key,
             }),
+            Self::Shape { .. } => Some(KeyframeParameter::Shape(key)),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
@@ -99,13 +142,18 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => transition.kind().settings()?.value(key).cloned(),
             Self::Edge { effect, .. } => effect.settings()?.value(key).cloned(),
             Self::Offered { kind, .. } => kind.settings()?.value(key).cloned(),
+            Self::Shape {
+                selection,
+                clip,
+                shape,
+            } => shape.value_at(key, clip.local_time(selection.playhead())),
         }
     }
 
     /// Все ручки такими, какими их видно на курсоре: заводские значения в новой версии эффекта
     /// могут стать другими, а набор должен выглядеть как прежде.
     pub(super) fn shown_values(self) -> KnobValues {
-        let knobs = self.kind().knobs().iter();
+        let knobs = self.knobs().iter();
         knobs
             .filter_map(|knob| Some((knob.id(), self.value(knob.id())?)))
             .collect()
@@ -126,6 +174,15 @@ impl<'a> KnobOwner<'a> {
             Self::Offered { clips, kind } => {
                 Self::accept(clips, kind, kind.with_value(key, &value)?)
             }
+            Self::Shape { selection, .. } => pack_commands(
+                selection
+                    .clips()
+                    .flat_map(|clip| {
+                        let values = [(key, value.clone())];
+                        commands_for_shape_knobs(clip, &values, selection.moment())
+                    })
+                    .collect(),
+            ),
         }
     }
 
@@ -145,6 +202,8 @@ impl<'a> KnobOwner<'a> {
             }
             Self::Edge { effect, .. } => self.change_edge(effect.with_values(values)),
             Self::Offered { clips, kind } => Self::accept(clips, kind, kind.with_values(values)),
+            // Наборы настроек есть только у эффектов.
+            Self::Shape { .. } => None,
         }
     }
 
@@ -158,8 +217,8 @@ impl<'a> KnobOwner<'a> {
                 Self::change(transition, transition.kind().with_factory_values())
             }
             Self::Edge { effect, .. } => self.change_edge(effect.with_factory_values()),
-            // Предложенный эффект и так стоит как с завода.
-            Self::Offered { .. } => None,
+            // Предложенный эффект и так стоит как с завода, а фигуры сбрасывает их раздел.
+            Self::Offered { .. } | Self::Shape { .. } => None,
         }
     }
 
@@ -173,7 +232,7 @@ impl<'a> KnobOwner<'a> {
             }),
             Self::Cut(transition) => Self::change(transition, transition.kind().with_code(code)?),
             Self::Edge { effect, .. } => self.change_edge(effect.with_code(code)?),
-            Self::Offered { .. } => None,
+            Self::Offered { .. } | Self::Shape { .. } => None,
         }
     }
 

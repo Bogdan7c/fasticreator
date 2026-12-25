@@ -405,7 +405,10 @@ impl Clip {
     pub const fn compound(&self) -> Option<CompoundId> {
         match self.content {
             ClipContent::Compound(id) => Some(id),
-            ClipContent::Media(_) | ClipContent::Text { .. } | ClipContent::Adjustment => None,
+            ClipContent::Media(_)
+            | ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment => None,
         }
     }
 
@@ -414,7 +417,7 @@ impl Clip {
     pub const fn has_material(&self) -> bool {
         match self.content {
             ClipContent::Media(_) | ClipContent::Compound(_) => true,
-            ClipContent::Text { .. } | ClipContent::Adjustment => false,
+            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => false,
         }
     }
 }
@@ -425,7 +428,7 @@ impl Project {
         match clip.content() {
             ClipContent::Media(media) => self.media_source(*media).map(|source| source.duration()),
             ClipContent::Compound(compound) => self.compound(*compound).map(Compound::length),
-            ClipContent::Text { .. } | ClipContent::Adjustment => None,
+            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => None,
         }
     }
 }

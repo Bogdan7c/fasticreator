@@ -21,7 +21,9 @@ use crate::media::payload::Waveform;
 // Импортируем frame texture handle: панель рисует заимствованный ресурс, не владея им.
 use egui::load::SizedTexture;
 // Импортируем библиотеку: вкладки, запрос показа и адреса карточек.
-use crate::library::{CardFilter, CardSort, CardView, LibraryTab, collect_cards, resolve_card};
+use crate::library::{
+    CardFilter, CardSort, CardView, EffectShelf, LibraryTab, collect_cards, resolve_card,
+};
 // Импортируем очередь импорта и путь материала: файлы ждут разбора в ней.
 use crate::library::ImportQueue;
 // Импортируем идентификатор источника: по нему панель отмечает недоступные файлы.
@@ -39,6 +41,7 @@ use crate::widgets::chrome::{draw_focus_ring, icon_button, search_field};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::overflow::overflow_bar;
+use crate::widgets::segmented::segmented;
 
 // Подмодуль намерений панели: что библиотека просит у приложения.
 pub(crate) mod actions;
@@ -233,6 +236,11 @@ pub fn show(
                 // Ввоз файлов, фильтр и порядок относятся только к файлам проекта.
                 if state.library.tab.shows_sources() {
                     library_actions_row(content, state, config, inputs.analysis, &mut actions);
+                    content.add_space(8.0);
+                }
+                if state.library.tab == LibraryTab::Effects {
+                    let shelf = &mut state.library.effect_shelf;
+                    segmented(content, &EffectShelf::CHOICES, shelf, config);
                     content.add_space(8.0);
                 }
                 // Список карточек занимает остаток высоты панели.

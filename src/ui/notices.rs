@@ -128,6 +128,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         // Заблокированная дорожка не даёт паре поехать вместе.
         ClipOpError::LinkedTrackLocked => "Unlock the linked track before editing the pair.",
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
+        ClipOpError::ShapeExpected => "Only a shape has these settings.",
         ClipOpError::TextContentExpected => "Only a text clip has editable text.",
         ClipOpError::Text(TextEditError::WrongRange) => "The text has changed. Select it again.",
         ClipOpError::Text(TextEditError::NotFiniteValue) => "This value is not a number.",
@@ -818,6 +819,9 @@ fn load_error_text(
         }
         LoadError::BrokenKnob { name } => {
             format!("the file contains a broken effect setting “{name}”")
+        }
+        LoadError::UnknownShape(name) => {
+            format!("the file uses the shape \"{name}\", which this version does not know")
         }
         LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
         LoadError::BrokenEffectFolder => "the file contains a broken effect folder".to_string(),

@@ -47,8 +47,8 @@ use super::tabs::{self, InspectorTab};
 use super::timing;
 use super::transitions::{self, TransitionContext};
 use super::{
-    InspectorOutcome, InspectorPage, animate, compound, creative, follow, info, source_color,
-    steadiness, titles, voice,
+    InspectorOutcome, InspectorPage, animate, compound, creative, follow, info, shape,
+    source_color, steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
 
@@ -197,6 +197,8 @@ impl ShownTab<'_> {
             animate(ui, edits);
             titles::show_layers(ui, config, &part, panel, frame, availability, edits);
         } else {
+            let frame = self.panels.masks.frame;
+            shape::show(ui, config, &part, frame, availability, edits);
             animate(ui, edits);
         }
         show_picture(ui, config, &part, self.panels.masks, availability, edits);
@@ -265,8 +267,10 @@ impl ShownTab<'_> {
         if part.clips().all(|clip| clip.motion_subject().is_none()) {
             timing::show_fades(ui, config, part, availability, edits);
         }
-        // Скорость есть у материала, а у слоя его нет.
-        let speed = if selection.capabilities().layer {
+        // Скорость есть у материала, а у слоя и у фигуры его нет.
+        let has_no_material =
+            selection.capabilities().layer || selection.clips().all(|clip| clip.shape().is_some());
+        let speed = if has_no_material {
             None
         } else {
             let frames = timing::FrameContext {

@@ -10,7 +10,9 @@
 //! «третий прямоугольник» после смены фильтра указывал бы на другой файл.
 
 // Импортируем типы библиотеки: вкладки, запрос показа и адрес карточки.
-use crate::library::{CardFilter, CardKey, CardSort, CardView, LibraryQuery, LibraryTab};
+use crate::library::{
+    CardFilter, CardKey, CardSort, CardView, EffectShelf, LibraryQuery, LibraryTab,
+};
 use crate::model::project::Material;
 use crate::{model::ids::MediaId, workspace::ProxyWish};
 use property::Id;
@@ -23,6 +25,8 @@ pub struct LibraryState {
     pub tab: LibraryTab,
     // Запрос показа: поиск, фильтр по типу, порядок и вид списка.
     pub query: LibraryQuery,
+    /// Какие плитки вкладки эффектов показаны.
+    pub effect_shelf: EffectShelf,
     /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
     pub hover_previews: bool,
     /// Файлы, о копиях которых владелец решил сам.
@@ -49,6 +53,7 @@ impl Default for LibraryState {
             tab: LibraryTab::Media,
             // Запрос показа ничего не ищет и не фильтрует.
             query: LibraryQuery::default(),
+            effect_shelf: EffectShelf::default(),
             hover_previews: true,
             proxy_wishes: HashMap::new(),
             favorites: BTreeSet::new(),

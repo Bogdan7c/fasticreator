@@ -20,7 +20,7 @@ use crate::model::clip_style::{ClipStyle, CropEdge, CropInsets};
 use crate::model::ids::ClipId;
 use crate::model::mask::MaskVector;
 use crate::model::media::MediaKind;
-use crate::model::project::{Clip, Project, TrackKind};
+use crate::model::project::{Clip, LaidArea, Project, TrackKind};
 // Импортируем точный размер кадра проекта: mapping не использует фиксированный 16:9.
 use crate::model::settings::FrameSize;
 use crate::model::tracking::projected;
@@ -28,9 +28,12 @@ use crate::model::tracking::projected;
 use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPoint};
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
+use crate::workspace::FrameSnapSettings;
 
 use super::{
-    aim_canvas, color_canvas, mask_canvas, path_canvas, pivot_canvas,
+    aim_canvas, color_canvas, draw_canvas,
+    guides::{self, GuideLine, Guides},
+    mask_canvas, path_canvas, pivot_canvas, shape_canvas,
     title_canvas::{self, TypingPlace},
     track_canvas,
 };
@@ -135,6 +138,7 @@ pub(super) struct ObjectGeometry {
     pub(super) half_size: Vec2,
     // Поворот объекта в радианах.
     radians: f32,
+    grips: Grips,
 }
 
 impl ObjectGeometry {
@@ -151,6 +155,25 @@ impl ObjectGeometry {
                 frame.height() as f32 * style.scale_y() / 200.0,
             ),
             radians: style.rotation.to_radians(),
+            grips: Grips::RotationAndScale,
+        }
+    }
+
+    /// Рамка вокруг фигуры: `area` задана от середины клипа, пока он не увеличен. Углами такой рамки
+    /// распоряжается сама фигура.
+    fn of_area(style: &ClipStyle, area: LaidArea) -> Self {
+        let center = style.on_frame(area.center);
+        Self {
+            center: ProjectPoint {
+                x: center.x,
+                y: center.y,
+            },
+            half_size: Vec2::new(
+                area.size.x * style.scale_x() / 200.0,
+                area.size.y * style.scale_y() / 200.0,
+            ),
+            radians: style.rotation.to_radians(),
+            grips: Grips::Rotation,
         }
     }
 
@@ -213,6 +236,14 @@ impl ObjectGeometry {
     }
 }
 
+/// Что рамка умеет сама.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grips {
+    RotationAndScale,
+    /// Углами рамки распоряжается сама фигура.
+    Rotation,
+}
+
 // Совместимый выбранный клип: его можно править именно в текущем preview-кадре.
 struct EditableTarget<'a> {
     // Read-only clip, из которого canvas каждый кадр получает актуальный документный style.
@@ -258,6 +289,9 @@ pub(super) fn show(
         return actions;
     }
     if let Some(actions) = color_canvas::show(ui, &placement, viewport, state, document, config) {
+        return actions;
+    }
+    if let Some(actions) = draw_canvas::show(ui, &placement, viewport, state, document, config) {
         return actions;
     }
     if let Some(actions) = title_canvas::show(ui, &placement, viewport, state, document, config) {
@@ -325,7 +359,11 @@ pub(super) fn show(
     let sights = document.sights_of(target.clip.id());
     let evaluated_style = target.clip.shown_style_at(at, &sights);
     let viewport = viewport.on_plane(target.clip.laid_at(at, &sights));
-    let geometry = ObjectGeometry::from_style(&evaluated_style, viewport.frame_size());
+    let area = target.clip.shape_area(at);
+    let geometry = match area {
+        Some(area) => ObjectGeometry::of_area(&evaluated_style, area),
+        None => ObjectGeometry::from_style(&evaluated_style, viewport.frame_size()),
+    };
     // Сначала рисуем контур, затем handles: handles остаются самыми читаемыми.
     draw_overlay(
         &painter,
@@ -360,6 +398,7 @@ pub(super) fn show(
             path_canvas::show_trail(&stage, &take.trail);
         }
         actions.extend(path_canvas::show(ui, &stage, state));
+        actions.extend(shape_canvas::show(ui, &stage, state));
         actions.extend(pivot_canvas::show(ui, &stage, state));
     }
     // Этот интерактивный rect держит pointer capture на всё время drag, даже когда курсор вышел за handle.
@@ -402,7 +441,15 @@ pub(super) fn show(
     if response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()
     {
-        update_drag(document, state, viewport, pointer, &mut actions);
+        let settings = guides::settings_in_hand(ui, state);
+        let lines = update_drag(document, state, viewport, pointer, settings, &mut actions);
+        // Линии идут по кадру, а не по поверхности, на которой лежит клип.
+        guides::paint(
+            &painter,
+            viewport.on_plane(Projection::STILL),
+            &lines,
+            config,
+        );
     }
     // Release завершает pointer capture; crop transaction остаётся открытой до явного Apply/Cancel.
     if response.drag_stopped() {
@@ -519,9 +566,14 @@ fn draw_overlay(
     ));
     let center = viewport.project_to_viewport(geometry.center);
     match mode {
-        CanvasMode::Transform => {
-            draw_transform_handles(painter, interaction_rect, &outer, center, config)
-        }
+        CanvasMode::Transform => draw_transform_handles(
+            painter,
+            interaction_rect,
+            &outer,
+            center,
+            geometry.grips,
+            config,
+        ),
         CanvasMode::Crop => draw_crop_handles(painter, viewport, geometry, style.crop(), config),
     }
 }
@@ -540,9 +592,11 @@ fn draw_transform_handles(
     interaction_rect: Rect,
     outer: &[Pos2],
     center: Pos2,
+    grips: Grips,
     config: &AppConfig,
 ) {
-    for corner in outer {
+    let corners = outer.iter().filter(|_| grips == Grips::RotationAndScale);
+    for corner in corners {
         painter.rect_filled(
             Rect::from_center_size(*corner, Vec2::splat(HANDLE_SIZE)),
             2.0,
@@ -627,7 +681,10 @@ fn hit_test(
             if Rect::from_center_size(rotation, Vec2::splat(HANDLE_SIZE)).contains(pointer) {
                 return Some(CanvasOperation::Rotate);
             }
-            for (index, corner) in outer.iter().enumerate() {
+            let corners = outer
+                .iter()
+                .filter(|_| geometry.grips == Grips::RotationAndScale);
+            for (index, corner) in corners.enumerate() {
                 if Rect::from_center_size(*corner, Vec2::splat(HANDLE_SIZE)).contains(pointer) {
                     return Some(scale_operation(index));
                 }
@@ -735,11 +792,12 @@ fn update_drag(
     state: &mut UiState,
     viewport: ViewportTransform,
     pointer: Pos2,
+    snap: FrameSnapSettings,
     actions: &mut Vec<EditorAction>,
-) {
+) -> Vec<GuideLine> {
     // Копируем snapshot: дальше UI можно изменять без заимствования canvas-state.
     let Some(gesture) = state.canvas.gesture().cloned() else {
-        return;
+        return Vec::new();
     };
     // Объект мог быть удалён, скрыт, заблокирован или перестать быть активным после начала capture.
     let Some(target) = editable_target_by_id(
@@ -748,22 +806,33 @@ fn update_drag(
         document.shown_time(state.player.playhead()),
     ) else {
         state.canvas.finish_pointer_gesture();
-        return;
+        return Vec::new();
     };
     // Crop operation нельзя применить к text/audio даже при устаревшем UI snapshot.
     if matches!(gesture.operation, CanvasOperation::Crop { .. }) && !target.crop_supported {
         state.canvas.finish_pointer_gesture();
-        return;
+        return Vec::new();
     }
     // Все вычисления идут от start style и origin pointer в системе проекта.
     let current_pointer = viewport.viewport_to_project(pointer);
-    let next_style = style_after_drag(
+    let mut next_style = style_after_drag(
         &gesture.start_style,
         viewport.frame_size(),
         gesture.operation,
         gesture.start_pointer,
         current_pointer,
     );
+    let lines = if gesture.operation == CanvasOperation::Move {
+        {
+            let at = document.shown_time(state.player.playhead());
+            let guides = Guides::collect(document, Some(gesture.clip), at, viewport, snap);
+            guides.map_or_else(Vec::new, |guides| {
+                guides.place_clip(document, target.clip, at, &mut next_style)
+            })
+        }
+    } else {
+        Vec::new()
+    };
     // Неподвижный указатель и clamp crop не создают лишнего document revision. Активные
     // дорожки получают keyframe в playhead, остальные поля остаются постоянным ClipStyle.
     actions.extend(
@@ -777,6 +846,7 @@ fn update_drag(
         .into_iter()
         .map(EditorAction::Command),
     );
+    lines
 }
 
 // Проверяем доступность адресного клипа без зависимости от current selection.

@@ -20,6 +20,7 @@ pub enum IconKind {
     Audio,
     Text,
     Stickers,
+    Graphics,
     Effects,
     Transitions,
     Captions,
@@ -185,6 +186,7 @@ pub fn draw_icon_state(
         | IconKind::Audio
         | IconKind::Text
         | IconKind::Stickers
+        | IconKind::Graphics
         | IconKind::Effects
         | IconKind::Transitions
         | IconKind::Captions

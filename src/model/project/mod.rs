@@ -14,6 +14,7 @@
 use crate::model::clip_style::ClipStyle;
 use crate::model::ear::HeardSounds;
 use crate::model::motion_blur::ClipBlur;
+use crate::model::shape::Shape;
 use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::speech_fixes::SpeechFixes;
@@ -88,6 +89,7 @@ mod ripple_start;
 mod lay;
 mod path_edit;
 mod picture_spot;
+mod shapes;
 mod shared_effects;
 mod sights;
 mod smear;
@@ -315,6 +317,8 @@ pub enum ClipContent {
         // Текст, который покажет клип.
         text: String,
     },
+    /// Фигура, нарисованная самим редактором.
+    Shape(Box<Shape>),
     /// Своего материала нет: эффекты клипа меняют всё, что лежит под ним.
     Adjustment,
     /// Другой монтаж проекта, показанный одним клипом.
@@ -340,6 +344,8 @@ pub struct ClipSpec {
     speed: Speed,
     /// Движения нового клипа.
     motions: Vec<MotionKind>,
+    /// Место и размер нового клипа. `None` — посередине кадра.
+    style: Option<Box<ClipStyle>>,
 }
 
 // Реализация описаний для двух видов содержимого.
@@ -424,6 +430,28 @@ impl ClipSpec {
             // Постоянная скорость клипа.
             speed,
             motions: Vec::new(),
+            style: None,
+        }
+    }
+
+    /// Клип сразу встаёт в кадре так, как в `style`.
+    pub fn with_style(mut self, style: ClipStyle) -> Self {
+        self.style = Some(Box::new(style));
+        self
+    }
+
+    /// Описывает клип с фигурой: источника и точки входа у него нет.
+    pub fn shape(shape: Shape, timeline: TimeRange) -> Self {
+        Self {
+            name: shape.kind().label().to_owned(),
+            content: ClipContent::Shape(Box::new(shape)),
+            text_presentation: None,
+            stream: MediaKind::Video,
+            timeline,
+            source_start: Time::ZERO,
+            speed: Speed::NORMAL,
+            motions: Vec::new(),
+            style: None,
         }
     }
 
@@ -456,6 +484,7 @@ impl ClipSpec {
             // Текст идёт с обычной скоростью.
             speed: Speed::NORMAL,
             motions: Vec::new(),
+            style: None,
         }
     }
 
@@ -522,6 +551,7 @@ impl ClipSpec {
             source_start: Time::ZERO,
             speed: Speed::NORMAL,
             motions: Vec::new(),
+            style: None,
         }
     }
 }
@@ -614,8 +644,8 @@ impl Clip {
             fades: ClipFades::default(),
             motions: ClipMotions::new(motions),
             voice_care: VoiceCare::default(),
-            // Новый клип стартует с нейтральным видом.
-            style: ClipStyle::default(),
+            // Без названного места новый клип встаёт посередине.
+            style: spec.style.map_or_else(ClipStyle::default, |style| *style),
             // Без ключей style остаётся постоянным значением нового клипа.
             keyframes: ClipKeyframes::default(),
             // Новый клип не получает неявных эффектов.
@@ -648,9 +678,10 @@ impl Clip {
                 .map(str::trim)
                 .find(|line| !line.is_empty())
                 .unwrap_or(&self.name),
-            ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Compound(_) => {
-                &self.name
-            }
+            ClipContent::Media(_)
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Compound(_) => &self.name,
         }
     }
 
@@ -685,7 +716,10 @@ impl Clip {
             // Медиаклип помнит, из какого источника взят материал.
             ClipContent::Media(source) => Some(*source),
             // Текстовый клип источника не имеет.
-            ClipContent::Text { .. } | ClipContent::Adjustment | ClipContent::Compound(_) => None,
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Adjustment
+            | ClipContent::Compound(_) => None,
         }
     }
 
@@ -843,6 +877,8 @@ pub enum ClipOpError {
     LinkedTrackLocked,
     // Команда текста адресована медиаклипу, у которого нет собственного текста проекта.
     TextContentExpected,
+    // Правят фигуру, а клип показывает не её.
+    ShapeExpected,
     /// Правка титра не подходит к его тексту.
     Text(TextEditError),
     /// Под слоем нет ничего, что он мог бы изменить.

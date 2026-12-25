@@ -6,7 +6,7 @@ Owner decisions (binding):
 - Timeline mechanics stay classic (tracks, main track magnet); functions go towards professional editors.
 - Hardware zero-copy everywhere: frames never go to CPU memory, neither playback nor UI (thumbnails included).
 - Export runs in a separate helper process (`mem:export-background-tasks`). Tests that encode can hang the GPU video block: never run them without asking the owner.
-- `main` is the base branch. Risky or large work goes to its own branch, committed locally; push and merge only on request.
+- `main` is the base branch. Risky or large work goes to its own branch, committed locally. Steps of an approved stage are merged and pushed right after the live check (AGENTS.md, Stage workflow); anything else only on request.
 - The whole project draws through raw Vulkan (`ash`, `crates/gpu`), no wgpu: the owner wants full control for future features.
 
 ## Map
@@ -27,6 +27,7 @@ Owner decisions (binding):
 - Settings window, disk cache care, planned render cache: `mem:settings-cache`.
 - Compound clips (nested montages, `SequenceId`, `Material`): `mem:compound-clips`.
 - Titles (letters, fonts, styles, typing on the frame): `mem:titles`.
+- Shapes, drawing in the player, guides on the picture: `mem:shapes`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.
 - Voice recording (microphone, countdown, takes, sync): `mem:voice-recording`.
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.

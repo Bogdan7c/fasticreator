@@ -121,7 +121,7 @@ impl PlaybackPlan {
                 ClipContent::Compound(id) => self
                     .compound(*id)
                     .is_some_and(|inner| self.montage_shows(inner, media, clip.source_time_at(at))),
-                ClipContent::Text { .. } | ClipContent::Adjustment => false,
+                ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => false,
             })
     }
 }

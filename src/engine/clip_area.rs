@@ -1,6 +1,6 @@
 //! Какой прямоугольник у клипа видно, пока его ручки не тронуты.
 //!
-//! У титра это буквы, у файла — его картинка, у составного клипа — весь кадр. Буквы ставит тот же
+//! У титра это буквы, у фигуры — она сама, у файла — его картинка, у составного клипа — весь кадр. Буквы ставит тот же
 //! набор, что рисует кадр, поэтому ответ живёт в движке.
 use super::titles::letters_area;
 use crate::model::{
@@ -13,6 +13,7 @@ use crate::model::{
 pub(crate) fn untouched_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     match clip.content() {
         ClipContent::Text { .. } => letters_area(clip, at, document.settings().frame_size()),
+        ClipContent::Shape(_) => clip.shape_area(at),
         ClipContent::Compound(_) => Some(whole_frame(document)),
         ClipContent::Media(_) | ClipContent::Adjustment => document.untouched_area(clip.id()),
     }

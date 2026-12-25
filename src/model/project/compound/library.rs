@@ -29,6 +29,7 @@ impl ClipSpec {
             source_start: Time::ZERO,
             speed: Speed::NORMAL,
             motions: Vec::new(),
+            style: None,
         })
     }
 }

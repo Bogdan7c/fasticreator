@@ -90,8 +90,8 @@ impl MaskSpace {
     }
 
     /// Маска рисуется на самой картинке клипа, до укладки на холст.
-    pub(super) fn on_picture(source: (f64, f64), style: &VisualStyle, project: PixelSize) -> Self {
-        let clip = from_uv(fitted(source, sides(project)));
+    pub(super) fn on_picture(extent: Extent, style: &VisualStyle) -> Self {
+        let clip = from_uv(extent.laid);
         Self {
             clip,
             frame: clip.then(&clip_to_frame(style)),
@@ -105,6 +105,45 @@ impl MaskSpace {
     }
 }
 
+/// Картинка клипа и место, которое она занимает в кадре проекта, пока клип не двигали.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Extent {
+    /// Свой размер картинки, в её пикселях.
+    own: (f64, f64),
+    /// Стороны в кадре проекта.
+    laid: (f64, f64),
+    /// Прямоугольник, от краёв которого отсчитывают обрезку.
+    cropped: (f64, f64),
+}
+
+impl Extent {
+    /// Снятая картинка вписана в кадр проекта целиком, пропорции сохраняются.
+    pub(super) fn fitted(own: (f64, f64), project: PixelSize) -> Self {
+        let frame = sides(project);
+        Self {
+            own,
+            laid: fitted(own, frame),
+            cropped: frame,
+        }
+    }
+
+    /// Нарисованное занимает столько места, сколько ему нужно, пусть и больше кадра. Обрезки у него
+    /// нет.
+    pub(super) const fn drawn(sides: [f64; 2]) -> Self {
+        let sides = (sides[0], sides[1]);
+        Self {
+            own: sides,
+            laid: sides,
+            cropped: sides,
+        }
+    }
+
+    /// Стороны в кадре проекта.
+    pub(super) const fn laid(self) -> (f64, f64) {
+        self.laid
+    }
+}
+
 fn sides(size: PixelSize) -> (f64, f64) {
     (f64::from(size.width), f64::from(size.height))
 }
@@ -113,11 +152,6 @@ fn sides(size: PixelSize) -> (f64, f64) {
 fn fitted(source: (f64, f64), project: (f64, f64)) -> (f64, f64) {
     let fit = (project.0 / source.0).min(project.1 / source.1);
     (source.0 * fit, source.1 * fit)
-}
-
-/// Стороны картинки в кадре проекта, пока клип не двигали.
-pub(super) fn own_sides(source: (f64, f64), project: PixelSize) -> (f64, f64) {
-    fitted(source, sides(project))
 }
 
 /// Положение картинки на холсте.
@@ -146,25 +180,25 @@ impl Placement {
         project: PixelSize,
         output: PixelSize,
     ) -> Option<Self> {
-        Self::of_sharper(source, 1.0, style, project, output)
+        let extent = Extent::fitted(source, project);
+        Self::of_sharper(extent, 1.0, style, project, output)
     }
 
-    /// Место картинки размером `source`, в которой точек по каждой стороне в `sharpness` раз больше: у материала с
+    /// Место картинки, в которой точек по каждой стороне в `sharpness` раз больше: у материала с
     /// прибавленными деталями размер на холсте прежний, а приближать его можно дальше.
     pub(super) fn of_sharper(
-        source: (f64, f64),
+        extent: Extent,
         sharpness: f64,
         style: &VisualStyle,
         project: PixelSize,
         output: PixelSize,
     ) -> Option<Self> {
-        let project = sides(project);
+        let (project, source, fitted) = (sides(project), extent.own, extent.laid);
         if source.0 <= 0.0 || source.1 <= 0.0 || project.0 <= 0.0 || project.1 <= 0.0 {
             return None;
         }
-        let fitted = fitted(source, project);
         let fit = fitted.0 / source.0;
-        let visible = visible(style, project, fitted);
+        let visible = visible(style, extent);
         let size = (fitted.0 * style.scale_x, fitted.1 * style.scale_y);
         if visible[2] <= visible[0] || visible[3] <= visible[1] || size.0 <= 0.0 || size.1 <= 0.0 {
             return None;
@@ -218,15 +252,14 @@ pub(super) struct Stand {
 
 impl Stand {
     pub(super) fn of(
-        source: (f64, f64),
+        extent: Extent,
         style: &VisualStyle,
         project: PixelSize,
         output: PixelSize,
     ) -> Self {
-        let fitted = fitted(source, sides(project));
         Self {
-            to_canvas: from_uv(fitted).then(&onto_canvas(style, project, output)),
-            visible: visible(style, sides(project), fitted),
+            to_canvas: from_uv(extent.laid).then(&onto_canvas(style, project, output)),
+            visible: visible(style, extent),
         }
     }
 
@@ -261,12 +294,13 @@ pub(super) fn onto_canvas(
 }
 
 /// Видимая после кадрирования часть картинки в её uv.
-fn visible(style: &VisualStyle, project: (f64, f64), fitted: (f64, f64)) -> [f64; 4] {
+fn visible(style: &VisualStyle, extent: Extent) -> [f64; 4] {
+    let Extent { laid, cropped, .. } = extent;
     [
-        crop_edge(style.crop.left, project.0, fitted.0),
-        crop_edge(style.crop.top, project.1, fitted.1),
-        crop_edge(1.0 - style.crop.right, project.0, fitted.0),
-        crop_edge(1.0 - style.crop.bottom, project.1, fitted.1),
+        crop_edge(style.crop.left, cropped.0, laid.0),
+        crop_edge(style.crop.top, cropped.1, laid.1),
+        crop_edge(1.0 - style.crop.right, cropped.0, laid.0),
+        crop_edge(1.0 - style.crop.bottom, cropped.1, laid.1),
     ]
 }
 
@@ -294,9 +328,56 @@ pub(super) fn text_raster(
     project: PixelSize,
     output: PixelSize,
 ) -> (PixelSize, f64) {
-    let width = f64::from(project.width.max(1));
-    let height = f64::from(project.height.max(1));
-    let wanted = largest_growth(style, sides(project)) * f64::from(output.width) / width;
+    let extent = Extent::drawn([f64::from(project.width), f64::from(project.height)]);
+    drawn_raster(extent, style, project, output)
+}
+
+/// Холст фигуры: она бывает и меньше, и больше кадра.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Room {
+    pub(super) extent: Extent,
+    pub(super) size: PixelSize,
+    pub(super) pixels_per_unit: f64,
+}
+
+/// Холст, на который ложатся `sides` единиц проекта.
+///
+/// Стороны кратны этому числу точек: пока фигура меняется, холст не меняется каждый кадр. Чётными
+/// они нужны и сами по себе: тогда точки холста совпадают с точками кадра, и края не мылятся.
+const ROOM_STEP: f64 = 32.0;
+
+pub(super) fn drawn_room(
+    wanted: [f64; 2],
+    style: &VisualStyle,
+    project: PixelSize,
+    output: PixelSize,
+) -> Room {
+    let (_, pixels_per_unit) = drawn_raster(Extent::drawn(wanted), style, project, output);
+    let side = |units: f64| {
+        let pixels = (units * pixels_per_unit / ROOM_STEP).ceil() * ROOM_STEP;
+        pixels.clamp(ROOM_STEP, MAX_SIDE)
+    };
+    let [width, height] = wanted.map(side);
+    Room {
+        extent: Extent::drawn([width / pixels_per_unit, height / pixels_per_unit]),
+        size: PixelSize {
+            width: width as u32,
+            height: height as u32,
+        },
+        pixels_per_unit,
+    }
+}
+
+/// То же для картинки со своим местом в кадре.
+fn drawn_raster(
+    extent: Extent,
+    style: &VisualStyle,
+    project: PixelSize,
+    output: PixelSize,
+) -> (PixelSize, f64) {
+    let (width, height) = (extent.laid.0.max(1.0), extent.laid.1.max(1.0));
+    let on_screen = f64::from(output.width) / f64::from(project.width.max(1));
+    let wanted = largest_growth(style, extent.laid) * on_screen;
     // Шаг в четверть масштаба: при плавном увеличении буквы не рисуются заново каждый кадр.
     let stepped = (wanted * 4.0).ceil() / 4.0;
     let ratio = stepped.clamp(0.25, (MAX_SIDE / 2.0 / width.max(height)).max(0.25));
@@ -407,7 +488,8 @@ mod tests {
         };
         let size = (1920.0, 1080.0);
         let width = |sharpness, style: &VisualStyle| {
-            let placement = Placement::of_sharper(size, sharpness, style, PROJECT, PROJECT);
+            let extent = Extent::fitted(size, PROJECT);
+            let placement = Placement::of_sharper(extent, sharpness, style, PROJECT, PROJECT);
             placement.unwrap().picture_size.width
         };
         assert_eq!(width(1.0, &near), 1920);
@@ -445,7 +527,7 @@ mod tests {
             ..VisualStyle::default()
         };
         let source = (1080.0, 1920.0);
-        let on_picture = MaskSpace::on_picture(source, &style, PROJECT);
+        let on_picture = MaskSpace::on_picture(Extent::fitted(source, PROJECT), &style);
         let on_canvas = MaskSpace::on_canvas(&style, PROJECT);
         let apply = |map: Projection, point: (f64, f64)| {
             let [x, y] = map.apply([point.0, point.1]).unwrap();

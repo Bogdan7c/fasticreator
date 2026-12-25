@@ -411,7 +411,9 @@ impl Project {
                     let montage = self.sound_montage(inner, EarSource::Everything, ear, inside);
                     PieceSound::Montage(Arc::new(montage))
                 }
-                ClipContent::Text { .. } | ClipContent::Adjustment => continue,
+                ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => {
+                    continue;
+                }
             };
             pieces.push(SoundPiece {
                 clip: clip.clone(),

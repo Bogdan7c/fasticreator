@@ -73,11 +73,12 @@ mod tests {
     }
 
     /// Виды значков с таблицами: старого кода рисования для них нет.
-    const ICON_TABLE_KINDS: [IconKind; 20] = [
+    const ICON_TABLE_KINDS: [IconKind; 21] = [
         IconKind::Media,
         IconKind::Audio,
         IconKind::Text,
         IconKind::Stickers,
+        IconKind::Graphics,
         IconKind::Effects,
         IconKind::Transitions,
         IconKind::Captions,
@@ -113,6 +114,7 @@ mod tests {
         for kind in [
             IconKind::Media,
             IconKind::Text,
+            IconKind::Graphics,
             IconKind::Effects,
             IconKind::Transitions,
             IconKind::Captions,

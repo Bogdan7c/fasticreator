@@ -5,7 +5,7 @@
 //! ни использовали; эффекты ссылаются на неё по отпечатку.
 use super::{
     error::LoadError,
-    keyframes::{effect_animation_file, effect_animation_of},
+    keyframes::{knob_animation_file, knob_animation_of},
     knobs::{knob_id_of, knob_values_file, knob_values_of},
     luts::{LutShelf, input_file, lut_id, lut_of},
     masks::{masks_file, masks_of},
@@ -269,7 +269,7 @@ fn effect_of(file: &EffectFile, shelf: &Shelf) -> Result<EffectInstance, LoadErr
         id,
         effect_kind_of(&file.kind, Role::Clip, shelf)?,
         file.enabled,
-        effect_animation_of(&file.animation)?,
+        knob_animation_of(&file.animation)?,
         masks_of(&file.masks, MaskOwner::Effect(id))?,
     )
     .started_before(Time::from_ticks(file.head_start_ticks))
@@ -309,7 +309,7 @@ pub(super) fn effect_file(instance: &EffectInstance) -> EffectFile {
         name: instance.name().map(|name| name.as_str().to_owned()),
         folder: instance.folder().map(|folder| folder.value()),
         shared: instance.shared().map(shared_file),
-        animation: effect_animation_file(instance.keyframes()),
+        animation: knob_animation_file(instance.keyframes()),
         masks: masks_file(instance.masks()),
         head_start_ticks: instance.head_start().ticks(),
     }

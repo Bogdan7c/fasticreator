@@ -17,6 +17,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
+use super::FrameSnapSettings;
 use crate::config::LayoutConfig;
 use crate::model::ear::{EarParameter, PitchBorders};
 use crate::model::project::HandCare;
@@ -325,6 +326,9 @@ pub struct WorkspaceSettings {
     /// Проходит ли путь клипа через новые точки плавно, а не углом. Без ключа — плавно.
     #[serde(default = "default_round_paths")]
     pub round_paths: bool,
+    /// К чему липнет то, что ведут рукой по кадру.
+    #[serde(default, skip_serializing_if = "FrameSnapSettings::is_usual")]
+    pub frame_snap: FrameSnapSettings,
     /// Что показывает панель ключей и какой она высоты.
     #[serde(default, skip_serializing_if = "KeyPanelSettings::is_usual")]
     pub key_panel: KeyPanelSettings,
@@ -471,6 +475,7 @@ impl WorkspaceSettings {
             speech_model: None,
             keep_music: default_keep_music(),
             round_paths: default_round_paths(),
+            frame_snap: FrameSnapSettings::default(),
             motion_seconds: None,
             key_panel: KeyPanelSettings::default(),
             pitch: PitchSettings::default(),

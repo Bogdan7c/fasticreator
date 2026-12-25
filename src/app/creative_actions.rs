@@ -1,4 +1,4 @@
-//! Титры, эффекты и переходы из библиотеки: выбирает клип и отправляет команду документу.
+//! Титры, фигуры, эффекты и переходы из библиотеки: выбирает клип и отправляет команду документу.
 
 use super::EditorApp;
 use super::file_dialogs::FilePurpose;
@@ -16,6 +16,7 @@ use crate::model::lut::{LutSettings, fitting_input};
 use crate::model::motion::{Edge, MotionKind};
 use crate::model::project::{ClipOpError, ClipSpec, Project, stream_of};
 use crate::model::project::{LinkPolicy, MotionEdit};
+use crate::model::shape::{Shape, ShapeKind};
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::title_styles::StylePlace;
@@ -51,10 +52,19 @@ impl EditorApp {
         self.create_text(CreativeEntry::TitleStyle(style), self.edit_point());
     }
 
+    pub(super) fn create_shape(&mut self, kind: ShapeKind) {
+        self.create_text(CreativeEntry::Shape(kind), self.edit_point());
+    }
+
     pub(super) fn create_text(&mut self, entry: CreativeEntry, at: Time) {
         let start = at.max(Time::ZERO);
         let end = start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks());
         let range = TimeRange::assume(start, Time::from_ticks(end));
+        if let CreativeEntry::Shape(kind) = entry {
+            let frame = self.controller.document().settings().frame_size();
+            self.insert_text(ClipSpec::shape(Shape::fitting(kind, frame), range));
+            return;
+        }
         let spec = match entry {
             CreativeEntry::Subtitle => ClipSpec::subtitle("Subtitle", "Subtitle", range),
             _ => ClipSpec::text("Title", "Title", range),
@@ -90,9 +100,10 @@ impl EditorApp {
                         self.put_transition(joint, &effect);
                     }
                 }
-                CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
-                    self.create_text(entry, at)
-                }
+                CreativeEntry::Title
+                | CreativeEntry::Subtitle
+                | CreativeEntry::TitleStyle(_)
+                | CreativeEntry::Shape(_) => self.create_text(entry, at),
             },
             CreativeDrop::Layer {
                 entry,
@@ -170,6 +181,7 @@ impl EditorApp {
             CreativeEntry::Title
             | CreativeEntry::Subtitle
             | CreativeEntry::TitleStyle(_)
+            | CreativeEntry::Shape(_)
             | CreativeEntry::Transition(_) => {}
         }
     }

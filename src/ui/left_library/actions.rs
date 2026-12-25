@@ -13,6 +13,7 @@ use crate::effect_library::LutKey;
 use crate::library::CreativeEntry;
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::project::{Material, SourceEdit};
+use crate::model::shape::ShapeKind;
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::time::{Time, TimeRange};
 use crate::state::effect_note::EffectAction;
@@ -137,6 +138,8 @@ pub enum LibraryAction {
     },
     // Создать ручной title из отдельного текстового provider.
     CreateTitle,
+    /// Поставить фигуру в середину кадра.
+    CreateShape(ShapeKind),
     CreateStyledTitle(StylePlace),
     // Создать ручной subtitle: он не смешивается с title catalog.
     CreateSubtitle,

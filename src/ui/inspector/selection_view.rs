@@ -578,9 +578,9 @@ fn is_text(clip: &Clip) -> bool {
     matches!(clip.content(), ClipContent::Text { .. })
 }
 
-/// Визуальные свойства применимы к видеоматериалу и тексту.
+/// Визуальные свойства применимы к видеоматериалу, тексту и фигурам.
 fn is_visual(clip: &Clip) -> bool {
-    is_video(clip) || is_text(clip)
+    is_video(clip) || is_text(clip) || clip.shape().is_some()
 }
 
 /// Свести набор по равенству, не подменяя mixed первым значением.

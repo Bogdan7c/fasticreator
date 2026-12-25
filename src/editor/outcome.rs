@@ -141,6 +141,10 @@ pub enum DocumentChange {
     ClipTextStyleChanged {
         clip: ClipId,
     },
+    /// Изменилась фигура: вид, цвет или размер.
+    ClipShapeChanged {
+        clip: ClipId,
+    },
     // Изменился ordered stack effects/filters одного клипа.
     ClipEffectsChanged {
         clip: ClipId,

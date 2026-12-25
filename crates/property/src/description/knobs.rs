@@ -329,6 +329,11 @@ fn vector(fields: &mut KnobFields, length: usize, role: VectorRole) -> Result<Ve
         default,
         role,
         limits,
+        // Место на картинке всегда меряется её сторонами, и своей единицы у него нет.
+        unit: match role {
+            VectorRole::Point => Unit::Plain,
+            VectorRole::Plain => fields.unit.take().map_or(Unit::Plain, unit),
+        },
     })
 }
 

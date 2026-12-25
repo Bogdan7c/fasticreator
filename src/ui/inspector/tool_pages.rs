@@ -62,9 +62,7 @@ fn remembered<'a>(context: &Context, owner: KnobOwner<'_>, knobs: &[&'a Knob]) -
 }
 
 fn page_memory(owner: KnobOwner<'_>) -> egui::Id {
-    let effect = owner.kind().settings();
-    let effect = effect.map(|settings| settings.effect().id());
-    egui::Id::new(("tool-page", effect))
+    egui::Id::new(("tool-page", owner.name()))
 }
 
 /// Отметка ручки, которая стоит не на заводском месте.

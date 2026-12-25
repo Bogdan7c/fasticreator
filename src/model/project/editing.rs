@@ -416,7 +416,7 @@ impl Project {
             }
             // Текстовый клип материала не имеет.
             ClipContent::Adjustment | ClipContent::Compound(_) => Ok(Some(spec.stream())),
-            ClipContent::Text { .. } => Ok(None),
+            ClipContent::Text { .. } | ClipContent::Shape(_) => Ok(None),
         }
     }
 

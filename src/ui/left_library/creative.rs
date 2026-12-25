@@ -78,6 +78,7 @@ pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
         effects: &state.effects,
         tiles: &state.effect_tiles,
         favorites: &state.library.favorites,
+        shelf: state.library.effect_shelf,
     }
 }
 
@@ -368,7 +369,10 @@ fn show_menu(
     let goes_on_clips = match entry {
         CreativeEntry::Effect { .. } | CreativeEntry::LutFile | CreativeEntry::Lut(_) => true,
         CreativeEntry::Transition(_) => false,
-        CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => return,
+        CreativeEntry::Title
+        | CreativeEntry::Subtitle
+        | CreativeEntry::TitleStyle(_)
+        | CreativeEntry::Shape(_) => return,
     };
     let own = entry.effect_id().and_then(|id| library.own_effect(id));
     tile.context_menu(|menu| {
@@ -404,6 +408,9 @@ const fn hint(entry: CreativeEntry) -> &'static str {
         CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
             "Click to add at the playhead or drag to the timeline"
         }
+        CreativeEntry::Shape(_) => {
+            "Click to put it in the middle, or drag it onto the picture or the timeline"
+        }
         CreativeEntry::Effect { .. } | CreativeEntry::LutFile | CreativeEntry::Lut(_) => {
             "Drag onto a clip, or past it to make a layer over everything beneath.\nClick: selected clip, or a layer if nothing is selected"
         }
@@ -418,6 +425,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::Title => LibraryAction::CreateTitle,
         CreativeEntry::Subtitle => LibraryAction::CreateSubtitle,
         CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
+        CreativeEntry::Shape(kind) => LibraryAction::CreateShape(kind),
         CreativeEntry::Effect { id, .. } => LibraryAction::AddClipEffect { effect: id },
         CreativeEntry::LutFile => LibraryAction::PickLutFile,
         CreativeEntry::Lut(key) => LibraryAction::AddLut { table: key },

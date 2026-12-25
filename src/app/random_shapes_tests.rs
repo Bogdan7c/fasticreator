@@ -1,0 +1,74 @@
+//! Случайные правки фигур: вид, рамка, ручки и ключи.
+use super::super::editing_tests::{Window, seconds};
+use super::Dice;
+use crate::{
+    editor::{EditorAction, EditorCommand},
+    model::{
+        ids::ClipId,
+        keyframe::KeyframeParameter,
+        mask::MaskVector,
+        project::{Clip, LaidArea},
+        shape::{ShapeEdit, ShapeKind},
+    },
+};
+use property::{Knob, KnobKind, KnobValue};
+
+/// Правит случайную фигуру монтажа, а пока их нет, рисует первую.
+pub(super) fn edit_shape(window: &mut Window, dice: &mut Dice) -> String {
+    let document = window.app().document();
+    let clips = document.tracks().iter().flat_map(|track| track.clips());
+    let shapes: Vec<ClipId> = clips
+        .filter(|clip| clip.shape().is_some())
+        .map(Clip::id)
+        .collect();
+    let kind = dice.pick(&ShapeKind::ALL);
+    if shapes.is_empty() || dice.roll(6) == 0 {
+        window.app().create_shape(kind);
+        window.settle();
+        return format!("shape {kind:?}");
+    }
+    let clip = shapes[dice.roll(shapes.len())];
+    let shape = window.app().document().clip(clip).unwrap().shape().unwrap();
+    let knob = &shape.kind().knobs()[dice.roll(shape.kind().knobs().len())];
+    let edit = |edit| EditorCommand::EditClipShape { clip, edit };
+    let command = match dice.roll(6) {
+        0 => edit(ShapeEdit::Become(kind)),
+        1 => edit(ShapeEdit::Reset),
+        2 => EditorCommand::FrameClipShape {
+            clip,
+            area: LaidArea {
+                center: MaskVector::new(dice.between(-900.0, 900.0), dice.between(-500.0, 500.0)),
+                size: MaskVector::new(dice.between(0.0, 2500.0), dice.between(0.0, 1500.0)),
+            },
+            at: seconds(f64::from(dice.between(0.0, 8.0))),
+        },
+        3 | 4 => edit(ShapeEdit::Values(
+            [(knob.id(), random_value(knob, dice))].into(),
+        )),
+        _ => EditorCommand::SetClipKeyframe {
+            clip,
+            parameter: KeyframeParameter::Shape(knob.id()),
+            at: seconds(f64::from(dice.between(0.0, 3.0))),
+            value: random_value(knob, dice),
+        },
+    };
+    let told = format!("{command:?}");
+    let action = EditorAction::Command(command);
+    window.app().apply_actions(vec![action]);
+    window.settle();
+    told
+}
+
+fn random_value(knob: &Knob, dice: &mut Dice) -> KnobValue {
+    match knob.kind() {
+        KnobKind::Choice(choice) => {
+            let options = choice.options();
+            KnobValue::Choice(options[dice.roll(options.len())].id)
+        }
+        KnobKind::Flag { .. } => KnobValue::Flag(dice.roll(2) == 0),
+        _ => {
+            let (scale, shift) = (dice.between(0.0, 3.0), dice.between(-0.5, 0.5));
+            knob.default().map(|part| part * scale + shift)
+        }
+    }
+}

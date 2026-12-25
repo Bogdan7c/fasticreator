@@ -150,6 +150,23 @@ pub struct Visibility {
     pub values: Vec<KnobValue>,
 }
 
+/// Выполнены ли все условия: ручки из них сами видны и стоят на одном из нужных значений. Условие
+/// ссылается только на ручку того же списка, стоящую выше, поэтому круга не бывает.
+pub fn holds(
+    knobs: &[Knob],
+    conditions: &[Visibility],
+    value_of: &impl Fn(&Knob) -> KnobValue,
+) -> bool {
+    conditions.iter().all(|condition| {
+        let mut all = knobs.iter();
+        all.find(|knob| knob.id == condition.knob)
+            .is_some_and(|master| {
+                condition.values.contains(&value_of(master))
+                    && holds(knobs, &master.shown_when, value_of)
+            })
+    })
+}
+
 /// Как значение идёт от ключа к ключу.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interpolation {
@@ -405,6 +422,7 @@ pub struct VectorKnob {
     pub(crate) default: KnobValue,
     pub(crate) role: VectorRole,
     pub(crate) limits: Span,
+    pub(crate) unit: Unit,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -451,6 +469,10 @@ impl VectorKnob {
     /// Предел каждого числа.
     pub const fn limits(&self) -> Span {
         self.limits
+    }
+
+    pub const fn unit(&self) -> Unit {
+        self.unit
     }
 }
 

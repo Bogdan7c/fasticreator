@@ -331,12 +331,15 @@ pub(super) fn show_effect_menu(
         availability,
         ..
     } = *presets;
-    let mut offers = library.offers_for_placed(owner.kind());
+    let Some(kind) = owner.effect() else {
+        return;
+    };
+    let mut offers = library.offers_for_placed(kind);
     if !availability.is_enabled() {
         // На запертой дорожке эффект не меняется, но посмотреть и забрать его можно.
         offers.retain(|offer| !offer.changes_the_clip());
     }
-    let preset_owner = effect_presets::owner(owner.kind());
+    let preset_owner = effect_presets::owner(kind);
     if offers.is_empty() && preset_owner.is_none() {
         return;
     }
@@ -412,7 +415,7 @@ fn show_note(
         edits.effect = owner.subject().map(|subject| (subject, action));
     } else if button.hovered()
         && action == EffectAction::Update
-        && let Some(code) = library.other_version(owner.kind())
+        && let Some(code) = owner.effect().and_then(|kind| library.other_version(kind))
     {
         // Разницу между версиями видно до нажатия.
         let update = owner.update(code);

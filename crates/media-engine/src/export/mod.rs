@@ -159,7 +159,7 @@ fn loses_clips(timeline: &Timeline, range: MediaRange) -> bool {
                     loses_clips(inner, MediaRange::new(MediaTime::ZERO, inner.duration))
                 }
             },
-            VisualContent::Text(_) | VisualContent::Adjustment => false,
+            VisualContent::Text(_) | VisualContent::Shape(_) | VisualContent::Adjustment => false,
         })
 }
 

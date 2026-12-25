@@ -10,11 +10,10 @@ use super::{
 };
 use crate::model::{
     clip_style::ClipStyle,
-    creative::EffectKeyframes,
     keyframe::{
         Bend, ClipKeyframes, Curve, CurveHandle, Easing, EasingPreset, KeyValue, Keyframe,
-        KeyframeError, KeyframeTrack, MotionPath, ParameterTracks, PathPoint, Repeat, RepeatWay,
-        Spring, StyleParameter, Whisker,
+        KeyframeError, KeyframeTrack, KnobKeyframes, MotionPath, ParameterTracks, PathPoint,
+        Repeat, RepeatWay, Spring, StyleParameter, Whisker,
     },
     lead::Lead,
     mask::{MaskKeyframes, MaskParameter, MaskShape, MaskVector},
@@ -130,9 +129,9 @@ fn with_leads<'a, K: Copy, V>(
     list
 }
 
-/// Ключи всех ручек эффекта, в том числе тех, которых в нынешней его версии нет.
-pub(super) fn effect_animation_file(
-    keyframes: &EffectKeyframes,
+/// Ключи всех ручек эффекта или фигуры, в том числе тех, которых в нынешней их версии нет.
+pub(super) fn knob_animation_file(
+    keyframes: &KnobKeyframes,
 ) -> Vec<AnimatedParameterFile<KnobValueFile>> {
     let file = |(key, track): (Id, &KeyframeTrack<KnobValue>)| AnimatedParameterFile {
         parameter: key.as_str().to_owned(),
@@ -285,11 +284,11 @@ pub(super) fn style_animation_of(
     Ok(ClipKeyframes::new(numbers, path).with_place_lead(place_lead))
 }
 
-/// Ключи ручек эффекта. Ручки, которой у эффекта нет, в списке тоже остаются: эффект или его
-/// прежняя версия могут вернуться.
-pub(super) fn effect_animation_of(
+/// Ключи ручек эффекта или фигуры. Ручки, которой у них нет, в списке тоже остаются: прежняя
+/// версия эффекта или прежний вид фигуры могут вернуться.
+pub(super) fn knob_animation_of(
     file: &[AnimatedParameterFile<KnobValueFile>],
-) -> Result<EffectKeyframes, LoadError> {
+) -> Result<KnobKeyframes, LoadError> {
     let track = |animated: &AnimatedParameterFile<KnobValueFile>| {
         let key = |key: &KeyFile<KnobValueFile>| {
             Ok(Keyframe {

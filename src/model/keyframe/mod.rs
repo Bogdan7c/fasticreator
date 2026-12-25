@@ -14,6 +14,7 @@
 //! | `repeat` | Повтор ключей после последнего |
 //! | `graph` | Ход ручки как график: высота, скорость, усы |
 //! | `any` | Дорожка, о значениях которой спрашивающий ничего не знает |
+//! | `knob_keys` | Правка ключей тех ручек, у которых есть описание |
 //! | `parameters` | Ключи и связи всех ручек одного владельца |
 //! | `recorded` | Движение, снятое образцами, превращается в ключи |
 //! | `track` | Ключи одной ручки: правка, вычисление, разрез вместе с клипом |
@@ -23,6 +24,7 @@ mod clip_keys;
 mod curve;
 mod fit;
 mod graph;
+mod knob_keys;
 mod parameters;
 mod path;
 mod path_point;
@@ -37,6 +39,8 @@ pub use any::{ShownKey, TrackRef};
 pub use clip_keys::ClipKeyframes;
 pub use curve::{Curve, CurveHandle, Easing, EasingPreset};
 pub use graph::{Graph, Height, OtherHandle, Pull, Tip};
+pub use knob_keys::KnobKeyframes;
+pub(crate) use knob_keys::changes_smoothly;
 pub use parameters::ParameterTracks;
 pub use path::{MotionPath, OtherWhisker};
 pub use path_point::{Bend, PathPoint, Whisker};
@@ -216,6 +220,8 @@ pub enum KeyframeParameter {
     },
     /// Ручка титра.
     Text(TextParameter),
+    /// Ручка фигуры по её постоянному имени.
+    Shape(Id),
 }
 
 impl KeyframeParameter {
@@ -240,14 +246,14 @@ impl KeyframeParameter {
         self.can_repeat()
     }
 
-    /// Описание ручки клипа, маски или титра. Ручки эффекта описывает сам эффект.
+    /// Описание ручки клипа, маски или титра. Ручки эффекта и фигуры описывают они сами.
     pub fn knob(self) -> Option<&'static Knob> {
         match self {
             Self::Style(parameter) => Some(parameter.described().knob()),
             Self::Mask { parameter, .. } => Some(parameter.described().knob()),
             Self::Text(parameter) => Some(parameter.described().knob()),
             Self::Position => Some(&knobs::POSITION),
-            Self::Effect { .. } => None,
+            Self::Effect { .. } | Self::Shape(_) => None,
         }
     }
 }

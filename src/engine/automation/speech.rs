@@ -88,7 +88,7 @@ impl<'a> Speech<'a> {
                     phrases.flat_map(|(start, end)| shown(clip, MediaRange::new(*start, *end))),
                 );
             }
-            ClipContent::Text { .. } | ClipContent::Adjustment => {}
+            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => {}
         }
     }
 

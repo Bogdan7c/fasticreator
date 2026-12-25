@@ -63,7 +63,10 @@ pub(in crate::ui) fn with_open_correction<R>(
             instance: clips.clip.effects().instance(effect)?,
         },
     };
-    if !owner.kind().is(BuiltInEffect::Correction) {
+    if !owner
+        .effect()
+        .is_some_and(|kind| kind.is(BuiltInEffect::Correction))
+    {
         return None;
     }
     let shown = tool_pages::shown_page(context, owner);
@@ -85,7 +88,11 @@ impl OpenCorrection<'_> {
 
     /// Берётся за цвет, каким его видит открытый инструмент.
     pub(in crate::ui) fn take(&self, signal: [f32; 3]) -> Result<ColorGrip, NoGrip> {
-        let settings = self.owner.kind().settings().ok_or(NoGrip::MissingKnobs)?;
+        let settings = self
+            .owner
+            .effect()
+            .and_then(EffectKind::settings)
+            .ok_or(NoGrip::MissingKnobs)?;
         let value_of = |id| self.owner.value(id);
         ColorGrip::take(self.tool, signal, settings.effect(), &value_of)
     }
@@ -97,7 +104,7 @@ impl OpenCorrection<'_> {
 
     /// Открывает в панели диапазон, за который взялась рука.
     pub(in crate::ui) fn show(&self, grip: &ColorGrip) {
-        let knobs = self.owner.kind().knobs().iter();
+        let knobs = self.owner.knobs().iter();
         let ranges: Vec<_> = knobs
             .filter(|knob| matches!(knob.kind(), KnobKind::Range(_)))
             .collect();
@@ -108,7 +115,7 @@ impl OpenCorrection<'_> {
 
     /// Прибор, на котором видно работу руки.
     pub(in crate::ui) fn scope(&self, grip: &ColorGrip) -> Option<ScopeKind> {
-        let mut knobs = self.owner.kind().knobs().iter();
+        let mut knobs = self.owner.knobs().iter();
         let knob = knobs.find(|knob| knob.id() == grip.main_knob())?;
         // Вверх рука ведёт яркость зоны, а она видна на волне.
         let is_wheel = matches!(knob.kind(), KnobKind::Wheel(_));
@@ -118,10 +125,13 @@ impl OpenCorrection<'_> {
 
     /// Каким показать кадр, чтобы увидеть его глазами инструмента.
     pub(in crate::ui) fn input(&self) -> Option<ToolInput> {
-        let effect = self.owner.kind().settings()?.effect();
+        let effect = self.owner.effect()?.settings()?.effect();
         let instance = match self.owner {
             KnobOwner::Clip { instance, .. } => Some(instance.id()),
-            KnobOwner::Cut(_) | KnobOwner::Edge { .. } | KnobOwner::Offered { .. } => None,
+            KnobOwner::Cut(_)
+            | KnobOwner::Edge { .. }
+            | KnobOwner::Offered { .. }
+            | KnobOwner::Shape { .. } => None,
         };
         let waiting = Unapplied::Knobs(self.tool.not_yet_applied(effect));
         Some(ToolInput::new(self.document, self.clip, instance, waiting))

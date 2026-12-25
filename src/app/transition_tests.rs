@@ -3,7 +3,7 @@ use super::{creative_tests::cut_video_app, editing_tests::Window, own_effects::t
 use crate::{
     app::EditorApp,
     editor::{DocumentOrigin, EditorAction, EditorCommand},
-    library::{CreativeEntry, LibraryTab},
+    library::{CreativeEntry, EffectShelf, LibraryTab},
     model::{
         creative::{EffectKind, Transition},
         motion::Edge,
@@ -29,7 +29,8 @@ fn cut(shop: &mut Shop) {
     let window = shop.window.app();
     window.replace_document(document, DocumentOrigin::New);
     window.state.select_clip(clips[0]);
-    window.state.library.tab = LibraryTab::Transitions;
+    window.state.library.tab = LibraryTab::Effects;
+    window.state.library.effect_shelf = EffectShelf::Transitions;
     shop.window.settle();
 }
 
@@ -180,10 +181,14 @@ fn an_own_transition_lives_like_a_built_in_one() {
             .is_some_and(|it| it.settings.effect().name() == "Curtain copy")
     });
 
-    // На вкладке эффектов перехода нет: на клип его не положить.
-    shop.window.app().state.library.tab = LibraryTab::Effects;
-    shop.window.settle();
-    assert!(!Shop::has_tile(&shop.window, CURTAIN));
+    // Переход лежит на своей полке: среди эффектов клипа его нет.
+    let shows = |shop: &mut Shop, shelf| {
+        shop.window.app().state.library.effect_shelf = shelf;
+        shop.window.settle();
+        Shop::has_tile(&shop.window, CURTAIN)
+    };
+    assert!(!shows(&mut shop, EffectShelf::Picture));
+    assert!(shows(&mut shop, EffectShelf::Transitions));
 }
 
 /// Имя встроенного перехода своим не занять: плитка показывала бы не то, что ложится на склейку.
@@ -215,7 +220,8 @@ fn a_lone_title_gets_an_entrance_and_an_exit() {
         .app()
         .replace_document(Project::new(Default::default()), DocumentOrigin::New);
     window.app().create_title();
-    window.app().state.library.tab = LibraryTab::Transitions;
+    window.app().state.library.tab = LibraryTab::Effects;
+    window.app().state.library.effect_shelf = EffectShelf::Transitions;
     window.settle();
     let title = window.app().document().tracks()[0].clips()[0].clone();
     window.app().state.select_clip(title.id());

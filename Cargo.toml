@@ -45,6 +45,8 @@ color = { path = "crates/color" }
 effect-catalog = { path = "crates/effect-catalog" }
 # Независимые painter-примитивы: без доступа к модели и контроллеру.
 fasticut-ui = { path = "crates/fasticut-ui" }
+# Геометрия фигур: рамка и ручки на кадре стоят там же, где фигура нарисована.
+figures = { path = "crates/figures" }
 # Шрифты и набор текста: титры в кадре, курсор в плеере и список шрифтов.
 lettering = { path = "crates/lettering" }
 # Вся работа с видео и звуком: разбор, кадры, воспроизведение и экспорт через FFmpeg.
@@ -65,7 +67,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/projection", "crates/property"]
+members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/projection", "crates/property"]
 resolver = "2"
 
 [workspace.package]

@@ -1,0 +1,19 @@
+[[knob]]
+id = "sides"
+name = "Sides"
+about = "How many sides the shape has"
+type = "integer"
+default = 6
+slider = [3, 12]
+limits = [3, 60]
+
+[[knob]]
+id = "corners"
+name = "Corners"
+about = "How round the corners are"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [0, 200]
+limits = [0, 10000]
+step = 1

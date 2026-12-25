@@ -99,7 +99,7 @@ impl<'a> CompoundBody<'a> {
                     found.then(|| (source.picture_key(), clip.source_time_at(at)))
                 }
                 ClipContent::Compound(inner) => self.picture_at(*inner, clip.source_time_at(at)),
-                ClipContent::Text { .. } | ClipContent::Adjustment => None,
+                ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => None,
             })
     }
 
@@ -157,7 +157,7 @@ impl<'a> CompoundBody<'a> {
                     let painter = painter.with_clip_rect(part.intersect(painter.clip_rect()));
                     self.paint_sound(&painter, part, *inner, &inner_path, &gain);
                 }
-                ClipContent::Text { .. } | ClipContent::Adjustment => {}
+                ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => {}
             }
         }
     }

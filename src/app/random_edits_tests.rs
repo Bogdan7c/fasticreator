@@ -5,6 +5,8 @@
 
 #[path = "random_motions_tests.rs"]
 mod motions;
+#[path = "random_shapes_tests.rs"]
+mod shapes;
 #[path = "random_speech_tests.rs"]
 mod speech;
 #[path = "random_titles_tests.rs"]
@@ -332,7 +334,7 @@ fn edit_path(dice: &mut Dice, clip: ClipId) -> EditorCommand {
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(38), chosen) {
+    let command = match (dice.roll(42), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -390,6 +392,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         },
         (35 | 36, Some(clip)) => motions::record_hand(window.app(), dice, clip),
         (31..=34, Some(clip)) => motions::edit_lead(window.app(), dice, clip),
+        (38.., _) => return shapes::edit_shape(window, dice),
         (14.., _) => return titles::edit_title(window, dice),
         (10, Some(clip)) => {
             let found = window.app().document().clip(clip).and_then(|clip| {

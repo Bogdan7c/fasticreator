@@ -9,7 +9,9 @@ use crate::model::ids::ClipId;
 use crate::model::clip_style::ClipStyle;
 use crate::model::keyframe::{Bend, Whisker};
 use crate::model::mask::MaskVector;
+use crate::model::project::Clip;
 use crate::model::time::Time;
+use crate::workspace::FrameSnapSettings;
 
 // Режим инструмента preview: обычное transform-редактирование или отдельная crop-сессия.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,6 +79,10 @@ pub struct CanvasState {
     crop_subject: Option<ClipId>,
     /// Как путь проходит через новые точки: выбор человека из настроек.
     pub new_point_bend: Bend,
+    /// К чему липнет то, что ведут рукой: выбор человека из настроек.
+    pub snap: FrameSnapSettings,
+    /// Какую ручку фигуры держат.
+    shape_grip: Option<ShapeGrip>,
     /// Что сейчас тянут на пути или точка вращения.
     path_grip: Option<PathGrip>,
     /// Клип, у которого точку вращения попросили показать на кадре.
@@ -104,7 +110,39 @@ pub struct PathGrip {
     pub offset: MaskVector,
 }
 
+/// За что держат фигуру.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeHold {
+    /// За угол или сторону рамки: знаки говорят, какие её края едут за рукой.
+    Side { horizontal: i8, vertical: i8 },
+    /// За скругление угла, считая от левого верхнего по часовой стрелке.
+    Corner(usize),
+    /// За кончик хвоста выноски.
+    Tail,
+}
+
+/// Начало протяжки: каждый кадр считается от него, а не от прошлого.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapeGrip {
+    pub clip: Box<Clip>,
+    pub hold: ShapeHold,
+    /// На сколько ручка отстояла от указателя при нажатии, в точках проекта.
+    pub offset: MaskVector,
+}
+
 impl CanvasState {
+    pub const fn shape_grip(&self) -> Option<&ShapeGrip> {
+        self.shape_grip.as_ref()
+    }
+
+    pub fn hold_shape(&mut self, grip: ShapeGrip) {
+        self.shape_grip = Some(grip);
+    }
+
+    pub fn release_shape(&mut self) {
+        self.shape_grip = None;
+    }
+
     pub const fn path_grip(&self) -> Option<PathGrip> {
         self.path_grip
     }

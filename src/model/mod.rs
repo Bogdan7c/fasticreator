@@ -42,6 +42,8 @@ pub mod lead;
 /// Таблицы цвета, назначенные клипам.
 pub mod lut;
 // Скорость клипа, которая меняется по ходу материала.
+/// Фигуры, нарисованные самим редактором.
+pub mod shape;
 pub mod sound_care;
 pub mod sound_mix;
 pub mod source_color;

@@ -27,6 +27,7 @@ pub mod storage;
 pub mod store;
 // Как искать предметы.
 pub mod detail;
+pub mod frame_snap;
 pub mod noise;
 pub mod object_masks;
 pub mod smooth;
@@ -51,6 +52,7 @@ pub(crate) use settings::PitchSettings;
 pub use settings::{KeyPanelSettings, PanelId, RecordingSettings, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use detail::DetailSettings;
+pub use frame_snap::FrameSnapSettings;
 pub use noise::NoiseSettings;
 pub use object_masks::{CutoutOrder, ObjectMaskSettings};
 pub use originals::OriginalsSettings;
@@ -289,6 +291,12 @@ impl Workspace {
         self.pending_at = Some(0.0);
     }
 
+    /// Выбор «в кадре липнет» переживает перезапуск.
+    pub fn toggle_frame_snap(&mut self) {
+        self.settings.frame_snap = self.settings.frame_snap.reversed();
+        self.pending_at = Some(0.0);
+    }
+
     /// Вид панели ключей. Запись ждёт, пока её перестанут тянуть.
     pub fn set_key_panel(&mut self, panel: KeyPanelSettings) {
         self.settings.key_panel = panel;
@@ -511,6 +519,7 @@ impl Workspace {
             speech_model: self.settings.speech_model.take(),
             keep_music: self.settings.keep_music,
             round_paths: self.settings.round_paths,
+            frame_snap: self.settings.frame_snap,
             motion_seconds: self.settings.motion_seconds,
             key_panel: self.settings.key_panel,
             gaps: self.settings.gaps,

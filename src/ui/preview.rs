@@ -16,6 +16,8 @@ mod canvas;
 mod color_canvas;
 mod color_mask_canvas;
 mod compare;
+mod draw_canvas;
+mod guides;
 mod hint;
 /// Ручки маски и рисование контура.
 mod mask_canvas;
@@ -26,6 +28,7 @@ mod originals;
 mod path_canvas;
 mod pick_ring;
 mod pivot_canvas;
+mod shape_canvas;
 mod step_back;
 mod surface_canvas;
 mod title_canvas;
@@ -104,6 +107,10 @@ pub enum PreviewAction {
     // Editor-overlay возвращает command/gesture transaction, не меняя document во время paint.
     Editor(EditorAction),
 }
+
+/// Высота строки под кадром.
+#[cfg(test)]
+pub const TRANSPORT_HEIGHT: f32 = transport::HEIGHT;
 
 // Считаем размер кадра в полосе preview без изменения transform клипа.
 pub fn fit_frame(

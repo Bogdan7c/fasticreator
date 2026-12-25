@@ -1,0 +1,28 @@
+[[knob]]
+id = "each_corner"
+name = "Each corner"
+about = "Gives every corner its own roundness"
+type = "boolean"
+default = false
+
+[[knob]]
+id = "corners"
+name = "Corners"
+about = "How round the corners are. They never grow past half of a side"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [0, 200]
+limits = [0, 10000]
+step = 1
+show_when = { each_corner = [false] }
+
+[[knob]]
+id = "corner_radii"
+name = "Corners"
+about = "How round each corner is, clockwise from the top left one"
+type = "vector4"
+unit = "pixels"
+default = [0, 0, 0, 0]
+limits = [0, 10000]
+show_when = { each_corner = [true] }

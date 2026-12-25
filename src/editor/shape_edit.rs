@@ -1,0 +1,44 @@
+//! Как правка ручек фигуры в инспекторе и в кадре становится командами. Правило ключей то же, что у
+//! титров и эффектов: у ручки с анимацией меняется ключ на курсоре, у остальных — постоянное значение.
+use super::{EditorCommand, style_edit::EditMoment};
+use crate::model::{keyframe::KeyframeParameter, project::Clip, shape::ShapeEdit};
+use effect_catalog::KnobValues;
+use property::{Id, KnobValue};
+
+/// Команды, после которых ручки фигуры на курсоре стоят так, как просят.
+pub fn commands_for_shape_knobs(
+    clip: &Clip,
+    values: &[(Id, KnobValue)],
+    moment: EditMoment,
+) -> Vec<EditorCommand> {
+    let Some(shape) = clip.shape() else {
+        return Vec::new();
+    };
+    let mut constant = KnobValues::new();
+    let mut commands = Vec::new();
+    for (key, wanted) in values {
+        let parameter = KeyframeParameter::Shape(*key);
+        let accepted = shape.knob(*key).and_then(|knob| knob.accepted(wanted));
+        let own = accepted.and_then(|value| clip.own_for_shown(parameter, value, moment.at()));
+        let Some(own) = own else {
+            continue;
+        };
+        if clip.keyframe_track(parameter).is_some() {
+            commands.push(moment.key(clip, parameter, own));
+        } else if shape.constant(*key) != Some(&own) {
+            constant.insert(*key, own);
+        }
+    }
+    if !constant.is_empty() {
+        // Постоянное значение размера двигает и точку вращения, поэтому оно идёт первым.
+        let edit = ShapeEdit::Values(constant);
+        commands.insert(
+            0,
+            EditorCommand::EditClipShape {
+                clip: clip.id(),
+                edit,
+            },
+        );
+    }
+    commands
+}

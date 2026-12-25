@@ -135,8 +135,10 @@ impl Printer {
             );
             for moment in during(open) {
                 note(mark, &clip.style.visual_at(moment));
-                if let VisualContent::Text(content) = content {
-                    text_print(mark, content, moment);
+                match content {
+                    VisualContent::Text(content) => text_print(mark, content, moment),
+                    VisualContent::Shape(shape) if shape.changes() => note(mark, &shape.at(moment)),
+                    _ => {}
                 }
             }
         }
@@ -152,6 +154,7 @@ impl Printer {
                 }
             }
             VisualContent::Text(content) => text_print(mark, content, at),
+            VisualContent::Shape(shape) => note(mark, &("shape", shape.at(at))),
             VisualContent::Adjustment => mark.add(b"adjustment"),
             VisualContent::Missing => mark.add(b"missing"),
         }

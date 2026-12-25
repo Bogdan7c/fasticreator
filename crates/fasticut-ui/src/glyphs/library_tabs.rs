@@ -134,6 +134,51 @@ pub const TRANSITIONS: Glyph = Glyph {
     ],
 };
 
+/// Вкладка Graphics: квадрат, из-за которого выглядывает круг.
+pub const GRAPHICS: Glyph = Glyph {
+    name: "graphics",
+    width: 17.0,
+    height: 17.0,
+    stroke: 1.4,
+    parts: &[
+        Part::Arc {
+            center: (11.0, 11.0),
+            radius: 5.1,
+            from_deg: -80.0,
+            to_deg: 170.0,
+        },
+        Part::Frame {
+            min: (1.0, 1.0),
+            max: (10.0, 10.0),
+            radius: 1.2,
+        },
+    ],
+};
+
+/// Вкладка Graphics выбрана: обе фигуры залиты, между ними просвет.
+pub const GRAPHICS_ACTIVE: Glyph = Glyph {
+    name: "graphics_active",
+    width: 17.0,
+    height: 17.0,
+    stroke: 1.4,
+    parts: &[
+        Part::Disc {
+            center: (11.0, 11.0),
+            radius: 5.7,
+        },
+        Part::Cut(&Part::Block {
+            min: (0.0, 0.0),
+            max: (11.4, 11.4),
+            radius: 1.8,
+        }),
+        Part::Block {
+            min: (0.3, 0.3),
+            max: (10.2, 10.2),
+            radius: 1.5,
+        },
+    ],
+};
+
 /// Вкладка Captions: рамка экрана со строками субтитров.
 pub const CAPTIONS: Glyph = Glyph {
     name: "captions",
@@ -292,6 +337,7 @@ pub fn for_kind(kind: IconKind, state: IconState) -> Option<&'static Glyph> {
         let active = match kind {
             IconKind::Media => Some(&MEDIA_ACTIVE),
             IconKind::Text => Some(&TEXT_ACTIVE),
+            IconKind::Graphics => Some(&GRAPHICS_ACTIVE),
             IconKind::Effects => Some(&EFFECTS_ACTIVE),
             IconKind::Transitions => Some(&TRANSITIONS_ACTIVE),
             IconKind::Captions => Some(&CAPTIONS_ACTIVE),
@@ -306,6 +352,7 @@ pub fn for_kind(kind: IconKind, state: IconState) -> Option<&'static Glyph> {
         IconKind::Audio => Some(&AUDIO),
         IconKind::Text => Some(&TEXT),
         IconKind::Stickers => Some(&STICKERS),
+        IconKind::Graphics => Some(&GRAPHICS),
         IconKind::Effects => Some(&EFFECTS),
         IconKind::Transitions => Some(&TRANSITIONS),
         IconKind::Captions => Some(&CAPTIONS),
@@ -319,11 +366,13 @@ pub const ALL: &[(&str, &Glyph)] = &[
     ("audio", &AUDIO),
     ("text", &TEXT),
     ("stickers", &STICKERS),
+    ("graphics", &GRAPHICS),
     ("effects", &EFFECTS),
     ("transitions", &TRANSITIONS),
     ("captions", &CAPTIONS),
     ("media_active", &MEDIA_ACTIVE),
     ("text_active", &TEXT_ACTIVE),
+    ("graphics_active", &GRAPHICS_ACTIVE),
     ("effects_active", &EFFECTS_ACTIVE),
     ("transitions_active", &TRANSITIONS_ACTIVE),
     ("captions_active", &CAPTIONS_ACTIVE),

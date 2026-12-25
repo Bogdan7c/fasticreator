@@ -5,7 +5,7 @@ use super::creative_actions::EffectDestination;
 use super::tests::{raw_input, run_frame_output, run_headless_click, text_center};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::library::LibraryTab;
+use crate::library::{EffectShelf, LibraryTab};
 use crate::model::creative::EffectKind;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::ClipId;
@@ -219,7 +219,8 @@ fn transition_joins_picture_and_sound_and_choosing_another_replaces_it() {
     let (mut app, pictures) = cut_video_app();
     // Выделен один клип: склейку приложение находит само.
     app.state.select_clip(pictures[1]);
-    click_tile(&mut app, LibraryTab::Transitions, "Slide");
+    app.state.library.effect_shelf = EffectShelf::Transitions;
+    click_tile(&mut app, LibraryTab::Effects, "Slide");
     assert_eq!(app.document().transitions().len(), 2, "картинка и её звук");
 
     app.state.select_clip(pictures[0]);
@@ -403,8 +404,9 @@ fn effect_dragged_from_the_library_lands_on_the_clip_under_the_pointer() {
 
 #[test]
 fn transition_dragged_to_a_cut_joins_picture_and_sound() {
-    let (app, _) = cut_video_app();
-    let mut window = window_on_tab(app, LibraryTab::Transitions);
+    let (mut app, _) = cut_video_app();
+    app.state.library.effect_shelf = EffectShelf::Transitions;
+    let mut window = window_on_tab(app, LibraryTab::Effects);
     let tile = window.get_by_label("Wipe").rect().center();
     let first = chips(&window, "talk.mp4")[0];
     drag(

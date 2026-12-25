@@ -34,6 +34,8 @@ pub enum LoadError {
     BrokenKnob {
         name: String,
     },
+    /// Фигуры такого вида в этой программе нет.
+    UnknownShape(String),
     /// Отрезки со своим видом не подходят к тексту титра.
     BrokenTextPart,
     /// Исправление речи без текста или с пустым отрезком.

@@ -179,14 +179,17 @@ impl Project {
         // Составной клип снят в кадре самого проекта.
         let whole = MaskVector::new(frame.width() as f32, frame.height() as f32);
         let own = clip.media_source().and_then(|id| self.picture_size(id));
-        let size = own.unwrap_or(whole);
+        let shape = clip.shape_area(at);
+        let size = shape.map(|area| area.size).or(own).unwrap_or(whole);
         let shown = clip.picture_at(at, &self.sights_of(clip.id()), size.x);
         let pose = shown.pose_on_clip(&Pose {
             place,
             scale: 1.0,
             rotation: 0.0,
         });
-        pose.place.x.abs() * 2.0 <= size.x && pose.place.y.abs() * 2.0 <= size.y
+        let middle = shape.map_or(MaskVector::ZERO, |area| area.center);
+        let away = pose.place.minus(middle);
+        away.x.abs() * 2.0 <= size.x && away.y.abs() * 2.0 <= size.y
     }
 
     /// Картинка самого клипа в момент `at`. `None` — клипа там нет или у него нет своего файла.

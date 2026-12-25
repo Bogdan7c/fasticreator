@@ -73,12 +73,13 @@ fn resolve(
         .time_at_screen_x(ctx.view, pointer.x)
         .max(Time::ZERO);
     match entry {
-        CreativeEntry::Title | CreativeEntry::Subtitle | CreativeEntry::TitleStyle(_) => {
-            CreativeDrop::Text {
-                entry,
-                at: ctx.document.settings().frame_rate().nearest_frame_start(at),
-            }
-        }
+        CreativeEntry::Title
+        | CreativeEntry::Subtitle
+        | CreativeEntry::TitleStyle(_)
+        | CreativeEntry::Shape(_) => CreativeDrop::Text {
+            entry,
+            at: ctx.document.settings().frame_rate().nearest_frame_start(at),
+        },
         CreativeEntry::Effect { .. }
         | CreativeEntry::LutFile
         | CreativeEntry::Lut(_)

@@ -29,7 +29,7 @@ use crate::widgets::segmented::Mark;
 use egui::{Align, Color32, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 use property::{
     Choice, ColorKnob, Interpolation, Knob, KnobKind, KnobValue, NumberKnob, Opacity, Precision,
-    VectorKnob, VectorRole,
+    Unit, VectorKnob, VectorRole,
 };
 
 /// Имена и постоянные части ID полей вектора.
@@ -168,8 +168,8 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
     };
     let parameter = owner.keyed(key);
     // Ручку, которую целиком решает другая, крутить незачем. Настройка самой связи доступна.
-    let free = match (owner, parameter) {
-        (KnobOwner::Clip { selection, .. }, Some(parameter)) => {
+    let free = match (owner.keyed_selection(), parameter) {
+        (Some(selection), Some(parameter)) => {
             lead::availability(selection, parameter, availability)
         }
         _ => availability,
@@ -231,7 +231,7 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
     if let Some(value) = edited {
         edits.commands.extend(owner.set(key, value));
     }
-    if let KnobOwner::Clip { selection, .. } = owner
+    if let Some(selection) = owner.keyed_selection()
         && let Some(parameter) = parameter
         && knob.interpolation() != Interpolation::Never
     {
@@ -388,7 +388,9 @@ fn vector_row(
     let mut parts = value.vector()?.to_vec();
     let (scale, suffix, decimals, step) = match vector.role() {
         VectorRole::Point => (100.0, "%", 1, 0.5),
-        VectorRole::Plain => (1.0, "", 2, 0.01),
+        // Пиксели правят целыми, а множители — сотыми долями.
+        VectorRole::Plain if vector.unit() == Unit::Pixels => (1.0, "", 0, 1.0),
+        VectorRole::Plain => (1.0, vector.unit().suffix(), 2, 0.01),
     };
     let limits = vector.limits();
     let (changed, key_slot) = plain_row(ui, panel, knob, |line| {

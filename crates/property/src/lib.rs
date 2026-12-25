@@ -26,6 +26,7 @@ pub use id::Id;
 pub use knob::{
     Choice, ChoiceOption, ColorKnob, ColorSpace, Course, GradientKnob, GridKnob, Interpolation,
     Knob, KnobKind, NumberKnob, Opacity, Precision, Span, Unit, VectorKnob, VectorRole, Visibility,
+    holds,
 };
 pub use links::{Circle, Links};
 pub use samples::{Need, Samples, Values};

@@ -78,7 +78,7 @@ impl Clip {
     }
 
     /// Сдвигает место клипа во всё его время, есть у него ключи или нет.
-    fn shift_place(&mut self, by: MaskVector) {
+    pub(super) fn shift_place(&mut self, by: MaskVector) {
         self.keyframes.path_mut().shift(by);
         for (parameter, by) in StyleParameter::PLACE.into_iter().zip([by.x, by.y]) {
             let moved = parameter.read(&self.style) + by;

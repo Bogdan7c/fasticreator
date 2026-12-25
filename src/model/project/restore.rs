@@ -413,6 +413,7 @@ impl Project {
                             .unwrap_or(MediaKind::Video),
                         // Текстовому клипу поток не нужен: значение несущественно.
                         ClipContent::Text { .. }
+                        | ClipContent::Shape(_)
                         | ClipContent::Adjustment
                         | ClipContent::Compound(_) => MediaKind::Video,
                     },
@@ -422,9 +423,10 @@ impl Project {
                         clip.text_presentation
                             .unwrap_or_else(TextPresentation::title),
                     )),
-                    ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Compound(_) => {
-                        None
-                    }
+                    ClipContent::Media(_)
+                    | ClipContent::Shape(_)
+                    | ClipContent::Adjustment
+                    | ClipContent::Compound(_) => None,
                 };
                 // Собираем клип из описания.
                 let mut built = Clip {

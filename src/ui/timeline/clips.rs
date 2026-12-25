@@ -834,6 +834,9 @@ pub fn clip_color(kind: TrackKind, clip: &Clip, config: &AppConfig) -> Color32 {
     if clip.is_adjustment() {
         return config.theme.clip_layer;
     }
+    if clip.shape().is_some() {
+        return config.theme.clip_shape;
+    }
     if clip.compound().is_some() && kind != TrackKind::Audio {
         return config.theme.clip_compound;
     }

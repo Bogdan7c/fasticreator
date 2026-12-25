@@ -75,7 +75,8 @@ impl KnobValue {
     }
 
     /// То же значение, у которого каждое число заменено.
-    pub(crate) fn map(mut self, change: impl Fn(f32) -> f32) -> Self {
+    #[must_use]
+    pub fn map(mut self, change: impl Fn(f32) -> f32) -> Self {
         for number in self.numbers_mut() {
             *number = change(*number);
         }

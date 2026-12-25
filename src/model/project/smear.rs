@@ -5,6 +5,7 @@ use crate::model::{
     keyframe::StyleParameter,
     motion::{MotionKind, Pose, Subject},
     motion_blur::ClipBlur,
+    shape::ShapeKnob,
     text::TextParameter,
 };
 
@@ -66,6 +67,11 @@ impl Clip {
             || self.text_presentation().is_some_and(|text| {
                 let mut moving = text.keyframes().moving();
                 moving.any(|parameter| letters.contains(&parameter))
+            })
+            || self.shape().is_some_and(|shape| {
+                let size = ShapeKnob::SIZE.map(ShapeKnob::id);
+                let mut moving = shape.keyframes().moving();
+                moving.any(|knob| size.contains(&knob))
             })
             || self
                 .motions()

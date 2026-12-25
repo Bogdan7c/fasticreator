@@ -23,6 +23,7 @@ mod retouch;
 pub(crate) mod rim;
 mod sample;
 mod settle;
+mod shapes;
 mod smooth;
 mod source;
 mod stack;
@@ -77,8 +78,11 @@ use crate::{
     error::Result,
     playback::ViewTag,
     surface::SharedSurface,
-    time::MediaTime,
-    timeline::{BlendMode, Material, MediaSegment, PixelSize, Timeline, VisualClip, VisualContent},
+    time::{MediaRange, MediaTime},
+    timeline::{
+        BlendMode, Material, MediaSegment, PixelSize, ShapeContent, ShapeLook, Timeline,
+        VisualClip, VisualContent, VisualStyle,
+    },
 };
 use colour::Picture;
 use exposure::Shutter;
@@ -142,6 +146,8 @@ enum ClipPicture<'timeline> {
     /// Кадр файла: картинка уже в видеопамяти.
     Decoded(Box<SourcePicture>),
     Text(&'timeline crate::timeline::TextContent),
+    /// Фигура и холст, в который она помещается.
+    Shape(&'timeline ShapeContent, geometry::Room),
     /// Несколько кадров файла, которые смешаются в один.
     Exposed(exposure::Exposed),
     /// Другой монтаж: его ещё предстоит нарисовать.
@@ -149,6 +155,14 @@ enum ClipPicture<'timeline> {
 }
 
 impl ClipPicture<'_> {
+    /// Место картинки в кадре `project`, пока клип не двигали.
+    fn extent(&self, project: PixelSize) -> geometry::Extent {
+        if let Self::Shape(_, room) = self {
+            return room.extent;
+        }
+        geometry::Extent::fitted(self.display_size(project), project)
+    }
+
     /// `project` — кадр, в котором лежит клип: титр занимает его целиком.
     fn display_size(&self, project: PixelSize) -> (f64, f64) {
         match self {
@@ -156,7 +170,9 @@ impl ClipPicture<'_> {
             Self::Exposed(pictures) => pictures
                 .first()
                 .map_or((0.0, 0.0), |(picture, _)| picture.display_size()),
-            Self::Text(_) => (f64::from(project.width), f64::from(project.height)),
+            Self::Text(_) | Self::Shape(..) => {
+                (f64::from(project.width), f64::from(project.height))
+            }
             Self::Montage(_, montage) => (
                 f64::from(montage.canvas.width),
                 f64::from(montage.canvas.height),
@@ -172,7 +188,7 @@ impl ClipPicture<'_> {
                 .iter()
                 .map(|(picture, _)| picture.sharpness())
                 .fold(1.0, f64::max),
-            Self::Text(_) | Self::Montage(..) => 1.0,
+            Self::Text(_) | Self::Shape(..) | Self::Montage(..) => 1.0,
         }
     }
 
@@ -184,7 +200,7 @@ impl ClipPicture<'_> {
                 .iter()
                 .map(|(picture, share)| (picture.from(), *share))
                 .collect(),
-            Self::Text(_) | Self::Montage(..) => Vec::new(),
+            Self::Text(_) | Self::Shape(..) | Self::Montage(..) => Vec::new(),
         }
     }
 }
@@ -590,13 +606,13 @@ impl FrameRenderer {
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
-        let Some(source) = self.clip_source(assembly, clip)? else {
+        let Some(source) = self.clip_source(assembly, clip, &style)? else {
             return Ok(canvas);
         };
         let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
-        let source_size = source.display_size(assembly.scene.timeline.canvas);
+        let extent = source.extent(project);
         let Some(placement) =
-            Placement::of_sharper(source_size, source.sharpness(), &style, project, output)
+            Placement::of_sharper(extent, source.sharpness(), &style, project, output)
         else {
             return Ok(canvas);
         };
@@ -604,7 +620,7 @@ impl FrameRenderer {
         // Слой, снятый вместе с поверхностью, уже смазан её движением.
         let exposure = match watched {
             Some((_, sight)) if sight.settles => None,
-            _ => self.exposure(&assembly.scene, clip, &source, source_size),
+            _ => self.exposure(&assembly.scene, clip, &source, extent),
         };
         let moments = source.moments();
         let (mut chain, pixels_per_unit) = match source {
@@ -664,6 +680,11 @@ impl FrameRenderer {
                 let picture = Picture::on_screen(title.image);
                 (Chain::over(picture, title.size), title.pixels_per_unit)
             }
+            ClipPicture::Shape(content, room) => {
+                let look = content.at(assembly.scene.at);
+                let picture = self.shape_picture(assembly, &look, &room)?;
+                (Chain::over(picture, room.size), room.pixels_per_unit)
+            }
             ClipPicture::Montage(segment, montage) => {
                 let size = geometry::montage_raster(&style, project, output);
                 let picture = self.nested_picture(assembly, clip, segment, montage, size)?;
@@ -674,14 +695,13 @@ impl FrameRenderer {
                 )
             }
         };
-        let sides = geometry::own_sides(source_size, project);
         let objects = self.objects.prepare(
             &mut self.passes,
             &mut assembly.graph,
             &object_mask::needed(clip, assembly.scene.at),
             &moments,
             clip.steady.as_deref(),
-            (sides, placement.picture_size),
+            (extent.laid(), placement.picture_size),
         )?;
         // До эффектов: цветокоррекция должна лечь на чистый край, а не на остатки фона.
         for cleaning in objects.cleanings(&clip.masks.at(assembly.scene.at)) {
@@ -693,7 +713,7 @@ impl FrameRenderer {
         }
         let ground = effects::Ground {
             pixels_per_unit,
-            space: MaskSpace::on_picture(source_size, &style, project),
+            space: MaskSpace::on_picture(extent, &style),
             objects,
         };
         self.apply_effects(assembly, &mut chain, clip, &ground)?;
@@ -712,7 +732,7 @@ impl FrameRenderer {
             }
             let layer = sweep::Finished {
                 picture,
-                source_size,
+                extent,
                 style: &style,
                 ground: &ground,
                 canvas_mask,
@@ -858,16 +878,35 @@ impl FrameRenderer {
         Ok(picture)
     }
 
+    fn shape_picture(
+        &mut self,
+        assembly: &mut Assembly<'_>,
+        look: &ShapeLook,
+        room: &geometry::Room,
+    ) -> Result<Picture> {
+        let raster = (room.size, room.pixels_per_unit);
+        let image = shapes::picture(&mut self.passes, &mut assembly.graph, look, raster)?;
+        Ok(Picture::on_screen(image))
+    }
+
     /// Картинка клипа до масштаба и эффектов. `None` — показывать нечего.
     fn clip_source<'timeline>(
         &mut self,
         assembly: &mut Assembly<'timeline>,
         clip: &'timeline VisualClip,
+        style: &VisualStyle,
     ) -> Result<Option<ClipPicture<'timeline>>> {
         match &clip.content {
             // Корректирующий слой меняет готовый холст в `adjust`.
             VisualContent::Missing | VisualContent::Adjustment => Ok(None),
             VisualContent::Text(content) => Ok(Some(ClipPicture::Text(content))),
+            VisualContent::Shape(content) => {
+                let scene = &assembly.scene;
+                Ok(Some(ClipPicture::Shape(
+                    content,
+                    shape_room(scene, clip, content, style),
+                )))
+            }
             VisualContent::Media(segment) => {
                 let file = match &segment.material {
                     Material::File(file) => file,
@@ -927,4 +966,25 @@ impl FrameRenderer {
             }
         }
     }
+}
+
+/// Холст фигуры на этот кадр, вместе со всем, что с ней случится, пока открыт затвор.
+fn shape_room(
+    scene: &Scene<'_>,
+    clip: &VisualClip,
+    content: &ShapeContent,
+    style: &VisualStyle,
+) -> geometry::Room {
+    let project = scene.timeline.canvas;
+    let still = MediaRange::new(scene.at, scene.at);
+    let open = clip
+        .shutter
+        .and_then(|_| clip.open_shutter(scene.at, scene.frame));
+    let mut sides = content.room(open.unwrap_or(still));
+    // Размытие и свечение выходят за край фигуры: им отдан весь кадр.
+    if !clip.effects.at(scene.at).is_empty() {
+        sides[0] = sides[0].max(f64::from(project.width));
+        sides[1] = sides[1].max(f64::from(project.height));
+    }
+    geometry::drawn_room(sides, style, project, scene.output)
 }

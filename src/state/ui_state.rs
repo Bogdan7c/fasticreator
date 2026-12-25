@@ -24,6 +24,7 @@ use crate::model::time::Time;
 use crate::state::color_eye::ColorEye;
 use crate::state::color_hand::ColorHand;
 use crate::state::compare::CompareView;
+use crate::state::draw_tool::DrawTool;
 use crate::state::effect_choice::{ChosenEffect, EffectChoice};
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::state::motion_sound::MotionSound;
@@ -72,6 +73,8 @@ pub struct UiState {
     pub cutouts: super::object_search::CutoutsView,
     /// Правка цвета прямо на кадре.
     pub color_hand: ColorHand,
+    /// Фигура, которую рисуют в кадре.
+    pub draw_tool: DrawTool,
     /// Слежение за предметами.
     pub track_tool: TrackTool,
     /// Выделенные буквы титра и набор в просмотре.

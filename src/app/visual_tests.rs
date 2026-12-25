@@ -242,7 +242,8 @@ fn state_gallery(mode: Evidence) {
     sound::gallery(mode);
     voice::gallery(mode);
     transcript::gallery(mode);
-    use crate::library::LibraryTab;
+    use crate::library::{EffectShelf, LibraryTab};
+    use crate::model::shape::{ShapeEdit, ShapeKnob};
     let mut ui = harness(
         FixtureId::Demo,
         Vec2::new(1360.0, 780.0),
@@ -302,6 +303,31 @@ fn state_gallery(mode: Evidence) {
     evidence(&mut ui, "text", mode);
 
     let mut ui = harness(
+        FixtureId::EmptyProject,
+        Vec2::new(1360.0, 1100.0),
+        UiScale::Percent100,
+    );
+    ui.state_mut()
+        .state
+        .library
+        .select_tab(LibraryTab::Graphics);
+    settle(&mut ui);
+    ui.get_by_label("Callout").click();
+    ui.remove_cursor();
+    settle(&mut ui);
+    let callout = ui.state().state.selection().primary().unwrap();
+    let outline = crate::editor::EditorCommand::EditClipShape {
+        clip: callout,
+        edit: ShapeEdit::Values(
+            [(ShapeKnob::Outline.id(), property::KnobValue::Flag(true))].into(),
+        ),
+    };
+    let outline = crate::editor::EditorAction::Command(outline);
+    ui.state_mut().apply_actions(vec![outline]);
+    settle(&mut ui);
+    evidence(&mut ui, "graphics", mode);
+
+    let mut ui = harness(
         FixtureId::Demo,
         Vec2::new(1360.0, 780.0),
         UiScale::Percent100,
@@ -348,10 +374,8 @@ fn state_gallery(mode: Evidence) {
         .map(|clip| clip.id())
         .collect();
     ui.state_mut().state.set_selection(&clips, false);
-    ui.state_mut()
-        .state
-        .library
-        .select_tab(LibraryTab::Transitions);
+    ui.state_mut().state.library.select_tab(LibraryTab::Effects);
+    ui.state_mut().state.library.effect_shelf = EffectShelf::Transitions;
     settle(&mut ui);
     ui.get_by_label("Circle open").click();
     ui.remove_cursor();
@@ -538,6 +562,7 @@ fn every_tab_shows_its_whole_catalogue() {
             effects: &effects,
             tiles: &tiles,
             favorites: &favorites,
+            shelf: Default::default(),
         };
         for group in crate::library::catalog(tab, shelves) {
             for entry in group.entries {

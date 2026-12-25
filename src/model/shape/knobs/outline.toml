@@ -1,0 +1,62 @@
+[[knob]]
+id = "outline"
+name = "Outline"
+about = "Draws a line along the edge of the shape"
+type = "boolean"
+default = false
+
+[[knob]]
+id = "outline_color"
+name = "Line color"
+about = "The color of the line along the edge"
+type = "color"
+space = "screen"
+opacity = true
+default = "#ffffff"
+show_when = { outline = [true] }
+
+[[knob]]
+id = "outline_width"
+name = "Line width"
+about = "How thick the line is"
+type = "float"
+unit = "pixels"
+default = 8
+slider = [0, 60]
+limits = [0, 2000]
+step = 0.5
+show_when = { outline = [true] }
+
+[[knob]]
+id = "outline_side"
+name = "Line place"
+about = "On which side of the edge the line lies"
+type = "enum"
+default = "inside"
+options = [
+    { id = "inside", name = "Inside" },
+    { id = "center", name = "Center" },
+    { id = "outside", name = "Outside" },
+]
+show_when = { outline = [true] }
+
+[[knob]]
+id = "outline_corners"
+name = "Line corners"
+about = "How the line turns at a sharp corner"
+type = "enum"
+default = "sharp"
+options = [
+    { id = "sharp", name = "Sharp" },
+    { id = "round", name = "Round" },
+    { id = "cut", name = "Cut" },
+]
+show_when = { outline = [true] }
+
+[[knob]]
+id = "outline_scales"
+name = "Line scales"
+about = "Lets the line grow together with the Scale of the clip"
+type = "boolean"
+default = false
+show_when = { outline = [true] }

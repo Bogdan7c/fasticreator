@@ -66,6 +66,15 @@ pub(super) fn show(
         config,
         "A clip passes new points of its path in a curve. Off: it turns at a corner.",
     );
+    if switch(ui, config, "Snap on the picture", settings.frame_snap.on) {
+        actions.push(SettingsAction::ToggleFrameSnap);
+    }
+    hint(
+        ui,
+        config,
+        "Clips stick to the edges and middles of the frame and of each other, and to equal gaps. \
+         Hold Ctrl to do the opposite.",
+    );
     motion_length(ui, config, settings.motion_seconds, actions);
 }
 

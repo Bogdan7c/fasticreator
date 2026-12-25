@@ -11,6 +11,7 @@ use super::{
 use crate::{
     editor::{DocumentRevision, EditorAction, EditorCommand},
     engine::{face_finding::FaceFinding, to_media_time},
+    library::CreativeEntry,
     model::{
         clip_style::ClipStyle,
         ids::{ClipId, EffectId},
@@ -528,7 +529,9 @@ impl EditorApp {
     /// Ставит брошенное рядом с целью и заказывает её путь.
     fn follow_goal(&mut self, clip: ClipId, pending: &Pending, spot: &PictureSpot, goal: Goal) {
         let mut since = pending.since;
-        if let Some(beside) = goal.beside {
+        // Фигура остаётся там, куда её бросили: ею обводят и закрывают. Титр у лица встаёт рядом.
+        let keeps_place = matches!(pending.hand.cargo, Cargo::Text(CreativeEntry::Shape(_)));
+        if let Some(beside) = goal.beside.filter(|_| !keeps_place) {
             let frame = self.controller.document().settings().frame_size();
             since = self.stand(clip, since, pending.moment, |area| {
                 if matches!(pending.hand.cargo, Cargo::Picture(_)) {

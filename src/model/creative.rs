@@ -17,12 +17,12 @@ pub use stack::{
 use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, FolderId, TransitionId};
-use crate::model::keyframe::{Easing, KeyframeError, ParameterTracks, TrackEdit};
+use crate::model::keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_smoothly};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
 use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings};
-use property::{Id, Interpolation, Knob, KnobValue};
+use property::{Id, Knob, KnobValue};
 use std::sync::Arc;
 
 /// Что именно назначено клипу или склейке: переход — такой же эффект, только картинок у него две.
@@ -209,7 +209,7 @@ pub struct EffectInstance {
 }
 
 /// Ключи ручек одного эффекта.
-pub type EffectKeyframes = ParameterTracks<Id, KnobValue>;
+pub type EffectKeyframes = KnobKeyframes;
 
 impl EffectInstance {
     pub(crate) fn new(id: EffectId, kind: EffectKind) -> Self {
@@ -388,40 +388,22 @@ impl EffectInstance {
         at: Time,
         value: &KnobValue,
     ) -> Result<(), KeyframeError> {
-        let knob = self.knob(key).ok_or(KeyframeError::ParameterNotAnimated)?;
-        let interpolation = knob.interpolation();
-        if interpolation == Interpolation::Never {
-            return Err(KeyframeError::ParameterNotAnimated);
-        }
-        if !value.is_finite() {
-            return Err(KeyframeError::NotFiniteValue);
-        }
-        let value = knob
-            .accepted(value)
-            .ok_or(KeyframeError::ParameterNotAnimated)?;
-        self.keyframes.upsert(key, at, value)?;
-        if interpolation == Interpolation::Step {
-            // Значение держится до следующего ключа, и разрез клипа новых значений не придумает.
-            let easing = Easing::Hold;
-            let hold = TrackEdit::Ease { at, easing };
-            self.keyframes.change(key, |track| hold.apply(track))?;
-        }
-        Ok(())
+        let settings = self.kind.settings();
+        let knob = settings.and_then(|settings| settings.effect().knob(key));
+        let knob = knob.ok_or(KeyframeError::ParameterNotAnimated)?;
+        self.keyframes.upsert_knob(knob, at, value)
     }
 
     /// Правит уже стоящие ключи ручки.
     pub(crate) fn change_track(&mut self, key: Id, edit: TrackEdit) -> Result<(), KeyframeError> {
-        let is_easing = matches!(edit, TrackEdit::Ease { .. });
-        if is_easing && !self.changes_smoothly(key) {
-            return Err(KeyframeError::ParameterNotAnimated);
-        }
-        self.keyframes.change(key, |track| edit.apply(track))
+        let settings = self.kind.settings();
+        let knob = settings.and_then(|settings| settings.effect().knob(key));
+        self.keyframes.change_knob(key, knob, edit)
     }
 
     /// Есть ли у ручки ход между ключами. Без него плавность выбирать незачем.
     pub fn changes_smoothly(&self, key: Id) -> bool {
-        let knob = self.knob(key);
-        knob.is_some_and(|knob| knob.interpolation() == Interpolation::Smooth)
+        self.knob(key).is_some_and(changes_smoothly)
     }
 }
 

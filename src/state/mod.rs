@@ -33,6 +33,7 @@ pub mod color_eye;
 pub mod color_hand;
 /// Сравнение кадра с образцом.
 pub mod compare;
+pub mod draw_tool;
 /// Какую маску правят и какой контур рисуют.
 pub mod mask_tool;
 /// Проверка по исходникам.

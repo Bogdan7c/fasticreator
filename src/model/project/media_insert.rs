@@ -88,7 +88,9 @@ impl Project {
         let streams = match &spec.content {
             ClipContent::Media(media) => self.media_source(*media)?.streams(),
             ClipContent::Compound(compound) => self.compound(*compound)?.streams(),
-            ClipContent::Text { .. } | ClipContent::Adjustment => return None,
+            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Adjustment => {
+                return None;
+            }
         };
         (streams.has(MediaKind::Audio) && spec.stream() == MediaKind::Video)
             .then(|| spec.clone().with_stream(MediaKind::Audio))

@@ -35,6 +35,7 @@ pub mod color_pick;
 pub mod follow_edit;
 mod history;
 pub mod mask_edit;
+pub mod shape_edit;
 pub mod speed_edit;
 pub mod style_edit;
 pub mod text_edit;
