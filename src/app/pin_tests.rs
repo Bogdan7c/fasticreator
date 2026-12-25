@@ -123,6 +123,32 @@ fn a_pin_with_keys_is_animated_by_hand() {
     assert_eq!(start.place, start.rest);
 }
 
+/// Первый ключ добавляет строку в Transform, но ромбик остаётся под рукой: второй щелчок в ту же точку
+/// снимает ключ, а не попадает в корзину булавки.
+#[test]
+fn the_diamond_stays_under_the_pointer() {
+    let (mut window, clip) = pinning();
+    pin(&mut window, LEFT);
+    window.harness.set_size(Vec2::new(1700.0, 700.0));
+    window.settle();
+    let add = "Add Pin 1: Position keyframe at the playhead";
+    window.harness.get_by_label(add).scroll_to_me();
+    window.settle();
+    let at = window.harness.get_by_label(add).rect().center();
+    click(&mut window, at);
+    assert!(window.harness.query_by_label("Motion blur").is_some());
+    let place = KeyframeParameter::Pin(PinKnob::Shift(places(&window, clip)[0].number).id());
+    let is_keyed = |window: &Window| {
+        let clip = window.harness.state().document().clip(clip).unwrap();
+        clip.keyframe_track(place)
+            .is_some_and(|track| !track.keys().is_empty())
+    };
+    assert!(is_keyed(&window));
+    click(&mut window, at);
+    assert_eq!(places(&window, clip).len(), 1, "булавка на месте");
+    assert!(!is_keyed(&window));
+}
+
 /// Delete вынимает выбранную булавку, а не клип; Escape закрывает инструмент, и тогда Delete снова
 /// относится к клипу.
 #[test]

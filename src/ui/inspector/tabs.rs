@@ -2,8 +2,8 @@
 //!
 //! Строка вкладок стоит над прокруткой: до неё не нужно возвращаться с середины длинного списка.
 
-use super::InspectorPage;
 use super::selection_view::InspectorSelection;
+use super::{InspectorPage, anchor};
 use crate::config::AppConfig;
 use crate::model::effects::EffectTarget;
 use crate::model::project::Clip;
@@ -145,15 +145,17 @@ pub(super) fn scrolled<R>(
     tab: Option<InspectorTab>,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    ScrollArea::vertical()
+    anchor::begin(ui.ctx());
+    let area = ScrollArea::vertical()
         .id_salt(("inspector_body", page, tab))
         // Панель задаёт ширину, прокручивается только высота.
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            egui::Frame::new()
-                .inner_margin(BODY_MARGIN)
-                .show(ui, add)
-                .inner
-        })
-        .inner
+            let top = ui.cursor().top();
+            let frame = egui::Frame::new().inner_margin(BODY_MARGIN);
+            (top, frame.show(ui, add).inner)
+        });
+    let (content_top, answer) = area.inner;
+    anchor::hold(ui, area.id, content_top, area.inner_rect);
+    answer
 }

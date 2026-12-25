@@ -1,5 +1,6 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
+use super::anchor::note_heading;
 use super::effect_list::EffectListRequest;
 use super::effect_presets::PresetRequest;
 use super::live_preview::LivePreview;
@@ -289,6 +290,7 @@ pub(super) fn header<T>(
     ui.add_space(8.0);
     // Линия отделяет раздел от предыдущего.
     let line = ui.cursor().top();
+    note_heading(ui.ctx(), title, line);
     ui.painter().hline(
         ui.max_rect().x_range(),
         line,

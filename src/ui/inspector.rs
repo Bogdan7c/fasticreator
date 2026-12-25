@@ -5,6 +5,7 @@
 //! действия исполняет `EditorApp` через `EditorController`.
 
 /// Наборы настроек эффектов.
+mod anchor;
 mod animate;
 mod applies_to;
 /// Режим наложения с показом по наведению.
