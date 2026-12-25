@@ -6,11 +6,14 @@ use super::{
     shape_canvas::{Spot, show_handle, snap_point},
 };
 use crate::{
-    editor::{EditorAction, EditorCommand},
+    editor::{
+        EditorAction, EditorCommand, shape_edit::commands_for_shape_knobs, style_edit::EditMoment,
+    },
     model::{
         keyframe::Whisker,
         mask::{ContourPoint, MaskVector},
-        shape::{PenPath, ShapeEdit, ShapeKnob},
+        project::Clip,
+        shape::{PenPath, ShapeKnob},
     },
     state::{
         UiState,
@@ -68,7 +71,8 @@ pub(super) fn show(
                 PointClick::Remove => path.without_point(index),
                 PointClick::Toggle => path.with_changed_point(index, toggled(path, index, stage)),
             };
-            actions.extend(changed.map(|path| EditorAction::Command(command(stage, path))));
+            let command = changed.and_then(|path| command(stage, stage.clip, &path));
+            actions.extend(command.map(EditorAction::Command));
         }
         let hold = ShapeHold::Knot(index);
         let is_pressed = ui.input(|input| input.pointer.primary_pressed());
@@ -130,7 +134,8 @@ fn add_point(
     if response.on_hover_text(LINE_HINT).double_clicked()
         && let Some(path) = path.with_point_on_side(side, share)
     {
-        actions.push(EditorAction::Command(command(stage, path)));
+        let command = command(stage, stage.clip, &path);
+        actions.extend(command.map(EditorAction::Command));
     }
 }
 
@@ -216,7 +221,8 @@ fn drag(ui: &Ui, stage: &Stage<'_>, state: &UiState, actions: &mut Vec<EditorAct
         return;
     };
     let pointer = ui.input(|input| input.pointer.latest_pos());
-    let path = clip.shape().and_then(|shape| shape.path());
+    let local = clip.local_time(stage.at);
+    let path = clip.shape().and_then(|shape| shape.path_at(local));
     let (Some(pointer), Some(path)) = (pointer, path) else {
         return;
     };
@@ -236,15 +242,13 @@ fn drag(ui: &Ui, stage: &Stage<'_>, state: &UiState, actions: &mut Vec<EditorAct
         }),
         _ => return,
     };
-    actions.push(match changed {
-        Some(changed) if changed != *path => EditorAction::Preview(command(stage, changed)),
-        _ => EditorAction::PreviewNothing,
-    });
+    let command = changed.and_then(|changed| command(stage, clip, &changed));
+    actions.push(command.map_or(EditorAction::PreviewNothing, EditorAction::Preview));
 }
 
-fn command(stage: &Stage<'_>, path: PenPath) -> EditorCommand {
-    EditorCommand::EditClipShape {
-        clip: stage.clip.id(),
-        edit: ShapeEdit::Path(path),
-    }
+/// Путь с ключами меняется ключом на курсоре, без ключей — целиком. `None` — путь такой и есть.
+fn command(stage: &Stage<'_>, clip: &Clip, path: &PenPath) -> Option<EditorCommand> {
+    let moment = EditMoment::new(stage.document, stage.at);
+    let form = [(ShapeKnob::Form.id(), KnobValue::Form(path.form()))];
+    commands_for_shape_knobs(clip, &form, moment).pop()
 }

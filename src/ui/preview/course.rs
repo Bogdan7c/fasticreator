@@ -65,7 +65,9 @@ pub(super) fn frame_around(
     shown: &ClipStyle,
     viewport: ViewportTransform,
 ) -> LaidArea {
-    let is_path = clip.shape().is_some_and(|shape| shape.path().is_some());
+    let is_path = clip
+        .shape()
+        .is_some_and(|shape| shape.kind().build() == ShapeBuild::Path);
     if !is_path {
         return area;
     }

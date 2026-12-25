@@ -92,7 +92,7 @@ impl ContourPoint {
         split(*self, next, share)
     }
 
-    fn toward(&self, other: &Self, share: f32) -> Self {
+    pub(in crate::model) fn toward(&self, other: &Self, share: f32) -> Self {
         Self {
             position: self.position.toward(other.position, share),
             handle_in: self.handle_in.toward(other.handle_in, share),

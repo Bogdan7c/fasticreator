@@ -5,7 +5,6 @@
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
 use super::belonging::{belonging_file, numbers_file};
 use super::drawings::{drawing_file, origin_file};
-use super::masks::points_file;
 use super::schema::RepaintFile;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
@@ -21,7 +20,9 @@ use crate::model::motion_blur::ClipBlur;
 use crate::model::project::ClipMotion;
 use crate::model::project::{ClipEnds, EndMarks};
 use crate::model::settings::KeepEnds;
+use crate::model::shape::Shape;
 use crate::model::sound_care::{RoleChoice, SoundRole};
+use property::{Form, KnobValue};
 // Импортируем типы дорожек: вид дорожки записывается словом.
 use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
@@ -38,7 +39,7 @@ use super::error::WriteError;
 use super::keyframes::{
     LegacyKeyframesFile, knob_animation_file, path_file, repeat_file, style_animation_file,
 };
-use super::knobs::knob_values_file;
+use super::knobs::{KnobValuesFile, knob_values_file};
 use super::leads::lead_file;
 use super::luts::lut_files;
 use super::masks::masks_file;
@@ -383,11 +384,8 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
         },
         ClipContent::Shape(shape) => ClipContentFile::Shape {
             shape: shape.kind().key().to_owned(),
-            values: knob_values_file(shape.values()),
+            values: shape_values(shape),
             animation: knob_animation_file(shape.keyframes()),
-            path: shape
-                .path()
-                .map_or_else(Vec::new, |path| points_file(path.points())),
             drawing: shape.outlines().map_or_else(Vec::new, drawing_file),
             origin: shape.origin().map(origin_file),
             start_follow: shape.ties()[0].as_ref().map(follow_file).map(Box::new),
@@ -400,6 +398,13 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
             compound: compound.value(),
         },
     }
+}
+
+/// Ручки фигуры. Вид по имени уже записан рядом, и второй раз он не нужен.
+fn shape_values(shape: &Shape) -> KnobValuesFile {
+    let mut values = shape.values().clone();
+    values.retain(|_, value| !matches!(value, KnobValue::Form(Form::Named(_))));
+    knob_values_file(&values)
 }
 
 // Описываем свойства клипа из инспектора.

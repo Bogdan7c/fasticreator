@@ -1,5 +1,5 @@
 //! Значение ручки и ход между двумя значениями.
-use crate::{Curve, Gradient, Grid, Id};
+use crate::{Curve, Form, Gradient, Grid, Id};
 
 /// Значение одной ручки.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,6 +17,7 @@ pub enum KnobValue {
     Curve(Curve),
     Gradient(Gradient),
     Grid(Grid),
+    Form(Form),
 }
 
 impl KnobValue {
@@ -53,7 +54,8 @@ impl KnobValue {
             | Self::Choice(_)
             | Self::Curve(_)
             | Self::Gradient(_)
-            | Self::Grid(_) => &[],
+            | Self::Grid(_)
+            | Self::Form(_) => &[],
             Self::Vector2(parts) => parts,
             Self::Vector3(parts) => parts,
             Self::Color(parts) | Self::Vector4(parts) => parts,
@@ -67,7 +69,8 @@ impl KnobValue {
             | Self::Choice(_)
             | Self::Curve(_)
             | Self::Gradient(_)
-            | Self::Grid(_) => &mut [],
+            | Self::Grid(_)
+            | Self::Form(_) => &mut [],
             Self::Vector2(parts) => parts,
             Self::Vector3(parts) => parts,
             Self::Color(parts) | Self::Vector4(parts) => parts,
@@ -85,7 +88,11 @@ impl KnobValue {
 
     /// Кривая, градиент и сетка из негодных чисел не собираются вовсе.
     pub fn is_finite(&self) -> bool {
-        self.numbers().iter().all(|number| number.is_finite())
+        let is_sound = match self {
+            Self::Form(form) => form.is_finite(),
+            _ => true,
+        };
+        is_sound && self.numbers().iter().all(|number| number.is_finite())
     }
 
     /// Значение на пути от этого к `next`. То, что нельзя смешать, держится до следующего ключа.
@@ -97,6 +104,7 @@ impl KnobValue {
                 return Self::Gradient(from.blended(to, progress));
             }
             (Self::Grid(from), Self::Grid(to)) => return Self::Grid(from.blended(to, progress)),
+            (Self::Form(from), Self::Form(to)) => return Self::Form(from.blended(to, progress)),
             _ => {}
         }
         let mut blended = self.clone();

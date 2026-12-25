@@ -48,7 +48,7 @@ fn parts_keep_their_order_names_and_places() {
 fn curves_stay_round() {
     let picture = svg(r##"<circle cx="50" cy="50" r="40" fill="#000"/>"##);
     let track = &picture.parts[0].pieces[0].tracks[0];
-    for [x, y] in track.polyline(0.001) {
+    for [x, y] in figures::Figure::Track(track.clone()).polyline(0.001) {
         let radius = (x - 50.0).hypot(y - 50.0);
         assert!((radius - 40.0).abs() < 0.05, "{radius}");
     }

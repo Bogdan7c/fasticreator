@@ -5,7 +5,7 @@ use kurbo::{BezPath, PathEl, Point, Vec2};
 const SAME: f64 = 1e-9;
 
 /// Ломаная и расстояние от её начала до каждой точки.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Run {
     points: Vec<Point>,
     marks: Vec<f64>,
@@ -13,7 +13,7 @@ pub(crate) struct Run {
 }
 
 impl Run {
-    fn new(points: Vec<Point>, is_closed: bool) -> Self {
+    pub(crate) fn new(points: Vec<Point>, is_closed: bool) -> Self {
         let mut run = Self {
             points: Vec::with_capacity(points.len() + 1),
             marks: Vec::with_capacity(points.len() + 1),

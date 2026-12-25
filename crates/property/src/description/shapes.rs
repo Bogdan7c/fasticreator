@@ -5,8 +5,8 @@ use super::{
     knobs::{colour_kind, expected, hex_color, required, single, span},
 };
 use crate::{
-    Curve, CurveAxis, CurveKnob, Gradient, GradientKnob, GradientStop, Grid, GridKnob, Opacity,
-    Span,
+    Curve, CurveAxis, CurveKnob, Form, FormPoint, Gradient, GradientKnob, GradientStop, Grid,
+    GridKnob, Opacity, Span,
 };
 use toml::Value;
 
@@ -115,4 +115,25 @@ pub(super) fn stops(value: &Value) -> Option<Gradient> {
 /// Сдвиги всех узлов подряд, строка за строкой.
 pub(super) fn shifts(value: &Value, size: [usize; 2]) -> Option<Grid> {
     Grid::new(size, pairs(value)?)
+}
+
+/// Путь: точки `[x, y, reach_x, reach_y]`, усы которых смотрят в обе стороны одинаково.
+pub(super) fn path(fields: &mut KnobFields) -> Result<Form, Problem> {
+    let default = required(&mut fields.default, "default")?;
+    let hint = expected("default", "2 or more points `[x, y, reach_x, reach_y]`");
+    knots(&default).ok_or(hint)
+}
+
+pub(super) fn knots(value: &Value) -> Option<Form> {
+    let points = value.as_array()?.iter().map(|point| {
+        let numbers: Option<Vec<f32>> = point.as_array()?.iter().map(single).collect();
+        let [x, y, across, down] = numbers?.try_into().ok()?;
+        Some(FormPoint {
+            at: [x, y],
+            before: [-across, -down],
+            after: [across, down],
+        })
+    });
+    let points: Vec<FormPoint> = points.collect::<Option<_>>()?;
+    (points.len() > 1).then(|| Form::Drawn(points.into()))
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::keyframe::EasingPreset;
+use crate::model::{keyframe::EasingPreset, mask::ContourPoint};
 use property::Interpolation;
 
 fn secs(value: f64) -> Time {
@@ -69,6 +69,7 @@ fn only_knobs_that_matter_are_shown() {
     assert_eq!(
         shown(&shape),
         [
+            "form",
             "fill",
             "fill_color",
             "width",
@@ -178,14 +179,14 @@ fn a_reset_keeps_the_line_where_it_was_drawn() {
     );
     let mut path = Shape::new(ShapeKind::Path);
     let own = PenPath::new(vec![Default::default(); 3]).unwrap();
-    path.edit(ShapeEdit::Path(own.clone()));
+    path = path.with_path(&own);
     path.edit(ShapeEdit::Reset);
-    assert_eq!(path.path(), Some(&own));
+    assert_eq!(path.path(), Some(own));
 }
 
 #[test]
 fn a_pen_path_grows_by_points_and_keeps_its_course() {
-    let path = PenPath::usual();
+    let path = Shape::new(ShapeKind::Path).path().unwrap();
     let longer = path.with_point_on_side(0, 0.5).unwrap();
     assert_eq!(longer.points().len(), 4);
     let ends = |path: &PenPath| {
@@ -196,4 +197,105 @@ fn a_pen_path_grows_by_points_and_keeps_its_course() {
     assert_eq!(longer.without_point(1).unwrap().points().len(), 3);
     let short = PenPath::new(path.points()[..2].to_vec()).unwrap();
     assert_eq!(short.without_point(0), None, "из одной точки линии нет");
+}
+
+fn named(name: &str) -> KnobValue {
+    KnobValue::Form(Form::Named(Id::new(name).unwrap()))
+}
+
+/// Круг со временем становится звездой: у каждого вида свои ручки, и показывают ручки ближнего.
+#[test]
+fn a_kind_takes_keys() {
+    let mut shape = Shape::new(ShapeKind::Ellipse);
+    let form = ShapeKnob::Form.id();
+    shape
+        .upsert_key(form, Time::ZERO, &named("ellipse"))
+        .unwrap();
+    shape.upsert_key(form, secs(2.0), &named("star")).unwrap();
+    let ease = TrackEdit::Ease {
+        at: Time::ZERO,
+        easing: EasingPreset::Linear.easing(),
+    };
+    shape.change_track(form, ease).unwrap();
+    assert_eq!(shape.kinds(), [ShapeKind::Ellipse, ShapeKind::Star]);
+    let has_tips = |at| {
+        shape
+            .shown_knobs(secs(at))
+            .iter()
+            .any(|knob| knob.id() == ShapeKnob::Tips.id())
+    };
+    assert_eq!(
+        [0.0, 0.9, 1.1, 2.0].map(has_tips),
+        [false, false, true, true]
+    );
+    assert_eq!(
+        shape.value_at(ShapeKnob::Tips.id(), Time::ZERO),
+        Some(5.0.into())
+    );
+    let figure = |at| {
+        let still = EndShifts::default();
+        shape.form_at(secs(at), MaskVector::ZERO, still).figure
+    };
+    assert!(matches!(figure(0.0), figures::Figure::Ellipse { .. }));
+    assert!(matches!(figure(1.0), figures::Figure::Between(_)));
+    assert!(matches!(figure(2.0), figures::Figure::Star { .. }));
+    // Линией круг не станет, а плашке по тексту звезда не подходит.
+    assert!(shape.upsert_key(form, secs(1.0), &named("arrow")).is_err());
+    let wrapping = shape.clone().with_wraps(vec![vec![ClipId::from_value(7)]]);
+    assert!(wrapping.wraps().is_empty());
+    // Остановленная фигура остаётся на полпути.
+    shape.freeze_at(secs(1.0));
+    assert!(!shape.changes_over_time());
+    assert!(matches!(
+        shape
+            .form_at(Time::ZERO, MaskVector::ZERO, EndShifts::default())
+            .figure,
+        figures::Figure::Between(_)
+    ));
+    shape.edit(ShapeEdit::Become(ShapeKind::Polygon));
+    assert_eq!(shape.constant(form), Some(&named("polygon")));
+}
+
+/// Точки пути идут от ключа к ключу. Между путями с разным числом точек браться не за что, но рамка есть.
+#[test]
+fn a_path_takes_keys() {
+    let path = |points: &[(f32, f32)]| {
+        let points = points
+            .iter()
+            .map(|(x, y)| ContourPoint::corner(MaskVector::new(*x, *y)));
+        PenPath::new(points.collect()).unwrap()
+    };
+    let form = ShapeKnob::Form.id();
+    let mut shape = Shape::new(ShapeKind::Path).with_path(&path(&[(0.0, 0.0), (100.0, 0.0)]));
+    let key = |shape: &mut Shape, at, points: &PenPath| {
+        shape
+            .upsert_key(form, secs(at), &KnobValue::Form(points.form()))
+            .unwrap();
+        let ease = TrackEdit::Ease {
+            at: secs(at),
+            easing: EasingPreset::Linear.easing(),
+        };
+        shape.change_track(form, ease).unwrap();
+    };
+    key(&mut shape, 0.0, &path(&[(0.0, 0.0), (100.0, 0.0)]));
+    key(&mut shape, 2.0, &path(&[(0.0, 0.0), (100.0, 80.0)]));
+    key(
+        &mut shape,
+        4.0,
+        &path(&[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)]),
+    );
+    let last = |at| {
+        shape
+            .path_at(secs(at))
+            .map(|path| path.points().last().unwrap().position)
+    };
+    assert_eq!(last(1.0), Some(MaskVector::new(100.0, 40.0)));
+    assert_eq!(last(3.0), None);
+    let area = |shape: &Shape, at| shape.area_at(secs(at), MaskVector::ZERO, EndShifts::default());
+    assert_eq!(area(&shape, 3.0).size.y, 40.0);
+    // Растягивая путь, растягивают все его ключи.
+    let grown = MaskVector::new(2.0, 2.0);
+    shape.change_paths(|path| path.placed(|place| place.times(2.0), grown));
+    assert_eq!(area(&shape, 2.0).size, MaskVector::new(200.0, 160.0));
+    assert_eq!(area(&shape, 3.0).size.y, 80.0);
 }

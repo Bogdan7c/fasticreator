@@ -1,6 +1,5 @@
 //! Путь пера: точки с усами, по которым идёт линия.
-use crate::run::{Run, runs};
-use kurbo::{BezPath, Point, Shape as _};
+use kurbo::{BezPath, Point};
 use std::sync::Arc;
 
 /// Точка пути. Усы отсчитываются от неё самой; нулевые усы — это угол.
@@ -77,23 +76,6 @@ impl Track {
             path.close_path();
         }
         path
-    }
-
-    /// Ломаная, которая отходит от пути не дальше `tolerance`.
-    pub fn polyline(&self, tolerance: f64) -> Vec<[f64; 2]> {
-        let runs = runs(&self.path(), tolerance);
-        let points = runs.iter().flat_map(Run::points);
-        points.map(|point| [point.x, point.y]).collect()
-    }
-
-    /// Прямоугольник, в котором лежит путь: левый верхний и правый нижний углы. `None` — точек нет.
-    pub fn bounds(&self) -> Option<[[f64; 2]; 2]> {
-        let path = self.path();
-        if path.elements().is_empty() || !path.is_finite() {
-            return None;
-        }
-        let bounds = path.bounding_box();
-        Some([[bounds.x0, bounds.y0], [bounds.x1, bounds.y1]])
     }
 }
 

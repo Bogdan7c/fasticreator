@@ -33,6 +33,8 @@ pub enum ShapeBuild {
 static KNOBS: LazyLock<[Vec<Knob>; ShapeKind::KNOWN.len()]> =
     LazyLock::new(|| ShapeKind::KNOWN.map(described));
 
+const FORM: &str = include_str!("knobs/form.toml");
+const POINTS: &str = include_str!("knobs/points.toml");
 const FILL: &str = include_str!("knobs/fill.toml");
 const FILL_NONE: &str = include_str!("knobs/fill_none.toml");
 const WIDE: &str = include_str!("knobs/size_wide.toml");
@@ -152,18 +154,26 @@ impl ShapeKind {
         self.knobs().iter().find(|knob| knob.id() == key)
     }
 
-    /// Описания ручек по порядку. У фигуры сначала цвет — его меняют чаще всего, — потом размер, своё
+    /// Описания ручек по порядку. У фигуры сначала вид и цвет — его меняют чаще всего, — потом размер, своё
     /// и обводка; у линии — она сама.
     const fn texts(self) -> &'static [&'static str] {
         match self {
-            Self::Rectangle => &[FILL, WIDE, PADDING, RECTANGLE, OUTLINE, OUTLINE_DASHES],
-            Self::Ellipse => &[FILL, EVEN, PADDING, ELLIPSE, OUTLINE, OUTLINE_DASHES],
-            Self::Polygon => &[FILL, EVEN, POLYGON, OUTLINE, OUTLINE_DASHES],
-            Self::Star => &[FILL, EVEN, STAR, OUTLINE, OUTLINE_DASHES],
-            Self::Callout => &[FILL, WIDE, PADDING, CALLOUT, OUTLINE, OUTLINE_DASHES],
+            Self::Rectangle => &[
+                FORM,
+                FILL,
+                WIDE,
+                PADDING,
+                RECTANGLE,
+                OUTLINE,
+                OUTLINE_DASHES,
+            ],
+            Self::Ellipse => &[FORM, FILL, EVEN, PADDING, ELLIPSE, OUTLINE, OUTLINE_DASHES],
+            Self::Polygon => &[FORM, FILL, EVEN, POLYGON, OUTLINE, OUTLINE_DASHES],
+            Self::Star => &[FORM, FILL, EVEN, STAR, OUTLINE, OUTLINE_DASHES],
+            Self::Callout => &[FORM, FILL, WIDE, PADDING, CALLOUT, OUTLINE, OUTLINE_DASHES],
             Self::Line => &[LINE, DASHES, TAPER, TIPS_PLAIN, ENDS],
             Self::Arrow => &[LINE, DASHES, TAPER, TIPS_ARROW, ENDS],
-            Self::Path => &[FILL_NONE, LINE, DASHES, TAPER, TIPS_PLAIN, CLOSED],
+            Self::Path => &[POINTS, FILL_NONE, LINE, DASHES, TAPER, TIPS_PLAIN, CLOSED],
             Self::Drawing => &[FILL, WIDE, OUTLINE, OUTLINE_ENDS, OUTLINE_DASHES],
         }
     }

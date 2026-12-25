@@ -1,14 +1,16 @@
 //! Фигура в один момент времени.
-use super::{Shape, ShapeBuild, ShapeKind};
+use super::{PenPath, Shape, ShapeBuild, ShapeKind};
 use crate::model::repaint::Shade;
 use crate::model::{mask::MaskVector, project::LaidArea, time::Time};
-use figures::{Cap, Dashes, Figure, Join, Knot, Line, Side, Tip, Track};
-use property::{Gradient, Id, KnobValue};
+use figures::{Between, Cap, Dashes, Figure, Join, Knot, Line, Side, Tip, Track};
+use property::{Form, Gradient, Id, KnobValue};
 use std::sync::LazyLock;
 
 /// Ручки, которые программа знает по имени.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeKnob {
+    /// Вид фигуры или точки пера.
+    Form,
     Fill,
     FillColor,
     FillGradient,
@@ -60,7 +62,8 @@ impl ShapeKnob {
     /// Ручки, которые ставят линию на место.
     pub const ENDS: [Self; 3] = [Self::From, Self::To, Self::Bend];
 
-    const ALL: [(Self, &'static str); 44] = [
+    const ALL: [(Self, &'static str); 45] = [
+        (Self::Form, "form"),
         (Self::Fill, "fill"),
         (Self::FillColor, "fill_color"),
         (Self::FillGradient, "fill_gradient"),
@@ -243,9 +246,43 @@ impl Reader<'_> {
         }
     }
 
-    /// Фигура с шириной и высотой. `None` — это линия.
-    fn figure(&self) -> Option<Figure> {
-        Some(match self.shape.kind() {
+    fn form(&self) -> Option<Form> {
+        match self.value(ShapeKnob::Form)? {
+            KnobValue::Form(form) => Some(form),
+            _ => None,
+        }
+    }
+
+    /// Фигура, точки которой отсчитаны от `center`. `None` — файл испорчен: рисовать нечего.
+    fn figure(&self, center: MaskVector, shifts: EndShifts) -> Option<Figure> {
+        match self.shape.kind() {
+            // У рисунка и линии ключей формы не бывает.
+            ShapeKind::Drawing => Some(Figure::Outlines(self.shape.outlines()?.clone())),
+            ShapeKind::Line | ShapeKind::Arrow => {
+                Some(Figure::Track(counted_from(&self.arc(shifts), center)))
+            }
+            _ => self.formed(&self.form()?, center),
+        }
+    }
+
+    fn formed(&self, form: &Form, center: MaskVector) -> Option<Figure> {
+        match form {
+            Form::Named(name) => self.named(ShapeKind::from_key(name.as_str())?),
+            Form::Drawn(_) => {
+                let track = PenPath::of(form)?.track(self.is_on(ShapeKnob::Closed));
+                Some(Figure::Track(counted_from(&track, center)))
+            }
+            Form::Between(passage) => {
+                let [from, to] = [&passage.from, &passage.to].map(|form| self.formed(form, center));
+                let share = f64::from(passage.share);
+                Some(Figure::Between(Box::new(Between::new(from?, to?, share))))
+            }
+        }
+    }
+
+    /// Фигура с шириной и высотой. `None` — это не она.
+    fn named(&self, kind: ShapeKind) -> Option<Figure> {
+        Some(match kind {
             ShapeKind::Rectangle => Figure::Rectangle {
                 corners: self.corners(),
             },
@@ -269,31 +306,28 @@ impl Reader<'_> {
                 tail: point_of(self.vector(ShapeKnob::Tail)),
                 tail_width: self.pixels(ShapeKnob::TailWidth),
             },
-            // Рисунок без контуров — это порча файла: рисовать у него нечего.
-            ShapeKind::Drawing => Figure::Outlines(self.shape.outlines()?.clone()),
-            // Линии строятся по точкам: их собирает `track`.
-            ShapeKind::Line | ShapeKind::Arrow | ShapeKind::Path => return None,
+            ShapeKind::Drawing | ShapeKind::Line | ShapeKind::Arrow | ShapeKind::Path => {
+                return None;
+            }
         })
     }
 
+    /// Линия в точках клипа.
+    fn arc(&self, shifts: EndShifts) -> Track {
+        let [start, finish] = LineEnd::BOTH.map(|end| self.vector(end.knob()));
+        let EndShifts([start_shift, finish_shift]) = shifts;
+        Track::arc(
+            point_of(start.plus(start_shift)),
+            point_of(finish.plus(finish_shift)),
+            point_of(self.vector(ShapeKnob::Bend)),
+        )
+    }
+
     /// Линия или путь в точках клипа. `None` — у фигуры ширина и высота.
-    fn track(&self, shifts: EndShifts) -> Option<Track> {
-        match self.shape.kind().build() {
-            ShapeBuild::Box => None,
-            ShapeBuild::Line => {
-                let [start, finish] = LineEnd::BOTH.map(|end| self.vector(end.knob()));
-                let EndShifts([start_shift, finish_shift]) = shifts;
-                Some(Track::arc(
-                    point_of(start.plus(start_shift)),
-                    point_of(finish.plus(finish_shift)),
-                    point_of(self.vector(ShapeKnob::Bend)),
-                ))
-            }
-            ShapeBuild::Path => {
-                let is_closed = self.is_on(ShapeKnob::Closed);
-                self.shape.path().map(|path| path.track(is_closed))
-            }
-        }
+    fn course(&self, shifts: EndShifts) -> Option<Figure> {
+        let is_box = self.shape.kind().build() == ShapeBuild::Box;
+        let figure = (!is_box).then(|| self.figure(MaskVector::ZERO, shifts));
+        figure.flatten()
     }
 
     fn corners(&self) -> [f64; 4] {
@@ -400,17 +434,17 @@ pub(super) fn point_of(place: MaskVector) -> [f64; 2] {
 }
 
 /// Путь ломаной, которая отходит от него не дальше `flatness`.
-pub(super) fn course_of(track: &Track, flatness: f64) -> Vec<MaskVector> {
-    let points = track.polyline(flatness).into_iter();
+pub(super) fn course_of(course: &Figure, flatness: f64) -> Vec<MaskVector> {
+    let points = course.polyline(flatness).into_iter();
     points
         .map(|[x, y]| MaskVector::new(x as f32, y as f32))
         .collect()
 }
 
 /// Рамка вокруг пути, от середины клипа.
-fn area_around(track: &Track) -> LaidArea {
+fn area_around(course: &Figure) -> LaidArea {
     // Пути без единой точки не бывает; рамка в точку — безобидный ответ.
-    let [low, high] = track.bounds().unwrap_or_default();
+    let [low, high] = course.bounds([0.0; 2]).unwrap_or_default();
     let vector = |[x, y]: [f64; 2]| MaskVector::new(x as f32, y as f32);
     let (low, high) = (vector(low), vector(high));
     LaidArea {
@@ -441,10 +475,7 @@ impl Shape {
             moment: Moment::At(at),
         };
         let area = self.area_at(at, pivot, shifts);
-        let figure = reader.figure().or_else(|| {
-            let track = reader.track(shifts)?;
-            Some(Figure::Track(counted_from(&track, area.center)))
-        });
+        let figure = reader.figure(area.center, shifts);
         ShapeForm {
             // Каждая фигура — либо с размером, либо путь.
             figure: figure.unwrap_or(Figure::Rectangle { corners: [0.0; 4] }),
@@ -479,8 +510,8 @@ impl Shape {
             shape: self,
             moment,
         };
-        if let Some(track) = reader.track(shifts) {
-            return area_around(&track);
+        if let Some(course) = reader.course(shifts) {
+            return area_around(&course);
         }
         let (own, now) = (size_in(Moment::Constant), size_in(moment));
         let away = |pivot: f32, own: f32, now: f32| {
@@ -505,8 +536,8 @@ impl Shape {
             shape: self,
             moment: Moment::At(at),
         };
-        let track = reader.track(shifts);
-        track.map_or_else(Vec::new, |track| course_of(&track, FLATNESS))
+        let course = reader.course(shifts);
+        course.map_or_else(Vec::new, |course| course_of(&course, FLATNESS))
     }
 
     /// Место конца линии от середины клипа, без предмета.

@@ -2,7 +2,8 @@
 //! незамкнутым, а пределов шейдера у него нет: его рисуют по краям.
 use super::look::{course_of, point_of};
 use crate::model::mask::{ContourPoint, MaskVector};
-use figures::{Knot, Track};
+use figures::{Figure, Knot, Track};
+use property::{Form, FormPoint};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PenPath {
@@ -30,20 +31,30 @@ impl PenPath {
         &self.points
     }
 
-    /// Плавная волна: такой путь кладут плиткой, а не ведут пером.
-    pub(super) fn usual() -> Self {
-        let point = |x: f32, y: f32, reach: MaskVector| ContourPoint {
-            position: MaskVector::new(x, y),
-            handle_in: reach.times(-1.0),
-            handle_out: reach,
-        };
-        Self {
-            points: vec![
-                point(-240.0, 60.0, MaskVector::new(60.0, -100.0)),
-                point(0.0, 0.0, MaskVector::new(80.0, 60.0)),
-                point(240.0, -60.0, MaskVector::new(50.0, -100.0)),
-            ],
+    /// Путь формы. `None` — это вид по имени или место между двумя разными путями: точек, за которые можно
+    /// взяться, там нет.
+    pub fn of(form: &Form) -> Option<Self> {
+        match form {
+            Form::Named(_) => None,
+            Form::Drawn(points) => Self::new(points.iter().map(contour_point).collect()),
+            Form::Between(passage) => {
+                let [from, to] = [&passage.from, &passage.to].map(Self::of);
+                let (from, to) = (from?.points, to?.points);
+                let is_same = from.len() == to.len();
+                let points = from.iter().zip(&to);
+                let points = points.map(|(from, to)| from.toward(to, passage.share));
+                is_same.then(|| Self::new(points.collect())).flatten()
+            }
         }
+    }
+
+    pub fn form(&self) -> Form {
+        let points = self.points.iter().map(|point| FormPoint {
+            at: parts(point.position),
+            before: parts(point.handle_in),
+            after: parts(point.handle_out),
+        });
+        Form::Drawn(points.collect())
     }
 
     pub(super) fn track(&self, is_closed: bool) -> Track {
@@ -60,7 +71,7 @@ impl PenPath {
 
     /// Путь ломаной: так его рисуют поверх кадра.
     pub fn course(&self, is_closed: bool, flatness: f64) -> Vec<MaskVector> {
-        course_of(&self.track(is_closed), flatness)
+        course_of(&Figure::Track(self.track(is_closed)), flatness)
     }
 
     /// Заменяет точку. `None` — такой нет.
@@ -105,5 +116,17 @@ impl PenPath {
         Self {
             points: points.collect(),
         }
+    }
+}
+
+const fn parts(place: MaskVector) -> [f32; 2] {
+    [place.x, place.y]
+}
+
+const fn contour_point(point: &FormPoint) -> ContourPoint {
+    ContourPoint {
+        position: MaskVector::new(point.at[0], point.at[1]),
+        handle_in: MaskVector::new(point.before[0], point.before[1]),
+        handle_out: MaskVector::new(point.after[0], point.after[1]),
     }
 }

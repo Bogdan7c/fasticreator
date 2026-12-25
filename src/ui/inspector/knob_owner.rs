@@ -22,7 +22,7 @@ use crate::{
     state::effect_note::EffectSubject,
 };
 use effect_catalog::{Effect, KnobValues};
-use property::{Id, Knob, KnobValue};
+use property::{Id, Knob, KnobKind, KnobValue};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -167,6 +167,10 @@ impl<'a> KnobOwner<'a> {
 
     /// Куда ручку возвращает сброс: к заводскому значению, а у детали из файла — к тому, что в файле.
     pub(super) fn home(self, knob: &Knob) -> KnobValue {
+        // У формы нет «правильного» вида: любая — чья-то работа, и возвращать её некуда.
+        if let (KnobKind::Form(_), Some(value)) = (knob.kind(), self.value(knob.id())) {
+            return value;
+        }
         let origin = match self {
             Self::Shape { shape, .. } => shape.origin(),
             _ => None,

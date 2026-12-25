@@ -11,7 +11,7 @@ use crate::{
         shape::{ShapeEdit, ShapeKind},
     },
 };
-use property::{Knob, KnobKind, KnobValue};
+use property::{Form, FormKnob, FormPoint, Knob, KnobKind, KnobValue};
 
 /// Правит случайную фигуру монтажа, а пока их нет, рисует первую.
 pub(super) fn edit_shape(window: &mut Window, dice: &mut Dice) -> String {
@@ -29,7 +29,14 @@ pub(super) fn edit_shape(window: &mut Window, dice: &mut Dice) -> String {
     }
     let clip = shapes[dice.roll(shapes.len())];
     let shape = window.app().document().clip(clip).unwrap().shape().unwrap();
-    let knob = &shape.kind().knobs()[dice.roll(shape.kind().knobs().len())];
+    let knobs = shape.kind().knobs();
+    // Первая ручка — форма: ключи на ней встречаются чаще, чем выпали бы сами.
+    let chosen = if dice.roll(4) == 0 {
+        0
+    } else {
+        dice.roll(knobs.len())
+    };
+    let knob = &knobs[chosen];
     let edit = |edit| EditorCommand::EditClipShape { clip, edit };
     let command = match dice.roll(6) {
         0 => edit(ShapeEdit::Become(kind)),
@@ -66,6 +73,18 @@ fn random_value(knob: &Knob, dice: &mut Dice) -> KnobValue {
             KnobValue::Choice(options[dice.roll(options.len())].id)
         }
         KnobKind::Flag { .. } => KnobValue::Flag(dice.roll(2) == 0),
+        KnobKind::Form(FormKnob::Named(choice)) => {
+            let options = choice.options();
+            KnobValue::Form(Form::Named(options[dice.roll(options.len())].id))
+        }
+        KnobKind::Form(FormKnob::Drawn(_)) => {
+            let points = (0..dice.roll(4) + 2).map(|_| FormPoint {
+                at: [dice.between(-500.0, 500.0), dice.between(-300.0, 300.0)],
+                after: [dice.between(-90.0, 90.0), dice.between(-90.0, 90.0)],
+                ..FormPoint::default()
+            });
+            KnobValue::Form(Form::Drawn(points.collect()))
+        }
         _ => {
             let (scale, shift) = (dice.between(0.0, 3.0), dice.between(-0.5, 0.5));
             knob.default().map(|part| part * scale + shift)

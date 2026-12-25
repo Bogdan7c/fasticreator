@@ -1,0 +1,13 @@
+[[knob]]
+id = "form"
+name = "Kind"
+about = "Which shape it is. Two keys with different shapes turn one into the other"
+type = "form"
+default = "rectangle"
+options = [
+    { id = "rectangle", name = "Rectangle" },
+    { id = "ellipse", name = "Ellipse" },
+    { id = "polygon", name = "Polygon" },
+    { id = "star", name = "Star" },
+    { id = "callout", name = "Callout" },
+]

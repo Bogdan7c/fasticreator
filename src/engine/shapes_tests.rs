@@ -160,3 +160,32 @@ fn only_shapes_draw_themselves() {
         assert!(!MovePreset::for_subject(subject).any(|one| one == MovePreset::Draw));
     }
 }
+
+/// Клип разрезали посреди превращения: картинка по обе стороны разреза та же, что была.
+#[test]
+fn a_cut_does_not_change_a_transformation() {
+    let (mut project, clip) = outlined();
+    let form = KeyframeParameter::Shape(ShapeKnob::Form.id());
+    let kind = |name: &str| KnobValue::Form(property::Form::Named(Id::new(name).unwrap()));
+    for (at, name) in [(0.0, "ellipse"), (4.0, "star")] {
+        project
+            .set_clip_keyframe(clip, form, secs(at), kind(name))
+            .unwrap();
+    }
+    let look = |project: &Project, clip: usize, at: f64| {
+        let plan = PlaybackPlan::snapshot(project).unwrap();
+        let clip = &plan.montage().visual().tracks()[0].clips()[clip];
+        let content = shape_content(clip.shape().unwrap(), clip);
+        let at = media_engine::time::MediaTime::from_ticks(secs(at).ticks());
+        content.at(at).into_owned()
+    };
+    let whole = [1.0, 3.0].map(|at| look(&project, 0, at));
+    assert!(matches!(
+        whole[0].figure,
+        media_engine::timeline::ShapeFigure::Between(_)
+    ));
+    project.split_clip(clip, secs(1.6)).unwrap();
+    let shares = |look: &ShapeLook| format!("{:.3?}", look.figure);
+    assert_eq!(shares(&look(&project, 0, 1.0)), shares(&whole[0]));
+    assert_eq!(shares(&look(&project, 1, 3.0)), shares(&whole[1]));
+}

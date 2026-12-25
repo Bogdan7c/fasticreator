@@ -8,11 +8,12 @@
 //! | --- | --- |
 //! | `description` | Чтение ручек из TOML и ошибки с местом |
 //! | `knob`, `curve_knob`, `toning` | Виды ручек, единицы и пределы |
-//! | `value`, `shape` | Значение и ход между двумя значениями |
+//! | `value`, `shape`, `form` | Значение и ход между двумя значениями |
 //! | `links` | Кто от чьего значения зависит; круги отклоняются |
 //! | `samples` | Значения с зависимостями на нужный момент, каждое считается один раз |
 mod curve_knob;
 pub mod description;
+mod form;
 mod id;
 mod knob;
 mod links;
@@ -22,6 +23,7 @@ mod toning;
 mod value;
 
 pub use curve_knob::{CurveAxis, CurveKnob};
+pub use form::{Form, FormKnob, FormPoint, Passage};
 pub use id::Id;
 pub use knob::{
     Choice, ChoiceOption, ColorKnob, ColorSpace, Course, GradientKnob, GridKnob, Interpolation,

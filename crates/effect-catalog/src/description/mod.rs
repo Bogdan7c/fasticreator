@@ -90,6 +90,7 @@ impl Effect {
         let rules = KnobRules {
             reserved: &[MIX, PACE],
             may_follow_cut: role == Role::Cut,
+            is_for_shader: true,
         };
         let mut knobs =
             property::description::read(text, rules, fields.knobs).map_err(misplaced)?;

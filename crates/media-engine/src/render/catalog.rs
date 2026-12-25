@@ -322,7 +322,8 @@ const fn plain(value: &KnobValue) -> Option<Value> {
         | KnobValue::Color(_)
         | KnobValue::Curve(_)
         | KnobValue::Gradient(_)
-        | KnobValue::Grid(_) => None,
+        | KnobValue::Grid(_)
+        | KnobValue::Form(_) => None,
     }
 }
 

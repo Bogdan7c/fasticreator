@@ -10,7 +10,7 @@ use crate::{
     },
     project_file::{LoadError, read::decode, write::encode},
 };
-use property::{KnobKind, KnobValue};
+use property::{Form, FormPoint, KnobKind, KnobValue};
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -25,7 +25,10 @@ fn drawn() -> (Project, Vec<ClipId>) {
         let clip = project
             .add_clip(track, ClipSpec::shape(Shape::new(kind), range))
             .unwrap();
-        let values = kind.knobs().iter().map(|knob| {
+        // Вид остаётся своим, а остальные ручки стоят не на заводском месте.
+        let knobs = kind.knobs().iter();
+        let knobs = knobs.filter(|knob| knob.id() != ShapeKnob::Form.id());
+        let values = knobs.map(|knob| {
             let value = match (knob.kind(), knob.default()) {
                 (KnobKind::Choice(choice), _) => {
                     KnobValue::Choice(choice.options().last().unwrap().id)
@@ -148,10 +151,45 @@ fn paths_and_tied_ends_come_back() {
     for track in file["project"]["tracks"].as_array_mut().unwrap() {
         for clip in track["clips"].as_array_mut().unwrap() {
             if clip["id"] == path.value() {
-                clip["content"]["path"] = serde_json::json!([]);
+                clip["content"]["values"]["form"]["form"] = serde_json::json!([]);
             }
         }
     }
     let broken = decode(file.to_string().as_bytes());
     assert!(matches!(broken, Err(LoadError::BrokenPath)), "{broken:?}");
+}
+
+/// Превращение переживает файл: и ключи видов, и путь пера с другим числом точек, и место на полпути, где
+/// клип остановили или разрезали.
+#[test]
+fn a_transformation_comes_back() {
+    let (mut project, clips) = drawn();
+    let form = KeyframeParameter::Shape(ShapeKnob::Form.id());
+    let kind = |name: &str| KnobValue::Form(Form::Named(property::Id::new(name).unwrap()));
+    let path = |count: usize| {
+        let points = (0..count).map(|index| FormPoint {
+            at: [index as f32 * 10.0, 0.1],
+            ..FormPoint::default()
+        });
+        KnobValue::Form(Form::Drawn(points.collect()))
+    };
+    let pen = clips[ShapeKind::ALL
+        .iter()
+        .position(|kind| *kind == ShapeKind::Path)
+        .unwrap()];
+    for (clip, at, value) in [
+        (clips[0], 0.0, kind("rectangle")),
+        (clips[0], 3.0, kind("star")),
+        (pen, 1.0, path(3)),
+        (pen, 2.0, path(5)),
+    ] {
+        project
+            .set_clip_keyframe(clip, form, seconds(at), value)
+            .unwrap();
+    }
+    for clip in [clips[0], pen] {
+        project.split_clip(clip, seconds(1.4)).unwrap();
+    }
+    let read = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(read, project);
 }

@@ -13,7 +13,7 @@ use super::rows::{
     key_slot, label_column, number_row_on, reset_beside,
 };
 use super::selection_view::PropertyValue;
-use super::shape_knobs::{curve_row, gradient_row, grid_row};
+use super::shape_knobs::{curve_row, form_row, gradient_row, grid_row};
 use super::tool_pages::{mark, open_page};
 use super::wheels::{self, scope_kind, tones_row};
 use crate::config::AppConfig;
@@ -216,6 +216,9 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
         (KnobKind::Warper(_), KnobValue::Grid(grid)) => {
             Some(color_tools::warper(ui, panel, knob, &grid, edits))
         }
+        (KnobKind::Form(form), KnobValue::Form(current)) => {
+            Some(form_row(ui, panel, knob, form, &current))
+        }
         (KnobKind::Vector(vector), value) => vector_row(ui, panel, knob, vector, value, edits),
         // Значение другого вида документ не принимает.
         _ => None,
@@ -329,6 +332,21 @@ fn choice_row(
     choice: &Choice,
     current: property::Id,
 ) -> Row {
+    let (chosen, key_slot) = choice_menu(ui, panel, knob, choice, current);
+    Row {
+        edited: chosen.map(KnobValue::Choice),
+        key_slot,
+    }
+}
+
+/// Список вариантов: выбранный сейчас и место под ключ.
+pub(super) fn choice_menu(
+    ui: &mut Ui,
+    panel: &KnobPanel<'_>,
+    knob: &Knob,
+    choice: &Choice,
+    current: property::Id,
+) -> (Option<property::Id>, Rect) {
     let config = panel.config;
     let shown = choice
         .option(current)
@@ -342,10 +360,7 @@ fn choice_row(
             }
         }
     });
-    Row {
-        edited: chosen.map(KnobValue::Choice),
-        key_slot: key_slot(row.right(), row.center().y),
-    }
+    (chosen, key_slot(row.right(), row.center().y))
 }
 
 fn color_row(

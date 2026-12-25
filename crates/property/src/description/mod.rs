@@ -29,6 +29,8 @@ pub struct KnobRules<'a> {
     pub reserved: &'a [&'a str],
     /// Бывает ли у этих ручек ход вслед за переходом (`course`).
     pub may_follow_cut: bool,
+    /// Значения уходят в шейдер, а формы он не понимает.
+    pub is_for_shader: bool,
 }
 
 /// Файл, в котором нет ничего, кроме ручек.

@@ -2,13 +2,14 @@
 use super::{
     color_button::{Alpha, color_button},
     color_tools::{below, beside, follow, line_color, title_row},
-    knobs::{KnobPanel, Row, plain_row},
+    knobs::{KnobPanel, Row, choice_menu, plain_row},
     rows::Edits,
 };
 use crate::widgets::shapes::{CurveView, curve_points, gradient_stops, grid_nodes, selected_stop};
 use egui::{Color32, Ui};
 use property::{
-    Curve, CurveKnob, Gradient, GradientKnob, Grid, GridKnob, Knob, KnobValue, Opacity,
+    Curve, CurveKnob, Form, FormKnob, Gradient, GradientKnob, Grid, GridKnob, Knob, KnobValue,
+    Opacity,
 };
 
 pub(super) fn curve_row(
@@ -112,5 +113,50 @@ pub(super) fn grid_row(
     Row {
         edited: edit.changed.map(KnobValue::Grid),
         key_slot,
+    }
+}
+
+/// Вид фигуры — списком. Точки пути правят в кадре, а здесь видно, сколько их.
+pub(super) fn form_row(
+    ui: &mut Ui,
+    panel: &KnobPanel<'_>,
+    knob: &Knob,
+    kind: &FormKnob,
+    current: &Form,
+) -> Row {
+    match (kind, current.nearest()) {
+        (FormKnob::Named(choice), Form::Named(name)) => {
+            let (chosen, key_slot) = choice_menu(ui, panel, knob, choice, *name);
+            Row {
+                edited: chosen.map(|name| KnobValue::Form(Form::Named(name))),
+                key_slot,
+            }
+        }
+        _ => {
+            let ((), key_slot) = plain_row(ui, panel, knob, |line| {
+                let color = panel.config.theme.text_secondary;
+                line.label(egui::RichText::new(points_text(current)).color(color));
+            });
+            Row {
+                edited: None,
+                key_slot,
+            }
+        }
+    }
+}
+
+/// Сколько у пути точек. Между путями с разным их числом браться не за что, и видно почему: «3 → 4».
+fn points_text(form: &Form) -> String {
+    match form {
+        Form::Named(_) => String::new(),
+        Form::Drawn(points) => points.len().to_string(),
+        Form::Between(passage) => {
+            let (from, to) = (points_text(&passage.from), points_text(&passage.to));
+            if from == to {
+                from
+            } else {
+                format!("{from} → {to}")
+            }
+        }
     }
 }

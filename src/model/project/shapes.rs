@@ -116,9 +116,11 @@ impl Clip {
         let Some(shape) = self.shape() else {
             return;
         };
-        if let Some(path) = shape.path() {
-            let path = stretched(path, shape.own_area(), area);
-            self.change_shape(|shape| shape.edit(ShapeEdit::Path(path)));
+        if shape.kind().build() == ShapeBuild::Path {
+            // Тянут то, что видно сейчас, а растёт весь путь: и остальные его ключи.
+            let (local, still) = (self.local_time(at), EndShifts::default());
+            let from = shape.area_at(local, self.style.pivot, still);
+            self.change_shape(|shape| shape.change_paths(|path| stretched(path, from, area)));
             return;
         }
         if shape.kind().build() != ShapeBuild::Box {

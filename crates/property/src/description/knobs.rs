@@ -8,9 +8,9 @@ use super::{
     id_of, line_of, shapes, toning,
 };
 use crate::{
-    Choice, ChoiceOption, ColorKnob, ColorSpace, Course, Interpolation, Knob, KnobKind, KnobScope,
-    KnobValue, NumberKnob, Opacity, Precision, Span, Unit, VectorKnob, VectorRole, Visibility,
-    knob::field_of,
+    Choice, ChoiceOption, ColorKnob, ColorSpace, Course, Form, FormKnob, Id, Interpolation, Knob,
+    KnobKind, KnobScope, KnobValue, NumberKnob, Opacity, Precision, Span, Unit, VectorKnob,
+    VectorRole, Visibility, knob::field_of,
 };
 use std::collections::BTreeMap;
 use toml::{Spanned, Value};
@@ -71,6 +71,9 @@ fn knob(mut fields: KnobFields, rules: KnobRules<'_>, above: &[Knob]) -> Result<
     if fields.course.is_some() && !rules.may_follow_cut {
         return Err(Problem::CourseWithoutCut);
     }
+    if rules.is_for_shader && matches!(fields.kind.as_str(), "form" | "path") {
+        return Err(Problem::PlannedType(fields.kind));
+    }
     let kind = kind(&mut fields)?;
     refuse_leftovers(&fields)?;
     let interpolation = interpolation(&kind, fields.animate)?;
@@ -113,6 +116,8 @@ fn kind(fields: &mut KnobFields) -> Result<KnobKind, Problem> {
         "tones" => toning::tones(fields).map(KnobKind::Tones),
         "range" => toning::range(fields).map(KnobKind::Range),
         "warper" => toning::warper(fields).map(KnobKind::Warper),
+        "form" => choice(fields).map(|choice| KnobKind::Form(FormKnob::Named(choice))),
+        "path" => shapes::path(fields).map(|path| KnobKind::Form(FormKnob::Drawn(path))),
         "matrix" | "texture" => Err(Problem::PlannedType(fields.kind.clone())),
         _ => Err(Problem::UnknownType(fields.kind.clone())),
     }
@@ -349,7 +354,8 @@ fn interpolation(kind: &KnobKind, wanted: Option<AnimateField>) -> Result<Interp
         | KnobKind::Wheel(_)
         | KnobKind::Tones(_)
         | KnobKind::Range(_)
-        | KnobKind::Warper(_) => true,
+        | KnobKind::Warper(_)
+        | KnobKind::Form(_) => true,
     };
     match wanted {
         Some(AnimateField::Smooth) if !can_be_smooth => Err(Problem::CannotBeSmooth),
@@ -422,6 +428,10 @@ pub fn written_value(knob: &Knob, value: &Value) -> Option<KnobValue> {
         KnobKind::Gradient(_) => KnobValue::Gradient(shapes::stops(value)?),
         KnobKind::Grid(grid) => KnobValue::Grid(shapes::shifts(value, grid.size())?),
         KnobKind::Warper(warper) => KnobValue::Grid(shapes::shifts(value, warper.size())?),
+        KnobKind::Form(FormKnob::Named(_)) => {
+            KnobValue::Form(Form::Named(Id::new(value.as_str()?)?))
+        }
+        KnobKind::Form(FormKnob::Drawn(_)) => KnobValue::Form(shapes::knots(value)?),
     };
     // Молча подправленное значение скрыло бы ошибку автора.
     knob.accepted(&value).filter(|accepted| *accepted == value)

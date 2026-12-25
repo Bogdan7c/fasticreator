@@ -50,8 +50,9 @@ pub(super) fn show(
             .extend(for_all(selection, |_| Some(ShapeEdit::Reset)));
     }
     let mut chosen = None;
-    // Рисунок из файла другим не станет, и выбирать ему не из чего.
-    if shape.kind().relatives().nth(1).is_some() {
+    // У линии ключей на виде нет: линия и стрелка разнятся только концами. Остальным вид выбирают обычной
+    // ручкой, а рисунку из файла выбирать не из чего.
+    if shape.kind().build() == ShapeBuild::Line {
         combo_row(
             ui,
             config,

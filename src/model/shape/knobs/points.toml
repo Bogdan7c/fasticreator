@@ -1,0 +1,6 @@
+[[knob]]
+id = "form"
+name = "Points"
+about = "The points of the path. Drag them on the picture; two keys with different points move one path into the other"
+type = "path"
+default = [[-240, 60, 60, -100], [0, 0, 80, 60], [240, -60, 50, -100]]

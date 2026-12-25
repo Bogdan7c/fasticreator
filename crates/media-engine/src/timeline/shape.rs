@@ -89,8 +89,13 @@ impl ShapeContent {
 impl ShapeLook {
     /// Стороны поля с серединой в середине клипа, в которое помещаются и фигура, и её обводка.
     fn room(&self) -> [f64; 2] {
-        let tail = match self.figure {
-            ShapeFigure::Callout { tail, .. } => tail,
+        // Хвост выноски и форма на полпути выходят за рамку размера.
+        let beyond = match &self.figure {
+            ShapeFigure::Callout { tail, .. } => tail.map(f64::abs),
+            ShapeFigure::Between(_) => {
+                let [low, high] = self.figure.bounds(self.size).unwrap_or_default();
+                [0, 1].map(|axis| low[axis].abs().max(high[axis].abs()))
+            }
             _ => [0.0; 2],
         };
         [0, 1].map(|axis| {
@@ -98,7 +103,7 @@ impl ShapeLook {
                 let stretch = line.stretch[axis].max(f64::MIN_POSITIVE);
                 figures::reach(line) / stretch
             });
-            let half = (self.size[axis] / 2.0).max(tail[axis].abs());
+            let half = (self.size[axis] / 2.0).max(beyond[axis]);
             2.0 * (self.shift[axis].abs() + half + line)
         })
     }

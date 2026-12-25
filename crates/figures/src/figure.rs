@@ -1,7 +1,9 @@
 //! Контур каждой фигуры по её числам.
 use crate::{
+    between::Between,
     edges::{joined, path_of},
     outlines::Outlines,
+    run::{Run, runs},
     track::Track,
 };
 use kurbo::{Arc, BezPath, Ellipse, Point, Shape as _, Vec2};
@@ -53,9 +55,38 @@ pub enum Figure {
     Track(Track),
     /// Готовые контуры из файла, растянутые до размера фигуры.
     Outlines(Outlines),
+    /// Фигура на пути от одной к другой.
+    Between(Box<Between>),
 }
 
 impl Figure {
+    /// Незамкнутая линия: внутри у неё ничего нет.
+    pub(crate) const fn is_open(&self) -> bool {
+        match self {
+            Self::Track(track) => !track.is_closed,
+            Self::Between(between) => between.is_open(),
+            _ => false,
+        }
+    }
+
+    /// Прямоугольник, в котором лежит фигура: левый верхний и правый нижний углы. `None` — смотреть не
+    /// на что.
+    pub fn bounds(&self, size: [f64; 2]) -> Option<[[f64; 2]; 2]> {
+        let path = self.path(size);
+        if path.elements().is_empty() || !path.is_finite() {
+            return None;
+        }
+        let bounds = path.bounding_box();
+        Some([[bounds.x0, bounds.y0], [bounds.x1, bounds.y1]])
+    }
+
+    /// Ломаная, которая отходит от линии или пути не дальше `tolerance`. Своего размера у них нет.
+    pub fn polyline(&self, tolerance: f64) -> Vec<[f64; 2]> {
+        let runs = runs(&self.path([0.0; 2]), tolerance);
+        let points = runs.iter().flat_map(Run::points);
+        points.map(|point| [point.x, point.y]).collect()
+    }
+
     /// Контур фигуры размером `size`. Пустой, если смотреть не на что.
     pub(crate) fn path(&self, [width, height]: [f64; 2]) -> BezPath {
         if let Self::Track(track) = self {
@@ -68,13 +99,16 @@ impl Figure {
                 .for_each(|(piece, _)| path.extend(piece));
             return path;
         }
+        if let Self::Between(between) = self {
+            return between.path([width, height]);
+        }
         if !(width >= SMALLEST && height >= SMALLEST) {
             return BezPath::new();
         }
         let half = Vec2::new(width / 2.0, height / 2.0);
         match *self {
-            // Путь отдан выше: у него нет размера, от которого всё считается.
-            Self::Track(_) | Self::Outlines(_) => BezPath::new(),
+            // Эти пути отданы выше: у них нет своих чисел, от которых всё считается.
+            Self::Track(_) | Self::Outlines(_) | Self::Between(_) => BezPath::new(),
             Self::Rectangle { corners } => rectangle(half, corners),
             Self::Ellipse {
                 hole,

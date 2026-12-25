@@ -14,7 +14,7 @@ use crate::model::{
     time::Time,
 };
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use property::KnobValue;
 
 fn open() -> Window {
@@ -513,13 +513,15 @@ fn a_new_point_leaves_the_path_where_it_was() {
     let clip = shapes(&window)[0].id();
     let ends = |window: &Window| {
         let clip = shape(window, clip);
-        let points = clip.shape().unwrap().path().unwrap().points();
+        let path = clip.shape().unwrap().path().unwrap();
+        let points = path.points();
         let place = |point: &ContourPoint| clip.style().on_frame(point.position);
         [place(&points[0]), place(points.last().unwrap())]
     };
     let before = ends(&window);
     let own = shape(&window, clip);
-    let points = own.shape().unwrap().path().unwrap().points();
+    let path = own.shape().unwrap().path().unwrap();
+    let points = path.points();
     let on_line = own
         .style()
         .on_frame(points[1].place_toward(&points[2], 0.6));
@@ -547,4 +549,40 @@ fn a_narrow_window_keeps_the_main_drawing_buttons() {
     for name in ["Draw: Rectangle", "Draw: Arrow", "Draw: Pen"] {
         assert!(has(&window, name), "{name}");
     }
+}
+
+/// Круг становится звездой: ключ на Kind, другой вид позже — и между ними фигура на полпути.
+#[test]
+fn a_circle_becomes_a_star_by_two_clicks() {
+    let mut window = open();
+    let clip = draw(
+        &mut window,
+        ShapeKind::Ellipse,
+        (-200.0, -200.0),
+        (200.0, 200.0),
+    );
+    window.seek(0.0);
+    window.click("Add Kind keyframe at the playhead");
+    window.seek(2.0);
+    let role = egui::accesskit::Role::ComboBox;
+    let lists = window.harness.get_all_by_role(role);
+    let list = lists
+        .into_iter()
+        .find(|list| list.accesskit_node().value().as_deref() == Some("Ellipse"));
+    list.unwrap().click();
+    window.settle();
+    // Такая же подпись есть и у плитки в библиотеке: строка меню — последняя.
+    let rows = window.harness.get_all_by_label("Star");
+    rows.last().unwrap().click();
+    window.settle();
+    let kind_at = |window: &Window, at: f64| {
+        let shape = shape(window, clip).shape().unwrap();
+        shape.kind_at(super::editing_tests::seconds(at))
+    };
+    assert_eq!(kind_at(&window, 0.0), ShapeKind::Ellipse);
+    assert_eq!(kind_at(&window, 2.0), ShapeKind::Star);
+    let own = shape(&window, clip).shape().unwrap();
+    let (still, middle) = (Default::default(), super::editing_tests::seconds(1.0));
+    let form = own.form_at(middle, MaskVector::ZERO, still);
+    assert!(matches!(form.figure, figures::Figure::Between(_)));
 }

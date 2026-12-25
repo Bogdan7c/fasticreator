@@ -27,7 +27,8 @@ use super::{
 };
 use effect_catalog::KnobValues;
 use figures::Outlines;
-use property::{Id, Knob, KnobValue};
+use property::{Form, Id, Knob, KnobValue, Passage};
+use std::sync::Arc;
 
 /// Высота кадра, под которую подобраны заводские размеры.
 const USUAL_FRAME: f32 = 1080.0;
@@ -36,12 +37,10 @@ const USUAL_FRAME: f32 = 1080.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shape {
     kind: ShapeKind,
-    /// По значению на каждую ручку вида. Значения чужих ручек тоже хранятся: фигуру могут вернуть к
-    /// прежнему виду.
+    /// По значению на каждую ручку вида, и сам вид с точками пути среди них. Значения чужих ручек тоже
+    /// хранятся: фигуру могут вернуть к прежнему виду.
     values: KnobValues,
     keyframes: KnobKeyframes,
-    /// Точки пути. Есть только у пути пера.
-    path: Option<PenPath>,
     /// Контуры из файла. Есть только у рисунка.
     outlines: Option<Outlines>,
     /// Какой деталь пришла из файла.
@@ -59,8 +58,6 @@ pub enum ShapeEdit {
     Become(ShapeKind),
     /// Новые постоянные значения ручек.
     Values(KnobValues),
-    /// Новые точки пути.
-    Path(PenPath),
     /// Вернуть заводской вид вместе с анимацией; размер и место остаются.
     Reset,
 }
@@ -88,10 +85,8 @@ impl Shape {
                 shape.set_constant(knob.id(), &grown);
             }
         }
-        if let Some(path) = &shape.path {
-            let grown = MaskVector::new(ratio, ratio);
-            shape.path = Some(path.placed(|place| place.times(ratio), grown));
-        }
+        let grown = MaskVector::new(ratio, ratio);
+        shape.change_paths(|path| path.placed(|place| place.times(ratio), grown));
         shape
     }
 
@@ -126,36 +121,71 @@ impl Shape {
 
     /// Путь, который поставили пером.
     pub fn penned(path: PenPath, is_closed: bool, frame: FrameSize) -> Self {
-        let mut shape = Self::fitting(ShapeKind::Path, frame).with_path(path);
+        let mut shape = Self::fitting(ShapeKind::Path, frame).with_path(&path);
         shape.set_constant(ShapeKnob::Closed.id(), &KnobValue::Flag(is_closed));
         shape
     }
 
     /// Значения из файла. Ручка без значения или со значением не своего вида получает заводское.
     pub fn restored(kind: ShapeKind, saved: KnobValues, keyframes: KnobKeyframes) -> Self {
-        let mut values = saved;
-        for knob in kind.knobs() {
-            let known = values.get(&knob.id());
-            let known = known.and_then(|value| knob.accepted(value));
-            values.insert(knob.id(), known.unwrap_or_else(|| knob.default()));
-        }
-        Self {
+        let mut shape = Self {
             kind,
-            values,
+            values: saved,
             keyframes,
-            path: (kind.build() == ShapeBuild::Path).then(PenPath::usual),
             outlines: None,
             origin: None,
             ties: [None; 2],
             wraps: Vec::new(),
+        };
+        let form = ShapeKnob::Form.id();
+        // Остановленная на полпути фигура хранит оба вида, остальным хватает имени.
+        let is_between = matches!(
+            shape.values.get(&form),
+            Some(KnobValue::Form(Form::Between(_)))
+        );
+        if let Some(name) = Id::new(kind.key())
+            && kind.build() == ShapeBuild::Box
+            && !is_between
+        {
+            let named = KnobValue::Form(Form::Named(name));
+            shape.values.insert(form, named);
+        }
+        shape.settle_values();
+        shape
+    }
+
+    /// Даёт заводское значение каждой ручке, у которой нет своего: и нынешнему виду, и тем, которыми
+    /// фигура станет по ключам.
+    fn settle_values(&mut self) {
+        for knob in self.kinds().into_iter().flat_map(ShapeKind::knobs) {
+            let known = self.values.get(&knob.id());
+            let known = known.and_then(|value| knob.accepted(value));
+            let value = known.unwrap_or_else(|| knob.default());
+            self.values.insert(knob.id(), value);
         }
     }
 
     /// Та же фигура с точками пути. Остальным видам они ни к чему.
     #[must_use]
-    pub fn with_path(mut self, path: PenPath) -> Self {
-        self.path = (self.kind.build() == ShapeBuild::Path).then_some(path);
+    pub fn with_path(mut self, path: &PenPath) -> Self {
+        self.set_constant(ShapeKnob::Form.id(), &KnobValue::Form(path.form()));
         self
+    }
+
+    /// Переставляет точки пути: и постоянные, и в каждом ключе.
+    pub(crate) fn change_paths(&mut self, change: impl Fn(&PenPath) -> PenPath) {
+        let key = ShapeKnob::Form.id();
+        let changed = |value: &KnobValue| match value {
+            KnobValue::Form(form) => KnobValue::Form(changed_paths(form, &change)),
+            _ => value.clone(),
+        };
+        if let Some(own) = self.values.get_mut(&key) {
+            *own = changed(own);
+        }
+        if let Some(track) = self.keyframes.track(key) {
+            let track = track.with_values(|key| changed(&key.value));
+            self.keyframes.replace(key, track);
+        }
     }
 
     /// Сдвигает линию или путь внутри клипа. У фигуры с шириной и высотой двигать нечего.
@@ -168,10 +198,8 @@ impl Shape {
                 }
             }
         }
-        if let Some(path) = &self.path {
-            let still = MaskVector::new(1.0, 1.0);
-            self.path = Some(path.placed(|place| place.plus(by), still));
-        }
+        let still = MaskVector::new(1.0, 1.0);
+        self.change_paths(|path| path.placed(|place| place.plus(by), still));
     }
 
     /// Ставит середину линии в ноль. Отдаёт, где она была.
@@ -261,7 +289,7 @@ impl Shape {
     /// Титры, которые фигура облегает. Пусто — размер у неё свой. Звезде и многоугольнику текст не
     /// облечь: они держат прежний список на случай, если фигуру вернут.
     pub fn wraps(&self) -> &[Vec<ClipId>] {
-        if self.kind.holds_text() {
+        if self.kinds().into_iter().all(ShapeKind::holds_text) {
             &self.wraps
         } else {
             &[]
@@ -278,8 +306,16 @@ impl Shape {
         self.wraps.retain(|pieces| !pieces.is_empty());
     }
 
-    pub const fn path(&self) -> Option<&PenPath> {
-        self.path.as_ref()
+    /// Точки пути без ключей. `None` — это не путь пера.
+    #[cfg(test)]
+    pub fn path(&self) -> Option<PenPath> {
+        path_in(self.constant(ShapeKnob::Form.id())?)
+    }
+
+    /// Точки пути в момент `at` от начала клипа. `None` — это не путь пера или он на полпути между двумя
+    /// путями с разным числом точек: браться там не за что.
+    pub fn path_at(&self, at: Time) -> Option<PenPath> {
+        path_in(&self.value_at(ShapeKnob::Form.id(), at)?)
     }
 
     /// За каким предметом едет конец линии. `None` — ни за каким или концов у фигуры нет.
@@ -296,8 +332,38 @@ impl Shape {
         &mut self.ties[end as usize]
     }
 
+    /// Вид без ключей: по нему фигуру зовут и рисуют на дорожке.
     pub const fn kind(&self) -> ShapeKind {
         self.kind
+    }
+
+    /// Вид, который фигура напоминает в момент `at` больше всего.
+    pub fn kind_at(&self, at: Time) -> ShapeKind {
+        let form = self.value_at(ShapeKnob::Form.id(), at);
+        let named = form.as_ref().and_then(|form| match form {
+            KnobValue::Form(form) => form.nearest().names().first().copied(),
+            _ => None,
+        });
+        let kind = named.and_then(|name| ShapeKind::from_key(name.as_str()));
+        kind.unwrap_or(self.kind)
+    }
+
+    /// Все виды, которыми фигура бывает: нынешний и те, что стоят в ключах.
+    pub fn kinds(&self) -> Vec<ShapeKind> {
+        let mut kinds = vec![self.kind];
+        let form = ShapeKnob::Form.id();
+        let keys = self.keyframes.track(form).into_iter();
+        let keys = keys.flat_map(|track| track.keys()).map(|key| &key.value);
+        for value in keys.chain(self.values.get(&form)) {
+            let KnobValue::Form(form) = value else {
+                continue;
+            };
+            for name in form.names() {
+                let kind = ShapeKind::from_key(name.as_str());
+                kinds.extend(kind.filter(|kind| !kinds.contains(kind)));
+            }
+        }
+        kinds
     }
 
     /// Все хранимые значения, в том числе ручек других видов.
@@ -313,8 +379,10 @@ impl Shape {
         &mut self.keyframes
     }
 
+    /// Описание ручки любого из видов, которыми фигура бывает.
     pub fn knob(&self, key: Id) -> Option<&'static Knob> {
-        self.kind.knob(key)
+        let other = || self.kinds().into_iter().find_map(|kind| kind.knob(key));
+        self.kind.knob(key).or_else(other)
     }
 
     /// Меняются ли ручки со временем. Нет — достаточно посчитать их один раз.
@@ -341,7 +409,7 @@ impl Shape {
             let value = self.value_at(knob.id(), at);
             value.unwrap_or_else(|| knob.default())
         };
-        let knobs = self.kind.knobs();
+        let knobs = self.kind_at(at).knobs();
         // Плашке по тексту размер задают отступы, а остальным отступы ни к чему.
         let unused: &[ShapeKnob] = match self.wraps().is_empty() {
             true => &[ShapeKnob::Padding],
@@ -362,9 +430,16 @@ impl Shape {
 
     /// Ставит постоянное значение ручки. Чужая ручка и негодное значение ничего не меняют.
     pub(crate) fn set_constant(&mut self, key: Id, value: &KnobValue) {
-        if let Some(value) = self.knob(key).and_then(|knob| knob.accepted(value)) {
-            self.values.insert(key, value);
+        let Some(value) = self.knob(key).and_then(|knob| knob.accepted(value)) else {
+            return;
+        };
+        if let KnobValue::Form(form) = &value
+            && let Form::Named(name) = form.nearest()
+            && let Some(kind) = ShapeKind::from_key(name.as_str())
+        {
+            self.become_kind(kind);
         }
+        self.values.insert(key, value);
     }
 
     pub(crate) fn upsert_key(
@@ -374,11 +449,16 @@ impl Shape {
         value: &KnobValue,
     ) -> Result<(), KeyframeError> {
         let knob = self.knob(key).ok_or(KeyframeError::ParameterNotAnimated)?;
-        self.keyframes.upsert_knob(knob, at, value)
+        self.keyframes.upsert_knob(knob, at, value)?;
+        if key == ShapeKnob::Form.id() {
+            // У нового вида свои ручки, и у каждой должно быть значение.
+            self.settle_values();
+        }
+        Ok(())
     }
 
     pub(crate) fn change_track(&mut self, key: Id, edit: TrackEdit) -> Result<(), KeyframeError> {
-        self.keyframes.change_knob(key, self.kind.knob(key), edit)
+        self.keyframes.change_knob(key, self.knob(key), edit)
     }
 
     /// Есть ли у ручки ход между ключами.
@@ -397,44 +477,39 @@ impl Shape {
         self.keyframes = KnobKeyframes::default();
     }
 
+    fn become_kind(&mut self, kind: ShapeKind) {
+        self.values.remove(&ShapeKnob::Form.id());
+        // Нетронутая ручка берёт заводское значение нового вида: у стрелки остриё есть сразу.
+        for knob in self.kind.knobs() {
+            let is_size = ShapeKnob::SIZE.iter().any(|size| size.id() == knob.id());
+            if !is_size && self.values.get(&knob.id()) == Some(&knob.default()) {
+                self.values.remove(&knob.id());
+            }
+        }
+        let mut changed = Self::restored(
+            kind,
+            std::mem::take(&mut self.values),
+            std::mem::take(&mut self.keyframes),
+        );
+        changed.ties = self.ties;
+        changed.wraps = std::mem::take(&mut self.wraps);
+        changed.outlines = self.outlines.take();
+        changed.origin = self.origin.take();
+        *self = changed;
+    }
+
     pub(crate) fn edit(&mut self, edit: ShapeEdit) {
         match edit {
-            ShapeEdit::Become(kind) => {
-                let mut values = std::mem::take(&mut self.values);
-                let keyframes = std::mem::take(&mut self.keyframes);
-                // Нетронутая ручка берёт заводское значение нового вида: у стрелки остриё есть сразу.
-                for knob in self.kind.knobs() {
-                    let is_size = ShapeKnob::SIZE.iter().any(|size| size.id() == knob.id());
-                    if !is_size && values.get(&knob.id()) == Some(&knob.default()) {
-                        values.remove(&knob.id());
-                    }
-                }
-                let (path, ties) = (self.path.take(), self.ties);
-                let wraps = std::mem::take(&mut self.wraps);
-                let (outlines, origin) = (self.outlines.take(), self.origin.take());
-                *self = Self::restored(kind, values, keyframes)
-                    .with_ties(ties)
-                    .with_wraps(wraps);
-                self.outlines = outlines;
-                self.origin = origin;
-                if path.is_some() {
-                    self.path = path;
-                }
-            }
+            ShapeEdit::Become(kind) => self.become_kind(kind),
             ShapeEdit::Values(values) => {
                 for (key, value) in &values {
                     self.set_constant(*key, value);
                 }
             }
-            ShapeEdit::Path(path) => {
-                if self.kind.build() == ShapeBuild::Path {
-                    self.path = Some(path);
-                }
-            }
             ShapeEdit::Reset => {
                 // Место фигуры — работа руки, и сброс вида её не трогает.
                 let place = ShapeKnob::SIZE.iter().chain(&ShapeKnob::ENDS);
-                let place = place.chain([&ShapeKnob::Closed]);
+                let place = place.chain([&ShapeKnob::Closed, &ShapeKnob::Form]);
                 let place: Vec<Id> = place.map(|knob| knob.id()).collect();
                 self.keyframes.retain(|key| place.contains(&key));
                 for knob in self.kind.knobs() {
@@ -448,6 +523,37 @@ impl Shape {
                 }
             }
         }
+    }
+}
+
+/// Есть ли среди значений из файла годный путь пера. Подменить его заводским значило бы молча потерять
+/// чужую работу.
+pub(crate) fn holds_path(values: &KnobValues) -> bool {
+    match values.get(&ShapeKnob::Form.id()) {
+        Some(KnobValue::Form(Form::Between(_))) => true,
+        Some(form) => path_in(form).is_some(),
+        None => false,
+    }
+}
+
+fn path_in(value: &KnobValue) -> Option<PenPath> {
+    match value {
+        KnobValue::Form(form) => PenPath::of(form),
+        _ => None,
+    }
+}
+
+fn changed_paths(form: &Form, change: &impl Fn(&PenPath) -> PenPath) -> Form {
+    match form {
+        Form::Named(_) => form.clone(),
+        Form::Drawn(_) => {
+            PenPath::of(form).map_or_else(|| form.clone(), |path| change(&path).form())
+        }
+        Form::Between(passage) => Form::Between(Arc::new(Passage {
+            from: changed_paths(&passage.from, change),
+            to: changed_paths(&passage.to, change),
+            share: passage.share,
+        })),
     }
 }
 

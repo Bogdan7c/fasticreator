@@ -113,7 +113,7 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         }
     }
     // Середины сторон у пути легли бы среди его точек: ему хватает углов.
-    let has_sides = shape.path().is_none();
+    let has_sides = shape.kind().build() != ShapeBuild::Path;
     let framed = frame_around(clip, area, &shown, stage.viewport);
     for (horizontal, vertical) in SIDES {
         let hold = ShapeHold::Side {
@@ -136,8 +136,8 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         }
     }
     // Точки пути лежат поверх рамки: крайние стоят прямо на ней.
-    if let Some(path) = shape.path() {
-        actions.extend(pen_canvas::show(ui, stage, path, state));
+    if let Some(path) = shape.path_at(clip.local_time(stage.at)) {
+        actions.extend(pen_canvas::show(ui, stage, &path, state));
     }
     actions
 }
@@ -552,7 +552,7 @@ fn resize(clip: &Clip, area: LaidArea, pull: &Pull, moment: EditMoment) -> Vec<E
 fn radii_of(shape: &Shape, stage: &Stage<'_>) -> Option<[f32; 4]> {
     let at = stage.clip.local_time(stage.at);
     let number = |knob: ShapeKnob| shape.value_at(knob.id(), at)?.number();
-    match shape.kind() {
+    match shape.kind_at(at) {
         ShapeKind::Rectangle => match has_own_corners(shape, stage) {
             true => match shape.value_at(ShapeKnob::CornerRadii.id(), at)? {
                 KnobValue::Vector4(radii) => Some(radii),
@@ -585,7 +585,8 @@ fn rounded(
     only_this: bool,
 ) -> Vec<(Id, KnobValue)> {
     let has_own = has_own_corners(shape, stage);
-    let is_split = only_this && shape.kind() == ShapeKind::Rectangle;
+    let at = stage.clip.local_time(stage.at);
+    let is_split = only_this && shape.kind_at(at) == ShapeKind::Rectangle;
     if !is_split && !has_own {
         return vec![(ShapeKnob::Corners.id(), radius.into())];
     }
@@ -600,10 +601,10 @@ fn rounded(
 }
 
 fn tail_of(shape: &Shape, stage: &Stage<'_>) -> Option<MaskVector> {
-    if shape.kind() != ShapeKind::Callout {
+    let at = stage.clip.local_time(stage.at);
+    if shape.kind_at(at) != ShapeKind::Callout {
         return None;
     }
-    let at = stage.clip.local_time(stage.at);
     let tail = shape.value_at(ShapeKnob::Tail.id(), at)?;
     match tail.vector() {
         Some(&[x, y]) => Some(MaskVector::new(x, y)),

@@ -52,7 +52,7 @@ fn a_straight_line_is_as_long_and_thick_as_asked() {
 #[test]
 fn an_arc_passes_where_its_middle_was_pulled() {
     let track = Track::arc([-100.0, 0.0], [100.0, 0.0], [0.0, -60.0]);
-    let [[_, top], [_, bottom]] = track.bounds().unwrap();
+    let [[_, top], [_, bottom]] = Figure::Track(track.clone()).bounds([0.0; 2]).unwrap();
     close(top, -60.0);
     close(bottom, 0.0);
 }

@@ -61,10 +61,7 @@ pub fn trace(figure: &Figure, size: [f64; 2], line: Option<&Line>, canvas: Canva
     if path.is_empty() || !path.is_finite() {
         return Traced::default();
     }
-    let body = match figure {
-        Figure::Outlines(outlines) => pieces(outlines, size, tolerance),
-        _ => rings(&path, tolerance),
-    };
+    let body = inside(figure, &path, size, tolerance);
     let line = line.filter(|line| line.is_visible()).map(|line| {
         let around = rings(&line.around(&path, tolerance), tolerance);
         let kept = match line.side {
@@ -74,16 +71,39 @@ pub fn trace(figure: &Figure, size: [f64; 2], line: Option<&Line>, canvas: Canva
         };
         edges(kept, canvas)
     });
-    // У незамкнутой линии внутри ничего нет.
-    let has_body = !matches!(figure, Figure::Track(track) if !track.is_closed);
     Traced {
-        fill: if has_body {
-            edges(body.simplify_shape(FillRule::NonZero), canvas)
-        } else {
+        fill: if figure.is_open() {
             Edges::default()
+        } else {
+            edges(body.simplify_shape(FillRule::NonZero), canvas)
         },
         line: line.unwrap_or_default(),
     }
+}
+
+/// Внутренность фигуры кусками: в каждом сначала берег, потом дырки.
+pub(crate) fn body(figure: &Figure, size: [f64; 2], tolerance: f64) -> Vec<Rings> {
+    let path = figure.path(size);
+    if !path.is_finite() {
+        return Vec::new();
+    }
+    inside(figure, &path, size, tolerance).simplify_shape(FillRule::NonZero)
+}
+
+fn inside(figure: &Figure, path: &BezPath, size: [f64; 2], tolerance: f64) -> Rings {
+    match figure {
+        Figure::Outlines(outlines) => pieces(outlines, size, tolerance),
+        _ => rings(path, tolerance),
+    }
+}
+
+/// Кольца без самопересечений. Дырка, которую вынесло за берег, — это пустота, а не лишнее пятно.
+pub(crate) fn settled(shapes: &Rings) -> Rings {
+    shapes
+        .simplify_shape(FillRule::Positive)
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Куски линии `line` вокруг фигуры с их местом на ней, в пикселях картинки: по ним красят градиентом

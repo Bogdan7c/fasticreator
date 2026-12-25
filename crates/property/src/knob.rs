@@ -1,7 +1,7 @@
 //! Ручка: что она значит, в каких пределах ходит и когда видна.
 use crate::{
-    CurveKnob, Gradient, Grid, Id, KnobScope, KnobValue, RangeKnob, TonesKnob, WarperKnob,
-    WheelKnob,
+    CurveKnob, FormKnob, Gradient, Grid, Id, KnobScope, KnobValue, RangeKnob, TonesKnob,
+    WarperKnob, WheelKnob,
 };
 
 /// Поле структуры `Params`, в которое попадает ручка: в WGSL нет имён с дефисом.
@@ -91,6 +91,7 @@ impl Knob {
             KnobKind::Tones(tones) => KnobValue::Vector2(tones.default),
             KnobKind::Range(range) => KnobValue::Vector4(range.at_rest()),
             KnobKind::Warper(warper) => KnobValue::Grid(warper.at_rest.clone()),
+            KnobKind::Form(form) => KnobValue::Form(form.default()),
         }
     }
 
@@ -145,6 +146,9 @@ impl Knob {
                 let fitting = fitting.with_shifts(|part| WarperKnob::SHIFTS.clamp(part));
                 Some(KnobValue::Grid(fitting))
             }
+            (KnobKind::Form(knob), KnobValue::Form(form)) => {
+                knob.takes(form).then(|| value.clone())
+            }
             _ => None,
         }
     }
@@ -187,7 +191,9 @@ pub enum Interpolation {
 #[derive(Debug, Clone, PartialEq)]
 pub enum KnobKind {
     Number(NumberKnob),
-    Flag { default: bool },
+    Flag {
+        default: bool,
+    },
     Choice(Choice),
     Color(ColorKnob),
     Vector(VectorKnob),
@@ -198,6 +204,8 @@ pub enum KnobKind {
     Tones(TonesKnob),
     Range(RangeKnob),
     Warper(WarperKnob),
+    /// Вид фигуры или её путь. В шейдер не идёт: форму строит рендер.
+    Form(FormKnob),
 }
 
 /// Отрезок допустимых чисел.

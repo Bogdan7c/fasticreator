@@ -4,9 +4,11 @@
 //! этого эффекта нет, и его ручки доживают до возвращения.
 use super::error::LoadError;
 use effect_catalog::KnobValues;
-use property::{Curve, CurveEnds, Gradient, GradientStop, Grid, Id, KnobValue};
+use property::{
+    Curve, CurveEnds, Form, FormPoint, Gradient, GradientStop, Grid, Id, KnobValue, Passage,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub type KnobValuesFile = BTreeMap<String, KnobValueFile>;
 
@@ -42,6 +44,23 @@ pub enum KnobValueFile {
     },
     Grid {
         grid: GridFile,
+    },
+    Form {
+        form: FormFile,
+    },
+}
+
+/// Форма фигуры: вид, путь или место между двумя формами.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FormFile {
+    Named(String),
+    /// Точка — место и два уса от неё.
+    Drawn(Vec<[f32; 6]>),
+    Between {
+        from: Box<Self>,
+        to: Box<Self>,
+        share: f32,
     },
 }
 
@@ -95,7 +114,47 @@ pub(super) fn knob_value_file(value: &KnobValue) -> KnobValueFile {
                 shifts: grid.shifts().to_vec(),
             },
         },
+        KnobValue::Form(form) => KnobValueFile::Form {
+            form: form_file(form),
+        },
     }
+}
+
+fn form_file(form: &Form) -> FormFile {
+    match form {
+        Form::Named(name) => FormFile::Named(name.as_str().to_owned()),
+        Form::Drawn(points) => {
+            let points = points.iter().map(|point| {
+                let ([x, y], [bx, by], [ax, ay]) = (point.at, point.before, point.after);
+                [x, y, bx, by, ax, ay]
+            });
+            FormFile::Drawn(points.collect())
+        }
+        Form::Between(passage) => FormFile::Between {
+            from: Box::new(form_file(&passage.from)),
+            to: Box::new(form_file(&passage.to)),
+            share: passage.share,
+        },
+    }
+}
+
+fn form_of(file: &FormFile) -> Result<Form, LoadError> {
+    Ok(match file {
+        FormFile::Named(name) => Form::Named(knob_id_of(name)?),
+        FormFile::Drawn(points) => {
+            let points = points.iter().map(|[x, y, bx, by, ax, ay]| FormPoint {
+                at: [*x, *y],
+                before: [*bx, *by],
+                after: [*ax, *ay],
+            });
+            Form::Drawn(points.collect())
+        }
+        FormFile::Between { from, to, share } => Form::Between(Arc::new(Passage {
+            from: form_of(from)?,
+            to: form_of(to)?,
+            share: *share,
+        })),
+    })
 }
 
 pub(super) fn knob_value_of(file: &KnobValueFile) -> Result<KnobValue, LoadError> {
@@ -129,6 +188,7 @@ pub(super) fn knob_value_of(file: &KnobValueFile) -> Result<KnobValue, LoadError
             let shifts = grid.shifts.clone();
             KnobValue::Grid(Grid::new(grid.size, shifts).ok_or_else(broken)?)
         }
+        KnobValueFile::Form { form } => KnobValue::Form(form_of(form)?),
     };
     if value.is_finite() {
         Ok(value)
