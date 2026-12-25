@@ -5,9 +5,11 @@ use crate::{
     model::{
         ids::ClipId,
         keyframe::KeyframeParameter,
+        pivot::PivotSpot,
         project::{ClipContent, Project},
         text::{
-            FontChange, TextColor, TextEdit, TextLayer, TextParameter, TextRange, ready_templates,
+            FontChange, Overflow, TextColor, TextEdit, TextLayer, TextParameter, TextRange,
+            ready_templates,
         },
     },
 };
@@ -51,7 +53,13 @@ pub(super) fn edit_title(window: &mut Window, dice: &mut Dice) -> String {
     let (clip, text) = titles[dice.roll(titles.len())].clone();
     let range = random_range(dice, &text);
     let color = TextColor::rgba(dice.roll(256) as u8, 90, 200, dice.roll(256) as u8);
-    let edit = match dice.roll(8) {
+    let edit = match dice.roll(10) {
+        8 => TextEdit::Overflow(dice.pick(&[Overflow::Wrap, Overflow::Shrink, Overflow::Free])),
+        9 => TextEdit::Hold(dice.pick(&[
+            None,
+            Some(PivotSpot::LEFT),
+            Some(PivotSpot::RIGHT.at_top()),
+        ])),
         0 | 1 => TextEdit::Replace {
             range,
             with: dice.pick(&PIECES).to_owned(),

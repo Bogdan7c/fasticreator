@@ -30,6 +30,7 @@ use crate::model::motion::{ClipMotions, Motion, MotionKind};
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
 use crate::model::belonging::Belonging;
+use crate::model::beside::Beside;
 use crate::model::ids::{
     ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
 };
@@ -94,6 +95,7 @@ mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
 mod belongs;
+mod beside;
 mod lay;
 mod outside;
 mod paints;
@@ -130,6 +132,7 @@ mod tests;
 // Отдаём наружу план правки и его шаги: их читают интерфейс и жест таймлайна.
 pub use adjustment::stream_of;
 pub use animate::MotionEdit;
+pub use beside::LineUp;
 pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::{
     Compound, CompoundOpError, Dressing, FoldedPicture, LostOnUnfold, MontageView, SequenceId,
@@ -632,6 +635,8 @@ pub struct Clip {
     follow: Option<Follow>,
     /// Клип, вместе с которым этот едет, растёт и поворачивается.
     belonging: Option<Belonging>,
+    /// За кем клип стоит в ряду или столбике.
+    beside: Option<Beside>,
     /// Чьей картинкой клип вырезан.
     matte: Option<Matte>,
     /// Точки, приколотые к картинке. Пусто у всех, кому гнуться незачем.
@@ -694,6 +699,7 @@ impl Clip {
             masks: MaskStack::default(),
             follow: None,
             belonging: None,
+            beside: None,
             matte: None,
             pins: Pins::default(),
             repaint: Repaint::default(),

@@ -37,6 +37,7 @@ impl Clip {
     fn leans_on_others(&self) -> bool {
         self.belonging.is_some()
             || self.matte.is_some()
+            || self.beside.is_some()
             || self.shape().is_some_and(|shape| !shape.wraps().is_empty())
     }
 
@@ -334,6 +335,7 @@ impl Project {
 
     /// Клипы вот-вот уйдут из монтажа: их дети остаются там, где стояли в своём первом кадре.
     pub(super) fn release_children_of(&mut self, leaving: &[ClipId]) {
+        self.close_lines_without(leaving);
         let clips = self.tracks.iter().flat_map(|track| track.clips());
         let orphans: Vec<(ClipId, Time)> = clips
             .filter(|clip| !leaving.contains(&clip.id()))
@@ -397,6 +399,7 @@ impl Project {
     /// Забывает родителей, которых рядом больше нет, и разрывает круги: в файле бывает что угодно.
     pub(super) fn drop_lost_parents(&mut self) {
         self.drop_lost_mattes();
+        self.drop_lost_neighbours();
         let known: Vec<ClipId> = self
             .tracks
             .iter()

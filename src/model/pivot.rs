@@ -28,6 +28,12 @@ impl PivotSpot {
     pub const CENTER: Self = Self::at(0, 0);
     pub const RIGHT: Self = Self::at(1, 0);
 
+    /// Та же точка, но у верхнего края.
+    #[must_use]
+    pub const fn at_top(self) -> Self {
+        Self::at(self.across, -1)
+    }
+
     /// Точка из файла проекта. `None` — такой нет.
     pub fn restored([across, down]: [i8; 2]) -> Option<Self> {
         let known = |side| (-1..=1).contains(&side);

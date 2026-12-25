@@ -2,10 +2,11 @@
 
 use super::{CommandError, DocumentChange};
 use crate::model::{
+    beside::Beside,
     ids::ClipId,
     mask::MaskVector,
     matte::Matte,
-    project::{EditOutcome, FittedFrames, Project},
+    project::{EditOutcome, FittedFrames, LineUp, Project},
     time::Time,
 };
 
@@ -32,6 +33,18 @@ pub enum FamilyEdit {
     Fold {
         group: ClipId,
         folded: bool,
+    },
+    /// Поставить клип за соседом; `None` — отпустить там, где он стоит.
+    StandBeside {
+        clip: ClipId,
+        beside: Option<Beside>,
+        at: Time,
+    },
+    /// Выстроить клипы в ряд или столбик.
+    LineUp {
+        clips: Vec<ClipId>,
+        way: LineUp,
+        at: Time,
     },
     /// Чьей картинкой вырезать клип; `None` — показать его целиком.
     SetMatte {
@@ -72,6 +85,12 @@ fn run_steps(
         }
         FamilyEdit::SetMatte { clip, matte } => {
             document.set_clip_matte(clip, matte).map(or_unchanged)
+        }
+        FamilyEdit::StandBeside { clip, beside, at } => {
+            document.set_clip_beside(clip, beside, at).map(or_unchanged)
+        }
+        FamilyEdit::LineUp { clips, way, at } => {
+            document.line_up(&clips, way, at).map(or_unchanged)
         }
         FamilyEdit::Group { clips, middle, at } => document
             .group_clips(&clips, middle, at)

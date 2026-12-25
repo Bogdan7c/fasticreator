@@ -283,6 +283,7 @@ impl Project {
             if pasted.contains(&clip.id) {
                 clip.move_parents(copy_of);
                 clip.move_matte(copy_of);
+                clip.move_beside(copy_of);
             }
         }
         Ok(pasted)

@@ -3,7 +3,7 @@
 //! сериализации не может испортить уже записанный файл.
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
-use super::belonging::{belonging_file, matte_file, numbers_file};
+use super::belonging::{belonging_file, beside_file, matte_file, numbers_file};
 use super::drawings::{drawing_file, origin_file};
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
@@ -347,6 +347,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         masks: masks_file(clip.masks()),
         follow: clip.follow().map(follow_file),
         belongs_to: clip.belonging().map(belonging_file),
+        beside: clip.beside().map(beside_file),
         matte: clip.matte().map(matte_file),
         pins: clip
             .pins()
@@ -605,6 +606,7 @@ mod tests {
                         masks: crate::model::mask::MaskStack::default(),
                         follow: None,
                         belonging: None,
+                        beside: None,
                         matte: None,
                         pins: Default::default(),
                         repaint: Default::default(),

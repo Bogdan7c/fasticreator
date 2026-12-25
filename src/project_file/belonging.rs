@@ -1,7 +1,12 @@
 //! Кому принадлежит клип.
-use super::{LoadError, schema::is_default, text::finite};
+use super::{
+    LoadError,
+    schema::is_default,
+    text::{finite, named_in_file},
+};
 use crate::model::{
     belonging::{Belonging, Stance},
+    beside::{Beside, GAP_LIMIT, Side},
     ids::ClipId,
     mask::MaskVector,
     matte::{Matte, MatteReading},
@@ -14,6 +19,33 @@ pub struct BelongingFile {
     pub pieces: Vec<u64>,
     /// Как родитель стоял, когда клип привязали: середина, размер осей в долях, поворот.
     pub home: [f32; 5],
+}
+
+/// За кем клип стоит.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BesideFile {
+    pub pieces: Vec<u64>,
+    pub side: SideFile,
+    pub gap: f32,
+}
+
+named_in_file!(SideFile, Side: Below, Above, RightOf, LeftOf);
+
+pub(super) fn beside_file(beside: &Beside) -> BesideFile {
+    BesideFile {
+        pieces: beside.pieces.iter().map(|piece| piece.value()).collect(),
+        side: beside.side.into(),
+        gap: beside.gap,
+    }
+}
+
+pub(super) fn beside_of(file: &BesideFile) -> Result<Beside, LoadError> {
+    let pieces = file.pieces.iter().copied();
+    Ok(Beside {
+        pieces: pieces.map(ClipId::from_value).collect(),
+        side: file.side.into(),
+        gap: finite(file.gap)?.clamp(-GAP_LIMIT, GAP_LIMIT),
+    })
 }
 
 /// Чьей картинкой клип вырезан.

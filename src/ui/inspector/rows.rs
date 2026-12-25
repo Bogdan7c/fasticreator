@@ -531,3 +531,35 @@ pub(super) fn segmented_row<T: Copy + PartialEq>(
     });
     wanted
 }
+
+/// Строка с переключателем. `current: None` — у выделенных клипов выбрано разное. Отдаёт новый выбор.
+pub(super) fn choice_row<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    config: &AppConfig,
+    availability: Availability,
+    label: &str,
+    choices: &[(T, &'static str)],
+    current: Option<T>,
+) -> Option<T> {
+    // Строка сразу нужной высоты: подпись встаёт по середине переключателя.
+    let size = Vec2::new(ui.available_width(), segmented::HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        label_column(row, label, config);
+        // Правый край вровень с числовыми полями.
+        let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
+        row.allocate_ui(Vec2::new(width, segmented::HEIGHT), |place| {
+            if !availability.is_enabled() {
+                place.disable();
+            }
+            let options: Vec<_> = choices
+                .iter()
+                .map(|(value, label)| (Some(*value), *label))
+                .collect();
+            let mut chosen = current;
+            segmented(place, &options, &mut chosen, config);
+            chosen.filter(|_| chosen != current)
+        })
+        .inner
+    })
+    .inner
+}

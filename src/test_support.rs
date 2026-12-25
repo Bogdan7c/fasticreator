@@ -307,6 +307,7 @@ pub(crate) fn project_with_asset_path(
                     outside: Default::default(),
                     content_length: None,
                     belonging: None,
+                    beside: None,
                     matte: None,
                     pins: Default::default(),
                     // Клип ни с чем не связан.

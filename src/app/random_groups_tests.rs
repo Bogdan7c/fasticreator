@@ -5,12 +5,13 @@ use crate::{
     editor::{CompoundEdit, EditorAction, EditorCommand, FamilyEdit, PinEdit},
     engine::{area_on_frame, frames_when_wrapped},
     model::{
+        beside::{Beside, Side},
         ids::ClipId,
         keyframe::KeyframeParameter,
         mask::MaskVector,
         matte::{Matte, MatteReading},
         pins::PinKnob,
-        project::{Clip, LinkPolicy},
+        project::{Clip, EndLengths, LineUp, LinkPolicy},
         time::Time,
     },
 };
@@ -32,7 +33,42 @@ pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
         .map(|clip| clip.id())
         .collect();
     let group = groups.first().copied().unwrap_or(one);
-    let edit = match dice.roll(8) {
+    let edit = match dice.roll(11) {
+        8 => {
+            let Some(beside) = document.beside_now(one, other, at) else {
+                return "family: nothing to stand beside".to_owned();
+            };
+            let beside = Beside {
+                side: dice.pick(&Side::ALL),
+                gap: dice.between(-20.0, 90.0),
+                ..beside
+            };
+            FamilyEdit::StandBeside {
+                clip: one,
+                beside: (dice.roll(4) > 0).then_some(beside),
+                at,
+            }
+        }
+        9 => FamilyEdit::LineUp {
+            clips: vec![one, other, any(dice)],
+            way: dice.pick(&[LineUp::Row, LineUp::Column]),
+            at,
+        },
+        10 => {
+            let compounds: Vec<_> = document.compounds().iter().map(|it| it.id()).collect();
+            let Some(compound) = compounds.get(dice.roll(compounds.len().max(1))) else {
+                return "family: no graphics".to_owned();
+            };
+            let ends = EndLengths {
+                entrance: seconds(f64::from(dice.between(0.0, 3.0))),
+                exit: seconds(f64::from(dice.between(0.0, 3.0))),
+            };
+            let edit = CompoundEdit::SetEnds {
+                compound: *compound,
+                ends: (dice.roll(3) > 0).then_some(ends),
+            };
+            return apply(window, EditorCommand::Compound(edit));
+        }
         0 => FamilyEdit::SetParent {
             clip: one,
             parent: (dice.roll(4) > 0).then_some(other),

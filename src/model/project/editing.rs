@@ -465,6 +465,7 @@ impl Project {
         self.share_outside(clip_id, right_id);
         self.share_children(clip_id, right_id);
         self.share_mattes(clip_id, right_id);
+        self.share_beside(clip_id, right_id);
         // Переход стоял на правом краю, а этот край теперь у новой части.
         self.hand_over_end(clip_id, right_id);
         // Переход длиннее укороченной части существовать не может.

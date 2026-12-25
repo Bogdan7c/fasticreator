@@ -43,7 +43,7 @@ pub(crate) mod veil_making;
 pub(crate) mod voice_cleaning;
 
 pub(crate) use clip_area::{
-    area_on_frame, drawn_points, resting_area, untouched_area, visible_area,
+    area_on_frame, drawn_area, drawn_points, resting_area, untouched_area, visible_area,
 };
 pub(crate) use fit::{frames_when_wrapped, shape_area, text_area};
 pub(crate) use frame_look::{FrameLook, ToolInput, Unapplied, layers_above};

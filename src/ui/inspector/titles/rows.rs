@@ -5,8 +5,8 @@ use super::super::{
     lead,
     place::spot_grid,
     rows::{
-        DragLifecycle, Edits, Home, LABEL_WIDTH, NumberRowSpec, RIGHT_MARGIN, TypedRange,
-        combo_row, key_slot, label_column, number_row, reset_beside,
+        DragLifecycle, Edits, Home, LABEL_WIDTH, NumberRowSpec, TypedRange, choice_row, combo_row,
+        key_slot, label_column, number_row, reset_beside,
     },
     selection_view::{InspectorSelection, PropertyValue},
 };
@@ -26,10 +26,9 @@ use crate::{
         chrome::SliderScale,
         control::Availability,
         menu::{MENU_WIDTH, menu_marked_row},
-        segmented::{self, segmented},
     },
 };
-use egui::{Align, Color32, Layout, Rect, Sense, Ui, Vec2};
+use egui::{Color32, Rect, Sense, Ui, Vec2};
 
 /// Размер выделенных букв, при котором они не отличаются от остальных.
 const SAME_SIZE: f32 = 100.0;
@@ -277,28 +276,7 @@ impl TitleRows<'_, '_> {
         choices: &[(T, &'static str)],
         current: Option<T>,
     ) -> Option<T> {
-        // Строка сразу нужной высоты: подпись встаёт по середине переключателя.
-        let size = Vec2::new(ui.available_width(), segmented::HEIGHT);
-        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
-            label_column(row, label, self.config);
-            // Правый край вровень с числовыми полями.
-            let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
-            row.allocate_ui(Vec2::new(width, segmented::HEIGHT), |place| {
-                if !self.availability.is_enabled() {
-                    place.disable();
-                }
-                // При разных значениях не выбрано ничего.
-                let options: Vec<_> = choices
-                    .iter()
-                    .map(|(value, label)| (Some(*value), *label))
-                    .collect();
-                let mut chosen = current;
-                segmented(place, &options, &mut chosen, self.config);
-                chosen.filter(|_| chosen != current)
-            })
-            .inner
-        })
-        .inner
+        choice_row(ui, self.config, self.availability, label, choices, current)
     }
 }
 

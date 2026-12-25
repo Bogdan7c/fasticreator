@@ -99,6 +99,8 @@ pub struct ClipSights {
     masks: Vec<Arc<ObjectView>>,
     /// Клип, которому этот принадлежит.
     parent: Option<Arc<PiecesView>>,
+    /// Клип, за которым этот стоит в ряду.
+    pub(super) neighbour: Option<Arc<PiecesView>>,
     /// Титры, которые фигура облегает.
     pub(super) wrapped: Vec<Arc<PiecesView>>,
     /// За чем едут концы линии: начало и конец.
@@ -116,6 +118,7 @@ impl Default for ClipSights {
             carrier: None,
             masks: Vec::new(),
             parent: None,
+            neighbour: None,
             wrapped: Vec::new(),
             ends: [None, None],
             steady: None,
@@ -472,6 +475,7 @@ impl Clip {
 
     /// Каким в момент `at` на экране стал бы клип с ручками `own`.
     pub fn show_knobs(&self, own: ClipStyle, at: Time, sights: &ClipSights) -> ClipStyle {
+        let own = self.lined_up(own, at, sights);
         let own = self.steady_shift_at(at, sights).apply(own);
         let own = match self.carry_at(at, sights) {
             Some(carry) => carry.show_style(&own),
@@ -485,7 +489,8 @@ impl Clip {
 
     /// Ставят ли клип на экране одни его ручки: ни предмета, ни движения сейчас нет.
     pub fn stands_by_knobs(&self, at: Time, sights: &ClipSights) -> bool {
-        self.carry_at(at, sights).is_none()
+        self.beside().is_none()
+            && self.carry_at(at, sights).is_none()
             && self.hitch_at(at, sights).is_none()
             && self.steady_shift_at(at, sights).is_none()
     }
@@ -498,7 +503,8 @@ impl Clip {
         let own = self
             .carry_at(at, sights)
             .map_or_else(|| shown.clone(), |carry| carry.knobs_for_style(&shown));
-        self.steady_shift_at(at, sights).undo(own)
+        let own = self.steady_shift_at(at, sights).undo(own);
+        self.out_of_line(own, at, sights)
     }
 
     /// Куда клип отклонили движения без начала и конца. Титр двигается внутри своей рамки.
@@ -523,7 +529,11 @@ impl Clip {
             self.motions()
                 .pose_at(local, self.duration(), Actor::new(subject, sights.frame))
         });
-        let own = Shift::new(pose, sights.frame).place(self.evaluated_style_at(at));
+        let own = Shift::new(pose, sights.frame).place(self.lined_up(
+            self.evaluated_style_at(at),
+            at,
+            sights,
+        ));
         let shown = self
             .carry_at(at, sights)
             .map_or_else(|| own.clone(), |carry| carry.show_style(&own));
@@ -642,6 +652,9 @@ impl Project {
         }
         if let Some(own) = clip.belonging() {
             sights.parent = self.view_of_pieces(tracks, &own.pieces, ancestors);
+        }
+        if let Some(beside) = clip.beside() {
+            sights.neighbour = self.view_of_pieces(tracks, &beside.pieces, ancestors);
         }
         for pieces in clip.shape().into_iter().flat_map(|shape| shape.wraps()) {
             let view = self.view_of_pieces(tracks, pieces, ancestors);

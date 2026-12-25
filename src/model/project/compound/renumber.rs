@@ -47,6 +47,7 @@ impl Montage {
             clip.move_leads(&copies);
             clip.move_parents(|parent| clips.get(&parent).copied());
             clip.move_matte(|source| clips.get(&source).copied());
+            clip.move_beside(|neighbour| clips.get(&neighbour).copied());
         }
         self.transitions = self
             .transitions

@@ -26,6 +26,19 @@ pub(crate) fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> O
     LaidArea::around(scene.seen_points(clips, at, Measure::Frames))
 }
 
+/// Рамка титра или фигуры, пока ручки клипа не тронуты: им не нужен проект. `None` — размер клипа
+/// другого вида зависит от того, что вокруг него.
+pub(crate) fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
+    match clip.content() {
+        ClipContent::Text { .. } => letters_area(clip, at, sights.frame()),
+        ClipContent::Shape(_) => shape_area(clip, at, sights),
+        ClipContent::Media(_)
+        | ClipContent::Compound(_)
+        | ClipContent::Adjustment
+        | ClipContent::Group { .. } => None,
+    }
+}
+
 /// Точки, между которыми лежит всё нарисованное у клипа, от его середины. Рамка
 /// ([`visible_area`]) бывает просторнее: лучи повёрнутой звезды до её углов не достают.
 pub(crate) fn drawn_points(document: &Project, clip: &Clip, at: Time) -> Vec<MaskVector> {

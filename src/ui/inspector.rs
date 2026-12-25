@@ -8,6 +8,7 @@
 mod anchor;
 mod animate;
 mod applies_to;
+mod beside;
 /// Режим наложения с показом по наведению.
 mod blend;
 mod color_button;

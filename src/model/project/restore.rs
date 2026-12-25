@@ -8,6 +8,7 @@
 // Импортируем стандартные коллекции: множество занятых номеров и дорожки групп связей.
 use super::{ClipEnds, EndLengths};
 use crate::model::belonging::Belonging;
+use crate::model::beside::Beside;
 use crate::model::drawing::DrawingFile;
 use crate::model::mask::MaskStack;
 use crate::model::matte::Matte;
@@ -122,6 +123,7 @@ pub struct ClipRestore {
     pub follow: Option<Follow>,
     /// Кому клип принадлежит.
     pub belonging: Option<Belonging>,
+    pub beside: Option<Beside>,
     pub matte: Option<Matte>,
     pub pins: Pins,
     pub repaint: Repaint,
@@ -483,6 +485,7 @@ impl Project {
                     masks: clip.masks,
                     follow: clip.follow,
                     belonging: clip.belonging,
+                    beside: clip.beside,
                     matte: clip.matte,
                     pins: clip.pins,
                     repaint: clip.repaint,
@@ -714,6 +717,7 @@ mod tests {
             masks: crate::model::mask::MaskStack::default(),
             follow: None,
             belonging: None,
+            beside: None,
             matte: None,
             pins: Pins::default(),
             repaint: Repaint::default(),

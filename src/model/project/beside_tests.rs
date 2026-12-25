@@ -1,0 +1,205 @@
+use super::*;
+use crate::{
+    engine::{area_on_frame, frames_when_wrapped},
+    model::{
+        pivot::PivotSpot,
+        project::{ClipSpec, GapPolicy, LinkPolicy, TrackKind},
+        shape::{Shape, ShapeKind},
+        text::TextEdit,
+        time::TimeRange,
+    },
+};
+
+fn secs(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+/// Имя, должность и город друг под другом, каждое на своей дорожке.
+struct Card {
+    project: Project,
+    lines: [ClipId; 3],
+}
+
+impl Card {
+    fn new() -> Self {
+        let mut project = Project::new(Default::default());
+        let span = TimeRange::new(Time::ZERO, secs(4.0)).unwrap();
+        let lines = [("Anna", -80.0), ("Mountain guide", 0.0), ("Lviv", 90.0)].map(|(text, y)| {
+            let track = project.add_track(TrackKind::Text, "");
+            let style = ClipStyle {
+                pos_x: -300.0,
+                pos_y: y,
+                ..ClipStyle::default()
+            };
+            let spec = ClipSpec::text(text, text, span).with_style(style);
+            project.add_clip(track, spec).unwrap()
+        });
+        Self { project, lines }
+    }
+
+    fn column() -> Self {
+        let mut card = Self::new();
+        // Имя растёт вниз: его верх на месте.
+        let hold = TextEdit::Hold(Some(PivotSpot::LEFT.at_top()));
+        card.project.edit_clip_text(card.lines[0], hold).unwrap();
+        let lined = card
+            .project
+            .line_up(&card.lines, LineUp::Column, Time::ZERO);
+        assert_eq!(lined, Ok(EditOutcome::Changed));
+        card
+    }
+
+    fn area(&self, line: usize) -> LaidArea {
+        area_on_frame(&self.project, &[self.lines[line]], Time::ZERO).unwrap()
+    }
+
+    fn gap(&self, upper: usize) -> f32 {
+        Side::Below.gap_between(&self.area(upper), &self.area(upper + 1))
+    }
+
+    fn write(&mut self, line: usize, text: &str) {
+        let edit = TextEdit::Write(text.to_owned());
+        self.project.edit_clip_text(self.lines[line], edit).unwrap();
+    }
+}
+
+#[test]
+fn a_column_makes_the_gaps_equal_and_leaves_the_first_line() {
+    let (before, after) = (Card::new(), Card::column());
+    assert!((before.gap(0) - before.gap(1)).abs() > 5.0);
+    assert!((after.gap(0) - after.gap(1)).abs() < 0.01);
+    let own = after.project.clip(after.lines[2]).unwrap().beside();
+    assert_eq!(own.unwrap().pieces, [after.lines[1]]);
+}
+
+/// Имя стало двумя строками: всё, что под ним, съехало вниз, и просветы прежние.
+#[test]
+fn a_line_that_grows_pushes_everything_below_it() {
+    let mut card = Card::column();
+    let (gap, top, last) = (card.gap(0), card.area(0), card.area(2));
+    card.write(0, "Anna\nPetrovskaya");
+    let grown = card.area(0).size.y - top.size.y;
+    assert!(grown > 30.0);
+    assert!((card.gap(0) - gap).abs() < 0.01 && (card.gap(1) - gap).abs() < 0.01);
+    let moved = card.area(2).center.y - last.center.y;
+    assert!((moved - grown).abs() < 0.01, "{moved} вместо {grown}");
+    // Поперёк ряда клип стоит, где стоял.
+    assert!((card.area(2).center.x - last.center.x).abs() < 0.01);
+}
+
+/// Плашка, которая обнимает строки, растёт вместе с ними.
+#[test]
+fn a_plate_hugs_the_whole_column() {
+    let mut card = Card::column();
+    let span = TimeRange::new(Time::ZERO, secs(4.0)).unwrap();
+    let track = card.project.add_track(TrackKind::Text, "Plate");
+    let plate = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), span);
+    let plate = card.project.add_clip(track, plate).unwrap();
+    let frames = frames_when_wrapped(&card.project, plate, &card.lines, Time::ZERO).unwrap();
+    card.project
+        .wrap_titles(plate, &card.lines, frames, Time::ZERO)
+        .unwrap();
+    let area = |card: &Card| area_on_frame(&card.project, &[plate], Time::ZERO).unwrap();
+    let bottom = |area: LaidArea| area.center.y + area.size.y / 2.0;
+    let before = (bottom(area(&card)), bottom(card.area(2)));
+    card.write(0, "Anna\nPetrovskaya");
+    let after = (bottom(area(&card)), bottom(card.area(2)));
+    assert!(after.1 > before.1 + 30.0);
+    let margins = [before.0 - before.1, after.0 - after.1];
+    assert!((margins[0] - margins[1]).abs() < 0.5, "{margins:?}");
+}
+
+/// Отпустили — клип остаётся там, где его видели, и за соседом больше не ходит.
+#[test]
+fn a_released_line_stays_where_it_was_seen() {
+    let mut card = Card::column();
+    let before = card.area(1);
+    card.project
+        .set_clip_beside(card.lines[1], None, Time::ZERO)
+        .unwrap();
+    assert!((card.area(1).center.y - before.center.y).abs() < 0.01);
+    card.write(0, "Anna\nPetrovskaya");
+    assert!((card.area(1).center.y - before.center.y).abs() < 0.01);
+}
+
+#[test]
+fn nobody_stands_behind_the_one_who_stands_behind_them() {
+    let mut card = Card::column();
+    let [name, _, city] = card.lines;
+    assert!(card.project.neighbours_for(name).is_empty());
+    let beside = Beside {
+        pieces: vec![city],
+        side: Side::Below,
+        gap: 0.0,
+    };
+    let refused = card.project.set_clip_beside(name, Some(beside), Time::ZERO);
+    assert_eq!(refused, Err(ClipOpError::ParentRejected));
+}
+
+/// Копия столбика стоит за своей копией, а не за оригиналом. Удалённый сосед отпускает.
+#[test]
+fn copies_and_deletions_keep_the_line_sound() {
+    let mut card = Card::column();
+    let copied = card.project.copy_clip_fragment(&card.lines).unwrap();
+    let copies = card
+        .project
+        .paste_clip_fragment(&copied, secs(5.0), LinkPolicy::PreserveLinks)
+        .unwrap();
+    let beside = |project: &Project, id: ClipId| {
+        let own = project.clip(id).unwrap().beside();
+        own.map(|own| own.pieces.clone())
+    };
+    let behind = copies.iter().filter_map(|id| beside(&card.project, *id));
+    assert!(behind.flatten().all(|piece| copies.contains(&piece)));
+    let folded = card
+        .project
+        .fold_into_compound(&card.lines, LinkPolicy::PreserveLinks)
+        .unwrap();
+    let content = card
+        .project
+        .opened_at(crate::model::project::SequenceId::Compound(folded.compound))
+        .unwrap();
+    assert_eq!(beside(&content, card.lines[1]), Some(vec![card.lines[0]]));
+    let mut content = content;
+    content
+        .delete_clips(&[card.lines[0]], GapPolicy::Keep, LinkPolicy::IgnoreLinks)
+        .unwrap();
+    content.tie_together();
+    assert_eq!(beside(&content, card.lines[1]), None);
+}
+
+/// Рука тянет клип: поперёк ряда он идёт за ней, вдоль — держится соседа.
+#[test]
+fn a_line_is_dragged_only_across() {
+    let card = Card::column();
+    let clip = card.project.clip(card.lines[1]).unwrap();
+    let sights = card.project.sights_of(clip.id());
+    let mut wanted = clip.shown_style_at(Time::ZERO, &sights);
+    wanted.pos_x += 50.0;
+    let own = clip.knobs_for_shown(&wanted, Time::ZERO, &sights);
+    let shown = clip.show_knobs(own, Time::ZERO, &sights);
+    assert!((shown.pos_x - wanted.pos_x).abs() < 0.01);
+    assert!((shown.pos_y - wanted.pos_y).abs() < 0.01);
+}
+
+/// Среднюю строку удалили: последняя встала за первой с тем же просветом. Удалили и первую — осталась,
+/// где была.
+#[test]
+fn a_line_closes_over_a_deleted_one() {
+    let mut card = Card::column();
+    let gap = card.gap(0);
+    let delete = |card: &mut Card, line: usize| {
+        let clips = [card.lines[line]];
+        card.project
+            .delete_clips(&clips, GapPolicy::Keep, LinkPolicy::IgnoreLinks)
+            .unwrap();
+        card.project.tie_together();
+    };
+    delete(&mut card, 1);
+    let now = Side::Below.gap_between(&card.area(0), &card.area(2));
+    assert!((now - gap).abs() < 0.01, "{now} вместо {gap}");
+    let before = card.area(2);
+    delete(&mut card, 0);
+    assert!((card.area(2).center.y - before.center.y).abs() < 0.01);
+    assert_eq!(card.project.clip(card.lines[2]).unwrap().beside(), None);
+}

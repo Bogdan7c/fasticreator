@@ -1,5 +1,6 @@
 //! Кому клип принадлежит, что внутри группы и какой текст облегает плашка.
 use super::{
+    beside,
     rows::{Edits, TALL_ROW_HEIGHT, combo_row, label_column, section_header},
     selection_view::InspectorSelection,
 };
@@ -38,7 +39,9 @@ pub(super) fn show(
     };
     let parents = document.parents_for(clip.id());
     let has_parent = clip.belonging().is_some();
-    if !clip.is_group() && !has_parent && parents.is_empty() {
+    let neighbours = document.neighbours_for(clip.id());
+    let has_company = !parents.is_empty() || !neighbours.is_empty() || clip.beside().is_some();
+    if !clip.is_group() && !has_parent && !has_company {
         return;
     }
     if clip.is_group() {
@@ -66,6 +69,17 @@ pub(super) fn show(
     }
     if has_parent || !parents.is_empty() {
         parent_row(ui, config, selection, clip, &parents, availability, edits);
+    }
+    if clip.beside().is_some() || !neighbours.is_empty() {
+        beside::show(
+            ui,
+            config,
+            selection,
+            clip,
+            &neighbours,
+            availability,
+            edits,
+        );
     }
 }
 
@@ -101,6 +115,7 @@ fn show_gathering(
             }
         }
     });
+    beside::show_lines(ui, config, selection, availability, edits);
 }
 
 fn parent_row(
