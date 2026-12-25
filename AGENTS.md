@@ -83,6 +83,22 @@ Owner's rule (24.12.2026). The editor must not scare a beginner and must satisfy
 3. After each stage and each visible step, check it by hand in the live window (kwin-mcp), not only with tests.
 4. The architecture must not block later growth: anything After Effects or Blender can do may be needed one day. When a decision would close such a door, stop and discuss it with the owner.
 
+## Stage workflow
+
+Owner's rule (25.12.2026). A stage (`docs/motion.md` and later plans) is split into steps, each on its own branch.
+
+1. **Before a stage:** research the pains of the leading tools, show mock-ups and the list of steps, get the owner's yes.
+2. **Each step:** implement, run the tests, check by hand in the live window (kwin-mcp), fix every bug and oddity found, check
+   again. When all is well, merge into `main`, push to GitHub and go straight to the next step without asking.
+3. **Stop and ask only at a product fork:** what the product does, its UI, UX or abilities, when the approved plan and
+   mock-ups do not answer it. Technical choices are made without the owner and explained in the report.
+4. **End of a stage:** build a demo project by hand in the live window that shows every new ability, fix the bugs and
+   oddities found on the way, check again, and leave the window open: the owner tries it. The next stage waits for them.
+5. Never merge a step with failing tests or an unchecked live window: say what is wrong instead.
+6. **Bugs in older parts, unrelated to the step:** fix small ones at once in a separate commit with a test; put large ones in
+   `docs/backlog.md`. A critical one, which blocks the work or can damage a project, is fixed at once whatever its size.
+7. The live check starts without asking, even if the owner is at the computer. On their "stop", hands off at once.
+
 ## Neural model licenses
 
 Owner's rule (24.12.2026): the code is free and people may earn money with what they make in the editor. A model used by default must allow commercial use. A non-commercial model may only be an opt-in choice with a plain warning next to it. Do not remove or block such models: a person decides for themselves and may pick any model from the list. Check the license of the weights themselves, not only of the code, and write it in `catalogue.toml`.
