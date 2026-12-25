@@ -7,7 +7,7 @@ A compound made only of titles, shapes and groups is a "graphic", see `mem:famil
 - Track, clip, transition and mask ids are unique across all sequences.
 - `Material::{Media, Compound}` is what a clip shows; `Clip::has_material()` replaces "is a media clip" where both count. `whole_clip(material, at)` builds the clip for placing.
 - `fold.rs`, `unfold.rs` (`LostOnUnfold` lists what could not be carried over), `detach.rs` (make independent), `follow.rs` (a clip that shows the whole content follows its length, a trimmed one stays), `library.rs` (names, remove only when unused).
-- `stacking.rs`: the seat of a new compound is the lowest video track that keeps the order of layers; `FoldedPicture::Changed` is reported when none does, or when an effect layer or a blend mode loses what was beneath.
+- `stacking.rs`: the seat of a new compound is the lowest video track (title track for a graphic, `seating.rs`) that keeps the order of layers; `FoldedPicture::Changed` is reported when none does, or when an effect layer or a blend mode loses what was beneath.
 - `follow_content` resizes picture and sound one after the other, so transitions are judged only at the end (`revive_transitions`). Track locks do not stop following: pairs must stay in sync.
 - Unfold keeps one `CopiedLinks` per instance (picture + sound), never one for all selected copies.
 - A compound never contains itself: `ensure_compound_fits` / `ClipOpError::CompoundIntoItself`.

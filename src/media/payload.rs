@@ -1,7 +1,8 @@
 //! Полезная нагрузка ответов, которая не является кадром: отчёт об источнике и форма волны.
 
 // Импортируем потоки материала и вид содержимого: их называет документ, а не медиасервис.
-use crate::model::media::{MediaKind, MediaStreams};
+use super::request::MediaPath;
+use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем размер кадра: его тоже описывает модель проекта.
 use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::source_color::SourceColor;
@@ -109,6 +110,28 @@ impl SourceReport {
 
     pub const fn is_still(&self) -> bool {
         self.still
+    }
+
+    /// Описание источника для документа: файл `path` со всем, что в нём нашлось.
+    pub fn into_source(self, path: &MediaPath) -> MediaSourceSpec {
+        let spec = MediaSourceSpec::new(path.file_name(), self.streams(), self.duration())
+            // По пути библиотека отличит доступный файл.
+            .with_path(path.as_str())
+            .with_color(self.color());
+        // У звука размера кадра нет, и выдумывать его незачем.
+        let spec = match self.frame_size() {
+            Some(frame_size) => spec.with_video_frame_size(frame_size),
+            None => spec,
+        };
+        let spec = match self.frame_rate() {
+            Some(frame_rate) => spec.with_frame_rate(frame_rate),
+            None => spec,
+        };
+        if self.is_still() {
+            spec.into_still_image()
+        } else {
+            spec
+        }
     }
 
     #[cfg(test)]

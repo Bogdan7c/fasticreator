@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+  <circle id="Sun" cx="285" cy="100" r="46" fill="#f472b6"/>
+  <path id="Mountains" fill="#ff7a3d" fill-rule="evenodd" d="M20 220 L140 50 L210 150 L250 100 L380 220 Z M140 90 L112 130 L132 122 L146 136 L160 118 Z"/>
+  <text id="Name" x="200" y="275" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="52" letter-spacing="6" fill="#ffffff">SUMMIT</text>
+<rect id="Ground" x="20" y="222" width="360" height="5" fill="#ff7a3d"/></svg>

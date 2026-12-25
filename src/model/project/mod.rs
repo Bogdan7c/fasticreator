@@ -452,6 +452,13 @@ impl ClipSpec {
         }
     }
 
+    /// Берёт из материала только кусок: он идёт с `source_start` и занимает `timeline`.
+    pub fn cut_to(mut self, timeline: TimeRange, source_start: Time) -> Self {
+        self.timeline = timeline;
+        self.source_start = source_start;
+        self
+    }
+
     /// Клип сразу встаёт в кадре так, как в `style`.
     pub fn with_style(mut self, style: ClipStyle) -> Self {
         self.style = Some(Box::new(style));

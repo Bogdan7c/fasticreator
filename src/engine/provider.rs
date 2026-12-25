@@ -224,12 +224,17 @@ fn analyze(job: &Job, settings: ProviderSettings) -> Outcome {
     let MediaIntent::AnalyzeSource { path } = &job.intent else {
         return Err(wrong_queue());
     };
-    let info = analysis::probe(Path::new(path.as_str()))?;
     Ok(MediaEvent::SourceAnalyzed {
         request: job.request,
         path: path.clone(),
-        report: source_report(&info, path, settings)?,
+        report: examine(path, settings.still_duration)?,
     })
+}
+
+/// Читает, что лежит в файле. `still_duration` — сколько в монтаже длится неподвижная картинка.
+pub(crate) fn examine(path: &MediaPath, still_duration: Time) -> Result<SourceReport, EngineError> {
+    let info = analysis::probe(Path::new(path.as_str()))?;
+    source_report(&info, path, ProviderSettings { still_duration })
 }
 
 /// Описание для документа: видео без звука остаётся без звука, песня с обложкой — звуком.

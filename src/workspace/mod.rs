@@ -53,6 +53,7 @@ pub(crate) use settings::PitchSettings;
 pub use settings::{KeyPanelSettings, PanelId, RecordingSettings, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use detail::DetailSettings;
+pub use drawings::DrawingSettings;
 pub use frame_snap::FrameSnapSettings;
 pub use noise::NoiseSettings;
 pub use object_masks::{CutoutOrder, ObjectMaskSettings};

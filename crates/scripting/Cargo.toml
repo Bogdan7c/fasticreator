@@ -1,0 +1,15 @@
+# Сценарии Fasticut: выполняет JavaScript, которому не дали ни сети, ни диска, ни часов, и отдаёт то,
+# что он собрал. Крейт не знает про монтаж: слова, которыми говорит сценарий, приносит владелец.
+[package]
+name = "scripting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Движок QuickJS-NG под MIT. Умеет только считать: всё остальное ему надо дать нарочно.
+rquickjs = "0.15"
+
+[lints]
+workspace = true

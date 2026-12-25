@@ -36,7 +36,7 @@ use crate::editor::EditorCommand;
 // Импортируем owner export snapshots и intents его модального UI.
 use crate::export::{ExportNews, ExportQueue, ExportRequest};
 // Импортируем описание источника, адрес его содержимого и политику удаления: импорт и библиотека.
-use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec, PictureKey};
+use crate::model::media::{MediaRemovalPolicy, PictureKey};
 // Идентификатор source нужен re-link маршруту: действие адресует источник, не карточку.
 // Импортируем намерения панели библиотеки: их исполняет приложение.
 use crate::ui::left_library::LibraryAction;
@@ -1402,28 +1402,7 @@ impl EditorApp {
                 report,
                 path,
             } => {
-                // Собираем описание источника: имя, потоки, длительность и путь от разбора.
-                let spec =
-                    MediaSourceSpec::new(path.file_name(), report.streams(), report.duration())
-                        // Путь записывается в источник: по нему библиотека отличит доступный файл.
-                        .with_path(path.as_str());
-                // Geometry приходит только от video report: отсутствие остаётся отсутствием intent.
-                let spec = match report.frame_size() {
-                    // Подтверждённый размер выражается именованным video intent-method.
-                    Some(frame_size) => spec.with_video_frame_size(frame_size),
-                    // Звук и legacy provider не выдумывают размер кадра.
-                    None => spec,
-                };
-                let spec = match report.frame_rate() {
-                    Some(frame_rate) => spec.with_frame_rate(frame_rate),
-                    None => spec,
-                };
-                let spec = spec.with_color(report.color());
-                let spec = if report.is_still() {
-                    spec.into_still_image()
-                } else {
-                    spec
-                };
+                let spec = report.into_source(&path);
                 // Добавляем источник командой: документ меняется только через контроллер.
                 match self
                     .controller

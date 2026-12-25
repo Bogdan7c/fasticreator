@@ -963,7 +963,7 @@ fn read_error_text(
 }
 
 // Переводим причину отказа записи файла в короткий текст.
-fn write_error_text(
+pub(crate) fn write_error_text(
     // Причина отказа записи.
     error: &WriteError,
 ) -> String {

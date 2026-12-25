@@ -31,6 +31,7 @@ Owner decisions (binding):
 - SVG drawings as graphics, repaint of a graphic, drawing by parts: `mem:svg-drawings`.
 - Parents, groups, plates that fit text, graphics: `mem:families`.
 - A clip as a mask for another one, puppet pins: `mem:mattes-pins`.
+- Building a project by a JavaScript scene script: `mem:scene-scripts`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.
 - Voice recording (microphone, countdown, takes, sync): `mem:voice-recording`.
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.

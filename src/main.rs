@@ -39,6 +39,8 @@ mod library;
 // Декларируем файл проекта: версионированное описание документа, чтение и запись.
 mod personal_file;
 mod project_file;
+// Сборка сцены сценарием без окна.
+mod scene;
 // Декларируем границу медиасервисов: контракт запросов, мок и службу очереди.
 mod media;
 // Декларируем состояние интерфейса.
@@ -83,6 +85,12 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         .is_some_and(|flag| flag == effect_trial::HELPER_FLAG)
     {
         return Ok(effect_trial::run_helper());
+    }
+    // Собрать проект по сценарию: проба для будущего агента.
+    if let Some((flag, rest)) = args.split_first()
+        && flag == scene::HELPER_FLAG
+    {
+        return Ok(scene::run_helper(rest));
     }
     // И так же считают впрок то, чему нужен свежий процесс.
     if args
