@@ -1,0 +1,17 @@
+# Таблицы для диаграмм и роликов «по строке»: чтение CSV и вставленных ячеек, числа и их запись.
+# Крейт не знает про монтаж, окно и диск: на входе байты или текст, на выходе — ячейки.
+[package]
+name = "sheets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Угадывает кодировку файла без метки: Excel до сих пор пишет CSV в кодировке страны.
+chardetng = "1.0.0"
+csv = "1.4.0"
+encoding_rs = "0.8.44"
+
+[lints]
+workspace = true

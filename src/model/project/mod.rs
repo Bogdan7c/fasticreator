@@ -49,6 +49,7 @@ use crate::model::rational::Rational;
 use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 // Импортируем точную модель времени и полуоткрытые интервалы.
+use crate::model::table::Tables;
 use crate::model::time::{Time, TimeRange};
 use crate::model::tracking::{Follow, TrackedObjects};
 
@@ -63,6 +64,7 @@ mod compound;
 // Буфер копирования клипов: модель сохраняет и вставляет фрагменты без участия UI.
 mod captions;
 mod clipboard;
+mod tables;
 // Подмодуль типизированных текстовых свойств, effect stack и переходов.
 mod creative;
 // Подмодуль работы с источниками: кто их использует и как они уходят из проекта.
@@ -163,6 +165,7 @@ pub use shared_effects::ShareTarget;
 pub use sights::{ClipSights, HeldEnds, WatchedSurface};
 pub use source_edits::{Material, SourceEdit};
 pub use speech_edit::CutPlace;
+pub use tables::{CellEdit, TableEdit, TableOutcome};
 pub use title_behind::TitleBehind;
 pub use track_cleanup::TrackCleanup;
 pub use track_effects::TrackEffectChange;
@@ -978,6 +981,12 @@ pub enum ClipOpError {
     LeadRejected,
     /// Отслеженного предмета с таким номером больше нет.
     ObjectNotFound,
+    /// Таблицы с таким номером больше нет.
+    TableNotFound,
+    /// Таблица идёт за файлом: правку руками он затёр бы.
+    TableFollowsFile,
+    /// Больше ячеек таблица не вмещает.
+    TableFull,
     /// Такой клип или маска за этим предметом ехать не могут.
     FollowRejected,
     /// Маска ограничивает картинку, а у клипа только звук.
@@ -1162,6 +1171,8 @@ pub struct Project {
     speech_fixes: SpeechFixes,
     /// Предметы, отслеженные в файлах проекта.
     objects: TrackedObjects,
+    /// Таблицы, по которым рисуют диаграммы и делают ролики.
+    tables: Tables,
     /// Готовые ответы стабилизации. В файл не идут и при сравнении документов не считаются.
     steady_pictures: SteadyPictures,
     /// Что услышано в файлах. Тоже не часть документа.
@@ -1179,6 +1190,7 @@ impl PartialEq for Project {
             && self.ids == other.ids
             && self.speech_fixes == other.speech_fixes
             && self.objects == other.objects
+            && self.tables == other.tables
             && self.formats == other.formats
             && self.same_montages(other)
     }
@@ -1215,6 +1227,7 @@ impl Project {
             formats: frames::Formats::default(),
             speech_fixes: SpeechFixes::default(),
             objects: TrackedObjects::default(),
+            tables: Tables::default(),
             steady_pictures: SteadyPictures::default(),
             heard: HeardSounds::default(),
             // Счётчик начинает выдачу с первого значения.

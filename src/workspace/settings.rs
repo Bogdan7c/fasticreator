@@ -12,7 +12,7 @@ use super::{
     detail::DetailSettings, drawings::DrawingSettings, noise::NoiseSettings,
     object_masks::ObjectMaskSettings, originals::OriginalsSettings, proxies::ProxySettings,
     render_cache::RenderCacheSettings, scopes::ScopeSettings, smooth::SmoothSettings,
-    storage::StorageSettings, tracking::TrackingSettings,
+    storage::StorageSettings, tables::TableSettings, tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -344,6 +344,9 @@ pub struct WorkspaceSettings {
     /// Ввоз рисунков SVG.
     #[serde(default, skip_serializing_if = "DrawingSettings::is_usual")]
     pub drawings: DrawingSettings,
+    /// Ввоз таблиц.
+    #[serde(default, skip_serializing_if = "TableSettings::is_usual")]
+    pub tables: TableSettings,
     /// Где у готовых отрезков частот кончается бас и начинаются верхи. Своего поля в окне нет: у
     /// каждого движения под звук границы и так правятся.
     #[serde(default, skip_serializing_if = "PitchSettings::is_usual")]
@@ -489,6 +492,7 @@ impl WorkspaceSettings {
             frame_formats: FrameFormatSettings::default(),
             motion_seconds: None,
             drawings: DrawingSettings::default(),
+            tables: TableSettings::default(),
             key_panel: KeyPanelSettings::default(),
             pitch: PitchSettings::default(),
             recording: RecordingSettings::default(),

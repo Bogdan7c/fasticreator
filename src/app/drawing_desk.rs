@@ -4,8 +4,9 @@
 //! командами, поэтому и ввоз, и обновление отменяются.
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::{
-    drawings::{DrawingNews, DrawingWatch, ReadDrawing, Wanted, fonts_with},
+    drawings::{DrawingWatch, ReadDrawing, fonts_with, start_watch},
     editor::{CompoundEdit, DocumentChange, EditorCommand},
+    file_watch::{FileNews, FileWatch, Wanted},
     library::{CardKey, DEFAULT_TEXT_DURATION, LibraryTab, ShelvedDrawing},
     model::ids::CompoundId,
     ui::notices,
@@ -31,7 +32,7 @@ impl EditorApp {
     pub(super) fn start_drawings(&mut self, wake: Wake) -> anyhow::Result<()> {
         let every = self.config.background.drawing_check_interval;
         let folder = self.fonts.folder().map(Path::to_owned);
-        let watch = DrawingWatch::start(every, fonts_with(folder), wake)
+        let watch = start_watch(every, fonts_with(folder), wake)
             .context("Не удалось запустить чтение рисунков")?;
         self.drawings.watch = Some(watch);
         Ok(())
@@ -81,7 +82,7 @@ impl EditorApp {
         if self.controller.gesture_active() {
             return;
         }
-        while let Some(news) = self.drawings.watch.as_ref().and_then(DrawingWatch::news) {
+        while let Some(news) = self.drawings.watch.as_ref().and_then(FileWatch::news) {
             self.take_drawing_news(news);
         }
         let document = self.controller.document();
@@ -96,11 +97,11 @@ impl EditorApp {
             .clone_from(&self.drawings.problems);
     }
 
-    fn take_drawing_news(&mut self, news: DrawingNews) {
-        let DrawingNews {
+    fn take_drawing_news(&mut self, news: FileNews<ReadDrawing>) {
+        let FileNews {
             path,
             wanted,
-            drawing,
+            content: drawing,
         } = news;
         let drawing = match drawing {
             Ok(drawing) => drawing,

@@ -37,6 +37,7 @@ use crate::editor::EditorCommand;
 use crate::export::{ExportNews, ExportQueue, ExportRequest};
 // Импортируем описание источника, адрес его содержимого и политику удаления: импорт и библиотека.
 use crate::model::media::{MediaRemovalPolicy, PictureKey};
+use crate::model::project::TableEdit;
 // Идентификатор source нужен re-link маршруту: действие адресует источник, не карточку.
 // Импортируем намерения панели библиотеки: их исполняет приложение.
 use crate::ui::left_library::LibraryAction;
@@ -81,6 +82,7 @@ mod record_desk;
 mod relink;
 mod smooth_desk;
 pub(crate) mod sound_balance;
+mod table_desk;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
 // Модуль открыт внутри crate: надписи интерфейса объясняют события этого потока.
 pub(crate) mod save_flow;
@@ -217,6 +219,7 @@ pub struct EditorApp {
     effect_folder: Option<EffectFolder>,
     effect_tiles: effect_tiles::EffectTiles,
     drawings: drawing_desk::DrawingDesk,
+    tables: table_desk::TableDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
     inspector_shows_tiles: bool,
     pictures: presentation::PictureLoader,
@@ -337,7 +340,8 @@ impl EditorApp {
         app.state.curves = CurveShelf::load(settings_folder.clone());
         app.state.title_styles = TitleStyles::load(settings_folder);
         app.watch_own_effects(wake.clone())?;
-        app.start_drawings(wake)?;
+        app.start_drawings(wake.clone())?;
+        app.start_tables(wake)?;
         if let Some(path) = run.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
             app.save.open_file(path, &mut app.save_events);
@@ -469,6 +473,7 @@ impl EditorApp {
             lut_reading: None,
             effect_tiles: services.effect_tiles,
             drawings: drawing_desk::DrawingDesk::default(),
+            tables: table_desk::TableDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,
             samples: services.samples,
@@ -742,6 +747,7 @@ impl EditorApp {
         self.follow_sound_balance(ui.ctx());
         self.follow_effect_trials();
         self.follow_drawings();
+        self.follow_tables(ui.ctx());
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();
         self.remember_key_panel();
@@ -1526,6 +1532,15 @@ impl EditorApp {
                     ))]);
                     self.resync_library_selection();
                 }
+                LibraryAction::OpenTable(table) => self.open_table(table),
+                LibraryAction::RelinkTable(table) => {
+                    self.ask_for_file(FilePurpose::RelinkTable(table));
+                }
+                LibraryAction::DeleteTable(table) => {
+                    let remove = EditorCommand::EditTable(TableEdit::Remove(table));
+                    self.apply_actions(vec![EditorAction::Command(remove)]);
+                    self.resync_library_selection();
+                }
                 LibraryAction::OpenCompound { compound } => self.open_library_compound(compound),
                 LibraryAction::SetSourceColor(ColorChoice { sources, color }) => {
                     let set = EditorCommand::SetSourceColor { sources, color };
@@ -1665,6 +1680,7 @@ impl EditorApp {
             // Источник документа жив, пока он есть в реестре.
             CardKey::Source(media) => document.media_source(media).is_some(),
             CardKey::Compound(compound) => document.compound(compound).is_some(),
+            CardKey::Table(table) => document.tables().get(table).is_some(),
             // Строка импорта жива, пока она стоит в очереди.
             CardKey::Import(id) => self.imports.get(id).is_some(),
         });
@@ -2032,6 +2048,8 @@ mod pin_tests;
 mod project_settings_tests;
 #[cfg(test)]
 mod source_color_tests;
+#[cfg(test)]
+mod table_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.
 #[cfg(test)]
 mod layout_tests;

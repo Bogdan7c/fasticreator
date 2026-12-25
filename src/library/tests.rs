@@ -141,7 +141,7 @@ fn cards_come_from_the_document() {
     // Факты карточки берутся у источника.
     let card = resolve_card(cards[0], &document, &imports, &[]).expect("карточка есть");
     assert_eq!(card.name, "Interview.mp4");
-    assert_eq!(card.kind, MediaKind::Video);
+    assert_eq!(card.kind, super::CardKind::Media(MediaKind::Video));
     assert_eq!(card.duration, Some(seconds(12.0)));
     // Источник без пути доступен: недоступность называет поток работы с файлом, а не отсутствие
     // пути само по себе — так выглядят материалы наборов данных.

@@ -10,6 +10,7 @@ use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
 use super::schema::{PinsFile, RepaintFile};
 use super::speed::speed_points_file;
 use super::steadiness::steadiness_file;
+use super::tables::table_file;
 use super::text::text_presentation_file;
 use super::tracking::{follow_file, object_file};
 use crate::model::blend::BlendMode;
@@ -106,6 +107,7 @@ fn project_file(project: &Project) -> ProjectFile {
             })
             .collect(),
         objects: project.tracked_objects().iter().map(object_file).collect(),
+        tables: project.tables().iter().map(table_file).collect(),
     }
 }
 
@@ -632,6 +634,7 @@ mod tests {
             compounds: Vec::new(),
             speech_fixes: Vec::new(),
             objects: Vec::new(),
+            tables: Vec::new(),
         })
         .expect("документ должен собраться");
         // Печатаем файл.

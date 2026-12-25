@@ -20,8 +20,8 @@ use crate::model::ear::HeardSounds;
 use crate::model::ids::ClipId;
 use crate::model::project::{
     ClipOpError, ClipPace, CompoundOpError, EditOutcome, FrameEdit, FrameFormat, InsertedClip,
-    InsertedMedia, MaskEdit, Material, Project, SequenceId, TitleBehind, TrackCleanup,
-    TrackingOutcome, Viewpoint,
+    InsertedMedia, MaskEdit, Material, Project, SequenceId, TableOutcome, TitleBehind,
+    TrackCleanup, TrackingOutcome, Viewpoint,
 };
 use crate::model::steadiness::SteadyPictures;
 
@@ -1112,6 +1112,12 @@ fn run_command(
                 TrackingOutcome::Edited(outcome) => {
                     edited(outcome, DocumentChange::TrackingChanged)
                 }
+            })
+        }),
+        EditorCommand::EditTable(edit) => staged(document, |document| {
+            document.edit_table(edit).map(|outcome| match outcome {
+                TableOutcome::Added(table) => DocumentChange::TableAdded { table },
+                TableOutcome::Edited(outcome) => edited(outcome, DocumentChange::TableChanged),
             })
         }),
         EditorCommand::MoveClipEffect {

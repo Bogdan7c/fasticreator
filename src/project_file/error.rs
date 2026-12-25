@@ -42,6 +42,8 @@ pub enum LoadError {
     BrokenTextPart,
     /// Исправление речи без текста или с пустым отрезком.
     BrokenSpeechFix,
+    /// Таблица с повторёнными именами колонок или строками разной длины.
+    BrokenTable,
     /// Путь или рамка отслеженного предмета испорчены.
     BrokenTrackedObject {
         name: String,

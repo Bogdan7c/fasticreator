@@ -19,6 +19,7 @@ use super::schema::ClipMotionFile;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile, MotionBlurFile};
 use super::speed::speed_curve_of;
 use super::steadiness::steadiness_of;
+use super::tables::table_of;
 use super::text::text_presentation_of;
 use super::tracking::{FollowFile, follow_of, object_of};
 use crate::model::blend::BlendMode;
@@ -223,6 +224,7 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
             .iter()
             .map(object_of)
             .collect::<Result<_, _>>()?,
+        tables: file.tables.iter().map(table_of).collect::<Result<_, _>>()?,
     })
 }
 

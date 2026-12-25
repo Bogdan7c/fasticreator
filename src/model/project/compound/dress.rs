@@ -52,6 +52,7 @@ impl Project {
                 },
                 speech_fixes: self.speech_fixes.clone(),
                 objects: self.objects.clone(),
+                tables: self.tables.clone(),
                 steady_pictures: self.steady_pictures.clone(),
                 heard: self.heard.clone(),
                 ids: IdAllocator::default(),

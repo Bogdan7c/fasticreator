@@ -3,7 +3,7 @@
 use super::LibraryAction;
 use crate::config::AppConfig;
 use crate::library::CardKey;
-use crate::model::ids::MediaId;
+use crate::model::ids::{MediaId, TableId};
 use crate::model::project::{Material, Project, SourceEdit};
 use crate::ui::editor_request::{EditorActionRequest, main_chord_of};
 use crate::ui::source_color::show_choices;
@@ -32,6 +32,10 @@ pub(super) fn show(
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
 ) {
+    if let CardKey::Table(table) = key {
+        table_menu(card, table, config, actions);
+        return;
+    }
     // Файл, который ещё разбирается, ставить в монтаж нечем.
     let Some(material) = key.material() else {
         return;
@@ -76,6 +80,27 @@ pub(super) fn show(
                     actions.push(LibraryAction::DeleteCompound { compound });
                     menu.close();
                 }
+            }
+        }
+    });
+}
+
+fn table_menu(
+    card: &Response,
+    table: TableId,
+    config: &AppConfig,
+    actions: &mut Vec<LibraryAction>,
+) {
+    card.context_menu(|menu| {
+        let rows = [
+            ("Open table", LibraryAction::OpenTable(table)),
+            ("Choose another file…", LibraryAction::RelinkTable(table)),
+            ("Remove from library", LibraryAction::DeleteTable(table)),
+        ];
+        for (label, action) in rows {
+            if menu_row(menu, label, config).clicked() {
+                actions.push(action);
+                menu.close();
             }
         }
     });

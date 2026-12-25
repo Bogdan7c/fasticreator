@@ -1,0 +1,287 @@
+//! Таблицы проекта: ввоз, обновление вслед за файлом, вставка из буфера и открытая панель.
+//!
+//! Файлы читает общий поток [`FileWatch`]; документ меняется здесь обычными командами, поэтому и ввоз, и
+//! обновление отменяются.
+use super::{EditorApp, file_dialogs::FilePurpose};
+use crate::{
+    editor::{DocumentChange, EditorAction, EditorCommand},
+    file_watch::{FileNews, FileWatch, Wanted},
+    library::CardKey,
+    model::{
+        ids::TableId,
+        project::{CellEdit, TableEdit},
+        table::{TableFile, TableSpec},
+    },
+    state::{EditorInputZone, table_view::CellPlace},
+    ui::{
+        notices,
+        tables::{self, TableAction},
+    },
+    workspace::PanelId,
+};
+use anyhow::Context as _;
+use media_engine::playback::Wake;
+use sheets::Sheet;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+#[derive(Default)]
+pub(super) struct TableDesk {
+    /// `None` — поток не запустили.
+    watch: Option<FileWatch<Sheet>>,
+    /// Почему файл сейчас не читается.
+    problems: HashMap<PathBuf, String>,
+    /// Таблицы, которым выбирают другой файл.
+    relinking: Vec<(PathBuf, TableId)>,
+    /// Таблица стоит на месте таймлайна: спрятанную панель надо показать.
+    wants_panel: bool,
+}
+
+/// Таблица ли это, судя по имени файла.
+pub(super) fn is_table(path: &Path) -> bool {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    extension.is_some_and(|own| {
+        let mut known = EXTENSIONS.iter();
+        known.any(|known| own.eq_ignore_ascii_case(known))
+    })
+}
+
+/// Расширения файлов, которые становятся таблицами.
+pub(super) const EXTENSIONS: [&str; 2] = ["csv", "tsv"];
+
+impl EditorApp {
+    pub(super) fn start_tables(&mut self, wake: Wake) -> anyhow::Result<()> {
+        let every = self.config.background.table_check_interval;
+        let watch = FileWatch::start("tables", every, wake, |_, content| {
+            sheets::read_file(content).map_err(|error| error.to_string())
+        });
+        self.tables.watch = Some(watch.context("Не удалось запустить чтение таблиц")?);
+        Ok(())
+    }
+
+    pub(super) fn import_tables(&mut self, files: Vec<PathBuf>) {
+        for file in files {
+            self.read_table(file);
+        }
+    }
+
+    /// Таблица `table` берётся теперь из файла `file`.
+    pub(super) fn relink_table(&mut self, table: TableId, file: &Path) {
+        self.tables.relinking.push((file.to_owned(), table));
+        self.read_table(file.to_owned());
+    }
+
+    fn read_table(&mut self, file: PathBuf) {
+        let watch = self.tables.watch.as_ref();
+        if !watch.is_some_and(|watch| watch.import(file)) {
+            self.state.notify(notices::NO_TABLES);
+        }
+    }
+
+    /// Следит за файлами таблиц и применяет то, что прочитано.
+    pub(super) fn follow_tables(&mut self, context: &egui::Context) {
+        if std::mem::take(&mut self.tables.wants_panel) {
+            self.workspace.show_panel(PanelId::Timeline, context);
+        }
+        let tables = self.controller.document().tables();
+        let followed = tables.iter().filter_map(|table| table.followed_file());
+        let followed = followed.map(Path::to_owned).collect();
+        let is_open_alive = |open: TableId| tables.get(open).is_some();
+        // Отмена могла убрать открытую таблицу из проекта.
+        if !self.state.tables.open_table().is_none_or(is_open_alive) {
+            self.state.tables.close();
+        }
+        if let Some(watch) = &mut self.tables.watch {
+            watch.watch(followed);
+        }
+        // Пока клип тянут, документ меняет рука: файл подождёт.
+        if self.controller.gesture_active() {
+            return;
+        }
+        while let Some(news) = self.tables.watch.as_ref().and_then(FileWatch::news) {
+            self.take_table_news(news);
+        }
+    }
+
+    fn take_table_news(&mut self, news: FileNews<Sheet>) {
+        let FileNews {
+            path,
+            wanted,
+            content,
+        } = news;
+        let sheet = match content {
+            Ok(sheet) => sheet,
+            Err(problem) => {
+                if wanted == Wanted::Import {
+                    self.tables.relinking.retain(|(file, _)| *file != path);
+                    let text = notices::unreadable_table(&path, &problem);
+                    self.state.notify(text);
+                } else {
+                    self.tables.problems.insert(path, problem);
+                }
+                return;
+            }
+        };
+        self.tables.problems.remove(&path);
+        let mut relinked = self.tables.relinking.iter();
+        let relinked = relinked.position(|(file, _)| *file == path);
+        match (wanted, relinked) {
+            (Wanted::Watched, _) => self.update_tables(&path, &sheet),
+            (Wanted::Import, Some(index)) => {
+                let (_, table) = self.tables.relinking.remove(index);
+                let file = TableFile {
+                    path: path.to_string_lossy().into_owned(),
+                    is_followed: true,
+                };
+                self.edit_tables(vec![
+                    TableEdit::Refill { table, sheet },
+                    TableEdit::SetFile {
+                        table,
+                        file: Some(file),
+                    },
+                ]);
+            }
+            (Wanted::Import, None) => self.add_table_from(&path, sheet),
+        }
+    }
+
+    fn add_table_from(&mut self, path: &Path, sheet: Sheet) {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let spec = TableSpec {
+            name: name.to_string_lossy().into_owned(),
+            sheet,
+            file: Some(TableFile {
+                path: path.to_string_lossy().into_owned(),
+                is_followed: self.workspace.settings().tables.follows_file,
+            }),
+            mark: None,
+        };
+        self.add_table(spec);
+    }
+
+    /// Заводит таблицу и открывает её.
+    pub(super) fn add_table(&mut self, spec: TableSpec) -> Option<TableId> {
+        let command = EditorCommand::EditTable(TableEdit::Add(spec));
+        match self.controller.apply(command) {
+            Ok(outcome) => {
+                self.follow_change(outcome.change());
+                let DocumentChange::TableAdded { table } = *outcome.change() else {
+                    return None;
+                };
+                self.state.library.select_card(CardKey::Table(table));
+                self.open_table(table);
+                self.state.notify(notices::TABLE_IS_OPEN);
+                Some(table)
+            }
+            Err(error) => {
+                self.state.notify(notices::command_error_text(&error));
+                None
+            }
+        }
+    }
+
+    pub(super) fn open_table(&mut self, table: TableId) {
+        self.state.tables.open(table);
+        self.state.activate_input_zone(EditorInputZone::Table);
+        self.tables.wants_panel = true;
+    }
+
+    /// Файл изменился: меняются все таблицы, которые за ним идут.
+    fn update_tables(&mut self, path: &Path, sheet: &Sheet) {
+        let tables = self.controller.document().tables().iter();
+        let stale =
+            tables.filter(|table| table.followed_file() == Some(path) && table.sheet() != sheet);
+        let stale: Vec<_> = stale
+            .map(|table| (table.id(), table.name().to_owned()))
+            .collect();
+        for (table, name) in stale {
+            let sheet = sheet.clone();
+            let rows = sheet.rows().len();
+            if self.edit_tables(vec![TableEdit::Refill { table, sheet }]) {
+                self.state.notify(notices::table_updated(&name, rows));
+            }
+        }
+    }
+
+    /// Несколько правок одним шагом отмены. `false` — документ отказал, причина уже на экране.
+    fn edit_tables(&mut self, edits: Vec<TableEdit>) -> bool {
+        let commands = edits.into_iter().map(EditorCommand::EditTable).collect();
+        match self.controller.apply(EditorCommand::Group(commands)) {
+            Ok(outcome) => {
+                self.follow_change(outcome.change());
+                true
+            }
+            Err(error) => {
+                self.state.notify(notices::command_error_text(&error));
+                false
+            }
+        }
+    }
+
+    /// Рисует открытую таблицу. `false` — таблица закрыта, и место за таймлайном.
+    pub(super) fn show_open_table(&mut self, ui: &mut egui::Ui) -> bool {
+        let problem = self.problem_of_open_table();
+        let tables = self.controller.document().tables();
+        let open = self.state.tables.open_table();
+        let Some(table) = open.and_then(|open| tables.get(open)) else {
+            return false;
+        };
+        let actions = tables::show(ui, &mut self.state, &self.config, table, problem.as_deref());
+        self.apply_table_actions(actions);
+        true
+    }
+
+    fn problem_of_open_table(&self) -> Option<String> {
+        let tables = self.controller.document().tables();
+        let table = tables.get(self.state.tables.open_table()?)?;
+        self.tables.problems.get(table.followed_file()?).cloned()
+    }
+
+    pub(super) fn apply_table_actions(&mut self, actions: Vec<TableAction>) {
+        for action in actions {
+            let Some(table) = self.state.tables.open_table() else {
+                return;
+            };
+            match action {
+                TableAction::Edit(edit) => {
+                    self.edit_tables(vec![edit]);
+                }
+                TableAction::Paste { at, text } => self.paste_cells(table, at, &text),
+                TableAction::Undo => self.apply_actions(vec![EditorAction::Undo]),
+                TableAction::Redo => self.apply_actions(vec![EditorAction::Redo]),
+                TableAction::ChooseFile => self.ask_for_file(FilePurpose::RelinkTable(table)),
+                TableAction::Close => {
+                    self.state.tables.close();
+                    self.state.activate_input_zone(EditorInputZone::Timeline);
+                }
+            }
+        }
+    }
+
+    /// Вставка с первого имени колонки или без курсора — это другая таблица целиком, вместе с именами.
+    fn paste_cells(&mut self, table: TableId, at: Option<CellPlace>, text: &str) {
+        let is_whole = at.is_none_or(|place| place.row.is_none() && place.column == 0);
+        let cells = sheets::read_grid(text);
+        if cells.is_empty() {
+            self.state.notify(notices::PASTE_IS_NOT_CELLS);
+            return;
+        }
+        let edit = if is_whole {
+            CellEdit::Replace(Sheet::with_names_from_first_row(cells))
+        } else {
+            let place = at.unwrap_or(CellPlace {
+                row: None,
+                column: 0,
+            });
+            CellEdit::Paste {
+                row: place.row.unwrap_or(0),
+                column: place.column,
+                cells,
+            }
+        };
+        self.state.tables.pen = None;
+        self.edit_tables(vec![TableEdit::Cells { table, edit }]);
+    }
+}

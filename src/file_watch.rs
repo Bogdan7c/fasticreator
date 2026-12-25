@@ -1,8 +1,7 @@
-//! Поток, который читает рисунки и замечает, что их файлы изменились.
+//! Поток, который читает файлы проекта и замечает, что они изменились: рисунки SVG, таблицы.
 //!
-//! Файлы обходят по времени, а не по событиям файловой системы: у рисунков их единицы, а обход
-//! одинаково работает на сетевых дисках и когда программа подменяет файл целиком.
-use super::convert::ReadDrawing;
+//! Файлы обходят по времени, а не по событиям файловой системы: их единицы, а обход одинаково работает на
+//! сетевых дисках и когда программа подменяет файл целиком.
 use media_engine::playback::Wake;
 use std::{
     collections::HashMap,
@@ -11,14 +10,13 @@ use std::{
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     time::{Duration, SystemTime},
 };
-use svg_picture::SpareFonts;
 
 /// Что прочитали или почему не вышло. Слова — для человека.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct DrawingNews {
+pub(crate) struct FileNews<T> {
     pub(crate) path: PathBuf,
     pub(crate) wanted: Wanted,
-    pub(crate) drawing: Result<ReadDrawing, String>,
+    pub(crate) content: Result<T, String>,
 }
 
 /// Зачем файл читали.
@@ -36,30 +34,45 @@ enum Order {
     Watch(Vec<PathBuf>),
 }
 
-pub(crate) struct DrawingWatch {
+pub(crate) struct FileWatch<T> {
     orders: Sender<Order>,
-    news: Receiver<DrawingNews>,
+    news: Receiver<FileNews<T>>,
     /// За чем поток следит сейчас.
     watched: Vec<PathBuf>,
 }
 
-impl DrawingWatch {
-    /// `fonts` — чем набирать надписи, `every` — как часто смотреть, не изменился ли файл; `wake` будит окно.
-    pub(crate) fn start(every: Duration, fonts: SpareFonts, wake: Wake) -> io::Result<Self> {
+impl<T: Send + 'static> FileWatch<T> {
+    /// `every` — как часто смотреть, не изменился ли файл; `read` превращает содержимое файла в то, что нужно
+    /// проекту, или говорит, что с ним не так; `wake` будит окно.
+    pub(crate) fn start(
+        name: &str,
+        every: Duration,
+        wake: Wake,
+        read: impl Fn(&Path, &[u8]) -> Result<T, String> + Send + 'static,
+    ) -> io::Result<Self> {
         let (orders, inbox) = channel();
         let (outbox, news) = channel();
         std::thread::Builder::new()
-            .name("drawings".into())
+            .name(name.to_owned())
             .spawn(move || {
                 let mut watched = Watched::default();
+                let read = |path: PathBuf, wanted: Wanted| {
+                    let content = fs::read(&path).map_err(|error| plain_words(&error));
+                    let content = content.and_then(|content| read(&path, &content));
+                    FileNews {
+                        path,
+                        wanted,
+                        content,
+                    }
+                };
                 loop {
                     let fresh = match inbox.recv_timeout(every) {
-                        Ok(Order::Import(path)) => vec![read(path, Wanted::Import, &fonts)],
+                        Ok(Order::Import(path)) => vec![read(path, Wanted::Import)],
                         Ok(Order::Watch(paths)) => {
                             watched.keep(paths);
-                            watched.look(&fonts)
+                            watched.look(&read)
                         }
-                        Err(RecvTimeoutError::Timeout) => watched.look(&fonts),
+                        Err(RecvTimeoutError::Timeout) => watched.look(&read),
                         Err(RecvTimeoutError::Disconnected) => return,
                     };
                     for news in fresh {
@@ -92,7 +105,7 @@ impl DrawingWatch {
         }
     }
 
-    pub(crate) fn news(&self) -> Option<DrawingNews> {
+    pub(crate) fn news(&self) -> Option<FileNews<T>> {
         self.news.try_recv().ok()
     }
 }
@@ -120,12 +133,12 @@ impl Watched {
     }
 
     /// Читает всё, что изменилось с прошлого раза.
-    fn look(&mut self, fonts: &SpareFonts) -> Vec<DrawingNews> {
+    fn look<T>(&mut self, read: &impl Fn(PathBuf, Wanted) -> FileNews<T>) -> Vec<FileNews<T>> {
         let mut fresh = Vec::new();
         for (path, known) in &mut self.0 {
             let now = stamp_of(path);
             if known.replace(now) != Some(now) {
-                fresh.push(read(path.clone(), Wanted::Watched, fonts));
+                fresh.push(read(path.clone(), Wanted::Watched));
             }
         }
         fresh
@@ -138,17 +151,5 @@ fn plain_words(error: &io::Error) -> String {
         io::ErrorKind::NotFound => "it was moved, renamed or deleted".to_owned(),
         io::ErrorKind::PermissionDenied => "there is no permission to open it".to_owned(),
         _ => error.to_string(),
-    }
-}
-
-fn read(path: PathBuf, wanted: Wanted, fonts: &SpareFonts) -> DrawingNews {
-    let content = fs::read(&path).map_err(|error| plain_words(&error));
-    let drawing = content.and_then(|content| {
-        ReadDrawing::read(&path, &content, fonts).map_err(|error| error.to_string())
-    });
-    DrawingNews {
-        path,
-        wanted,
-        drawing,
     }
 }

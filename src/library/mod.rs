@@ -33,7 +33,7 @@ pub(crate) mod tab;
 mod tests;
 
 // Отдаём наружу адрес и состояние карточки: ими пользуются панель и состояние интерфейса.
-pub use card::{CardEntry, CardKey, CardState, collect_cards, resolve_card};
+pub use card::{CardEntry, CardKey, CardKind, CardState, collect_cards, resolve_card};
 pub use creative::{
     CreativeEntry, CreativeGroup, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION, GroupOwner,
     ShelvedDrawing, Shelves, catalog,

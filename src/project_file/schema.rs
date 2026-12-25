@@ -15,6 +15,7 @@ use super::motions::MotionFile;
 use super::outside::{OutsideChoicesFile, OutsideKnobFile};
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use super::steadiness::SteadinessFile;
+use super::tables::TableEntryFile;
 use super::text::{TextDesignFile, TextPartFile, WordTimeFile};
 use super::tracking::{FollowFile, TrackedObjectFile};
 use crate::model::motion_blur::MotionBlur;
@@ -27,7 +28,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 38;
+pub const FORMAT_VERSION: u32 = 39;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -780,6 +781,8 @@ pub struct ProjectFile {
     /// Предметы, отслеженные в файлах проекта.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<TrackedObjectFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<TableEntryFile>,
     /// Таблицы цвета, которые нужны эффектам.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub luts: Vec<LutFile>,
@@ -990,6 +993,7 @@ mod tests {
                 compounds: Vec::new(),
                 speech_fixes: Vec::new(),
                 objects: Vec::new(),
+                tables: Vec::new(),
                 luts: Vec::new(),
                 effects: Vec::new(),
             },

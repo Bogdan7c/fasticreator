@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use super::creative_actions::EffectDestination;
 use super::picker::{DrawingChoice, FilePicker};
-use crate::model::ids::{CompoundId, MediaId};
+use crate::model::ids::{CompoundId, MediaId, TableId};
 use crate::ui::inspector::FontTarget;
 use effect_catalog::EffectFiles;
 use property::Id;
@@ -31,6 +31,8 @@ pub enum FilePurpose {
     ImportDrawing,
     /// Другой файл для графики.
     RelinkDrawing(CompoundId),
+    /// Другой файл для таблицы.
+    RelinkTable(TableId),
     /// Таблица цвета для этих клипов.
     Lut(EffectDestination),
     /// Шрифт для этих титров.
@@ -137,6 +139,7 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
         FilePurpose::ImportMedia | FilePurpose::RelinkMedia(_) => picker.pick_media_files(),
         FilePurpose::ImportDrawing => picker.pick_drawings(DrawingChoice::Many),
         FilePurpose::RelinkDrawing(_) => picker.pick_drawings(DrawingChoice::One),
+        FilePurpose::RelinkTable(_) => picker.pick_table_file().into_iter().collect(),
         FilePurpose::Lut(_) => picker.pick_lut_file().into_iter().collect(),
         FilePurpose::Font(_) => picker.pick_font_file().into_iter().collect(),
         FilePurpose::ExportVideo { suggested } => {

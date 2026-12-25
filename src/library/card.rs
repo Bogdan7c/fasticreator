@@ -23,7 +23,7 @@
 use core::cmp::Ordering;
 
 // Импортируем устойчивый идентификатор источника.
-use crate::model::ids::{CompoundId, MediaId};
+use crate::model::ids::{CompoundId, MediaId, TableId};
 // Импортируем вид материала, адрес содержимого и документ: факты карточки берутся у источника.
 use crate::model::media::{MediaKind, PictureKey};
 use crate::model::project::{ClipContent, Material, Project, SequenceId};
@@ -33,7 +33,7 @@ use crate::model::time::Time;
 // Импортируем очередь импорта и её строку.
 use super::import::{ImportId, ImportJob, ImportQueue, ImportStatus};
 // Импортируем запрос показа: поиск, фильтр и порядок.
-use super::query::LibraryQuery;
+use super::query::{CardFilter, LibraryQuery};
 // Импортируем вкладку библиотеки: она решает, какие карточки допустимы.
 use super::tab::LibraryTab;
 
@@ -49,6 +49,7 @@ pub enum CardKey {
     // Карточка незавершённого импорта.
     Import(ImportId),
     Compound(CompoundId),
+    Table(TableId),
 }
 
 impl CardKey {
@@ -57,9 +58,17 @@ impl CardKey {
         match self {
             Self::Source(media) => Some(Material::Media(media)),
             Self::Compound(compound) => Some(Material::Compound(compound)),
-            Self::Import(_) => None,
+            // Таблицу на дорожку не кладут: из неё делают диаграммы и ролики.
+            Self::Import(_) | Self::Table(_) => None,
         }
     }
+}
+
+/// Что на карточке.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardKind {
+    Media(MediaKind),
+    Table { rows: usize, columns: usize },
 }
 
 // Состояние карточки: что происходит с файлом прямо сейчас.
@@ -104,7 +113,7 @@ pub struct CardEntry<'a> {
     // Подпись карточки: имя источника или имя файла.
     pub name: &'a str,
     // Вид материала.
-    pub kind: MediaKind,
+    pub kind: CardKind,
     // Длительность материала: у неразобранного файла её ещё нет.
     pub duration: Option<Time>,
     // Состояние карточки.
@@ -117,14 +126,21 @@ impl CardEntry<'_> {
     pub const fn media(self) -> Option<MediaId> {
         match self.key {
             CardKey::Source(media) => Some(media),
-            CardKey::Import(_) | CardKey::Compound(_) => None,
+            CardKey::Import(_) | CardKey::Compound(_) | CardKey::Table(_) => None,
         }
     }
 
     pub const fn compound(self) -> Option<CompoundId> {
         match self.key {
             CardKey::Compound(compound) => Some(compound),
-            CardKey::Source(_) | CardKey::Import(_) => None,
+            CardKey::Source(_) | CardKey::Import(_) | CardKey::Table(_) => None,
+        }
+    }
+
+    pub const fn table(self) -> Option<TableId> {
+        match self.key {
+            CardKey::Table(table) => Some(table),
+            _ => None,
         }
     }
     // Отдаём адрес содержимого карточки, если карточка уже относится к источнику документа.
@@ -138,7 +154,7 @@ impl CardEntry<'_> {
         // Незавершённая карточка адресуется строкой очереди.
         match self.key {
             // Источник документа не является строкой импорта.
-            CardKey::Source(_) | CardKey::Compound(_) => None,
+            CardKey::Source(_) | CardKey::Compound(_) | CardKey::Table(_) => None,
             // Строка очереди импорта.
             CardKey::Import(id) => Some(id),
         }
@@ -194,6 +210,12 @@ pub fn collect_cards(
             .filter(|compound| query.matches_name(compound.name()))
             .map(|compound| CardKey::Compound(compound.id())),
     );
+    // Таблицы — не звук и не картинка: их видно, пока вид материала не выбран.
+    if tab.mixes_kinds() && query.filter == CardFilter::All {
+        let tables = document.tables().iter();
+        let found = tables.filter(|table| query.matches_name(table.name()));
+        out.extend(found.map(|table| CardKey::Table(table.id())));
+    }
     // Адреса незавершённых импортов: они ещё не источники документа.
     out.extend(
         imports
@@ -260,7 +282,7 @@ pub fn resolve_card<'a>(
                 // Подпись — имя источника.
                 name: source.name(),
                 // Вид материала берётся у источника.
-                kind: source.kind(),
+                kind: CardKind::Media(source.kind()),
                 // Длительность подтверждена разбором и лежит в документе.
                 duration: Some(source.duration()),
                 // Состояние: файл на месте или недоступен.
@@ -277,8 +299,23 @@ pub fn resolve_card<'a>(
                 key,
                 picture: cover(document, id),
                 name: compound.name(),
-                kind: compound.streams().primary(),
+                kind: CardKind::Media(compound.streams().primary()),
                 duration: Some(compound.length()),
+                state: CardState::Ready,
+            })
+        }
+        CardKey::Table(id) => {
+            let table = document.tables().get(id)?;
+            let sheet = table.sheet();
+            Some(CardEntry {
+                key,
+                picture: None,
+                name: table.name(),
+                kind: CardKind::Table {
+                    rows: sheet.rows().len(),
+                    columns: sheet.columns().len(),
+                },
+                duration: None,
                 state: CardState::Ready,
             })
         }
@@ -296,7 +333,7 @@ pub fn resolve_card<'a>(
                 name: job.name(),
                 // Вид для отрисовки берётся из имени файла лишь как подсказка для значка:
                 // подтверждённый вид назовёт разбор, а до него карточка не утверждает кодек.
-                kind: import_kind_hint(job),
+                kind: CardKind::Media(import_kind_hint(job)),
                 // Длительность появится после разбора: выдумывать её нельзя.
                 duration: None,
                 // Состояние строки.

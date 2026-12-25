@@ -25,5 +25,6 @@ mod shapes;
 mod source_color;
 mod speech;
 mod speed;
+mod tables;
 mod tracking;
 mod transitions;

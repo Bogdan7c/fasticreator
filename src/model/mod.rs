@@ -62,6 +62,7 @@ pub mod source_color;
 pub mod speech_fixes;
 pub mod speed_curve;
 pub mod steadiness;
+pub mod table;
 pub mod tracking;
 pub mod volume_scale;
 // Подмодуль маркеров линейки: отмеченные точки времени внутри проекта.

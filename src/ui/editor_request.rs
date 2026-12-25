@@ -122,6 +122,8 @@ pub enum KeyboardOwner {
     Editor,
     /// Курсор стоит в поле ввода: остаются только команды файла.
     TextField,
+    /// Щёлкали по таблице: вставка и удаление относятся к ней, а не к клипам.
+    Table,
     /// Поверх монтажа открыто окно: остаётся только выход.
     Dialog,
 }
@@ -141,6 +143,10 @@ impl EditorActionRequest {
                     | Self::ExportVideo
                     | Self::Quit
             ),
+            KeyboardOwner::Table => {
+                self.works_under(KeyboardOwner::TextField)
+                    || matches!(self, Self::Undo | Self::Redo | Self::TogglePlayback)
+            }
             KeyboardOwner::Dialog => matches!(self, Self::Quit),
         }
     }

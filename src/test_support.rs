@@ -228,6 +228,7 @@ pub(crate) fn project_with_asset_path(
     // Собираем описание: один видеоисточник, одна дорожка, один клип.
     let parts = ProjectRestore {
         formats: Default::default(),
+        tables: Vec::new(),
         // Настройки проекта по умолчанию.
         settings: ProjectSettings::default(),
         // Источник с путём к файлу материала.

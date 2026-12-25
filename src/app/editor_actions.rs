@@ -5,6 +5,8 @@
 
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::library::CardKey;
+use crate::model::ids::TableId;
 use crate::model::project::GapPolicy;
 use crate::model::project::Material;
 use crate::model::time::TimeSpan;
@@ -36,6 +38,8 @@ impl EditorApp {
             KeyboardOwner::Dialog
         } else if context.egui_wants_keyboard_input() {
             KeyboardOwner::TextField
+        } else if self.state.input_zone() == EditorInputZone::Table {
+            KeyboardOwner::Table
         } else {
             KeyboardOwner::Editor
         }
@@ -64,7 +68,7 @@ impl EditorApp {
         }
         let owner = self.keyboard_owner(context);
         match owner {
-            KeyboardOwner::Editor => {}
+            KeyboardOwner::Editor | KeyboardOwner::Table => {}
             KeyboardOwner::TextField => {
                 let actions = collect_shortcuts(context, owner);
                 self.finish_typing_before(actions, context);
@@ -160,6 +164,11 @@ impl EditorApp {
                 if self.selected_speech().is_some() =>
             {
                 self.cut_speech();
+            }
+            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
+                if let Some(table) = self.selected_table_to_delete() =>
+            {
+                self.apply_library_actions(vec![LibraryAction::DeleteTable(table)]);
             }
             // Щелчок был по карточке библиотеки: стереть вместо неё клип монтажа нельзя.
             EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
@@ -295,6 +304,14 @@ impl EditorApp {
         (self.state.input_zone() == EditorInputZone::Library)
             .then(|| self.state.library.selected_material())
             .flatten()
+    }
+
+    fn selected_table_to_delete(&self) -> Option<TableId> {
+        let is_here = self.state.input_zone() == EditorInputZone::Library;
+        match self.state.library.selected_card() {
+            Some(CardKey::Table(table)) if is_here => Some(table),
+            _ => None,
+        }
     }
 
     // Центральная доступность одинакова для кнопки, shortcut и context menu.

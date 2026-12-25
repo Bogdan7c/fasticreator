@@ -97,6 +97,10 @@ impl LibraryState {
         self.selected?.material()
     }
 
+    pub const fn selected_card(&self) -> Option<CardKey> {
+        self.selected
+    }
+
     // Проверить, выбрана ли карточка с таким адресом.
     pub fn is_card_selected(&self, key: CardKey) -> bool {
         // Сравниваем адреса: смена фильтра не переназначает выделение.

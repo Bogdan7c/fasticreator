@@ -14,6 +14,7 @@ pub(crate) mod name_field;
 // Нижний таймлайн: тулбар, линейка, дорожки.
 /// Цветовые приборы.
 pub mod scopes;
+pub mod tables;
 pub mod timeline;
 // Тонкая служебная полоса статуса в самом низу окна.
 pub mod status_bar;

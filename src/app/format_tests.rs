@@ -11,24 +11,10 @@ use crate::{
     },
     test_support::TempDir,
 };
-use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use egui_kittest::kittest::Queryable as _;
 
 fn shows(window: &Window, label: &str) -> bool {
     window.harness.query_all_by_label(label).next().is_some()
-}
-
-/// Кнопка ряда: такая же подпись стоит и у пропорций кадра под плеером.
-fn choose(window: &mut Window, label: &str) {
-    {
-        let nodes = window.harness.get_all_by_label(label);
-        // Подпись строки стоит раньше самого переключателя.
-        let is_words = |node: &egui_kittest::Node<'_>| {
-            node.accesskit_node().role() == egui::accesskit::Role::Label
-        };
-        let mut controls = nodes.filter(|node| !is_words(node));
-        controls.next().unwrap().click();
-    }
-    window.settle();
 }
 
 fn window_with_title() -> (Window, ClipId) {
@@ -61,12 +47,12 @@ fn a_new_format_is_shown_and_keeps_its_own_place() {
     window.app().state.select_clip(title);
     window.settle();
     assert!(shows(&window, "Show in 9:16") && !shows(&window, "Different in “9:16”"));
-    choose(&mut window, "Show in 9:16");
+    window.click_control("Show in 9:16");
     assert!(shows(&window, "Different in “9:16”"));
-    choose(&mut window, "16:9");
+    window.click_control("16:9");
     assert!(window.app().document().clip(title).unwrap().enabled());
     assert!(!shows(&window, "Show in 9:16"));
-    choose(&mut window, "9:16");
+    window.click_control("9:16");
     window.click("Reset");
     assert!(!shows(&window, "Different in “9:16”"));
     assert!(window.app().document().clip(title).unwrap().enabled());
@@ -110,7 +96,7 @@ fn a_safe_zone_is_chosen_in_the_player() {
     assert_eq!(zone, "Reels");
     assert!(place(&mut window) < before - 300.0);
     // В основном кадре зона своя.
-    choose(&mut window, "16:9");
+    window.click_control("16:9");
     assert!(window.app().document().shown_zone().is_none());
 }
 
@@ -199,7 +185,7 @@ fn a_narrow_header_hides_nothing_under_its_buttons() {
     }
     // Самое узкое окно: формат выбирают и заводят в меню.
     window.click("Preview options");
-    choose(&mut window, "16:9");
+    window.click_control("16:9");
     assert!(window.app().document().worn_format().is_none());
     window.click("Preview options");
     window.click("1:1  ·  1080×1080");

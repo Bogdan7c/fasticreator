@@ -16,7 +16,10 @@ use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 use crate::state::timeline::TimelineTool;
 use egui::{Key, Modifiers, Pos2, Vec2};
-use egui_kittest::{Harness, kittest::Queryable as _};
+use egui_kittest::{
+    Harness, Node,
+    kittest::{NodeT as _, Queryable as _},
+};
 
 pub(super) fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -84,6 +87,18 @@ impl Window {
     }
 
     /// Открывает вкладку инспектора: такие же подписи бывают и в библиотеке, но она слева.
+    /// Нажимает первую кнопку с такой подписью. Подпись строки рядом с ней не в счёт.
+    pub(super) fn click_control(&mut self, label: &str) {
+        {
+            let nodes = self.harness.get_all_by_label(label);
+            let is_words =
+                |node: &Node<'_>| node.accesskit_node().role() == egui::accesskit::Role::Label;
+            let mut controls = nodes.filter(|node| !is_words(node));
+            controls.next().unwrap().click();
+        }
+        self.settle();
+    }
+
     pub(super) fn open_inspector_tab(&mut self, label: &str) {
         let role = egui::accesskit::Role::Button;
         let tabs = self.harness.get_all_by_role_and_label(role, label);

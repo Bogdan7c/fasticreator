@@ -1,8 +1,5 @@
-use super::{
-    convert::ReadDrawing,
-    fonts_with, is_drawing,
-    watch::{DrawingNews, DrawingWatch, Wanted},
-};
+use super::{DrawingWatch, convert::ReadDrawing, fonts_with, is_drawing, start_watch};
+use crate::file_watch::{FileNews, Wanted};
 use crate::model::{
     drawing::Drawing,
     settings::FrameSize,
@@ -157,7 +154,7 @@ fn drawings_are_known_by_their_names() {
     }
 }
 
-fn wait(watch: &DrawingWatch) -> DrawingNews {
+fn wait(watch: &DrawingWatch) -> FileNews<ReadDrawing> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(news) = watch.news() {
@@ -181,17 +178,17 @@ fn a_changed_file_is_read_again() {
     };
     write(5);
     let mut watch =
-        DrawingWatch::start(Duration::from_millis(5), fonts_with(None), Arc::new(|| {})).unwrap();
+        start_watch(Duration::from_millis(5), fonts_with(None), Arc::new(|| {})).unwrap();
     watch.watch(vec![path.clone()]);
-    let first = wait(&watch).drawing.unwrap().print();
+    let first = wait(&watch).content.unwrap().print();
     std::thread::sleep(Duration::from_millis(40));
     assert!(watch.news().is_none(), "ничего не менялось");
     write(5000);
     let second = wait(&watch);
     assert_eq!((second.wanted, &second.path), (Wanted::Watched, &path));
-    assert_ne!(second.drawing.unwrap().print(), first);
+    assert_ne!(second.content.unwrap().print(), first);
     std::fs::remove_file(&path).unwrap();
-    assert!(wait(&watch).drawing.is_err());
+    assert!(wait(&watch).content.is_err());
     write(5);
-    assert_eq!(wait(&watch).drawing.unwrap().print(), first);
+    assert_eq!(wait(&watch).content.unwrap().print(), first);
 }

@@ -59,6 +59,7 @@ document_id!(
 );
 document_id!(CompoundId, "составной клип: монтаж внутри монтажа");
 document_id!(ObjectId, "предмет, отслеженный в файле");
+document_id!(TableId, "таблица проекта");
 
 // Вид объекта документа: нужен там, где идентификатор пришёл извне документа.
 // Файл проекта называет вид явно, потому что один счётчик выдаёт номера всем видам сразу.
@@ -84,6 +85,7 @@ pub enum IdKind {
     Motion,
     Compound,
     TrackedObject,
+    Table,
 }
 
 // Первое выданное значение: ноль оставляем свободным, чтобы он не был настоящим идентификатором.
@@ -178,6 +180,10 @@ impl IdAllocator {
 
     pub fn compound(&mut self) -> CompoundId {
         CompoundId::from_value(self.take())
+    }
+
+    pub fn table(&mut self) -> TableId {
+        TableId::from_value(self.take())
     }
 
     pub fn object(&mut self) -> ObjectId {

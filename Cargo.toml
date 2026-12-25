@@ -61,6 +61,7 @@ property = { path = "crates/property" }
 # Сборка сцены сценарием: JavaScript без сети, диска и часов.
 scripting = { path = "crates/scripting" }
 # Читает SVG: из файла получаются детали с красками и именами.
+sheets = { path = "crates/sheets" }
 svg-picture = { path = "crates/svg-picture" }
 
 [dev-dependencies]
@@ -72,7 +73,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/projection", "crates/property", "crates/scripting", "crates/svg-picture"]
+members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/projection", "crates/property", "crates/scripting", "crates/sheets", "crates/svg-picture"]
 resolver = "2"
 
 [workspace.package]

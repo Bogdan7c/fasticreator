@@ -41,6 +41,7 @@ mod detail;
 mod drawings;
 mod speed;
 mod steadiness;
+mod tables;
 pub(crate) mod text;
 mod tracking;
 mod write;

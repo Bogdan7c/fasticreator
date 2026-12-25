@@ -609,6 +609,11 @@ fn library_body(
                         {
                             actions.push(LibraryAction::OpenCompound { compound });
                         }
+                        if card.double_clicked()
+                            && let Some(table) = entry.table()
+                        {
+                            actions.push(LibraryAction::OpenTable(table));
+                        }
                         if card.clicked() || card.secondary_clicked() {
                             // Выделение живёт в состоянии библиотеки, а не в документе.
                             state.library.select_card(*key);

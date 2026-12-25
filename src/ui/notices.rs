@@ -5,10 +5,12 @@
 mod drawings;
 mod effects;
 mod speech;
+mod tables;
 
 pub(crate) use drawings::*;
 pub(crate) use effects::*;
 pub(crate) use speech::*;
+pub(crate) use tables::*;
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
 use crate::app::lut_file::LutFileError;
@@ -158,6 +160,11 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::EffectUnsupportedForClip => "This clip cannot use the selected visual effect.",
         ClipOpError::MaskNotFound => "That mask no longer exists.",
         ClipOpError::ObjectNotFound => "That tracked object no longer exists.",
+        ClipOpError::TableNotFound => "That table no longer exists.",
+        ClipOpError::TableFollowsFile => {
+            "This table follows its file. Turn off Follow the file to edit it here."
+        }
+        ClipOpError::TableFull => "The table is full.",
         ClipOpError::FollowRejected => "This cannot follow that object.",
         ClipOpError::MotionNotFound => "That animation no longer exists.",
         ClipOpError::LeadRejected => {
@@ -841,6 +848,7 @@ fn load_error_text(
         }
         // Значение из файла недопустимо: называем причину модели.
         LoadError::Value(error) => model_value_text(*error).to_string(),
+        LoadError::BrokenTable => "the file contains a broken table".to_string(),
         LoadError::BrokenSpeechFix => "the file contains a broken speech correction".to_string(),
         LoadError::UnknownColorProfile { key } => {
             format!("the file uses an unknown color profile “{key}”")

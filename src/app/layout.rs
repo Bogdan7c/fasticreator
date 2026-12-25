@@ -123,6 +123,10 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             // Разделитель резервирует лишнюю полоску в отступе: зазор у нас уже задан токенами.
             .show_separator_line(false)
             .show(ui, |ui| {
+                if app.show_open_table(ui) {
+                    ui.take_available_space();
+                    return Vec::new();
+                }
                 // Доступность кнопок истории считает владелец документа, а не панель.
                 let history = app.history_buttons();
                 // Панель обязана знать, живёт ли ещё её транзакция жеста.

@@ -36,8 +36,8 @@ use crate::model::text::TextPresentation;
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: причина отказа обязана называть вид объекта.
 use crate::model::ids::{
-    ClipId, CompoundId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, ObjectId, TrackId,
-    TransitionId,
+    ClipId, CompoundId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, ObjectId, TableId,
+    TrackId, TransitionId,
 };
 // Импортируем маркер линейки: он принадлежит документу, а не дорожке.
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
@@ -47,6 +47,7 @@ use crate::model::media::{MediaKind, MediaLibrary, MediaSource, MediaStreams};
 use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 // Импортируем точное время и полуоткрытые интервалы документа.
+use crate::model::table::TableSpec;
 use crate::model::time::{Time, TimeRange};
 use crate::model::tracking::{Follow, ObjectSpec};
 
@@ -183,6 +184,7 @@ pub struct ProjectRestore {
     pub speech_fixes: Vec<(MediaId, SpeechFix)>,
     /// Отслеженные предметы.
     pub objects: Vec<(ObjectId, ObjectSpec)>,
+    pub tables: Vec<(TableId, TableSpec)>,
 }
 
 /// Один монтаж из файла: главный или содержимое составного клипа.
@@ -326,6 +328,10 @@ impl Project {
             project
                 .restore_tracked_object(id, object)
                 .map_err(RestoreError::ClipRejected)?;
+        }
+        for (id, table) in parts.tables {
+            claim_id(IdKind::Table, id.value(), &mut claims.ids)?;
+            project.restore_table(id, table);
         }
         // Сначала заводим все составные клипы: они могут лежать друг в друге в любом порядке.
         let mut montages = vec![(SequenceId::Root, parts.montage)];
@@ -883,6 +889,7 @@ mod tests {
             compounds: Vec::new(),
             speech_fixes: Vec::new(),
             objects: Vec::new(),
+            tables: Vec::new(),
         }
     }
 

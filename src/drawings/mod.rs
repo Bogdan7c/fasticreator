@@ -4,14 +4,29 @@
 //! | --- | --- |
 //! | `convert` | Детали файла становятся фигурами с ручками |
 //! | `gradient` | Градиент файла ложится на ручки фигуры |
-//! | `watch` | Поток, который читает файлы и замечает, что они изменились |
+//!
+//! Файлы читает и ждёт их перемен общий поток [`crate::file_watch`].
 mod convert;
 mod gradient;
-mod watch;
 
+use crate::file_watch::FileWatch;
 pub(crate) use convert::ReadDrawing;
+use media_engine::playback::Wake;
+use std::time::Duration;
 pub(crate) use svg_picture::{Skipped, SpareFonts};
-pub(crate) use watch::{DrawingNews, DrawingWatch, Wanted};
+
+pub(crate) type DrawingWatch = FileWatch<ReadDrawing>;
+
+/// Поток, который читает рисунки. `fonts` — чем набирать надписи.
+pub(crate) fn start_watch(
+    every: Duration,
+    fonts: SpareFonts,
+    wake: Wake,
+) -> std::io::Result<DrawingWatch> {
+    FileWatch::start("drawings", every, wake, move |path, content| {
+        ReadDrawing::read(path, content, &fonts).map_err(|error| error.to_string())
+    })
+}
 
 /// Чем набирать надписи: шрифтом самого редактора и тем, что человек добавил в `folder`.
 pub(crate) fn fonts_with(folder: Option<std::path::PathBuf>) -> SpareFonts {

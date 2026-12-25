@@ -1,6 +1,7 @@
 //! Файлы, которые выбирает человек: материал, замена потерянного источника, таблица цвета
 //! и место для готового видео. Диалог отвечает не сразу, поэтому просьба и ответ разделены.
 use super::file_dialogs::FilePurpose;
+use super::table_desk::is_table;
 use super::{EditorApp, split_media_paths};
 use crate::drawings::is_drawing;
 use crate::ui::{confirm, notices};
@@ -27,6 +28,7 @@ impl EditorApp {
             FilePurpose::ImportMedia => self.import_files(&answer.files),
             FilePurpose::ImportDrawing => self.import_drawings(answer.files),
             FilePurpose::RelinkDrawing(compound) => self.relink_drawing(compound, first),
+            FilePurpose::RelinkTable(table) => self.relink_table(table, first),
             FilePurpose::RelinkMedia(media) => self.request_relink(media, first),
             FilePurpose::Lut(destination) => self.add_lut(destination, first.clone()),
             FilePurpose::Font(target) => self.import_font(target, first),
@@ -46,6 +48,8 @@ impl EditorApp {
         let (drawings, files): (Vec<_>, Vec<_>) =
             files.iter().cloned().partition(|file| is_drawing(file));
         self.import_drawings(drawings);
+        let (tables, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| is_table(file));
+        self.import_tables(tables);
         let paths = files
             .iter()
             .map(|path| path.to_string_lossy().into_owned())

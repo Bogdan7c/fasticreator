@@ -5,6 +5,7 @@
 //! сам системный диалог headless-тестами не проверяется и помечен как ручная проверка.
 
 // Импортируем путь файла проекта.
+use super::table_desk;
 use crate::drawings;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,6 +35,10 @@ pub trait FilePicker: Send + Sync {
     /// Рисунки SVG. Подставному выбору они обычно не нужны.
     fn pick_drawings(&self, _: DrawingChoice) -> Vec<PathBuf> {
         Vec::new()
+    }
+    /// Файл таблицы. Подставному выбору он обычно не нужен.
+    fn pick_table_file(&self) -> Option<PathBuf> {
+        None
     }
     /// Папка, внутрь которой что-то положат. Подставному выбору она обычно не нужна.
     fn pick_folder(&self) -> Option<PathBuf> {
@@ -118,7 +123,12 @@ impl FilePicker for SystemFilePicker {
             // Фильтр подсказывает привычные расширения; окончательный ответ даёт разбор.
             .add_filter(
                 MEDIA_FILTER_NAME,
-                &[&MEDIA_EXTENSIONS[..], &drawings::EXTENSIONS].concat(),
+                &[
+                    &MEDIA_EXTENSIONS[..],
+                    &drawings::EXTENSIONS,
+                    &table_desk::EXTENSIONS,
+                ]
+                .concat(),
             )
             .add_filter("All files", &["*"])
             .pick_files()
@@ -133,6 +143,12 @@ impl FilePicker for SystemFilePicker {
             DrawingChoice::One => dialog.pick_file().into_iter().collect(),
             DrawingChoice::Many => dialog.pick_files().unwrap_or_default(),
         }
+    }
+
+    fn pick_table_file(&self) -> Option<PathBuf> {
+        self.dialog()
+            .add_filter("Tables", &table_desk::EXTENSIONS)
+            .pick_file()
     }
 
     fn pick_lut_file(&self) -> Option<PathBuf> {

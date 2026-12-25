@@ -33,6 +33,7 @@ pub mod frame_snap;
 pub mod noise;
 pub mod object_masks;
 pub mod smooth;
+mod tables;
 pub mod tracking;
 
 // Подмодуль тестов рабочего пространства: собирается только для cargo test.
@@ -206,6 +207,14 @@ impl Workspace {
             range: plan.range(panel),
             // Видимость из настроек.
             visible: self.settings.panel_visible(panel),
+        }
+    }
+
+    /// Показывает спрятанную панель: в ней появилось то, что человек открыл.
+    pub fn show_panel(&mut self, panel: PanelId, ctx: &Context) {
+        if !self.settings.panel_visible(panel) {
+            self.settings.set_panel_visible(panel, true);
+            self.mark_pending(ctx);
         }
     }
 
@@ -534,6 +543,7 @@ impl Workspace {
             frame_formats: std::mem::take(&mut self.settings.frame_formats),
             motion_seconds: self.settings.motion_seconds,
             drawings: self.settings.drawings,
+            tables: self.settings.tables,
             key_panel: self.settings.key_panel,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),

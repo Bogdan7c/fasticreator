@@ -1,0 +1,193 @@
+//! Таблица глазами человека: файл в библиотеку, ячейки на месте таймлайна, вставка из Excel, слежение за файлом.
+use super::editing_tests::Window;
+use crate::{
+    model::table::Table, test_support::TempDir, workspace::PanelId, workspace::WorkspaceAction,
+};
+use egui::{Event, Key, Modifiers, Vec2};
+use egui_kittest::kittest::Queryable as _;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const CITIES: &str = "City;People\nKyiv;2 950 000\nLviv;717 000\n";
+
+struct Studio {
+    window: Window,
+    folder: TempDir,
+}
+
+impl Studio {
+    fn new() -> Self {
+        let mut window = Window::new();
+        window.harness.set_size(Vec2::new(1700.0, 1000.0));
+        window.app().config.background.table_check_interval = Duration::from_millis(5);
+        window.app().start_tables(Arc::new(|| {})).unwrap();
+        window.settle();
+        Self {
+            window,
+            folder: TempDir::new("tables"),
+        }
+    }
+
+    fn file(&self) -> PathBuf {
+        self.folder.file("cities.csv")
+    }
+
+    fn write(&self, content: &str) {
+        std::fs::write(self.file(), content).unwrap();
+    }
+
+    fn wait(&mut self, what: &str, is_done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !is_done(self) {
+            assert!(Instant::now() < deadline, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(3));
+            self.window.settle();
+        }
+        self.window.settle();
+    }
+
+    fn import(&mut self) {
+        let file = self.file();
+        self.window.app().import_files(&[file]);
+        self.wait("таблица", |studio| studio.tables().count() == 1);
+    }
+
+    fn tables(&self) -> impl Iterator<Item = &Table> {
+        self.window.harness.state().document().tables().iter()
+    }
+
+    fn rows(&self) -> Vec<String> {
+        let table = self.tables().next().unwrap();
+        let rows = std::iter::once(table.sheet().columns())
+            .chain(table.sheet().rows().iter().map(Vec::as_slice));
+        rows.map(|row| row.join("|")).collect()
+    }
+
+    fn shows(&self, label: &str) -> bool {
+        self.window
+            .harness
+            .query_all_by_label(label)
+            .next()
+            .is_some()
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.window.harness.event(Event::Text(text.to_owned()));
+        self.window.settle();
+    }
+
+    fn stop_following(&mut self) {
+        self.window.click_control("Follow the file");
+    }
+}
+
+#[test]
+fn a_dropped_file_becomes_a_table_that_follows_it() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    // Панель таймлайна спрятана: таблица всё равно показывается.
+    let context = studio.window.harness.ctx.clone();
+    let layout = studio.window.app().config.layout.clone();
+    let hide = WorkspaceAction::TogglePanel(PanelId::Timeline);
+    studio.window.app().workspace.apply(hide, &context, &layout);
+    studio.window.settle();
+    studio.import();
+    assert_eq!(
+        studio.rows(),
+        ["City|People", "Kyiv|2 950 000", "Lviv|717 000"]
+    );
+    assert!(studio.shows("Back to timeline") && studio.shows("Cell 1:1"));
+    assert!(!studio.shows("+ Row"), "ячейками владеет файл");
+
+    studio.write("City;People\nKyiv;3 000 000\n");
+    studio.wait("новое число", |studio| studio.rows().len() == 2);
+    assert_eq!(studio.rows()[1], "Kyiv|3 000 000");
+
+    std::fs::remove_file(studio.file()).unwrap();
+    studio.wait("беда с файлом", |studio| studio.shows("Locate…"));
+    assert_eq!(studio.rows()[1], "Kyiv|3 000 000", "ячейки живут без файла");
+
+    studio.window.click("Back to timeline");
+    assert!(!studio.shows("Cell 1:1"));
+}
+
+#[test]
+fn cells_are_written_and_walked_with_keys() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    studio.stop_following();
+    studio.window.click("Cell 1:1");
+    studio.type_text("Kiev");
+    studio.window.press(Modifiers::NONE, Key::Tab);
+    studio.type_text("1");
+    studio.window.press(Modifiers::NONE, Key::Enter);
+    studio.type_text("2");
+    studio.window.press(Modifiers::NONE, Key::Escape);
+    assert_eq!(studio.rows(), ["City|People", "Kiev|1", "Lviv|717 000"]);
+
+    // Отмена из ячейки, в которой не печатали, возвращает прежнюю правку таблицы.
+    studio.window.click("Cell 2:1");
+    studio
+        .window
+        .press(Modifiers::CTRL | Modifiers::COMMAND, Key::Z);
+    assert_eq!(studio.rows()[1], "Kiev|2 950 000");
+
+    studio.window.click("+ Row");
+    studio.window.click("+ Column");
+    assert_eq!(
+        studio.rows(),
+        [
+            "City|People|Column 3",
+            "Kiev|2 950 000|",
+            "Lviv|717 000|",
+            "||"
+        ]
+    );
+}
+
+#[test]
+fn cells_from_a_spreadsheet_are_pasted() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    studio.stop_following();
+    studio.window.click("Cell 2:2");
+    studio
+        .window
+        .harness
+        .event(Event::Paste("5\tx\n6\ty\n".to_owned()));
+    studio.window.settle();
+    assert_eq!(
+        studio.rows(),
+        [
+            "City|People|Column 3",
+            "Kyiv|2 950 000|",
+            "Lviv|5|x",
+            "|6|y"
+        ]
+    );
+    // Курсора нет: вставляют таблицу целиком. Клипы на таймлайне не трогаются.
+    let clips = studio.window.app().document().tracks().to_vec();
+    studio
+        .window
+        .harness
+        .event(Event::Paste("Name\tScore\nAnna\t7".to_owned()));
+    studio.window.settle();
+    assert_eq!(studio.rows(), ["Name|Score", "Anna|7"]);
+    assert_eq!(studio.window.app().document().tracks(), clips);
+}
+
+#[test]
+fn a_removed_table_closes_its_panel() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    studio.window.press(Modifiers::CTRL, Key::Z);
+    studio.window.settle();
+    assert_eq!(studio.tables().count(), 0);
+    assert!(!studio.shows("Back to timeline"));
+}

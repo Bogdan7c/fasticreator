@@ -51,6 +51,8 @@ pub enum EditorInputZone {
     #[default]
     Timeline,
     Library,
+    /// Таблица на месте таймлайна.
+    Table,
 }
 
 // Корневое состояние интерфейса.
@@ -67,6 +69,8 @@ pub struct UiState {
     pub canvas: CanvasState,
     /// Путь вглубь составных клипов.
     pub sequences: SequenceTrail,
+    /// Таблица, открытая вместо таймлайна.
+    pub tables: super::table_view::TableView,
     /// Открытая маска или контур, который рисуют.
     pub mask_tool: MaskTool,
     /// Булавки, которые ставят и тянут на кадре.

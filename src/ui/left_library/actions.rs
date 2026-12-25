@@ -11,7 +11,7 @@
 use crate::captions::CaptionLength;
 use crate::effect_library::LutKey;
 use crate::library::CreativeEntry;
-use crate::model::ids::{CompoundId, MediaId};
+use crate::model::ids::{CompoundId, MediaId, TableId};
 use crate::model::project::{Material, SourceEdit};
 use crate::model::shape::ShapeKind;
 use crate::model::speech_fixes::SpeechFix;
@@ -119,6 +119,10 @@ pub enum LibraryAction {
     DeleteCompound {
         compound: CompoundId,
     },
+    OpenTable(TableId),
+    /// Взять таблицу из другого файла.
+    RelinkTable(TableId),
+    DeleteTable(TableId),
     /// Войти в составной клип, не ставя его в монтаж.
     OpenCompound {
         compound: CompoundId,

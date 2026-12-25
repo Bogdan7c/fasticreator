@@ -29,7 +29,7 @@ use crate::ui::source_path::SourcePath;
 // Импортируем peaks формы волны.
 use crate::media::payload::Waveform;
 // Импортируем карточку и её состояние.
-use crate::library::{CardEntry, CardState, DraggedMaterial};
+use crate::library::{CardEntry, CardKind, CardState, DraggedMaterial};
 // Импортируем надписи состояний.
 use crate::ui::notices;
 // Импортируем кнопки и признаки контролов.
@@ -254,6 +254,10 @@ pub(super) fn detail_line(entry: &CardEntry<'_>) -> String {
         // Источник недоступен: файла на месте нет.
         CardState::Offline => notices::CARD_STATE_OFFLINE.to_string(),
         // Готовый источник: длительность известна, вид подтверждён разбором.
+        CardState::Ready if let CardKind::Table { rows, .. } = entry.kind => match rows {
+            1 => "Table, 1 row".to_owned(),
+            rows => format!("Table, {rows} rows"),
+        },
         CardState::Ready => match entry.duration {
             // Длительность пришла от разбора и записана в документ.
             Some(duration) => crate::state::format_timecode_short(duration),
@@ -289,6 +293,30 @@ fn thumbnail(
     }
     // Отдаём отклик карточки.
     response
+}
+
+/// Таблица в миниатюре: решётка с выделенной строкой имён.
+fn draw_table(
+    painter: &egui::Painter,
+    rect: Rect,
+    (rows, columns): (usize, usize),
+    config: &AppConfig,
+) {
+    const MOST_ROWS: usize = 4;
+    const MOST_COLUMNS: usize = 4;
+    let area = rect.shrink2(rect.size() * Vec2::new(0.18, 0.2));
+    let rows = rows.clamp(1, MOST_ROWS) + 1;
+    let columns = columns.clamp(1, MOST_COLUMNS);
+    let step = Vec2::new(area.width() / columns as f32, area.height() / rows as f32);
+    let names = area.with_max_y(area.top() + step.y);
+    painter.rect_filled(names, 0.0, config.theme.accent);
+    let line = Stroke::new(1.0, config.theme.text_disabled);
+    for row in 0..=rows {
+        painter.hline(area.x_range(), area.top() + step.y * row as f32, line);
+    }
+    for column in 0..=columns {
+        painter.vline(area.left() + step.x * column as f32, area.y_range(), line);
+    }
 }
 
 // Рисуем тело карточки: заготовка кадра, состояние, рамка и действия.
@@ -646,12 +674,19 @@ fn draw_media_visual(
     // Тема называет цвета линии и подписи.
     config: &AppConfig,
 ) {
+    if let CardKind::Table { rows, columns } = row.entry.kind {
+        draw_table(painter, rect, (rows, columns), config);
+        return;
+    }
     // Очередь импорта ещё не создала document source: только CardState описывает её визуально.
     if !row.has_media_source {
         return;
     }
+    let CardKind::Media(kind) = row.entry.kind else {
+        return;
+    };
     // Первичный вид source определяет ожидаемый visual result.
-    match row.entry.kind {
+    match kind {
         // Видеокарточка показывает provider texture, а не нарисованный силуэт.
         crate::model::media::MediaKind::Video => match row.thumbnail {
             // Texture готова: painter использует handle без копирования пикселей.
