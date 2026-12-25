@@ -50,21 +50,21 @@ impl Blending {
         }
     }
 
-    fn slots(self) -> Slots {
-        let mut slots = EMPTY_SLOTS;
-        slots[0] = match self {
-            Self::One(mode) => [blend_number(mode), 0.0, 0.0, 0.0],
+    /// Режим, режим, в который он переходит, и доля второго — в таком виде их ждут шейдеры.
+    pub(super) fn numbers(self) -> [f32; 3] {
+        match self {
+            Self::One(mode) => [blend_number(mode), 0.0, 0.0],
             Self::Between {
                 outgoing,
                 incoming,
                 progress,
-            } => [
-                blend_number(outgoing),
-                blend_number(incoming),
-                progress,
-                0.0,
-            ],
-        };
+            } => [blend_number(outgoing), blend_number(incoming), progress],
+        }
+    }
+
+    fn slots(self) -> Slots {
+        let mut slots = EMPTY_SLOTS;
+        slots[0][..3].copy_from_slice(&self.numbers());
         slots
     }
 }

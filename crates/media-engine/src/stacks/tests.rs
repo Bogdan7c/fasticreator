@@ -179,7 +179,18 @@ fn everything_that_changes_the_picture_changes_the_print() {
         };
         change(segment);
     };
-    let changes: [&dyn Fn(&mut VisualClip); 9] = [
+    let filmed = |share, most_samples| {
+        move |clip: &mut VisualClip| {
+            clip.shutter = Some(LayerShutter {
+                share,
+                most_samples,
+            });
+        }
+    };
+    let changes: [&dyn Fn(&mut VisualClip); 12] = [
+        &filmed(0.5, 64),
+        &filmed(1.0, 64),
+        &filmed(0.5, 32),
         &|clip| clip.blend = BlendMode::Multiply,
         &|clip| clip.content = VisualContent::Missing,
         &|clip| clip.content = VisualContent::Adjustment,
@@ -205,6 +216,38 @@ fn everything_that_changes_the_picture_changes_the_print() {
         segment_of(clip, &|segment| segment.pitch = Pitch::FollowSpeed);
     };
     assert_eq!(whole(&voice), plain);
+}
+
+/// Клип дрожит, но на самих кадрах стоит на месте: движение видно только в смазе.
+#[derive(Debug)]
+struct Trembling(f64);
+
+impl StyleSource for Trembling {
+    fn visual_at(&self, at: MediaTime) -> VisualStyle {
+        VisualStyle {
+            offset_x: (at.as_secs_f64() * 30.0 * std::f64::consts::PI).sin() * self.0,
+            ..VisualStyle::default()
+        }
+    }
+    fn gain_at(&self, _at: MediaTime) -> f32 {
+        1.0
+    }
+}
+
+#[test]
+fn motion_between_frames_is_part_of_a_blurred_picture() {
+    let print = |way: f64, shutter| {
+        let mut clip = picture(1, "FF0000", 1.0);
+        clip.style = Arc::new(Trembling(way));
+        clip.shutter = shutter;
+        prints(&montage(vec![clip], 1.0), 0)
+    };
+    let film = Some(LayerShutter {
+        share: 0.5,
+        most_samples: 64,
+    });
+    assert_ne!(print(40.0, film), print(80.0, film));
+    assert_eq!(print(40.0, film), print(40.0, film));
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! лежит клип и в каком поле хранится значение. Объекты адресуются устойчивыми идентификаторами,
 //! поэтому команда, собранная до изменения документа, не попадёт «в соседний» объект.
 
+use crate::model::motion_blur::ClipBlur;
 use crate::model::project::ClipEnds;
 use effect_catalog::Effect;
 use std::sync::Arc;
@@ -180,6 +181,11 @@ pub enum EditorCommand {
     SetClipEnds {
         clip: ClipId,
         ends: ClipEnds,
+    },
+    /// Смазаны ли клипы, когда движутся по кадру.
+    SetClipsBlur {
+        clips: Vec<ClipId>,
+        blur: ClipBlur,
     },
     /// Насколько ровным сделать голос клипа.
     SetClipVoiceCare {

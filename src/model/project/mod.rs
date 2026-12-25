@@ -13,6 +13,7 @@
 // Импортируем стиль клипа: внешний вид живёт отдельно от времени.
 use crate::model::clip_style::ClipStyle;
 use crate::model::ear::HeardSounds;
+use crate::model::motion_blur::ClipBlur;
 use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::speech_fixes::SpeechFixes;
@@ -89,6 +90,7 @@ mod path_edit;
 mod picture_spot;
 mod shared_effects;
 mod sights;
+mod smear;
 mod speech_edit;
 mod speech_fix;
 mod split;
@@ -556,6 +558,8 @@ pub struct Clip {
     motions: ClipMotions,
     /// Держатся ли ключи появления и ухода за края клипа.
     ends: ClipEnds,
+    /// Смазан ли клип, когда он движется по кадру.
+    blur: ClipBlur,
     voice_care: VoiceCare,
     // Внешний вид клипа, который крутит инспектор.
     style: ClipStyle,
@@ -606,6 +610,7 @@ impl Clip {
             motion: ClipMotion::Forward,
             enabled: true,
             ends: ClipEnds::default(),
+            blur: ClipBlur::default(),
             fades: ClipFades::default(),
             motions: ClipMotions::new(motions),
             voice_care: VoiceCare::default(),

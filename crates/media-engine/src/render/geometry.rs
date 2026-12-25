@@ -1,7 +1,7 @@
 //! Где и какого размера рисовать слой. Чистая арифметика без видеокарты.
 use super::passes::{EMPTY_SLOTS, Slots};
 use crate::timeline::{PixelSize, VisualStyle};
-use projection::Projection;
+use projection::{Projection, Quad};
 
 /// Больше этой стороны промежуточные картинки не делаем: таков предел многих видеокарт.
 const MAX_SIDE: f64 = 8192.0;
@@ -125,6 +125,9 @@ pub(super) fn own_sides(source: (f64, f64), project: PixelSize) -> (f64, f64) {
 pub(super) struct Placement {
     /// Размер картинки, в котором её стоит проявить и обработать.
     pub(super) picture_size: PixelSize,
+    /// Размер, в котором её видно на холсте. Мелкий исходник от увеличения чётче не станет, а край
+    /// маски — станет.
+    pub(super) screen_size: PixelSize,
     /// Сколько пикселей этой картинки приходится на пиксель проекта.
     pub(super) pixels_per_unit: f64,
     /// Строки перевода uv картинки в координаты холста -1..1, умноженные на глубину, и сама
@@ -161,25 +164,22 @@ impl Placement {
         }
         let fitted = fitted(source, project);
         let fit = fitted.0 / source.0;
-        let visible = [
-            crop_edge(style.crop.left, project.0, fitted.0),
-            crop_edge(style.crop.top, project.1, fitted.1),
-            crop_edge(1.0 - style.crop.right, project.0, fitted.0),
-            crop_edge(1.0 - style.crop.bottom, project.1, fitted.1),
-        ];
+        let visible = visible(style, project, fitted);
         let size = (fitted.0 * style.scale_x, fitted.1 * style.scale_y);
         if visible[2] <= visible[0] || visible[3] <= visible[1] || size.0 <= 0.0 || size.1 <= 0.0 {
             return None;
         }
         // Проявлять крупнее, чем есть точек, бессмысленно: деталей не прибавится.
         let on_screen = f64::from(output.width) / project.0;
-        let ratio = (largest_growth(style, project) * fit * on_screen)
-            .min(sharpness.max(1.0))
-            .min(MAX_SIDE / source.0.max(source.1));
-        let picture_size = PixelSize {
-            width: (source.0 * ratio).round().max(1.0) as u32,
-            height: (source.1 * ratio).round().max(1.0) as u32,
+        let on_screen = largest_growth(style, project) * fit * on_screen;
+        let sized = |ratio: f64| {
+            let ratio = ratio.min(MAX_SIDE / source.0.max(source.1));
+            PixelSize {
+                width: (source.0 * ratio).round().max(1.0) as u32,
+                height: (source.1 * ratio).round().max(1.0) as u32,
+            }
         };
+        let picture_size = sized(on_screen.min(sharpness.max(1.0)));
         // Точка uv → пиксели проекта от центра кадра → координаты холста (ось Y вверх).
         let to_canvas = Projection::from_rows([
             [2.0 / project.0, 0.0, 0.0],
@@ -189,6 +189,7 @@ impl Placement {
         let placed = from_uv(fitted).then(&clip_to_frame(style));
         Some(Self {
             picture_size,
+            screen_size: sized(on_screen),
             pixels_per_unit: f64::from(picture_size.width) / fitted.0,
             rows: shader_rows(&placed.then(&to_canvas)),
             visible: visible.map(|edge| edge as f32),
@@ -204,6 +205,69 @@ impl Placement {
         slots[4] = self.rows[2];
         slots
     }
+}
+
+/// Место картинки на холсте в один миг: из таких складывается смаз движения.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Stand {
+    /// Точка uv картинки → пиксели холста от левого верхнего угла.
+    to_canvas: Projection,
+    /// Видимая часть картинки: левый верхний и правый нижний углы в uv.
+    pub(super) visible: [f64; 4],
+}
+
+impl Stand {
+    pub(super) fn of(
+        source: (f64, f64),
+        style: &VisualStyle,
+        project: PixelSize,
+        output: PixelSize,
+    ) -> Self {
+        let fitted = fitted(source, sides(project));
+        Self {
+            to_canvas: from_uv(fitted).then(&onto_canvas(style, project, output)),
+            visible: visible(style, sides(project), fitted),
+        }
+    }
+
+    /// Углы видимой части. `None` — угол за горизонтом наклонённого слоя или видеть нечего.
+    pub(super) fn corners(self) -> Option<[[f64; 2]; 4]> {
+        let [left, top, right, bottom] = self.visible;
+        if left >= right || top >= bottom {
+            return None;
+        }
+        let corners = Quad([[left, top], [right, top], [right, bottom], [left, bottom]]);
+        self.to_canvas.apply_quad(&corners).map(|corners| corners.0)
+    }
+
+    /// Строки перевода пикселя холста в uv картинки. `None` — слой сложен в линию.
+    pub(super) fn to_picture(self) -> Option<[[f32; 4]; 3]> {
+        self.to_canvas.back().map(|back| shader_rows(&back))
+    }
+}
+
+/// Точка клипа в пикселях проекта от его середины → пиксели холста от левого верхнего угла.
+pub(super) fn onto_canvas(
+    style: &VisualStyle,
+    project: PixelSize,
+    output: PixelSize,
+) -> Projection {
+    let (project, output) = (sides(project), sides(output));
+    clip_to_frame(style).then(&Projection::from_rows([
+        [output.0 / project.0, 0.0, output.0 / 2.0],
+        [0.0, output.1 / project.1, output.1 / 2.0],
+        NEAR,
+    ]))
+}
+
+/// Видимая после кадрирования часть картинки в её uv.
+fn visible(style: &VisualStyle, project: (f64, f64), fitted: (f64, f64)) -> [f64; 4] {
+    [
+        crop_edge(style.crop.left, project.0, fitted.0),
+        crop_edge(style.crop.top, project.1, fitted.1),
+        crop_edge(1.0 - style.crop.right, project.0, fitted.0),
+        crop_edge(1.0 - style.crop.bottom, project.1, fitted.1),
+    ]
 }
 
 /// Граница кадрирования задана долей рамки проекта, а нужна в долях самой картинки.

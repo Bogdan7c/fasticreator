@@ -621,6 +621,10 @@ fn visual_clip(clip: &PlaybackClip, materials: &Materials<'_>) -> Option<VisualC
             .steady_order()
             .and_then(|order| materials.shelves.steadied.get(&order).cloned()),
         blend: masks::blend_mode(clip.style().blend),
+        shutter: clip.shutter().map(|shutter| LayerShutter {
+            share: shutter.angle.share(),
+            most_samples: u32::from(shutter.samples.count()),
+        }),
     })
 }
 

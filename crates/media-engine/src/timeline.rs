@@ -9,6 +9,7 @@ mod gain_curve;
 mod look;
 mod pace;
 mod retouch;
+mod shutter;
 mod sound;
 mod text;
 mod veil;
@@ -25,6 +26,7 @@ pub use look::{
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use retouch::{Retouch, RetouchMark, RetouchShelves};
+pub use shutter::{LayerShutter, MOST_SAMPLES};
 pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use text::{
     PlateShape, TextAlignment, TextContent, TextCount, TextFill, TextFont, TextGlow, TextGradient,
@@ -115,6 +117,8 @@ pub struct VisualClip {
     /// Путь камеры без тряски. `None` — кадр показан как снят.
     pub steady: Option<Arc<Steadied>>,
     pub blend: BlendMode,
+    /// Смаз слоя, который движется. `None` — смаз выключен или двигаться слою нечем.
+    pub shutter: Option<LayerShutter>,
 }
 
 #[derive(Clone, Debug)]

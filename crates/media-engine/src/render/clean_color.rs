@@ -7,7 +7,7 @@ use super::{
     passes::{Inputs, Passes, Shader, WORKING_FORMAT},
 };
 use crate::{error::Result, timeline::PixelSize};
-use gpu::{Graph, Image, Size};
+use gpu::{Draw, Graph, Image, Size};
 
 /// Что остаётся на экране после маски.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +57,7 @@ pub(super) fn clean(
             target,
             images,
             parameters: bytemuck::cast_slice(numbers),
+            bands: Draw::WHOLE,
         };
         passes.add_inputs(graph, request)
     };

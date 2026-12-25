@@ -14,6 +14,7 @@ use super::speed::{SpeedPointFile, SpeedRenderingFile};
 use super::steadiness::SteadinessFile;
 use super::text::{TextDesignFile, TextPartFile, WordTimeFile};
 use super::tracking::{FollowFile, TrackedObjectFile};
+use crate::model::motion_blur::MotionBlur;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -23,7 +24,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 28;
+pub const FORMAT_VERSION: u32 = 29;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -70,6 +71,9 @@ pub struct SettingsFile {
     /// У каких клипов ключи держатся за края.
     #[serde(default, skip_serializing_if = "is_default")]
     pub keep_ends: KeepEndsFile,
+    /// Смаз движения. Обычный не записывается.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub motion_blur: MotionBlurFile,
 }
 
 // Размер кадра проекта в файле.
@@ -127,7 +131,44 @@ pub enum KeepEndsFile {
     Nothing,
 }
 
-/// То же для одного клипа, если он не как все.
+/// Смаз движения во всём проекте. Числа за пределами встают на ближайший предел.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MotionBlurFile {
+    pub enabled: bool,
+    /// Угол затвора в градусах.
+    pub shutter: u16,
+    /// Сколько самое большее мест клипа складывать в один кадр. Больше — глаже след очень быстрого
+    /// движения и дольше кадр. В окне этой ручки нет.
+    pub samples: u16,
+}
+
+impl Default for MotionBlurFile {
+    fn default() -> Self {
+        MotionBlur::default().into()
+    }
+}
+
+impl From<MotionBlur> for MotionBlurFile {
+    fn from(blur: MotionBlur) -> Self {
+        Self {
+            enabled: blur.enabled,
+            shutter: blur.angle.degrees(),
+            samples: blur.samples.count(),
+        }
+    }
+}
+
+/// Смаз одного клипа, если он не как в проекте.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipBlurFile {
+    Off,
+    /// Свой угол затвора в градусах.
+    Shutter(u16),
+}
+
+/// Держатся ли за края ключи одного клипа, если он не как все.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipEndsFile {
@@ -312,6 +353,8 @@ pub struct ClipFile {
     pub path_link: Option<LeadFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<ClipEndsFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blur: Option<ClipBlurFile>,
     /// Ключи прежних версий: читаются, но больше не пишутся.
     #[serde(default, skip_serializing)]
     pub keyframes: LegacyKeyframesFile,
@@ -734,6 +777,7 @@ mod tests {
                     // Сохраняем полное качество по умолчанию: старые файлы читаются тем же режимом.
                     preview_quality: PreviewQualityFile::Full,
                     keep_ends: KeepEndsFile::Graphics,
+                    motion_blur: MotionBlurFile::default(),
                 },
                 // Источников нет.
                 sources: Vec::new(),

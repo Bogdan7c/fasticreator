@@ -3,7 +3,7 @@
 //! сериализации не может испортить уже записанный файл.
 
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
-use super::schema::{ClipEndsFile, KeepEndsFile};
+use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
 use super::speed::speed_points_file;
 use super::steadiness::steadiness_file;
@@ -13,6 +13,7 @@ use crate::model::blend::BlendMode;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::Transition;
 use crate::model::ids::ClipId;
+use crate::model::motion_blur::ClipBlur;
 use crate::model::project::ClipMotion;
 use crate::model::project::{ClipEnds, EndMarks};
 use crate::model::settings::KeepEnds;
@@ -127,6 +128,7 @@ fn settings_file(settings: ProjectSettings) -> SettingsFile {
             KeepEnds::Everything => KeepEndsFile::Everything,
             KeepEnds::Nothing => KeepEndsFile::Nothing,
         },
+        motion_blur: settings.motion_blur().into(),
     }
 }
 
@@ -140,6 +142,15 @@ fn clip_ends_file(ends: ClipEnds) -> Option<ClipEndsFile> {
             entrance_ticks: lengths.entrance.ticks(),
             exit_ticks: lengths.exit.ticks(),
         }),
+    }
+}
+
+/// `None` — смаз как в проекте.
+fn clip_blur_file(blur: ClipBlur) -> Option<ClipBlurFile> {
+    match blur {
+        ClipBlur::ByProject => None,
+        ClipBlur::Off => Some(ClipBlurFile::Off),
+        ClipBlur::Own(angle) => Some(ClipBlurFile::Shutter(angle.degrees())),
     }
 }
 
@@ -319,6 +330,7 @@ fn clip_file(clip: &Clip) -> ClipFile {
         path_repeat: repeat_file(clip.keyframes().path().track().repeat()),
         path_link: clip.keyframes().place_lead().map(lead_file),
         ends: clip_ends_file(clip.ends()),
+        blur: clip_blur_file(clip.blur()),
         keyframes: LegacyKeyframesFile::default(),
         // Effects/filters сохраняют порядок, ID и enabled-state.
         effects: clip.effects().instances().iter().map(effect_file).collect(),
@@ -531,6 +543,7 @@ mod tests {
                         motion: Default::default(),
                         motions: Default::default(),
                         ends: Default::default(),
+                        blur: Default::default(),
                         enabled: true,
                         fades: Default::default(),
                         voice_care: Default::default(),

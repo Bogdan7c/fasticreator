@@ -40,6 +40,8 @@ pub(crate) struct Printer {
     cutouts: HashMap<*const Cutout, Option<OpenFilm>>,
     /// Сколько длится кадр монтажа, который сейчас опрашивают: у составного клипа он свой.
     frame: MediaTime,
+    /// Сколько времени этого монтажа проходит за один показанный кадр.
+    shown: MediaTime,
     /// Встретилось ли то, чего ещё нет на диске: накидка, маска предмета или плавный кадр.
     is_waiting: bool,
 }
@@ -68,6 +70,7 @@ impl Printer {
         mark.add(&VERSION.to_le_bytes());
         note(&mut mark, &(timeline.canvas, moments.len()));
         self.frame = timeline.frame_rate.frame_start(1);
+        self.shown = self.frame;
         let mut prints = vec![StackPrint(mark.number())];
         for track in &timeline.visual_tracks {
             for (number, at) in moments.iter().enumerate() {
@@ -113,12 +116,29 @@ impl Printer {
             veil,
             steady,
             blend,
+            shutter,
         } = clip;
         let passed = at.saturating_sub(range.start);
         let style: VisualStyle = style.visual_at(at);
         note(mark, &(style, blend));
         if style.opacity <= 0.0 {
             return;
+        }
+        if let Some((shutter, open)) = shutter.zip(clip.open_shutter(at, self.shown)) {
+            note(
+                mark,
+                &(
+                    "shutter",
+                    shutter.most_samples,
+                    open.start.saturating_sub(at),
+                ),
+            );
+            for moment in during(open) {
+                note(mark, &clip.style.visual_at(moment));
+                if let VisualContent::Text(content) = content {
+                    text_print(mark, content, moment);
+                }
+            }
         }
         match content {
             VisualContent::Media(segment) => {
@@ -200,11 +220,14 @@ impl Printer {
                     at = at.min(last).max(MediaTime::ZERO);
                 }
                 note(mark, &("montage", inner.canvas));
-                let outer = std::mem::replace(&mut self.frame, inner.frame_rate.frame_start(1));
+                let usual = inner.frame_rate.frame_start(1);
+                let outer = (self.frame, self.shown);
+                self.frame = usual;
+                self.shown = segment.frame_inside(passed, self.shown, usual);
                 for track in &inner.visual_tracks {
                     self.track(mark, track, at, 0);
                 }
-                self.frame = outer;
+                (self.frame, self.shown) = outer;
                 mark.add(b"montage end");
             }
         }
@@ -277,6 +300,17 @@ impl Printer {
         self.is_waiting |= name == NOT_READY;
         name.clone()
     }
+}
+
+/// Моменты, по которым узнаётся движение за выдержку. Ключи стоят на границах кадров, поэтому между
+/// этими моментами оно плавное.
+fn during(open: MediaRange) -> impl Iterator<Item = MediaTime> {
+    const PARTS: i64 = 8;
+    let length = open.duration().ticks();
+    (0..=PARTS).map(move |part| {
+        let since = MediaTime::from_ticks(length * part / PARTS);
+        open.start.saturating_add(since)
+    })
 }
 
 fn steady_print(mark: &mut Fingerprint, frame: &SteadyFrame) {

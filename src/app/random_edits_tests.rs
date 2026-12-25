@@ -31,6 +31,7 @@ use crate::model::keyframe::{
 use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::motion::Edge;
+use crate::model::motion_blur::{ClipBlur, ShutterAngle};
 use crate::model::project::{
     Clip, ClipEdge, ClipEnds, ClipFades, ClipPace, EndLengths, EndMarks, Material, MotionEdit,
     PathEdit, PlaceAxes, Project, SequenceId, SourceEdit, Speed, TakePlace, Track,
@@ -331,7 +332,7 @@ fn edit_path(dice: &mut Dice, clip: ClipId) -> EditorCommand {
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(37), chosen) {
+    let command = match (dice.roll(38), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -367,6 +368,14 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
                     entrance: seconds(0.7),
                     exit: seconds(1.3),
                 })),
+            ]),
+        },
+        (37, Some(clip)) => EditorCommand::SetClipsBlur {
+            clips: vec![clip],
+            blur: dice.pick(&[
+                ClipBlur::ByProject,
+                ClipBlur::Off,
+                ClipBlur::Own(ShutterAngle::new(300)),
             ]),
         },
         (27 | 28, Some(clip)) => shift_keys(window, dice, clip),

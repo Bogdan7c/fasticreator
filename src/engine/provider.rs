@@ -343,6 +343,7 @@ fn single_frame(id: u64, segment: MediaSegment, size: PixelSize) -> Timeline {
                 veil: None,
                 steady: None,
                 blend: BlendMode::Normal,
+                shutter: None,
             }],
             transitions: Vec::new(),
         }],

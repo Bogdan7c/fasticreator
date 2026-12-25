@@ -9,7 +9,7 @@ use crate::{
     time::{MediaRange, MediaTime},
     timeline::Cutout,
 };
-use gpu::{Format, Gpu, Graph, Image, Purpose, Size, Texture};
+use gpu::{Draw, Format, Gpu, Graph, Image, Purpose, Size, Texture};
 use std::{path::Path, sync::Arc};
 
 /// Столько показов картинка ждёт, что понадобится снова: следующий кадр берёт почти все те же.
@@ -111,6 +111,7 @@ impl Known {
             target,
             images,
             parameters: bytemuck::cast_slice(numbers.as_flattened()),
+            bands: Draw::WHOLE,
         };
         passes.add_inputs(graph, request)?;
         Ok(Some((target, size)))

@@ -1,6 +1,6 @@
 //! Переходы между клипами одной дорожки.
 use super::{
-    Assembly, FrameRenderer,
+    Assembly, Backdrop, FrameRenderer,
     catalog::{self, Subject},
     colour::Picture,
     fusion::Chain,
@@ -28,6 +28,8 @@ impl FrameRenderer {
         let progress = transition
             .settings
             .progress(passed(transition, assembly.scene.at));
+        // Стороны лягут на кадр вместе, когда эффект их сведёт.
+        let backdrop = std::mem::replace(&mut assembly.scene.backdrop, Backdrop::Unknown);
         let sides = clips.map(|clip| {
             let side = passes::canvas(&mut assembly.graph, assembly.scene.output);
             assembly.graph.clear(side, TRANSPARENT);
@@ -35,6 +37,7 @@ impl FrameRenderer {
             let blending = Blending::One(BlendMode::Normal);
             clip.map_or(side, |clip| self.draw_clip(assembly, side, clip, blending))
         });
+        assembly.scene.backdrop = backdrop;
         let layer = Layer {
             picture: self.join(assembly, transition, sides, progress)?,
             mask: None,

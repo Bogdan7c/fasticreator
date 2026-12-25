@@ -12,6 +12,7 @@ use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, MediaId};
 use crate::model::keyframe::{Bend, StyleParameter};
 use crate::model::media::MediaKind;
+use crate::model::motion_blur::MotionBlur;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipPace, GapPolicy, LinkPolicy, MotionEdit, Project,
     Speed,
@@ -239,6 +240,11 @@ impl<'project> InspectorSelection<'project> {
     }
 
     /// Число объектов, к которым применится команда.
+    /// Как смазано движение в этом проекте.
+    pub(crate) fn project_blur(&self) -> MotionBlur {
+        self.document.settings().motion_blur()
+    }
+
     pub(crate) fn clip_ids(&self) -> Vec<ClipId> {
         self.items.iter().map(|item| item.id).collect()
     }

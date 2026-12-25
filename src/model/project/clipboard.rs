@@ -149,6 +149,7 @@ impl Project {
                 target.motions = motions;
             }
             target.follow = sample.follow;
+            target.blur = sample.blur;
             target.steadiness = sample
                 .steadiness
                 .and_then(|copied| target.steadied_as(copied));

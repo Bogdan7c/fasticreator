@@ -3,6 +3,7 @@
 
 // Импортируем причину отказа модели: настройки тоже валидируются.
 use crate::model::error::ModelError;
+use crate::model::motion_blur::MotionBlur;
 use crate::model::sound_mix::Volume;
 // Импортируем точную дробь для частоты кадров.
 use crate::model::rational::{Rational, greatest_common_divisor};
@@ -417,6 +418,7 @@ pub struct ProjectSettings {
     // Качество кадров preview: сохраняется вместе с проектом и влияет на запрос медиасервису.
     preview_quality: PreviewQuality,
     keep_ends: KeepEnds,
+    motion_blur: MotionBlur,
 }
 
 // Настройки по умолчанию: 1920×1080, 30 кадров в секунду, 48 кГц стерео.
@@ -434,6 +436,7 @@ impl Default for ProjectSettings {
             // Полное качество preview сохраняет текущий вид нового проекта без сюрпризов.
             preview_quality: PreviewQuality::Full,
             keep_ends: KeepEnds::default(),
+            motion_blur: MotionBlur::default(),
         }
     }
 }
@@ -477,6 +480,7 @@ impl ProjectSettings {
             // Новые проекты и старый конструктор начинают с полного качества preview.
             preview_quality: PreviewQuality::Full,
             keep_ends: KeepEnds::default(),
+            motion_blur: MotionBlur::default(),
         }
     }
 
@@ -487,6 +491,18 @@ impl ProjectSettings {
 
     pub const fn with_keep_ends(self, keep_ends: KeepEnds) -> Self {
         Self { keep_ends, ..self }
+    }
+
+    /// Смазаны ли клипы, которые движутся по кадру.
+    pub const fn motion_blur(self) -> MotionBlur {
+        self.motion_blur
+    }
+
+    pub const fn with_motion_blur(self, motion_blur: MotionBlur) -> Self {
+        Self {
+            motion_blur,
+            ..self
+        }
     }
 
     // Отдаём размер кадра проекта.

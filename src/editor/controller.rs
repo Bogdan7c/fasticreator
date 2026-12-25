@@ -720,6 +720,11 @@ fn run_command(
             .set_clip_ends(clip, ends)
             .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::SetClipsBlur { clips, blur } => staged(document, |document| {
+            document
+                .set_clips_blur(&clips, blur)
+                .map(|outcome| edited(outcome, DocumentChange::ClipMotionsChanged))
+        }),
         EditorCommand::SetClipVoiceCare { clip, care } => document
             .set_clip_voice_care(clip, care)
             .map(|outcome| edited(outcome, DocumentChange::ClipVolumeChanged))

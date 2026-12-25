@@ -30,6 +30,9 @@ pub enum Format {
     R16Float,
     /// Рабочий холст: хватает точности и допускает значения вне 0..1.
     Rgba16Float,
+    /// Сумма многих картинок: у рабочего холста округления заметно копятся. Читать только по точкам,
+    /// плавного перехода между ними видеокарта не обещает.
+    Rgba32Float,
 }
 
 impl Format {
@@ -44,6 +47,7 @@ impl Format {
             Self::Rgba16 => vk::Format::R16G16B16A16_UNORM,
             Self::R16Float => vk::Format::R16_SFLOAT,
             Self::Rgba16Float => vk::Format::R16G16B16A16_SFLOAT,
+            Self::Rgba32Float => vk::Format::R32G32B32A32_SFLOAT,
         }
     }
 
@@ -53,6 +57,7 @@ impl Format {
             Self::Rg8 | Self::R16 | Self::R16Float => 2,
             Self::Rg16 | Self::Rgba8 | Self::Bgra8 => 4,
             Self::Rgba16 | Self::Rgba16Float => 8,
+            Self::Rgba32Float => 16,
         }
     }
 }

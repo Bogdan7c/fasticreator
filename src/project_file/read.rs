@@ -11,7 +11,7 @@ use super::luts::luts_of;
 use super::masks::masks_of;
 use super::motions::motions_of;
 use super::schema::ClipMotionFile;
-use super::schema::{ClipEndsFile, KeepEndsFile};
+use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile, MotionBlurFile};
 use super::speed::speed_curve_of;
 use super::steadiness::steadiness_of;
 use super::text::text_presentation_of;
@@ -19,6 +19,7 @@ use super::tracking::{follow_of, object_of};
 use crate::model::blend::BlendMode;
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
+use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle};
 use crate::model::project::{ClipEnds, EndLengths, EndMarks};
 use crate::model::project::{ClipFades, ClipMotion};
 use crate::model::settings::KeepEnds;
@@ -259,7 +260,8 @@ fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
             KeepEndsFile::Graphics => KeepEnds::Graphics,
             KeepEndsFile::Everything => KeepEnds::Everything,
             KeepEndsFile::Nothing => KeepEnds::Nothing,
-        }))
+        })
+        .with_motion_blur(motion_blur_of(file.motion_blur)))
 }
 
 fn clip_ends_of(file: Option<ClipEndsFile>) -> ClipEnds {
@@ -276,6 +278,22 @@ fn clip_ends_of(file: Option<ClipEndsFile>) -> ClipEnds {
             entrance: length(entrance_ticks),
             exit: length(exit_ticks),
         })),
+    }
+}
+
+fn motion_blur_of(file: MotionBlurFile) -> MotionBlur {
+    MotionBlur {
+        enabled: file.enabled,
+        angle: ShutterAngle::new(file.shutter),
+        samples: BlurSamples::new(file.samples),
+    }
+}
+
+fn clip_blur_of(file: Option<ClipBlurFile>) -> ClipBlur {
+    match file {
+        None => ClipBlur::ByProject,
+        Some(ClipBlurFile::Off) => ClipBlur::Off,
+        Some(ClipBlurFile::Shutter(degrees)) => ClipBlur::Own(ShutterAngle::new(degrees)),
     }
 }
 
@@ -480,6 +498,7 @@ fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, LoadError> {
         ),
         motions: motions_of(&file.motions, shelf)?,
         ends: clip_ends_of(file.ends),
+        blur: clip_blur_of(file.blur),
         // Свойства клипа из инспектора.
         style,
         // Ключи проверяются отдельно: отрицательное время и дубликаты не становятся документом.

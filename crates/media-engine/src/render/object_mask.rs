@@ -15,7 +15,7 @@ use crate::{
     time::MediaTime,
     timeline::{Cutout, Mask, MaskOperation, MaskShape, ObjectMask, PixelSize, Takes, VisualClip},
 };
-use gpu::{Graph, Image, Size};
+use gpu::{Draw, Graph, Image, Size};
 use std::sync::Arc;
 
 /// Самая высокая чёткость: при единице переход стал бы бесконечно крутым.
@@ -290,6 +290,7 @@ fn mix(
         target,
         images: images.to_vec(),
         parameters: bytemuck::bytes_of(&share),
+        bands: Draw::WHOLE,
     };
     passes.add_inputs(graph, request)?;
     Ok(target)

@@ -2016,6 +2016,8 @@ mod lead_tests;
 #[cfg(test)]
 mod marker_tests;
 #[cfg(test)]
+mod motion_blur_tests;
+#[cfg(test)]
 mod motion_tests;
 #[cfg(test)]
 mod record_tests;

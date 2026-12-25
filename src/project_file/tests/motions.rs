@@ -9,6 +9,7 @@ use crate::{
             Cycle, CycleKind, Edge, MotionKind, MotionParameter, MoveOrder, MovePreset, Subject,
             TextUnit, TravelPreset,
         },
+        motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle},
         project::{
             ClipEnds, ClipSpec, EndLengths, EndMarks, LinkPolicy, MotionEdit, Project, TrackKind,
         },
@@ -217,4 +218,31 @@ fn a_saved_look_listens_to_everything() {
     assert_eq!(ears.len(), 1);
     assert_eq!(ears[0].from, EarSource::Everything);
     assert!((ears[0].low - 300.21).abs() < 1e-3);
+}
+
+#[test]
+fn motion_blur_survives_the_file_and_silly_numbers_are_corrected() {
+    let (mut project, clip) = moving();
+    let usual = String::from_utf8(encode(&project).unwrap()).unwrap();
+    assert!(!usual.contains("blur\": {") && !usual.contains("motion_blur"));
+    let blur = MotionBlur {
+        enabled: false,
+        angle: ShutterAngle::new(270),
+        samples: BlurSamples::new(40),
+    };
+    project.set_settings(project.settings().with_motion_blur(blur));
+    for own in [ClipBlur::Off, ClipBlur::Own(ShutterAngle::new(45))] {
+        project.set_clips_blur(&[clip], own).unwrap();
+        let bytes = encode(&project).unwrap();
+        let opened = decode(&bytes).unwrap();
+        assert_eq!(opened.settings().motion_blur(), blur);
+        assert_eq!(opened.clip(clip).unwrap().blur(), own);
+    }
+    let text = String::from_utf8(encode(&project).unwrap()).unwrap();
+    let odd = text
+        .replace("270", "9000")
+        .replace("\"samples\": 40", "\"samples\": 1");
+    assert_ne!(odd, text);
+    let opened = decode(odd.as_bytes()).unwrap().settings().motion_blur();
+    assert_eq!((opened.angle.degrees(), opened.samples.count()), (720, 8));
 }

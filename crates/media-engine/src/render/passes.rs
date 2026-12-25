@@ -9,7 +9,7 @@ use gpu::{
     Blend, Draw, EmbeddedShader, Format, Gpu, Graph, Image, Load, Pipeline, PipelineSpec, Sampler,
     ShaderOrigin, ShaderTexts, Topology,
 };
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, num::NonZeroU32, time::Instant};
 
 /// Рабочий формат холста: запас точности для цветокоррекции и полупрозрачности.
 pub(super) const WORKING_FORMAT: Format = Format::Rgba16Float;
@@ -89,6 +89,8 @@ pub(super) enum Shader {
     SoftenLayer,
     /// Слой под светом кадра.
     Relight,
+    /// Слой, который за время кадра сдвинулся.
+    Sweep,
     Screen,
     /// Холст как есть, вместе с пустыми местами.
     Copy,
@@ -129,6 +131,7 @@ impl Shader {
             Self::Smear | Self::SoftenLayer | Self::Relight => {
                 ("settle.wgsl", include_str!("shaders/settle.wgsl"))
             }
+            Self::Sweep => ("sweep.wgsl", include_str!("shaders/sweep.wgsl")),
             Self::Screen | Self::Copy | Self::LumaPlane | Self::ChromaPlane => {
                 ("output.wgsl", include_str!("shaders/output.wgsl"))
             }
@@ -163,6 +166,7 @@ impl Shader {
             Self::Smear => ("fullscreen", "smear"),
             Self::SoftenLayer => ("fullscreen", "soften_layer"),
             Self::Relight => ("fullscreen", "relight"),
+            Self::Sweep => ("fullscreen", "sweep_layer"),
             Self::Screen => ("fullscreen", "screen"),
             Self::Copy => ("fullscreen", "copy"),
             Self::LumaPlane => ("fullscreen", "luma_plane"),
@@ -203,6 +207,7 @@ impl Shader {
             | Self::ObjectMask
             | Self::QuietEdge
             | Self::MixedMasks
+            | Self::Sweep
             | Self::GlyphSheet
             | Self::Letters
             | Self::LettersUnited => None,
@@ -258,6 +263,8 @@ pub(super) struct Inputs<'a> {
     pub(super) target: Image,
     pub(super) images: Vec<Image>,
     pub(super) parameters: &'a [u8],
+    /// На сколько полос разрезать долгий проход.
+    pub(super) bands: NonZeroU32,
 }
 
 /// Проход, который рисует много четырёхугольников по списку.
@@ -398,7 +405,7 @@ impl Passes {
             sampler: Sampler::LINEAR,
             parameters: request.parameters.to_vec(),
             vertices: 3,
-            bands: Draw::WHOLE,
+            bands: request.bands,
         });
         Ok(())
     }

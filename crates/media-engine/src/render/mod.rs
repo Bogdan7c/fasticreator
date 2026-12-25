@@ -28,6 +28,7 @@ mod source;
 mod stack;
 mod steady;
 pub(crate) mod study;
+mod sweep;
 mod tables;
 mod transition;
 pub mod trial;
@@ -211,13 +212,25 @@ pub struct FrameRenderer {
     is_rough: bool,
 }
 
+/// Что зритель увидит там, где на холсте пусто.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backdrop {
+    /// Чёрный экран: этот холст и есть весь кадр.
+    Black,
+    /// Неизвестно: холст ещё ляжет на другую картинку.
+    Unknown,
+}
+
 /// Монтаж, который рисуется прямо сейчас: открытый или вложенный в составной клип.
 #[derive(Clone)]
 struct Scene<'timeline> {
     timeline: &'timeline Timeline,
     at: MediaTime,
+    /// Сколько времени этого монтажа проходит за один показанный кадр.
+    frame: MediaTime,
     /// Размер холста этого монтажа.
     output: PixelSize,
+    backdrop: Backdrop,
     /// Составные клипы, внутри которых он лежит, начиная с внешнего.
     inside: ClipPath,
     /// Время идёт назад: составной клип снаружи развёрнут.
@@ -470,7 +483,9 @@ impl FrameRenderer {
             scene: Scene {
                 timeline,
                 at,
+                frame: timeline.frame_rate.frame_start(1),
                 output,
+                backdrop: Backdrop::Black,
                 inside: ClipPath::new(),
                 backward: false,
             },
@@ -525,7 +540,8 @@ impl FrameRenderer {
         output: PixelSize,
     ) -> Result<Image> {
         let outer = assembly.scene.clone();
-        let mut at = segment.source_time(outer.at.saturating_sub(clip.range.start));
+        let offset = outer.at.saturating_sub(clip.range.start);
+        let mut at = segment.source_time(offset);
         if !clip.range.contains(outer.at) {
             // Переход заглядывает за край клипа: там, как и у файла, стоит крайний кадр.
             let last = montage.duration.saturating_sub(MediaTime::from_ticks(1));
@@ -534,7 +550,9 @@ impl FrameRenderer {
         assembly.scene = Scene {
             timeline: montage,
             at,
+            frame: segment.frame_inside(offset, outer.frame, montage.frame_rate.frame_start(1)),
             output,
+            backdrop: Backdrop::Unknown,
             inside: assembly.path_to(clip.id),
             backward: outer.backward != segment.pace.is_backward(),
         };
@@ -581,6 +599,12 @@ impl FrameRenderer {
             Placement::of_sharper(source_size, source.sharpness(), &style, project, output)
         else {
             return Ok(canvas);
+        };
+        let watched = clip.veil.as_ref().zip(style.veil.as_ref());
+        // Слой, снятый вместе с поверхностью, уже смазан её движением.
+        let exposure = match watched {
+            Some((_, sight)) if sight.settles => None,
+            _ => self.exposure(&assembly.scene, clip, &source, source_size),
         };
         let moments = source.moments();
         let (mut chain, pixels_per_unit) = match source {
@@ -630,7 +654,10 @@ impl FrameRenderer {
                     &mut self.passes,
                     &mut assembly.graph,
                     content,
-                    assembly.scene.at,
+                    letters::TextMoment {
+                        at: assembly.scene.at,
+                        spoken_at: assembly.scene.at,
+                    },
                     project,
                     geometry::text_raster(&style, project, output),
                 )?;
@@ -671,9 +698,30 @@ impl FrameRenderer {
         };
         self.apply_effects(assembly, &mut chain, clip, &ground)?;
         let picture = self.finish_chain(assembly, clip, chain)?;
+        if let Some(exposure) = exposure {
+            let masks = self.swept_masks(assembly, clip, &style, &ground, &placement)?;
+            let [own_mask, mut canvas_mask] = masks;
+            if let Some((veil, sight)) = watched.filter(|(_, sight)| sight.hides) {
+                canvas_mask = self.veils.covered(
+                    &mut self.passes,
+                    &mut assembly.graph,
+                    (clip.id, veil, sight),
+                    canvas_mask,
+                    (project, output),
+                )?;
+            }
+            let layer = sweep::Finished {
+                picture,
+                source_size,
+                style: &style,
+                ground: &ground,
+                canvas_mask,
+                own_mask,
+            };
+            return self.lay_swept(assembly, canvas, clip, &layer, &exposure, blending);
+        }
         let space = MaskSpace::on_canvas(&style, project);
         let mut mask = self.clip_mask(assembly, clip, &space, &ground.objects)?;
-        let watched = clip.veil.as_ref().zip(style.veil.as_ref());
         let mut layer = Layer::placed(picture, &placement, style.opacity, mask, output);
         if let Some((veil, sight)) = watched.filter(|(_, sight)| sight.settles) {
             let own = passes::canvas(&mut assembly.graph, output);

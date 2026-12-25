@@ -9,6 +9,7 @@
 use super::ClipEnds;
 use crate::model::mask::MaskStack;
 use crate::model::motion::ClipMotions;
+use crate::model::motion_blur::ClipBlur;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::source_color::SourceColor;
@@ -102,6 +103,7 @@ pub struct ClipRestore {
     pub fades: ClipFades,
     pub motions: ClipMotions,
     pub ends: ClipEnds,
+    pub blur: ClipBlur,
     pub voice_care: VoiceCare,
     pub steadiness: Option<Steadiness>,
     // Внешний вид клипа: свойства инспектора.
@@ -427,6 +429,7 @@ impl Project {
                 // Собираем клип из описания.
                 let mut built = Clip {
                     ends: clip.ends,
+                    blur: clip.blur,
                     // Идентификатор остаётся тем, что был записан в файле.
                     id: clip.id,
                     // Подпись клипа.
@@ -647,6 +650,7 @@ mod tests {
         // Собираем описание медиаклипа.
         ClipRestore {
             ends: Default::default(),
+            blur: Default::default(),
             // Номер клипа приходит из файла.
             id: ClipId::from_value(id),
             // Подпись клипа.

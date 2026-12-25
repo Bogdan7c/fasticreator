@@ -6,6 +6,7 @@ use crate::model::keyframe::ClipKeyframes;
 use crate::model::mask::{Mask, MaskLook, MaskStack};
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Pose, PosedLook, Subject};
+use crate::model::motion_blur::{BlurSamples, MotionBlur, ShutterAngle};
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipSights, LaidArea, Project, SpeedStretch, Track,
     TrackKind,
@@ -50,6 +51,15 @@ pub struct PlaybackClip {
     sights: ClipSights,
     /// Просьба убрать тряску вместе с соседними кусками того же ролика.
     steady: Option<SteadyOrder>,
+    /// Каким затвором его снимают, пока он движется по кадру. `None` — он резкий или стоит.
+    shutter: Option<Shutter>,
+}
+
+/// Затвор клипа вместе с тем, из скольких мест складывать смаз.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shutter {
+    pub angle: ShutterAngle,
+    pub samples: BlurSamples,
 }
 
 /// Порядок слоя — индекс дорожки в документе до разделения visual/audio.
@@ -92,6 +102,7 @@ impl PlaybackTrack {
                     clip: clip.clone(),
                     sights: project.sights_among(neighbours, clip),
                     steady: track.steady_order_of(clip),
+                    shutter: shutter_of(clip, project.settings().motion_blur()),
                 })
                 .collect(),
         }
@@ -135,7 +146,16 @@ impl PlaybackTrack {
     }
 }
 
+fn shutter_of(clip: &Clip, project: MotionBlur) -> Option<Shutter> {
+    let angle = clip.blur().shutter(project)?;
+    let samples = project.samples;
+    clip.moves_on_screen().then_some(Shutter { angle, samples })
+}
+
 impl PlaybackClip {
+    pub fn shutter(&self) -> Option<Shutter> {
+        self.shutter
+    }
     /// Устойчивый адрес отдельного монтажного экземпляра.
     pub fn id(&self) -> ClipId {
         self.clip.id()

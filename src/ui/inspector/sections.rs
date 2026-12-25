@@ -5,6 +5,7 @@
 
 use super::blend::show_blend_mode;
 use super::masks::{MaskPanel, show_clip_masks};
+use super::motion_blur;
 use super::place::{axis_rows, pivot_row, position_row};
 use super::tracks::{self, TrackPanel};
 use crate::model::time::Time;
@@ -496,6 +497,7 @@ fn show_transform(
     );
     show_clip_number(ui, config, selection, parameter, spec, availability, edits);
     pivot_row(ui, config, selection, availability, edits);
+    motion_blur::show(ui, config, selection, availability, edits);
     show_alignment(ui, config, selection, frame, availability, edits);
 }
 

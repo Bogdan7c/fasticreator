@@ -12,6 +12,8 @@ use crate::model::{
 };
 use std::path::Path;
 
+#[path = "blur_tests.rs"]
+mod blur;
 #[path = "follow_tests.rs"]
 mod follow;
 #[path = "mix_tests.rs"]

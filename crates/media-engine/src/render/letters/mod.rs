@@ -134,6 +134,15 @@ pub(super) struct TextCache {
     unfinished: bool,
 }
 
+/// Когда смотрят на титр.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct TextMoment {
+    pub(super) at: MediaTime,
+    /// Какое слово выделено, решает сам кадр, а не миг выдержки: иначе в одном кадре были бы видны
+    /// два выделения сразу.
+    pub(super) spoken_at: MediaTime,
+}
+
 /// Готовый титр: картинка с кадр проекта и число её пикселей на единицу проекта.
 pub(super) struct TextPicture {
     pub(super) image: Image,
@@ -170,7 +179,7 @@ impl TextCache {
         passes: &mut Passes,
         graph: &mut Graph,
         content: &TextContent,
-        at: MediaTime,
+        at: TextMoment,
         frame: PixelSize,
         raster: (PixelSize, f64),
     ) -> Result<TextPicture> {
@@ -180,13 +189,8 @@ impl TextCache {
             size,
             pixels_per_unit,
         };
-        let fonts = Fonts::shared().generation();
-        if self.fonts != fonts {
-            // Шрифт, которого не было, мог появиться: замена больше не нужна.
-            self.sets.clear();
-            self.clear();
-            self.fonts = fonts;
-        }
+        self.follow_fonts();
+        let TextMoment { at, spoken_at } = at;
         let look = *content.look.at(at);
         let block = text_block(content, &look, frame);
         let set = self.set(&block);
@@ -196,7 +200,7 @@ impl TextCache {
             colors: content.parts.iter().map(|part| part.color).collect(),
             placement: content.placement,
             look,
-            spoken: look.spoken.and_then(|_| content.spoken_word(at)),
+            spoken: look.spoken.and_then(|_| content.spoken_word(spoken_at)),
             poses: motion.map_or_else(Vec::new, |motion| motion.poses_at(at, &motion::count(&set))),
             frame,
             size,
@@ -259,6 +263,47 @@ impl TextCache {
         // В запас идёт только дорисованное: при ошибке выше титр начнётся заново.
         self.pictures[index].value.texture = texture;
         Ok(ready(target))
+    }
+
+    /// Где в момент `at` стоит каждая буква: два противоположных угла, в пикселях проекта от левого
+    /// верхнего угла кадра. По ним видно, движутся ли буквы.
+    pub(super) fn letters_at(
+        &mut self,
+        content: &TextContent,
+        at: MediaTime,
+        frame: PixelSize,
+    ) -> Vec<[f64; 2]> {
+        self.follow_fonts();
+        let set = self.set(&text_block(content, &content.look.at(at), frame));
+        let Some(whole) = set.bounds() else {
+            return Vec::new();
+        };
+        let poses = content.motion.as_deref();
+        let poses = poses.map_or_else(Vec::new, |motion| motion.poses_at(at, &motion::count(&set)));
+        let motion = motion::Motion::new(&set, &poses, whole);
+        let [left, top] = text_origin(content, &set, frame);
+        let letters = set.glyphs.iter().flat_map(|glyph| {
+            let corners = [
+                [glyph.left, glyph.baseline - glyph.size],
+                [glyph.right, glyph.baseline],
+            ];
+            let rows = motion.letter(glyph).rows;
+            corners.map(|[x, y]| {
+                let side = |row: [f32; 3]| f64::from(row[0] * x + row[1] * y + row[2]);
+                [left + side(rows[0]), top + side(rows[1])]
+            })
+        });
+        letters.collect()
+    }
+
+    fn follow_fonts(&mut self) {
+        let fonts = Fonts::shared().generation();
+        if self.fonts != fonts {
+            // Шрифт, которого не было, мог появиться: замена больше не нужна.
+            self.sets.clear();
+            self.clear();
+            self.fonts = fonts;
+        }
     }
 
     fn set(&mut self, block: &TextBlock) -> Rc<Typeset> {

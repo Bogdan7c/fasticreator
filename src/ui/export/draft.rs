@@ -5,7 +5,7 @@ use crate::export::{
     ExportAudio, ExportFormat, ExportQuality, ExportRequest, ExportValidationError,
 };
 use crate::model::project::Project;
-use crate::model::settings::{AudioSettings, FrameRate, FrameSize, KeepEnds, ProjectSettings};
+use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 use crate::widgets::number_field::parse_value;
 use std::path::{Path, PathBuf};
@@ -50,8 +50,6 @@ pub(super) struct ExportDraft {
     pub(super) frame_rate: FrameRate,
     pub(super) sample_rate: String,
     pub(super) channels: String,
-    /// `None` — в форме не меняли.
-    pub(super) keep_ends: Option<KeepEnds>,
     pub(super) format: ExportFormat,
     pub(super) quality: ExportQuality,
     pub(super) include_audio: bool,
@@ -68,7 +66,6 @@ impl Default for ExportDraft {
             frame_rate: ProjectSettings::default().frame_rate(),
             sample_rate: String::new(),
             channels: String::new(),
-            keep_ends: None,
             format: ExportFormat::ALL[0],
             quality: ExportQuality::Standard,
             include_audio: true,
@@ -142,7 +139,8 @@ impl ExportDraft {
         Ok(
             ProjectSettings::new(self.frame_size()?, self.frame_rate, audio)
                 .with_preview_quality(existing.preview_quality())
-                .with_keep_ends(self.keep_ends.unwrap_or(existing.keep_ends())),
+                .with_keep_ends(existing.keep_ends())
+                .with_motion_blur(existing.motion_blur()),
         )
     }
 
