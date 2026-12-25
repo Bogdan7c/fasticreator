@@ -3,10 +3,9 @@
 //! Содержимое у копий составного клипа общее, а цвета и прорисовка у каждой свои. Поэтому они
 //! приходят снаружи и ложатся на детали, пока рисуется вложенный монтаж.
 use super::{
-    LineInk, LineSide, Rgba, ShapeInk, ShapeLine, ShapeLook, TextContent, TextLook, TextLooks,
-    TextSpoken,
+    LineInk, LineSide, Moment, Rgba, ShapeInk, ShapeLine, ShapeLook, TextContent, TextLook,
+    TextLooks, TextSpoken,
 };
-use crate::time::MediaTime;
 use property::{Gradient, GradientStop};
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -62,7 +61,7 @@ pub struct PartsLook {
 
 /// Отвечает, что клип меняет у своих деталей в момент монтажа, на котором он лежит.
 pub trait PartsSource: Send + Sync + std::fmt::Debug {
-    fn parts_at(&self, at: MediaTime) -> PartsLook;
+    fn parts_at(&self, at: Moment<'_>) -> PartsLook;
 }
 
 impl PartsLook {
@@ -110,7 +109,11 @@ impl PartsLook {
     }
 
     /// Титр, каким он виден в момент `at`.
-    pub(crate) fn text<'a>(&self, content: &'a TextContent, at: MediaTime) -> Cow<'a, TextContent> {
+    pub(crate) fn text<'a>(
+        &self,
+        content: &'a TextContent,
+        at: Moment<'_>,
+    ) -> Cow<'a, TextContent> {
         if self.repaints.is_empty() {
             return Cow::Borrowed(content);
         }

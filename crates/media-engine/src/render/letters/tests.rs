@@ -631,7 +631,7 @@ const REST: TextPose = TextPose {
 };
 
 impl TextMotionSource for Posed {
-    fn poses_at(&self, _: crate::time::MediaTime, count: &TextCount) -> Vec<UnitPoses> {
+    fn poses_at(&self, _: crate::timeline::Moment<'_>, count: &TextCount) -> Vec<UnitPoses> {
         let pose = |index| {
             if index < self.settled {
                 REST
@@ -645,7 +645,7 @@ impl TextMotionSource for Posed {
         }]
     }
 
-    fn most_blur(&self, _: crate::time::MediaTime) -> f64 {
+    fn most_blur(&self, _: crate::timeline::Moment<'_>) -> f64 {
         self.pose.blur
     }
 }

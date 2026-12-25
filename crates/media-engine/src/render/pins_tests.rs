@@ -11,7 +11,7 @@ const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
 struct Fixed(Pinned);
 
 impl PinsSource for Fixed {
-    fn pins_at(&self, _: MediaTime) -> Pinned {
+    fn pins_at(&self, _: crate::timeline::Moment<'_>) -> Pinned {
         self.0.clone()
     }
 }
@@ -21,10 +21,10 @@ impl PinsSource for Fixed {
 struct Sliding(f64);
 
 impl PinsSource for Sliding {
-    fn pins_at(&self, at: MediaTime) -> Pinned {
+    fn pins_at(&self, at: Moment<'_>) -> Pinned {
         Pinned {
             pins: vec![Pin {
-                place: [at.as_secs_f64() * self.0, 0.0],
+                place: [at.at.as_secs_f64() * self.0, 0.0],
                 ..Pin::at([0.0; 2])
             }],
             ..pinned([])

@@ -26,7 +26,7 @@ fn filmed() -> (Montage, ClipId) {
 fn look(montage: &Montage, at: f64) -> VisualStyle {
     let timeline = montage.build();
     let style = &timeline.visual_tracks[0].clips[0].style;
-    style.visual_at(to_media_time(seconds(at)))
+    style.visual_at(to_media_time(seconds(at)).into())
 }
 
 #[test]
@@ -99,7 +99,12 @@ fn a_layer_gains_strength() {
     project.edit_clip_motion(layer.main.clip, edit).unwrap();
     let timeline = montage.build();
     let layer = timeline.visual_tracks.last().unwrap().clips.last().unwrap();
-    let strength = |at: f64| layer.style.visual_at(to_media_time(seconds(at))).opacity;
+    let strength = |at: f64| {
+        layer
+            .style
+            .visual_at(to_media_time(seconds(at)).into())
+            .opacity
+    };
     assert_eq!(
         [strength(1.0), strength(1.5), strength(3.0)],
         [0.0, 0.5, 1.0]

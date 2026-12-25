@@ -108,7 +108,7 @@ pub fn counter() -> PathBuf {
 pub struct FixedStyle(pub VisualStyle, pub f32);
 
 impl StyleSource for FixedStyle {
-    fn visual_at(&self, _at: MediaTime) -> VisualStyle {
+    fn visual_at(&self, _at: Moment<'_>) -> VisualStyle {
         self.0
     }
     fn gain_at(&self, _at: MediaTime) -> f32 {

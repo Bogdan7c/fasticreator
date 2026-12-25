@@ -6,10 +6,7 @@ use crate::{
         pins::{MOST_PINS, PinKnob},
     },
 };
-use media_engine::{
-    time::MediaTime,
-    timeline::{self, Pin, Pinned, PinsSource},
-};
+use media_engine::timeline::{self, Pin, Pinned, PinsSource};
 use std::sync::Arc;
 
 const _: () = assert!(
@@ -26,8 +23,8 @@ pub(super) fn source_of(clip: &PlaybackClip) -> Arc<dyn PinsSource> {
 }
 
 impl PinsSource for ClipPins {
-    fn pins_at(&self, at: MediaTime) -> Pinned {
-        let local = self.0.local_time(to_project_time(at));
+    fn pins_at(&self, at: media_engine::timeline::Moment<'_>) -> Pinned {
+        let local = self.0.local_time(to_project_time(at.at));
         let point = |MaskVector { x, y }| [x, y].map(f64::from);
         let Some(pins) = self.0.pins() else {
             return Pinned {

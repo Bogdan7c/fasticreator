@@ -246,8 +246,8 @@ fn contour(shift: f64) -> Mask {
 struct Moving(fn(f64) -> Mask);
 
 impl EffectSource<Mask> for Moving {
-    fn effects_at(&self, at: MediaTime) -> Vec<Mask> {
-        let shift = at.as_secs_f64() * 100.0;
+    fn effects_at(&self, at: Moment<'_>) -> Vec<Mask> {
+        let shift = at.at.as_secs_f64() * 100.0;
         vec![Mask {
             center: [shift, 0.0],
             ..(self.0)(shift)
@@ -261,11 +261,11 @@ fn rich_title(moves: bool) -> VisualClip {
     #[derive(Debug)]
     struct Spin;
     impl TextMotionSource for Spin {
-        fn poses_at(&self, at: MediaTime, count: &TextCount) -> Vec<UnitPoses> {
+        fn poses_at(&self, at: Moment<'_>, count: &TextCount) -> Vec<UnitPoses> {
             let pose = TextPose {
                 offset: [0.0, 0.0],
                 scale: 1.0,
-                rotation_degrees: at.as_secs_f64() * 90.0,
+                rotation_degrees: at.at.as_secs_f64() * 90.0,
                 blur: 0.0,
                 opacity: 1.0,
             };
@@ -275,15 +275,15 @@ fn rich_title(moves: bool) -> VisualClip {
             }]
         }
 
-        fn most_blur(&self, _: MediaTime) -> f64 {
+        fn most_blur(&self, _: crate::timeline::Moment<'_>) -> f64 {
             0.0
         }
     }
     #[derive(Debug)]
     struct Growth;
     impl TextLookSource for Growth {
-        fn look_at(&self, at: MediaTime) -> TextLook {
-            rich_look(180.0 + at.as_secs_f64() * 10.0)
+        fn look_at(&self, at: Moment<'_>) -> TextLook {
+            rich_look(180.0 + at.at.as_secs_f64() * 10.0)
         }
     }
     fn rich_look(size: f64) -> TextLook {

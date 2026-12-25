@@ -76,7 +76,7 @@ pub(super) fn drawn(window: &mut Window, at: f64) -> media_engine::timeline::Vis
     let timeline = window.app().fake_playback().state().timeline.clone();
     let clip = &timeline.visual_tracks[0].clips[0];
     let at = media_engine::time::MediaTime::from_ticks(seconds(at).ticks());
-    clip.style.visual_at(at)
+    clip.style.visual_at(at.into())
 }
 
 #[test]

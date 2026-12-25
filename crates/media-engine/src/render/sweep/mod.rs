@@ -103,24 +103,31 @@ impl FrameRenderer {
             let (width, height) = extent.laid();
             let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
             let corners = corners.map(|[x, y]| [x * width / 2.0, y * height / 2.0]);
-            let places = pins.pins_at(at).pins.into_iter().map(|pin| pin.place);
+            let places = pins
+                .pins_at(scene.near(at))
+                .pins
+                .into_iter()
+                .map(|pin| pin.place);
             places.chain(corners).collect::<Vec<_>>()
         };
         let mut own_points = |at| match source {
             _ if clip.pins.is_some() => clip.pins.as_ref().map(|pins| bent_points(pins, at)),
             ClipPicture::Text(content) => {
-                let letters = self.texts.letters_at(content, at, project).into_iter();
+                let letters = self
+                    .texts
+                    .letters_at(content, scene.near(at), project)
+                    .into_iter();
                 Some(
                     letters
                         .map(|[x, y]| [x - middle[0], y - middle[1]])
                         .collect::<Vec<_>>(),
                 )
             }
-            ClipPicture::Shape(content, _) => Some(content.at(at).corners().to_vec()),
+            ClipPicture::Shape(content, _) => Some(content.at(scene.near(at)).corners().to_vec()),
             _ => None,
         };
         let found = travel(open, scene.at, |at| {
-            let style = clip.style.visual_at(at);
+            let style = clip.style.visual_at(scene.near(at));
             let Some(places) = own_points(at) else {
                 let stand = Stand::of(extent, &style, project, output);
                 return stand.corners().map(Vec::from);
@@ -155,7 +162,7 @@ impl FrameRenderer {
         ground: &effects::Ground,
         placement: &Placement,
     ) -> Result<[Option<Image>; 2]> {
-        let masks = clip.masks.at(assembly.scene.at);
+        let masks = clip.masks.at(assembly.scene.now());
         if ride(&masks) == MaskRide::OnCanvas {
             let space = MaskSpace::on_canvas(style, assembly.scene.timeline.canvas);
             let mask = self.clip_mask(assembly, clip, &space, &ground.objects)?;
@@ -200,7 +207,8 @@ impl FrameRenderer {
             let stands = stand.repeat(exposure.times.len());
             let mut sweeping = Sweeping::new((canvas, output), &stands, look, blending);
             for at in &exposure.times {
-                let (style, pinned) = (clip.style.visual_at(*at), pins.pins_at(*at));
+                let moment = assembly.scene.near(*at);
+                let (style, pinned) = (clip.style.visual_at(moment), pins.pins_at(moment));
                 let sizes = (project, output);
                 let bent = self.bent(&mut assembly.graph, rubber, &style, &pinned, sizes)?;
                 sweeping.add(&mut self.passes, &mut assembly.graph, bent, &stand)?;
@@ -211,7 +219,7 @@ impl FrameRenderer {
             .times
             .iter()
             .map(|at| {
-                let style = clip.style.visual_at(*at);
+                let style = clip.style.visual_at(assembly.scene.near(*at));
                 Stand::of(layer.extent, &style, project, output)
             })
             .collect();
@@ -256,13 +264,13 @@ impl FrameRenderer {
             (assembly.scene.timeline.canvas, assembly.scene.output);
         let (picture, size) = match content {
             Redrawn::Title(content) => {
-                let content = assembly.scene.parts.text(content, at);
+                let content = assembly.scene.parts.text(content, assembly.scene.near(at));
                 let title = self.texts.picture(
                     &mut self.passes,
                     &mut assembly.graph,
                     &content,
                     TextMoment {
-                        at,
+                        at: assembly.scene.near(at),
                         spoken_at: assembly.scene.at,
                     },
                     project,
@@ -273,7 +281,10 @@ impl FrameRenderer {
             Redrawn::Shape(content) => {
                 // Холст у всех мест один: в нём хватает места на всю выдержку.
                 let room = shape_room(&assembly.scene, clip, content, layer.style);
-                let look = assembly.scene.parts.shape(clip.id, content.at(at));
+                let look = assembly
+                    .scene
+                    .parts
+                    .shape(clip.id, content.at(assembly.scene.near(at)));
                 let picture = self.shape_picture(assembly, &look, &room)?;
                 (picture, room.size)
             }

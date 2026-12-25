@@ -1,5 +1,5 @@
 //! Титр: что написано и как это выглядит. Размеры — в пикселях проекта.
-use super::Rgba;
+use super::{Moment, Rgba};
 use crate::time::MediaTime;
 use std::{borrow::Cow, ops::Range, sync::Arc};
 
@@ -83,7 +83,7 @@ pub enum TextLooks {
 }
 
 pub trait TextLookSource: Send + Sync + std::fmt::Debug {
-    fn look_at(&self, at: MediaTime) -> TextLook;
+    fn look_at(&self, at: Moment<'_>) -> TextLook;
 }
 
 /// Что движется как одно целое. Порядок — от мелкого к крупному.
@@ -137,17 +137,17 @@ pub struct UnitPoses {
 
 pub trait TextMotionSource: Send + Sync + std::fmt::Debug {
     /// Позы в момент `at`. Пусто — текст стоит на месте.
-    fn poses_at(&self, at: MediaTime, count: &TextCount) -> Vec<UnitPoses>;
+    fn poses_at(&self, at: Moment<'_>, count: &TextCount) -> Vec<UnitPoses>;
 
     /// Самое сильное размытие буквы за всё движение: запас под него готовится один раз.
-    fn most_blur(&self, at: MediaTime) -> f64;
+    fn most_blur(&self, at: Moment<'_>) -> f64;
 }
 
 impl TextLooks {
-    pub fn at(&self, at: MediaTime) -> Cow<'_, TextLook> {
+    pub fn at<'a>(&self, at: impl Into<Moment<'a>>) -> Cow<'_, TextLook> {
         match self {
             Self::Constant(look) => Cow::Borrowed(look),
-            Self::Animated(source) => Cow::Owned(source.look_at(at)),
+            Self::Animated(source) => Cow::Owned(source.look_at(at.into())),
         }
     }
 }

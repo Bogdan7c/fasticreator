@@ -11,7 +11,10 @@ use crate::{
         time::{Time, TimeRange},
     },
 };
-use media_engine::timeline::{LineSide, LineTip};
+use media_engine::{
+    time::MediaTime,
+    timeline::{LineSide, LineTip},
+};
 use property::{Id, KnobValue};
 
 fn secs(value: f64) -> Time {

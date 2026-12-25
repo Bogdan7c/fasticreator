@@ -14,10 +14,7 @@ use crate::model::{
     mask::{MaskShape, MaskStack},
     project::{ClipContent, Project},
 };
-use media_engine::{
-    time::MediaTime,
-    timeline::{EffectSource, Effects, MaskedEffect, VideoEffect},
-};
+use media_engine::timeline::{EffectSource, Effects, MaskedEffect, VideoEffect};
 use property::Id;
 use std::sync::Arc;
 
@@ -254,7 +251,7 @@ fn reach(
     if place.masks.changes_over_time() || matches!(place.before, Effects::Animated(_)) {
         Effects::Animated(Arc::new(place))
     } else {
-        Effects::Constant(place.effects_at(to_media_time(place.clip.timeline().start())))
+        Effects::Constant(place.effects_at(to_media_time(place.clip.timeline().start()).into()))
     }
 }
 
@@ -269,8 +266,8 @@ struct Reach {
 }
 
 impl EffectSource<MaskedEffect> for Reach {
-    fn effects_at(&self, at: MediaTime) -> Vec<MaskedEffect> {
-        let moment = Moment::new(&self.clip, to_project_time(at), self.footage.as_ref());
+    fn effects_at(&self, at: media_engine::timeline::Moment<'_>) -> Vec<MaskedEffect> {
+        let moment = Moment::new(&self.clip, to_project_time(at.at), self.footage.as_ref());
         let mut effects = self.before.at(at).into_owned();
         effects.push(MaskedEffect {
             effect: VideoEffect::Stencil(1.0),

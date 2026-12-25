@@ -13,7 +13,7 @@ const RIGHT: u64 = 2;
 struct Fixed(PartsLook);
 
 impl PartsSource for Fixed {
-    fn parts_at(&self, _: MediaTime) -> PartsLook {
+    fn parts_at(&self, _: crate::timeline::Moment<'_>) -> PartsLook {
         self.0.clone()
     }
 }
@@ -131,4 +131,42 @@ fn a_nested_graphic_is_one_part() {
             "{red}"
         );
     }
+}
+
+/// Стоит там, куда показывают часы монтажа снаружи: за секунду проходит половину кадра.
+#[derive(Debug)]
+struct ByOuterClock;
+
+impl StyleSource for ByOuterClock {
+    fn visual_at(&self, at: Moment<'_>) -> VisualStyle {
+        let outside = at.outside().map_or(0.0, |outer| outer.at.as_secs_f64());
+        VisualStyle {
+            offset_x: outside * f64::from(CANVAS.width) / 2.0,
+            ..VisualStyle::default()
+        }
+    }
+
+    fn gain_at(&self, _: MediaTime) -> f32 {
+        1.0
+    }
+}
+
+/// Содержимое графики стоит на одном кадре, а то, что у детали меняют снаружи, продолжает идти.
+#[test]
+fn a_part_knows_the_time_outside_even_when_its_own_stands() {
+    let mut part = square(LEFT, -1.0);
+    part.style = Arc::new(ByOuterClock);
+    let mut clip = graphic(9, vec![vec![part]], PartsLook::default());
+    let VisualContent::Media(segment) = &mut clip.content else {
+        panic!("графика — это монтаж в клипе")
+    };
+    segment.pace = steady(0);
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let montage = timeline(vec![vec![clip]]);
+    let mut seen = |at: f64| {
+        let frame = renderer.render(&montage, seconds(at), CANVAS).unwrap();
+        colors(&read_pixels(&frame)).map(|color| color == [255, 0, 0])
+    };
+    assert_eq!(seen(0.0), [true, false]);
+    assert_eq!(seen(1.0), [false, true]);
 }

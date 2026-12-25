@@ -695,8 +695,8 @@ fn translated<E: SideBySide>(
 }
 
 impl<E: SideBySide> EffectSource<E> for ClipEffects<E> {
-    fn effects_at(&self, at: MediaTime) -> Vec<E> {
-        let moment = Moment::new(&self.clip, to_project_time(at), self.footage.as_ref());
+    fn effects_at(&self, at: media_engine::timeline::Moment<'_>) -> Vec<E> {
+        let moment = Moment::new(&self.clip, to_project_time(at.at), self.footage.as_ref());
         translated(&self.clip, &self.translate, &moment)
     }
 }
@@ -731,8 +731,8 @@ fn fade_length(transition_half: MediaTime, own: Time) -> MediaTime {
 struct ClipLook(PlaybackClip);
 
 impl StyleSource for ClipLook {
-    fn visual_at(&self, at: MediaTime) -> VisualStyle {
-        motion::look_at(&self.0, at)
+    fn visual_at(&self, at: media_engine::timeline::Moment<'_>) -> VisualStyle {
+        motion::look_at(&self.0, at.at)
     }
 
     fn gain_at(&self, at: MediaTime) -> f32 {
@@ -749,7 +749,7 @@ struct ClipVoice {
 }
 
 impl StyleSource for ClipVoice {
-    fn visual_at(&self, at: MediaTime) -> VisualStyle {
+    fn visual_at(&self, at: media_engine::timeline::Moment<'_>) -> VisualStyle {
         self.look.visual_at(at)
     }
 

@@ -1,5 +1,5 @@
 //! Булавки: картинка клипа гнётся вслед за точками, которые к ней прикололи.
-use crate::time::MediaTime;
+use super::Moment;
 
 /// Больше булавок видеокарта разом не считает. Предел памяти, а не вкуса: на человека с руками, ногами и
 /// лицом уходит десяток.
@@ -53,5 +53,5 @@ impl Pinned {
 
 /// Отвечает, где булавки в конкретный момент проекта.
 pub trait PinsSource: Send + Sync + std::fmt::Debug {
-    fn pins_at(&self, at: MediaTime) -> Pinned;
+    fn pins_at(&self, at: Moment<'_>) -> Pinned;
 }

@@ -374,8 +374,8 @@ impl<F> std::fmt::Debug for Sweep<F> {
 }
 
 impl<F: Fn(f64) -> AudioEffect + Send + Sync> EffectSource<AudioEffect> for Sweep<F> {
-    fn effects_at(&self, at: MediaTime) -> Vec<AudioEffect> {
-        let share = (at.as_secs_f64() / self.seconds).clamp(0.0, 1.0);
+    fn effects_at(&self, at: Moment<'_>) -> Vec<AudioEffect> {
+        let share = (at.at.as_secs_f64() / self.seconds).clamp(0.0, 1.0);
         vec![(self.effect)(self.from + (self.to - self.from) * share)]
     }
 }

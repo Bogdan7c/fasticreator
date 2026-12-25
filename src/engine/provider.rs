@@ -364,7 +364,7 @@ fn single_frame(id: u64, segment: MediaSegment, size: PixelSize) -> Timeline {
 struct PlainLook;
 
 impl StyleSource for PlainLook {
-    fn visual_at(&self, _at: MediaTime) -> VisualStyle {
+    fn visual_at(&self, _at: media_engine::timeline::Moment<'_>) -> VisualStyle {
         VisualStyle::default()
     }
 

@@ -5,10 +5,7 @@ use super::{
     timeline::to_project_time,
 };
 use crate::model::motion;
-use media_engine::{
-    time::MediaTime,
-    timeline::{PartsLook, PartsSource, Repaint, Sketch},
-};
+use media_engine::timeline::{PartsLook, PartsSource, Repaint, Sketch};
 use std::sync::Arc;
 
 /// `None` — содержимое видно как есть.
@@ -39,8 +36,8 @@ struct Parts {
 }
 
 impl PartsSource for Parts {
-    fn parts_at(&self, at: MediaTime) -> PartsLook {
-        let at = to_project_time(at);
+    fn parts_at(&self, at: media_engine::timeline::Moment<'_>) -> PartsLook {
+        let at = to_project_time(at.at);
         let local = self.clip.local_time(at);
         let changes = self.clip.repaint().map(|repaint| repaint.changes_at(local));
         let changes = changes.unwrap_or_default().into_iter();

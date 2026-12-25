@@ -29,12 +29,12 @@ fn a_followed_title_moves_in_the_engine() {
     // Титр лежит на верхней дорожке, а верхняя рисуется последней.
     let title = &timeline.visual_tracks.last().unwrap().clips[0];
     for at in [0.0, 1.5, 8.0] {
-        let look = title.style.visual_at(to_media_time(seconds(at)));
+        let look = title.style.visual_at(to_media_time(seconds(at)).into());
         let known = scene.title_at(at);
         assert!((look.offset_x - f64::from(known.pos_x)).abs() < 1e-3);
         assert!((look.scale_x - f64::from(pose(at).scale)).abs() < 1e-4);
     }
-    let hidden = title.style.visual_at(to_media_time(seconds(4.5)));
+    let hidden = title.style.visual_at(to_media_time(seconds(4.5)).into());
     assert_eq!(hidden.opacity, 0.0);
 }
 
@@ -44,7 +44,7 @@ fn a_title_on_a_surface_reaches_the_engine_with_its_tilt() {
     scene.follow_from(0.0, |follow| follow.surface = true);
     let timeline = timeline(&scene.project);
     let title = &timeline.visual_tracks.last().unwrap().clips[0];
-    let look = title.style.visual_at(to_media_time(seconds(7.0)));
+    let look = title.style.visual_at(to_media_time(seconds(7.0)).into());
     // То, что закрывало рамку в первом кадре, закрывает её и теперь, когда предмет отвернулся.
     let on_frame = |corners: Corners| Quad::from(corners.map(|corner| corner.times(WIDTH)));
     let shown = look.laid.apply_quad(&on_frame(OUTLINE.corners())).unwrap();
@@ -54,7 +54,7 @@ fn a_title_on_a_surface_reaches_the_engine_with_its_tilt() {
         assert!(miss < 0.05, "{shown:?} {known:?}");
     }
     let still = &timeline.visual_tracks[0].clips[0];
-    let still = still.style.visual_at(to_media_time(seconds(7.0)));
+    let still = still.style.visual_at(to_media_time(seconds(7.0)).into());
     assert_eq!(still.laid, Projection::STILL);
 }
 

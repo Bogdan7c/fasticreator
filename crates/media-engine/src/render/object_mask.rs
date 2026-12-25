@@ -13,7 +13,9 @@ use crate::{
     error::Result,
     steady::Steadied,
     time::MediaTime,
-    timeline::{Cutout, Mask, MaskOperation, MaskShape, ObjectMask, PixelSize, Takes, VisualClip},
+    timeline::{
+        Cutout, Mask, MaskOperation, MaskShape, Moment, ObjectMask, PixelSize, Takes, VisualClip,
+    },
 };
 use gpu::{Draw, Graph, Image, Size};
 use std::sync::Arc;
@@ -329,7 +331,7 @@ fn heaviest(moments: &Moments) -> MediaTime {
 }
 
 /// Маски-предметы клипа и его эффектов в этот момент.
-pub(super) fn needed(clip: &VisualClip, at: MediaTime) -> Vec<Mask> {
+pub(super) fn needed(clip: &VisualClip, at: Moment<'_>) -> Vec<Mask> {
     let mut masks = Vec::new();
     let mut take = |list: &[Mask]| {
         masks.extend(list.iter().filter(|mask| mask.is_object()).cloned());

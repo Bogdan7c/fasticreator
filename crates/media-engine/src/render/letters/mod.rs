@@ -22,7 +22,7 @@ use crate::{
     error::Result,
     time::MediaTime,
     timeline::{
-        PixelSize, TextAlignment, TextContent, TextFont, TextLook, TextPlacement, UnitPoses,
+        Moment, PixelSize, TextAlignment, TextContent, TextFont, TextLook, TextPlacement, UnitPoses,
     },
 };
 use emoji::Emojis;
@@ -161,8 +161,8 @@ pub(super) struct TextCache {
 
 /// Когда смотрят на титр.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct TextMoment {
-    pub(super) at: MediaTime,
+pub(super) struct TextMoment<'a> {
+    pub(super) at: Moment<'a>,
     /// Какое слово выделено, решает сам кадр, а не миг выдержки: иначе в одном кадре были бы видны
     /// два выделения сразу.
     pub(super) spoken_at: MediaTime,
@@ -204,7 +204,7 @@ impl TextCache {
         passes: &mut Passes,
         graph: &mut Graph,
         content: &TextContent,
-        at: TextMoment,
+        at: TextMoment<'_>,
         frame: PixelSize,
         raster: (PixelSize, f64),
     ) -> Result<TextPicture> {
@@ -295,7 +295,7 @@ impl TextCache {
     pub(super) fn letters_at(
         &mut self,
         content: &TextContent,
-        at: MediaTime,
+        at: Moment<'_>,
         frame: PixelSize,
     ) -> Vec<[f64; 2]> {
         self.follow_fonts();

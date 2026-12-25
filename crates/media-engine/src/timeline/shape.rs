@@ -1,4 +1,5 @@
 //! Фигура: прямоугольник, круг, звезда. Размеры — в пикселях проекта, отсчёт от середины кадра.
+use super::Moment;
 use crate::time::{MediaRange, MediaTime};
 pub use figures::{
     Cap as LineCap, Dashes as LineDashes, Figure as ShapeFigure, Join as LineJoin,
@@ -47,7 +48,7 @@ pub struct ShapeLook {
 
 /// Отвечает, как выглядит фигура в конкретный момент проекта.
 pub trait ShapeSource: Send + Sync + std::fmt::Debug {
-    fn look_at(&self, at: MediaTime) -> ShapeLook;
+    fn look_at(&self, at: Moment<'_>) -> ShapeLook;
 }
 
 #[derive(Clone, Debug)]
@@ -61,10 +62,10 @@ pub enum ShapeContent {
 const ROOM_LOOKS: i64 = 4;
 
 impl ShapeContent {
-    pub fn at(&self, at: MediaTime) -> Cow<'_, ShapeLook> {
+    pub fn at<'a>(&self, at: impl Into<Moment<'a>>) -> Cow<'_, ShapeLook> {
         match self {
             Self::Constant(look) => Cow::Borrowed(look),
-            Self::Animated(source) => Cow::Owned(source.look_at(at)),
+            Self::Animated(source) => Cow::Owned(source.look_at(at.into())),
         }
     }
 
@@ -73,12 +74,17 @@ impl ShapeContent {
     }
 
     /// Стороны поля с серединой в середине клипа, в которое фигура помещается всё это время.
-    pub(crate) fn room(&self, during: MediaRange) -> [f64; 2] {
+    /// `moment` ставит время клипа внутрь монтажей, в которых он лежит.
+    pub(crate) fn room<'a>(
+        &self,
+        during: MediaRange,
+        moment: impl Fn(MediaTime) -> Moment<'a>,
+    ) -> [f64; 2] {
         let looks = if self.changes() { ROOM_LOOKS } else { 0 };
         let length = during.duration().ticks();
         let sides = (0..=looks).map(|look| {
             let passed = MediaTime::from_ticks(length * look / ROOM_LOOKS);
-            self.at(during.start.saturating_add(passed)).room()
+            self.at(moment(during.start.saturating_add(passed))).room()
         });
         sides.fold([0.0; 2], |known, now| {
             [known[0].max(now[0]), known[1].max(now[1])]

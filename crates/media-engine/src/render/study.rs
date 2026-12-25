@@ -226,7 +226,7 @@ fn only_clip(segment: MediaSegment, size: PixelSize) -> Timeline {
 struct AsRecorded;
 
 impl StyleSource for AsRecorded {
-    fn visual_at(&self, _at: MediaTime) -> VisualStyle {
+    fn visual_at(&self, _at: crate::timeline::Moment<'_>) -> VisualStyle {
         VisualStyle::default()
     }
 

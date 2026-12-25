@@ -71,7 +71,7 @@ fn a_keyed_color_reaches_the_engine() {
     }
     let look = parts(&project)
         .unwrap()
-        .parts_at(MediaTime::from_secs_f64(1.0));
+        .parts_at(MediaTime::from_secs_f64(1.0).into());
     let [repaint] = look.repaints[..] else {
         panic!("{look:?}");
     };
@@ -92,11 +92,11 @@ fn parts_are_drawn_from_below() {
     let id = project.clip(clip).unwrap().compound().unwrap();
     let inside = inside.compound(id).unwrap().visual().tracks().to_vec();
     let [high, low] = [0, 1].map(|track: usize| inside[track].clips()[0].id().value());
-    let look = source.parts_at(MediaTime::from_secs_f64(0.5));
+    let look = source.parts_at(MediaTime::from_secs_f64(0.5).into());
     assert!(
         look.sketches[&low].line > look.sketches[&high].line,
         "{look:?}"
     );
-    let look = source.parts_at(MediaTime::from_secs_f64(3.0));
+    let look = source.parts_at(MediaTime::from_secs_f64(3.0).into());
     assert!(look.sketches.values().all(|one| *one == Sketch::WHOLE));
 }

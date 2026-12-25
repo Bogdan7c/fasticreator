@@ -395,9 +395,9 @@ fn an_unfinished_contour_changes_nothing() {
 struct SlidingMask;
 
 impl EffectSource<Mask> for SlidingMask {
-    fn effects_at(&self, at: MediaTime) -> Vec<Mask> {
+    fn effects_at(&self, at: Moment<'_>) -> Vec<Mask> {
         vec![Mask {
-            center: [at.as_secs_f64() * 100.0, 0.0],
+            center: [at.at.as_secs_f64() * 100.0, 0.0],
             ..block(40.0, 40.0)
         }]
     }

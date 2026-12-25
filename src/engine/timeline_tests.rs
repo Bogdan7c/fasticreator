@@ -290,7 +290,7 @@ fn style_reaches_the_engine_in_its_units_and_follows_keyframes() {
     }
     let timeline = montage.build();
     let style = &timeline.visual_tracks[0].clips[0].style;
-    let middle = style.visual_at(to_media_time(seconds(1.0)));
+    let middle = style.visual_at(to_media_time(seconds(1.0)).into());
     assert!((middle.opacity - 0.5).abs() < 1e-3, "{}", middle.opacity);
     assert_eq!(middle.offset_x, 120.0);
 }
@@ -312,7 +312,7 @@ fn the_picture_flies_along_its_path_and_grows_from_its_pivot() {
     let offset_at = |montage: &Montage, at: f64| {
         let timeline = montage.build();
         let look = &timeline.visual_tracks[0].clips[0].style;
-        let look = look.visual_at(to_media_time(seconds(at)));
+        let look = look.visual_at(to_media_time(seconds(at)).into());
         (look.offset_x, look.offset_y)
     };
     let (across, up) = offset_at(&montage, 1.0);
@@ -412,7 +412,7 @@ fn reversed_frozen_disabled_and_faded_clips_reach_the_engine() {
         let VisualContent::Media(segment) = &built.content else {
             panic!("ожидался файл");
         };
-        let style = built.style.visual_at(to_media_time(at(offset)));
+        let style = built.style.visual_at(to_media_time(at(offset)).into());
         let source = segment.source_time(to_media_time(seconds(offset)));
         (source.ticks(), style.opacity)
     };

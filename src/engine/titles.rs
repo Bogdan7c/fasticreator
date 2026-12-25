@@ -173,15 +173,19 @@ impl TitleSource {
 }
 
 impl TextLookSource for TitleSource {
-    fn look_at(&self, at: MediaTime) -> TextLook {
-        engine_look(&self.style_at(at))
+    fn look_at(&self, at: media_engine::timeline::Moment<'_>) -> TextLook {
+        engine_look(&self.style_at(at.at))
     }
 }
 
 impl TextMotionSource for TitleSource {
-    fn poses_at(&self, at: MediaTime, count: &TextCount) -> Vec<UnitPoses> {
-        let local = self.0.local_time(to_project_time(at));
-        let size = f64::from(self.style_at(at).format.size);
+    fn poses_at(
+        &self,
+        at: media_engine::timeline::Moment<'_>,
+        count: &TextCount,
+    ) -> Vec<UnitPoses> {
+        let local = self.0.local_time(to_project_time(at.at));
+        let size = f64::from(self.style_at(at.at).format.size);
         let count = |unit| count.of(engine_unit(unit));
         let length = self.0.timeline().duration();
         let moves = self.0.motions().poses_at(local, length, count);
@@ -195,7 +199,7 @@ impl TextMotionSource for TitleSource {
                     .map(|pose| {
                         let mut placed = engine_pose(pose, size);
                         if matches!(part.unit, motion::TextUnit::Whole | motion::TextUnit::Part) {
-                            self.lean_on_pivot(&mut placed, at);
+                            self.lean_on_pivot(&mut placed, at.at);
                         }
                         placed
                     })
@@ -204,7 +208,7 @@ impl TextMotionSource for TitleSource {
             .collect()
     }
 
-    fn most_blur(&self, at: MediaTime) -> f64 {
+    fn most_blur(&self, at: media_engine::timeline::Moment<'_>) -> f64 {
         // Размытия нескольких движений складываются: запас нужен под худший случай.
         let moves = self
             .0
@@ -214,7 +218,7 @@ impl TextMotionSource for TitleSource {
                 MotionKind::Move { movement, .. } => Some(movement.pose.blur),
                 _ => None,
             });
-        percent(moves.sum()) * f64::from(self.style_at(at).format.size)
+        percent(moves.sum()) * f64::from(self.style_at(at.at).format.size)
     }
 }
 

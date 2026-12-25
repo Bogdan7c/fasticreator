@@ -8,6 +8,7 @@ mod cutout;
 mod gain_curve;
 mod look;
 mod matte;
+mod moment;
 mod pace;
 mod parts;
 mod pins;
@@ -28,6 +29,7 @@ pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
 };
 pub use matte::{LayerMatte, MatteReading};
+pub use moment::{Level, Moment};
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use parts::{PartsLook, PartsSource, Repaint, Sketch, faded};
@@ -218,14 +220,14 @@ pub enum Effects<E> {
 /// Отвечает, какие эффекты с какими значениями действуют в конкретный момент проекта.
 /// Набор и порядок эффектов от момента не зависят, меняются только значения.
 pub trait EffectSource<E>: Send + Sync + std::fmt::Debug {
-    fn effects_at(&self, at: MediaTime) -> Vec<E>;
+    fn effects_at(&self, at: Moment<'_>) -> Vec<E>;
 }
 
 impl<E: Clone> Effects<E> {
-    pub fn at(&self, at: MediaTime) -> Cow<'_, [E]> {
+    pub fn at<'a>(&self, at: impl Into<Moment<'a>>) -> Cow<'_, [E]> {
         match self {
             Self::Constant(effects) => Cow::Borrowed(effects),
-            Self::Animated(source) => Cow::Owned(source.effects_at(at)),
+            Self::Animated(source) => Cow::Owned(source.effects_at(at.into())),
         }
     }
 }
@@ -244,7 +246,7 @@ impl<E> Default for Effects<E> {
 
 /// Отвечает, как выглядит клип в конкретный момент проекта.
 pub trait StyleSource: Send + Sync + std::fmt::Debug {
-    fn visual_at(&self, at: MediaTime) -> VisualStyle;
+    fn visual_at(&self, at: Moment<'_>) -> VisualStyle;
     /// Громкость множителем: 1.0 — без изменений.
     fn gain_at(&self, at: MediaTime) -> f32;
 }

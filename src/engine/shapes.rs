@@ -8,11 +8,8 @@ use crate::model::{
     shape::{Shape, ShapeFill, ShapeForm, ShapeKind, ShapeLineInk, ShapeOutline},
     time::Time,
 };
-use media_engine::{
-    time::MediaTime,
-    timeline::{
-        GradientCourse, LineInk, ShapeContent, ShapeInk, ShapeLine, ShapeLook, ShapeSource, faded,
-    },
+use media_engine::timeline::{
+    GradientCourse, LineInk, ShapeContent, ShapeInk, ShapeLine, ShapeLook, ShapeSource, faded,
 };
 use std::sync::Arc;
 
@@ -36,8 +33,8 @@ pub(super) fn shape_content(shape: &Shape, clip: &PlaybackClip) -> ShapeContent 
 struct MovingShape(PlaybackClip);
 
 impl ShapeSource for MovingShape {
-    fn look_at(&self, at: MediaTime) -> ShapeLook {
-        let at = to_project_time(at);
+    fn look_at(&self, at: media_engine::timeline::Moment<'_>) -> ShapeLook {
+        let at = to_project_time(at.at);
         match self.0.shape() {
             Some(shape) => look(shape, &self.0, at),
             // Источник создаётся только для клипа с фигурой, и сменить её в копии некому.

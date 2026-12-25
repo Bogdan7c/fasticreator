@@ -81,9 +81,9 @@ struct Blurred {
 
 impl EffectSource<MaskedEffect> for Blurred {
     /// Размытие стоит в списке всё время, даже нулевое: набор эффектов от момента не зависит.
-    fn effects_at(&self, at: MediaTime) -> Vec<MaskedEffect> {
+    fn effects_at(&self, at: media_engine::timeline::Moment<'_>) -> Vec<MaskedEffect> {
         let mut effects = self.own.at(at).into_owned();
-        effects.extend(self.blur(self.clip.pose_at(to_project_time(at))));
+        effects.extend(self.blur(self.clip.pose_at(to_project_time(at.at))));
         effects
     }
 }

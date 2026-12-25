@@ -27,8 +27,8 @@ impl<F> std::fmt::Debug for Moving<F> {
 }
 
 impl<F: Fn(f64) -> VisualStyle + Send + Sync> StyleSource for Moving<F> {
-    fn visual_at(&self, at: MediaTime) -> VisualStyle {
-        self.0(at.as_secs_f64() - SHOT)
+    fn visual_at(&self, at: Moment<'_>) -> VisualStyle {
+        self.0(at.at.as_secs_f64() - SHOT)
     }
     fn gain_at(&self, _at: MediaTime) -> f32 {
         1.0
@@ -317,8 +317,8 @@ const INK: Rgba = Rgba {
 struct Flight([f64; 2], TextUnit);
 
 impl TextMotionSource for Flight {
-    fn poses_at(&self, at: MediaTime, count: &TextCount) -> Vec<UnitPoses> {
-        let since = (at.as_secs_f64() - SHOT) * FPS / FILM.share;
+    fn poses_at(&self, at: Moment<'_>, count: &TextCount) -> Vec<UnitPoses> {
+        let since = (at.at.as_secs_f64() - SHOT) * FPS / FILM.share;
         let pose = TextPose {
             offset: self.0.map(|way| way * since),
             scale: 1.0,
@@ -331,7 +331,7 @@ impl TextMotionSource for Flight {
             poses: vec![pose; count.of(self.1)],
         }]
     }
-    fn most_blur(&self, _at: MediaTime) -> f64 {
+    fn most_blur(&self, _at: Moment<'_>) -> f64 {
         0.0
     }
 }

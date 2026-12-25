@@ -14,7 +14,6 @@ use crate::model::{
 };
 use media_engine::{
     color_range::ColorRange,
-    time::MediaTime,
     timeline::{
         self as engine, BlendMode, EffectSource, Effects, MaskAnchor, MaskOperation, MaskShape,
         MaskedEffect,
@@ -84,8 +83,8 @@ struct AnimatedMasks {
 }
 
 impl EffectSource<engine::Mask> for AnimatedMasks {
-    fn effects_at(&self, at: MediaTime) -> Vec<engine::Mask> {
-        let moment = Moment::new(&self.clip, to_project_time(at), self.footage.as_ref());
+    fn effects_at(&self, at: media_engine::timeline::Moment<'_>) -> Vec<engine::Mask> {
+        let moment = Moment::new(&self.clip, to_project_time(at.at), self.footage.as_ref());
         masks_at(self.clip.masks(), &moment)
     }
 }

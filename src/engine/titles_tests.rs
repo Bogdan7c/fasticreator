@@ -106,7 +106,7 @@ fn letters_move_only_while_the_title_appears() {
         words: 2,
         lines: 1,
     };
-    let poses = |time| source.poses_at(MediaTime::from_ticks(seconds(time).ticks()), &count);
+    let poses = |time| source.poses_at(MediaTime::from_ticks(seconds(time).ticks()).into(), &count);
     let start = poses(1.0);
     assert_eq!(start[0].unit, TextUnit::Letter);
     assert_eq!(start[0].poses.len(), 6);

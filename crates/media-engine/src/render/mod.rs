@@ -86,8 +86,8 @@ use crate::{
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
     timeline::{
-        BlendMode, Material, MediaSegment, PartsLook, PixelSize, ShapeContent, ShapeLook, Timeline,
-        VisualClip, VisualContent, VisualStyle, VisualTrack,
+        BlendMode, Level, Material, MediaSegment, Moment, PartsLook, PixelSize, ShapeContent,
+        ShapeLook, Timeline, VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
 };
 use colour::Picture;
@@ -252,6 +252,8 @@ struct Scene<'timeline> {
     at: MediaTime,
     /// Сколько времени этого монтажа проходит за один показанный кадр.
     frame: MediaTime,
+    /// Монтажи, внутри которых он лежит, начиная с самого внешнего.
+    above: Rc<[Level]>,
     /// Размер холста этого монтажа.
     output: PixelSize,
     backdrop: Backdrop,
@@ -261,6 +263,29 @@ struct Scene<'timeline> {
     backward: bool,
     /// Что меняют у деталей составные клипы, внутри которых монтаж лежит.
     parts: Rc<PartsLook>,
+}
+
+impl Scene<'_> {
+    /// Показанный момент вместе с часами монтажей снаружи.
+    fn now(&self) -> Moment<'_> {
+        Moment::inside(self.at, &self.above, 0.0)
+    }
+
+    /// Момент `at` этого же монтажа рядом с показанным: из таких складывают смаз.
+    fn near(&self, at: MediaTime) -> Moment<'_> {
+        let passed = at.saturating_sub(self.at).ticks() as f64;
+        let drift = passed / self.frame.ticks().max(1) as f64;
+        Moment::inside(at, &self.above, drift)
+    }
+
+    /// Монтажи снаружи для того, что вложено в этот.
+    fn with_itself(&self) -> Rc<[Level]> {
+        let own = Level {
+            at: self.at,
+            frame: self.frame,
+        };
+        self.above.iter().copied().chain([own]).collect()
+    }
 }
 
 /// Всё, что копится за одну сборку кадра.
@@ -517,6 +542,7 @@ impl FrameRenderer {
                 timeline,
                 at,
                 frame: timeline.frame_rate.frame_start(1),
+                above: Rc::default(),
                 output,
                 backdrop: Backdrop::Black,
                 inside: ClipPath::new(),
@@ -590,6 +616,7 @@ impl FrameRenderer {
             timeline: montage,
             at,
             frame: segment.frame_inside(offset, outer.frame, montage.frame_rate.frame_start(1)),
+            above: outer.with_itself(),
             output,
             backdrop: Backdrop::Unknown,
             inside: assembly.path_to(clip.id),
@@ -597,7 +624,7 @@ impl FrameRenderer {
             parts: Rc::new(outer.parts.passed_to(
                 clip.id,
                 match &segment.parts {
-                    Some(parts) => parts.parts_at(outer.at),
+                    Some(parts) => parts.parts_at(outer.now()),
                     None => PartsLook::default(),
                 },
             )),
@@ -632,7 +659,7 @@ impl FrameRenderer {
         clip: &'timeline VisualClip,
         blending: Blending,
     ) -> Result<Image> {
-        let mut style = clip.style.visual_at(assembly.scene.at);
+        let mut style = clip.style.visual_at(assembly.scene.now());
         if !matches!(clip.content, VisualContent::Shape(_)) && !clip.is_nested() {
             // Линий у букв и видео нет: пока рисуются соседи, они проступают.
             style.opacity *= assembly.scene.parts.sketch_of(clip.id).passed;
@@ -700,13 +727,13 @@ impl FrameRenderer {
                 (Chain::over(mixed, size), placement.pixels_per_unit)
             }
             ClipPicture::Text(content) => {
-                let content = assembly.scene.parts.text(content, assembly.scene.at);
+                let content = assembly.scene.parts.text(content, assembly.scene.now());
                 let title = self.texts.picture(
                     &mut self.passes,
                     &mut assembly.graph,
                     &content,
                     letters::TextMoment {
-                        at: assembly.scene.at,
+                        at: assembly.scene.now(),
                         spoken_at: assembly.scene.at,
                     },
                     project,
@@ -717,7 +744,7 @@ impl FrameRenderer {
             }
             ClipPicture::Shape(content, room) => {
                 let scene = &assembly.scene;
-                let look = scene.parts.shape(clip.id, content.at(scene.at));
+                let look = scene.parts.shape(clip.id, content.at(scene.now()));
                 let picture = self.shape_picture(assembly, &look, &room)?;
                 (Chain::over(picture, room.size), room.pixels_per_unit)
             }
@@ -734,13 +761,13 @@ impl FrameRenderer {
         let objects = self.objects.prepare(
             &mut self.passes,
             &mut assembly.graph,
-            &object_mask::needed(clip, assembly.scene.at),
+            &object_mask::needed(clip, assembly.scene.now()),
             &moments,
             clip.steady.as_deref(),
             (extent.laid(), placement.picture_size),
         )?;
         // До эффектов: цветокоррекция должна лечь на чистый край, а не на остатки фона.
-        for cleaning in objects.cleanings(&clip.masks.at(assembly.scene.at)) {
+        for cleaning in objects.cleanings(&clip.masks.at(assembly.scene.now())) {
             let picture = chain.settle(&mut self.passes, &mut assembly.graph)?;
             let graph = &mut assembly.graph;
             let size = placement.picture_size;
@@ -757,7 +784,7 @@ impl FrameRenderer {
         let pinned = clip
             .pins
             .as_ref()
-            .map(|pins| pins.pins_at(assembly.scene.at));
+            .map(|pins| pins.pins_at(assembly.scene.now()));
         if let Some(exposure) = exposure {
             let masks = self.swept_masks(assembly, clip, &style, &ground, &placement)?;
             let [own_mask, canvas_mask] = masks;
@@ -857,7 +884,7 @@ impl FrameRenderer {
         effects::apply(
             chain,
             &mut tools,
-            &clip.effects.at(assembly.scene.at),
+            &clip.effects.at(assembly.scene.now()),
             ground,
         )
     }
@@ -870,7 +897,7 @@ impl FrameRenderer {
         space: &MaskSpace,
         objects: &object_mask::Objects,
     ) -> Result<Option<Image>> {
-        let masks = clip.masks.at(assembly.scene.at);
+        let masks = clip.masks.at(assembly.scene.now());
         // Пока предмет не вырезан, клип виден целиком.
         if objects.awaits(&masks) {
             return Ok(None);
@@ -898,7 +925,7 @@ impl FrameRenderer {
         canvas: Image,
         clip: &'timeline VisualClip,
     ) -> Result<Image> {
-        let style = clip.style.visual_at(assembly.scene.at);
+        let style = clip.style.visual_at(assembly.scene.now());
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
@@ -1048,9 +1075,9 @@ fn shape_room(
     let open = clip
         .shutter
         .and_then(|_| clip.open_shutter(scene.at, scene.frame));
-    let mut sides = content.room(open.unwrap_or(still));
+    let mut sides = content.room(open.unwrap_or(still), |at| scene.near(at));
     // Размытие и свечение выходят за край фигуры: им отдан весь кадр.
-    if !clip.effects.at(scene.at).is_empty() {
+    if !clip.effects.at(scene.now()).is_empty() {
         sides[0] = sides[0].max(f64::from(project.width));
         sides[1] = sides[1].max(f64::from(project.height));
     }

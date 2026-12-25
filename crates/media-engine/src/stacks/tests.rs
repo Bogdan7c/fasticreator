@@ -223,9 +223,9 @@ fn everything_that_changes_the_picture_changes_the_print() {
 struct Trembling(f64);
 
 impl StyleSource for Trembling {
-    fn visual_at(&self, at: MediaTime) -> VisualStyle {
+    fn visual_at(&self, at: Moment<'_>) -> VisualStyle {
         VisualStyle {
-            offset_x: (at.as_secs_f64() * 30.0 * std::f64::consts::PI).sin() * self.0,
+            offset_x: (at.at.as_secs_f64() * 30.0 * std::f64::consts::PI).sin() * self.0,
             ..VisualStyle::default()
         }
     }
@@ -564,4 +564,39 @@ fn an_exact_frame_never_comes_from_a_smaller_film() {
     };
     assert_eq!(look(Detail::Fast(None), &mut renderer), (2, true));
     assert_eq!(look(Detail::Exact, &mut renderer), (0, false));
+}
+
+/// Снимок прошлого в отпечатке: содержимое графики стоит, но деталь слушает часы снаружи, и куски
+/// с разным временем — разные картинки.
+#[test]
+fn the_clock_outside_is_part_of_the_picture() {
+    #[derive(Debug)]
+    struct Fading;
+    impl StyleSource for Fading {
+        fn visual_at(&self, at: Moment<'_>) -> VisualStyle {
+            let outside = at.outside().map_or(0.0, |outer| outer.at.as_secs_f64());
+            VisualStyle {
+                opacity: 1.0 / (1.0 + outside),
+                ..VisualStyle::default()
+            }
+        }
+        fn gain_at(&self, _: MediaTime) -> f32 {
+            1.0
+        }
+    }
+    let of = |style: Arc<dyn StyleSource>| {
+        let mut part = picture(11, "FF0000", 0.5);
+        part.style = style;
+        let inner = montage(vec![part], 6.0);
+        let mut segment = MediaSegment::new(Material::Montage(Arc::new(inner)), MediaTime::ZERO);
+        segment.pace = steady(0);
+        let mut outer = clip(1, VisualContent::Media(segment), VisualStyle::default());
+        outer.range = range(0.0, 6.0);
+        let timeline = montage(vec![outer], 6.0);
+        [0, 1].map(|part| *prints(&timeline, part).last().unwrap())
+    };
+    let [first, second] = of(Arc::new(FixedStyle(VisualStyle::default(), 1.0)));
+    assert_eq!(first, second);
+    let [first, second] = of(Arc::new(Fading));
+    assert_ne!(first, second);
 }

@@ -233,8 +233,8 @@ struct Growing;
 
 impl ShapeSource for Growing {
     /// Правый край проезжает за открытый затвор сто пикселей, левый стоит.
-    fn look_at(&self, at: MediaTime) -> ShapeLook {
-        let since = at.as_secs_f64() - 0.5;
+    fn look_at(&self, at: Moment<'_>) -> ShapeLook {
+        let since = at.at.as_secs_f64() - 0.5;
         let width = 200.0 + since * 100.0 * 30.0 / 0.5;
         ShapeLook {
             shift: [(width - 200.0) / 2.0, 0.0],

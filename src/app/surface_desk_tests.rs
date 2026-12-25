@@ -393,7 +393,7 @@ fn a_title_can_match_the_footage_without_going_behind() {
         let tracks = state.timeline.visual_tracks.iter();
         let mut clips = tracks.flat_map(|track| &track.clips);
         let clip = clips.find(|clip| clip.id == title.value()).unwrap();
-        let style = clip.style.visual_at(clip.range.start);
+        let style = clip.style.visual_at(clip.range.start.into());
         style.veil.map(|sight| (sight.hides, sight.settles))
     };
     assert_eq!(told(&mut window), None);

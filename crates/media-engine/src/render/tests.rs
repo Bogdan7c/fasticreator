@@ -247,8 +247,8 @@ fn effects_change_the_picture_as_named() {
 struct RisingVignette;
 
 impl EffectSource<MaskedEffect> for RisingVignette {
-    fn effects_at(&self, at: MediaTime) -> Vec<MaskedEffect> {
-        let strength = at.as_secs_f64().clamp(0.0, 1.0);
+    fn effects_at(&self, at: Moment<'_>) -> Vec<MaskedEffect> {
+        let strength = at.at.as_secs_f64().clamp(0.0, 1.0);
         vec![effect("vignette", &[("strength", (strength * 100.0) as f32)]).into()]
     }
 }

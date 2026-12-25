@@ -15,8 +15,8 @@ use crate::{
     time::{MediaRange, MediaTime},
     timeline::Retouch,
     timeline::{
-        Cutout, Effects, Mask, MaskedEffect, Material, MediaSegment, TextContent, TextCount,
-        Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
+        Cutout, Effects, Level, Mask, MaskedEffect, Material, MediaSegment, Moment, TextContent,
+        TextCount, Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
         VisualTrack, cutouts_of,
     },
     veils,
@@ -25,6 +25,7 @@ use std::{
     collections::HashMap,
     fmt::{Debug, Write},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -42,6 +43,8 @@ pub(crate) struct Printer {
     frame: MediaTime,
     /// Сколько времени этого монтажа проходит за один показанный кадр.
     shown: MediaTime,
+    /// Монтажи, внутри которых он лежит, начиная с самого внешнего.
+    above: Rc<[Level]>,
     /// Встретилось ли то, чего ещё нет на диске: накидка, маска предмета или плавный кадр.
     is_waiting: bool,
 }
@@ -71,6 +74,7 @@ impl Printer {
         note(&mut mark, &(timeline.canvas, moments.len()));
         self.frame = timeline.frame_rate.frame_start(1);
         self.shown = self.frame;
+        self.above = Rc::default();
         let mut prints = vec![StackPrint(mark.number())];
         for track in &timeline.visual_tracks {
             for (number, at) in moments.iter().enumerate() {
@@ -121,7 +125,9 @@ impl Printer {
             shutter,
         } = clip;
         let passed = at.saturating_sub(range.start);
-        let style: VisualStyle = style.visual_at(at);
+        let above = self.above.clone();
+        let now = Moment::inside(at, &above, 0.0);
+        let style: VisualStyle = style.visual_at(now);
         note(mark, &(style, blend));
         if style.opacity <= 0.0 {
             return;
@@ -136,6 +142,9 @@ impl Printer {
                 ),
             );
             for moment in during(open) {
+                let away = moment.saturating_sub(at).ticks() as f64;
+                let moment =
+                    Moment::inside(moment, &above, away / self.shown.ticks().max(1) as f64);
                 note(mark, &clip.style.visual_at(moment));
                 if let Some(pins) = pins {
                     note(mark, &pins.pins_at(moment));
@@ -150,9 +159,9 @@ impl Printer {
         match content {
             VisualContent::Media(segment) => {
                 if let Some(parts) = &segment.parts {
-                    note(mark, &parts.parts_at(at));
+                    note(mark, &parts.parts_at(now));
                 }
-                self.media(mark, segment, passed, range.contains(at));
+                self.media(mark, segment, (at, passed), range.contains(at));
                 self.smooth(mark, clip, segment, passed);
                 if let Some(steadied) = steady {
                     note(mark, &steadied.aspect());
@@ -161,12 +170,12 @@ impl Printer {
                     }
                 }
             }
-            VisualContent::Text(content) => text_print(mark, content, at),
-            VisualContent::Shape(shape) => note(mark, &("shape", shape.at(at))),
+            VisualContent::Text(content) => text_print(mark, content, now),
+            VisualContent::Shape(shape) => note(mark, &("shape", shape.at(now))),
             VisualContent::Adjustment => mark.add(b"adjustment"),
             VisualContent::Missing => mark.add(b"missing"),
         }
-        let effects = effects.at(at);
+        let effects = effects.at(now);
         if !effects.is_empty() {
             // Эффект может двигаться сам: часы у него свои, от начала клипа.
             note(mark, &passed);
@@ -174,12 +183,12 @@ impl Printer {
         for effect in effects.iter() {
             effect_print(mark, effect);
         }
-        masks_print(mark, masks, at);
+        masks_print(mark, masks, now);
         if let VisualContent::Media(segment) = content {
             self.cutouts(mark, clip, segment, at);
         }
         if let Some(pins) = pins {
-            note(mark, &("pins", pins.pins_at(at)));
+            note(mark, &("pins", pins.pins_at(now)));
         }
         if let Some(matte) = matte {
             note(mark, &("matte", matte.reading, matte.is_inverted));
@@ -201,7 +210,8 @@ impl Printer {
         &mut self,
         mark: &mut Fingerprint,
         segment: &MediaSegment,
-        passed: MediaTime,
+        // Момент монтажа и сколько прошло от начала клипа.
+        (outside, passed): (MediaTime, MediaTime),
         is_inside: bool,
     ) {
         let MediaSegment {
@@ -241,12 +251,19 @@ impl Printer {
                 note(mark, &("montage", inner.canvas));
                 let usual = inner.frame_rate.frame_start(1);
                 let outer = (self.frame, self.shown);
+                let level = Level {
+                    at: outside,
+                    frame: self.shown,
+                };
+                let own = self.above.iter().copied().chain([level]).collect();
+                let above = std::mem::replace(&mut self.above, own);
                 self.frame = usual;
                 self.shown = segment.frame_inside(passed, self.shown, usual);
                 for track in &inner.visual_tracks {
                     self.track(mark, track, at, 0);
                 }
                 (self.frame, self.shown) = outer;
+                self.above = above;
                 mark.add(b"montage end");
             }
         }
@@ -384,14 +401,14 @@ fn effect_print(mark: &mut Fingerprint, masked: &MaskedEffect) {
     note(mark, masks);
 }
 
-fn masks_print(mark: &mut Fingerprint, masks: &Effects<Mask>, at: MediaTime) {
+fn masks_print(mark: &mut Fingerprint, masks: &Effects<Mask>, at: Moment<'_>) {
     let masks = masks.at(at);
     if !masks.is_empty() {
         note(mark, &masks);
     }
 }
 
-fn text_print(mark: &mut Fingerprint, content: &TextContent, at: MediaTime) {
+fn text_print(mark: &mut Fingerprint, content: &TextContent, at: Moment<'_>) {
     let TextContent {
         text,
         font,
@@ -403,7 +420,7 @@ fn text_print(mark: &mut Fingerprint, content: &TextContent, at: MediaTime) {
         word_starts: _,
     } = content;
     note(mark, &(text, font, parts, alignment, placement));
-    note(mark, &(look.at(at), content.spoken_word(at)));
+    note(mark, &(look.at(at), content.spoken_word(at.at)));
     if let Some(motion) = motion {
         // Сколько строк выйдет, решит вёрстка. Движению хватает и приблизительного счёта: другое
         // движение даст другие позы при любом числе частей.
