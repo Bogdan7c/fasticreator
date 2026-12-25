@@ -112,21 +112,40 @@ pub(super) fn show(button: &Response, rows: &mut MotionRows<'_, '_>, subject: Su
             segmented(menu, &places, &mut place, rows.config);
             menu.data_mut(|kept| kept.insert_temp(id, place));
             menu.add_space(4.0);
+            // Вкладки одной высоты — по самой полной: иначе меню перескочило бы из-под мыши на другую
+            // сторону кнопки.
+            let heights = MotionPlace::ALL.map(|place| tab_height(rows, subject, place));
+            let height = heights.into_iter().fold(0.0, f32::max).min(MOST_HEIGHT);
             ScrollArea::vertical()
-                .max_height(MOST_HEIGHT)
+                .max_height(height)
                 // Меню помнит высоту прошлой вкладки: без этого после короткой длинная не раскрылась бы.
-                .min_scrolled_height(MOST_HEIGHT)
+                .min_scrolled_height(height)
                 .show(menu, |list| {
-                    // Вкладки одной высоты: иначе меню перескочило бы из-под мыши на другую сторону
-                    // кнопки.
-                    list.set_min_height(MOST_HEIGHT);
+                    list.set_min_height(height);
                     offers(list, rows, subject, place);
                 });
         });
 }
 
-fn offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, place: MotionPlace) {
-    let ready: Vec<Offer> = match place.edge() {
+/// Высота вкладки без прокрутки.
+fn tab_height(rows: &MotionRows<'_, '_>, subject: Subject, place: MotionPlace) -> f32 {
+    let height = |tiles: usize| tiles.div_ceil(COLUMNS) as f32 * (TILE.y + LABEL_HEIGHT + GAP);
+    height(ready(rows, subject, place).len()) + height(joins(rows, subject, place).len())
+}
+
+/// Переходы каталога, которым есть место на этом краю.
+fn joins(rows: &MotionRows<'_, '_>, subject: Subject, place: MotionPlace) -> Vec<Offer> {
+    let Some(edge) = place.edge().filter(|_| subject != Subject::Layer) else {
+        return Vec::new();
+    };
+    let joins = rows.panel.tools.library.transitions();
+    joins
+        .map(|effect| Offer::Join(edge, Arc::clone(effect)))
+        .collect()
+}
+
+fn ready(rows: &MotionRows<'_, '_>, subject: Subject, place: MotionPlace) -> Vec<Offer> {
+    match place.edge() {
         Some(edge) => MovePreset::for_subject(subject)
             .map(|preset| Offer::Move(edge, preset))
             .collect(),
@@ -137,15 +156,13 @@ fn offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, place: M
             all.filter(|offer| offer.kind(subject, None).suits(subject))
                 .collect()
         }
-    };
+    }
+}
+
+fn offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, place: MotionPlace) {
+    let ready = ready(rows, subject, place);
     grid(ui, rows, subject, &ready);
-    let Some(edge) = place.edge().filter(|_| subject != Subject::Layer) else {
-        return;
-    };
-    let joins = rows.panel.tools.library.transitions();
-    let joins: Vec<Offer> = joins
-        .map(|effect| Offer::Join(edge, Arc::clone(effect)))
-        .collect();
+    let joins = joins(rows, subject, place);
     if joins.is_empty() {
         return;
     }

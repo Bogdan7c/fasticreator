@@ -267,3 +267,27 @@ fn a_take_survives_the_file() {
     let opened = crate::project_file::decode(&saved).unwrap();
     assert_eq!(opened.clip(scene.clip).unwrap(), scene.clip());
 }
+
+/// Курсор вне клипа: записывать нечего, и кнопка говорит об этом сама.
+#[test]
+fn recording_waits_for_the_playhead() {
+    let mut scene = scene();
+    let clip = scene.clip;
+    let track = scene.window.app().document().tracks()[0].id();
+    let command = crate::editor::EditorCommand::MoveClip {
+        clip,
+        to_track: track,
+        start: seconds(3.0),
+    };
+    scene.window.app().controller.apply(command).unwrap();
+    scene.window.settle();
+    let harness = &scene.window.harness;
+    assert!(harness.query_by_label(ARM).is_none());
+    assert!(
+        harness
+            .query_by_label_contains("Move the playhead inside this clip to record")
+            .is_some()
+    );
+    scene.window.seek(4.0);
+    assert!(scene.window.harness.query_by_label(ARM).is_some());
+}

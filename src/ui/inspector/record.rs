@@ -20,6 +20,7 @@ use egui::{Align2, FontId, RichText, Sense, Ui, Vec2};
 
 const BUTTON: Vec2 = Vec2::new(68.0, 20.0);
 const DOT: f32 = 3.5;
+const OUTSIDE_CLIP_REASON: &str = "Move the playhead inside this clip to record a movement.";
 const RESET_BUTTON: f32 = 20.0;
 
 /// Заголовок раздела со сбросом и записью. `true` — нажали сброс.
@@ -60,6 +61,12 @@ fn button(
         return;
     };
     let is_armed = desk.armed() == Some(clip.id());
+    // Под курсором другого клипа вести нечего: показ не дал бы увидеть, что записано.
+    let availability = if is_armed || clip.timeline().contains(selection.playhead()) {
+        availability
+    } else {
+        Availability::disabled(OUTSIDE_CLIP_REASON)
+    };
     let response = allocate_control(ui, BUTTON, Sense::click(), availability);
     let state = ControlState::of(&response, Selection::of(is_armed), availability);
     let style = ControlStyle::ghost(&config.theme);
@@ -94,7 +101,10 @@ fn button(
     };
     report_button_accessibility(&response, availability, hint);
     let about = "Playback starts when you drag the clip or a slider, and your movement becomes a few keyframes";
-    if response.on_hover_text(format!("{hint}\n{about}")).clicked() {
+    let told = availability
+        .reason()
+        .map_or_else(|| format!("{hint}\n{about}"), str::to_owned);
+    if response.on_hover_text(told).clicked() {
         edits.recording = Some(if is_armed {
             RecordRequest::Disarm
         } else {

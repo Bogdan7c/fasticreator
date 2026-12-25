@@ -12,6 +12,7 @@ use crate::{
     model::{
         ear::EarSource,
         ids::{ClipId, TrackId},
+        keyframe::StyleParameter,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         motion::{CycleKind, MotionKind, MotionPlace},
         project::{ClipSpec, Project, Speed, TrackKind},
@@ -205,6 +206,27 @@ fn knobs_change_what_is_heard_and_how_it_moves() {
     scene.window.settle();
     assert!(matches!(scene.kind(), MotionKind::Cycle(cycle) if cycle.kind == CycleKind::Swing));
     assert!(drawn(&mut scene.window, 1.03).rotation_degrees.abs() > 3.0);
+}
+
+/// Всё, что звучит, тише порога: вместо пустой полоски сказано, почему клип стоит.
+#[test]
+fn a_too_quiet_sound_says_why_nothing_moves() {
+    let mut scene = scene();
+    scene.follow_sound();
+    let told = "Too quiet here. Try another range or Ignore below";
+    assert!(scene.window.harness.query_by_label(told).is_none());
+    // Песня едва слышна под клипом и гремит только в самом конце.
+    for (at, percent) in [(0.0, 5.0), (7.0, 5.0), (7.1, 100.0)] {
+        let command = EditorCommand::SetClipKeyframe {
+            clip: scene.song,
+            parameter: StyleParameter::Volume.into(),
+            at: seconds(at),
+            value: percent.into(),
+        };
+        scene.window.app().controller.apply(command).unwrap();
+    }
+    scene.window.settle();
+    assert!(scene.window.harness.query_by_label(told).is_some());
 }
 
 /// Границы готовых отрезков берутся из файла настроек.

@@ -25,6 +25,10 @@ const STRIP_HEIGHT: f32 = 34.0;
 const STRIP_SPAN: Time = Time::from_ticks(TICKS_PER_SECOND * 4);
 /// Через столько точек экрана полоска спрашивает уровень.
 const STRIP_STEP: f32 = 2.0;
+/// Как часто ищут удары по всему клипу: спад удара длиннее, мимо не пройти.
+const LOOK_STEP: Time = Time::from_ticks(TICKS_PER_SECOND / 25);
+/// Больше взглядов не нужно и на часовом клипе: панель рисуется каждый кадр.
+const MOST_LOOKS: i64 = 2_000;
 
 pub(super) struct EarRows<'a> {
     pub(super) config: &'a AppConfig,
@@ -178,6 +182,14 @@ impl EarRows<'_> {
     }
 }
 
+/// Не отвечает ли клип на звук ни разу за всю свою длину.
+fn is_silent(clip: &Clip, ear: &Ear) -> bool {
+    let length = clip.duration().ticks();
+    let step = LOOK_STEP.ticks().max(length / MOST_LOOKS);
+    let mut looks = (0..=length / step).map(|index| Time::from_ticks(index * step));
+    looks.all(|at| ear.level_at(at, 0) <= 0.0)
+}
+
 /// Почему клип пока ничего не слышит. `knows` — пробовали ли уже прослушать файл.
 fn trouble(
     clip: &Clip,
@@ -190,7 +202,8 @@ fn trouble(
         return Some("Nothing sounds here. Pick another track");
     }
     if files.iter().any(|(_, is_heard)| *is_heard) {
-        return None;
+        // Отрезок частот бывает тихим здесь, хоть в другом месте песни он гремит.
+        return is_silent(clip, ear).then_some("Too quiet here. Try another range or Ignore below");
     }
     Some(if files.iter().any(|(file, _)| !knows(*file)) {
         "Listening to the sound\u{2026}"
