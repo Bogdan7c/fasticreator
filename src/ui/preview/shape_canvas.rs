@@ -25,7 +25,7 @@ use crate::{
     },
     state::{
         UiState,
-        canvas::{ProjectPoint, ShapeGrip, ShapeHold},
+        canvas::{ProjectPoint, ShapeGrip, ShapeHold, TextEdge},
     },
 };
 use egui::{CursorIcon, FontId, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -183,7 +183,7 @@ pub(super) fn show_handle(
         theme.overlay_text
     };
     match hold {
-        ShapeHold::Side { .. } => {
+        ShapeHold::Side { .. } | ShapeHold::TextEdge(_) => {
             let side = if is_corner(hold) { 9.0 } else { 7.0 };
             let place = Rect::from_center_size(at, Vec2::splat(side));
             stage
@@ -304,7 +304,11 @@ fn drag(ui: &Ui, stage: &Stage<'_>, state: &UiState, actions: &mut Vec<EditorAct
             commands_for_shape_knobs(clip, &[(ShapeKnob::Tail.id(), tail)], moment)
         }
         // Концы и точки ведут свои модули.
-        ShapeHold::End(_) | ShapeHold::Bend | ShapeHold::Knot(_) | ShapeHold::KnotWhisker(..) => {
+        ShapeHold::End(_)
+        | ShapeHold::Bend
+        | ShapeHold::Knot(_)
+        | ShapeHold::KnotWhisker(..)
+        | ShapeHold::TextEdge(_) => {
             return;
         }
     };
@@ -664,7 +668,9 @@ const fn is_corner(hold: ShapeHold) -> bool {
 
 const fn cursor_of(hold: ShapeHold) -> CursorIcon {
     match hold {
-        ShapeHold::Side { vertical: 0, .. } => CursorIcon::ResizeHorizontal,
+        ShapeHold::Side { vertical: 0, .. } | ShapeHold::TextEdge(_) => {
+            CursorIcon::ResizeHorizontal
+        }
         ShapeHold::Side { horizontal: 0, .. } => CursorIcon::ResizeVertical,
         ShapeHold::Side {
             horizontal,
@@ -696,6 +702,8 @@ const fn name_of(hold: ShapeHold) -> &'static str {
             (-1, 1) => "Shape: bottom left",
             _ => "Shape: left",
         },
+        ShapeHold::TextEdge(TextEdge::Left) => "Text: left edge",
+        ShapeHold::TextEdge(TextEdge::Right) => "Text: right edge",
         ShapeHold::Corner(index) => match index {
             0 => "Round the top left corner",
             1 => "Round the top right corner",

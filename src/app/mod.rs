@@ -2093,6 +2093,8 @@ mod sound_tests;
 #[cfg(test)]
 mod speed_tests;
 #[cfg(test)]
+mod title_sides_tests;
+#[cfg(test)]
 mod transition_tests;
 #[cfg(test)]
 mod wheel_tests;

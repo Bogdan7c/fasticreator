@@ -39,7 +39,7 @@ use super::{
     guides::{self, GuideLine, Guides},
     mask_canvas, path_canvas, pick_canvas, pins_canvas, pivot_canvas, shape_canvas,
     title_canvas::{self, TypingPlace},
-    track_canvas,
+    title_sides, track_canvas,
 };
 use crate::editor::follow_edit::commands_for_shown_look;
 use crate::editor::style_edit::EditMoment;
@@ -430,6 +430,7 @@ pub(super) fn show(
         }
         actions.extend(path_canvas::show(ui, &stage, state));
         actions.extend(shape_canvas::show(ui, &stage, state));
+        actions.extend(title_sides::show(ui, &stage, state));
         actions.extend(pivot_canvas::show(ui, &stage, state));
     }
     // Этот интерактивный rect держит pointer capture на всё время drag, даже когда курсор вышел за handle.

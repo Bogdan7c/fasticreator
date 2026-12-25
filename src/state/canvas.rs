@@ -96,6 +96,23 @@ pub struct CanvasState {
     pivot_subject: Option<ClipId>,
 }
 
+/// Край строки титра.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextEdge {
+    Left,
+    Right,
+}
+
+impl TextEdge {
+    /// Где край стоит: доля ширины от её середины.
+    pub const fn share(self) -> f32 {
+        match self {
+            Self::Left => -0.5,
+            Self::Right => 0.5,
+        }
+    }
+}
+
 /// За что держат путь.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PathHold {
@@ -134,6 +151,8 @@ pub enum ShapeHold {
     Knot(usize),
     /// За ус точки пути.
     KnotWhisker(usize, Whisker),
+    /// За край строки титра.
+    TextEdge(TextEdge),
 }
 
 /// Начало протяжки: каждый кадр считается от него, а не от прошлого.
