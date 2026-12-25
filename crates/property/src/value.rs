@@ -47,7 +47,7 @@ impl KnobValue {
     }
 
     /// Числа значения, которые можно менять порознь. У остальных видов их нет.
-    pub(crate) fn numbers(&self) -> &[f32] {
+    pub fn numbers(&self) -> &[f32] {
         match self {
             Self::Number(number) => std::slice::from_ref(number),
             Self::Flag(_)
@@ -84,6 +84,17 @@ impl KnobValue {
             *number = change(*number);
         }
         self
+    }
+
+    /// То же по виду значение с другими числами. `None` — чисел не столько или менять их порознь нельзя.
+    pub fn with_numbers(&self, numbers: &[f32]) -> Option<Self> {
+        let mut changed = self.clone();
+        let parts = changed.numbers_mut();
+        if parts.is_empty() || parts.len() != numbers.len() {
+            return None;
+        }
+        parts.copy_from_slice(numbers);
+        Some(changed)
     }
 
     /// Кривая, градиент и сетка из негодных чисел не собираются вовсе.

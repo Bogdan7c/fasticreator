@@ -24,7 +24,7 @@ pub use batch::{Batch, Room, WrongLanes};
 pub use functions::{FUNCTIONS, FunctionHelp};
 pub use mistake::Mistake;
 
-use graph::{Ask, Graph};
+use graph::{Ask, Graph, Op};
 
 /// Версия языка: что значат слова и чему в точности равны ответы.
 ///
@@ -169,6 +169,20 @@ impl Formula {
     /// Что формула спрашивает. Лишнего здесь нет: по этому списку видно, от чего зависит ответ.
     pub fn inputs(&self) -> &[Input] {
         &self.inputs
+    }
+
+    /// Номера ссылок, которые формуле действительно нужны, без повторов.
+    pub fn references(&self) -> impl Iterator<Item = usize> {
+        let present = self.inputs.iter().filter_map(|input| match input {
+            Input::Reference { number, .. } => Some(*number),
+            _ => None,
+        });
+        let moved = self.graph.ops.iter().filter_map(|op| match op {
+            Op::Read { reference, .. } => Some(usize::from(*reference)),
+            _ => None,
+        });
+        let all: std::collections::BTreeSet<usize> = present.chain(moved).collect();
+        all.into_iter()
     }
 
     /// Одно значение.

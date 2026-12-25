@@ -175,6 +175,9 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::LeadRejected => {
             "This control cannot lead that one: it already follows it, or their values differ."
         }
+        ClipOpError::FormulaRejected => {
+            "This formula cannot be used here: a control it links to is gone or follows this one."
+        }
         ClipOpError::MotionRejected => "This animation does not suit that clip.",
         ClipOpError::MaskTargetMismatch => "Only a clip with a picture can have a mask.",
         ClipOpError::MaskShapeRejected => "A contour needs from 3 to 128 points.",

@@ -61,6 +61,7 @@ property = { path = "crates/property" }
 # Сборка сцены сценарием: JavaScript без сети, диска и часов.
 scripting = { path = "crates/scripting" }
 # Читает SVG: из файла получаются детали с красками и именами.
+formula = { path = "crates/formula" }
 sheets = { path = "crates/sheets" }
 svg-picture = { path = "crates/svg-picture" }
 # Шаблон графики одним файлом: опись, монтаж, картинки и шрифты.

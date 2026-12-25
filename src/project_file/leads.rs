@@ -1,4 +1,5 @@
 //! Связи ручек в файле проекта: кто ведёт, как пересчитать, на сколько опоздать.
+use super::formulas::{FormulaFile, formula_file, formula_of};
 use super::numbers::Number;
 use super::{
     error::LoadError,
@@ -37,6 +38,7 @@ pub enum LeadSourceFile {
         delay_ticks: i64,
     },
     Sound(EarFile),
+    Formula(Box<FormulaFile>),
 }
 
 /// Ручка другого клипа.
@@ -83,6 +85,9 @@ pub(super) fn lead_file(lead: &Lead) -> LeadFile {
                 delay_ticks: delay.ticks(),
             },
             LeadSource::Sound(ear) => LeadSourceFile::Sound(ear_file(ear)),
+            LeadSource::Formula(formula) => {
+                LeadSourceFile::Formula(Box::new(formula_file(formula)))
+            }
         },
         way: lead.way.into(),
         scale: match lead.scale {
@@ -105,6 +110,7 @@ pub(super) fn lead_of(file: &LeadFile) -> Result<Lead, LoadError> {
             delay: TimeShift::between(Time::ZERO, Time::from_ticks(*delay_ticks)),
         },
         LeadSourceFile::Sound(ear) => LeadSource::Sound(ear_of(ear)?),
+        LeadSourceFile::Formula(file) => LeadSource::Formula(Box::new(formula_of(file)?)),
     };
     let pair = |[one, another]: [f32; 2]| Ok::<_, LoadError>([finite(one)?, finite(another)?]);
     let scale = match file.scale {

@@ -5,11 +5,12 @@
 //! унесли в другой монтаж, движение становится обычными ключами — картинка от этого не меняется.
 use super::{
     Clip, ClipOpError, EditOutcome, Project, SequenceId,
+    formulas::asleep,
     recording::{Rest, Shot},
 };
 use crate::model::{
     ids::{ClipId, MaskId},
-    keyframe::{KeyframeError, KeyframeParameter, ParameterTracks, StyleParameter, TimeShift},
+    keyframe::{KeyframeError, KeyframeParameter, StyleParameter, TimeShift},
     lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay},
     mask::MaskParameter,
     motion::{ClipMotions, Subject},
@@ -17,6 +18,7 @@ use crate::model::{
     time::Time,
 };
 use property::{Interpolation, Knob, KnobKind, KnobValue, Links};
+use std::sync::Arc;
 
 /// Какую часть пути до дальнего края ползунка проходит ручка, которую только что связали: движение
 /// видно, а кадр не разваливается. Числа стоят тут же в строке, поэтому настройки у доли нет.
@@ -105,15 +107,51 @@ macro_rules! with_knobs {
     };
 }
 
-fn put<K: Ord + Copy, V: crate::model::keyframe::KeyValue>(
-    knobs: Option<&mut ParameterTracks<K, V>>,
-    key: K,
-    lead: Option<Lead>,
-) -> Result<(), KeyframeError> {
-    let knobs = knobs.ok_or(KeyframeError::ParameterNotAnimated)?;
-    knobs.set_lead(key, lead);
-    Ok(())
+/// То же, что [`with_knobs`], когда ручки меняют. У места клипа ключи свои: им занимается вызывающий.
+macro_rules! with_knobs_mut {
+    ($clip:expr, $parameter:expr, ($knobs:ident, $key:ident) => $action:expr) => {
+        match $parameter {
+            KeyframeParameter::Style($key) => {
+                Some($clip.keyframes.numbers_mut()).map(|$knobs| $action)
+            }
+            KeyframeParameter::Effect { effect, key: $key } => $clip
+                .effects
+                .instance_mut(effect)
+                .map(|it| it.keyframes_mut())
+                .map(|$knobs| $action),
+            KeyframeParameter::Mask {
+                mask,
+                parameter: $key,
+            } => $clip
+                .mask_mut(mask)
+                .map(|it| it.keyframes_mut())
+                .map(|$knobs| $action),
+            KeyframeParameter::Text($key) => $clip
+                .text_presentation
+                .as_deref_mut()
+                .map(|it| it.keyframes_mut())
+                .map(|$knobs| $action),
+            KeyframeParameter::Shape($key) => $clip
+                .shape_mut()
+                .map(|it| it.keyframes_mut())
+                .map(|$knobs| $action),
+            KeyframeParameter::Paint($key) => $clip
+                .repaint_mut()
+                .map(|it| it.keyframes_mut())
+                .map(|$knobs| $action),
+            KeyframeParameter::Pin($key) => $clip
+                .pins_mut()
+                .map(|it| it.keyframes_mut())
+                .map(|$knobs| $action),
+            KeyframeParameter::Outside($key) => $clip
+                .outside_mut()
+                .map(|it| it.keyframes_mut())
+                .map(|$knobs| $action),
+            KeyframeParameter::Position => None,
+        }
+    };
 }
+pub(super) use with_knobs_mut;
 
 impl Clip {
     /// Кто ведёт ручку. `None` — никто.
@@ -193,41 +231,12 @@ impl Clip {
         parameter: KeyframeParameter,
         lead: Option<Lead>,
     ) -> Result<(), KeyframeError> {
-        match parameter {
-            KeyframeParameter::Position => {
-                *self.keyframes.place_lead_mut() = lead;
-                Ok(())
-            }
-            KeyframeParameter::Style(key) => put(Some(self.keyframes.numbers_mut()), key, lead),
-            KeyframeParameter::Effect { effect, key } => {
-                let instance = self.effects.instance_mut(effect);
-                put(instance.map(|it| it.keyframes_mut()), key, lead)
-            }
-            KeyframeParameter::Mask { mask, parameter } => {
-                let mask = self.mask_mut(mask);
-                put(mask.map(|it| it.keyframes_mut()), parameter, lead)
-            }
-            KeyframeParameter::Text(key) => {
-                let text = self.text_presentation.as_deref_mut();
-                put(text.map(|it| it.keyframes_mut()), key, lead)
-            }
-            KeyframeParameter::Shape(key) => {
-                let shape = self.shape_mut();
-                put(shape.map(|it| it.keyframes_mut()), key, lead)
-            }
-            KeyframeParameter::Paint(key) => {
-                let repaint = self.repaint_mut();
-                put(repaint.map(|it| it.keyframes_mut()), key, lead)
-            }
-            KeyframeParameter::Pin(key) => {
-                let pins = self.pins_mut();
-                put(pins.map(|it| it.keyframes_mut()), key, lead)
-            }
-            KeyframeParameter::Outside(key) => {
-                let outside = self.outside_mut();
-                put(outside.map(|it| it.keyframes_mut()), key, lead)
-            }
+        if parameter == KeyframeParameter::Position {
+            *self.keyframes.place_lead_mut() = lead;
+            return Ok(());
         }
+        with_knobs_mut!(self, parameter, (knobs, key) => knobs.set_lead(key, lead))
+            .ok_or(KeyframeError::ParameterNotAnimated)
     }
 
     /// Ведут ли связи обоих клипов одинаково. Сами просьбы уже сравнили вместе с ручками.
@@ -368,28 +377,26 @@ impl Clip {
         };
         let led: Vec<_> = self.leads().map(|(parameter, _)| parameter).collect();
         for parameter in led {
-            if let Some(Lead {
-                source: LeadSource::Knob { pieces, .. },
-                ..
-            }) = self.lead_mut(parameter)
-            {
-                for piece in pieces {
-                    *piece = moved(piece).unwrap_or(*piece);
-                }
+            let groups = self.lead_mut(parameter).into_iter();
+            for piece in groups.flat_map(Lead::groups_mut).flatten() {
+                *piece = moved(piece).unwrap_or(*piece);
             }
         }
     }
 
-    /// Превращает то, что видно, в обычные ключи и снимает связь. `frame` — длина кадра.
+    /// Превращает то, что видно, в обычные ключи и снимает связь. Формула остаётся выключенной и помнит, что
+    /// под ней было. `frame` — длина кадра.
     pub(super) fn bake_lead(&mut self, parameter: KeyframeParameter, frame: Time) {
         let Some(lead) = self.lead(parameter) else {
             return;
         };
-        if lead.ear().is_none() && lead.tied().is_none() {
+        let sleeping = lead.formula().cloned();
+        if !lead.can_answer() {
             // Ведущей никогда и не видели: она пропала из файла. Своё движение ручки не трогаем.
-            let _ = self.set_lead(parameter, None);
+            let _ = self.set_lead(parameter, sleeping.map(asleep));
             return;
         }
+        let before = sleeping.is_some().then(|| self.kept_motion(parameter));
         let length = self.duration().ticks();
         let count = length / frame.ticks().max(1);
         let mut moments: Vec<Time> = (0..=count)
@@ -411,6 +418,10 @@ impl Clip {
                 tolerance: self.invisible(parameter),
             };
             self.put_shot(parameter, &shot, Rest::Dropped);
+        }
+        if let (Some(formula), Some(before)) = (sleeping, before) {
+            let lead = asleep(formula.with_before(before.map(Arc::new)));
+            let _ = self.set_lead(parameter, Some(lead));
         }
     }
 }
@@ -440,6 +451,9 @@ impl Project {
         lead: Option<Lead>,
     ) -> Result<EditOutcome, ClipOpError> {
         let known = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+        if let Some(formula) = lead.as_ref().and_then(Lead::formula) {
+            self.check_formula(formula, clip, parameter)?;
+        }
         if let Some(lead) = &lead {
             let refused = ClipOpError::Keyframe(KeyframeError::ParameterNotAnimated);
             if !known.takes_lead(parameter) {
@@ -455,7 +469,10 @@ impl Project {
                 }
             }
         }
-        self.edit_animation(clip, |clip| clip.set_lead(parameter, lead))
+        self.edit_animation(clip, |clip| {
+            let lead = lead.map(|lead| clip.awake(parameter, lead));
+            clip.set_lead(parameter, lead)
+        })
     }
 
     /// Превращает движение ведомой ручки в обычные ключи.
@@ -482,7 +499,16 @@ impl Project {
         let same_kind = value_of(leading, source.knob)
             .zip(value_of(led, reader.knob))
             .is_some_and(|(one, another)| is_same_kind(&one, &another));
-        if !leading.takes_lead(source.knob) || !same_kind {
+        same_kind && self.can_feed(source, reader)
+    }
+
+    /// То же для формулы: вид значений у неё может быть любым.
+    pub fn can_feed(&self, source: KnobAddress, reader: KnobAddress) -> bool {
+        let found = self.clip(source.clip).zip(self.clip(reader.clip));
+        let Some((leading, led)) = found else {
+            return false;
+        };
+        if !leading.takes_lead(source.knob) {
             return false;
         }
         // Прежняя связь этой ручки уйдёт, поэтому в счёт не идёт.
@@ -506,8 +532,8 @@ impl Project {
                 clip.leads().flat_map(move |(parameter, lead)| {
                     let own = nodes_of(clip, parameter);
                     let sources: Vec<Node> = lead
-                        .pieces()
-                        .iter()
+                        .groups()
+                        .flatten()
                         .filter_map(|piece| {
                             let source = self.clip_in(sequence, piece.clip)?;
                             Some(nodes_of(source, piece.knob))
@@ -531,20 +557,16 @@ impl Project {
         for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
             let led: Vec<_> = clip.leads().map(|(parameter, _)| parameter).collect();
             for parameter in led {
-                let Some(Lead {
-                    source: LeadSource::Knob { pieces, .. },
-                    ..
-                }) = clip.lead_mut(parameter)
-                else {
-                    continue;
-                };
-                let cut = pieces.iter().filter(|piece| piece.clip == left);
-                let added = cut.filter_map(|piece| {
-                    let knob = first.same_knob_in(&second, piece.knob)?;
-                    Some(KnobAddress { clip: right, knob })
-                });
-                let added: Vec<_> = added.collect();
-                pieces.extend(added);
+                let groups = clip.lead_mut(parameter).into_iter();
+                for pieces in groups.flat_map(Lead::groups_mut) {
+                    let cut = pieces.iter().filter(|piece| piece.clip == left);
+                    let added = cut.filter_map(|piece| {
+                        let knob = first.same_knob_in(&second, piece.knob)?;
+                        Some(KnobAddress { clip: right, knob })
+                    });
+                    let added: Vec<_> = added.collect();
+                    pieces.extend(added);
+                }
             }
         }
     }
@@ -591,7 +613,9 @@ impl Project {
         let montage = self.montage(sequence).into_iter();
         let clips = montage.flat_map(|montage| montage.clips());
         let led = clips.flat_map(|clip| {
-            let by_knobs = clip.leads().filter(|(_, lead)| !lead.pieces().is_empty());
+            let by_knobs = clip
+                .leads()
+                .filter(|(_, lead)| lead.groups().next().is_some());
             by_knobs.map(|(knob, _)| {
                 let clip = clip.id();
                 (sequence, KnobAddress { clip, knob })
@@ -600,7 +624,7 @@ impl Project {
         led.collect()
     }
 
-    /// Забывает исчезнувшие куски ведущей. `false` — не осталось ни одного, и движение запечено.
+    /// Забывает исчезнувшие куски ведущих. `false` — у какой-то не осталось ни одного, и движение запечено.
     fn keep_living_pieces(&mut self, (sequence, reader): Reader) -> bool {
         let lead = self
             .clip_in(sequence, reader.clip)
@@ -612,21 +636,22 @@ impl Project {
             self.clip_in(sequence, piece.clip)
                 .is_some_and(|clip| clip.parameter_at(piece.knob, clip.start()).is_some())
         };
-        let known = lead.pieces().len();
-        let living: Vec<KnobAddress> = lead.pieces().iter().filter(is_alive).copied().collect();
-        if living.len() == known {
-            return true;
+        let living = |pieces: &Vec<KnobAddress>| pieces.iter().filter(is_alive).copied().collect();
+        let living: Vec<Vec<KnobAddress>> = lead.groups().map(living).collect();
+        let is_led = living.iter().all(|pieces| !pieces.is_empty());
+        let is_same = lead.groups().zip(&living).all(|(known, now)| known == now);
+        // Спящая формула картинку не меняет, и запекать её второй раз нечего.
+        let is_asleep = lead.formula().is_some() && !lead.is_on;
+        if is_same {
+            return is_led;
         }
-        let is_led = !living.is_empty();
-        if !is_led {
+        if !is_led && !is_asleep {
             self.release(sequence, reader);
-        } else if let Some(Lead {
-            source: LeadSource::Knob { pieces, .. },
-            ..
-        }) = self
+        }
+        let lead = self
             .clip_in_mut(sequence, reader.clip)
-            .and_then(|clip| clip.lead_mut(reader.knob))
-        {
+            .and_then(|clip| clip.lead_mut(reader.knob));
+        for (pieces, living) in lead.into_iter().flat_map(Lead::groups_mut).zip(living) {
             *pieces = living;
         }
         is_led
@@ -653,8 +678,8 @@ impl Project {
             };
             let own = nodes_of(clip, reader.1.knob);
             let sources: Vec<Node> = lead
-                .pieces()
-                .iter()
+                .groups()
+                .flatten()
                 .filter_map(|piece| {
                     let source = self.clip_in(sequence, piece.clip)?;
                     Some(nodes_of(source, piece.knob))
@@ -693,22 +718,26 @@ impl Project {
         let Some(lead) = clip.lead(reader.knob) else {
             return;
         };
-        let pieces = lead.pieces().iter().filter_map(|piece| {
-            let source = self.clip_in(sequence, piece.clip)?;
-            Some((source.only(piece.knob), piece.knob))
+        let tied = lead.groups().map(|pieces| {
+            let pieces = pieces.iter().filter_map(|piece| {
+                let source = self.clip_in(sequence, piece.clip)?;
+                Some((source.only(piece.knob), piece.knob))
+            });
+            let mut pieces: Vec<_> = pieces.collect();
+            pieces.sort_by_key(|(clip, _)| clip.start().ticks());
+            TiedKnob {
+                start: clip.start(),
+                pieces,
+            }
         });
-        let mut pieces: Vec<_> = pieces.collect();
-        pieces.sort_by_key(|(clip, _)| clip.start().ticks());
-        let tied = TiedKnob {
-            start: clip.start(),
-            pieces,
-        };
-        if lead.tied().is_some_and(|known| **known == tied) {
+        let tied: Vec<TiedKnob> = tied.collect();
+        let known = lead.tied().iter().map(|known| &**known);
+        if known.eq(&tied) {
             return;
         }
         let clip = self.clip_in_mut(sequence, reader.clip);
         if let Some(lead) = clip.and_then(|clip| clip.lead_mut(reader.knob)) {
-            lead.tie(Some(tied));
+            lead.tie(tied);
         }
     }
 

@@ -129,21 +129,37 @@ fn with_leads<'a, K: Copy, V>(
     list
 }
 
+pub(super) fn knob_keys_file(track: &KeyframeTrack<KnobValue>) -> Vec<KeyFile<KnobValueFile>> {
+    let keys = track.keys().iter().map(|key| KeyFile {
+        at_ticks: key.at.ticks(),
+        value: knob_value_file(&key.value),
+        easing: easing_file(key.easing),
+    });
+    keys.collect()
+}
+
+pub(super) fn knob_track_of(
+    keys: &[KeyFile<KnobValueFile>],
+    repeat: Option<RepeatFile>,
+) -> Result<KeyframeTrack<KnobValue>, LoadError> {
+    let key = |key: &KeyFile<KnobValueFile>| {
+        Ok(Keyframe {
+            at: Time::from_ticks(key.at_ticks),
+            value: knob_value_of(&key.value)?,
+            easing: easing_of(key.easing)?,
+        })
+    };
+    let keys: Result<Vec<_>, LoadError> = keys.iter().map(key).collect();
+    track_of(keys?, repeat)
+}
+
 /// Ключи всех ручек эффекта или фигуры, в том числе тех, которых в нынешней их версии нет.
 pub(super) fn knob_animation_file(
     keyframes: &KnobKeyframes,
 ) -> Vec<AnimatedParameterFile<KnobValueFile>> {
     let file = |(key, track): (Id, &KeyframeTrack<KnobValue>)| AnimatedParameterFile {
         parameter: key.as_str().to_owned(),
-        keys: track
-            .keys()
-            .iter()
-            .map(|key| KeyFile {
-                at_ticks: key.at.ticks(),
-                value: knob_value_file(&key.value),
-                easing: easing_file(key.easing),
-            })
-            .collect(),
+        keys: knob_keys_file(track),
         repeat: repeat_file(track.repeat()),
         link: None,
     };
@@ -226,8 +242,12 @@ fn is_smooth(bend: &BendFile) -> bool {
 }
 
 pub(super) fn path_file(path: &MotionPath) -> Vec<PathKeyFile> {
+    path_keys_file(path.track())
+}
+
+pub(super) fn path_keys_file(track: &KeyframeTrack<PathPoint>) -> Vec<PathKeyFile> {
     let pair = |vector: MaskVector| [vector.x, vector.y];
-    let keys = path.track().keys().iter();
+    let keys = track.keys().iter();
     keys.map(|key| PathKeyFile {
         at_ticks: key.at.ticks(),
         place: pair(key.value.place()),
@@ -245,6 +265,13 @@ pub(super) fn path_file(path: &MotionPath) -> Vec<PathKeyFile> {
 }
 
 fn path_of(file: &[PathKeyFile], repeat: Option<RepeatFile>) -> Result<MotionPath, LoadError> {
+    path_track_of(file, repeat).map(MotionPath::new)
+}
+
+pub(super) fn path_track_of(
+    file: &[PathKeyFile],
+    repeat: Option<RepeatFile>,
+) -> Result<KeyframeTrack<PathPoint>, LoadError> {
     let vector = |[x, y]: [f32; 2]| MaskVector::new(x, y);
     let key = |key: &PathKeyFile| {
         let place = vector(key.place);
@@ -261,7 +288,7 @@ fn path_of(file: &[PathKeyFile], repeat: Option<RepeatFile>) -> Result<MotionPat
         })
     };
     let keys: Result<Vec<_>, LoadError> = file.iter().map(key).collect();
-    Ok(MotionPath::new(track_of(keys?, repeat)?))
+    track_of(keys?, repeat)
 }
 
 /// Ключи вида клипа. Путь вместе с ключами одной оси бывает только в испорченном файле: тогда
@@ -290,15 +317,7 @@ pub(super) fn knob_animation_of(
     file: &[AnimatedParameterFile<KnobValueFile>],
 ) -> Result<KnobKeyframes, LoadError> {
     let track = |animated: &AnimatedParameterFile<KnobValueFile>| {
-        let key = |key: &KeyFile<KnobValueFile>| {
-            Ok(Keyframe {
-                at: Time::from_ticks(key.at_ticks),
-                value: knob_value_of(&key.value)?,
-                easing: easing_of(key.easing)?,
-            })
-        };
-        let keys: Result<Vec<_>, LoadError> = animated.keys.iter().map(key).collect();
-        let track = track_of(keys?, animated.repeat)?;
+        let track = knob_track_of(&animated.keys, animated.repeat)?;
         Ok((knob_id_of(&animated.parameter)?, track))
     };
     let tracks: Result<Vec<_>, LoadError> = file.iter().map(track).collect();

@@ -339,6 +339,7 @@ impl LeadRows<'_> {
                 self.delay(ui, *delay, &mut changed, edits);
             }
             LeadSource::Sound(ear) => self.sound(ui, lead, ear, &mut changed, edits),
+            LeadSource::Formula(_) => {}
         }
         if changed != *lead {
             self.put(changed, edits);

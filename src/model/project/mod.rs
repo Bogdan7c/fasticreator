@@ -76,6 +76,7 @@ mod animate;
 pub(in crate::model) mod ears;
 mod fine_trim;
 mod first_clip;
+mod formulas;
 mod frames;
 mod keyframes;
 pub(in crate::model) mod leads;
@@ -991,6 +992,8 @@ pub enum ClipOpError {
     MotionRejected,
     /// Эта ручка не может вести ту: значения разного вида, или она сама идёт за ней.
     LeadRejected,
+    /// В формуле ошибка, её ссылка пропала или сама зависит от этой ручки.
+    FormulaRejected,
     /// Отслеженного предмета с таким номером больше нет.
     ObjectNotFound,
     /// В таблице нет ни одного числа, по которому можно рисовать.

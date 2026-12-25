@@ -21,6 +21,7 @@ mod compounds;
 mod effects;
 mod error;
 mod formats;
+mod formulas;
 mod keyframes;
 /// Значения ручек эффектов.
 pub(crate) mod knobs;

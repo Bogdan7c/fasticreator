@@ -174,3 +174,71 @@ fn a_link_to_a_missing_clip_is_forgotten() {
     assert!(clip.lead(OPACITY).is_none() && clip.keyframe_track(OPACITY).is_none());
     assert_eq!(clip.parameter_at(OPACITY, seconds(1.0)), Some(100.0.into()));
 }
+
+/// Формула возвращается из файла целиком: со ссылками, зерном и движением, которое было под ней.
+#[test]
+fn a_formula_survives_the_file_awake_and_baked() {
+    let (mut project, [leading, led]) = pair();
+    let source = KnobAddress {
+        clip: leading,
+        knob: SCALE,
+    };
+    for (knob, text) in [
+        (OPACITY, "Scale / 4 + shake(2, 5)"),
+        (KeyframeParameter::Position, "value + vec2(Scale, time)"),
+    ] {
+        let reader = KnobAddress { clip: led, knob };
+        let link = project.formula_link(source, &[]).unwrap();
+        let formula = project.usual_formula(reader).unwrap();
+        let formula = formula.rewritten(text.to_owned(), vec![link]);
+        let lead = Lead::by_formula(formula);
+        project.lead_clip_knob(led, knob, Some(lead)).unwrap();
+    }
+    project.tie_together();
+    let mut read = decode(&encode(&project).unwrap()).unwrap();
+    assert!(read == project);
+    // Ведущие находятся при открытии проекта, как после любой правки.
+    read.tie_together();
+    let at = seconds(2.5);
+    let shown = |project: &Project, knob| project.clip(led).unwrap().parameter_at(knob, at);
+    assert_eq!(shown(&read, OPACITY), shown(&project, OPACITY));
+    assert_ne!(shown(&read, OPACITY), Some(100.0.into()));
+    for knob in [OPACITY, KeyframeParameter::Position] {
+        project.bake_clip_lead(led, knob).unwrap();
+    }
+    project.tie_together();
+    let read = decode(&encode(&project).unwrap()).unwrap();
+    assert!(read == project);
+    let lead = read.clip(led).unwrap().lead(OPACITY).unwrap();
+    assert!(!lead.is_on && lead.formula().unwrap().before().is_some());
+}
+
+/// Формула с ошибкой и формула из будущего проект не портят: ручка держит своё значение, а текст цел.
+#[test]
+fn a_strange_formula_does_not_stop_the_project() {
+    let (mut project, [_, led]) = pair();
+    let reader = KnobAddress {
+        clip: led,
+        knob: OPACITY,
+    };
+    let formula = project.usual_formula(reader).unwrap();
+    let formula = formula.rewritten("40 + time".to_owned(), Vec::new());
+    let lead = Lead::by_formula(formula);
+    project.lead_clip_knob(led, OPACITY, Some(lead)).unwrap();
+    let saved = String::from_utf8(encode(&project).unwrap()).unwrap();
+    for (from, to) in [
+        ("40 + time", "40 + + nonsense("),
+        ("\"language\": 1", "\"language\": 7"),
+        ("\"gives\": \"number\"", "\"gives\": \"vector3\""),
+    ] {
+        assert!(saved.contains(from), "{saved}");
+        let read = decode(saved.replace(from, to).as_bytes()).unwrap();
+        let clip = read.clip(led).unwrap();
+        let formula = clip.lead(OPACITY).unwrap().formula().unwrap();
+        assert!(formula.mistake().is_some(), "{to}");
+        assert_eq!(clip.parameter_at(OPACITY, seconds(1.0)), Some(100.0.into()));
+        // Непонятое сохраняется как было.
+        let again = String::from_utf8(encode(&read).unwrap()).unwrap();
+        assert!(again.contains(to), "{to}");
+    }
+}

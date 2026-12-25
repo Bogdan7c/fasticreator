@@ -3,6 +3,8 @@
 //! Связь помнит просьбу: чьё значение брать, как его пересчитать и на сколько опоздать. Само
 //! значение проект находит после каждой правки ([`crate::model::project::leads`]) и отдаёт связи,
 //! поэтому спросить ручку можно, ничего не зная о чужих клипах.
+mod formula;
+
 use super::{
     ear::Ear,
     ids::ClipId,
@@ -13,6 +15,8 @@ use super::{
 };
 use property::KnobValue;
 use std::sync::Arc;
+
+pub use formula::{FormulaLink, KeptKeys, KeptMotion, LeadFormula, kind_of};
 
 /// Ручка любого клипа.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -32,6 +36,8 @@ pub enum LeadSource {
     },
     /// Громкость звука: от нуля до единицы.
     Sound(Ear),
+    /// Формула, в том числе от нескольких чужих ручек сразу.
+    Formula(Box<LeadFormula>),
 }
 
 /// Что делать со своим значением ручки.
@@ -72,9 +78,9 @@ pub struct Lead {
     pub way: LeadWay,
     pub scale: LeadScale,
     pub is_on: bool,
-    /// Ведущая ручка, какой её нашёл проект. Не часть документа: в файл не идёт и при сравнении
-    /// не считается.
-    tied: Option<Arc<TiedKnob>>,
+    /// Ведущие ручки, какими их нашёл проект, в порядке [`Lead::groups`]. Не часть документа: в файл не
+    /// идут и при сравнении не считаются.
+    tied: Vec<Arc<TiedKnob>>,
 }
 
 /// Одинаковы просьбы. Одинаково ли они сейчас ведут, решает [`Lead::leads_like`].
@@ -94,38 +100,76 @@ impl Lead {
             way,
             scale,
             is_on: true,
-            tied: None,
+            tied: Vec::new(),
         }
     }
 
-    /// Куски ведущей ручки. Пусто — ведёт звук.
+    /// Формула решает сама: пересчёт и способ связи ей не нужны.
+    pub fn by_formula(formula: LeadFormula) -> Self {
+        let source = LeadSource::Formula(Box::new(formula));
+        Self::new(source, LeadWay::Instead, LeadScale::Copy)
+    }
+
+    /// Куски единственной ведущей ручки. Пусто — ведёт звук или формула.
     pub fn pieces(&self) -> &[KnobAddress] {
         match &self.source {
             LeadSource::Knob { pieces, .. } => pieces,
-            LeadSource::Sound(_) => &[],
+            LeadSource::Sound(_) | LeadSource::Formula(_) => &[],
+        }
+    }
+
+    /// Все ведущие ручки, каждая своими кусками. У формулы их столько, сколько в ней ссылок.
+    pub fn groups(&self) -> impl Iterator<Item = &Vec<KnobAddress>> {
+        let (own, links) = match &self.source {
+            LeadSource::Knob { pieces, .. } => (Some(pieces), &[][..]),
+            LeadSource::Sound(_) => (None, &[][..]),
+            LeadSource::Formula(formula) => (None, formula.links()),
+        };
+        own.into_iter().chain(links.iter().map(|link| &link.pieces))
+    }
+
+    pub(in crate::model) fn groups_mut(&mut self) -> impl Iterator<Item = &mut Vec<KnobAddress>> {
+        let (own, links) = match &mut self.source {
+            LeadSource::Knob { pieces, .. } => (Some(pieces), &mut [][..]),
+            LeadSource::Sound(_) => (None, &mut [][..]),
+            LeadSource::Formula(formula) => (None, formula.links_mut()),
+        };
+        let links = links.iter_mut().map(|link| &mut link.pieces);
+        own.into_iter().chain(links)
+    }
+
+    pub const fn formula(&self) -> Option<&LeadFormula> {
+        match &self.source {
+            LeadSource::Formula(formula) => Some(formula),
+            LeadSource::Knob { .. } | LeadSource::Sound(_) => None,
         }
     }
 
     pub const fn ear(&self) -> Option<&Ear> {
         match &self.source {
             LeadSource::Sound(ear) => Some(ear),
-            LeadSource::Knob { .. } => None,
+            LeadSource::Knob { .. } | LeadSource::Formula(_) => None,
         }
     }
 
     pub(in crate::model) const fn ear_mut(&mut self) -> Option<&mut Ear> {
         match &mut self.source {
             LeadSource::Sound(ear) => Some(ear),
-            LeadSource::Knob { .. } => None,
+            LeadSource::Knob { .. } | LeadSource::Formula(_) => None,
         }
     }
 
-    pub(in crate::model) const fn tied(&self) -> Option<&Arc<TiedKnob>> {
-        self.tied.as_ref()
+    pub(in crate::model) fn tied(&self) -> &[Arc<TiedKnob>] {
+        &self.tied
     }
 
-    pub(in crate::model) fn tie(&mut self, knob: Option<TiedKnob>) {
-        self.tied = knob.map(Arc::new);
+    pub(in crate::model) fn tie(&mut self, knobs: Vec<TiedKnob>) {
+        self.tied = knobs.into_iter().map(Arc::new).collect();
+    }
+
+    /// Знает ли связь, чему равна ручка. Ведущую, пропавшую ещё в файле, никто и не видел.
+    pub(in crate::model) fn can_answer(&self) -> bool {
+        self.ear().is_some() || self.tied.len() == self.groups().count()
     }
 
     /// Ведут ли обе связи одинаково: и просят, и видят одно.
@@ -141,6 +185,10 @@ impl Lead {
     /// Чему равна ручка в момент `local` от начала клипа, если своё её значение — `base`. `None` —
     /// связь выключена или вести нечем.
     pub fn shown(&self, base: &KnobValue, local: Time) -> Option<KnobValue> {
+        if let LeadSource::Formula(formula) = &self.source {
+            let is_ready = self.is_on && self.can_answer();
+            return is_ready.then(|| formula.shown(base, local, &self.tied))?;
+        }
         match (self.led(local)?, self.way) {
             (Led::Value(value), _) | (Led::Number { value, .. }, LeadWay::Instead) => Some(value),
             (Led::Number { added, .. }, LeadWay::OnTop) => Some((base.number()? + added).into()),
@@ -152,6 +200,15 @@ impl Lead {
     /// Каким должно стать своё значение, чтобы на экране получилось `shown`. `None` — своё ничего
     /// не решает.
     pub fn own_for(&self, shown: &KnobValue, local: Time) -> Option<KnobValue> {
+        if let LeadSource::Formula(formula) = &self.source {
+            let is_ready = self.is_on && self.can_answer();
+            // Выключенная формула ничего не меняет: своё значение и есть то, что видно.
+            return if is_ready {
+                formula.own_for(shown, local, &self.tied)
+            } else {
+                Some(shown.clone())
+            };
+        }
         let Some(led) = self.led(local) else {
             return Some(shown.clone());
         };
@@ -164,6 +221,9 @@ impl Lead {
 
     /// Решает ли ведущая всё сама: крутить ручку тогда незачем.
     pub fn decides(&self) -> bool {
+        if let LeadSource::Formula(formula) = &self.source {
+            return self.is_on && formula.is_right() && !formula.uses_own();
+        }
         self.is_on && (self.way == LeadWay::Instead || self.scale == LeadScale::Copy)
     }
 
@@ -173,9 +233,10 @@ impl Lead {
         }
         let source: KnobValue = match &self.source {
             LeadSource::Knob { delay, .. } => {
-                self.tied.as_ref()?.value_at(delay.back_from(local))?
+                self.tied.first()?.value_at(delay.back_from(local))?
             }
             LeadSource::Sound(ear) => ear.level_at(local, 0).into(),
+            LeadSource::Formula(_) => return None,
         };
         Some(match self.scale {
             LeadScale::Copy => Led::Value(source),
@@ -196,7 +257,7 @@ impl Lead {
             LeadScale::Place { share } => {
                 let share = share / 100.0;
                 let place = pair(&source)?;
-                let origin = self.tied.as_ref().and_then(|tied| pair(&tied.origin()?));
+                let origin = self.tied.first().and_then(|tied| pair(&tied.origin()?));
                 let origin = origin.unwrap_or(place);
                 let part = |place: MaskVector| MaskVector::new(place.x * share, place.y * share);
                 Led::Place {
