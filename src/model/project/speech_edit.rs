@@ -249,7 +249,7 @@ impl Project {
         let mut returned = parts.clone();
         if from > Time::ZERO {
             // Начало вырезанного не нужно: возвращённое становится отдельным куском.
-            returned = self.split_clips(&parts, after_seam(from), LinkPolicy::PreserveLinks)?;
+            returned = self.split_anywhere(&parts, after_seam(from), LinkPolicy::PreserveLinks)?;
             for part in &parts {
                 self.trim_clip(*part, ClipEdge::End, seam)?;
             }

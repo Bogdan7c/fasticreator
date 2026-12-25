@@ -17,6 +17,25 @@ impl Project {
         at: Time,
         links: LinkPolicy,
     ) -> Result<Vec<ClipId>, ClipOpError> {
+        // Клочок короче кадра на экране — вспышка, поэтому почти у края лезвие не режет.
+        let frame = self.settings.frame_rate().frame_duration().ticks();
+        let mut whole = self.with_partners(clips, links);
+        whole.retain(|clip| {
+            self.clip(*clip).is_some_and(|clip| {
+                at.ticks() - clip.start().ticks() >= frame
+                    && clip.end().ticks() - at.ticks() >= frame
+            })
+        });
+        self.split_anywhere(&whole, at, links)
+    }
+
+    /// То же без оглядки на длину частей: вырезание само убирает лишний клочок.
+    pub(super) fn split_anywhere(
+        &mut self,
+        clips: &[ClipId],
+        at: Time,
+        links: LinkPolicy,
+    ) -> Result<Vec<ClipId>, ClipOpError> {
         let mut crossed = self.with_partners(clips, links);
         crossed.retain(|clip| {
             self.clip(*clip)

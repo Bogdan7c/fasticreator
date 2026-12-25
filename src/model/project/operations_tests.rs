@@ -413,3 +413,69 @@ fn retiming_keeps_the_transition_on_the_cut() {
         .unwrap();
     assert_eq!(montage.project.transitions().len(), 1);
 }
+
+/// Два выреза почти вплотную не оставляют между собой клочка, а лезвие у самого края не режет.
+#[test]
+fn a_piece_shorter_than_a_frame_is_never_made() {
+    let base = montage();
+    let frame = base.project.settings().frame_rate().frame_duration();
+    let after = |ticks: i64| Time::from_ticks(seconds(3.0).ticks() + ticks);
+    let half = frame.ticks() / 2;
+    let mut project = base.project.clone();
+    let ranges = [
+        TimeRange::new(seconds(2.5), seconds(3.0)).unwrap(),
+        TimeRange::new(after(half), after(half + frame.ticks() * 5)).unwrap(),
+    ];
+    project
+        .remove_ranges(&ranges, GapPolicy::Close, &[])
+        .unwrap();
+    let clips = || project.tracks().iter().flat_map(|track| track.clips());
+    assert!(clips().all(|clip| clip.duration() >= frame));
+
+    let mut project = base.project.clone();
+    let near = Time::from_ticks(seconds(5.0).ticks() - half);
+    let refused = project.split_clips(&[base.videos[1]], near, PreserveLinks);
+    assert_eq!(refused, Err(ClipOpError::SplitPointOutsideClip));
+    let whole = Time::from_ticks(seconds(5.0).ticks() - frame.ticks());
+    assert!(
+        project
+            .split_clips(&[base.videos[1]], whole, PreserveLinks)
+            .is_ok()
+    );
+}
+
+/// Быстрый клип не ложится на сетку кадров, и после вырезания не остаётся клочка короче кадра.
+#[test]
+fn cutting_fast_clips_leaves_no_scraps() {
+    let mut fast = montage();
+    let paces =
+        fast.videos
+            .iter()
+            .chain(&fast.sounds)
+            .map(|clip| crate::model::project::ClipPace {
+                clip: *clip,
+                speed: speed(7.0).into(),
+            });
+    let paces = paces.collect();
+    fast.project
+        .retime_clips(paces, GapPolicy::Close, PreserveLinks)
+        .unwrap();
+    let frame = fast.project.settings().frame_rate().frame_duration();
+    let at = |frames: i64| Time::from_ticks(frame.ticks() * frames);
+    let mut scraps = Vec::new();
+    for from in 0..38 {
+        for to in from + 1..39 {
+            let mut project = fast.project.clone();
+            let range = TimeRange::new(at(from), at(to)).unwrap();
+            project.remove_range(range, GapPolicy::Close, &[]).unwrap();
+            let clips = project.tracks().iter().flat_map(|track| track.clips());
+            let short = clips.filter(|clip| clip.duration() < frame);
+            scraps.extend(short.map(|clip| (from, to, clip.timeline())));
+            for (video, sound) in fast.videos.iter().zip(&fast.sounds) {
+                let span = |clip: &ClipId| project.clip(*clip).map(Clip::timeline);
+                assert_eq!(span(video), span(sound), "звук разошёлся: {from}..{to}");
+            }
+        }
+    }
+    assert!(scraps.is_empty(), "{scraps:?}");
+}

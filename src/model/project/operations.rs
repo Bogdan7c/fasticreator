@@ -103,6 +103,8 @@ impl Project {
     ///
     /// Дорожки `spared` играют дальше как ни в чём не бывало: это музыка под речью. Дорожка,
     /// чьи клипы связаны с остальным монтажом, пощады не получает: пара разошлась бы.
+    ///
+    /// Если до края какого-то клипа осталось меньше кадра, вырезается и этот остаток.
     pub fn remove_range(
         &mut self,
         range: TimeRange,
@@ -111,6 +113,7 @@ impl Project {
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let transitions = self.transitions.clone();
         let spared = self.unattached_tracks(spared);
+        let range = self.without_scraps(range, &spared);
         // Субтитры не режутся пополам, а теряют вырезанные слова.
         let captions = match gap {
             GapPolicy::Keep => ShortenedCaptions::default(),
@@ -125,7 +128,7 @@ impl Project {
         for at in [range.start(), range.end()] {
             let crossing = is_free(self, &|clip| clip.start() < at && at < clip.end());
             if !crossing.is_empty() {
-                self.split_clips(&crossing, at, LinkPolicy::PreserveLinks)?;
+                self.split_anywhere(&crossing, at, LinkPolicy::PreserveLinks)?;
             }
         }
         let inside = is_free(self, &|clip| {
@@ -165,12 +168,42 @@ impl Project {
         spared: &[TrackId],
     ) -> Result<Vec<ClipId>, ClipOpError> {
         debug_assert!(ranges.is_sorted_by(|one, next| one.end() <= next.start()));
+        let ranges = merged(ranges, self.settings.frame_rate().frame_duration());
         let mut gone = Vec::new();
         // С конца: вырезанное не сдвигает того, что ещё предстоит вырезать.
         for range in ranges.iter().rev() {
             gone.extend(self.remove_range(*range, gap, spared)?);
         }
         Ok(gone)
+    }
+
+    /// Раздвигает отрезок до краёв клипов, до которых меньше кадра. Ускоренный клип кончается между
+    /// кадрами, и вырез по сетке оставлял бы от него клочок: на экране это вспышка в один кадр.
+    fn without_scraps(&self, range: TimeRange, spared: &[TrackId]) -> TimeRange {
+        let frame = self.settings.frame_rate().frame_duration();
+        let tracks = self.tracks().iter();
+        let tracks = tracks.filter(|track| !track.locked() && !spared.contains(&track.id()));
+        let spans: Vec<TimeRange> = tracks
+            .flat_map(|track| track.clips())
+            .map(Clip::timeline)
+            .collect();
+        let (mut start, mut end) = (range.start(), range.end());
+        loop {
+            // Новый край может срезать клип другой дорожки, тоже почти до конца.
+            let is_scrap =
+                |from: Time, to: Time| from < to && to.ticks() - from.ticks() < frame.ticks();
+            let head = spans.iter().filter(|span| span.end() > start);
+            let head = head.map(|span| span.start());
+            let head = head.filter(|edge| is_scrap(*edge, start)).min();
+            let tail = spans.iter().filter(|span| span.start() < end);
+            let tail = tail.map(|span| span.end());
+            let tail = tail.filter(|edge| is_scrap(end, *edge)).max();
+            if head.is_none() && tail.is_none() {
+                return TimeRange::assume(start, end);
+            }
+            start = head.unwrap_or(start);
+            end = tail.unwrap_or(end);
+        }
     }
 
     pub(super) fn has_locked_partner(&self, clip: ClipId) -> bool {
@@ -368,6 +401,21 @@ impl Project {
 
 /// Части освобождённого времени, где после правки действительно пусто: без повторов и без
 /// мест, занятых другими клипами той же дорожки.
+/// Те же отрезки, но без промежутков короче кадра: оставленное между двумя вырезами иначе само стало бы
+/// клочком.
+fn merged(ranges: &[TimeRange], frame: Time) -> Vec<TimeRange> {
+    let mut merged: Vec<TimeRange> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match merged.last_mut() {
+            Some(last) if range.start().ticks() - last.end().ticks() < frame.ticks() => {
+                *last = TimeRange::assume(last.start(), range.end());
+            }
+            _ => merged.push(*range),
+        }
+    }
+    merged
+}
+
 fn empty_parts(freed: impl Iterator<Item = TimeRange>, clips: &[Clip]) -> Vec<TimeRange> {
     let mut parts: Vec<TimeRange> = Vec::new();
     let mut sorted: Vec<TimeRange> = freed.collect();

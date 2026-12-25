@@ -244,7 +244,7 @@ impl Project {
             .map(Clip::id)
             .collect();
         if !crossing.is_empty() {
-            self.split_clips(&crossing, at, links)?;
+            self.split_anywhere(&crossing, at, links)?;
         }
         Ok(())
     }
