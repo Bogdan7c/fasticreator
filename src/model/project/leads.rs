@@ -3,24 +3,21 @@
 //!
 //! Ведущую ищут в том же монтаже: у чужого монтажа свои часы. Если её удалили или связанный клип
 //! унесли в другой монтаж, движение становится обычными ключами — картинка от этого не меняется.
-use super::{Clip, ClipOpError, EditOutcome, Project, SequenceId};
+use super::{
+    Clip, ClipOpError, EditOutcome, Project, SequenceId,
+    recording::{Rest, Shot},
+};
 use crate::model::{
     ids::{ClipId, MaskId},
-    keyframe::{
-        KeyframeError, KeyframeParameter, ParameterTracks, StyleParameter, TimeShift, recorded,
-    },
+    keyframe::{KeyframeError, KeyframeParameter, ParameterTracks, StyleParameter, TimeShift},
     lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay},
-    mask::{MaskParameter, MaskVector},
+    mask::MaskParameter,
     motion::{ClipMotions, Subject},
     text::TextParameter,
     time::Time,
 };
 use property::{Interpolation, Knob, KnobKind, KnobValue, Links};
 
-/// Разница, которой не видно, в долях хода ползунка.
-const INVISIBLE_SHARE: f32 = 0.001;
-/// То же для места, в пикселях проекта.
-const INVISIBLE_PIXELS: f32 = 0.25;
 /// Какую часть пути до дальнего края ползунка проходит ручка, которую только что связали: движение
 /// видно, а кадр не разваливается. Числа стоят тут же в строке, поэтому настройки у доли нет.
 const USUAL_REACH: f32 = 0.5;
@@ -356,100 +353,12 @@ impl Clip {
         // Связь стояла на этой ручке: снимается она всегда, а значения есть у каждой.
         let _ = self.set_lead(parameter, None);
         if let Some(values) = values {
-            let tolerance = self.invisible(parameter);
-            self.put_recorded(parameter, &moments, &values, tolerance);
-        }
-    }
-
-    /// Разница, которой у этой ручки не видно.
-    pub(super) fn invisible(&self, parameter: KeyframeParameter) -> f32 {
-        match self.knob_of(parameter).map(Knob::kind) {
-            Some(KnobKind::Number(number)) => {
-                let slider = number.slider();
-                (slider.most - slider.least) * INVISIBLE_SHARE
-            }
-            _ if parameter == KeyframeParameter::Position => INVISIBLE_PIXELS,
-            _ => INVISIBLE_SHARE,
-        }
-    }
-
-    /// Заменяет всё движение ручки снятым. Стоячая ручка получает одно значение, а не ключ.
-    pub(super) fn put_recorded(
-        &mut self,
-        parameter: KeyframeParameter,
-        moments: &[Time],
-        values: &[KnobValue],
-        tolerance: f32,
-    ) {
-        let numbers = || {
-            values
-                .iter()
-                .filter_map(KnobValue::number)
-                .collect::<Vec<_>>()
-        };
-        let is_still = values.windows(2).all(|pair| pair[0] == pair[1]);
-        if let Some(first) = values.first() {
-            self.set_constant(parameter, first);
-        }
-        match parameter {
-            KeyframeParameter::Position => {
-                let places = values.iter().filter_map(|value| {
-                    let &[x, y] = value.vector()? else {
-                        return None;
-                    };
-                    Some(MaskVector::new(x, y))
-                });
-                let places: Vec<_> = places.collect();
-                let track = if is_still {
-                    Default::default()
-                } else {
-                    recorded::path_without_idle_ends(recorded::path_track(
-                        moments, &places, tolerance,
-                    ))
-                };
-                *self.keyframes.path_mut() = crate::model::keyframe::MotionPath::new(track);
-            }
-            KeyframeParameter::Effect { effect, key } => {
-                if let Some(instance) = self.effects.instance_mut(effect) {
-                    let track = if is_still {
-                        Default::default()
-                    } else {
-                        recorded::without_idle_ends(recorded::knob_track(
-                            moments, values, tolerance,
-                        ))
-                    };
-                    instance.keyframes_mut().replace(key, track);
-                }
-            }
-            KeyframeParameter::Style(_)
-            | KeyframeParameter::Mask { .. }
-            | KeyframeParameter::Text(_) => {
-                let track = if is_still {
-                    Default::default()
-                } else {
-                    recorded::without_idle_ends(recorded::number_track(
-                        moments,
-                        &numbers(),
-                        tolerance,
-                    ))
-                };
-                match parameter {
-                    KeyframeParameter::Style(key) => {
-                        self.keyframes.numbers_mut().replace(key, track);
-                    }
-                    KeyframeParameter::Mask { mask, parameter } => {
-                        if let Some(mask) = self.mask_mut(mask) {
-                            mask.keyframes_mut().replace(parameter, track);
-                        }
-                    }
-                    KeyframeParameter::Text(key) => {
-                        if let Some(text) = self.text_presentation.as_deref_mut() {
-                            text.keyframes_mut().replace(key, track);
-                        }
-                    }
-                    KeyframeParameter::Position | KeyframeParameter::Effect { .. } => {}
-                }
-            }
+            let shot = Shot {
+                moments: &moments,
+                values: &values,
+                tolerance: self.invisible(parameter),
+            };
+            self.put_shot(parameter, &shot, Rest::Dropped);
         }
     }
 }

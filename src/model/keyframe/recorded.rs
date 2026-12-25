@@ -146,6 +146,11 @@ fn without_idle<V: KeyValue>(
     KeyframeTrack::from_keys(keys.to_vec()).unwrap_or(track)
 }
 
+/// Ведут ли такое значение рукой. Кривую и сетку меняют по точке, и плавного хода у них нет.
+pub(crate) fn is_led_by_hand(value: &KnobValue) -> bool {
+    parts_of(value).is_some()
+}
+
 fn parts_of(value: &KnobValue) -> Option<Parts> {
     let numbers = match value {
         KnobValue::Number(number) => return Some([*number, 0.0, 0.0, 0.0]),

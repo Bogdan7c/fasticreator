@@ -21,6 +21,7 @@ use crate::model::speed_curve::{Focus, SpeedCurve, SpeedPreset, SpeedRendering};
 use crate::model::steadiness::Steadiness;
 use crate::model::time::Time;
 use crate::state::motion_sound::MotionSound;
+use crate::state::recording::RecordingDesk;
 use crate::state::selection::ClipSelection;
 
 /// Причина, почему секция свойств недоступна для редактирования.
@@ -107,6 +108,7 @@ pub(crate) struct InspectorSelection<'project> {
     curves: Option<&'project CurveShelf>,
     /// Какой звук предложить ручке, которую поведёт он.
     sound: MotionSound,
+    recording: Option<&'project RecordingDesk>,
 }
 
 impl<'project> InspectorSelection<'project> {
@@ -165,6 +167,15 @@ impl<'project> InspectorSelection<'project> {
         self
     }
 
+    pub(crate) const fn with_recording(mut self, desk: &'project RecordingDesk) -> Self {
+        self.recording = Some(desk);
+        self
+    }
+
+    pub(crate) const fn recording(&self) -> Option<&'project RecordingDesk> {
+        self.recording
+    }
+
     pub(crate) const fn sound(&self) -> &MotionSound {
         &self.sound
     }
@@ -202,6 +213,7 @@ impl<'project> InspectorSelection<'project> {
             pivot_subject: None,
             curves: None,
             sound: MotionSound::default(),
+            recording: None,
         }
     }
 
@@ -216,6 +228,7 @@ impl<'project> InspectorSelection<'project> {
         part.pivot_subject = self.pivot_subject;
         part.curves = self.curves;
         part.sound = self.sound.clone();
+        part.recording = self.recording;
         part.with_document_before_drag(self.before_drag)
             .with_policies(self.gap, self.links)
     }

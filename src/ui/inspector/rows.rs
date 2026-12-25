@@ -12,6 +12,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::knobs::Number;
 use crate::model::time::{Time, TimeRange};
 use crate::state::effect_note::{EffectAction, EffectSubject};
+use crate::state::recording::RecordRequest;
 use crate::theme::fonts;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::chrome::{
@@ -124,6 +125,7 @@ pub(super) struct Edits {
     pub(super) title: Option<TitleRequest>,
     pub(super) hand: Option<HandRequest>,
     pub(super) pivot: Option<PivotRequest>,
+    pub(super) recording: Option<RecordRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub(super) effect: Option<(EffectSubject, EffectAction)>,
     pub(super) effect_list: Option<EffectListRequest>,

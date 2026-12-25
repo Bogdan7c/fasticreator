@@ -48,7 +48,7 @@ pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 #[cfg(test)]
 pub(crate) use settings::PitchSettings;
-pub use settings::{KeyPanelSettings, PanelId, UiScale, WorkspaceSettings};
+pub use settings::{KeyPanelSettings, PanelId, RecordingSettings, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use detail::DetailSettings;
 pub use noise::NoiseSettings;
@@ -304,6 +304,12 @@ impl Workspace {
     /// Длина новых появлений и уходов. Запись ждёт, пока поле перестанут тянуть.
     pub fn set_motion_seconds(&mut self, seconds: Option<f32>) {
         self.settings.motion_seconds = seconds;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
+    /// Как записывать движение рукой. Запись ждёт, пока поле перестанут тянуть.
+    pub fn set_recording(&mut self, settings: RecordingSettings) {
+        self.settings.recording = settings;
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
     }
 

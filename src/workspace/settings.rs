@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
 use crate::config::LayoutConfig;
 use crate::model::ear::{EarParameter, PitchBorders};
+use crate::model::project::HandCare;
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::state::speech_gaps::GapRules;
 use crate::theme::ThemeChoice;
@@ -98,6 +99,71 @@ impl PitchSettings {
         PitchBorders {
             bass,
             treble: heard(self.treble_starts_hz, usual.treble).max(bass),
+        }
+    }
+}
+
+/// Как движение руки становится ключами.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecordingSettings {
+    /// На сколько секунд в обе стороны сглаживается дрожь руки.
+    pub smoothing_seconds: f32,
+    /// Насколько ключам можно отойти от руки, в процентах хода ползунка: чем больше, тем их меньше.
+    pub looseness_percent: f32,
+    /// Ждать ли следующего дубля, не нажимая кнопку снова.
+    pub stays_armed: bool,
+    /// Возвращать ли курсор туда, где дубль начался.
+    pub returns_to_start: bool,
+}
+
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        Self {
+            smoothing_seconds: 0.12,
+            looseness_percent: 0.5,
+            stays_armed: false,
+            returns_to_start: true,
+        }
+    }
+}
+
+impl RecordingSettings {
+    /// Дальше от движения руки уже ничего не осталось бы.
+    pub const LIMITS: Self = Self {
+        smoothing_seconds: 1.0,
+        looseness_percent: 5.0,
+        stays_armed: true,
+        returns_to_start: true,
+    };
+
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Нелепые числа из файла прижаты к пределам.
+    pub fn care(self) -> HandCare {
+        let usual = Self::default();
+        let within = |value: f32, most: f32, usual: f32| {
+            if value.is_finite() {
+                value.clamp(0.0, most)
+            } else {
+                usual
+            }
+        };
+        let smoothing = within(
+            self.smoothing_seconds,
+            Self::LIMITS.smoothing_seconds,
+            usual.smoothing_seconds,
+        );
+        let looseness = within(
+            self.looseness_percent,
+            Self::LIMITS.looseness_percent,
+            usual.looseness_percent,
+        );
+        HandCare {
+            smoothing: Time::try_from_secs_f64(f64::from(smoothing)).unwrap_or(Time::ZERO),
+            looseness: looseness / 100.0,
         }
     }
 }
@@ -269,6 +335,9 @@ pub struct WorkspaceSettings {
     /// каждого движения под звук границы и так правятся.
     #[serde(default, skip_serializing_if = "PitchSettings::is_usual")]
     pub pitch: PitchSettings,
+    /// Запись движения рукой.
+    #[serde(default, skip_serializing_if = "RecordingSettings::is_usual")]
+    pub recording: RecordingSettings,
     /// Какие паузы предлагать укоротить.
     #[serde(default)]
     pub gaps: GapSettings,
@@ -405,6 +474,7 @@ impl WorkspaceSettings {
             motion_seconds: None,
             key_panel: KeyPanelSettings::default(),
             pitch: PitchSettings::default(),
+            recording: RecordingSettings::default(),
             gaps: GapSettings::default(),
             scopes: ScopeSettings::default(),
             tracking: TrackingSettings::default(),

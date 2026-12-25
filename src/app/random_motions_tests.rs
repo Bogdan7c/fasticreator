@@ -13,7 +13,7 @@ use crate::{
             Cycle, CycleKind, Edge, MotionKind, MotionParameter, MoveOrder, MovePreset, Subject,
             TextUnit, TravelPreset,
         },
-        project::{MotionEdit, Project},
+        project::{Clip, HandCare, KnobTake, MotionEdit, Project},
         time::Time,
     },
     test_support::transition,
@@ -127,6 +127,43 @@ pub(super) fn edit_lead(app: &EditorApp, dice: &mut Dice, clip: ClipId) -> Edito
         clip,
         parameter,
         lead: lead.map(Box::new),
+    }
+}
+
+/// Дубль рукой: случайная ручка, случайный отрезок, дёрганое движение.
+pub(super) fn record_hand(app: &EditorApp, dice: &mut Dice, clip: ClipId) -> EditorCommand {
+    let known = app.document().clip(clip);
+    let knobs = known.map_or_else(Vec::new, Clip::recordable_knobs);
+    let takes = (!knobs.is_empty()).then(|| {
+        let parameter = dice.pick(&knobs);
+        let known = known.and_then(|clip| clip.parameter_at(parameter, clip.start()));
+        let length = dice.between(0.0, 2.0);
+        let from = dice.between(0.0, 3.0);
+        let count = (length * 30.0) as usize;
+        let shaken = |dice: &mut Dice| {
+            let by = dice.between(0.8, 1.2);
+            known.as_ref().map(|value| match (value, value.number()) {
+                (_, Some(number)) => KnobValue::Number(number * by),
+                (KnobValue::Vector2([x, y]), _) => KnobValue::Vector2([x + by * 90.0, y * by]),
+                (other, _) => other.clone(),
+            })
+        };
+        let samples = (0..=count).filter_map(|index| {
+            let at = seconds(f64::from(from) + index as f64 / 30.0);
+            Some((at, shaken(dice)?))
+        });
+        KnobTake {
+            parameter,
+            samples: samples.collect(),
+        }
+    });
+    EditorCommand::RecordClipKnobs {
+        clip,
+        takes: takes.into_iter().collect(),
+        care: HandCare {
+            smoothing: seconds(f64::from(dice.between(0.0, 0.3))),
+            looseness: dice.between(0.0, 0.02),
+        },
     }
 }
 

@@ -6,6 +6,7 @@
 
 use super::EditorApp;
 use super::panel_chrome::PanelMargins;
+use crate::editor::EditorAction;
 use crate::state::player::TransportAction;
 use crate::ui::inspector::{self, InspectorOutcome, PivotRequest};
 use crate::widgets::chrome::panel_surface_frame;
@@ -73,7 +74,13 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
     if outcome.scope.is_some() {
         app.state.scopes.adjusting = outcome.scope;
     }
+    if outcome.actions.contains(&EditorAction::BeginGesture) {
+        app.state.recording.take_knob();
+    }
     app.apply_actions(outcome.actions);
+    if let Some(request) = outcome.recording {
+        app.follow_record_request(request);
+    }
     if let Some(request) = outcome.mask {
         app.follow_mask_request(request);
     }

@@ -849,6 +849,10 @@ fn run_command(
                 DocumentChange::ClipKeyframesChanged { clip },
             ))
         }
+        EditorCommand::RecordClipKnobs { clip, takes, care } => document
+            .record_clip_knobs(clip, &takes, care)
+            .map(|outcome| edited(outcome, DocumentChange::ClipKeyframesChanged { clip }))
+            .map_err(CommandError::Clip),
         EditorCommand::BakeClipLead { clip, parameter } => {
             let outcome = document
                 .bake_clip_lead(clip, parameter)

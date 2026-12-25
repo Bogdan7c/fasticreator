@@ -37,8 +37,9 @@ use crate::widgets::icons::IconKind;
 use super::enhance;
 use super::keys::keyframe_controls;
 use super::lead;
+use super::record::header_with_record;
 use super::rows::{
-    Edits, Home, NumberRowSpec, TypedRange, label_column, number_row, section_header,
+    Edits, HeaderButton, Home, NumberRowSpec, TypedRange, label_column, number_row, section_header,
 };
 use super::selection_view::{InspectorSelection, PropertyValue, TRACK_LOCKED_REASON};
 use super::tabs::{self, InspectorTab};
@@ -292,6 +293,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         title,
         hand,
         pivot,
+        recording,
         track,
         effect,
         effect_list,
@@ -322,6 +324,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         title,
         hand,
         pivot,
+        recording,
         track,
         effect,
         effect_list,
@@ -406,12 +409,15 @@ fn show_transform(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    if section_header(
+    let reset = reset_button("Reset Position & Size");
+    if header_with_record(
         ui,
         config,
+        selection,
         "Transform",
-        Some("Reset Position & Size"),
+        reset,
         availability,
+        edits,
     ) {
         edits.commands.extend(selection.reset_style(
             &[
@@ -546,6 +552,13 @@ fn show_alignment(
     });
 }
 
+const fn reset_button(label: &str) -> HeaderButton<'_> {
+    HeaderButton {
+        icon: IconKind::Reset,
+        label,
+    }
+}
+
 /// Строка числа клипа по его описанию.
 pub(super) fn clip_spec(parameter: StyleParameter) -> NumberRowSpec<'static> {
     let home = Home::At(parameter.read(&ClipStyle::default()));
@@ -620,7 +633,14 @@ fn show_opacity(
     } else {
         ("Opacity", "Reset Opacity & Blend mode")
     };
-    if section_header(ui, config, label, Some(reset), availability) {
+    // У слоя нет места и размера, и запись живёт при его силе.
+    let reset = reset_button(reset);
+    let is_reset = if selection.capabilities().layer {
+        header_with_record(ui, config, selection, label, reset, availability, edits)
+    } else {
+        section_header(ui, config, label, Some(reset.label), availability)
+    };
+    if is_reset {
         edits
             .commands
             .extend(selection.reset_style(&[StyleParameter::Opacity], |style| {
@@ -645,7 +665,8 @@ fn show_audio(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    if section_header(ui, config, "Audio", Some("Reset clip sound"), availability) {
+    let reset = reset_button("Reset clip sound");
+    if header_with_record(ui, config, selection, "Audio", reset, availability, edits) {
         let volume = selection.reset_style(&[StyleParameter::Volume], |style| {
             style.volume = ClipStyle::default().volume;
         });

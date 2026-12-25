@@ -72,6 +72,7 @@ mod motion;
 mod operations;
 mod placement;
 mod presence;
+mod recording;
 mod volume_line;
 // Подмодуль связанных клипов: последствия правки одного экземпляра для его пары.
 mod link;
@@ -129,6 +130,7 @@ pub use path_edit::{PathEdit, PlaceAxes};
 pub use picture_spot::PictureSpot;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
+pub use recording::{HandCare, KnobTake};
 pub use retime::ClipPace;
 pub use shared_effects::ShareTarget;
 pub use sights::{ClipSights, WatchedSurface};

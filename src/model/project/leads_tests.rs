@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::mask::MaskVector;
 use crate::model::{
     keyframe::{Bend, EasingPreset},
     project::{ClipSpec, LinkPolicy, TrackId, TrackKind},

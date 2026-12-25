@@ -331,7 +331,7 @@ fn edit_path(dice: &mut Dice, clip: ClipId) -> EditorCommand {
 fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(35), chosen) {
+    let command = match (dice.roll(37), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -379,6 +379,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
             ]),
             way: dice.pick(&[None, Some(RepeatWay::Again), Some(RepeatWay::BackAndForth)]),
         },
+        (35 | 36, Some(clip)) => motions::record_hand(window.app(), dice, clip),
         (31..=34, Some(clip)) => motions::edit_lead(window.app(), dice, clip),
         (14.., _) => return titles::edit_title(window, dice),
         (10, Some(clip)) => {

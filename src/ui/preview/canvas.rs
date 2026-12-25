@@ -356,6 +356,9 @@ pub(super) fn show(
             document,
             config,
         };
+        if let Some(take) = state.recording.take() {
+            path_canvas::show_trail(&stage, &take.trail);
+        }
         actions.extend(path_canvas::show(ui, &stage, state));
         actions.extend(pivot_canvas::show(ui, &stage, state));
     }

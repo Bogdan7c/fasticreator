@@ -20,6 +20,7 @@ use crate::model::keyframe::{Bend, Easing, KeyframeParameter, RepeatWay, TimeShi
 use crate::model::lead::Lead;
 use crate::model::mask::MaskVector;
 use crate::model::project::ShareTarget;
+use crate::model::project::{HandCare, KnobTake};
 use crate::model::text::TextEdit;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
 use crate::model::ids::{
@@ -307,6 +308,12 @@ pub enum EditorCommand {
         clip: ClipId,
         parameter: KeyframeParameter,
         lead: Option<Box<Lead>>,
+    },
+    /// Положить в клип движение, снятое рукой.
+    RecordClipKnobs {
+        clip: ClipId,
+        takes: Vec<KnobTake>,
+        care: HandCare,
     },
     /// Превратить движение ведомой ручки в обычные ключи.
     BakeClipLead {

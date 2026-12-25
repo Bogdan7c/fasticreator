@@ -75,6 +75,7 @@ mod originals;
 mod own_effects;
 mod picker;
 mod proxy_desk;
+mod record_desk;
 mod relink;
 mod smooth_desk;
 pub(crate) mod sound_balance;
@@ -176,6 +177,8 @@ pub struct EditorApp {
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
+    /// Движение, которое сейчас ведут рукой.
+    hand: record_desk::Hand,
     #[cfg(test)]
     fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     #[cfg(test)]
@@ -425,6 +428,7 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
+            hand: record_desk::Hand::default(),
             #[cfg(test)]
             fake_microphone: services.fake_microphone,
             #[cfg(test)]
@@ -791,6 +795,8 @@ impl EditorApp {
         self.show_effect_source(ui);
         self.show_dialog_wait(ui);
         self.show_drop_hint(ui);
+        // Правки панелей уже в документе: видно, куда увела ручку рука.
+        self.follow_recording(ui.ctx());
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
         self.close_orphan_gesture(ui);
         // Автоматическое сохранение срабатывает по часам кадра, но пишет настоящий файл.
@@ -1246,14 +1252,20 @@ impl EditorApp {
                     {
                         self.apply_actions(vec![EditorAction::CommitGesture]);
                     }
-                    if let Err(error) = self.controller.begin_gesture() {
+                    match self.controller.begin_gesture() {
+                        Ok(()) => self.feel_hand(),
                         // Второй жест поверх открытого — ошибка связи панели и контроллера.
-                        self.state.notify(notices::gesture_error_text(error));
+                        Err(error) => self.state.notify(notices::gesture_error_text(error)),
                     }
                 }
                 EditorAction::FinishTyping => self.controller.finish_typing(),
                 // Отпускание подтверждает жест: история получает одну запись.
                 EditorAction::CommitGesture => {
+                    // Отпустили руку, которую записывали: в историю пойдут готовые ключи.
+                    if self.finish_take() {
+                        continue;
+                    }
+                    self.state.recording.release_knob();
                     // Crop mode больше не имеет открытой transaction после любого commit пути.
                     self.state.canvas.finish_crop_mode();
                     self.state.mask_tool.finish_gesture();
@@ -1269,6 +1281,8 @@ impl EditorApp {
                 }
                 // Отмена возвращает документ к состоянию до начала жеста.
                 EditorAction::CancelGesture => {
+                    self.drop_take();
+                    self.state.recording.release_knob();
                     // Escape и Cancel должны убрать stale pointer snapshot до следующего кадра.
                     self.state.canvas.finish_crop_mode();
                     self.state.mask_tool.finish_gesture();
@@ -2003,6 +2017,8 @@ mod lead_tests;
 mod marker_tests;
 #[cfg(test)]
 mod motion_tests;
+#[cfg(test)]
+mod record_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
 mod frame_desk;
 #[cfg(test)]

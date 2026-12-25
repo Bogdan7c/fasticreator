@@ -30,6 +30,8 @@ use egui::{
 const CURVE_STEPS: u16 = 32;
 /// Тёмная подложка: светлая линия видна и на светлом кадре.
 const SHADE: f32 = 0.55;
+/// Толщина следа, который рука оставляет во время записи.
+const TRAIL_WIDTH: f32 = 2.0;
 /// Доля пути до соседа, на которой ждёт ус, если точка его ещё не получила.
 const WAITING_WHISKER: f32 = 1.0 / 3.0;
 const LINE_HINT: &str = "Double click: add a point\nShift-drag: move the whole path";
@@ -103,6 +105,13 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         whiskers(ui, stage, path, at, state, &mut actions);
     }
     actions
+}
+
+/// След руки, пока движение записывают.
+pub(super) fn show_trail(stage: &Stage<'_>, trail: &[MaskVector]) {
+    let points = trail.iter().map(|place| stage.screen_of(*place)).collect();
+    let stroke = Stroke::new(TRAIL_WIDTH, stage.config.theme.accent);
+    stage.painter.add(Shape::line(points, stroke));
 }
 
 fn line_id(ui: &Ui, clip: ClipId) -> Id {

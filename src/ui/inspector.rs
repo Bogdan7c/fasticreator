@@ -31,6 +31,7 @@ mod object_mask;
 /// Открытая коррекция для руки на кадре.
 mod open_correction;
 mod place;
+mod record;
 mod rows;
 mod sections;
 /// Ручки-кривые, градиенты и сетки.
@@ -83,6 +84,8 @@ pub struct InspectorOutcome {
     pub request: Option<EditorActionRequest>,
     pub hand: Option<HandRequest>,
     pub pivot: Option<PivotRequest>,
+    /// Взвести запись движения рукой или настроить её.
+    pub recording: Option<RecordRequest>,
     pub track: Option<TrackRequest>,
     /// Прибор для ручки, которую начали крутить.
     pub scope: Option<ScopeKind>,
@@ -145,6 +148,7 @@ use crate::model::project::{ClipContent, GapPolicy, Laying, LinkPolicy, Project,
 use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
 use crate::state::effect_note::{EffectAction, EffectSubject};
+use crate::state::recording::RecordRequest;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::control::Selection;
 use crate::workspace::scopes::ScopeKind;
@@ -194,7 +198,8 @@ pub fn show(
             .with_document_before_drag(before_drag)
             .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links)
             .with_curves(&state.curves)
-            .with_sound(&state.motion_sound);
+            .with_sound(&state.motion_sound)
+            .with_recording(&state.recording);
     // Секции возвращают намерения, а не меняют Project во время рисования.
     let transitions = transitions::TransitionContext {
         document: project,
