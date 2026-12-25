@@ -116,7 +116,14 @@ impl Project {
         let mut root = self.clone();
         // Форматы бывают только у главного монтажа.
         root.enter_sequence(SequenceId::Root).ok()?;
-        Some(root.framed(&format))
+        let mut shown = root.framed(&format);
+        // Это уже самостоятельный проект: других форматов у него нет.
+        shown.formats = super::Formats::default();
+        shown.compounds.forget_beneath();
+        for clip in shown.clips_mut() {
+            clip.frames = Default::default();
+        }
+        Some(shown)
     }
 
     /// Открытый главный монтаж в другом кадре.

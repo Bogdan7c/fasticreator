@@ -609,3 +609,41 @@ fn canvases_are_reused_between_frames() {
     assert_eq!(own.memory().used(gpu::Purpose::Decoder), 0);
     assert_eq!(own.complaints(), Vec::<String>::new());
 }
+
+/// Вертикальная версия монтажа: материал меряют прежним кадром, поэтому обрезка и вложенный монтаж
+/// показывают ту же часть картинки.
+#[test]
+fn footage_keeps_its_measure_in_another_frame() {
+    let tall = PixelSize {
+        width: CANVAS.height,
+        height: CANVAS.width,
+    };
+    let grown = f64::from(tall.height) / f64::from(CANVAS.height);
+    let filling = VisualStyle {
+        scale_x: grown,
+        scale_y: grown,
+        ..VisualStyle::default()
+    };
+    let shoot = |clip: VisualClip| {
+        let mut timeline = timeline(vec![vec![clip]]);
+        timeline.canvas = tall;
+        let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+        let frame = renderer.render(&timeline, seconds(0.5), tall).unwrap();
+        assert_eq!(frame.issues, vec![]);
+        read_pixels(&frame)
+    };
+    let plain = shoot(quadrant_clip(1, filling.clone()));
+    for (x, y, color) in [(0.1, 0.02, RED), (0.9, 0.02, GREEN), (0.1, 0.98, BLUE)] {
+        assert_color(plain.at(x, y), color);
+    }
+    let mut cropped = filling.clone();
+    cropped.crop.left = 0.5;
+    let cropped = shoot(quadrant_clip(1, cropped));
+    assert_color(cropped.at(0.25, 0.25), [0, 0, 0]);
+    assert_color(cropped.at(0.75, 0.25), GREEN);
+
+    let inner = timeline(vec![vec![quadrant_clip(2, VisualStyle::default())]]);
+    let inner = MediaSegment::new(Material::Montage(Arc::new(inner)), MediaTime::ZERO);
+    let nested = shoot(clip(1, VisualContent::Media(inner), filling));
+    assert!(likeness(&plain, &nested) > 0.99);
+}
