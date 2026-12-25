@@ -168,18 +168,36 @@ fn copies_and_deletions_keep_the_line_sound() {
     assert_eq!(beside(&content, card.lines[1]), None);
 }
 
-/// Рука тянет клип: поперёк ряда он идёт за ней, вдоль — держится соседа.
+/// Рука тянет клип: он идёт за ней в обе стороны, а вдоль ряда при этом меняется просвет. Дальше сосед
+/// растёт, и новый просвет держится.
 #[test]
-fn a_line_is_dragged_only_across() {
-    let card = Card::column();
-    let clip = card.project.clip(card.lines[1]).unwrap();
-    let sights = card.project.sights_of(clip.id());
+fn a_dragged_line_changes_its_gap() {
+    let mut card = Card::column();
+    let (gap, id) = (card.gap(0), card.lines[1]);
+    let sights = card.project.sights_of(id);
+    let clip = card.project.clip(id).unwrap();
     let mut wanted = clip.shown_style_at(Time::ZERO, &sights);
     wanted.pos_x += 50.0;
+    wanted.pos_y += 30.0;
     let own = clip.knobs_for_shown(&wanted, Time::ZERO, &sights);
-    let shown = clip.show_knobs(own, Time::ZERO, &sights);
+    card.project.set_clip_style(id, own).unwrap();
+    let clip = card.project.clip(id).unwrap();
+    let shown = clip.shown_style_at(Time::ZERO, &card.project.sights_of(id));
     assert!((shown.pos_x - wanted.pos_x).abs() < 0.01);
     assert!((shown.pos_y - wanted.pos_y).abs() < 0.01);
+    card.write(0, "Anna\nPetrovskaya");
+    assert!((card.gap(0) - gap - 30.0).abs() < 0.01);
+}
+
+/// Увеличение на месте просвет не меняет: растёт клип в сторону от соседа.
+#[test]
+fn a_scaled_line_keeps_its_gap() {
+    let mut card = Card::column();
+    let gap = card.gap(0);
+    let mut style = card.project.clip(card.lines[1]).unwrap().style().clone();
+    crate::model::keyframe::StyleParameter::Scale.write(&mut style, 200.0);
+    card.project.set_clip_style(card.lines[1], style).unwrap();
+    assert!((card.gap(0) - gap).abs() < 0.01);
 }
 
 /// Среднюю строку удалили: последняя встала за первой с тем же просветом. Удалили и первую — осталась,

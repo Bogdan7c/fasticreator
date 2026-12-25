@@ -4,6 +4,7 @@
 //! а не два похожих набора констант. Панели меню описывают только свои пункты.
 
 // Импортируем геометрию всплывающей панели и рисование.
+use egui::text::{LayoutJob, TextWrapping};
 use egui::{Align2, FontId, Pos2, Response, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType};
 
 // Импортируем конфиг темы: цвета и размеры берутся оттуда.
@@ -61,19 +62,21 @@ pub fn menu_row(
         // Заливаем строку со скруглением.
         ui.painter().rect_filled(rect, SMALL_RADIUS, fill);
     }
-    // Подпись пункта с отступом от левого края.
-    ui.painter().text(
-        // Точка начала текста внутри строки.
-        rect.left_center() + Vec2::new(ROW_TEXT_INSET, 0.0),
-        // Текст идёт влево от точки.
-        Align2::LEFT_CENTER,
-        // Подпись пункта.
-        label,
-        // Размер текста как у подписей шапки.
-        FontId::proportional(12.5),
-        // Цвет основного текста.
-        config.theme.text_primary,
-    );
+    // В меню попадают и имена клипов любой длины: лишнее закрывает многоточие, а не край окна.
+    let ink = config.theme.text_primary;
+    let mut line = LayoutJob::simple_singleline(label.to_owned(), FontId::proportional(12.5), ink);
+    // Справа остаётся место для отметки выбранного пункта.
+    let taken = 3.0 * ROW_TEXT_INSET + 2.0 * CHECK_RADIUS;
+    line.wrap = TextWrapping::truncate_at_width(rect.width() - taken);
+    let line = ui.painter().layout_job(line);
+    let corner = rect.left_center() + Vec2::new(ROW_TEXT_INSET, -line.size().y / 2.0);
+    let is_cut = line.elided;
+    ui.painter().galley(corner, line, ink);
+    let response = if is_cut {
+        response.on_hover_text(label)
+    } else {
+        response
+    };
     // Имя пункта нужно программам чтения с экрана: сам текст нарисован поверх.
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     // Отдаём отклик строки: по нему вызывающий код узнаёт о нажатии.
@@ -245,6 +248,25 @@ mod tests {
     use super::*;
     // Импортируем контекст egui: кадр рисуется без настоящего окна.
     use egui::Context;
+
+    /// Имя клипа длиннее меню обрывается многоточием внутри строки.
+    #[test]
+    fn a_long_name_stays_inside_the_row() {
+        let context = Context::default();
+        let mut row = egui::Rect::NOTHING;
+        let mut output = context.run_ui(Default::default(), |ui| {
+            let name = "Fits Anastasia Konstantinopolskaya Vodkina and the others";
+            row = menu_row(ui, name, &AppConfig::default()).rect;
+        });
+        let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.visual_bounding_rect()),
+            _ => None,
+        });
+        let texts: Vec<_> = texts.collect();
+        output.textures_delta.clear();
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].right() < row.right(), "{texts:?} в {row:?}");
+    }
 
     // Проверяем, что строка меню занимает всю ширину: геометрия не зависит от подписи.
     #[test]

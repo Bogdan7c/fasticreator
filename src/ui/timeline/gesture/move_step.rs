@@ -217,7 +217,8 @@ fn decide(
     }
 }
 
-/// Место новой дорожки, если указатель вышел за край списка: картинке сверху, звуку снизу.
+/// Место новой дорожки, если указатель вышел за край списка: картинке сверху, звуку снизу, а титру и фигуре
+/// ещё и под остальными титрами — так плашку уводят под буквы.
 ///
 /// Работает для клипа со своей связью. Клип, который и так один на крайней дорожке,
 /// новой не получает: старая осталась бы пустой.
@@ -235,11 +236,26 @@ fn place_outside_rows(
         .find(|anchor| anchor.clip == drag.primary())?
         .track_index;
     let kind = project.tracks().get(home)?.kind();
+    let neighbours = drag
+        .snapshot()
+        .iter()
+        .filter(|planned| planned.track_index == home)
+        .count();
     let place = match (row, kind) {
         (RowUnderPointer::AboveAll, TrackKind::Video | TrackKind::Text) => {
             project.place_for_new_track(kind)
         }
         (RowUnderPointer::BelowAll, TrackKind::Audio) => NewTrackPlace::Bottom,
+        (RowUnderPointer::BelowAll, TrackKind::Text) => {
+            let lowest = lowest_title_track(project)?;
+            let place = project
+                .tracks()
+                .get(lowest + 1)
+                .map_or(NewTrackPlace::Bottom, |below| {
+                    NewTrackPlace::Above(below.id())
+                });
+            return (home != lowest || neighbours > 1).then_some(place);
+        }
         _ => return None,
     };
     let edge = match place {
@@ -249,12 +265,13 @@ fn place_outside_rows(
             .position(|track| track.id() == neighbour)?,
         NewTrackPlace::Bottom => project.tracks().len().checked_sub(1)?,
     };
-    let neighbours = drag
-        .snapshot()
-        .iter()
-        .filter(|planned| planned.track_index == home)
-        .count();
     (home != edge || neighbours > 1).then_some(place)
+}
+
+/// Номер нижней дорожки титров.
+fn lowest_title_track(project: &Project) -> Option<usize> {
+    let mut tracks = project.tracks().iter();
+    tracks.rposition(|track| track.kind() == TrackKind::Text)
 }
 
 /// Поставил ли магнит клип не туда, куда его ведёт прилипание.

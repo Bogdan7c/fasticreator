@@ -136,6 +136,33 @@ fn an_edit_elsewhere_measures_nothing() {
     );
 }
 
+/// Титр, который держат за левый край, стал длиннее: крутится он по-прежнему вокруг своей середины, а
+/// буквы с места не сошли.
+#[test]
+fn a_held_title_turns_around_its_new_middle() {
+    let mut badge = Badge::new();
+    let span = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(1.0).unwrap()).unwrap();
+    let track = badge.project.add_track(TrackKind::Text, "");
+    let spec = ClipSpec::text("Name", "Anna", span);
+    let title = badge.project.add_clip(track, spec).unwrap();
+    let held = TextEdit::Hold(Some(crate::model::pivot::PivotSpot::LEFT));
+    badge.project.edit_clip_text(title, held).unwrap();
+    badge.copy = title;
+    badge.put_pivot(badge.middle());
+    let left_edge = |badge: &Badge| {
+        let area = crate::engine::area_on_frame(&badge.project, &[title], Time::ZERO).unwrap();
+        area.center.x - area.size.x / 2.0
+    };
+    let before = (left_edge(&badge), badge.pivot());
+    badge.change(|badge| {
+        let words = TextEdit::Write("Anna Petrovskaya".to_owned());
+        badge.project.edit_clip_text(title, words).unwrap();
+    });
+    assert!(badge.pivot().minus(before.1).length() > 50.0);
+    assert!(badge.pivot().minus(badge.middle()).length() < 0.01);
+    assert!((left_edge(&badge) - before.0).abs() < 0.01);
+}
+
 /// Замер: правка внутри графики, у которой сто копий, и у каждой своё имя.
 #[test]
 #[ignore = "замер, а не проверка"]

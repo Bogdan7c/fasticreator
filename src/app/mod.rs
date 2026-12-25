@@ -1986,6 +1986,8 @@ mod mask_tests;
 mod path_tests;
 // Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
 #[cfg(test)]
+mod beside_tests;
+#[cfg(test)]
 mod compound_tests;
 #[cfg(test)]
 mod drawing_tests;

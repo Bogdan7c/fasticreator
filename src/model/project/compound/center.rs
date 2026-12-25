@@ -1,8 +1,8 @@
-//! Точка вращения в середине графики остаётся в середине, когда меняется то, что внутри.
+//! Точка вращения в середине графики, титра и плашки остаётся в середине, когда меняется то, что внутри.
 //!
 //! Место точки хранится числом, а середина зависит от содержимого: имя стало длиннее, и она уехала. Точку,
 //! которую поставили рукой в другое место, никто не трогает.
-use super::{Clip, Project, SequenceId, Track};
+use super::{Clip, ClipContent, Project, SequenceId, Track};
 use crate::model::{
     ids::{ClipId, CompoundId},
     mask::MaskVector,
@@ -50,7 +50,12 @@ impl Project {
                 let pivot = clip.style().pivot;
                 let is_touched = pivot != old.style().pivot;
                 let may_move = clip.compound().map_or_else(
-                    || !same && clip.shape().is_some_and(|shape| !shape.wraps().is_empty()),
+                    || {
+                        // Плашка меняется от чужих букв, а титр — только от своих.
+                        let hugs = clip.shape().is_some_and(|shape| !shape.wraps().is_empty());
+                        let is_title = matches!(clip.content(), ClipContent::Text { .. });
+                        !same && (hugs || is_title && clip != old)
+                    },
                     |inside| {
                         clip.outside() != old.outside() || !self.shares_content(before, inside)
                     },

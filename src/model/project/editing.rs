@@ -673,6 +673,8 @@ impl Project {
         clip_id: ClipId,
         style: ClipStyle,
     ) -> Result<EditOutcome, ClipOpError> {
+        // Клип в ряду двигают вдоль ряда: меняется просвет, а не место.
+        let gap = self.gap_after(clip_id, &style);
         // Находим дорожку клипа: на заблокированной дорожке свойства не меняются.
         let track_index = self
             .track_index_of_clip(clip_id)
@@ -695,6 +697,7 @@ impl Project {
         }
         // Записываем новый внешний вид целиком.
         clip.style = style;
+        clip.keep_gap(gap);
         // Свойства действительно изменились.
         Ok(EditOutcome::Changed)
     }

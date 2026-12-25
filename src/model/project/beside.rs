@@ -90,6 +90,13 @@ impl Clip {
         LaidArea::around(area.corners().map(|corner| style.on_frame(corner)))
     }
 
+    /// Новый просвет. `None` — прежний.
+    pub(super) fn keep_gap(&mut self, gap: Option<f32>) {
+        if let Some((beside, gap)) = self.beside.as_mut().zip(gap) {
+            beside.gap = gap;
+        }
+    }
+
     /// Клип скопировали вместе с соседом: копия стоит за копией.
     pub(super) fn move_beside(&mut self, copy_of: impl Fn(ClipId) -> Option<ClipId>) {
         if let Some(beside) = &mut self.beside {
@@ -278,6 +285,29 @@ impl Project {
             }
         }
         None
+    }
+
+    /// Каким станет просвет, если клип в ряду переставить так, как в `style`: ближний к соседу край идёт за
+    /// рукой. `None` — клип не в ряду или его место не меняли.
+    pub(super) fn gap_after(&self, clip: ClipId, style: &ClipStyle) -> Option<f32> {
+        let known = self.clip(clip)?;
+        let beside = known.beside()?;
+        let is_moved = [style.pos_x, style.pos_y] != [known.style.pos_x, known.style.pos_y];
+        if !is_moved {
+            return None;
+        }
+        let sights = self.sights_of(clip);
+        // Сосед на месте, поэтому считать можно от любой точки.
+        let anywhere = LaidArea {
+            center: MaskVector::ZERO,
+            size: MaskVector::ZERO,
+        };
+        let gap_with = |style| {
+            let area = known.area_with(style, known.start(), &sights)?;
+            Some(beside.side.gap_between(&anywhere, &area))
+        };
+        let by = gap_with(style)? - gap_with(&known.style)?;
+        Some((beside.gap + by).clamp(-GAP_LIMIT, GAP_LIMIT))
     }
 
     /// Соседа разрезали: клип стоит за обеими половинами, за каждой в своё время.
