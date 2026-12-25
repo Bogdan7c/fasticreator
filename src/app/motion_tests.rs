@@ -38,7 +38,7 @@ fn window(subject: Subject) -> (Window, ClipId) {
     (window, clip)
 }
 
-fn motions(window: &mut Window, clip: ClipId) -> Vec<Motion> {
+pub(super) fn motions(window: &mut Window, clip: ClipId) -> Vec<Motion> {
     let clip = window.app().document().clip(clip).unwrap();
     clip.motions().as_slice().to_vec()
 }
@@ -48,7 +48,7 @@ fn press(window: &mut Window, role: Role, label: &str) {
     window.settle();
 }
 
-fn open_menu(window: &mut Window, place: MotionPlace) {
+pub(super) fn open_menu(window: &mut Window, place: MotionPlace) {
     let plus = window.harness.get_by_label("Add animation");
     plus.scroll_to_me();
     window.settle();
@@ -59,7 +59,7 @@ fn open_menu(window: &mut Window, place: MotionPlace) {
     }
 }
 
-fn add(window: &mut Window, place: MotionPlace, name: &str) {
+pub(super) fn add(window: &mut Window, place: MotionPlace, name: &str) {
     choose(window, place, &format!("Animate: {name}"));
 }
 
@@ -72,7 +72,7 @@ fn choose(window: &mut Window, place: MotionPlace, tile: &str) {
 }
 
 /// Вид первого клипа верхней дорожки у движка.
-fn drawn(window: &mut Window, at: f64) -> media_engine::timeline::VisualStyle {
+pub(super) fn drawn(window: &mut Window, at: f64) -> media_engine::timeline::VisualStyle {
     let timeline = window.app().fake_playback().state().timeline.clone();
     let clip = &timeline.visual_tracks[0].clips[0];
     let at = media_engine::time::MediaTime::from_ticks(seconds(at).ticks());

@@ -6,12 +6,14 @@ use crate::{
     library::DEFAULT_TRANSITION_DURATION,
     model::{
         creative::EffectKind,
+        ear::{Ear, EarSource, PitchRange},
         ids::ClipId,
         motion::{
-            Cycle, CycleKind, Edge, MotionKind, MotionPlace, MovePreset, Subject, TravelPreset,
+            Cycle, CycleKind, Edge, Edges, FOLLOW_SOUND, MotionKind, MotionPlace, MovePreset,
+            Subject, TextUnit, TravelPreset,
         },
         project::{Clip, MotionEdit},
-        time::Time,
+        time::{TICKS_PER_SECOND, Time},
     },
     state::effect_tile::TileKey,
     theme::shape::CONTROL_RADIUS,
@@ -34,12 +36,24 @@ const BAR: f32 = 10.0;
 /// Выше меню не растёт: дальше оно прокручивается.
 const MOST_HEIGHT: f32 = 420.0;
 
+/// Ровный бит для плитки движения под звук.
+const BEAT: Cycle = Cycle {
+    kind: CycleKind::Pulse,
+    unit: TextUnit::Whole,
+    strength: 120.0,
+    period: Time::from_ticks(TICKS_PER_SECOND / 2),
+    edges: Edges::Bare,
+    ear: None,
+};
+
 /// Движение на плитке. У титра и у картинки ручки разные, поэтому каждому клипу его собирают
 /// отдельно.
 #[derive(Clone)]
 enum Offer {
     Move(Edge, MovePreset),
     Cycle(CycleKind),
+    /// Движение под звук. Что слушать, уже выбрано.
+    Sound(Box<Ear>),
     Travel(TravelPreset),
     Join(Edge, Arc<Effect>),
 }
@@ -49,6 +63,7 @@ impl Offer {
         match self {
             Self::Move(_, preset) => preset.label(),
             Self::Cycle(kind) => kind.label(),
+            Self::Sound(_) => FOLLOW_SOUND,
             Self::Travel(preset) => preset.label(),
             Self::Join(_, effect) => effect.name(),
         }
@@ -61,6 +76,15 @@ impl Offer {
                 movement: preset.movement(subject),
             },
             Self::Cycle(kind) => MotionKind::Cycle(Cycle::new(*kind, subject)),
+            Self::Sound(ear) => {
+                // У слоя эффектов своей картинки нет: под звук меняется его сила.
+                let kind = if subject == Subject::Layer {
+                    CycleKind::Blink
+                } else {
+                    CycleKind::Pulse
+                };
+                MotionKind::Cycle(Cycle::new(kind, subject).heard_by((**ear).clone()))
+            }
             Self::Travel(preset) => MotionKind::Travel(preset.travel(subject)),
             Self::Join(edge, effect) => MotionKind::Join {
                 edge: *edge,
@@ -84,19 +108,20 @@ pub(super) fn show(button: &Response, rows: &mut MotionRows<'_, '_>, subject: Su
             let mut place = menu
                 .data(|kept| kept.get_temp(id))
                 .unwrap_or(MotionPlace::In);
-            if subject != Subject::Layer {
-                let places = MotionPlace::ALL.map(|place| (place, place.label()));
-                segmented(menu, &places, &mut place, rows.config);
-            } else if place == MotionPlace::During {
-                place = MotionPlace::In;
-            }
+            let places = MotionPlace::ALL.map(|place| (place, place.label()));
+            segmented(menu, &places, &mut place, rows.config);
             menu.data_mut(|kept| kept.insert_temp(id, place));
             menu.add_space(4.0);
             ScrollArea::vertical()
                 .max_height(MOST_HEIGHT)
                 // Меню помнит высоту прошлой вкладки: без этого после короткой длинная не раскрылась бы.
                 .min_scrolled_height(MOST_HEIGHT)
-                .show(menu, |list| offers(list, rows, subject, place));
+                .show(menu, |list| {
+                    // Вкладки одной высоты: иначе меню перескочило бы из-под мыши на другую сторону
+                    // кнопки.
+                    list.set_min_height(MOST_HEIGHT);
+                    offers(list, rows, subject, place);
+                });
         });
 }
 
@@ -108,7 +133,9 @@ fn offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, place: M
         None => {
             let travels = TravelPreset::ALL.map(Offer::Travel);
             let cycles = CycleKind::ALL.map(Offer::Cycle);
-            travels.into_iter().chain(cycles).collect()
+            let all = [sound(rows)].into_iter().chain(travels).chain(cycles);
+            all.filter(|offer| offer.kind(subject, None).suits(subject))
+                .collect()
         }
     };
     grid(ui, rows, subject, &ready);
@@ -126,6 +153,16 @@ fn offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, place: M
     ui.add_space(4.0);
     ui.colored_label(rows.config.theme.text_secondary, "Transitions");
     grid(ui, rows, subject, &joins);
+}
+
+/// Движение под звук, который есть под клипом. Под бас его просят чаще всего.
+fn sound(rows: &MotionRows<'_, '_>) -> Offer {
+    let sound = rows.panel.sound;
+    let first = rows.selection.clips().next().map(Clip::id);
+    let from = first.map_or(EarSource::Everything, |clip| {
+        rows.selection.document().sound_under(clip, &sound.music)
+    });
+    Offer::Sound(Box::new(Ear::new(from, sound.borders.of(PitchRange::Bass))))
 }
 
 fn grid(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, offers: &[Offer]) {
@@ -161,6 +198,11 @@ fn tile(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, offer: &Of
         Offer::Join(_, effect) => {
             let drawn = rows.panel.tiles.get(&TileKey::Effect(effect.fingerprint()));
             paint_effect(&painter, art, drawn, rows.config);
+        }
+        Offer::Sound(_) => {
+            // На плитке звука нет: она показывает, каким движение бывает под ровный бит.
+            let beat = MotionKind::Cycle(BEAT);
+            tile_art::paint(&painter, art, (&beat, subject), playing, rows.config);
         }
         _ => tile_art::paint(&painter, art, (&kind, subject), playing, rows.config),
     }

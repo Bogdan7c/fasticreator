@@ -6,6 +6,7 @@ use crate::effect_trial::{HelperJudge, permits_now};
 use crate::engine::{
     automation::{SoundAutomation, listen_to},
     build_timeline,
+    ears::hear_for_motions,
     plan::{MontagePlan, PlaybackPlan},
     shelves::{Shelves, clean_shelf, detail_shelf, steady_shelf},
     steady_making::{ReadyPaths, needs_of},
@@ -125,6 +126,8 @@ fn read_task() -> Result<(ExportTask, Arc<Control>), Stop> {
 fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let cancel = &control.cancel;
     let mut project = task.montage()?;
+    // Движения под звук нужны уже первому снимку монтажа: по нему видно, что показать.
+    hear_for_motions(&mut project, cancel)?;
     let range = TimeRange::new(
         Time::from_ticks(task.start_ticks),
         Time::from_ticks(task.end_ticks),

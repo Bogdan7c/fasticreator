@@ -26,6 +26,7 @@ use crate::state::color_hand::ColorHand;
 use crate::state::compare::CompareView;
 use crate::state::effect_choice::{ChosenEffect, EffectChoice};
 use crate::state::effect_tile::{EffectTile, TileKey};
+use crate::state::motion_sound::MotionSound;
 use crate::state::track_tool::TrackTool;
 use crate::title_styles::TitleStyles;
 use std::collections::HashMap;
@@ -123,6 +124,8 @@ pub struct UiState {
     /// Длина новых появлений и уходов: выбор человека из настроек. `None` — у каждого движения
     /// своя.
     pub motion_length: Option<Time>,
+    /// Что предложить движению, которое пойдёт под звук.
+    pub motion_sound: MotionSound,
     /// Открытое окно с файлами эффекта.
     pub effect_source: Option<EffectSource>,
     /// Речь монтажа текстом.

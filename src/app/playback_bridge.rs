@@ -29,6 +29,7 @@ use crate::{
         voice_cleaning::VoiceCleaning,
     },
     model::{
+        ear::HeardSounds,
         ids::{ClipId, MediaId, TrackId},
         project::Project,
         steadiness::{SteadyOrder, SteadyPictures},
@@ -105,6 +106,8 @@ struct Loaded {
     detailed: (DetailShelf, u64),
     /// Какие пути камеры были готовы.
     steady: SteadyPictures,
+    /// Услышанное в файлах: под него движутся клипы.
+    heard: HeardSounds,
     plan: Arc<PlaybackPlan>,
     /// Вместо документа звучит он же без вырезанных мест.
     trial: Option<Arc<ShortenedMontage>>,
@@ -385,6 +388,7 @@ impl PlaybackBridge {
             && loaded.clean == clean
             && loaded.detailed == detailed
             && loaded.steady == *project.steady_pictures()
+            && loaded.heard == *project.heard()
             && !sound.has_news()
         {
             return;
@@ -417,6 +421,7 @@ impl PlaybackBridge {
             clean: clean.clone(),
             detailed: detailed.clone(),
             steady: project.steady_pictures().clone(),
+            heard: project.heard().clone(),
             preview: preview.cloned(),
             looks: looks.clone(),
             detail,

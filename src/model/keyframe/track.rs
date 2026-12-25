@@ -78,6 +78,19 @@ impl TimeShift {
     pub const fn applied_to(self, at: Time) -> Time {
         Time::from_ticks(at.ticks().saturating_add(self.0))
     }
+
+    /// Момент, который стоял на `at` до этого сдвига.
+    pub const fn back_from(self, at: Time) -> Time {
+        Time::from_ticks(at.ticks().saturating_sub(self.0))
+    }
+
+    pub const fn ticks(self) -> i64 {
+        self.0
+    }
+
+    pub fn as_secs_f64(self) -> f64 {
+        Time::from_ticks(self.0).as_secs_f64()
+    }
 }
 
 /// Перестановка ключей на новое время.

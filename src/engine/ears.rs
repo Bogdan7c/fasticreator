@@ -1,0 +1,109 @@
+//! Звук, под который движутся клипы: редактор слушает его в фоне, а помощники — перед работой.
+use crate::model::{ear::SoundSpectrum, project::Project};
+use media_engine::{
+    analysis::{SoundBands, hear_bands},
+    error::EngineError,
+};
+use std::{
+    path::Path,
+    sync::{Arc, atomic::AtomicBool},
+};
+
+impl SoundSpectrum for SoundBands {
+    fn steps_per_second(&self) -> u32 {
+        Self::STEPS_PER_SECOND
+    }
+
+    fn power_between(&self, low: f32, high: f32) -> Vec<f32> {
+        Self::power_between(self, low, high)
+    }
+}
+
+/// Слушает всё, под что в проекте что-то движется. Нужен помощникам: они открывают проект сами и
+/// не знают того, что уже услышал редактор. Нечитаемый файл молчит, как и в редакторе.
+pub(crate) fn hear_for_motions(
+    project: &mut Project,
+    cancel: &AtomicBool,
+) -> Result<(), EngineError> {
+    project.tie_ears();
+    let mut heard = project.heard().clone();
+    for file in project.unheard_sounds() {
+        let path = project
+            .media_source(file.media())
+            .and_then(|source| source.asset_path());
+        let bands = path.map(|path| hear_bands(Path::new(path), cancel));
+        let sound = match bands {
+            Some(Ok(bands)) => Some(Arc::new(bands) as Arc<dyn SoundSpectrum>),
+            Some(Err(EngineError::Cancelled)) => return Err(EngineError::Cancelled),
+            Some(Err(error)) => {
+                eprintln!(
+                    "Файл {} не удалось прослушать: {error}",
+                    path.unwrap_or_default()
+                );
+                None
+            }
+            None => None,
+        };
+        heard = heard.with(file, sound);
+    }
+    project.hear(heard);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        ear::{Ear, EarSource},
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        motion::{Cycle, CycleKind, MotionKind, Subject},
+        project::{ClipSpec, MotionEdit, Speed, TrackKind},
+        time::{Time, TimeRange},
+    };
+    use media_engine::test_support::media;
+
+    fn seconds(value: f64) -> Time {
+        Time::try_from_secs_f64(value).unwrap()
+    }
+
+    /// Помощник экспорта открыл проект сам: под музыку титр у него прыгает так же.
+    #[test]
+    fn a_helper_hears_the_project_it_opened() {
+        let beats = media(
+            "helper-beats.wav",
+            "-f lavfi -i aevalsrc=if(lt(mod(t\\,1)\\,0.1)\\,0.8*sin(2*PI*55*t)\\,0):s=48000:d=4",
+        );
+        let mut project = Project::new(Default::default());
+        let streams = MediaStreams::only(MediaKind::Audio);
+        let mut add = |path: &str| {
+            let spec = MediaSourceSpec::new(path, streams, seconds(4.0)).with_path(path);
+            let source = project.add_source(spec).unwrap();
+            let track = project.add_track(TrackKind::Audio, "A");
+            let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+            let audio = MediaKind::Audio;
+            let clip = ClipSpec::media_stream("a", source, audio, range, Time::ZERO, Speed::NORMAL);
+            project.add_clip(track, clip).unwrap();
+        };
+        add(beats.to_str().unwrap());
+        // Потерянный файл не мешает услышать остальное.
+        add("/nonexistent/song.wav");
+        let track = project.add_track(TrackKind::Text, "T");
+        let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+        let title = ClipSpec::text("Boom", "Boom", range);
+        let title = project.add_clip(track, title).unwrap();
+        let pulse = Cycle::new(CycleKind::Pulse, Subject::Letters)
+            .heard_by(Ear::new(EarSource::Everything, (20.0, 150.0)));
+        let edit = MotionEdit::Add(MotionKind::Cycle(pulse));
+        project.edit_clip_motion(title, edit).unwrap();
+
+        let stopped = hear_for_motions(&mut project.clone(), &AtomicBool::new(true));
+        assert_eq!(stopped, Err(EngineError::Cancelled));
+        hear_for_motions(&mut project, &AtomicBool::new(false)).unwrap();
+        let clip = project.clip(title).unwrap();
+        let size = |at| {
+            let poses = clip.motions().poses_at(seconds(at), clip.duration(), |_| 1);
+            poses[0].poses[0].scale
+        };
+        assert!(size(2.02) > 110.0 && size(2.6) == 100.0);
+    }
+}

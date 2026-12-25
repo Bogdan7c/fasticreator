@@ -9,6 +9,7 @@ mod clip_area;
 pub(crate) mod cutout_making;
 pub(crate) mod cutouts;
 pub(crate) mod detail_pace;
+pub(crate) mod ears;
 pub(crate) mod effect_permits;
 mod effects;
 pub(crate) mod face_finding;

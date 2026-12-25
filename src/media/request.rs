@@ -195,6 +195,8 @@ pub enum MediaIntent {
         // Диапазон источника, для которого нужна форма волны.
         range: TimeRange,
     },
+    /// Разложить звук файла по частотам: под него что-то движется.
+    SoundBands { source: ResolvedMediaSource },
 }
 
 // Реализация свойств намерения.
@@ -208,7 +210,7 @@ impl MediaIntent {
             // Миниатюры.
             Self::Thumbnail { .. } => MediaFeature::Thumbnails,
             // Форма волны.
-            Self::Waveform { .. } => MediaFeature::Waveform,
+            Self::Waveform { .. } | Self::SoundBands { .. } => MediaFeature::Waveform,
         }
     }
 }

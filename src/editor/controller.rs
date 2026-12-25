@@ -14,6 +14,7 @@
 use std::time::SystemTime;
 
 // Импортируем типы документа, которые нужны применению команд.
+use crate::model::ear::HeardSounds;
 use crate::model::ids::ClipId;
 use crate::model::project::{
     ClipOpError, ClipPace, CompoundOpError, EditOutcome, InsertedClip, InsertedMedia, MaskEdit,
@@ -51,6 +52,8 @@ pub struct EditorController {
     typing: bool,
     // Контрольная точка сохранения: с ней сравнивается документ для признака dirty.
     savepoint: SavePoint,
+    /// Всё, что услышано в файлах проекта.
+    sounds: HeardSounds,
 }
 
 // Реализация владельца документа.
@@ -58,7 +61,7 @@ impl EditorController {
     // Открываем контроллер над готовым документом: документ приходит из набора или файла проекта.
     pub fn new(document: Project) -> Self {
         // История и контрольная точка начинаются от одного и того же состояния документа.
-        Self {
+        let mut controller = Self {
             // Документ открывается на первой записи истории.
             history: History::new(&document),
             // Точка сохранения берёт эталоном загруженный документ.
@@ -70,7 +73,10 @@ impl EditorController {
             // Жеста на старте нет.
             gesture: None,
             typing: false,
-        }
+            sounds: HeardSounds::default(),
+        };
+        controller.settle();
+        controller
     }
 
     // Отдаём документ только для чтения: изменяемого доступа наружу у контроллера нет.
@@ -83,6 +89,19 @@ impl EditorController {
     /// в файле их нет.
     pub fn show_steady_pictures(&mut self, pictures: SteadyPictures) {
         self.document.show_steady_pictures(pictures);
+    }
+
+    /// Отдаёт документу услышанное в файлах: под него движутся клипы. Правкой это не становится, но
+    /// картинка от него меняется.
+    pub fn hear(&mut self, sounds: HeardSounds) {
+        self.sounds = sounds;
+        self.settle();
+    }
+
+    /// Доводит документ до порядка после любой его перемены: снимок истории и основа жеста помнят
+    /// только то, что было услышано к их времени.
+    fn settle(&mut self) {
+        self.document.hear(self.sounds.clone());
     }
 
     // Отдаём текущую ревизию документа: по ней медиасервис проверяет актуальность ответов (шаг 05).
@@ -128,6 +147,7 @@ impl EditorController {
         if change.is_unchanged() {
             return Ok(CommandOutcome::new(self.revision, change));
         }
+        self.settle();
         self.revision = self.revision.advanced();
         self.typing = false;
         if !self.history.amend(&self.document) {
@@ -194,6 +214,7 @@ impl EditorController {
             return false;
         }
         self.document = shown;
+        self.settle();
         self.revision = self.revision.advanced();
         self.savepoint.refresh(&self.document);
         true
@@ -214,6 +235,7 @@ impl EditorController {
             // Возвращаем документ на прежней ревизии с описанием «ничего не изменилось».
             return CommandOutcome::new(self.revision, change);
         }
+        self.settle();
         // Документ изменился: переходим на следующую ревизию.
         self.revision = self.revision.advanced();
         // Разбираем, куда попадёт изменение: в открытый жест или в отдельную запись истории.
@@ -296,6 +318,7 @@ impl EditorController {
         let shown = self.document.open_sequence();
         self.document = self.history.current().clone();
         self.keep_open(shown);
+        self.settle();
         // Ревизия растёт вперёд: превью обязано увидеть возврат, а не принять старый кадр за свежий.
         self.revision = self.revision.advanced();
         // Пересчитываем признак несохранённых изменений от вернувшегося содержимого.
@@ -368,6 +391,7 @@ impl EditorController {
         // Состояние из истории становится живым документом.
         self.document = snapshot.document;
         self.keep_open(snapshot.place);
+        self.settle();
         // Ревизия растёт вперёд, а не откатывается: превью не должно принять старый расчёт за свежий.
         self.revision = self.revision.advanced();
         // Признак несохранённых изменений считается от вернувшегося содержимого:
@@ -459,6 +483,8 @@ impl EditorController {
         };
         // Новый документ становится живым.
         self.document = document;
+        // Номера материалов в другом проекте свои: прежний звук к нему не относится.
+        self.hear(HeardSounds::default());
         // Ревизия растёт, а не начинается сначала: превью не примет снимок старого проекта за новый.
         self.revision = self.revision.advanced();
         // Возвращаем ревизию, на которой стоит открытый документ.

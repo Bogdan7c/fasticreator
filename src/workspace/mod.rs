@@ -46,6 +46,8 @@ mod branding_tests;
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 // Отдаём наружу настройки, имена панелей и масштаб интерфейса.
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
+#[cfg(test)]
+pub(crate) use settings::PitchSettings;
 pub use settings::{KeyPanelSettings, PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use detail::DetailSettings;
@@ -291,6 +293,12 @@ impl Workspace {
     pub fn set_key_panel(&mut self, panel: KeyPanelSettings) {
         self.settings.key_panel = panel;
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
+    /// Будто эти границы частот прочитаны из файла настроек: своего поля в окне у них нет.
+    #[cfg(test)]
+    pub(crate) fn pretend_pitch(&mut self, pitch: settings::PitchSettings) {
+        self.settings.pitch = pitch;
     }
 
     /// Длина новых появлений и уходов. Запись ждёт, пока поле перестанут тянуть.

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
 use crate::config::LayoutConfig;
+use crate::model::ear::{EarParameter, PitchBorders};
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::state::speech_gaps::GapRules;
 use crate::theme::ThemeChoice;
@@ -56,6 +57,48 @@ pub struct KeyPanelSettings {
 impl KeyPanelSettings {
     fn is_usual(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// Границы готовых отрезков частот, в герцах.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PitchSettings {
+    pub bass_ends_hz: f32,
+    pub treble_starts_hz: f32,
+}
+
+impl Default for PitchSettings {
+    fn default() -> Self {
+        let usual = PitchBorders::default();
+        Self {
+            bass_ends_hz: usual.bass,
+            treble_starts_hz: usual.treble,
+        }
+    }
+}
+
+impl PitchSettings {
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Нелепые числа из файла прижаты к слышимым частотам, а верхи начинаются не ниже баса.
+    pub fn borders(self) -> PitchBorders {
+        let usual = PitchBorders::default();
+        let limits = EarParameter::Low.described().limits();
+        let heard = |frequency: f32, usual: f32| {
+            if frequency.is_finite() {
+                limits.clamp(frequency)
+            } else {
+                usual
+            }
+        };
+        let bass = heard(self.bass_ends_hz, usual.bass);
+        PitchBorders {
+            bass,
+            treble: heard(self.treble_starts_hz, usual.treble).max(bass),
+        }
     }
 }
 
@@ -222,6 +265,10 @@ pub struct WorkspaceSettings {
     /// Сколько секунд длятся новые появления и уходы. Без ключа у каждого движения длина своя.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_seconds: Option<f32>,
+    /// Где у готовых отрезков частот кончается бас и начинаются верхи. Своего поля в окне нет: у
+    /// каждого движения под звук границы и так правятся.
+    #[serde(default, skip_serializing_if = "PitchSettings::is_usual")]
+    pub pitch: PitchSettings,
     /// Какие паузы предлагать укоротить.
     #[serde(default)]
     pub gaps: GapSettings,
@@ -357,6 +404,7 @@ impl WorkspaceSettings {
             round_paths: default_round_paths(),
             motion_seconds: None,
             key_panel: KeyPanelSettings::default(),
+            pitch: PitchSettings::default(),
             gaps: GapSettings::default(),
             scopes: ScopeSettings::default(),
             tracking: TrackingSettings::default(),

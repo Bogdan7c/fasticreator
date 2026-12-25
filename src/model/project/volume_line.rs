@@ -50,6 +50,22 @@ impl Clip {
     }
 }
 
+impl Clip {
+    /// Громкость в долях самой громкой точки линии. Убавленная песня двигает титр так же, как
+    /// громкая, а нарастание и затухание движение повторяет.
+    pub(super) fn relative_loudness_at(&self, local: Time) -> f32 {
+        let track = self.keyframes.track(StyleParameter::Volume);
+        let loudest = track.map_or(self.style.volume, |track| {
+            let keys = track.keys().iter().map(|key| key.value);
+            keys.fold(0.0, f32::max)
+        });
+        if loudest <= 0.0 {
+            return self.fades().level_at(local, self.duration());
+        }
+        self.loudness_at(local) * 100.0 / loudest
+    }
+}
+
 impl Project {
     /// Заменяет громкость клипа целиком, вместе с ключами.
     pub fn set_clip_volume_line(

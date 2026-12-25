@@ -5,7 +5,7 @@ use crate::model::motion::MotionKind;
 use crate::model::{
     creative::EffectKind,
     ids::ClipId,
-    media::MediaKind,
+    media::{MediaContentKey, MediaKind},
     project::{ClipOpError, Project},
     text::TextEdit,
     time::{Time, TimeRange},
@@ -55,6 +55,18 @@ impl LivePreview {
     /// под мышью меняется каждую секунду, а показ без масок ничего о них не говорит.
     pub const fn keeps_masks(&self) -> bool {
         matches!(self, Self::Revealed { .. })
+    }
+
+    /// Файлы, которые надо прослушать, чтобы примерка пошла под звук.
+    pub fn unheard_sounds(&self, project: &Project) -> Vec<MediaContentKey> {
+        let Self::Motion(parts) = self else {
+            return Vec::new();
+        };
+        let ears = parts
+            .iter()
+            .filter_map(|(clip, kind, _)| Some((*clip, kind.ear()?)));
+        ears.flat_map(|(clip, ear)| project.unheard_by(clip, ear))
+            .collect()
     }
 
     /// Документ, каким он станет после щелчка.
@@ -108,6 +120,7 @@ impl LivePreview {
                 }
             }
         }
+        project.tie_ears();
         project
     }
 }

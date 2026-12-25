@@ -90,7 +90,7 @@ impl EngineMediaProvider {
             )?,
             waveforms: spawn("fasticut-waveforms", replies, |jobs, replies| {
                 for job in jobs {
-                    replies.answer(&job, draw_waveform(&job));
+                    replies.answer(&job, listen(&job));
                 }
             })?,
             results,
@@ -109,7 +109,7 @@ impl MediaProvider for EngineMediaProvider {
         let queue = match request.intent() {
             MediaIntent::AnalyzeSource { .. } => &self.analysis,
             MediaIntent::Thumbnail { .. } => &self.thumbnails,
-            MediaIntent::Waveform { .. } => &self.waveforms,
+            MediaIntent::Waveform { .. } | MediaIntent::SoundBands { .. } => &self.waveforms,
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let job = Job {
@@ -364,11 +364,20 @@ impl StyleSource for PlainLook {
     }
 }
 
-fn draw_waveform(job: &Job) -> Outcome {
+fn listen(job: &Job) -> Outcome {
     job.check_cancelled()?;
-    let MediaIntent::Waveform { source, .. } = &job.intent else {
-        return Err(wrong_queue());
-    };
+    match &job.intent {
+        MediaIntent::Waveform { source, .. } => draw_waveform(job, source),
+        MediaIntent::SoundBands { source } => Ok(MediaEvent::BandsHeard {
+            request: job.request,
+            media: source.media(),
+            bands: Arc::new(analysis::hear_bands(source_path(source)?, &job.cancelled)?),
+        }),
+        MediaIntent::AnalyzeSource { .. } | MediaIntent::Thumbnail { .. } => Err(wrong_queue()),
+    }
+}
+
+fn draw_waveform(job: &Job, source: &ResolvedMediaSource) -> Outcome {
     let heard = analysis::listen(
         source_path(source)?,
         WAVEFORM_PEAKS_PER_SECOND,

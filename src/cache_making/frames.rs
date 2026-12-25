@@ -10,6 +10,7 @@ use crate::{
         build_timeline,
         cache_care::CacheKind,
         cache_folder::cache_folder,
+        ears::hear_for_motions,
         frame_costs::{Footage, FrameCosts, SeenAs},
         plan::PlaybackPlan,
         shelves::{Shelves, clean_shelf, detail_shelf, proxy_shelf, steady_shelf},
@@ -23,7 +24,7 @@ use media_engine::{
     steady::steady_known,
     timeline::{PixelSize, Timeline},
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::atomic::AtomicBool};
 
 impl FramesShelf {
     pub(crate) fn folder(self) -> PathBuf {
@@ -40,7 +41,7 @@ pub(super) fn make(
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
-    let timeline = timeline_of(gpu, &task.montage)?;
+    let timeline = timeline_of(gpu, &task.montage, &orders.is_cancelled)?;
     let shelf = StackShelf::open(task.shelf.folder());
     // Ролик меньшего размера на полке уже может лежать: он работу не отменяет.
     shelf.accept_from_width(task.order().size.width);
@@ -62,7 +63,7 @@ pub(super) fn weigh(
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
-    let timeline = timeline_of(gpu, &task.montage)?;
+    let timeline = timeline_of(gpu, &task.montage, &orders.is_cancelled)?;
     let survey = Survey::of(&timeline);
     let mut costs = FrameCosts::of_card(&gpu.card());
     let shown = ShownAs {
@@ -99,7 +100,7 @@ pub(super) fn weigh(
 
 /// Тот же таймлайн, что собрало окно. Чего на диске ещё нет, того нет и в кадре: тогда отпечаток не
 /// сойдётся, и работа не начнётся.
-fn timeline_of(gpu: &Gpu, montage: &OpenMontage) -> Result<Timeline, Failure> {
+fn timeline_of(gpu: &Gpu, montage: &OpenMontage, cancel: &AtomicBool) -> Result<Timeline, Failure> {
     let mut project = montage.project()?;
     let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
     let (paths, _) = steady_known(&steady_shelf(u64::MAX), &needs);
@@ -108,6 +109,8 @@ fn timeline_of(gpu: &Gpu, montage: &OpenMontage) -> Result<Timeline, Failure> {
         .filter_map(|(order, path)| Some((order, path?)))
         .collect();
     project.show_steady_pictures(steadied.pictures());
+    hear_for_motions(&mut project, cancel)
+        .map_err(|error| format!("The sound cannot be heard: {error}"))?;
     let plan = PlaybackPlan::snapshot(&project)
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     let offline = unresolved_sources(&project).into_iter().collect();

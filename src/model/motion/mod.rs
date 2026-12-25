@@ -17,7 +17,13 @@ pub use parameter::MotionParameter;
 pub use pose::Pose;
 pub use shift::{PosedLook, Shift};
 
-use super::{creative::EffectKind, ids::MotionId, settings::FrameSize, time::Time};
+use super::{
+    creative::EffectKind,
+    ear::{Ear, EarParameter},
+    ids::MotionId,
+    settings::FrameSize,
+    time::Time,
+};
 
 /// Короче не бывает: иначе пришлось бы делить на ноль.
 const MIN_SECONDS: f64 = 0.01;
@@ -117,6 +123,9 @@ impl From<Edge> for MotionPlace {
     }
 }
 
+/// Имя движения, которое идёт под звук: чем именно оно двигает клип, видно по его ручкам.
+pub const FOLLOW_SOUND: &str = "Follow sound";
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum MotionKind {
     /// Клип приходит из позы или уходит в неё.
@@ -149,8 +158,24 @@ impl MotionKind {
                 MovePreset::nearest(movement, subject).map_or("Custom", MovePreset::label)
             }
             Self::Join { effect, .. } => effect.label(),
+            Self::Cycle(cycle) if cycle.ear.is_some() => FOLLOW_SOUND,
             Self::Cycle(cycle) => cycle.kind.label(),
             Self::Travel(travel) => TravelPreset::nearest(travel).label(),
+        }
+    }
+
+    /// Чем движение слушает звук. `None` — оно идёт само по себе.
+    pub const fn ear(&self) -> Option<&Ear> {
+        match self {
+            Self::Cycle(cycle) => cycle.ear.as_ref(),
+            Self::Move { .. } | Self::Join { .. } | Self::Travel(_) => None,
+        }
+    }
+
+    pub(in crate::model) const fn ear_mut(&mut self) -> Option<&mut Ear> {
+        match self {
+            Self::Cycle(cycle) => cycle.ear.as_mut(),
+            Self::Move { .. } | Self::Join { .. } | Self::Travel(_) => None,
         }
     }
 
@@ -206,6 +231,8 @@ impl MotionKind {
         match (subject, self) {
             (Subject::Letters | Subject::Picture, _) => true,
             (Subject::Layer, Self::Move { movement, .. }) => movement.only_fades(),
+            // Слой эффектов мигает своей силой: свечение вспыхивает под бит.
+            (Subject::Layer, Self::Cycle(cycle)) => cycle.kind == CycleKind::Blink,
             (Subject::Layer, _) => false,
         }
     }
@@ -214,7 +241,13 @@ impl MotionKind {
     pub fn is_sound(&self) -> bool {
         let has_time = self.length().is_none_or(|length| length > Time::ZERO);
         let numbers = MotionParameter::ALL.into_iter();
-        has_time && numbers.filter_map(|one| one.read(self)).all(f32::is_finite)
+        let ear = self.ear().into_iter();
+        let ear = ear.flat_map(|ear| EarParameter::ALL.map(|one| one.read(ear)));
+        has_time
+            && numbers
+                .filter_map(|one| one.read(self))
+                .chain(ear)
+                .all(f32::is_finite)
     }
 }
 
@@ -255,6 +288,10 @@ impl Motion {
 
     pub const fn kind(&self) -> &MotionKind {
         &self.kind
+    }
+
+    pub(in crate::model) const fn kind_mut(&mut self) -> &mut MotionKind {
+        &mut self.kind
     }
 
     pub(in crate::model) fn set_kind(&mut self, kind: MotionKind) {

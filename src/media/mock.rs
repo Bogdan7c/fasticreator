@@ -167,6 +167,12 @@ impl ScheduledResponse {
                     waveform: simulated_waveform(*range)
                         .with_loudness(simulated_loudness(source, *range)),
                 }),
+                // Выдуманный файл молчит: частот у него нет.
+                MediaIntent::SoundBands { source } => out.push(MediaEvent::BandsHeard {
+                    request,
+                    media: source.media(),
+                    bands: Default::default(),
+                }),
             },
         }
     }

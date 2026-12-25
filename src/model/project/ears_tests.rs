@@ -1,0 +1,231 @@
+use super::*;
+use crate::model::{
+    ear::{Hears, SoundSpectrum},
+    ids::CompoundId,
+    media::{MediaSourceSpec, MediaStreams},
+    motion::{Cycle, CycleKind, Motion, MotionKind, Subject},
+    project::{ClipSpec, LinkPolicy, MotionEdit, Speed, TrackId, TrackState, VolumeLine},
+    sound_mix::Volume,
+    time::TimeRange,
+};
+
+/// Песня: удар баса в начале каждой секунды, между ними тихо.
+#[derive(Debug)]
+struct Drum;
+
+impl SoundSpectrum for Drum {
+    fn steps_per_second(&self) -> u32 {
+        100
+    }
+
+    fn power_between(&self, low: f32, _high: f32) -> Vec<f32> {
+        let beat = if low < 100.0 { 0.5 } else { 0.0 };
+        let steps = (0..6_000).map(|step| if step % 100 < 8 { beat } else { 0.0 });
+        steps.collect()
+    }
+}
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+fn range(from: f64, to: f64) -> TimeRange {
+    TimeRange::new(seconds(from), seconds(to)).unwrap()
+}
+
+/// Титр с четвёртой секунды по десятую и песня с нулевой.
+struct Scene {
+    project: Project,
+    title: ClipId,
+    song: ClipId,
+    music: TrackId,
+}
+
+fn scene() -> Scene {
+    let mut project = Project::new(Default::default());
+    let source = MediaSourceSpec::new("song", MediaStreams::only(MediaKind::Audio), seconds(60.0));
+    let source = project.add_source(source).unwrap();
+    let texts = project.add_track(TrackKind::Text, "T1");
+    let music = project.add_track(TrackKind::Audio, "A1");
+    let spec = ClipSpec::text("Boom", "Boom", range(4.0, 10.0));
+    let title = project.add_clip(texts, spec).unwrap();
+    let song = ClipSpec::media_stream(
+        "song",
+        source,
+        MediaKind::Audio,
+        range(0.0, 30.0),
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    let song = project.add_clip(music, song).unwrap();
+    let mut scene = Scene {
+        project,
+        title,
+        song,
+        music,
+    };
+    scene.listen_to(EarSource::Track(music), (20.0, 150.0));
+    scene
+}
+
+impl Scene {
+    fn listen_to(&mut self, from: EarSource, pitch: (f32, f32)) {
+        let pulse = Cycle::new(CycleKind::Pulse, Subject::Letters).heard_by(Ear::new(from, pitch));
+        let edit = MotionEdit::Replace(vec![MotionKind::Cycle(pulse)]);
+        self.project.edit_clip_motion(self.title, edit).unwrap();
+        self.project.tie_ears();
+    }
+
+    fn hear_song(&mut self) {
+        let wanted = self.project.unheard_sounds();
+        assert_eq!(wanted.len(), 1);
+        let heard = self.project.heard().with(wanted[0], Some(Arc::new(Drum)));
+        self.project.hear(heard);
+    }
+
+    fn fold(&mut self, clip: ClipId) -> CompoundId {
+        let folded = self
+            .project
+            .fold_into_compound(&[clip], LinkPolicy::IgnoreLinks);
+        self.project.tie_ears();
+        folded.unwrap().compound
+    }
+
+    /// Насколько титр вырос в момент монтажа `at`.
+    fn growth(&self, at: f64) -> f32 {
+        let clip = self.project.clip(self.title).unwrap();
+        growth_of(clip, seconds(at))
+    }
+}
+
+fn growth_of(clip: &Clip, at: Time) -> f32 {
+    let poses = clip
+        .motions()
+        .poses_at(clip.local_time(at), clip.duration(), |_| 1);
+    poses[0].poses[0].scale - 100.0
+}
+
+#[test]
+fn a_title_jumps_on_the_beat_and_settles() {
+    let mut scene = scene();
+    assert_eq!(
+        scene.growth(5.02),
+        0.0,
+        "пока файл не прослушан, титр стоит"
+    );
+    scene.hear_song();
+    assert_eq!(scene.project.unheard_sounds(), []);
+    let on_beat = scene.growth(5.0);
+    assert!((on_beat - 15.0).abs() < 0.5, "{on_beat}");
+    assert!(scene.growth(5.2) < on_beat * 0.6);
+    assert_eq!(scene.growth(5.9), 0.0);
+    assert_eq!(scene.growth(4.99), 0.0, "раньше удара он не дёргается");
+}
+
+#[test]
+fn only_the_asked_pitch_counts() {
+    let mut scene = scene();
+    scene.hear_song();
+    scene.listen_to(EarSource::Track(scene.music), (2_500.0, 20_000.0));
+    assert_eq!(scene.growth(5.02), 0.0);
+}
+
+/// Песню сдвинули, порезали, ускорили: движение идёт под то, что звучит теперь.
+#[test]
+fn the_motion_follows_the_music_as_it_is_now() {
+    let mut scene = scene();
+    scene.hear_song();
+    let (project, song) = (&mut scene.project, scene.song);
+    project.split_clip(song, seconds(6.0)).unwrap();
+    project.tie_ears();
+    assert!(scene.growth(7.02) > 10.0, "разрез музыки не слышен");
+
+    let right = scene.project.track(scene.music).unwrap().clips()[1].id();
+    scene
+        .project
+        .move_clip(right, scene.music, seconds(6.5))
+        .unwrap();
+    scene.project.tie_ears();
+    assert_eq!(scene.growth(8.02), 0.0);
+    assert!(scene.growth(8.52) > 10.0, "удары переехали вместе с песней");
+
+    scene.project.delete_clip(right).unwrap();
+    scene.project.tie_ears();
+    assert_eq!(scene.growth(8.52), 0.0, "нет музыки — нет движения");
+    assert!(scene.growth(5.02) > 10.0);
+}
+
+#[test]
+fn volume_and_mute_do_not_change_the_motion() {
+    let mut scene = scene();
+    scene.hear_song();
+    let loud = scene.growth(5.02);
+    let quiet = VolumeLine::Level(Volume::from_percent(20.0));
+    scene
+        .project
+        .set_clip_volume_line(scene.song, quiet)
+        .unwrap();
+    scene
+        .project
+        .set_track_state(scene.music, TrackState::Muted(true))
+        .unwrap();
+    scene.project.tie_ears();
+    assert!((scene.growth(5.02) - loud).abs() < 1e-3);
+}
+
+/// Титр свернули в составной клип, а музыка осталась снаружи: он всё ещё под неё прыгает.
+#[test]
+fn a_folded_title_still_hears_the_music_outside() {
+    let mut scene = scene();
+    scene.hear_song();
+    let before = scene.growth(5.02);
+    let folded = scene.fold(scene.title);
+    let inside = SequenceId::Compound(folded);
+    let clip = scene.project.clip_in(inside, scene.title).unwrap();
+    assert_eq!(clip.start(), Time::ZERO);
+    assert!((growth_of(clip, seconds(1.02)) - before).abs() < 0.5);
+}
+
+/// Свернули одну музыку: снаружи она звучит тем же, и движение её находит.
+#[test]
+fn music_inside_a_compound_is_heard_outside() {
+    let mut scene = scene();
+    scene.hear_song();
+    scene.fold(scene.song);
+    // Дорожка песни уехала внутрь или опустела: слышно всё, что звучит.
+    scene.listen_to(EarSource::Everything, (20.0, 150.0));
+    assert!(scene.growth(5.02) > 10.0);
+}
+
+#[test]
+fn a_lost_track_falls_back_to_everything() {
+    let mut scene = scene();
+    scene.hear_song();
+    scene.listen_to(EarSource::Track(TrackId::from_value(900)), (20.0, 150.0));
+    assert!(scene.growth(5.02) > 10.0);
+}
+
+#[test]
+fn an_unreadable_file_is_not_asked_again() {
+    let mut scene = scene();
+    let wanted = scene.project.unheard_sounds();
+    let heard = scene.project.heard().with(wanted[0], None);
+    scene.project.hear(heard);
+    assert_eq!(scene.project.unheard_sounds(), []);
+    assert_eq!(scene.growth(5.02), 0.0);
+}
+
+/// Услышанное — не правка: сохранять из-за него нечего, а показ обязан обновиться.
+#[test]
+fn hearing_is_not_an_edit() {
+    let mut scene = scene();
+    let before = scene.project.clone();
+    scene.hear_song();
+    assert_eq!(scene.project, before);
+    let ear = |project: &Project| {
+        let motion: Motion = project.clip(scene.title).unwrap().motions().as_slice()[0].clone();
+        motion.kind().ear().unwrap().clone()
+    };
+    assert!(!ear(&scene.project).hears_like(&ear(&before)));
+    assert_eq!(ear(&before).hears, Hears::Beats);
+}

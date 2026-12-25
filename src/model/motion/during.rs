@@ -1,6 +1,6 @@
 //! Движение, пока клип на экране: повтор и медленный ход.
 use super::{Actor, MIN_SECONDS, Pose, Subject, TextUnit, scramble, seconds_of};
-use crate::model::time::Time;
+use crate::model::{ear::Ear, time::Time};
 
 /// Движение, которое повторяется.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,7 +40,7 @@ pub enum Edges {
     Bare,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Cycle {
     pub kind: CycleKind,
     pub unit: TextUnit,
@@ -49,6 +49,17 @@ pub struct Cycle {
     /// Время одного повтора.
     pub period: Time,
     pub edges: Edges,
+    /// Чем движение слушает звук. `None` — повторяется само.
+    pub ear: Option<Ear>,
+}
+
+/// Два счёта времени одного мгновения.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Clock {
+    /// Сколько движение уже идёт: у правой половины разрезанного клипа больше, чем у самого клипа.
+    pub passed: Time,
+    /// Время от начала клипа.
+    pub local: Time,
 }
 
 /// Во сколько раз размах у картинки меньше, чем у буквы: он считается от кадра, а не от кегля.
@@ -79,6 +90,16 @@ impl Cycle {
             } else {
                 Edges::Covered
             },
+            ear: None,
+        }
+    }
+
+    /// То же движение, но под звук.
+    #[must_use]
+    pub fn heard_by(self, ear: Ear) -> Self {
+        Self {
+            ear: Some(ear),
+            ..self
         }
     }
 
@@ -96,47 +117,68 @@ impl Cycle {
         own * share * self.strength / 100.0
     }
 
-    /// Поза части `index` через `passed` времени движения.
-    pub(super) fn pose(&self, index: usize, passed: Time, actor: Actor) -> Pose {
-        let period = self.period.as_secs_f64().max(MIN_SECONDS);
-        // Соседние части чуть отстают друг от друга.
-        let turns = passed.as_secs_f64() / period - index as f64 / 8.0;
-        let swing = (turns * std::f64::consts::TAU).sin() as f32;
+    /// Куда отклонена часть `index`: туда-обратно по времени или вверх под звук.
+    fn drive(&self, index: usize, clock: Clock) -> Drive {
+        let Some(ear) = &self.ear else {
+            let period = self.period.as_secs_f64().max(MIN_SECONDS);
+            // Соседние части чуть отстают друг от друга.
+            let turns = clock.passed.as_secs_f64() / period - index as f64 / 8.0;
+            return Drive {
+                sway: (turns * std::f64::consts::TAU).sin() as f32,
+                tremble: 1.0,
+                furthest: 1.0,
+            };
+        };
+        // Тишина — это покой, а размах тот же, что и у движения по времени: там клип ходит в обе
+        // стороны, здесь — весь путь в одну.
+        let push = 2.0 * ear.level_at(clock.local, index);
+        Drive {
+            sway: match self.kind {
+                // В тишине клип приглушён, на удар вспыхивает.
+                CycleKind::Blink => push - 1.0,
+                // Подпрыгивает, а не проваливается.
+                CycleKind::Wave => -push,
+                CycleKind::Pulse | CycleKind::Swing | CycleKind::Shake => push,
+            },
+            tremble: push,
+            furthest: 2.0,
+        }
+    }
+
+    /// Поза части `index` в этот момент.
+    pub(super) fn pose(&self, index: usize, clock: Clock, actor: Actor) -> Pose {
+        let drive = self.drive(index, clock);
         let strength = self.strength / 100.0;
         let sweep = self.sweep(actor.subject);
         let mut pose = Pose::REST;
         match self.kind {
-            CycleKind::Pulse => pose.scale = 100.0 + PULSE * strength * swing,
-            CycleKind::Wave => pose.y = sweep * swing,
-            CycleKind::Swing => pose.rotation = SWING * strength * swing,
+            CycleKind::Pulse => pose.scale = 100.0 + PULSE * strength * drive.sway,
+            CycleKind::Wave => pose.y = sweep * drive.sway,
+            CycleKind::Swing => pose.rotation = SWING * strength * drive.sway,
             CycleKind::Shake => {
-                // Восемь новых мест за период, между ними переход плавный.
-                let steps = passed.as_secs_f64() / period * 8.0;
-                let (step, share) = (steps.floor(), steps.fract() as f32);
-                let place = |step: f64, axis: u64| {
-                    let seed = scramble(step as u64 * 2 + axis) ^ scramble(index as u64 + 77);
-                    (scramble(seed) % 2001) as f32 / 1000.0 - 1.0
-                };
-                let axis = |axis| {
-                    let (from, to) = (place(step, axis), place(step + 1.0, axis));
-                    (from + (to - from) * share) * sweep
-                };
-                (pose.x, pose.y) = (axis(0), axis(1));
+                let [x, y] = self.jitter(index, clock.passed);
+                let sweep = sweep * drive.tremble;
+                (pose.x, pose.y) = (x * sweep, y * sweep);
             }
-            CycleKind::Blink => pose.opacity = 100.0 - 50.0 * strength.min(2.0) * (1.0 - swing),
+            CycleKind::Blink => {
+                pose.opacity = 100.0 - 50.0 * strength.min(2.0) * (1.0 - drive.sway);
+            }
         }
         pose.opacity = pose.opacity.clamp(0.0, 100.0);
         if self.edges == Edges::Bare {
             return pose;
         }
         // Увеличение постоянное, по самому большому размаху: иначе картинка ещё и дышала бы.
+        let sweep = sweep * drive.furthest;
         let furthest = match self.kind {
+            // Под звук картинка только растёт, и край ей не показать.
+            CycleKind::Pulse if self.ear.is_some() => Pose::REST,
             CycleKind::Pulse => Pose {
                 scale: 100.0 - PULSE * strength,
                 ..Pose::REST
             },
             CycleKind::Swing => Pose {
-                rotation: SWING * strength,
+                rotation: SWING * strength * drive.furthest,
                 ..Pose::REST
             },
             CycleKind::Wave | CycleKind::Shake | CycleKind::Blink => Pose {
@@ -150,6 +192,32 @@ impl Cycle {
             ..pose
         }
     }
+
+    /// Случайное место от минус единицы до единицы: восемь новых за период, между ними переход
+    /// плавный.
+    fn jitter(&self, index: usize, passed: Time) -> [f32; 2] {
+        let period = self.period.as_secs_f64().max(MIN_SECONDS);
+        let steps = passed.as_secs_f64() / period * 8.0;
+        let (step, share) = (steps.floor(), steps.fract() as f32);
+        let place = |step: f64, axis: u64| {
+            let seed = scramble(step as u64 * 2 + axis) ^ scramble(index as u64 + 77);
+            (scramble(seed) % 2001) as f32 / 1000.0 - 1.0
+        };
+        [0, 1].map(|axis| {
+            let (from, to) = (place(step, axis), place(step + 1.0, axis));
+            from + (to - from) * share
+        })
+    }
+}
+
+/// Что толкает повторяющееся движение в один момент.
+struct Drive {
+    /// Отклонение: у движения по времени от минус единицы до единицы, под звук — до двух.
+    sway: f32,
+    /// Сила тряски.
+    tremble: f32,
+    /// Самое большое отклонение, какое бывает.
+    furthest: f32,
 }
 
 /// Готовый медленный ход.

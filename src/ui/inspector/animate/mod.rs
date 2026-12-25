@@ -6,11 +6,13 @@
 //! | `tile_art` | Картинка плитки: то же движение в миниатюре |
 //! | `audition` | Какой миг движения показать под мышью |
 //! | `knobs` | Ручки открытого движения |
+//! | `sound` | Ручки движения под звук и то, что клип слышит |
 //!
 //! Пока движений нет, от раздела виден один заголовок с кнопкой. Открыто всегда одно движение.
 mod audition;
 mod knobs;
 mod menu;
+mod sound;
 mod tile_art;
 
 use super::{
@@ -26,7 +28,10 @@ use crate::{
         project::{Clip, MotionEdit},
         time::Time,
     },
-    state::effect_tile::{EffectTile, TileKey},
+    state::{
+        effect_tile::{EffectTile, TileKey},
+        motion_sound::MotionSound,
+    },
     widgets::{
         chrome::toggle_switch_with,
         control::{Availability, Selection},
@@ -43,6 +48,8 @@ pub(super) struct AnimatePanel<'a> {
     pub(super) tiles: &'a HashMap<TileKey, EffectTile>,
     /// Длина новых появлений и уходов. `None` — у каждого своя.
     pub(super) usual_length: Option<Time>,
+    /// Какой звук предложить новому движению.
+    pub(super) sound: &'a MotionSound,
 }
 
 /// Всё, что нужно каждой строке раздела.

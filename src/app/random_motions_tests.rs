@@ -5,6 +5,7 @@ use crate::{
     editor::EditorCommand,
     model::{
         creative::Joint,
+        ear::{Ear, EarSource},
         ids::ClipId,
         motion::{
             Cycle, CycleKind, Edge, MotionKind, MotionParameter, MoveOrder, MovePreset, Subject,
@@ -30,7 +31,12 @@ fn random_kind(dice: &mut Dice, subject: Subject) -> MotionKind {
             effect: transition(dice.pick(&["wipe", "slide", "cross_dissolve"])),
         },
         _ if dice.roll(2) == 0 => {
-            MotionKind::Cycle(Cycle::new(dice.pick(&CycleKind::ALL), subject))
+            let cycle = Cycle::new(dice.pick(&CycleKind::ALL), subject);
+            MotionKind::Cycle(if dice.roll(2) == 0 {
+                cycle.heard_by(Ear::new(EarSource::Everything, (20.0, 150.0)))
+            } else {
+                cycle
+            })
         }
         _ => MotionKind::Travel(dice.pick(&TravelPreset::ALL).travel(subject)),
     };

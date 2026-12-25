@@ -1,6 +1,7 @@
 //! Движения клипа в файле: каждый вид возвращается без потерь, негодный файл называет ошибку.
 use crate::{
     model::{
+        ear::{Ear, EarParameter, EarSource, Hears},
         ids::ClipId,
         keyframe::{Easing, KeyframeParameter, RepeatWay, Spring, StyleParameter},
         mask::MaskVector,
@@ -14,7 +15,11 @@ use crate::{
         settings::KeepEnds,
         time::{Time, TimeRange},
     },
-    project_file::{read::decode, write::encode},
+    project_file::{
+        motions::{style_motions_file, style_motions_of},
+        read::decode,
+        write::encode,
+    },
     test_support::transition,
 };
 use property::KnobValue;
@@ -51,6 +56,14 @@ fn moving() -> (Project, ClipId) {
         },
     ];
     kinds.extend(CycleKind::ALL.map(|kind| MotionKind::Cycle(Cycle::new(kind, Subject::Picture))));
+    let mut ear = Ear::new(EarSource::Track(track), (300.0, 700.0));
+    for parameter in EarParameter::ALL {
+        let value = parameter.read(&ear) + 0.21;
+        parameter.write(&mut ear, value);
+    }
+    ear.hears = Hears::Loudness;
+    let shake = Cycle::new(CycleKind::Shake, Subject::Letters);
+    kinds.push(MotionKind::Cycle(shake.heard_by(ear)));
     kinds.extend(TravelPreset::ALL.map(|one| MotionKind::Travel(one.travel(Subject::Picture))));
     for mut kind in kinds {
         for parameter in MotionParameter::ALL {
@@ -192,4 +205,16 @@ fn a_repeated_number_and_an_endless_move_are_refused() {
     let left = endless.tracks()[0].clips()[0].motions().as_slice().len();
     let all = project.tracks()[0].clips()[0].motions().as_slice().len();
     assert_eq!(left, all - 1);
+}
+
+/// Вид титра уходит в другие проекты, а номер дорожки значит что-то только в своём.
+#[test]
+fn a_saved_look_listens_to_everything() {
+    let (project, clip) = moving();
+    let kinds = project.clip(clip).unwrap().motions().kinds();
+    let taken = style_motions_of(&style_motions_file(&kinds)).unwrap();
+    let ears: Vec<_> = taken.iter().filter_map(MotionKind::ear).collect();
+    assert_eq!(ears.len(), 1);
+    assert_eq!(ears[0].from, EarSource::Everything);
+    assert!((ears[0].low - 300.21).abs() < 1e-3);
 }

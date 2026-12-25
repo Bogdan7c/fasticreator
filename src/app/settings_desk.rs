@@ -1,9 +1,13 @@
 //! Окно настроек: исполняет его просьбы и присматривает за кешем.
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::model::keyframe::Bend;
-use crate::model::motion::MotionParameter;
-use crate::model::time::Time;
-use crate::state::key_desk::{CurveKind, KeyView};
+use crate::model::{
+    ids::TrackId, motion::MotionParameter, project::Track, sound_care::SoundRole, time::Time,
+};
+use crate::state::{
+    key_desk::{CurveKind, KeyView},
+    motion_sound::MotionSound,
+};
 use crate::workspace::KeyPanelSettings;
 use crate::{
     engine::{
@@ -97,6 +101,17 @@ impl EditorApp {
         let seconds = seconds.filter(|seconds| seconds.is_finite());
         self.state.motion_length = seconds
             .and_then(|seconds| Time::try_from_secs_f64(f64::from(limits.clamp(seconds))).ok());
+    }
+
+    /// И какой звук предложить тем, что пойдут под него.
+    pub(super) fn follow_motion_sound(&mut self) {
+        let automation = self.sound.automation();
+        let tracks = self.controller.document().tracks().iter().map(Track::id);
+        let is_music = |track: &TrackId| automation.role(*track) == Some(SoundRole::Music);
+        self.state.motion_sound = MotionSound {
+            borders: self.workspace.settings().pitch.borders(),
+            music: tracks.filter(is_music).collect(),
+        };
     }
 
     /// Инструменты кадра узнают, как проходить новые точки пути.

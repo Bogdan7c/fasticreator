@@ -9,6 +9,7 @@ use crate::{
     engine::{
         cache_folder::{cache_folder, cache_home},
         cutouts::CutoutRecipe,
+        ears::hear_for_motions,
         file_paces::{FileNote, FilePaces},
         format_trials::{FormatTrials, Verdict},
         recipe_check,
@@ -312,6 +313,9 @@ fn prepare(
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
     let cancel = &orders.is_cancelled;
+    // Маска едет за движением, а движение может идти под звук.
+    hear_for_motions(&mut project, cancel)
+        .map_err(|error| format!("The sound cannot be heard: {error}"))?;
     let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
     let paths = steady_now(gpu, &steady_shelf(u64::MAX), &needs, cancel, &mut |done| {
         report(MOTION_SHARE * done);

@@ -1,7 +1,7 @@
 //! Все движения клипа и то, как они складываются в один момент.
 use super::{
     Actor, Edge, MIN_SECONDS, Motion, MotionKind, MotionPlace, Pose, Subject, TextUnit,
-    movement::Heading, seconds_of,
+    during::Clock, movement::Heading, seconds_of,
 };
 use crate::model::{
     creative::EffectKind,
@@ -211,7 +211,8 @@ impl ClipMotions {
                     }
                     MotionKind::Cycle(cycle) => {
                         let parts = 0..count(cycle.unit);
-                        let poses = parts.map(|index| cycle.pose(index, passed, actor));
+                        let clock = Clock { passed, local };
+                        let poses = parts.map(|index| cycle.pose(index, clock, actor));
                         (cycle.unit, poses.collect())
                     }
                     MotionKind::Travel(travel) => {
@@ -317,6 +318,18 @@ impl ClipMotions {
             .iter()
             .filter(|one| one.place() == MotionPlace::Out);
         self.list.extend(ending.cloned());
+    }
+
+    /// Выглядят ли оба набора одинаково: кроме самих настроек важен и звук, под который они идут.
+    pub fn looks_like(&self, other: &Self) -> bool {
+        let pairs = || self.list.iter().zip(&other.list);
+        self == other
+            && pairs().all(
+                |(one, another)| match (one.kind.ear(), another.kind.ear()) {
+                    (Some(one), Some(another)) => one.hears_like(another),
+                    (one, another) => one.is_none() && another.is_none(),
+                },
+            )
     }
 
     /// Одинаковы ли движения, если не смотреть на номера.

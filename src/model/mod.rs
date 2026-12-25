@@ -25,6 +25,8 @@ pub mod clip_style;
 // Типизированные данные панелей текста, эффектов и переходов.
 pub mod creative;
 pub mod detail;
+// Как движение слушает звук.
+pub mod ear;
 // Каталог встроенных эффектов и переходов.
 pub mod effect_name;
 pub mod effects;

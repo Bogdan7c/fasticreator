@@ -11,6 +11,8 @@ use super::frame::FramePicture;
 use super::payload::{SourceReport, Waveform};
 // Импортируем идентификатор запроса, путь материала и состояние транспорта.
 use super::request::{MediaPath, RequestId};
+use media_engine::analysis::SoundBands;
+use std::sync::Arc;
 
 // Причина отказа исполнителя: интерфейс объясняет отказ словами, а не общим «не получилось».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +71,12 @@ pub enum MediaEvent {
         // Размах амплитуды по диапазону источника.
         waveform: Waveform,
     },
+    /// Звук файла разложен по частотам.
+    BandsHeard {
+        request: RequestId,
+        media: MediaId,
+        bands: Arc<SoundBands>,
+    },
     // Запрос отклонён с причиной.
     Failed {
         // Запрос, который не удалось выполнить.
@@ -97,6 +105,7 @@ impl MediaEvent {
             Self::SourceAnalyzed { request, .. } => *request,
             // Форма волны.
             Self::WaveformReady { request, .. } => *request,
+            Self::BandsHeard { request, .. } => *request,
             // Отказ.
             Self::Failed { request, .. } => *request,
             // Отмена.

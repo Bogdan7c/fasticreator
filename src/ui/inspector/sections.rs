@@ -10,6 +10,7 @@ use super::tracks::{self, TrackPanel};
 use crate::model::time::Time;
 use crate::state::effect_choice::EffectChoice;
 use crate::state::effect_tile::{EffectTile, TileKey};
+use crate::state::motion_sound::MotionSound;
 use egui::{Button, Ui};
 use std::collections::HashMap;
 
@@ -55,6 +56,7 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) tiles: &'a HashMap<TileKey, EffectTile>,
     /// Длина новых появлений и уходов. `None` — у каждого своя.
     pub(crate) motion_length: Option<Time>,
+    pub(crate) motion_sound: &'a MotionSound,
     pub(crate) masks: MaskPanel<'a>,
     pub(crate) tracks: TrackPanel<'a>,
     pub(crate) titles: titles::TitlePanel<'a>,
@@ -181,6 +183,7 @@ impl ShownTab<'_> {
                 tools: self.panels.effect_tools(),
                 tiles: self.panels.tiles,
                 usual_length: self.panels.motion_length,
+                sound: self.panels.motion_sound,
             };
             animate::show(ui, config, &part, panel, availability, edits);
         };

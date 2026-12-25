@@ -11,11 +11,13 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+mod bands;
 mod camera;
 mod loudness;
 
 use loudness::ProfileMeter;
 
+pub use bands::{SoundBands, hear_bands};
 pub use loudness::LoudnessProfile;
 
 /// Сколько значений читать за раз.

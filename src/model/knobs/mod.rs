@@ -9,6 +9,7 @@ pub static CLIP: LazyLock<[Number; 11]> = LazyLock::new(|| read(include_str!("cl
 pub static MASK: LazyLock<[Number; 20]> = LazyLock::new(|| read(include_str!("mask.toml")));
 pub static TITLE: LazyLock<[Number; 20]> = LazyLock::new(|| read(include_str!("title.toml")));
 pub static MOTION: LazyLock<[Number; 15]> = LazyLock::new(|| read(include_str!("motion.toml")));
+pub static EAR: LazyLock<[Number; 6]> = LazyLock::new(|| read(include_str!("ear.toml")));
 
 /// Место клипа одной ручкой.
 pub static POSITION: LazyLock<Knob> = LazyLock::new(|| {
@@ -78,6 +79,7 @@ mod tests {
     use super::*;
     use crate::model::{
         clip_style::ClipStyle,
+        ear::EarParameter,
         keyframe::StyleParameter,
         mask::MaskParameter,
         motion::MotionParameter,
@@ -109,6 +111,7 @@ mod tests {
         check(&MaskParameter::ALL, &*MASK);
         check(&TextParameter::ALL, &*TITLE);
         check(&MotionParameter::ALL, &*MOTION);
+        check(&EarParameter::ALL, &*EAR);
     }
 
     /// Начальное значение задаёт стиль, а описание его повторяет: разойтись им нельзя.

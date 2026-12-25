@@ -727,6 +727,7 @@ impl EditorApp {
         self.follow_sound_balance(ui.ctx());
         self.follow_effect_trials();
         self.follow_effect_tiles(ui.ctx());
+        self.follow_motion_sound();
         self.remember_key_panel();
         self.follow_curve_requests();
         self.follow_compare(ui.ctx());
@@ -1657,6 +1658,11 @@ impl EditorApp {
                 // (поздний/дублированный ответ): другого владельца у waveform нет, показывать нечего.
                 let _library_took_waveform = self.follow_library_waveform(request, media, waveform);
             }
+            MediaEvent::BandsHeard {
+                request,
+                media,
+                bands,
+            } => self.follow_bands(request, media, bands),
             // Отказ библиотеки закрывает только её pending request и становится состоянием карточки.
             MediaEvent::Failed { request, error } => {
                 // Библиотека уже показывает честный terminal результат; preview этот request не владеет.
@@ -1989,6 +1995,8 @@ mod link_tests;
 // Маркеры линейки шага 11: постановка, выбор, перетаскивание и удаление.
 #[cfg(test)]
 mod curve_tests;
+#[cfg(test)]
+mod follow_sound_tests;
 #[cfg(test)]
 mod marker_tests;
 #[cfg(test)]

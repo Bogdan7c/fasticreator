@@ -10,7 +10,7 @@
 
 use super::{Clip, ClipContent, ClipOpError, Project, Track, TrackCleanup};
 use crate::model::creative::{EffectInstance, EffectKind, Transition};
-use crate::model::ids::{CompoundId, TrackId};
+use crate::model::ids::{ClipId, CompoundId, TrackId};
 use crate::model::marker::Marker;
 use crate::model::media::{MediaKind, MediaStreams};
 use crate::model::time::Time;
@@ -266,6 +266,31 @@ impl Project {
                     .map(|compound| SequenceId::Compound(compound.id)),
             )
             .filter_map(|sequence| Some((sequence, self.montage(sequence)?)))
+    }
+
+    /// Клип монтажа `sequence`, открыт тот или нет.
+    pub(in crate::model::project) fn clip_in(
+        &self,
+        sequence: SequenceId,
+        clip: ClipId,
+    ) -> Option<&Clip> {
+        let mut clips = self.montage(sequence)?.clips();
+        clips.find(|known| known.id == clip)
+    }
+
+    /// То же для правки, которая не меняет ни места, ни длины клипа.
+    pub(in crate::model::project) fn clip_in_mut(
+        &mut self,
+        sequence: SequenceId,
+        clip: ClipId,
+    ) -> Option<&mut Clip> {
+        let tracks = if sequence == self.compounds.open {
+            &mut self.tracks
+        } else {
+            &mut Arc::make_mut(self.compounds.shelf.get_mut(&sequence)?).tracks
+        };
+        let mut clips = tracks.iter_mut().flat_map(|track| track.clips.iter_mut());
+        clips.find(|known| known.id == clip)
     }
 
     /// Клипы всех монтажей, а не только открытого.

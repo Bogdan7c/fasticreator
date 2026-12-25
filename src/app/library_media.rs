@@ -22,7 +22,10 @@ use core::cell::Cell;
 // Импортируем хеш-коллекции: адреса содержимого и запросов устойчивы и не требуют порядка.
 use std::collections::{HashMap, HashSet};
 // Импортируем устойчивый адрес источника: он приходит в payload формы волны.
+use crate::model::ear::SoundSpectrum;
 use crate::model::ids::MediaId;
+use media_engine::analysis::SoundBands;
+use std::sync::Arc;
 
 // Импортируем типы egui: текстуры принадлежат presentation, а не карточкам.
 use egui::Context;
@@ -112,6 +115,8 @@ pub(super) enum LibraryMediaRequest {
     Thumbnail(PictureKey),
     // Запрос точек формы волны аудиоматериала.
     Waveform(MediaContentKey),
+    /// Звук файла по частотам: под него движется клип.
+    Bands(MediaContentKey),
 }
 
 // Реализация чтения адреса содержимого запроса: она же служит и для отмены, и для проверки.
@@ -123,7 +128,7 @@ impl LibraryMediaRequest {
             // Миниатюра относится к своему источнику.
             Self::Thumbnail(picture) => picture.content(),
             // Форма волны относится к своему источнику.
-            Self::Waveform(content) => content,
+            Self::Waveform(content) | Self::Bands(content) => content,
         }
     }
 }
@@ -275,6 +280,10 @@ impl LibraryMediaPresentation {
         match wanted {
             LibraryMediaRequest::Thumbnail(content) => self.needs_thumbnail(content),
             LibraryMediaRequest::Waveform(content) => self.needs_waveform(content),
+            // Услышанное хранит документ: сюда просьба попадает, только пока его там нет.
+            LibraryMediaRequest::Bands(_) => {
+                !self.is_pending(wanted) && !self.unavailable.contains(&wanted)
+            }
         }
     }
 
@@ -323,7 +332,7 @@ impl LibraryMediaPresentation {
             // Готовый frame принадлежит ожидаемой video thumbnail.
             LibraryMediaRequest::Thumbnail(content) => content,
             // Provider нарушил контракт: закрываем waveform ожидание без вечной перерисовки.
-            LibraryMediaRequest::Waveform(_) => {
+            LibraryMediaRequest::Waveform(_) | LibraryMediaRequest::Bands(_) => {
                 self.unavailable.insert(request_kind);
                 return true;
             }
@@ -358,7 +367,7 @@ impl LibraryMediaPresentation {
             // Готовые peaks относятся к ожидающей waveform request.
             LibraryMediaRequest::Waveform(expected) => expected,
             // Provider нарушил контракт: закрываем thumbnail ожидание без вечной перерисовки.
-            LibraryMediaRequest::Thumbnail(_) => {
+            LibraryMediaRequest::Thumbnail(_) | LibraryMediaRequest::Bands(_) => {
                 self.unavailable.insert(request_kind);
                 return true;
             }
@@ -393,6 +402,14 @@ impl LibraryMediaPresentation {
     // Метод ничего не забывает сам: сначала приложение просит исполнителя снять работу, и только
     // подтверждённая отмена убирает сопоставление. Иначе поздний ответ отменённого запроса
     // выглядел бы как ответ на новый.
+    /// Ждёт ли этот запрос частот, а не картинки.
+    fn awaits_bands(&self, request: RequestId) -> bool {
+        matches!(
+            self.pending.get(&request),
+            Some(LibraryMediaRequest::Bands(_))
+        )
+    }
+
     fn requests_outside_view(
         // Cache, который помнит незавершённые запросы.
         &self,
@@ -569,9 +586,16 @@ impl EditorApp {
             .chain(self.sound.unheard().iter().copied())
             .filter(|content| is_current(content))
             .map(LibraryMediaRequest::Waveform);
+        // Движение под звук слушают уже на примерке: иначе под мышью оно стояло бы.
+        let tried = self.preview.as_ref();
+        let tried = tried.map(|preview| preview.unheard_sounds(document));
+        let bands = document.unheard_sounds().into_iter();
+        let bands = bands.chain(tried.unwrap_or_default());
+        let bands = bands.map(LibraryMediaRequest::Bands);
         let mut seen = HashSet::new();
         cards
             .chain(clips)
+            .chain(bands)
             .filter(|item| seen.insert(*item))
             .collect()
     }
@@ -591,6 +615,7 @@ impl EditorApp {
                     self.config.layout.library_thumbnail_long_edge,
                 ),
             },
+            LibraryMediaRequest::Bands(_) => MediaIntent::SoundBands { source: resolved },
             LibraryMediaRequest::Waveform(_) => MediaIntent::Waveform {
                 source: resolved,
                 range: TimeRange::new(Time::ZERO, source.duration()).ok()?,
@@ -689,8 +714,35 @@ impl EditorApp {
             self.library_media.discard_request(request);
             return true;
         }
+        if self.library_media.awaits_bands(request) {
+            self.hear_bands(content, None);
+        }
         // Живой источник честно показывает terminal failure или отмену.
         self.library_media.reject_request(request)
+    }
+
+    /// Файл разложен по частотам. Ответ об ушедшем или перепривязанном файле уже никому не нужен.
+    pub(super) fn follow_bands(
+        &mut self,
+        request: RequestId,
+        media: MediaId,
+        bands: Arc<SoundBands>,
+    ) {
+        let Some(content) = self.library_media.pending_content(request) else {
+            return;
+        };
+        self.library_media.discard_request(request);
+        let source = self.controller.document().media_source(content.media());
+        let is_current = source.is_some_and(|source| source.content_key() == content);
+        if is_current && content.media() == media {
+            self.hear_bands(content, Some(bands));
+        }
+    }
+
+    fn hear_bands(&mut self, content: MediaContentKey, bands: Option<Arc<SoundBands>>) {
+        let sound = bands.map(|bands| bands as Arc<dyn SoundSpectrum>);
+        let heard = self.controller.document().heard().with(content, sound);
+        self.controller.hear(heard);
     }
 }
 

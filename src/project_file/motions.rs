@@ -7,7 +7,8 @@ use super::{
     text::{finite, named_in_file},
 };
 use crate::model::{
-    ids::MotionId,
+    ear::{Ear, EarParameter, EarSource, Hears},
+    ids::{MotionId, TrackId},
     motion::{
         ClipMotions, Cycle, CycleKind, Edge, Edges, Motion, MotionKind, MoveOrder, Movement, Pose,
         TextUnit, Travel,
@@ -56,6 +57,9 @@ pub enum MotionKindFile {
         period_ticks: i64,
         #[serde(default, skip_serializing_if = "is_default")]
         covers_edges: bool,
+        /// Движение идёт под звук.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sound: Option<EarFile>,
     },
     /// Медленный ход: проценты и градусы в секунду.
     Travel {
@@ -66,6 +70,23 @@ pub enum MotionKindFile {
         #[serde(default, skip_serializing_if = "is_default")]
         covers_edges: bool,
     },
+}
+
+/// Что движение слушает.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EarFile {
+    /// `None` — всё, что звучит в монтаже.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<u64>,
+    pub low_hz: f32,
+    pub high_hz: f32,
+    pub hears: HearsFile,
+    pub quiet: f32,
+    pub fade_ticks: i64,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub delay_ticks: i64,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub spread_ticks: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -81,6 +102,7 @@ pub struct PoseFile {
 named_in_file!(EdgeFile, Edge: In, Out);
 named_in_file!(TextUnitFile, TextUnit: Letter, Word, Line, Whole);
 named_in_file!(MoveOrderFile, MoveOrder: Forward, Backward, FromCenter, ToCenter, Random);
+named_in_file!(HearsFile, Hears: Beats, Loudness);
 named_in_file!(CycleKindFile, CycleKind: Pulse, Wave, Swing, Shake, Blink);
 
 pub(super) fn motions_file(motions: &ClipMotions) -> Vec<MotionFile> {
@@ -106,7 +128,17 @@ pub(super) fn motions_of(files: &[MotionFile], shelf: &Shelf) -> Result<ClipMoti
 /// Движения вида титра, который лежит вне проекта. Переходам из каталога хватает их имени: своих
 /// файлов вид с собой не несёт.
 pub(crate) fn style_motions_file(kinds: &[MotionKind]) -> Vec<MotionKindFile> {
-    kinds.iter().map(motion_kind_file).collect()
+    let files = kinds.iter().map(motion_kind_file).map(|mut file| {
+        if let MotionKindFile::Cycle {
+            sound: Some(ear), ..
+        } = &mut file
+        {
+            // Дорожки другого проекта вид не знает: там он будет слушать всё, что звучит.
+            ear.track = None;
+        }
+        file
+    });
+    files.collect()
 }
 
 pub(crate) fn style_motions_of(files: &[MotionKindFile]) -> Result<Vec<MotionKind>, LoadError> {
@@ -153,6 +185,7 @@ fn motion_kind_file(kind: &MotionKind) -> MotionKindFile {
             strength: cycle.strength,
             period_ticks: cycle.period.ticks(),
             covers_edges: cycle.edges == Edges::Covered,
+            sound: cycle.ear.as_ref().map(ear_file),
         },
         MotionKind::Travel(travel) => MotionKindFile::Travel {
             x: travel.x,
@@ -162,6 +195,43 @@ fn motion_kind_file(kind: &MotionKind) -> MotionKindFile {
             covers_edges: travel.edges == Edges::Covered,
         },
     }
+}
+
+fn ear_file(ear: &Ear) -> EarFile {
+    EarFile {
+        track: match ear.from {
+            EarSource::Track(track) => Some(track.value()),
+            EarSource::Everything => None,
+        },
+        low_hz: ear.low,
+        high_hz: ear.high,
+        hears: ear.hears.into(),
+        quiet: ear.quiet,
+        fade_ticks: ear.fade.ticks(),
+        delay_ticks: ear.delay.ticks(),
+        spread_ticks: ear.spread.ticks(),
+    }
+}
+
+/// Числа проходят через пределы ручек: в файле может лежать что угодно.
+fn ear_of(file: &EarFile) -> Result<Ear, LoadError> {
+    let from = file.track.map_or(EarSource::Everything, |track| {
+        EarSource::Track(TrackId::from_value(track))
+    });
+    let mut ear = Ear::new(from, (finite(file.low_hz)?, finite(file.high_hz)?));
+    ear.hears = file.hears.into();
+    let seconds = |ticks| Time::from_ticks(ticks).as_secs_f64() as f32;
+    for (parameter, value) in [
+        (EarParameter::Low, file.low_hz),
+        (EarParameter::High, file.high_hz),
+        (EarParameter::Quiet, finite(file.quiet)?),
+        (EarParameter::Fade, seconds(file.fade_ticks)),
+        (EarParameter::Delay, seconds(file.delay_ticks)),
+        (EarParameter::Spread, seconds(file.spread_ticks)),
+    ] {
+        parameter.write(&mut ear, value);
+    }
+    Ok(ear)
 }
 
 fn motion_kind_of(file: &MotionKindFile, shelf: &Shelf) -> Result<MotionKind, LoadError> {
@@ -210,12 +280,14 @@ fn motion_kind_of(file: &MotionKindFile, shelf: &Shelf) -> Result<MotionKind, Lo
             strength,
             period_ticks,
             covers_edges,
+            sound,
         } => MotionKind::Cycle(Cycle {
             kind: (*cycle).into(),
             unit: (*unit).into(),
             strength: finite(*strength)?,
             period: length(*period_ticks),
             edges: edges(*covers_edges),
+            ear: sound.as_ref().map(ear_of).transpose()?,
         }),
         MotionKindFile::Travel {
             x,

@@ -3,7 +3,9 @@ use super::{Index, MotionRows};
 use crate::curve_shelf::CurveShelf;
 use crate::{
     model::{
+        ear::{Ear, PitchBorders, PitchRange},
         keyframe::{Easing, EasingPreset, Spring},
+        knobs::Number,
         motion::{
             Cycle, Edges, Motion, MotionKind, MotionParameter, MoveOrder, MovePreset, Movement,
             Subject, TextUnit, TravelPreset,
@@ -48,11 +50,11 @@ pub(super) fn show(
     motion: &Motion,
 ) {
     let mut panel = Panel {
-        rows,
         subject,
         index,
         kind: motion.kind(),
-        usual: usual(motion.kind(), subject),
+        usual: usual(motion.kind(), subject, rows.panel.sound.borders),
+        rows,
     };
     match motion.kind() {
         MotionKind::Move { movement, .. } => panel.movement(ui, movement),
@@ -70,13 +72,19 @@ pub(super) fn show(
 }
 
 /// Каким это движение было, пока его не трогали: туда возвращает сброс строки.
-fn usual(kind: &MotionKind, subject: Subject) -> Option<MotionKind> {
+fn usual(kind: &MotionKind, subject: Subject, pitch: PitchBorders) -> Option<MotionKind> {
     Some(match kind {
         MotionKind::Move { edge, movement } => MotionKind::Move {
             edge: *edge,
             movement: MovePreset::nearest(movement, subject)?.movement(subject),
         },
-        MotionKind::Cycle(cycle) => MotionKind::Cycle(Cycle::new(cycle.kind, subject)),
+        MotionKind::Cycle(cycle) => {
+            let fresh = Cycle::new(cycle.kind, subject);
+            MotionKind::Cycle(match &cycle.ear {
+                Some(ear) => fresh.heard_by(Ear::new(ear.from, pitch.of(PitchRange::Bass))),
+                None => fresh,
+            })
+        }
         MotionKind::Travel(travel) => {
             MotionKind::Travel(TravelPreset::nearest(travel).travel(subject))
         }
@@ -84,12 +92,12 @@ fn usual(kind: &MotionKind, subject: Subject) -> Option<MotionKind> {
     })
 }
 
-struct Panel<'a, 'b, 'c, 'project> {
-    rows: &'a mut MotionRows<'b, 'project>,
-    subject: Subject,
-    index: Index,
-    kind: &'c MotionKind,
-    usual: Option<MotionKind>,
+pub(super) struct Panel<'a, 'b, 'c, 'project> {
+    pub(super) rows: &'a mut MotionRows<'b, 'project>,
+    pub(super) subject: Subject,
+    pub(super) index: Index,
+    pub(super) kind: &'c MotionKind,
+    pub(super) usual: Option<MotionKind>,
 }
 
 impl Panel<'_, '_, '_, '_> {
@@ -140,6 +148,10 @@ impl Panel<'_, '_, '_, '_> {
     }
 
     fn cycle(&mut self, ui: &mut Ui, cycle: &Cycle) {
+        if let Some(ear) = &cycle.ear {
+            self.sound(ui, cycle, ear);
+            return;
+        }
         self.number(ui, MotionParameter::Strength);
         self.number(ui, MotionParameter::Period);
         if self.subject == Subject::Letters {
@@ -185,12 +197,23 @@ impl Panel<'_, '_, '_, '_> {
         knobs::show(ui, &panel, self.rows.edits);
     }
 
-    fn number(&mut self, ui: &mut Ui, parameter: MotionParameter) {
+    pub(super) fn number(&mut self, ui: &mut Ui, parameter: MotionParameter) {
         let Some(value) = parameter.read(self.kind) else {
             return;
         };
         let home = self.usual.as_ref().and_then(|kind| parameter.read(kind));
-        let described = parameter.described();
+        let write = |kind: &mut MotionKind, value| parameter.write(kind, value);
+        self.described_number(ui, parameter.described(), (value, home), write);
+    }
+
+    /// Строка любой числовой ручки: значение сейчас и то, к которому возвращает сброс.
+    pub(super) fn described_number(
+        &mut self,
+        ui: &mut Ui,
+        described: &'static Number,
+        (value, home): (f32, Option<f32>),
+        write: impl Fn(&mut MotionKind, f32),
+    ) {
         let spec = NumberRowSpec::of(described, home.map_or(Home::Absent, Home::At));
         let shown = PropertyValue::Single(value);
         let top = ui.cursor().min;
@@ -203,12 +226,11 @@ impl Panel<'_, '_, '_, '_> {
             Pos2::new(top.x, row.key_slot.center().y),
         );
         if let Some(value) = row.value {
-            self.rows
-                .change(self.index, |kind| parameter.write(kind, value));
+            self.rows.change(self.index, |kind| write(kind, value));
         }
     }
 
-    fn unit(&mut self, ui: &mut Ui, unit: TextUnit) {
+    pub(super) fn unit(&mut self, ui: &mut Ui, unit: TextUnit) {
         let units = TextUnit::ALL.map(|unit| (unit, unit.label()));
         if let Some(unit) = self.choice(ui, "Animate by", &units, Some(unit)) {
             self.rows.change(self.index, |kind| match kind {
@@ -220,7 +242,7 @@ impl Panel<'_, '_, '_, '_> {
     }
 
     /// Закрывать ли край кадра, который показался бы из-под сдвинутой картинки.
-    fn edges(&mut self, ui: &mut Ui, edges: Edges) {
+    pub(super) fn edges(&mut self, ui: &mut Ui, edges: Edges) {
         let is_on = edges == Edges::Covered;
         let (config, availability) = (self.rows.config, self.rows.availability);
         let clicked = ui.horizontal(|row| {
@@ -250,7 +272,7 @@ impl Panel<'_, '_, '_, '_> {
     }
 
     /// Список значений; `None` — действующее значение своё, в списке его нет.
-    fn choice<T: Copy + PartialEq>(
+    pub(super) fn choice<T: Copy + PartialEq>(
         &self,
         ui: &mut Ui,
         label: &'static str,
@@ -273,7 +295,7 @@ impl Panel<'_, '_, '_, '_> {
     }
 }
 
-fn details_open(ui: &mut Ui, rows: &MotionRows<'_, '_>) -> bool {
+pub(super) fn details_open(ui: &mut Ui, rows: &MotionRows<'_, '_>) -> bool {
     let id = egui::Id::new("animate-details");
     let mut open = ui.data(|kept| kept.get_temp(id)).unwrap_or(false);
     ui.horizontal(|row| {

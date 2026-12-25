@@ -221,6 +221,7 @@ pub fn show(
     let panels = sections::ToolPanels {
         tiles: &state.effect_tiles,
         motion_length: state.motion_length,
+        motion_sound: &state.motion_sound,
         tracks,
         masks,
         titles,
