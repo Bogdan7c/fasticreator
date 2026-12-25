@@ -143,6 +143,8 @@ impl CreativeEntry {
             Self::Subtitle => "Subtitle",
             Self::TitleStyle(place) => shelves.styles.get(place).map_or("", |style| &style.name),
             Self::Shape(kind) => kind.label(),
+            // Рядом лежит фигура «Line»: в поиске их было бы не различить.
+            Self::Chart(ChartKind::Line) => "Line chart",
             Self::Chart(kind) => kind.label(),
             Self::Counter => "Counter",
             Self::Drawing(id) => {

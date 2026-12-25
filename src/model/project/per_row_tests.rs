@@ -85,3 +85,29 @@ fn long_words_tell_how_much_they_shrink() {
     let long = project.squeeze_in(clip, knob, "Bila Tserkva and around");
     assert!(long < 0.9, "{long}");
 }
+
+/// Титр с переносом не ужимается, а вылезает: об этом надо сказать до экспорта.
+#[test]
+fn words_that_leave_the_frame_are_named() {
+    let (mut project, clip, knob) = stage();
+    let beyond = |project: &Project, words: &str| {
+        let copy = project.clip(clip).unwrap();
+        project.words_beyond_frame(copy, &row(knob, words))
+    };
+    let long = "The Free City of Bila Tserkva ".repeat(6);
+    assert_eq!(beyond(&project, "Odesa"), []);
+    let inside = project.clip(clip).unwrap().compound().unwrap();
+    let title = project.compound(inside).unwrap().outside()[0].sockets[0].clip;
+    let free = TextEdit::Overflow(Overflow::Free);
+    project = project.opened_at(SequenceId::Compound(inside)).unwrap();
+    project.edit_clip_text(title, free).unwrap();
+    project = project.opened_at(SequenceId::Root).unwrap();
+    project.tie_together();
+    assert_eq!(beyond(&project, "Odesa"), []);
+    assert_eq!(beyond(&project, &long), [knob]);
+    // Ту же графику уменьшили: теперь длинное имя помещается.
+    let mut style = project.clip(clip).unwrap().style().clone();
+    style.scale = 5.0;
+    project.set_clip_style(clip, style).unwrap();
+    assert_eq!(beyond(&project, &long), []);
+}

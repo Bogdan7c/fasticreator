@@ -24,7 +24,7 @@ pub(super) fn show(
     }
 }
 
-/// Числа, которые можно понять двояко. Ответ один на таблицу: запятая в ней везде значит одно и то же.
+/// Числа, которые можно понять двояко. Ответ один на таблицу, но ясных чисел он не меняет.
 fn unclear_numbers(ui: &mut Ui, config: &AppConfig, table: &Table, actions: &mut Vec<TableAction>) {
     let mut unclear = table.two_ways().peekable();
     let Some(&(row, column)) = unclear.peek() else {
@@ -59,7 +59,8 @@ fn unclear_numbers(ui: &mut Ui, config: &AppConfig, table: &Table, actions: &mut
             let label = spelled(value);
             let button = toggle_button(line, &label, Selection::Normal, config);
             let sign = mark.sign();
-            let hint = format!("In this table “{sign}” separates the fraction");
+            let hint =
+                format!("“{sign}” separates the fraction where it is not clear from the numbers");
             if button.on_hover_text(hint).clicked() {
                 let table = table.id();
                 let mark = Some(mark);

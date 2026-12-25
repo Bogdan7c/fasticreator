@@ -76,6 +76,14 @@ impl NumberReader {
         }
     }
 
+    /// Что значит запятая там, где этого не видно ни по числу, ни по его соседям: так ответил человек.
+    #[must_use]
+    pub fn or_mark(self, mark: Option<DecimalMark>) -> Self {
+        Self {
+            mark: self.mark.or(mark),
+        }
+    }
+
     /// Число ячейки. `None` — его там нет или понять его можно двояко.
     pub fn read(self, cell: &str) -> Option<f64> {
         match self.look(cell) {
@@ -90,8 +98,10 @@ impl NumberReader {
             let has_mark = digits.contains(|sign| DecimalMark::of(sign).is_some());
             !has_mark || sure_mark(digits).is_some()
         });
-        if self.mark.is_some() || is_clear {
-            return number_in(cell, self.mark).map_or(Reading::Nothing, Reading::Number);
+        // Ясное число отвечает за себя: в одной таблице бывают и «12,5», и «2,950».
+        let mark = if is_clear { None } else { self.mark };
+        if is_clear || mark.is_some() {
+            return number_in(cell, mark).map_or(Reading::Nothing, Reading::Number);
         }
         let ways = [DecimalMark::Dot, DecimalMark::Comma].map(|mark| number_in(cell, Some(mark)));
         match ways {
@@ -371,6 +381,13 @@ mod tests {
         // Выбор человека снимает вопрос.
         let chosen = NumberReader::with_mark(DecimalMark::Comma);
         assert_eq!(chosen.look("1,234"), Reading::Number(1.234));
+        // Ответ человека не трогает того, что и так ясно, и не спорит с соседями по колонке.
+        let answered = NumberReader::default().or_mark(Some(DecimalMark::Dot));
+        assert_eq!(answered.read("2,950"), Some(2_950.0));
+        assert_eq!(answered.read("12,5"), Some(12.5));
+        let shares =
+            NumberReader::of(["7,25", "1,234"].into_iter()).or_mark(Some(DecimalMark::Dot));
+        assert_eq!(shares.read("1,234"), Some(1.234));
         // Соседи спорят: сами по себе ясные числа читаются, двоякое — нет.
         let mixed = NumberReader::of(["1.5", "2,5", "1,234"].into_iter());
         assert_eq!(mixed.read("1.5"), Some(1.5));

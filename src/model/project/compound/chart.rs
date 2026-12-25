@@ -130,7 +130,7 @@ impl Project {
         };
         let slots: Vec<Slot> = chart.clips.keys().copied().filter(wears).collect();
         let first = *slots.first()?;
-        let is_alone = slots.len() == 1 && chart.rows.len() > 1;
+        let is_alone = slots.len() == 1 && first.index == 0 && chart.rows.len() > 1;
         let name = match first.role {
             // Кусок кольца зовут по его строке. Кавычки сломали бы описание ручки.
             PartRole::Slice => {
@@ -480,7 +480,7 @@ impl Clip {
             .and_then(|shape| shape.keyframes().track(knob))
             .map(|track| track.keys())
             .unwrap_or_default()
-            .into_iter()
+            .iter()
             .filter_map(|key| Some((key.at, key.value.number()?)))
             .collect();
         if keys.is_empty() {

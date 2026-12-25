@@ -20,7 +20,8 @@ pub struct TableSpec {
     pub name: String,
     pub sheet: Sheet,
     pub file: Option<TableFile>,
-    /// Чем отделена дробная часть чисел. `None` — видно по самим числам колонки.
+    /// Чем отделена дробная часть там, где этого не видно по самим числам колонки. `None` — человек ещё не
+    /// сказал.
     pub mark: Option<DecimalMark>,
 }
 
@@ -47,8 +48,7 @@ impl Table {
     fn read_again(&mut self) {
         let (sheet, mark) = (&self.spec.sheet, self.spec.mark);
         let columns = (0..sheet.columns().len()).map(|column| {
-            let by_cells = || NumberReader::of(sheet.cells_of(column));
-            let reader = mark.map_or_else(by_cells, NumberReader::with_mark);
+            let reader = NumberReader::of(sheet.cells_of(column)).or_mark(mark);
             sheet
                 .cells_of(column)
                 .map(|cell| reader.look(cell))

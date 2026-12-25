@@ -19,6 +19,13 @@ pub(crate) fn unreadable_table(path: &Path, problem: &str) -> String {
     format!("{} was not imported: {problem}.", name.to_string_lossy())
 }
 
+/// Книгу Excel, OpenDocument или Numbers.
+pub(crate) fn workbook(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy();
+    format!("{name}: save it as CSV and import that file, or paste its cells into a table.")
+}
+
 pub(crate) fn table_updated(name: &str, rows: usize) -> String {
     let rows = if rows == 1 {
         "1 row".to_owned()

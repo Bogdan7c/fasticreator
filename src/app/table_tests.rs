@@ -305,3 +305,17 @@ fn a_spoiled_file_does_not_touch_the_project() {
         5.0
     );
 }
+
+/// Книгу Excel ещё не читаем: говорим, что с ней сделать, а не кладём битый файл в библиотеку.
+#[test]
+fn a_workbook_is_answered_with_advice() {
+    let mut studio = Studio::new();
+    let book = studio.file().with_file_name("Book.XLSX");
+    std::fs::write(&book, b"PK\x03\x04").unwrap();
+    let before = studio.window.app().document().clone();
+    studio.window.app().import_files(&[book]);
+    studio.window.settle();
+    let advice = "Book.XLSX: save it as CSV and import that file, or paste its cells into a table.";
+    assert!(studio.shows(advice));
+    assert!(*studio.window.app().document() == before);
+}

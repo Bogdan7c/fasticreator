@@ -41,17 +41,25 @@ pub(super) struct TableDesk {
     wants_panel: bool,
 }
 
-/// Таблица ли это, судя по имени файла.
+/// Таблица ли это, судя по имени файла. Книги Excel и других программ тоже сюда: их ещё не читаем,
+/// зато знаем, что посоветовать.
 pub(super) fn is_table(path: &Path) -> bool {
+    has_extension(path, &EXTENSIONS) || is_workbook(path)
+}
+
+fn is_workbook(path: &Path) -> bool {
+    has_extension(path, &WORKBOOKS)
+}
+
+fn has_extension(path: &Path, known: &[&str]) -> bool {
     let extension = path.extension().and_then(|extension| extension.to_str());
-    extension.is_some_and(|own| {
-        let mut known = EXTENSIONS.iter();
-        known.any(|known| own.eq_ignore_ascii_case(known))
-    })
+    extension.is_some_and(|own| known.iter().any(|known| own.eq_ignore_ascii_case(known)))
 }
 
 /// Расширения файлов, которые становятся таблицами.
 pub(super) const EXTENSIONS: [&str; 2] = ["csv", "tsv"];
+/// Книги электронных таблиц. Не настройка: это названия чужих форматов.
+const WORKBOOKS: [&str; 5] = ["xlsx", "xlsm", "xls", "ods", "numbers"];
 
 impl EditorApp {
     pub(super) fn start_tables(&mut self, wake: Wake) -> anyhow::Result<()> {
@@ -76,6 +84,12 @@ impl EditorApp {
     }
 
     fn read_table(&mut self, file: PathBuf) {
+        if is_workbook(&file) {
+            self.tables
+                .relinking
+                .retain(|(waiting, _)| *waiting != file);
+            return self.state.notify(notices::workbook(&file));
+        }
         let watch = self.tables.watch.as_ref();
         if !watch.is_some_and(|watch| watch.import(file)) {
             self.state.notify(notices::NO_TABLES);

@@ -57,6 +57,10 @@ pub enum Trouble {
         knob: String,
         percent: u32,
     },
+    /// Слова вылезут за край кадра.
+    BeyondFrame {
+        knob: String,
+    },
     Empty {
         knob: String,
     },
@@ -85,10 +89,10 @@ pub enum Trouble {
 }
 
 impl Trouble {
-    /// Нельзя ли из-за этого сделать строку. Ужатые буквы и пустое место — повод взглянуть, а не отказ.
+    /// Нельзя ли из-за этого сделать строку. Ужатые или обрезанные буквы и пустое место — повод взглянуть, а не отказ.
     pub const fn stops_the_row(&self) -> bool {
         match self {
-            Self::Shrinks { .. } | Self::Empty { .. } => false,
+            Self::Shrinks { .. } | Self::BeyondFrame { .. } | Self::Empty { .. } => false,
             Self::PictureMissing { .. }
             | Self::PictureOutside { .. }
             | Self::TwoWays { .. }

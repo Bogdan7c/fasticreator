@@ -145,3 +145,18 @@ fn without_a_graphic_the_panel_says_what_to_do() {
         .query_all_by_label_contains("Select a graphic");
     assert_eq!(hints.count(), 1);
 }
+
+/// В узком окне половины таблицы не помещаются рядом, но обе доступны.
+#[test]
+fn a_narrow_window_shows_the_halves_in_turn() {
+    let mut studio = Studio::new(CITIES);
+    studio.window.harness.set_size(Vec2::new(1100.0, 760.0));
+    studio.settle();
+    let sees = |studio: &Studio, label: &str| studio.window.harness.query_by_label(label).is_some();
+    assert!(!sees(&studio, "Make 3 clips"));
+    studio.window.click_control("One per row");
+    studio.settle();
+    assert!(sees(&studio, "Make 3 clips"));
+    studio.window.click_control("Make 3 clips");
+    assert_eq!(studio.words().len(), 3);
+}

@@ -267,6 +267,7 @@ fn words_of(trouble: &Trouble) -> Option<String> {
         Trouble::Shrinks { knob, percent } => {
             format!("“{knob}” does not fit, it will shrink to {percent}%")
         }
+        Trouble::BeyondFrame { knob } => format!("“{knob}” goes beyond the frame"),
         Trouble::Empty { knob } => format!("“{knob}” is empty"),
         Trouble::PictureMissing { file } => format!("{file} is missing"),
         Trouble::PictureOutside { .. } => return None,

@@ -1,10 +1,13 @@
 //! Графика по строкам таблицы: копия на каждую строку и проверка, помещаются ли слова.
 use super::{Clip, ClipOpError, LinkPolicy, OutsideEdit, Project, SequenceId};
 use crate::model::{
+    clip_style::ClipStyle,
     ids::ClipId,
+    mask::MaskVector,
     outside::{OutsideValue, OutsideWhat},
     per_row::FilledRow,
     ruler,
+    text::TextEdit,
     time::Time,
 };
 use property::Id;
@@ -69,6 +72,96 @@ impl Project {
             Some(ruler::squeeze_of(words, title?, frame))
         });
         squeezes.fold(1.0, f32::min)
+    }
+
+    /// Ручки, чьи новые слова вылезут за край кадра. Те, что стояли за краем и раньше, не в счёт: так задумано.
+    pub fn words_beyond_frame(&self, copy: &Clip, values: &[(Id, OutsideValue)]) -> Vec<Id> {
+        let Some(compound) = copy.compound() else {
+            return Vec::new();
+        };
+        let Some(entry) = self.compound(compound) else {
+            return Vec::new();
+        };
+        let words = values.iter().filter_map(|(id, value)| match value {
+            OutsideValue::Words(words) => Some((*id, words)),
+            _ => None,
+        });
+        let titles: Vec<(Id, ClipId, &String)> = words
+            .flat_map(|(id, words)| {
+                let knob = entry.outside().iter().find(move |knob| knob.id == id);
+                let sockets = knob.into_iter().flat_map(|knob| &knob.sockets);
+                let sockets = sockets.filter(|socket| socket.what == OutsideWhat::Words);
+                sockets.map(move |socket| (id, socket.clip, words))
+            })
+            .collect();
+        // Мерить нечего — и копию проекта заводить незачем.
+        if titles.is_empty() {
+            return Vec::new();
+        }
+        let Ok(mut inside) = self.opened_at(SequenceId::Compound(compound)) else {
+            return Vec::new();
+        };
+        let frame = FrameEdge::of(self, copy);
+        let was: Vec<bool> = titles
+            .iter()
+            .map(|(_, title, _)| frame.is_crossed_by(&inside, *title))
+            .collect();
+        for (_, title, words) in &titles {
+            // Запертый титр не изменится и в самой копии.
+            let write = TextEdit::Write((*words).clone());
+            if let Err(error) = inside.edit_clip_text(*title, write) {
+                eprintln!("Row check: {error:?}");
+            }
+        }
+        let now = titles.iter().zip(was);
+        let mut beyond: Vec<Id> = now
+            .filter(|((_, title, _), was)| !was && frame.is_crossed_by(&inside, *title))
+            .map(|((id, _, _), _)| *id)
+            .collect();
+        beyond.dedup();
+        beyond
+    }
+}
+
+/// Край, за которым букв не видно, глазами содержимого копии.
+struct FrameEdge {
+    half: MaskVector,
+    /// Место и масштаб самой копии. Содержимое с видео обрезает собственный кадр, и они ни при чём.
+    placed: Option<ClipStyle>,
+}
+
+impl FrameEdge {
+    /// Буквы стоят на краю не до последней точки: половинку точки глаз не заметит.
+    const SLACK: f32 = 1.0;
+
+    fn of(project: &Project, copy: &Clip) -> Self {
+        let frame = project.settings().material_frame();
+        let is_drawn = copy.compound().is_some_and(|id| project.is_graphic(id));
+        Self {
+            half: MaskVector::new(frame.width() as f32, frame.height() as f32).times(0.5),
+            placed: is_drawn.then(|| copy.style().clone()),
+        }
+    }
+
+    /// Титр меряют посреди его срока: появление к этому времени кончилось.
+    fn is_crossed_by(&self, inside: &Project, title: ClipId) -> bool {
+        let Some(clip) = inside.clip(title) else {
+            return false;
+        };
+        let middle = clip.start().ticks() + clip.duration().ticks() / 2;
+        let area = ruler::area_on_frame(inside, &[title], Time::from_ticks(middle));
+        area.is_some_and(|area| {
+            area.corners().into_iter().any(|corner| {
+                let corner = self.on_frame(corner);
+                corner.x.abs() > self.half.x + Self::SLACK
+                    || corner.y.abs() > self.half.y + Self::SLACK
+            })
+        })
+    }
+
+    fn on_frame(&self, point: MaskVector) -> MaskVector {
+        let placed = self.placed.as_ref();
+        placed.map_or(point, |style| style.on_frame(point))
     }
 }
 

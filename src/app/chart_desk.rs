@@ -72,19 +72,29 @@ impl EditorApp {
 
     /// Показывает, как появляется то, что только что поставили: в первом кадре его ещё не видно.
     fn play_growth(&mut self) {
-        let document = self.controller.document();
-        let placed = document.sole_subject(self.state.selection().clips());
-        let Some(clip) = placed else {
-            return;
-        };
-        let entrance = document.kept_ends(clip).map(|ends| ends.entrance);
-        let shown = entrance.unwrap_or(self.state.count_length);
-        // Чуть дольше самого движения: видно, чем оно кончилось.
-        let shown = shown.ticks().saturating_add(TICKS_PER_SECOND / 2);
-        let end = Time::from_ticks(clip.start().ticks().saturating_add(shown));
-        if let Ok(range) = TimeRange::new(clip.start(), end.min(clip.end())) {
+        if let Some(range) = self.growth_range() {
             self.apply_transport_action(TransportAction::PlayRange(range));
         }
+    }
+
+    /// Отрезок, в котором появляется единственный выделенный клип, и чуть дальше: видно, чем кончилось.
+    pub(super) fn growth_range(&self) -> Option<TimeRange> {
+        let document = self.controller.document();
+        let clip = document.sole_subject(self.state.selection().clips())?;
+        let growth = match clip.text_presentation() {
+            // Счётчик — обычный титр: своего нерастяжимого начала у него нет, длина известна отсюда.
+            Some(_) => self.counting_length(),
+            // Рост лежит внутри диаграммы. Без роста показывать нечего.
+            None => document.graphic_ends(clip.compound()?)?.entrance,
+        };
+        let shown = growth.ticks().saturating_add(TICKS_PER_SECOND / 2);
+        let end = Time::from_ticks(clip.start().ticks().saturating_add(shown));
+        TimeRange::new(clip.start(), end.min(clip.end())).ok()
+    }
+
+    /// Сколько бежит число нового счётчика.
+    fn counting_length(&self) -> Time {
+        self.state.motion_length.unwrap_or(self.state.count_length)
     }
 
     /// Таблица новой диаграммы: открытая, а если не открыта ни одна — последняя.
@@ -196,7 +206,7 @@ impl EditorApp {
         let end = start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks());
         let range = TimeRange::assume(start, Time::from_ticks(end));
         let document = self.controller.document();
-        let length = self.state.motion_length.unwrap_or(self.state.count_length);
+        let length = self.counting_length();
         let spec = ClipSpec::text("Counter", COUNTER_TEXT, range)
             .with_text_fitted_to(document.settings().frame_size())
             .with_counting(length);

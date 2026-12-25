@@ -11,13 +11,18 @@ use crate::{
         project::{CellEdit, TableEdit},
         table::{Table, TableFile},
     },
-    state::{UiState, row_maker::RowPlan, table_view::CellPlace},
+    state::{
+        UiState,
+        row_maker::{RowPlan, TableHalf},
+        table_view::CellPlace,
+    },
     theme::fonts,
     widgets::{
         button::{ButtonLook, labelled_button, list_button, toggle_button},
         chrome::toggle_switch_with,
         control::{Availability, Selection},
         menu::menu_marked_row,
+        segmented::segmented,
     },
 };
 use egui::{Align, Key, Layout, Popup, PopupCloseBehavior, Stroke, TextEdit, Ui, UiBuilder, Vec2};
@@ -73,6 +78,10 @@ const HEADER_HEIGHT: f32 = 40.0;
 const CELLS_SHARE: f32 = 0.5;
 /// Уже этого панель строк не читается: остаются одни ячейки.
 const LEAST_ROWS_WIDTH: f32 = 420.0;
+const TABS_WIDTH: f32 = 260.0;
+const TABS_HEIGHT: f32 = 28.0;
+/// Подсказка в заголовке видна, если после неё остаётся место кнопкам справа.
+const HINT_ROOM: f32 = 640.0;
 const EDGE: f32 = 12.0;
 
 /// `plan` — проверенные строки для выделенной графики.
@@ -108,20 +117,31 @@ pub fn show(
         });
     });
     checks::show(ui, config, table, health.oddities, &mut actions);
+    let is_wide = ui.available_width() * (1.0 - CELLS_SHARE) >= LEAST_ROWS_WIDTH;
+    let has_rows = rows::is_offered(table);
+    if has_rows && !is_wide {
+        half_tabs(ui, &mut state.rows.half, config);
+    }
     let room = ui.available_rect_before_wrap();
-    let rows_width = room.width() * (1.0 - CELLS_SHARE);
-    let (cells, beside) = if rows::is_offered(table) && rows_width >= LEAST_ROWS_WIDTH {
-        let (cells, beside) = room.split_left_right_at_x(room.right() - rows_width);
-        (cells, Some(beside))
-    } else {
-        (room, None)
+    let (cells, beside) = match state.rows.half {
+        _ if !has_rows => (Some(room), None),
+        _ if is_wide => {
+            let (cells, beside) = room.split_left_right_at_fraction(CELLS_SHARE);
+            (Some(cells), Some(beside))
+        }
+        TableHalf::Cells => (Some(room), None),
+        TableHalf::Rows => (None, Some(room)),
     };
-    let mut left = ui.new_child(UiBuilder::new().max_rect(cells));
-    left.set_clip_rect(cells.intersect(ui.clip_rect()));
-    grid::show(&mut left, &mut state.tables, config, table, &mut actions);
+    if let Some(cells) = cells {
+        let mut left = ui.new_child(UiBuilder::new().max_rect(cells));
+        left.set_clip_rect(cells.intersect(ui.clip_rect()));
+        grid::show(&mut left, &mut state.tables, config, table, &mut actions);
+    }
     if let Some(beside) = beside {
-        let line = Stroke::new(1.0, config.theme.panel_edge);
-        ui.painter().vline(beside.left(), beside.y_range(), line);
+        if is_wide {
+            let line = Stroke::new(1.0, config.theme.panel_edge);
+            ui.painter().vline(beside.left(), beside.y_range(), line);
+        }
         let inside = beside.shrink2(Vec2::new(EDGE, 4.0));
         let mut right = ui.new_child(UiBuilder::new().max_rect(inside));
         rows::show(
@@ -138,6 +158,22 @@ pub fn show(
         table: actions,
         rows: row_actions,
     }
+}
+
+/// В узком окне половины таблицы показывают по очереди.
+fn half_tabs(ui: &mut Ui, half: &mut TableHalf, config: &AppConfig) {
+    ui.horizontal(|row| {
+        row.add_space(EDGE);
+        let size = Vec2::new(TABS_WIDTH.min(row.available_width()), TABS_HEIGHT);
+        row.allocate_ui(size, |place| {
+            let halves = [
+                (TableHalf::Cells, "Cells"),
+                (TableHalf::Rows, "One per row"),
+            ];
+            segmented(place, &halves, half, config);
+        });
+    });
+    ui.add_space(4.0);
 }
 
 /// Имя таблицы: по щелчку его меняют.
@@ -177,10 +213,10 @@ fn file_words(
 ) {
     let theme = &config.theme;
     let Some(file) = table.file() else {
-        row.colored_label(
-            theme.text_secondary,
-            "Paste cells from Excel or Google Sheets right here",
-        );
+        if row.available_width() >= HINT_ROOM {
+            let hint = "Paste cells from Excel or Google Sheets right here";
+            row.colored_label(theme.text_secondary, hint);
+        }
         return;
     };
     let label = "Follow the file";
@@ -202,7 +238,10 @@ fn file_words(
         }));
     }
     row.colored_label(theme.text_secondary, label)
-        .on_hover_text(&file.path);
+        .on_hover_text(format!(
+            "{}\nEdit it where it was made, it updates here",
+            file.path
+        ));
     match problem.filter(|_| file.is_followed) {
         Some(problem) => {
             let words = format!("The file cannot be read: {problem}");
@@ -211,7 +250,7 @@ fn file_words(
                 actions.push(TableAction::ChooseFile);
             }
         }
-        None if file.is_followed => {
+        None if file.is_followed && row.available_width() >= HINT_ROOM => {
             row.add_space(8.0);
             row.colored_label(
                 theme.text_secondary,
@@ -254,5 +293,5 @@ fn mark_menu(right: &mut Ui, config: &AppConfig, table: &Table, actions: &mut Ve
             }
         }
     });
-    button.on_hover_text("How this table writes 1½. Change it if 1,234 is read wrong");
+    button.on_hover_text("How to read 1,234 when the other numbers of the column do not tell");
 }

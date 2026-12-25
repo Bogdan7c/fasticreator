@@ -105,6 +105,11 @@ impl EditorApp {
         let document = self.controller.document();
         let table = document.tables().get(self.state.tables.open_table()?)?;
         let clip = document.sole_subject(self.state.selection().clips())?;
+        // Диаграмма и так показывает всю таблицу: копия на строку ей ни к чему.
+        let inside = document.compound(clip.compound()?)?;
+        if inside.chart().is_some() {
+            return None;
+        }
         let face = clip.outside()?.face();
         let chosen = self.state.rows.chosen(table.id(), clip.id());
         let fields = matched_columns(face, table, &chosen);
@@ -247,6 +252,12 @@ fn checked_row(
         if let Some(field) = field.filter(|_| percent < 100) {
             let knob = field.knob.name.clone();
             fill.troubles.push(Trouble::Shrinks { knob, percent });
+        }
+    }
+    for id in document.words_beyond_frame(copy, &fill.values) {
+        if let Some(field) = fields.iter().find(|field| field.knob.id == id) {
+            let knob = field.knob.name.clone();
+            fill.troubles.push(Trouble::BeyondFrame { knob });
         }
     }
     fill

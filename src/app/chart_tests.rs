@@ -6,6 +6,7 @@ use crate::{
     model::{
         chart::{Chart, ChartKind, ChartOrder},
         project::{CellEdit, TableEdit},
+        time::Time,
     },
 };
 use egui::{Modifiers, Vec2};
@@ -126,4 +127,26 @@ fn the_counter_tile_runs_at_once() {
     let mut titles = document.tracks().iter().flat_map(|track| track.clips());
     let title = titles.find_map(|clip| clip.text_presentation()).unwrap();
     assert!(title.style().counter.enabled && title.changes_over_time());
+    // Показ нового счётчика доходит до готового числа, а не бросает его на полпути.
+    let shown = window.app().growth_range().expect("счётчик выделен");
+    let counted = window.app().state.count_length;
+    assert!(shown.duration() > counted, "{shown:?} короче {counted:?}");
+}
+
+/// Каждая плитка показывает, как она появляется, до последнего столбика: в первом кадре её не видно.
+#[test]
+fn a_new_chart_shows_its_whole_growth() {
+    for tile in ["Bars", "Line chart", "Donut"] {
+        let mut window = studio();
+        window.click_control(tile);
+        let shown = window.app().growth_range().expect(tile);
+        let document = window.app().document();
+        let mut charts = document.compounds().iter();
+        let chart = charts.find(|entry| entry.chart().is_some()).unwrap();
+        let entrance = document.graphic_ends(chart.id()).unwrap().entrance;
+        assert!(
+            entrance > Time::ZERO && shown.duration() > entrance,
+            "{tile}"
+        );
+    }
 }

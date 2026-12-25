@@ -14,8 +14,17 @@ pub enum RowsBecome {
     Videos,
 }
 
+/// Какая половина открытой таблицы видна, когда рядом они не помещаются.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TableHalf {
+    #[default]
+    Cells,
+    Rows,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RowMaker {
+    pub half: TableHalf,
     pub turns_into: RowsBecome,
     /// Образец имён файлов. `None` — его подбирает редактор.
     pub template: Option<String>,

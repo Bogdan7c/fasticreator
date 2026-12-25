@@ -12,6 +12,9 @@ const PICTURES: [&str; 12] = [
     "jpg", "jpeg", "png", "webp", "gif", "tif", "tiff", "bmp", "avif", "heic", "mp4", "mov",
 ];
 
+/// Подходит ли ручке колонка с этим номером.
+type Rule<'a> = &'a dyn Fn(&FaceKnob, usize) -> bool;
+
 /// Поля графики с колонками. `chosen` — что выбрал человек: `None` внутри значит «оставить, как есть».
 ///
 /// Остальным колонка подбирается по имени, потом по содержимому: графику обычно собирают на примере одной из
@@ -33,7 +36,7 @@ pub fn matched_columns(
         })
         .collect();
     let mut taken: Vec<usize> = fields.iter().filter_map(|field| field.column).collect();
-    let rules: [&dyn Fn(&FaceKnob, usize) -> bool; 3] = [
+    let rules: [Rule<'_>; 3] = [
         &|knob, column| is_same(&knob.name, &sheet.columns()[column]),
         &|knob, column| match &knob.home {
             OutsideValue::Words(home) => {
