@@ -34,6 +34,8 @@ pub struct Form {
     pub(crate) points: Vec<Point>,
     pub(crate) segments: Vec<[f32; 4]>,
     pub(crate) radius: f32,
+    /// Толщина точек края. У твёрдого тела точки лежат на самом краю, а узелок — весь из одной.
+    pub(crate) skin: f32,
     pub(crate) area: f32,
     /// Момент инерции при плотности один.
     pub(crate) inertia: f32,
@@ -68,6 +70,8 @@ pub(crate) struct FormRecord {
     cell: f32,
     size: [u32; 2],
     corner: Point,
+    skin: f32,
+    unused: f32,
 }
 
 impl Form {
@@ -112,6 +116,20 @@ impl Form {
         Some(form)
     }
 
+    /// Узелок: одна точка толщиной `radius`. Весит, сколько досталось от предмета, и не вертится.
+    pub fn knot(radius: f32, mass: f32) -> Self {
+        Self {
+            kind: FormKind::Disc,
+            points: vec![[0.0; 2]],
+            segments: Vec::new(),
+            radius,
+            skin: radius,
+            area: mass,
+            inertia: f32::INFINITY,
+            middle: [0.0; 2],
+        }
+    }
+
     /// Где в точках исходного контура лежит центр тяжести: вокруг него тело и вертится.
     pub const fn middle(&self) -> Point {
         self.middle
@@ -125,7 +143,8 @@ impl Form {
     /// Отпечаток формы.
     pub fn print(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        let numbers = self.segments.iter().flatten().chain([&self.radius]);
+        let own = [&self.radius, &self.skin, &self.area];
+        let numbers = self.segments.iter().flatten().chain(own);
         numbers.for_each(|number| number.to_bits().hash(&mut hasher));
         hasher.finish()
     }
@@ -167,6 +186,7 @@ impl Form {
             points: edge_points(&rings),
             segments,
             radius,
+            skin: 0.0,
             area: weights.area,
             inertia: weights.inertia,
             middle: weights.middle,
@@ -195,6 +215,8 @@ impl Form {
             cell: grid.cell,
             size: grid.size,
             corner: grid.corner,
+            skin: self.skin,
+            unused: 0.0,
         }
     }
 }

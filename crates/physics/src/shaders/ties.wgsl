@@ -1,0 +1,387 @@
+// Связи: верёвка, ткань, мягкое тело, пружина, шарнир и мотор. Продолжение `solids.wgsl`: читается вместе с ним.
+//
+// Все связи считаются одновременно и поровну делят между собой тело, за которое держатся: каждая думает, что ей
+// досталась его часть, поэтому вместе они не перетягивают. Верёвка решается целиком: иначе груз на лёгких узелках
+// растянул бы её.
+
+struct Tie {
+    body: u32,
+    other: u32,
+    arm: vec2f,
+    other_arm: vec2f,
+    length: f32,
+    bond: u32,
+    // 1 — вертит, 2 — звено верёвки, 4 — держится за точку картинки.
+    kind: u32,
+    // Какой бит в `torn` хозяина её.
+    place: u32,
+    unused: vec2u,
+}
+
+struct Bond {
+    is_on: u32,
+    // Время, за которое связь отвечает на толчок. Ноль — жёсткая.
+    give: f32,
+    damping: f32,
+    stretch: f32,
+    strength: f32,
+    speed: f32,
+    torque: f32,
+    puff: f32,
+}
+
+// Узелки одного предмета, подряд.
+struct Piece {
+    first: u32,
+    count: u32,
+    first_tie: u32,
+    ties: u32,
+    bond: u32,
+    // 0 — верёвка, 1 — ткань, 2 — мягкое.
+    kind: u32,
+}
+
+struct Pull {
+    // Толчок хозяину; другому концу — обратный. Больше нуля в `w` — порвалась сейчас.
+    way: vec4f,
+    // Поворот хозяину и две промежуточные суммы решения верёвки.
+    turn: vec4f,
+}
+
+// Как мягкий предмет стоит и движется целиком.
+struct Lead {
+    middle: vec2f,
+    turn: f32,
+    spin: f32,
+    speed: vec2f,
+    // Середина исходной формы: надутая сдвигается.
+    rest: vec2f,
+}
+
+@group(0) @binding(12) var<storage, read> ties: array<Tie>;
+// Чьи связи: подряд у каждого тела. Младший бит — тело на другом конце.
+@group(0) @binding(13) var<storage, read> fastened: array<u32>;
+@group(0) @binding(14) var<storage, read> pieces: array<Piece>;
+@group(0) @binding(15) var<storage, read> bonds: array<Bond>;
+@group(0) @binding(16) var<storage, read> anchors: array<vec4f>;
+@group(0) @binding(17) var<storage, read_write> pulls: array<Pull>;
+@group(0) @binding(18) var<storage, read_write> leads: array<Lead>;
+
+const TURNS = 1u;
+const CHAINED = 2u;
+const TO_ANCHOR = 4u;
+
+fn bond_of(step: u32, bond: u32) -> Bond { return bonds[step * order.bonds + bond]; }
+
+fn has_ties() -> bool { return order.pieces > 0u || order.bonds > 0u; }
+
+fn is_torn(tie: Tie) -> bool { return (u32(states[tie.body].torn) >> tie.place & 1u) == 1u; }
+
+fn holds(step: u32, tie: Tie) -> bool {
+    if bond_of(step, tie.bond).is_on == 0u || is_torn(tie) { return false; }
+    if now(step, tie.body).motion == 0u { return false; }
+    return (tie.kind & TO_ANCHOR) != 0u || now(step, tie.other).motion != 0u;
+}
+
+// Держит ли тело хоть одна связь: такое не засыпает.
+fn is_tied(step: u32, body: u32) -> bool {
+    let own = bodies[body];
+    for (var number = own.first_tie; number < own.first_tie + own.ties; number++) {
+        if holds(step, ties[fastened[number] >> 1u]) { return true; }
+    }
+    return false;
+}
+
+// Точка тела, за которую держится связь: от середины и вместе с глубиной.
+fn arm_of(step: u32, body: u32, turn: f32, arm: vec2f) -> vec2f {
+    if is_knot(body) { return vec2f(0.0); }
+    return turned(turn, arm * size_of(step, body));
+}
+
+fn depth_of(body: u32, pose: vec4f) -> f32 { return select(0.0, pose.z, is_knot(body)); }
+
+fn anchor_at(step: u32, share: u32, number: u32) -> vec3f {
+    let own = anchors[step * steps[step].anchors + number];
+    return vec3f(mix(own.xy, own.zw, f32(share) / f32(SHARES)), 0.0);
+}
+
+// Насколько тело поддаётся связи: спящее и то, которое ведут, — никак.
+fn give_in(step: u32, body: u32) -> vec2f {
+    if is_asleep(body) { return vec2f(0.0); }
+    return give(step, body);
+}
+
+// То же в одну сторону. Твёрдое тело из плоскости кадра не выходит.
+fn along_way(body: u32, own: vec2f, arm: vec2f, way: vec3f) -> f32 {
+    if is_knot(body) { return own.x; }
+    let turn = crossed(arm, way.xy);
+    return own.x * dot(way.xy, way.xy) + turn * turn * own.y;
+}
+
+struct Strain {
+    way: vec3f,
+    // Насколько концы дальше или ближе, чем надо, и как быстро это меняется за мелкий шаг.
+    gap: f32,
+    change: f32,
+    arm: vec2f,
+    other_arm: vec2f,
+}
+
+fn strained(step: u32, share: u32, tie: Tie, bond: Bond) -> Strain {
+    let pose = states[tie.body].pose;
+    let start = drafts[tie.body].start;
+    let arm = arm_of(step, tie.body, pose.z, tie.arm);
+    let at = vec3f(pose.xy + arm, depth_of(tie.body, pose));
+    let was = vec3f(start.xy + arm_of(step, tie.body, start.z, tie.arm), depth_of(tie.body, start));
+    var its_at: vec3f;
+    var its_was: vec3f;
+    var other_arm = vec2f(0.0);
+    if (tie.kind & TO_ANCHOR) != 0u {
+        its_at = anchor_at(step, share + 1u, tie.other);
+        its_was = anchor_at(step, share, tie.other);
+    } else {
+        let its = states[tie.other].pose;
+        let its_start = drafts[tie.other].start;
+        other_arm = arm_of(step, tie.other, its.z, tie.other_arm);
+        its_at = vec3f(its.xy + other_arm, depth_of(tie.other, its));
+        its_was = vec3f(its_start.xy + arm_of(step, tie.other, its_start.z, tie.other_arm), depth_of(tie.other, its_start));
+    }
+    let apart = at - its_at;
+    let far = length(apart);
+    var way = vec3f(0.0, 1.0, 0.0);
+    if far > 1e-7 { way = apart / far; }
+    let gap = far - tie.length * bond.stretch;
+    return Strain(way, gap, dot((at - was) - (its_at - its_was), way), arm, other_arm);
+}
+
+fn fan_of(body: u32, is_chain: bool) -> f32 {
+    let fan = bodies[body].fan;
+    return max(f32(select(fan & 0xffffu, fan >> 16u, is_chain)), 1.0);
+}
+
+// Толчок связи и рвётся ли она от него.
+fn told_pull(bond: Bond, way: vec3f, push: f32) -> vec4f {
+    let is_broken = abs(push) / (H * H) > bond.strength;
+    return vec4f(select(way * push, vec3f(0.0), is_broken), f32(is_broken));
+}
+
+// Считает свои связи, кроме звеньев верёвки.
+fn tie_press(step: u32, share: u32, body: u32) {
+    let own = bodies[body];
+    for (var number = own.first_tie; number < own.first_tie + own.ties; number++) {
+        let link = fastened[number];
+        if (link & 1u) == 1u { continue; }
+        let tie = ties[link >> 1u];
+        if (tie.kind & CHAINED) != 0u { continue; }
+        pulls[link >> 1u] = Pull(vec4f(0.0), vec4f(0.0));
+        if !holds(step, tie) { continue; }
+        let bond = bond_of(step, tie.bond);
+        let is_anchored = (tie.kind & TO_ANCHOR) != 0u;
+        let mine = give_in(step, body) * fan_of(body, false);
+        var its = vec2f(0.0);
+        if !is_anchored { its = give_in(step, tie.other) * fan_of(tie.other, false); }
+        if (tie.kind & TURNS) != 0u {
+            var turned_by = states[body].pose.z - drafts[body].start.z;
+            if !is_anchored { turned_by -= states[tie.other].pose.z - drafts[tie.other].start.z; }
+            let weight = mine.y + its.y;
+            if weight <= 0.0 { continue; }
+            let most = bond.torque * H * H;
+            pulls[link >> 1u].turn.x = clamp((bond.speed * H - turned_by) / weight, -most, most);
+            continue;
+        }
+        let strain = strained(step, share, tie, bond);
+        let weight = along_way(body, mine, strain.arm, strain.way) + select(along_way(tie.other, its, strain.other_arm, strain.way), 0.0, is_anchored);
+        if weight <= 0.0 { continue; }
+        // Мягкая связь отвечает не сразу: от веса это не зависит, поэтому пружину не настраивают под каждый груз.
+        let slow = bond.give / H;
+        let calm = 2.0 * bond.damping * slow;
+        let push = -(strain.gap + calm * strain.change) / (weight * (1.0 + calm + slow * slow));
+        pulls[link >> 1u].way = told_pull(bond, strain.way, push);
+    }
+}
+
+fn facing_way(before: u32, own: u32) -> f32 { return select(-1.0, 1.0, before == own); }
+
+// Верёвка целиком: у каждого звена два соседа, и такая система решается одним проходом туда и одним обратно.
+fn chain(step: u32, share: u32, number: u32) {
+    let piece = pieces[number];
+    if piece.kind != 0u || piece.ties == 0u { return; }
+    var before_way = vec3f(0.0);
+    var before = NOBODY;
+    // Что прошлое звено оставило следующему: доля и сумма.
+    var carried = vec2f(0.0);
+    var is_joined = false;
+    for (var place = 0u; place < piece.ties; place++) {
+        let slot = piece.first_tie + place;
+        let tie = ties[slot];
+        let bond = bond_of(step, tie.bond);
+        if !holds(step, tie) {
+            pulls[slot] = Pull(vec4f(0.0), vec4f(0.0));
+            is_joined = false;
+            carried = vec2f(0.0);
+            continue;
+        }
+        let strain = strained(step, share, tie, bond);
+        let is_anchored = (tie.kind & TO_ANCHOR) != 0u;
+        let mine = give_in(step, tie.body) * fan_of(tie.body, true);
+        var weight = along_way(tie.body, mine, strain.arm, strain.way);
+        if !is_anchored {
+            let its = give_in(step, tie.other) * fan_of(tie.other, true);
+            weight += along_way(tie.other, its, strain.other_arm, strain.way);
+        }
+        let slow = bond.give / H;
+        let calm = 2.0 * bond.damping * slow;
+        var whole = weight * (1.0 + calm + slow * slow);
+        var wanted = -(strain.gap + calm * strain.change);
+        if whole <= 0.0 {
+            whole = 1.0;
+            wanted = 0.0;
+        }
+        // Звенья делят узелок, который стоит между ними: этому он хозяин, а прошлому — другой конец. Только звено,
+        // которое держится за картинку, само принадлежит узелку: толкают они тогда в одну сторону.
+        let split = select(0.0, facing_way(before, tie.body) * mine.x * dot(before_way, strain.way), is_joined);
+        let left = whole - split * carried.x;
+        let next = select(0.0, 1.0, place + 1u < piece.ties);
+        // Долю следующего звена узнают, когда дойдут до него: здесь хранят только знаменатель.
+        pulls[slot] = Pull(vec4f(strain.way, 0.0), vec4f(0.0, split, left, (wanted - split * carried.y) / left));
+        carried = vec2f(0.0, pulls[slot].turn.w);
+        if next > 0.0 {
+            let after = ties[slot + 1u];
+            if holds(step, after) {
+                let its_way = strained(step, share, after, bond_of(step, after.bond)).way;
+                carried.x = facing_way(tie.body, after.body) * give_in(step, after.body).x * fan_of(after.body, true) * dot(strain.way, its_way) / left;
+            }
+        }
+        pulls[slot].turn.y = carried.x;
+        before_way = strain.way;
+        before = tie.body;
+        is_joined = true;
+    }
+    var push = 0.0;
+    for (var place = piece.ties; place > 0u; place--) {
+        let slot = piece.first_tie + place - 1u;
+        let tie = ties[slot];
+        if !holds(step, tie) {
+            push = 0.0;
+            continue;
+        }
+        let own = pulls[slot];
+        push = own.turn.w - own.turn.y * push;
+        pulls[slot].way = told_pull(bond_of(step, tie.bond), own.way.xyz, push);
+        pulls[slot].turn = vec4f(0.0);
+    }
+}
+
+// Собирает толчки связей: звеньев верёвки или всех остальных.
+fn tie_shift(step: u32, body: u32, chained: u32) {
+    let own = bodies[body];
+    let yields = give_in(step, body);
+    var push = vec3f(0.0);
+    var torn = u32(states[body].torn);
+    for (var number = own.first_tie; number < own.first_tie + own.ties; number++) {
+        let link = fastened[number];
+        let tie = ties[link >> 1u];
+        if (tie.kind & CHAINED) != chained { continue; }
+        let pull = pulls[link >> 1u];
+        let is_other = (link & 1u) == 1u;
+        let side = select(1.0, -1.0, is_other);
+        if !is_other && pull.way.w > 0.0 { torn |= 1u << tie.place; }
+        push += vec3f(pull.way.xy * yields.x, 0.0) * side;
+        if is_knot(body) {
+            push.z += pull.way.z * yields.x * side;
+        } else {
+            let arm = arm_of(step, body, states[body].pose.z, select(tie.arm, tie.other_arm, is_other));
+            push.z += (crossed(arm, pull.way.xy) + pull.turn.x) * yields.y * side;
+        }
+    }
+    if chained == 0u { push += jelly_push(step, body, yields); }
+    states[body].torn = f32(torn);
+    states[body].pose += vec4f(push, 0.0);
+}
+
+// Как мягкий предмет стоит целиком: середина и поворот, при которых узелки ближе всего к исходной форме.
+fn lead(step: u32, number: u32) {
+    let piece = pieces[number];
+    if piece.kind != 2u { return; }
+    let puff = bond_of(step, piece.bond).puff;
+    var middle = vec2f(0.0);
+    var speed = vec2f(0.0);
+    var rest = vec2f(0.0);
+    for (var knot = piece.first; knot < piece.first + piece.count; knot++) {
+        middle += states[knot].pose.xy;
+        speed += states[knot].speed.xy;
+        rest += bodies[knot].spot + bodies[knot].puff * puff;
+    }
+    let share = 1.0 / f32(piece.count);
+    middle *= share;
+    speed *= share;
+    rest *= share;
+    var along = 0.0;
+    var across = 0.0;
+    var spin = 0.0;
+    var spread = 0.0;
+    for (var knot = piece.first; knot < piece.first + piece.count; knot++) {
+        let away = states[knot].pose.xy - middle;
+        let own = bodies[knot].spot + bodies[knot].puff * puff - rest;
+        along += dot(own, away);
+        across += crossed(own, away);
+        spin += crossed(away, states[knot].speed.xy - speed);
+        spread += dot(away, away);
+    }
+    leads[number] = Lead(middle, atan2(across, along), spin / max(spread, 1e-9), speed, rest);
+}
+
+// Мягкий узелок тянется туда, где стоял бы в целом предмете, и гасит своё дрожание, но не общий полёт.
+fn jelly_push(step: u32, body: u32, yields: vec2f) -> vec3f {
+    let own = bodies[body];
+    if !is_knot(body) || yields.x <= 0.0 { return vec3f(0.0); }
+    let piece = pieces[own.piece];
+    if piece.kind != 2u { return vec3f(0.0); }
+    let bond = bond_of(step, piece.bond);
+    if bond.is_on == 0u { return vec3f(0.0); }
+    let whole = leads[own.piece];
+    let at = states[body].pose.xy;
+    let rest = own.spot + own.puff * bond.puff - whole.rest;
+    let goal = whole.middle + turned(whole.turn, rest * size_of(step, body));
+    let slow = bond.give / H;
+    let calm = 2.0 * bond.damping * slow;
+    let drift = states[body].speed.xy - whole.speed - vec2f(-(at - whole.middle).y, (at - whole.middle).x) * whole.spin;
+    return vec3f(((goal - at) - drift * H * calm) / (1.0 + calm + slow * slow), 0.0);
+}
+
+// ---- Ткань на ветру ----
+
+fn beside(body: u32, side: u32) -> vec3f {
+    let next = bodies[body].around[side];
+    return states[select(next, body, next == NOBODY)].pose.xyz;
+}
+
+// Куда ткань повёрнута в этом узелке. Ноль — она здесь сжалась в точку.
+fn facing(body: u32) -> vec3f {
+    let across = beside(body, 1u) - beside(body, 0u);
+    let down = beside(body, 3u) - beside(body, 2u);
+    let way = cross(across, down);
+    let long = length(way);
+    if long < 1e-9 { return vec3f(0.0); }
+    return way / long;
+}
+
+// Воздух у ткани: ветер вместе с завихрениями, которые и начинают складки.
+fn swirled(step: u32, at: vec3f) -> vec3f {
+    let own = steps[step];
+    let strength = length(own.wind);
+    let wave = own.swirl;
+    let across = sin(at.x * 0.9 + at.y * 0.6 + wave.x) + 0.6 * sin(at.x * -1.7 + at.y * 1.3 + wave.y);
+    let aside = sin(at.y * 1.1 - at.x * 0.5 + wave.z) + 0.6 * sin(at.y * 2.3 + at.x * 0.8 + wave.x);
+    return vec3f(own.wind, 0.0) + vec3f(0.15 * aside, 0.15 * across, 0.3 * across) * strength;
+}
+
+// Скорость узелка ткани после того, как на неё подул ветер: поперёк ткани давит сильно, вдоль почти скользит.
+fn blown(step: u32, body: u32, speed: vec3f, rate: f32) -> vec3f {
+    const SLIPS = 0.1;
+    let air = swirled(step, states[body].pose.xyz) - speed;
+    let way = facing(body);
+    let straight = way * dot(air, way);
+    let part = 1.0 - exp(-rate * H);
+    return speed + (straight + (air - straight) * SLIPS) * part;
+}

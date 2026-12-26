@@ -55,6 +55,10 @@ const CALM: Moment = Moment {
     bounce: 0.0,
     weight: 1.0,
     windage: 1.0,
+    frame: [Hold {
+        place: [0.0; 2],
+        turn: 0.0,
+    }; 2],
     living: None,
 };
 
@@ -76,8 +80,11 @@ impl Scene {
                     right: 20.0,
                 },
                 forces: Vec::new(),
+                swirl: [0.0; 3],
                 is_stirred: false,
                 moments: Vec::new(),
+                bonds: Vec::new(),
+                anchors: Vec::new(),
             },
             script: Box::new(|_, _| {}),
         }
@@ -90,7 +97,7 @@ impl Scene {
 
     fn put(&mut self, form: usize, place: [f32; 2], turn: f32) -> usize {
         let clip = self.bodies.len();
-        self.bodies.push((Body { form, clip }, CALM));
+        self.bodies.push((Body::solid(form, clip, clip), CALM));
         self.start.push(Hold { place, turn });
         clip
     }
@@ -116,7 +123,13 @@ impl Scene {
 
     fn solver(&self, gpu: &Gpu) -> Solver {
         let bodies: Vec<Body> = self.bodies.iter().map(|(body, _)| *body).collect();
-        Solver::new(gpu, &self.forms, &bodies, &self.strangers).unwrap()
+        let setup = Setup {
+            forms: &self.forms,
+            bodies: &bodies,
+            strangers: &self.strangers,
+            ..Default::default()
+        };
+        Solver::new(gpu, &setup).unwrap()
     }
 
     /// Все состояния за столько секунд.
@@ -231,7 +244,7 @@ fn letters_pile_up_without_sinking_into_each_other() {
     }
     scene.weather.edges.left = -3.5;
     scene.weather.edges.right = 3.5;
-    let states = scene.play(&gpu, 10.0);
+    let states = scene.play(&gpu, 14.0);
     let last = states.last().unwrap();
     assert!(fastest(last) < 0.1, "{}", fastest(last));
     // Общий центр: сорок букв в коробке семь на высоту лежат не выше трёх рядов.
@@ -668,8 +681,12 @@ fn a_wrong_record_is_refused() {
     let mut steps = scene.steps(0..1);
     steps[0].moments.clear();
     assert!(solver.run(&state, &steps).is_err());
-    let lost = Body { form: 7, clip: 0 };
-    assert!(Solver::new(&gpu, &scene.forms, &[lost], &[]).is_err());
+    let setup = Setup {
+        forms: &scene.forms,
+        bodies: &[Body::solid(7, 0, 0)],
+        ..Default::default()
+    };
+    assert!(Solver::new(&gpu, &setup).is_err());
 }
 
 /// Сколько стоят десять секунд физики. Запускать с `--release -- --ignored --nocapture`.

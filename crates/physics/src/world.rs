@@ -1,4 +1,5 @@
 //! Записи, которыми процессор задаёт мир, а видеокарта отвечает.
+use crate::tie::Bond;
 use bytemuck::{Pod, Zeroable};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -12,6 +13,38 @@ pub struct Body {
     pub form: usize,
     /// Чья это часть: буквы одного титра — один клип. По нему решают, кто сквозь кого проходит.
     pub clip: usize,
+    /// Какая запись шага им правит. У твёрдого тела она своя, у всех узелков куска — общая.
+    pub moment: usize,
+    /// `None` — твёрдое тело.
+    pub knot: Option<Knot>,
+}
+
+/// Узелок верёвки, ткани или мягкого тела: точка с толщиной, которая не вертится.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Knot {
+    /// Где он в самом предмете.
+    pub spot: [f32; 2],
+    /// Куда уходит, когда предмет надут.
+    pub puff: [f32; 2],
+    pub is_pinned: Pinned,
+    pub depth: Depth,
+    /// Соседи по ткани: слева, справа, сверху, снизу. По ним узнают, куда она повёрнута к ветру.
+    pub around: [Option<usize>; 4],
+}
+
+/// Держит ли узелок анимация и после того, как предмет отпустили.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pinned {
+    Yes,
+    No,
+}
+
+/// Может ли узелок уйти из плоскости кадра.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Depth {
+    Flat,
+    /// Ткань собирается в складки.
+    Deep,
 }
 
 /// Погода одного шага. Длины — в единицах расчёта, время — в секундах.
@@ -23,10 +56,16 @@ pub struct Step {
     pub drag: f32,
     pub edges: Edges,
     pub forces: Vec<Force>,
+    /// Завихрения воздуха: сдвиги трёх волн, в радианах.
+    pub swirl: [f32; 3],
     /// Мир изменился: спящие тела должны заметить.
     pub is_stirred: bool,
-    /// По записи на тело, в том же порядке.
+    /// Записи, на которые ссылаются тела.
     pub moments: Vec<Moment>,
+    /// Записи, на которые ссылаются связи и куски.
+    pub bonds: Vec<Bond>,
+    /// Точки, за которые держатся связи: где каждая в начале и в конце шага.
+    pub anchors: Vec<[[f32; 2]; 2]>,
 }
 
 /// Где края кадра.
@@ -116,6 +155,8 @@ pub struct Moment {
     pub weight: f32,
     /// Насколько его слушается ветер.
     pub windage: f32,
+    /// Куда анимация ведёт приколотые узелки, когда остальные уже отпущены.
+    pub frame: [Hold; 2],
     /// Форма, которая меняется на глазах. `None` — всё время та, что у тела.
     pub living: Option<Living>,
 }
@@ -140,7 +181,8 @@ pub struct State {
     calm: f32,
     speed: [f32; 2],
     spin: f32,
-    unused: f32,
+    /// Какие из своих связей тело уже порвало: по биту.
+    torn: f32,
     /// Скорость сближения самого сильного удара шага, место и номер другого тела.
     hit: [f32; 4],
 }
@@ -155,6 +197,18 @@ pub struct Hit {
     pub other: Option<usize>,
 }
 
+impl Body {
+    /// Твёрдое тело со своей записью.
+    pub const fn solid(form: usize, clip: usize, moment: usize) -> Self {
+        Self {
+            form,
+            clip,
+            moment,
+            knot: None,
+        }
+    }
+}
+
 impl State {
     pub const fn hold(&self) -> Hold {
         Hold {
@@ -165,6 +219,16 @@ impl State {
 
     pub const fn speed(&self) -> [f32; 2] {
         self.speed
+    }
+
+    /// Насколько узелок ближе к зрителю, чем плоскость кадра.
+    pub const fn depth(&self) -> f32 {
+        self.turn
+    }
+
+    /// Порвалась ли связь, которая у этого тела по счёту `place` среди своих.
+    pub const fn is_torn(&self, place: usize) -> bool {
+        (self.torn as u32 >> place) & 1 == 1
     }
 
     /// Радианов в секунду.
@@ -205,7 +269,8 @@ pub(crate) struct StepRecord {
     drag: f32,
     forces: u32,
     is_stirred: u32,
-    unused: u32,
+    anchors: u32,
+    swirl: [f32; 4],
     fields: [ForceRecord; MOST_FORCES],
 }
 
@@ -214,6 +279,9 @@ pub(crate) struct StepRecord {
 pub(crate) struct MomentRecord {
     held_from: [f32; 4],
     held_to: [f32; 4],
+    launch: [f32; 4],
+    frame_from: [f32; 4],
+    frame_to: [f32; 4],
     motion: u32,
     edges: u32,
     released: u32,
@@ -234,6 +302,10 @@ impl Step {
         for moment in &self.moments {
             bytemuck::bytes_of(&moment.record()).hash(&mut hasher);
         }
+        for bond in &self.bonds {
+            bytemuck::bytes_of(&bond.record()).hash(&mut hasher);
+        }
+        bytemuck::cast_slice::<_, u8>(&self.anchors).hash(&mut hasher);
         hasher.finish()
     }
 
@@ -266,7 +338,8 @@ impl Step {
             drag: self.drag,
             forces: self.forces.len().min(MOST_FORCES) as u32,
             is_stirred: u32::from(self.is_stirred),
-            unused: 0,
+            anchors: self.anchors.len() as u32,
+            swirl: [self.swirl[0], self.swirl[1], self.swirl[2], 0.0],
             fields,
         }
     }
@@ -281,6 +354,7 @@ impl Moment {
         let [was, is] = self.sizes.map(|size| size.max(LEAST_SIZE));
         let held = |hold: Hold, size: f32| [hold.place[0], hold.place[1], hold.turn, size];
         let nowhere = Hold::default();
+        let mut thrown = [0.0; 4];
         let (motion, released, from, to) = match self.motion {
             Motion::Absent => (0, 0, held(nowhere, was), held(nowhere, is)),
             Motion::Held { from, to } => (1, 0, held(from, was), held(to, is)),
@@ -291,7 +365,8 @@ impl Moment {
                     Release::WaitsForTouch => 3,
                 };
                 let [x, y, spin] = launch;
-                (2, how, held(from, was), [x, y, spin, is])
+                thrown = [x, y, spin, 0.0];
+                (2, how, held(from, was), held(from, is))
             }
             Motion::Free => (2, 0, held(nowhere, was), held(nowhere, is)),
         };
@@ -299,6 +374,9 @@ impl Moment {
         MomentRecord {
             held_from: from,
             held_to: to,
+            launch: thrown,
+            frame_from: held(self.frame[0], was),
+            frame_to: held(self.frame[1], is),
             motion,
             edges: edges.map(|(bit, is_on)| u32::from(*is_on) << bit).sum(),
             released,

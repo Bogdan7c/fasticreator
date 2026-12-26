@@ -2,6 +2,9 @@
 use crate::{
     PhysicsError, Result,
     form::{Form, FormKind},
+    tie::{
+        BondRecord, End, KnotRecord, MOST_OWN_TIES, Piece, PieceKind, PieceRecord, Tie, TieRecord,
+    },
     world::{Body, MomentRecord, State, Step, StepRecord},
 };
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
@@ -11,7 +14,10 @@ use gpu::{
 };
 use std::time::Duration;
 
-const SOLIDS: &str = include_str!("shaders/solids.wgsl");
+const SOLIDS: &str = concat!(
+    include_str!("shaders/solids.wgsl"),
+    include_str!("shaders/ties.wgsl"),
+);
 const FIELD: &str = include_str!("shaders/form.wgsl");
 
 /// Мелких шагов в шаге. То же число — `SHARES` в `solids.wgsl`.
@@ -23,14 +29,28 @@ const TOGETHER: usize = 256;
 /// Столько тел берёт группа отдельного прохода.
 const GROUP: u32 = 64;
 /// Слов на тело в списках соседей и касаний: `LINKS`.
-const LINK_WORDS: u64 = 164;
+const LINK_WORDS: u64 = 165;
 /// Своих касаний у тела: `OWN`, и байтов на каждое.
 const OWN: u64 = 14;
 const CONTACT_BYTES: u64 = 56;
 const DRAFT_BYTES: u64 = 48;
+const PULL_BYTES: u64 = 32;
+const LEAD_BYTES: u64 = 32;
 
 /// Дольше одна отправка не длится и на самой слабой видеокарте.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Из чего собран мир. Всё, кроме форм и тел, можно оставить пустым.
+#[derive(Clone, Debug, Default)]
+pub struct Setup<'a> {
+    pub forms: &'a [Form],
+    /// Сначала твёрдые тела, потом узелки — кусками подряд.
+    pub bodies: &'a [Body],
+    /// Пары клипов, которые проходят друг сквозь друга.
+    pub strangers: &'a [(usize, usize)],
+    pub ties: &'a [Tie],
+    pub pieces: &'a [Piece],
+}
 
 /// Собранный мир: формы и тела уже в видеопамяти.
 pub struct Solver {
@@ -41,11 +61,16 @@ pub struct Solver {
     forms: usize,
     /// Слов в строке таблицы «кто с кем не сталкивается».
     words: u32,
+    /// Сколько каких записей должно быть в шаге.
+    moments: usize,
+    bonds: usize,
+    anchors: usize,
+    pieces: usize,
 }
 
 struct Pipelines {
     together: ComputePipeline,
-    passes: [ComputePipeline; 12],
+    passes: [ComputePipeline; 17],
 }
 
 /// Буферы, которые не меняются от шага к шагу или живут только внутри расчёта.
@@ -59,6 +84,11 @@ struct World {
     drafts: Buffer,
     links: Buffer,
     contacts: Buffer,
+    ties: Buffer,
+    fastened: Buffer,
+    pieces: Buffer,
+    pulls: Buffer,
+    leads: Buffer,
 }
 
 #[repr(C)]
@@ -68,6 +98,16 @@ struct BodyRecord {
     nimble: f32,
     form: u32,
     clip: u32,
+    moment: u32,
+    kind: u32,
+    piece: u32,
+    fan: u32,
+    spot: [f32; 2],
+    puff: [f32; 2],
+    around: [u32; 4],
+    first_tie: u32,
+    ties: u32,
+    unused: [u32; 2],
 }
 
 #[repr(C)]
@@ -92,6 +132,9 @@ struct Order {
     told: u32,
     pass_step: u32,
     pass_share: u32,
+    moments: u32,
+    bonds: u32,
+    pieces: u32,
 }
 
 /// Отправленные шаги. Их места приходят, когда видеокарта закончит.
@@ -102,51 +145,32 @@ pub struct Batch {
 }
 
 impl Solver {
-    /// `strangers` — пары клипов, которые проходят друг сквозь друга.
-    pub fn new(
-        gpu: &Gpu,
-        forms: &[Form],
-        bodies: &[Body],
-        strangers: &[(usize, usize)],
-    ) -> Result<Self> {
+    pub fn new(gpu: &Gpu, setup: &Setup<'_>) -> Result<Self> {
+        let Setup { forms, bodies, .. } = *setup;
         if bodies.iter().any(|body| body.form >= forms.len()) || bodies.is_empty() {
             return Err(mismatch("телу не досталось формы"));
         }
-        let clips = bodies.iter().map(|body| body.clip + 1).max().unwrap_or(1);
-        let words = clips.div_ceil(32);
-        let mut table = vec![0_u32; words * clips];
-        for (one, other) in strangers {
-            for (row, column) in [(one, other), (other, one)] {
-                if *row < clips && *column < clips {
-                    table[row * words + column / 32] |= 1 << (column % 32);
-                }
-            }
-        }
+        let fasteners = Fasteners::of(setup)?;
         let count = bodies.len() as u64;
         let storage = |bytes: u64| gpu.create_storage(Purpose::Simulation, bytes);
-        let bodies_record: Vec<BodyRecord> = bodies
-            .iter()
-            .map(|body| {
-                let form = &forms[body.form];
-                BodyRecord {
-                    light: 1.0 / form.area,
-                    nimble: 1.0 / form.inertia,
-                    form: body.form as u32,
-                    clip: body.clip as u32,
-                }
-            })
-            .collect();
+        let pieces: Vec<PieceRecord> = setup.pieces.iter().map(PieceRecord::new).collect();
+        let (table, words) = strangers(setup);
         let shapes = Shapes::of(forms);
         let world = World {
             forms: gpu.create_geometry(&[cast_slice(&shapes.records)])?,
             points: gpu.create_geometry(&[cast_slice(&shapes.points)])?,
             fields: shapes.fields(gpu)?,
-            bodies: gpu.create_geometry(&[cast_slice(&bodies_record)])?,
+            bodies: gpu.create_geometry(&[cast_slice(&fasteners.bodies(setup))])?,
             strangers: gpu.create_geometry(&[cast_slice(&table)])?,
             states: storage(count * size_of::<State>() as u64)?,
             drafts: storage(count * DRAFT_BYTES)?,
             links: storage(count * LINK_WORDS * 4)?,
             contacts: storage(count * OWN * CONTACT_BYTES)?,
+            ties: gpu.create_geometry(&[some(&fasteners.ties, &TieRecord::zeroed())])?,
+            fastened: gpu.create_geometry(&[some(&fasteners.fastened, &0_u32)])?,
+            pieces: gpu.create_geometry(&[some(&pieces, &PieceRecord::NONE)])?,
+            pulls: storage(setup.ties.len().max(1) as u64 * PULL_BYTES)?,
+            leads: storage(setup.pieces.len().max(1) as u64 * LEAD_BYTES)?,
         };
         Ok(Self {
             gpu: gpu.clone(),
@@ -154,7 +178,11 @@ impl Solver {
             world,
             bodies: bodies.len(),
             forms: forms.len(),
-            words: words as u32,
+            words,
+            moments: bodies.iter().map(|body| body.moment + 1).max().unwrap_or(1),
+            bonds: fasteners.bonds,
+            anchors: fasteners.anchors,
+            pieces: setup.pieces.len(),
         })
     }
 
@@ -163,8 +191,12 @@ impl Solver {
         if from.len() != self.bodies || steps.is_empty() {
             return Err(mismatch("состояний не столько, сколько тел"));
         }
-        if steps.iter().any(|step| step.moments.len() != self.bodies) {
-            return Err(mismatch("в шаге не столько записей, сколько тел"));
+        if steps.iter().any(|step| {
+            step.moments.len() != self.moments
+                || step.bonds.len() != self.bonds
+                || step.anchors.len() != self.anchors
+        }) {
+            return Err(mismatch("в шаге не столько записей, сколько нужно миру"));
         }
         let mut living = steps
             .iter()
@@ -178,6 +210,16 @@ impl Solver {
         let moments: Vec<MomentRecord> = moments.map(crate::world::Moment::record).collect();
         let weather = self.gpu.create_geometry(&[cast_slice(&weather)])?;
         let moments = self.gpu.create_geometry(&[cast_slice(&moments)])?;
+        let bonds = steps.iter().flat_map(|step| &step.bonds);
+        let bonds: Vec<BondRecord> = bonds.map(crate::tie::Bond::record).collect();
+        let bonds = self
+            .gpu
+            .create_geometry(&[some(&bonds, &BondRecord::zeroed())])?;
+        let anchors = steps.iter().flat_map(|step| &step.anchors);
+        let anchors: Vec<[[f32; 2]; 2]> = anchors.copied().collect();
+        let anchors = self
+            .gpu
+            .create_geometry(&[some(&anchors, &[[0.0; 2]; 2])])?;
         let bytes = (steps.len() * self.bodies * size_of::<State>()) as u64;
         let told = self.gpu.create_storage(Purpose::Simulation, bytes)?;
         let mut work = self.gpu.computation()?;
@@ -195,6 +237,13 @@ impl Solver {
             &self.world.links,
             &self.world.contacts,
             &told,
+            &self.world.ties,
+            &self.world.fastened,
+            &self.world.pieces,
+            &bonds,
+            &anchors,
+            &self.world.pulls,
+            &self.world.leads,
         ];
         for step in 0..steps.len() as u32 {
             self.record(&mut work, &buffers, step)?;
@@ -218,6 +267,9 @@ impl Solver {
             told: step,
             pass_step: step,
             pass_share: share,
+            moments: self.moments as u32,
+            bonds: self.bonds as u32,
+            pieces: self.pieces as u32,
         };
         if self.bodies <= TOGETHER {
             return Ok(work.dispatch(&Dispatch {
@@ -246,8 +298,19 @@ impl Solver {
                 pass(Pass::Touch, share)?;
                 pass(Pass::Gather, share)?;
             }
+            pass(Pass::Move, share)?;
+            if self.pieces + self.bonds > 0 {
+                for next in [
+                    Pass::Lead,
+                    Pass::Tie,
+                    Pass::Tied,
+                    Pass::Chain,
+                    Pass::Chained,
+                ] {
+                    pass(next, share)?;
+                }
+            }
             for next in [
-                Pass::Move,
                 Pass::Press,
                 Pass::Weigh,
                 Pass::Shift,
@@ -277,10 +340,15 @@ enum Pass {
     Bounce,
     Settle,
     Finish,
+    Lead,
+    Tie,
+    Tied,
+    Chain,
+    Chained,
 }
 
 impl Pipelines {
-    const PASSES: [&str; 12] = [
+    const PASSES: [&str; 17] = [
         "pass_begin",
         "pass_enter",
         "pass_sink",
@@ -293,6 +361,11 @@ impl Pipelines {
         "pass_bounce",
         "pass_settle",
         "pass_finish",
+        "pass_lead",
+        "pass_tie",
+        "pass_tied",
+        "pass_chain",
+        "pass_chained",
     ];
 
     fn build(gpu: &Gpu) -> Result<Self> {
@@ -313,6 +386,163 @@ impl Pipelines {
                 .try_into()
                 .map_err(|_| mismatch("проходов не столько, сколько имён"))?,
         })
+    }
+}
+
+/// Пустых буферов не бывает, а связи нужны не всякому миру.
+fn some<'a, T: Pod>(records: &'a [T], empty: &'a T) -> &'a [u8] {
+    if records.is_empty() {
+        bytes_of(empty)
+    } else {
+        cast_slice(records)
+    }
+}
+
+/// Таблица «кто с кем не сталкивается» и сколько в её строке слов.
+fn strangers(setup: &Setup<'_>) -> (Vec<u32>, u32) {
+    let clips = setup.bodies.iter().map(|body| body.clip + 1).max();
+    let clips = clips.unwrap_or(1);
+    let words = clips.div_ceil(32);
+    let mut table = vec![0_u32; words * clips];
+    for (one, other) in setup.strangers {
+        for (row, column) in [(one, other), (other, one)] {
+            if *row < clips && *column < clips {
+                table[row * words + column / 32] |= 1 << (column % 32);
+            }
+        }
+    }
+    (table, words as u32)
+}
+
+/// Связи, разложенные по телам: каждое должно быстро найти свои.
+struct Fasteners {
+    ties: Vec<TieRecord>,
+    /// Номера связей подряд у каждого тела; младший бит — тело на другом конце.
+    fastened: Vec<u32>,
+    /// Сколько связей у каждого тела.
+    counts: Vec<u32>,
+    /// Сколько связей делят тело: обычных и верёвок.
+    fans: Vec<[u32; 2]>,
+    bonds: usize,
+    anchors: usize,
+}
+
+impl Fasteners {
+    fn of(setup: &Setup<'_>) -> Result<Self> {
+        let bodies = setup.bodies.len();
+        let mut chained = vec![false; setup.ties.len()];
+        let mut knots = setup
+            .bodies
+            .iter()
+            .filter(|body| body.knot.is_some())
+            .count();
+        for piece in setup.pieces {
+            if piece.knots.end > bodies || piece.knots.is_empty() {
+                return Err(mismatch("куску не досталось узелков"));
+            }
+            knots = knots.saturating_sub(piece.knots.len());
+            if let PieceKind::Cord { ties } = &piece.kind {
+                let links = setup.ties.get(ties.clone());
+                let Some(links) = links else {
+                    return Err(mismatch("верёвке не досталось звеньев"));
+                };
+                // Первое звено может держаться за картинку: тогда оно принадлежит тому же узелку, что и второе.
+                let is_whole = links.windows(2).all(|pair| match pair[0].other {
+                    End::Body { body, .. } => body == pair[1].body,
+                    End::Anchor(_) => pair[0].body == pair[1].body,
+                });
+                if !is_whole {
+                    return Err(mismatch("звенья верёвки идут не подряд"));
+                }
+                chained[ties.clone()].fill(true);
+            }
+        }
+        if knots > 0 {
+            return Err(mismatch("узелок не принадлежит ни одному куску"));
+        }
+        let mut own: Vec<Vec<u32>> = vec![Vec::new(); bodies];
+        let mut places = vec![0_u32; bodies];
+        let mut fans = vec![[0_u32; 2]; bodies];
+        let mut records = Vec::with_capacity(setup.ties.len());
+        let (mut bonds, mut anchors) = (0, 0);
+        for (number, tie) in setup.ties.iter().enumerate() {
+            let other = match tie.other {
+                End::Body { body, .. } => Some(body),
+                End::Anchor(anchor) => {
+                    anchors = anchors.max(anchor + 1);
+                    None
+                }
+            };
+            if tie.body >= bodies || other.is_some_and(|other| other >= bodies) {
+                return Err(mismatch("связь держится за тело, которого нет"));
+            }
+            if places[tie.body] as usize >= MOST_OWN_TIES {
+                return Err(mismatch("у тела слишком много своих связей"));
+            }
+            bonds = bonds.max(tie.bond + 1);
+            records.push(TieRecord::new(tie, chained[number], places[tie.body]));
+            places[tie.body] += 1;
+            own[tie.body].push((number as u32) << 1);
+            // Звенья одной верёвки делят узелок сами, когда решаются вместе: тело между верёвками делят концы.
+            let is_knot = |body: usize| setup.bodies[body].knot.is_some();
+            let fan = usize::from(chained[number]);
+            if !(chained[number] && is_knot(tie.body)) {
+                fans[tie.body][fan] += 1;
+            }
+            if let Some(other) = other {
+                own[other].push((number as u32) << 1 | 1);
+                if !(chained[number] && is_knot(other)) {
+                    fans[other][fan] += 1;
+                }
+            }
+        }
+        for piece in setup.pieces {
+            if let PieceKind::Jelly { bond } = piece.kind {
+                bonds = bonds.max(bond + 1);
+            }
+        }
+        Ok(Self {
+            ties: records,
+            counts: own.iter().map(|own| own.len() as u32).collect(),
+            fastened: own.concat(),
+            fans,
+            bonds,
+            anchors,
+        })
+    }
+
+    fn bodies(&self, setup: &Setup<'_>) -> Vec<BodyRecord> {
+        let mut first_tie = 0;
+        let bodies = setup.bodies.iter().enumerate();
+        bodies
+            .map(|(number, body)| {
+                let form = &setup.forms[body.form];
+                let knot = KnotRecord::new(body.knot.as_ref());
+                let piece = setup
+                    .pieces
+                    .iter()
+                    .position(|piece| piece.knots.contains(&number));
+                let [ties, chains] = self.fans[number];
+                let record = BodyRecord {
+                    light: 1.0 / form.area,
+                    nimble: 1.0 / form.inertia,
+                    form: body.form as u32,
+                    clip: body.clip as u32,
+                    moment: body.moment as u32,
+                    kind: knot.kind,
+                    piece: piece.unwrap_or(0) as u32,
+                    fan: ties | chains << 16,
+                    spot: knot.spot,
+                    puff: knot.puff,
+                    around: knot.around,
+                    first_tie,
+                    ties: self.counts[number],
+                    unused: [0; 2],
+                };
+                first_tie += self.counts[number];
+                record
+            })
+            .collect()
     }
 }
 

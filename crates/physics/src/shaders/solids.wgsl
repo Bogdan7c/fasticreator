@@ -2,6 +2,9 @@
 //
 // Каждое тело собирает свои толчки само и пишет только в своё место, поэтому порядок работы видеокарты на ответ не
 // влияет: та же запись даёт те же числа. Длина — в единицах расчёта, время — в секундах.
+//
+// Узелок верёвки, ткани и мягкого тела — такое же тело, только из одной толстой точки. Он не вертится, и вместо поворота
+// у него глубина. Связи между телами живут в `ties.wgsl`.
 
 struct Form {
     // 0 — поле расстояний, 1 — прямоугольник, 2 — круг.
@@ -15,6 +18,9 @@ struct Form {
     size: vec2u,
     // Середина первой клетки поля.
     corner: vec2f,
+    // Толщина точек края.
+    skin: f32,
+    unused: f32,
 }
 
 struct Body {
@@ -23,6 +29,21 @@ struct Body {
     nimble: f32,
     form: u32,
     clip: u32,
+    // Какая запись шага им правит.
+    moment: u32,
+    // 1 — узелок, 2 — приколот, 4 — уходит в глубину.
+    kind: u32,
+    piece: u32,
+    // Сколько связей делят тело: обычных и верёвок — в старшей половине.
+    fan: u32,
+    // Место узелка в самом предмете и сдвиг, когда предмет надут.
+    spot: vec2f,
+    puff: vec2f,
+    // Соседи по ткани: слева, справа, сверху, снизу.
+    around: vec4u,
+    first_tie: u32,
+    ties: u32,
+    unused: vec2u,
 }
 
 struct Force {
@@ -45,15 +66,21 @@ struct Step {
     forces: u32,
     // Мир изменился: спящие просыпаются.
     is_stirred: u32,
-    unused: u32,
+    anchors: u32,
+    // Сдвиги трёх волн завихрений.
+    swirl: vec4f,
     fields: array<Force, 32>,
 }
 
 struct Now {
-    // Где тело ведут в начале и в конце шага и во сколько раз оно больше своей формы. У отпущенного вместо второго
-    // места — начальный толчок.
+    // Где тело ведут в начале и в конце шага и во сколько раз оно больше своей формы.
     held_from: vec4f,
     held_to: vec4f,
+    // Начальный толчок отпущенного.
+    launch: vec4f,
+    // Куда анимация ведёт приколотые узелки, когда остальные уже летят.
+    frame_from: vec4f,
+    frame_to: vec4f,
     // 0 — тела нет, 1 — его ведут, 2 — оно свободно.
     motion: u32,
     // Каких краёв кадра касается: по биту на край.
@@ -75,7 +102,9 @@ struct Now {
 struct State {
     // Место, поворот и сколько шагов тело уже спокойно.
     pose: vec4f,
-    speed: vec4f,
+    speed: vec3f,
+    // Какие из своих связей уже порвал: число, а в нём биты.
+    torn: f32,
     // Самый сильный новый удар шага: скорость сближения, место и об кого.
     hit: vec4f,
 }
@@ -116,6 +145,10 @@ struct Order {
     told: u32,
     pass_step: u32,
     pass_share: u32,
+    // Записей на шаг и сколько всего кусков из узелков.
+    moments: u32,
+    bonds: u32,
+    pieces: u32,
 }
 
 @group(0) @binding(0) var<storage, read> forms: array<Form>;
@@ -144,8 +177,10 @@ const NEAR = 32u;
 const OWN = 14u;
 const INCOMING = 128u;
 // Счётчик соседей, соседи, счётчик чужих касаний, сами касания, счётчик своих и биты соседей, внутри которых тело
-// уже стоит.
-const LINKS = NEAR + INCOMING + 4u;
+// уже стоит, и сколько узелков на тело опёрлось.
+const LINKS = NEAR + INCOMING + 5u;
+// В списке соседей твёрдого тела все узелки одного предмета стоят одной записью.
+const PIECE = 0x80000000u;
 
 // Точка глубже этой доли меньшего из двух тел — тела не столкнулись, а с самого начала стоят одно в другом: титр на
 // своей плашке. Такие пропускают друг друга, пока не разойдутся: расталкивать их некуда.
@@ -179,6 +214,10 @@ const REST = 30.0;
 // Столько стоит у тела, которое ждёт первого касания: ни ветер, ни движение рядом его не будят.
 const WAITING = 1e6;
 const WAKE = 0.12;
+// В тесной куче поправки не дают затихнуть совсем: тело топчется на месте, хотя никуда не едет. Такое засыпает тоже,
+// только позже.
+const FIDGET = 0.4;
+const FIDGET_COUNTS = 0.5;
 // Почти улёгшееся тело, которое чего-то касается, тормозит само: иначе куча букв шевелилась бы вечно от мелких
 // поправок. Тело, которое разгоняется, не трогаем: оно съезжает со склона.
 const SETTLING = 0.5;
@@ -193,11 +232,13 @@ fn turned(angle: f32, v: vec2f) -> vec2f {
 fn crossed(a: vec2f, b: vec2f) -> f32 { return a.x * b.y - a.y * b.x; }
 
 // Скорость точки тела на плече `arm`.
-fn at_arm(speed: vec4f, arm: vec2f) -> vec2f { return speed.xy + vec2f(-arm.y, arm.x) * speed.z; }
+fn at_arm(speed: vec3f, arm: vec2f) -> vec2f { return speed.xy + vec2f(-arm.y, arm.x) * speed.z; }
 
 fn is_edge(body: u32) -> bool { return body >= EDGE; }
 
-fn size_of(step: u32, body: u32) -> f32 { return now(step, body).held_to.w; }
+fn is_knot(body: u32) -> bool { return (bodies[body].kind & 1u) == 1u; }
+
+fn size_of(step: u32, body: u32) -> f32 { return moments[step * order.moments + bodies[body].moment].held_to.w; }
 
 // Форма тела в его нынешний размер. Клетки поля хранят расстояния для обычного: их домножает `grown`.
 struct Grown {
@@ -223,6 +264,7 @@ fn sized(number: u32, grown: f32) -> Form {
     own.radius *= grown;
     own.cell *= grown;
     own.corner *= grown;
+    own.skin *= grown;
     return own;
 }
 
@@ -340,7 +382,21 @@ fn beyond_edge(step: u32, edge: u32, at: vec2f) -> vec3f {
     }
 }
 
-fn now(step: u32, body: u32) -> Now { return moments[step * order.bodies + body]; }
+fn now(step: u32, body: u32) -> Now {
+    var own = moments[step * order.moments + bodies[body].moment];
+    if !is_knot(body) { return own; }
+    // Запись у всех узелков предмета одна: каждый сам считает, где ему стоять.
+    if own.motion == 2u && (bodies[body].kind & 2u) == 2u {
+        own.motion = 1u;
+        own.released = 0u;
+        own.held_from = own.frame_from;
+        own.held_to = own.frame_to;
+    }
+    let spot = bodies[body].spot;
+    own.held_from = vec4f(own.held_from.xy + turned(own.held_from.z, spot * own.held_from.w), 0.0, own.held_from.w);
+    own.held_to = vec4f(own.held_to.xy + turned(own.held_to.z, spot * own.held_to.w), 0.0, own.held_to.w);
+    return own;
+}
 
 fn is_asleep(body: u32) -> bool { return states[body].pose.w >= REST; }
 
@@ -366,6 +422,13 @@ fn near_place(body: u32) -> u32 { return body * LINKS; }
 fn incoming_place(body: u32) -> u32 { return body * LINKS + NEAR + 1u; }
 fn own_place(body: u32) -> u32 { return body * LINKS + NEAR + INCOMING + 2u; }
 fn inside_place(body: u32) -> u32 { return body * LINKS + NEAR + INCOMING + 3u; }
+fn crowd_place(body: u32) -> u32 { return body * LINKS + NEAR + INCOMING + 4u; }
+
+// Делят ли узелки, которые опёрлись на твёрдое тело, его между собой: их бывает много сразу.
+fn crowd_on(body: u32) -> f32 { return max(f32(links[crowd_place(body)]), 1.0); }
+
+// Узелок опёрся на твёрдое тело.
+fn leans(owner: u32, other: u32) -> bool { return is_knot(owner) && !is_edge(other) && !is_knot(other); }
 
 // Начало шага: отпустить, разбудить, найти соседей.
 fn begin(step: u32, body: u32) {
@@ -374,18 +437,27 @@ fn begin(step: u32, body: u32) {
     state.hit = vec4f(0.0, 0.0, 0.0, -1.0);
     if own.motion == 1u {
         state.pose = vec4f(own.held_from.xyz, 0.0);
-        state.speed = vec4f((own.held_to.xyz - own.held_from.xyz) / DT, 0.0);
+        state.speed = (own.held_to.xyz - own.held_from.xyz) / DT;
     }
-    if own.motion == 0u { state.speed = vec4f(0.0); }
+    if own.motion == 0u { state.speed = vec3f(0.0); }
     if own.released > 0u {
         state.pose = vec4f(own.held_from.xyz, 0.0);
-        if own.released != 2u { state.speed = vec4f(0.0); }
-        state.speed += vec4f(own.held_to.xyz, 0.0);
-        if own.is_upright == 1u { state.speed.z = 0.0; }
+        if own.released != 2u { state.speed = vec3f(0.0); }
+        state.torn = 0.0;
+        if is_knot(body) {
+            let raw = moments[step * order.moments + bodies[body].moment].held_from;
+            let arm = turned(raw.z, bodies[body].spot * raw.w);
+            state.speed += vec3f(own.launch.xy + vec2f(-arm.y, arm.x) * own.launch.z, 0.0);
+            // Идеально ровная ткань под своей тяжестью не знала бы, в какую сторону сложиться.
+            if (bodies[body].kind & 4u) != 0u { state.pose.z = 0.01 * sin(arm.x * 7.3 + arm.y * 5.1); }
+        } else {
+            state.speed += own.launch.xyz;
+            if own.is_upright == 1u { state.speed.z = 0.0; }
+        }
         if own.released == 3u { state.pose.w = WAITING; }
     }
     let waits = state.pose.w >= WAITING;
-    if steps[step].is_stirred > 0u && !waits { state.pose.w = 0.0; }
+    if !waits && (steps[step].is_stirred > 0u || is_knot(body) || is_tied(step, body)) { state.pose.w = 0.0; }
     var count = 0u;
     if own.motion > 0u {
         for (var other = 0u; other < order.bodies; other++) {
@@ -401,18 +473,23 @@ fn begin(step: u32, body: u32) {
             // Рядом с силуэтом, который меняется, никто не спит.
             let is_changing = its.living.x != its.living.y;
             if !waits && f32(is_changing) + its_speed + abs(states[other].speed.z) * reach_of(step, other) > WAKE { state.pose.w = 0.0; }
-            if count < NEAR { links[near_place(body) + 1u + count] = other; }
+            var known = other;
+            if is_knot(other) && !is_knot(body) {
+                known = PIECE | bodies[other].piece;
+                if count > 0u && count <= NEAR && links[near_place(body) + count] == known { continue; }
+            }
+            if count < NEAR { links[near_place(body) + 1u + count] = known; }
             count++;
         }
     }
     links[near_place(body)] = min(count, NEAR);
-    drafts[body] = Draft(state.pose, state.speed, state.hit);
+    drafts[body] = Draft(state.pose, vec4f(state.speed, state.torn), state.hit);
 }
 
 // Все прочли прошлое — теперь его можно заменить.
 fn enter(step: u32, body: u32) {
     let draft = drafts[body];
-    states[body] = State(draft.start, draft.before, draft.push);
+    states[body] = State(draft.start, draft.before.xyz, draft.before.w, draft.push);
     drafts[body].push = vec4f(0.0, 0.0, 0.0, pace(step, body));
     links[own_place(body)] = 0u;
     links[incoming_place(body)] = 0u;
@@ -423,27 +500,32 @@ struct Closest { other: u32, away: f32, normal: vec2f, arm: vec2f, place: u32 }
 // Кто ближе всех к этой точке края.
 fn closest(step: u32, body: u32, at: vec2f, speed: vec2f) -> Closest {
     var best = Closest(NOBODY, 1e6, vec2f(0.0), vec2f(0.0), 0u);
+    let skin = forms[bodies[body].form].skin * size_of(step, body);
     let count = links[near_place(body)];
     let inside = links[inside_place(body)];
     for (var place = 0u; place < count; place++) {
         if (inside >> place & 1u) == 1u { continue; }
         let other = links[near_place(body) + 1u + place];
+        // Узелки сами проверяют, не вошли ли они в тело.
+        if other >= PIECE { continue; }
         let pose = states[other].pose;
         let gap = at - pose.xy;
-        if dot(gap, gap) > pow(reach_of(step, other) + MARGIN + length(speed - states[other].speed.xy) * DT, 2.0) { continue; }
+        if dot(gap, gap) > pow(reach_of(step, other) + skin + MARGIN + length(speed - states[other].speed.xy) * DT, 2.0) { continue; }
         let form = form_of(step, other);
         let local = turned(-pose.z, gap);
         let toward = speed - at_arm(states[other].speed, gap);
-        if away(form, local) >= min(MARGIN + length(toward) * DT, best.away) { continue; }
-        let side = outside(form, local);
+        if away(form, local) - skin >= min(MARGIN + length(toward) * DT, best.away) { continue; }
+        var side = outside(form, local);
+        side.z -= skin;
         let normal = turned(pose.z, side.xy);
         let closing = max(-dot(toward, normal), 0.0) * DT;
         if side.z < MARGIN + closing && side.z < best.away { best = Closest(other, side.z, normal, local, place); }
     }
-    let own = now(step, body);
+    let own = moments[step * order.moments + bodies[body].moment];
     for (var edge = 0u; edge < 4u; edge++) {
         if own.motion != 2u || (own.edges >> edge & 1u) == 0u { continue; }
-        let side = beyond_edge(step, EDGE + edge, at);
+        var side = beyond_edge(step, EDGE + edge, at);
+        side.z -= skin;
         let closing = max(-dot(speed, side.xy), 0.0) * DT;
         if side.z < MARGIN + closing && side.z < best.away { best = Closest(EDGE + edge, side.z, side.xy, at, NEAR + edge); }
     }
@@ -459,9 +541,12 @@ fn sink(step: u32, body: u32) {
     let count = links[near_place(body)];
     for (var place = 0u; place < count; place++) {
         let other = links[near_place(body) + 1u + place];
+        if other >= PIECE || is_knot(other) { continue; }
         let its = states[other].pose;
         let its_form = form_of(step, other);
-        let least = -min(min(form.radius * grown, its_form.own.radius) * INSIDE, INSIDE_MOST);
+        var least = -min(min(form.radius * grown, its_form.own.radius) * INSIDE, INSIDE_MOST);
+        // Узелок меньше любого тела, и мерить надо не им.
+        if is_knot(body) { least = -its_form.own.radius * INSIDE; }
         for (var number = 0u; number < form.count; number++) {
             let at = pose.xy + turned(pose.z, points[form.points + number] * grown) - its.xy;
             if away(its_form, turned(-its.z, at)) < least {
@@ -520,18 +605,29 @@ fn touch(step: u32, body: u32) {
 // Чужие касания: кто опёрся на это тело своими точками.
 fn gather(body: u32) {
     var count = 0u;
+    var crowd = 0u;
     let near = links[near_place(body)];
     for (var place = 0u; place < near; place++) {
         let other = links[near_place(body) + 1u + place];
-        let its = links[own_place(other)];
-        for (var slot = other * OWN; slot < other * OWN + its; slot++) {
-            if contacts[slot].other == body && count < INCOMING {
-                links[incoming_place(body) + 1u + count] = slot | place << PLACE_SHIFT;
-                count++;
+        var first = other;
+        var last = other + 1u;
+        if other >= PIECE {
+            first = pieces[other & ~PIECE].first;
+            last = first + pieces[other & ~PIECE].count;
+        }
+        for (var its = first; its < last; its++) {
+            let own = links[own_place(its)];
+            for (var slot = its * OWN; slot < its * OWN + own; slot++) {
+                if contacts[slot].other == body && count < INCOMING {
+                    links[incoming_place(body) + 1u + count] = slot | place << PLACE_SHIFT;
+                    count++;
+                    if other >= PIECE { crowd++; }
+                }
             }
         }
     }
     links[incoming_place(body)] = count;
+    links[crowd_place(body)] = crowd;
 }
 
 fn pushed(step: u32, at: vec2f, speed: vec2f) -> vec2f {
@@ -555,7 +651,7 @@ fn pushed(step: u32, at: vec2f, speed: vec2f) -> vec2f {
 fn move_on(step: u32, share: u32, body: u32) {
     var state = states[body];
     drafts[body].start = state.pose;
-    drafts[body].before = state.speed;
+    drafts[body].before = vec4f(state.speed, 0.0);
     let own = now(step, body);
     if own.motion == 1u {
         let part = f32(share + 1u) / f32(SHARES);
@@ -563,16 +659,21 @@ fn move_on(step: u32, share: u32, body: u32) {
         return;
     }
     if own.motion == 0u || is_asleep(body) {
-        states[body].speed = vec4f(0.0);
+        states[body].speed = vec3f(0.0);
         return;
     }
     let weather = steps[step];
-    var speed = state.speed.xyz;
+    var speed = state.speed;
     speed += vec3f(weather.gravity + pushed(step, state.pose.xy, speed.xy), 0.0) * H;
-    let kept = exp(-weather.drag * own.windage * light_of(step, body) * H);
-    speed = vec3f(weather.wind + (speed.xy - weather.wind) * kept, speed.z * kept);
+    let rate = weather.drag * own.windage * light_of(step, body);
+    if (bodies[body].kind & 4u) != 0u {
+        speed = blown(step, body, speed, rate);
+    } else {
+        let kept = exp(-rate * H);
+        speed = vec3f(weather.wind + (speed.xy - weather.wind) * kept, speed.z * kept);
+    }
     speed.z = clamp(speed.z, -FASTEST_SPIN, FASTEST_SPIN);
-    states[body].speed = vec4f(speed, 0.0);
+    states[body].speed = speed;
     states[body].pose += vec4f(speed * H, 0.0);
 }
 
@@ -622,8 +723,10 @@ fn pressed(step: u32, owner: u32, contact: Contact) -> Press {
         slid -= at - its_start.xy - turned(its_start.z, local * grew);
         swell += swelling(step, contact.other, local);
         other_give = give(step, contact.other);
+        if leans(owner, contact.other) { other_give *= crowd_on(contact.other); }
         other_grip = now(step, contact.other).friction;
     }
+    side.z -= forms[bodies[owner].form].skin * size_of(step, owner);
     // Наступающий край — то же, что точка, которая идёт к нему навстречу.
     slid -= side.xy * swell;
     var press = Press(side.z < 0.0, side.xy, arm, other_arm, 0.0, 0.0, swell / H);
@@ -672,10 +775,10 @@ fn press_own(step: u32, share: u32, body: u32) {
         let other = contacts[slot].other;
         var its_speed = vec2f(0.0);
         if !is_edge(other) {
-            its_speed = at_arm(drafts[other].before, press.other_arm);
+            its_speed = at_arm(drafts[other].before.xyz, press.other_arm);
             contacts[slot].other_arm = turned(-states[other].pose.z, press.other_arm);
         }
-        contacts[slot].closing = min(dot(at_arm(drafts[body].before, press.arm) - its_speed, press.normal) - press.swell, 0.0);
+        contacts[slot].closing = min(dot(at_arm(drafts[body].before.xyz, press.arm) - its_speed, press.normal) - press.swell, 0.0);
         contacts[slot].normal = press.normal;
         contacts[slot].apart = press.apart;
         contacts[slot].along = press.along;
@@ -712,9 +815,14 @@ fn weigh(body: u32) {
 fn share_of(owner: u32, slot: u32) -> f32 {
     var pairs = drafts[owner].start.w;
     let other = contacts[slot].other;
+    // Узелки, которые опёрлись на тело, уже поделили его, когда считали толчок.
+    if leans(owner, other) { return 1.0 / max(pairs, 1.0); }
     if !is_edge(other) { pairs = max(pairs, drafts[other].start.w); }
     return contacts[slot].share / max(pairs, 1.0);
 }
+
+// Насколько усилить толчок касания.
+fn eager(owner: u32, slot: u32) -> f32 { return select(EAGER, 1.0, leans(owner, contacts[slot].other)); }
 
 fn shift(step: u32, body: u32) {
     if now(step, body).motion != 2u { return; }
@@ -727,7 +835,7 @@ fn shift(step: u32, body: u32) {
         let along = vec2f(contact.normal.y, -contact.normal.x);
         let arm = turned(states[body].pose.z, contact.arm);
         let whole = shoved(own, arm, contact.normal, contact.apart) + shoved(own, arm, along, contact.along);
-        push += whole * share_of(body, slot);
+        push += whole * share_of(body, slot) * eager(body, slot);
     }
     let theirs = links[incoming_place(body)];
     for (var place = 0u; place < theirs; place++) {
@@ -737,16 +845,15 @@ fn shift(step: u32, body: u32) {
         let along = vec2f(contact.normal.y, -contact.normal.x);
         let arm = turned(states[body].pose.z, contact.other_arm);
         let whole = shoved(own, arm, contact.normal, contact.apart) + shoved(own, arm, along, contact.along);
-        push -= whole * share_of(slot / OWN, slot);
+        push -= whole * share_of(slot / OWN, slot) * eager(slot / OWN, slot);
     }
-    push *= EAGER;
     if is_asleep(body) {
         // Лёгкое касание спящего не будит.
         if length(push.xy) + abs(push.z) * reach_of(step, body) < WAKE * H { return; }
         states[body].pose.w = 0.0;
     }
     states[body].pose += vec4f(push, 0.0);
-    states[body].speed = vec4f((states[body].pose.xyz - drafts[body].start.xyz) / H, 0.0);
+    states[body].speed = (states[body].pose.xyz - drafts[body].start.xyz) / H;
 }
 
 // Отскок: доля скорости сближения возвращается. `side` — с какой стороны касания стоит тело.
@@ -764,7 +871,8 @@ fn rebound(step: u32, owner: u32, contact: Contact, side: f32) -> vec3f {
     }
     let back = select(0.0, -bounce * contact.closing, contact.closing < -LIVELY);
     let own = give(step, owner);
-    let push = (back + contact.swell - dot(speed, contact.normal)) / resisted(own, its, arm, other_arm, contact.normal);
+    let split = select(its, its * crowd_on(contact.other), leans(owner, contact.other));
+    let push = (back + contact.swell - dot(speed, contact.normal)) / resisted(own, split, arm, other_arm, contact.normal);
     if side > 0.0 { return shoved(own, arm, contact.normal, push); }
     return -shoved(its, other_arm, contact.normal, push);
 }
@@ -797,7 +905,7 @@ fn bounce_back(step: u32, body: u32) {
 
 fn settle(step: u32, body: u32) {
     states[body].hit = drafts[body].before;
-    if now(step, body).motion == 2u && !is_asleep(body) { states[body].speed += vec4f(drafts[body].push.xyz, 0.0); }
+    if now(step, body).motion == 2u && !is_asleep(body) { states[body].speed += drafts[body].push.xyz; }
 }
 
 // Как быстро движется самая дальняя точка тела.
@@ -810,11 +918,17 @@ fn finish(step: u32, body: u32) {
     if now(step, body).motion == 2u {
         let fast = pace(step, body);
         if is_asleep(body) {
-            states[body].speed = vec4f(0.0);
-        } else {
+            states[body].speed = vec3f(0.0);
+        } else if !is_knot(body) {
             let gathers_way = fast > drafts[body].push.w;
             if fast < SETTLING && !gathers_way && drafts[body].start.w > 0.0 { states[body].speed *= SETTLED; }
-            states[body].pose.w = select(0.0, states[body].pose.w + 1.0, fast < CALM);
+            var calm = 0.0;
+            if fast < CALM {
+                calm = states[body].pose.w + 1.0;
+            } else if fast < FIDGET && drafts[body].start.w > 0.0 {
+                calm = states[body].pose.w + select(FIDGET_COUNTS, 0.0, gathers_way);
+            }
+            states[body].pose.w = calm;
         }
     }
     told[(order.told + step - order.first) * order.bodies + body] = states[body];
@@ -846,6 +960,18 @@ fn together(@builtin(local_invocation_id) id: vec3u) {
             }
             if is_on { move_on(step, share, body); }
             storageBarrier();
+            if has_ties() {
+                if body < order.pieces { lead(step, body); }
+                storageBarrier();
+                if is_on { tie_press(step, share, body); }
+                storageBarrier();
+                if is_on { tie_shift(step, body, 0u); }
+                storageBarrier();
+                if body < order.pieces { chain(step, share, body); }
+                storageBarrier();
+                if is_on { tie_shift(step, body, CHAINED); }
+                storageBarrier();
+            }
             if is_on { press_own(step, share, body); }
             storageBarrier();
             if is_on { weigh(body); }
@@ -888,3 +1014,13 @@ fn pass_bounce(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodie
 fn pass_settle(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { settle(order.pass_step, id.x); } }
 @compute @workgroup_size(64)
 fn pass_finish(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { finish(order.pass_step, id.x); } }
+@compute @workgroup_size(64)
+fn pass_lead(@builtin(global_invocation_id) id: vec3u) { if id.x < order.pieces { lead(order.pass_step, id.x); } }
+@compute @workgroup_size(64)
+fn pass_tie(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { tie_press(order.pass_step, order.pass_share, id.x); } }
+@compute @workgroup_size(64)
+fn pass_tied(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { tie_shift(order.pass_step, id.x, 0u); } }
+@compute @workgroup_size(64)
+fn pass_chain(@builtin(global_invocation_id) id: vec3u) { if id.x < order.pieces { chain(order.pass_step, order.pass_share, id.x); } }
+@compute @workgroup_size(64)
+fn pass_chained(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { tie_shift(order.pass_step, id.x, CHAINED); } }

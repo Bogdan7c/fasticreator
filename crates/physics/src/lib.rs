@@ -1,6 +1,6 @@
 //! Физика тел на видеокарте.
 //!
-//! Мир — это формы ([`Form`]), тела ([`Body`]) и запись каждого шага ([`Step`]): сила тяжести, ветер, где стоят те
+//! Мир — это формы ([`Form`]), тела ([`Body`]), связи ([`Tie`]) и запись каждого шага ([`Step`]): сила тяжести, ветер, где стоят те
 //! тела, которые ведёт анимация. Шагов шестьдесят в секунду, какая бы частота ни была у ролика. Состояние тела —
 //! только место и скорость, поэтому считать можно с любого шага, для которого оно известно.
 //!
@@ -8,16 +8,19 @@
 //! | --- | --- |
 //! | `form` | Контур: масса, точки края и сетка поля расстояний |
 //! | `world` | Записи, которыми обмениваются с видеокартой |
+//! | `tie` | Связи и куски из узелков: верёвка, ткань, мягкое, пружина, шарнир, мотор |
 //! | `solver` | Буферы, конвейеры и отправка шагов |
 mod form;
 mod solver;
+mod tie;
 mod world;
 
 pub use form::{Form, Outline};
-pub use solver::{Batch, Solver};
+pub use solver::{Batch, Setup, Solver};
+pub use tie::{Bond, End, Holds, MOST_OWN_TIES, Piece, PieceKind, Tie, TieKind};
 pub use world::{
-    Body, Edges, Force, Hit, Hold, Living, MOST_FORCES, Moment, Motion, Push, Release, State, Step,
-    Turns,
+    Body, Depth, Edges, Force, Hit, Hold, Knot, Living, MOST_FORCES, Moment, Motion, Pinned, Push,
+    Release, State, Step, Turns,
 };
 
 /// Шагов расчёта в секунду. То же число — `DT` в `solids.wgsl`.
