@@ -1,8 +1,10 @@
 //! Проверка проверок: в копию репозитория вносится поломка, и правила архитектуры обязаны её назвать.
-//! Копия без поломок обязана быть зелёной, иначе красное ничего не доказывает.
+//! Копия без поломок обязана быть зелёной, иначе красное ничего не доказывает. Запускатель тестов и
+//! чистоту дерева проверяют тесты самого `xtask`: они идут следом.
 
 use crate::{
     architecture::{self, Lockfile},
+    check::cargo,
     tree::git,
 };
 use anyhow::{Context, Result, bail};
@@ -22,20 +24,22 @@ enum Change {
     After(&'static str, &'static str, &'static str),
     /// Удалить первую строку списка, которая не комментарий.
     DropEntry(&'static str),
+    /// Ещё раз повторить обход, уже записанный первым в списке исключений.
+    RepeatListedBypass,
 }
 
 struct Case {
     title: &'static str,
     changes: &'static [Change],
-    /// Что обязано прозвучать; `None` — проверка обязана остаться зелёной.
-    expected: Option<&'static str>,
+    /// Что обязано прозвучать; пусто — проверка обязана остаться зелёной.
+    expected: &'static [&'static str],
 }
 
 const CASES: &[Case] = &[
     Case {
         title: "копия без поломок",
         changes: &[],
-        expected: None,
+        expected: &[],
     },
     Case {
         title: "обход в комментарии и в тестовом коде не считается",
@@ -43,7 +47,7 @@ const CASES: &[Case] = &[
             "src/model/ids.rs",
             "\n// self.controller.apply(command); use egui::Vec2;\n#[cfg(test)]\nfn probe() { use crate::app::EditorApp; }\n",
         )],
-        expected: None,
+        expected: &[],
     },
     Case {
         title: "новая запрещённая зависимость крейта",
@@ -52,7 +56,7 @@ const CASES: &[Case] = &[
             "[dependencies]",
             "egui.workspace = true",
         )],
-        expected: Some("новое нарушение: crate | property | egui"),
+        expected: &["новое нарушение: crate | property | egui"],
     },
     Case {
         title: "крейт без правил зависимостей",
@@ -68,7 +72,7 @@ const CASES: &[Case] = &[
                 "\n[dev-dependencies]\nunlisted = { path = \"../unlisted\" }\n",
             ),
         ],
-        expected: Some("у крейта `unlisted` нет правил"),
+        expected: &["у крейта `unlisted` нет правил"],
     },
     Case {
         title: "новый обход контроллера",
@@ -76,7 +80,60 @@ const CASES: &[Case] = &[
             "src/app/preview.rs",
             "\nfn probe(app: &mut EditorApp) { app.controller.apply(command); }\n",
         )],
-        expected: Some("новое нарушение: bypass | src/app/preview.rs | controller.apply"),
+        expected: &["новое нарушение: bypass | src/app/preview.rs | controller.apply"],
+    },
+    Case {
+        title: "обходы через другие методы записи",
+        changes: &[Change::Append(
+            "src/app/preview.rs",
+            "\nfn probe(app: &mut EditorApp) {\n    app.controller.apply_beside_gesture(command);\n    \
+             app.controller.enter_sequence(sequence);\n    app.controller.wear_look(None);\n    \
+             app.controller.begin_save();\n    app.workspace_mut().set_proxies(proxies);\n}\n",
+        )],
+        expected: &[
+            "bypass | src/app/preview.rs | controller.apply_beside_gesture",
+            "bypass | src/app/preview.rs | controller.enter_sequence",
+            "bypass | src/app/preview.rs | controller.wear_look",
+            "bypass | src/app/preview.rs | controller.begin_save",
+            "bypass | src/app/preview.rs | workspace.set_proxies",
+        ],
+    },
+    Case {
+        title: "новый метод записи у контроллера сразу под охраной",
+        changes: &[
+            Change::After(
+                "src/editor/controller.rs",
+                "impl EditorController {",
+                "    pub fn selftest_write<F: Fn(u8) -> u8>(&mut self, _: F) {}",
+            ),
+            Change::Append(
+                "src/app/preview.rs",
+                "\nfn probe(app: &mut EditorApp) { app.controller.selftest_write(same); }\n",
+            ),
+        ],
+        expected: &["bypass | src/app/preview.rs | controller.selftest_write"],
+    },
+    Case {
+        title: "рабочий код после тестового `const fn`",
+        changes: &[Change::Append(
+            "src/model/ids.rs",
+            "\nstruct Probe;\nimpl Probe {\n    #[cfg(test)]\n    const fn absent() {}\n    \
+             fn follow(app: &mut App) { app.controller.apply(command); }\n}\n",
+        )],
+        expected: &["bypass | src/model/ids.rs | controller.apply"],
+    },
+    Case {
+        title: "корень программы звёздочкой",
+        changes: &[Change::Append(
+            "src/model/ids.rs",
+            "\nuse super::super::*;\nfn probe(_: app::EditorApp) {}\n",
+        )],
+        expected: &["новое нарушение: direction | src/model/ids.rs | crate"],
+    },
+    Case {
+        title: "записанный обход стал повторяться",
+        changes: &[Change::RepeatListedBypass],
+        expected: &["стало 2 вместо 1"],
     },
     Case {
         title: "модель называет приложение",
@@ -84,12 +141,12 @@ const CASES: &[Case] = &[
             "src/model/ids.rs",
             "\nfn probe() -> Option<crate::app::EditorApp> { None }\n",
         )],
-        expected: Some("новое нарушение: direction | src/model/ids.rs | app"),
+        expected: &["новое нарушение: direction | src/model/ids.rs | app"],
     },
     Case {
         title: "окно в документе",
         changes: &[Change::Append("src/model/ids.rs", "\nuse egui::Vec2;\n")],
-        expected: Some("новое нарушение: extern | src/model/ids.rs | egui"),
+        expected: &["новое нарушение: extern | src/model/ids.rs | egui"],
     },
     Case {
         title: "лишний выключенный тест",
@@ -97,17 +154,17 @@ const CASES: &[Case] = &[
             "src/model/ids.rs",
             "\n#[cfg(test)]\nmod probe {\n    #[test]\n    #[ignore = \"проверка проверок\"]\n    fn switched_off() {}\n}\n",
         )],
-        expected: Some("новый выключенный тест: src/model/ids.rs::probe::switched_off"),
+        expected: &["новый выключенный тест: src/model/ids.rs::probe::switched_off"],
     },
     Case {
         title: "удалённая строка списка исключений",
         changes: &[Change::DropEntry(EXCEPTIONS)],
-        expected: Some("новое нарушение"),
+        expected: &["новое нарушение"],
     },
     Case {
         title: "удалённая строка списка выключенных тестов",
         changes: &[Change::DropEntry(IGNORED)],
-        expected: Some("новый выключенный тест"),
+        expected: &["новый выключенный тест"],
     },
     Case {
         title: "строка списка, которой нечему соответствовать",
@@ -115,7 +172,7 @@ const CASES: &[Case] = &[
             EXCEPTIONS,
             "\nbypass | src/app/nowhere.rs | controller.apply | 1 | CORE-04 | проверка проверок\n",
         )],
-        expected: Some("список устарел"),
+        expected: &["список устарел"],
     },
 ];
 
@@ -124,7 +181,8 @@ pub fn run(root: &Path) -> Result<()> {
     let outcome = copy_repository(root, &copy).and_then(|()| try_cases(&copy));
     // Копия нужна только на время прогона, удаляется и после провала.
     fs::remove_dir_all(&copy).with_context(|| format!("не удалилась {}", copy.display()))?;
-    outcome
+    let runner = cargo(root, ["test", "--locked"], &["-p", "xtask"]);
+    outcome.and(runner)
 }
 
 fn copy_repository(root: &Path, copy: &Path) -> Result<()> {
@@ -165,9 +223,11 @@ fn try_cases(copy: &Path) -> Result<()> {
         restore(originals)?;
         let report = report.with_context(|| format!("поломка «{}»", case.title))?;
         let said: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
-        let is_right = match case.expected {
-            Some(expected) => said.iter().any(|problem| problem.contains(expected)),
-            None => said.is_empty(),
+        let is_said = |expected: &&str| said.iter().any(|problem| problem.contains(expected));
+        let is_right = if case.expected.is_empty() {
+            said.is_empty()
+        } else {
+            case.expected.iter().all(is_said)
         };
         if is_right {
             println!("поймано как надо: {}", case.title);
@@ -188,10 +248,13 @@ type Originals = Vec<(PathBuf, Option<String>)>;
 fn apply(copy: &Path, changes: &[Change]) -> Result<Originals> {
     let mut originals = Vec::new();
     for change in changes {
-        let file = match change {
-            Change::Append(file, _) | Change::After(file, _, _) | Change::DropEntry(file) => *file,
+        let (file, call) = match change {
+            Change::Append(file, _) | Change::After(file, _, _) | Change::DropEntry(file) => {
+                ((*file).to_owned(), String::new())
+            }
+            Change::RepeatListedBypass => listed_bypass(copy)?,
         };
-        let path = copy.join(file);
+        let path = copy.join(&file);
         let before = path
             .is_file()
             .then(|| fs::read_to_string(&path))
@@ -213,6 +276,9 @@ fn apply(copy: &Path, changes: &[Change]) -> Result<Originals> {
                     .with_context(|| format!("список {file} пуст: удалять нечего"))?;
                 text.replacen(&format!("{entry}\n"), "", 1)
             }
+            Change::RepeatListedBypass => {
+                format!("{text}\nfn again(app: &mut EditorApp) {{ app.{call}(); }}\n")
+            }
         };
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder)?;
@@ -221,6 +287,22 @@ fn apply(copy: &Path, changes: &[Change]) -> Result<Originals> {
         originals.push((path, before));
     }
     Ok(originals)
+}
+
+/// Файл и вызов первого обхода из списка, записанного один раз.
+fn listed_bypass(copy: &Path) -> Result<(String, String)> {
+    let text = fs::read_to_string(copy.join(EXCEPTIONS))?;
+    text.lines()
+        .find_map(|line| {
+            let fields: Vec<&str> = line.split('|').map(str::trim).collect();
+            match fields.as_slice() {
+                ["bypass", file, call, "1", ..] if call.contains('.') => {
+                    Some(((*file).to_owned(), (*call).to_owned()))
+                }
+                _ => None,
+            }
+        })
+        .context("в списке исключений нет однократного обхода: повторять нечего")
 }
 
 fn restore(originals: Originals) -> Result<()> {

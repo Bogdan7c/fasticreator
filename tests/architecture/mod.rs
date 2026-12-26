@@ -65,7 +65,7 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     let mut problems = Vec::new();
     let mut findings = Vec::new();
     layers::check(&program, &mut findings, &mut problems);
-    bypass::check(&program, &mut findings);
+    bypass::check(&program, &mut findings, &mut problems);
     workspace.check(&mut findings, &mut problems);
     ratchet::compare(root, &findings, &mut problems)?;
     ignored::check(root, &workspace, &mut problems)?;

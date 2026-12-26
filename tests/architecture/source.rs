@@ -236,13 +236,21 @@ fn item_end(trees: &[Tree], at: usize) -> usize {
             first += 1;
         }
     }
-    let keyword = trees.get(first).and_then(Tree::ident).unwrap_or_default();
-    // Внутри `use a::{b}` и `const X: T = T { .. };` фигурная скобка элемент не кончает.
-    let ends_at_semicolon = matches!(keyword, "use" | "const" | "static" | "type");
+    let keyword = item_keyword(trees, first);
+    // Внутри `use a::{b}`, `const X: T = T { .. };` и `let x = T { .. };` фигурная скобка не конец.
+    let ends_at_semicolon = matches!(keyword, "use" | "const" | "static" | "type" | "let");
     // Запятые обобщений не режут функцию и тип; запятой кончаются только поля, варианты и ветки.
     let ends_at_comma = !matches!(
         keyword,
-        "fn" | "struct" | "enum" | "impl" | "trait" | "mod" | "union" | "async" | "unsafe"
+        "fn" | "struct"
+            | "enum"
+            | "impl"
+            | "trait"
+            | "mod"
+            | "union"
+            | "async"
+            | "unsafe"
+            | "extern"
     ) && !ends_at_semicolon;
     for (position, tree) in trees.iter().enumerate().skip(at) {
         if tree.is_punct(";") || (ends_at_comma && tree.is_punct(",")) {
@@ -256,4 +264,28 @@ fn item_end(trees: &[Tree], at: usize) -> usize {
         }
     }
     trees.len()
+}
+
+/// Слово, по которому видно, что это за элемент. Приставки `const fn`, `unsafe impl`, `extern "C" fn`
+/// пропускаются: иначе `const fn` сошла бы за константу и вырезание ушло бы в рабочий код за ней.
+fn item_keyword(trees: &[Tree], mut at: usize) -> &str {
+    loop {
+        let word = trees.get(at).and_then(Tree::ident).unwrap_or_default();
+        let next = trees.get(at + 1);
+        match word {
+            "const" | "async" | "unsafe"
+                if next.and_then(Tree::ident).is_some_and(|next| {
+                    matches!(
+                        next,
+                        "fn" | "const" | "async" | "unsafe" | "extern" | "impl" | "trait"
+                    )
+                }) =>
+            {
+                at += 1;
+            }
+            "extern" if matches!(next, Some(Tree::Text { .. })) => at += 2,
+            "extern" if next.is_some_and(|next| next.is_ident("fn")) => at += 1,
+            _ => return word,
+        }
+    }
 }

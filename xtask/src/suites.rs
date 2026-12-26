@@ -4,6 +4,7 @@
 use crate::{
     architecture::{Lockfile, crates::Workspace},
     check::cargo_program,
+    unverified::{Kind, LIST, Unverified},
 };
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -17,14 +18,11 @@ use std::{
     thread,
 };
 
-/// Тесты, которым нужен видеоблок: на программной видеокарте они падают и в CI не проверяются.
-const UNVERIFIED: &str = "tests/architecture/no-video-block.txt";
-
 #[derive(Clone, Copy)]
 pub enum VideoBlock {
     /// Настоящая машина: любое падение — ошибка.
     Present,
-    /// CI: падения из списка названы и прощены, прошедший тест из списка — ошибка.
+    /// CI: падения из списка `ci-unverified.txt` названы и прощены, прошедший тест из списка — ошибка.
     Absent,
 }
 
@@ -51,25 +49,35 @@ struct Job<'a> {
 }
 
 #[derive(Default)]
-struct Outcome {
+struct Outcome<'a> {
     complaints: Vec<String>,
     /// Упавшие и прощённые, `пакет::тест`.
-    unverified: BTreeSet<String>,
+    forgiven: BTreeSet<String>,
+    /// Что перезапустить в одиночку: программа и имя теста в ней.
+    retries: Vec<(&'a Program, String)>,
+    /// Какая-то программа не дошла до итога: судить по ней, что прошло, нельзя.
+    is_cut_short: bool,
 }
 
 pub fn run(root: &Path, parallel: &Parallel) -> Result<()> {
-    let tolerated = match parallel.video_block {
-        VideoBlock::Present => BTreeSet::new(),
-        VideoBlock::Absent => read_unverified(root)?,
+    let unverified = match parallel.video_block {
+        VideoBlock::Present => Unverified::default(),
+        VideoBlock::Absent => Unverified::parse(
+            &fs::read_to_string(root.join(LIST)).with_context(|| format!("не читается {LIST}"))?,
+        )?,
     };
     let programs = build(root)?;
+    execute_all(&programs, parallel, &unverified)
+}
+
+fn execute_all(programs: &[Program], parallel: &Parallel, unverified: &Unverified) -> Result<()> {
     let mut jobs = VecDeque::new();
     let mut known = BTreeSet::new();
-    for program in &programs {
+    for program in programs {
         let name = format!("{} ({})", program.package, program.target);
         let split = program.is_application && parallel.app_parts.get() > 1;
         // Имена нужны, чтобы поделить программу и чтобы отличить прошедший тест из списка от пропавшего.
-        let tests = if split || !tolerated.is_empty() {
+        let tests = if split || !unverified.is_empty() {
             list(program)?
         } else {
             Vec::new()
@@ -111,26 +119,30 @@ pub fn run(root: &Path, parallel: &Parallel) -> Result<()> {
                     let Some(job) = next else {
                         break;
                     };
-                    execute(&job, &tolerated, &outcome);
+                    execute(&job, unverified, &outcome);
                 }
             });
         }
     });
     let mut outcome = outcome.into_inner().unwrap_or_else(PoisonError::into_inner);
-    for stale in tolerated.difference(&outcome.unverified) {
-        outcome.complaints.push(if known.contains(stale) {
-            format!("{UNVERIFIED}: тест {stale} прошёл — удалите строку")
-        } else {
-            format!("{UNVERIFIED}: теста {stale} нет — удалите строку")
-        });
+    for (program, test) in std::mem::take(&mut outcome.retries) {
+        retry_alone(program, &test, &mut outcome.complaints);
     }
-    if !outcome.unverified.is_empty() {
+    if !outcome.is_cut_short {
+        outcome
+            .complaints
+            .extend(unverified.stale(&outcome.forgiven, &known));
+    }
+    let unproven = unverified.unproven().filter(|test| known.contains(*test));
+    outcome.forgiven.extend(unproven.map(str::to_owned));
+    if !outcome.forgiven.is_empty() {
         println!(
-            "\nНЕ ПРОВЕРЕНО без видеоблока ({}), список в {UNVERIFIED}:",
-            outcome.unverified.len()
+            "\nНЕ ПРОВЕРЕНО на этой машине ({}), список в {LIST}:",
+            outcome.forgiven.len()
         );
-        for test in &outcome.unverified {
-            println!("  {test}");
+        for test in &outcome.forgiven {
+            let kind = unverified.kind(test).map_or("", Kind::name);
+            println!("  [{kind}] {test}");
         }
     }
     if !outcome.complaints.is_empty() {
@@ -244,7 +256,7 @@ fn full_name(program: &Program, test: &str) -> String {
     format!("{}::{test}", program.package)
 }
 
-fn execute(job: &Job<'_>, tolerated: &BTreeSet<String>, outcome: &Mutex<Outcome>) {
+fn execute<'a>(job: &Job<'a>, unverified: &Unverified, outcome: &Mutex<Outcome<'a>>) {
     let mut command = command(job.program);
     if !job.tests.is_empty() {
         command.arg("--exact").args(&job.tests);
@@ -254,6 +266,7 @@ fn execute(job: &Job<'_>, tolerated: &BTreeSet<String>, outcome: &Mutex<Outcome>
     let output = match result {
         Ok(output) => output,
         Err(error) => {
+            outcome.is_cut_short = true;
             outcome
                 .complaints
                 .push(format!("{}: не запустился: {error}", job.name));
@@ -261,62 +274,80 @@ fn execute(job: &Job<'_>, tolerated: &BTreeSet<String>, outcome: &Mutex<Outcome>
         }
     };
     let printed = String::from_utf8_lossy(&output.stdout);
-    let summary = printed
-        .lines()
-        .rfind(|line| line.starts_with("test result:"))
-        .unwrap_or("итога нет: программа оборвалась");
+    let summary = summary(&printed);
     println!("{}: {summary}", job.name);
     if output.status.success() {
         return;
     }
-    let failed: Vec<String> = failed_tests(&printed)
-        .map(|test| full_name(job.program, test))
-        .collect();
-    // Прощаются только названные тесты и только когда программа дошла до итога.
-    let all_known = !failed.is_empty()
-        && summary.contains(&format!(" {} failed", failed.len()))
-        && failed.iter().all(|test| tolerated.contains(test));
-    if all_known {
-        outcome.unverified.extend(failed);
-        return;
+    let failed = failed_tests(&printed);
+    // Разбирать по списку можно только программу, дошедшую до итога: иначе падение не в тесте.
+    let is_complete = !failed.is_empty() && summary.contains(&format!(" {} failed", failed.len()));
+    let mut is_explained = is_complete;
+    if is_complete {
+        for test in failed {
+            let name = full_name(job.program, test);
+            match unverified.kind(&name) {
+                Some(kind) if kind.is_forgiven() => {
+                    outcome.forgiven.insert(name);
+                }
+                Some(_) => outcome.retries.push((job.program, test.to_owned())),
+                None => is_explained = false,
+            }
+        }
+    } else {
+        outcome.is_cut_short = true;
     }
-    println!("{printed}{}", String::from_utf8_lossy(&output.stderr));
-    outcome
-        .complaints
-        .push(format!("{}: {}", job.name, output.status));
-    outcome
-        .unverified
-        .extend(failed.into_iter().filter(|test| tolerated.contains(test)));
+    if !is_explained {
+        println!("{printed}{}", String::from_utf8_lossy(&output.stderr));
+        outcome
+            .complaints
+            .push(format!("{}: {}", job.name, output.status));
+    }
 }
 
-/// Имена из строк `test <имя> ... FAILED`.
-fn failed_tests(printed: &str) -> impl Iterator<Item = &str> {
-    printed.lines().filter_map(|line| {
-        let name = line.strip_prefix("test ")?.strip_suffix(" ... FAILED")?;
-        Some(name.strip_suffix(" - should panic").unwrap_or(name))
-    })
+/// Тест «под нагрузкой» идёт один, когда остальные уже кончились, и обязан пройти.
+fn retry_alone(program: &Program, test: &str, complaints: &mut Vec<String>) {
+    let name = full_name(program, test);
+    println!("\n==> ещё раз в одиночку: {name}");
+    let output = command(program)
+        .args(["--exact", test, "--test-threads", "1"])
+        .output();
+    match output {
+        Ok(output) => {
+            let printed = String::from_utf8_lossy(&output.stdout);
+            println!("{name}: {}", summary(&printed));
+            // Ноль пройденных тоже успех для libtest: имя обязано найтись и пройти.
+            if !(output.status.success() && summary(&printed).contains(" 1 passed")) {
+                println!("{printed}{}", String::from_utf8_lossy(&output.stderr));
+                complaints.push(format!("{name}: не прошёл и в одиночку"));
+            }
+        }
+        Err(error) => complaints.push(format!("{name}: не запустился: {error}")),
+    }
 }
 
-fn read_unverified(root: &Path) -> Result<BTreeSet<String>> {
-    let text = fs::read_to_string(root.join(UNVERIFIED))
-        .with_context(|| format!("не читается {UNVERIFIED}"))?;
-    let mut tests = BTreeSet::new();
-    for line in text.lines().map(str::trim) {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((test, reason)) = line.split_once(" | ") else {
-            bail!("{UNVERIFIED}: строка без причины: {line}");
-        };
-        if reason.trim().is_empty() {
-            bail!("{UNVERIFIED}: пустая причина: {line}");
-        }
-        tests.insert(test.to_owned());
-    }
-    Ok(tests)
+fn summary(printed: &str) -> &str {
+    printed
+        .lines()
+        .rfind(|line| line.starts_with("test result:"))
+        .unwrap_or("итога нет: программа оборвалась")
+}
+
+/// Имена из последнего раздела `failures:`: в отличие от строк `... FAILED` его не разрывает
+/// посторонний вывод библиотек видеокарты.
+fn failed_tests(printed: &str) -> Vec<&str> {
+    let lines: Vec<&str> = printed.lines().collect();
+    let Some(start) = lines.iter().rposition(|line| *line == "failures:") else {
+        return Vec::new();
+    };
+    lines[start + 1..]
+        .iter()
+        .map_while(|line| line.strip_prefix("    "))
+        .collect()
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -339,5 +370,158 @@ mod tests {
     fn more_parts_than_modules_leave_no_empty_run() {
         let parts = divide(vec!["app::a".to_owned()], NonZeroUsize::new(4).unwrap());
         assert_eq!(parts, [["app::a"]]);
+    }
+}
+
+/// Запускатель целиком: тестовые программы здесь поддельные, но настоящие процессы с тем же выводом,
+/// что у libtest. Подделка — скрипт оболочки, поэтому только Unix.
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod running_tests {
+    use super::*;
+
+    /// Что печатает и чем кончает поддельная программа с тестами `a` и `b`.
+    struct Run {
+        failed: &'static [&'static str],
+        /// Оборваться без итога, как при падении драйвера.
+        is_cut: bool,
+    }
+
+    const PASSES: Run = Run {
+        failed: &[],
+        is_cut: false,
+    };
+
+    const fn fails(failed: &'static [&'static str]) -> Run {
+        Run {
+            failed,
+            is_cut: false,
+        }
+    }
+
+    impl Run {
+        /// Команды оболочки: то же самое, что вывел бы libtest.
+        fn script(&self, total: usize) -> String {
+            if self.is_cut {
+                return "echo 'running 2 tests'; exit 139".to_owned();
+            }
+            let passed = total - self.failed.len();
+            let mut printed = String::new();
+            if !self.failed.is_empty() {
+                printed.push_str("failures:\n\nfailures:\n");
+                for test in self.failed {
+                    printed.push_str(&format!("    {test}\n"));
+                }
+            }
+            let word = if self.failed.is_empty() {
+                "ok"
+            } else {
+                "FAILED"
+            };
+            printed.push_str(&format!(
+                "\ntest result: {word}. {passed} passed; {} failed;\n",
+                self.failed.len()
+            ));
+            let code = if self.failed.is_empty() { 0 } else { 101 };
+            format!(
+                "printf '%b' '{}'; exit {code}",
+                printed.replace('\n', "\\n")
+            )
+        }
+    }
+
+    fn verdict(name: &str, list: &str, together: Run, alone: Run) -> Result<(), String> {
+        let folder =
+            std::env::temp_dir().join(format!("fasticut-suites-{name}-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let text = format!(
+            "#!/bin/sh\nif [ \"$1\" = --list ]; then printf 'a: test\\nb: test\\n'; exit 0; fi\n\
+             case \"$*\" in *--test-threads*) {} ;; esac\n{}\n",
+            alone.script(1),
+            together.script(2)
+        );
+        let source = folder.join("source.sh");
+        let executable = folder.join("program");
+        fs::write(&source, text).unwrap();
+        // Исполняемый файл пишет посторонний процесс: открытый у нас на запись файл мог бы унаследовать
+        // соседний тест, и запуск отказал бы с «файл занят».
+        let installed = Command::new("install")
+            .args(["-m", "755"])
+            .args([&source, &executable])
+            .status()
+            .unwrap();
+        assert!(installed.success());
+        let programs = [Program {
+            package: "pack".to_owned(),
+            target: "fake".to_owned(),
+            executable,
+            folder: folder.clone(),
+            is_application: false,
+        }];
+        let parallel = Parallel {
+            jobs: NonZeroUsize::new(2).unwrap(),
+            app_parts: NonZeroUsize::new(2).unwrap(),
+            video_block: VideoBlock::Absent,
+        };
+        let unverified = Unverified::parse(list).unwrap();
+        let result = execute_all(&programs, &parallel, &unverified);
+        fs::remove_dir_all(folder).unwrap();
+        result.map_err(|error| error.to_string())
+    }
+
+    fn assert_refused(result: Result<(), String>, expected: &str) {
+        let error = result.expect_err(expected);
+        assert!(error.contains(expected), "{error}");
+    }
+
+    const CARD: &str = "pack::a | видеоблок | декодер";
+    const SLOW: &str = "pack::a | нагрузка | долго";
+
+    #[test]
+    fn only_listed_tests_may_fail() {
+        assert_eq!(verdict("clean", "", PASSES, PASSES), Ok(()));
+        assert_eq!(verdict("listed", CARD, fails(&["a"]), PASSES), Ok(()));
+        assert_refused(verdict("new", "", fails(&["a"]), PASSES), "pack (fake)");
+        assert_refused(
+            verdict("second", CARD, fails(&["a", "b"]), PASSES),
+            "pack (fake)",
+        );
+    }
+
+    #[test]
+    fn the_list_cannot_fall_behind_the_truth() {
+        assert_refused(verdict("passed", CARD, PASSES, PASSES), "pack::a прошёл");
+        let gone = "pack::gone | видеоблок | декодер";
+        assert_refused(verdict("gone", gone, PASSES, PASSES), "pack::gone нет");
+        let gone = "pack::gone | нагрузка | долго";
+        assert_refused(verdict("gone-slow", gone, PASSES, PASSES), "pack::gone нет");
+    }
+
+    #[test]
+    fn a_test_decided_by_chance_may_end_either_way() {
+        let chance = "pack::a | случайность | кадр то успевает, то нет";
+        assert_eq!(verdict("lucky", chance, PASSES, PASSES), Ok(()));
+        assert_eq!(verdict("unlucky", chance, fails(&["a"]), PASSES), Ok(()));
+        let sound = "pack::a | звук | нет звуковой карты";
+        assert_refused(verdict("heard", sound, PASSES, PASSES), "pack::a прошёл");
+    }
+
+    #[test]
+    fn a_test_slow_under_load_must_pass_alone() {
+        assert_eq!(verdict("calm", SLOW, PASSES, PASSES), Ok(()));
+        assert_eq!(verdict("retried", SLOW, fails(&["a"]), PASSES), Ok(()));
+        assert_refused(
+            verdict("broken", SLOW, fails(&["a"]), fails(&["a"])),
+            "не прошёл и в одиночку",
+        );
+    }
+
+    #[test]
+    fn a_program_that_stops_halfway_is_never_forgiven() {
+        let cut = Run {
+            failed: &[],
+            is_cut: true,
+        };
+        assert_refused(verdict("cut", CARD, cut, PASSES), "pack (fake)");
     }
 }

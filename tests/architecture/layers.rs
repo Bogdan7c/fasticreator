@@ -94,16 +94,21 @@ const EXTERN_BANS: &[(&[&str], &[&[&str]])] = &[
     ),
 ];
 
+/// Цель находки, когда модуль называет не соседа, а саму программу: её корень стоит выше всех.
+const ROOT: &str = "crate";
+
 pub fn check(program: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut Vec<Problem>) {
     let watched: Vec<&str> = [WINDOW, CARD_AND_MEDIA].concat();
     let rank = |name: &str| ORDER.iter().position(|module| *module == name);
-    let mut present = BTreeSet::new();
+    let present: BTreeSet<&str> = program
+        .iter()
+        .filter_map(|file| file.module.first().map(String::as_str))
+        .collect();
     for file in program {
         // Корень программы собирает всё остальное и под правила не попадает.
         let Some(module) = file.module.first() else {
             continue;
         };
-        present.insert(module.as_str());
         let Some(own) = rank(module) else {
             continue;
         };
@@ -113,18 +118,27 @@ pub fn check(program: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut
             .flat_map(|(_, groups)| groups.concat())
             .collect();
         let references = paths::references(file, &watched);
+        let mut upward = |target: &str, line: u32| {
+            findings.push(Finding {
+                rule: "direction",
+                file: file.path.clone(),
+                target: target.to_owned(),
+                line,
+            });
+        };
         for reference in references.modules {
             let Some(target) = reference.path.first() else {
                 continue;
             };
-            if rank(target).is_some_and(|theirs| theirs > own) {
-                findings.push(Finding {
-                    rule: "direction",
-                    file: file.path.clone(),
-                    target: target.clone(),
-                    line: reference.line,
-                });
+            match rank(target) {
+                Some(theirs) if theirs > own => upward(target, reference.line),
+                // Имя не модуля — элемент `main.rs`, в том числе переэкспортированный из верхнего.
+                None if !present.contains(target.as_str()) => upward(ROOT, reference.line),
+                _ => {}
             }
+        }
+        for line in references.root_imports {
+            upward(ROOT, line);
         }
         for reference in references.crates {
             if banned.contains(&reference.name.as_str()) {

@@ -4,6 +4,7 @@ mod check;
 mod selftest;
 mod suites;
 mod tree;
+mod unverified;
 
 #[path = "../../tests/architecture/mod.rs"]
 mod architecture;
@@ -24,7 +25,7 @@ cargo xtask selftest                              намеренные поло�
   --app-parts N   на сколько процессов делить тесты приложения (по умолчанию 4)
 
 Тесты с #[ignore] не запускаются никогда: часть из них вешает видеоблок.
-Без сети: CARGO_NET_OFFLINE=true.
+Без сети всё работает, когда крейты скачаны; cargo запретить в сеть: CARGO_NET_OFFLINE=true.
 ";
 
 /// Два процесса и четыре части приложения: видеопамяти ноутбука хватает, а ядра не простаивают.

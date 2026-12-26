@@ -188,19 +188,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn read(root: &Path, lockfile: Lockfile) -> Result<Self> {
-        // Полный граф всех систем. Без сети он недоступен, если крейты чужих платформ не скачаны
-        // (`cargo fetch`): тогда берётся граф этой системы, и об этом сказано в отчёте. CI идёт с сетью.
-        let offline = lockfile == Lockfile::MayChange
-            || std::env::var("CARGO_NET_OFFLINE").is_ok_and(|value| value == "true");
-        let (metadata, graph) = match metadata(root, lockfile, &[]) {
-            Ok(metadata) => (metadata, Graph::EveryPlatform),
-            Err(error) if offline && error.to_string().contains("--offline") => {
-                let host = host_triple()?;
-                let metadata = metadata(root, lockfile, &["--filter-platform", &host])?;
-                (metadata, Graph::HostOnly)
-            }
-            Err(error) => return Err(error),
-        };
+        let (metadata, graph) = dependency_graph(root, lockfile)?;
         Self::parse(root, &metadata, graph).context("неожиданный ответ cargo metadata")
     }
 
@@ -334,19 +322,54 @@ impl Internal {
     }
 }
 
-fn metadata(root: &Path, lockfile: Lockfile, extra: &[&str]) -> Result<Value> {
+/// Откуда `cargo metadata` берёт крейты.
+#[derive(Clone, Copy)]
+enum Source {
+    /// Только уже скачанное.
+    Cached,
+    /// Можно скачать недостающее.
+    Network,
+}
+
+/// Граф всех систем, а когда он недоступен без сети (крейты чужих платформ не скачаны) — граф этой.
+///
+/// Сначала без сети: проверка внутри `cargo --offline test` не должна ходить за крейтами сама.
+fn dependency_graph(root: &Path, lockfile: Lockfile) -> Result<(Value, Graph)> {
+    let cached = metadata(root, lockfile, Source::Cached, &[]);
+    let whole = match (cached, lockfile) {
+        (Err(_), Lockfile::MustMatch) => metadata(root, lockfile, Source::Network, &[]),
+        // Копию с поломкой проверяют только без сети: её замок переписывается на ходу.
+        (cached, _) => cached,
+    };
+    match whole {
+        Ok(metadata) => Ok((metadata, Graph::EveryPlatform)),
+        Err(error) => {
+            let host = host_triple()?;
+            let filter = ["--filter-platform", &host];
+            match metadata(root, lockfile, Source::Cached, &filter) {
+                Ok(metadata) => Ok((metadata, Graph::HostOnly)),
+                // Не в сети дело (манифест, замок): называем исходную причину.
+                Err(_) => Err(error),
+            }
+        }
+    }
+}
+
+fn metadata(root: &Path, lockfile: Lockfile, source: Source, extra: &[&str]) -> Result<Value> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let output = Command::new(cargo)
+    let mut command = Command::new(cargo);
+    command
         .current_dir(root)
         // Все признаки: необязательная зависимость тоже не должна протащить запрещённое.
         .args(["metadata", "--format-version", "1", "--all-features"])
-        .args(extra)
-        .arg(match lockfile {
-            Lockfile::MustMatch => "--locked",
-            Lockfile::MayChange => "--offline",
-        })
-        .output()
-        .context("не запустился cargo metadata")?;
+        .args(extra);
+    if lockfile == Lockfile::MustMatch {
+        command.arg("--locked");
+    }
+    if matches!(source, Source::Cached) {
+        command.arg("--offline");
+    }
+    let output = command.output().context("не запустился cargo metadata")?;
     if !output.status.success() {
         bail!(
             "cargo metadata: {}",

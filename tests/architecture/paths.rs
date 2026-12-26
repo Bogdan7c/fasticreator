@@ -20,6 +20,9 @@ pub struct CrateRef {
 pub struct References {
     pub modules: Vec<ModuleRef>,
     pub crates: Vec<CrateRef>,
+    /// Строки, где корень программы взят целиком: `use crate::*`, `use super::super as root`.
+    /// Дальше модули зовутся без `crate::`, и по именам их уже не выследить.
+    pub root_imports: Vec<u32>,
 }
 
 /// Ссылки файла. Крейты ищутся только из списка `watched`: остальные имена неотличимы от локальных.
@@ -159,6 +162,13 @@ impl Walker<'_> {
                 at += taken + 1;
                 continue;
             }
+            if tree.is_ident("extern")
+                && trees.get(at + 1).is_some_and(|next| next.is_ident("crate"))
+                && let Some(Tree::Ident { name, line }) = trees.get(at + 2)
+                && name == "self"
+            {
+                self.found.root_imports.push(*line);
+            }
             // Встроенный модуль сдвигает отсчёт `super::`.
             if tree.is_ident("mod")
                 && let Some(name) = trees.get(at + 1).and_then(Tree::ident)
@@ -199,12 +209,17 @@ impl Walker<'_> {
             return;
         };
         if matches!(root.as_str(), "crate" | "super" | "self") {
-            // `pub(crate)` и `self.поле` — не путь.
-            if path.segments.len() > 1 {
-                self.found.modules.push(ModuleRef {
-                    path: resolve(&path.segments, module),
+            // `pub(crate)` и `self.поле` — не путь, а `use crate as root` — путь из одного слова.
+            if path.segments.len() == 1 && path.alias.is_none() {
+                return;
+            }
+            let resolved = resolve(&path.segments, module);
+            match resolved.first().map(String::as_str) {
+                None | Some("*" | "self") => self.found.root_imports.push(path.line),
+                Some(_) => self.found.modules.push(ModuleRef {
+                    path: resolved,
                     line: path.line,
-                });
+                }),
             }
         } else if self.watched.contains(&root.as_str()) && !self.local.contains(root) {
             self.found.crates.push(CrateRef {

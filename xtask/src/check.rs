@@ -154,7 +154,11 @@ fn keeping_tree_clean(root: &Path, tests: impl FnOnce() -> Result<()>) -> Result
     let before = Snapshot::take(root)?;
     let outcome = tests();
     println!("\n==> дерево после тестов");
-    let clean = Snapshot::take(root)?.same_as(&before);
+    let after = Snapshot::take(root)?;
+    for picture in after.new_rejected(&before) {
+        println!("не совпало с эталоном, посмотрите: {picture}");
+    }
+    let clean = after.same_as(&before);
     if let Err(error) = &clean {
         eprintln!("{error:#}");
     }
@@ -165,7 +169,7 @@ pub fn cargo_program() -> std::ffi::OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
-fn cargo<const N: usize>(root: &Path, head: [&str; N], tail: &[&str]) -> Result<()> {
+pub fn cargo<const N: usize>(root: &Path, head: [&str; N], tail: &[&str]) -> Result<()> {
     let arguments: Vec<&OsStr> = head.iter().chain(tail).map(OsStr::new).collect();
     let shown: Vec<_> = arguments
         .iter()
