@@ -7,6 +7,7 @@
 use super::shader_codecs;
 use crate::error::{EngineError, Result};
 use ffmpeg_next::{Error, ffi::*};
+use gpu::GpuFault;
 use std::{ptr, sync::OnceLock};
 
 /// Сколько кадров очередь показа может удерживать сверх нужд декодера и читателя.
@@ -45,7 +46,7 @@ impl GpuDevice {
                 Ok(GpuDevice(device))
             })
             .as_ref()
-            .map_err(|reason| EngineError::Gpu(reason.clone()))
+            .map_err(|reason| EngineError::Gpu(reason.as_str().into()))
     }
 
     /// Новая ссылка на устройство; ею владеет получатель.
@@ -53,10 +54,25 @@ impl GpuDevice {
         // SAFETY: исходная ссылка жива до конца процесса.
         let reference = unsafe { av_buffer_ref(self.0) };
         if reference.is_null() {
-            return Err(EngineError::Gpu("не хватило памяти".into()));
+            return Err(no_memory());
         }
         Ok(reference)
     }
+}
+
+/// FFmpeg не нашёл места даже для своих описаний кадров.
+fn no_memory() -> EngineError {
+    EngineError::gpu(GpuFault::OutOfMemory, "не хватило памяти")
+}
+
+/// Отказ видеоблока словами FFmpeg.
+fn refusal(status: i32) -> EngineError {
+    let error = Error::from(status);
+    let fault = match error {
+        Error::Other { errno: ENOMEM } => GpuFault::OutOfMemory,
+        _ => GpuFault::Other,
+    };
+    EngineError::gpu(fault, error.to_string())
 }
 
 /// Берёт кадры в видеопамяти. Если профиль видеокарте не по силам, FFmpeg выберет программный.
@@ -200,7 +216,7 @@ impl EncoderSurfaces {
         unsafe {
             let reference = av_hwframe_ctx_alloc(device.0);
             if reference.is_null() {
-                return Err(EngineError::Gpu("не хватило памяти".into()));
+                return Err(no_memory());
             }
             let surfaces = Self(reference);
             let context = (*reference).data.cast::<AVHWFramesContext>();
@@ -214,7 +230,7 @@ impl EncoderSurfaces {
             }
             let status = av_hwframe_ctx_init(reference);
             if status < 0 {
-                return Err(EngineError::Gpu(Error::from(status).to_string()));
+                return Err(refusal(status));
             }
             Ok(surfaces)
         }
@@ -225,7 +241,7 @@ impl EncoderSurfaces {
         // SAFETY: исходная ссылка жива вместе со значением.
         let reference = unsafe { av_buffer_ref(self.0) };
         if reference.is_null() {
-            return Err(EngineError::Gpu("не хватило памяти".into()));
+            return Err(no_memory());
         }
         Ok(reference)
     }
@@ -238,7 +254,7 @@ impl EncoderSurfaces {
             av_hwframe_get_buffer(self.0, surface.as_mut_ptr(), 0 /* flags */)
         };
         if status < 0 {
-            return Err(EngineError::Gpu(Error::from(status).to_string()));
+            return Err(refusal(status));
         }
         Ok(surface)
     }

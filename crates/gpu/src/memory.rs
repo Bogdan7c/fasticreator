@@ -32,12 +32,14 @@ pub enum Purpose {
     Tensor,
     /// Состояние частиц и других расчётов: оно переживает кадр.
     Simulation,
+    /// Блоки звука и состояние его обработки.
+    Sound,
     /// Поверхности декодеров. Их выделяет не Vulkan, поэтому размер сообщает владелец.
     Decoder,
 }
 
 impl Purpose {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Canvas,
         Self::Picture,
         Self::Source,
@@ -47,6 +49,7 @@ impl Purpose {
         Self::Model,
         Self::Tensor,
         Self::Simulation,
+        Self::Sound,
         Self::Decoder,
     ];
 
@@ -61,6 +64,7 @@ impl Purpose {
             Self::Model => "Neural models",
             Self::Tensor => "Neural workspace",
             Self::Simulation => "Simulations",
+            Self::Sound => "Sound",
             Self::Decoder => "Decoders",
         }
     }

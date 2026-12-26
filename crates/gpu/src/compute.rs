@@ -12,6 +12,7 @@ use crate::{
     spirv::drop_workgroup_layout,
     tape::{OpenSpan, Slice, Tape},
     texture::Texture,
+    transfers::{TransferDirection, TransferReason},
 };
 use ash::vk;
 use naga::{
@@ -312,7 +313,7 @@ pub struct Dispatch<'a> {
     pub groups: [u32; 3],
 }
 
-/// Запись из одних вычислений: идёт фоновой полосой и не задерживает кадр. Порядок между
+/// Запись из одних вычислений: идёт фоновой полосой или полосой звука и не задерживает кадр. Порядок между
 /// вычислениями расставляется сам, по тому, какие буферы каждое читает и пишет.
 #[must_use = "без submit видеокарта ничего не посчитает"]
 pub struct Computation(Tape);
@@ -351,9 +352,11 @@ impl Computation {
         self.0.dispatch(work)
     }
 
-    /// Кладёт данные процессора в буфер видеокарты.
+    /// Кладёт данные процессора в буфер видеокарты через новый промежуточный. Данные, которые идут потоком,
+    /// процессор пишет сразу на место: [`crate::HostInput`].
     pub fn write(&mut self, to: Slice<'_>, bytes: &[u8]) -> Result<()> {
-        let source = Buffer::filled(self.0.gpu().device(), &[bytes])?;
+        let reason = TransferReason::Resource(to.buffer.purpose());
+        let source = Buffer::filled(self.0.gpu().device(), reason, &[bytes])?;
         let from = Slice {
             buffer: &source,
             offset: 0,
@@ -370,7 +373,8 @@ impl Computation {
         self.0.clear(buffer);
     }
 
-    /// Заказывает копию для процессора: звук и числа. Кадры так не читаем.
+    /// Заказывает копию для процессора: редкие числа. Кадры так не читаем, а то, что нужно постоянно, шейдер пишет
+    /// сам: [`crate::HostOutput`].
     pub fn download(&mut self, from: Slice<'_>, bytes: u64) -> Result<Download> {
         Download::order(&mut self.0, from, bytes)
     }
@@ -395,6 +399,11 @@ impl Download {
         };
         tape.copy(from, to, bytes)?;
         tape.show_to_processor();
+        tape.note_copy(
+            TransferDirection::FromCard,
+            TransferReason::Resource(from.buffer.purpose()),
+            bytes,
+        );
         Ok(Self {
             buffer: target,
             bytes: bytes as usize,
@@ -431,7 +440,7 @@ impl Gpu {
     }
 
     /// Буфер в видеопамяти. Содержимого в нём нет: сначала его надо записать или очистить.
-    /// Им пользуются обе полосы.
+    /// Им пользуются все полосы.
     pub fn create_storage(&self, purpose: Purpose, bytes: u64) -> Result<Buffer> {
         Buffer::storage(self.device(), purpose, bytes)
     }
@@ -439,5 +448,10 @@ impl Gpu {
     /// Начинает запись вычислений для фоновой полосы.
     pub fn computation(&self) -> Result<Computation> {
         self.tape(Lane::Background).map(Computation)
+    }
+
+    /// Начинает запись вычислений для полосы звука. Какая очередь ей досталась — в [`Gpu::lane_seat`].
+    pub fn sound_computation(&self) -> Result<Computation> {
+        self.tape(Lane::Sound).map(Computation)
     }
 }

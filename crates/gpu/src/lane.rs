@@ -1,5 +1,5 @@
-//! Две полосы видеокарты. Кадр и окно едут по своей, долгие вычисления — по соседней,
-//! поэтому нейросеть, занятая минутным клипом, не задерживает плеер.
+//! Полосы видеокарты. Кадр и окно едут по своей, долгие вычисления — по соседней, поэтому нейросеть,
+//! занятая минутным клипом, не задерживает плеер. У звука своя: он считается понемногу, но к сроку.
 use crate::{
     device::Device,
     error::{Result, Stage},
@@ -19,10 +19,30 @@ pub enum Lane {
     Picture,
     /// Вычисления, которые уступают кадру.
     Background,
+    /// Звук: короткие вычисления, которым нельзя опаздывать.
+    Sound,
 }
 
 impl Lane {
-    pub(crate) const ALL: [Self; 2] = [Self::Picture, Self::Background];
+    pub const ALL: [Self; 3] = [Self::Picture, Self::Background, Self::Sound];
+
+    /// Полосы, законченную работу которых убирает отправка или ожидание в этой полосе. Освобождение чужих
+    /// кадров бывает долгим, а звук ждать не может, поэтому он и остальные друг за другом не убирают.
+    pub(crate) const fn neighbours(self) -> &'static [Self] {
+        match self {
+            Self::Picture | Self::Background => &[Self::Picture, Self::Background],
+            Self::Sound => &[Self::Sound],
+        }
+    }
+
+    /// Старшинство внутри одного семейства очередей. Это пожелание: драйвер Radeon (RADV) его не читает и слушает
+    /// только старшинство всего семейства.
+    const fn priority(self) -> f32 {
+        match self {
+            Self::Picture | Self::Sound => 1.0,
+            Self::Background => 0.0,
+        }
+    }
 }
 
 /// Где у видеокарты находится очередь полосы.
@@ -32,15 +52,24 @@ pub(crate) struct QueuePlace {
     pub(crate) index: u32,
 }
 
-/// Места обеих очередей. На простой видеокарте они могут совпасть.
+/// Места очередей. На простой видеокарте они могут совпасть.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct QueuePlaces {
     pub(crate) picture: QueuePlace,
     pub(crate) background: QueuePlace,
+    pub(crate) sound: QueuePlace,
+}
+
+/// Очереди одного семейства, которые открывает программа.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FamilyRequest {
+    pub(crate) family: u32,
+    /// Старшинство каждой очереди по порядку номеров.
+    pub(crate) priorities: Vec<f32>,
 }
 
 impl QueuePlaces {
-    /// Подбирает фоновую очередь к уже выбранной очереди кадра. Лучше всего отдельный
+    /// Подбирает остальные очереди к уже выбранной очереди кадра. Фоновой работе лучше всего отдельный
     /// вычислительный блок: он работает одновременно с рисованием.
     pub(crate) fn choose(families: &[vk::QueueFamilyProperties], picture: u32) -> Self {
         let separate = (0u32..).zip(families).find(|(_, family)| {
@@ -57,20 +86,70 @@ impl QueuePlaces {
                 index: u32::from(own_queues > 1),
             },
         };
-        Self {
-            picture: QueuePlace {
-                family: picture,
-                index: 0,
-            },
+        let picture = QueuePlace {
+            family: picture,
+            index: 0,
+        };
+        let mut places = Self {
+            picture,
             background,
+            // Очередь кадра отвечает быстро; за минутным фоновым расчётом звук опоздал бы.
+            sound: picture,
+        };
+        places.sound = places.spare_queue(families).unwrap_or(picture);
+        places
+    }
+
+    /// Свободная очередь для звука. Сначала семейство, где старшинство ни с кем не общее, затем соседка очереди
+    /// кадра и только потом фоновой: у той старшинство низкое, а в одном семействе оно одно на всех.
+    ///
+    /// Последнее место временное. На Radeon 780M остаётся только оно, и звук идёт со старшинством нейросетей. Лучше
+    /// ли ему там, чем за кадром в его очереди, покажет замер на самой карте: `examples/sound_latency.rs`.
+    fn spare_queue(&self, families: &[vk::QueueFamilyProperties]) -> Option<QueuePlace> {
+        let taken = [self.picture.family, self.background.family];
+        let apart = (0u32..).zip(families).find(|(index, family)| {
+            family.queue_flags.contains(vk::QueueFlags::COMPUTE) && !taken.contains(index)
+        });
+        if let Some((family, _)) = apart {
+            return Some(QueuePlace { family, index: 0 });
         }
+        taken.into_iter().find_map(|family| {
+            let index = [self.picture, self.background]
+                .iter()
+                .filter(|place| place.family == family)
+                .map(|place| place.index + 1)
+                .max()?;
+            let count = families.get(family as usize)?.queue_count;
+            (index < count).then_some(QueuePlace { family, index })
+        })
     }
 
     pub(crate) fn of(&self, lane: Lane) -> QueuePlace {
         match lane {
             Lane::Picture => self.picture,
             Lane::Background => self.background,
+            Lane::Sound => self.sound,
         }
+    }
+
+    /// Какие очереди открыть. Старшинство общей очереди берётся по старшей из её полос.
+    pub(crate) fn requests(&self) -> Vec<FamilyRequest> {
+        let families = self.families().into_iter();
+        families
+            .map(|family| {
+                let own = Lane::ALL.map(|lane| (self.of(lane), lane.priority()));
+                let own = own.iter().filter(|(place, _)| place.family == family);
+                let mut priorities = Vec::new();
+                for (place, priority) in own {
+                    let index = place.index as usize;
+                    if priorities.len() <= index {
+                        priorities.resize(index + 1, 0.0);
+                    }
+                    priorities[index] = priority.max(priorities[index]);
+                }
+                FamilyRequest { family, priorities }
+            })
+            .collect()
     }
 
     /// Умеет ли очередь полосы рисовать: отдельный вычислительный блок только считает.
@@ -80,7 +159,8 @@ impl QueuePlaces {
 
     /// Семейства, которым нужна общая память; одно, если полосы из одного семейства.
     pub(crate) fn families(&self) -> Vec<u32> {
-        let mut families = vec![self.picture.family, self.background.family];
+        let mut families = Lane::ALL.map(|lane| self.of(lane).family).to_vec();
+        families.sort_unstable();
         families.dedup();
         families
     }
@@ -167,7 +247,10 @@ mod tests {
         );
         assert_eq!(places.families(), [0, 1]);
         // Барьер не вправе называть ступени рисования там, где рисовать нечем.
-        assert_eq!(Lane::ALL.map(|lane| places.can_draw(lane)), [true, false]);
+        assert_eq!(
+            Lane::ALL.map(|lane| places.can_draw(lane)),
+            [true, false, false]
+        );
     }
 
     #[test]
@@ -181,12 +264,48 @@ mod tests {
             }
         );
         assert_eq!(places.families(), [0]);
-        assert_eq!(Lane::ALL.map(|lane| places.can_draw(lane)), [true, true]);
+        assert_eq!(
+            Lane::ALL.map(|lane| places.can_draw(lane)),
+            [true, true, true]
+        );
     }
 
     #[test]
     fn single_queue_is_shared() {
         let places = QueuePlaces::choose(&[family(DRAWS, 1)], 0);
         assert_eq!(places.background, places.picture);
+        assert_eq!(places.sound, places.picture);
+        assert_eq!(requests(&places), [(0, vec![1.0])]);
+    }
+
+    fn requests(places: &QueuePlaces) -> Vec<(u32, Vec<f32>)> {
+        let requests = places.requests().into_iter();
+        requests
+            .map(|request| (request.family, request.priorities))
+            .collect()
+    }
+
+    /// Очереди кадра и фона те же, что и без звука, где бы ни нашлось место звуку.
+    #[test]
+    fn sound_takes_the_best_spare_queue_and_moves_nobody() {
+        const COUNTS: vk::QueueFlags = vk::QueueFlags::COMPUTE;
+        let at = |family, index| QueuePlace { family, index };
+        // Radeon: свободна только очередь рядом с фоновой.
+        let radeon = QueuePlaces::choose(&[family(DRAWS, 1), family(COUNTS, 4)], 0);
+        assert_eq!(radeon.sound, at(1, 1));
+        assert_eq!(requests(&radeon), [(0, vec![1.0]), (1, vec![0.0, 1.0])]);
+        // Рядом с кадром старшинство выше фонового.
+        let wide = QueuePlaces::choose(&[family(DRAWS, 16), family(COUNTS, 8)], 0);
+        assert_eq!((wide.background, wide.sound), (at(1, 0), at(0, 1)));
+        assert_eq!(requests(&wide), [(0, vec![1.0, 1.0]), (1, vec![0.0])]);
+        // Отдельное семейство лучше всего: его старшинство ни от кого не зависит.
+        let families = [family(DRAWS, 2), family(COUNTS, 1), family(COUNTS, 1)];
+        let apart = QueuePlaces::choose(&families, 0);
+        assert_eq!((apart.background, apart.sound), (at(1, 0), at(2, 0)));
+        assert_eq!(apart.families(), [0, 1, 2]);
+        // Обе очереди заняты: звук делит ту, что отвечает быстрее.
+        let tight = QueuePlaces::choose(&[family(DRAWS, 2)], 0);
+        assert_eq!((tight.background, tight.sound), (at(0, 1), at(0, 0)));
+        assert_eq!(requests(&tight), [(0, vec![1.0, 0.0])]);
     }
 }

@@ -1,8 +1,11 @@
 //! Устройство Vulkan и видеопамять. Живёт, пока жива хоть одна текстура.
 use crate::{
+    clock::{Calibration, Calibrator, TickScale},
     error::{GpuError, Result, Stage},
-    lane::QueuePlaces,
+    lane::{Lane, QueuePlaces},
     memory::{BUDGET_EXTENSION, Evictors, Ledger, Purpose},
+    seat::{Ranking, Ranks},
+    transfers::TransferLedger,
     validation::{Complaints, LAYER, Validation},
 };
 use ash::{ext, khr, vk};
@@ -14,7 +17,7 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::{
     ffi::{CStr, c_char},
     mem::ManuallyDrop,
-    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 /// Версия Vulkan, где рисование без объектов прохода, новые барьеры и счётчик готовности
@@ -33,10 +36,49 @@ const SHARED_MEMORY: [&CStr; 3] = [
     ext::image_drm_format_modifier::NAME,
 ];
 
-/// Чем рисовать и куда выводить.
-pub(crate) struct WindowHandles {
-    pub(crate) display: RawDisplayHandle,
-    pub(crate) window: RawWindowHandle,
+/// Система показа сообщает, что закончила с кадром.
+const PRESENT_REPORTS: [&CStr; 2] = [khr::present_id::NAME, khr::present_wait::NAME];
+
+/// Куда выводить.
+pub(crate) enum SurfaceSource {
+    Window {
+        display: RawDisplayHandle,
+        window: RawWindowHandle,
+    },
+    /// Вывод без окна и экрана: проверкам видно весь путь показа.
+    #[cfg(feature = "readback")]
+    Headless,
+}
+
+impl SurfaceSource {
+    fn extensions(&self) -> Result<Vec<*const c_char>> {
+        match self {
+            Self::Window { display, .. } => ash_window::enumerate_required_extensions(*display)
+                .map(<[_]>::to_vec)
+                .stage("расширения окна"),
+            #[cfg(feature = "readback")]
+            Self::Headless => Ok(vec![
+                khr::surface::NAME.as_ptr(),
+                ext::headless_surface::NAME.as_ptr(),
+            ]),
+        }
+    }
+
+    fn create(&self, entry: &ash::Entry, instance: &ash::Instance) -> Result<vk::SurfaceKHR> {
+        match self {
+            // SAFETY: окно живо на время вызова, а владелец вывода держит его и дальше.
+            Self::Window { display, window } => unsafe {
+                ash_window::create_surface(entry, instance, *display, *window, None)
+            },
+            #[cfg(feature = "readback")]
+            // SAFETY: экземпляр жив, расширение включено при его создании.
+            Self::Headless => unsafe {
+                ext::headless_surface::Instance::new(entry, instance)
+                    .create_headless_surface(&vk::HeadlessSurfaceCreateInfoEXT::default(), None)
+            },
+        }
+        .stage("поверхность окна")
+    }
 }
 
 /// Для чего память: буферы и текстуры нельзя класть в один кусок вплотную.
@@ -59,8 +101,15 @@ pub(crate) struct Device {
     pub(crate) push_descriptor: khr::push_descriptor::Device,
     /// `None`: видеокарта не умеет принимать кадры декодера.
     pub(crate) shared_memory: Option<khr::external_memory_fd::Device>,
+    /// `None`: что стало с кадром после очереди показа, драйвер не скажет.
+    pub(crate) present_reports: Option<khr::present_wait::Device>,
+    /// `None`: связать часы видеокарты с часами процессора нечем.
+    pub(crate) calibrator: Option<Calibrator>,
     pub(crate) physical: vk::PhysicalDevice,
     pub(crate) queues: QueuePlaces,
+    pub(crate) ranking: Ranking,
+    /// Сколько настоящих битов в отметке времени у каждого семейства очередей.
+    timestamp_bits: Vec<u32>,
     pub(crate) limits: vk::PhysicalDeviceLimits,
     pub(crate) name: String,
     /// Версия драйвера, как её кодирует производитель.
@@ -72,8 +121,7 @@ pub(crate) struct Device {
     /// Кого просить освободить память, когда её не хватает.
     pub(crate) evictors: Evictors,
     pub(crate) reports_budget: bool,
-    /// Сколько байтов видеокарта отдала процессору за всё время.
-    pub(crate) told_processor: AtomicU64,
+    pub(crate) transfers: TransferLedger,
     pub(crate) instance: ash::Instance,
     messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     pub(crate) complaints: Arc<Complaints>,
@@ -87,14 +135,17 @@ struct Candidate {
     properties: vk::PhysicalDeviceProperties,
     extensions: Vec<&'static CStr>,
     shares_memory: bool,
+    reports_presents: bool,
     reports_budget: bool,
     ranks_queues: bool,
+    calibration: Option<Calibration>,
+    timestamp_bits: Vec<u32>,
 }
 
 impl Device {
     pub(crate) fn open(
         validation: Validation,
-        window: Option<&WindowHandles>,
+        window: Option<&SurfaceSource>,
     ) -> Result<(Arc<Self>, Option<SurfaceParts>)> {
         // SAFETY: загружается системная библиотека Vulkan; она живёт в `_entry` до конца.
         let entry = unsafe { ash::Entry::load() }
@@ -116,17 +167,13 @@ impl Device {
             .stage("включение проверки Vulkan")?;
             guard.messenger = Some((functions, raw));
         }
-        if let Some(handles) = window {
+        if let Some(source) = window {
             let functions = khr::surface::Instance::new(&entry, &instance);
-            // SAFETY: окно живо на время вызова, а владелец вывода держит его и дальше.
-            let raw = unsafe {
-                ash_window::create_surface(&entry, &instance, handles.display, handles.window, None)
-            }
-            .stage("поверхность окна")?;
+            let raw = source.create(&entry, &instance)?;
             guard.surface = Some(SurfaceParts { raw, functions });
         }
-        let candidate = choose(&instance, guard.surface.as_ref())?;
-        let raw = create_device(&instance, &candidate)?;
+        let candidate = choose(&entry, &instance, guard.surface.as_ref())?;
+        let (raw, ranking) = create_device(&instance, &candidate)?;
         let allocator = Allocator::new(&AllocatorCreateDesc {
             instance: instance.clone(),
             device: raw.clone(),
@@ -154,9 +201,17 @@ impl Device {
             shared_memory: candidate
                 .shares_memory
                 .then(|| khr::external_memory_fd::Device::new(&instance, &raw)),
+            present_reports: candidate
+                .reports_presents
+                .then(|| khr::present_wait::Device::new(&instance, &raw)),
+            calibrator: candidate
+                .calibration
+                .map(|calibration| calibration.open(&instance, &raw)),
             raw,
             physical: candidate.physical,
             queues: candidate.queues,
+            ranking,
+            timestamp_bits: candidate.timestamp_bits,
             limits: candidate.properties.limits,
             is_software: candidate.properties.device_type == vk::PhysicalDeviceType::CPU,
             name,
@@ -164,7 +219,7 @@ impl Device {
             ledger: Ledger::default(),
             evictors: Evictors::default(),
             reports_budget: candidate.reports_budget,
-            told_processor: AtomicU64::new(0),
+            transfers: TransferLedger::default(),
             instance,
             messenger: guard.messenger.take(),
             complaints,
@@ -230,6 +285,19 @@ impl Device {
         }
     }
 
+    /// Как читать отметки времени полосы. `None`: её очередь их не ставит.
+    pub(crate) fn tick_scale(&self, lane: Lane) -> Option<TickScale> {
+        let family = self.queues.of(lane).family as usize;
+        let bits = self.timestamp_bits.get(family).copied()?;
+        TickScale::new(self.limits.timestamp_period, bits)
+    }
+
+    /// Чему кратно начало места внутри буфера.
+    pub(crate) fn part_step(&self) -> u64 {
+        // Копирование и заливка работают четвёрками байтов, даже если шейдеру хватило бы меньшего.
+        self.limits.min_storage_buffer_offset_alignment.max(4)
+    }
+
     /// Номер подходящего вида памяти среди разрешённых маской `allowed`.
     pub(crate) fn memory_type(&self, allowed: u32) -> Option<u32> {
         // SAFETY: видеокарта принадлежит живому экземпляру.
@@ -284,17 +352,15 @@ impl Drop for OpenGuard {
 fn create_instance(
     entry: &ash::Entry,
     validation: Validation,
-    window: Option<&WindowHandles>,
+    window: Option<&SurfaceSource>,
     complaints: &Arc<Complaints>,
 ) -> Result<ash::Instance> {
     let application = vk::ApplicationInfo::default()
         .application_name(c"Fasticut")
         .api_version(API_VERSION);
     let mut extensions: Vec<*const c_char> = Vec::new();
-    if let Some(handles) = window {
-        let needed =
-            ash_window::enumerate_required_extensions(handles.display).stage("расширения окна")?;
-        extensions.extend_from_slice(needed);
+    if let Some(source) = window {
+        extensions.extend(source.extensions()?);
     }
     let layers = [LAYER.as_ptr()];
     // Кроме самих вызовов проверяем порядок доступа к памяти: это главный источник зависаний.
@@ -331,13 +397,17 @@ fn create_instance(
 
 /// Выбирает видеокарту. Экономная встроенная идёт первой: окно и помощник экспорта обязаны
 /// выбрать одну и ту же, а декодер работает на ней же.
-fn choose(instance: &ash::Instance, surface: Option<&SurfaceParts>) -> Result<Candidate> {
+fn choose(
+    entry: &ash::Entry,
+    instance: &ash::Instance,
+    surface: Option<&SurfaceParts>,
+) -> Result<Candidate> {
     // SAFETY: экземпляр жив.
     let devices = unsafe { instance.enumerate_physical_devices() }.stage("список видеокарт")?;
     let mut refusals = Vec::new();
     let mut suitable = Vec::new();
     for physical in devices {
-        match examine(instance, surface, physical) {
+        match examine(entry, instance, surface, physical) {
             Ok(candidate) => suitable.push(candidate),
             Err(reason) => refusals.push(reason),
         }
@@ -361,6 +431,7 @@ fn choose(instance: &ash::Instance, surface: Option<&SurfaceParts>) -> Result<Ca
 
 /// Подходит ли видеокарта; в ошибке — чего не хватает.
 fn examine(
+    entry: &ash::Entry,
     instance: &ash::Instance,
     surface: Option<&SurfaceParts>,
     physical: vk::PhysicalDevice,
@@ -402,6 +473,14 @@ fn examine(
     if ranks_queues {
         extensions.push(khr::global_priority::NAME);
     }
+    let reports_presents = surface.is_some()
+        && PRESENT_REPORTS.iter().all(|wanted| has(wanted))
+        && reports_presents(instance, physical);
+    if reports_presents {
+        extensions.extend(PRESENT_REPORTS);
+    }
+    let calibration = Calibration::offered(entry, instance, physical, has);
+    extensions.extend(calibration.map(Calibration::name));
     // SAFETY: то же.
     let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
     let family = (0u32..)
@@ -431,58 +510,83 @@ fn examine(
         properties,
         extensions,
         shares_memory,
+        reports_presents,
         reports_budget,
         ranks_queues,
+        calibration,
+        timestamp_bits: families
+            .iter()
+            .map(|family| family.timestamp_valid_bits)
+            .collect(),
     })
 }
 
-fn create_device(instance: &ash::Instance, candidate: &Candidate) -> Result<ash::Device> {
-    if candidate.ranks_queues {
-        match open_with_queues(instance, candidate, BackgroundRank::Low) {
-            // Система вправе не дать менять старшинство очередей: тогда они равны.
-            Err(vk::Result::ERROR_NOT_PERMITTED_KHR | vk::Result::ERROR_INITIALIZATION_FAILED) => {}
-            opened => return opened.stage("открытие видеокарты"),
+/// Расширение бывает, а сама возможность выключена: её спрашивают отдельно.
+fn reports_presents(instance: &ash::Instance, physical: vk::PhysicalDevice) -> bool {
+    let mut numbers = vk::PhysicalDevicePresentIdFeaturesKHR::default();
+    let mut waits = vk::PhysicalDevicePresentWaitFeaturesKHR::default();
+    let mut features = vk::PhysicalDeviceFeatures2::default()
+        .push_next(&mut numbers)
+        .push_next(&mut waits);
+    // SAFETY: видеокарта получена от этого экземпляра, оба расширения у неё есть.
+    unsafe { instance.get_physical_device_features2(physical, &mut features) };
+    numbers.present_id == vk::TRUE && waits.present_wait == vk::TRUE
+}
+
+/// Открывает видеокарту с лучшим старшинством очередей, какое разрешит система.
+fn create_device(
+    instance: &ash::Instance,
+    candidate: &Candidate,
+) -> Result<(ash::Device, Ranking)> {
+    const STAGE: &str = "открытие видеокарты";
+    if !candidate.ranks_queues {
+        let device = open_with_queues(instance, candidate, None).stage(STAGE)?;
+        return Ok((device, Ranking::Unsupported));
+    }
+    let mut refusal = vk::Result::ERROR_NOT_PERMITTED_KHR;
+    for ranks in Ranks::wanted(&candidate.queues) {
+        match open_with_queues(instance, candidate, Some(ranks)) {
+            Ok(device) => return Ok((device, Ranking::Granted(ranks))),
+            // Система вправе не дать менять старшинство очередей: тогда просим меньше.
+            Err(
+                code @ (vk::Result::ERROR_NOT_PERMITTED_KHR
+                | vk::Result::ERROR_INITIALIZATION_FAILED),
+            ) => refusal = code,
+            Err(code) => return Err(code).stage(STAGE),
         }
     }
-    open_with_queues(instance, candidate, BackgroundRank::Equal).stage("открытие видеокарты")
+    Err(refusal).stage(STAGE)
 }
 
-/// Старшинство фоновой очереди перед очередью кадра.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BackgroundRank {
-    Low,
-    Equal,
-}
-
+/// `ranks` — старшинство, о котором просят систему; `None` — драйвер о нём не знает.
 fn open_with_queues(
     instance: &ash::Instance,
     candidate: &Candidate,
-    rank: BackgroundRank,
+    ranks: Option<Ranks>,
 ) -> std::result::Result<ash::Device, vk::Result> {
-    let QueuePlaces {
-        picture,
-        background,
-    } = candidate.queues;
-    // Первая очередь семейства рисует, вторая, если она есть, считает.
-    let priorities = [1.0, 0.0];
-    let same_family = picture.family == background.family;
-    let picture_queues = if same_family { background.index + 1 } else { 1 };
-    let mut low = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
-        .global_priority(vk::QueueGlobalPriorityKHR::LOW);
-    let mut queues = vec![
-        vk::DeviceQueueCreateInfo::default()
-            .queue_family_index(picture.family)
-            .queue_priorities(&priorities[..picture_queues as usize]),
-    ];
-    if !same_family {
-        let mut queue = vk::DeviceQueueCreateInfo::default()
-            .queue_family_index(background.family)
-            .queue_priorities(&priorities[1..]);
-        if rank == BackgroundRank::Low {
-            queue = queue.push_next(&mut low);
-        }
-        queues.push(queue);
-    }
+    let requests = candidate.queues.requests();
+    let mut wanted: Vec<_> = requests
+        .iter()
+        .map(|request| {
+            let rank = ranks?
+                .of_family(&candidate.queues, request.family)
+                .vulkan()?;
+            Some(vk::DeviceQueueGlobalPriorityCreateInfoKHR::default().global_priority(rank))
+        })
+        .collect();
+    let queues: Vec<_> = requests
+        .iter()
+        .zip(&mut wanted)
+        .map(|(request, rank)| {
+            let queue = vk::DeviceQueueCreateInfo::default()
+                .queue_family_index(request.family)
+                .queue_priorities(&request.priorities);
+            match rank {
+                Some(rank) => queue.push_next(rank),
+                None => queue,
+            }
+        })
+        .collect();
     let extensions: Vec<*const c_char> = candidate
         .extensions
         .iter()
@@ -492,11 +596,16 @@ fn open_with_queues(
     let mut vulkan13 = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)
         .synchronization2(true);
-    let info = vk::DeviceCreateInfo::default()
+    let mut numbers = vk::PhysicalDevicePresentIdFeaturesKHR::default().present_id(true);
+    let mut waits = vk::PhysicalDevicePresentWaitFeaturesKHR::default().present_wait(true);
+    let mut info = vk::DeviceCreateInfo::default()
         .queue_create_infos(&queues)
         .enabled_extension_names(&extensions)
         .push_next(&mut vulkan12)
         .push_next(&mut vulkan13);
-    // SAFETY: расширения проверены в `examine`, возможности обязательны для Vulkan 1.3.
+    if candidate.reports_presents {
+        info = info.push_next(&mut numbers).push_next(&mut waits);
+    }
+    // SAFETY: расширения и возможности проверены в `examine`, остальное обязательно для Vulkan 1.3.
     unsafe { instance.create_device(candidate.physical, &info, None) }
 }

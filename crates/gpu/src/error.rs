@@ -21,6 +21,23 @@ pub enum GpuError {
     Failed { stage: &'static str, reason: String },
 }
 
+/// Вид отказа: по нему программа решает, что делать дальше. Слова для человека остаются в [`GpuError`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GpuFault {
+    /// Подходящей видеокарты нет.
+    Unavailable,
+    /// Устройство потеряно: спасают документ, а рисовать дальше нечем.
+    Lost,
+    /// Памяти не хватило: помогает освободить её или взять меньше.
+    OutOfMemory,
+    /// Срок вышел, а работа ещё идёт.
+    Timeout,
+    /// Виноват текст шейдера, а не видеокарта.
+    Shader,
+    /// Остальное: вид отказа программе ничего не подсказывает.
+    Other,
+}
+
 /// Что не так в тексте шейдера.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShaderFault {
@@ -49,6 +66,18 @@ impl std::fmt::Display for ShaderFault {
 }
 
 impl GpuError {
+    /// Вид отказа без слов.
+    pub const fn fault(&self) -> GpuFault {
+        match self {
+            Self::Unavailable(_) => GpuFault::Unavailable,
+            Self::Lost(_) => GpuFault::Lost,
+            Self::OutOfMemory(_) => GpuFault::OutOfMemory,
+            Self::Timeout { .. } => GpuFault::Timeout,
+            Self::Shader { .. } => GpuFault::Shader,
+            Self::Failed { .. } => GpuFault::Other,
+        }
+    }
+
     pub(crate) fn failed(stage: &'static str, reason: impl std::fmt::Display) -> Self {
         Self::Failed {
             stage,

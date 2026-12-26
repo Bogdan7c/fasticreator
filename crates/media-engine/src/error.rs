@@ -1,4 +1,5 @@
 //! Ошибки движка. Причина от FFmpeg сохраняется словами: её показывает интерфейс.
+use gpu::GpuFault;
 use std::path::{Path, PathBuf};
 
 /// Вид потока, которого не хватило в файле.
@@ -6,6 +7,35 @@ use std::path::{Path, PathBuf};
 pub enum StreamKind {
     Video,
     Audio,
+}
+
+/// Отказ видеокарты: вид — для решений программы, слова — для человека.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardFailure {
+    pub fault: GpuFault,
+    pub reason: String,
+}
+
+impl std::fmt::Display for CardFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.reason)
+    }
+}
+
+/// Одни слова: вид такого отказа программе ничего не подсказывает.
+impl From<String> for CardFailure {
+    fn from(reason: String) -> Self {
+        Self {
+            fault: GpuFault::Other,
+            reason,
+        }
+    }
+}
+
+impl From<&str> for CardFailure {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -25,7 +55,7 @@ pub enum EngineError {
     #[error("не удалось записать {path}: {reason}")]
     Output { path: PathBuf, reason: String },
     #[error("видеокарта: {0}")]
-    Gpu(String),
+    Gpu(CardFailure),
     /// Виноват код эффекта, а не видеокарта. `file` — эффект и его файл.
     #[error("ошибка шейдера {file}: {fault}")]
     Shader {
@@ -52,6 +82,24 @@ pub enum EngineError {
 }
 
 impl EngineError {
+    /// Отказ видеокарты известного вида.
+    pub(crate) fn gpu(fault: GpuFault, reason: impl Into<String>) -> Self {
+        Self::Gpu(CardFailure {
+            fault,
+            reason: reason.into(),
+        })
+    }
+
+    /// Вид отказа видеокарты. `None`: виновата не она либо отказ пришёл от нейросети. Та вид знает
+    /// (`NeuralError::Gpu`), но [`Self::Neural`] хранит одни слова, и он теряется при переводе.
+    pub fn gpu_fault(&self) -> Option<GpuFault> {
+        match self {
+            Self::Gpu(failure) => Some(failure.fault),
+            Self::Shader { .. } => Some(GpuFault::Shader),
+            _ => None,
+        }
+    }
+
     /// Отсутствие файла отделяем от повреждённого содержимого: пользователь чинит их по-разному.
     pub(crate) fn open(path: &Path, reason: impl std::fmt::Display) -> Self {
         if path.exists() {
@@ -85,7 +133,7 @@ impl From<gpu::GpuError> for EngineError {
     fn from(error: gpu::GpuError) -> Self {
         match error {
             gpu::GpuError::Shader { label, fault } => Self::Shader { file: label, fault },
-            other => Self::Gpu(other.to_string()),
+            other => Self::gpu(other.fault(), other.to_string()),
         }
     }
 }
@@ -93,5 +141,44 @@ impl From<gpu::GpuError> for EngineError {
 impl From<neural::NeuralError> for EngineError {
     fn from(error: neural::NeuralError) -> Self {
         Self::Neural(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpu::GpuError;
+
+    /// Вид отказа доходит до приложения, а слова для человека остаются прежними.
+    #[test]
+    fn a_card_failure_keeps_its_kind_and_its_words() {
+        let failures = [
+            (
+                GpuError::Lost("отправка работы".into()),
+                GpuFault::Lost,
+                "видеокарта: видеокарта потеряна: отправка работы",
+            ),
+            (
+                GpuError::OutOfMemory("Canvases: занято".into()),
+                GpuFault::OutOfMemory,
+                "видеокарта: не хватило видеопамяти: Canvases: занято",
+            ),
+            (
+                GpuError::Timeout {
+                    stage: "ожидание видеокарты",
+                },
+                GpuFault::Timeout,
+                "видеокарта: ожидание видеокарты: ожидание видеокарты дольше срока",
+            ),
+        ];
+        for (failure, fault, words) in failures {
+            let error = EngineError::from(failure);
+            assert_eq!(error.gpu_fault(), Some(fault));
+            assert_eq!(error.to_string(), words);
+        }
+        let plain = EngineError::Gpu("расчёт физики прервался".into());
+        assert_eq!(plain.gpu_fault(), Some(GpuFault::Other));
+        assert_eq!(plain.to_string(), "видеокарта: расчёт физики прервался");
+        assert_eq!(EngineError::Cancelled.gpu_fault(), None);
     }
 }

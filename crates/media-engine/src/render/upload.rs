@@ -88,7 +88,7 @@ pub(super) fn shared_planes(format: Pixel) -> Result<Planes> {
         Pixel::P010LE => Some(paired(Samples::TEN_BITS_ON_TOP)),
         _ => planes_of(format),
     }
-    .ok_or_else(|| EngineError::Gpu(format!("формат {format:?} не читается из видеопамяти")))
+    .ok_or_else(|| EngineError::Gpu(format!("формат {format:?} не читается из видеопамяти").into()))
 }
 
 pub(super) fn upload(gpu: &Gpu, frame: &frame::Video) -> Result<Uploaded> {
@@ -109,7 +109,7 @@ pub(super) fn upload(gpu: &Gpu, frame: &frame::Video) -> Result<Uploaded> {
     .and_then(|mut scaler| scaler.run(frame, &mut converted))
     .map_err(|error| EngineError::filter("scale", error))?;
     let planes = planes_of(target)
-        .ok_or_else(|| EngineError::Gpu(format!("формат {target:?} нельзя загрузить")))?;
+        .ok_or_else(|| EngineError::Gpu(format!("формат {target:?} нельзя загрузить").into()))?;
     upload_planes(gpu, &converted, &planes)
 }
 
