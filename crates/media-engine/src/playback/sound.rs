@@ -19,6 +19,7 @@ use std::{
 mod callback;
 mod card;
 mod dial;
+mod pulse;
 mod speakers;
 #[cfg(test)]
 mod tests;
@@ -167,8 +168,8 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         }
         self.soundtrack.set_soft_edge(self.speakers.soft_edge());
         self.soundtrack.show(&order.timeline);
-        let failure = self.device.as_ref().and_then(Device::failure);
-        let failure = failure.map(str::to_owned);
+        let device = self.device.as_mut();
+        let failure = device.and_then(|device| device.failure(Instant::now()));
         if self.ready_start != order.start {
             if failure.is_some() {
                 // Карта умерла до пуска. Если новая откроется, жаловаться не на что.

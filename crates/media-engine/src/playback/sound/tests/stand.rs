@@ -23,6 +23,8 @@ struct CardState {
     /// Левый канал всего, что карта сыграла, на всех открытиях подряд.
     played: Mutex<Vec<f32>>,
     opened: AtomicUsize,
+    /// Открытия до этого номера больше не просят звука, и ошибки от них не дождаться.
+    frozen: AtomicUsize,
     /// Карту вынули: открыть её нельзя.
     is_unplugged: AtomicBool,
     /// Карта открывается, но звука не просит.
@@ -77,6 +79,11 @@ impl StandCard {
         self.complain(cpal::ErrorKind::DeviceNotAvailable);
     }
 
+    /// Открытая сейчас карта зависает: звука не просит и ни на что не жалуется.
+    pub(super) fn freeze(&self) {
+        self.0.frozen.store(self.times_opened(), Ordering::Release);
+    }
+
     /// Дальше карта открывается, но молчит.
     pub(super) fn go_deaf(&self) {
         self.0.is_deaf.store(true, Ordering::Release);
@@ -95,7 +102,7 @@ impl CardHost for StandCard {
         _preferred_rate: u32,
         wire: impl FnOnce(CardShape) -> CardCalls,
     ) -> Result<StandStream> {
-        self.0.opened.fetch_add(1, Ordering::AcqRel);
+        let number = self.0.opened.fetch_add(1, Ordering::AcqRel) + 1;
         if self.0.is_unplugged.load(Ordering::Acquire) {
             return Err(EngineError::AudioDevice(NO_CARD.into()));
         }
@@ -122,7 +129,8 @@ impl CardHost for StandCard {
                     }
                 }
                 drop(troubles);
-                if !state.is_deaf.load(Ordering::Acquire) {
+                let is_frozen = number <= state.frozen.load(Ordering::Acquire);
+                if !is_frozen && !state.is_deaf.load(Ordering::Acquire) {
                     sound.fill(&mut output, Duration::from_millis(5));
                     let left = output.iter().step_by(2);
                     state.played.lock().unwrap().extend(left);

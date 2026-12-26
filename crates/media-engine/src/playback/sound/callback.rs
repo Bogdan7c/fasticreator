@@ -17,6 +17,8 @@ pub(super) struct CardControl {
     /// Номер поколения: новый велит карте выбросить старый звук.
     generation: AtomicU64,
     acknowledged: AtomicU64,
+    /// Сколько раз карта нас позвала. Идёт и на паузе: по нему видно, что карта жива.
+    calls: AtomicU64,
     progress: Progress,
     pub(super) clock: Arc<AudioClock>,
 }
@@ -27,6 +29,7 @@ impl CardControl {
             playing: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             acknowledged: AtomicU64::new(0),
+            calls: AtomicU64::new(0),
             progress: Progress(AtomicU64::new(0)),
             clock: Arc::new(AudioClock::new()),
         }
@@ -49,6 +52,10 @@ impl CardControl {
     /// Выбросила ли карта всё, что было до поколения `generation`.
     pub(super) fn has_forgotten(&self, generation: u64) -> bool {
         self.acknowledged.load(Ordering::Acquire) == generation
+    }
+
+    pub(super) fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Relaxed)
     }
 
     /// Сколько отсчётов поколения `generation` карта забрала. `None` — она занята другим.
@@ -165,6 +172,7 @@ impl Callback {
 
     /// Заполняет буфер карты; звук прозвучит через `latency`.
     pub(super) fn fill(&mut self, output: &mut [f32], latency: Duration) {
+        self.control.calls.fetch_add(1, Ordering::Relaxed);
         output.fill(0.0);
         let edge = self.dial.soft_edge();
         self.envelope.set_length(edge.frames(self.sample_rate));

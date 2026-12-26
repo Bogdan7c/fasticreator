@@ -1,8 +1,9 @@
 //! Звуковая карта: как её открыть, какие её ошибки означают конец и как передать ей звук.
 use super::{
-    BUFFER_SECONDS, CHANNELS, FLUSH_TIMEOUT,
+    BUFFER_SECONDS, CHANNELS, FLUSH_TIMEOUT, NO_ANSWER,
     callback::{Callback, CardControl},
     dial::Dial,
+    pulse::Pulse,
     speakers::Speakers,
 };
 use crate::{
@@ -127,6 +128,7 @@ pub(super) struct Device<S> {
     pub(super) producer: Producer<f32>,
     pub(super) format: AudioFormat,
     failure: Arc<OnceLock<String>>,
+    pulse: Pulse,
 }
 
 impl<S> Device<S> {
@@ -167,12 +169,18 @@ impl<S> Device<S> {
                 channels: CHANNELS as u16,
             },
             failure,
+            pulse: Pulse::new(Instant::now()),
         })
     }
 
-    /// Почему карта больше не играет.
-    pub(super) fn failure(&self) -> Option<&str> {
-        self.failure.get().map(String::as_str)
+    /// Почему карта больше не играет: сказала сама или молча перестала звать. Спрашивать надо
+    /// всё время, пока идёт игра, иначе молчания не заметить.
+    pub(super) fn failure(&mut self, now: Instant) -> Option<String> {
+        if let Some(reason) = self.failure.get() {
+            return Some(reason.clone());
+        }
+        let has_stopped = self.pulse.has_stopped(self.control.calls(), now);
+        has_stopped.then(|| NO_ANSWER.into())
     }
 
     /// Велит карте забыть старый звук и дожидается подтверждения.

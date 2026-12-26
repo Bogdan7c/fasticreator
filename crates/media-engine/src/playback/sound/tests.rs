@@ -308,23 +308,64 @@ fn a_card_that_appears_during_playback_starts_to_sound() {
     assert_eq!(player.card_report().returns, 1);
 }
 
-/// Карта открывается, но звука не просит. Картинка из-за неё не замирает: идёт молча.
+/// Карта зависла посреди игры и ни на что не пожаловалась. Человек узнаёт и об этом, картинка не
+/// сбивается, а звук возвращается на карте, открытой заново.
 #[test]
-fn a_card_that_opens_but_stays_deaf_does_not_stop_the_picture() {
+fn a_card_that_falls_silent_without_an_error_is_named_and_replaced() {
     let card = StandCard::default();
     let player = player_on(&card, ramp_montage());
     player.play(1.0);
-    wait_for(|| player.card_report().run.filter(|run| run.frames > 2_000));
-    card.go_deaf();
-    card.complain(cpal::ErrorKind::DeviceNotAvailable);
-    wait_for(|| player.poll().device_error);
-    let watched = Instant::now();
-    while card.times_opened() < 3 {
-        assert_eq!(player.poll().phase, PlaybackPhase::Playing);
-        assert!(watched.elapsed() < Duration::from_secs(5), "карту не ищут");
-        std::thread::sleep(Duration::from_millis(1));
+    let sounding = |start: u64| {
+        let run = player.card_report().run;
+        run.filter(|run| run.start > start && run.frames > 2_000)
+    };
+    let first = wait_for(|| sounding(0)).start;
+
+    card.freeze();
+    let (frozen_at, frozen_place) = (Instant::now(), player.position());
+    let reason = wait_for(|| player.poll().device_error);
+    let silent_for = frozen_at.elapsed().as_secs_f64();
+    assert_eq!(reason, NO_ANSWER);
+    let heard_before = card.played().len();
+    let run = wait_for(|| sounding(first));
+    // Пока карта молчала, картинка шла вместе с настоящим временем, и новый запуск начат с неё.
+    let resumed = run.first_frame as f64 / f64::from(RATE);
+    let moved = resumed - frozen_place.as_secs_f64();
+    assert!(
+        (moved - silent_for).abs() < 0.5,
+        "за {silent_for} с ушли на {moved}"
+    );
+    // Значение отсчёта называет его место: звучит то, что и должно.
+    let heard = card.played().split_off(heard_before);
+    let last = f64::from(*heard.last().unwrap()) * 10.0;
+    let place = run.place() as f64 / f64::from(RATE);
+    assert!((last - place).abs() < 0.3, "{last} и {place}");
+    assert_eq!((player.card_report().returns, card.times_opened()), (1, 2));
+    wait_for(|| player.poll().device_error.is_none().then_some(()));
+}
+
+/// Карта открывается, но звука не просит. Картинка из-за неё не замирает: идёт молча. То же, если
+/// о своей беде карта ничего не сказала.
+#[test]
+fn a_card_that_opens_but_stays_deaf_does_not_stop_the_picture() {
+    for trouble in [Some(cpal::ErrorKind::DeviceNotAvailable), None] {
+        let card = StandCard::default();
+        let player = player_on(&card, ramp_montage());
+        player.play(1.0);
+        wait_for(|| player.card_report().run.filter(|run| run.frames > 2_000));
+        card.go_deaf();
+        if let Some(kind) = trouble {
+            card.complain(kind);
+        }
+        wait_for(|| player.poll().device_error);
+        let watched = Instant::now();
+        while card.times_opened() < 3 {
+            assert_eq!(player.poll().phase, PlaybackPhase::Playing);
+            assert!(watched.elapsed() < Duration::from_secs(5), "карту не ищут");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(player.card_report().returns, 0);
     }
-    assert_eq!(player.card_report().returns, 0);
 }
 
 /// Самый большой скачок между соседними отсчётами; до и после звука — тишина.
