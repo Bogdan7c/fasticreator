@@ -12,6 +12,7 @@ mod gain_curve;
 mod lead;
 mod look;
 mod matte;
+mod matter;
 mod moment;
 mod pace;
 mod parts;
@@ -49,6 +50,7 @@ pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
 };
 pub use matte::{LayerMatte, MatteReading};
+pub use matter::{Matter, MatterContent, MatterFlow, MatterLook, MatterSource, MatterTexture};
 pub use moment::{Level, Moment};
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
@@ -210,6 +212,8 @@ pub enum VisualContent {
     Shape(ShapeContent),
     /// Частицы.
     Dust(DustContent),
+    /// Вода, песок, снег: места крупинок посчитала физика.
+    Matter(MatterContent),
     /// Своей картинки нет: эффекты клипа меняют всё, что нарисовано под ним.
     Adjustment,
     /// Файл недоступен: слой пропускается, остальной монтаж продолжает работать.

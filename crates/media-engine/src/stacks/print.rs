@@ -165,6 +165,7 @@ impl Printer {
                     VisualContent::Text(content) => text_print(mark, content, moment),
                     VisualContent::Shape(shape) if shape.changes() => note(mark, &shape.at(moment)),
                     VisualContent::Dust(dust) => note(mark, &dust.clock(moment)),
+                    VisualContent::Matter(own) => note(mark, &own.0.matter_at(moment)),
                     _ => {}
                 }
             }
@@ -195,6 +196,7 @@ impl Printer {
                     mark.add(b"particle neighbours end");
                 }
             }
+            VisualContent::Matter(own) => note(mark, &("matter", own.0.matter_at(now))),
             VisualContent::Plate(plate) => {
                 note(mark, &("plate", plate.sides));
                 self.plate(mark, clip, plate, passed);

@@ -71,6 +71,7 @@ impl VisualTrack {
             | VisualContent::Plate(_)
             | VisualContent::Shape(_)
             | VisualContent::Dust(_)
+            | VisualContent::Matter(_)
             | VisualContent::Adjustment => false,
         })
     }

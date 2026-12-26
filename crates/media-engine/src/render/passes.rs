@@ -89,6 +89,11 @@ const DUST_SHARED: EmbeddedShader = EmbeddedShader {
     text: include_str!("shaders/dust_shared.wgsl"),
 };
 
+const MATTER_SHARED: EmbeddedShader = EmbeddedShader {
+    file: "matter_shared.wgsl",
+    text: include_str!("shaders/matter_shared.wgsl"),
+};
+
 const DUST_STEP: EmbeddedShader = EmbeddedShader {
     file: "dust_step.wgsl",
     text: include_str!("shaders/dust_step.wgsl"),
@@ -203,6 +208,12 @@ pub(super) enum Shader {
     Copies,
     /// Частицы из их состояния в видеопамяти.
     Dust,
+    /// Поле вещества: пятна крупинок складываются.
+    MatterHeap,
+    /// Поверхность, проведённая по этому полю.
+    MatterFace,
+    /// Зёрна песка и снега.
+    MatterGrit,
 }
 
 impl Shader {
@@ -273,6 +284,9 @@ impl Shader {
             ),
             Self::Copies => ("copies.wgsl", include_str!("shaders/copies.wgsl")),
             Self::Dust => ("dust.wgsl", include_str!("shaders/dust.wgsl")),
+            Self::MatterHeap => ("matter_heap.wgsl", include_str!("shaders/matter_heap.wgsl")),
+            Self::MatterFace => ("matter_face.wgsl", include_str!("shaders/matter_face.wgsl")),
+            Self::MatterGrit => ("matter_grit.wgsl", include_str!("shaders/matter_grit.wgsl")),
         };
         EmbeddedShader { file, text }
     }
@@ -327,6 +341,9 @@ impl Shader {
             Self::CompositeRidden => ("place_ridden", "composite_ridden"),
             Self::Copies => ("place_copy", "paint_copy"),
             Self::Dust => ("place_grain", "paint_grain"),
+            Self::MatterHeap => ("place_spot", "heap_spot"),
+            Self::MatterFace => ("fullscreen", "face"),
+            Self::MatterGrit => ("place_grit", "paint_grit"),
         }
     }
 
@@ -347,12 +364,13 @@ impl Shader {
             | Self::LimpMesh
             | Self::Shards
             | Self::Copies
+            | Self::MatterGrit
             | Self::Dust => Blend::Over,
             Self::LettersUnited
             | Self::LettersBentUnited
             | Self::LettersRiddenUnited
             | Self::RopeCover => Blend::Union,
-            Self::ShapeCover => Blend::Sum,
+            Self::ShapeCover | Self::MatterHeap => Blend::Sum,
             _ if self.lays_over() => Blend::Over,
             _ => Blend::Replace,
         }
@@ -374,6 +392,8 @@ impl Shader {
             | Self::LettersRidden
             | Self::LettersRiddenUnited
             | Self::RopeCover
+            | Self::MatterHeap
+            | Self::MatterGrit
             | Self::RopeCourse => Topology::Triangles,
             _ => Topology::TriangleStrip,
         }
@@ -423,6 +443,7 @@ impl Shader {
             Self::LimpMesh | Self::LettersBent | Self::LettersBentUnited => Some(LIMP_SHARED),
             Self::Copies => Some(FORMULA),
             Self::Dust => Some(DUST_SHARED),
+            Self::MatterHeap | Self::MatterFace | Self::MatterGrit => Some(MATTER_SHARED),
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
             Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),
             Self::Composite

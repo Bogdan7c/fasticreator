@@ -18,6 +18,7 @@ mod limp;
 mod lut;
 mod mask;
 mod matte;
+mod matter;
 mod object_film;
 mod object_mask;
 mod opener;
@@ -98,7 +99,7 @@ use crate::{
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
     timeline::{
-        BentLine, BlendMode, CopiesLook, DustContent, Fall, FallLook, Level, Material,
+        BentLine, BlendMode, CopiesLook, DustContent, Fall, FallLook, Level, Material, Matter,
         MediaSegment, Moment, PartsLook, PixelSize, ShapeContent, ShapeLook, TextContent, Timeline,
         VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
@@ -172,6 +173,8 @@ enum ClipPicture<'timeline> {
     Shape(&'timeline ShapeContent, geometry::Room),
     /// Частицы и холст, на котором их видно.
     Dust(&'timeline DustContent, geometry::Room),
+    /// Вода, песок или снег и холст, на котором их видно.
+    Matter(Option<Box<Matter>>, geometry::Room),
     /// Место снятого кадра без самого кадра: какой кадр файла это был и какого он размера.
     Plate(MediaTime, (f64, f64)),
     /// Несколько кадров файла, которые смешаются в один.
@@ -183,7 +186,11 @@ enum ClipPicture<'timeline> {
 impl ClipPicture<'_> {
     /// Место картинки в кадре `project`, пока клип не двигали. Снятое вписано в `material_frame`.
     fn extent(&self, project: PixelSize, material_frame: PixelSize) -> geometry::Extent {
-        if let Self::Shape(_, room) | Self::Text(_, room) | Self::Dust(_, room) = self {
+        if let Self::Shape(_, room)
+        | Self::Text(_, room)
+        | Self::Dust(_, room)
+        | Self::Matter(_, room) = self
+        {
             return room.extent;
         }
         geometry::Extent::fitted(self.display_size(project), material_frame)
@@ -197,7 +204,7 @@ impl ClipPicture<'_> {
             Self::Exposed(pictures) => pictures
                 .first()
                 .map_or((0.0, 0.0), |(picture, _)| picture.display_size()),
-            Self::Text(..) | Self::Shape(..) | Self::Dust(..) => {
+            Self::Text(..) | Self::Shape(..) | Self::Dust(..) | Self::Matter(..) => {
                 (f64::from(project.width), f64::from(project.height))
             }
             Self::Montage(_, montage) => (
@@ -219,6 +226,7 @@ impl ClipPicture<'_> {
             | Self::Text(..)
             | Self::Shape(..)
             | Self::Dust(..)
+            | Self::Matter(..)
             | Self::Montage(..) => 1.0,
         }
     }
@@ -232,7 +240,11 @@ impl ClipPicture<'_> {
                 .iter()
                 .map(|(picture, share)| (picture.from(), *share))
                 .collect(),
-            Self::Text(..) | Self::Shape(..) | Self::Dust(..) | Self::Montage(..) => Vec::new(),
+            Self::Text(..)
+            | Self::Shape(..)
+            | Self::Dust(..)
+            | Self::Matter(..)
+            | Self::Montage(..) => Vec::new(),
         }
     }
 }
@@ -809,6 +821,13 @@ impl FrameRenderer {
                     room.pixels_per_unit,
                 )
             }
+            ClipPicture::Matter(matter, room) => {
+                let picture = self.matter_picture(&mut assembly.graph, matter.as_deref(), &room)?;
+                (
+                    Chain::over(Picture::on_screen(picture), room.size),
+                    room.pixels_per_unit,
+                )
+            }
             ClipPicture::Montage(segment, montage) => {
                 let size = geometry::montage_raster(&drawn, montage.canvas, project, output);
                 let picture = self.nested_picture(assembly, clip, segment, montage, size)?;
@@ -1116,6 +1135,12 @@ impl FrameRenderer {
                 let scene = &assembly.scene;
                 let room = dust::room(scene, clip, style);
                 Ok(Some(ClipPicture::Dust(content, room)))
+            }
+            VisualContent::Matter(content) => {
+                let scene = &assembly.scene;
+                let room = dust::room(scene, clip, style);
+                let shown = content.0.matter_at(scene.now()).map(Box::new);
+                Ok(Some(ClipPicture::Matter(shown, room)))
             }
             VisualContent::Plate(plate) => {
                 let offset = assembly.scene.at.saturating_sub(clip.range.start);
