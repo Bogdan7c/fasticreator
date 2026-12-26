@@ -63,6 +63,7 @@ const CALM: Moment = Moment {
         turn: 0.0,
     }; 2],
     living: None,
+    fragile: None,
 };
 
 impl Scene {
@@ -658,7 +659,7 @@ fn the_same_world_gives_the_same_numbers() {
     assert!(own.play(&gpu, 2.0) == whole, "повтор");
     let mut solver = own.solver(&gpu);
     let count = own.bodies.len();
-    let reel = Reel::new(&gpu, count, 120).unwrap();
+    let reel = Reel::new(&gpu, count, 120, 0).unwrap();
     solver.run(&own.steps(0..45), &reel, 0).unwrap();
     let middle = solver.keep().unwrap();
     assert!(
@@ -761,13 +762,13 @@ fn a_wrong_record_is_refused() {
     let square = scene.form(&boxes([1.0, 1.0]));
     scene.put(square, [0.0, 0.0], 0.0);
     let mut solver = scene.solver(&gpu);
-    let reel = Reel::new(&gpu, 1, 1).unwrap();
+    let reel = Reel::new(&gpu, 1, 1, 0).unwrap();
     assert!(solver.run(&[], &reel, 0).is_err());
     assert!(
         solver.run(&scene.steps(0..1), &reel, 1).is_err(),
         "лента кончилась"
     );
-    let foreign = Reel::new(&gpu, 2, 1).unwrap();
+    let foreign = Reel::new(&gpu, 2, 1, 0).unwrap();
     assert!(solver.run(&scene.steps(0..1), &foreign, 0).is_err());
     let mut steps = scene.steps(0..1);
     steps[0].moments.clear();
@@ -882,6 +883,6 @@ fn a_silhouette_without_forms_is_refused() {
         });
     });
     let steps = scene.steps(0..1);
-    let reel = Reel::new(&gpu, 1, 1).unwrap();
+    let reel = Reel::new(&gpu, 1, 1, 0).unwrap();
     assert!(scene.solver(&gpu).run(&steps, &reel, 0).is_err());
 }

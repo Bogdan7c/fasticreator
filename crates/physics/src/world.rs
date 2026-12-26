@@ -161,6 +161,19 @@ pub struct Moment {
     pub frame: [Hold; 2],
     /// Форма, которая меняется на глазах. `None` — всё время та, что у тела.
     pub living: Option<Living>,
+    /// `None` — тело не бьётся, даже если под него оставлены осколки.
+    pub fragile: Option<Fragile>,
+}
+
+/// Насколько легко разбить тело и что будет с осколками.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fragile {
+    /// Как сильно надо тряхнуть: на сколько единиц в секунду удар меняет скорость тела.
+    pub strength: f32,
+    /// Какая доля предмета отколется вокруг удара. Единица — весь.
+    pub breaks_off: f32,
+    /// С какой скоростью осколки разлетаются от удара сами.
+    pub burst: f32,
 }
 
 /// Силуэт между двумя своими кадрами. Обе формы отсчитаны от одной и той же точки: край переходит из одной в другую
@@ -300,8 +313,7 @@ pub(crate) struct MomentRecord {
     living: [u32; 2],
     parts: [f32; 2],
     thickness: f32,
-    /// Запись в шейдере кратна шестнадцати байтам.
-    padding: [f32; 3],
+    fragile: [f32; 3],
 }
 
 impl Step {
@@ -396,7 +408,11 @@ impl Moment {
             weight: self.weight,
             windage: self.windage.max(0.0),
             thickness: self.thickness.max(0.0),
-            padding: [0.0; 3],
+            // Ноль вместо прочности — не бьётся вовсе.
+            fragile: self.fragile.map_or([0.0; 3], |own| {
+                let least = f32::MIN_POSITIVE;
+                [own.strength.max(least), own.breaks_off.max(0.0), own.burst]
+            }),
             living: self.living.map_or([UNCHANGING; 2], |living| {
                 living.between.map(|form| form as u32)
             }),

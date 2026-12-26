@@ -45,8 +45,14 @@ pub struct Form {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FormKind {
     Field(Grid),
-    Rectangle { half: Point },
+    Rectangle {
+        half: Point,
+    },
     Disc,
+    /// Осколок: свои стороны он получит на карте, когда предмет разобьют. `first` — где они лежат.
+    Shard {
+        first: u32,
+    },
 }
 
 /// Сетка поля расстояний.
@@ -218,28 +224,84 @@ impl Form {
     pub(crate) fn record(&self, points: u32, field: u32) -> FormRecord {
         let grid = match self.kind {
             FormKind::Field(grid) => grid,
-            FormKind::Rectangle { .. } | FormKind::Disc => Grid::NONE,
+            FormKind::Rectangle { .. } | FormKind::Disc | FormKind::Shard { .. } => Grid::NONE,
         };
         FormRecord {
             kind: match self.kind {
                 FormKind::Field(_) => 0,
                 FormKind::Rectangle { .. } => 1,
                 FormKind::Disc => 2,
+                FormKind::Shard { .. } => 3,
             },
             points,
             count: self.points.len() as u32,
             field,
             half: match self.kind {
                 FormKind::Rectangle { half } => half,
-                FormKind::Field(_) | FormKind::Disc => [0.0; 2],
+                FormKind::Field(_) | FormKind::Disc | FormKind::Shard { .. } => [0.0; 2],
             },
             radius: self.radius,
             cell: grid.cell,
-            size: grid.size,
+            size: match self.kind {
+                FormKind::Shard { first } => [first, 0],
+                _ => grid.size,
+            },
             corner: grid.corner,
             skin: self.skin,
             unused: 0.0,
         }
+    }
+}
+
+/// Точек края у осколка и у того, что осталось от разбитого: место под них оставляют заранее. Те же числа —
+/// `SHARD_POINTS` и `REST_POINTS` в `shatter.wgsl`.
+const SHARD_POINTS: usize = 16;
+const REST_POINTS: usize = 40;
+
+impl Form {
+    /// Форма, которую видеокарта заполнит сама. `first` — где лежат её стороны.
+    pub(crate) fn shard(first: u32) -> Self {
+        Self {
+            kind: FormKind::Shard { first },
+            points: vec![[0.0; 2]; SHARD_POINTS],
+            segments: Vec::new(),
+            radius: 0.0,
+            skin: 0.0,
+            area: 1.0,
+            inertia: 1.0,
+            middle: [0.0; 2],
+        }
+    }
+
+    /// Место под то, что останется от целого: всегда поле, потому что в нём будет дыра.
+    pub(crate) fn rest(&self) -> Self {
+        let [low, high] = self.bounds();
+        let corners = vec![low, [high[0], low[1]], high, [low[0], high[1]]];
+        Self {
+            kind: FormKind::Field(Grid::around(&[corners])),
+            points: vec![[0.0; 2]; REST_POINTS],
+            ..self.clone()
+        }
+    }
+
+    /// Клеток в поле. `None` — форме оно не нужно.
+    pub(crate) const fn field_size(&self) -> Option<[u32; 2]> {
+        match self.kind {
+            FormKind::Field(grid) => Some(grid.size),
+            _ => None,
+        }
+    }
+
+    /// Верхний левый и нижний правый угол.
+    pub(crate) fn bounds(&self) -> [Point; 2] {
+        let ends = self.segments.iter();
+        let ends = ends.flat_map(|[ax, ay, bx, by]| [[*ax, *ay], [*bx, *by]]);
+        ends.fold([[f32::MAX; 2], [f32::MIN; 2]], |[low, high], [x, y]| {
+            [
+                [low[0].min(x), low[1].min(y)],
+                [high[0].max(x), high[1].max(y)],
+            ]
+        })
     }
 }
 

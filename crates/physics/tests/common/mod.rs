@@ -36,13 +36,14 @@ pub fn records_of(gpu: &Gpu, reel: &Reel, steps: usize) -> Vec<Vec<[f32; 4]>> {
 }
 
 /// Полное состояние после каждого шага, а вместе с ним — что услышал бы процессор.
+#[allow(dead_code, reason = "нужно не каждому файлу тестов")]
 pub fn played(
     gpu: &Gpu,
     solver: &mut Solver,
     bodies: usize,
     steps: &[Step],
 ) -> (Vec<Vec<State>>, Vec<News>) {
-    let reel = Reel::new(gpu, bodies, steps.len().max(1)).unwrap();
+    let reel = Reel::new(gpu, bodies, steps.len().max(1), 0).unwrap();
     let (mut kept, mut news) = (Vec::new(), Vec::new());
     for (number, step) in steps.iter().enumerate() {
         let batch = solver
@@ -59,7 +60,7 @@ pub fn played(
 #[allow(dead_code, reason = "нужно не каждому файлу тестов")]
 pub fn passed(gpu: &Gpu, solver: &mut Solver, bodies: usize, steps: &[Step]) -> Vec<News> {
     const AT_ONCE: usize = 30;
-    let reel = Reel::new(gpu, bodies, steps.len()).unwrap();
+    let reel = Reel::new(gpu, bodies, steps.len(), 0).unwrap();
     let portions = steps.chunks(AT_ONCE).enumerate();
     let news = portions.flat_map(|(number, portion)| {
         let batch = solver.run(portion, &reel, number * AT_ONCE).unwrap();

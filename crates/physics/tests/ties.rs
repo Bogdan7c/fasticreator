@@ -43,6 +43,7 @@ const FREE: Moment = Moment {
         turn: 0.0,
     }; 2],
     living: None,
+    fragile: None,
 };
 
 /// Сцена из твёрдых тел и связанных узелков. Ось Y смотрит вниз.
@@ -219,6 +220,7 @@ impl Scene {
             strangers: &self.strangers,
             ties: &self.ties,
             pieces: &self.pieces,
+            ..Default::default()
         };
         Solver::new(&Programs::build(gpu).unwrap(), &setup)
     }
@@ -731,7 +733,7 @@ fn a_broken_setup_is_refused() {
     let mut solver = scene.solver(&gpu.0).unwrap();
     let mut step = scene.step(0);
     step.bonds.clear();
-    let reel = Reel::new(&gpu.0, scene.bodies.len(), 1).unwrap();
+    let reel = Reel::new(&gpu.0, scene.bodies.len(), 1, 0).unwrap();
     assert!(solver.run(&[step], &reel, 0).is_err());
 }
 

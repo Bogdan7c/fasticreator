@@ -10,23 +10,26 @@
 //! | `world` | Записи, которыми обмениваются с видеокартой |
 //! | `tie` | Связи и куски из узелков: верёвка, ткань, мягкое, пружина, шарнир, мотор |
 //! | `solver` | Буферы, конвейеры и отправка шагов |
+//! | `shatter` | Разрушение: предмет, который бьётся, его осколки и проходы резки |
 //! | `reel` | Посчитанное в видеопамяти: лента мест и снимки состояния |
 //!
 //! Состояние тел процессор не видит: расчёт продолжает с того, что лежит на карте, а наружу выходят удары и записи
 //! немногих названных тел.
 mod form;
 mod reel;
+mod shatter;
 mod solver;
 mod tie;
 mod world;
 
 pub use form::{Form, Outline};
 pub use reel::{Pick, Reel, Snapshot, pick};
+pub use shatter::{Brittle, CELL_RECORDS, Grain, MOST_SHARDS};
 pub use solver::{Batch, Knock, News, Programs, Setup, Solver};
 pub use tie::{Bond, End, Holds, MOST_OWN_TIES, Piece, PieceKind, Tie, TieKind};
 pub use world::{
-    Body, Depth, Edges, Force, Hit, Hold, Knot, Living, MOST_FORCES, Moment, Motion, Pinned, Push,
-    Release, State, Step, Turns,
+    Body, Depth, Edges, Force, Fragile, Hit, Hold, Knot, Living, MOST_FORCES, Moment, Motion,
+    Pinned, Push, Release, State, Step, Turns,
 };
 
 /// Шагов расчёта в секунду. То же число — `DT` в `solids.wgsl`.

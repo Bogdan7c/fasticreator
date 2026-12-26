@@ -1,5 +1,5 @@
 //! Посчитанное, которое не покидает видеопамять: лента с местами тел и снимки состояния.
-use crate::{PhysicsError, Result, solver::PATIENCE};
+use crate::{PhysicsError, Result, shatter::CELL_BYTES, solver::PATIENCE};
 use gpu::{Buffer, Gpu, Purpose, Slice};
 
 /// Лента: где стояло каждое тело после каждого из шагов подряд. Лежит в видеопамяти, и рисование читает её там же.
@@ -8,11 +8,17 @@ pub struct Reel {
     pub(crate) records: Buffer,
     pub(crate) bodies: usize,
     pub(crate) steps: usize,
+    /// Клетки осколков: по ним разбитое рисуют. Узор у предмета один на всё падение, поэтому он общий у всех шагов.
+    pub(crate) cells: Option<Buffer>,
 }
 
 /// Полное состояние всех тел после какого-то шага. Лежит в видеопамяти: с него расчёт продолжают.
 #[derive(Clone)]
-pub struct Snapshot(pub(crate) Buffer);
+pub struct Snapshot {
+    pub(crate) states: Buffer,
+    /// Где что треснуло и какие осколки уже отлетели.
+    pub(crate) broken: Option<[Buffer; 2]>,
+}
 
 /// Какая запись нужна: из какой ленты, после какого её шага и какого тела.
 #[derive(Clone, Copy)]
@@ -61,13 +67,21 @@ impl Reel {
     /// Байтов на тело после одного шага: место, поворот или глубина, порванные связи.
     pub const RECORD: usize = size_of::<[f32; 4]>();
 
-    pub fn new(gpu: &Gpu, bodies: usize, steps: usize) -> Result<Self> {
-        let bytes = (bodies * steps * Self::RECORD) as u64;
+    /// `shards` — сколько в мире осколков, разбитых и ещё нет.
+    pub fn new(gpu: &Gpu, bodies: usize, steps: usize, shards: usize) -> Result<Self> {
+        let storage = |bytes: usize| gpu.create_storage(Purpose::Simulation, bytes as u64);
+        let cells = (shards > 0).then(|| storage(shards * CELL_BYTES));
         Ok(Self {
-            records: gpu.create_storage(Purpose::Simulation, bytes)?,
+            records: storage(bodies * steps * Self::RECORD)?,
             bodies,
             steps,
+            cells: cells.transpose()?,
         })
+    }
+
+    /// Клетки осколков: на каждый — запись в [`CELL_RECORDS`] четвёрок чисел.
+    pub const fn cells(&self) -> Option<&Buffer> {
+        self.cells.as_ref()
     }
 
     pub const fn records(&self) -> &Buffer {
@@ -78,13 +92,14 @@ impl Reel {
         self.bodies
     }
 
-    pub const fn bytes(&self) -> u64 {
-        (self.bodies * self.steps * Self::RECORD) as u64
+    pub fn bytes(&self) -> u64 {
+        let cells = self.cells.as_ref().map_or(0, Buffer::size);
+        (self.bodies * self.steps * Self::RECORD) as u64 + cells
     }
 }
 
 impl Snapshot {
     pub const fn states(&self) -> &Buffer {
-        &self.0
+        &self.states
     }
 }

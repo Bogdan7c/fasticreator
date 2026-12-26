@@ -3,6 +3,7 @@ use crate::{
     PhysicsError, Result,
     form::{Form, FormKind},
     reel::{Reel, Snapshot},
+    shatter::{At, Brittle, Remains, Reserve, Shards, Table, Tools},
     tie::{
         BondRecord, End, KnotRecord, MOST_OWN_TIES, Piece, PieceKind, PieceRecord, Tie, TieRecord,
     },
@@ -18,6 +19,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 const SOLIDS: &str = concat!(
     include_str!("shaders/solids.wgsl"),
     include_str!("shaders/ties.wgsl"),
+    include_str!("shaders/shape.wgsl"),
 );
 const FIELD: &str = include_str!("shaders/form.wgsl");
 
@@ -56,6 +58,8 @@ pub struct Setup<'a> {
     pub strangers: &'a [(usize, usize)],
     pub ties: &'a [Tie],
     pub pieces: &'a [Piece],
+    /// Кто бьётся и какие тела станут его осколками.
+    pub brittle: &'a [Brittle],
 }
 
 /// Собранный мир: формы и тела уже в видеопамяти.
@@ -72,6 +76,7 @@ pub struct Solver {
     bonds: usize,
     anchors: usize,
     pieces: usize,
+    shards: Shards,
     /// С чего начать, прежде чем идти дальше. `None` — с того, на чём остановились.
     start: Option<Start>,
 }
@@ -101,6 +106,7 @@ impl Programs {
 struct Pipelines {
     together: ComputePipeline,
     passes: [ComputePipeline; 18],
+    tools: Tools,
 }
 
 /// Буферы, которые не меняются от шага к шагу или живут только внутри расчёта.
@@ -206,12 +212,26 @@ impl Solver {
         let storage = |bytes: u64| gpu.create_storage(Purpose::Simulation, bytes);
         let pieces: Vec<PieceRecord> = setup.pieces.iter().map(PieceRecord::new).collect();
         let (table, words) = strangers(setup);
-        let shapes = Shapes::of(forms);
+        let reserve = Reserve::of(setup)?;
+        let shapes = Shapes::of(forms.iter().chain(&reserve.forms));
+        // Резка меняет формы и тела прямо на карте.
+        let is_changed = !setup.brittle.is_empty();
+        let table_of = |bytes: &[u8]| -> Result<Buffer> {
+            if !is_changed {
+                return Ok(gpu.create_geometry(&[bytes])?);
+            }
+            let buffer = storage(bytes.len() as u64)?;
+            let mut work = gpu.computation()?;
+            work.write(whole(&buffer), bytes)?;
+            work.submit()?;
+            Ok(buffer)
+        };
+        let records = fasteners.bodies(setup, &reserve);
         let world = World {
-            forms: gpu.create_geometry(&[cast_slice(&shapes.records)])?,
-            points: gpu.create_geometry(&[cast_slice(&shapes.points)])?,
+            forms: table_of(cast_slice(&shapes.records))?,
+            points: table_of(cast_slice(&shapes.points))?,
             fields: shapes.fields(gpu)?,
-            bodies: gpu.create_geometry(&[cast_slice(&fasteners.bodies(setup))])?,
+            bodies: table_of(cast_slice(&records))?,
             strangers: gpu.create_geometry(&[cast_slice(&table)])?,
             states: storage(count * size_of::<State>() as u64)?,
             drafts: storage(count * DRAFT_BYTES)?,
@@ -236,6 +256,7 @@ impl Solver {
             bonds: fasteners.bonds,
             anchors: fasteners.anchors,
             pieces: setup.pieces.len(),
+            shards: Shards::new(gpu, &reserve)?,
             start: Some(Start::Nothing),
         })
     }
@@ -252,24 +273,47 @@ impl Solver {
         let mut work = self.gpu.computation()?;
         self.stand_at_start(&mut work)?;
         work.copy(whole(&self.world.states), whole(&kept), bytes)?;
+        let broken = self.shards.keep(&self.gpu, &mut work)?;
         work.submit()?;
-        Ok(Snapshot(kept))
+        Ok(Snapshot {
+            states: kept,
+            broken,
+        })
     }
 
     fn stand_at_start(&mut self, work: &mut Computation) -> Result<()> {
-        match self.start.take() {
-            None => {}
-            Some(Start::Nothing) => {
-                work.clear(&self.world.states);
-                work.clear(&self.world.ears);
+        let Some(start) = self.start.take() else {
+            return Ok(());
+        };
+        let world = &self.world;
+        work.clear(&world.ears);
+        match start {
+            Start::Nothing => {
+                work.clear(&world.states);
+                self.shards.rewind(work, None)?;
             }
-            Some(Start::From(Snapshot(kept))) => {
+            Start::From(Snapshot { states, broken }) => {
                 let bytes = (self.bodies * size_of::<State>()) as u64;
-                work.copy(whole(&kept), whole(&self.world.states), bytes)?;
-                work.clear(&self.world.ears);
+                work.copy(whole(&states), whole(&world.states), bytes)?;
+                self.shards.rewind(work, broken.as_ref())?;
             }
         }
-        Ok(())
+        // Записей шага и ленты возвращённому узору не нужно: на их месте то, что есть под рукой.
+        let table = self.table(&world.strangers, &world.drafts);
+        self.shards.rebuild(work, &self.pipelines.tools, &table)
+    }
+
+    const fn table<'a>(&'a self, moments: &'a Buffer, told: &'a Buffer) -> Table<'a> {
+        let world = &self.world;
+        Table {
+            forms: &world.forms,
+            points: &world.points,
+            fields: &world.fields,
+            bodies: &world.bodies,
+            moments,
+            states: &world.states,
+            told,
+        }
     }
 
     /// Проходит шаги и пишет места тел на ленту, начиная с её записи `first`.
@@ -332,9 +376,31 @@ impl Solver {
             &self.world.leads,
             &news,
             &self.world.ears,
+            &self.shards.fates,
+            &self.shards.cells,
         ];
+        let table = self.table(&moments, &reel.records);
+        let fragile = steps.iter().flat_map(|step| &step.moments);
+        let mut fragile = fragile.filter_map(|moment| moment.fragile);
+        let remains = if fragile.any(|own| own.breaks_off < 1.0) {
+            Remains::Something
+        } else {
+            Remains::Nothing
+        };
         for step in 0..steps.len() as u32 {
-            self.record(&mut work, &buffers, (step, first as u32 + step))?;
+            let told = first as u32 + step;
+            self.shards.before(&mut work, &self.world.states)?;
+            self.record(&mut work, &buffers, (step, told))?;
+            let at = At {
+                step,
+                told,
+                moments: self.moments as u32,
+            };
+            let tools = &self.pipelines.tools;
+            self.shards.after(&mut work, tools, &table, (at, remains))?;
+        }
+        if let Some(cells) = &reel.cells {
+            work.copy(whole(&self.shards.cells), whole(cells), cells.size())?;
         }
         let news = work.download(whole(&news), bytes)?;
         Ok(Batch {
@@ -478,6 +544,7 @@ impl Pipelines {
             .collect::<std::result::Result<_, _>>()?;
         Ok(Self {
             together: pipeline("together")?,
+            tools: Tools::build(gpu)?,
             passes: passes
                 .try_into()
                 .map_err(|_| mismatch("проходов не столько, сколько имён"))?,
@@ -608,7 +675,7 @@ impl Fasteners {
         })
     }
 
-    fn bodies(&self, setup: &Setup<'_>) -> Vec<BodyRecord> {
+    fn bodies(&self, setup: &Setup<'_>, reserve: &Reserve) -> Vec<BodyRecord> {
         let mut first_tie = 0;
         let bodies = setup.bodies.iter().enumerate();
         bodies
@@ -620,14 +687,16 @@ impl Fasteners {
                     .iter()
                     .position(|piece| piece.knots.contains(&number));
                 let [ties, chains] = self.fans[number];
+                let form_number = reserve.form_of[number].unwrap_or(body.form as u32);
+                let (brittle, role) = reserve.roles[number].unwrap_or_default();
                 let record = BodyRecord {
                     light: 1.0 / form.area,
                     nimble: 1.0 / form.inertia,
-                    form: body.form as u32,
+                    form: form_number,
                     clip: body.clip as u32,
                     moment: body.moment as u32,
-                    kind: knot.kind,
-                    piece: piece.unwrap_or(0) as u32,
+                    kind: knot.kind | role,
+                    piece: piece.map_or(brittle, |piece| piece as u32),
                     fan: ties | chains << 16,
                     spot: knot.spot,
                     puff: knot.puff,
@@ -653,7 +722,7 @@ struct Shapes {
 }
 
 impl Shapes {
-    fn of(forms: &[Form]) -> Self {
+    fn of<'a>(forms: impl Iterator<Item = &'a Form>) -> Self {
         let mut shapes = Self {
             records: Vec::new(),
             points: Vec::new(),
@@ -760,7 +829,7 @@ fn bridge(ties: &[Tie], chained: &[bool], records: &mut [TieRecord]) {
     }
 }
 
-const fn whole(buffer: &Buffer) -> Slice<'_> {
+pub(crate) const fn whole(buffer: &Buffer) -> Slice<'_> {
     Slice { buffer, offset: 0 }
 }
 
