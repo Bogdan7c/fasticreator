@@ -171,6 +171,8 @@ fn harmless_troubles_are_counted_and_do_not_reopen_the_card() {
         run.filter(|run| run.frames > frames).map(|run| run.start)
     };
     let start = wait_for(|| reached(2_000));
+    // Индикатор показывает то, что слышно: первые секунды подъёма тихие, но не немые.
+    wait_for(|| (player.poll().levels.output[0] > 0.0).then_some(()));
     for kind in [
         cpal::ErrorKind::Xrun,
         cpal::ErrorKind::Xrun,
@@ -260,6 +262,29 @@ fn a_lost_device_with_a_replacement_is_heard_again_right_away() {
         "первая попытка не ждёт"
     );
     assert!(complaints > 0, "человек ничего не узнал");
+    assert_eq!(card.times_opened(), 2);
+}
+
+/// Карта умерла на паузе, а при пуске нашлась новая: жаловаться не на что.
+#[test]
+fn a_card_lost_on_pause_is_replaced_without_a_complaint() {
+    let card = StandCard::default();
+    let player = player_on(&card, ramp_montage());
+    let sounding = |start: u64| {
+        let run = player.card_report().run;
+        run.filter(|run| run.start > start && run.frames > 2_000)
+    };
+    player.play(1.0);
+    let first = wait_for(|| sounding(0)).start;
+    player.pause();
+    wait_for(|| card.played().ends_with(&[0.0; 512]).then_some(()));
+    card.complain(cpal::ErrorKind::DeviceNotAvailable);
+    wait_for(|| card.has_said_everything().then_some(()));
+    player.play(1.0);
+    wait_for(|| {
+        assert_eq!(player.poll().device_error, None);
+        sounding(first)
+    });
     assert_eq!(card.times_opened(), 2);
 }
 

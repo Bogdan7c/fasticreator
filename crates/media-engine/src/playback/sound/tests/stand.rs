@@ -61,6 +61,11 @@ impl StandCard {
         self.0.troubles.lock().unwrap().push_back(kind);
     }
 
+    /// Обо всех ли ошибках карта уже сообщила.
+    pub(super) fn has_said_everything(&self) -> bool {
+        self.0.troubles.lock().unwrap().is_empty()
+    }
+
     /// Карты нет: открыть её нельзя.
     pub(super) fn take_away(&self) {
         self.0.is_unplugged.store(true, Ordering::Release);
@@ -105,14 +110,18 @@ impl CardHost for StandCard {
             let mut next = Instant::now();
             let mut output = [0.0; PERIOD * 2];
             while !closed.load(Ordering::Acquire) {
-                let trouble = state.troubles.lock().unwrap().pop_front();
+                let mut troubles = state.troubles.lock().unwrap();
+                let trouble = troubles.front().copied();
                 if let Some(kind) = trouble {
                     errors.accept(&cpal::Error::new(kind));
+                    // Снимаем с очереди только принятую: по очереди видно, что карта всё сказала.
+                    troubles.pop_front();
                     // После такой ошибки поток cpal заканчивается.
                     if kind == cpal::ErrorKind::DeviceNotAvailable {
                         return;
                     }
                 }
+                drop(troubles);
                 if !state.is_deaf.load(Ordering::Acquire) {
                     sound.fill(&mut output, Duration::from_millis(5));
                     let left = output.iter().step_by(2);

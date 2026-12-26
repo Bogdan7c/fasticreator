@@ -166,11 +166,19 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         }
         self.soundtrack.set_soft_edge(self.speakers.soft_edge());
         self.soundtrack.show(&order.timeline);
-        self.notice_broken_card();
+        let failure = self.device.as_ref().and_then(Device::failure);
+        let failure = failure.map(str::to_owned);
         if self.ready_start != order.start {
+            if failure.is_some() {
+                // Карта умерла до пуска. Если новая откроется, жаловаться не на что.
+                self.device = None;
+            }
             self.ready_start = order.start;
             self.prepare(order);
-        } else if order.is_audible() && self.device.is_none() && self.bring_card_back(order) {
+        } else if let Some(reason) = failure {
+            self.lose_device(Loss::Card(reason));
+        }
+        if order.is_audible() && self.device.is_none() && self.bring_card_back(order) {
             // Игра пошла с этого же места новым запуском, за ним придёт новый приказ.
             return;
         }
@@ -224,14 +232,6 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         }
     }
 
-    /// Карта сообщила об отказе: говорим об этом сразу, а монтаж идёт дальше без звука.
-    fn notice_broken_card(&mut self) {
-        let failure = self.device.as_ref().and_then(Device::failure);
-        if let Some(reason) = failure.map(str::to_owned) {
-            self.lose_device(Loss::Card(reason));
-        }
-    }
-
     /// Пробует вернуть пропавшую карту, не останавливая игру. Отвечает, пошёл ли звук заново.
     fn bring_card_back(&mut self, order: &Order) -> bool {
         let is_rested = |opened: Instant| opened.elapsed() >= REOPEN_INTERVAL;
@@ -260,8 +260,9 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             self.speakers.count_return();
             self.shared.notify();
         } else {
-            // Играть этой карте нечего: нового запуска ради неё не будет.
+            // Запуск ещё готовится или игру остановили: карту откроют, когда она пригодится.
             self.device = None;
+            self.is_card_wanted = true;
         }
         is_restarted
     }
