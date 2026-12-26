@@ -50,6 +50,9 @@
 | Разрушение: удар, узор, осколки, дыра | `crates/physics/src/shatter.rs`, `shatter.wgsl`; край формы — `shape.wgsl` |
 | Рисование осколков и их рамка | `render/shards.rs`, `shards.wgsl`, `surround.wgsl` |
 | Вещество: крупинки, сетка, толчки телам | `crates/physics/src/matter.rs`, `matter.wgsl`; источники и число крупинок — `src/engine/solids/matter.rs` |
+| Газ: воздух, копоть и жар | `crates/physics/src/gas.rs`, `gas.wgsl`; источники — `src/engine/solids/gas.rs`; рисование — `render/gas.rs`, `gas_field.wgsl`, `gas_light.wgsl`, `gas_face.wgsl` |
+| Круги на воде: высоты и берега | `crates/physics/src/pond.rs`, `pond.wgsl`; капли — `src/engine/solids/waves.rs`; рисование — `render/waves.rs`, `wave_field.wgsl`, `wave_face.wgsl` |
+| Какие тела рядом с клеткой: общее у вещества, газа и воды | `crates/physics/src/near.rs`, `near.wgsl` |
 | Рисование вещества прямо из ленты | `timeline/matter.rs`, `render/matter.rs`, `matter_heap.wgsl`, `matter_smooth.wgsl`, `matter_face.wgsl`, `matter_grit.wgsl` |
 | Вопросы окна | `src/engine/solids/answers.rs`, `render/glance.rs` |
 | Тест на байты и на выброшенные куски | `src/engine/solids/tape_tests.rs` |
