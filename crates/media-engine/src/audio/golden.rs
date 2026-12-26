@@ -367,6 +367,12 @@ fn processed_cases() -> Vec<SoundCase> {
             frequency_hz: 3000.0,
         }],
     )];
+    let mut moving_layer = quiet_layer.clone();
+    let mut moving = layer(1.0, Vec::new());
+    moving.style = keys(&[(0.1, 0.1), (0.3, 0.8), (0.4, 0.3)]);
+    moving.fade_in = seconds(0.06);
+    moving.fade_out = seconds(0.02);
+    moving_layer.audio_layers = vec![moving];
     let foreign = audio_clip(1, noise(44_100, 1), 0.0, 0.8, 0.5);
 
     vec![
@@ -393,6 +399,12 @@ fn processed_cases() -> Vec<SoundCase> {
             quiet_layer,
             Agreement::Exact,
             Golden::Bits(0xd227_bb28_2458_f070),
+        ),
+        case(
+            "слой со спадами и ключами",
+            moving_layer,
+            Agreement::CurveError,
+            numbers([0.1145308, -0.0638088, -0.2134034, -0.2205568], OWN_MATH),
         ),
         case(
             "вдвое быстрее",

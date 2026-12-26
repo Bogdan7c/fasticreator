@@ -255,6 +255,42 @@ fn tracks_keep_their_volume_under_a_layer_and_inside_a_compound() {
     assert_eq!(mixer.take_levels().tracks, vec![]);
 }
 
+/// Короткий спад слоя и ключи его громкости идут прямой: ни одной ступеньки круче её самой.
+#[test]
+fn a_short_fade_of_a_layer_has_no_steps() {
+    /// Громкость растёт с нуля до единицы за сотую долю секунды, начиная с первой секунды.
+    #[derive(Debug)]
+    struct Rise;
+    impl StyleSource for Rise {
+        fn visual_at(&self, _at: Moment<'_>) -> VisualStyle {
+            VisualStyle::default()
+        }
+        fn gain_at(&self, at: MediaTime) -> f32 {
+            ((at.as_secs_f64() - 1.0) * 100.0).clamp(0.0, 1.0) as f32
+        }
+    }
+    const FADE: f64 = 0.01;
+    /// На столько меняется уровень 0,5 за отсчёт такого спада.
+    const SLOPE: f32 = 0.5 / 480.0;
+    let mut faded = layer(9, 1, 1.0, 1.5, Vec::new());
+    faded.style = Arc::new(FixedStyle(VisualStyle::default(), 0.0));
+    faded.fade_in = seconds(FADE);
+    faded.fade_out = seconds(FADE);
+    let mut keyed = layer(9, 1, 0.0, 4.0, Vec::new());
+    keyed.style = Arc::new(Rise);
+    for (name, layer, silent) in [("спад", faded, 60_000), ("ключи", keyed, 40_000)] {
+        let mut montage = with_clips(vec![on_track(1, 0)]);
+        montage.audio_layers = vec![layer];
+        let heard = stereo(&mut AudioMixer::new(), &montage, 0, 96_000);
+        let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+        assert_eq!(left[silent], 0.0, "{name}");
+        close(left[90_000], 0.5, 1e-6);
+        let steepest = left.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+        let steepest = steepest.fold(0.0, f32::max);
+        assert!(steepest < SLOPE * 1.01, "{name}: {steepest} при {SLOPE}");
+    }
+}
+
 /// Громкость клипа сменили во время звучания: ступеньки, то есть щелчка, нет.
 #[test]
 fn a_new_clip_volume_is_reached_without_a_click() {

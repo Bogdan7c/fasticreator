@@ -109,20 +109,55 @@ impl OpenLayer {
     }
 }
 
-/// Смешивает исходный звук с обработанным: по краям слоя его сила нарастает и убывает.
-fn blend(scene: Scene<'_>, layer: &AudioLayer, start: i64, heard: &Heard, target: &mut [f32]) {
-    let rate = scene.format.sample_rate;
-    let step = GAIN_STEP * scene.channels();
-    for (index, block) in target.chunks_mut(step).enumerate() {
-        let at = MediaTime::from_samples(start + (index * GAIN_STEP) as i64, rate);
-        let gain = layer.style.gain_at(at);
-        let strength = strength_at(layer, at);
-        let part = index * step..index * step + block.len();
-        let before = &heard.untouched[part.clone()];
-        let after = &heard.processed[part];
-        for ((sum, before), after) in block.iter_mut().zip(before).zip(after) {
-            *sum = before + (after * gain - before) * strength;
+/// Как слой слышен в один момент: громкость обработанного и его доля в общем звуке.
+#[derive(Clone, Copy)]
+struct Presence {
+    gain: f32,
+    strength: f32,
+}
+
+impl Presence {
+    fn at(layer: &AudioLayer, moment: MediaTime) -> Self {
+        Self {
+            gain: layer.style.gain_at(moment),
+            strength: strength_at(layer, moment),
         }
+    }
+
+    /// Доля `share` пути к `next` по прямой.
+    fn toward(self, next: Self, share: f32) -> Self {
+        Self {
+            gain: self.gain + (next.gain - self.gain) * share,
+            strength: self.strength + (next.strength - self.strength) * share,
+        }
+    }
+}
+
+/// Смешивает исходный звук с обработанным: по краям слоя его сила нарастает и убывает.
+/// Между замерами, как и у клипа, идёт прямая: ступеньки на коротком спаде слышны щелчками.
+fn blend(scene: Scene<'_>, layer: &AudioLayer, start: i64, heard: &Heard, target: &mut [f32]) {
+    let channels = scene.channels();
+    let step = GAIN_STEP * channels;
+    let presence_at = |frame: usize| {
+        let sample = start + frame as i64;
+        let moment = MediaTime::from_samples(sample, scene.format.sample_rate);
+        Presence::at(layer, moment)
+    };
+    let mut presence = presence_at(0);
+    for (index, block) in target.chunks_mut(step).enumerate() {
+        let length = block.len() / channels;
+        let next = presence_at(index * GAIN_STEP + length);
+        let part = index * step..index * step + block.len();
+        let before = heard.untouched[part.clone()].chunks(channels);
+        let after = heard.processed[part].chunks(channels);
+        let frames = block.chunks_mut(channels).zip(before.zip(after));
+        for (passed, (frame, (before, after))) in frames.enumerate() {
+            let Presence { gain, strength } = presence.toward(next, passed as f32 / length as f32);
+            for ((sum, before), after) in frame.iter_mut().zip(before).zip(after) {
+                *sum = before + (after * gain - before) * strength;
+            }
+        }
+        presence = next;
     }
 }
 
