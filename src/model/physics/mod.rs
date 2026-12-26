@@ -56,6 +56,9 @@ pub enum PhysicsKnob {
     FlameHeight,
     Swirls,
     Fumes,
+    /// Сбивает ли огонь то, что на него льётся, и когда он загорается снова.
+    Quenched,
+    Relights,
     Lasts,
     Slope,
     Tint,
@@ -120,7 +123,7 @@ pub enum PhysicsKnob {
 }
 
 impl PhysicsKnob {
-    const ALL: [Self; 77] = [
+    const ALL: [Self; 79] = [
         Self::Acts,
         Self::Strength,
         Self::Direction,
@@ -137,6 +140,8 @@ impl PhysicsKnob {
         Self::FlameHeight,
         Self::Swirls,
         Self::Fumes,
+        Self::Quenched,
+        Self::Relights,
         Self::Lasts,
         Self::Slope,
         Self::Tint,

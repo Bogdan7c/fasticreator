@@ -5,6 +5,8 @@ use physics::*;
 use std::{f32::consts::FRAC_PI_2, time::Duration};
 
 const GRAVITY: f32 = 10.0;
+/// Скорость звука в воде: насколько она сжимается.
+const SOUND: f32 = 40.0;
 /// Половины кадра в единицах расчёта.
 const FRAME: [f32; 2] = [9.6, 5.4];
 
@@ -41,6 +43,8 @@ struct Scene {
     /// Сколько шагов источник открыт.
     opens: usize,
     strangers: Vec<(usize, usize)>,
+    /// Кусок воды, который падает с самого начала: стороны и середина.
+    water: Option<[[f32; 2]; 2]>,
 }
 
 fn smoke() -> Gas {
@@ -68,6 +72,7 @@ fn smoke() -> Gas {
         swells: 0.0,
         windage: 1.0,
         burns: false,
+        relights: None,
         seed: 1,
         is_gone: false,
     }
@@ -133,7 +138,53 @@ impl Scene {
             wind: [0.0; 2],
             opens: usize::MAX,
             strangers: Vec::new(),
+            water: None,
         }
+    }
+
+    /// Сетка воды и сколько крупинок в ряду.
+    fn basin(&self) -> Option<(Basin, u32)> {
+        const CELL: f32 = 0.12;
+        let [sides, _] = self.water?;
+        let [row, rows] = sides.map(|side| (side / (CELL * 0.5)) as u32);
+        let basin = Basin {
+            corner: FRAME.map(|half| -half - 1.0),
+            cell: CELL,
+            size: FRAME.map(|half| ((half + 1.0) * 2.0 / CELL).ceil() as u32 + 2),
+            shares: Basin::shares_for(CELL, SOUND),
+            grains: (row * rows) as usize,
+            clips: vec![self.things.len() + self.gases.len()],
+        };
+        Some((basin, row))
+    }
+
+    /// Вся вода появляется на первом шаге.
+    fn stuffs(&self, number: usize) -> Vec<Stuff> {
+        let Some(((basin, row), [sides, place])) = self.basin().zip(self.water) else {
+            return Vec::new();
+        };
+        let whole = basin.grains;
+        vec![Stuff {
+            build: Build::Liquid,
+            edges: [true, false, false, false],
+            weight: 2.0,
+            sound: SOUND,
+            thickness: 0.0,
+            grip: 0.0,
+            lively: 0.9,
+            windage: 1.0,
+            sticky: 0.0,
+            grains: if number == 0 { 0..whole } else { whole..whole },
+            source: Source::Box {
+                sides,
+                laid: Laid::Rows(row),
+            },
+            stands: [Hold { place, turn: 0.0 }; 2],
+            sizes: [1.0; 2],
+            seed: 1,
+            vessel: None,
+            is_gone: false,
+        }]
     }
 
     fn air(&self) -> Air {
@@ -197,7 +248,7 @@ impl Scene {
             moments: moments.collect(),
             bonds: Vec::new(),
             anchors: Vec::new(),
-            stuffs: Vec::new(),
+            stuffs: self.stuffs(number),
             gases: gases.collect(),
             age: number as f32,
             ripples: Vec::new(),
@@ -214,6 +265,7 @@ impl Scene {
             bodies: &bodies,
             strangers: &self.strangers,
             air: Some(self.air()),
+            basin: self.basin().map(|(basin, _)| basin),
             ..Setup::default()
         };
         Solver::new(&Programs::build(gpu).unwrap(), &setup).unwrap()
@@ -228,6 +280,8 @@ impl Scene {
         for portion in steps.chunks(TOGETHER) {
             let reel = Reel::new(gpu, self.things.len(), portion.len(), 0).unwrap();
             let reel = reel.with_gas(gpu, words).unwrap();
+            let grains = self.basin().map_or(0, |(basin, _)| basin.grains);
+            let reel = reel.with_grains(gpu, grains).unwrap();
             solver.run(portion, &reel, 0).unwrap().wait(gpu).unwrap();
             let told = download(gpu, reel.gas().unwrap());
             let told: Vec<u32> = bytemuck::allocation::pod_collect_to_vec(&told);
@@ -429,6 +483,46 @@ fn detail_does_not_change_how_high_it_goes() {
 }
 
 /// Мир и шаг, которые друг другу не подходят, расчёт не начинает.
+/// Вода сбивает пламя, источник какое-то время мокрый, а потом загорается снова. Кого вода не касается, тот горит как горел.
+#[test]
+fn water_puts_out_fire_until_the_place_dries() {
+    let gpu = open();
+    let burnt = |relights: Option<f32>, moments: [usize; 3]| {
+        let mut scene = Scene::of(Vec::new(), vec![Gas { relights, ..fire() }]);
+        scene.water = Some([[4.0, 2.0], [0.0, -4.0]]);
+        let mut solver = scene.solver(&gpu.0);
+        let mut from = 0;
+        moments.map(|to| {
+            let heat = scene.go(&gpu.0, &mut solver, from..to);
+            from = to;
+            heat[0].cells.iter().map(|own| own[1]).sum::<f32>()
+        })
+    };
+    // Вода долетает до пола примерно за секунду, брызги падают ещё две, а потом место сохнет.
+    let [before, doused, again] = burnt(Some(0.3), [50, 100, 330]);
+    assert!(before > 100.0, "{before}");
+    assert!(doused < before * 0.05, "{doused} из {before}");
+    assert!(again > before * 0.5, "{again} из {before}");
+    let [before, untouched, _] = burnt(None, [50, 100, 101]);
+    assert!(untouched > before * 0.5, "{untouched} из {before}");
+}
+
+/// Мокрое место помнит и снимок: пересчёт с середины даёт ту же картинку.
+#[test]
+fn a_snapshot_remembers_what_is_wet() {
+    let gpu = open();
+    let relights = Some(1.5);
+    let mut scene = Scene::of(Vec::new(), vec![Gas { relights, ..fire() }]);
+    scene.water = Some([[4.0, 2.0], [0.0, -4.0]]);
+    let mut solver = scene.solver(&gpu.0);
+    scene.go(&gpu.0, &mut solver, 0..100);
+    let kept = solver.keep().unwrap();
+    let first = scene.go(&gpu.0, &mut solver, 100..200);
+    solver.rewind(Some(kept));
+    let second = scene.go(&gpu.0, &mut solver, 100..200);
+    assert!(first[0].cells == second[0].cells);
+}
+
 #[test]
 fn wrong_worlds_are_refused() {
     let gpu = open();

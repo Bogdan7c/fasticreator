@@ -529,7 +529,10 @@ impl Solver {
                     age: steps[step as usize].age,
                 };
                 let tools = &self.pipelines.gas;
-                haze.after(&mut work, tools, &around, (records, tape), at)?;
+                let matter = self.pool.as_ref().zip(flow.as_ref());
+                let matter =
+                    matter.and_then(|(pool, flow)| pool.settled(flow.poured[step as usize]));
+                haze.after(&mut work, tools, &around, (records, tape), matter, at)?;
             }
             if let (Some(waves), Some((records, tape))) = (&self.waves, &swell) {
                 let own = &steps[step as usize];

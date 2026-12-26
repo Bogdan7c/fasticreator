@@ -4,6 +4,7 @@
 //! места уходят на ту же ленту ([`crate::Reel`]), и рисование читает их там.
 use crate::{
     Hold, PhysicsError, Result,
+    gas::Settled,
     near::{self, Around},
     solver::{Setup, whole},
     world::State,
@@ -425,6 +426,14 @@ impl Pool {
 
     pub(crate) const fn basin(&self) -> &Basin {
         &self.basin
+    }
+
+    /// Сетка после только что пройденного шага. `None` — ни одной крупинки ещё нет, и в узлах может лежать что угодно.
+    pub(crate) fn settled(&self, poured: usize) -> Option<Settled<'_>> {
+        (poured > 0).then_some(Settled {
+            basin: &self.basin,
+            nodes: &self.flow,
+        })
     }
 
     pub(crate) fn check(&self, stuffs: &[Stuff], forms: usize) -> Result<()> {

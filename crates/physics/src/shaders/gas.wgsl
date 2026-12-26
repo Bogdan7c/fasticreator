@@ -47,8 +47,9 @@ struct Gas {
     seed: u32,
     // Тело, на котором стоит источник. `NOBODY` — ни на каком.
     carrier: u32,
-    unused0: u32,
-    unused1: u32,
+    // Сбивает ли его то, что на него льётся и сыплется, и через сколько секунд сбитый источник снова горит.
+    is_quenched: u32,
+    relights: f32,
 }
 
 struct Order {
@@ -69,6 +70,9 @@ struct Order {
     shown: vec4u,
     // Этаж решателя давления: ширина, высота, где он начинается, и какие клетки обновляют — чётные или нечётные.
     floor_: vec4u,
+    // Сетка вещества: левый верхний угол, сторона клетки, стороны в клетках. Ноль клеток — вещества нет.
+    basin: vec4f,
+    basin_size: vec4u,
 }
 
 @group(0) @binding(0) var<storage, read> forms: array<Form>;
@@ -98,6 +102,10 @@ struct Order {
 // Этажи решателя: открытость левой и верхней грани, давление и сколько воздуха лишнего.
 @group(0) @binding(18) var<storage, read_write> floors: array<vec4f>;
 @group(0) @binding(19) var<storage, read_write> tape: array<u32>;
+// Сетка вещества после этого же шага: скорость и масса в узле.
+@group(0) @binding(21) var<storage, read> matter: array<vec4f>;
+// Когда клетку дыма последний раз залило: номер шага плюс один. Ноль — ни разу.
+@group(0) @binding(22) var<storage, read_write> soaked: array<f32>;
 var<immediate> order: Order;
 
 const DT = 1.0 / 60.0;
@@ -668,6 +676,40 @@ fn breath(at: vec2f, source: Gas) -> f32 {
     return clamp(0.62 + 0.75 * luck, 0.0, 1.0);
 }
 
+// ---- Вода против огня ----
+
+// Масса вещества в узле, где оно лежит сплошь. То же число — в `matter.wgsl`.
+const FULL = 4.0;
+// С такой доли вещества место считается залитым: одна капля на клетку — это уже много.
+const SOAKS = 0.12;
+// Какую долю жара сбивает за шаг сплошная вода.
+const QUENCH = 0.5;
+// За столько секунд сбитый источник разгорается снова.
+const KINDLES = 0.6;
+
+fn poured_on(at: vec2f) -> f32 {
+    if order.basin_size.x == 0u { return 0.0; }
+    let node = (at - order.basin.xy) / order.basin.z;
+    let low = floor(node);
+    let part = node - low;
+    var sum = 0.0;
+    for (var number = 0; number < 4; number++) {
+        let step = vec2i(number & 1, number >> 1);
+        let tap = vec2i(low) + step;
+        if any(tap < vec2i(0)) || any(tap >= vec2i(order.basin_size.xy)) { continue; }
+        let share = mix(1.0 - part.x, part.x, f32(step.x)) * mix(1.0 - part.y, part.y, f32(step.y));
+        sum += matter[u32(tap.y) * order.basin_size.x + u32(tap.x)].z * share;
+    }
+    return sum / FULL;
+}
+
+// Горит ли ещё источник в этой клетке: единица — как ни в чём не бывало, ноль — залит.
+fn alight(slot: u32, relights: f32) -> f32 {
+    if soaked[slot] == 0.0 { return 1.0; }
+    let dry = (order.age + 1.0 - soaked[slot]) * DT;
+    return smoothstep(relights, relights + KINDLES, dry);
+}
+
 // Поправляет размытое переносом, остужает и рассеивает старое, добавляет новое из источника.
 @compute @workgroup_size(8, 8)
 fn breathe(@builtin(global_invocation_id) id: vec3u) {
@@ -685,14 +727,22 @@ fn breathe(@builtin(global_invocation_id) id: vec3u) {
     var own = clamp(gas[slot] + 0.5 * (old_gas[slot] - again), back.low, back.high);
     // Жар уходит сам и светом: горячее остывает намного быстрее.
     let heat = own.y;
-    let cooled = heat * exp(-0.25 * source.cools) * pow(1.0 + 3.0 * source.cools * heat * heat * heat, -1.0 / 3.0);
+    var cooled = heat * exp(-0.25 * source.cools) * pow(1.0 + 3.0 * source.cools * heat * heat * heat, -1.0 / 3.0);
+    let place = on_world(at);
+    var burning = 1.0;
+    if source.is_quenched == 1u {
+        let wet = poured_on(place);
+        if wet > SOAKS { soaked[slot] = order.age + 1.0; }
+        // Сбитый жар уходит в копоть и пар, как и всякий потерянный.
+        cooled *= 1.0 - QUENCH * smoothstep(0.0, 1.0, wet / (2.0 * SOAKS));
+        burning = alight(slot, source.relights);
+    }
     let lost = heat - cooled;
     own.y = select(cooled, 0.0, cooled < 0.004);
     // Последние следы не висят в кадре вечно.
     own.x = max(own.x * source.keeps + source.fumes * lost - 0.0006, 0.0);
     if source.soot + source.heat > 0.0 {
-        let place = on_world(at);
-        let cover = covered(source, place);
+        let cover = covered(source, place) * burning;
         if cover > 0.0 {
             own = max(own, vec2f(source.soot, source.heat) * cover * breath(place, source));
         }

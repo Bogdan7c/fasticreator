@@ -56,6 +56,35 @@ fn smoke_rises_and_is_already_there_in_the_first_frame() {
     assert!(above(0.0, 3.0) > 8.0);
 }
 
+/// Вода сбивает огонь, а тот, кому она не страшна, горит дальше.
+#[test]
+fn water_puts_out_fire() {
+    let warmth = |is_watered: bool, is_quenched: bool| {
+        let mut stage = Stage::new();
+        let fire = stage.gas(MatterKind::Fire, [0.0, 360.0], 0.0);
+        stage.set(fire, Knob::Quenched, KnobValue::Flag(is_quenched));
+        if is_watered {
+            let stream = stage.gas(MatterKind::Water, [0.0, -400.0], 1.0);
+            // Шире огня: по краям узкой струи он горел бы дальше.
+            stage.set(stream, Knob::JetWidth, 560.0.into());
+        }
+        let pixels = stage.shoot(3.0);
+        let taps = (-20..=20).flat_map(|x| (-20..=20).map(move |y| [x, y]));
+        let warm = taps.map(|[x, y]| {
+            let place = [f64::from(x) * 12.0, 200.0 + f64::from(y) * 12.0];
+            let [red, _, blue] = seen(&pixels, place);
+            f64::from(red.saturating_sub(blue))
+        });
+        warm.sum::<f64>() / 1681.0
+    };
+    let burning = warmth(false, true);
+    assert!(burning > 20.0, "{burning}");
+    let watered = warmth(true, true);
+    assert!(watered < burning * 0.1, "{watered} из {burning}");
+    let kept = warmth(true, false);
+    assert!(kept > burning * 0.3, "{kept} из {burning}");
+}
+
 /// Полка останавливает дым и огонь, а кого дым не замечает, сквозь того проходит.
 #[test]
 fn an_obstacle_stops_smoke_and_an_exception_does_not() {
@@ -189,6 +218,16 @@ fn every_gas_knob_reaches_the_frame() {
 #[ignore = "рисует картинки, а не проверяет"]
 fn gas_scenes() {
     let folder = std::path::PathBuf::from(std::env::var("MATTER_FRAMES").unwrap());
+    for kind in [MatterKind::Water, MatterKind::Sand] {
+        let mut stage = Stage::new();
+        stage.gas(MatterKind::Fire, [0.0, 380.0], 0.0);
+        let stream = stage.gas(kind, [0.0, -400.0], 1.0);
+        stage.set(stream, Knob::JetWidth, 260.0.into());
+        for at in [140, 160, 180, 220, 300, 500] {
+            let name = format!("quench-{}-{at}.ppm", kind.label());
+            save(&folder.join(name), &stage.shoot(f64::from(at) / 100.0));
+        }
+    }
     for kind in [MatterKind::Smoke, MatterKind::Fire] {
         let mut stage = Stage::new();
         stage.gas(kind, [0.0, 380.0], 0.0);

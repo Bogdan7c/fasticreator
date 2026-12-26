@@ -122,6 +122,7 @@ impl Puff {
             swells: 0.0,
             windage: share(Knob::Air),
             burns: false,
+            relights: None,
             seed: physics.number_at(Knob::Pattern, Time::ZERO).max(0.0) as u32,
             is_gone: number >= steps.end,
         };
@@ -135,6 +136,9 @@ impl Puff {
                 fumes: FUMES * share(Knob::Fumes),
                 swells: SWELLS,
                 burns: true,
+                relights: physics
+                    .flag(Knob::Quenched)
+                    .then(|| physics.number_at(Knob::Relights, local)),
                 ..common
             };
         }

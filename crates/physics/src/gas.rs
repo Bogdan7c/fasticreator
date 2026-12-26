@@ -3,7 +3,7 @@
 //! Процессор говорит, откуда газ идёт и какой он. Где он сейчас, процессор не знает: картинка уходит на ту же ленту
 //! ([`crate::Reel`]), и рисование читает её там.
 use crate::{
-    Hold, PhysicsError, Result,
+    Basin, Hold, PhysicsError, Result,
     near::{self, Around},
     solver::{Setup, whole},
     world::State,
@@ -76,6 +76,8 @@ pub struct Gas {
     /// Насколько газ слушается ветра.
     pub windage: f32,
     pub burns: bool,
+    /// Через сколько секунд снова загорится то, что залило водой или засыпало. `None` — его ничто не сбивает.
+    pub relights: Option<f32>,
     /// Другое число — другой узор.
     pub seed: u32,
     /// Дыма больше нет.
@@ -118,7 +120,8 @@ struct GasRecord {
     is_gone: u32,
     seed: u32,
     carrier: u32,
-    unused: [u32; 2],
+    is_quenched: u32,
+    relights: f32,
 }
 
 #[repr(C)]
@@ -137,6 +140,8 @@ struct Order {
     age: f32,
     shown: [u32; 4],
     floor: [u32; 4],
+    basin: [f32; 4],
+    basin_size: [u32; 4],
 }
 
 impl Air {
@@ -197,6 +202,8 @@ impl Air {
             is_gone: u32::from(gas.is_gone),
             seed: gas.seed,
             carrier: gas.carrier.map_or(NOBODY, |body| body as u32),
+            is_quenched: u32::from(gas.relights.is_some()),
+            relights: gas.relights.unwrap_or_default().max(0.0),
             ..GasRecord::zeroed()
         };
         match gas.source {
@@ -309,6 +316,10 @@ pub(crate) struct Haze {
     winds: [Buffer; 2],
     smokes: [Buffer; 2],
     carried: Buffer,
+    /// Когда каждую клетку дыма последний раз залило.
+    soaked: Buffer,
+    /// Вместо сетки вещества там, где вещества нет.
+    dry: Buffer,
     /// Который из двух буферов — нынешний. Меняется после каждого записанного шага, а сам расчёт при этом только читают.
     now: Cell<usize>,
 }
@@ -318,12 +329,21 @@ pub(crate) struct Haze {
 pub(crate) struct KeptGas {
     wind: Buffer,
     smoke: Buffer,
+    soaked: Buffer,
 }
 
 impl KeptGas {
     pub(crate) fn bytes(&self) -> u64 {
-        self.wind.size() + self.smoke.size()
+        self.wind.size() + self.smoke.size() + self.soaked.size()
     }
+}
+
+/// Вещество, которое уже прошло этот шаг: огонь смотрит, не залило ли его.
+#[derive(Clone, Copy)]
+pub(crate) struct Settled<'a> {
+    pub(crate) basin: &'a Basin,
+    /// Скорость и масса в каждом узле сетки.
+    pub(crate) nodes: &'a Buffer,
 }
 
 /// Какой шаг считают.
@@ -359,6 +379,8 @@ impl Haze {
             winds: [storage(nodes * 8)?, storage(nodes * 8)?],
             smokes: [storage(smoke * 8)?, storage(smoke * 8)?],
             carried: storage(smoke * 8)?,
+            soaked: storage(smoke * 4)?,
+            dry: storage(16)?,
             now: Cell::new(0),
             air: air.clone(),
             bodies: setup.bodies.len(),
@@ -378,6 +400,7 @@ impl Haze {
         Ok(KeptGas {
             wind: copied(&self.winds[self.now.get()])?,
             smoke: copied(&self.smokes[self.now.get()])?,
+            soaked: copied(&self.soaked)?,
         })
     }
 
@@ -388,10 +411,12 @@ impl Haze {
             Some(kept) => {
                 work.copy(whole(&kept.wind), whole(wind), wind.size())?;
                 work.copy(whole(&kept.smoke), whole(smoke), smoke.size())?;
+                work.copy(whole(&kept.soaked), whole(&self.soaked), self.soaked.size())?;
             }
             None => {
                 work.clear(wind);
                 work.clear(smoke);
+                work.clear(&self.soaked);
             }
         }
         Ok(())
@@ -409,8 +434,16 @@ impl Haze {
         tools: &Tools,
         around: &Around<'_>,
         (records, tape): (&Buffer, &Buffer),
+        matter: Option<Settled<'_>>,
         at: At,
     ) -> Result<()> {
+        let (basin, basin_size) = matter.map_or(([0.0; 4], [0; 4]), |own| {
+            let Basin {
+                corner, cell, size, ..
+            } = own.basin;
+            ([corner[0], corner[1], *cell, 0.0], [size[0], size[1], 0, 0])
+        });
+        let matter = matter.map_or(&self.dry, |own| own.nodes);
         let [width, height] = self.air.size;
         let [first, count] = self.air.shown;
         for stroke in self.strokes() {
@@ -434,6 +467,8 @@ impl Haze {
                 age: at.age,
                 shown: [first[0], first[1], count[0], count[1]],
                 floor: stroke.floor,
+                basin,
+                basin_size,
             };
             work.dispatch(&Dispatch {
                 pipeline: &tools.0[stroke.pass as usize],
@@ -460,6 +495,8 @@ impl Haze {
                     &self.floors,
                     tape,
                     &self.smokes[1 - smoke],
+                    matter,
+                    &self.soaked,
                 ],
                 parameters: bytes_of(&order),
                 groups: stroke.groups,
