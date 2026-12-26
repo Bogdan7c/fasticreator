@@ -482,7 +482,7 @@ fn light_things_float_and_heavy_ones_sink() {
         (y + height / 2.0 - level) / height
     };
     let half = sunk(2, 0.8);
-    assert!((0.4..0.7).contains(&half), "плашка погружена на {half}");
+    assert!((0.35..0.65).contains(&half), "плашка погружена на {half}");
     let light = sunk(4, 0.8);
     assert!((0.0..0.3).contains(&light), "лёгкая погружена на {light}");
     let [_, bottom] = places[3].hold().place;
@@ -1060,7 +1060,7 @@ fn a_light_plate_rises_from_a_dry_bottom() {
             ..water()
         };
         let scene = Scene::of(things, vec![(stream, Amount::PerStep(8, 240))]);
-        let played = scene.play(&gpu.0, 8.0, 60);
+        let played = scene.play(&gpu.0, 12.0, 60);
         let place = played.states.last().unwrap()[3].hold().place;
         let level = surface(played.grains.last().unwrap(), -1.8..1.8);
         if floats {

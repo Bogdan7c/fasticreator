@@ -31,6 +31,8 @@ struct Step {
 // Номера краёв кадра среди тел.
 const EDGE = 0xfffffff0u;
 
+const REST = 30.0;
+
 fn is_knot(body: u32) -> bool { return (bodies[body].kind & 1u) == 1u; }
 
 fn size_of(step: u32, body: u32) -> f32 { return moments[step * order.moments + bodies[body].moment].held_to.w; }

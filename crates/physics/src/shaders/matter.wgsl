@@ -779,7 +779,7 @@ fn seeping(body: u32, change: vec2f) -> vec2f {
     let low = far - gap_before(body, middle + down * far, -down, far);
     let high = far - gap_before(body, middle - down * far, down, far);
     // Какая доля высоты стоит в воде с каждой стороны и сколько мест там подпёрто.
-    const LOOKS = 5u;
+    const LOOKS = 8u;
     var wet = vec2f(0.0);
     var propped = vec2f(0.0);
     for (var look = 0u; look < LOOKS; look++) {
@@ -801,10 +801,30 @@ fn seeping(body: u32, change: vec2f) -> vec2f {
         is_held |= is_propped(body, middle + down * low + side * f32(place) * far * 0.5);
     }
     if is_held {
-        let lift = max(wet.x, wet.y) / max(now(order.step, body).weight, 1e-3) * heavy * DT;
+        // Уровень попадает между двумя пробами: берут нижнюю, чтобы плавающее у стенки не подбрасывало.
+        let sunk = max(max(wet.x, wet.y) - 1.0 / f32(LOOKS), 0.0);
+        let lift = sunk / max(now(order.step, body).weight, 1e-3) * heavy * DT;
         seeps -= down * max(lift + dot(change, down), 0.0) * f32(lift > 0.0);
     }
     return seeps;
+}
+
+// С какой скоростью, в единицах за секунду, вещество обтекает тело со всех сторон в среднем.
+fn briskness(body: u32) -> f32 {
+    const LOOKS = 12u;
+    let middle = ride_of(body, 1.0).place.xy;
+    let far = reach_of(order.step, body) + order.cell;
+    var sum = vec2f(0.0);
+    for (var look = 0u; look < LOOKS; look++) {
+        let turn = 6.2831853 * f32(look) / f32(LOOKS);
+        let way = vec2f(cos(turn), sin(turn));
+        let edge = far - gap_before(body, middle + way * far, -way, far);
+        let node = vec2i(round(on_grid(middle + way * (edge + order.cell * 1.5))));
+        if any(node < vec2i(0)) || any(node >= vec2i(vec2u(order.width, order.height))) { continue; }
+        let own = flow[u32(node.y) * order.width + u32(node.x)];
+        sum += own.xy;
+    }
+    return length(sum) / f32(LOOKS) * order.cell * f32(order.shares) / DT;
 }
 
 // Сколько пройти от точки до края тела в эту сторону, но не дальше `most`.
@@ -853,14 +873,30 @@ fn heed(@builtin(global_invocation_id) id: vec3u) {
     if swept[id.x].w > 0.0 && !is_knot(id.x) {
         swept[id.x] += vec4f(seeping(id.x, swept[id.x].xy), 0.0, 0.0);
     }
-    let change = swept[id.x].xyz;
+    var change = swept[id.x].xyz;
+    // Спящему телу тяжести шага не давали: без неё ровное давление воды каждый раз подбрасывало бы его.
+    let is_asleep = states[id.x].pose.w >= REST;
+    if is_asleep { change += vec3f(steps[order.step].gravity * DT, 0.0); }
     // Лёжа на дне, тело под ровным давлением не просыпается.
     const WAKES = 0.12;
-    if states[id.x].pose.w > 0.0 && length(change.xy) + abs(change.z) * reach_of(order.step, id.x) > WAKES { states[id.x].pose.w = 0.0; }
+    if is_asleep && length(change.xy) + abs(change.z) * reach_of(order.step, id.x) > WAKES { states[id.x].pose.w = 0.0; }
     var speed = states[id.x].speed + change;
+    if swept[id.x].w > 0.0 {
+        // Плоское дно ложится на воду всей площадью разом, и сжатый слой крупинок отдал бы больше, чем получил. Вещество
+        // не разгоняет тело быстрее, чем движется само, а выталкивает его не резче двух тяжестей.
+        let most = max(length(states[id.x].speed.xy), briskness(id.x)) + 2.0 * length(steps[order.step].gravity) * DT;
+        speed *= min(most / max(length(speed.xy), 1e-6), 1.0);
+    }
     // Почти стоячее вещество держит тело, а не качает его.
     let fast = length(speed.xy) + abs(speed.z) * reach_of(order.step, id.x);
-    if swept[id.x].w > 0.0 && fast < SLOW { speed *= 1.0 - (1.0 - fast / SLOW) * SETTLES * 3.0 * DT; }
+    if swept[id.x].w > 0.0 && fast < SLOW {
+        // Чем легче тело рядом с водой под ним, тем заметнее его толкают отдельные крупинки.
+        let grown = own.held_to.w;
+        let heavy = max(own.weight, 1e-3) * grown * grown / bodies[id.x].light;
+        let around_ = swept[id.x].w / f32(order.shares) * order.cell * order.cell / FULL;
+        let light = clamp(around_ / heavy, 1.0, 4.0);
+        speed *= 1.0 - min((1.0 - fast / SLOW) * SETTLES * 3.0 * light * DT, 0.9);
+    }
     states[id.x].speed = speed;
 }
 
