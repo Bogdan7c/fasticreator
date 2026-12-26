@@ -81,6 +81,7 @@ mod own_effects;
 mod particle_meeting_tests;
 mod particle_picture;
 mod particle_silhouettes;
+mod physics_desk;
 mod picker;
 mod proxy_desk;
 mod record_desk;
@@ -231,6 +232,8 @@ pub struct EditorApp {
     effect_tiles: effect_tiles::EffectTiles,
     drawings: drawing_desk::DrawingDesk,
     tables: table_desk::TableDesk,
+    /// Физика, посчитанная впрок и закреплённая за проектом.
+    physics: physics_desk::PhysicsDesk,
     templates: template_desk::TemplateDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
     inspector_shows_tiles: bool,
@@ -491,6 +494,7 @@ impl EditorApp {
             effect_tiles: services.effect_tiles,
             drawings: drawing_desk::DrawingDesk::default(),
             tables: table_desk::TableDesk::default(),
+            physics: physics_desk::PhysicsDesk::default(),
             templates: template_desk::TemplateDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,
@@ -791,6 +795,7 @@ impl EditorApp {
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(frame_time);
+        self.follow_kept_physics(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
         self.follow_mask_wish();
@@ -1208,6 +1213,7 @@ impl EditorApp {
                 } => {
                     // Документ меняется целиком: приложение не собирает его по частям.
                     self.replace_document(*document, DocumentOrigin::File { written_at });
+                    self.physics.is_other_document = true;
                     // Шапка показывает имя открытого файла, а не прежнее название.
                     self.state
                         .set_project_name(picker::project_name_from_path(&path));

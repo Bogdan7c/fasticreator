@@ -1,6 +1,6 @@
 //! Вещество: вода, песок и снег — крупинки, дым и огонь — клетки. Где они, знает только видеокарта.
+use super::TapePiece;
 use super::{GasFlow, GasLook, Moment};
-use gpu::Buffer;
 use std::{fmt, ops::Range, sync::Arc};
 
 /// Что показывает клип с веществом.
@@ -22,8 +22,8 @@ pub enum Matter {
 #[derive(Clone)]
 pub struct MatterFlow {
     /// Запись и номер первой крупинки клипа в ней.
-    pub before: (Buffer, usize),
-    pub after: (Buffer, usize),
+    pub before: (TapePiece, usize),
+    pub after: (TapePiece, usize),
     /// Какая доля пути между ними пройдена.
     pub part: f32,
     /// Сколько у клипа крупинок и сколько секунд между записями.
@@ -63,14 +63,17 @@ impl MatterFlow {
         places: [&[[f32; 2]]; 2],
         (corner, sides, cell): ([f32; 2], [f32; 2], f32),
     ) -> crate::error::Result<Self> {
-        let packed = |places: &[[f32; 2]]| -> crate::error::Result<(Buffer, usize)> {
+        let packed = |places: &[[f32; 2]]| -> crate::error::Result<(TapePiece, usize)> {
             let words = places.iter().map(|place| {
                 let share = [0, 1].map(|axis| (place[axis] - corner[axis]) / sides[axis]);
                 let [x, y] = share.map(|share| (share * 65534.0).round() as u32);
                 x | y << 16
             });
             let words: Vec<u32> = words.collect();
-            Ok((gpu.create_geometry(&[bytemuck::cast_slice(&words)])?, 0))
+            Ok((
+                gpu.create_geometry(&[bytemuck::cast_slice(&words)])?.into(),
+                0,
+            ))
         };
         Ok(Self {
             before: packed(places[0])?,
@@ -85,7 +88,7 @@ impl MatterFlow {
         })
     }
 
-    pub(crate) const fn range(&self, (_, first): &(Buffer, usize)) -> Range<usize> {
+    pub(crate) const fn range(&self, (_, first): &(TapePiece, usize)) -> Range<usize> {
         *first..*first + self.grains
     }
 }

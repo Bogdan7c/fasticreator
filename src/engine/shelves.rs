@@ -4,6 +4,7 @@ use super::{
     cache_care::CacheKind,
     cache_folder::cache_folder,
     cutouts::{CutoutRecipe, Footage},
+    solids::KeptShelf,
     steady_making::ReadyPaths,
 };
 use crate::{
@@ -47,6 +48,8 @@ pub(crate) struct Shelves {
     pub(crate) clean: CleanShelf,
     /// Файлы с прибавленными деталями. Размер и качество каждый клип выбирает сам.
     pub(crate) detail: DetailShelf,
+    /// Физика, посчитанная впрок или закреплённая за проектом.
+    pub(crate) physics: KeptShelf,
 }
 
 impl Shelves {
@@ -62,6 +65,7 @@ impl Shelves {
             smooth: SmoothShelf::open(smooth_folder(), usual.look(), usual.shutter()),
             clean: clean_shelf(NoiseSettings::default().look()),
             detail: detail_shelf(DetailSettings::default().look()),
+            physics: KeptShelf::of_system(),
         }
     }
 
@@ -86,6 +90,10 @@ impl Shelves {
             cutouts: CutoutShelf::new(folder.join(CUTOUTS_FOLDER)),
             recipe: Arc::default(),
             steadied: ReadyPaths::default(),
+            physics: KeptShelf {
+                beside_project: None,
+                cache: Some(folder.join(CacheKind::Physics.folder())),
+            },
             clean: CleanShelf::open(folder.join(CLEAN_FOLDER), NoiseSettings::default().look()),
             detail: DetailShelf::open(folder.join(DETAIL_FOLDER), DetailSettings::default().look()),
             smooth: SmoothShelf::open(

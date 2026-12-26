@@ -1,14 +1,18 @@
 //! Посчитанный мир: лента с местами тел в видеопамяти и то немногое, что о ней знает процессор, — отпечатки, скорость и
 //! удары. Самих мест здесь нет: рисование получает номера шагов и читает ленту на карте.
+use super::stage::{Bring, Track};
 use super::{
     actor::{moment_of, step_at},
     answers::Answers,
     gas::PuffView,
+    kept::KeptTape,
     matter::PourView,
     rig::{Layout, Owner},
 };
 use crate::{engine::plan::World, model::time::Time};
-use media_engine::timeline::{BodyRecords, BodyUnits, GasFlow, MatterFlow, Posture, WaveFlow};
+use media_engine::timeline::{
+    BodyRecords, BodyUnits, GasFlow, MatterFlow, Posture, TapePiece, WaveFlow,
+};
 use physics::{Air, Knock, News, Reel, Snapshot};
 use std::{
     collections::BTreeSet,
@@ -51,6 +55,8 @@ pub(super) struct Progress {
     is_broken: bool,
     /// Кусок, на который смотрели последним: рядом с ним лента нужнее всего.
     looked: usize,
+    /// Файл, где лежит вся лента: выброшенное берут из него, а не считают.
+    kept: Option<Arc<KeptTape>>,
 }
 
 /// Лента кусками и снимок перед каждым. Все они лежат в видеопамяти, а миры, у которых общее начало, делят их. `None`
@@ -63,15 +69,25 @@ struct Tape {
 }
 
 /// Шаг, который уже посчитан.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Counted {
     /// Отпечаток записи шага.
-    print: u64,
+    pub(super) print: u64,
     /// Отпечаток всех записей от начала мира до этого шага. Одинаковые входы на одной машине дают одинаковые места.
-    chain: u64,
+    pub(super) chain: u64,
     /// То же для последнего шага, на котором хоть что-то сдвинулось: улёгшийся мир выглядит одинаково.
-    shown: u64,
+    pub(super) shown: u64,
     pub(super) news: News,
+}
+
+impl Tape {
+    /// Ничего не посчитано.
+    fn blank() -> Self {
+        Self {
+            reels: Vec::new(),
+            starts: vec![None],
+        }
+    }
 }
 
 impl Counted {
@@ -90,6 +106,7 @@ fn mixed(one: impl Hash, other: impl Hash) -> u64 {
 pub(super) struct Reusable {
     steps: Vec<Counted>,
     tape: Tape,
+    kept: Option<Arc<KeptTape>>,
 }
 
 impl Reusable {
@@ -103,6 +120,14 @@ impl Reusable {
         let common = steps
             .take_while(|(number, step)| print_of(*number) == step.print)
             .count();
+        if self.kept.is_some() && common < length {
+            // Снимков у ленты из файла нет, продолжить её не с чего.
+            return Self {
+                steps: Vec::new(),
+                tape: Tape::blank(),
+                kept: None,
+            };
+        }
         // Продолжить можно только со снимка: начало неполного куска пройдут заново.
         let (ready, reels) = if common == length {
             (common, common.div_ceil(REEL_STEPS))
@@ -142,7 +167,22 @@ impl Progress {
         is_same.then(|| Reusable {
             steps: self.steps.clone(),
             tape: self.tape.clone(),
+            kept: self.kept.clone().filter(|_| self.is_read()),
         })
+    }
+
+    /// Взята ли лента из файла целиком: снимков у такой нет.
+    fn is_read(&self) -> bool {
+        self.kept.is_some() && self.tape.starts.len() < self.tape.reels.len()
+    }
+
+    pub(super) const fn kept(&self) -> Option<&Arc<KeptTape>> {
+        self.kept.as_ref()
+    }
+
+    /// Кусок, если он сейчас в видеопамяти.
+    pub(super) fn reel(&self, number: usize) -> Option<Reel> {
+        self.tape.reels.get(number).cloned().flatten()
     }
 
     /// Снимок перед ближайшим непосчитанным шагом. `None` — считать надо с самого начала.
@@ -182,6 +222,28 @@ impl Progress {
         Some((reel.clone(), step % REEL_STEPS))
     }
 
+    /// Запись `track` в конце шага `number` для рисования и номер шага внутри неё. `None` — такой записи в мире нет.
+    fn tape_after(
+        &self,
+        number: i64,
+        track: Track,
+        bring: Bring<'_>,
+    ) -> Option<(TapePiece, usize)> {
+        let step = self.nearest(number)?;
+        let (number, place) = (step / REEL_STEPS, step % REEL_STEPS);
+        let reel = self.tape.reels.get(number)?;
+        let tape = match (bring, reel) {
+            (Bring::Ready, reel) => track.of(reel.as_ref()?)?.clone().into(),
+            // Посчитать это снова уже не вышло: предмет останется там, где его отпустили.
+            (Bring::Later(_), None) if self.is_broken => return None,
+            (Bring::Later(way), _) => {
+                track.is_in(self.layout()?.shape).then_some(())?;
+                TapePiece::kept(way.to(number, track))
+            }
+        };
+        Some((tape, place))
+    }
+
     /// Какие куски ленты выбросили из тех, что нужны моменту `at`.
     pub(super) fn missing(&self, at: Time) -> impl Iterator<Item = usize> {
         let (step, _) = step_at(at);
@@ -207,6 +269,20 @@ impl Progress {
     #[cfg(test)]
     pub(super) fn reels(&self) -> usize {
         self.tape.reels.iter().flatten().count()
+    }
+
+    /// Кадр смотрит на кусок `reel`. `true` — соседа, до которого дойдут следующим, нет, и его только что попросили вернуть.
+    /// Иначе показ вставал бы на границе каждого выброшенного куска.
+    fn look_at(&mut self, reel: usize) -> bool {
+        let is_backward = reel < self.looked;
+        self.looked = reel;
+        let next = if is_backward {
+            reel.checked_sub(1)
+        } else {
+            Some(reel + 1)
+        };
+        let gone = next.filter(|next| matches!(self.tape.reels.get(*next), Some(None)));
+        gone.is_some_and(|next| self.wanted.insert(next))
     }
 
     /// Выбрасывает далёкие куски, пока лента не уместится в `room` байтов.
@@ -239,16 +315,19 @@ impl Progress {
         owner: &Owner,
         at: Time,
         reach: Option<f32>,
+        bring: Bring<'_>,
     ) -> Option<(Posture, f64)> {
         let layout = self.layout()?;
         let (step, part) = step_at(at);
         let sides = [step - 1, step];
         let [before, after] = sides.map(|number| {
-            let (reel, place) = self.place_after(number)?;
+            let (records, place) = self.tape_after(number, Track::Bodies, bring)?;
             Some(BodyRecords {
-                records: reel.records().clone(),
-                first: place * reel.bodies(),
-                shards: reel.cells().cloned(),
+                records,
+                first: place * layout.shape.bodies,
+                shards: self
+                    .tape_after(number, Track::Shards, bring)
+                    .map(|(tape, _)| tape),
             })
         });
         let [shown, next] = sides.map(|number| Some(&self.steps[self.nearest(number)?]));
@@ -277,7 +356,7 @@ impl Progress {
     }
 
     /// Где в видеопамяти крупинки вещества в момент `at`. `None` — их ещё нет.
-    pub(super) fn flow(&self, pour: &PourView, at: Time) -> Option<MatterFlow> {
+    pub(super) fn flow(&self, pour: &PourView, at: Time, bring: Bring<'_>) -> Option<MatterFlow> {
         let layout = self.layout()?;
         let basin = layout.basin.as_ref()?;
         let (step, part) = step_at(at);
@@ -287,8 +366,7 @@ impl Progress {
         let sides = first.map_or([step - 1, step], |first| [first, first]);
         let step = sides[1];
         let [before, after] = sides.map(|number| {
-            let (reel, place) = self.place_after(number)?;
-            let grains = reel.grains()?.clone();
+            let (grains, place) = self.tape_after(number, Track::Grains, bring)?;
             Some((grains, place * basin.grains + pour.grains.start))
         });
         let poured = pour.poured.get(self.nearest(step)?)?;
@@ -308,7 +386,7 @@ impl Progress {
     }
 
     /// Дым клипа вокруг момента `at`: две записи ленты и что между ними.
-    pub(super) fn smoke(&self, puff: &PuffView, at: Time) -> Option<GasFlow> {
+    pub(super) fn smoke(&self, puff: &PuffView, at: Time, bring: Bring<'_>) -> Option<GasFlow> {
         let layout = self.layout()?;
         let air = layout.air.as_ref()?;
         let (step, part) = step_at(at);
@@ -317,8 +395,7 @@ impl Progress {
         let sides = first.map_or([step - 1, step], |first| [first, first]);
         let layers = air.clips.len();
         let [before, after] = sides.map(|number| {
-            let (reel, place) = self.place_after(number)?;
-            let tape = reel.gas()?.clone();
+            let (tape, place) = self.tape_after(number, Track::Gas, bring)?;
             let words = air.words();
             Some((tape, place * words + puff.layer * (words / layers)))
         });
@@ -339,7 +416,7 @@ impl Progress {
     }
 
     /// Вода слоя `layer` вокруг момента `at`: две записи ленты и что между ними.
-    pub(super) fn waves(&self, layer: usize, at: Time) -> Option<WaveFlow> {
+    pub(super) fn waves(&self, layer: usize, at: Time, bring: Bring<'_>) -> Option<WaveFlow> {
         let layout = self.layout()?;
         let pond = layout.pond.as_ref()?;
         let (step, part) = step_at(at);
@@ -347,8 +424,8 @@ impl Progress {
         let words = pond.words();
         let own = words / pond.clips.len();
         let [before, after] = sides.map(|number| {
-            let (reel, place) = self.place_after(number)?;
-            Some((reel.waves()?.clone(), place * words + layer * own))
+            let (tape, place) = self.tape_after(number, Track::Waves, bring)?;
+            Some((tape, place * words + layer * own))
         });
         let [first, count] = pond.shown;
         let pixels = layout.units.pixels;
@@ -433,13 +510,48 @@ impl Course {
     pub(super) fn begin(&self, layout: Arc<Layout>, ready: Option<Reusable>) {
         let mut progress = self.progress();
         progress.layout = Some(layout);
-        let none = Tape {
-            reels: Vec::new(),
+        let ready = ready.map(|ready| (ready.steps, ready.tape, ready.kept));
+        let ready = ready.unwrap_or_else(|| (Vec::new(), Tape::blank(), None));
+        (progress.steps, progress.tape, progress.kept) = ready;
+        self.advanced.notify_all();
+    }
+
+    /// Всё уже посчитано и лежит в файле: в видеопамять куски вернутся, когда до них дойдут.
+    pub(super) fn begin_read(&self, layout: Arc<Layout>, kept: Arc<KeptTape>) {
+        let mut progress = self.progress();
+        progress.layout = Some(layout);
+        progress.steps = kept.steps().to_vec();
+        progress.tape = Tape {
+            reels: vec![None; progress.steps.len().div_ceil(REEL_STEPS)],
             starts: vec![None],
         };
-        let ready = ready.map(|ready| (ready.steps, ready.tape));
-        (progress.steps, progress.tape) = ready.unwrap_or((Vec::new(), none));
+        progress.kept = Some(kept);
         self.advanced.notify_all();
+    }
+
+    /// Готовый расчёт записали: теперь и он вернётся с диска.
+    pub(super) fn keep(&self, kept: Arc<KeptTape>) {
+        self.progress().kept = Some(kept);
+    }
+
+    /// Файл прочесть не вышло. `true` — лента была только в нём, и считать придётся с начала.
+    pub(super) fn lose_kept(&self) -> bool {
+        let mut progress = self.progress();
+        let is_lost = progress.is_read();
+        progress.kept = None;
+        if is_lost {
+            progress.steps.clear();
+            progress.tape = Tape::blank();
+            progress.wanted.clear();
+            progress.is_over = false;
+        }
+        self.advanced.notify_all();
+        is_lost
+    }
+
+    /// Просит вернуть кусок `number`, если его нет в видеопамяти.
+    pub(super) fn want_reel(&self, number: usize) {
+        self.progress().wanted.insert(number);
     }
 
     /// Следующий кусок ленты: пока на нём ничего нет, его никто не читает.
@@ -513,16 +625,25 @@ impl Course {
         }
     }
 
-    /// То же, но вместе с самой лентой: выброшенный кусок посчитают снова. `ask` будит расчёт.
-    pub(super) fn wait_for_tape(&self, at: Time, ask: impl Fn()) -> MutexGuard<'_, Progress> {
+    /// Кусок ленты `reel`, который читает кадр в момент `at`: выброшенный посчитают снова. `ask` будит расчёт. `None` —
+    /// вернуть его не вышло.
+    pub(super) fn wait_for_reel(&self, at: Time, reel: usize, ask: impl Fn()) -> Option<Reel> {
         let mut place = None;
         loop {
             let mut progress = self.wait_for(at);
-            let missing: Vec<usize> = progress.missing(at).collect();
+            let own = matches!(progress.tape.reels.get(reel), Some(None)).then_some(reel);
+            let missing: Vec<usize> = progress.missing(at).chain(own).collect();
             if missing.is_empty() || progress.is_broken {
                 let (step, _) = step_at(at);
-                progress.looked = progress.nearest(step).unwrap_or(0) / REEL_STEPS;
-                return progress;
+                let looked = progress.nearest(step).unwrap_or(0) / REEL_STEPS;
+                if progress.look_at(looked) {
+                    // Кадр уже есть и ждать не будет: следующий кусок вернут, пока показывают этот.
+                    drop(progress);
+                    ask();
+                    // Пока замка не было, соседний зритель мог увести ленту в другое место.
+                    continue;
+                }
+                return progress.reel(reel);
             }
             place.get_or_insert_with(|| Queued::new(&self.waiting));
             let is_new = missing.iter().any(|reel| !progress.wanted.contains(reel));

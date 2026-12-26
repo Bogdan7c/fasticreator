@@ -95,7 +95,7 @@ pub fn try_out(gpu: &Gpu, effect: &Arc<Effect>) -> Result<EffectCost> {
         bench.count(&settings)?;
         worst = worst.max(bench.point_cost(&settings)?);
     }
-    Ok(EffectCost::new(usual, worst).counting(bench.steps.item, moment))
+    Ok(EffectCost::new(usual, worst).counting(bench.steps.items, moment))
 }
 
 /// Крайние значения чисел, а на них — каждый пункт каждого списка: он может включать свой проход.
@@ -163,7 +163,7 @@ impl TrialBench<'_> {
             .rehearse(&mut self.passes, settings, &past, FRAME)
             .map_err(unfit)?;
         if let Some(found) = found {
-            self.steps.item = self.steps.item.max(found.item);
+            self.steps.items = self.steps.items.with(found.items);
             self.steps.moment = self.steps.moment.max(found.moment);
         }
         Ok(())
@@ -217,7 +217,7 @@ impl TrialBench<'_> {
         };
         let what = (
             settings,
-            EffectCost::BUILT_IN.counting(self.steps.item, 0.0),
+            EffectCost::BUILT_IN.counting(self.steps.items, 0.0),
         );
         let drawn = sample.with(what, &mut self.passes, &mut self.machines, &mut graph);
         let (result, failures) = drawn.map_err(unfit)?;

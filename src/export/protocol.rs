@@ -41,6 +41,8 @@ pub(super) struct ExportTask {
     pub(super) noise: NoiseLook,
     /// Как прибавлять детали.
     pub(super) detail: DetailLook,
+    /// Папка с физикой, закреплённой за проектом.
+    pub(super) kept_physics: Option<PathBuf>,
 }
 
 impl ExportTask {
@@ -65,6 +67,7 @@ impl ExportTask {
             audio_bit_rate: request.audio_bit_rate(),
             prepared: snapshot.prepared(),
             recipe: snapshot.recipe().clone(),
+            kept_physics: snapshot.kept_physics().map(Into::into),
             smooth: snapshot.smooth(),
             noise: snapshot.noise(),
             detail: snapshot.detail(),

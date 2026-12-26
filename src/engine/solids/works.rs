@@ -3,9 +3,10 @@ use super::{
     answers::answer_all,
     cast::{Cast, Films, Troupe},
     films::{Shooting, Stock, Studio},
+    kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, KeptTape, TapeOrder, TapeWriter},
     rig::Layout,
     script::Script,
-    stage::Fallen,
+    stage::{Fallen, stage_of},
     track::{Course, REEL_STEPS},
 };
 use crate::{
@@ -13,9 +14,10 @@ use crate::{
     model::{ids::ClipId, physics::Bodies},
 };
 use media_engine::{Gpu, error::EngineError, playback::Wake, render::Glance};
-use physics::{PhysicsError, Programs, Reel, Setup, Solver, Step};
+use physics::{PhysicsError, Programs, Reel, ReelShape, Setup, Solver, Step};
 use std::{
     collections::{HashSet, VecDeque},
+    path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -56,6 +58,8 @@ struct Desk {
     queue: Vec<Order>,
     /// Миры, о телах которых спросило окно.
     curious: Vec<Arc<Course>>,
+    /// Что записать на диск.
+    keeping: VecDeque<Keeping>,
     is_closed: bool,
 }
 
@@ -63,6 +67,10 @@ struct Order {
     course: Arc<Course>,
     /// Мир, из которого можно взять начало.
     before: Option<Arc<Course>>,
+    /// Файл, где всё уже посчитано.
+    kept: Option<Arc<KeptTape>>,
+    /// Где искать похожий, если точного нет.
+    shelf: KeptShelf,
 }
 
 impl SolidsWorks {
@@ -92,6 +100,36 @@ impl SolidsWorks {
     pub(super) fn reels(&self) -> usize {
         let desk = self.0.shared.desk();
         desk.known.iter().map(|own| own.progress().reels()).sum()
+    }
+
+    /// Записывает физику, которую показывают `bodies`, на диск. `None` — считал её не этот расчёт или записать некуда.
+    pub(crate) fn keep(
+        &self,
+        bodies: &Arc<dyn Bodies>,
+        shelf: &KeptShelf,
+        place: KeepPlace,
+    ) -> Option<Arc<KeepReport>> {
+        let course = stage_of(bodies)?.course().clone();
+        let path = shelf.path_for(place, &course.world)?;
+        let report = Arc::new(KeepReport::default());
+        self.0.shared.desk().keeping.push_back(Keeping {
+            _ticket: course.ticket(),
+            course,
+            path,
+            report: report.clone(),
+            writer: None,
+            sent: 0,
+            shape: None,
+        });
+        self.0.shared.asked.notify_all();
+        Some(report)
+    }
+
+    /// Что из физики, которую показывают `bodies`, уже лежит на диске.
+    pub(crate) fn kept_of(bodies: &Arc<dyn Bodies>, shelf: &KeptShelf) -> Option<KeptStanding> {
+        let stage = stage_of(bodies)?;
+        let kept = stage.course().progress().kept().cloned();
+        Some(shelf.standing(&stage.course().world, kept.as_deref()))
     }
 
     /// Тот же расчёт для снимка монтажа.
@@ -144,6 +182,7 @@ struct Maker {
 impl WorldMaker for Maker {
     fn bodies_of(&self, mut world: World) -> Arc<dyn Bodies> {
         self.stock.dress(&mut world);
+        let kept = self.stock.shelves.physics.dress(&mut world);
         let shared = &self.office.shared;
         let mut desk = shared.desk();
         let same = desk.known.iter().position(|known| known.world == world);
@@ -160,6 +199,8 @@ impl WorldMaker for Maker {
                 desk.queue.push(Order {
                     course: course.clone(),
                     before,
+                    kept,
+                    shelf: self.stock.shelves.physics.clone(),
                 });
                 course
             }
@@ -199,12 +240,15 @@ impl Shared {
         let mut studio = Studio::default();
         let mut programs = None;
         let mut glance = None;
+        let mut keeping: VecDeque<Keeping> = VecDeque::new();
         loop {
             let (next, curious) = {
                 let mut desk = self.desk();
                 while next_of(&running).is_none()
                     && desk.queue.is_empty()
                     && desk.curious.is_empty()
+                    && desk.keeping.is_empty()
+                    && keeping.is_empty()
                     && !desk.is_closed
                 {
                     desk = self
@@ -213,12 +257,16 @@ impl Shared {
                         .unwrap_or_else(PoisonError::into_inner);
                 }
                 if desk.is_closed {
+                    for order in keeping.drain(..).chain(std::mem::take(&mut desk.keeping)) {
+                        order.report.finish(Err("the editor is closing".to_owned()));
+                    }
                     running.iter().for_each(|job| job.course.finish());
                     return;
                 }
                 for order in std::mem::take(&mut desk.queue) {
                     running.push(Running::new(order));
                 }
+                keeping.append(&mut desk.keeping);
                 // Мир, который никто уже не показывает и не помнит, считать незачем.
                 running.retain(|job| {
                     Arc::strong_count(&job.course) > 1 && (!job.is_done || job.course.is_watched())
@@ -227,6 +275,12 @@ impl Shared {
             };
             // Ответ короткий, а рука ждёт его прямо сейчас: сначала он.
             bring_back(&curious, &mut running, gpu);
+            if let Some(order) = keeping.front_mut()
+                && order.advance(&mut running, gpu)
+            {
+                keeping.pop_front();
+                wake();
+            }
             if tell(&curious, gpu, &mut glance) {
                 wake();
             }
@@ -290,16 +344,28 @@ impl Shared {
 fn bring_back(curious: &[Arc<Course>], running: &mut Vec<Running>, gpu: &Gpu) {
     for course in curious {
         course.want(&course.answers.asked_moments());
-        let has_job = running.iter().any(|job| Arc::ptr_eq(&job.course, course));
-        if course.next_wanted().is_some() && !has_job {
+        // Файл пропал, пока монтаж был открыт: считаем то, что в нём лежало.
+        let is_lost = read_back(course, gpu);
+        let job = running.iter_mut();
+        let job = job.into_iter().find(|job| Arc::ptr_eq(&job.course, course));
+        if let Some(job) = job {
+            if is_lost {
+                job.start_over();
+            }
+        } else if is_lost || course.next_wanted().is_some() {
             // Мир давно посчитан, и тела разобрали. Соберут их снова, а всё готовое он возьмёт у самого себя.
             running.push(Running::new(Order {
                 course: course.clone(),
-                before: Some(course.clone()),
+                before: (!is_lost).then(|| course.clone()),
+                kept: None,
+                shelf: KeptShelf::default(),
             }));
         }
     }
     for job in running {
+        if read_back(&job.course, gpu) {
+            job.start_over();
+        }
         if job.course.next_wanted().is_none() {
             continue;
         }
@@ -308,6 +374,24 @@ fn bring_back(curious: &[Arc<Course>], running: &mut Vec<Running>, gpu: &Gpu) {
             job.course.give_up();
         }
     }
+}
+
+/// Возвращает с диска куски, которых ждут. `true` — файла больше нет, и расчёт начат заново.
+fn read_back(course: &Course, gpu: &Gpu) -> bool {
+    while let Some(number) = course.next_wanted() {
+        let kept = course.progress().kept().cloned();
+        let Some(kept) = kept else {
+            return false;
+        };
+        match kept.reel(gpu, number) {
+            Ok(reel) => course.restore(number, reel),
+            Err(error) => {
+                eprintln!("Закреплённая физика не прочиталась: {error}");
+                return course.lose_kept();
+            }
+        }
+    }
+    false
 }
 
 /// Отвечает окну. `true` — есть что показать.
@@ -358,6 +442,8 @@ enum Pace {
 struct Running {
     course: Arc<Course>,
     before: Option<Arc<Course>>,
+    kept: Option<Arc<KeptTape>>,
+    shelf: KeptShelf,
     stage: Stage,
     /// Сколько шагов отправлять за раз: зависит от того, сколько заняли прошлые.
     batch: usize,
@@ -392,10 +478,20 @@ impl Running {
         Self {
             course: order.course,
             before: order.before,
+            kept: order.kept,
+            shelf: order.shelf,
             stage: Stage::New,
             batch: 4,
             is_done: false,
         }
+    }
+
+    /// Считать придётся с первого шага: прежнее пропало.
+    fn start_over(&mut self) {
+        self.is_done = false;
+        self.kept = None;
+        self.before = None;
+        self.stage = Stage::New;
     }
 
     fn advance(
@@ -520,6 +616,26 @@ impl Running {
         Ok(())
     }
 
+    /// Файл, где этот мир уже посчитан: точно такой или с теми же шагами.
+    fn kept_for(
+        &self,
+        own: Option<Arc<KeptTape>>,
+        layout: &Layout,
+        cast: &Cast,
+        script: &Script<'_>,
+    ) -> Option<Arc<KeptTape>> {
+        let (first, last) = (script.first, script.last);
+        let print_of = |number: usize| script.step(first + number as i64).print();
+        let length = (last - first) as usize;
+        let shelf = &self.shelf;
+        let kept = own.or_else(|| shelf.with_same_steps(layout.print, first, print_of, length))?;
+        let fits = kept.fits(cast.shape(REEL_STEPS), (first, last));
+        if !fits {
+            eprintln!("Закреплённая физика другого вида: она считается заново");
+        }
+        fits.then_some(kept)
+    }
+
     /// Собирает тела и берёт готовое начало из прежнего мира. `None` — считать нечего.
     fn assemble(
         &mut self,
@@ -533,6 +649,11 @@ impl Running {
         }
         let (first, last) = (script.first, script.last);
         let layout = Arc::new(Layout::of(gpu, &cast, (first, last))?);
+        let own = self.kept.take();
+        if let Some(kept) = self.kept_for(own, &layout, &cast, &script) {
+            self.course.begin_read(layout, kept);
+            return Ok(None);
+        }
         let ready = self
             .before
             .take()
@@ -573,21 +694,97 @@ impl Running {
     }
 }
 
+/// Просьба записать посчитанный мир на диск.
+struct Keeping {
+    course: Arc<Course>,
+    /// Пока файл пишут, мир нужен, даже если его никто не показывает.
+    _ticket: Arc<()>,
+    path: PathBuf,
+    report: Arc<KeepReport>,
+    /// `None` — ещё не начали.
+    writer: Option<TapeWriter>,
+    /// Сколько кусков отдано на запись.
+    sent: usize,
+    shape: Option<ReelShape>,
+}
+
+impl Keeping {
+    /// Отдаёт на запись следующий кусок. `true` — здесь больше делать нечего.
+    fn advance(&mut self, running: &mut Vec<Running>, gpu: &Gpu) -> bool {
+        match self.next(running, gpu) {
+            Ok(is_done) => is_done,
+            Err(reason) => {
+                self.report.finish(Err(reason));
+                true
+            }
+        }
+    }
+
+    fn next(&mut self, running: &mut Vec<Running>, gpu: &Gpu) -> Result<bool, String> {
+        let progress = self.course.progress();
+        if !progress.is_over() {
+            // Писать начинают с готового: описание шагов стоит в файле одним куском.
+            return Ok(false);
+        }
+        let Some(layout) = progress.layout().cloned() else {
+            return Err("there is nothing to calculate here".to_owned());
+        };
+        if progress.is_broken() {
+            return Err("the calculation has failed".to_owned());
+        }
+        let steps = progress.steps().to_vec();
+        let reel = progress.reel(self.sent);
+        drop(progress);
+        let reels = steps.len().div_ceil(REEL_STEPS);
+        if reels == 0 {
+            return Err("there is nothing to calculate here".to_owned());
+        }
+        if self.sent == reels {
+            // Очередь закрывается, и писатель дописывает конец файла сам.
+            self.writer = None;
+            return Ok(true);
+        }
+        // Вернувшийся кусок забирают сразу: уборка сочла бы его лишним, и он возвращался бы без конца.
+        let reel = reel.or_else(|| {
+            self.course.want_reel(self.sent);
+            bring_back(std::slice::from_ref(&self.course), running, gpu);
+            self.course.progress().reel(self.sent)
+        });
+        let Some(reel) = reel else {
+            // Тела этого мира ещё собирают.
+            return Ok(false);
+        };
+        let shape = *self.shape.get_or_insert_with(|| layout.shape);
+        if self.writer.is_none() {
+            self.report.expect(reels);
+            let order = TapeOrder {
+                layout: layout.print,
+                first: layout.first,
+                shape,
+                steps: steps.clone(),
+                ..TapeOrder::about(&self.course.world, self.path.clone())
+            };
+            let course = self.course.clone();
+            let keep = move |tape| course.keep(Arc::new(tape));
+            let writer = TapeWriter::start(order, self.report.clone(), keep);
+            self.writer = Some(writer.map_err(|error| error.to_string())?);
+        }
+        let left = steps.len() - self.sent * REEL_STEPS;
+        let own = ReelShape {
+            steps: left.min(REEL_STEPS),
+            ..shape
+        };
+        let bytes = reel.download(gpu, own).map_err(|error| error.to_string())?;
+        self.sent += 1;
+        let is_taken = self.writer.as_ref().is_some_and(|writer| writer.add(bytes));
+        // Писатель остановился сам, и причина уже в отчёте.
+        Ok(!is_taken)
+    }
+}
+
 /// Чистый кусок ленты под все тела мира его вещество, дым и рябь.
 fn reel_for(gpu: &Gpu, cast: &Cast, steps: usize) -> Result<Reel, PhysicsError> {
-    let reel = Reel::new(gpu, cast.count(), steps, cast.shards())?;
-    let reel = match cast.grains() {
-        0 => reel,
-        grains => reel.with_grains(gpu, grains)?,
-    };
-    let reel = match &cast.air {
-        None => reel,
-        Some(air) => reel.with_gas(gpu, air.words())?,
-    };
-    match &cast.pond {
-        None => Ok(reel),
-        Some(pond) => reel.with_waves(gpu, pond.words()),
-    }
+    cast.shape(steps).reel(gpu)
 }
 
 /// Делает работу и подбирает, сколько шагов отправить в следующий раз.

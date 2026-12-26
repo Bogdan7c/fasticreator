@@ -6,7 +6,7 @@ use super::{
     store::{Batch, Need, RunKey, Walk},
 };
 use crate::{
-    effect_cost::EffectCost,
+    effect_cost::{EffectCost, ItemPrices},
     error::{EngineError, Result},
     render::passes::Passes,
     timeline::Past,
@@ -24,8 +24,8 @@ const REPEATS: usize = 2;
 /// Цена расчёта, в наносекундах.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::render) struct StepCost {
-    /// Самый дорогой заход на одно место памяти.
-    pub(in crate::render) item: f64,
+    /// Заход каждого шага на одно место его памяти.
+    pub(in crate::render) items: ItemPrices,
     /// Весь расчёт за шестидесятую долю секунды.
     pub(in crate::render) moment: f64,
 }
@@ -80,7 +80,7 @@ impl MachineStore {
                 }
                 tried = next;
             };
-            found.item = f64::max(found.item, cost);
+            found.items.learn(place, cost);
             let turns = f64::from(settings.count(own.repeat()));
             let pace = f64::from(machine.steps_per_second()) / 60.0;
             found.moment += cost * f64::from(count) * turns * pace;

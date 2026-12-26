@@ -1,5 +1,5 @@
 //! Дым и огонь: посчитанное лежит в видеопамяти, и рисование читает его прямо с ленты.
-use gpu::Buffer;
+use super::TapePiece;
 use std::{fmt, ops::Range};
 
 /// Газ одного клипа до и после показанного момента.
@@ -7,8 +7,8 @@ use std::{fmt, ops::Range};
 pub struct GasFlow {
     /// Лента и номер первого числа слоя в ней. В числе две соседние клетки, по половине на каждую: корень из густоты, а у
     /// пламени — корни из густоты и жара.
-    pub before: (Buffer, usize),
-    pub after: (Buffer, usize),
+    pub before: (TapePiece, usize),
+    pub after: (TapePiece, usize),
     /// Какая доля пути между ними пройдена.
     pub part: f32,
     /// Клеток в ряду и рядов. В ряду их чётное число.
@@ -56,8 +56,8 @@ impl GasFlow {
         let words: Vec<u32> = words.collect();
         let tape = gpu.create_geometry(&[bytemuck::cast_slice(&words)])?;
         Ok(Self {
-            before: (tape.clone(), 0),
-            after: (tape, 0),
+            before: (tape.clone().into(), 0),
+            after: (tape.into(), 0),
             part: 0.0,
             size,
             corner,
@@ -67,7 +67,7 @@ impl GasFlow {
         })
     }
 
-    pub(crate) const fn range(&self, (_, first): &(Buffer, usize)) -> Range<usize> {
+    pub(crate) const fn range(&self, (_, first): &(TapePiece, usize)) -> Range<usize> {
         *first..*first + (self.size[0] / 2 * self.size[1]) as usize
     }
 }

@@ -23,7 +23,9 @@ use crate::{
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         shelves::Shelves,
         smooth_frames::SmoothRecipe,
-        solids::{SolidsWorks, Stock},
+        solids::{
+            KeepPlace, KeepReport, KeptShelf, KeptStanding, SolidsWorks, Stock, folder_beside,
+        },
         steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of},
         to_media_time, to_project_time,
         veil_making::VeilMaking,
@@ -61,7 +63,7 @@ use media_engine::{
     steady::{EdgePart, SteadyProgress},
     veils::VeilProgress,
 };
-use std::{collections::HashSet, sync::Arc, time::Instant};
+use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
 
 /// Быстрее восьмикратной скорости глаз уже ничего не различает.
 const MAX_SHUTTLE_RATE: f64 = 8.0;
@@ -109,6 +111,8 @@ struct Loaded {
     steady: SteadyPictures,
     /// Услышанное в файлах: под него движутся клипы.
     heard: HeardSounds,
+    /// Какая посчитанная физика лежала на диске.
+    kept_physics: u64,
     plan: Arc<PlaybackPlan>,
     /// Вместо документа звучит он же без вырезанных мест.
     trial: Option<Arc<ShortenedMontage>>,
@@ -164,6 +168,8 @@ pub(super) struct PlaybackBridge {
     shelves: Shelves,
     /// Физика. `None` — считать не на чем: так бывает в проверках без видеокарты.
     solids: Option<SolidsWorks>,
+    /// Растёт, когда на диске появляется или пропадает посчитанная физика.
+    kept_physics: u64,
     /// Пробы незнакомых эффектов: до итога эффекта в кадре нет.
     trials: EffectTrials,
     phase: PlaybackPhase,
@@ -214,6 +220,7 @@ impl PlaybackBridge {
             steady_seen: None,
             shelves,
             solids: None,
+            kept_physics: 0,
             trials,
             phase: PlaybackPhase::Paused,
             rate: 1.0,
@@ -397,6 +404,7 @@ impl PlaybackBridge {
             && loaded.smooth == smooth
             && loaded.clean == clean
             && loaded.detailed == detailed
+            && loaded.kept_physics == self.kept_physics
             && loaded.steady == *project.steady_pictures()
             && loaded.heard == *project.heard()
             && !sound.has_news()
@@ -445,6 +453,7 @@ impl PlaybackBridge {
             detailed: detailed.clone(),
             steady: project.steady_pictures().clone(),
             heard: project.heard().clone(),
+            kept_physics: self.kept_physics,
             preview: preview.cloned(),
             looks: looks.clone(),
             detail,
@@ -458,6 +467,7 @@ impl PlaybackBridge {
                     && old.looks == looks
                     && old.detail == detail
                     && old.permits == *self.trials.permits()
+                    && old.kept_physics == self.kept_physics
                     // Готовая накидка меняет картинку того же монтажа.
                     && old.veils == self.veils.ready_count()
                     && old.cutouts == self.cutouts.edition()
@@ -692,6 +702,55 @@ impl PlaybackBridge {
 
     pub(super) fn check_effect_again(&mut self, effect: Arc<Effect>) {
         self.trials.try_again(effect);
+    }
+
+    /// Рядом с каким файлом проекта искать закреплённую физику.
+    pub(super) fn look_for_kept_beside(&mut self, project: Option<&Path>) {
+        self.shelves.physics = KeptShelf {
+            beside_project: project.map(folder_beside),
+            ..self.shelves.physics.clone()
+        };
+        self.take_kept_physics();
+    }
+
+    /// На диске появилась или пропала посчитанная физика: монтаж берут заново.
+    pub(super) const fn take_kept_physics(&mut self) {
+        self.kept_physics += 1;
+    }
+
+    /// Меняется вместе с монтажом и с тем, что лежит на диске.
+    pub(super) fn physics_edition(&self) -> (Option<DocumentRevision>, u64) {
+        let revision = self.loaded.as_ref().map(|loaded| loaded.revision);
+        (revision, self.kept_physics)
+    }
+
+    /// Что из физики открытого монтажа уже лежит на диске.
+    pub(super) fn kept_physics(&self) -> KeptStanding {
+        let bodies = self.loaded.as_ref().and_then(|loaded| loaded.plan.bodies());
+        let standing = bodies.and_then(|own| SolidsWorks::kept_of(&own, &self.shelves.physics));
+        standing.unwrap_or_default()
+    }
+
+    /// Начинает писать физику открытого монтажа на диск, в том качестве, в каком её увидит экспорт.
+    pub(super) fn keep_physics(
+        &self,
+        project: &Project,
+        place: KeepPlace,
+    ) -> Result<Arc<KeepReport>, String> {
+        let nothing = || "there is nothing to calculate here".to_owned();
+        let solids = self.solids.as_ref().ok_or_else(nothing)?;
+        let offline = self.loaded.as_ref().map(|loaded| loaded.offline.clone());
+        let stock = Stock {
+            offline: offline.unwrap_or_default(),
+            shelves: self.shelves.clone(),
+            permits: self.trials.permits().clone(),
+            purpose: crate::engine::plan::Purpose::Final,
+        };
+        let plan = PlaybackPlan::snapshot_with(project, Some(solids.maker(stock)));
+        let plan = plan.map_err(|error| error.to_string())?;
+        let bodies = plan.bodies().ok_or_else(nothing)?;
+        let report = solids.keep(&bodies, &self.shelves.physics, place);
+        report.ok_or_else(|| "save the project first".to_owned())
     }
 
     /// Где лежит посчитанное впрок.

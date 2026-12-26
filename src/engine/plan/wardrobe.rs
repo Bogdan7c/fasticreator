@@ -35,7 +35,6 @@ pub struct Dressed {
 }
 
 /// Откуда у клипа внутри графики значения, которые движутся снаружи.
-#[derive(Debug)]
 pub(super) struct Wardrobe {
     /// Копия графики, внутри которой лежит клип.
     holder: PlaybackClip,
@@ -47,6 +46,14 @@ pub(super) struct Wardrobe {
 
 /// Часы всех монтажей снаружи и клипы, какими они в этот момент видны.
 type Outfit = (Vec<Time>, Arc<[PlaybackClip]>);
+
+/// Готовые наряды — лишь память о спрошенном: описание от неё не меняется.
+impl std::fmt::Debug for Wardrobe {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut words = formatter.debug_tuple("Wardrobe");
+        words.field(&self.holder).finish()
+    }
+}
 
 /// Одинаковы гардеробы, которые в любой момент отдадут одно и то же. Само содержимое графики сравнивают
 /// отдельно.

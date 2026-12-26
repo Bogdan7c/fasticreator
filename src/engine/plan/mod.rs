@@ -131,6 +131,21 @@ impl PlaybackPlan {
     pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
         self.bodies.bodies()
     }
+    /// Всё, что видно в снимке, без путей к файлам: на другом компьютере они другие. Файлы остаются по именам.
+    pub(in crate::engine) fn essence(&self) -> impl std::fmt::Debug + '_ {
+        let names = self.sources.iter().map(|source| {
+            let path = source.resolved().asset_path();
+            let path = path.map(|path| std::path::Path::new(path.as_str()).file_name());
+            (source.resolved().media(), path)
+        });
+        (
+            &self.settings,
+            &self.montage,
+            &self.compounds,
+            names.collect::<Vec<_>>(),
+        )
+    }
+
     pub fn montage(&self) -> &MontagePlan {
         &self.montage
     }

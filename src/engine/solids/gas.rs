@@ -130,6 +130,8 @@ impl Puff {
             let height = share(Knob::FlameHeight).max(0.01);
             return Gas {
                 soot: 0.0,
+                // Больше горит — жарче и выше. Корень держит пламя в разумных пределах: ручка идёт до тысячи процентов.
+                heat: if flow > 1.0 { flow.sqrt() } else { flow },
                 // Выше — значит и горит дольше, и летит быстрее.
                 rise: FIRE_RISES * height.sqrt(),
                 cools: FIRE_COOLS / height,

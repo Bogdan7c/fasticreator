@@ -5,6 +5,7 @@
 use super::{
     actor::step_at,
     rig::Owner,
+    stage::Bring,
     track::{Course, Progress},
 };
 use crate::model::{
@@ -277,7 +278,7 @@ fn answered(
             let Some(at) = question.moments.first() else {
                 return Ok(None);
             };
-            let posture = course.progress().posture(owner, *at, None);
+            let posture = course.progress().posture(owner, *at, None, Bring::Ready);
             let Some((posture, _)) = posture else {
                 return Ok(None);
             };

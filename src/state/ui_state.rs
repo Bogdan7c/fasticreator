@@ -6,6 +6,7 @@ use super::aim::AimTool;
 use super::effect_note::{EffectNote, EffectSubject};
 use super::effect_source::EffectSource;
 use super::enhance::EnhanceView;
+use super::kept_physics::KeptPhysicsView;
 use super::scopes::ScopesState;
 use super::sequence::SequenceTrail;
 use super::settings_window::SettingsWindow;
@@ -121,6 +122,8 @@ pub struct UiState {
     pub aim: AimTool,
     /// Раздел «Enhance» выделенного клипа.
     pub enhance: EnhanceView,
+    /// Что из физики открытого монтажа посчитано впрок.
+    pub kept_physics: KeptPhysicsView,
     /// Плавные кадры выделенного клипа.
     pub smooth_frames: PreparedView,
     /// Проверка по исходникам. `None` — показ обычный.

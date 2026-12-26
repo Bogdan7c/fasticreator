@@ -24,6 +24,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # Числа таблиц цвета внутри файла проекта: текстом они заняли бы вдвое больше.
 base64 = "0.23"
+# Посчитанная физика едет вместе с проектом сжатой, а узнают её по отпечатку входа.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+sha2 = "0.11"
 # Системные диалоги выбора файла: New/Open/Save As идут через диалог рабочего стола.
 # На Linux работает через xdg-desktop-portal: приложение не тащит GTK-окно внутрь интерфейса.
 rfd = "0.15"

@@ -14,7 +14,7 @@ use std::ops::RangeInclusive;
 /// Пределы бережют видеокарту и видеопамять того, кто возьмёт чужой инструмент. Это не настройки вкуса: внутри них автор
 /// решает сам.
 const MOST_MEMORIES: usize = 8;
-const MOST_STEPS: usize = 16;
+pub const MOST_STEPS: usize = 16;
 const LIST: RangeInclusive<u32> = 1..=1_000_000;
 const ROWS: RangeInclusive<u32> = 8..=1024;
 const REPEATS: RangeInclusive<u32> = 1..=64;

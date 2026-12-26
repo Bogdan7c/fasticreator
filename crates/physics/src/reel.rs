@@ -32,6 +32,53 @@ pub struct Snapshot {
     pub(crate) waves: Option<Buffer>,
 }
 
+/// Чем лента одного мира отличается от ленты другого: по этому числу мест узнают, подойдёт ли ей записанное.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReelShape {
+    pub bodies: usize,
+    pub steps: usize,
+    pub shards: usize,
+    pub grains: usize,
+    /// Чисел дыма и ряби после каждого шага.
+    pub gas: usize,
+    pub waves: usize,
+}
+
+impl ReelShape {
+    /// Чистая лента такого вида.
+    pub fn reel(self, gpu: &Gpu) -> Result<Reel> {
+        let reel = Reel::new(gpu, self.bodies, self.steps, self.shards)?;
+        let reel = match self.grains {
+            0 => reel,
+            grains => reel.with_grains(gpu, grains)?,
+        };
+        let reel = match self.gas {
+            0 => reel,
+            words => reel.with_gas(gpu, words)?,
+        };
+        match self.waves {
+            0 => Ok(reel),
+            words => reel.with_waves(gpu, words),
+        }
+    }
+
+    /// Сколько байтов займёт лента, если сложить всё подряд, и сколько из них приходится на каждую часть.
+    pub fn sections(self) -> [usize; 5] {
+        let words = |count: usize| count * self.steps * size_of::<u32>();
+        [
+            self.bodies.max(1) * self.steps * Reel::RECORD,
+            words(self.grains),
+            words(self.gas),
+            words(self.waves),
+            self.shards * CELL_BYTES,
+        ]
+    }
+
+    pub fn bytes(self) -> usize {
+        self.sections().iter().sum()
+    }
+}
+
 /// Какая запись нужна: из какой ленты, после какого её шага и какого тела.
 #[derive(Clone, Copy)]
 pub struct Pick<'a> {
@@ -76,6 +123,56 @@ pub fn pick(gpu: &Gpu, picks: &[Pick<'_>]) -> Result<Vec<[f32; 4]>> {
 }
 
 impl Reel {
+    /// Части ленты в том же порядке, что и [`ReelShape::sections`].
+    fn sections(&self) -> [Option<&Buffer>; 5] {
+        [
+            Some(&self.records),
+            self.grains(),
+            self.gas(),
+            self.waves(),
+            self.cells(),
+        ]
+    }
+
+    /// Вся лента процессору. Нужно это только файлу, который едет вместе с проектом: рисование читает ленту на карте.
+    pub fn download(&self, gpu: &Gpu, shape: ReelShape) -> Result<Vec<u8>> {
+        let mut work = gpu.computation()?;
+        let mut told = Vec::new();
+        for (buffer, bytes) in self.sections().into_iter().zip(shape.sections()) {
+            let Some(buffer) = buffer.filter(|_| bytes > 0) else {
+                continue;
+            };
+            told.push(work.download(Slice { buffer, offset: 0 }, bytes as u64)?);
+        }
+        let submission = work.submit()?;
+        let mut whole = Vec::with_capacity(shape.bytes());
+        for part in &told {
+            whole.extend_from_slice(part.read(gpu, submission, PATIENCE)?);
+        }
+        Ok(whole)
+    }
+
+    /// Чистая лента, в которую вернули записанное.
+    pub fn restored(gpu: &Gpu, shape: ReelShape, whole: &[u8]) -> Result<Self> {
+        if whole.len() != shape.bytes() {
+            return Err(PhysicsError::Mismatch(
+                "записанная лента другой длины".into(),
+            ));
+        }
+        let reel = shape.reel(gpu)?;
+        let mut work = gpu.computation()?;
+        let mut rest = whole;
+        for (buffer, bytes) in reel.sections().into_iter().zip(shape.sections()) {
+            let (own, next) = rest.split_at(bytes);
+            rest = next;
+            if let Some(buffer) = buffer.filter(|_| bytes > 0) {
+                work.write(Slice { buffer, offset: 0 }, own)?;
+            }
+        }
+        gpu.wait(work.submit()?, PATIENCE)?;
+        Ok(reel)
+    }
+
     /// Байтов на тело после одного шага: место, поворот или глубина, порванные связи.
     pub const RECORD: usize = size_of::<[f32; 4]>();
     /// Байтов на крупинку после одного шага.

@@ -59,7 +59,7 @@ impl FrameRenderer {
         let whole = Parameters::of(matter, room, room.pixels_per_unit);
         self.surface(graph, matter, room, &whole, target)?;
         if let MatterTexture::Grainy { .. } = matter.look.texture {
-            let request = Self::list("Matter grains", Shader::MatterGrit, matter, &whole, target);
+            let request = Self::list("Matter grains", Shader::MatterGrit, matter, &whole, target)?;
             self.passes.add_list(
                 graph,
                 ListRequest {
@@ -95,7 +95,7 @@ impl FrameRenderer {
             matter,
             &parameters,
             heap,
-        );
+        )?;
         self.passes.add_list(graph, request)?;
         let mut smoothed = heap;
         for along in [0.0, 1.0] {
@@ -136,9 +136,9 @@ impl FrameRenderer {
         matter: &Heap<'_>,
         parameters: &Parameters,
         target: Image,
-    ) -> ListRequest<'static> {
+    ) -> Result<ListRequest<'static>> {
         let flow = matter.flow;
-        ListRequest {
+        Ok(ListRequest {
             label,
             shader,
             target,
@@ -146,8 +146,8 @@ impl FrameRenderer {
             inputs: Vec::new(),
             parameters: bytemuck::bytes_of(parameters).to_vec(),
             count: flow.grains,
-            places: vec![flow.before.0.clone(), flow.after.0.clone()],
-        }
+            places: vec![flow.before.0.buffer()?, flow.after.0.buffer()?],
+        })
     }
 }
 

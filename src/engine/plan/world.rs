@@ -136,6 +136,36 @@ impl Bare {
 }
 
 impl World {
+    /// Всё, от чего зависит падение, и ничего, что зависит от компьютера: по этим словам узнают закреплённый расчёт.
+    pub(in crate::engine) fn essence(&self) -> impl std::fmt::Debug + '_ {
+        let members = self.members.iter().map(|member| {
+            let bare = member.bare.as_ref();
+            let bare =
+                bare.map(|bare| (bare.plan.essence(), bare.zoom, bare.middle, bare.is_alive));
+            (&member.clip, member.area, member.part, bare)
+        });
+        let others = [
+            &self.forces,
+            &self.links,
+            &self.joints,
+            &self.matters,
+            &self.rippled,
+        ];
+        (
+            self.frame,
+            members.collect::<Vec<_>>(),
+            others,
+            &self.companies,
+        )
+    }
+
+    /// Все, кто в мире участвует.
+    pub(in crate::engine) fn takers(&self) -> impl Iterator<Item = ClipId> + '_ {
+        let members = self.members.iter().map(|member| member.clip.id());
+        let others = self.links.iter().chain(&self.matters).chain(&self.rippled);
+        members.chain(others.map(PlaybackClip::id))
+    }
+
     /// Участники, которых не рисуют: силы и шарниры. Без них правка силы осталась бы незамеченной.
     pub(super) fn unseen(&self) -> Vec<PlaybackClip> {
         self.forces.iter().chain(&self.joints).cloned().collect()

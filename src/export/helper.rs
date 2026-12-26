@@ -155,6 +155,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     };
     let mut shelves = Shelves::of_system();
     shelves.recipe = Arc::new(task.recipe.clone());
+    shelves.physics.beside_project = task.kept_physics.clone();
     shelves.smooth = task.smooth.shelf();
     shelves.clean = clean_shelf(task.noise);
     shelves.detail = detail_shelf(task.detail);

@@ -42,7 +42,7 @@ pub(super) fn rippled(
             Shader::WaveField,
             field,
             Vec::new(),
-            vec![flow.before.0.clone(), flow.after.0.clone()],
+            vec![flow.before.0.buffer()?, flow.after.0.buffer()?],
         ),
         (
             "Ripples",

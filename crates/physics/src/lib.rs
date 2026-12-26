@@ -34,7 +34,7 @@ pub use form::{Form, Outline};
 pub use gas::{Air, Gas, GasSource};
 pub use matter::{Basin, Build, GRAINS_IN_CELL, Laid, Source, Stuff};
 pub use pond::{Banks, Drops, Pond, Ripples};
-pub use reel::{Pick, Reel, Snapshot, pick};
+pub use reel::{Pick, Reel, ReelShape, Snapshot, pick};
 pub use shatter::{Brittle, CELL_RECORDS, Grain, MOST_SHARDS};
 pub use solver::{Batch, Knock, News, Programs, Setup, Solver};
 pub use tie::{Bond, End, Holds, MOST_OWN_TIES, Piece, PieceKind, Tie, TieKind};

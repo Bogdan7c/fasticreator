@@ -97,6 +97,11 @@ pub enum EditorActionRequest {
     AddSpeedPoint,
     /// Подвинуть клип между соседями, а с инструментом подрезки — материал внутри него.
     NudgeFrames(i32),
+    /// Посчитать физику открытого монтажа впрок и положить в кеш.
+    PreparePhysics,
+    /// То же, но рядом с проектом: на другом компьютере она сыграет так же.
+    KeepPhysics,
+    ForgetKeptPhysics,
     /// Собрать выделенные клипы в один составной.
     CompoundSelection,
     BreakApartCompound,

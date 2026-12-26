@@ -47,6 +47,7 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 
 use super::enhance;
+use super::kept_physics;
 use super::keys::keyframe_controls;
 use super::lead;
 use super::record::header_with_record;
@@ -62,6 +63,7 @@ use super::{
     graphic, info, outside, own_look, shape, source_color, steadiness, titles, voice,
 };
 use crate::state::enhance::EnhanceView;
+use crate::state::kept_physics::KeptPhysicsView;
 use crate::workspace::KeepCare;
 
 pub(super) const SWITCH_INSET: f32 = 6.0;
@@ -84,6 +86,8 @@ pub(crate) struct ToolPanels<'a> {
     pub(crate) steady_edges: PreparedView,
     pub(crate) smooth_frames: PreparedView,
     pub(crate) enhance: EnhanceView,
+    /// Что из физики монтажа посчитано впрок.
+    pub(crate) kept_physics: &'a KeptPhysicsView,
     /// Какие файлы графики не читаются и почему.
     pub(crate) drawing_problems: &'a HashMap<PathBuf, String>,
     /// Свои шаблоны: графика знает, из какого пришла.
@@ -215,6 +219,11 @@ impl ShownTab<'_> {
         let panel = self.panels.masks;
         particles::show(ui, config, &part, panel, availability, edits);
         matter::show(ui, config, &part, availability, edits);
+        let kept = self.panels.kept_physics;
+        let is_matter = part.clips().next().is_some() && part.clips().all(Clip::is_matter);
+        if is_matter {
+            kept_physics::show(ui, config, kept, availability, edits);
+        }
         if part.clips().next().is_some() && part.clips().all(Clip::is_force) {
             // Силу не видно: ни движений, ни масок, ни скорости у неё нет. А у ветра и тяжести нет и места.
             physics::show_force(ui, config, &part, availability, edits);
@@ -235,6 +244,9 @@ impl ShownTab<'_> {
                 sound: self.panels.motion_sound,
             };
             animate::show(ui, config, &part, panel, availability, edits);
+            if !is_matter && part.clips().any(kept_physics::takes_part) {
+                kept_physics::show(ui, config, kept, availability, edits);
+            }
         };
         if part.capabilities().text {
             let (panel, frame) = (self.panels.titles, self.panels.masks.frame);

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     error::Result,
-    timeline::{BentLine, Carrier, DustRide, FlatRows, GuideLead, RideScope},
+    timeline::{BentLine, Carrier, DustRide, FlatRows, GuideLead, RideScope, TapePiece},
 };
 use gpu::{Buffer, Compute, Graph, Purpose};
 
@@ -53,7 +53,7 @@ mod kind {
 
 /// Тела, чьи записи лежат в одной паре лент.
 struct Shelf {
-    records: [Buffer; 2],
+    records: [TapePiece; 2],
     riders: Vec<RiderRecord>,
 }
 
@@ -200,7 +200,8 @@ impl Leads {
         let mut first = 0;
         for shelf in &self.shelves {
             let count = shelf.riders.len();
-            let [before, after] = shelf.records.clone();
+            let [before, after] = &shelf.records;
+            let (before, after) = (before.buffer()?, after.buffer()?);
             graph.compute(Compute {
                 label: "Physics rides".to_owned(),
                 pipeline: passes.tool(CARRY, "carry")?,

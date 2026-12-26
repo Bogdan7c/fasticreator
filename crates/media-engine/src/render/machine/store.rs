@@ -413,7 +413,7 @@ impl<'a> Walk<'a> {
                 }
                 let mut first = 0;
                 while first < count {
-                    let fits = self.need.cost.items_at_once(self.batch.spent);
+                    let fits = self.need.cost.items_at_once(place, self.batch.spent);
                     if fits == 0 {
                         self.send(run, None)?;
                         sent = true;
@@ -424,7 +424,7 @@ impl<'a> Walk<'a> {
                     }
                     let params = self.batch.params(place, &program.form, &values);
                     let part = (count - first).min(fits);
-                    self.batch.spent += self.need.cost.items_time(part);
+                    self.batch.spent += self.need.cost.items_time(place, part);
                     self.batch.work.push(Portion {
                         step: place,
                         order: Order {

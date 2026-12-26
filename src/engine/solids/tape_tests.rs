@@ -27,7 +27,11 @@ fn a_forgotten_second_is_counted_again_and_is_the_same() {
     let mut stage = Stage::new();
     let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
     stage.set(load, Knob::Bounce, 80.0.into());
-    stage.set(load, Knob::Throw, 200.0.into());
+    stage.set(
+        load,
+        Knob::Throw,
+        property::KnobValue::Vector2([200.0, 0.0]),
+    );
     let moments = [0.4, 5.6, 2.2, 0.41, 3.99, 4.01, 1.0];
     let places = |stage: &Stage| moments.map(|at| stage.look(load, at));
     let whole = places(&stage);
@@ -51,6 +55,46 @@ fn a_forgotten_second_is_counted_again_and_is_the_same() {
     assert_eq!(places(&stage), whole);
     let left = stage.works.reels();
     assert!((1..=5).contains(&left), "{left} кусков");
+}
+
+/// Пока показывают один выброшенный и возвращённый кусок, следующий уже возвращают: на границе показ не встаёт.
+#[test]
+fn the_next_piece_is_ready_before_it_is_needed() {
+    let mut stage = Stage::new();
+    let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+    stage.works = SolidsWorks::within(1, gpu(), Arc::new(|| {})).unwrap();
+    let plan = stage.plan();
+    let bodies = plan.bodies().unwrap();
+    let whole = super::stage_of(&bodies).unwrap();
+    let is_there = |reel: usize| whole.course().progress().reel(reel).is_some();
+    let comes = |reel: usize| {
+        let started = std::time::Instant::now();
+        while !is_there(reel) && started.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        is_there(reel)
+    };
+    let montage = timeline(&plan);
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut show = |at: f64| {
+        let at = to_media_time(seconds(at));
+        renderer.render(&montage, at, VIEW).unwrap();
+    };
+    // Конец показан, и начало выброшено.
+    show(5.5);
+    assert!(!is_there(2) && !is_there(3));
+    // Кеш кадров узнаёт готовое по отпечаткам на секунды вперёд, и сама лента для этого не нужна.
+    let posed = whole.posture_at(load, seconds(2.5), None).unwrap();
+    assert_eq!(
+        posed.posture,
+        whole.posture_at(load, seconds(2.5), None).unwrap().posture
+    );
+    assert!(!is_there(2) && whole.course().next_wanted().is_none());
+    show(2.5);
+    show(2.6);
+    assert!(comes(3), "вперёд");
+    show(1.5);
+    assert!(comes(0), "назад");
 }
 
 /// Главное обещание: состояние остаётся в видеопамяти. Сколько бы тел ни падало, процессору уходит одно и то же число

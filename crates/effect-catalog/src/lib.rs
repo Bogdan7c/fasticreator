@@ -15,7 +15,7 @@ mod settings;
 mod tile;
 
 pub use changes::Changes;
-pub use description::{DescriptionError, FORMAT_VERSION, Problem};
+pub use description::{DescriptionError, FORMAT_VERSION, MOST_STEPS, Problem};
 pub use effect::{Effect, EffectTarget, Role};
 pub use files::EffectFiles;
 pub use fingerprint::Fingerprint;

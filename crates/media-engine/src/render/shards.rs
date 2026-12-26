@@ -55,7 +55,7 @@ impl FrameRenderer {
             ],
         };
         let standing = posture::stand(&mut self.passes, graph, &[posture], [0.0; 2])?;
-        let shards = posture.after.shards.as_ref().unwrap_or(&skeleton.bones);
+        let shards = posture.after.shards_or(&skeleton.bones)?;
         let request = ListRequest {
             label: "Shards",
             shader: Shader::Shards,

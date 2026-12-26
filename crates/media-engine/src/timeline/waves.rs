@@ -1,5 +1,5 @@
 //! Круги на воде: посчитанные высоты лежат в видеопамяти, и рисование читает их прямо с ленты.
-use gpu::Buffer;
+use super::TapePiece;
 use std::{fmt, ops::Range, sync::Arc};
 
 /// Вода одного эффекта до и после показанного момента.
@@ -7,8 +7,8 @@ use std::{fmt, ops::Range, sync::Arc};
 pub struct WaveFlow {
     /// Лента и номер первого числа слоя в ней. В числе две соседние клетки, по половине на каждую: пятнадцать бит высоты со
     /// знаком, а старший бит — стоит ли там предмет.
-    pub before: (Buffer, usize),
-    pub after: (Buffer, usize),
+    pub before: (TapePiece, usize),
+    pub after: (TapePiece, usize),
     /// Какая доля пути между ними пройдена.
     pub part: f32,
     /// Клеток в ряду и рядов. В ряду их чётное число.
@@ -66,8 +66,8 @@ impl WaveFlow {
         let halves: Vec<u16> = halves.collect();
         let tape = gpu.create_geometry(&[bytemuck::cast_slice(&halves)])?;
         Ok(Self {
-            before: (tape.clone(), 0),
-            after: (tape, 0),
+            before: (tape.clone().into(), 0),
+            after: (tape.into(), 0),
             part: 0.0,
             size,
             cell,
@@ -77,7 +77,7 @@ impl WaveFlow {
         })
     }
 
-    pub(crate) const fn range(&self, (_, first): &(Buffer, usize)) -> Range<usize> {
+    pub(crate) const fn range(&self, (_, first): &(TapePiece, usize)) -> Range<usize> {
         *first..*first + (self.size[0] / 2 * self.size[1]) as usize
     }
 

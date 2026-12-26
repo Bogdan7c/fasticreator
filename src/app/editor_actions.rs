@@ -5,6 +5,7 @@
 
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::engine::solids::KeepPlace;
 use crate::library::CardKey;
 use crate::model::ids::TableId;
 use crate::model::project::GapPolicy;
@@ -204,6 +205,9 @@ impl EditorApp {
             EditorActionRequest::UngroupSelection => self.ungroup_selection(),
             EditorActionRequest::ToggleMaskBelow => self.toggle_mask_below(),
             EditorActionRequest::MakeCompoundIndependent => self.make_selection_independent(),
+            EditorActionRequest::PreparePhysics => self.keep_physics(KeepPlace::Cache),
+            EditorActionRequest::KeepPhysics => self.keep_physics(KeepPlace::Project),
+            EditorActionRequest::ForgetKeptPhysics => self.forget_kept_physics(),
             EditorActionRequest::OpenCompound => self.open_selected_compound(),
             EditorActionRequest::RelinkDrawing => self.choose_drawing_file(),
             EditorActionRequest::SaveTemplate(save) => self.save_template(save),

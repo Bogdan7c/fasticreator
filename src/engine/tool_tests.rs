@@ -200,3 +200,17 @@ fn the_wind_of_the_timeline_reaches_a_tool() {
     assert!(right > calm + 0.05, "{left} {calm} {right}");
     assert!(left < calm - 0.05, "{left} {calm} {right}");
 }
+
+/// Сколько ждать первый кадр каждого инструмента и сколько стоят остальные. Запускать с `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "замер, а не проверка"]
+fn waiting_for_the_first_frame() {
+    for name in ["falling-snow", "flying-flag", "drifting-smoke"] {
+        let mut bench = Bench::new(name, range(0.0, 9.0));
+        for at in [0.0, 0.033, 0.066, 0.1, 7.0, 7.033, 7.066, 0.5] {
+            let started = std::time::Instant::now();
+            bench.shoot(at);
+            eprintln!("{name} {at}: {:?}", started.elapsed());
+        }
+    }
+}

@@ -124,6 +124,7 @@ fn timeline_of(gpu: &Gpu, montage: &OpenMontage, cancel: &AtomicBool) -> Result<
         smooth: montage.smooth().shelf(),
         clean: clean_shelf(montage.noise()),
         detail: detail_shelf(montage.detail()),
+        physics: montage.physics(),
         ..Shelves::of_system()
     };
     let permits = permits_now(&HelperJudge::new(gpu), &project);
@@ -226,6 +227,57 @@ mod tests {
                 "{:.3} c: {whole:?}, из них процессор {prepared:?}",
                 at.as_secs_f64()
             );
+        }
+    }
+
+    /// Успевает ли показ: кадры рисуются в ритме проигрывания, и опоздавшие видны поимённо. Запускать так же, как замер
+    /// выше; `FASTICUT_COST_FRAMES` — папка с готовыми кадрами, если показывать надо с ними.
+    #[test]
+    #[ignore = "замер, а не проверка"]
+    fn frames_late_for_the_show() {
+        let path = std::env::var("FASTICUT_COST_PROJECT").unwrap();
+        let project = crate::project_file::decode(&std::fs::read(path).unwrap()).unwrap();
+        let montage = OpenMontage::of(&project, &Shelves::of_system()).unwrap();
+        let gpu = media_engine::test_support::gpu();
+        let Ok(timeline) = timeline_of(&gpu, &montage, &AtomicBool::new(false)) else {
+            panic!("монтаж не собрался");
+        };
+        let timeline = Arc::new(timeline);
+        let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+        let moments = timeline_moments(&timeline);
+        // Физику считают в фоне ещё до показа, и начало к нему уже вернулось.
+        for at in [moments[moments.len() - 1], moments[0]] {
+            renderer.render(&timeline, at, timeline.canvas).unwrap();
+        }
+        let stacks = std::env::var_os("FASTICUT_COST_FRAMES");
+        let stacks = stacks.map(|folder| StackShelf::open(folder.into()));
+        let mut stacked = 0;
+        let started = Instant::now();
+        let mut late = Vec::new();
+        for at in moments {
+            let due = Duration::from_secs_f64(at.as_secs_f64());
+            std::thread::sleep(due.saturating_sub(started.elapsed()));
+            let began = Instant::now();
+            let frame = match &stacks {
+                Some(stacks) => renderer.render_with_stacks(&timeline, at, timeline.canvas, stacks),
+                None => renderer.render(&timeline, at, timeline.canvas),
+            };
+            let frame = frame.unwrap();
+            stacked += usize::from(frame.stacked > 0);
+            if let Some(submission) = frame.submission {
+                gpu.wait(submission, Duration::from_secs(5)).unwrap();
+            }
+            let length = timeline.frame_rate.frame_start(1).as_secs_f64();
+            if began.elapsed().as_secs_f64() > length {
+                late.push((at.as_secs_f64(), began.elapsed()));
+            }
+        }
+        eprintln!(
+            "показ занял {:?}, со склейкой {stacked}, долгие кадры:",
+            started.elapsed()
+        );
+        for (at, spent) in late {
+            eprintln!("{at:.3} c: {spent:?}");
         }
     }
 

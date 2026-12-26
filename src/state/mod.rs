@@ -63,6 +63,7 @@ pub mod sequence;
 pub mod aim;
 pub mod drag;
 pub mod enhance;
+pub mod kept_physics;
 pub mod prepared;
 pub mod settings_window;
 pub mod sound_drag;

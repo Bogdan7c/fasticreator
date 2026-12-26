@@ -7,6 +7,7 @@ use super::{
     gas::PuffView,
     limp::{Asides, Link, Owner as Holder},
     matter::PourView,
+    track::REEL_STEPS,
 };
 use crate::model::{
     ids::{ClipId, EffectId},
@@ -19,7 +20,7 @@ use media_engine::{
     error::EngineError,
     timeline::{Bearer, Breakable, Mesh, MeshPlace, SHARD_RECORDS, Skeleton, SkeletonPlan, Tear},
 };
-use physics::{Air, Basin, Pond};
+use physics::{Air, Basin, Pond, ReelShape};
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 /// Чьи тела под какими номерами.
@@ -27,6 +28,8 @@ pub(super) struct Layout {
     pub(super) units: Units,
     /// Отпечаток тел: по нему узнают, годится ли прежний расчёт.
     pub(super) print: u64,
+    /// Вид полного куска ленты.
+    pub(super) shape: ReelShape,
     pub(super) first: i64,
     pub(super) last: i64,
     pub(super) owners: HashMap<ClipId, Arc<Owner>>,
@@ -157,6 +160,7 @@ impl Layout {
         Ok(Self {
             units: cast.units,
             print: cast.print(),
+            shape: cast.shape(REEL_STEPS),
             first,
             last,
             owners,

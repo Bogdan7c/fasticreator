@@ -12,7 +12,7 @@ mod proxies;
 mod render_cache;
 mod rows;
 mod smooth_motion;
-mod storage;
+pub(crate) mod storage;
 mod timeline;
 mod tracking;
 

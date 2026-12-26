@@ -22,6 +22,7 @@
 //! | `track` | Посчитанное: лента в видеопамяти, отпечатки и удары |
 //! | `stage` | Тела глазами клипов: позы для рисования |
 //! | `answers` | Короткие ответы окну о названных клипах |
+//! | `kept` | Посчитанное файлом: в кеше или рядом с проектом |
 //! | `works` | Поток расчёта и память готовых миров |
 mod across;
 mod actor;
@@ -30,6 +31,7 @@ mod cast;
 mod fasten;
 mod films;
 mod gas;
+mod kept;
 mod lattice;
 mod limp;
 mod matter;
@@ -44,6 +46,7 @@ mod works;
 
 pub(super) use films::Look;
 pub(crate) use films::Stock;
+pub(crate) use kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, folder_beside};
 pub(super) use stage::{Posed, carrier_posture_at, line_posture_at, stage_of};
 pub(super) use weather::{Weather, full::GRAVITY};
 pub(crate) use works::SolidsWorks;
@@ -88,6 +91,8 @@ mod form_tests;
 mod gas_tests;
 #[cfg(test)]
 mod hit_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod lead_tests;
 #[cfg(test)]

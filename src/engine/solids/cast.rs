@@ -23,7 +23,7 @@ use crate::{
 };
 use physics::{
     Air, Basin, Body, Brittle, End, Form, Grain, Knot, Living, MOST_SHARDS, Outline, Piece,
-    PieceKind, Pond, Tie,
+    PieceKind, Pond, ReelShape, Tie,
 };
 use std::{
     collections::HashMap,
@@ -409,6 +409,19 @@ impl Cast {
     /// Сколько всего тел: твёрдых, узелков и осколков.
     pub(super) fn count(&self) -> usize {
         self.next_body() + self.shards()
+    }
+
+    /// Какая лента нужна этим телам, их веществу, дыму и ряби на `steps` шагов.
+    pub(super) fn shape(&self, steps: usize) -> ReelShape {
+        ReelShape {
+            // В мире из одного вещества место стоит за телом, которого нет.
+            bodies: self.count().max(1),
+            steps,
+            shards: self.shards(),
+            grains: self.grains(),
+            gas: self.air.as_ref().map_or(0, Air::words),
+            waves: self.pond.as_ref().map_or(0, Pond::words),
+        }
     }
 
     /// Сколько из них осколков.

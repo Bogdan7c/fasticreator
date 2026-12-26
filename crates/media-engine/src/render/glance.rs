@@ -104,11 +104,11 @@ impl Glance {
         if parts == 0 {
             return Ok(Vec::new());
         }
-        let shards = posture.after.shards.as_ref().unwrap_or(&skeleton.bones);
+        let shards = posture.after.shards_or(&skeleton.bones)?;
         let answer = gpu.create_storage(Purpose::Simulation, bytes(parts * 2))?;
         let mut work = gpu.computation()?;
         let places = self.stood(&mut work, posture)?;
-        let buffers = [&places, &skeleton.cells, shards, &answer];
+        let buffers = [&places, &skeleton.cells, &shards, &answer];
         let pixels = posture.units.pixels;
         let order = [skeleton.cell_count as f32, pixels];
         run(&mut work, &self.surround, &buffers, bytes_of(&order), parts)?;
@@ -140,17 +140,19 @@ impl Glance {
         };
         let leads = gpu.create_geometry(&[cast_slice(leads)])?;
         let order = Standing::of(posture, [0.0; 2], 0);
-        let shards = posture.after.shards.as_ref().unwrap_or(&skeleton.bones);
+        let shards = posture.after.shards_or(&skeleton.bones)?;
+        let before = posture.before.records.buffer()?;
+        let after = posture.after.records.buffer()?;
         let buffers = [
             &skeleton.bones,
             &skeleton.tears,
             &skeleton.patches,
             &skeleton.beyond,
-            &posture.before.records,
-            &posture.after.records,
+            &before,
+            &after,
             &leads,
             &places,
-            shards,
+            &shards,
         ];
         let slots = skeleton.slots.div_ceil(GROUP);
         run(work, &self.stand, &buffers, bytes_of(&order), slots)?;

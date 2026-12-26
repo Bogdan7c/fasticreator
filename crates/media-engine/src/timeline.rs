@@ -25,6 +25,7 @@ mod retouch;
 mod shape;
 mod shutter;
 mod sound;
+mod tape;
 mod text;
 mod veil;
 mod waves;
@@ -73,6 +74,7 @@ pub use shape::{
 };
 pub use shutter::{LayerShutter, MOST_SAMPLES};
 pub use sound::{AudioTrack, Balance, MasterOutput};
+pub use tape::{TapeKeeper, TapePiece};
 pub use text::{
     Digits, PlateShape, TextAlignment, TextContent, TextCount, TextCountingSource, TextFill,
     TextFont, TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource,

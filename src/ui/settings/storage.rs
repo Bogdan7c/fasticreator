@@ -168,6 +168,7 @@ fn color_of(kind: CacheKind, theme: &AppTheme) -> Color32 {
         CacheKind::Originals => theme.contrast_pressed,
         CacheKind::Proxies => theme.clip_video,
         CacheKind::Transcripts => theme.text_disabled,
+        CacheKind::Physics => theme.clip_shape,
     }
 }
 
@@ -220,7 +221,7 @@ fn kind_row(
 }
 
 /// Размер словами. Мелочь меньше десятой доли мегабайта — это ещё не ноль.
-fn size_text(bytes: u64) -> String {
+pub(crate) fn size_text(bytes: u64) -> String {
     let megabytes = bytes as f64 / 1e6;
     match bytes {
         0 => "Empty".to_owned(),

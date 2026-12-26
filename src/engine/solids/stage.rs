@@ -14,7 +14,9 @@ use crate::model::{
     project::{Clip, ClipSights},
     time::{Time, TimeRange},
 };
-use media_engine::timeline::{GasFlow, MatterFlow, Posture, WaveFlow};
+use gpu::Buffer;
+use media_engine::timeline::{GasFlow, MatterFlow, Posture, TapeKeeper, WaveFlow};
+use physics::{Reel, ReelShape};
 use std::{
     any::Any,
     sync::{Arc, MutexGuard},
@@ -27,6 +29,86 @@ enum Patience {
     Waits,
     /// Интерфейс: ему хватит последнего, что есть.
     TakesWhatIsReady,
+}
+
+/// Что из записей одного куска ленты нужно рисованию.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Track {
+    Bodies,
+    Shards,
+    Grains,
+    Gas,
+    Waves,
+}
+
+impl Track {
+    pub(super) fn of(self, reel: &Reel) -> Option<&Buffer> {
+        match self {
+            Self::Bodies => Some(reel.records()),
+            Self::Shards => reel.cells(),
+            Self::Grains => reel.grains(),
+            Self::Gas => reel.gas(),
+            Self::Waves => reel.waves(),
+        }
+    }
+
+    /// Есть ли такая запись в кусках этого вида.
+    pub(super) const fn is_in(self, shape: ReelShape) -> bool {
+        match self {
+            Self::Bodies => true,
+            Self::Shards => shape.shards > 0,
+            Self::Grains => shape.grains > 0,
+            Self::Gas => shape.gas > 0,
+            Self::Waves => shape.waves > 0,
+        }
+    }
+}
+
+/// Откуда рисование возьмёт ленту.
+#[derive(Clone, Copy)]
+pub(super) enum Bring<'a> {
+    /// Только из видеопамяти. Так спрашивает сам расчёт: ждать ему было бы некого.
+    Ready,
+    /// Выброшенное вернут, когда до него дойдёт рисование.
+    Later(&'a WayToTape),
+}
+
+/// Дорога к ленте мира для кадра в момент `at`.
+#[derive(Clone)]
+pub(super) struct WayToTape {
+    course: Arc<Course>,
+    office: Arc<Office>,
+    at: Time,
+}
+
+impl WayToTape {
+    pub(super) fn to(&self, reel: usize, track: Track) -> KeptPiece {
+        KeptPiece {
+            way: self.clone(),
+            reel,
+            track,
+        }
+    }
+}
+
+/// Одна запись одного куска ленты.
+pub(super) struct KeptPiece {
+    way: WayToTape,
+    reel: usize,
+    track: Track,
+}
+
+impl TapeKeeper for KeptPiece {
+    fn bring(&self) -> Option<Buffer> {
+        let WayToTape { course, office, at } = &self.way;
+        let reel = course.wait_for_reel(*at, self.reel, || office.wonder(course))?;
+        self.track.of(&reel).cloned()
+    }
+
+    fn key(&self) -> [usize; 3] {
+        let world = Arc::as_ptr(&self.way.course).addr();
+        [world, self.reel, self.track as usize]
+    }
 }
 
 /// Тела мира глазами клипов.
@@ -87,6 +169,10 @@ impl Fallen {
         }
     }
 
+    pub(super) const fn course(&self) -> &Arc<Course> {
+        &self.course
+    }
+
     fn with_patience(&self, patience: Patience) -> Arc<Self> {
         Arc::new(Self {
             course: self.course.clone(),
@@ -96,14 +182,19 @@ impl Fallen {
         })
     }
 
-    /// То же вместе с лентой: рисование читает её само.
-    fn tape(&self, at: Time) -> MutexGuard<'_, Progress> {
+    /// Как рисование достанет ленту. Тому, кто не ждёт, годится только лежащее в видеопамяти.
+    fn bring<'a>(&'a self, way: &'a WayToTape) -> Bring<'a> {
         match self.patience {
-            Patience::Waits => {
-                let ask = || self.office.wonder(&self.course);
-                self.course.wait_for_tape(at, ask)
-            }
-            Patience::TakesWhatIsReady => self.course.progress(),
+            Patience::Waits => Bring::Later(way),
+            Patience::TakesWhatIsReady => Bring::Ready,
+        }
+    }
+
+    fn way(&self, at: Time) -> WayToTape {
+        WayToTape {
+            course: self.course.clone(),
+            office: self.office.clone(),
+            at,
         }
     }
 
@@ -122,25 +213,28 @@ impl Fallen {
         at: Time,
         reach: Option<f32>,
     ) -> Option<Posed> {
-        let progress = self.tape(at);
+        let way = self.way(at);
+        let progress = self.progress(at);
         let layout = progress.layout()?;
         let owner: &Owner = layout.owners.get(&clip)?;
-        let (posture, pace) = progress.posture(owner, at, reach)?;
+        let (posture, pace) = progress.posture(owner, at, reach, self.bring(&way))?;
         Some(Posed { posture, pace })
     }
 
     /// Где в видеопамяти крупинки вещества этого клипа. `None` — их ещё нет.
     pub(in crate::engine) fn flow_at(&self, clip: ClipId, at: Time) -> Option<MatterFlow> {
-        let progress = self.tape(at);
+        let way = self.way(at);
+        let progress = self.progress(at);
         let pour = progress.layout()?.pours.get(&clip)?.clone();
-        progress.flow(&pour, at)
+        progress.flow(&pour, at, self.bring(&way))
     }
 
     /// Дым клипа в этот момент. `None` — его ещё нет.
     pub(in crate::engine) fn smoke_at(&self, clip: ClipId, at: Time) -> Option<GasFlow> {
-        let progress = self.tape(at);
+        let way = self.way(at);
+        let progress = self.progress(at);
         let puff = progress.layout()?.puffs.get(&clip)?.clone();
-        progress.smoke(&puff, at)
+        progress.smoke(&puff, at, self.bring(&way))
     }
 
     /// Вода ряби в этот момент. `None` — её ещё нет.
@@ -149,9 +243,10 @@ impl Fallen {
         owner: (ClipId, EffectId),
         at: Time,
     ) -> Option<WaveFlow> {
-        let progress = self.tape(at);
+        let way = self.way(at);
+        let progress = self.progress(at);
         let layer = *progress.layout()?.waters.get(&owner)?;
-        progress.waves(layer, at)
+        progress.waves(layer, at, self.bring(&way))
     }
 
     /// Последний ответ на вопрос. Ждать его нельзя: окно перерисуют, когда он придёт.

@@ -22,6 +22,7 @@ mod effect_presets;
 mod enhance;
 /// Сведения о клипе и файле.
 mod info;
+mod kept_physics;
 mod keys;
 mod knob_owner;
 mod knobs;
@@ -300,6 +301,7 @@ pub fn show(
         steady_edges: state.steady_edges,
         smooth_frames: state.smooth_frames,
         enhance: state.enhance,
+        kept_physics: &state.kept_physics,
         drawing_problems: &state.drawing_problems,
         templates: &state.library.templates,
         effects: &state.effects,

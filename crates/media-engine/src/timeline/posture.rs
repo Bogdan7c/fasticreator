@@ -1,5 +1,6 @@
 //! Как физика ставит картинку: тела лежат в видеопамяти, и процессор только называет, какие два шага взять и из чего
 //! сложена сетка. Сами места он не видит.
+use super::TapePiece;
 use crate::error::Result;
 use gpu::{Buffer, Gpu};
 use std::{fmt, hash::Hasher, ops::Range, sync::Arc};
@@ -7,11 +8,11 @@ use std::{fmt, hash::Hasher, ops::Range, sync::Arc};
 /// Записи всех тел после одного шага: место, поворот или глубина, порванные связи.
 #[derive(Clone)]
 pub struct BodyRecords {
-    pub records: Buffer,
+    pub records: TapePiece,
     /// Номер записи первого тела.
     pub first: usize,
     /// Клетки осколков. `None` — в мире нечему биться.
-    pub shards: Option<Buffer>,
+    pub shards: Option<TapePiece>,
 }
 
 /// Тело, за которое держится место, и где оно стояло, когда его отпустили: до того шага расчёт за него не отвечает.
@@ -452,12 +453,19 @@ impl PartialEq for Posture {
 }
 
 impl BodyRecords {
+    /// Клетки осколков, а пока их нет — то, чем занять вход шейдера.
+    pub(crate) fn shards_or(&self, nothing: &Buffer) -> Result<Buffer> {
+        self.shards
+            .as_ref()
+            .map_or_else(|| Ok(nothing.clone()), TapePiece::buffer)
+    }
+
     /// Записи прямо из чисел: для проверок, где расчёта нет.
     #[cfg(any(test, feature = "test-support"))]
     pub fn of(gpu: &Gpu, records: &[[f32; 4]]) -> Result<Self> {
         let records = gpu.create_geometry(&[bytemuck::cast_slice(records)])?;
         Ok(Self {
-            records,
+            records: records.into(),
             first: 0,
             shards: None,
         })
@@ -466,7 +474,8 @@ impl BodyRecords {
     /// То же для мира с осколками.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_shards(self, gpu: &Gpu, cells: &[[f32; 4]]) -> Result<Self> {
-        let shards = Some(gpu.create_geometry(&[bytemuck::cast_slice(cells)])?);
+        let shards = gpu.create_geometry(&[bytemuck::cast_slice(cells)])?;
+        let shards = Some(shards.into());
         Ok(Self { shards, ..self })
     }
 }

@@ -22,6 +22,7 @@ use crate::{
 use error::Place;
 pub use error::{DescriptionError, Problem};
 use fields::{EffectFields, TargetField};
+pub use machine::MOST_STEPS;
 use property::description::{
     KnobRules, ListError, MAX_ABOUT, MAX_NAME, Problem as KnobProblem, check_text, id_of, line_of,
 };

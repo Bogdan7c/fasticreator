@@ -1,5 +1,7 @@
 //! Задание помощнику.
-use crate::engine::{cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe};
+use crate::engine::{
+    cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe, solids::KeptShelf,
+};
 use crate::{
     model::{
         ids::CompoundId,
@@ -75,6 +77,8 @@ pub(crate) struct OpenMontage {
     noise: NoiseLook,
     /// Как прибавлять детали.
     detail: DetailLook,
+    /// Папка с физикой, закреплённой за проектом.
+    kept_physics: Option<PathBuf>,
 }
 
 /// На какую полку класть кадры.
@@ -128,6 +132,7 @@ impl OpenMontage {
                 SequenceId::Compound(compound) => Some(compound.value()),
             },
             recipe: shelves.recipe.as_ref().clone(),
+            kept_physics: shelves.physics.beside_project.clone(),
             smooth: SmoothRecipe::of(&shelves.smooth),
             noise: shelves.clean.look(),
             detail: shelves.detail.look(),
@@ -144,6 +149,13 @@ impl OpenMontage {
 
     pub(super) const fn detail(&self) -> DetailLook {
         self.detail
+    }
+
+    pub(super) fn physics(&self) -> KeptShelf {
+        KeptShelf {
+            beside_project: self.kept_physics.clone(),
+            ..KeptShelf::of_system()
+        }
     }
 
     pub(super) fn recipe(&self) -> Arc<CutoutRecipe> {

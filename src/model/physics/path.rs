@@ -136,7 +136,7 @@ impl PartialEq for BodyBoard {
 
 impl fmt::Debug for BodyBoard {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let is_shown = self.bodies().is_some();
-        formatter.debug_tuple("BodyBoard").field(&is_shown).finish()
+        // Тела приходят и уходят, а клип от этого другим не становится: по его описанию узнают закреплённый расчёт.
+        formatter.write_str("BodyBoard")
     }
 }

@@ -44,7 +44,7 @@ impl FrameRenderer {
                 Shader::GasField,
                 field,
                 Vec::new(),
-                vec![flow.before.0.clone(), flow.after.0.clone()],
+                vec![flow.before.0.buffer()?, flow.after.0.buffer()?],
             ),
             (
                 "Light in the gas",

@@ -37,10 +37,12 @@ pub enum CacheKind {
     /// Лёгкие копии тяжёлых файлов.
     Proxies,
     Transcripts,
+    /// Физика, посчитанная впрок.
+    Physics,
 }
 
 impl CacheKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::CleanVoices,
         Self::Cutouts,
         Self::Covers,
@@ -53,6 +55,7 @@ impl CacheKind {
         Self::Originals,
         Self::Proxies,
         Self::Transcripts,
+        Self::Physics,
     ];
 
     /// Имя папки внутри кеша.
@@ -70,6 +73,7 @@ impl CacheKind {
             Self::Originals => "originals",
             Self::Proxies => "proxies",
             Self::Transcripts => "transcripts",
+            Self::Physics => "physics",
         }
     }
 
@@ -87,6 +91,7 @@ impl CacheKind {
             Self::Originals => "Checks from originals",
             Self::Proxies => "Proxies",
             Self::Transcripts => "Recognized speech",
+            Self::Physics => "Prepared physics",
         }
     }
 }
