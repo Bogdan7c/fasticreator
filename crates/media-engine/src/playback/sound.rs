@@ -25,8 +25,8 @@ const BUFFER_SECONDS: f64 = 0.3;
 /// Сколько звука накопить до старта.
 const PREFILL_SECONDS: f64 = 0.08;
 /// Кусок, который микшер готовит за раз, в отсчётах.
-const BLOCK_FRAMES: usize = 512;
-const CHANNELS: usize = 2;
+pub(super) const BLOCK_FRAMES: usize = 512;
+pub(super) const CHANNELS: usize = 2;
 /// Как часто досыпать буфер.
 const REFILL_INTERVAL: Duration = Duration::from_millis(10);
 /// Сколько ждать, пока карта заметит новый запуск.

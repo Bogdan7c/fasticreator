@@ -231,6 +231,25 @@ mod tests {
 
     const RATE: usize = 48_000;
 
+    impl crate::audio::golden::SoundCase {
+        /// Звук, который получает карта, теми же кусками, какими его досыпает поток звука.
+        pub(crate) fn as_played(&self) -> Vec<f32> {
+            use crate::playback::sound::{BLOCK_FRAMES, CHANNELS};
+            let mut soundtrack = Soundtrack::new(Arc::new(self.timeline.clone()));
+            let format = self.timeline.audio;
+            soundtrack.start(format, self.range.start, 1.0).unwrap();
+            let mut played = Vec::new();
+            let mut block = vec![0.0; BLOCK_FRAMES * CHANNELS];
+            while played.len() < self.length() {
+                soundtrack.read(&mut block).unwrap();
+                assert_eq!(soundtrack.take_issues(), vec![]);
+                played.extend_from_slice(&block);
+            }
+            played.truncate(self.length());
+            played
+        }
+    }
+
     /// Громкость растёт на 0,1 в секунду: по значению виден момент монтажа.
     fn ramp() -> Arc<Timeline> {
         let path = media(

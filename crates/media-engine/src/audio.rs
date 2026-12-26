@@ -26,6 +26,8 @@ use std::{
 use strip::Strip;
 
 mod effects;
+#[cfg(test)]
+pub(crate) mod golden;
 mod layers;
 mod levels;
 mod limiter;
