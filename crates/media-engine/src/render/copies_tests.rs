@@ -194,6 +194,10 @@ fn card_and_processor_place_copies_alike() {
             },
             ..grid(12, 4, [38.0, 34.0])
         },
+        // Делить на три видеокарта умеет не точно: копия с начала ряда не должна уехать за его конец.
+        grid(9, 3, [40.0, 30.0]),
+        grid(18, 6, [26.0, 30.0]),
+        grid(35, 7, [22.0, 20.0]),
     ];
     for look in looks
         .into_iter()
@@ -223,7 +227,10 @@ fn card_and_processor_place_copies_alike() {
             }
         }
         let dots = red_dots(&pixels) as f64;
-        assert!((dots - area).abs() < area * 0.06, "{dots} вместо {area}");
+        assert!(
+            (dots - area).abs() < area * 0.06,
+            "{dots} вместо {area}: {look:?}"
+        );
     }
 }
 
@@ -251,7 +258,8 @@ fn led_by_shapes() -> Vec<CopiesLook> {
         [30.0, 10.0, 95.0, 10.0],
     ];
     let square = ring(&[[-50.0, -40.0], [50.0, -40.0], [50.0, 40.0], [-50.0, 40.0]]);
-    let mut holed = ring(&[[-110.0, 70.0], [0.0, -75.0], [110.0, 70.0]]);
+    // Середина приходится на целую точку: иначе края копий легли бы ровно между точками кадра.
+    let mut holed = ring(&[[-110.0, 71.0], [0.0, -75.0], [110.0, 71.0]]);
     holed.extend(ring(&[
         [-20.0, 10.0],
         [-20.0, 45.0],
@@ -293,6 +301,57 @@ fn copies_follow_the_shape() {
         Guide::new(vec![[1.0, 1.0, 1.0, 1.0]]).is_none(),
         "линия без длины"
     );
+}
+
+/// Даже среди сотен тысяч мелких копий находятся крайние: рамка доходит до каждого угла фигуры.
+#[test]
+fn the_edge_of_a_filled_shape_is_found_among_many() {
+    let corners = [
+        [0.0_f32, -300.0],
+        [350.0, -90.0],
+        [260.0, 280.0],
+        [-310.0, 120.0],
+    ];
+    let next = corners.iter().cycle().skip(1);
+    let segments = corners.iter().zip(next);
+    let segments = segments.map(|(one, other)| [one[0], one[1], other[0], other[1]]);
+    let guide = Arc::new(Guide::new(segments.collect()).unwrap());
+    let inside = Arrangement::inside(guide, [1.2, 1.2]);
+    let wall = CopiesLook {
+        count: inside.usual_count(),
+        arrangement: inside,
+        ..grid(1, 1, [0.0; 2])
+    };
+    assert!(wall.count() > 250_000);
+    let found = wall.outposts();
+    assert!(found.len() < 130, "{}", found.len());
+    let places = found.into_iter().map(|index| wall.copy(index).offset);
+    let bounds = places.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |known, [x, y]| {
+        let [left, top, right, bottom] = known;
+        [left.min(x), top.min(y), right.max(x), bottom.max(y)]
+    });
+    for (seen, corner) in bounds.into_iter().zip([-310.0, -300.0, 350.0, 280.0]) {
+        assert!((seen - corner).abs() < 8.0, "{seen} и {corner}");
+    }
+}
+
+/// Последняя копия стоит в конце линии при любом их числе: неточное деление не перебрасывает её в начало.
+#[test]
+fn the_last_copy_stays_at_the_end_of_the_line() {
+    let line = Arc::new(Guide::new(vec![[-100.0, 0.0, 100.0, 0.0]]).unwrap());
+    for count in 2..60 {
+        let look = CopiesLook {
+            arrangement: Arrangement::Along {
+                guide: Arc::clone(&line),
+                slide: 0.0,
+                turns_along: false,
+            },
+            ..grid(count, 1, [0.0; 2])
+        };
+        let pixels = shoot(copied(plate([2.0, 6.0], RED), look));
+        let seen = point(&pixels, [99.5, -0.5]);
+        assert!(seen[0] > 200, "{count} копий: {seen:?}");
+    }
 }
 
 /// Пределы ручки действуют и на формулу: копия не вырастает во весь мир от опечатки.
@@ -485,7 +544,10 @@ fn copies_cost() {
         height: 1080,
     };
     const WARM_UP: u32 = 10;
-    const MEASURED: u32 = 200;
+    const MEASURED: u32 = 120;
+    /// Кадры идут в темпе показа. Без него короткие кадры считал бы разогретый процессор, а длинные —
+    /// остывший, и числа было бы не сравнить.
+    const PACE: std::time::Duration = std::time::Duration::from_micros(16_667);
     /// Сколько процессор действительно работал: сон в ожидании видеокарты сюда не входит.
     fn worked() -> f64 {
         let told = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
@@ -493,8 +555,8 @@ fn copies_cost() {
     }
     let gpu = gpu();
     gpu.set_profiling(true);
-    let run = |name: &str, look: CopiesLook| {
-        let wall = timeline(vec![vec![copied(plate([4.0, 4.0], RED), look)]]);
+    let run = |name: &str, side: f64, look: CopiesLook| {
+        let wall = timeline(vec![vec![copied(plate([side, side], RED), look)]]);
         let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
         let mut spent = Vec::new();
         let mut before = 0.0;
@@ -508,6 +570,7 @@ fn copies_cost() {
             spent.push(start.elapsed().as_secs_f64() * 1e3);
             assert_eq!(frame.issues, vec![]);
             finish_gpu_work();
+            std::thread::sleep(PACE.saturating_sub(start.elapsed()));
         }
         // Первые кадры собирают шейдеры и заводят память.
         let first = spent[0];
@@ -523,11 +586,16 @@ fn copies_cost() {
             .map(|span| span.milliseconds)
             .collect();
         card.sort_by(f64::total_cmp);
+        let pieces = timings.iter().map(|timing| {
+            let labels = timing.spans.iter().map(|span| &span.label);
+            labels.filter(|label| label.starts_with("Cop")).count()
+        });
         println!(
-            "{name:>34}: процессор работал {:.3} мс, прошло {:.3} (первый кадр {first:.1}), копии на видеокарте {:.2} мс",
+            "{name:>34}: процессор работал {:.3} мс, прошло {:.3} (первый кадр {first:.1}), копии на видеокарте {:.2} мс, отрезков {}",
             busy,
             settled[settled.len() / 2],
             card.get(card.len() / 2).copied().unwrap_or_default(),
+            pieces.max().unwrap_or_default(),
         );
     };
     let many = |count: u32| {
@@ -536,14 +604,16 @@ fn copies_cost() {
         grid(count, columns, [step, step * 0.5625])
     };
     for count in [1_000, 100_000, 300_000, 1_000_000] {
-        run(&format!("{count} копий"), many(count));
+        run(&format!("{count} копий"), 4.0, many(count));
     }
+    // Копий мало, а видеокарта занята так же долго: столько процессору стоит само соседство с ней.
+    run("150 больших копий", 700.0, many(150));
     for count in [100_000, 300_000] {
         let formulas = led_by_formulas().formulas;
         let look = CopiesLook {
             formulas,
             ..many(count)
         };
-        run(&format!("{count} копий, четыре формулы"), look);
+        run(&format!("{count} копий, четыре формулы"), 4.0, look);
     }
 }

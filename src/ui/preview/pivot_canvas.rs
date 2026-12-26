@@ -15,7 +15,7 @@ use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<EditorAction> {
     let clip = stage.clip;
-    let is_moved = clip.style().pivot != MaskVector::ZERO;
+    let is_moved = !is_centered(stage);
     let is_wanted = is_moved || state.canvas.shows_pivot_of(clip.id());
     if !is_wanted || state.player.is_playing() {
         return Vec::new();
@@ -70,6 +70,16 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         actions.push(EditorAction::CommitGesture);
     }
     actions
+}
+
+/// Стоит ли точка в середине клипа: знак там не говорит ничего нового и мешал бы брать сам клип.
+fn is_centered(stage: &Stage<'_>) -> bool {
+    /// Ближе этого расстояния, в пикселях проекта, точки стоят в одном месте.
+    const SAME_PLACE: f32 = 0.01;
+    let pivot = stage.clip.style().pivot;
+    let is_near = |center: MaskVector| pivot.minus(center).length() < SAME_PLACE;
+    let resting = || crate::engine::resting_area(stage.document, stage.clip, stage.at);
+    is_near(MaskVector::ZERO) || resting().is_some_and(|area| is_near(area.center))
 }
 
 /// Угол, сторона или середина того, что у клипа видно, если рука рядом.

@@ -62,6 +62,16 @@ impl CopiesKnob {
         &KNOBS
     }
 
+    /// Всё, что в этих ручках мерят пикселями клипа, и размер копии: вместе они и есть масштаб стены.
+    pub const LENGTHS: [Self; 6] = [
+        Self::Spacing,
+        Self::Radius,
+        Self::EachShift,
+        Self::NextShift,
+        Self::RandomShift,
+        Self::EachSize,
+    ];
+
     /// Ручки, у которых формула вправе дать каждой копии своё значение.
     pub const EACH: [Self; 4] = [
         Self::EachShift,
@@ -287,6 +297,19 @@ impl Copies {
         knobs
             .filter(|knob| holds(&KNOBS, knob.shown_when(), &value_of))
             .collect()
+    }
+
+    /// Делает стену в `share` раз больше вместе с самими копиями. Ключей не трогает.
+    pub(crate) fn grow(&mut self, share: f32) {
+        for knob in CopiesKnob::LENGTHS {
+            let grown = match self.settled(knob, Time::ZERO) {
+                KnobValue::Number(own) => KnobValue::Number(own * share),
+                KnobValue::Vector2(own) => KnobValue::Vector2(own.map(|side| side * share)),
+                // Других видов среди размеров нет.
+                other => other,
+            };
+            self.set_constant(knob.id(), &grown);
+        }
     }
 
     pub(crate) fn set_constant(&mut self, key: Id, value: &KnobValue) {

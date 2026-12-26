@@ -185,6 +185,9 @@ fn copies_follow_another_shape() {
     };
     arrange(&mut window, "Along a shape");
     assert_eq!(copies(&window, star).guide(), [plate]);
+    // Стену берут за середину: знак точки вращения там не стоит.
+    let pivot = window.harness.query_by_label("Pivot on the picture");
+    assert!(pivot.is_none());
     let places = |window: &Window| {
         let document = window.harness.state().document();
         let points = crate::engine::drawn_points(document, clip(window, star), Time::ZERO);
@@ -224,4 +227,75 @@ fn copies_follow_another_shape() {
     window.settle();
     assert!(copies(&window, star).guide().is_empty());
     assert!(places(&window) < before, "звезда снова одна");
+}
+
+/// Рамка в плеере держит всю стену: угол стены растягивает её целиком, а сама фигура размер не меняет. Стоит
+/// вернуть одну картинку — углы снова у фигуры.
+#[test]
+fn the_frame_in_the_player_holds_the_whole_wall() {
+    const CORNER: &str = "Shape: bottom right";
+    let (mut window, id) = with_rectangle();
+    let alone = window.harness.get_by_label(CORNER).rect().center();
+    let middle = window.harness.get_by_label("Shape: top left").rect();
+    let middle = middle.center().lerp(alone, 0.5);
+    let points_per_pixel = (alone.x - middle.x) * 2.0 / width(&window, id);
+    let shape = clip(&window, id).shape().cloned();
+
+    press(&mut window, "Add copies");
+    assert!(window.harness.query_by_label(CORNER).is_none());
+    let wall = {
+        let document = window.harness.state().document();
+        visible_area(document, clip(&window, id), Time::ZERO).unwrap()
+    };
+    let corner = middle + Vec2::new(wall.size.x, wall.size.y) * points_per_pixel / 2.0;
+    super::mask_tests::drag(&mut window, corner, (middle - corner) * 0.2);
+    let scale = clip(&window, id).style().scale_x();
+    assert!((scale - 80.0).abs() < 1.0, "{scale}");
+    assert_eq!(clip(&window, id).shape().cloned(), shape);
+
+    press(&mut window, "Remove copies");
+    let corner = window.harness.get_by_label(CORNER).rect().center();
+    super::mask_tests::drag(&mut window, corner, Vec2::new(40.0, 20.0));
+    assert_eq!(clip(&window, id).style().scale_x(), scale);
+    assert_ne!(clip(&window, id).shape().cloned(), shape);
+}
+
+/// Над названием ручки одна подсказка, а не две одинаковых.
+#[test]
+fn a_knob_explains_itself_once() {
+    let (mut window, _) = with_rectangle();
+    press(&mut window, "Add copies");
+    let across = {
+        let named = window.harness.get_all_by_label("Across");
+        let places = named.map(|node| node.rect().center());
+        places
+            .min_by(|one, other| one.x.total_cmp(&other.x))
+            .unwrap()
+    };
+    window.harness.event(egui::Event::PointerMoved(across));
+    // Подсказка ждёт, пока рука остановится.
+    window.harness.run_steps(120);
+    let hints = window
+        .harness
+        .query_all_by_label_contains("How many copies stand in a row");
+    assert_eq!(hints.count(), 1);
+}
+
+/// Изменённая ручка в свёрнутой группе видна по точке у её названия, а в раскрытой точка не нужна.
+#[test]
+fn a_folded_group_shows_that_something_inside_is_changed() {
+    const DOT: &str = "Each copy has changes";
+    let (mut window, clip) = with_rectangle();
+    press(&mut window, "Add copies");
+    assert!(window.harness.query_by_label(DOT).is_none());
+    let values = [(CopiesKnob::EachTurn.id(), property::KnobValue::Number(20.0))];
+    let edit = crate::editor::CopiesEdit::Values(values.into());
+    let command = EditorCommand::EditCopies { clip, edit };
+    window
+        .app()
+        .apply_actions(vec![EditorAction::Command(command)]);
+    window.settle();
+    assert!(window.harness.query_by_label(DOT).is_some());
+    press(&mut window, "Show Each copy settings");
+    assert!(window.harness.query_by_label(DOT).is_none());
 }

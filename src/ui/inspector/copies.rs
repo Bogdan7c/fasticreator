@@ -84,8 +84,8 @@ pub(super) fn show(
 const NO_GUIDE: &str = "Draw a line or a shape, and the copies will follow it";
 const NOTE_SIZE: f32 = 11.0;
 
-/// Человек только что попросил поставить копии по фигуре, а какой — ещё не сказал: берётся ближайшая, той же
-/// правкой. Сама собой фигура не меняется никогда.
+/// Человек только что попросил поставить копии по фигуре: той же правкой стена ложится на прежнюю, а если её
+/// ещё не выбирали — на ближайшую. Сама собой фигура не меняется никогда.
 fn choose_first_guide(
     selection: &InspectorSelection<'_>,
     clip: &Clip,
@@ -93,7 +93,9 @@ fn choose_first_guide(
     known: usize,
     edits: &mut Edits,
 ) {
-    if edits.commands.len() == known || !copies.guide().is_empty() {
+    let at = clip.local_time(selection.playhead());
+    let already_follows = copies.arrange_at(at).needs_guide() && !copies.guide().is_empty();
+    if edits.commands.len() == known || already_follows {
         return;
     }
     let arrange = CopiesKnob::Arrange.id();
@@ -105,13 +107,15 @@ fn choose_first_guide(
     if !edits.commands[known..].iter().any(asks) {
         return;
     }
-    let Some(guide) = selection.document().guides_for(clip.id()).first().copied() else {
+    let offered = selection.document().guides_for(clip.id());
+    let nearest = offered.first().map(|shape| shape.id());
+    let Some(guide) = copies.guide().first().copied().or(nearest) else {
         return;
     };
     let mut parts = edits.commands.split_off(known);
     parts.push(EditorCommand::EditCopies {
         clip: clip.id(),
-        edit: CopiesEdit::Guide(guide.id()),
+        edit: CopiesEdit::Guide(guide),
     });
     edits.commands.extend(pack_commands(parts));
 }

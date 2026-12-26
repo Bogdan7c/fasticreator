@@ -3,7 +3,7 @@
 //! У титра это буквы, у фигуры — она сама, у файла — его картинка, у составного клипа — весь кадр, а у графики — её детали. Буквы ставит тот же
 //! набор, что рисует кадр, поэтому ответ живёт в движке.
 use super::{
-    copies_guide::guide_at,
+    copies_guide::{guide_area, guide_at},
     fit::shape_area,
     shapes::drawn_edge,
     timeline::copies::{CopiesMoment, look_at},
@@ -11,6 +11,7 @@ use super::{
 };
 use crate::model::{
     clip_style::CropInsets,
+    copies::Copies,
     ids::{ClipId, CompoundId},
     mask::MaskVector,
     project::{Clip, ClipContent, ClipSights, LaidArea, Project, SequenceId, Track},
@@ -320,8 +321,16 @@ fn repeated(
 }
 
 /// Место одной картинки, пока линию никуда не увели предметы: от него считают точку вращения, а она за
-/// концом линии и вслед за копиями не ходит.
+/// концом линии и вслед за копиями не ходит. У стены, которая стоит по чужой фигуре, это место фигуры: своего
+/// места у картинки там нет.
 pub(crate) fn resting_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+    let follows = |copies: &Copies| copies.arrange_at(clip.local_time(at)).needs_guide();
+    if clip.copies().is_some_and(follows) {
+        let guided = guide_area(clip, at, &Scene::open(document).sights_of(clip));
+        if guided.is_some() {
+            return guided;
+        }
+    }
     let is_tied = |shape: &Shape| shape.ties().iter().any(Option::is_some);
     if !clip.shape().is_some_and(is_tied) {
         return one_copy_area(document, clip, at);

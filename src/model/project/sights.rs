@@ -480,6 +480,15 @@ impl Clip {
     pub fn show_knobs(&self, own: ClipStyle, at: Time, sights: &ClipSights) -> ClipStyle {
         let own = self.lined_up(own, at, sights);
         let own = self.steady_shift_at(at, sights).apply(own);
+        self.ridden(own, at, sights)
+    }
+
+    /// Что с клипом делают предмет и группа, которые его везут: сам он стоит нетронутым.
+    pub(super) fn ride_at(&self, at: Time, sights: &ClipSights) -> ClipStyle {
+        self.ridden(ClipStyle::default(), at, sights)
+    }
+
+    fn ridden(&self, own: ClipStyle, at: Time, sights: &ClipSights) -> ClipStyle {
         let own = match self.carry_at(at, sights) {
             Some(carry) => carry.show_style(&own),
             None => own,

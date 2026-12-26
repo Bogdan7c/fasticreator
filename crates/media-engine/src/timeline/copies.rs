@@ -124,7 +124,11 @@ impl Guide {
 
     /// Место на доле `share` длины и направление линии там. То же, что `along_guide` в `copies.wgsl`.
     fn along(&self, share: f64) -> ([f64; 2], f64) {
-        let share = if (0.0..=1.0).contains(&share) && !(self.is_closed && share == 1.0) {
+        /// Ближе этого к концу линии доля считается единицей, как и в шейдере.
+        const AT_THE_END: f64 = 1e-5;
+        let share = if (share - 1.0).abs() < AT_THE_END {
+            if self.is_closed { 0.0 } else { 1.0 }
+        } else if (0.0..=1.0).contains(&share) {
             share
         } else {
             share - share.floor()
@@ -142,6 +146,47 @@ impl Guide {
         let [x0, y0, x1, y1] = self.segments[place].map(f64::from);
         let at = [x0 + (x1 - x0) * part, y0 + (y1 - y0) * part];
         (at, (y1 - y0).atan2(x1 - x0).to_degrees())
+    }
+
+    /// Номера клеток сетки, которые внутри фигуры стоят дальше всех: по ним видно, где кончается стена.
+    fn cells_at_the_edge(&self, spacing: [f64; 2]) -> Vec<u32> {
+        const DIRECTIONS: u32 = 16;
+        /// В остром углу клетка находится не сразу: столько шагов идут от него к середине.
+        const STEPS: u32 = 24;
+        let ([columns, rows], middle) = cells_inside(self, spacing);
+        let step = spacing.map(|step| step.abs().max(LEAST_SPACING));
+        let farthest = |direction: u32| {
+            let angle = f64::from(direction) / f64::from(DIRECTIONS) * std::f64::consts::TAU;
+            let (sin, cos) = angle.sin_cos();
+            let corners = self.segments.iter();
+            let corners = corners.map(|[x, y, ..]| [f64::from(*x), f64::from(*y)]);
+            corners.max_by(|one, other| {
+                let reach = |[x, y]: &[f64; 2]| x * cos + y * sin;
+                reach(one).total_cmp(&reach(other))
+            })
+        };
+        let cell_inside = |corner: [f64; 2]| {
+            let away = [0, 1].map(|axis| (middle[axis] - corner[axis]) / step[axis]);
+            let length = away[0].abs().max(away[1].abs()).max(1.0);
+            (0..STEPS).find_map(|number| {
+                let share = (f64::from(number) / length).min(1.0);
+                let cell = [0, 1].map(|axis| (away[axis] * (share - 1.0)).round());
+                let place = [0, 1].map(|axis| middle[axis] + cell[axis] * step[axis]);
+                let side = |axis: usize, count: u32| {
+                    // Отрицательный шаг кладёт сетку с другого края.
+                    let along = cell[axis] * spacing[axis].signum() + f64::from(count - 1) / 2.0;
+                    (0.0..f64::from(count))
+                        .contains(&along)
+                        .then_some(along as u32)
+                };
+                let (column, row) = (side(0, columns)?, side(1, rows)?);
+                self.contains(place).then_some(row * columns + column)
+            })
+        };
+        (0..DIRECTIONS)
+            .filter_map(farthest)
+            .filter_map(cell_inside)
+            .collect()
     }
 
     /// Внутри ли фигуры эта точка: сколько раз её край обходит точку кругом.
@@ -470,25 +515,23 @@ impl CopiesLook {
     /// немного, сколько бы ни было самих копий.
     pub fn outposts(&self) -> Vec<u32> {
         const EVENLY: u32 = 96;
-        /// Внутри фигуры край не угадать по номерам: смотрят чаще.
-        const INSIDE: u32 = 1024;
-        let evenly = match self.arrangement {
-            Arrangement::Inside { .. } => INSIDE,
-            _ => EVENLY,
-        };
         let count = self.count();
         let Some(last) = count.checked_sub(1) else {
             return Vec::new();
         };
-        let mut found: Vec<u32> = (0..evenly.min(count))
+        let mut found: Vec<u32> = (0..EVENLY.min(count))
             .map(|step| {
-                (u64::from(last) * u64::from(step) / u64::from(evenly.min(count).max(2) - 1)) as u32
+                (u64::from(last) * u64::from(step) / u64::from(EVENLY.min(count).max(2) - 1)) as u32
             })
             .collect();
         if let Arrangement::Grid { columns, .. } = &self.arrangement {
             let columns = *columns;
             let first_in_last_row = last / columns.max(1) * columns.max(1);
             found.extend([columns.max(1) - 1, first_in_last_row, last]);
+        }
+        if let Arrangement::Inside { guide, spacing } = &self.arrangement {
+            // По номерам края фигуры не угадать: идут от самых дальних её углов.
+            found.extend(guide.cells_at_the_edge(*spacing));
         }
         found.retain(|index| *index < count);
         found.sort_unstable();

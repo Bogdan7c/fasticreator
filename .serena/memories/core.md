@@ -39,6 +39,7 @@ Owner decisions (binding):
 - Formulas on knobs: language, bytecode, WGSL (`crates/formula`): `mem:formulas`.
 - Text room, rows and columns, middle and length of a graphic: `mem:layout`.
 - A clip as a mask for another one, puppet pins: `mem:mattes-pins`.
+- A clip repeated many times (grid, circle, along or inside a shape), formulas per copy: `mem:copies`.
 - Building a project by a JavaScript scene script: `mem:scene-scripts`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.
 - Voice recording (microphone, countdown, takes, sync): `mem:voice-recording`.

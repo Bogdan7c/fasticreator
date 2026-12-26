@@ -20,8 +20,11 @@ fn guide_segment(place: u32) -> vec4f { return copies.numbers[u32(copies.guide.x
 // Место на доле длины чужой линии. Отрезок ищем делением пополам: длины идут по возрастанию.
 fn along_guide(wanted_share: f32) -> Spot {
     let is_closed = copies.course.z > 0.5;
-    let stays = wanted_share >= 0.0 && wanted_share <= 1.0 && !(is_closed && wanted_share == 1.0);
-    let wanted = select(fract(wanted_share), wanted_share, stays) * copies.course.y;
+    // Деление у видеокарты не точное: последняя копия иначе перескочила бы в начало открытой линии.
+    let is_at_the_end = abs(wanted_share - 1.0) < 1e-5;
+    let is_on_line = wanted_share >= 0.0 && wanted_share <= 1.0;
+    let share = select(fract(wanted_share), wanted_share, is_on_line);
+    let wanted = select(share, select(1.0, 0.0, is_closed), is_at_the_end) * copies.course.y;
     let lengths = u32(copies.guide.z);
     let last = u32(copies.guide.y) - 1u;
     var low = 0u;
@@ -65,8 +68,9 @@ fn arranged_spot(index: f32) -> Spot {
         return Spot(place, degrees * copies.course.w);
     }
     let sides = copies.arranged.zw;
-    let row = floor(index / sides.x);
-    let cell = vec2f(index - row * sides.x, row);
+    // Целыми: дробное деление у видеокарты бывает чуть меньше точного, и начало ряда уехало бы за его конец.
+    let columns = max(u32(sides.x), 1u);
+    let cell = vec2f(f32(u32(index) % columns), f32(u32(index) / columns));
     return Spot((cell - (sides - 1.0) / 2.0) * copies.course.xy + copies.course.zw, 0.0);
 }
 

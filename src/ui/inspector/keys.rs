@@ -44,9 +44,15 @@ pub(super) fn keyframe_controls(
     edits: &mut Edits,
 ) {
     let parameter = parameter.into();
-    // Строки ручек эффекта и места поясняют себя сами: у них есть и другие действия.
-    let is_place = parameter == KeyframeParameter::Position;
-    if let Some(knob) = parameter.knob().filter(|_| !is_place) {
+    // Место и всё, что рисует `knobs::show`, поясняют себя сами: вторая подсказка легла бы рядом с первой.
+    let explains_itself = matches!(
+        parameter,
+        KeyframeParameter::Position
+            | KeyframeParameter::Paint(_)
+            | KeyframeParameter::Pin(_)
+            | KeyframeParameter::Copies(_)
+    );
+    if let Some(knob) = parameter.knob().filter(|_| !explains_itself) {
         let left = ui.max_rect().left();
         let label = Pos2::new(left, slot.center().y);
         let named = (parameter, knob);

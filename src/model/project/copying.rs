@@ -1,9 +1,16 @@
 //! Копии клипа и фигура, вдоль которой они стоят: включить, выключить и поставить постоянные значения.
 use super::{Clip, ClipOpError, ClipSights, EditOutcome, Project};
 use crate::model::{
-    clip_style::ClipStyle, copies::Copies, ids::ClipId, keyframe::KeyframeError, time::Time,
+    clip_style::ClipStyle,
+    copies::{Copies, CopiesKnob},
+    ids::ClipId,
+    keyframe::{KeyframeError, KeyframeParameter, StyleParameter},
+    mask::MaskVector,
+    ruler,
+    time::Time,
 };
 use effect_catalog::KnobValues;
+use property::KnobValue;
 
 impl Clip {
     /// Копии клипа. `None` — он один.
@@ -31,9 +38,11 @@ pub struct CopiesGuide<'a> {
     pub sights: &'a ClipSights,
     /// Момент монтажа, в который на неё смотрят: за краями своего клипа она стоит.
     pub moment: Time,
-    /// Где она на экране и где сам клип с копиями.
+    /// Где она на экране.
     pub style: ClipStyle,
-    pub own_style: ClipStyle,
+    /// Кадр, в котором отсчитано место клипа с копиями: группа и предмет, которые его везут. Собственные
+    /// место, поворот и движения клипа сюда не входят: они двигают уже готовую стену.
+    pub ride: ClipStyle,
 }
 
 impl Clip {
@@ -47,8 +56,54 @@ impl Clip {
             sights: &guide.sights,
             moment,
             style: guide.clip.shown_style_at(moment, &guide.sights),
-            own_style: self.shown_style_at(at, sights),
+            ride: self.ride_at(at, sights),
         })
+    }
+
+    /// Кладёт стену ровно на фигуру с серединой `center`: сдвиг клипа убирает, а его размер и поворот отдаёт
+    /// копиям вместе с расстояниями между ними. Дальше Transform двигает стену целиком, вокруг середины фигуры. То, что уже движется
+    /// по ключам или за другой ручкой, остаётся как есть.
+    fn settle_on_guide(&mut self, center: MaskVector) {
+        use StyleParameter::{Rotation, Scale};
+        let moves = |parameter: KeyframeParameter| self.moves(parameter);
+        let stands = !moves(KeyframeParameter::Position);
+        let is_plain = |knob: CopiesKnob| !moves(KeyframeParameter::Copies(knob.id()));
+        let gives_size = self.style.uniform_scale
+            && !moves(Scale.into())
+            && CopiesKnob::LENGTHS.into_iter().all(is_plain);
+        let gives_turn = !moves(Rotation.into()) && is_plain(CopiesKnob::EachTurn);
+        if stands {
+            self.style.pivot = center;
+            self.style.put_pivot(center);
+        }
+        let (size, turn) = (self.style.scale_x(), self.style.rotation);
+        if gives_size {
+            self.style.set_scale_axes(100.0, 100.0);
+        }
+        if gives_turn {
+            self.style.rotation = 0.0;
+        }
+        let Some(copies) = self.copies_mut() else {
+            return;
+        };
+        if gives_size {
+            copies.grow(size / 100.0);
+        }
+        if gives_turn {
+            let own = copies.number_at(CopiesKnob::EachTurn, Time::ZERO);
+            let turn = KnobValue::Number(own + turn);
+            copies.set_constant(CopiesKnob::EachTurn.id(), &turn);
+        }
+    }
+
+    /// Стена уходит с фигуры и встаёт там же, но вокруг своей середины `center`.
+    fn leave_guide(&mut self, center: MaskVector) {
+        if self.moves(KeyframeParameter::Position) {
+            return;
+        }
+        let place = self.style.pivot_place();
+        self.style.pivot = center;
+        self.style.put_pivot(place);
     }
 
     /// Клип скопировали вместе с фигурой: копия стоит по копии.
@@ -83,7 +138,8 @@ impl Clip {
 
 impl Project {
     /// Фигуры, вдоль которых или внутри которых могут встать копии: видны с клипом в одно время. Ближние по
-    /// дорожкам — первыми. Выключенная фигура тоже годится: так её не видно в кадре, а копии стоят.
+    /// дорожкам — первыми, а размноженные сами — последними: их редко берут направляющей. Выключенная
+    /// фигура тоже годится: так её не видно в кадре, а копии стоят.
     pub fn guides_for(&self, clip: ClipId) -> Vec<&Clip> {
         let tracks = || self.tracks.iter().enumerate();
         let own = tracks().find_map(|(height, track)| Some((height, track.clip(clip)?)));
@@ -95,11 +151,26 @@ impl Project {
             .filter(|(_, other)| other.id() != clip && other.shape().is_some())
             .filter(|(_, other)| other.start() < own.end() && own.start() < other.end())
             .collect();
-        found.sort_by_key(|(track, _)| track.abs_diff(height));
+        found.sort_by_key(|(track, other)| (other.copies().is_some(), track.abs_diff(height)));
         found.into_iter().map(|(_, clip)| clip).collect()
     }
 
-    /// Ставит копии по фигуре другого клипа.
+    /// Середина клипа `of` в кадре, где отсчитано место клипа `clip`.
+    fn center_beside(&self, of: ClipId, clip: ClipId) -> MaskVector {
+        let place = || {
+            let (of, clip) = (self.clip(of)?, self.clip(clip)?);
+            let sights = self.sights_of(of.id());
+            let at = of.start().max(clip.start());
+            let area = ruler::drawn_area(of, at, &sights)?;
+            let shown = of.shown_style_at(at, &sights).on_frame(area.center);
+            let ride = clip.ride_at(at, &self.sights_of(clip.id()));
+            Some(ride.untouched(shown)).filter(|place| place.is_finite())
+        };
+        // Мерить нечего: стена вертится вокруг середины кадра.
+        place().unwrap_or(MaskVector::ZERO)
+    }
+
+    /// Ставит копии по фигуре другого клипа, ровно на неё.
     pub fn set_copies_guide(
         &mut self,
         clip: ClipId,
@@ -109,13 +180,16 @@ impl Project {
         if guide == clip || !is_shape {
             return Err(ClipOpError::GuideRejected);
         }
+        let center = self.center_beside(guide, clip);
         let clip = self.editable_clip_mut(clip)?;
+        let before = clip.clone();
         let copies = clip.copies_mut().ok_or(ClipOpError::CopiesRejected)?;
-        if copies.guide().contains(&guide) {
-            return Ok(EditOutcome::Unchanged);
+        // Разрезанная фигура остаётся всеми своими кусками.
+        if !copies.guide().contains(&guide) {
+            *copies.guide_mut() = vec![guide];
         }
-        *copies.guide_mut() = vec![guide];
-        Ok(EditOutcome::Changed)
+        clip.settle_on_guide(center);
+        Ok(EditOutcome::of(*clip != before))
     }
 
     /// Включает копии с такими ручками или выключает их вместе с ключами.
@@ -139,12 +213,27 @@ impl Project {
         clip: ClipId,
         values: &KnobValues,
     ) -> Result<EditOutcome, ClipOpError> {
+        let own_center = self
+            .clip(clip)
+            .and_then(|clip| ruler::drawn_area(clip, clip.start(), &self.sights_of(clip.id())));
+        let own_center = own_center.map_or(MaskVector::ZERO, |area| area.center);
         self.edit_animation(clip, |clip| {
             let copies = clip.keyed_copies()?;
+            let follows = |copies: &Copies| {
+                !copies.guide().is_empty() && copies.arrange_at(Time::ZERO).needs_guide()
+            };
+            let was_following = follows(copies);
             for (key, value) in values {
                 copies.set_constant(*key, value);
+            }
+            if was_following && !follows(copies) {
+                clip.leave_guide(own_center);
             }
             Ok(())
         })
     }
 }
+
+#[cfg(test)]
+#[path = "copying_tests.rs"]
+mod tests;

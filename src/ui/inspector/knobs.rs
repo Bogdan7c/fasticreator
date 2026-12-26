@@ -28,7 +28,9 @@ use crate::widgets::icons::IconKind;
 use crate::widgets::menu::menu_marked_row;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
 use crate::widgets::segmented::Mark;
-use egui::{Align, Color32, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use egui::{
+    Align, Color32, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType,
+};
 use property::{
     Choice, ColorKnob, Interpolation, Knob, KnobKind, KnobValue, NumberKnob, Opacity, Precision,
     Unit, VectorKnob, VectorRole,
@@ -69,7 +71,22 @@ pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
                 } else {
                     GroupAtFirst::Open
                 };
-                group_header(ui, title, first, panel.config)
+                let middle = ui.cursor().top() + ROW_HEIGHT / 2.0;
+                let is_open = group_header(ui, title, first, panel.config);
+                let is_touched = |knob: &&Knob| holds_a_change(panel, knob);
+                if !is_open && section.knobs.iter().any(is_touched) {
+                    // Иначе изменённую ручку в свёрнутой группе не найти.
+                    outside::dot(ui, panel.config, middle);
+                    let place = Rect::from_center_size(
+                        outside::dot_center(ui, middle),
+                        Vec2::splat(GROUP_ARROW),
+                    );
+                    let id = ui.make_persistent_id(("knob-group-dot", title));
+                    let name = format!("{title} has changes");
+                    ui.interact(place, id, Sense::hover())
+                        .widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &name));
+                }
+                is_open
             }
             None => true,
         };
@@ -284,6 +301,12 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
 }
 
 /// Ведёт ли ручку другая: тогда место перед названием занимает цепочка.
+/// Стоит ли ручка не так, как у новой, или её ведёт другая.
+fn holds_a_change(panel: &KnobPanel<'_>, knob: &Knob) -> bool {
+    let parameter = panel.owner.keyed(knob.id());
+    mark(panel, knob) == Mark::Changed || is_led(panel.owner, parameter)
+}
+
 fn is_led(owner: KnobOwner<'_>, parameter: Option<KeyframeParameter>) -> bool {
     let clip = owner.keyed_selection().and_then(|all| all.single_clip());
     let lead = clip.zip(parameter).map(|(clip, knob)| clip.lead(knob));

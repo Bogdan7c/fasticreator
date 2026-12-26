@@ -14,7 +14,7 @@ use crate::config::AppConfig;
 use crate::theme::shape::SMALL_RADIUS;
 // Импортируем документальное действие: жесты возвращают его владельцу controller/history.
 use crate::editor::EditorAction;
-use crate::engine::{shape_area, untouched_area};
+use crate::engine::{shape_area, untouched_area, visible_area};
 // Импортируем transform с валидацией crop и тип выравнивания остаётся в модели.
 use crate::model::clip_style::{ClipStyle, CropEdge, CropInsets};
 // Импортируем клип и дорожку для проверки совместимости и доступности в текущем кадре.
@@ -377,9 +377,17 @@ pub(super) fn show(
     let sights = document.sights_of(target.clip.id());
     let evaluated_style = target.clip.shown_style_at(at, &sights);
     let viewport = viewport.on_plane(target.clip.laid_at(at, &sights));
-    let area = shape_area(target.clip, at, &sights);
-    let held = held_area(document, target.clip, at);
-    let course = Course::of(target.clip, at, &sights, viewport);
+    // Масштаб, поворот и место у копий общие, поэтому держат их все разом. Обрезка же идёт до
+    // копирования: её рамка стоит на одной картинке.
+    let wall = (target.clip.copies().is_some() && state.canvas.mode() == CanvasMode::Transform)
+        .then(|| visible_area(document, target.clip, at))
+        .flatten();
+    let area = shape_area(target.clip, at, &sights).filter(|_| wall.is_none());
+    let held = wall.unwrap_or_else(|| held_area(document, target.clip, at));
+    let course = match wall {
+        Some(_) => Course::default(),
+        None => Course::of(target.clip, at, &sights, viewport),
+    };
     let geometry = match area {
         // У линии рамки нет: её держат за концы.
         Some(area) if course::is_line(target.clip) => ObjectGeometry {
@@ -429,8 +437,11 @@ pub(super) fn show(
             path_canvas::show_trail(&stage, &take.trail);
         }
         actions.extend(path_canvas::show(ui, &stage, state));
-        actions.extend(shape_canvas::show(ui, &stage, state));
-        actions.extend(title_sides::show(ui, &stage, state));
+        // Края одной картинки посреди стены ни к чему не относятся: её размер меняют в инспекторе.
+        if wall.is_none() {
+            actions.extend(shape_canvas::show(ui, &stage, state));
+            actions.extend(title_sides::show(ui, &stage, state));
+        }
         actions.extend(pivot_canvas::show(ui, &stage, state));
     }
     // Этот интерактивный rect держит pointer capture на всё время drag, даже когда курсор вышел за handle.
