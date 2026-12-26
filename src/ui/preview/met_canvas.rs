@@ -60,10 +60,14 @@ pub(super) fn rings_of(
     silhouettes: &Silhouettes,
     object: &Clip,
 ) -> Vec<Vec<Pos2>> {
+    let sights = stage.document.sights_of(object.id());
+    if object.is_limp() && object.fallen_rings_at(stage.at, &sights).is_some() {
+        // Вырезанное на смятой ткани мнётся вместе с ней: известен только край самой ткани.
+        return corners_of(stage, object).into_iter().collect();
+    }
     let lines = silhouettes.lines.iter();
     let own = lines.filter(|(clip, _)| *clip == object.id());
     let own = own.map(|(_, line)| line.iter().map(|place| on_screen(stage, *place)).collect());
-    let sights = stage.document.sights_of(object.id());
     let style = object.shown_style_at(stage.at, &sights);
     let shapes = object.form_masks().masks().iter();
     let shapes = shapes.filter(|mask| mask.settings().enabled && mask.shape().has_place());
@@ -81,7 +85,18 @@ pub(super) fn rings_of(
         };
         figure.outline()
     });
-    own.chain(shapes).collect()
+    let rings = own.chain(shapes);
+    let Some(ride) = object.ride_of_fall(stage.at, &sights) else {
+        return rings.collect();
+    };
+    // Упавший предмет унёс свою форму с собой.
+    let carried = |point: Pos2| {
+        let place = stage.viewport.viewport_to_project(point);
+        on_screen(stage, ride.carried(MaskVector::new(place.x, place.y)))
+    };
+    rings
+        .map(|ring| ring.into_iter().map(carried).collect())
+        .collect()
 }
 
 /// Лежит ли точка внутри краёв. Кольцо в кольце — дырка.

@@ -141,3 +141,7 @@ impl Project {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "grips_tests.rs"]
+mod tests;

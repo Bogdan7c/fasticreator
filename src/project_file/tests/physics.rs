@@ -3,10 +3,11 @@ use crate::{
     model::{
         ids::ClipId,
         keyframe::KeyframeParameter,
+        mask::MaskVector,
         media::{MediaSourceSpec, MediaStreams},
-        physics::{ForceKind, Physics, PhysicsKnob, PhysicsRole},
+        physics::{ForceKind, JointKind, LinkKind, Physics, PhysicsKnob, PhysicsRole},
         project::{ClipSpec, Project, TrackKind},
-        shape::{Shape, ShapeKind},
+        shape::{LineEnd, Shape, ShapeKind},
         simulation::ParticlePreset,
         time::{Time, TimeRange},
     },
@@ -65,4 +66,33 @@ fn physics_comes_back_as_it_was() {
     assert_eq!(restored, project);
     let own = restored.clip(baked).unwrap().physics().unwrap();
     assert_eq!(own.on_keys(), Some(seconds(1.0)));
+}
+
+/// Верёвка помнит, за что держится каждый её конец, шарнир — что он скрепил, а ткань и мягкое — свои роли.
+#[test]
+fn ties_come_back_with_what_they_hold() {
+    let mut project = Project::new(Default::default());
+    let range = TimeRange::new(Time::ZERO, seconds(6.0)).unwrap();
+    let of = |kind, role| ClipSpec::shape(Shape::new(kind), range).with_physics(Physics::new(role));
+    let load = put(&mut project, of(ShapeKind::Star, PhysicsRole::Soft));
+    let flag = put(&mut project, of(ShapeKind::Star, PhysicsRole::Cloth));
+    for link in [LinkKind::Rope, LinkKind::Spring] {
+        let tie = put(&mut project, of(ShapeKind::Line, PhysicsRole::Link(link)));
+        for (end, held) in [(LineEnd::Start, flag), (LineEnd::Finish, load)] {
+            let held = Some((held, MaskVector::new(12.5, -7.0)));
+            project.set_grip(tie, end, held, Time::ZERO).unwrap();
+        }
+        let values = [
+            (PhysicsKnob::Strands.id(), 6.0.into()),
+            (PhysicsKnob::Breaks.id(), property::KnobValue::Flag(true)),
+        ];
+        project.set_physics_values(tie, &values.into()).unwrap();
+    }
+    for joint in [JointKind::Hinge, JointKind::Motor] {
+        let joint = put(&mut project, ClipSpec::joint(joint, range));
+        let held = [Some(load), Some(flag)];
+        project.fasten_joint(joint, held, Time::ZERO).unwrap();
+    }
+    let restored = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(restored, project);
 }

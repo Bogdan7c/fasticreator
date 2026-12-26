@@ -76,17 +76,20 @@ fn the_processor_hears_as_much_about_a_thousand_bodies_as_about_fifty() {
         let whole = stage_of(&plan.bodies().unwrap()).unwrap();
         let posed = whole.posture_at(title, seconds(1.0), None).unwrap();
         assert_eq!(posed.posture.skeleton.parts(), letters);
+        let window = plan.bodies().unwrap().unhurried();
+        let started = std::time::Instant::now();
+        let wait = |is_there: &dyn Fn() -> bool| {
+            while !is_there() {
+                assert!(started.elapsed().as_secs() < 20, "окно не дождалось");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        wait(&|| window.is_ready_until(seconds(1.0)));
         let drawn = gpu.told_processor();
         // Окно спрашивает о том же титре: путь и края частей.
-        let window = plan.bodies().unwrap().unhurried();
         let moments = [seconds(0.5), seconds(0.9)];
-        let started = std::time::Instant::now();
-        while window.way_of(title, &moments).is_empty()
-            || window.rings_at(title, seconds(0.9)).is_none()
-        {
-            assert!(started.elapsed().as_secs() < 20, "окно не дождалось ответа");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        wait(&|| !window.way_of(title, &moments).is_empty());
+        wait(&|| window.rings_at(title, seconds(0.9)).is_some());
         (drawn, gpu.told_processor() - drawn)
     };
     // Рамок в ответе шестнадцать, и на них буквы делятся поровну.

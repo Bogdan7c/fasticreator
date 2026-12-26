@@ -87,3 +87,30 @@ fn a_ride_carries_points_like_a_rigid_body() {
     // Точка справа от середины после поворота по часовой стрелке оказалась снизу.
     near(ride.carried(MaskVector::new(20.0, 0.0)), 100.0, 60.0);
 }
+
+/// У каждой роли видно только то, что на неё действует: лишняя ручка обещала бы то, чего не будет.
+#[test]
+fn ties_and_cloth_show_their_own_knobs() {
+    let knobs = |role| shown(&Physics::new(role));
+    let rope = knobs(PhysicsRole::Link(LinkKind::Rope));
+    assert!(rope.contains(&"strands") && rope.contains(&"stiffness") && rope.contains(&"breaks"));
+    // Порог появляется, только когда верёвке разрешили рваться.
+    assert!(!rope.contains(&"breaks_at"));
+    assert!(!rope.contains(&"coils") && !rope.contains(&"speed"));
+    let spring = knobs(PhysicsRole::Link(LinkKind::Spring));
+    assert!(spring.contains(&"coils") && spring.contains(&"pace"));
+    assert!(!spring.contains(&"strands") && !spring.contains(&"shading"));
+    let [hinge, motor] =
+        [JointKind::Hinge, JointKind::Motor].map(|kind| knobs(PhysicsRole::Joint(kind)));
+    assert!(motor.contains(&"speed") && !hinge.contains(&"speed"));
+    let cloth = knobs(PhysicsRole::Cloth);
+    assert!(cloth.contains(&"held_by") && cloth.contains(&"shading"));
+    assert!(!cloth.contains(&"puff") && !cloth.contains(&"bounce"));
+    let soft = knobs(PhysicsRole::Soft);
+    assert!(soft.contains(&"puff") && soft.contains(&"firmness"));
+    assert!(!soft.contains(&"held_by") && !soft.contains(&"shading"));
+
+    let mut weak = Physics::new(PhysicsRole::Link(LinkKind::Rope));
+    weak.set_constant(PhysicsKnob::Breaks.id(), &KnobValue::Flag(true));
+    assert!(shown(&weak).contains(&"breaks_at"));
+}
