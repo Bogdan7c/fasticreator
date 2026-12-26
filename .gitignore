@@ -1,6 +1,6 @@
 /target
-# Local CapCut/Wine runtime, prefix, installers, caches and diagnostic logs.
-/.local/capcut-wine/
+# Локальные пробы, в репозиторий не идут.
+/.local/
 /.serena/logs
 # Snapshot differences are evidence for a failed local run, never accepted golden files.
 /docs/visual-parity/goldens/*.new.png
