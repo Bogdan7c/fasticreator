@@ -571,7 +571,8 @@ fn the_montage_played_backward_mirrors_itself() {
         for case in plain_cases(rate, [0; 4]) {
             let mut backward = case.as_played_backward();
             backward.reverse();
-            backward.chunks_exact_mut(2).for_each(<[f32]>::reverse);
+            let (moments, _) = backward.as_chunks_mut::<2>();
+            moments.iter_mut().for_each(|moment| moment.reverse());
             assert!(backward == case.as_exported(), "{}", case.name);
         }
     }

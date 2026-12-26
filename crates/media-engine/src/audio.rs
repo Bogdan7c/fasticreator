@@ -25,6 +25,7 @@ use std::{
 };
 use strip::Strip;
 
+mod card_report;
 mod effects;
 #[cfg(test)]
 pub(crate) mod golden;
@@ -38,6 +39,7 @@ mod ramp;
 mod strip;
 mod true_peak;
 
+pub use card_report::{CardReport, PlayedRun};
 pub use levels::{Loudness, Peaks, SoundLevels, TrackLevel};
 pub(crate) use loudness::KWeighting;
 pub use loudness::LoudnessMeter;
