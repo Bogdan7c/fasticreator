@@ -16,7 +16,7 @@ use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Crowd, Edge, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, ShutterAngle};
 use crate::model::physics::{
-    Limp, LinkKind, Physics, PhysicsKnob, PhysicsRole, Pieces, Ride, Strike,
+    Bodies, Limp, LinkKind, Physics, PhysicsKnob, PhysicsRole, Pieces, Ride, Strike,
 };
 use crate::model::pins::Pins;
 use crate::model::project::{
@@ -522,10 +522,12 @@ impl PlaybackClip {
     /// Досчитано ли падение клипа не до конца.
     pub(in crate::engine) fn is_still_falling(&self) -> bool {
         let bodies = self.sights.bodies();
-        bodies.is_some_and(|bodies| {
-            let known = bodies.unhurried().readiness();
-            known.is_none_or(|known| known.ready < known.end)
-        })
+        bodies.is_some_and(|bodies| !bodies.is_ready_until(self.timeline().end()))
+    }
+
+    /// Расчёт физики монтажа, в котором клип стоит. `None` — там никто не падает.
+    pub(in crate::engine) fn bodies(&self) -> Option<Arc<dyn Bodies>> {
+        self.sights.bodies()
     }
 
     /// Край фигуры вместе с обводкой, от середины клипа. `None` — он показывает не фигуру.

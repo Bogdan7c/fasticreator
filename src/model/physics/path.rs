@@ -51,6 +51,9 @@ pub trait Bodies: Send + Sync {
     /// Докуда расчёт дошёл. `None` — он ещё не начинался.
     fn readiness(&self) -> Option<Readiness>;
 
+    /// Всё ли посчитано до момента `at`. Отвечает сразу. Расчёт, которому считать нечего, готов весь.
+    fn is_ready_until(&self, at: Time) -> bool;
+
     /// Удары клипа за время `within`, по порядку. Кто ждёт расчёт, ждёт и здесь; остальным — сколько уже известно.
     fn strikes_of(&self, clip: ClipId, within: TimeRange) -> Vec<Strike>;
 }

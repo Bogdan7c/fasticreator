@@ -1,6 +1,7 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
 pub(in crate::engine) mod copies;
 mod dust_neighbours;
+mod falls;
 mod knocks;
 mod limp;
 mod picture;
@@ -251,6 +252,7 @@ fn montage_timeline(
         audio_layers: sounding_clips(montage, PlaybackTrack::contributes_to_output)
             .filter_map(|(height, clip)| audio_layer(height, clip))
             .collect(),
+        reckoning: falls::reckoning_of(montage),
     }
 }
 

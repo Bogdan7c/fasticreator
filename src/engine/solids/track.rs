@@ -699,6 +699,15 @@ impl Bodies for Fallen {
         strikes
     }
 
+    fn is_ready_until(&self, at: Time) -> bool {
+        let progress = self.course.progress();
+        let is_there = progress.layout().is_some_and(|layout| {
+            let last = (step_at(at).0 + 1).min(layout.last);
+            layout.first + progress.steps.len() as i64 >= last
+        });
+        progress.is_over || is_there
+    }
+
     fn readiness(&self) -> Option<Readiness> {
         let progress = self.course.progress();
         let layout = progress.layout()?;

@@ -196,6 +196,7 @@ pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
         master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
+        reckoning: None,
     }
 }
 

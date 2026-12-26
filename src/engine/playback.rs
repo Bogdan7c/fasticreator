@@ -85,6 +85,7 @@ pub(crate) fn empty_timeline() -> Timeline {
         master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
+        reckoning: None,
     }
 }
 

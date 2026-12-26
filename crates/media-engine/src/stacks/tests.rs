@@ -10,7 +10,10 @@ use crate::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -284,6 +287,60 @@ fn put(shelf: &StackShelf, print: StackPrint, film: &Path, is_solid: bool) {
         is_solid,
     };
     shelf.put(print, about, &folder).unwrap();
+}
+
+/// Расчёт дошёл до секунды, записанной здесь.
+#[derive(Debug)]
+struct Reckoned(AtomicU64);
+
+impl Reckoning for Reckoned {
+    fn is_done_until(&self, at: MediaTime) -> bool {
+        at.as_secs_f64() <= self.0.load(Ordering::Relaxed) as f64
+    }
+}
+
+/// Вид, который за непосчитанной первой секундой пришлось бы ждать.
+#[derive(Debug)]
+struct Awaited(Arc<Reckoned>);
+
+impl StyleSource for Awaited {
+    fn visual_at(&self, at: Moment<'_>) -> VisualStyle {
+        let known = self.0.is_done_until(at.at) || at.at < seconds(1.0);
+        assert!(known, "кадр спросил о непосчитанном: {:?}", at.at);
+        VisualStyle::default()
+    }
+    fn gain_at(&self, _at: MediaTime) -> f32 {
+        1.0
+    }
+}
+
+/// Пока расчёт не дошёл до конца куска, кадр не ждёт его ради готовой склейки, а рисуется сам, даже из вложенного
+/// монтажа. Дошёл — склейка на месте.
+#[test]
+fn a_frame_does_not_wait_for_the_whole_reckoning() {
+    let folder = Folder::new("reckoning");
+    let shelf = folder.shelf();
+    let reckoned = Arc::new(Reckoned(AtomicU64::new(1)));
+    let mut inner = montage(vec![picture(1, "FF0000", 1.0)], 3.0);
+    inner.visual_tracks[0].clips[0].style = Arc::new(Awaited(reckoned.clone()));
+    inner.reckoning = Some(reckoned.clone());
+    let segment = MediaSegment {
+        material: Material::Montage(Arc::new(inner)),
+        ..segment(counter(), 0.0)
+    };
+    let content = VisualContent::Media(segment);
+    let outer = montage(vec![clip(2, content, VisualStyle::default())], 3.0);
+    let outer = Arc::new(outer);
+    let mut renderer = quick_renderer();
+    let mut look = || corner_and_middle(&mut renderer, &outer, 0.5, &shelf);
+    let (stacked, _, middle) = look();
+    assert_eq!(stacked, 0);
+    assert_color(middle, RED);
+    reckoned.0.store(3, Ordering::Relaxed);
+    put(&shelf, prints(&outer, 0)[1], &film("FFFF00"), true);
+    let (stacked, _, middle) = look();
+    assert_eq!(stacked, 1, "расчёт дошёл, и о куске спросили снова");
+    assert_color(middle, [255, 255, 0]);
 }
 
 /// Цвет в углу, где виден только нижний слой, и в середине, где лежит самый верхний.

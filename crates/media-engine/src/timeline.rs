@@ -15,6 +15,7 @@ mod moment;
 mod pace;
 mod parts;
 mod pins;
+mod reckoning;
 mod retouch;
 mod shape;
 mod shutter;
@@ -49,6 +50,7 @@ pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use parts::{PartsLook, PartsSource, Repaint, Sketch, faded};
 pub use pins::{MOST_PINS, Pin, Pinned, PinsSource};
+pub use reckoning::Reckoning;
 pub use retouch::{Retouch, RetouchMark, RetouchShelves};
 pub use shape::{
     GradientCourse, LineCap, LineDashes, LineInk, LineJoin, LineSide, LineTip, ShapeContent,
@@ -126,6 +128,8 @@ pub struct Timeline {
     pub audio_clips: Vec<AudioClip>,
     /// Слои звуковых эффектов; на одной высоте следующий ложится поверх предыдущего.
     pub audio_layers: Vec<AudioLayer>,
+    /// Расчёт, от которого зависит картинка. `None` — она известна сразу вся.
+    pub reckoning: Option<Arc<dyn Reckoning>>,
 }
 
 impl Timeline {

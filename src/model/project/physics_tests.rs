@@ -77,6 +77,10 @@ impl Bodies for Fallen {
         None
     }
 
+    fn is_ready_until(&self, _: Time) -> bool {
+        true
+    }
+
     fn strikes_of(&self, _: ClipId, _: TimeRange) -> Vec<Strike> {
         Vec::new()
     }
