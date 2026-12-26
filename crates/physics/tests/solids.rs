@@ -1,5 +1,7 @@
 //! Тела на настоящем Vulkan со строгой проверкой: падают, стоят, отскакивают, засыпают и повторяются.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod common;
+
 use gpu::{Gpu, Validation};
 use physics::*;
 use std::time::Duration;
@@ -135,16 +137,13 @@ impl Scene {
 
     /// Все состояния за столько секунд.
     fn play(&self, gpu: &Gpu, seconds: f32) -> Vec<Vec<State>> {
+        self.play_and_listen(gpu, seconds).0
+    }
+
+    fn play_and_listen(&self, gpu: &Gpu, seconds: f32) -> (Vec<Vec<State>>, Vec<News>) {
         let count = (seconds / DT).round() as usize;
-        let mut solver = self.solver(gpu);
-        let mut states = vec![vec![State::default(); self.bodies.len()]];
-        for first in (0..count).step_by(30) {
-            let steps = self.steps(first..(first + 30).min(count));
-            let batch = solver.run(states.last().unwrap(), &steps).unwrap();
-            states.extend(batch.read(gpu).unwrap());
-        }
-        states.remove(0);
-        states
+        let steps = self.steps(0..count);
+        common::played(gpu, &mut self.solver(gpu), self.bodies.len(), &steps)
     }
 }
 
@@ -658,8 +657,43 @@ fn the_same_world_gives_the_same_numbers() {
     let whole = own.play(&gpu, 2.0);
     assert!(own.play(&gpu, 2.0) == whole, "повтор");
     let mut solver = own.solver(&gpu);
-    let batch = solver.run(&whole[44], &own.steps(45..120)).unwrap();
-    assert!(batch.read(&gpu).unwrap() == whole[45..], "с середины");
+    let count = own.bodies.len();
+    let reel = Reel::new(&gpu, count, 120).unwrap();
+    solver.run(&own.steps(0..45), &reel, 0).unwrap();
+    let middle = solver.keep().unwrap();
+    assert!(
+        common::states_of(&gpu, &middle, count) == whole[44],
+        "порцией"
+    );
+    solver.run(&own.steps(45..120), &reel, 45).unwrap();
+    let records = common::records_of(&gpu, &reel, 120);
+    for (record, states) in records.iter().zip(&whole) {
+        for ([x, y, turn, _], state) in record.iter().zip(states) {
+            let hold = state.hold();
+            assert_eq!(([*x, *y], *turn), (hold.place, hold.turn), "лента");
+        }
+    }
+    let picks = [(119, 3), (0, 0)].map(|(step, body)| Pick {
+        reel: &reel,
+        step,
+        body,
+    });
+    let picked = pick(&gpu, &picks).unwrap();
+    assert_eq!(picked, [records[119][3], records[0][0]], "названные тела");
+    let beyond = Pick {
+        reel: &reel,
+        step: 120,
+        body: 0,
+    };
+    assert!(pick(&gpu, &[beyond]).is_err());
+    // Другой расчёт того же мира продолжает с чужого снимка.
+    let mut other = own.solver(&gpu);
+    other.rewind(Some(middle));
+    let (rest, _) = common::played(&gpu, &mut other, count, &own.steps(45..120));
+    assert!(rest == whole[45..], "с середины");
+    other.rewind(None);
+    let (again, _) = common::played(&gpu, &mut other, count, &own.steps(0..45));
+    assert!(again == whole[..45], "с начала");
     let crowd = scene(300).play(&gpu, 2.0);
     // Пока буквы не разлетелись от ударов, мелкая разница ещё не выросла.
     for (one, other) in crowd[25].iter().zip(&whole[25]) {
@@ -669,6 +703,57 @@ fn the_same_world_gives_the_same_numbers() {
     assert!(scene(300).play(&gpu, 2.0) == crowd, "повтор проходов");
 }
 
+/// Процессор слышит те же удары, что записаны в состоянии тел, и объём рассказа от числа тел не зависит.
+#[test]
+fn the_processor_hears_the_strongest_hits() {
+    /// Тише этого карта не рассказывает.
+    const QUIET: f32 = 1.5;
+    let gpu = open();
+    for (count, is_crowd) in [(5, false), (64, false), (400, true)] {
+        let mut scene = Scene::new();
+        let square = scene.form(&boxes([1.0, 1.0]));
+        for number in 0..count {
+            // Все падают на пол в один шаг, но с разной скоростью.
+            scene.put(square, [number as f32 * 2.0, -1.5], 0.0);
+        }
+        scene.script = Box::new(|_, step| {
+            for (body, moment) in step.moments.iter_mut().enumerate() {
+                if let Motion::Released { launch, .. } = &mut moment.motion {
+                    *launch = [0.0, 3.0 + body as f32 * 0.02, 0.0];
+                }
+            }
+        });
+        let (states, news) = scene.play_and_listen(&gpu, 1.0);
+        for (states, news) in states.iter().zip(&news) {
+            assert!((fastest(states) - news.fastest).abs() < 1e-3);
+            let spin = states.iter().map(|own| own.spin().abs());
+            assert!((spin.fold(0.0, f32::max) - news.spin).abs() < 1e-3);
+            let mut own: Vec<(usize, Hit)> = states
+                .iter()
+                .enumerate()
+                .filter_map(|(body, state)| Some((body, state.hit()?)))
+                .filter(|(_, hit)| hit.speed > QUIET)
+                .collect();
+            assert!(news.hits.len() <= 64, "объём не растёт");
+            for heard in &news.hits {
+                let hit = states[heard.body].hit().unwrap();
+                assert_eq!((heard.speed, heard.place), (hit.speed, hit.place));
+            }
+            if !is_crowd {
+                assert_eq!(own.len(), news.hits.len(), "слышно всё");
+            }
+            own.sort_by(|(_, one), (_, other)| other.speed.total_cmp(&one.speed));
+            if let Some((_, loudest)) = own.first() {
+                let heard = news.hits.iter().map(|hit| hit.speed);
+                let heard = heard.fold(0.0, f32::max);
+                assert!(loudest.speed - heard < 0.1, "самый сильный не потерян");
+            }
+        }
+        let most = news.iter().map(|news| news.hits.len()).max().unwrap();
+        assert!(most >= count.min(5), "{count}: {most}");
+    }
+}
+
 #[test]
 fn a_wrong_record_is_refused() {
     let gpu = open();
@@ -676,12 +761,17 @@ fn a_wrong_record_is_refused() {
     let square = scene.form(&boxes([1.0, 1.0]));
     scene.put(square, [0.0, 0.0], 0.0);
     let mut solver = scene.solver(&gpu);
-    let state = [State::default()];
-    assert!(solver.run(&[], &scene.steps(0..1)).is_err());
-    assert!(solver.run(&state, &[]).is_err());
+    let reel = Reel::new(&gpu, 1, 1).unwrap();
+    assert!(solver.run(&[], &reel, 0).is_err());
+    assert!(
+        solver.run(&scene.steps(0..1), &reel, 1).is_err(),
+        "лента кончилась"
+    );
+    let foreign = Reel::new(&gpu, 2, 1).unwrap();
+    assert!(solver.run(&scene.steps(0..1), &foreign, 0).is_err());
     let mut steps = scene.steps(0..1);
     steps[0].moments.clear();
-    assert!(solver.run(&state, &steps).is_err());
+    assert!(solver.run(&steps, &reel, 0).is_err());
     let setup = Setup {
         forms: &scene.forms,
         bodies: &[Body::solid(7, 0, 0)],
@@ -707,14 +797,15 @@ fn ten_seconds_cost() {
             );
         }
         let started = std::time::Instant::now();
-        let _ = scene.play(&gpu, DT);
+        let mut solver = scene.solver(&gpu);
         eprintln!("{count} букв: сборка {:?}", started.elapsed());
+        let steps = scene.steps(0..10 * STEPS_PER_SECOND as usize);
         let started = std::time::Instant::now();
-        let states = scene.play(&gpu, 10.0);
+        let news = common::passed(&gpu, &mut solver, count, &steps);
         eprintln!(
             "{count} букв: {:?}, в конце скорость {}",
             started.elapsed(),
-            fastest(states.last().unwrap())
+            news.last().unwrap().fastest
         );
     }
 }
@@ -791,5 +882,6 @@ fn a_silhouette_without_forms_is_refused() {
         });
     });
     let steps = scene.steps(0..1);
-    assert!(scene.solver(&gpu).run(&[State::default()], &steps).is_err());
+    let reel = Reel::new(&gpu, 1, 1).unwrap();
+    assert!(scene.solver(&gpu).run(&steps, &reel, 0).is_err());
 }

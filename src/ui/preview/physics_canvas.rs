@@ -41,8 +41,6 @@ const DOT: f32 = 1.5;
 const MOST_DOTS: i64 = 300;
 /// Ближе этого точки одного тела не ставят.
 const DOTS_APART: f32 = 11.0;
-/// Титр из сотни букв закрасил бы точками весь кадр.
-const MOST_PIECES: usize = 24;
 /// Насколько бледнее обведено то, что пролетают насквозь.
 const FAINT: f32 = 0.45;
 
@@ -149,29 +147,23 @@ pub(super) fn corners_of(stage: &Stage<'_>, clip: &Clip) -> Option<Vec<Pos2>> {
     let area = visible_area(stage.document, clip, stage.at)?;
     let sights = stage.document.sights_of(clip.id());
     let shown = clip.shown_style_at(stage.at, &sights);
-    if let Some(mut borders) = clip.limp_borders(stage.at, &sights) {
-        let screen = |border: Vec<MaskVector>| -> Vec<Pos2> {
-            border
-                .into_iter()
-                .map(|place| on_screen(stage, place))
-                .collect()
-        };
-        if borders.len() == 1 {
-            return borders.pop().map(screen);
+    if let Some(rings) = clip.fallen_rings_at(stage.at, &sights) {
+        if let ([ring], true) = (&*rings, clip.is_limp()) {
+            return Some(ring.iter().map(|place| on_screen(stage, *place)).collect());
         }
-        let all: Vec<Pos2> = borders.into_iter().flat_map(screen).collect();
-        return around(&all);
-    }
-    if let Some(pieces) = clip.fallen_pieces_at(stage.at, &sights) {
-        // Распавшийся титр обведён одной рамкой вокруг всех букв.
-        let size = clip
-            .text_presentation()?
-            .style_at(clip.local_time(stage.at));
-        let reach = size.format.size * shown.scale_y() / 100.0 / 2.0;
+        // Распавшийся титр обведён одной рамкой вокруг всех букв. У твёрдых букв известны только середины.
+        let reach = if clip.is_limp() {
+            0.0
+        } else {
+            let text = clip.text_presentation()?;
+            let size = text.style_at(clip.local_time(stage.at)).format.size;
+            size * shown.scale_y() / 100.0 / 2.0
+        };
         let edge = MaskVector::new(reach, reach);
-        let places = pieces.into_iter().flatten().flat_map(|ride| {
-            [ride.place.minus(edge), ride.place.plus(edge)].map(|place| on_screen(stage, place))
-        });
+        let places = rings.iter().flatten();
+        let places = places
+            .flat_map(|place| [place.minus(edge), place.plus(edge)])
+            .map(|place| on_screen(stage, place));
         return around(&places.collect::<Vec<_>>());
     }
     let ride = clip.ride_of_fall(stage.at, &sights);
@@ -214,7 +206,6 @@ fn paint_way(stage: &Stage<'_>) {
     let step = TICKS_PER_SECOND / PHYSICS_STEPS;
     let whole = (end - released.ticks()).max(0) / step;
     let every = DOT_EVERY.max(whole / MOST_DOTS);
-    let mut last: Vec<Option<Pos2>> = Vec::new();
     // Приколотая ткань никуда не летит: точки её середины легли бы клубком.
     let role = stage.clip.physics().map(Physics::role);
     let whole = if role == Some(PhysicsRole::Cloth) {
@@ -224,16 +215,17 @@ fn paint_way(stage: &Stage<'_>) {
     };
     let theme = &stage.config.theme;
     let shade = theme.overlay_bg.gamma_multiply(FAINT);
-    for number in 1..=whole / every {
-        let at = Time::from_ticks(released.ticks() + number * every * step);
-        let places = places_at(stage, at);
-        last.resize(places.len(), None);
-        for (dot, last) in places.into_iter().zip(&mut last).take(MOST_PIECES) {
+    let moments = (1..=whole / every)
+        .map(|number| Time::from_ticks(released.ticks() + number * every * step));
+    let moments: Vec<Time> = moments.collect();
+    for way in stage.clip.fallen_way(&moments, stage.sights) {
+        let mut last: Option<Pos2> = None;
+        for dot in way.into_iter().map(|place| on_screen(stage, place)) {
             // Лежащее тело точек не копит, а летящее ставит их не чаще, чем видит глаз.
             if last.is_some_and(|last| last.distance(dot) < DOTS_APART) {
                 continue;
             }
-            *last = Some(dot);
+            last = Some(dot);
             stage.painter.circle_filled(dot, DOT + 1.0, shade);
             stage.painter.circle_filled(dot, DOT, theme.overlay_text);
         }
@@ -248,27 +240,6 @@ fn paint_way(stage: &Stage<'_>) {
             stage.painter.line(points.clone(), Stroke::new(width, ink));
         }
     }
-}
-
-/// Где в этот момент середины тел клипа.
-fn places_at(stage: &Stage<'_>, at: Time) -> Vec<Pos2> {
-    if let Some(borders) = stage.clip.limp_borders(at, stage.sights) {
-        let middles = borders.into_iter().filter(|border| !border.is_empty());
-        let middles = middles.map(|border| {
-            let sum = border.iter().copied().reduce(MaskVector::plus);
-            sum.unwrap_or(MaskVector::ZERO)
-                .times(1.0 / border.len() as f32)
-        });
-        return middles.map(|place| on_screen(stage, place)).collect();
-    }
-    if let Some(pieces) = stage.clip.fallen_pieces_at(at, stage.sights) {
-        let rides = pieces.into_iter().flatten();
-        return rides.map(|ride| on_screen(stage, ride.place)).collect();
-    }
-    let ride = stage.clip.ride_of_fall(at, stage.sights);
-    ride.map(|ride| on_screen(stage, ride.place))
-        .into_iter()
-        .collect()
 }
 
 fn number(stage: &Stage<'_>, physics: &Physics, knob: PhysicsKnob) -> f32 {

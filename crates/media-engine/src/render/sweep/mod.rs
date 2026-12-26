@@ -18,18 +18,18 @@ use super::{
     letters::TextMoment,
     mask,
     pins::Rubber,
-    shape_room, title_room,
+    posture, shape_room, title_room,
 };
 use crate::{
     error::Result,
     time::MediaTime,
     timeline::{
-        CopiesLook, LayerShutter, LimpLook, Mask, MaskAnchor, PinsSource, ShapeContent,
-        TextContent, VisualClip, VisualContent, VisualStyle,
+        CopiesLook, Fall, FallLook, LayerShutter, Mask, MaskAnchor, Moment, PinsSource, Posture,
+        ShapeContent, TextContent, TextCount, VisualClip, VisualContent, VisualStyle,
     },
 };
 use gpu::Image;
-use pass::{Sweeping, SweptLook};
+use pass::{Sweeping, SweptLook, SweptRide};
 use std::sync::Arc;
 use travel::travel;
 
@@ -108,9 +108,29 @@ fn ride(masks: &[Mask]) -> MaskRide {
     }
 }
 
-fn knot_points(limp: &LimpLook) -> Vec<[f64; 2]> {
-    let places = limp.pieces.iter().flat_map(|piece| &piece.places);
-    places.map(|[x, y, _]| [*x, *y].map(f64::from)).collect()
+/// Быстрее этого, в пикселях проекта в секунду, клип не движется. `None` — физика его не ведёт.
+fn flight_pace(clip: &VisualClip, at: Moment<'_>) -> Option<f64> {
+    let of_letters = || {
+        let VisualContent::Text(content) = &clip.content else {
+            return None;
+        };
+        // Счёт частей нужен позам, а темп один на весь титр.
+        let nothing = TextCount {
+            letters: 0,
+            words: 0,
+            lines: 0,
+            scale: 1.0,
+        };
+        let motion = content.motion.as_ref()?;
+        Some(motion.fall_at(at, &nothing)?.pace)
+    };
+    clip.fall_at(at).map(|fall| fall.pace).or_else(of_letters)
+}
+
+/// Уносит ли физика клип целиком: картинка у такого одна на все места.
+fn rides_whole(clip: &VisualClip, at: Moment<'_>) -> bool {
+    let fall = clip.fall_at(at).map(|fall| fall.look);
+    matches!(fall, Some(FallLook::Rigid { .. })) || clip.fall.is_some() && fall.is_none()
 }
 
 impl FrameRenderer {
@@ -143,11 +163,6 @@ impl FrameRenderer {
                 let outposts = copies.copies_at(scene.near(scene.at)).outposts();
                 copied_points(&copies.copies_at(scene.near(at)), &outposts, extent)
             }),
-            _ if clip.limp.is_some() => match clip.limp_at(scene.near(at)) {
-                Some(limp) => Some(knot_points(&limp)),
-                // Физика ещё не началась: клип едет целым.
-                None => clip.pins.as_ref().map(|pins| bent_points(pins, at)),
-            },
             _ if clip.pins.is_some() => clip.pins.as_ref().map(|pins| bent_points(pins, at)),
             ClipPicture::Text(content, _) => {
                 let letters = self
@@ -170,19 +185,25 @@ impl FrameRenderer {
                 return stand.corners().map(Vec::from);
             };
             // От титра видны одни буквы, а от фигуры она сама: по пустым углам картинки судить нельзя.
-            let is_limp = clip.limp_at(scene.near(at)).is_some();
-            // Узелки физики стоят уже в кадре: вид клипа их не двигает.
-            let style = if is_limp {
-                VisualStyle::default()
-            } else {
-                style
-            };
             let onto = geometry::onto_canvas(&style, project, output);
             places.into_iter().map(|place| onto.apply(place)).collect()
-        })?;
+        });
+        // Путь, который прошла физика, процессор не видит: он знает только, что быстрее ничего не двигалось.
+        let moments = [open.start, scene.at, open.end];
+        let paces = moments.map(|at| flight_pace(clip, scene.near(at)));
+        let carried = paces.iter().copied().flatten().reduce(f64::max);
+        let found = match carried {
+            None => found?,
+            Some(pace) => {
+                let on_screen = f64::from(output.width) / f64::from(project.width.max(1));
+                let way = pace * open.duration().as_secs_f64() * on_screen;
+                let own = found.map_or(0.0, |found| found.pixels);
+                travel::flight(open, own + way)?
+            }
+        };
         // Согнутую и повторённую картинку на каждое место кладут заново, даже если сама она стоит.
         let redrawn = clip.pins.is_some()
-            || clip.limp_at(scene.near(scene.at)).is_some()
+            || carried.is_some() && !rides_whole(clip, scene.now())
             || clip.copies.is_some()
             || travel(found.open, scene.at, own_points).is_some();
         let (step, most) = if redrawn {
@@ -242,8 +263,22 @@ impl FrameRenderer {
         blending: Blending,
     ) -> Result<Image> {
         let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
-        let is_limp = clip.limp_at(assembly.scene.now()).is_some();
-        if layer.rubber.is_some() || clip.copies.is_some() || is_limp {
+        let falls: Vec<Option<FallLook>> = exposure
+            .times
+            .iter()
+            .map(|at| Some(clip.fall_at(assembly.scene.near(*at))?.look))
+            .collect();
+        let is_bent = falls
+            .iter()
+            .flatten()
+            .any(|fall| matches!(fall, FallLook::Bent { .. }));
+        let is_carried = falls
+            .iter()
+            .flatten()
+            .any(|fall| matches!(fall, FallLook::Rigid { .. }));
+        // Растущую фигуру и летящие буквы на каждом месте рисуют заново: такую увозит уже свой холст.
+        let is_redrawn = exposure.redrawn && redrawn_content(clip).is_some();
+        if layer.rubber.is_some() || clip.copies.is_some() || is_bent || is_carried && is_redrawn {
             let look = SweptLook {
                 opacity: layer.style.opacity,
                 backdrop: assembly.scene.backdrop,
@@ -254,16 +289,15 @@ impl FrameRenderer {
             let stand = [Stand::whole_canvas(project, output)];
             let stands = stand.repeat(exposure.times.len());
             let mut sweeping = Sweeping::new((canvas, output), &stands, look, blending);
-            for at in &exposure.times {
+            for (at, fall) in exposure.times.iter().zip(&falls) {
                 let moment = assembly.scene.near(*at);
                 let style = clip.style.visual_at(moment);
                 let pinned = clip.pins.as_ref().map(|pins| pins.pins_at(moment));
-                let limp = clip.limp_at(moment);
                 let copies = clip.copies.as_ref();
                 let copies = copies.map(|copies| copies.copies_at(moment));
                 let picture = match redrawn_content(clip) {
                     // Летящие буквы и растущая фигура на каждой копии такие же, как у самого клипа.
-                    Some(content) if copies.is_some() && layer.rubber.is_none() => {
+                    Some(content) if (copies.is_some() || is_redrawn) && layer.rubber.is_none() => {
                         self.drawn_at(assembly, clip, content, layer, *at)?
                     }
                     _ => layer.picture,
@@ -277,7 +311,7 @@ impl FrameRenderer {
                 };
                 let changes = copies::Changes {
                     pinned: pinned.as_ref(),
-                    limp: limp.as_ref(),
+                    fall: fall.as_ref(),
                     copies: copies.as_ref(),
                 };
                 let sizes = (project, output);
@@ -302,6 +336,9 @@ impl FrameRenderer {
             on_canvas: layer.canvas_mask,
         };
         let mut sweeping = Sweeping::new((canvas, output), &stands, look, blending);
+        if is_carried && let Some(ride) = self.swept_ride(assembly, &falls)? {
+            sweeping = sweeping.carried_by(ride);
+        }
         match redrawn_content(clip).filter(|_| exposure.redrawn) {
             Some(content) => {
                 for (at, stand) in exposure.times.iter().zip(&stands) {
@@ -316,6 +353,40 @@ impl FrameRenderer {
             }
         }
         Ok(sweeping.finish())
+    }
+
+    /// Позы тела, которое везёт слой, на каждый миг выдержки. До отпускания место занимает ближайшая поза: её не читают.
+    fn swept_ride(
+        &mut self,
+        assembly: &mut Assembly<'_>,
+        falls: &[Option<FallLook>],
+    ) -> Result<Option<SweptRide>> {
+        let riding = |fall: &Option<FallLook>| match fall {
+            Some(FallLook::Rigid { posture, part }) => Some((posture.clone(), *part)),
+            _ => None,
+        };
+        let Some((nearest, part)) = falls.iter().find_map(riding) else {
+            return Ok(None);
+        };
+        let Some(head) = nearest.skeleton.heads.get(part).copied().flatten() else {
+            return Ok(None);
+        };
+        let postures: Vec<_> = falls.iter().map(riding).collect();
+        let is_carried = postures.iter().map(Option::is_some).collect();
+        let postures: Vec<&Posture> = postures
+            .iter()
+            .map(|own| own.as_ref().map_or(&nearest, |(posture, _)| posture))
+            .collect();
+        let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
+        let (passes, graph) = (&mut self.passes, &mut assembly.graph);
+        let standing = posture::stand(passes, graph, &postures, [0.0; 2])?;
+        Ok(Some(SweptRide {
+            places: standing.places,
+            length: standing.length,
+            head,
+            pixels_per_unit: f64::from(output.width) / f64::from(project.width.max(1)),
+            is_carried,
+        }))
     }
 
     /// Картинка клипа в момент `at`, вместе с его эффектами.
@@ -355,7 +426,9 @@ impl FrameRenderer {
                     .scene
                     .parts
                     .shape(clip.id, content.at(assembly.scene.near(at)));
-                let picture = self.shape_picture(assembly, &look, &room)?;
+                let fall = clip.fall_at(assembly.scene.near(at));
+                let bent = fall.as_ref().and_then(Fall::line);
+                let picture = self.shape_picture(assembly, (&look, bent), &room)?;
                 (picture, room.size)
             }
         };

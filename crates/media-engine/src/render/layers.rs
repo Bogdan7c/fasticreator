@@ -7,7 +7,7 @@ use crate::{
     error::Result,
     timeline::{BlendMode, PixelSize},
 };
-use gpu::{Graph, Image, Load};
+use gpu::{Buffer, Graph, Image, Load};
 
 /// Номер режима в `common.wgsl`.
 pub(super) const fn blend_number(mode: BlendMode) -> f32 {
@@ -75,6 +75,8 @@ pub(super) struct Layer {
     /// Маска во весь холст.
     pub(super) mask: Option<Image>,
     pub(super) slots: Slots,
+    /// Поза тела, с которым слой уехал. Маски у такого слоя не бывает: она бы осталась на месте.
+    ride: Option<Buffer>,
 }
 
 impl Layer {
@@ -92,7 +94,16 @@ impl Layer {
             picture,
             mask,
             slots,
+            ride: None,
         }
+    }
+
+    /// Слой уехал вместе с телом, поза которого начинается в `head`.
+    pub(super) fn carried(mut self, places: Buffer, head: usize, project: PixelSize) -> Self {
+        let half = [project.width, project.height].map(|side| side as f32 / 2.0);
+        self.slots[5] = [half[0], half[1], head as f32, 0.0];
+        self.ride = Some(places);
+        self
     }
 
     /// Холст, на котором уже нарисован один этот слой.
@@ -104,6 +115,7 @@ impl Layer {
             picture,
             mask: None,
             slots,
+            ride: None,
         }
     }
 
@@ -146,7 +158,9 @@ impl Layer {
     fn draw(&self, passes: &mut Passes, graph: &mut Graph, target: Image) -> Result<()> {
         let request = PassRequest {
             label: "Place layer",
-            shader: if self.mask.is_some() {
+            shader: if self.ride.is_some() {
+                Shader::CompositeRidden
+            } else if self.mask.is_some() {
                 Shader::CompositeMasked
             } else {
                 Shader::Composite
@@ -157,6 +171,6 @@ impl Layer {
             second: self.mask,
             slots: &self.slots,
         };
-        passes.add(graph, request)
+        passes.add_carried(graph, request, self.ride.clone())
     }
 }

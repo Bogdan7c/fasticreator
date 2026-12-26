@@ -1,5 +1,7 @@
 //! Связи на настоящем Vulkan со строгой проверкой: верёвка, пружина, шарнир, мотор, ткань и мягкое тело.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod common;
+
 use gpu::{Gpu, Validation};
 use physics::*;
 use std::time::Duration;
@@ -223,17 +225,9 @@ impl Scene {
 
     fn play(&self, gpu: &Strict, seconds: f32) -> Vec<Vec<State>> {
         let count = (seconds * STEPS_PER_SECOND as f32).round() as usize;
+        let steps: Vec<Step> = (0..count).map(|number| self.step(number)).collect();
         let mut solver = self.solver(&gpu.0).unwrap();
-        let mut states = vec![vec![State::default(); self.bodies.len()]];
-        for first in (0..count).step_by(30) {
-            let steps: Vec<Step> = (first..(first + 30).min(count))
-                .map(|number| self.step(number))
-                .collect();
-            let batch = solver.run(states.last().unwrap(), &steps).unwrap();
-            states.extend(batch.read(&gpu.0).unwrap());
-        }
-        states.remove(0);
-        states
+        common::played(&gpu.0, &mut solver, self.bodies.len(), &steps).0
     }
 }
 
@@ -404,10 +398,8 @@ fn a_rope_breaks_under_a_load_it_cannot_hold() {
         let last = states.last().unwrap();
         let sank = place(&last[body])[1] - 2.5;
         assert_eq!(sank > 2.0, breaks, "{strength}: {sank}");
-        let torn = last[rope]
-            .iter()
-            .any(|knot| (0..2).any(|tie| knot.is_torn(tie)));
-        assert_eq!(torn, breaks);
+        let torn = last[rope].iter().map(|knot| knot.torn().count_ones());
+        assert_eq!(torn.sum::<u32>(), u32::from(breaks), "рвётся в одном месте");
     }
 }
 
@@ -739,8 +731,8 @@ fn a_broken_setup_is_refused() {
     let mut solver = scene.solver(&gpu.0).unwrap();
     let mut step = scene.step(0);
     step.bonds.clear();
-    let from = vec![State::default(); scene.bodies.len()];
-    assert!(solver.run(&from, &[step]).is_err());
+    let reel = Reel::new(&gpu.0, scene.bodies.len(), 1).unwrap();
+    assert!(solver.run(&[step], &reel, 0).is_err());
 }
 
 /// Сколько стоят десять секунд флага, верёвки и мягкой строки. Запускать с `--release -- --ignored --nocapture`.
@@ -767,8 +759,11 @@ fn ten_seconds_cost() {
         ("флаг 30×20", flag),
         ("десять мягких букв", letters),
     ] {
+        let count = 10 * STEPS_PER_SECOND as usize;
+        let steps: Vec<Step> = (0..count).map(|number| scene.step(number)).collect();
+        let mut solver = scene.solver(&gpu.0).unwrap();
         let started = std::time::Instant::now();
-        scene.play(&gpu, 10.0);
+        common::passed(&gpu.0, &mut solver, scene.bodies.len(), &steps);
         println!(
             "{name}: узелков {}, {:?}",
             scene.bodies.len(),

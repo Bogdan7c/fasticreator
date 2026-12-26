@@ -15,7 +15,8 @@ struct Tie {
     kind: u32,
     // Какой бит в `torn` хозяина её.
     place: u32,
-    unused: vec2u,
+    // Через какие два звена верёвки она перекинута, считая с единицы. Ноль — ни через какие.
+    over: vec2u,
 }
 
 struct Bond {
@@ -49,6 +50,8 @@ struct Pull {
     way: vec4f,
     // Поворот хозяину и две промежуточные суммы решения верёвки.
     turn: vec4f,
+    // Сколько связь уже вытерпела за этот шаг, в долях своей прочности.
+    load: vec4f,
 }
 
 // Как мягкий предмет стоит и движется целиком.
@@ -82,6 +85,8 @@ fn is_torn(tie: Tie) -> bool { return (u32(states[tie.body].torn) >> tie.place &
 
 fn holds(step: u32, tie: Tie) -> bool {
     if bond_of(step, tie.bond).is_on == 0u || is_torn(tie) { return false; }
+    // Связь изгиба не держит то, что под ней порвалось: иначе на ней повис бы весь груз.
+    if tie.over.x != 0u && (is_torn(ties[tie.over.x - 1u]) || is_torn(ties[tie.over.y - 1u])) { return false; }
     if now(step, tie.body).motion == 0u { return false; }
     return (tie.kind & TO_ANCHOR) != 0u || now(step, tie.other).motion != 0u;
 }
@@ -162,11 +167,19 @@ fn fan_of(body: u32, is_chain: bool) -> f32 {
     return max(f32(select(fan & 0xffffu, fan >> 16u, is_chain)), 1.0);
 }
 
-// Толчок связи и рвётся ли она от него.
-fn told_pull(bond: Bond, way: vec3f, push: f32) -> vec4f {
-    let is_broken = abs(push) / (H * H) > bond.strength;
-    return vec4f(select(way * push, vec3f(0.0), is_broken), f32(is_broken));
+// Во сколько раз связь перегружена. Растянутую толкает обратно, то есть с минусом; сжатием её не порвать.
+fn overload_of(bond: Bond, push: f32) -> f32 { return max(-push, 0.0) / (H * H * bond.strength); }
+
+// Во сколько раз связь перегружена в среднем за шаг. Рвут её тогда, когда шаг кончается: рывок в одну тысячную секунды, с
+// которым узелок встаёт на пол, верёвку не рвёт. Счёт начинается с каждым шагом заново, поэтому снимку он не нужен.
+fn endured(slot: u32, share: u32, bond: Bond, push: f32) -> f32 {
+    let before = select(pulls[slot].load.x, 0.0, share == 0u);
+    let load = before + overload_of(bond, push) / f32(SHARES);
+    pulls[slot].load.x = load;
+    return select(0.0, load, share + 1u == SHARES);
 }
+
+fn idle(slot: u32) { pulls[slot] = Pull(vec4f(0.0), vec4f(0.0), vec4f(0.0)); }
 
 // Считает свои связи, кроме звеньев верёвки.
 fn tie_press(step: u32, share: u32, body: u32) {
@@ -176,8 +189,13 @@ fn tie_press(step: u32, share: u32, body: u32) {
         if (link & 1u) == 1u { continue; }
         let tie = ties[link >> 1u];
         if (tie.kind & CHAINED) != 0u { continue; }
-        pulls[link >> 1u] = Pull(vec4f(0.0), vec4f(0.0));
-        if !holds(step, tie) { continue; }
+        let slot = link >> 1u;
+        if !holds(step, tie) {
+            idle(slot);
+            continue;
+        }
+        pulls[slot].way = vec4f(0.0);
+        pulls[slot].turn = vec4f(0.0);
         let bond = bond_of(step, tie.bond);
         let is_anchored = (tie.kind & TO_ANCHOR) != 0u;
         let mine = give_in(step, body) * fan_of(body, false);
@@ -203,7 +221,8 @@ fn tie_press(step: u32, share: u32, body: u32) {
         let far = strain.gap + usual;
         if far < usual * bond.shortest { push = max(push, (usual * bond.shortest - far) / weight); }
         if far > usual * bond.longest { push = min(push, (usual * bond.longest - far) / weight); }
-        pulls[link >> 1u].way = told_pull(bond, strain.way, push);
+        let is_broken = endured(slot, share, bond, push) > 1.0;
+        pulls[slot].way = vec4f(select(strain.way * push, vec3f(0.0), is_broken), f32(is_broken));
     }
 }
 
@@ -243,10 +262,22 @@ fn rubbed(step: u32, body: u32) -> vec3f {
     return pull * KINSHIP;
 }
 
-// Верёвка целиком: у каждого звена два соседа, и такая система решается одним проходом туда и одним обратно.
+// Верёвка рвётся в одном месте: там, где тянет сильнее всего. Натянута она почти поровну, и по одному порогу разом
+// рассыпались бы все звенья. Без порванного её решают заново: иначе соседи тянули бы так, будто оно ещё держит, лёгкий
+// узелок отлетел бы, и порвалось бы следующее.
 fn chain(step: u32, share: u32, number: u32) {
     let piece = pieces[number];
     if piece.kind != 0u || piece.ties == 0u { return; }
+    let worst = solve_chain(step, share, piece, NOBODY);
+    if worst == NOBODY { return; }
+    solve_chain(step, share, piece, worst);
+    idle(worst);
+    pulls[worst].way.w = 1.0;
+}
+
+// Верёвка целиком: у каждого звена два соседа, и такая система решается одним проходом туда и одним обратно. Звено `gone`
+// уже не держит. Отвечает, какое звено перегружено сильнее всех; если выдержали все — `NOBODY`.
+fn solve_chain(step: u32, share: u32, piece: Piece, gone: u32) -> u32 {
     var before_way = vec3f(0.0);
     var before = NOBODY;
     // Что прошлое звено оставило следующему: доля и сумма.
@@ -256,8 +287,8 @@ fn chain(step: u32, share: u32, number: u32) {
         let slot = piece.first_tie + place;
         let tie = ties[slot];
         let bond = bond_of(step, tie.bond);
-        if !holds(step, tie) {
-            pulls[slot] = Pull(vec4f(0.0), vec4f(0.0));
+        if slot == gone || !holds(step, tie) {
+            idle(slot);
             is_joined = false;
             carried = vec2f(0.0);
             continue;
@@ -284,11 +315,12 @@ fn chain(step: u32, share: u32, number: u32) {
         let left = whole - split * carried.x;
         let next = select(0.0, 1.0, place + 1u < piece.ties);
         // Долю следующего звена узнают, когда дойдут до него: здесь хранят только знаменатель.
-        pulls[slot] = Pull(vec4f(strain.way, 0.0), vec4f(0.0, split, left, (wanted - split * carried.y) / left));
+        pulls[slot].way = vec4f(strain.way, 0.0);
+        pulls[slot].turn = vec4f(0.0, split, left, (wanted - split * carried.y) / left);
         carried = vec2f(0.0, pulls[slot].turn.w);
         if next > 0.0 {
             let after = ties[slot + 1u];
-            if holds(step, after) {
+            if slot + 1u != gone && holds(step, after) {
                 let its_way = strained(step, share, after, bond_of(step, after.bond)).way;
                 carried.x = facing_way(tie.body, after.body) * give_in(step, after.body).x * fan_of(after.body, true) * dot(strain.way, its_way) / left;
             }
@@ -299,18 +331,28 @@ fn chain(step: u32, share: u32, number: u32) {
         is_joined = true;
     }
     var push = 0.0;
+    var worst = NOBODY;
+    var overload = 1.0;
     for (var place = piece.ties; place > 0u; place--) {
         let slot = piece.first_tie + place - 1u;
         let tie = ties[slot];
-        if !holds(step, tie) {
+        if slot == gone || !holds(step, tie) {
             push = 0.0;
             continue;
         }
         let own = pulls[slot];
         push = own.turn.w - own.turn.y * push;
-        pulls[slot].way = told_pull(bond_of(step, tie.bond), own.way.xyz, push);
+        pulls[slot].way = vec4f(own.way.xyz * push, 0.0);
         pulls[slot].turn = vec4f(0.0);
+        // Второй раз решают ту же долю шага: она уже сосчитана.
+        if gone != NOBODY { continue; }
+        let load = endured(slot, share, bond_of(step, tie.bond), push);
+        if load > overload {
+            overload = load;
+            worst = slot;
+        }
     }
+    return worst;
 }
 
 // Собирает толчки связей: звеньев верёвки или всех остальных.

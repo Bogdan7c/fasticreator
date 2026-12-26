@@ -4,7 +4,7 @@ use super::tests::{Stage, choice, found, near, range, seconds};
 use crate::model::{
     ids::ClipId,
     mask::MaskVector,
-    physics::{ForceKind, JointKind, Limp, LinkKind, Physics, PhysicsKnob as Knob, PhysicsRole},
+    physics::{ForceKind, JointKind, LinkKind, Physics, PhysicsKnob as Knob, PhysicsRole},
     project::ClipSpec,
     shape::{LineEnd, Shape, ShapeKind, ShapeKnob},
 };
@@ -30,23 +30,26 @@ impl Stage {
         project.set_grip(link, end, held, seconds(0.0)).unwrap();
     }
 
-    pub(super) fn limp(&self, clip: ClipId, time: f64) -> Limp {
-        let plan = self.plan();
-        let bodies = plan.bodies().unwrap();
-        bodies.limp_at(clip, seconds(time)).unwrap()
-    }
-
     fn places(&self, clip: ClipId, time: f64) -> Vec<MaskVector> {
-        let limp = self.limp(clip, time);
-        let places = limp.pieces.iter().flat_map(|piece| &piece.places);
-        places.map(|[x, y, _]| at(*x, *y)).collect()
+        let parts = self.stood(clip, time).into_iter().flatten();
+        parts.flatten().map(|[x, y, ..]| at(x, y)).collect()
     }
 
-    /// Ход линии, который увидит рисование: в кадре, потому что сам клип стоит в его середине.
+    /// Ход линии, который увидит рисование: по куску на каждый обрывок.
     fn course(&self, link: ClipId, time: f64) -> Vec<Vec<MaskVector>> {
-        let plan = self.plan();
-        let shifts = found(&plan, link).held_ends_at(seconds(time)).shifts;
-        shifts.course.unwrap().to_vec()
+        let mut runs = Vec::new();
+        for part in self.stood(link, time).into_iter().flatten() {
+            let mut run = Vec::new();
+            for [x, y, _, is_torn] in part {
+                run.push(at(x, y));
+                if is_torn > 0.5 {
+                    runs.push(std::mem::take(&mut run));
+                }
+            }
+            runs.push(run);
+        }
+        runs.retain(|run| run.len() > 1);
+        runs
     }
 }
 
@@ -166,9 +169,9 @@ fn a_rope_drawn_over_an_object_wraps_it_or_hangs_in_front() {
     }
 }
 
-/// Разорванная верёвка рисуется двумя кусками, и груз летит вниз.
+/// Перегруженная верёвка рвётся в одном месте, у гвоздя, а не рассыпается, и улетает вместе с грузом.
 #[test]
-fn an_overloaded_rope_breaks_in_two() {
+fn an_overloaded_rope_breaks_once() {
     let mut stage = Stage::new();
     let load = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
     let rope = stage.link(LinkKind::Rope, at(0.0, -300.0), at(0.0, -50.0));
@@ -176,11 +179,17 @@ fn an_overloaded_rope_breaks_in_two() {
     stage.set(rope, Knob::Breaks, KnobValue::Flag(true));
     stage.set(rope, Knob::BreaksAt, 1.0.into());
     near(stage.look(load, 5.0).0.y, 490.0, 5.0);
-    let limp = stage.limp(rope, 5.0);
-    assert!(!limp.pieces[0].torn.is_empty());
+    let falling = stage.stood(rope, 1.0).remove(0).unwrap();
+    let torn: Vec<usize> = (0..falling.len())
+        .filter(|place| falling[*place][3] > 0.5)
+        .collect();
+    assert_eq!(torn, [0]);
+    let course = stage.course(rope, 1.0);
+    assert_eq!(course.len(), 1, "от гвоздя осталась одна точка");
+    assert!(highest(&course[0]) > 0.0, "летит вместе с грузом");
     stage.set(rope, Knob::BreaksAt, 500.0.into());
     near(stage.look(load, 5.0).0.y, 0.0, 6.0);
-    assert!(stage.limp(rope, 5.0).pieces[0].torn.is_empty());
+    assert_eq!(stage.course(rope, 5.0).len(), 1);
 }
 
 /// Пряди висят рядом, каждая сама по себе.
@@ -191,8 +200,8 @@ fn strands_hang_side_by_side() {
     stage.set(rope, Knob::FinishHeld, KnobValue::Flag(false));
     stage.set(rope, Knob::Strands, 5.0.into());
     stage.set(rope, Knob::Spread, 400.0.into());
-    let limp = stage.limp(rope, 3.0);
-    let tops: Vec<f32> = limp.pieces.iter().map(|piece| piece.places[0][0]).collect();
+    let strands = stage.stood(rope, 3.0).into_iter().flatten();
+    let tops: Vec<f32> = strands.map(|strand| strand[0][0]).collect();
     assert_eq!(tops.len(), 5);
     near((tops[4] - tops[0]).abs(), 400.0, 0.5);
     assert_eq!(stage.course(rope, 3.0).len(), 5);
@@ -215,9 +224,10 @@ fn a_spring_swings_at_its_own_pace() {
         let low = stage.look(load, 0.5).0.y;
         let high = stage.look(load, 1.0).0.y;
         assert!(low > 35.0 && high < 0.4 * low, "{weight}: {low} {high}");
-        let coils = &stage.course(spring, 0.5)[0];
-        assert!(coils.len() > 40, "нарисованы витки");
-        near(coils.last().unwrap().y, low - 50.0, 1.0);
+        // Витки между концами рисует видеокарта, а нижний конец держится за груз.
+        let ends = stage.places(spring, 0.5);
+        assert_eq!(ends[0], at(0.0, -300.0));
+        near(ends[1].y, low - 50.0, 1.0);
     }
 }
 
@@ -280,16 +290,15 @@ fn a_flag_hangs_and_flies() {
     let mut stage = Stage::new();
     let flag = stage.square(PhysicsRole::Cloth, [0.0, 0.0]);
     let right_edge = |stage: &Stage| {
-        let limp = stage.limp(flag, 4.0);
-        let piece = &limp.pieces[0];
-        let rows: Vec<_> = piece.places.chunks(piece.columns).collect();
+        let places = stage.stood(flag, 4.0).remove(0).unwrap();
+        // У квадратного полотнища столбцов столько же, сколько рядов.
+        let columns = places.len().isqrt();
+        assert_eq!(columns * columns, places.len());
+        let rows: Vec<_> = places.chunks(columns).collect();
         for row in &rows {
             near(row[0][0], -50.0, 1.0);
         }
-        rows.iter()
-            .map(|row| row[piece.columns - 1][0])
-            .sum::<f32>()
-            / rows.len() as f32
+        rows.iter().map(|row| row[columns - 1][0]).sum::<f32>() / rows.len() as f32
     };
     assert!(right_edge(&stage) < 25.0, "висит: {}", right_edge(&stage));
     let wind = ClipSpec::force(ForceKind::Wind, range(0.0, 6.0));
@@ -346,14 +355,16 @@ fn a_soft_title_falls_letter_by_letter() {
     let mut stage = Stage::new();
     let title = stage.title("SOFT", [0.0, -200.0]);
     stage.set(title, Knob::Acts, choice("soft"));
-    let limp = stage.limp(title, 4.0);
-    assert_eq!(limp.pieces.len(), 4);
-    for pair in limp.pieces.windows(2) {
-        assert!(pair[0].window[0].x < pair[1].window[0].x);
+    let letters: Vec<_> = stage.stood(title, 0.1).into_iter().flatten().collect();
+    assert_eq!(letters.len(), 4);
+    let left =
+        |letter: &Vec<[f32; 4]>| letter.iter().map(|place| place[0]).fold(f32::MAX, f32::min);
+    for pair in letters.windows(2) {
+        assert!(left(&pair[0]) < left(&pair[1]));
     }
-    for piece in &limp.pieces {
-        assert!(piece.places.iter().all(|place| place[1] < 640.0));
-        let own = piece.places.iter().map(|place| place[1]);
+    for letter in stage.stood(title, 4.0).into_iter().flatten() {
+        assert!(letter.iter().all(|place| place[1] < 640.0));
+        let own = letter.iter().map(|place| place[1]);
         assert!(own.fold(f32::MIN, f32::max) > 380.0, "лежит внизу");
     }
 }

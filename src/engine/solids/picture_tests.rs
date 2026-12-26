@@ -112,11 +112,12 @@ fn soft_letters_bend_one_by_one_and_cloth_as_one_sheet() {
         let VisualContent::Text(content) = &own.content else {
             panic!("титр остался титром");
         };
-        let bends = content.motion.as_ref();
-        let bends = bends.and_then(|motion| motion.bends_at(moment, &count));
-        let bent = bends.map(|bends| bends.meshes.iter().flatten().count());
+        let motion = content.motion.as_ref();
+        let fall = motion.and_then(|motion| motion.fall_at(moment, &count));
+        let bent = fall.map(|fall| fall.posture.skeleton.parts());
         assert_eq!(bent, wanted, "{role}");
-        assert_eq!(own.limp.is_some(), wanted.is_none(), "{role}");
+        let whole = own.fall.as_ref().and_then(|own| own.fall_at(moment));
+        assert_eq!(whole.is_some(), wanted.is_none(), "{role}");
     }
 }
 

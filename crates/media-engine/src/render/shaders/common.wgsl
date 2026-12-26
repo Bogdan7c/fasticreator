@@ -15,6 +15,19 @@ fn quad_corner(vertex: u32) -> vec2f {
     return vec2f(f32(vertex == 1u || vertex == 3u || vertex == 4u), f32(vertex == 2u || vertex >= 4u));
 }
 
+// Куда тело унесло точку кадра. Точка умножена на глубину `depth`; `turn` — косинус и синус поворота, `way` — середина
+// тела, когда его отпустили, и она же сейчас.
+fn ridden(point: vec2f, depth: f32, turn: vec4f, way: vec4f) -> vec2f {
+    let own = point - way.xy * depth;
+    return vec2f(turn.x * own.x - turn.y * own.y, turn.y * own.x + turn.x * own.y) + way.zw * depth;
+}
+
+// Обратно: откуда приехала точка, которая теперь здесь.
+fn unridden(point: vec2f, turn: vec4f, way: vec4f) -> vec2f {
+    let own = point - way.zw;
+    return vec2f(turn.x * own.x + turn.y * own.y, turn.x * own.y - turn.y * own.x) + way.xy;
+}
+
 // Вид цвета. Эффект называет им, что принимает и что отдаёт, а переводы между видами рендер
 // ставит сам и только там, где соседние эффекты просят разное.
 // Свет: 1 — белый лист, лампы и блики ярче. В нём усредняют и размывают.

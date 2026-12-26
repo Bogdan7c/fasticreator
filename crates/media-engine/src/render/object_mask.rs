@@ -314,6 +314,7 @@ fn mix(
         images: images.to_vec(),
         parameters: bytemuck::bytes_of(&share),
         bands: Draw::WHOLE,
+        places: Vec::new(),
     };
     passes.add_inputs(graph, request)?;
     Ok(target)

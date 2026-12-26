@@ -57,11 +57,19 @@ impl Bodies for Fallen {
         })
     }
 
-    fn pieces_at(&self, _: ClipId, _: Time) -> Option<Vec<Option<Ride>>> {
+    fn rings_at(&self, _: ClipId, _: Time) -> Option<Rings> {
         None
     }
 
-    fn limp_at(&self, _: ClipId, _: Time) -> Option<Limp> {
+    fn way_of(&self, _: ClipId, _: &[Time]) -> Vec<Vec<MaskVector>> {
+        Vec::new()
+    }
+
+    fn rides_of(&self, _: ClipId, _: &[Time]) -> Option<Vec<Ride>> {
+        None
+    }
+
+    fn stage(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
         None
     }
 

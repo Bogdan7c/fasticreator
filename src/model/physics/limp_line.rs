@@ -1,5 +1,4 @@
 //! Какой линию видно, когда её ведёт физика: верёвка — по узелкам, пружина — витками между концами.
-use super::Limp;
 use crate::model::mask::MaskVector;
 use std::sync::Arc;
 
@@ -35,23 +34,4 @@ pub fn coiled([from, to]: [MaskVector; 2], coils: u32, width: f32) -> LimpCourse
     let ends = [from, to];
     let points = ends[..1].iter().copied().chain(body).chain([to]);
     [points.collect()].into()
-}
-
-/// Верёвка по её узелкам. `place` переводит точку кадра в точку клипа.
-pub fn roped(limp: &Limp, place: impl Fn(MaskVector) -> MaskVector) -> LimpCourse {
-    let runs = limp.pieces.iter().flat_map(|piece| {
-        let mut runs = vec![Vec::new()];
-        for (number, [x, y, _]) in piece.places.iter().enumerate() {
-            if let Some(run) = runs.last_mut() {
-                run.push(place(MaskVector::new(*x, *y)));
-            }
-            if piece.torn.contains(&number) {
-                runs.push(Vec::new());
-            }
-        }
-        // От порванной у самого конца верёвки остаётся одна точка: рисовать в ней нечего.
-        runs.retain(|run| run.len() > 1);
-        runs
-    });
-    runs.collect()
 }

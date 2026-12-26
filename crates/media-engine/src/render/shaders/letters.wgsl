@@ -30,6 +30,8 @@ struct Shape {
 struct Shapes {
     // Размер холста и размер листа.
     sizes: vec4f,
+    // Пикселей холста в единице текста, сдвиг текста на холсте и гнутся ли фигуры, у которых есть поза.
+    ground: vec4f,
     list: array<Shape>,
 }
 
@@ -119,7 +121,7 @@ fn letter_cover(shape: Shape, place: vec2f) -> f32 {
 @fragment
 fn paint(input: ShapeFragment) -> @location(0) vec4f {
     var shape = shapes.list[input.index];
-    if shape.edge.w > 0.5 {
+    if shape.edge.w > 0.5 && shapes.ground.w > 0.5 {
         // Согнутая фигура местами растянута: пикселей холста на единицу текста везде по-своему.
         let laid = length(vec2f(shape.row_x.x, shape.row_y.x));
         let here = 2.0 / max(length(dpdx(input.place)) + length(dpdy(input.place)), 1e-6);

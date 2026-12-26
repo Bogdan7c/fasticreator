@@ -187,7 +187,8 @@ fn place_copy(@builtin(vertex_index) corner: u32, @builtin(instance_index) numbe
     let point = vec3f(turned + offset, 1.0);
     let x = dot(copies.onto[0].xyz, point);
     let y = dot(copies.onto[1].xyz, point);
-    return Placed(vec4f(x, y, 0.0, dot(copies.onto[2].xyz, point)), uv, opacity, zoned.paint);
+    let at = carried(vec3f(x, y, dot(copies.onto[2].xyz, point)));
+    return Placed(vec4f(at.xy, 0.0, at.z), uv, opacity, zoned.paint);
 }
 
 fn picture_at(uv: vec2f) -> vec4f {

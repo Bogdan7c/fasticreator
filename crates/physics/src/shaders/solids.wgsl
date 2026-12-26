@@ -170,8 +170,24 @@ struct Order {
 @group(0) @binding(8) var<storage, read_write> drafts: array<Draft>;
 @group(0) @binding(9) var<storage, read_write> links: array<u32>;
 @group(0) @binding(10) var<storage, read_write> contacts: array<Contact>;
-@group(0) @binding(11) var<storage, read_write> told: array<State>;
+// Лента: место тела после шага, а последним числом — какие связи порваны.
+@group(0) @binding(11) var<storage, read_write> told: array<vec4f>;
+// Что услышит процессор. На шаг — заголовок с самой большой скоростью и `EARS` ударов.
+@group(0) @binding(19) var<storage, read_write> news: array<vec4f>;
+// Самый сильный удар каждого уха, а за ними — самая большая скорость шага и самое быстрое вращение.
+@group(0) @binding(20) var<storage, read_write> ears: array<atomic<u32>>;
 var<immediate> order: Order;
+
+// Ударов за шаг рассказывают не больше стольких, сколько бы тел ни было. Каждое ухо слушает свою долю тел и запоминает
+// самый сильный. То же число — в `solver.rs`.
+const EARS = 64u;
+// Удар тише этого ни искрами, ни звуком не отметить: так лежащие буквы устраиваются поудобнее.
+const LEAST_HIT = 1.5;
+// В слове уха старшие биты — сила, младшие — номер тела.
+const HEARD_SHIFT = 20u;
+const HEARD_BODIES = (1u << HEARD_SHIFT) - 1u;
+const LOUDEST = 4095.0;
+const HEARD_SCALE = 16.0;
 
 const DT = 1.0 / 60.0;
 // Мелких шагов в шаге. То же число — в `solver.rs`.
@@ -941,7 +957,32 @@ fn finish(step: u32, body: u32) {
             states[body].pose.w = calm;
         }
     }
-    told[(order.told + step - order.first) * order.bodies + body] = states[body];
+    let own = states[body];
+    told[(order.told + step - order.first) * order.bodies + body] = vec4f(own.pose.xyz, own.torn);
+    // Положительные числа сравниваются так же, как их биты.
+    atomicMax(&ears[EARS], bitcast<u32>(length(own.speed.xy)));
+    atomicMax(&ears[EARS + 1u], bitcast<u32>(abs(own.speed.z)));
+    if own.hit.x > LEAST_HIT {
+        let loud = u32(clamp(own.hit.x * HEARD_SCALE, 1.0, LOUDEST));
+        atomicMax(&ears[body % EARS], (loud << HEARD_SHIFT) | (body & HEARD_BODIES));
+    }
+}
+
+// Записывает то, что ухо услышало за шаг, и освобождает его для следующего.
+fn tell(step: u32, ear: u32) {
+    let first = step * (EARS + 1u);
+    let heard = atomicExchange(&ears[ear], 0u);
+    var record = vec4f(0.0);
+    if heard != 0u {
+        let body = heard & HEARD_BODIES;
+        record = vec4f(states[body].hit.xyz, f32(body));
+    }
+    news[first + 1u + ear] = record;
+    if ear == 0u {
+        let fastest = bitcast<f32>(atomicExchange(&ears[EARS], 0u));
+        let spin = bitcast<f32>(atomicExchange(&ears[EARS + 1u], 0u));
+        news[first] = vec4f(fastest, spin, 0.0, 0.0);
+    }
 }
 
 // ---- Все тела в одной группе: целые шаги одним запуском ----
@@ -995,6 +1036,8 @@ fn together(@builtin(local_invocation_id) id: vec3u) {
         }
         if is_on { finish(step, body); }
         storageBarrier();
+        if body < EARS { tell(step, body); }
+        storageBarrier();
     }
 }
 
@@ -1034,3 +1077,5 @@ fn pass_tied(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies 
 fn pass_chain(@builtin(global_invocation_id) id: vec3u) { if id.x < order.pieces { chain(order.pass_step, order.pass_share, id.x); } }
 @compute @workgroup_size(64)
 fn pass_chained(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { tie_shift(order.pass_step, id.x, CHAINED); } }
+@compute @workgroup_size(64)
+fn pass_tell(@builtin(global_invocation_id) id: vec3u) { if id.x < EARS { tell(order.pass_step, id.x); } }

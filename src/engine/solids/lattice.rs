@@ -5,7 +5,8 @@
 //! который достаёт до ближайшего края, и вместе они повторяют форму. Остальные места сетки своей жизни не имеют: они
 //! продолжают ближайшие узелки по прямой ([`Cover`]), и край картинки ложится ровно туда, где тело касается пола.
 
-use super::{fasten::turned, films::Rings};
+use super::films::Rings;
+use media_engine::timeline::Beyond;
 
 type Point = [f32; 2];
 
@@ -56,76 +57,15 @@ pub(super) struct Cover {
     beyond: Vec<Beyond>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct Beyond {
-    place: usize,
-    supports: Vec<Support>,
-}
-
-/// Известное место рядом. `behind` — следующее за ним по той же прямой: шаг между ними и продолжают.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Support {
-    beside: usize,
-    behind: Option<usize>,
-}
-
 impl Cover {
-    /// Места всей сетки. `spots` — где места стоят в нетронутом предмете, `knots` — где сейчас узелки.
-    pub(super) fn places(&self, spots: &[Point], knots: &[Point]) -> Vec<Point> {
-        let turn = turn_between(self.knots.iter().zip(spots), knots);
-        let known = self.knots.iter().zip(spots);
-        let mut places: Vec<Point> = known
-            .map(|(knot, spot)| {
-                knot.and_then(|knot| knots.get(knot))
-                    .copied()
-                    .unwrap_or(*spot)
-            })
-            .collect();
-        for Beyond { place, supports } in &self.beyond {
-            let mut sum = [0.0; 2];
-            for Support { beside, behind } in supports {
-                let from = places[*beside];
-                let step = match behind {
-                    Some(behind) => [0, 1].map(|axis| from[axis] - places[*behind][axis]),
-                    // Продолжать нечего: место держится за соседа, как в нетронутом предмете.
-                    None => {
-                        let away = [0, 1].map(|axis| spots[*place][axis] - spots[*beside][axis]);
-                        turned(away, turn)
-                    }
-                };
-                sum = [0, 1].map(|axis| sum[axis] + from[axis] + step[axis]);
-            }
-            places[*place] = sum.map(|side| side / supports.len() as f32);
-        }
-        places
+    /// Номер узелка каждого места.
+    pub(super) fn knots(&self) -> impl Iterator<Item = Option<usize>> {
+        self.knots.iter().copied()
     }
-}
 
-/// На сколько радиан предмет повёрнут целиком: поворот, при котором узелки ближе всего к своим местам.
-fn turn_between<'a>(
-    own: impl Iterator<Item = (&'a Option<usize>, &'a Point)>,
-    knots: &[Point],
-) -> f32 {
-    let pairs: Vec<(Point, Point)> = own
-        .filter_map(|(knot, spot)| Some((*spot, *knots.get((*knot)?)?)))
-        .collect();
-    let count = pairs.len().max(1) as f32;
-    let middle = |pick: fn(&(Point, Point)) -> Point| {
-        let sum = pairs.iter().map(pick);
-        let sum = sum.fold([0.0; 2], |sum, at| [sum[0] + at[0], sum[1] + at[1]]);
-        sum.map(|side| side / count)
-    };
-    let (rest, now) = (middle(|pair| pair.0), middle(|pair| pair.1));
-    let (mut along, mut across) = (0.0, 0.0);
-    for (spot, place) in &pairs {
-        let (own, away) = (
-            [spot[0] - rest[0], spot[1] - rest[1]],
-            [place[0] - now[0], place[1] - now[1]],
-        );
-        along += own[0] * away[0] + own[1] * away[1];
-        across += own[0] * away[1] - own[1] * away[0];
+    pub(super) fn beyond(&self) -> impl Iterator<Item = Beyond> {
+        self.beyond.iter().cloned()
     }
-    f32::atan2(across, along)
 }
 
 /// Ближайшее место края.
@@ -323,7 +263,7 @@ impl Lattice {
     }
 
     /// Соседи, на которые место опирается. Те, что продолжаются прямой, важнее: остальные берут, только если таких нет.
-    fn supports(&self, place: usize, is_known: &[bool]) -> Vec<Support> {
+    fn supports(&self, place: usize, is_known: &[bool]) -> Vec<(usize, Option<usize>)> {
         let (columns, rows) = (self.columns as i32, self.rows() as i32);
         let (column, row) = (place as i32 % columns, place as i32 / columns);
         let known = |column: i32, row: i32| {
@@ -333,17 +273,12 @@ impl Lattice {
         };
         let ways = (-1..=1).flat_map(|x| (-1..=1).map(move |y| (x, y)));
         let supports = ways.filter_map(|(x, y)| {
-            Some(Support {
-                beside: known(column + x, row + y)?,
-                behind: known(column + 2 * x, row + 2 * y),
-            })
+            let beside = known(column + x, row + y)?;
+            Some((beside, known(column + 2 * x, row + 2 * y)))
         });
-        let supports: Vec<Support> = supports.collect();
-        let straight: Vec<Support> = supports
-            .iter()
-            .filter(|support| support.behind.is_some())
-            .copied()
-            .collect();
+        let supports: Vec<_> = supports.collect();
+        let straight = supports.iter().filter(|(_, behind)| behind.is_some());
+        let straight: Vec<_> = straight.copied().collect();
         if straight.is_empty() {
             supports
         } else {
@@ -446,36 +381,6 @@ mod tests {
         let needle = Lattice::of_shape(&needle, None).unwrap();
         assert!(needle.nodes.iter().any(|node| node.radius.is_some()));
         assert!(needle.nodes.len() < 200);
-    }
-
-    /// Край сетки продолжает узелки: сжатый и повёрнутый предмет сжимает и поворачивает и свой запас.
-    #[test]
-    fn the_margin_goes_on_where_the_knots_stop() {
-        let lattice = Lattice::of_shape(&vec![square(-100.0, 100.0)], None).unwrap();
-        let spots: Vec<Point> = lattice.nodes.iter().map(|node| node.spot).collect();
-        let bend = |[x, y]: Point| turned([x + 30.0, y * 0.5], 0.7);
-        let knots: Vec<Point> = lattice
-            .inside()
-            .into_iter()
-            .map(|at| bend(spots[at]))
-            .collect();
-        let places = lattice.cover().places(&spots, &knots);
-        assert_eq!(places.len(), spots.len());
-        assert!(knots.len() < spots.len());
-        for (place, spot) in places.iter().zip(&spots) {
-            let wanted = bend(*spot);
-            let far = (place[0] - wanted[0]).hypot(place[1] - wanted[1]);
-            assert!(far < 0.1, "{spot:?}: {place:?} вместо {wanted:?}");
-        }
-        // Один узелок: продолжать нечего, и запас просто едет с ним.
-        let mut lone = lattice.clone();
-        for node in &mut lone.nodes[1..] {
-            node.radius = None;
-        }
-        lone.nodes[0].radius = Some(1.0);
-        let places = lone.cover().places(&spots, &[[500.0, 0.0]]);
-        let last = spots.len() - 1;
-        assert!((places[last][0] - 500.0 - spots[last][0] + spots[0][0]).abs() < 0.01);
     }
 
     #[test]

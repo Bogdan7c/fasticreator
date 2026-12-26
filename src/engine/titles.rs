@@ -2,7 +2,8 @@
 use super::{
     letter_measures::{Letters, letters_of},
     plan::track::PlaybackClip,
-    timeline::{mesh_of, to_media_time, to_project_time},
+    solids::Posed,
+    timeline::{to_media_time, to_project_time},
 };
 use crate::model::mask::MaskVector;
 use crate::model::motion::{self, MotionKind};
@@ -19,9 +20,9 @@ use media_engine::{
     time::MediaTime,
     timeline::{
         Digits, Moment, PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount,
-        TextCountingSource, TextFill, TextFont, TextGlow, TextGradient, TextLook, TextLookSource,
-        TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement, TextPlate, TextPose,
-        TextRoom, TextShadow, TextSpoken, TextUnit, UnitBends, UnitPoses,
+        TextCountingSource, TextFall, TextFill, TextFont, TextGlow, TextGradient, TextLook,
+        TextLookSource, TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement,
+        TextPlate, TextPose, TextRoom, TextShadow, TextSpoken, TextUnit, UnitPoses,
     },
 };
 use std::sync::Arc;
@@ -279,25 +280,20 @@ impl TextMotionSource for TitleSource {
         if !clip.falls_apart() {
             return motion_poses(&clip, at.at, count);
         }
-        let mut poses = standing_poses(&clip, at.at, count);
-        poses.extend(fallen_poses(&clip, to_project_time(at.at)));
-        poses
+        standing_poses(&clip, at.at, count)
     }
 
-    fn bends_at(&self, at: Moment<'_>, count: &TextCount) -> Option<UnitBends> {
+    fn fall_at(&self, at: Moment<'_>, _: &TextCount) -> Option<TextFall> {
         let clip = self.0.worn_at(at);
-        if !clip.is_limp() || !clip.falls_apart() {
-            return None;
-        }
-        let unit = fallen_unit(&clip)?;
-        let limp = clip.limp_at(to_project_time(at.at))?;
-        let mut meshes = vec![None; count.of(unit)];
-        for piece in limp.pieces {
-            if let Some(slot) = meshes.get_mut(piece.part) {
-                *slot = Some(Arc::new(mesh_of(piece)));
-            }
-        }
-        Some(UnitBends { unit, meshes })
+        let moment = to_project_time(at.at);
+        let unit =
+            fallen_unit(&clip).filter(|_| clip.falls_apart() && clip.is_let_go_at(moment))?;
+        let Posed { posture, pace } = clip.posture_at(moment)?;
+        Some(TextFall {
+            unit,
+            posture,
+            pace,
+        })
     }
 
     fn most_blur(&self, at: Moment<'_>) -> f64 {
@@ -345,36 +341,6 @@ fn fallen_unit(clip: &PlaybackClip) -> Option<TextUnit> {
         Pieces::Words => Some(TextUnit::Word),
         Pieces::Letters => Some(TextUnit::Letter),
     }
-}
-
-/// Куда физика увела каждую букву или слово. `None` — титр ещё не отпустили или расчёта нет.
-fn fallen_poses(clip: &PlaybackClip, at: Time) -> Option<UnitPoses> {
-    let unit = fallen_unit(clip)?;
-    let still = TextPose {
-        offset: [0.0; 2],
-        scale: 1.0,
-        stretch: 1.0,
-        about: Some([0.0; 2]),
-        rotation_degrees: 0.0,
-        blur: 0.0,
-        opacity: 1.0,
-    };
-    let rides = clip.fallen_pieces_at(at)?.into_iter();
-    let poses = rides.map(|ride| {
-        ride.map_or(still, |ride| {
-            let moved = ride.place.minus(ride.start);
-            TextPose {
-                offset: [f64::from(moved.x), f64::from(moved.y)],
-                about: Some([f64::from(ride.start.x), f64::from(ride.start.y)]),
-                rotation_degrees: f64::from(ride.turn),
-                ..still
-            }
-        })
-    });
-    Some(UnitPoses {
-        unit,
-        poses: poses.collect(),
-    })
 }
 
 /// Собственные движения титра, буква за буквой.

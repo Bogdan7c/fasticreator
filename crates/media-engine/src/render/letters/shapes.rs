@@ -38,6 +38,47 @@ pub(super) struct Layer {
     pub(super) united: bool,
     /// Радиус размытия готового слоя в пикселях холста.
     pub(super) blur: f32,
+    /// На сколько весь слой сдвинут от букв, в единицах проекта: тень.
+    pub(super) shift: [f32; 2],
+}
+
+/// Где в позе начинается каждая часть титра.
+pub(super) struct Heads {
+    pub(super) unit: TextUnit,
+    pub(super) of_parts: Vec<Option<usize>>,
+    /// Части едут целиком: собственное движение остаётся при них.
+    pub(super) is_rigid: bool,
+}
+
+impl Heads {
+    fn of_glyph(&self, glyph: &PlacedGlyph) -> Option<usize> {
+        let part = match self.unit {
+            TextUnit::Letter => glyph.letter,
+            TextUnit::Word => glyph.word,
+            TextUnit::Line => glyph.line,
+            TextUnit::Whole => 0,
+        };
+        self.of_parts.get(part).copied().flatten()
+    }
+
+    /// Подложка едет, только если вся лежит под одной частью.
+    fn of_spot(&self, spot: &Spot) -> Option<usize> {
+        if self.unit < spot.unit {
+            return None;
+        }
+        let part = match self.unit {
+            TextUnit::Letter => return None,
+            TextUnit::Word => spot.word,
+            TextUnit::Line => spot.line,
+            TextUnit::Whole => 0,
+        };
+        self.of_parts.get(part).copied().flatten()
+    }
+}
+
+/// Начало позы, как его ждёт шейдер: счёт с единицы, ноль — позы нет.
+fn told(head: Option<usize>) -> f32 {
+    head.map_or(0.0, |head| (head + 1) as f32)
 }
 
 /// Доля свечения, которую занимает расширенная буква; остальное — размытие вокруг неё.
@@ -157,8 +198,8 @@ pub(super) struct Moment<'a> {
     /// Номер слова, которое сейчас звучит и выделено.
     pub(super) spoken: Option<usize>,
     pub(super) poses: &'a [UnitPoses],
-    /// Где начинается сетка каждого знака; пусто — все твёрдые.
-    pub(super) heads: &'a [Option<usize>],
+    /// Части, которые ведёт физика. `None` — титр стоит сам.
+    pub(super) carried: Option<&'a Heads>,
     /// Середина кадра в отсчёте набора.
     pub(super) frame_middle: [f32; 2],
 }
@@ -178,7 +219,7 @@ pub(super) fn layers(
         look,
         spoken,
         poses,
-        heads,
+        carried,
         frame_middle,
     } = *moment;
     let motion = Motion::new(set, poses, bounds, frame_middle);
@@ -186,10 +227,16 @@ pub(super) fn layers(
     if let Some(plate) = &look.plate {
         layers.push(Layer {
             label: "Text plate",
-            shapes: plates(plate, &spots(plate.shape, set, &bounds), &motion, ground),
+            shapes: plates(
+                plate,
+                &spots(plate.shape, set, &bounds),
+                (&motion, carried),
+                ground,
+            ),
             pictures: Vec::new(),
             united: true,
             blur: 0.0,
+            shift: [0.0; 2],
         });
     }
     let spoken = look.spoken.zip(spoken);
@@ -199,17 +246,18 @@ pub(super) fn layers(
         place.retain(|spot| spot.word == *now);
         layers.push(Layer {
             label: "Spoken word plate",
-            shapes: plates(plate, &place, &motion, ground),
+            shapes: plates(plate, &place, (&motion, carried), ground),
             pictures: Vec::new(),
             united: true,
             blur: 0.0,
+            shift: [0.0; 2],
         });
     }
     let letters = Letters {
         set,
         ink,
         motion: &motion,
-        heads,
+        carried,
         ground,
     };
     let outline_width = look
@@ -329,7 +377,7 @@ struct Letters<'a> {
     set: &'a Typeset,
     ink: &'a Ink<'a>,
     motion: &'a Motion<'a>,
-    heads: &'a [Option<usize>],
+    carried: Option<&'a Heads>,
     ground: &'a Ground,
 }
 
@@ -348,15 +396,17 @@ impl Letters<'_> {
             pictures: Vec::new(),
             united: true,
             blur: stroke.blur * self.ground.pixels_per_unit,
+            shift: stroke.shift,
         };
         for (index, glyph) in self.set.glyphs.iter().enumerate() {
-            let head = self.heads.get(index).copied().flatten();
+            let carried = self.carried;
+            let head = carried.and_then(|carried| carried.of_glyph(glyph));
             let mut moved = self.motion.letter(glyph);
-            if head.is_some() {
+            if head.is_some() && carried.is_some_and(|carried| !carried.is_rigid) {
                 // Место согнутой буквы целиком знает её сетка.
                 (moved.rows, moved.scale) = (Moved::REST.rows, Moved::REST.scale);
             }
-            let head = head.map_or(0.0, |head| (head + 1) as f32);
+            let head = told(head);
             if moved.opacity <= 0.0 || moved.scale <= 0.0 {
                 continue;
             }
@@ -485,7 +535,12 @@ fn spots(shape: PlateShape, set: &Typeset, bounds: &Rect) -> Vec<Spot> {
     }
 }
 
-fn plates(plate: &TextPlate, spots: &[Spot], motion: &Motion<'_>, ground: &Ground) -> Vec<Shape> {
+fn plates(
+    plate: &TextPlate,
+    spots: &[Spot],
+    (motion, carried): (&Motion<'_>, Option<&Heads>),
+    ground: &Ground,
+) -> Vec<Shape> {
     let still = ground.still([0.0; 2]);
     let paint = Paint::flat(plate.color);
     let padding = plate.padding.max(0.0) as f32;
@@ -518,7 +573,12 @@ fn plates(plate: &TextPlate, spots: &[Spot], motion: &Motion<'_>, ground: &Groun
                 0.0,
                 0.0,
             ],
-            edge: [0.0, moved.blur * transform.scale, moved.opacity, 0.0],
+            edge: [
+                0.0,
+                moved.blur * transform.scale,
+                moved.opacity,
+                told(carried.and_then(|carried| carried.of_spot(spot))),
+            ],
             ..Shape::default()
         };
         shapes.push(shape.painted(&paint));

@@ -1,5 +1,5 @@
 //! Титр: что написано и как это выглядит. Размеры — в пикселях проекта.
-use super::{Moment, Rgba, UnitBends};
+use super::{Moment, Rgba, TextFall};
 use crate::time::MediaTime;
 use std::{borrow::Cow, ops::Range, sync::Arc};
 
@@ -187,8 +187,9 @@ pub trait TextMotionSource: Send + Sync + std::fmt::Debug {
     /// Позы в момент `at`. Пусто — текст стоит на месте.
     fn poses_at(&self, at: Moment<'_>, count: &TextCount) -> Vec<UnitPoses>;
 
-    /// Части, которые согнула физика: стоят они там, где велят сетки, а не позы. `None` — все твёрдые.
-    fn bends_at(&self, _at: Moment<'_>, _count: &TextCount) -> Option<UnitBends> {
+    /// Части, которые ведёт физика. Согнутые стоят там, где велят сетки, а твёрдые уезжают оттуда, где их поставили
+    /// позы. `None` — физика титр не трогает.
+    fn fall_at(&self, _at: Moment<'_>, _count: &TextCount) -> Option<TextFall> {
         None
     }
 

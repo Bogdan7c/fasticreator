@@ -124,7 +124,7 @@ impl Printer {
             veil,
             matte,
             pins,
-            limp,
+            fall,
             copies,
             steady,
             blend,
@@ -155,8 +155,8 @@ impl Printer {
                 if let Some(pins) = pins {
                     note(mark, &pins.pins_at(moment));
                 }
-                if let Some(limp) = limp {
-                    note(mark, &limp.limp_at(moment));
+                if let Some(fall) = fall {
+                    note(mark, &fall.fall_at(moment));
                 }
                 if let Some(copies) = copies {
                     copies_print(mark, copies.copies_at(moment));
@@ -218,8 +218,8 @@ impl Printer {
         if let Some(pins) = pins {
             note(mark, &("pins", pins.pins_at(now)));
         }
-        if let Some(limp) = limp {
-            note(mark, &("limp", limp.limp_at(now)));
+        if let Some(fall) = fall {
+            note(mark, &("fall", fall.fall_at(now)));
         }
         if let Some(copies) = copies {
             mark.add(b"copies");
@@ -561,6 +561,6 @@ fn text_print(mark: &mut Fingerprint, content: &TextContent, at: Moment<'_>) {
             scale: 1.0,
         };
         note(mark, &(motion.poses_at(at, &count), motion.most_blur(at)));
-        note(mark, &motion.bends_at(at, &count));
+        note(mark, &motion.fall_at(at, &count));
     }
 }

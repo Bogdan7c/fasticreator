@@ -15,6 +15,7 @@ use crate::{
         time::Time,
     },
 };
+use media_engine::timeline::Beyond;
 use physics::{Depth, End, Form, Knot, Pinned, Tie, TieKind};
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
@@ -62,9 +63,14 @@ pub(super) struct Laid {
 }
 
 impl Laid {
-    /// Места всей сетки, когда узелки стоят в `knots`.
-    pub(super) fn places(&self, knots: &[[f32; 2]]) -> Vec<[f32; 2]> {
-        self.cover.places(&self.spots, knots)
+    /// Все места сетки: номер узелка, если он там есть, и где место в нетронутом предмете.
+    pub(super) fn places(&self) -> impl Iterator<Item = (Option<usize>, [f32; 2])> {
+        self.cover.knots().zip(self.spots.iter().copied())
+    }
+
+    /// Места без узелков и те, кого они продолжают.
+    pub(super) fn beyond(&self) -> impl Iterator<Item = Beyond> {
+        self.cover.beyond()
     }
 }
 

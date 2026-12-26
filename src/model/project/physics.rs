@@ -12,8 +12,8 @@ use crate::model::{
     media::MediaKind,
     motion::{Edge, PosedLook},
     physics::{
-        Bodies, BodyBoard, ForceKind, JointKind, Limp, LimpCourse, LinkKind, Physics, PhysicsKnob,
-        PhysicsRole, Pieces, Ride, RoleGround, Start, coiled, roped,
+        Bodies, BodyBoard, ForceKind, JointKind, LimpCourse, LinkKind, Physics, PhysicsKnob,
+        PhysicsRole, Pieces, Ride, Rings, RoleGround, Start, coiled,
     },
     shape::ShapeBuild,
     simulation::{ParticleOrigin, Simulation},
@@ -222,22 +222,31 @@ impl Clip {
         self.body_pieces().is_some() && self.physics().is_some_and(|own| own.role().is_limp())
     }
 
-    /// Узелки гибкого клипа или верёвки. `None` — его ещё не отпустили или расчёта нет.
-    pub fn limp_at(&self, at: Time, sights: &ClipSights) -> Option<Limp> {
-        self.released_at().filter(|released| at > *released)?;
-        if !self.is_limp() && self.tether().is_none() {
-            return None;
-        }
-        sights.bodies()?.limp_at(self.id(), at)
+    /// Отпустили ли клип к этому моменту.
+    pub fn is_let_go_at(&self, at: Time) -> bool {
+        self.released_at().is_some_and(|released| at > released)
     }
 
-    /// Края гибкого клипа на экране, по одному на кусок. `None` — он лежит ровно.
-    pub fn limp_borders(&self, at: Time, sights: &ClipSights) -> Option<Vec<Vec<MaskVector>>> {
-        let limp = self.limp_at(at, sights).filter(|_| self.is_limp())?;
-        let role = self.physics().map(Physics::role);
-        let inset = usize::from(role == Some(PhysicsRole::Soft));
-        let pieces = limp.pieces.iter();
-        Some(pieces.map(|piece| piece.border(inset)).collect())
+    /// Края того, что гнётся или распалось на буквы, на экране. `None` — клип цел и твёрд, его ещё не отпустили или
+    /// ответа ещё нет.
+    pub fn fallen_rings_at(&self, at: Time, sights: &ClipSights) -> Option<Rings> {
+        let has_parts = self.falls_apart() || self.is_limp() || self.tether().is_some();
+        if !has_parts || !self.is_let_go_at(at) {
+            return None;
+        }
+        sights.bodies()?.rings_at(self.id(), at)
+    }
+
+    /// Чьё тело везёт клип в этот момент: его собственное или того, кому он принадлежит. `None` — никто не везёт:
+    /// клип стоит или распался на части.
+    pub fn carried_by(&self, at: Time, sights: &ClipSights) -> Option<(ClipId, Arc<dyn Bodies>)> {
+        if self.is_let_go_at(at) {
+            let is_whole = !self.falls_apart() && !self.is_limp() && self.tether().is_none();
+            let bodies = sights.bodies().filter(|_| is_whole)?;
+            return Some((self.id(), bodies));
+        }
+        let parent = self.parent_at(at, sights)?;
+        parent.clip.carried_by(at, &parent.sights)
     }
 
     /// Ход верёвки или пружины в точках клипа, у которого концы линии стоят в `ends`. `None` — линия такая, какой её
@@ -251,8 +260,10 @@ impl Clip {
     ) -> Option<LimpCourse> {
         match self.tether()? {
             LinkKind::Rope => {
-                let limp = self.limp_at(at, sights)?;
-                Some(roped(&limp, |place| style.untouched(place)))
+                let runs = self.fallen_rings_at(at, sights)?;
+                let runs = runs.iter().filter(|run| run.len() > 1);
+                let own = runs.map(|run| run.iter().map(|place| style.untouched(*place)).collect());
+                Some(own.collect())
             }
             LinkKind::Spring => {
                 let physics = self.physics()?;
@@ -265,9 +276,14 @@ impl Clip {
 
     /// Клип там, куда его увела физика.
     pub(super) fn fallen(&self, own: PosedLook, at: Time, sights: &ClipSights) -> PosedLook {
-        let Some(ride) = self.ride_of_fall(at, sights) else {
-            return own;
-        };
+        match self.ride_of_fall(at, sights) {
+            Some(ride) => Self::carried_look(own, &ride),
+            None => own,
+        }
+    }
+
+    /// Вид клипа, который уехал вместе с телом.
+    fn carried_look(own: PosedLook, ride: &Ride) -> PosedLook {
         let mut fallen = own;
         fallen.middle = ride.carried(fallen.middle);
         let pivot = ride.carried(fallen.style.pivot_place());
@@ -316,9 +332,11 @@ impl Clip {
         let moments = (0..).map(|number| released.ticks() + number * step);
         let mut moments: Vec<i64> = moments.take_while(|at| *at < last).collect();
         moments.push(last);
-        let looks: Vec<_> = moments
-            .iter()
-            .map(|at| self.posed_look_at(Time::from_ticks(*at), sights).style)
+        let times: Vec<Time> = moments.iter().copied().map(Time::from_ticks).collect();
+        let rides = sights.bodies()?.rides_of(self.id(), &times)?;
+        let led = times.iter().zip(&rides);
+        let looks: Vec<ClipStyle> = led
+            .map(|(at, ride)| Self::carried_look(self.led_look_at(*at, sights), ride).style)
             .collect();
         let take = |parameter: KeyframeParameter| {
             let value_of = |style: &ClipStyle| match parameter {
@@ -339,15 +357,10 @@ impl Clip {
         Some((self.local_time(released), takes))
     }
 
-    /// Куда физика увела каждую твёрдую часть титра. `None` — его ещё не отпустили, он мягкий или расчёта нет.
-    pub fn fallen_pieces_at(&self, at: Time, sights: &ClipSights) -> Option<Vec<Option<Ride>>> {
-        let is_apart = self.falls_apart() && !self.is_limp();
-        let released = self.released_at().filter(|_| is_apart)?;
-        if at <= released {
-            return None;
-        }
-        let bodies = sights.bodies()?;
-        bodies.pieces_at(self.id(), at)
+    /// Где в эти моменты были середины частей клипа: по списку мест на часть.
+    pub fn fallen_way(&self, moments: &[Time], sights: &ClipSights) -> Vec<Vec<MaskVector>> {
+        let bodies = sights.bodies().filter(|_| self.released_at().is_some());
+        bodies.map_or_else(Vec::new, |bodies| bodies.way_of(self.id(), moments))
     }
 }
 

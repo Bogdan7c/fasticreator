@@ -85,6 +85,7 @@ impl FrameRenderer {
                 images,
                 parameters: bytes,
                 bands: Draw::WHOLE,
+                places: Vec::new(),
             };
             self.passes.add_inputs(graph, request)
         };
@@ -147,6 +148,7 @@ impl FrameRenderer {
             images: vec![ground, reach],
             parameters: bytes,
             bands: Draw::WHOLE,
+            places: Vec::new(),
         };
         self.passes.add_inputs(graph, request)?;
         let target = canvas(graph, output);
@@ -158,7 +160,7 @@ impl FrameRenderer {
             inputs: vec![places, picture, mask.unwrap_or(picture)],
             parameters: bytes.to_vec(),
             count: ((grid.width - 1) * (grid.height - 1)) as usize,
-            knots: None,
+            places: Vec::new(),
         };
         self.passes.add_list(graph, request)?;
         Ok(target)

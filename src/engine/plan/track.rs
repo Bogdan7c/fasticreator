@@ -5,6 +5,7 @@ use crate::engine::copies_guide::{guide_at, particle_guide_at};
 use crate::engine::copy_waves;
 use crate::engine::fit::fitted_area;
 use crate::engine::shapes::silhouette_of;
+use crate::engine::solids::{Posed, stage_of};
 use crate::model::clip_style::ClipStyle;
 use crate::model::copies::Copies;
 use crate::model::creative::EffectStack;
@@ -15,9 +16,7 @@ use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Crowd, Edge, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, ShutterAngle};
-use crate::model::physics::{
-    Bodies, Limp, LinkKind, Physics, PhysicsKnob, PhysicsRole, Pieces, Ride, Strike,
-};
+use crate::model::physics::{Bodies, LinkKind, Physics, PhysicsKnob, PhysicsRole, Pieces, Strike};
 use crate::model::pins::Pins;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
@@ -368,6 +367,11 @@ impl PlaybackClip {
             && self.clip.is_led_like(&other.clip)
     }
 
+    /// Вид клипа на экране без появления и ухода.
+    pub(in crate::engine) fn shown_style_at(&self, project_time: Time) -> ClipStyle {
+        self.clip.shown_style_at(project_time, &self.sights)
+    }
+
     /// Концы линии, уехавшие за своими предметами.
     pub fn held_ends_at(&self, project_time: Time) -> HeldEnds {
         self.clip.held_ends_at(project_time, &self.sights)
@@ -462,9 +466,38 @@ impl PlaybackClip {
         role == Some(PhysicsRole::Cloth)
     }
 
-    /// Узелки гибкого клипа. `None` — он ещё цел или расчёта нет.
-    pub(in crate::engine) fn limp_at(&self, at: Time) -> Option<Limp> {
-        self.clip.limp_at(at, &self.sights)
+    /// Отпустили ли клип к этому моменту.
+    pub(in crate::engine) fn is_let_go_at(&self, at: Time) -> bool {
+        self.clip.is_let_go_at(at)
+    }
+
+    /// Едет ли клип за другим: тогда вместе с ним и падает.
+    pub(in crate::engine) fn belongs_to_another(&self) -> bool {
+        self.clip.belonging().is_some()
+    }
+
+    /// Поза клипа, которого уже отпустили. `None` — расчёта нет.
+    pub(in crate::engine) fn posture_at(&self, at: Time) -> Option<Posed> {
+        stage_of(&self.sights.bodies()?)?.posture_at(self.id(), at, None)
+    }
+
+    /// Поза верёвки или пружины. Верёвка до отпускания лежит там, где её нарисовали, а пружина видна сразу.
+    pub(in crate::engine) fn line_posture_at(&self, at: Time) -> Option<Posed> {
+        let is_seen = match self.tether()? {
+            LinkKind::Rope => self.is_let_go_at(at),
+            LinkKind::Spring => true,
+        };
+        is_seen.then(|| self.posture_at(at)).flatten()
+    }
+
+    /// Поза того, чьё тело везёт клип: его самого или того, кому он принадлежит. `None` — клип стоит.
+    pub(in crate::engine) fn carrier_posture_at(&self, at: Time) -> Option<Posed> {
+        let (carrier, bodies) = self.clip.carried_by(at, &self.sights)?;
+        // Чужой предмет висит на теле где угодно: дальше половины диагонали кадра его не видно.
+        let frame = self.project_frame();
+        let far = (frame.width() as f32).hypot(frame.height() as f32) / 2.0;
+        let reach = (carrier != self.id()).then_some(far);
+        stage_of(&bodies)?.posture_at(carrier, at, reach)
     }
 
     /// Распадается ли титр на тела.
@@ -486,11 +519,6 @@ impl PlaybackClip {
     /// Момент монтажа, с которого клип ведёт физика. `None` — он не падает.
     pub fn released_at(&self) -> Option<Time> {
         self.clip.released_at()
-    }
-
-    /// Куда физика увела каждую часть титра.
-    pub(in crate::engine) fn fallen_pieces_at(&self, at: Time) -> Option<Vec<Option<Ride>>> {
-        self.clip.fallen_pieces_at(at, &self.sights)
     }
 
     /// Удары этих клипов за время `within`. Ждёт расчёт, если он ещё не дошёл.

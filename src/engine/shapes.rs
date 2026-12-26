@@ -156,6 +156,21 @@ pub(super) fn plain_course(
         .0
 }
 
+/// Весь кадр в точках клипа.
+fn frame_in(clip: &PlaybackClip, at: Time) -> Option<LaidArea> {
+    let frame = clip.project_frame();
+    let half = MaskVector::new(frame.width() as f32, frame.height() as f32).times(0.5);
+    let style = clip.shown_style_at(at);
+    let corners = LaidArea {
+        center: MaskVector::ZERO,
+        size: half.times(2.0),
+    }
+    .corners();
+    let corners = corners.map(|corner| style.untouched(corner));
+    let is_known = corners.iter().all(|corner| corner.is_finite());
+    LaidArea::around(corners.into_iter()).filter(|_| is_known)
+}
+
 fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
     let local = clip.local_time(at);
     let held = clip.held_ends_at(at);
@@ -166,6 +181,11 @@ fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
         outline,
     } = shape.form_at(local, clip.style().pivot, &held.shifts);
     let area = clip.fitted_area_at(at).unwrap_or(area);
+    // Где пройдёт линия, которую ведёт физика, знает только видеокарта: места ей отдают весь кадр.
+    let area = match clip.line_posture_at(at) {
+        Some(_) => frame_in(clip, at).unwrap_or(area),
+        None => area,
+    };
     let grown = growth(&clip.evaluated_style_at(at));
     let line = outline.map(|outline| {
         let line = line_of(&outline, grown);

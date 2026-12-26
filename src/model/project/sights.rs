@@ -395,6 +395,15 @@ impl Clip {
         })
     }
 
+    /// Тот, кому клип принадлежит. `None` — он сам по себе или едет за предметом.
+    pub(super) fn parent_at<'a>(&self, at: Time, sights: &'a ClipSights) -> Option<&'a Stage> {
+        if self.follow.is_some() {
+            return None;
+        }
+        self.belonging()?;
+        sights.parent.as_ref()?.piece_at(at)
+    }
+
     fn hitch_by(
         &self,
         sights: &ClipSights,
@@ -573,8 +582,13 @@ impl Clip {
         Shift::new(pose, sights.frame)
     }
 
-    /// Вид клипа вместе со всеми движениями: таким его рисует движок.
+    /// Вид клипа вместе со всеми движениями и с тем, куда его увела физика.
     pub fn posed_look_at(&self, at: Time, sights: &ClipSights) -> PosedLook {
+        self.fallen(self.led_look_at(at, sights), at, sights)
+    }
+
+    /// То же, но упавший клип стоит там, где его отпустили: дальше его везёт видеокарта.
+    pub(super) fn led_look_at(&self, at: Time, sights: &ClipSights) -> PosedLook {
         let subject = self.motion_subject();
         // Титр двигается внутри своей картинки, по частям.
         let subject = subject.filter(|subject| *subject != Subject::Letters);
@@ -601,11 +615,10 @@ impl Clip {
             .carry_at(led, sights)
             .map_or_else(|| own.clone(), |carry| carry.show_style(&own));
         let look = PosedLook::new(shown, pose);
-        let look = match self.posed_hitch_at(led, sights) {
+        match self.posed_hitch_at(led, sights) {
             Some(hitch) => hitch.show_look(look),
             None => look,
-        };
-        self.fallen(look, at, sights)
+        }
     }
 
     /// Как клип, уже поставленный своими ручками, ложится на поверхность предмета. Без привязки к

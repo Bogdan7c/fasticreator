@@ -7,10 +7,13 @@ mod outlines;
 #[cfg(test)]
 mod tests;
 
-use super::passes::{self, Inputs, ListRequest, Passes, Shader, TRANSPARENT};
+use super::{
+    passes::{self, Inputs, ListRequest, Passes, Shader, TRANSPARENT},
+    rope,
+};
 use crate::{
     error::Result,
-    timeline::{GradientCourse, LineInk, LineSide, PixelSize, ShapeInk, ShapeLook},
+    timeline::{BentLine, GradientCourse, LineInk, LineSide, PixelSize, ShapeInk, ShapeLook},
 };
 use figures::Canvas;
 use gpu::{Draw, Graph, Image, Load};
@@ -74,7 +77,7 @@ const ROUND: f32 = 2.0;
 pub(super) fn picture(
     (passes, outlines): (&mut Passes, &mut OutlineCache),
     graph: &mut Graph,
-    look: &ShapeLook,
+    (look, bent): (&ShapeLook, Option<&BentLine>),
     (size, pixels_per_unit): (PixelSize, f64),
 ) -> Result<Image> {
     let target = passes::canvas(graph, size);
@@ -84,10 +87,68 @@ pub(super) fn picture(
         center,
         scale: pixels_per_unit,
     };
-    let outline = outlines.outline(look, size, place);
-    let Some(edges) = &outline.edges else {
+    let covers = match bent {
+        Some(bent) => {
+            // Узелки стоят от середины клипа, а не от середины фигуры.
+            let canvas = Canvas {
+                center: middle,
+                ..place
+            };
+            roped((&mut *passes, &mut *graph), look, bent, (size, canvas))?
+        }
+        None => outlined((passes, outlines), graph, look, (size, place))?,
+    };
+    let Some([cover, course]) = covers else {
         graph.clear(target, TRANSPARENT);
         return Ok(target);
+    };
+    let ink = ink(look, center, pixels_per_unit);
+    passes.add_inputs(
+        graph,
+        Inputs {
+            label: "Shape",
+            shader: Shader::ShapePaint,
+            target,
+            images: vec![cover, course],
+            parameters: bytemuck::bytes_of(&ink),
+            bands: Draw::WHOLE,
+            places: Vec::new(),
+        },
+    )?;
+    Ok(target)
+}
+
+/// Доли точек и доля пройденного пути. Одноцветной линии её путь не нужен, но место под картинку в шейдере есть всегда.
+type Covers = Option<[Image; 2]>;
+
+/// Линия, ход которой посчитала физика.
+fn roped(
+    (passes, graph): (&mut Passes, &mut Graph),
+    look: &ShapeLook,
+    bent: &BentLine,
+    raster: (PixelSize, Canvas),
+) -> Result<Covers> {
+    let Some((line, ink)) = look.line.as_ref().filter(|(line, _)| line.width > 0.0) else {
+        return Ok(None);
+    };
+    let laid = rope::lay(passes, graph, bent, line)?;
+    let cover = laid.draw((passes, graph), Shader::RopeCover, line, raster)?;
+    let course = match ink {
+        LineInk::Flat(_) => cover,
+        LineInk::Along(_) => laid.draw((passes, graph), Shader::RopeCourse, line, raster)?,
+    };
+    Ok(Some([cover, course]))
+}
+
+fn outlined(
+    (passes, outlines): (&mut Passes, &mut OutlineCache),
+    graph: &mut Graph,
+    look: &ShapeLook,
+    (size, place): (PixelSize, Canvas),
+) -> Result<Covers> {
+    let outline = outlines.outline(look, size, place);
+    let Some(edges) = &outline.edges else {
+        return Ok(None);
     };
     let mut stroke = |label, shader, strokes: &Strokes| {
         let target = passes::canvas(graph, size);
@@ -98,7 +159,7 @@ pub(super) fn picture(
             load: Load::Clear(TRANSPARENT),
             inputs: Vec::new(),
             count: strokes.count,
-            knots: None,
+            places: Vec::new(),
             parameters: strokes.parameters.clone(),
         };
         passes.add_list(graph, request).map(|()| target)
@@ -108,20 +169,7 @@ pub(super) fn picture(
     let course = course
         .map(|steps| stroke("Shape course", Shader::ShapeCourse, steps))
         .transpose()?;
-    let ink = ink(look, center, pixels_per_unit);
-    passes.add_inputs(
-        graph,
-        Inputs {
-            label: "Shape",
-            shader: Shader::ShapePaint,
-            target,
-            // Одноцветной линии её путь не нужен, но место под картинку в шейдере есть всегда.
-            images: vec![cover, course.unwrap_or(cover)],
-            parameters: bytemuck::bytes_of(&ink),
-            bands: Draw::WHOLE,
-        },
-    )?;
-    Ok(target)
+    Ok(Some([cover, course.unwrap_or(cover)]))
 }
 
 fn ink(look: &ShapeLook, center: [f64; 2], pixels_per_unit: f64) -> Ink {

@@ -18,7 +18,6 @@ use crate::{
     model::{
         ids::ClipId,
         mask::MaskVector,
-        physics::Ride,
         project::{Clip, LaidArea, Project},
         time::Time,
     },
@@ -240,25 +239,35 @@ fn under_hand(stage: &PickStage<'_>, clip: &Clip, at: Pos2) -> Option<bool> {
         return None;
     }
     let viewport = stage.viewport.on_plane(clip.laid_at(stage.at, &sights));
-    if let Some(borders) = clip.limp_borders(stage.at, &sights) {
-        let ring = |border: Vec<MaskVector>| -> Vec<Pos2> {
-            let places = border.into_iter();
-            places
-                .map(|MaskVector { x, y }| viewport.project_to_viewport(ProjectPoint { x, y }))
-                .collect()
-        };
-        let mut rings = borders.into_iter().map(ring);
-        // Куски мягкого титра накладываются друг на друга: каждый сам по себе.
-        return rings
-            .any(|ring| met_canvas::is_inside(&[ring], at))
-            .then_some(false);
-    }
-    if let Some(pieces) = clip.fallen_pieces_at(stage.at, &sights) {
+    let fallen = clip.fallen_rings_at(stage.at, &sights);
+    if let Some(rings) = fallen.filter(|_| clip.tether().is_none()) {
+        if clip.is_limp() {
+            let ring = |border: &Vec<MaskVector>| -> Vec<Pos2> {
+                let places = border.iter();
+                places
+                    .map(|MaskVector { x, y }| {
+                        viewport.project_to_viewport(ProjectPoint { x: *x, y: *y })
+                    })
+                    .collect()
+            };
+            // Куски мягкого титра накладываются друг на друга: каждый сам по себе.
+            let mut rings = rings.iter().map(ring);
+            return rings
+                .any(|ring| met_canvas::is_inside(&[ring], at))
+                .then_some(false);
+        }
         // Упавшую букву берут за неё саму: рамка титра осталась там, где он стоял.
         let ProjectPoint { x, y } = viewport.viewport_to_project(at);
         let reach = piece_reach(clip, stage.at) * shown.scale_y() / 100.0;
-        let is_near = |ride: Ride| ride.place.minus(MaskVector::new(x, y)).length() < reach;
-        return pieces.into_iter().flatten().any(is_near).then_some(false);
+        let is_near = |ring: &Vec<MaskVector>| {
+            let sides = |side: fn(&MaskVector) -> f32| {
+                let sides = ring.iter().map(side);
+                let low = sides.clone().fold(f32::INFINITY, f32::min);
+                low - reach..sides.fold(f32::NEG_INFINITY, f32::max) + reach
+            };
+            sides(|place| place.x).contains(&x) && sides(|place| place.y).contains(&y)
+        };
+        return rings.iter().any(is_near).then_some(false);
     }
     let ride = clip.ride_of_fall(stage.at, &sights);
     // Упавшее ищут там, где оно лежит, а меряют там, где стояло.

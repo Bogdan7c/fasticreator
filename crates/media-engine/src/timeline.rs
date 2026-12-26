@@ -7,14 +7,15 @@ mod cleaning;
 mod copies;
 mod cutout;
 mod dust;
+mod fall;
 mod gain_curve;
-mod limp;
 mod look;
 mod matte;
 mod moment;
 mod pace;
 mod parts;
 mod pins;
+mod posture;
 mod reckoning;
 mod retouch;
 mod shape;
@@ -39,8 +40,8 @@ pub use dust::{
     MOST_FORCES, MOST_GRAINS, STEPS_PER_SECOND,
 };
 pub(crate) use dust::{DustClock, History, Sight, ToldStep};
+pub use fall::{BentLine, Coils, Fall, FallLook, FallSource, TextFall};
 pub use gain_curve::{GainCurve, GainPoint};
-pub use limp::{KnotMesh, LimpLook, LimpSource, UnitBends};
 pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
 };
@@ -50,6 +51,9 @@ pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use parts::{PartsLook, PartsSource, Repaint, Sketch, faded};
 pub use pins::{MOST_PINS, Pin, Pinned, PinsSource};
+pub use posture::{
+    Bearer, Beyond, BodyRecords, BodyUnits, Mesh, MeshPlace, Posture, Skeleton, SkeletonPlan, Tear,
+};
 pub use reckoning::Reckoning;
 pub use retouch::{Retouch, RetouchMark, RetouchShelves};
 pub use shape::{
@@ -180,7 +184,7 @@ pub struct VisualClip {
     /// Булавки, за которыми картинка гнётся.
     pub pins: Option<Arc<dyn PinsSource>>,
     /// Физика, от которой картинка мнётся и летит складками.
-    pub limp: Option<Arc<dyn LimpSource>>,
+    pub fall: Option<Arc<dyn FallSource>>,
     /// Клип, повторённый много раз.
     pub copies: Option<Arc<dyn CopiesSource>>,
     /// Картинка другого клипа, которой этот вырезан. Сама собой она не вырезана ни прямо, ни через другие:

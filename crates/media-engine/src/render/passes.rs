@@ -3,12 +3,11 @@
 use super::{
     colour,
     fusion::{Contract, Program, Programs, RenderPace, Section, Signature, Step},
-    limp::Knots,
 };
 use crate::{color_range, error::Result, timeline::PixelSize};
 use gpu::{
-    Blend, Compute, ComputePipeline, ComputeSpec, Draw, EmbeddedShader, Format, Gpu, Graph, Image,
-    Load, Pipeline, PipelineSpec, Purpose, Sampler, ShaderOrigin, ShaderTexts, Topology,
+    Blend, Buffer, Compute, ComputePipeline, ComputeSpec, Draw, EmbeddedShader, Format, Gpu, Graph,
+    Image, Load, Pipeline, PipelineSpec, Purpose, Sampler, ShaderOrigin, ShaderTexts, Topology,
 };
 use std::{collections::HashMap, num::NonZeroU32, time::Instant};
 
@@ -53,6 +52,24 @@ const COPIES_SHARED: EmbeddedShader = EmbeddedShader {
 const LIMP_SHARED: EmbeddedShader = EmbeddedShader {
     file: "limp_shared.wgsl",
     text: include_str!("shaders/limp_shared.wgsl"),
+};
+
+/// Ставит узелки и тела по местам, которые посчитала физика.
+pub(super) const POSTURE: EmbeddedShader = EmbeddedShader {
+    file: "posture.wgsl",
+    text: include_str!("shaders/posture.wgsl"),
+};
+
+/// Раскладывает клетки гибкой картинки от дальних к ближним.
+pub(super) const DRAPE_ORDER: EmbeddedShader = EmbeddedShader {
+    file: "drape_order.wgsl",
+    text: include_str!("shaders/drape_order.wgsl"),
+};
+
+/// Строит ход верёвки или пружины и режет его на куски.
+pub(super) const ROPE_LAY: EmbeddedShader = EmbeddedShader {
+    file: "rope_lay.wgsl",
+    text: include_str!("shaders/rope_lay.wgsl"),
 };
 
 const DUST_SHARED: EmbeddedShader = EmbeddedShader {
@@ -160,6 +177,14 @@ pub(super) enum Shader {
     LimpMesh,
     LettersBent,
     LettersBentUnited,
+    /// Буквы, которые уехали вместе со своими телами.
+    LettersRidden,
+    LettersRiddenUnited,
+    /// Слой, который уехал вместе с телом.
+    CompositeRidden,
+    /// Какую долю точки занимает верёвка и какая доля её пути здесь пройдена.
+    RopeCover,
+    RopeCourse,
     /// Одна картинка много раз.
     Copies,
     /// Частицы из их состояния в видеопамяти.
@@ -220,6 +245,17 @@ impl Shader {
                 "letters_bent.wgsl",
                 include_str!("shaders/letters_bent.wgsl"),
             ),
+            Self::LettersRidden | Self::LettersRiddenUnited => (
+                "letters_ridden.wgsl",
+                include_str!("shaders/letters_ridden.wgsl"),
+            ),
+            Self::RopeCover | Self::RopeCourse => {
+                ("rope_cover.wgsl", include_str!("shaders/rope_cover.wgsl"))
+            }
+            Self::CompositeRidden => (
+                "composite_ridden.wgsl",
+                include_str!("shaders/composite_ridden.wgsl"),
+            ),
             Self::Copies => ("copies.wgsl", include_str!("shaders/copies.wgsl")),
             Self::Dust => ("dust.wgsl", include_str!("shaders/dust.wgsl")),
         };
@@ -250,7 +286,7 @@ impl Shader {
             Self::Smear => ("fullscreen", "smear"),
             Self::SoftenLayer => ("fullscreen", "soften_layer"),
             Self::Relight => ("fullscreen", "relight"),
-            Self::Sweep => ("fullscreen", "sweep_layer"),
+            Self::Sweep => ("place_sweep", "sweep_layer"),
             Self::Screen => ("fullscreen", "screen"),
             Self::Copy => ("fullscreen", "copy"),
             Self::LumaPlane => ("fullscreen", "luma_plane"),
@@ -269,6 +305,10 @@ impl Shader {
             Self::PinsMesh => ("place_node", "paint_mesh"),
             Self::LimpMesh => ("place_drape", "paint_drape"),
             Self::LettersBent | Self::LettersBentUnited => ("place_bent_shape", "paint"),
+            Self::LettersRidden | Self::LettersRiddenUnited => ("place_ridden_shape", "paint"),
+            Self::RopeCover => ("place_piece", "cover_piece"),
+            Self::RopeCourse => ("place_piece", "course_piece"),
+            Self::CompositeRidden => ("place_ridden", "composite_ridden"),
             Self::Copies => ("place_copy", "paint_copy"),
             Self::Dust => ("place_grain", "paint_grain"),
         }
@@ -276,18 +316,25 @@ impl Shader {
 
     /// Кладёт картинку на то, что уже нарисовано, а не заменяет собой цель.
     fn lays_over(self) -> bool {
-        matches!(self, Self::Composite | Self::CompositeMasked)
+        matches!(
+            self,
+            Self::Composite | Self::CompositeMasked | Self::CompositeRidden
+        )
     }
 
     fn blend(self) -> Blend {
         match self {
             Self::Letters
             | Self::LettersBent
+            | Self::LettersRidden
             | Self::PinsMesh
             | Self::LimpMesh
             | Self::Copies
             | Self::Dust => Blend::Over,
-            Self::LettersUnited | Self::LettersBentUnited => Blend::Union,
+            Self::LettersUnited
+            | Self::LettersBentUnited
+            | Self::LettersRiddenUnited
+            | Self::RopeCover => Blend::Union,
             Self::ShapeCover => Blend::Sum,
             _ if self.lays_over() => Blend::Over,
             _ => Blend::Replace,
@@ -305,15 +352,25 @@ impl Shader {
             | Self::PinsMesh
             | Self::LimpMesh
             | Self::LettersBent
-            | Self::LettersBentUnited => Topology::Triangles,
+            | Self::LettersBentUnited
+            | Self::LettersRidden
+            | Self::LettersRiddenUnited
+            | Self::RopeCover
+            | Self::RopeCourse => Topology::Triangles,
             _ => Topology::TriangleStrip,
         }
     }
 
-    /// Все файлы, без которых шейдер не собрать, по порядку. Согнутая буква красится так же, как обычная.
+    /// Все файлы, без которых шейдер не собрать, по порядку. Буква, которую ведёт физика, красится так же, как обычная.
     fn preludes(self) -> impl Iterator<Item = EmbeddedShader> {
-        let is_bent = matches!(self, Self::LettersBent | Self::LettersBentUnited);
-        let letters = is_bent.then(|| Self::Letters.text());
+        let is_carried = matches!(
+            self,
+            Self::LettersBent
+                | Self::LettersBentUnited
+                | Self::LettersRidden
+                | Self::LettersRiddenUnited
+        );
+        let letters = is_carried.then(|| Self::Letters.text());
         self.prelude().into_iter().chain(letters)
     }
 
@@ -339,7 +396,11 @@ impl Shader {
             | Self::PinsEvened
             | Self::PinsSpread
             | Self::PinsPlaces
-            | Self::PinsMesh => None,
+            | Self::PinsMesh
+            | Self::LettersRidden
+            | Self::LettersRiddenUnited
+            | Self::RopeCover
+            | Self::RopeCourse => None,
             Self::LimpMesh | Self::LettersBent | Self::LettersBentUnited => Some(LIMP_SHARED),
             Self::Copies => Some(FORMULA),
             Self::Dust => Some(DUST_SHARED),
@@ -347,6 +408,7 @@ impl Shader {
             Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),
             Self::Composite
             | Self::CompositeMasked
+            | Self::CompositeRidden
             | Self::Blend
             | Self::Dissolve
             | Self::Veil
@@ -398,6 +460,7 @@ pub(super) struct Inputs<'a> {
     pub(super) parameters: &'a [u8],
     /// На сколько полос разрезать долгий проход.
     pub(super) bands: NonZeroU32,
+    pub(super) places: Vec<Buffer>,
 }
 
 /// Проход, который рисует много четырёхугольников по списку.
@@ -410,8 +473,8 @@ pub(super) struct ListRequest<'a> {
     pub(super) parameters: Vec<u8>,
     /// Сколько четырёхугольников.
     pub(super) count: usize,
-    /// Сетки, по которым гнётся нарисованное.
-    pub(super) knots: Option<Knots>,
+    /// Позы, по которым стоит нарисованное, и всё, что к ним прилагается: по порядку входов шейдера.
+    pub(super) places: Vec<Buffer>,
 }
 
 /// Столько копий считает одна группа вычисления.
@@ -436,6 +499,8 @@ pub(super) struct CopiesRequest {
     pub(super) drawing: String,
     /// Проход, который заранее отвечает за формулы. `None` — формул нет.
     pub(super) counting: Option<Counting>,
+    /// Поза тела, с которым копии уехали.
+    pub(super) ride: Option<Buffer>,
     pub(super) count: u32,
     /// На сколько полос разрезать холст, если точек слишком много.
     pub(super) bands: NonZeroU32,
@@ -461,6 +526,8 @@ pub(super) struct Passes {
     dust_steps: Option<ComputePipeline>,
     /// Проходы поля расстояний, по имени входа.
     dust_fields: HashMap<&'static str, ComputePipeline>,
+    /// Вычисления, которые готовят рисование: по файлу и имени входа.
+    tools: HashMap<(&'static str, &'static str), ComputePipeline>,
     /// Шейдеры цепочек эффектов.
     programs: Programs,
 }
@@ -476,6 +543,7 @@ impl Passes {
             counting: HashMap::new(),
             dust_steps: None,
             dust_fields: HashMap::new(),
+            tools: HashMap::new(),
         }
     }
 
@@ -533,6 +601,7 @@ impl Passes {
             self.dust_steps = None;
             self.dust_fields.clear();
         }
+        self.tools.retain(|(file, _), _| !changes.contains(file));
         let affected: Vec<_> = self
             .pipelines
             .keys()
@@ -557,6 +626,16 @@ impl Passes {
 
     /// Добавляет проход в граф.
     pub(super) fn add(&mut self, graph: &mut Graph, request: PassRequest<'_>) -> Result<()> {
+        self.add_carried(graph, request, None)
+    }
+
+    /// То же для слоя, который уехал вместе с телом: `places` — его поза, её ждёт [`Shader::CompositeRidden`].
+    pub(super) fn add_carried(
+        &mut self,
+        graph: &mut Graph,
+        request: PassRequest<'_>,
+        places: Option<Buffer>,
+    ) -> Result<()> {
         let pipeline = self.pipeline(request.shader, graph.format(request.target))?;
         graph.draw(Draw {
             label: request.label.to_owned(),
@@ -570,7 +649,7 @@ impl Passes {
             // Наложение рисует четырёхугольник полосой, остальные — один большой треугольник.
             vertices: if request.shader.lays_over() { 4 } else { 3 },
             copies: Draw::ONCE,
-            buffers: Vec::new(),
+            buffers: places.into_iter().collect(),
             bands: Draw::WHOLE,
         });
         Ok(())
@@ -607,7 +686,7 @@ impl Passes {
             parameters: request.parameters.to_vec(),
             vertices: 3,
             copies: Draw::ONCE,
-            buffers: Vec::new(),
+            buffers: request.places,
             bands: request.bands,
         });
         Ok(())
@@ -616,11 +695,6 @@ impl Passes {
     /// Добавляет проход по списку фигур: вершинная ступень сама расставит их по местам.
     pub(super) fn add_list(&mut self, graph: &mut Graph, request: ListRequest<'_>) -> Result<()> {
         let pipeline = self.pipeline(request.shader, graph.format(request.target))?;
-        let knots = request.knots.map(|knots| {
-            let bytes = bytemuck::cast_slice(&knots.0);
-            self.gpu.create_geometry(&[bytes])
-        });
-        let knots = knots.transpose()?;
         graph.draw(Draw {
             label: request.label.to_owned(),
             pipeline,
@@ -631,7 +705,7 @@ impl Passes {
             parameters: request.parameters,
             vertices: request.count as u32 * QUAD_VERTICES,
             copies: Draw::ONCE,
-            buffers: knots.into_iter().collect(),
+            buffers: request.places,
             bands: Draw::WHOLE,
         });
         Ok(())
@@ -644,7 +718,7 @@ impl Passes {
             return Ok(());
         };
         let pipeline = self.copies_pipeline(&request.drawing, graph.format(request.target))?;
-        let buffers = match &request.counting {
+        let mut buffers = match &request.counting {
             None => Vec::new(),
             Some(counting) => {
                 let answers = u64::from(copies.get()) * u64::from(counting.stride) * 4;
@@ -661,6 +735,7 @@ impl Passes {
                 vec![answers]
             }
         };
+        buffers.extend(request.ride);
         graph.draw(Draw {
             label: "Copies".to_owned(),
             pipeline,
@@ -748,6 +823,24 @@ impl Passes {
             entry,
         })?;
         self.dust_fields.insert(entry, pipeline.clone());
+        Ok(pipeline)
+    }
+
+    /// Вычисление `entry` из файла `shader`: он ни от чего больше не зависит.
+    pub(super) fn tool(
+        &mut self,
+        shader: EmbeddedShader,
+        entry: &'static str,
+    ) -> Result<ComputePipeline> {
+        if let Some(pipeline) = self.tools.get(&(shader.file, entry)) {
+            return Ok(pipeline.clone());
+        }
+        let pipeline = self.gpu.create_compute_pipeline(&ComputeSpec {
+            label: shader.file,
+            wgsl: self.texts.text(shader),
+            entry,
+        })?;
+        self.tools.insert((shader.file, entry), pipeline.clone());
         Ok(pipeline)
     }
 

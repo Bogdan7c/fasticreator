@@ -6,8 +6,6 @@ struct Limp {
     visible: vec4f,
     // Есть ли своя маска; сила света в складках.
     look: vec4f,
-    // Начало сетки, столбец и ряд клетки.
-    cells: array<vec4f>,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
@@ -15,6 +13,8 @@ struct Limp {
 @group(0) @binding(2) var linear_sampler: sampler;
 @group(0) @binding(3) var<storage, read> limp: Limp;
 @group(0) @binding(4) var<storage, read> knots: array<vec4f>;
+// От дальних к ближним: начало сетки, столбец, ряд; последнее число — клетки больше нет.
+@group(0) @binding(5) var<storage, read> cells: array<vec4f>;
 
 // Свет падает сверху слева и немного от зрителя. Ось Y смотрит вниз.
 const LIGHT = vec3f(-0.45, -0.55, 0.7);
@@ -28,15 +28,17 @@ struct Draped {
 @vertex
 fn place_drape(@builtin(vertex_index) vertex: u32) -> Draped {
     let quads = FINE * FINE;
-    let cell = limp.cells[vertex / (6u * quads)];
+    let cell = cells[vertex / (6u * quads)];
+    // Порванную клетку видеокарта отбросит до закраски.
+    if cell.w > 0.5 { return Draped(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), vec3f(0.0)); }
     let quad = vertex / 6u % quads;
     let part = (vec2f(vec2u(quad % FINE, quad / FINE)) + quad_corner(vertex % 6u)) / f32(FINE);
     let head = u32(cell.x);
     let own = vec2i(cell.yz);
     let surface = surface_in(head, own, part);
     let window = knots[head + 1u];
-    let cells = knots[head].xy - 1.0;
-    let point = mix(window.xy, window.zw, (cell.yz + part) / cells);
+    let sides = knots[head].xy - 1.0;
+    let point = mix(window.xy, window.zw, (cell.yz + part) / sides);
     let at = surface.place.xy / limp.sides.zw * vec2f(2.0, -2.0);
     return Draped(vec4f(at, 0.0, 1.0), point / limp.sides.xy + 0.5, cross(surface.across, surface.down));
 }

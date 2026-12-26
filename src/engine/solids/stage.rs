@@ -1,0 +1,218 @@
+//! Тела мира глазами клипов: рисованию — позы для видеокарты, процессору — удары и короткие ответы.
+use super::{
+    Units,
+    actor::{moment_of, step_at},
+    answers::{Answer, Question, Topic},
+    rig::Owner,
+    track::{Course, Progress},
+    works::Office,
+};
+use crate::model::{
+    ids::ClipId,
+    mask::MaskVector,
+    physics::{Bodies, Readiness, Ride, Rings, Strike},
+    time::{Time, TimeRange},
+};
+use media_engine::timeline::Posture;
+use std::{
+    any::Any,
+    sync::{Arc, MutexGuard},
+};
+
+/// Терпение того, кто спрашивает.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Patience {
+    /// Плеер и экспорт: без ответа кадра не будет.
+    Waits,
+    /// Интерфейс: ему хватит последнего, что есть.
+    TakesWhatIsReady,
+}
+
+/// Тела мира глазами клипов.
+pub(in crate::engine) struct Fallen {
+    course: Arc<Course>,
+    patience: Patience,
+    _ticket: Arc<()>,
+    /// Пока на тела смотрят, поток расчёта не закрывают.
+    office: Arc<Office>,
+}
+
+/// Поза клипа и как быстро, в пикселях кадра в секунду, движется самая быстрая его точка.
+pub(in crate::engine) struct Posed {
+    pub(in crate::engine) posture: Posture,
+    pub(in crate::engine) pace: f64,
+}
+
+/// Расчёт, который понимает рисование. `None` — тела посчитал кто-то другой: такие бывают только в проверках.
+pub(in crate::engine) fn stage_of(bodies: &Arc<dyn Bodies>) -> Option<Arc<Fallen>> {
+    bodies.stage()?.downcast().ok()
+}
+
+impl Fallen {
+    pub(super) fn waiting(course: Arc<Course>, office: Arc<Office>) -> Self {
+        Self {
+            office,
+            _ticket: course.ticket(),
+            course,
+            patience: Patience::Waits,
+        }
+    }
+
+    fn with_patience(&self, patience: Patience) -> Arc<Self> {
+        Arc::new(Self {
+            course: self.course.clone(),
+            _ticket: self.course.ticket(),
+            patience,
+            office: self.office.clone(),
+        })
+    }
+
+    fn progress(&self, at: Time) -> MutexGuard<'_, Progress> {
+        match self.patience {
+            Patience::Waits => self.course.wait_for(at),
+            Patience::TakesWhatIsReady => self.course.progress(),
+        }
+    }
+
+    /// Поза клипа для рисования. `reach` — насколько далеко от середины своего тела картинка заходит, в пикселях кадра;
+    /// `None` — не дальше края самого тела. Ответ `None` — клип не участвует.
+    pub(in crate::engine) fn posture_at(
+        &self,
+        clip: ClipId,
+        at: Time,
+        reach: Option<f32>,
+    ) -> Option<Posed> {
+        let progress = self.progress(at);
+        let layout = progress.layout()?;
+        let owner: &Owner = layout.owners.get(&clip)?;
+        let reach = reach.unwrap_or(owner.reach * layout.units.pixels);
+        let (posture, pace) = progress.posture(owner, at, reach)?;
+        Some(Posed { posture, pace })
+    }
+
+    /// Последний ответ на вопрос. Ждать его нельзя: окно перерисуют, когда он придёт.
+    fn asked(&self, clip: ClipId, topic: Topic, moments: Vec<Time>) -> Option<Answer> {
+        // Рисованию места на процессоре не нужны: спрашивает о них только окно.
+        if self.patience == Patience::Waits {
+            return None;
+        }
+        let question = Question {
+            clip,
+            topic,
+            moments,
+        };
+        let (answer, is_new) = self.course.answers.ask(question);
+        if is_new {
+            self.office.wonder(&self.course);
+        }
+        answer
+    }
+}
+
+impl Bodies for Fallen {
+    fn ride_at(&self, clip: ClipId, at: Time) -> Option<Ride> {
+        match self.asked(clip, Topic::Ride, vec![at])? {
+            Answer::Rides(rides) => rides.into_iter().next().flatten(),
+            _ => None,
+        }
+    }
+
+    fn rings_at(&self, clip: ClipId, at: Time) -> Option<Rings> {
+        match self.asked(clip, Topic::Rings, vec![at])? {
+            Answer::Rings(rings) => Some(rings).filter(|rings| !rings.is_empty()),
+            _ => None,
+        }
+    }
+
+    fn ends_at(&self, link: ClipId, at: Time) -> [Option<MaskVector>; 2] {
+        match self.asked(link, Topic::Ends, vec![at]) {
+            Some(Answer::Ends(ends)) => ends,
+            _ => [None; 2],
+        }
+    }
+
+    fn way_of(&self, clip: ClipId, moments: &[Time]) -> Vec<Vec<MaskVector>> {
+        match self.asked(clip, Topic::Way, moments.to_vec()) {
+            Some(Answer::Way(way)) => way,
+            _ => Vec::new(),
+        }
+    }
+
+    fn rides_of(&self, clip: ClipId, moments: &[Time]) -> Option<Vec<Ride>> {
+        let question = Question {
+            clip,
+            topic: Topic::Track,
+            moments: moments.to_vec(),
+        };
+        self.course.answers.ask(question.clone());
+        self.office.wonder(&self.course);
+        match self.course.answers.wait(&question)? {
+            Answer::Rides(rides) => rides.into_iter().collect(),
+            _ => None,
+        }
+    }
+
+    fn unhurried(&self) -> Arc<dyn Bodies> {
+        self.with_patience(Patience::TakesWhatIsReady)
+    }
+
+    fn stage(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        Some(self.with_patience(self.patience))
+    }
+
+    fn strikes_of(&self, clip: ClipId, within: TimeRange) -> Vec<Strike> {
+        /// Столько шагов тело после удара молчит: отскок тут же ударил снова — это тот же удар.
+        const QUIET: i64 = 6;
+        let progress = self.progress(within.end());
+        let Some(layout) = progress.layout() else {
+            return Vec::new();
+        };
+        let Some(owner) = layout.owners.get(&clip) else {
+            return Vec::new();
+        };
+        // Тело, которое упало с высоты всего кадра, ударяется так.
+        let full = (2.0 * super::script::full::GRAVITY * Units::FRAME_HEIGHT).sqrt();
+        let struck = owner.struck.iter().cloned();
+        let mut last: Vec<_> = struck.map(|own| (own, i64::MIN)).collect();
+        // Недавний удар до начала отрезка тоже заставляет молчать.
+        let first = (step_at(within.start()).0 - QUIET).max(layout.first);
+        let end = step_at(within.end()).0 + 1;
+        let mut strikes = Vec::new();
+        for number in first..end {
+            let Some(hits) = progress.hits_at(number) else {
+                break;
+            };
+            let at = moment_of(number);
+            for hit in hits {
+                let own = last.iter_mut().find(|(own, _)| own.contains(&hit.body));
+                let Some((_, before)) = own else {
+                    continue;
+                };
+                let is_new = number.saturating_sub(*before) > QUIET;
+                *before = number;
+                if is_new && within.contains(at) {
+                    strikes.push(Strike {
+                        at,
+                        place: layout.units.on_frame(hit.place),
+                        force: hit.speed / full,
+                    });
+                }
+            }
+        }
+        strikes
+    }
+
+    fn is_ready_until(&self, at: Time) -> bool {
+        self.course.progress().covers(at)
+    }
+
+    fn readiness(&self) -> Option<Readiness> {
+        let progress = self.course.progress();
+        let layout = progress.layout()?;
+        Some(Readiness {
+            start: moment_of(layout.first + 1),
+            ready: progress.ready()?,
+            end: moment_of(layout.last),
+        })
+    }
+}

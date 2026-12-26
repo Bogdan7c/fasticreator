@@ -58,6 +58,7 @@ pub(super) fn clean(
             images,
             parameters: bytemuck::cast_slice(numbers),
             bands: Draw::WHOLE,
+            places: Vec::new(),
         };
         passes.add_inputs(graph, request)
     };

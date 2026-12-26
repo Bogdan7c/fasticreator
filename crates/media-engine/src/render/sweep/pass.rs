@@ -9,7 +9,7 @@ use crate::{
     error::Result,
     timeline::{MOST_SAMPLES, PixelSize},
 };
-use gpu::{Format, Graph, Image, Size};
+use gpu::{Buffer, Format, Graph, Image, Size};
 use std::num::NonZeroU32;
 
 /// Поля те же, что у `Stand` в `sweep.wgsl`.
@@ -29,6 +29,7 @@ struct Parameters {
     counts: [f32; 4],
     modes: [f32; 4],
     layer: [f32; 4],
+    ride: [f32; 4],
     places: [Place; MOST_SAMPLES as usize],
 }
 
@@ -41,6 +42,19 @@ pub(in crate::render) struct SweptLook {
     pub(in crate::render) on_picture: Option<Image>,
     /// Маска во весь холст: стоит на месте.
     pub(in crate::render) on_canvas: Option<Image>,
+}
+
+/// Позы тела, с которым слой едет: по одной на каждое место подряд.
+#[derive(Clone)]
+pub(in crate::render) struct SweptRide {
+    pub(in crate::render) places: Buffer,
+    /// Мест в одной позе и какое из них — тело клипа.
+    pub(in crate::render) length: usize,
+    pub(in crate::render) head: usize,
+    /// Пикселей холста в пикселе проекта.
+    pub(in crate::render) pixels_per_unit: f64,
+    /// Отпустили ли тело к каждому из мест: до этого его ведёт анимация.
+    pub(in crate::render) is_carried: Vec<bool>,
 }
 
 /// Где копится смаз из многих проходов.
@@ -66,6 +80,7 @@ pub(in crate::render) struct Sweeping {
     total: usize,
     done: usize,
     sum: Option<Image>,
+    ride: Option<SweptRide>,
 }
 
 impl Sweeping {
@@ -85,7 +100,16 @@ impl Sweeping {
             total: stands.len(),
             done: 0,
             sum: None,
+            ride: None,
         }
+    }
+
+    /// Слой едет вместе с телом: где он побывал, найдёт сама видеокарта.
+    pub(in crate::render) fn carried_by(mut self, ride: SweptRide) -> Self {
+        let PixelSize { width, height } = self.output;
+        self.bounds = [0.0, 0.0, f64::from(width), f64::from(height)];
+        self.ride = Some(ride);
+        self
     }
 
     /// Складывает картинку со следующих её мест.
@@ -115,6 +139,7 @@ impl Sweeping {
         picture: Image,
         stands: &[Stand],
     ) -> Result<()> {
+        let first = self.done;
         self.done += stands.len();
         let is_last = self.done == self.total;
         let target = if is_last {
@@ -124,7 +149,12 @@ impl Sweeping {
         };
         let nothing = graph.canvas(Size::new(1, 1), passes::WORKING_FORMAT);
         graph.clear(nothing, passes::TRANSPARENT);
-        let parameters = self.parameters(stands, is_last);
+        let parameters = self.parameters(stands, first, is_last);
+        let places = match &self.ride {
+            Some(ride) => ride.places.clone(),
+            // Вход шейдера обязан быть занят, даже когда слой никто не везёт.
+            None => passes.gpu().create_geometry(&[&[0_u8; 32]])?,
+        };
         let request = Inputs {
             label: "Motion blur",
             shader: Shader::Sweep,
@@ -138,13 +168,14 @@ impl Sweeping {
             ],
             parameters: bytemuck::bytes_of(&parameters),
             bands: bands(&self.bounds, self.output, stands.len()),
+            places: vec![places],
         };
         passes.add_inputs(graph, request)?;
         self.sum = Some(target);
         Ok(())
     }
 
-    fn parameters(&self, stands: &[Stand], is_last: bool) -> Parameters {
+    fn parameters(&self, stands: &[Stand], first: usize, is_last: bool) -> Parameters {
         let flag = |on: bool| if on { 1.0 } else { 0.0 };
         let look = &self.look;
         let masks = flag(look.on_picture.is_some()) + 2.0 * flag(look.on_canvas.is_some());
@@ -161,12 +192,24 @@ impl Sweeping {
             layer: [
                 look.opacity.clamp(0.0, 1.0) as f32,
                 flag(look.backdrop == Backdrop::Black),
+                self.ride.as_ref().map_or(0.0, |ride| ride.length as f32),
+                self.ride
+                    .as_ref()
+                    .map_or(0.0, |ride| ride.pixels_per_unit as f32),
+            ],
+            ride: [
+                self.ride.as_ref().map_or(0.0, |ride| ride.head as f32),
+                first as f32,
                 0.0,
                 0.0,
             ],
             places: std::array::from_fn(|index| {
                 let place = stands.get(index).and_then(place);
-                place.unwrap_or(bytemuck::Zeroable::zeroed())
+                let mut place: Place = place.unwrap_or(bytemuck::Zeroable::zeroed());
+                let ride = self.ride.as_ref();
+                let is_carried = ride.and_then(|ride| ride.is_carried.get(first + index));
+                place.to_picture[0][3] = flag(is_carried == Some(&true));
+                place
             }),
         }
     }

@@ -16,22 +16,21 @@ use super::{
     catalog, colour,
     fusion::Chain,
     geometry::{self, Room as Canvas},
-    limp::{Knots, QUADS_IN_A_LETTER},
+    limp::QUADS_IN_A_LETTER,
     passes::{self, ListRequest, PassRequest, Passes, Shader, TRANSPARENT, WORKING_FORMAT},
+    posture,
 };
 use crate::{
     error::Result,
     time::MediaTime,
     timeline::{
-        Digits, Moment, PixelSize, TextAlignment, TextContent, TextFont, TextLook, TextPlacement,
-        TextRoom, TextUnit, UnitBends, UnitPoses,
+        Digits, Moment, PixelSize, TextAlignment, TextContent, TextFall, TextFont, TextLook,
+        TextPlacement, TextRoom, UnitPoses,
     },
 };
 use emoji::Emojis;
-use gpu::{Graph, Image, Load, Purpose, Texture};
-use lettering::{
-    Alignment, Fonts, LetterStyle, Outlines, PlacedGlyph, Room, StyledRange, TextBlock, Typeset,
-};
+use gpu::{Buffer, Graph, Image, Load, Purpose, Texture};
+use lettering::{Alignment, Fonts, LetterStyle, Outlines, Room, StyledRange, TextBlock, Typeset};
 use shapes::{Ground, Ink, Layer, Shape};
 use sheet::{Demand, Needs, Sheet};
 use std::rc::Rc;
@@ -188,7 +187,7 @@ struct PictureKey {
     /// фразу.
     spoken: Option<usize>,
     poses: Vec<UnitPoses>,
-    bends: Option<UnitBends>,
+    fall: Option<TextFall>,
     frame: PixelSize,
     room: Canvas,
 }
@@ -312,7 +311,9 @@ impl TextCache {
             look,
             spoken: look.spoken.and_then(|_| content.spoken_word(spoken_at)),
             poses: motion.map_or_else(Vec::new, |motion| motion.poses_at(at, &motion::count(&set))),
-            bends: motion.and_then(|motion| motion.bends_at(at, &motion::count(&set))),
+            fall: motion
+                .and_then(|motion| motion.fall_at(at, &motion::count(&set)))
+                .filter(|fall| fall.fits(&motion::count(&set))),
             frame,
             room: *room,
         };
@@ -351,14 +352,17 @@ impl TextCache {
             pictures: &emoji,
         };
         let middle = frame_middle(text_origin(content, &set, frame), frame);
-        let bent = Bent::of(key.bends.as_ref(), &set, middle);
+        let carried = match &key.fall {
+            Some(fall) => Some(Carried::of(passes, graph, fall, middle)?),
+            None => None,
+        };
         let layers = shapes::layers(
             content,
             &shapes::Moment {
                 look: &key.look,
                 spoken: key.spoken,
                 poses: &key.poses,
-                heads: &bent.heads,
+                carried: carried.as_ref().map(|carried| &carried.heads),
                 frame_middle: middle,
             },
             &set,
@@ -372,7 +376,8 @@ impl TextCache {
             emoji: &self.emoji,
             target,
             size,
-            knots: bent.knots,
+            carried,
+            ground,
         };
         for (index, layer) in layers.iter().enumerate() {
             easel.lay(layer, index == 0)?;
@@ -397,16 +402,8 @@ impl TextCache {
             return Vec::new();
         };
         let motion = content.motion.as_deref();
-        let bends = motion.and_then(|motion| motion.bends_at(at, &motion::count(&set)));
-        if let Some(bends) = bends {
-            // Согнутые буквы стоят там, где их сетки.
-            let half = [frame.width, frame.height].map(|side| f64::from(side) / 2.0);
-            let places = bends.meshes.iter().flatten().flat_map(|mesh| &mesh.places);
-            let places = places.map(|[x, y, _]| [half[0] + f64::from(*x), half[1] + f64::from(*y)]);
-            return places.collect();
-        }
-        let poses = motion;
-        let poses = poses.map_or_else(Vec::new, |motion| motion.poses_at(at, &motion::count(&set)));
+        let poses =
+            motion.map_or_else(Vec::new, |motion| motion.poses_at(at, &motion::count(&set)));
         let origin = text_origin(content, &set, frame);
         let motion = motion::Motion::new(&set, &poses, whole, frame_middle(origin, frame));
         let [left, top] = origin;
@@ -501,38 +498,29 @@ impl TextCache {
 /// нарисовать все буквы, а мелких деталей в тени нет.
 const MAX_BLUR_PIXELS: f64 = 12.0;
 
-/// Сетки согнутых букв и где начинается сетка каждого знака.
-#[derive(Default)]
-struct Bent {
-    knots: Vec<[f32; 4]>,
-    heads: Vec<Option<usize>>,
+/// Позы частей титра, которые ведёт физика.
+struct Carried {
+    places: Buffer,
+    heads: shapes::Heads,
 }
 
-impl Bent {
-    /// `middle` — середина кадра в отсчёте набора: от неё меряют сетки.
-    fn of(bends: Option<&UnitBends>, set: &Typeset, middle: [f32; 2]) -> Self {
-        let bends = bends.filter(|bends| bends.fits(&motion::count(set)));
-        let Some(bends) = bends else {
-            return Self::default();
-        };
-        let mut knots = Knots::default();
-        let meshes = bends.meshes.iter();
-        let heads: Vec<Option<usize>> = meshes
-            .map(|mesh| knots.add(mesh.as_ref()?, middle))
-            .collect();
-        let of_glyph = |glyph: &PlacedGlyph| {
-            let unit = match bends.unit {
-                TextUnit::Letter => glyph.letter,
-                TextUnit::Word => glyph.word,
-                TextUnit::Line => glyph.line,
-                TextUnit::Whole => 0,
-            };
-            heads.get(unit).copied().flatten()
-        };
-        Self {
-            heads: set.glyphs.iter().map(of_glyph).collect(),
-            knots: knots.0,
-        }
+impl Carried {
+    /// `middle` — середина кадра в отсчёте набора: от неё меряет места физика.
+    fn of(
+        passes: &mut Passes,
+        graph: &mut Graph,
+        fall: &TextFall,
+        middle: [f32; 2],
+    ) -> Result<Self> {
+        let skeleton = &fall.posture.skeleton;
+        Ok(Self {
+            places: posture::stand(passes, graph, &[&fall.posture], middle)?.places,
+            heads: shapes::Heads {
+                unit: fall.unit,
+                of_parts: skeleton.heads.clone(),
+                is_rigid: skeleton.is_rigid,
+            },
+        })
     }
 }
 
@@ -544,8 +532,9 @@ struct Easel<'a> {
     emoji: &'a Emojis,
     target: Image,
     size: PixelSize,
-    /// Сетки согнутых букв. Пусто — все твёрдые.
-    knots: Vec<[f32; 4]>,
+    /// Позы частей, которые ведёт физика.
+    carried: Option<Carried>,
+    ground: Ground,
 }
 
 impl Easel<'_> {
@@ -626,25 +615,37 @@ impl Easel<'_> {
         input_size: [f32; 2],
     ) -> Result<()> {
         // Места фигур заданы в пикселях полного холста, даже если рисуем на меньшем.
-        let sizes = [
-            self.size.width as f32,
-            self.size.height as f32,
-            input_size[0],
-            input_size[1],
+        let scale = self.ground.pixels_per_unit;
+        let is_bent = self.carried.as_ref().is_some_and(|own| !own.heads.is_rigid);
+        let header = [
+            [
+                self.size.width as f32,
+                self.size.height as f32,
+                input_size[0],
+                input_size[1],
+            ],
+            [
+                scale,
+                self.ground.origin[0] + layer.shift[0],
+                self.ground.origin[1] + layer.shift[1],
+                f32::from(is_bent),
+            ],
         ];
-        let mut parameters = bytemuck::bytes_of(&sizes).to_vec();
+        let mut parameters = bytemuck::bytes_of(&header).to_vec();
         parameters.extend_from_slice(bytemuck::cast_slice(shapes));
-        let is_bent = !self.knots.is_empty();
+        let shader = match (&self.carried, layer.united) {
+            (None, true) => Shader::LettersUnited,
+            (None, false) => Shader::Letters,
+            (Some(_), true) if is_bent => Shader::LettersBentUnited,
+            (Some(_), false) if is_bent => Shader::LettersBent,
+            (Some(_), true) => Shader::LettersRiddenUnited,
+            (Some(_), false) => Shader::LettersRidden,
+        };
         self.passes.add_list(
             self.graph,
             ListRequest {
                 label: layer.label,
-                shader: match (layer.united, is_bent) {
-                    (true, false) => Shader::LettersUnited,
-                    (false, false) => Shader::Letters,
-                    (true, true) => Shader::LettersBentUnited,
-                    (false, true) => Shader::LettersBent,
-                },
+                shader,
                 target,
                 load: Load::Keep,
                 inputs: vec![input],
@@ -654,7 +655,7 @@ impl Easel<'_> {
                     } else {
                         1
                     },
-                knots: is_bent.then(|| Knots(self.knots.clone())),
+                places: self.carried.iter().map(|own| own.places.clone()).collect(),
                 parameters,
             },
         )

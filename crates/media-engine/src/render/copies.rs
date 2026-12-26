@@ -7,13 +7,14 @@ use super::{
     geometry::{Extent, clip_rows, crop_window},
     passes::{COUNTED_TOGETHER, CopiesRequest, Counting, canvas},
     pins::Rubber,
+    posture,
 };
 use crate::{
     error::{EngineError, Result},
     timeline::{
         Arrangement, CopiesLook, CopyFormula, CopyFormulas, CopyLane, CopyLook, CopyOrder,
-        CopyZone, LEAST_REACH, LimpLook, Pinned, PixelSize, VisualStyle, WAVE_SEED, ZoneOutline,
-        cells_inside,
+        CopyZone, FallLook, LEAST_REACH, Pinned, PixelSize, Posture, VisualStyle, WAVE_SEED,
+        ZoneOutline, cells_inside,
     },
 };
 use formula::wgsl::OtherMoments;
@@ -61,7 +62,7 @@ pub(super) struct Finished<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct Changes<'a> {
     pub(super) pinned: Option<&'a Pinned>,
-    pub(super) limp: Option<&'a LimpLook>,
+    pub(super) fall: Option<&'a FallLook>,
     pub(super) copies: Option<&'a CopiesLook>,
 }
 
@@ -86,11 +87,12 @@ impl FrameRenderer {
     ) -> Result<Image> {
         let Changes {
             pinned,
-            limp,
+            fall,
             copies,
         } = changes;
         let bending = finished.rubber.zip(pinned);
-        if let Some(limp) = limp {
+        if let Some(FallLook::Bent { posture, shading }) = fall {
+            let limp = (posture, *shading);
             // Физика мнёт уже согнутую картинку. Копий у такого клипа не бывает.
             let Some((rubber, pinned)) = bending else {
                 return self.draped(graph, &finished, style, limp, sizes);
@@ -98,16 +100,20 @@ impl FrameRenderer {
             let bent = self.bent_alone(graph, (rubber, pinned), &finished, style)?;
             return self.draped(graph, &bent, &uncropped(style), limp, sizes);
         }
-        let Some(copies) = copies else {
-            return match bending {
-                Some((rubber, pinned)) => self.bent(graph, rubber, style, pinned, sizes),
-                None => self.copied(graph, finished, style, &single(), sizes),
-            };
+        let ride = match fall {
+            Some(FallLook::Rigid { posture, part }) => Some((posture, *part)),
+            _ => None,
         };
+        let alone = single();
+        let is_plain = copies.is_none() && ride.is_none();
+        let copies = (copies.unwrap_or(&alone), ride);
         let Some((rubber, pinned)) = bending else {
             return self.copied(graph, finished, style, copies, sizes);
         };
-        // Сначала гнётся одна картинка, потом её повторяют.
+        if is_plain {
+            return self.bent(graph, rubber, style, pinned, sizes);
+        }
+        // Сначала гнётся одна картинка, потом её повторяют и уносят.
         let bent = self.bent_alone(graph, (rubber, pinned), &finished, style)?;
         self.copied(graph, bent, &uncropped(style), copies, sizes)
     }
@@ -139,11 +145,22 @@ impl FrameRenderer {
         graph: &mut Graph,
         finished: Finished<'_>,
         style: &VisualStyle,
-        copies: &CopiesLook,
+        (copies, ride): (&CopiesLook, Option<(&Posture, usize)>),
         (project, output): (PixelSize, PixelSize),
     ) -> Result<Image> {
         let target = canvas(graph, output);
         let mut told = Told::by(&copies.formulas)?;
+        let ride = match ride {
+            Some((posture, part)) => {
+                let places = posture::stand(&mut self.passes, graph, &[posture], [0.0; 2])?.places;
+                told.add_ride(posture.skeleton.heads.get(part).copied().flatten(), project);
+                Some(places)
+            }
+            None => {
+                told.stay();
+                None
+            }
+        };
         let guide = told.add_guide(&copies.arrangement);
         let lists = Lists {
             guide,
@@ -159,6 +176,7 @@ impl FrameRenderer {
             parameters: [bytemuck::bytes_of(&parameters), numbers].concat(),
             drawing: told.drawing,
             counting: told.counting,
+            ride,
             count: copies.count(),
             bands: bands(&finished, style, copies, (project, output)),
         };
@@ -317,6 +335,32 @@ fn count_copies(@builtin(global_invocation_id) id: vec3u) {{
 }
 
 impl Told {
+    /// Копии никуда не уезжают.
+    fn stay(&mut self) {
+        self.drawing += "fn carried(at: vec3f) -> vec3f { return at; }\n";
+    }
+
+    /// Вся стена уехала вместе с телом, поза которого начинается в `head`. Места на холсте — от -1 до 1.
+    fn add_ride(&mut self, head: Option<usize>, project: PixelSize) {
+        let Some(head) = head else {
+            return self.stay();
+        };
+        let half = [project.width, project.height].map(|side| side as f32 / 2.0);
+        // Буферы идут подряд: ответы формул есть не всегда.
+        let binding = if self.counting.is_some() { 5 } else { 4 };
+        self.drawing += &format!(
+            "@group(0) @binding({binding}) var<storage, read> places: array<vec4f>;
+fn carried(at: vec3f) -> vec3f {{
+    let half = vec2f({:?}, -{:?});
+    return vec3f(ridden(at.xy * half, at.z, places[{head}u], places[{}u]) / half, at.z);
+}}
+",
+            half[0],
+            half[1],
+            head + 1,
+        );
+    }
+
     /// Добавляет к числам чужую фигуру. Отдаёт поле `guide` шейдера: где она лежит.
     fn add_guide(&mut self, arrangement: &Arrangement) -> [f32; 4] {
         let (Arrangement::Along { guide, .. } | Arrangement::Inside { guide, .. }) = arrangement

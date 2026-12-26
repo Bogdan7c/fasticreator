@@ -32,7 +32,7 @@ fn key(size: f64) -> PictureKey {
         placement: content.placement,
         look,
         spoken: None,
-        bends: None,
+        fall: None,
         poses: Vec::new(),
         frame: CANVAS,
         room: Canvas {

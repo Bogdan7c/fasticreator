@@ -148,7 +148,8 @@ pub(crate) struct TieRecord {
     kind: u32,
     /// Какая по счёту среди своих у тела-хозяина.
     place: u32,
-    unused: [u32; 2],
+    /// Через какие два звена верёвки связь перекинута, считая с единицы: порвётся любое — отпустит и она.
+    pub(crate) over: [u32; 2],
 }
 
 impl TieRecord {
@@ -176,7 +177,7 @@ impl TieRecord {
             bond: tie.bond as u32,
             kind: turns | chained | anchored,
             place,
-            unused: [0; 2],
+            over: [0; 2],
         }
     }
 }

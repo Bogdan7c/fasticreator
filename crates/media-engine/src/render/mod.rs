@@ -10,6 +10,7 @@ mod effects;
 mod exposure;
 mod fusion;
 mod geometry;
+mod glance;
 mod layers;
 mod letters;
 mod limp;
@@ -22,10 +23,12 @@ mod opener;
 mod output;
 mod passes;
 mod pins;
+mod posture;
 mod proxy;
 mod readers;
 mod retouch;
 pub(crate) mod rim;
+mod rope;
 mod sample;
 mod settle;
 mod shapes;
@@ -55,6 +58,8 @@ mod correction_tests;
 mod correction_tools_tests;
 #[cfg(test)]
 mod exposure_tests;
+#[cfg(test)]
+mod fall_tests;
 #[cfg(test)]
 mod laid_tests;
 #[cfg(test)]
@@ -91,9 +96,9 @@ use crate::{
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
     timeline::{
-        BlendMode, CopiesLook, DustContent, Level, Material, MediaSegment, Moment, PartsLook,
-        PixelSize, ShapeContent, ShapeLook, TextContent, Timeline, VisualClip, VisualContent,
-        VisualStyle, VisualTrack,
+        BentLine, BlendMode, CopiesLook, DustContent, Fall, FallLook, Level, Material,
+        MediaSegment, Moment, PartsLook, PixelSize, ShapeContent, ShapeLook, TextContent, Timeline,
+        VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
 };
 use colour::Picture;
@@ -101,6 +106,7 @@ use exposure::Shutter;
 use fusion::Chain;
 pub use fusion::RenderPace;
 use geometry::{MaskSpace, Placement};
+pub use glance::Glance;
 use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, ShaderOrigin, Submission, Texture};
 use layers::{Blending, Layer};
 use passes::{PassRequest, Passes, TRANSPARENT, canvas};
@@ -789,7 +795,9 @@ impl FrameRenderer {
             ClipPicture::Shape(content, room) => {
                 let scene = &assembly.scene;
                 let look = scene.parts.shape(clip.id, content.at(scene.now()));
-                let picture = self.shape_picture(assembly, &look, &room)?;
+                let fall = clip.fall_at(scene.now());
+                let bent = fall.as_ref().and_then(Fall::line);
+                let picture = self.shape_picture(assembly, (&look, bent), &room)?;
                 (Chain::over(picture, room.size), room.pixels_per_unit)
             }
             ClipPicture::Dust(content, room) => {
@@ -875,8 +883,20 @@ impl FrameRenderer {
         let mut mask;
         let mut layer;
         let pinned = pinned.filter(|pinned| !pinned.is_at_rest());
-        let limp = clip.limp_at(assembly.scene.now());
-        if pinned.is_some() || copies.is_some() || limp.is_some() {
+        let fall = clip.fall_at(assembly.scene.now()).map(|fall| fall.look);
+        let is_bent = matches!(fall, Some(FallLook::Bent { .. }));
+        // Маска, матовый слой и накидка стоят в кадре, а тело уезжает: такой клип сначала ложится на свой холст.
+        let ride = match &fall {
+            Some(FallLook::Rigid { posture, part }) => {
+                let head = posture.skeleton.heads.get(*part).copied().flatten();
+                head.map(|head| (posture, head))
+            }
+            _ => None,
+        };
+        let is_covered = !clip.masks.at(assembly.scene.now()).is_empty()
+            || clip.matte.is_some()
+            || watched.is_some();
+        if pinned.is_some() || copies.is_some() || is_bent || (ride.is_some() && is_covered) {
             // Маска, которая едет с клипом, гнётся и повторяется вместе с ним.
             let masks = self.swept_masks(assembly, clip, &style, &ground, &placement)?;
             let [own_mask, canvas_mask] = masks;
@@ -895,7 +915,7 @@ impl FrameRenderer {
             };
             let changes = copies::Changes {
                 pinned: pinned.as_ref(),
-                limp: limp.as_ref(),
+                fall: fall.as_ref(),
                 copies: copies.as_ref(),
             };
             let alone = self.on_own_canvas(graph, finished, &style, changes, (project, output))?;
@@ -905,6 +925,11 @@ impl FrameRenderer {
         } else {
             mask = self.clip_mask(assembly, clip, &space, &ground.objects)?;
             layer = Layer::placed(picture, &placement, style.opacity, mask, output);
+            if let Some((posture, head)) = ride {
+                let (passes, graph) = (&mut self.passes, &mut assembly.graph);
+                let standing = posture::stand(passes, graph, &[posture], [0.0; 2])?;
+                layer = layer.carried(standing.places, head, project);
+            }
         }
         if let Some((veil, sight)) = watched.filter(|(_, sight)| sight.settles) {
             let own = passes::canvas(&mut assembly.graph, output);
@@ -1047,7 +1072,7 @@ impl FrameRenderer {
     fn shape_picture(
         &mut self,
         assembly: &mut Assembly<'_>,
-        look: &ShapeLook,
+        look: (&ShapeLook, Option<&BentLine>),
         room: &geometry::Room,
     ) -> Result<Picture> {
         let raster = (room.size, room.pixels_per_unit);

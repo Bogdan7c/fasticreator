@@ -1,6 +1,6 @@
 //! Физика от документа до мест клипов на экране.
 #![allow(clippy::unwrap_used)]
-use super::{SolidsWorks, Stock};
+use super::{SolidsWorks, Stock, stage_of};
 use crate::{
     engine::{
         effect_permits::EffectPermits,
@@ -11,13 +11,13 @@ use crate::{
         ids::ClipId,
         mask::MaskVector,
         motion::{Edge, MotionKind, MovePreset, Subject},
-        physics::{ForceKind, Physics, PhysicsKnob, PhysicsRole, Readiness},
+        physics::{ForceKind, Physics, PhysicsKnob, PhysicsRole, Readiness, Ride},
         project::{ClipSpec, MotionEdit, Project, TrackKind},
         shape::{Shape, ShapeKind, ShapeKnob},
         time::{Time, TimeRange},
     },
 };
-use media_engine::test_support::gpu;
+use media_engine::{render::Glance, test_support::gpu, timeline::Posture};
 use property::{Id, KnobValue};
 use std::{collections::HashSet, sync::Arc};
 
@@ -94,17 +94,50 @@ impl Stage {
     /// Где середина клипа и как он повёрнут.
     pub(super) fn look(&self, clip: ClipId, at: f64) -> (MaskVector, f32) {
         let plan = self.plan();
-        let look = found(&plan, clip).posed_look_at(seconds(at));
-        (look.middle, look.style.rotation)
+        look_in(&plan, clip, at)
+    }
+
+    /// Поза клипа, посчитанная видеокартой: по списку мест на каждую часть.
+    pub(super) fn stood(&self, clip: ClipId, at: f64) -> Vec<Option<Vec<[f32; 4]>>> {
+        let bodies = self.plan().bodies().unwrap();
+        let stage = stage_of(&bodies).unwrap();
+        let posed = stage.posture_at(clip, seconds(at), None).unwrap();
+        places_of(&posed.posture)
     }
 
     /// На сколько точек кадра уехала каждая буква.
     pub(super) fn letters(&self, clip: ClipId, at: f64) -> Vec<MaskVector> {
-        let plan = self.plan();
-        let rides = found(&plan, clip).fallen_pieces_at(seconds(at)).unwrap();
-        let rides = rides.into_iter().flatten();
+        let rides = self.stood(clip, at).into_iter().flatten();
+        let rides = rides.map(|own| ride_of(&own));
         rides.map(|ride| ride.place.minus(ride.start)).collect()
     }
+}
+
+fn places_of(posture: &Posture) -> Vec<Option<Vec<[f32; 4]>>> {
+    let gpu = gpu();
+    Glance::build(&gpu).unwrap().places(&gpu, posture).unwrap()
+}
+
+/// Поворот и место твёрдой части, как их читает рисование.
+fn ride_of(places: &[[f32; 4]]) -> Ride {
+    let ([_, _, angle, _], [x, y, now_x, now_y]) = (places[0], places[1]);
+    Ride {
+        start: MaskVector::new(x, y),
+        place: MaskVector::new(now_x, now_y),
+        turn: angle.to_degrees(),
+    }
+}
+
+/// Где в кадре середина клипа и как он повёрнут: место, где его отпустили, и поза, которую посчитала видеокарта.
+pub(super) fn look_in(plan: &PlaybackPlan, clip: ClipId, at: f64) -> (MaskVector, f32) {
+    let own = found(plan, clip);
+    let look = own.posed_look_at(seconds(at));
+    let Some(posed) = own.carrier_posture_at(seconds(at)) else {
+        return (look.middle, look.style.rotation);
+    };
+    let places = places_of(&posed.posture);
+    let ride = ride_of(places[0].as_ref().unwrap());
+    (ride.carried(look.middle), look.style.rotation + ride.turn)
 }
 
 fn square(role: PhysicsRole) -> ClipSpec {
@@ -331,11 +364,28 @@ fn the_window_never_waits() {
     let bodies = plan.bodies().unwrap();
     let unhurried = bodies.unhurried();
     let _ = unhurried.ride_at(clip, seconds(5.0));
-    assert!(bodies.ride_at(clip, seconds(5.9)).is_some());
+    assert_eq!(
+        bodies.ride_at(clip, seconds(5.0)),
+        None,
+        "рисованию мест не говорят"
+    );
+    let drawn = look_in(&plan, clip, 5.9).0;
     let Readiness { start, ready, end } = unhurried.readiness().unwrap();
     assert_eq!(start, Time::ZERO);
     assert!(ready >= seconds(5.9) && end >= seconds(6.0));
-    assert!(unhurried.ride_at(clip, seconds(5.0)).is_some());
+    // Окно узнаёт то же место, что увидит рисование, но кадром позже.
+    let started = std::time::Instant::now();
+    let told = loop {
+        if let Some(ride) = unhurried.ride_at(clip, seconds(5.9)) {
+            let place = ride.carried(MaskVector::new(0.0, -300.0));
+            if place.minus(drawn).length() < 0.01 {
+                break place;
+            }
+        }
+        assert!(started.elapsed().as_secs() < 5, "окну не ответили");
+        std::thread::yield_now();
+    };
+    near(told.y, 490.0, 2.0);
 }
 
 /// Без падающих мира нет, а без того, кто считает, клипы стоят на месте.
@@ -395,12 +445,10 @@ fn a_frame_in_progress_does_not_wait_for_the_newest_world() {
     let older = stage.plan();
     stage.set(clip, PhysicsKnob::Bounce, 90.0.into());
     let newest = stage.plan();
-    let look = found(&older, clip).posed_look_at(seconds(1.0));
-    assert!(look.middle.y > -300.0);
+    assert!(look_in(&older, clip, 1.0).0.y > -300.0);
     assert!(!is_counted_whole(&newest), "сначала досчитали новый");
     // А новый никуда не делся.
-    let look = found(&newest, clip).posed_look_at(seconds(2.0));
-    assert!(look.middle.y > -300.0);
+    assert!(look_in(&newest, clip, 2.0).0.y > -300.0);
 }
 
 /// Брошенный мир видеокарту не занимает, но если на него снова смотрят, его досчитывают.
@@ -413,18 +461,18 @@ fn an_abandoned_world_waits_until_somebody_looks_again() {
         readiness.map_or(Time::ZERO, |known| known.ready)
     };
     let first = stage.plan();
-    found(&first, clip).posed_look_at(seconds(0.5));
+    look_in(&first, clip, 0.5);
     drop(first);
     stage.set(clip, PhysicsKnob::Bounce, 90.0.into());
     let second = stage.plan();
     // Начатая порция могла застать момент, когда на прежний мир ещё смотрели.
-    found(&second, clip).posed_look_at(seconds(0.5));
+    look_in(&second, clip, 0.5);
     let peek = |stage: &mut Stage, bounce: f32| {
         stage.set(clip, PhysicsKnob::Bounce, bounce.into());
         ready_of(&stage.plan())
     };
     let left_at = peek(&mut stage, 45.0);
-    found(&second, clip).posed_look_at(seconds(4.0));
+    look_in(&second, clip, 4.0);
     let found_at = peek(&mut stage, 45.0);
     let grown = found_at.as_secs_f64() - left_at.as_secs_f64();
     assert!(
@@ -432,6 +480,6 @@ fn an_abandoned_world_waits_until_somebody_looks_again() {
         "считали без зрителей: {left_at:?} {found_at:?}"
     );
     let again = stage.plan();
-    let look = found(&again, clip).posed_look_at(found_at.max(seconds(5.0)));
-    assert!(look.middle.y > -300.0);
+    let later = found_at.as_secs_f64().max(5.0);
+    assert!(look_in(&again, clip, later).0.y > -300.0);
 }

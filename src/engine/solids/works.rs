@@ -1,16 +1,19 @@
 //! Поток расчёта: берёт миры, считает их порциями и помнит недавние, чтобы правка не начинала всё с начала.
 use super::{
+    answers::answer_all,
     cast::{Cast, Films, Troupe},
     films::{Shooting, Stock, Studio},
+    rig::Layout,
     script::Script,
-    track::{Counted, Course, Fallen, Layout},
+    stage::Fallen,
+    track::{Course, REEL_STEPS},
 };
 use crate::{
     engine::plan::{World, WorldMaker},
     model::{ids::ClipId, physics::Bodies},
 };
-use media_engine::{Gpu, playback::Wake};
-use physics::{PhysicsError, Programs, Setup, Solver, State, Step};
+use media_engine::{Gpu, error::EngineError, playback::Wake, render::Glance};
+use physics::{PhysicsError, Programs, Reel, Setup, Solver, Step};
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -46,6 +49,8 @@ struct Desk {
     known: VecDeque<Arc<Course>>,
     /// Что считать; последний просят сейчас.
     queue: Vec<Order>,
+    /// Миры, о телах которых спросило окно.
+    curious: Vec<Arc<Course>>,
     is_closed: bool,
 }
 
@@ -79,6 +84,26 @@ impl SolidsWorks {
             stock,
         })
     }
+}
+
+impl Office {
+    /// О телах этого мира спросили.
+    pub(super) fn wonder(&self, course: &Arc<Course>) {
+        let mut desk = self.shared.desk();
+        if !desk.curious.iter().any(|known| Arc::ptr_eq(known, course)) {
+            desk.curious.push(course.clone());
+        }
+        self.shared.asked.notify_all();
+    }
+}
+
+/// Почему расчёт не вышел.
+#[derive(Debug, thiserror::Error)]
+enum WorkError {
+    #[error(transparent)]
+    Physics(#[from] PhysicsError),
+    #[error(transparent)]
+    Engine(#[from] EngineError),
 }
 
 impl Drop for Office {
@@ -152,10 +177,15 @@ impl Shared {
         let mut running: Vec<Running> = Vec::new();
         let mut studio = Studio::default();
         let mut programs = None;
+        let mut glance = None;
         loop {
-            let next = {
+            let (next, curious) = {
                 let mut desk = self.desk();
-                while next_of(&running).is_none() && desk.queue.is_empty() && !desk.is_closed {
+                while next_of(&running).is_none()
+                    && desk.queue.is_empty()
+                    && desk.curious.is_empty()
+                    && !desk.is_closed
+                {
                     desk = self
                         .asked
                         .wait(desk)
@@ -170,8 +200,12 @@ impl Shared {
                 }
                 // Мир, который никто уже не показывает и не помнит, считать незачем.
                 running.retain(|job| Arc::strong_count(&job.course) > 1);
-                next_of(&running)
+                (next_of(&running), std::mem::take(&mut desk.curious))
             };
+            // Ответ короткий, а рука ждёт его прямо сейчас: сначала он.
+            if tell(&curious, gpu, &mut glance) {
+                wake();
+            }
             let Some(next) = next else {
                 studio.rest();
                 continue;
@@ -196,6 +230,18 @@ impl Shared {
             wake();
         }
     }
+}
+
+/// Отвечает окну. `true` — есть что показать.
+fn tell(curious: &[Arc<Course>], gpu: &Gpu, glance: &mut Option<Glance>) -> bool {
+    let mut has_told = false;
+    for course in curious {
+        match answer_all(course, gpu, glance) {
+            Ok(told) => has_told |= told,
+            Err(error) => eprintln!("Физика не ответила окну: {error}"),
+        }
+    }
+    has_told
 }
 
 /// Какой мир считать сейчас. Пока тянут ручку, миры сменяются быстрее кадров, и плеер стоит из-за одного из прежних:
@@ -252,7 +298,8 @@ struct Ready {
     span: (i64, i64),
     cast: Cast,
     solver: Solver,
-    state: Arc<[State]>,
+    /// Кусок ленты, который сейчас заполняют.
+    reel: Option<Reel>,
     done: usize,
 }
 
@@ -270,7 +317,7 @@ impl Running {
         &mut self,
         gpu: &Gpu,
         (studio, programs): (&mut Studio, &mut Option<Programs>),
-    ) -> Result<Pace, PhysicsError> {
+    ) -> Result<Pace, WorkError> {
         match &mut self.stage {
             Stage::New => {
                 let Some(troupe) = Troupe::of(&self.course.world) else {
@@ -317,8 +364,8 @@ impl Running {
         }
     }
 
-    /// Проходит ещё несколько шагов.
-    fn count(&mut self, gpu: &Gpu) -> Result<Pace, PhysicsError> {
+    /// Проходит ещё несколько шагов. Состояние тел остаётся на карте: отсюда уходят записи шагов, а приходят удары.
+    fn count(&mut self, gpu: &Gpu) -> Result<Pace, WorkError> {
         let Stage::Counting(ready) = &mut self.stage else {
             return Ok(Pace::Done);
         };
@@ -327,21 +374,31 @@ impl Running {
         if left == 0 {
             return Ok(Pace::Done);
         }
-        let numbers = ready.done..ready.done + left.min(self.batch);
+        let place = ready.done % REEL_STEPS;
+        let reel = match ready.reel.take().filter(|_| place > 0) {
+            Some(reel) => reel,
+            None => {
+                let reel = Reel::new(gpu, ready.cast.count(), left.min(REEL_STEPS))?;
+                self.course.add_reel(reel.clone());
+                reel
+            }
+        };
+        // Порция не переходит через край куска: на нём снимают состояние.
+        let count = left.min(self.batch).min(REEL_STEPS - place);
+        let numbers = ready.done..ready.done + count;
         let steps: Vec<Step> = numbers
             .map(|number| script.step(script.first + number as i64))
             .collect();
         let started = Instant::now();
-        let states = ready.solver.run(&ready.state, &steps)?.read(gpu)?;
+        let news = ready.solver.run(&steps, &reel, place)?.wait(gpu)?;
         let spent = started.elapsed().as_secs_f64() / steps.len() as f64;
         self.batch = ((TARGET.as_secs_f64() / spent) as usize).clamp(1, MOST_STEPS);
-        let counted = steps.iter().zip(&states);
-        let counted = counted.map(|(step, states)| Counted::new(step.print(), states));
-        self.course.add(counted.collect(), &states);
-        ready.done += steps.len();
-        if let Some(last) = states.last() {
-            ready.state = last.as_slice().into();
-        }
+        ready.done += count;
+        let is_reel_over = ready.done.is_multiple_of(REEL_STEPS);
+        let kept = is_reel_over.then(|| ready.solver.keep()).transpose()?;
+        self.course
+            .add(steps.iter().map(Step::print).zip(news), kept);
+        ready.reel = Some(reel);
         Ok(Pace::Goes)
     }
 
@@ -351,28 +408,24 @@ impl Running {
         (gpu, programs): (&Gpu, &mut Option<Programs>),
         cast: Cast,
         span: (i64, i64),
-    ) -> Result<Option<Ready>, PhysicsError> {
+    ) -> Result<Option<Ready>, WorkError> {
         let script = Script::of(&self.course.world, &cast, span);
         if cast.count() == 0 {
             return Ok(None);
         }
         let (first, last) = (script.first, script.last);
-        let start: Arc<[State]> = vec![State::default(); cast.count()].into();
-        let layout = Layout::of(&cast, first, last);
+        let layout = Arc::new(Layout::of(gpu, &cast, (first, last))?);
         let ready = self
             .before
             .take()
             .and_then(|before| before.progress().reusable(&layout));
         let print_of = |number: usize| script.step(first + number as i64).print();
         let ready = ready.map(|ready| ready.until_differs((last - first) as usize, print_of));
-        self.course.begin(layout, start.clone());
-        if let Some(ready) = ready {
-            self.course.take(ready);
-        }
-        let progress = self.course.progress();
-        let done = progress.steps.len();
-        let state = progress.state();
-        drop(progress);
+        self.course.begin(layout, ready);
+        let (done, start) = {
+            let progress = self.course.progress();
+            (progress.steps().len(), progress.start())
+        };
         if done == (last - first) as usize {
             return Ok(None);
         }
@@ -380,7 +433,7 @@ impl Running {
             Some(ready) => ready,
             None => programs.insert(Programs::build(gpu)?),
         };
-        let solver = Solver::new(
+        let mut solver = Solver::new(
             programs,
             &Setup {
                 forms: &cast.forms,
@@ -390,11 +443,12 @@ impl Running {
                 pieces: &cast.pieces(),
             },
         )?;
+        solver.rewind(start);
         Ok(Some(Ready {
             span,
             cast,
             solver,
-            state: state.unwrap_or(start),
+            reel: None,
             done,
         }))
     }

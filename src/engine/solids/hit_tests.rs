@@ -152,7 +152,7 @@ fn the_window_hears_hits_when_they_are_ready() {
     };
     build();
     let bodies = plan.bodies().unwrap();
-    assert!(bodies.ride_at(clip, seconds(5.99)).is_some());
+    super::tests::look_in(&plan, clip, 5.99);
     while bodies.unhurried().readiness().unwrap().ready < seconds(6.0) {
         std::thread::yield_now();
     }
@@ -174,7 +174,7 @@ fn a_fall_becomes_a_few_keys_and_comes_back() {
 
     let plan = stage.plan();
     let bodies = plan.bodies().unwrap();
-    assert!(bodies.ride_at(clip, seconds(5.99)).is_some());
+    super::tests::look_in(&plan, clip, 5.99);
     while bodies.unhurried().readiness().unwrap().ready < seconds(6.0) {
         std::thread::yield_now();
     }

@@ -115,6 +115,7 @@ impl Known {
             images,
             parameters: bytemuck::cast_slice(numbers.as_flattened()),
             bands: Draw::WHOLE,
+            places: Vec::new(),
         };
         passes.add_inputs(graph, request)?;
         Ok(Some((target, size)))

@@ -2,6 +2,7 @@
 use crate::{
     PhysicsError, Result,
     form::{Form, FormKind},
+    reel::{Reel, Snapshot},
     tie::{
         BondRecord, End, KnotRecord, MOST_OWN_TIES, Piece, PieceKind, PieceRecord, Tie, TieRecord,
     },
@@ -12,8 +13,7 @@ use gpu::{
     Buffer, Computation, ComputePipeline, ComputeSpec, Dispatch, Download, Gpu, Purpose, Slice,
     Submission,
 };
-use std::sync::Arc;
-use std::time::Duration;
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 const SOLIDS: &str = concat!(
     include_str!("shaders/solids.wgsl"),
@@ -35,11 +35,16 @@ const LINK_WORDS: u64 = 165;
 const OWN: u64 = 14;
 const CONTACT_BYTES: u64 = 56;
 const DRAFT_BYTES: u64 = 64;
-const PULL_BYTES: u64 = 32;
+const PULL_BYTES: u64 = 48;
 const LEAD_BYTES: u64 = 32;
 
+/// Ударов за шаг процессору рассказывают не больше стольких: `EARS`.
+const EARS: usize = 64;
+/// Записей на шаг в рассказе: удары и заголовок.
+const NEWS: usize = EARS + 1;
+
 /// Дольше одна отправка не длится и на самой слабой видеокарте.
-const PATIENCE: Duration = Duration::from_secs(10);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Из чего собран мир. Всё, кроме форм и тел, можно оставить пустым.
 #[derive(Clone, Debug, Default)]
@@ -67,6 +72,14 @@ pub struct Solver {
     bonds: usize,
     anchors: usize,
     pieces: usize,
+    /// С чего начать, прежде чем идти дальше. `None` — с того, на чём остановились.
+    start: Option<Start>,
+}
+
+enum Start {
+    /// Тел ещё не отпускали.
+    Nothing,
+    From(Snapshot),
 }
 
 /// Собранные шейдеры. Они одни на все миры: собирать их заново на каждый мир дольше, чем считать его.
@@ -87,7 +100,7 @@ impl Programs {
 
 struct Pipelines {
     together: ComputePipeline,
-    passes: [ComputePipeline; 17],
+    passes: [ComputePipeline; 18],
 }
 
 /// Буферы, которые не меняются от шага к шагу или живут только внутри расчёта.
@@ -106,6 +119,7 @@ struct World {
     pieces: Buffer,
     pulls: Buffer,
     leads: Buffer,
+    ears: Buffer,
 }
 
 #[repr(C)]
@@ -154,11 +168,30 @@ struct Order {
     pieces: u32,
 }
 
-/// Отправленные шаги. Их места приходят, когда видеокарта закончит.
+/// Отправленные шаги. Процессору от них достаются только удары.
 pub struct Batch {
-    told: Download,
+    news: Download,
     submission: Submission,
-    bodies: usize,
+}
+
+/// Что процессор узнаёт о шаге, сколько бы в мире ни было тел.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct News {
+    /// Скорость самого быстрого тела, единиц в секунду.
+    pub fastest: f32,
+    /// Самое быстрое вращение, радианов в секунду. У узелка — как быстро он идёт на зрителя.
+    pub spin: f32,
+    /// Самые сильные удары.
+    pub hits: Vec<Knock>,
+}
+
+/// Удар тела обо что-нибудь.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Knock {
+    pub body: usize,
+    /// Скорость сближения, единиц в секунду.
+    pub speed: f32,
+    pub place: [f32; 2],
 }
 
 impl Solver {
@@ -189,6 +222,8 @@ impl Solver {
             pieces: gpu.create_geometry(&[some(&pieces, &PieceRecord::NONE)])?,
             pulls: storage(setup.ties.len().max(1) as u64 * PULL_BYTES)?,
             leads: storage(setup.pieces.len().max(1) as u64 * LEAD_BYTES)?,
+            // Кроме ударов — самая большая скорость и самое быстрое вращение.
+            ears: storage((EARS as u64 + 2) * 4)?,
         };
         Ok(Self {
             gpu: gpu.clone(),
@@ -201,13 +236,46 @@ impl Solver {
             bonds: fasteners.bonds,
             anchors: fasteners.anchors,
             pieces: setup.pieces.len(),
+            start: Some(Start::Nothing),
         })
     }
 
-    /// Проходит шаги, начиная с состояния `from`: по записи на тело.
-    pub fn run(&mut self, from: &[State], steps: &[Step]) -> Result<Batch> {
-        if from.len() != self.bodies || steps.is_empty() {
-            return Err(mismatch("состояний не столько, сколько тел"));
+    /// Следующие шаги пойдут от этого состояния. `None` — с самого начала.
+    pub fn rewind(&mut self, to: Option<Snapshot>) {
+        self.start = Some(to.map_or(Start::Nothing, Start::From));
+    }
+
+    /// Запоминает состояние, на котором расчёт стоит сейчас. Копия делается на карте.
+    pub fn keep(&mut self) -> Result<Snapshot> {
+        let bytes = (self.bodies * size_of::<State>()) as u64;
+        let kept = self.gpu.create_storage(Purpose::Simulation, bytes)?;
+        let mut work = self.gpu.computation()?;
+        self.stand_at_start(&mut work)?;
+        work.copy(whole(&self.world.states), whole(&kept), bytes)?;
+        work.submit()?;
+        Ok(Snapshot(kept))
+    }
+
+    fn stand_at_start(&mut self, work: &mut Computation) -> Result<()> {
+        match self.start.take() {
+            None => {}
+            Some(Start::Nothing) => {
+                work.clear(&self.world.states);
+                work.clear(&self.world.ears);
+            }
+            Some(Start::From(Snapshot(kept))) => {
+                let bytes = (self.bodies * size_of::<State>()) as u64;
+                work.copy(whole(&kept), whole(&self.world.states), bytes)?;
+                work.clear(&self.world.ears);
+            }
+        }
+        Ok(())
+    }
+
+    /// Проходит шаги и пишет места тел на ленту, начиная с её записи `first`.
+    pub fn run(&mut self, steps: &[Step], reel: &Reel, first: usize) -> Result<Batch> {
+        if steps.is_empty() || reel.bodies != self.bodies || first + steps.len() > reel.steps {
+            return Err(mismatch("шагам не хватило ленты"));
         }
         if steps.iter().any(|step| {
             step.moments.len() != self.moments
@@ -238,10 +306,10 @@ impl Solver {
         let anchors = self
             .gpu
             .create_geometry(&[some(&anchors, &[[0.0; 2]; 2])])?;
-        let bytes = (steps.len() * self.bodies * size_of::<State>()) as u64;
-        let told = self.gpu.create_storage(Purpose::Simulation, bytes)?;
+        let bytes = (steps.len() * NEWS * size_of::<[f32; 4]>()) as u64;
+        let news = self.gpu.create_storage(Purpose::Simulation, bytes)?;
         let mut work = self.gpu.computation()?;
-        work.write(whole(&self.world.states), cast_slice(from))?;
+        self.stand_at_start(&mut work)?;
         let buffers = [
             &self.world.forms,
             &self.world.points,
@@ -254,7 +322,7 @@ impl Solver {
             &self.world.drafts,
             &self.world.links,
             &self.world.contacts,
-            &told,
+            &reel.records,
             &self.world.ties,
             &self.world.fastened,
             &self.world.pieces,
@@ -262,27 +330,34 @@ impl Solver {
             &anchors,
             &self.world.pulls,
             &self.world.leads,
+            &news,
+            &self.world.ears,
         ];
         for step in 0..steps.len() as u32 {
-            self.record(&mut work, &buffers, step)?;
+            self.record(&mut work, &buffers, (step, first as u32 + step))?;
         }
-        let told = work.download(whole(&told), bytes)?;
+        let news = work.download(whole(&news), bytes)?;
         Ok(Batch {
-            told,
+            news,
             submission: work.submit()?,
-            bodies: self.bodies,
         })
     }
 
     /// Записывает один шаг: одним запуском, пока все тела помещаются в группу, иначе проход за проходом. Считают
     /// оба пути одними и теми же функциями.
-    fn record(&self, work: &mut Computation, buffers: &[&Buffer], step: u32) -> Result<()> {
+    /// `told` — которой записью ленты станет шаг.
+    fn record(
+        &self,
+        work: &mut Computation,
+        buffers: &[&Buffer],
+        (step, told): (u32, u32),
+    ) -> Result<()> {
         let order = |share: u32| Order {
             first: step,
             steps: 1,
             bodies: self.bodies as u32,
             words: self.words,
-            told: step,
+            told,
             pass_step: step,
             pass_share: share,
             moments: self.moments as u32,
@@ -339,6 +414,7 @@ impl Solver {
             }
         }
         pass(Pass::Finish, 0)?;
+        pass(Pass::Tell, 0)?;
         Ok(())
     }
 }
@@ -363,10 +439,11 @@ enum Pass {
     Tied,
     Chain,
     Chained,
+    Tell,
 }
 
 impl Pipelines {
-    const PASSES: [&str; 17] = [
+    const PASSES: [&str; 18] = [
         "pass_begin",
         "pass_enter",
         "pass_sink",
@@ -384,6 +461,7 @@ impl Pipelines {
         "pass_tied",
         "pass_chain",
         "pass_chained",
+        "pass_tell",
     ];
 
     fn build(gpu: &Gpu) -> Result<Self> {
@@ -514,6 +592,7 @@ impl Fasteners {
                 }
             }
         }
+        bridge(setup.ties, &chained, &mut records);
         for piece in setup.pieces {
             if let PieceKind::Jelly { bond } = piece.kind {
                 bonds = bonds.max(bond + 1);
@@ -638,11 +717,46 @@ impl Shapes {
 }
 
 impl Batch {
-    /// Ждёт видеокарту и отдаёт состояния: по списку тел на каждый шаг.
-    pub fn read(&self, gpu: &Gpu) -> Result<Vec<Vec<State>>> {
-        let bytes = self.told.read(gpu, self.submission, PATIENCE)?;
-        let states: Vec<State> = bytemuck::allocation::pod_collect_to_vec(bytes);
-        Ok(states.chunks(self.bodies).map(<[State]>::to_vec).collect())
+    /// Ждёт видеокарту. После этого лента готова, а здесь — удары каждого шага.
+    pub fn wait(&self, gpu: &Gpu) -> Result<Vec<News>> {
+        let bytes = self.news.read(gpu, self.submission, PATIENCE)?;
+        let records: Vec<[f32; 4]> = bytemuck::allocation::pod_collect_to_vec(bytes);
+        let steps = records.chunks(NEWS).map(|step| News {
+            fastest: step[0][0],
+            spin: step[0][1],
+            hits: step[1..]
+                .iter()
+                .filter(|[speed, ..]| *speed > 0.0)
+                .map(|[speed, x, y, body]| Knock {
+                    body: *body as usize,
+                    speed: *speed,
+                    place: [*x, *y],
+                })
+                .collect(),
+        });
+        Ok(steps.collect())
+    }
+}
+
+/// Отмечает связи, перекинутые через два звена верёвки: они держат её изгиб.
+fn bridge(ties: &[Tie], chained: &[bool], records: &mut [TieRecord]) {
+    let end_of = |tie: &Tie| match tie.other {
+        End::Body { body, .. } => Some(body),
+        End::Anchor(_) => None,
+    };
+    // Куда ведёт звено, которое начинается у этого узелка, и его номер с единицы.
+    let links = ties.iter().zip(chained).enumerate();
+    let links = links.filter(|(_, (_, is_link))| **is_link);
+    let links: HashMap<usize, (usize, u32)> = links
+        .filter_map(|(number, (tie, _))| Some((tie.body, (end_of(tie)?, number as u32 + 1))))
+        .collect();
+    let own = ties.iter().zip(chained).zip(records);
+    for ((tie, _), record) in own.filter(|((_, is_link), _)| !**is_link) {
+        let over = links.get(&tie.body).and_then(|(middle, first)| {
+            let (end, second) = links.get(middle)?;
+            (Some(*end) == end_of(tie)).then_some([*first, *second])
+        });
+        record.over = over.unwrap_or_default();
     }
 }
 

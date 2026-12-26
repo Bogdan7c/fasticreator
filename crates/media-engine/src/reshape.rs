@@ -77,7 +77,7 @@ impl Timeline {
             masks: Effects::default(),
             veil: None,
             pins: None,
-            limp: None,
+            fall: None,
             copies: None,
             matte: None,
             steady: None,

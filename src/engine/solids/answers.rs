@@ -1,0 +1,353 @@
+//! Ответы процессору о названных клипах: рамка выделения, щелчок, путь, ключи из падения.
+//!
+//! Места тел лежат в видеопамяти, поэтому окно не читает их, а спрашивает. Вопрос уходит потоку расчёта, ответ приходит
+//! к одному из следующих кадров, а до тех пор окно видит прошлый. Размер ответа ограничен, сколько бы тел ни было.
+use super::{
+    actor::step_at,
+    rig::Owner,
+    track::{Course, Progress},
+};
+use crate::model::{
+    ids::ClipId,
+    mask::MaskVector,
+    physics::{Ride, Rings},
+    time::Time,
+};
+use media_engine::{Gpu, error::EngineError, render::Glance, timeline::Bearer};
+use physics::{PhysicsError, Pick, Reel, pick};
+use std::{
+    collections::HashMap,
+    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// О чём спрашивают.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Topic {
+    /// Куда уехало тело клипа.
+    Ride,
+    /// То же за всё падение: из него делают ключи.
+    Track,
+    /// Края всех частей клипа.
+    Rings,
+    /// Где то, за что держатся концы линии.
+    Ends,
+    /// Где в каждый из моментов были середины частей.
+    Way,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Question {
+    pub(super) clip: ClipId,
+    pub(super) topic: Topic,
+    pub(super) moments: Vec<Time>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum Answer {
+    /// По одному на момент.
+    Rides(Vec<Option<Ride>>),
+    Rings(Rings),
+    Ends([Option<MaskVector>; 2]),
+    /// По списку мест на часть.
+    Way(Vec<Vec<MaskVector>>),
+    /// Клип в этом мире не участвует.
+    Nothing,
+}
+
+struct Known {
+    question: Question,
+    answer: Answer,
+    /// Расчёт уже дошёл до всех моментов: другого ответа не будет.
+    is_final: bool,
+}
+
+#[derive(Default)]
+struct Desk {
+    known: HashMap<(ClipId, Topic), Known>,
+    asked: Vec<Question>,
+}
+
+/// Вопросы к одному миру и ответы на них.
+#[derive(Default)]
+pub(super) struct Answers {
+    desk: Mutex<Desk>,
+    answered: Condvar,
+}
+
+/// Частей в ответе о пути самое большее: точки сотни букв слились бы в кашу.
+const MOST_PARTS: usize = 24;
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum AnswerError {
+    #[error(transparent)]
+    Physics(#[from] PhysicsError),
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+}
+
+impl Answers {
+    fn desk(&self) -> MutexGuard<'_, Desk> {
+        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Последний ответ и надо ли спросить ещё раз. Тот же вопрос второй раз не задают.
+    pub(super) fn ask(&self, question: Question) -> (Option<Answer>, bool) {
+        let mut desk = self.desk();
+        let key = (question.clip, question.topic);
+        let known = desk.known.get(&key);
+        let is_settled = known.is_some_and(|known| known.is_final && known.question == question);
+        let answer = known.map(|known| known.answer.clone());
+        if is_settled {
+            return (answer, false);
+        }
+        desk.asked
+            .retain(|other| (other.clip, other.topic) != key || *other == question);
+        let is_new = !desk.asked.contains(&question);
+        if is_new {
+            desk.asked.push(question);
+        }
+        (answer, is_new)
+    }
+
+    /// Ждёт ответа именно на этот вопрос. `None` — расчёт молчит слишком долго.
+    pub(super) fn wait(&self, question: &Question) -> Option<Answer> {
+        /// Дольше щелчок по кнопке ждать не заставляют.
+        const PATIENCE: Duration = Duration::from_secs(2);
+        let started = Instant::now();
+        let key = (question.clip, question.topic);
+        let mut desk = self.desk();
+        loop {
+            let known = desk.known.get(&key);
+            if let Some(known) = known.filter(|known| known.question == *question) {
+                return Some(known.answer.clone());
+            }
+            let left = PATIENCE.checked_sub(started.elapsed())?;
+            let woken = self.answered.wait_timeout(desk, left);
+            desk = woken.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    fn take_asked(&self) -> Vec<Question> {
+        std::mem::take(&mut self.desk().asked)
+    }
+
+    fn put(&self, question: Question, answer: Answer, is_final: bool) {
+        let known = Known {
+            question,
+            answer,
+            is_final,
+        };
+        let key = (known.question.clip, known.question.topic);
+        self.desk().known.insert(key, known);
+        self.answered.notify_all();
+    }
+}
+
+/// Отвечает на всё, что о мире успели спросить, и говорит, сказал ли что-нибудь. Зовёт поток расчёта.
+pub(super) fn answer_all(
+    course: &Course,
+    gpu: &Gpu,
+    glance: &mut Option<Glance>,
+) -> Result<bool, AnswerError> {
+    let mut has_told = false;
+    for question in course.answers.take_asked() {
+        let is_final = {
+            let progress = course.progress();
+            // Пока нет ни одного шага, отвечать нечем: спросят ещё раз, когда расчёт двинется.
+            if progress.steps().is_empty() {
+                continue;
+            }
+            question.moments.iter().all(|at| progress.covers(*at))
+        };
+        let answer = answered(course, gpu, glance, &question)?;
+        let answer = answer.unwrap_or(Answer::Nothing);
+        course.answers.put(question, answer, is_final);
+        has_told = true;
+    }
+    Ok(has_told)
+}
+
+/// `None` — клип в этом мире не участвует или ни одного шага ещё нет.
+fn answered(
+    course: &Course,
+    gpu: &Gpu,
+    glance: &mut Option<Glance>,
+    question: &Question,
+) -> Result<Option<Answer>, AnswerError> {
+    let layout = course.progress().layout().cloned();
+    let Some(layout) = layout else {
+        return Ok(None);
+    };
+    let Some(owner) = layout.owners.get(&question.clip) else {
+        return Ok(None);
+    };
+    let units = layout.units;
+    let answer = match question.topic {
+        Topic::Ride | Topic::Track => {
+            let Some(bearer) = owner.parts.first().copied().flatten() else {
+                return Ok(None);
+            };
+            let asked = question.moments.iter().map(|at| (bearer, *at));
+            let poses = poses_of(course, gpu, &asked.collect::<Vec<_>>(), Memory::Rest)?;
+            let [x, y, turn] = bearer.rest;
+            let rides = poses.into_iter().map(|pose| {
+                let [now_x, now_y, now_turn] = pose?;
+                Some(Ride {
+                    start: units.on_frame([x, y]),
+                    place: units.on_frame([now_x, now_y]),
+                    turn: (now_turn - turn).to_degrees(),
+                })
+            });
+            Answer::Rides(rides.collect())
+        }
+        Topic::Way => {
+            let parts: Vec<Bearer> = owner
+                .parts
+                .iter()
+                .flatten()
+                .take(MOST_PARTS)
+                .copied()
+                .collect();
+            let asked = parts
+                .iter()
+                .flat_map(|bearer| question.moments.iter().map(|at| (*bearer, *at)));
+            let poses = poses_of(course, gpu, &asked.collect::<Vec<_>>(), Memory::Rest)?;
+            let places = poses.chunks(question.moments.len().max(1)).map(|own| {
+                let own = own.iter().flatten();
+                own.map(|[x, y, _]| units.on_frame([*x, *y])).collect()
+            });
+            Answer::Way(places.collect())
+        }
+        Topic::Ends => Answer::Ends(ends_of(course, gpu, owner, question)?),
+        Topic::Rings => {
+            let Some(at) = question.moments.first() else {
+                return Ok(None);
+            };
+            let posture = course.progress().posture(owner, *at, 0.0);
+            let Some((posture, _)) = posture else {
+                return Ok(None);
+            };
+            let glance = match glance {
+                Some(ready) => ready,
+                None => glance.insert(Glance::build(gpu)?),
+            };
+            let rings = glance.rings(gpu, &posture)?.into_iter();
+            let rings = rings.map(|ring| {
+                let ring = ring.into_iter();
+                ring.map(|[x, y]| MaskVector::new(x, y)).collect()
+            });
+            Answer::Rings(rings.collect())
+        }
+    };
+    Ok(Some(answer))
+}
+
+fn ends_of(
+    course: &Course,
+    gpu: &Gpu,
+    owner: &Owner,
+    question: &Question,
+) -> Result<[Option<MaskVector>; 2], AnswerError> {
+    let mut ends = [None; 2];
+    let layout = course.progress().layout().cloned();
+    let (Some(layout), Some(at)) = (layout, question.moments.first()) else {
+        return Ok(ends);
+    };
+    let (step, _) = step_at(*at);
+    for (end, held) in ends.iter_mut().zip(&owner.ends) {
+        // До отпускания место знает сам клип.
+        let Some((bearer, arm)) =
+            held.filter(|(bearer, _)| step - layout.first >= i64::from(bearer.released))
+        else {
+            continue;
+        };
+        let poses = poses_of(course, gpu, &[(bearer, *at)], Memory::Nothing)?;
+        let Some([x, y, turn]) = poses.into_iter().next().flatten() else {
+            continue;
+        };
+        let [across, down] = if arm == [0.0; 2] {
+            arm
+        } else {
+            super::fasten::turned(arm, turn)
+        };
+        *end = Some(layout.units.on_frame([x + across, y + down]));
+    }
+    Ok(ends)
+}
+
+/// Что стоит вместо записи до отпускания тела.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Memory {
+    /// Место, с которого его отпустили.
+    Rest,
+    /// Ничего: берут первую запись после отпускания.
+    Nothing,
+}
+
+type Pose = [f32; 3];
+
+/// Где тела стояли в названные моменты. `None` — ни одного шага ещё нет.
+fn poses_of(
+    course: &Course,
+    gpu: &Gpu,
+    asked: &[(Bearer, Time)],
+    memory: Memory,
+) -> Result<Vec<Option<Pose>>, AnswerError> {
+    /// Одна сторона шага: запись на ленте или место до отпускания.
+    enum Side {
+        Told(usize),
+        Rest(Pose),
+    }
+    let mut reels: Vec<(Reel, usize, usize)> = Vec::new();
+    let mut sides = Vec::with_capacity(asked.len());
+    {
+        let progress = course.progress();
+        let mut side = |progress: &Progress, bearer: &Bearer, step: i64| {
+            let first = progress.layout()?.first;
+            if step - first < i64::from(bearer.released) {
+                match memory {
+                    Memory::Rest => return Some(Side::Rest(bearer.rest)),
+                    Memory::Nothing => {
+                        let (reel, place) = progress.place_after(step + 1)?;
+                        reels.push((reel, place, bearer.body));
+                        return Some(Side::Told(reels.len() - 1));
+                    }
+                }
+            }
+            let (reel, place) = progress.place_after(step)?;
+            reels.push((reel, place, bearer.body));
+            Some(Side::Told(reels.len() - 1))
+        };
+        for (bearer, at) in asked {
+            let (step, part) = step_at(*at);
+            let before = side(&progress, bearer, step - 1);
+            let after = side(&progress, bearer, step);
+            sides.push(before.zip(after).map(|sides| (sides, part)));
+        }
+    }
+    let picks: Vec<Pick<'_>> = reels
+        .iter()
+        .map(|(reel, step, body)| Pick {
+            reel,
+            step: *step,
+            body: *body,
+        })
+        .collect();
+    let told = pick(gpu, &picks)?;
+    let place = |side: Side| match side {
+        Side::Rest(pose) => pose,
+        Side::Told(number) => {
+            let [x, y, turn, _] = told[number];
+            [x, y, turn]
+        }
+    };
+    let poses = sides.into_iter().map(|sides| {
+        let ((before, after), part) = sides?;
+        let (before, after) = (place(before), place(after));
+        Some(std::array::from_fn(|axis| {
+            before[axis] + (after[axis] - before[axis]) * part
+        }))
+    });
+    Ok(poses.collect())
+}

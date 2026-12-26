@@ -67,6 +67,11 @@ pub(crate) fn travel(open: MediaRange, at: MediaTime, mut points: impl Course) -
     None
 }
 
+/// Полёт, который ведёт физика: где стоят тела, знает только видеокарта, а сюда приходит верхняя граница пути.
+pub(super) fn flight(open: MediaRange, pixels: f64) -> Option<Travel> {
+    (pixels >= LEAST_TRAVEL && pixels.is_finite()).then_some(Travel { open, pixels })
+}
+
 /// `count` моментов поровну, от начала до конца.
 fn moments(open: MediaRange, count: usize) -> Vec<MediaTime> {
     let last = count.saturating_sub(1).max(1) as i64;

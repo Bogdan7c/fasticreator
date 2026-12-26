@@ -4,7 +4,6 @@ use super::{
     catalog::{self, Subject},
     colour::Picture,
     fusion::Chain,
-    geometry,
     layers::{Blending, Layer},
     passes::{self, TRANSPARENT},
 };
@@ -38,11 +37,8 @@ impl FrameRenderer {
             clip.map_or(side, |clip| self.draw_clip(assembly, side, clip, blending))
         });
         assembly.scene.backdrop = backdrop;
-        let layer = Layer {
-            picture: self.join(assembly, transition, sides, progress)?,
-            mask: None,
-            slots: geometry::full_canvas_slots(),
-        };
+        let picture = self.join(assembly, transition, sides, progress)?;
+        let layer = Layer::whole(picture, assembly.scene.output);
         let blending = match clips.map(|clip| clip.map(|clip| clip.blend)) {
             [Some(outgoing), Some(incoming)] => Blending::Between {
                 outgoing,
