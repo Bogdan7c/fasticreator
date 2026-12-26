@@ -82,6 +82,8 @@ struct Amount {
 pub(super) struct PourView {
     pub(super) grains: Range<usize>,
     pub(super) poured: Arc<[u32]>,
+    /// Шаг, на котором вещество лежит уже готовым. `None` — оно вытекает понемногу.
+    pub(super) stands_from: Option<i64>,
 }
 
 impl Pour {
@@ -97,6 +99,7 @@ impl Pour {
         PourView {
             grains: self.grains.clone(),
             poured: self.poured.clone(),
+            stands_from: (self.from != Spring::Stream).then(|| self.link.steps().start),
         }
     }
 

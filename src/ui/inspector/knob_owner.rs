@@ -413,6 +413,9 @@ impl<'a> KnobOwner<'a> {
             let frame = selection.document().settings().frame_size();
             return simulation.factory(knob, frame);
         }
+        if let Self::Physics { physics, .. } = self {
+            return physics.factory(knob);
+        }
         let origin = match self {
             Self::Shape { shape, .. } => shape.origin(),
             _ => None,

@@ -280,7 +280,11 @@ impl Progress {
         let layout = self.layout()?;
         let basin = layout.basin.as_ref()?;
         let (step, part) = step_at(at);
-        let sides = [step - 1, step];
+        // До первого шага крупинок ещё нет. Готовое вещество видно сразу: в первом кадре клипа оно там, где будет в конце
+        // первого шага.
+        let first = pour.stands_from.filter(|first| step <= *first);
+        let sides = first.map_or([step - 1, step], |first| [first, first]);
+        let step = sides[1];
         let [before, after] = sides.map(|number| {
             let (reel, place) = self.place_after(number)?;
             let grains = reel.grains()?.clone();

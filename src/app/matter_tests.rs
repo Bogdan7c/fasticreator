@@ -89,6 +89,14 @@ fn the_kind_is_changed_in_the_inspector() {
     assert_eq!(clip(&window, own).title(), "Sand");
     assert_ne!(physics(&window, own).tint_at(Time::ZERO), before);
     assert!(has(&window, "Slope") && !has(&window, "Splash"));
+    // Перекрашенный песок сбросом возвращается к песочному, а не к синему.
+    let tint = PhysicsKnob::Tint.knob();
+    let sandy = physics(&window, own).factory(tint);
+    assert_eq!(
+        physics(&window, own).constant(tint.id()),
+        Some(sandy.clone())
+    );
+    assert_ne!(sandy, tint.default());
     window.press(Modifiers::CTRL, egui::Key::Z);
     window.settle();
     assert_eq!(physics(&window, own).matter(), Some(MatterKind::Water));

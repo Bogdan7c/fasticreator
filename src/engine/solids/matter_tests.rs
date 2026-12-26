@@ -342,6 +342,34 @@ fn every_knob_reaches_the_frame() {
     assert!(red.0 != usual.0 && red.1 == usual.1);
 }
 
+/// Готовое вещество видно с первого же кадра клипа, где бы клип ни начинался: на склейке с титром не мигнёт пустота.
+/// А струя в первом кадре только открывается.
+#[test]
+fn ready_matter_is_there_in_the_very_first_frame() {
+    // Второе начало не попадает на шаг расчёта.
+    for start in [0.0, 1.01] {
+        let mut stage = Stage::new();
+        let frame = stage.project.settings().frame_size();
+        let mut put = |x: f32, from: &str| {
+            let spec = ClipSpec::matter(MatterKind::Sand, frame, range(start, 4.0));
+            let own = stage.put(spec, [x, 0.0]);
+            stage.set(own, Knob::ComesFrom, choice(from));
+            stage.set(own, Knob::BoxSides, KnobValue::Vector2([200.0, 200.0]));
+        };
+        put(-400.0, "box");
+        put(400.0, "stream");
+        let first = stage.shoot(start);
+        assert!(seen(&first, [-400.0, 0.0])[0] > 90, "пусто на {start}");
+        assert!(
+            seen(&first, [400.0, 40.0])[0] < 30,
+            "струя готова на {start}"
+        );
+        if start > 0.0 {
+            assert!(seen(&stage.shoot(start - 0.02), [-400.0, 0.0])[0] < 30);
+        }
+    }
+}
+
 /// Черновик виден только на монтаже: он считает меньше крупинок, а экспорт остаётся чистовым.
 #[test]
 fn a_draft_is_only_for_editing() {

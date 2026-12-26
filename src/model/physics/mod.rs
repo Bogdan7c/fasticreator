@@ -368,28 +368,37 @@ impl Physics {
     /// Становится другой силой. Направление, которого человек не трогал, меняется вместе с видом: ветер чаще дует
     /// сбоку, а тяжесть тянет вниз.
     pub(crate) fn become_force(&mut self, force: ForceKind) {
-        let usual = |force| match force {
-            Some(ForceKind::Wind) => KnobValue::Number(0.0),
-            _ => PhysicsKnob::Direction.knob().default(),
-        };
-        let direction = PhysicsKnob::Direction.id();
-        let is_untouched = self.constant(direction) == Some(usual(self.force()));
-        self.set_constant(PhysicsKnob::Acts.id(), &PhysicsRole::Force(force).value());
-        if is_untouched {
-            self.set_constant(direction, &usual(Some(force)));
-        }
+        self.become_role(PhysicsRole::Force(force), PhysicsKnob::Direction);
     }
 
     /// Становится другим веществом. Цвет, которого человек не трогал, меняется вместе с видом: песок редко бывает синим.
     pub(crate) fn become_matter(&mut self, matter: MatterKind) {
-        let tint = PhysicsKnob::Tint.id();
-        let usual = self.matter().map(MatterKind::usual_tint);
-        let is_untouched = usual.is_none() || self.constant(tint) == usual;
-        let role = PhysicsRole::Matter(matter);
+        self.become_role(PhysicsRole::Matter(matter), PhysicsKnob::Tint);
+    }
+
+    /// Меняет роль, а вместе с ней ручку `own`, если она стояла, как у прежней роли с завода.
+    fn become_role(&mut self, role: PhysicsRole, own: PhysicsKnob) {
+        let knob = own.knob();
+        let is_untouched = self.constant(own.id()) == Some(self.factory(knob));
         self.set_constant(PhysicsKnob::Acts.id(), &role.value());
         if is_untouched {
-            self.set_constant(tint, &matter.usual_tint());
+            self.set_constant(own.id(), &self.factory(knob));
         }
+    }
+
+    /// Заводское значение ручки у этой роли: песок жёлтый, а не синий, и ветер дует вбок, а не вниз.
+    pub fn factory(&self, knob: &Knob) -> KnobValue {
+        if let Some(matter) = self
+            .matter()
+            .filter(|_| knob.id() == PhysicsKnob::Tint.id())
+        {
+            return matter.usual_tint();
+        }
+        let is_wind = self.force() == Some(ForceKind::Wind);
+        if is_wind && knob.id() == PhysicsKnob::Direction.id() {
+            return KnobValue::Number(0.0);
+        }
+        knob.default()
     }
 
     /// Физика из файла. Чужие и негодные значения не остаются.
