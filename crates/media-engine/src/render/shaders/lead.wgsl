@@ -28,6 +28,7 @@ const NOBODY = 0xffffffffu;
 const BIRTHS = 0u;
 const ORIGIN = 1u;
 const LAUNCH = 3u;
+const LIFE = 4u;
 const LAID = 8u;
 const SHIFT = 9u;
 const FORCES = 14u;
@@ -79,7 +80,8 @@ fn lead_source(first: u32, own: u32) {
         steps[first + ORIGIN] = vec4f(moved(ride, origin.xy), origin.z + angle, origin.w);
     }
     steps[first + LAUNCH].x += angle;
-    let forces = bitcast<u32>(steps[first + BIRTHS].w);
+    // Силы кадра стоят после собственных: облако увезли, а ветер остался.
+    let forces = min(bitcast<u32>(steps[first + BIRTHS].w), u32(steps[first + LIFE].w));
     for (var number = 0u; number < forces; number++) {
         let line = first + FORCES + number * 2u;
         steps[line] = vec4f(moved(ride, steps[line].xy), steps[line].zw);

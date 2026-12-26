@@ -24,7 +24,7 @@ struct Step {
     sights: vec4u,
     // Поле картинки, с которой летят частицы.
     born_on: vec4u,
-    forces: array<vec4f, 16>,
+    forces: array<vec4f, 32>,
 }
 
 struct Order {
@@ -307,7 +307,7 @@ fn flown(now: Step, before: Grain) -> Grain {
     let air = now.air.xy + swirl(now, grain.place);
     let kept = exp(-now.air.z * STEP);
     var speed = air + (grain.speed.xy - air) * kept;
-    speed += (vec2f(0.0, now.air.w) + pushed(now, grain.place.xy, grain.speed.xy)) * STEP;
+    speed += (vec2f(now.swirl.w, now.air.w) + pushed(now, grain.place.xy, grain.speed.xy)) * STEP;
     grain.speed = vec3f(speed, grain.speed.z * kept);
     grain.place += grain.speed * STEP;
     grain.place = vec3f(kept_over_source(now, grain.place), grain.place.z);

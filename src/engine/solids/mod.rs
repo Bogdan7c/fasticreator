@@ -17,6 +17,7 @@
 //! | `fasten` | За что держатся верёвки, пружины и шарниры |
 //! | `pull` | Каждый шаг гибкого: кого ведут, как упруги связи и где точки, за которые они держатся |
 //! | `script` | Запись каждого шага: кого ведут, кого отпустили, какая погода |
+//! | `weather` | Что силы монтажа делают с воздухом и тяжестью; тем же пользуются и частицы |
 //! | `rig` | Скелеты клипов: из каких тел сложена картинка каждого |
 //! | `track` | Посчитанное: лента в видеопамяти, отпечатки и удары |
 //! | `stage` | Тела глазами клипов: позы для рисования |
@@ -38,11 +39,13 @@ mod script;
 mod stage;
 mod track;
 mod waves;
+mod weather;
 mod works;
 
 pub(super) use films::Look;
 pub(crate) use films::Stock;
 pub(super) use stage::{Posed, carrier_posture_at, line_posture_at, stage_of};
+pub(super) use weather::{Weather, full::GRAVITY};
 pub(crate) use works::SolidsWorks;
 
 use crate::model::{mask::MaskVector, settings::FrameSize};
@@ -52,15 +55,15 @@ use crate::model::{mask::MaskVector, settings::FrameSize};
 /// Единица — сто точек в кадре высотой 1080. Все пороги решателя подобраны под тела размером около единицы, поэтому
 /// в 4K и в вертикальном кадре буквы падают одинаково.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Units {
+pub(super) struct Units {
     /// Точек кадра в одной единице.
-    pixels: f32,
+    pub(super) pixels: f32,
 }
 
 impl Units {
     const FRAME_HEIGHT: f32 = 10.8;
 
-    fn of(frame: FrameSize) -> Self {
+    pub(super) fn of(frame: FrameSize) -> Self {
         Self {
             pixels: frame.height() as f32 / Self::FRAME_HEIGHT,
         }

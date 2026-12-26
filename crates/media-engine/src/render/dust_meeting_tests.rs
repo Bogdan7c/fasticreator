@@ -60,7 +60,7 @@ pub(crate) fn rain(kind: LandingKind) -> Meeting {
         life_random: 0.0,
         depth: 0.0,
         drag: 0.0,
-        gravity: 0.0,
+        gravity: [0.0, 0.0],
         swirl: 0.0,
         ..snow.step
     };

@@ -43,6 +43,8 @@ pub enum ParticleKnob {
     SpeedRandom,
     Gravity,
     Drag,
+    /// Насколько частиц касаются силы монтажа.
+    Feels,
     FlutterSize,
     FlutterPace,
     Life,

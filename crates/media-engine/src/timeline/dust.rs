@@ -31,7 +31,7 @@ const STEP_TICKS: i64 = TICKS_PER_SECOND / STEPS_PER_SECOND;
 pub const MOST_GRAINS: u32 = 1_000_000;
 
 /// Больше сил разом шейдер не спрашивает: каждая частица складывает их все на каждом шаге.
-pub const MOST_FORCES: usize = 8;
+pub const MOST_FORCES: usize = 16;
 
 /// Откуда частицы появляются.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,12 +115,15 @@ pub struct DustStep {
     pub wind: [f64; 2],
     /// Насколько быстро частица подхватывает ветер: доля за секунду, без предела.
     pub drag: f64,
-    pub gravity: f64,
+    pub gravity: [f64; 2],
     /// Завихрения воздуха: скорость, размер и как быстро они меняются.
     pub swirl: f64,
     pub swirl_size: f64,
     pub swirl_pace: f64,
+    /// Собственные силы облака: они ездят вместе с ним.
     pub forces: Vec<DustForce>,
+    /// Силы кадра: облако увезли, а они остались.
+    pub outer: Vec<DustForce>,
     /// Что вокруг облака на этом шаге. `None` — облако ни с кем не встречается.
     pub meeting: Option<DustMeeting>,
     /// Тело, которое везёт облако. Всё остальное в записи — о том, где оно было бы без физики. `None` — его не везут.

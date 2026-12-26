@@ -235,7 +235,7 @@ impl Bodies for Fallen {
             return Vec::new();
         };
         // Тело, которое упало с высоты всего кадра, ударяется так.
-        let full = (2.0 * super::script::full::GRAVITY * Units::FRAME_HEIGHT).sqrt();
+        let full = (2.0 * super::GRAVITY * Units::FRAME_HEIGHT).sqrt();
         let struck = owner.struck.iter().cloned();
         let mut last: Vec<_> = struck.map(|own| (own, i64::MIN)).collect();
         // Недавний удар до начала отрезка тоже заставляет молчать.

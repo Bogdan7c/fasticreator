@@ -4,15 +4,15 @@
 use super::{
     actor::{Actor, Stand, moment_of},
     cast::Cast,
+    weather::Weather,
 };
 use crate::{
-    engine::plan::{World, track::PlaybackClip},
-    model::physics::{ForceKind, HoldingEdges, Physics, PhysicsKnob as Knob, PhysicsRole},
+    engine::plan::World,
+    model::physics::{HoldingEdges, PhysicsKnob as Knob, PhysicsRole},
     model::time::Time,
 };
 use physics::{
-    Bond, Edges, Force, Fragile, Hold, Living, MOST_FORCES, Moment, Motion, Push, Release, Step,
-    Turns,
+    Bond, Edges, Fragile, Hold, Living, MOST_FORCES, Moment, Motion, Release, Step, Turns,
 };
 use std::{
     borrow::Cow,
@@ -20,15 +20,7 @@ use std::{
 };
 
 /// Что значат сто процентов, в единицах расчёта: кадр в них высотой 10,8.
-pub(super) mod full {
-    /// Тяжесть: за полторы секунды буква пролетает весь кадр.
-    pub(in crate::engine::solids) const GRAVITY: f32 = 10.0;
-    /// Скорость ветра.
-    pub(super) const WIND: f32 = 8.0;
-    /// Скорость на вихре.
-    pub(super) const VORTEX: f32 = 6.0;
-    /// Втрое сильнее тяжести: иначе притяжение не удержало бы падающее.
-    pub(super) const PULL: f32 = 30.0;
+mod full {
     /// Такой удар разбивает обычное стекло: так падают с десятой части кадра.
     pub(super) const BREAK: f32 = 5.0;
     /// С такой скоростью осколки разлетаются.
@@ -45,14 +37,6 @@ pub(super) struct Script<'a> {
     /// Первый шаг мира и шаг, на котором он кончается.
     pub(super) first: i64,
     pub(super) last: i64,
-}
-
-/// Погода шага.
-#[derive(Debug, Clone, PartialEq)]
-struct Weather {
-    gravity: [f32; 2],
-    wind: [f32; 2],
-    forces: Vec<Force>,
 }
 
 impl<'a> Script<'a> {
@@ -166,68 +150,12 @@ impl<'a> Script<'a> {
 
     fn weather(&self, number: i64) -> Weather {
         let at = moment_of(self.cast.opens_after(number).unwrap_or(number));
-        let mut weather = Weather {
-            gravity: [0.0; 2],
-            wind: [0.0; 2],
-            forces: Vec::new(),
-        };
-        let mut is_usual = true;
-        for clip in &self.world.forces {
-            let Some((physics, kind)) = clip.physics().and_then(|own| Some((own, own.force()?)))
-            else {
-                continue;
-            };
-            // Тяжесть, которую поставили руками, заменяет обычную и там, где её клип уже кончился.
-            is_usual &= kind != ForceKind::Gravity;
-            if clip.timeline().contains(at) {
-                self.blow(&mut weather, (clip, physics, kind), at);
-            }
-        }
-        if is_usual {
-            weather.gravity = [0.0, full::GRAVITY];
-        }
+        let forces = &self.world.forces;
+        let mut weather = Weather::of(forces, self.cast.units, |clip| {
+            clip.timeline().contains(at).then_some(at)
+        });
         weather.forces.truncate(MOST_FORCES);
         weather
-    }
-
-    fn blow(
-        &self,
-        weather: &mut Weather,
-        (clip, physics, kind): (&PlaybackClip, &Physics, ForceKind),
-        at: Time,
-    ) {
-        let local = clip.local_time(at);
-        let number = |knob| physics.number_at(knob, local);
-        let strength = number(Knob::Strength) / 100.0;
-        let look = clip.posed_look_at(at);
-        let turn = (number(Knob::Direction) + look.style.rotation).to_radians();
-        let toward = |speed: f32| [turn.cos() * speed, turn.sin() * speed];
-        let add = |all: &mut [f32; 2], own: [f32; 2]| {
-            all[0] += own[0];
-            all[1] += own[1];
-        };
-        let push = match kind {
-            ForceKind::Gravity => {
-                add(&mut weather.gravity, toward(full::GRAVITY * strength));
-                return;
-            }
-            ForceKind::Wind => {
-                let gust = 1.0 + number(Knob::Gusts) / 100.0 * gust_at(local);
-                add(&mut weather.wind, toward(full::WIND * strength * gust));
-                return;
-            }
-            ForceKind::Vortex => (Push::Vortex, full::VORTEX * strength),
-            ForceKind::Pull => (Push::Attract, full::PULL * strength),
-            ForceKind::Push => (Push::Attract, -full::PULL * strength),
-        };
-        let (push, strength) = push;
-        weather.forces.push(Force {
-            push,
-            strength,
-            place: self.cast.units.point(look.middle),
-            radius: self.cast.units.length(number(Knob::Reach) * look.scale[1]),
-            turn: 0.0,
-        });
     }
 }
 
@@ -236,15 +164,6 @@ fn swirl_at(at: Time) -> [f32; 3] {
     /// Радианов в секунду. Не кратны друг другу, поэтому узор не повторяется.
     const RATES: [f64; 3] = [8.0, 13.1, 5.3];
     RATES.map(|rate| (at.as_secs_f64() * rate).rem_euclid(std::f64::consts::TAU) as f32)
-}
-
-/// Порывы ветра от минус единицы до единицы. Волны не кратны друг другу, поэтому узор не повторяется на глаз, а
-/// в один и тот же момент ответ всегда один.
-fn gust_at(local: Time) -> f32 {
-    let seconds = local.as_secs_f64();
-    let wave = |rate: f64, start: f64| (seconds * rate + start).sin();
-    let sum = 0.5 * wave(1.3, 0.0) + 0.3 * wave(3.1, 1.7) + 0.2 * wave(7.3, 4.2);
-    sum as f32
 }
 
 pub(super) fn moment(

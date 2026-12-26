@@ -1,5 +1,6 @@
 //! Клипы вокруг частиц: чем нарисована каждая, на кого они садятся, за кого уходят и с кого летят.
 use super::{
+    dust_air::Air,
     picture::MontagePicture,
     simulations::{ClipDust, Presence},
     to_media_range,
@@ -57,6 +58,7 @@ impl MontagePicture<'_> {
             self.presence(own.met(MeetingKind::LandsOn)),
             looks_from_picture.then(|| self.presence(own.source())),
         );
+        let dust = dust.in_air(Air::of(self.montage()));
         DustContent::new(dust, neighbours)
     }
 

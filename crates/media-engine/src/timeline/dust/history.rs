@@ -28,11 +28,11 @@ struct Record {
     sides: [f32; 4],
     /// Направление и разлёт в радианах, скорость, её разброс.
     launch: [f32; 4],
-    /// Жизнь, её разброс; возвращаются ли улетевшие за край источника.
+    /// Жизнь, её разброс; возвращаются ли улетевшие за край источника; сколько первых сил ездят вместе с облаком.
     life: [f32; 4],
-    /// Ветер, сопротивление, тяжесть.
+    /// Ветер, сопротивление, тяжесть вниз.
     air: [f32; 4],
-    /// Скорость завихрений, частота, их время.
+    /// Скорость завихрений, частота, их время; тяжесть вправо.
     swirl: [f32; 4],
     /// Чужая фигура. Здесь — её отпечаток и номер в списке, а при отправке — места её чисел: первый отрезок, их число,
     /// место первой длины и строка перевода за телом.
@@ -157,7 +157,8 @@ impl History {
         let first = self.born();
         self.poured += (step.rate / STEPS_PER_SECOND as f64).max(0.0) + f64::from(step.burst);
         let count = (self.poured.floor() as u32).wrapping_sub(first);
-        let acting = step.forces.len().min(MOST_FORCES);
+        let forces: Vec<&DustForce> = step.forces.iter().chain(&step.outer).collect();
+        let acting = forces.len().min(MOST_FORCES);
         let mut record = Record {
             births: [first, count, number, acting as u32],
             guide: self.guide(&step.origin),
@@ -179,7 +180,7 @@ impl History {
                 record.born_on = [low, high, 0, 0];
             }
         }
-        let forces = told_forces(&step.forces);
+        let forces = told_forces(&forces);
         if self.forces.last().is_none_or(|(_, last)| *last != forces) {
             self.forces.push((number, forces));
         }
@@ -360,14 +361,19 @@ fn without_origin(number: u32, step: &DustStep) -> Record {
             step.life.max(0.0),
             step.life_random,
             f64::from(step.wraps),
-            0.0,
+            step.forces.len() as f64,
         ]),
-        air: short([step.wind[0], step.wind[1], step.drag.max(0.0), step.gravity]),
+        air: short([
+            step.wind[0],
+            step.wind[1],
+            step.drag.max(0.0),
+            step.gravity[1],
+        ]),
         swirl: short([
             step.swirl,
             1.0 / step.swirl_size.max(LEAST_SIZE),
             passed * step.swirl_pace,
-            0.0,
+            step.gravity[0],
         ]),
         guide: [0; 4],
         sights: [0; 4],
@@ -398,7 +404,7 @@ fn met(meeting: &DustMeeting, camera: f64) -> Record {
     }
 }
 
-fn told_forces(forces: &[DustForce]) -> Forces {
+fn told_forces(forces: &[&DustForce]) -> Forces {
     let mut told = Forces::default();
     for (lines, force) in told.chunks_mut(2).zip(forces) {
         lines.copy_from_slice(&told_force(force));

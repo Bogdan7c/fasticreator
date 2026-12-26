@@ -22,6 +22,8 @@ mod follow;
 mod mix;
 #[path = "motion_tests.rs"]
 mod motion;
+#[path = "particle_weather_tests.rs"]
+mod particle_weather_tests;
 #[path = "particles_tests.rs"]
 mod particles;
 #[path = "seam_tests.rs"]

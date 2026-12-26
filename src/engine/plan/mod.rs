@@ -54,6 +54,7 @@ pub struct MontagePlan {
     visual: PlaybackBranch,
     audio: PlaybackBranch,
     transitions: Vec<Transition>,
+    view: Option<FrameSize>,
     forces: Vec<PlaybackClip>,
 }
 
@@ -182,7 +183,10 @@ impl MontagePlan {
     fn snapshot(project: &Project, montage: &MontageView, around: &Surroundings) -> Self {
         let maker = around.worlds.as_ref();
         let world = maker.and_then(|_| World::of(project, montage));
-        let forces = world.as_ref().map(World::unseen);
+        let forces = match &world {
+            Some(world) => world.unseen(),
+            None => World::forces_on_particles(project, montage),
+        };
         let bodies = maker
             .zip(world)
             .map(|(maker, world)| maker.bodies_of(world));
@@ -218,7 +222,8 @@ impl MontagePlan {
             // Общий ordered список сохраняет также переходы audio-дорожек,
             // разрешённые моделью. Исполнитель маршрутизирует их по clip IDs.
             transitions: montage.transitions().to_vec(),
-            forces: forces.unwrap_or_default(),
+            view: Some(project.frame_of(montage.tracks())),
+            forces,
         }
     }
 
@@ -237,7 +242,11 @@ impl MontagePlan {
     pub const fn after_end(&self) -> AfterEnd {
         self.after_end
     }
-    /// Силы, которые толкают тела монтажа. На дорожках снимка их нет: рисовать там нечего.
+    /// Кадр, в котором монтаж показан: точки мест у клипов — его.
+    pub(in crate::engine) const fn view(&self) -> Option<FrameSize> {
+        self.view
+    }
+    /// Силы, которые толкают тела и частицы монтажа. На дорожках снимка их нет: рисовать там нечего.
     pub(in crate::engine) fn forces(&self) -> &[PlaybackClip] {
         &self.forces
     }
@@ -279,6 +288,7 @@ impl Default for MontagePlan {
             visual: PlaybackBranch::default(),
             audio: PlaybackBranch::default(),
             transitions: Vec::new(),
+            view: None,
             forces: Vec::new(),
         }
     }

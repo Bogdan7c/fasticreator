@@ -19,7 +19,7 @@ const FRAME: PixelSize = PixelSize {
     height: 360,
 };
 
-fn shoot(montage: &Montage, at: f64) -> Pixels {
+pub(super) fn shoot(montage: &Montage, at: f64) -> Pixels {
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let at = to_media_time(seconds(at));
     let frame = renderer.render(&montage.build(), at, FRAME).unwrap();
@@ -29,7 +29,7 @@ fn shoot(montage: &Montage, at: f64) -> Pixels {
 
 /// Разница кадров в среднем на точку, в долях одной ступени яркости. Разрез делит плавный ход ключей надвое, и
 /// ветер после него отличается в последнем знаке.
-fn difference(one: &Pixels, other: &Pixels) -> f64 {
+pub(super) fn difference(one: &Pixels, other: &Pixels) -> f64 {
     let (one, other) = (one.tight(), other.tight());
     let pairs = one.iter().zip(&other);
     let whole: u64 = pairs.map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
@@ -37,13 +37,13 @@ fn difference(one: &Pixels, other: &Pixels) -> f64 {
 }
 
 #[track_caller]
-fn assert_same(one: &Pixels, other: &Pixels, what: &str) {
+pub(super) fn assert_same(one: &Pixels, other: &Pixels, what: &str) {
     let difference = difference(one, other);
     assert!(difference < 0.02, "{what}: {difference}");
 }
 
 /// Без смаза: замедленный снег снимают тем же затвором, и он смазан слабее.
-fn sharp() -> Montage {
+pub(super) fn sharp() -> Montage {
     let mut montage = montage();
     let blur = montage.project.settings().motion_blur();
     let blur = crate::model::motion_blur::MotionBlur {
@@ -56,7 +56,7 @@ fn sharp() -> Montage {
 }
 
 /// Ставит частицы набора на свою дорожку.
-fn pour(montage: &mut Montage, name: &str, at: TimeRange) -> ClipId {
+pub(super) fn pour(montage: &mut Montage, name: &str, at: TimeRange) -> ClipId {
     let frame = montage.project.settings().frame_size();
     let preset = ParticlePreset::find(Id::new(name).unwrap()).unwrap();
     let track = montage.project.add_track(TrackKind::Text, name);
@@ -76,7 +76,7 @@ fn lit(pixels: &Pixels) -> usize {
     pixels.tight().chunks(4).filter(|dot| dot[0] > 60).count()
 }
 
-fn knob(montage: &mut Montage, clip: ClipId, knob: ParticleKnob, value: KnobValue) {
+pub(super) fn knob(montage: &mut Montage, clip: ClipId, knob: ParticleKnob, value: KnobValue) {
     let values = [(knob.id(), value)];
     let project = &mut montage.project;
     project.set_simulation_values(clip, &values.into()).unwrap();

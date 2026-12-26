@@ -70,6 +70,7 @@ impl MontagePlan {
     pub(in crate::engine) fn has_same_playback_as(&self, other: &Self) -> bool {
         self.duration() == other.duration()
             && self.frame() == other.frame()
+            && self.view() == other.view()
             && self.after_end() == other.after_end()
             && self.transitions() == other.transitions()
             && self.forces().len() == other.forces().len()

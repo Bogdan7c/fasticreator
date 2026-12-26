@@ -116,6 +116,26 @@ impl World {
         self.forces.iter().chain(&self.joints).cloned().collect()
     }
 
+    /// Силы монтажа, в котором считать нечего, но летят частицы: ветер дует и на них.
+    pub(super) fn forces_on_particles(
+        project: &Project,
+        montage: &MontageView,
+    ) -> Vec<PlaybackClip> {
+        let is_cloud = |clip: &Clip| matches!(clip.content(), ClipContent::Simulation(_));
+        if !montage.clips().any(is_cloud) {
+            return Vec::new();
+        }
+        let tracks = montage.tracks();
+        let shown = tracks.iter().filter(|track| track.visible());
+        let clips = shown.flat_map(|track| track.clips().iter().map(move |clip| (track, clip)));
+        clips
+            .filter(|(_, clip)| {
+                clip.enabled() && clip.physics().is_some_and(|own| own.force().is_some())
+            })
+            .map(|(track, clip)| PlaybackClip::alone(project, track, tracks, clip))
+            .collect()
+    }
+
     /// `None` — в этом монтаже никто не падает, ничего не льётся и не рябит: считать нечего.
     pub(super) fn of(project: &Project, montage: &MontageView) -> Option<Self> {
         let mut clips = montage.clips();

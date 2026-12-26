@@ -2,7 +2,7 @@
 //!
 //! Движок спрашивает запись на каждый шаг расчёта, в том числе до начала клипа: снежинка на первом кадре вылетела
 //! раньше него. Пока ни одна ручка не движется, все записи одинаковы, и ручки читаются один раз.
-use super::to_media_time;
+use super::{dust_air::Air, to_media_time};
 use crate::{
     engine::{copies_guide::whole, motion, plan::track::PlaybackClip, to_project_time},
     model::{
@@ -20,7 +20,8 @@ use media_engine::timeline::{
 };
 use std::sync::Arc;
 
-const _: () = assert!(MOST_FORCES == media_engine::timeline::MOST_FORCES);
+/// Своим силам места хватает всегда, а половина остаётся силам кадра.
+const _: () = assert!(MOST_FORCES * 2 == media_engine::timeline::MOST_FORCES);
 
 /// Что значат сто процентов. Все скорости отсчитаны от размера самой силы или завихрения: у большой и у
 /// маленькой частицы ведут себя одинаково, и в 4K всё выглядит так же, как в 1080p.
@@ -49,6 +50,8 @@ pub(super) struct ClipDust {
     /// Когда рядом и они, и клип, с картинки которого частицы летят.
     nearby: Presence,
     is_born_on_picture: bool,
+    /// Ветер и другие силы монтажа.
+    air: Air,
 }
 
 /// Когда чужие клипы стоят на таймлайне.
@@ -82,6 +85,7 @@ impl ClipDust {
             met: Presence::default(),
             nearby: Presence::default(),
             is_born_on_picture: false,
+            air: Air::default(),
         };
         let is_steady = |simulation: &Simulation| {
             // Чужая фигура может ехать сама по себе.
@@ -106,6 +110,10 @@ impl ClipDust {
             is_born_on_picture,
             ..self
         }
+    }
+
+    pub(super) fn in_air(self, air: Air) -> Self {
+        Self { air, ..self }
     }
 
     /// Время от начала клипа в начале шага `number`.
@@ -166,11 +174,12 @@ impl ClipDust {
             life_random: share(Knob::LifeRandom),
             wind: [wind * wind_turn.cos(), wind * wind_turn.sin()],
             drag: share(Knob::Drag),
-            gravity: number(Knob::Gravity),
+            gravity: [0.0, number(Knob::Gravity)],
             swirl: share(Knob::Flutter) * swirl_size * full::FLUTTER,
             swirl_size,
             swirl_pace: share(Knob::FlutterPace),
             forces: own.forces_at(at).iter().map(engine_force).collect(),
+            outer: Vec::new(),
             meeting: None,
             ride: None,
         })
@@ -367,12 +376,20 @@ impl DustSource for ClipDust {
         let ride = |scope| carrier.clone().map(|carrier| DustRide { carrier, scope });
         if own.leaves_trail() {
             let meeting = is_met.then(|| self.meeting_of(&clip, number, still::PLACE));
+            let step = self
+                .air
+                .blown(carried(step, laid()), &clip, at, still::PLACE);
             return DustStep {
                 meeting,
                 ride: ride(RideScope::Source),
-                ..carried(step, laid())
+                ..step
             };
         }
+        let step = if self.air.is_still() {
+            step
+        } else {
+            self.air.blown(step, &clip, at, laid())
+        };
         DustStep {
             meeting: is_met.then(|| self.meeting_of(&clip, number, laid())),
             // Картинку облака увезёт рисование, а расчёту тело нужно, только чтобы встретиться с соседями.
@@ -410,7 +427,7 @@ impl DustSource for ClipDust {
     }
 
     fn listens_outside(&self) -> bool {
-        self.clip.changes_from_outside()
+        self.clip.changes_from_outside() || self.air.changes_from_outside()
     }
 }
 
@@ -435,11 +452,12 @@ fn nothing_happens() -> DustStep {
         life_random: 0.0,
         wind: [0.0; 2],
         drag: 0.0,
-        gravity: 0.0,
+        gravity: [0.0; 2],
         swirl: 0.0,
         swirl_size: 1.0,
         swirl_pace: 0.0,
         forces: Vec::new(),
+        outer: Vec::new(),
         meeting: None,
         ride: None,
     }
@@ -570,7 +588,7 @@ fn carried(step: DustStep, laid: [f64; 6]) -> DustStep {
         turn_degrees: step.turn_degrees + turned,
         direction_degrees: step.direction_degrees + turned,
         speed: step.speed * growth,
-        gravity: step.gravity * growth,
+        gravity: step.gravity.map(|pull| pull * growth),
         forces: forces.collect(),
         ..step
     }
@@ -604,7 +622,7 @@ fn held_in_frame(
 }
 
 /// Момент монтажа, который отстоит от начала клипа на `local`; у частиц до начала клипа он тоже бывает.
-fn montage_time(clip: &PlaybackClip, local: Time) -> Time {
+pub(super) fn montage_time(clip: &PlaybackClip, local: Time) -> Time {
     let start = clip.timeline().start().ticks();
     Time::from_ticks(start.saturating_add(local.ticks()))
 }

@@ -370,6 +370,18 @@ limits = [0, 10000]
 step = 1
 
 [[knob]]
+id = "feels"
+name = "Feels forces"
+about = "How much Wind, Gravity and the other forces of this timeline move the particles. 0 leaves them alone"
+group = "Motion"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 1000]
+step = 1
+
+[[knob]]
 id = "flutter_size"
 name = "Swirl size"
 about = "How large the swirls of the air are"

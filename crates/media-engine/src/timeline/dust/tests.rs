@@ -30,11 +30,12 @@ fn calm() -> DustStep {
         life_random: 0.0,
         wind: [0.0; 2],
         drag: 0.0,
-        gravity: 0.0,
+        gravity: [0.0, 0.0],
         swirl: 0.0,
         swirl_size: 100.0,
         swirl_pace: 0.0,
         forces: Vec::new(),
+        outer: Vec::new(),
         meeting: None,
         ride: None,
     }
