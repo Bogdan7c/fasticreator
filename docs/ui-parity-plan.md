@@ -1,5 +1,7 @@
 # План достижения визуального паритета Fasticut с CapCut Desktop 1:1
 
+> Снимки CapCut удалены из репозитория 26.12.2026 по решению владельца: чужой интерфейс и лица людей. Текст ниже исторический.
+
 Дата: 2026-10-01. Статус: этапы A (частично) и B выполнены, этап C реализован в коде; golden-снимки новой геометрии ждут ручного принятия. Этапы D–I не начаты. Замеры: [ui-parity-measurements.md](ui-parity-measurements.md).
 
 ## 1. Цель и эталон
@@ -41,8 +43,8 @@ Web/Mobile, иллюстрации и сгенерированные изобр�
 Источники текущего состояния:
 
 - [Реальный CapCut, установка и таблица состояний](references/capcut-local/README.md).
-- [Manifest референсов](references/capcut-local/manifest.json).
-- [Матрица расхождений и существующие наложения 1:1](references/capcut-local/comparison/README.md).
+- Manifest референсов.
+- Матрица расхождений и существующие наложения 1:1.
 - [Историческая визуальная приёмка 9.2 и Fasticut regressions](visual-parity/README.md).
 - [Сквозная приёмка UI](ui-final-acceptance.md).
 - [Контракт интеграции медиасервисов](fastiplayer-ui-integration.md).

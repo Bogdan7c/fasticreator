@@ -1,5 +1,7 @@
 # Визуальная приёмка: подтверждённая область Desktop 9.2.0
 
+> Снимки CapCut удалены из репозитория 26.12.2026 по решению владельца: чужой интерфейс и лица людей. Текст ниже исторический.
+
 2026-09-30. **Полный визуальный паритет не подтверждён.** Закрыты исправления
 подтверждённой empty-editor иерархии и воспроизводимые регрессии собственного UI.
 Медиадвижка нет; decode/GPU/zero-copy/encoder/full functional parity не заявляются.
@@ -11,8 +13,8 @@ playback и MP4 export проверены в свежем prefix. [Рефере�
 
 ## Источники и границы сравнения
 
-[Реестр CapCut](../references/capcut-9.2.0/README.md) и
-[машинный provenance](../references/capcut-9.2.0/additional-references.json) фиксируют URL,
+Реестр CapCut и
+машинный provenance фиксируют URL,
 версию, OS/language, размеры, SHA256 и неизвестные UI zoom/DPI. Получено шесть настоящих
 source-anonymized screenshots, включая исходные blank/About; кадров видео не получено.
 YouTube 9.2.0 2023 года — mobile, не принят. Новые референсы не генерировались.
@@ -21,7 +23,7 @@ YouTube 9.2.0 2023 года — mobile, не принят. Новые рефер
 Это атрибуция автора, не независимая проверка установленного build.
 
 Crop 893×423 нельзя растянуть до 1360×780 и объявить одинаковым viewport.
-[Исходное сопоставление](reference-native-size-juxtaposition.png) сохраняет оба растра 1:1,
+Исходное сопоставление сохраняет оба растра 1:1,
 без ресайза; это качественное наблюдение, **не pixel benchmark**.
 Diff и overlay ниже сравнивают только одинаковые Fasticut before/after.
 Матрица до правок: [discrepancies.md](discrepancies.md).
@@ -34,16 +36,16 @@ Diff и overlay ниже сравнивают только одинаковые 
 
 | Состояние | Статус | Реальный референс | Fasticut | Оставшиеся отличия / доказательства |
 | --- | --- | --- | --- | --- |
-| Пустой проект | partial | [blank](../references/capcut-9.2.0/blank-editor.webp), [About](../references/capcut-9.2.0/about.webp) | [native after](after/empty-1360x780-100.png), [before](before/empty-1360x780-100.png), [overlay](comparisons/empty-1360x780-100-overlay.png), [diff](comparisons/empty-1360x780-100.png) | Исправлены порядок/подписи вкладок, neutral surfaces, главное Import действие, empty timeline hint. Размеры панелей и typography точь-в-точь не доказаны; Details, AI tools, header и transport отличаются |
+| Пустой проект | partial | blank, About | [native after](after/empty-1360x780-100.png), [before](before/empty-1360x780-100.png), [overlay](comparisons/empty-1360x780-100-overlay.png), [diff](comparisons/empty-1360x780-100.png) | Исправлены порядок/подписи вкладок, neutral surfaces, главное Import действие, empty timeline hint. Размеры панелей и typography точь-в-точь не доказаны; Details, AI tools, header и transport отличаются |
 | Imported materials / filled timeline | blocked | Версия+полный растр не получены | [native demo](after/demo-1360x780-100.png), [golden](goldens/demo-1360x780-100.png) | Library cards/rows/ruler/chips проверены Fasticut-regressions; CapCut geometry неизвестна. Import → источник → нарисованная thumbnail проверен |
 | Выбранный video + inspector | blocked | Достаточный референс не получен | [selected-video](goldens/selected-video.png) | Read-only inspector/canvas сохранены; own raster принят. Нельзя сравнить секции, отступы и controls CapCut |
 | Keyframes | blocked | Достаточный референс не получен | [keyframes](goldens/keyframes.png) | Controller SetClipKeyframe Scale=100%, настоящий evaluator и expanded lane; фиксирован собственный raster. Inspector diamond/Undo проверяет прежний interaction test; lanes занимают большую часть тесного timeline, rows прокручиваются |
 | Text | blocked | Captions crop не является выбранным text clip | [text](goldens/text.png) | Настоящий Manual title click создаёт selected document text; content/inspector/chip нарисованы. Нет CapCut text/inspector пары |
 | Effects | blocked | Достаточный референс не получен | [effects](goldens/effects.png) | Test tint click создаёт saved effect instance; synthetic/renderer-unavailable остаются явными. Нет реального effect compositor |
 | Transitions | blocked | Достаточный референс не получен | [transitions](goldens/transitions.png) | Split длинного demo → выделение соседней пары → настоящий Test crossfade click → сохранённый transition 0.50s. Набор ShortClips по 0.4s не подходит для default 0.5s transition и не использован как пример успеха |
-| Captions catalog | partial | [auto captions](../references/capcut-9.2.0/auto-captions.webp), [import captions](../references/capcut-9.2.0/import-captions.webp) | [captions-selected](goldens/captions-selected.png) | Совпадают подпись/место вкладки. Содержимое намеренно task contract с mock; языки/Pro/ASS/LRC/ML не изображены рабочими |
+| Captions catalog | partial | auto captions, import captions | [captions-selected](goldens/captions-selected.png) | Совпадают подпись/место вкладки. Содержимое намеренно task contract с mock; языки/Pro/ASS/LRC/ML не изображены рабочими |
 | Preview controls | partial | Нижняя часть Player в blank crop | [native demo](after/demo-1920x1080-100.png), [narrow 150%](after/demo-1200x640-150.png) | Fasticut сохраняет requested/shown time, audio monitoring и steps; narrow wheel→Play→presented frame test проходит. Не получен равномасштабный transport reference |
-| Export settings | blocked | [Empty warning](../references/capcut-9.2.0/export-empty-timeline.webp) — другое состояние, не settings | [export-simulation](goldens/export-simulation.png) | Modal открывается настоящим Export control; production disabled, simulation не создаёт файл. Настройки CapCut не сопоставлены |
+| Export settings | blocked | Empty warning — другое состояние, не settings | [export-simulation](goldens/export-simulation.png) | Modal открывается настоящим Export control; production disabled, simulation не создаёт файл. Настройки CapCut не сопоставлены |
 | Hover / pressed / selected / disabled | blocked для CapCut | Статичные crop не подтверждают эти состояния | [hover](goldens/import-hover.png), [pressed](goldens/import-pressed.png), [disabled](goldens/import-disabled.png), [selected](goldens/captions-selected.png) | Fasticut raster/interaction verified; unavailable Import не меняет document/history/savepoint, failure сохраняет настоящий Retry |
 
 Намеренные отличия учитываются отдельно: Fasticut, Linux window controls, simulation/unavailable,
