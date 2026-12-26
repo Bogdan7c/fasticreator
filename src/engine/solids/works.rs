@@ -527,7 +527,7 @@ impl Running {
         span: (i64, i64),
     ) -> Result<Option<Ready>, WorkError> {
         let script = Script::of(&self.course.world, &cast, span);
-        if cast.count() == 0 && cast.basin.is_none() {
+        if cast.count() == 0 && cast.basin.is_none() && cast.air.is_none() {
             return Ok(None);
         }
         let (first, last) = (script.first, script.last);
@@ -557,6 +557,7 @@ impl Running {
                 pieces: &cast.pieces(),
                 brittle: &cast.brittle,
                 basin: cast.basin.clone(),
+                air: cast.air.clone(),
             },
         )?;
         solver.rewind(start);
@@ -570,12 +571,16 @@ impl Running {
     }
 }
 
-/// Чистый кусок ленты под все тела мира и его вещество.
+/// Чистый кусок ленты под все тела мира его вещество и дым.
 fn reel_for(gpu: &Gpu, cast: &Cast, steps: usize) -> Result<Reel, PhysicsError> {
     let reel = Reel::new(gpu, cast.count(), steps, cast.shards())?;
-    match cast.grains() {
-        0 => Ok(reel),
-        grains => reel.with_grains(gpu, grains),
+    let reel = match cast.grains() {
+        0 => reel,
+        grains => reel.with_grains(gpu, grains)?,
+    };
+    match &cast.air {
+        None => Ok(reel),
+        Some(air) => reel.with_gas(gpu, air.words()),
     }
 }
 

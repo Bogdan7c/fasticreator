@@ -9,6 +9,7 @@ mod dust;
 mod effects;
 mod exposure;
 mod fusion;
+mod gas;
 mod geometry;
 mod glance;
 mod layers;

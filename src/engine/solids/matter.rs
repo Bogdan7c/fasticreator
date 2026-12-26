@@ -34,7 +34,7 @@ const GRAINS_TOGETHER: usize = 16_384;
 /// Мелких шагов в шаге не больше: с густым веществом на мелкой сетке их понадобились бы сотни.
 const MOST_SHARES: u32 = 128;
 /// Во сколько раз крупнее клетка черновика: крупинок становится вчетверо меньше, а мелких шагов — вдвое.
-const DRAFT: f32 = 0.5;
+pub(super) const DRAFT: f32 = 0.5;
 /// С такой скоростью, единиц в секунду, по веществу идёт толчок. Быстрее — оно меньше сжимается, но считать его дольше.
 const SOUND: f32 = 40.0;
 const STEPS_PER_SECOND: f64 = physics::STEPS_PER_SECOND as f64;
@@ -93,6 +93,11 @@ impl Pour {
 
     pub(super) fn physics(&self) -> Option<&Physics> {
         self.link.physics()
+    }
+
+    /// Шаги, на которых вещество есть.
+    pub(super) fn steps(&self) -> Range<i64> {
+        self.link.steps()
     }
 
     pub(super) fn view(&self) -> PourView {
@@ -185,21 +190,35 @@ impl Pour {
         }
     }
 
-    /// Где источник в начале шага и во сколько раз он больше.
     fn stand(&self, clip: &PlaybackClip, cast: &Cast, step: i64) -> (Hold, f32) {
-        if let Some(body) = self.object.and_then(|body| cast.bodies.get(body)) {
-            return stand_of_body(body, cast, step);
-        }
-        let at = moment_of(step);
-        let (hold, size) = Stand::of_clip(clip, at).hold([0.0; 2], cast.units);
-        if self.from != Spring::Stream {
-            return (hold, size);
-        }
-        let physics = clip.physics();
-        let aim = physics.map_or(0.0, |own| own.number_at(Knob::Aim, clip.local_time(at)));
-        let turn = hold.turn + aim.to_radians();
-        (Hold { turn, ..hold }, size)
+        let is_stream = self.from == Spring::Stream;
+        stand_of_source((clip, self.object, is_stream), cast, step)
     }
+}
+
+/// Где источник вещества или дыма в начале шага и во сколько раз он больше. Струя смотрит туда, куда её направили.
+pub(super) fn stand_of_source(
+    (clip, object, is_stream): (&PlaybackClip, Option<usize>, bool),
+    cast: &Cast,
+    step: i64,
+) -> (Hold, f32) {
+    if let Some(body) = object.and_then(|body| cast.bodies.get(body)) {
+        return stand_of_body(body, cast, step);
+    }
+    let at = moment_of(step);
+    let (hold, size) = Stand::of_clip(clip, at).hold([0.0; 2], cast.units);
+    if !is_stream {
+        return (hold, size);
+    }
+    let physics = clip.physics();
+    let aim = physics.map_or(0.0, |own| own.number_at(Knob::Aim, clip.local_time(at)));
+    let turn = hold.turn + aim.to_radians();
+    (Hold { turn, ..hold }, size)
+}
+
+/// Считают ли этот клип вчерне.
+pub(super) fn is_draft(physics: &Physics, purpose: Purpose) -> bool {
+    purpose == Purpose::Editing && physics.is_draft_while_editing()
 }
 
 fn stand_of_body(body: &CastBody, cast: &Cast, step: i64) -> (Hold, f32) {
@@ -247,7 +266,8 @@ impl Mix {
             sticky: 0.8,
         };
         match kind {
-            MatterKind::Water => water,
+            // Дым сюда не попадает: его считают клетками, а не крупинками (`super::gas`).
+            MatterKind::Water | MatterKind::Smoke | MatterKind::Fire => water,
             MatterKind::Honey => Self {
                 thickness: Self::THICK * share(Knob::Thickness),
                 lively: 0.05,
@@ -322,8 +342,7 @@ impl Cast {
             .collect();
         let details = flows.iter().filter_map(|(link, ..)| link.physics());
         let details = details.map(|own| {
-            let is_draft = purpose == Purpose::Editing && own.is_draft_while_editing();
-            let share = if is_draft { DRAFT } else { 1.0 };
+            let share = if is_draft(own, purpose) { DRAFT } else { 1.0 };
             own.number_at(Knob::Detail, Time::ZERO) * share
         });
         let Some(detail) = details.reduce(f32::max) else {
@@ -364,7 +383,7 @@ impl Cast {
     }
 
     /// Тело предмета, который назвали источником или сосудом.
-    fn body_for(&self, link: &Link) -> Option<usize> {
+    pub(super) fn body_for(&self, link: &Link) -> Option<usize> {
         let physics = link.physics()?;
         let grip = physics.grips()[0].as_ref();
         let grip = grip.filter(|_| physics.comes_from().needs_object())?;

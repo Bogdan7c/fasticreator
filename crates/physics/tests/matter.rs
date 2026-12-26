@@ -280,6 +280,8 @@ impl Scene {
             bonds: Vec::new(),
             anchors: Vec::new(),
             stuffs: stuffs.collect(),
+            gases: Vec::new(),
+            age: 0.0,
         }
     }
 

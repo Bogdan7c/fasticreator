@@ -12,11 +12,14 @@
 //! | `solver` | Буферы, конвейеры и отправка шагов |
 //! | `shatter` | Разрушение: предмет, который бьётся, его осколки и проходы резки |
 //! | `matter` | Вещество: вода, желе, снег, песок — крупинки, которые толкаются с телами |
+//! | `gas` | Дым и огонь: воздух на сетке, который обтекает тела |
+//! | `near` | Какие тела рядом с каждым местом сетки: общее у вещества и газа |
 //! | `reel` | Посчитанное в видеопамяти: лента мест и снимки состояния |
 //!
 //! Состояние тел процессор не видит: расчёт продолжает с того, что лежит на карте, а наружу выходят удары и записи
 //! немногих названных тел.
 mod form;
+mod gas;
 mod matter;
 mod near;
 mod reel;
@@ -26,6 +29,7 @@ mod tie;
 mod world;
 
 pub use form::{Form, Outline};
+pub use gas::{Air, Gas, GasSource};
 pub use matter::{Basin, Build, GRAINS_IN_CELL, Laid, Source, Stuff};
 pub use reel::{Pick, Reel, Snapshot, pick};
 pub use shatter::{Brittle, CELL_RECORDS, Grain, MOST_SHARDS};

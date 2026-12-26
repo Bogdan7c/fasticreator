@@ -132,3 +132,21 @@ fn a_brittle_object_shows_first_what_makes_it_brittle() {
     let all = shown(&Physics::new(PhysicsRole::Solid));
     assert!(!all.contains(&"shards") && !all.contains(&"stays"));
 }
+
+/// Каждый вид вещества начинает со своих значений, а тронутую ручку смена вида не сбивает.
+#[test]
+fn each_kind_starts_with_its_own_values() {
+    let number = |physics: &Physics, knob: PhysicsKnob| physics.number_at(knob, Time::ZERO);
+    let fire = Physics::new(PhysicsRole::Matter(MatterKind::Fire));
+    assert_eq!(number(&fire, PhysicsKnob::JetWidth), 320.0);
+    assert_eq!(number(&fire, PhysicsKnob::Aim), -90.0);
+    assert_eq!(number(&fire, PhysicsKnob::Detail), 180.0);
+    let mut own = Physics::new(PhysicsRole::Matter(MatterKind::Water));
+    own.set_constant(PhysicsKnob::JetWidth.id(), &KnobValue::Number(33.0));
+    own.become_matter(MatterKind::Smoke, 1.0);
+    assert_eq!(number(&own, PhysicsKnob::JetWidth), 33.0);
+    assert_eq!(number(&own, PhysicsKnob::Aim), -90.0);
+    own.become_matter(MatterKind::Water, 1.0);
+    assert_eq!(number(&own, PhysicsKnob::Aim), 90.0);
+    assert_eq!(number(&own, PhysicsKnob::Detail), 96.0);
+}

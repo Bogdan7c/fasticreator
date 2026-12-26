@@ -28,6 +28,7 @@ mod answers;
 mod cast;
 mod fasten;
 mod films;
+mod gas;
 mod lattice;
 mod limp;
 mod matter;
@@ -79,6 +80,8 @@ impl Units {
 
 #[cfg(test)]
 mod form_tests;
+#[cfg(test)]
+mod gas_tests;
 #[cfg(test)]
 mod hit_tests;
 #[cfg(test)]

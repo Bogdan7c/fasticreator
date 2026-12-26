@@ -104,7 +104,11 @@ fn source_rows(
         return;
     };
     let from = physics.constant(knob.id());
-    let options = choice.options();
+    // Дым внутри предмета не удержать: налить его некуда.
+    let is_gas = physics.matter().is_some_and(MatterKind::is_gas);
+    let suits = |id: &str| !is_gas || ComesFrom::named(id) != ComesFrom::Fills;
+    let options = choice.options().iter();
+    let options: Vec<_> = options.filter(|own| suits(own.id.as_str())).collect();
     let shown = options
         .iter()
         .find(|option| from == Some(KnobValue::Choice(option.id)));

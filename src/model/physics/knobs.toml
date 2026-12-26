@@ -29,6 +29,8 @@ options = [
     { id = "clay", name = "Clay" },
     { id = "sand", name = "Sand" },
     { id = "snow", name = "Wet snow" },
+    { id = "smoke", name = "Smoke" },
+    { id = "fire", name = "Fire" },
 ]
 
 [[knob]]
@@ -92,19 +94,19 @@ options = [
     { id = "object", name = "An object's shape" },
     { id = "fills", name = "Fills an object" },
 ]
-show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "flow"
 name = "Flow"
-about = "How wide the stream opens. 0 closes it; put keys on it to pour and to stop"
+about = "How much comes out. 0 closes the source; put keys on it to start and to stop"
 type = "float"
 unit = "percent"
 default = 100
 slider = [0, 300]
 limits = [0, 1000]
 step = 1
-show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "fill_level"
@@ -157,6 +159,66 @@ step = 1
 show_when = { acts = ["water"] }
 
 [[knob]]
+id = "rise"
+name = "Rise"
+about = "How fast it goes up. Below 0 it is heavy and creeps down like dry ice"
+type = "float"
+unit = "percent"
+default = 100
+slider = [-100, 300]
+limits = [-1000, 1000]
+step = 1
+show_when = { acts = ["smoke"] }
+
+[[knob]]
+id = "flame_height"
+name = "Height"
+about = "How far the flames reach before they burn out"
+type = "float"
+unit = "percent"
+default = 100
+slider = [20, 300]
+limits = [5, 1000]
+step = 1
+show_when = { acts = ["fire"] }
+
+[[knob]]
+id = "swirls"
+name = "Swirls"
+about = "How restless it is: 0 is a smooth ribbon, more tears it into curls"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [0, 1000]
+step = 1
+show_when = { acts = ["smoke", "fire"] }
+
+[[knob]]
+id = "fumes"
+name = "Smoke"
+about = "How much smoke the fire gives"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 200]
+limits = [0, 1000]
+step = 1
+show_when = { acts = ["fire"] }
+
+[[knob]]
+id = "lasts"
+name = "Lasts"
+about = "In how many seconds half of the smoke is gone"
+type = "float"
+unit = "seconds"
+default = 3
+slider = [0.2, 15]
+limits = [0.05, 3600]
+step = 0.1
+show_when = { acts = ["smoke", "fire"] }
+
+[[knob]]
 id = "slope"
 name = "Slope"
 about = "How steep a pile it makes. 0 runs like water"
@@ -176,7 +238,7 @@ type = "color"
 space = "screen"
 opacity = true
 default = "#2f8fe8"
-show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "jet_width"
@@ -189,7 +251,7 @@ slider = [10, 600]
 limits = [0, 100000]
 step = 1
 group = "Source"
-show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "jet_speed"
@@ -202,7 +264,7 @@ slider = [0, 3000]
 limits = [0, 100000]
 step = 1
 group = "Source"
-show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "aim"
@@ -215,7 +277,7 @@ slider = [-180, 180]
 limits = [-3600, 3600]
 step = 1
 group = "Source"
-show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "box_sides"
@@ -227,7 +289,35 @@ default = [600, 400]
 limits = [1, 100000]
 animate = "never"
 group = "Source"
-show_when = { comes_from = ["box"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { comes_from = ["box"], acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
+
+[[knob]]
+id = "goes_on"
+name = "Goes on"
+about = "All the time keeps smoking. Once turns the whole shape into smoke at the start of the clip, and nothing more comes"
+type = "enum"
+default = "always"
+animate = "never"
+group = "Source"
+options = [
+    { id = "always", name = "All the time" },
+    { id = "once", name = "Once" },
+]
+show_when = { comes_from = ["box", "object"], acts = ["smoke", "fire"] }
+
+[[knob]]
+id = "warm_up"
+name = "Already going"
+about = "How many seconds it has been running before the clip starts, so that the first frame is not empty"
+type = "float"
+unit = "seconds"
+default = 2
+slider = [0, 10]
+limits = [0, 60]
+step = 0.1
+animate = "never"
+group = "Source"
+show_when = { acts = ["smoke", "fire"] }
 
 [[knob]]
 id = "shine"
@@ -282,6 +372,56 @@ group = "Look"
 show_when = { acts = ["sand", "snow"] }
 
 [[knob]]
+id = "fume_tint"
+name = "Smoke color"
+about = "The color of the smoke over the fire"
+type = "color"
+space = "screen"
+opacity = true
+default = "#3c3a3a"
+group = "Look"
+show_when = { acts = ["fire"] }
+
+[[knob]]
+id = "veil"
+name = "Density"
+about = "How little is seen through it. It changes the look only"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [0, 1000]
+step = 1
+group = "Look"
+show_when = { acts = ["smoke", "fire"] }
+
+[[knob]]
+id = "glow"
+name = "Brightness"
+about = "How bright the flames are"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 1000]
+step = 1
+group = "Look"
+show_when = { acts = ["fire"] }
+
+[[knob]]
+id = "relief"
+name = "Light and shade"
+about = "How much the light from above shapes the puffs. 0 leaves a flat color"
+type = "float"
+unit = "percent"
+default = 80
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+group = "Look"
+show_when = { acts = ["smoke", "fire"] }
+
+[[knob]]
 id = "density"
 name = "Weight"
 about = "How heavy it is for its size. Lighter objects float, heavier ones sink. An ordinary object weighs half as much as water"
@@ -306,12 +446,12 @@ limits = [24, 400]
 step = 1
 animate = "never"
 group = "More"
-show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "while_editing"
 name = "While editing"
-about = "Draft computes about eight times faster, but the drops land a little differently. The export is always final"
+about = "Draft computes several times faster, but it moves a little differently. The export is always final"
 type = "enum"
 default = "final"
 animate = "never"
@@ -320,12 +460,12 @@ options = [
     { id = "final", name = "Same as export" },
     { id = "draft", name = "Draft, faster" },
 ]
-show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "pattern"
 name = "Variant"
-about = "Another number scatters the drops another way"
+about = "Another number gives another pattern"
 type = "integer"
 default = 1
 slider = [1, 100]
@@ -333,7 +473,7 @@ limits = [0, 1000000]
 step = 1
 animate = "never"
 group = "More"
-show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "pieces"
@@ -728,7 +868,7 @@ options = [
     { id = "all", name = "All" },
     { id = "none", name = "None" },
 ]
-show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "turns"
@@ -751,7 +891,7 @@ default = 100
 slider = [0, 300]
 limits = [0, 10000]
 step = 1
-show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "throw"
@@ -791,7 +931,7 @@ options = [
     { id = "only", name = "Only…" },
     { id = "except", name = "Everything except…" },
 ]
-show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow"] }
+show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "hit_volume"

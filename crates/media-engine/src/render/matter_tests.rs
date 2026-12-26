@@ -42,7 +42,7 @@ fn shoot(places: [&[[f32; 2]]; 2], part: f32, look: MatterLook) -> Pixels {
     let basin = ([-400.0, -300.0], [800.0, 600.0], CELL);
     let mut flow = MatterFlow::of(&gpu(), places, basin).unwrap();
     flow.part = part;
-    let source = MatterContent(Arc::new(Still(Matter { flow, look })));
+    let source = MatterContent(Arc::new(Still(Matter::Grains { flow, look })));
     let clip = clip(1, VisualContent::Matter(source), VisualStyle::default());
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let frame = renderer
@@ -195,7 +195,7 @@ fn matter_looks() {
             color,
             shine,
         };
-        let source = MatterContent(Arc::new(Still(Matter { flow, look })));
+        let source = MatterContent(Arc::new(Still(Matter::Grains { flow, look })));
         let mut montage = timeline(vec![vec![clip(
             1,
             VisualContent::Matter(source),

@@ -39,9 +39,13 @@ const LINK_LENGTH: f32 = 0.32;
 const SAG: f32 = 0.18;
 /// Как высоко над серединой стоит новый источник, доля высоты кадра: струю видно сразу и ей есть куда литься.
 const SOURCE_HEIGHT: f32 = 0.38;
+/// Как низко под серединой стоит источник дыма и огня.
+const SOURCE_DEPTH: f32 = 0.34;
 
 impl WorldPiece {
-    pub const MATTER: [Self; 6] = [
+    pub const MATTER: [Self; 8] = [
+        Self::Matter(MatterKind::Smoke),
+        Self::Matter(MatterKind::Fire),
         Self::Matter(MatterKind::Water),
         Self::Matter(MatterKind::Sand),
         Self::Matter(MatterKind::Snow),
@@ -90,8 +94,14 @@ impl WorldPiece {
         let thick = height * THICKNESS;
         let (sides, place) = match self {
             Self::Matter(matter) => {
+                // Воде нужно место внизу, а дыму — наверху.
+                let place = if matter.is_gas() {
+                    SOURCE_DEPTH
+                } else {
+                    -SOURCE_HEIGHT
+                };
                 let style = ClipStyle {
-                    pos_y: -height * SOURCE_HEIGHT,
+                    pos_y: height * place,
                     ..ClipStyle::default()
                 };
                 return ClipSpec::matter(matter, frame, range).with_style(style);

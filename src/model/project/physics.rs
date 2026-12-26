@@ -49,16 +49,8 @@ impl ClipSpec {
 
     /// Вода, песок, снег. Льётся оттуда, где стоит клип, а размеры подогнаны под кадр.
     pub fn matter(kind: MatterKind, frame: FrameSize, timeline: TimeRange) -> Self {
-        let mut physics = Physics::new(PhysicsRole::Matter(kind));
-        let ratio = frame_ratio(frame);
-        for knob in [
-            PhysicsKnob::JetWidth,
-            PhysicsKnob::JetSpeed,
-            PhysicsKnob::BoxSides,
-        ] {
-            let own = knob.knob().default();
-            physics.set_constant(knob.id(), &own.map(|side| (side * ratio).round()));
-        }
+        let mut physics = Physics::default();
+        physics.become_matter(kind, frame_ratio(frame));
         Self {
             content: ClipContent::Matter,
             physics: Some(Box::new(physics)),

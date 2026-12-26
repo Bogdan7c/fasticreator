@@ -94,6 +94,17 @@ const MATTER_SHARED: EmbeddedShader = EmbeddedShader {
     text: include_str!("shaders/matter_shared.wgsl"),
 };
 
+const GAS_SHARED: EmbeddedShader = EmbeddedShader {
+    file: "gas_shared.wgsl",
+    text: include_str!("shaders/gas_shared.wgsl"),
+};
+
+/// Плавная выборка картинки, которая мельче холста.
+const CURVED: EmbeddedShader = EmbeddedShader {
+    file: "curved.wgsl",
+    text: include_str!("shaders/curved.wgsl"),
+};
+
 const DUST_STEP: EmbeddedShader = EmbeddedShader {
     file: "dust_step.wgsl",
     text: include_str!("shaders/dust_step.wgsl"),
@@ -216,6 +227,10 @@ pub(super) enum Shader {
     MatterFace,
     /// Зёрна песка и снега.
     MatterGrit,
+    /// Дым с ленты расчёта, свет в нём и он сам на холсте.
+    GasField,
+    GasLight,
+    GasFace,
 }
 
 impl Shader {
@@ -293,6 +308,9 @@ impl Shader {
             ),
             Self::MatterFace => ("matter_face.wgsl", include_str!("shaders/matter_face.wgsl")),
             Self::MatterGrit => ("matter_grit.wgsl", include_str!("shaders/matter_grit.wgsl")),
+            Self::GasField => ("gas_field.wgsl", include_str!("shaders/gas_field.wgsl")),
+            Self::GasLight => ("gas_light.wgsl", include_str!("shaders/gas_light.wgsl")),
+            Self::GasFace => ("gas_face.wgsl", include_str!("shaders/gas_face.wgsl")),
         };
         EmbeddedShader { file, text }
     }
@@ -351,6 +369,9 @@ impl Shader {
             Self::MatterSmooth => ("fullscreen", "smooth_heap"),
             Self::MatterFace => ("fullscreen", "face"),
             Self::MatterGrit => ("place_grit", "paint_grit"),
+            Self::GasField => ("fullscreen", "gas_field"),
+            Self::GasLight => ("fullscreen", "gas_light"),
+            Self::GasFace => ("fullscreen", "gas_face"),
         }
     }
 
@@ -416,7 +437,9 @@ impl Shader {
                 | Self::LettersRiddenUnited
         );
         let letters = is_carried.then(|| Self::Letters.text());
-        self.prelude().into_iter().chain(letters)
+        let is_stretched = matches!(self, Self::MatterFace | Self::GasFace);
+        let own = self.prelude().into_iter().chain(letters);
+        own.chain(is_stretched.then_some(CURVED))
     }
 
     /// Что стоит в шейдере перед его собственным текстом. Маски и буквы описывают входы сами:
@@ -453,6 +476,7 @@ impl Shader {
             Self::MatterHeap | Self::MatterSmooth | Self::MatterFace | Self::MatterGrit => {
                 Some(MATTER_SHARED)
             }
+            Self::GasField | Self::GasLight | Self::GasFace => Some(GAS_SHARED),
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
             Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),
             Self::Composite

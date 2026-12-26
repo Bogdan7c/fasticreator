@@ -1,5 +1,5 @@
 //! Что клип делает в физике.
-use super::choice;
+use super::{PhysicsKnob, choice};
 use property::KnobValue;
 
 /// Что клип делает с миром вокруг.
@@ -54,6 +54,8 @@ pub enum MatterKind {
     Clay,
     Sand,
     Snow,
+    Smoke,
+    Fire,
 }
 
 /// На чём может стоять роль.
@@ -117,13 +119,15 @@ impl ForceKind {
 }
 
 impl MatterKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Water,
         Self::Honey,
         Self::Jelly,
         Self::Clay,
         Self::Sand,
         Self::Snow,
+        Self::Smoke,
+        Self::Fire,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -134,6 +138,8 @@ impl MatterKind {
             Self::Clay => "Clay",
             Self::Sand => "Sand",
             Self::Snow => "Wet snow",
+            Self::Smoke => "Smoke",
+            Self::Fire => "Fire",
         }
     }
 
@@ -142,8 +148,35 @@ impl MatterKind {
         matches!(self, Self::Sand | Self::Snow)
     }
 
+    /// Дым и огонь: не крупинки, а воздух, который ими окрашен.
+    pub const fn is_gas(self) -> bool {
+        matches!(self, Self::Smoke | Self::Fire)
+    }
+
+    /// Значение ручки, с которого оно начинает, если у него оно своё.
+    pub(super) fn usual(self, knob: PhysicsKnob) -> Option<KnobValue> {
+        if knob == PhysicsKnob::Tint {
+            return Some(self.usual_tint());
+        }
+        // Дым и пламя идут вверх, источник у пламени шире, краёв кадра они не замечают, а сетка у них дешевле водяной.
+        let (width, speed, sides) = match self {
+            Self::Smoke => (110.0, 250.0, [400.0, 60.0]),
+            Self::Fire => (320.0, 120.0, [600.0, 40.0]),
+            _ => return None,
+        };
+        Some(match knob {
+            PhysicsKnob::Aim => KnobValue::Number(-90.0),
+            PhysicsKnob::JetWidth => KnobValue::Number(width),
+            PhysicsKnob::JetSpeed => KnobValue::Number(speed),
+            PhysicsKnob::BoxSides => KnobValue::Vector2(sides),
+            PhysicsKnob::Detail => KnobValue::Number(180.0),
+            PhysicsKnob::Edges => choice("none"),
+            _ => return None,
+        })
+    }
+
     /// Цвет, с которого оно начинает.
-    pub fn usual_tint(self) -> KnobValue {
+    fn usual_tint(self) -> KnobValue {
         let [red, green, blue] = match self {
             Self::Water => [0x2f, 0x8f, 0xe8],
             Self::Honey => [0xf0, 0xa0, 0x1e],
@@ -151,6 +184,8 @@ impl MatterKind {
             Self::Clay => [0xb8, 0x6b, 0x4b],
             Self::Sand => [0xe0, 0xb4, 0x6e],
             Self::Snow => [0xf4, 0xf8, 0xff],
+            Self::Smoke => [0xd2, 0xd6, 0xdc],
+            Self::Fire => [0xff, 0x7a, 0x1c],
         }
         .map(|part: u8| f32::from(part) / 255.0);
         KnobValue::Color([red, green, blue, 1.0])
@@ -198,6 +233,8 @@ impl PhysicsRole {
             Self::Matter(MatterKind::Clay) => "clay",
             Self::Matter(MatterKind::Sand) => "sand",
             Self::Matter(MatterKind::Snow) => "snow",
+            Self::Matter(MatterKind::Smoke) => "smoke",
+            Self::Matter(MatterKind::Fire) => "fire",
         }
     }
 

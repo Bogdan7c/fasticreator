@@ -1,4 +1,4 @@
-//! Рисунки вещества на плитках библиотеки: вода, песок, снег, мёд, желе и глина. Это картинки, а не расчёт.
+//! Рисунки вещества на плитках библиотеки: вода, песок, снег, мёд, желе, глина, дым и огонь. Это картинки, а не расчёт.
 use crate::model::physics::MatterKind;
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, epaint::Mesh, vec2};
 use std::f32::consts::TAU;
@@ -21,7 +21,55 @@ pub fn paint(painter: &Painter, rect: Rect, kind: MatterKind, ink: Color32) {
             let round = (1.0 - (share * 2.0 - 1.0).powi(2)).max(0.0).sqrt();
             round * 0.5 + (share * TAU * 2.0).sin().abs() * 0.12 * round
         }),
+        MatterKind::Smoke => smoke(painter, room, ink),
+        MatterKind::Fire => fire(painter, room, ink),
     }
+}
+
+/// Клубы, которые к верху растут и бледнеют.
+fn smoke(painter: &Painter, room: Rect, ink: Color32) {
+    /// Середина и радиус клуба в долях высоты рисунка, начиная с самого бледного.
+    const PUFFS: [[f32; 3]; 5] = [
+        [0.62, 0.16, 0.17],
+        [0.4, 0.26, 0.21],
+        [0.58, 0.45, 0.19],
+        [0.45, 0.66, 0.15],
+        [0.5, 0.87, 0.11],
+    ];
+    for (number, [x, y, radius]) in PUFFS.into_iter().enumerate() {
+        let near = (number + 1) as f32 / PUFFS.len() as f32;
+        let middle = at(room, 0.5, y) + vec2((x - 0.5) * room.height(), 0.0);
+        let ink = ink.gamma_multiply(SHADE * 0.5 + near * (1.0 - SHADE * 0.5));
+        painter.circle_filled(middle, radius * room.height(), ink);
+    }
+}
+
+/// Язык пламени и ещё один внутри него.
+fn fire(painter: &Painter, room: Rect, ink: Color32) {
+    let tongue = |size: f32, ink: Color32| {
+        let bottom = at(room, 0.5, 1.0);
+        let side = |share: f32, way: f32| {
+            // Внизу круглый, к верху сужается и чуть закручен.
+            let wide = (share * std::f32::consts::PI).sin().powf(0.75) * (1.0 - share * 0.55);
+            let sways = (share * 2.6).sin() * share * 0.08;
+            let out = vec2(way * wide * 0.36 + sways, -share);
+            bottom + out * room.height() * size
+        };
+        let mut mesh = Mesh::default();
+        for step in 0..=u32::from(STEPS) {
+            let share = step as f32 / f32::from(STEPS);
+            mesh.colored_vertex(side(share, -1.0), ink);
+            mesh.colored_vertex(side(share, 1.0), ink);
+            if step > 0 {
+                let last = step * 2;
+                mesh.add_triangle(last - 2, last - 1, last);
+                mesh.add_triangle(last - 1, last, last + 1);
+            }
+        }
+        painter.add(Shape::mesh(mesh));
+    };
+    tongue(1.0, ink.gamma_multiply(SHADE));
+    tongue(0.55, ink);
 }
 
 /// Точка рисунка: доли от левого верхнего угла.

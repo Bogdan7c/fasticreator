@@ -3,12 +3,13 @@
 use super::{
     actor::{moment_of, step_at},
     answers::Answers,
+    gas::PuffView,
     matter::PourView,
     rig::{Layout, Owner},
 };
 use crate::{engine::plan::World, model::time::Time};
-use media_engine::timeline::{BodyRecords, BodyUnits, MatterFlow, Posture};
-use physics::{Knock, News, Reel, Snapshot};
+use media_engine::timeline::{BodyRecords, BodyUnits, GasFlow, MatterFlow, Posture};
+use physics::{Air, Knock, News, Reel, Snapshot};
 use std::{
     collections::BTreeSet,
     hash::{DefaultHasher, Hash, Hasher},
@@ -200,7 +201,7 @@ impl Progress {
     pub(super) fn bytes(&self) -> u64 {
         let reels = self.tape.reels.iter().flatten().map(Reel::bytes);
         let starts = self.tape.starts.iter().flatten();
-        reels.chain(starts.map(Snapshot::grains_bytes)).sum()
+        reels.chain(starts.map(Snapshot::flow_bytes)).sum()
     }
 
     #[cfg(test)]
@@ -303,6 +304,37 @@ impl Progress {
             sides: pixels(basin.size.map(|nodes| nodes as f32 * basin.cell)),
             cell: basin.cell * units.pixels,
             print: mixed(self.print_between(sides, part)?, pour.grains.start),
+        })
+    }
+
+    /// Дым клипа вокруг момента `at`: две записи ленты и что между ними.
+    pub(super) fn smoke(&self, puff: &PuffView, at: Time) -> Option<GasFlow> {
+        let layout = self.layout()?;
+        let air = layout.air.as_ref()?;
+        let (step, part) = step_at(at);
+        // Дым, в который предмет превратился разом, виден с первого же кадра клипа.
+        let first = puff.stands_from.filter(|first| step <= *first);
+        let sides = first.map_or([step - 1, step], |first| [first, first]);
+        let layers = air.clips.len();
+        let [before, after] = sides.map(|number| {
+            let (reel, place) = self.place_after(number)?;
+            let tape = reel.gas()?.clone();
+            let words = air.words();
+            Some((tape, place * words + puff.layer * (words / layers)))
+        });
+        let [first, count] = air.shown;
+        // Клетки дыма вдвое мельче клеток воздуха.
+        let cell = air.cell / Air::FINER as f32;
+        let pixels = layout.units.pixels;
+        Some(GasFlow {
+            before: before?,
+            after: after?,
+            part,
+            size: count,
+            corner: [0, 1].map(|axis| (air.corner[axis] + first[axis] as f32 * cell) * pixels),
+            sides: count.map(|side| side as f32 * cell * pixels),
+            burns: puff.burns,
+            print: mixed(self.print_between(sides, part)?, puff.layer),
         })
     }
 

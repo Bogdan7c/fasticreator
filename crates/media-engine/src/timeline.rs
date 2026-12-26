@@ -9,6 +9,7 @@ mod cutout;
 mod dust;
 mod fall;
 mod gain_curve;
+mod gas;
 mod lead;
 mod look;
 mod matte;
@@ -44,6 +45,7 @@ pub use dust::{
 pub(crate) use dust::{DustClock, History, Sight, ToldStep};
 pub use fall::{BentLine, Coils, Fall, FallLook, FallSource, TextFall};
 pub use gain_curve::{GainCurve, GainPoint};
+pub use gas::{GasFlow, GasLook};
 pub(crate) use lead::print_of;
 pub use lead::{Carrier, DustRide, FlatRows, GuideLead, RideScope};
 pub use look::{

@@ -1,5 +1,5 @@
-//! Вода, песок и снег: крупинки, места которых знает только видеокарта.
-use super::Moment;
+//! Вещество: вода, песок и снег — крупинки, дым и огонь — клетки. Где они, знает только видеокарта.
+use super::{GasFlow, GasLook, Moment};
 use gpu::Buffer;
 use std::{fmt, ops::Range, sync::Arc};
 
@@ -13,9 +13,9 @@ pub trait MatterSource: Send + Sync + fmt::Debug {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Matter {
-    pub flow: MatterFlow,
-    pub look: MatterLook,
+pub enum Matter {
+    Grains { flow: MatterFlow, look: MatterLook },
+    Gas { flow: GasFlow, look: GasLook },
 }
 
 /// Места крупинок до и после показанного момента. В каждом числе две половины — доли сторон сетки, одни единицы — крупинки нет.

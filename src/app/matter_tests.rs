@@ -91,7 +91,7 @@ fn the_kind_is_changed_in_the_inspector() {
     assert!(has(&window, "Slope") && !has(&window, "Splash"));
     // Перекрашенный песок сбросом возвращается к песочному, а не к синему.
     let tint = PhysicsKnob::Tint.knob();
-    let sandy = physics(&window, own).factory(tint);
+    let sandy = physics(&window, own).factory(tint, 1.0);
     assert_eq!(
         physics(&window, own).constant(tint.id()),
         Some(sandy.clone())

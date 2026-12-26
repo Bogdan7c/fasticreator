@@ -25,7 +25,7 @@ use crate::{
         physics::{Physics, PhysicsKnob},
         project::{Clip, MotionEdit, OutsideEdit},
         shape::Shape,
-        simulation::{MeetingKind, ParticleKnob, Simulation},
+        simulation::{MeetingKind, ParticleKnob, Simulation, frame_ratio},
         time::Time,
     },
     state::effect_note::EffectSubject,
@@ -413,8 +413,12 @@ impl<'a> KnobOwner<'a> {
             let frame = selection.document().settings().frame_size();
             return simulation.factory(knob, frame);
         }
-        if let Self::Physics { physics, .. } = self {
-            return physics.factory(knob);
+        if let Self::Physics {
+            selection, physics, ..
+        } = self
+        {
+            let frame = selection.document().settings().frame_size();
+            return physics.factory(knob, frame_ratio(frame));
         }
         let origin = match self {
             Self::Shape { shape, .. } => shape.origin(),

@@ -27,6 +27,9 @@ use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description, holds};
 use std::sync::LazyLock;
 
+/// Кадр обычного размера: заводские длины заданы для него.
+const USUAL: f32 = 1.0;
+
 /// Описания в том же порядке, что в `knobs.toml`.
 static KNOBS: LazyLock<Vec<Knob>> = LazyLock::new(|| {
     description::read_list(include_str!("knobs.toml"))
@@ -47,16 +50,27 @@ pub enum PhysicsKnob {
     FillTime,
     Thickness,
     Splash,
+    Rise,
+    FlameHeight,
+    Swirls,
+    Fumes,
+    Lasts,
     Slope,
     Tint,
     JetWidth,
     JetSpeed,
     Aim,
     BoxSides,
+    GoesOn,
+    WarmUp,
     Shine,
     Foam,
     Mottled,
     GrainSize,
+    FumeTint,
+    Veil,
+    Glow,
+    Relief,
     Density,
     Detail,
     WhileEditing,
@@ -104,7 +118,7 @@ pub enum PhysicsKnob {
 }
 
 impl PhysicsKnob {
-    const ALL: [Self; 65] = [
+    const ALL: [Self; 76] = [
         Self::Acts,
         Self::Strength,
         Self::Direction,
@@ -116,16 +130,27 @@ impl PhysicsKnob {
         Self::FillTime,
         Self::Thickness,
         Self::Splash,
+        Self::Rise,
+        Self::FlameHeight,
+        Self::Swirls,
+        Self::Fumes,
+        Self::Lasts,
         Self::Slope,
         Self::Tint,
         Self::JetWidth,
         Self::JetSpeed,
         Self::Aim,
         Self::BoxSides,
+        Self::GoesOn,
+        Self::WarmUp,
         Self::Shine,
         Self::Foam,
         Self::Mottled,
         Self::GrainSize,
+        Self::FumeTint,
+        Self::Veil,
+        Self::Glow,
+        Self::Relief,
         Self::Density,
         Self::Detail,
         Self::WhileEditing,
@@ -171,6 +196,20 @@ impl PhysicsKnob {
         Self::HitVolume,
         Self::HitLeast,
     ];
+
+    /// Ручки, у которых каждое вещество начинает со своего значения.
+    const OF_MATTER: [Self; 7] = [
+        Self::Tint,
+        Self::Aim,
+        Self::JetWidth,
+        Self::JetSpeed,
+        Self::BoxSides,
+        Self::Detail,
+        Self::Edges,
+    ];
+
+    /// Размеры источника вещества: они заданы для кадра обычной высоты.
+    const SOURCE_LENGTHS: [Self; 3] = [Self::JetWidth, Self::JetSpeed, Self::BoxSides];
 
     pub fn knob(self) -> &'static Knob {
         &KNOBS[self as usize]
@@ -359,7 +398,7 @@ impl Physics {
         let mut fresh = Self::default();
         match role {
             PhysicsRole::Force(force) => fresh.become_force(force),
-            PhysicsRole::Matter(matter) => fresh.become_matter(matter),
+            PhysicsRole::Matter(matter) => fresh.become_matter(matter, USUAL),
             _ => fresh.set_constant(PhysicsKnob::Acts.id(), &role.value()),
         }
         fresh
@@ -368,37 +407,48 @@ impl Physics {
     /// Становится другой силой. Направление, которого человек не трогал, меняется вместе с видом: ветер чаще дует
     /// сбоку, а тяжесть тянет вниз.
     pub(crate) fn become_force(&mut self, force: ForceKind) {
-        self.become_role(PhysicsRole::Force(force), PhysicsKnob::Direction);
+        self.become_role(PhysicsRole::Force(force), &[PhysicsKnob::Direction], USUAL);
     }
 
-    /// Становится другим веществом. Цвет, которого человек не трогал, меняется вместе с видом: песок редко бывает синим.
-    pub(crate) fn become_matter(&mut self, matter: MatterKind) {
-        self.become_role(PhysicsRole::Matter(matter), PhysicsKnob::Tint);
+    /// Становится другим веществом. `ratio` — во сколько раз кадр больше обычного. Цвет, которого человек не трогал, меняется вместе с видом: песок редко бывает синим.
+    pub(crate) fn become_matter(&mut self, matter: MatterKind, ratio: f32) {
+        self.become_role(PhysicsRole::Matter(matter), &PhysicsKnob::OF_MATTER, ratio);
+        // Дым внутри предмета не удержать: он идёт от его краёв.
+        if matter.is_gas() && self.comes_from() == ComesFrom::Fills {
+            self.set_constant(PhysicsKnob::ComesFrom.id(), &choice("object"));
+        }
     }
 
-    /// Меняет роль, а вместе с ней ручку `own`, если она стояла, как у прежней роли с завода.
-    fn become_role(&mut self, role: PhysicsRole, own: PhysicsKnob) {
-        let knob = own.knob();
-        let is_untouched = self.constant(own.id()) == Some(self.factory(knob));
+    /// Меняет роль, а вместе с ней те из ручек `own`, которые стояли, как у прежней роли с завода.
+    fn become_role(&mut self, role: PhysicsRole, own: &[PhysicsKnob], ratio: f32) {
+        let is_untouched = |knob: &&PhysicsKnob| {
+            self.constant(knob.id()) == Some(self.factory(knob.knob(), ratio))
+        };
+        let untouched: Vec<PhysicsKnob> = own.iter().filter(is_untouched).copied().collect();
         self.set_constant(PhysicsKnob::Acts.id(), &role.value());
-        if is_untouched {
-            self.set_constant(own.id(), &self.factory(knob));
+        for knob in untouched {
+            self.set_constant(knob.id(), &self.factory(knob.knob(), ratio));
         }
     }
 
-    /// Заводское значение ручки у этой роли: песок жёлтый, а не синий, и ветер дует вбок, а не вниз.
-    pub fn factory(&self, knob: &Knob) -> KnobValue {
-        if let Some(matter) = self
-            .matter()
-            .filter(|_| knob.id() == PhysicsKnob::Tint.id())
-        {
-            return matter.usual_tint();
+    /// Заводское значение ручки у этой роли в кадре, который в `ratio` раз больше обычного: песок жёлтый, а не синий, ветер дует вбок, а не вниз, дым
+    /// идёт вверх. Источник вещества в маленьком кадре меньше.
+    pub fn factory(&self, knob: &Knob, ratio: f32) -> KnobValue {
+        let own = PhysicsKnob::of(knob.id());
+        let special = match (self.matter(), self.force()) {
+            (Some(matter), _) => own.and_then(|own| matter.usual(own)),
+            (_, Some(ForceKind::Wind)) if own == Some(PhysicsKnob::Direction) => {
+                Some(KnobValue::Number(0.0))
+            }
+            _ => None,
+        };
+        let usual = special.unwrap_or_else(|| knob.default());
+        let is_long = self.matter().is_some()
+            && own.is_some_and(|own| PhysicsKnob::SOURCE_LENGTHS.contains(&own));
+        if !is_long {
+            return usual;
         }
-        let is_wind = self.force() == Some(ForceKind::Wind);
-        if is_wind && knob.id() == PhysicsKnob::Direction.id() {
-            return KnobValue::Number(0.0);
-        }
-        knob.default()
+        usual.map(|side| (side * ratio).round())
     }
 
     /// Физика из файла. Чужие и негодные значения не остаются.
@@ -451,9 +501,21 @@ impl Physics {
         chosen.is_some_and(|id| id.as_str() == "draft")
     }
 
+    /// Кончается ли источник дыма сразу: вся форма разом становится дымом.
+    pub fn gives_once(&self) -> bool {
+        let is_whole = matches!(self.comes_from(), ComesFrom::Box | ComesFrom::Object);
+        let chosen = self.chosen(PhysicsKnob::GoesOn);
+        is_whole && chosen.is_some_and(|id| id.as_str() == "once")
+    }
+
     /// Цвет вещества: красный, зелёный, синий и непрозрачность, как их видно на экране.
     pub fn tint_at(&self, at: Time) -> [f32; 4] {
-        match self.settled(PhysicsKnob::Tint, at) {
+        self.color_at(PhysicsKnob::Tint, at)
+    }
+
+    /// То же у любой цветной ручки.
+    pub fn color_at(&self, knob: PhysicsKnob, at: Time) -> [f32; 4] {
+        match self.settled(knob, at) {
             KnobValue::Color(color) => color,
             _ => [1.0; 4],
         }

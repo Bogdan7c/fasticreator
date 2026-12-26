@@ -170,6 +170,23 @@ pub(super) fn near(value: f32, expected: f32, tolerance: f32) {
     );
 }
 
+/// Линия в сотню раз длиннее своей толщины держит предмет не хуже толстой полки.
+#[test]
+fn a_thin_line_holds_what_falls_on_it() {
+    let mut stage = Stage::new();
+    let line = stage.square(PhysicsRole::Obstacle, [0.0, 100.0]);
+    stage.restyle(line, |style| {
+        style.set_uniform_scale(false);
+        style.set_scale_axes(1400.0, 10.0);
+    });
+    let block = stage.square(PhysicsRole::Solid, [0.0, -200.0]);
+    let (place, turn) = look_in(&stage.plan(), block, 4.0);
+    assert!(
+        (place.y - 45.0).abs() < 1.0 && turn.abs() < 2.0,
+        "{place:?} {turn}"
+    );
+}
+
 /// Квадрат падает на нижний край кадра и лежит на нём; за край монтажа он не уходит.
 #[test]
 fn a_shape_falls_to_the_bottom_of_the_frame() {

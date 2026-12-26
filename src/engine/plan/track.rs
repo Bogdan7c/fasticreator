@@ -36,7 +36,7 @@ use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
 use crate::model::{motion::Sketch, repaint::Repaint};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
-use media_engine::timeline::{CopyWave, Guide, MatterFlow};
+use media_engine::timeline::{CopyWave, GasFlow, Guide, MatterFlow};
 use projection::Projection;
 use std::sync::Arc;
 
@@ -492,6 +492,11 @@ impl PlaybackClip {
     /// Где в видеопамяти крупинки вещества. `None` — клип не вещество, или его ещё нет.
     pub(in crate::engine) fn flow_at(&self, at: Time) -> Option<MatterFlow> {
         stage_of(&self.sights.bodies()?)?.flow_at(self.id(), at)
+    }
+
+    /// Где в видеопамяти дым клипа. `None` — клип не дым, или его ещё нет.
+    pub(in crate::engine) fn smoke_at(&self, at: Time) -> Option<GasFlow> {
+        stage_of(&self.sights.bodies()?)?.smoke_at(self.id(), at)
     }
 
     /// Что веществу нужно от этого предмета.

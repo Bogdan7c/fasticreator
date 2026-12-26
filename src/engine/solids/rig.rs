@@ -4,6 +4,7 @@ use super::{
     Units,
     cast::{Cast, Strip},
     fasten::{Ending, turned},
+    gas::PuffView,
     limp::{Asides, Link, Owner as Holder},
     matter::PourView,
 };
@@ -13,7 +14,7 @@ use media_engine::{
     error::EngineError,
     timeline::{Bearer, Breakable, Mesh, MeshPlace, SHARD_RECORDS, Skeleton, SkeletonPlan, Tear},
 };
-use physics::Basin;
+use physics::{Air, Basin};
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 /// Чьи тела под какими номерами.
@@ -28,6 +29,9 @@ pub(super) struct Layout {
     /// Вещество клипов и сетка, в долях которой лежат его крупинки.
     pub(super) pours: HashMap<ClipId, Arc<PourView>>,
     pub(super) basin: Option<Basin>,
+    /// Дым клипов и сетка, в которой он лежит.
+    pub(super) puffs: HashMap<ClipId, Arc<PuffView>>,
+    pub(super) air: Option<Air>,
 }
 
 /// Клип глазами расчёта.
@@ -133,6 +137,11 @@ impl Layout {
             pour.ids().map(move |id| (id, view.clone()))
         });
         let pours = pours.collect();
+        let puffs = cast.puffs.iter().enumerate().flat_map(|(layer, puff)| {
+            let view = Arc::new(puff.view(layer));
+            puff.ids().map(move |id| (id, view.clone()))
+        });
+        let puffs = puffs.collect();
         Ok(Self {
             units: cast.units,
             print: cast.print(),
@@ -142,6 +151,8 @@ impl Layout {
             links: cast.links.clone(),
             pours,
             basin: cast.basin.clone(),
+            puffs,
+            air: cast.air.clone(),
         })
     }
 
@@ -261,7 +272,7 @@ fn knots_at_rest(strip: &Strip, cast: &Cast, first: i64) -> Vec<Bearer> {
         }
         Holder::Rope(rope) => (Default::default(), 1.0, cast.links[rope].steps().start),
         // Узелков у вещества не бывает.
-        Holder::Matter(_) => (Default::default(), 1.0, first),
+        Holder::Matter(_) | Holder::Gas(_) => (Default::default(), 1.0, first),
     };
     let knots = strip.knots.iter().enumerate();
     let knots = knots.map(|(number, knot)| {

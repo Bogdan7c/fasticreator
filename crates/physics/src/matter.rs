@@ -3,7 +3,8 @@
 //! Процессор говорит, сколько крупинок появляется на шаге, откуда и какие у вещества свойства. Где каждая из них, он не знает:
 //! места уходят на ту же ленту ([`crate::Reel`]), и рисование читает их там.
 use crate::{
-    Hold, PhysicsError, Result, near,
+    Hold, PhysicsError, Result,
+    near::{self, Around},
     solver::{Setup, whole},
     world::State,
 };
@@ -374,17 +375,8 @@ pub(crate) struct Pool {
     heard: Buffer,
 }
 
-/// Буферы расчёта тел, которые вещество читает или меняет.
-pub(crate) struct Around<'a> {
-    pub(crate) forms: &'a Buffer,
-    pub(crate) fields: &'a Buffer,
-    pub(crate) cells: &'a Buffer,
-    pub(crate) bodies: &'a Buffer,
-    pub(crate) steps: &'a Buffer,
-    pub(crate) moments: &'a Buffer,
-    pub(crate) strangers: &'a Buffer,
-    pub(crate) fates: &'a Buffer,
-    pub(crate) states: &'a Buffer,
+/// Записи вещества на отрезке шагов и куда оно рассказывает о себе.
+pub(crate) struct Told<'a> {
     pub(crate) stuffs: &'a Buffer,
     pub(crate) tape: &'a Buffer,
     pub(crate) news: &'a Buffer,
@@ -468,6 +460,7 @@ impl Pool {
         work: &mut Computation,
         tools: &Tools,
         around: &Around<'_>,
+        told: &Told<'_>,
         at: At,
     ) -> Result<()> {
         let buffers = [
@@ -481,16 +474,16 @@ impl Pool {
             around.fates,
             around.states,
             &self.before,
-            around.stuffs,
+            told.stuffs,
             &self.grains,
             &self.given,
             &self.flow,
             &self.near,
             &self.nudges,
             &self.swept,
-            around.tape,
+            told.tape,
             &self.heard,
-            around.news,
+            told.news,
         ];
         let Basin { size, shares, .. } = self.basin;
         let mut run = |pipeline: &ComputePipeline, share: u32, count: u32| {

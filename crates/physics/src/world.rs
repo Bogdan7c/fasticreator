@@ -1,5 +1,5 @@
 //! Записи, которыми процессор задаёт мир, а видеокарта отвечает.
-use crate::{matter::Stuff, tie::Bond};
+use crate::{gas::Gas, matter::Stuff, tie::Bond};
 use bytemuck::{Pod, Zeroable};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -68,6 +68,10 @@ pub struct Step {
     pub anchors: Vec<[[f32; 2]; 2]>,
     /// Вещество мира на этом шаге: по записи на каждое.
     pub stuffs: Vec<Stuff>,
+    /// Дым и огонь мира на этом шаге: по записи на каждый слой.
+    pub gases: Vec<Gas>,
+    /// Номер шага от начала мира: по нему меняется узор завихрений.
+    pub age: f32,
 }
 
 /// Где края кадра.
@@ -333,6 +337,9 @@ impl Step {
         for stuff in &self.stuffs {
             // Клетки сетки шагу неизвестны, а запись словами различает любые два числа.
             format!("{stuff:?}").hash(&mut hasher);
+        }
+        if !self.gases.is_empty() {
+            format!("{:?} {}", self.gases, self.age).hash(&mut hasher);
         }
         hasher.finish()
     }

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     error::Result,
-    timeline::{Matter, MatterTexture, PixelSize},
+    timeline::{Matter, MatterFlow, MatterLook, MatterTexture, PixelSize},
 };
 use gpu::{Draw, Graph, Image, Load};
 
@@ -29,6 +29,12 @@ const FIELD_POINTS: f64 = 5.0;
 /// Между крупинками в покое — полклетки.
 const APART: f64 = 0.5;
 
+/// Крупинки и как они выглядят.
+struct Heap<'a> {
+    flow: &'a MatterFlow,
+    look: &'a MatterLook,
+}
+
 impl FrameRenderer {
     /// Холст с веществом. `None` вместо него — показывать нечего.
     pub(super) fn matter_picture(
@@ -38,10 +44,18 @@ impl FrameRenderer {
         room: &Room,
     ) -> Result<Image> {
         let target = canvas(graph, room.size);
-        let Some(matter) = matter.filter(|matter| matter.flow.grains > 0) else {
-            graph.clear(target, TRANSPARENT);
-            return Ok(target);
+        let grains = match matter {
+            Some(Matter::Gas { flow, look }) => {
+                self.gas_picture(graph, (flow, look), room, target)?;
+                return Ok(target);
+            }
+            Some(Matter::Grains { flow, look }) if flow.grains > 0 => Heap { flow, look },
+            _ => {
+                graph.clear(target, TRANSPARENT);
+                return Ok(target);
+            }
         };
+        let matter = &grains;
         let whole = Parameters::of(matter, room, room.pixels_per_unit);
         self.surface(graph, matter, room, &whole, target)?;
         if let MatterTexture::Grainy { .. } = matter.look.texture {
@@ -61,7 +75,7 @@ impl FrameRenderer {
     fn surface(
         &mut self,
         graph: &mut Graph,
-        matter: &Matter,
+        matter: &Heap<'_>,
         room: &Room,
         whole: &Parameters,
         target: Image,
@@ -119,11 +133,11 @@ impl FrameRenderer {
     fn list(
         label: &'static str,
         shader: Shader,
-        matter: &Matter,
+        matter: &Heap<'_>,
         parameters: &Parameters,
         target: Image,
     ) -> ListRequest<'static> {
-        let flow = &matter.flow;
+        let flow = matter.flow;
         ListRequest {
             label,
             shader,
@@ -139,8 +153,8 @@ impl FrameRenderer {
 
 impl Parameters {
     /// `points` — сколько точек холста в точке проекта.
-    fn of(matter: &Matter, room: &Room, points: f64) -> Self {
-        let Matter { flow, look } = matter;
+    fn of(matter: &Heap<'_>, room: &Room, points: f64) -> Self {
+        let Heap { flow, look } = matter;
         let (width, height) = room.extent.laid();
         let cell = f64::from(flow.cell);
         let (is_grainy, foam, size, mottled) = match look.texture {

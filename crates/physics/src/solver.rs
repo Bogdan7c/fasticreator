@@ -2,7 +2,9 @@
 use crate::{
     PhysicsError, Result,
     form::{Form, FormKind},
-    matter::{self, Around, Basin, Pool, StuffRecord},
+    gas::{self, Air, Haze},
+    matter::{self, Basin, Pool, StuffRecord},
+    near::Around,
     reel::{Reel, Snapshot},
     shatter::{At, Brittle, Remains, Reserve, Shards, Table, Tools},
     tie::{
@@ -64,6 +66,8 @@ pub struct Setup<'a> {
     pub brittle: &'a [Brittle],
     /// Сетка вещества. `None` — его в мире нет.
     pub basin: Option<Basin>,
+    /// Сетка дыма и огня. `None` — их в мире нет.
+    pub air: Option<Air>,
 }
 
 /// Собранный мир: формы и тела уже в видеопамяти.
@@ -82,6 +86,7 @@ pub struct Solver {
     pieces: usize,
     shards: Shards,
     pool: Option<Pool>,
+    haze: Option<Haze>,
     /// С чего начать, прежде чем идти дальше. `None` — с того, на чём остановились.
     start: Option<Start>,
 }
@@ -113,6 +118,7 @@ struct Pipelines {
     passes: [ComputePipeline; 18],
     tools: Tools,
     matter: matter::Tools,
+    gas: gas::Tools,
 }
 
 /// Буферы, которые не меняются от шага к шагу или живут только внутри расчёта.
@@ -216,9 +222,9 @@ pub struct Knock {
 
 impl Solver {
     pub fn new(programs: &Programs, setup: &Setup<'_>) -> Result<Self> {
-        // Миру из одного вещества тела не нужны, а расчёту нужна хоть одна запись: ею станет тело, которого нет на месте.
+        // Миру из одного вещества или дыма тела не нужны, а расчёту нужна хоть одна запись: ею станет тело, которого нет на месте.
         let nobody = (vec![Form::knot(1.0, 1.0)], [Body::solid(0, 0, 0)]);
-        let is_empty = setup.bodies.is_empty() && setup.basin.is_some();
+        let is_empty = setup.bodies.is_empty() && (setup.basin.is_some() || setup.air.is_some());
         let setup = &Setup {
             forms: if is_empty && setup.forms.is_empty() {
                 &nobody.0
@@ -289,6 +295,7 @@ impl Solver {
             pieces: setup.pieces.len(),
             shards: Shards::new(gpu, &reserve)?,
             pool: Pool::new(gpu, setup)?,
+            haze: Haze::new(gpu, setup)?,
             start: Some(Start::Nothing),
         })
     }
@@ -309,11 +316,15 @@ impl Solver {
         let grains = self.pool.as_ref();
         let grains = grains.map(|pool| pool.keep(&self.gpu, &mut work));
         let grains = grains.transpose()?;
+        let haze = self.haze.as_ref();
+        let gas = haze.map(|haze| haze.keep(&self.gpu, &mut work));
+        let gas = gas.transpose()?;
         work.submit()?;
         Ok(Snapshot {
             states: kept,
             broken,
             grains,
+            gas,
         })
     }
 
@@ -330,17 +341,24 @@ impl Solver {
                 if let Some(pool) = &self.pool {
                     pool.rewind(work, None)?;
                 }
+                if let Some(haze) = &self.haze {
+                    haze.rewind(work, None)?;
+                }
             }
             Start::From(Snapshot {
                 states,
                 broken,
                 grains,
+                gas,
             }) => {
                 let bytes = (self.bodies * size_of::<State>()) as u64;
                 work.copy(whole(&states), whole(&world.states), bytes)?;
                 self.shards.rewind(work, broken.as_ref())?;
                 if let Some(pool) = &self.pool {
                     pool.rewind(work, grains.as_ref())?;
+                }
+                if let Some(haze) = &self.haze {
+                    haze.rewind(work, gas.as_ref())?;
                 }
             }
         }
@@ -382,6 +400,7 @@ impl Solver {
             return Err(mismatch("силуэту не досталось формы"));
         }
         let flow = self.flow(steps, reel)?;
+        let smoke = self.smoke(steps, reel)?;
         let weather: Vec<StepRecord> = steps.iter().map(Step::record).collect();
         let moments = steps.iter().flat_map(|step| &step.moments);
         let moments: Vec<MomentRecord> = moments.map(crate::world::Moment::record).collect();
@@ -441,6 +460,9 @@ impl Solver {
             if let Some(pool) = &self.pool {
                 pool.before(&mut work, &self.world.states)?;
             }
+            if let Some(haze) = &self.haze {
+                haze.before(&mut work, &self.world.states)?;
+            }
             self.record(&mut work, &buffers, (step, told))?;
             let at = At {
                 step,
@@ -449,17 +471,19 @@ impl Solver {
             };
             let tools = &self.pipelines.tools;
             self.shards.after(&mut work, tools, &table, (at, remains))?;
+            let around = Around {
+                forms: &self.world.forms,
+                fields: &self.world.fields,
+                cells: &self.shards.cells,
+                bodies: &self.world.bodies,
+                steps: &weather,
+                moments: &moments,
+                strangers: &self.world.strangers,
+                fates: &self.shards.fates,
+                states: &self.world.states,
+            };
             if let (Some(pool), Some(flow)) = (&self.pool, &flow) {
-                let around = Around {
-                    forms: &self.world.forms,
-                    fields: &self.world.fields,
-                    cells: &self.shards.cells,
-                    bodies: &self.world.bodies,
-                    steps: &weather,
-                    moments: &moments,
-                    strangers: &self.world.strangers,
-                    fates: &self.shards.fates,
-                    states: &self.world.states,
+                let own = matter::Told {
                     stuffs: &flow.stuffs,
                     tape: flow.tape,
                     news: &flow.news,
@@ -472,7 +496,18 @@ impl Solver {
                     poured: flow.poured[step as usize],
                 };
                 pool.forget(&mut work);
-                pool.after(&mut work, &self.pipelines.matter, &around, at)?;
+                pool.after(&mut work, &self.pipelines.matter, &around, &own, at)?;
+            }
+            if let (Some(haze), Some((records, tape))) = (&self.haze, &smoke) {
+                let at = gas::At {
+                    step,
+                    told,
+                    moments: self.moments as u32,
+                    words: self.words,
+                    age: steps[step as usize].age,
+                };
+                let tools = &self.pipelines.gas;
+                haze.after(&mut work, tools, &around, (records, tape), at)?;
             }
         }
         if let Some(cells) = &reel.cells {
@@ -518,6 +553,23 @@ impl Solver {
             poured: poured.collect(),
             tape,
         }))
+    }
+
+    /// Записи дыма на эти шаги и лента для него. `None` — его в мире нет.
+    fn smoke<'a>(&self, steps: &[Step], reel: &'a Reel) -> Result<Option<(Buffer, &'a Buffer)>> {
+        let Some(haze) = &self.haze else {
+            let is_empty = steps.iter().all(|step| step.gases.is_empty());
+            return is_empty
+                .then_some(None)
+                .ok_or_else(|| mismatch("дыму негде поместиться"));
+        };
+        let air = haze.air();
+        let tape = reel.gas.as_ref();
+        let Some((tape, _)) = tape.filter(|(_, words)| *words == air.words()) else {
+            return Err(mismatch("дыму не хватило ленты"));
+        };
+        let records = air.records(steps, (self.forms, self.bodies))?;
+        Ok(Some((self.gpu.create_geometry(&[&records])?, tape)))
     }
 
     /// Записывает один шаг: одним запуском, пока все тела помещаются в группу, иначе проход за проходом. Считают
@@ -666,6 +718,7 @@ impl Pipelines {
             together: pipeline("together")?,
             tools: Tools::build(gpu)?,
             matter: matter::Tools::build(gpu)?,
+            gas: gas::Tools::build(gpu)?,
             passes: passes
                 .try_into()
                 .map_err(|_| mismatch("проходов не столько, сколько имён"))?,
@@ -686,7 +739,11 @@ fn some<'a, T: Pod>(records: &'a [T], empty: &'a T) -> &'a [u8] {
 fn strangers(setup: &Setup<'_>) -> (Vec<u32>, u32) {
     let clips = setup.bodies.iter().map(|body| body.clip);
     let pools = setup.basin.iter().flat_map(|basin| &basin.clips);
-    let clips = clips.chain(pools.copied()).max().map_or(1, |clip| clip + 1);
+    let smokes = setup.air.iter().flat_map(|air| &air.clips);
+    let clips = clips
+        .chain(pools.chain(smokes).copied())
+        .max()
+        .map_or(1, |clip| clip + 1);
     let words = clips.div_ceil(32);
     let mut table = vec![0_u32; words * clips];
     for (one, other) in setup.strangers {

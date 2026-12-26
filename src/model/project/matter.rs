@@ -5,6 +5,7 @@ use crate::model::{
     mask::MaskVector,
     physics::{Grip, MatterKind},
     shape::EndShifts,
+    simulation::frame_ratio,
     time::Time,
 };
 
@@ -15,13 +16,14 @@ impl Project {
         clip: ClipId,
         kind: MatterKind,
     ) -> Result<EditOutcome, ClipOpError> {
+        let ratio = frame_ratio(self.settings().frame_size());
         let own = self.editable_clip_mut(clip)?;
         let physics = own.physics_mut().ok_or(ClipOpError::PhysicsRejected)?;
         let before = physics.matter().ok_or(ClipOpError::PhysicsRejected)?;
         if before == kind {
             return Ok(EditOutcome::Unchanged);
         }
-        physics.become_matter(kind);
+        physics.become_matter(kind, ratio);
         if own.name == before.label() {
             kind.label().clone_into(&mut own.name);
         }

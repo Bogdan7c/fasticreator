@@ -70,28 +70,7 @@ impl<'a> Script<'a> {
         let speed = weather.wind[0].hypot(weather.wind[1]);
         let half = [self.world.frame.width(), self.world.frame.height()]
             .map(|side| self.cast.units.length(side as f32 / 2.0));
-        let (now, next) = (self.stands(number), self.stands(number + 1));
-        let bodies = self.cast.bodies.iter();
-        let mut moments: Vec<Moment> = bodies
-            .map(|body| {
-                let actor = &self.cast.actors[body.actor];
-                let holds = [&now, &next].map(|stands| {
-                    let stand = stands[body.actor].get(body.part);
-                    stand.map(|stand| stand.hold(body.middle, self.cast.units))
-                });
-                let moment = moment(actor, number, holds, self.cast);
-                match &body.living {
-                    None => moment,
-                    Some(living) => as_silhouette(moment, living.at(number)),
-                }
-            })
-            .collect();
-        moments.extend(
-            self.cast
-                .strips
-                .iter()
-                .map(|strip| self.strip_moment(strip, number)),
-        );
+        let moments = self.moments(number);
         let bonds = self.bonds(number);
         Step {
             gravity: weather.gravity,
@@ -110,7 +89,49 @@ impl<'a> Script<'a> {
             bonds,
             anchors: self.anchors(number),
             stuffs: self.cast.stuffs(number, self.first),
+            gases: self.cast.gases(number),
+            age: (number - self.first) as f32,
         }
+    }
+
+    /// Тела на шаге. Пока дым только разгоняется, они стоят там, где их застанет начало: иначе он прошёл бы сквозь полку,
+    /// которой в кадре ещё нет.
+    fn moments(&self, number: i64) -> Vec<Moment> {
+        let Some(opens) = self.cast.opens_after(number) else {
+            return self.moments_shown(number);
+        };
+        let waiting = self.moments_shown(opens).into_iter().map(at_rest);
+        if number + 1 < opens {
+            return waiting.collect();
+        }
+        // На последнем шаге видно, с какой скоростью тело вели до отпускания.
+        let own = self.moments_shown(number).into_iter().zip(waiting);
+        own.map(|(own, waiting)| match own.motion {
+            Motion::Absent => waiting,
+            _ => own,
+        })
+        .collect()
+    }
+
+    /// Тела такими, какими их показывает монтаж.
+    fn moments_shown(&self, number: i64) -> Vec<Moment> {
+        let (now, next) = (self.stands(number), self.stands(number + 1));
+        let bodies = self.cast.bodies.iter().map(|body| {
+            let actor = &self.cast.actors[body.actor];
+            let holds = [&now, &next].map(|stands| {
+                let stand = stands[body.actor].get(body.part);
+                stand.map(|stand| stand.hold(body.middle, self.cast.units))
+            });
+            let moment = moment(actor, number, holds, self.cast);
+            match &body.living {
+                None => moment,
+                Some(living) => as_silhouette(moment, living.at(number)),
+            }
+        });
+        let strips = self.cast.strips.iter();
+        bodies
+            .chain(strips.map(|strip| self.strip_moment(strip, number)))
+            .collect()
     }
 
     fn stands(&self, number: i64) -> Vec<Cow<'_, [Stand]>> {
@@ -143,7 +164,7 @@ impl<'a> Script<'a> {
     }
 
     fn weather(&self, number: i64) -> Weather {
-        let at = moment_of(number);
+        let at = moment_of(self.cast.opens_after(number).unwrap_or(number));
         let mut weather = Weather {
             gravity: [0.0; 2],
             wind: [0.0; 2],
@@ -294,6 +315,23 @@ pub(super) fn moment(
             breaks_off: share(Knob::BreaksOff),
             burst: share(Knob::Burst) * full::BURST,
         }),
+    }
+}
+
+/// Тело ждёт начала: стоит там, где его потом отпустят или поведут.
+fn at_rest(moment: Moment) -> Moment {
+    let motion = match moment.motion {
+        Motion::Held { from, .. } | Motion::Released { from, .. } => {
+            Motion::Held { from, to: from }
+        }
+        other => other,
+    };
+    Moment {
+        motion,
+        sizes: [moment.sizes[0]; 2],
+        frame: [moment.frame[0]; 2],
+        fragile: None,
+        ..moment
     }
 }
 

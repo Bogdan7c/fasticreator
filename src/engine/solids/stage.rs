@@ -14,7 +14,7 @@ use crate::model::{
     project::{Clip, ClipSights},
     time::{Time, TimeRange},
 };
-use media_engine::timeline::{MatterFlow, Posture};
+use media_engine::timeline::{GasFlow, MatterFlow, Posture};
 use std::{
     any::Any,
     sync::{Arc, MutexGuard},
@@ -134,6 +134,13 @@ impl Fallen {
         let progress = self.tape(at);
         let pour = progress.layout()?.pours.get(&clip)?.clone();
         progress.flow(&pour, at)
+    }
+
+    /// Дым клипа в этот момент. `None` — его ещё нет.
+    pub(in crate::engine) fn smoke_at(&self, clip: ClipId, at: Time) -> Option<GasFlow> {
+        let progress = self.tape(at);
+        let puff = progress.layout()?.puffs.get(&clip)?.clone();
+        progress.smoke(&puff, at)
     }
 
     /// Последний ответ на вопрос. Ждать его нельзя: окно перерисуют, когда он придёт.

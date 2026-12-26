@@ -9,6 +9,11 @@ type Point = [f32; 2];
 const FIELD_SIDE: f32 = 96.0;
 /// Клеток запаса вокруг формы: наклон поля снаружи меряют по соседним клеткам.
 const FIELD_ROOM: f32 = 3.0;
+/// Столько клеток поля ложится поперёк самой тонкой полоски: линия тоньше клетки в поле бы пропала, и сквозь неё всё бы
+/// проходило.
+const THIN_CELLS: f32 = 4.0;
+/// Но вдоль полоски клеток не больше стольких, иначе поле волоска заняло бы всю память.
+const LONGEST_FIELD: f32 = 2048.0;
 /// Столько точек стоит на краю самой извилистой формы.
 const MOST_POINTS: f32 = 40.0;
 /// Поворот края резче этого — угол: на нём точка стоит обязательно, иначе тело стояло бы на скруглении.
@@ -100,7 +105,7 @@ impl Form {
                 let ring = (0..MOST_POINTS as u32).map(turn).collect();
                 Self::of_rings(&[ring], Some(FormKind::Disc))
             }
-            Outline::Rings(rings) => Self::of_rings(rings, None),
+            Outline::Rings(rings) => Self::of_rings(rings, plain_rectangle(rings)),
         }
     }
 
@@ -323,7 +328,9 @@ impl Grid {
             }
         }
         let sides = [high[0] - low[0], high[1] - low[1]];
-        let cell = sides[0].max(sides[1]) / (FIELD_SIDE - 2.0 * FIELD_ROOM);
+        let (long, short) = (sides[0].max(sides[1]), sides[0].min(sides[1]));
+        let usual = long / (FIELD_SIDE - 2.0 * FIELD_ROOM);
+        let cell = usual.min((short / THIN_CELLS).max(long / LONGEST_FIELD));
         Self {
             corner: low.map(|side| side - cell * FIELD_ROOM),
             cell,
@@ -391,6 +398,24 @@ impl Weights {
 fn lines(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
     let next = ring.iter().cycle().skip(1);
     ring.iter().copied().zip(next.copied())
+}
+
+/// Прямоугольник без наклона: его края известны точно, и поле ему не нужно, каким бы тонким он ни был.
+fn plain_rectangle(rings: &[Vec<Point>]) -> Option<FormKind> {
+    /// Насколько угол может отойти от своего места, доля стороны: обводка считается с округлением.
+    const NEAR: f32 = 1e-4;
+    let [ring] = rings else { return None };
+    let [a, b, c, d]: [Point; 4] = ring.as_slice().try_into().ok()?;
+    let half = [0, 1].map(|axis| (c[axis] - a[axis]).abs() / 2.0);
+    let is_same = |one: Point, other: Point, axis: usize| {
+        (one[axis] - other[axis]).abs() <= half[axis] * NEAR
+    };
+    // Обойти его могли и вправо, и вниз.
+    let is_straight = [0, 1].into_iter().any(|axis| {
+        let across = 1 - axis;
+        is_same(a, b, axis) && is_same(b, c, across) && is_same(c, d, axis) && is_same(d, a, across)
+    });
+    is_straight.then_some(FormKind::Rectangle { half })
 }
 
 /// Лежит ли точка внутри кольца.
@@ -492,6 +517,39 @@ mod tests {
         let disc = Form::new(&Outline::Disc { radius: 2.0 }).unwrap();
         assert!((disc.area() - std::f32::consts::PI * 4.0).abs() < 0.1);
         assert!(disc.points.len() >= 32, "{}", disc.points.len());
+    }
+
+    /// Линия под титром тоньше сотой доли своей длины, и в поле она всё равно есть.
+    #[test]
+    fn a_thin_line_is_not_lost() {
+        let sides = |[x, y]: Point| vec![[0.0, 0.0], [x, 0.0], [x, y], [0.0, y]];
+        for ring in [sides([14.0, 0.02]), {
+            let mut other_way = sides([0.02, 14.0]);
+            other_way.reverse();
+            other_way
+        }] {
+            let form = Form::new(&Outline::Rings(vec![ring])).unwrap();
+            assert!(matches!(form.kind, FormKind::Rectangle { .. }));
+        }
+        let pointed = vec![
+            [0.0, 0.0],
+            [14.0, 0.0],
+            [14.1, 0.03],
+            [14.0, 0.06],
+            [0.0, 0.06],
+        ];
+        let form = Form::new(&Outline::Rings(vec![pointed])).unwrap();
+        let FormKind::Field(grid) = form.kind else {
+            panic!("у заострённой линии нет поля")
+        };
+        assert!(
+            grid.cell < 0.06 / 3.0 && grid.size[0] < 2100,
+            "{:?}",
+            grid.size
+        );
+        let tilted = vec![[0.0, 0.0], [4.0, 1.0], [3.0, 5.0], [-1.0, 4.0]];
+        let form = Form::new(&Outline::Rings(vec![tilted])).unwrap();
+        assert!(matches!(form.kind, FormKind::Field(_)));
     }
 
     #[test]

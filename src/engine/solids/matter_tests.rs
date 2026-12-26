@@ -57,7 +57,7 @@ impl Stage {
 }
 
 /// Точка кадра от его середины, как в документе.
-fn seen(pixels: &Pixels, [x, y]: [f64; 2]) -> [u8; 3] {
+pub(super) fn seen(pixels: &Pixels, [x, y]: [f64; 2]) -> [u8; 3] {
     pixels.at(x / 1920.0 + 0.5, y / 1080.0 + 0.5)
 }
 
@@ -484,7 +484,7 @@ fn a_cut_keeps_flowing_and_the_end_dries_up() {
     assert!(stage.look(plate, 5.0).0.y > 355.0);
 }
 
-fn save(path: &std::path::Path, pixels: &Pixels) {
+pub(super) fn save(path: &std::path::Path, pixels: &Pixels) {
     let mut bytes = format!("P6 {} {} 255\n", VIEW.width, VIEW.height).into_bytes();
     for y in 0..VIEW.height {
         for x in 0..VIEW.width {

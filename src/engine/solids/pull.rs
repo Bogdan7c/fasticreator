@@ -67,7 +67,7 @@ impl Script<'_> {
                 }
             }
             // Узелков у вещества не бывает.
-            Owner::Matter(_) => Moment::ABSENT,
+            Owner::Matter(_) | Owner::Gas(_) => Moment::ABSENT,
             Owner::Rope(rope) => rope_moment(&cast.links[rope], number, mass),
         }
     }

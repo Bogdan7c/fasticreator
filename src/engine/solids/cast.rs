@@ -4,6 +4,7 @@ use super::{
     actor::{Actor, step_at},
     fasten::{AnchorSource, Ending},
     films::{Film, Rings, STEPS_PER_FRAME, Shooting},
+    gas::{Puff, warms_from},
     limp::{
         Asides, BondSource, Bonds, Bundle, BundleKind, Laid, Link, Owner, limbs_of, strands_of,
     },
@@ -14,14 +15,14 @@ use crate::{
     model::{
         ids::ClipId,
         mask::MaskVector,
-        physics::{LooksLike, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
+        physics::{LooksLike, MatterKind, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
         settings::FrameSize,
         time::Time,
     },
 };
 use physics::{
-    Basin, Body, Brittle, End, Form, Grain, Knot, Living, MOST_SHARDS, Outline, Piece, PieceKind,
-    Tie,
+    Air, Basin, Body, Brittle, End, Form, Grain, Knot, Living, MOST_SHARDS, Outline, Piece,
+    PieceKind, Tie,
 };
 use std::{
     collections::HashMap,
@@ -56,6 +57,9 @@ pub(super) struct Cast {
     pub(super) pours: Vec<Pour>,
     /// Сетка вещества. `None` — его в мире нет.
     pub(super) basin: Option<Basin>,
+    /// Дым и огонь и воздух, в котором они живут.
+    pub(super) puffs: Vec<Puff>,
+    pub(super) air: Option<Air>,
     /// Группы, которые проходят друг сквозь друга целиком. Первые — по одной на участника, дальше — куски из узелков.
     groups: Vec<Owner>,
 }
@@ -183,6 +187,7 @@ pub(super) struct Troupe {
     links: Vec<Link>,
     joints: Vec<Link>,
     matters: Vec<Link>,
+    smokes: Vec<Link>,
     frame: FrameSize,
     purpose: Purpose,
     /// Первый и последний шаг.
@@ -196,13 +201,20 @@ impl Troupe {
         actors.sort_by_key(|actor| actor.role != PhysicsRole::Obstacle);
         let links = Link::gather(&world.links);
         let matters = Link::gather(&world.matters);
+        let is_gas = |link: &Link| {
+            let kind = link.physics().and_then(Physics::matter);
+            kind.is_some_and(MatterKind::is_gas)
+        };
+        let (smokes, matters): (Vec<_>, Vec<_>) = matters.into_iter().partition(is_gas);
         let falling = || {
             let actors = actors.iter();
             let actors =
                 actors.filter_map(|actor| Some((actor.released()?, step_at(actor.end()?).0)));
             let ropes = links.iter().filter(|link| link.is_rope());
             let flows = ropes.chain(&matters);
-            actors.chain(flows.map(|own| (own.steps().start, own.steps().end)))
+            let flows = flows.map(|own| (own.steps().start, own.steps().end));
+            let smokes = smokes.iter().map(|own| (warms_from(own), own.steps().end));
+            actors.chain(flows).chain(smokes)
         };
         // Лишний шаг перед первым отпусканием: по нему видно, с какой скоростью тело вели.
         let first = falling().map(|(released, _)| released).min()? - 1;
@@ -212,6 +224,7 @@ impl Troupe {
             span: (first, last.max(first + 1)),
             joints: Link::gather(&world.joints),
             matters,
+            smokes,
             frame: world.frame,
             purpose: world.purpose,
             links,
@@ -247,6 +260,8 @@ impl Troupe {
             brittle: Vec::new(),
             pours: Vec::new(),
             basin: None,
+            puffs: Vec::new(),
+            air: None,
             groups: Vec::new(),
         };
         cast.groups = (0..cast.actors.len()).map(Owner::Actor).collect();
@@ -298,6 +313,7 @@ impl Troupe {
         cast.add_limp(films);
         cast.add_shards();
         cast.add_matter(self.matters, (self.frame, self.purpose), (first, last));
+        cast.add_gas(self.smokes, (self.frame, self.purpose));
         cast
     }
 }
@@ -483,7 +499,7 @@ impl Cast {
         let mut pairs = self.apart.clone();
         for (one, own) in self.groups.iter().enumerate() {
             // Узелки одного куска держат связи, а не столкновения.
-            if one >= self.actors.len() && !matches!(own, Owner::Matter(_)) {
+            if one >= self.actors.len() && !matches!(own, Owner::Matter(_) | Owner::Gas(_)) {
                 pairs.push((one, one));
             }
             for (other, met) in self.groups.iter().enumerate().skip(one + 1) {
@@ -510,6 +526,7 @@ impl Cast {
                 }
                 Owner::Rope(rope) => named.any(|id| self.links[rope].ids().any(|own| own == *id)),
                 Owner::Matter(own) => named.any(|id| self.pours[own].ids().any(|own| own == *id)),
+                Owner::Gas(own) => named.any(|id| self.puffs[own].ids().any(|own| own == *id)),
             }
         };
         match physics.meeting_rule() {
@@ -545,6 +562,7 @@ impl Cast {
             Owner::Actor(actor) => self.actors[actor].physics(),
             Owner::Rope(rope) => self.links[rope].physics(),
             Owner::Matter(own) => self.pours[own].physics(),
+            Owner::Gas(own) => self.puffs[own].physics(),
         }
     }
 
@@ -579,6 +597,7 @@ impl Cast {
             (own.whole, &own.shards, grain, own.seed).hash(&mut hasher);
         }
         self.note_matter(&mut hasher);
+        self.note_gas(&mut hasher);
         self.bonds.0.hash(&mut hasher);
         self.strangers().hash(&mut hasher);
         self.units.pixels.to_bits().hash(&mut hasher);

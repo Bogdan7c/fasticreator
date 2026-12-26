@@ -90,6 +90,8 @@ impl Scene {
                 bonds: Vec::new(),
                 anchors: Vec::new(),
                 stuffs: Vec::new(),
+                gases: Vec::new(),
+                age: 0.0,
             },
             script: Box::new(|_, _| {}),
         }
