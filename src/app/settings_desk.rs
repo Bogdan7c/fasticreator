@@ -171,6 +171,7 @@ impl EditorApp {
             SettingsAction::SetProxies(proxies) => self.workspace.set_proxies(proxies),
             SettingsAction::CheckProxyFormat(recipe) => self.cache_desk.check_recipe(recipe),
             SettingsAction::SetOriginals(originals) => self.workspace.set_originals(originals),
+            SettingsAction::SetOccupied(occupied) => self.workspace.set_occupied(occupied),
             SettingsAction::SetStorage(storage) => {
                 self.workspace.set_storage(storage);
                 // Место освобождается не сразу: число ещё могут крутить.

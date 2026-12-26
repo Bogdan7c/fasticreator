@@ -33,6 +33,7 @@ pub mod frame_formats;
 pub mod frame_snap;
 pub mod noise;
 pub mod object_masks;
+pub mod occupied;
 pub mod smooth;
 mod tables;
 mod templates;
@@ -62,6 +63,7 @@ pub use frame_formats::{FrameFormatSettings, KeepCare};
 pub use frame_snap::FrameSnapSettings;
 pub use noise::NoiseSettings;
 pub use object_masks::{CutoutOrder, ObjectMaskSettings};
+pub use occupied::{OccupiedChoice, OccupiedSettings};
 pub use originals::OriginalsSettings;
 pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize, ProxyWish};
 pub use smooth::SmoothSettings;
@@ -394,6 +396,12 @@ impl Workspace {
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
     }
 
+    /// Что делать с клипом, под которым занято.
+    pub fn set_occupied(&mut self, occupied: OccupiedSettings) {
+        self.settings.occupied = occupied;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
     /// Где лежит кеш и сколько ему можно занять.
     pub fn set_storage(&mut self, storage: StorageSettings) {
         self.settings.storage = storage;
@@ -558,6 +566,7 @@ impl Workspace {
             storage: std::mem::take(&mut self.settings.storage),
             render_cache: self.settings.render_cache,
             originals: self.settings.originals,
+            occupied: self.settings.occupied,
             proxies: std::mem::take(&mut self.settings.proxies),
             // Библиотека возвращается на место, а выбор приборов остаётся.
             scopes: scopes::ScopeSettings {

@@ -83,6 +83,7 @@ fn overlap_on_the_main_track_moves_the_clip_to_a_free_track() {
         Time::ZERO,
         // Пользователь ведёт клип по той же дорожке.
         0,
+        crate::model::project::OccupiedSpot::GoesAside,
     );
     // Место занято, но выше есть свободная дорожка: клип перескакивает на неё.
     let placed = match plan {
@@ -134,6 +135,7 @@ fn overlap_is_allowed_on_overlay_tracks() {
         Time::ZERO,
         // Пользователь ведёт клип на дорожку выше.
         -1,
+        crate::model::project::OccupiedSpot::GoesAside,
     );
     // Наложение на оверлее — не конфликт: клипы слоями лежат друг на друге.
     let placed = match plan {

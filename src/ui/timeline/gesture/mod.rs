@@ -16,7 +16,7 @@ use crate::ui::timeline::rows::RowUnderPointer;
 // Импортируем действия интерфейса: панель отправляет их владельцу документа.
 use crate::editor::{EditorAction, EditorCommand};
 // Импортируем причину отказа команды: её объясняют словами при отпускании.
-use crate::model::project::{ClipOpError, LinkPolicy};
+use crate::model::project::{ClipOpError, LinkPolicy, OccupiedSpot, PlacedClip, TakenSpot};
 // Импортируем шаги плана правки: ими описывается магнит и связь клипов.
 use crate::model::project::EditStep;
 // Импортируем клип, документ и сам проект.
@@ -79,6 +79,10 @@ pub struct EditModes {
     pub linked: bool,
     // Порог прилипания в экранных точках: он про руку, а не про время.
     pub snap_threshold_px: f32,
+    /// Что делать, когда клип ведут на занятое место.
+    pub occupied: OccupiedSpot,
+    /// Насколько можно заехать на соседа, чтобы клип просто встал к нему вплотную, в точках экрана.
+    pub press_px: f32,
 }
 
 // Реализация спокойных режимов: прилипание и магнит выключены, порог нулевой.
@@ -95,6 +99,8 @@ impl Default for EditModes {
             linked: false,
             // Порог прилипания не участвует.
             snap_threshold_px: 0.0,
+            occupied: OccupiedSpot::GoesAside,
+            press_px: 0.0,
         }
     }
 }
@@ -376,16 +382,17 @@ pub fn finish(
             let mut actions = Vec::new();
             // Места на главной дорожке не нашлось: дорожка создаётся именно сейчас.
             if let Some(pending) = drag.pending_track() {
-                // Переезд на новую дорожку и всё, что сдвигается следом.
-                let lifted = EditorCommand::MoveClipToNewTrack {
-                    // Клип жеста один: новая дорожка описывает только его.
-                    clip: drag.primary(),
-                    start: pending.lift.start,
-                    place: pending.place,
-                };
-                let companions = pending.lift.companions.iter().copied();
+                // Переезд на новые дорожки и всё, что сдвигается следом.
+                let rows = pending.rows.iter().cloned();
+                let companions = pending.companions.iter().copied();
+                let links = LinkPolicy::of(state.timeline.linked_tracks);
+                let leaving = pending.rows.iter().flat_map(|row| &row.clips);
+                let mut keep: Vec<ClipId> = leaving.map(|(clip, _)| *clip).collect();
+                keep.extend(moved_clips(&pending.companions).iter().map(|it| it.clip));
+                let cleared = clearing(pending.spots.iter().copied(), &keep, links);
                 actions.extend(one_action(
-                    std::iter::once(lifted)
+                    cleared
+                        .chain(rows.map(EditorCommand::MoveToNewTrack))
                         .chain(companions.map(command_for_step))
                         .collect(),
                 ));
@@ -573,6 +580,45 @@ fn one_action(mut commands: Vec<EditorCommand>) -> Vec<EditorAction> {
         _ => EditorCommand::Group(commands),
     };
     vec![EditorAction::Preview(command)]
+}
+
+/// Сначала места расчищают, потом клипы переезжают: всё одной правкой.
+fn replacing(steps: &[EditStep], spots: Vec<TakenSpot>, links: LinkPolicy) -> Vec<EditorCommand> {
+    let keep: Vec<ClipId> = moved_clips(steps).iter().map(|it| it.clip).collect();
+    clearing(spots.into_iter(), &keep, links)
+        .chain(steps.iter().copied().map(command_for_step))
+        .collect()
+}
+
+fn clearing(
+    spots: impl Iterator<Item = TakenSpot>,
+    keep: &[ClipId],
+    links: LinkPolicy,
+) -> impl Iterator<Item = EditorCommand> {
+    spots.map(move |spot| EditorCommand::ClearSpot {
+        spot,
+        keep: keep.to_vec(),
+        links,
+    })
+}
+
+/// Куда встают клипы, если выполнить шаги.
+fn moved_clips(steps: &[EditStep]) -> Vec<PlacedClip> {
+    steps
+        .iter()
+        .filter_map(|step| match *step {
+            EditStep::Move {
+                clip,
+                to_track,
+                start,
+            } => Some(PlacedClip {
+                clip,
+                track: to_track,
+                start,
+            }),
+            EditStep::Trim { .. } => None,
+        })
+        .collect()
 }
 
 // Переводим один шаг плана в команду документа.

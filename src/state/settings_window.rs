@@ -6,6 +6,7 @@ use media_engine::films::{FilmFormat, FilmTrial};
 pub enum SettingsPage {
     #[default]
     General,
+    Timeline,
     Playback,
     RenderCache,
     Proxies,
@@ -18,8 +19,9 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::General,
+        Self::Timeline,
         Self::Playback,
         Self::RenderCache,
         Self::Proxies,
@@ -34,6 +36,7 @@ impl SettingsPage {
     pub const fn label(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Timeline => "Timeline",
             Self::Playback => "Playback",
             Self::RenderCache => "Render cache",
             Self::Proxies => "Proxies",

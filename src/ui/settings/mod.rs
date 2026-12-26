@@ -13,6 +13,7 @@ mod render_cache;
 mod rows;
 mod smooth_motion;
 mod storage;
+mod timeline;
 mod tracking;
 
 use crate::{
@@ -26,9 +27,9 @@ use crate::{
     ui::inspector::TrackRequest,
     widgets::dialog::dialog,
     workspace::{
-        DetailSettings, NoiseSettings, ObjectMaskSettings, OriginalsSettings, ProxySettings,
-        RenderCacheSettings, SmoothSettings, StorageSettings, TrackingSettings, WorkspaceAction,
-        WorkspaceSettings,
+        DetailSettings, NoiseSettings, ObjectMaskSettings, OccupiedSettings, OriginalsSettings,
+        ProxySettings, RenderCacheSettings, SmoothSettings, StorageSettings, TrackingSettings,
+        WorkspaceAction, WorkspaceSettings,
     },
 };
 use egui::{
@@ -67,6 +68,7 @@ pub enum SettingsAction {
     MeasureFormats,
     SetStorage(StorageSettings),
     SetOriginals(OriginalsSettings),
+    SetOccupied(OccupiedSettings),
     ChooseCacheFolder,
     UseUsualCacheFolder,
     ClearCache(CacheKind),
@@ -124,6 +126,7 @@ pub fn show(
             .id_salt(window.page.label())
             .show(&mut content, |list| match window.page {
                 SettingsPage::General => general::show(list, config, view, &mut actions),
+                SettingsPage::Timeline => timeline::show(list, config, view, &mut actions),
                 SettingsPage::Playback => playback::show(list, config, view, &mut actions),
                 SettingsPage::RenderCache => {
                     render_cache::show(list, config, view, &mut actions);

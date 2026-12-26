@@ -43,7 +43,7 @@ impl Seating {
 }
 
 impl Project {
-    pub(super) fn seating_of(&self, clip: &Clip) -> Result<Seating, ClipOpError> {
+    pub fn seating_of(&self, clip: &Clip) -> Result<Seating, ClipOpError> {
         self.seating_of_content(clip.content(), clip.stream())
     }
 

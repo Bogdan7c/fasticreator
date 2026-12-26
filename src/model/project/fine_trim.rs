@@ -4,7 +4,9 @@
 //! можно двигать сколько угодно раз. Состав не пересчитывается на ходу: иначе склейка звука,
 //! мимо которой проехала склейка картинки, прилипала бы к ней.
 
-use super::{Clip, ClipEdge, ClipMotion, ClipOpError, EditOutcome, LinkPolicy, Project};
+use super::{
+    Clip, ClipEdge, ClipMotion, ClipOpError, EditOutcome, LinkPolicy, Project, Track, TrackKind,
+};
 use crate::model::ids::ClipId;
 use crate::model::time::Time;
 use std::collections::HashMap;
@@ -268,15 +270,20 @@ impl Project {
             .min(clip.duration())
     }
 
-    /// На главной дорожке нельзя наехать на соседа, который в правке не участвует.
+    /// Нельзя наехать на соседа, который в правке не участвует: под чужим клипом его не видно.
     fn room_beside(&self, clip: &Clip, part: Part, trim: &FineTrim) -> TrimRoom {
+        let is_sound_edge =
+            |track: &Track| matches!(part, Part::Edge(_)) && track.kind() == TrackKind::Audio;
         let track = match self.track_of_clip(clip.id()) {
-            Some(track) if self.is_main_track(track.id()) && part != Part::Content => track,
+            // Край звука под соседний звук заводят нарочно.
+            Some(track) if part != Part::Content && !is_sound_edge(track) => track,
             _ => return TrimRoom::ANY,
         };
         let mut room = TrimRoom::ANY;
         for other in track.clips() {
-            if trim.clips().any(|id| id == other.id()) {
+            if trim.clips().any(|id| id == other.id())
+                || self.sounds_may_meet(clip.id(), other.id())
+            {
                 continue;
             }
             if other.start() >= clip.end() && part != START {

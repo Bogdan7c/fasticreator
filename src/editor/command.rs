@@ -11,7 +11,7 @@ use effect_catalog::Effect;
 use effect_catalog::KnobValues;
 use std::sync::Arc;
 
-use crate::model::project::NewTrackPlace;
+use crate::model::project::{NewRow, TakenSpot};
 use crate::model::shape::ShapeEdit;
 use crate::model::sound_care::VoiceCare;
 use crate::model::speed_curve::SpeedRendering;
@@ -243,18 +243,15 @@ pub enum EditorCommand {
         // Новое начало клипа на таймлайне.
         start: Time,
     },
-    // Поставить клип на новую дорожку нужного вида.
-    //
-    // Так работает перескок клипа, которому не хватило места на главной дорожке: дорожку
-    // и переезд делает одна команда, поэтому в истории остаётся одна запись, а отмена
-    // убирает и клип, и созданную под него дорожку.
-    MoveClipToNewTrack {
-        // Клип, который переезжает.
-        clip: ClipId,
-        // Новое начало клипа на таймлайне.
-        start: Time,
-        // Где в списке встанет новая дорожка.
-        place: NewTrackPlace,
+    /// Поставить клипы на новую дорожку: так уходят те, кому не хватило места.
+    ///
+    /// Дорожку и переезд делает одна команда, поэтому отмена убирает и то и другое.
+    MoveToNewTrack(NewRow),
+    /// Расчистить промежуток дорожки под клипы `keep`: их переезд идёт следом в той же правке.
+    ClearSpot {
+        spot: TakenSpot,
+        keep: Vec<ClipId>,
+        links: LinkPolicy,
     },
     // Обрезать край клипа.
     // Команда подключена ручками обрезки по краям плашки (шаг 10).
@@ -625,11 +622,14 @@ pub enum EditorCommand {
 }
 
 impl EditorCommand {
-    /// Меняет ли команда только положение и края клипов.
+    /// Меняет ли команда только положение и края клипов. Расчистка места под переезд — часть переезда.
     pub(super) fn only_moves_clips(&self) -> bool {
         matches!(
             self,
-            Self::MoveClip { .. } | Self::MoveClipToNewTrack { .. } | Self::TrimClip { .. }
+            Self::MoveClip { .. }
+                | Self::MoveToNewTrack(_)
+                | Self::ClearSpot { .. }
+                | Self::TrimClip { .. }
         )
     }
 }

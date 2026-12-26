@@ -879,21 +879,25 @@ fn run_command(
             .map(|outcome| edited(outcome, DocumentChange::ClipMoved { clip, to_track }))
             .map_err(CommandError::Clip),
         // Переезд на новую дорожку: дорожка и переезд — одна правка, поэтому и описание одно.
-        EditorCommand::MoveClipToNewTrack { clip, start, place } => document
-            .move_clip_to_new_track(clip, start, place)
-            .map(|track| {
-                // Группа описывает оба следствия: появилась дорожка и переехал клип.
-                DocumentChange::Group(vec![
-                    // Сначала дорожка: её интерфейс рисует до переезда клипа.
-                    DocumentChange::TrackInserted { track },
-                    // Затем сам переезд: выделение остаётся на том же клипе.
-                    DocumentChange::ClipMoved {
+        EditorCommand::MoveToNewTrack(row) => {
+            let clips: Vec<ClipId> = row.clips.iter().map(|(clip, _)| *clip).collect();
+            document
+                .move_clips_to_new_track(row)
+                .map(|track| {
+                    // Сначала дорожка, затем переезды: в этом порядке их показывает интерфейс.
+                    let moved = clips.into_iter().map(|clip| DocumentChange::ClipMoved {
                         clip,
                         to_track: track,
-                    },
-                ])
-            })
-            .map_err(CommandError::Clip),
+                    });
+                    let inserted = std::iter::once(DocumentChange::TrackInserted { track });
+                    DocumentChange::Group(inserted.chain(moved).collect())
+                })
+                .map_err(CommandError::Clip)
+        }
+        EditorCommand::ClearSpot { spot, keep, links } => staged(document, |document| {
+            document.clear_spot(spot, &keep, links)?;
+            Ok(DocumentChange::SpotCleared)
+        }),
         // Обрезка края: описание называет клип и сдвинутый край.
         EditorCommand::TrimClip { clip, edge, at } => document
             .trim_clip(clip, edge, at)

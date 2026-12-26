@@ -230,6 +230,7 @@ fn paint_clipped(
                     options: TimelineOptions {
                         pause_on_scrub: true,
                         mixer_visible: false,
+                        occupied: Default::default(),
                     },
                     before_drag: project,
                     visuals: &NoVisuals,

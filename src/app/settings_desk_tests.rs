@@ -5,7 +5,7 @@ use crate::{
     state::settings_window::SettingsPage,
     theme::ThemeChoice,
     ui::editor_request::EditorActionRequest,
-    workspace::{CutoutOrder, NetworkUse},
+    workspace::{CutoutOrder, NetworkUse, OccupiedChoice},
 };
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable as _};
@@ -43,6 +43,16 @@ fn settings_open_with_a_key_and_change_the_editor_at_once() {
     let before = window.app().workspace().settings().pause_on_scrub();
     flip(&mut window, "Pause while scrubbing");
     assert_ne!(window.app().workspace().settings().pause_on_scrub(), before);
+
+    window.click("Timeline");
+    let label = OccupiedChoice::FreeTrack.label();
+    let shown = |node: &egui_kittest::Node<'_>| node.value().as_deref() == Some(label);
+    let list = window.harness.get_all_by_role(Role::ComboBox).find(shown);
+    list.expect("выбор стоит на странице").click();
+    window.settle();
+    window.click("Replaces what is there");
+    let occupied = window.app().workspace().settings().occupied;
+    assert_eq!(occupied.clip, OccupiedChoice::Replace);
 
     window.click("Tracking");
     window.click("Every frame");

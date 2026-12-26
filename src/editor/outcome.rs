@@ -74,6 +74,8 @@ pub enum DocumentChange {
     ClipVolumeChanged,
     /// Субтитры из речи встали вместо прежних.
     CaptionsPlaced,
+    /// С дорожки убрано то, что занимало место под другой клип.
+    SpotCleared,
     /// Все субтитры из речи сменили вид.
     CaptionsRestyled,
     /// Исправлен текст речи.

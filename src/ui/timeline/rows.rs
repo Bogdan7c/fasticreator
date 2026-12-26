@@ -40,8 +40,12 @@ pub fn row_height(track: &Track, config: &AppConfig) -> f32 {
 // что раскладка обязана оставаться дешёвой копией и не выделять память под себя.
 ///
 /// Дорожка, для которой `is_hidden` отвечает «да», высоты не получает: место под курсором её обходит.
+///
+/// Высоту даёт дорожка из `before_drag`, документа до жеста. Узкая дорожка слоёв, с которой увели
+/// последний слой, стала бы высокой прямо под рукой, и клип скакал бы между двумя строками.
 pub fn fill_row_offsets(
     tracks: &[Track],
+    before_drag: &[Track],
     config: &AppConfig,
     is_hidden: impl Fn(&Track) -> bool,
     offsets: &mut Vec<f32>,
@@ -54,10 +58,12 @@ pub fn fill_row_offsets(
     offsets.push(0.0);
     // Накапливаем высоту по порядку отображения дорожек.
     let mut accumulated = 0.0;
-    for track in tracks {
+    for (row, track) in tracks.iter().enumerate() {
         // Следующая строка начинается ровно там, где кончилась предыдущая.
         if !is_hidden(track) {
-            accumulated += row_height(track, config);
+            let before = before_drag.get(row);
+            let known = before.filter(|before| before.id() == track.id());
+            accumulated += row_height(known.unwrap_or(track), config);
         }
         offsets.push(accumulated);
     }
@@ -241,7 +247,13 @@ mod tests {
         let project = three_tracks();
         let config = AppConfig::default();
         let mut offsets = Vec::new();
-        fill_row_offsets(project.tracks(), &config, all_shown, &mut offsets);
+        fill_row_offsets(
+            project.tracks(),
+            project.tracks(),
+            &config,
+            all_shown,
+            &mut offsets,
+        );
         let plain = TrackRows::new(project.tracks(), 10.0, &offsets);
         let spans = [0, 1, 2].map(|row| plain.span(row).unwrap());
         let total = plain.total_height();
@@ -265,7 +277,13 @@ mod tests {
         let config = AppConfig::default();
         // Накопленные высоты строк считаются из документа.
         let mut offsets = Vec::new();
-        fill_row_offsets(project.tracks(), &config, all_shown, &mut offsets);
+        fill_row_offsets(
+            project.tracks(),
+            project.tracks(),
+            &config,
+            all_shown,
+            &mut offsets,
+        );
         // Верх содержимого прокрутки задан числом: раскладка не зависит от окна.
         let rows = TrackRows::new(project.tracks(), 100.0, &offsets);
         // Первая строка начинается от верха содержимого.
@@ -294,7 +312,13 @@ mod tests {
         let config = AppConfig::default();
         // Накопленные высоты строк считаются из документа.
         let mut offsets = Vec::new();
-        fill_row_offsets(project.tracks(), &config, all_shown, &mut offsets);
+        fill_row_offsets(
+            project.tracks(),
+            project.tracks(),
+            &config,
+            all_shown,
+            &mut offsets,
+        );
         // Раскладка начинается с сотой точки.
         let rows = TrackRows::new(project.tracks(), 100.0, &offsets);
         // Верх первой строки принадлежит первой дорожке.
@@ -321,7 +345,13 @@ mod tests {
         let config = AppConfig::default();
         // Накопленные высоты строк.
         let mut offsets = Vec::new();
-        fill_row_offsets(project.tracks(), &config, all_shown, &mut offsets);
+        fill_row_offsets(
+            project.tracks(),
+            project.tracks(),
+            &config,
+            all_shown,
+            &mut offsets,
+        );
         // Раскладка начинается с нуля: видимая часть тоже задаётся в координатах содержимого.
         let rows = TrackRows::new(project.tracks(), 0.0, &offsets);
         // Высокий вид показывает все строки.
@@ -339,7 +369,13 @@ mod tests {
         // Пустой документ не даёт ни одной видимой строки.
         let empty = Project::new(ProjectSettings::default());
         let mut empty_offsets = Vec::new();
-        fill_row_offsets(empty.tracks(), &config, all_shown, &mut empty_offsets);
+        fill_row_offsets(
+            empty.tracks(),
+            empty.tracks(),
+            &config,
+            all_shown,
+            &mut empty_offsets,
+        );
         let empty_rows = TrackRows::new(empty.tracks(), 0.0, &empty_offsets);
         assert_eq!(empty_rows.visible_rows(Rangef::new(0.0, 500.0)), 0..0);
         assert_eq!(empty_rows.total_height(), 0.0);
@@ -354,11 +390,23 @@ mod tests {
         let config = AppConfig::default();
         // Буфер заполняется дважды: состав строк между кадрами не меняется.
         let mut offsets = Vec::new();
-        fill_row_offsets(project.tracks(), &config, all_shown, &mut offsets);
+        fill_row_offsets(
+            project.tracks(),
+            project.tracks(),
+            &config,
+            all_shown,
+            &mut offsets,
+        );
         // Запоминаем выделенную ёмкость после первого заполнения.
         let capacity = offsets.capacity();
         // Второе заполнение не должно менять ни числа элементов, ни ёмкости.
-        fill_row_offsets(project.tracks(), &config, all_shown, &mut offsets);
+        fill_row_offsets(
+            project.tracks(),
+            project.tracks(),
+            &config,
+            all_shown,
+            &mut offsets,
+        );
         assert_eq!(offsets.len(), project.tracks().len() + 1);
         assert_eq!(offsets.capacity(), capacity);
         // Первый элемент всегда ноль: он задаёт верх содержимого прокрутки.
@@ -372,7 +420,13 @@ mod tests {
         let config = AppConfig::default();
         let mut offsets = Vec::new();
         let is_title = |track: &Track| track.kind() == TrackKind::Text;
-        fill_row_offsets(project.tracks(), &config, is_title, &mut offsets);
+        fill_row_offsets(
+            project.tracks(),
+            project.tracks(),
+            &config,
+            is_title,
+            &mut offsets,
+        );
         let rows = TrackRows::new(project.tracks(), 0.0, &offsets);
         assert_eq!(rows.total_height(), 2.0 * config.layout.track_height);
         assert_eq!(rows.index_at(config.layout.track_height), Some(2));

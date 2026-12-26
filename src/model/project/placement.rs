@@ -7,7 +7,9 @@
 //!
 //! Дорожки делятся на два вида, и это правило взято у оригинала:
 //! - **главная видеодорожка** — базовая: на ней клипы не накладываются друг на друга;
-//! - **оверлейные дорожки** (всё остальное) — слои: наложение по времени там разрешено.
+//! - **оверлейные дорожки** (всё остальное) — слои: этот модуль перенос туда разрешает всегда, а чтобы
+//!   клип никого не спрятал, следит соседний модуль `occupied`. Край картинки или титра упирается в соседа
+//!   на любой дорожке.
 //!
 //! Если на главной дорожке место занято, клип ищет свободную дорожку того же вида — сначала
 //! выше по стеку (так появляются оверлеи в оригинале), затем ниже. Если свободной дорожки нет,
@@ -18,7 +20,7 @@
 //! overwrite/ripple документ такого не делает (магнит основной дорожки — шаг 11).
 
 // Импортируем клип, дорожку и сам документ: запросы читают их, но не меняют.
-use super::{Clip, Project, Track, TrackKind};
+use super::{Clip, OccupiedSpot, Project, Track, TrackKind};
 // Импортируем край клипа: обрезка бывает только у двух границ.
 use super::ClipEdge;
 // Импортируем причину отказа команды: план отвечает ею же, чтобы не заводить второй словарь.
@@ -49,6 +51,7 @@ pub enum Placement {
 // Реализация чтения итога: интерфейсу нужен вердикт о месте.
 impl Placement {
     // Проверяем, свободно ли место.
+    #[cfg(test)]
     pub fn is_free(self) -> bool {
         // Свободно только одно состояние: остальные два означают отказ.
         matches!(self, Self::Free)
@@ -335,12 +338,15 @@ impl Project {
             // Край встал вне клипа или материал этого не позволяет: причина типизирована.
             Err(error) => return Placement::Refused(error),
         };
-        // На оверлейных дорожках край заходит на соседа свободно: это слой, а не конфликт.
-        if !self.is_main_track(track.id()) {
-            // Место считается свободным.
+        // Звук под соседний звук заводят нарочно, а картинка и титр спрятали бы соседа под собой.
+        if track.kind() == TrackKind::Audio {
             return Placement::Free;
         }
-        // На главной дорожке ищем соседа, который занимает новое место края.
+        // Клип, который уже лежит внахлёст, укорачивать можно всегда.
+        if timeline.start() >= trimmed.start() && timeline.end() <= trimmed.end() {
+            return Placement::Free;
+        }
+        // Ищем соседа, который занимает новое место края.
         match blocking_neighbour(track, timeline, Some(clip), also_moving) {
             // Сосед мешает: интерфейс покажет конфликт до подтверждения.
             Some(by) => Placement::Blocked { by },
@@ -425,6 +431,7 @@ impl Project {
         time_shift: Time,
         // Сдвиг по дорожкам: отрицательный означает выше по стеку.
         track_delta: i64,
+        occupied: OccupiedSpot,
     ) -> ShiftPlan {
         // Без участников планировать нечего: пустой жест не описывает перемещение.
         if moving.is_empty() {
@@ -439,12 +446,12 @@ impl Project {
             Err(error) => return ShiftPlan::Refused(error),
         };
         // Сначала пробуем положение, которое выбрал пользователь.
-        match self.place_at_delta(moving, &targets, track_delta, primary) {
+        match self.place_at_delta(moving, &targets, track_delta, primary, occupied) {
             // Запрошенное положение годится: клипы встают туда, куда их вели.
             Ok(placed) => ShiftPlan::Placed(placed),
             // Положение занято: ищем свободную дорожку тем же сдвигом группы.
             Err(first) => self
-                .place_nearby(moving, &targets, track_delta, primary)
+                .place_nearby(moving, &targets, track_delta, primary, occupied)
                 // Свободного места не нашлось: отказ объясняет, чего именно не хватает.
                 .unwrap_or_else(|| self.verdict_without_room(moving, primary, first)),
         }
@@ -464,6 +471,7 @@ impl Project {
         track_delta: i64,
         // Клип под указателем: по строкам едут только клипы его рода.
         primary: ClipId,
+        occupied: OccupiedSpot,
     ) -> Option<ShiftPlan> {
         // Перебираем расстояния до соседних дорожек.
         for distance in 1..=self.track_slice().len() {
@@ -483,7 +491,8 @@ impl Project {
                     continue;
                 };
                 // Положение группы на этой дорожке годится: отвечаем им.
-                if let Ok(placed) = self.place_at_delta(moving, targets, delta, primary) {
+                let there = self.place_at_delta(moving, targets, delta, primary, occupied);
+                if let Ok(placed) = there {
                     // Нашлось свободное место: клипы встанут туда.
                     return Some(ShiftPlan::Placed(placed));
                 }
@@ -508,6 +517,8 @@ impl Project {
         track_delta: i64,
         // Клип под указателем: по строкам едут только клипы его рода.
         primary: ClipId,
+        // Клип, который затирает соседа, занятому месту рад.
+        occupied: OccupiedSpot,
     ) -> Result<Vec<PlacedClip>, Placement> {
         // Идентификаторы переезжающих клипов: они не считаются соседями друг другу.
         let group: Vec<ClipId> = moving.iter().map(|entry| entry.clip).collect();
@@ -536,8 +547,14 @@ impl Project {
             };
             // Проверяем место этого клипа теми же правилами, что и одиночное перемещение.
             let verdict = self.plan_move(entry.clip, track.id(), *start, &group);
+            let is_welcome = match verdict {
+                Placement::Free => true,
+                // Затирает только тот род клипов, который ведут рукой.
+                Placement::Blocked { .. } => follows && occupied == OccupiedSpot::Replaces,
+                Placement::Refused(_) => false,
+            };
             // Место не подошло: дальше проверять нечего.
-            if !verdict.is_free() {
+            if !is_welcome {
                 // Отдаём первый же отказ: он и объяснит пользователю причину.
                 return Err(verdict);
             }
@@ -564,7 +581,8 @@ impl Project {
         track_delta: i64,
     ) -> Option<Vec<PlacedClip>> {
         let targets = self.resolve_time(moving, time_shift).ok()?;
-        self.place_at_delta(moving, &targets, track_delta, primary)
+        let occupied = OccupiedSpot::GoesAside;
+        self.place_at_delta(moving, &targets, track_delta, primary, occupied)
             .ok()
     }
 

@@ -26,10 +26,11 @@ use crate::library::DraggedMaterial;
 use super::TimelineAction;
 use crate::editor::{EditorAction, EditorCommand};
 // Импортируем типы документа: описание клипа, скорость, проект и вид дорожки.
+use crate::model::ids::TrackId;
 use crate::model::media::MediaKind;
 use crate::model::project::{
-    Clip, ClipOpError, ClipSpec, LinkPolicy, Material, MediaPlace, NewTrackPlace, Placement,
-    Project, Seating, SourceEdit, Speed,
+    Clip, ClipOpError, ClipSpec, LinkPolicy, Material, MediaPlace, NewTrackPlace, OccupiedSpot,
+    Placement, Project, Seating, SourceEdit, Speed, TakenSpot, Track,
 };
 use crate::timeline::snap;
 use crate::ui::timeline::gesture::EditModes;
@@ -98,6 +99,14 @@ pub(super) struct DropContext<'a> {
     pub theme: &'a AppTheme,
 }
 
+/// Что лежит под местом нового клипа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Beneath {
+    Nothing,
+    /// Другой клип: настройка велит его затереть.
+    Cleared,
+}
+
 // Что перенос даст на таймлайне: куда клип встанет и чем это кончится.
 enum DropTarget {
     /// Магнит главной дорожки: материал встаёт на склейку, остальное раздвигается.
@@ -111,6 +120,8 @@ enum DropTarget {
         track: crate::model::ids::TrackId,
         // Начало клипа на таймлайне.
         at: Time,
+        /// Затрёт ли он то, что там лежит.
+        beneath: Beneath,
     },
     // Клип встанет на новую дорожку: дорожки этого вида под курсором нет.
     NewTrack {
@@ -187,15 +198,25 @@ pub(super) fn show(
             );
         }
         // Клип встаёт на существующую дорожку.
-        DropTarget::Existing { track, .. } => {
+        DropTarget::Existing { track, at, beneath } => {
+            let (range, _) = clip_geometry(&source, at);
             // Вставка идёт командой: она же проверит место ещё раз перед записью.
-            actions.push(
-                EditorAction::Command(EditorCommand::InsertMedia {
-                    spec,
-                    place: MediaPlace::Track(track),
-                })
-                .into(),
-            );
+            let insert = EditorCommand::InsertMedia {
+                spec,
+                place: MediaPlace::Track(track),
+            };
+            let command = match beneath {
+                Beneath::Nothing => insert,
+                Beneath::Cleared => EditorCommand::Group(vec![
+                    EditorCommand::ClearSpot {
+                        spot: TakenSpot { track, range },
+                        keep: Vec::new(),
+                        links: LinkPolicy::of(ctx.modes.linked),
+                    },
+                    insert,
+                ]),
+            };
+            actions.push(EditorAction::Command(command).into());
         }
         // Клип встаёт на новую дорожку: дорожка и клип — одна правка.
         DropTarget::NewTrack { place, .. } => {
@@ -294,18 +315,20 @@ fn resolve_target(
     };
     // Считаем время клипа: длительность материала делится на обычную скорость.
     let (target, duration) = clip_geometry(source, at);
+    let (target, duration) = match pressed(ctx, track, source, target) {
+        Some(start) => clip_geometry(source, start),
+        None => (target, duration),
+    };
     // Проверяем место тем же правилом, что и команда вставки.
     match ctx
         .document
         .plan_insert(track.id(), source.seating, target.start(), duration)
     {
         // Место свободно: клип встанет на эту дорожку.
-        Placement::Free => DropTarget::Existing {
-            // Дорожка, принимающая материал.
-            track: track.id(),
-            // Начало клипа.
-            at: clamp_start(target.start()),
-        },
+        Placement::Free => on_track(ctx, track.id(), target),
+        Placement::Blocked { .. } if ctx.modes.occupied == OccupiedSpot::Replaces => {
+            on_track(ctx, track.id(), target)
+        }
         // Место занято: предлагаем новую дорожку того же вида.
         Placement::Blocked { .. } => DropTarget::NewTrack {
             // Время берётся у курсора.
@@ -328,6 +351,44 @@ fn resolve_target(
             other => DropTarget::Refused(other),
         },
     }
+}
+
+/// Клип встаёт на дорожку, а если под ним занято — обходит занятое или затирает его.
+fn on_track(ctx: &DropContext<'_>, track: TrackId, range: TimeRange) -> DropTarget {
+    let at = range.start();
+    let free = ctx.document.row_for_new(track, range);
+    match (ctx.modes.occupied, free) {
+        (OccupiedSpot::Replaces, free) => DropTarget::Existing {
+            track,
+            at,
+            beneath: if free == Ok(track) {
+                Beneath::Nothing
+            } else {
+                Beneath::Cleared
+            },
+        },
+        (OccupiedSpot::GoesAside, Ok(track)) => DropTarget::Existing {
+            track,
+            at,
+            beneath: Beneath::Nothing,
+        },
+        (OccupiedSpot::GoesAside, Err(place)) => DropTarget::NewTrack { at, place },
+    }
+}
+
+/// Начало клипа, который лишь задел соседа краем: вплотную к нему.
+fn pressed(
+    ctx: &DropContext<'_>,
+    track: &Track,
+    source: &Dragged,
+    range: TimeRange,
+) -> Option<Time> {
+    let is_wanted = ctx.modes.snapping && ctx.modes.occupied == OccupiedSpot::GoesAside;
+    if !is_wanted || !source.seating.accepts(track.kind()) {
+        return None;
+    }
+    let reach = ctx.view.visible_span(ctx.modes.press_px);
+    ctx.document.pressed_start(track.id(), range, &[], reach)
 }
 
 /// Место на главной дорожке, пока включён магнит: он не оставляет дыр и ничего не перекрывает.
@@ -450,7 +511,7 @@ fn draw_preview(
     // Время и строка дорожки берутся у цели переноса.
     let (at, row_index) = match target {
         // Клип встаёт на существующую дорожку: строка берётся по её месту в списке.
-        DropTarget::Existing { track, at } | DropTarget::Insert { track, at } => (
+        DropTarget::Existing { track, at, .. } | DropTarget::Insert { track, at } => (
             *at,
             ctx.document
                 .tracks()
@@ -526,7 +587,7 @@ fn preview_label(
     // Разбираем цель переноса: слова зависят от неё.
     match target {
         // Клип встаёт на существующую дорожку: называем её подпись.
-        DropTarget::Existing { track, .. } => {
+        DropTarget::Existing { track, beneath, .. } => {
             // Имя дорожки берётся у документа.
             let name = ctx
                 .document
@@ -537,7 +598,10 @@ fn preview_label(
                 // Дорожка исчезла между расчётом и подписью: подпись остаётся честной.
                 .unwrap_or("?");
             // Подпись называет время и дорожку.
-            format!("{time} · {name}")
+            match beneath {
+                Beneath::Nothing => format!("{time} · {name}"),
+                Beneath::Cleared => format!("{time} · {name} · replace"),
+            }
         }
         // Клип встаёт на новую дорожку: говорим об этом прямо.
         DropTarget::Insert { .. } => format!("{time} · insert"),
@@ -737,6 +801,7 @@ mod tests {
             track: project.tracks()[0].id(),
             // Начало клипа.
             at: seconds(3.0),
+            beneath: Beneath::Nothing,
         };
         // Описание ссылается на источник, а не несёт его данные.
         let spec = clip_spec(&project, media, &target).expect("место описано");

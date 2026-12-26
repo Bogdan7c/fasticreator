@@ -161,7 +161,7 @@ use crate::timeline::layout::{
 };
 use crate::ui::editor_request::EditorActionRequest;
 use crate::ui::inspector::TrackRequest;
-use crate::workspace::WorkspaceAction;
+use crate::workspace::{OccupiedSettings, WorkspaceAction};
 pub use drop_creative::CreativeDrop;
 
 // Рисуем нижнюю зону таймлайна и собираем действия, которые запросил пользователь.
@@ -263,7 +263,7 @@ pub fn show(
     let clips_width = frame.clips_width();
     state.timeline.remember_body_width(clips_width);
     // Режимы монтажа кадра: прилипание снимается модификатором Alt на время жеста.
-    let modes = edit_modes(ui, state);
+    let modes = edit_modes(ui, state, inputs.options.occupied);
     // Тулбар: инструменты, зум и режимы.
     actions.extend(toolbar::show(
         // Место отрисовки: полоса тулбара с отступом в один пиксель под разделитель.
@@ -418,6 +418,7 @@ fn edit_modes(
     ui: &Ui,
     // Состояние интерфейса: переключатели режимов таймлайна.
     state: &UiState,
+    occupied: OccupiedSettings,
 ) -> gesture::EditModes {
     // Клип между соседями двигают с зажатым Alt: там он выбирает правку, а не снимает прилипание.
     let alt_selects_slide = state.timeline.drag().is_some_and(|drag| {
@@ -435,6 +436,8 @@ fn edit_modes(
         linked: state.timeline.linked_tracks,
         // Порог прилипания в экранных точках берётся из конфига.
         snap_threshold_px: crate::config::LayoutConfig::TIMELINE_SNAP_THRESHOLD_PX,
+        occupied: occupied.clip.spot(),
+        press_px: occupied.press_within(),
     }
 }
 
@@ -453,12 +456,14 @@ pub struct TimelineInputs<'a> {
 }
 
 // Настройки рабочего пространства, которые показывает и меняет панель таймлайна.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimelineOptions {
     // Ставить ли воспроизведение на паузу, когда пользователь тянет плейхед.
     pub pause_on_scrub: bool,
     /// Показан ли микшер.
     pub mixer_visible: bool,
+    /// Что делать, когда клип ведут на занятое место.
+    pub occupied: OccupiedSettings,
 }
 
 // Ведём окно времени за курсором у краёв вида: так клип можно утащить дальше одного экрана.

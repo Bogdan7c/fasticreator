@@ -170,8 +170,10 @@ fn a_clip_dragged_above_the_tracks_gets_its_own() {
     let right = chip.width() * 0.25;
     scene.drag(chip.center(), Vec2::new(right, -chip.height() * 1.5));
     let lifted = scene.video[1];
-    assert_eq!(scene.app.document().tracks().len(), 3);
+    // Свою дорожку получил и звук: под ним лежал бы звук соседей.
+    assert_eq!(scene.app.document().tracks().len(), 4);
     assert_eq!(scene.row_of(lifted), 0);
+    assert_eq!(scene.row_of(scene.audio[1]), 3);
     let starts = scene.starts();
     assert_eq!([starts[0], starts[2]], [secs(0.0), secs(2.0)]);
     assert!((starts[1].as_secs_f64() - 2.5).abs() < 0.05);
@@ -242,7 +244,8 @@ fn without_the_magnet_a_lifted_picture_takes_its_sound_along() {
     scene.app.state.timeline.toggle_main_magnet();
     let chip = scene.chips()[0];
     scene.drag(chip.center(), Vec2::new(chip.width() * 0.5, 0.0));
-    assert_eq!(scene.app.document().tracks().len(), 3);
+    assert_eq!(scene.app.document().tracks().len(), 4);
+    assert_eq!(scene.row_of(scene.audio[0]), 3);
     assert!((scene.starts()[0].as_secs_f64() - 1.0).abs() < 0.1);
     scene.assert_no_overlap();
 }
@@ -255,13 +258,15 @@ fn a_linked_sound_moves_to_another_sound_track() {
         if !magnet {
             scene.app.state.timeline.toggle_main_magnet();
         }
-        scene.app.apply_actions(vec![EditorAction::Command(
-            EditorCommand::MoveClipToNewTrack {
-                clip: scene.audio[2],
-                start: secs(4.0),
-                place: crate::model::project::NewTrackPlace::Bottom,
-            },
-        )]);
+        scene
+            .app
+            .apply_actions(vec![EditorAction::Command(EditorCommand::MoveToNewTrack(
+                crate::model::project::NewRow {
+                    kind: crate::model::project::TrackKind::Audio,
+                    place: crate::model::project::NewTrackPlace::Bottom,
+                    clips: vec![(scene.audio[2], secs(4.0))],
+                },
+            ))]);
         let chips = scene.sound_chips();
         let down = Vec2::new(0.0, chips[2].center().y - chips[0].center().y);
         assert!(down.y > 10.0, "вторая звуковая дорожка ниже: {chips:?}");

@@ -259,6 +259,15 @@ fn track_left_by_its_last_clip_disappears_when_the_button_is_released() {
         window.step();
     }
     assert_eq!(count(&window), 4, "под рукой строки не прыгают");
+    // Мышь стоит: сколько бы кадров ни прошло, слой остаётся на одной дорожке.
+    let row_of_moved = |window: &Window| {
+        let mut tracks = window.state().document().tracks().iter();
+        tracks.position(|track| track.clips().len() == 2)
+    };
+    for _ in 0..5 {
+        assert_eq!(row_of_moved(&window), Some(1));
+        window.step();
+    }
     window.event(button(target, false));
     window.step();
     window.step();

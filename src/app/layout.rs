@@ -136,6 +136,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                     // Пауза при скраббинге живёт в настройках рабочего пространства.
                     pause_on_scrub: app.workspace.settings().pause_on_scrub(),
                     mixer_visible: app.workspace.settings().mixer_visible,
+                    occupied: app.workspace.settings().occupied,
                 };
                 // Таймлайн получает документ только на чтение и возвращает намерения.
                 let visuals = TimelineVisuals {

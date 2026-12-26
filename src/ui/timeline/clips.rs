@@ -9,9 +9,9 @@
 //! значения жеста и собирает команды. Здесь — только ввод и рисование: этот модуль не меняет
 //! документ и не решает, что попадёт в историю правок.
 
-use crate::model::project::NewTrackPlace;
+use crate::model::project::{NewRow, NewTrackPlace};
 use crate::model::time::Time;
-use crate::state::drag::{PendingTrack, TimelineDrag};
+use crate::state::drag::TimelineDrag;
 use crate::ui::timeline::ClipChoice;
 use crate::widgets::hand::hand_modifiers;
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
@@ -385,8 +385,8 @@ pub fn draw_preview(
     match drag.kind() {
         // Перемещение: тень встаёт на места из плана.
         DragKind::Move => {
-            if let Some(pending) = drag.pending_track() {
-                draw_new_track(painter, &ctx, drag, pending);
+            for row in drag.pending_track().into_iter().flat_map(|new| &new.rows) {
+                draw_new_track(painter, &ctx, row);
             }
             // Перебираем места, посчитанные планом.
             for placement in drag.preview() {
@@ -629,15 +629,10 @@ fn draw_edge_handle(
     );
 }
 
-/// Линия на месте новой дорожки: она появится здесь, если отпустить клип.
-fn draw_new_track(
-    painter: &Painter,
-    ctx: &ClipsContext<'_>,
-    drag: &TimelineDrag,
-    pending: &PendingTrack,
-) {
+/// Линия на месте новой дорожки: она появится здесь, если отпустить клипы.
+fn draw_new_track(painter: &Painter, ctx: &ClipsContext<'_>, new: &NewRow) {
     let tracks = ctx.document.tracks();
-    let edge = match pending.place {
+    let edge = match new.place {
         NewTrackPlace::Above(neighbour) => ctx
             .rows
             .span(track_index_of(ctx.document, neighbour))
@@ -648,29 +643,37 @@ fn draw_new_track(
             .and_then(|last| ctx.rows.span(last))
             .map(|row| row.max),
     };
-    let anchor = drag
-        .anchors()
-        .iter()
-        .find(|anchor| anchor.clip == drag.primary());
-    let (Some(edge), Some(anchor)) = (edge, anchor) else {
+    let Some(edge) = edge else {
         return;
     };
-    let start = pending.lift.start;
-    let end = Time::from_ticks(start.ticks().saturating_add(anchor.duration.ticks()));
-    let line = Rect::from_x_y_ranges(
-        Rangef::new(
-            ctx.frame.screen_x(ctx.view, start),
-            ctx.frame.screen_x(ctx.view, end),
-        ),
-        Rangef::new(edge, edge + NEW_TRACK_LINE_PX),
-    );
-    painter.rect_filled(line, 2.0, ctx.config.theme.accent);
+    let mut corner: Option<Pos2> = None;
+    for (clip, start) in &new.clips {
+        let Some(length) = ctx.document.clip(*clip).map(Clip::duration) else {
+            continue;
+        };
+        let end = Time::from_ticks(start.ticks().saturating_add(length.ticks()));
+        let line = Rect::from_x_y_ranges(
+            Rangef::new(
+                ctx.frame.screen_x(ctx.view, *start),
+                ctx.frame.screen_x(ctx.view, end),
+            ),
+            Rangef::new(edge, edge + NEW_TRACK_LINE_PX),
+        );
+        painter.rect_filled(line, 2.0, ctx.config.theme.accent);
+        let below = line.left_bottom() + egui::vec2(4.0, 3.0);
+        corner = Some(corner.map_or(
+            below,
+            |known| if known.x <= below.x { known } else { below },
+        ));
+    }
+    let Some(corner) = corner else {
+        return;
+    };
     let label = painter.layout_no_wrap(
         "New track".to_owned(),
         egui::FontId::proportional(10.5),
         ctx.config.theme.text_primary,
     );
-    let corner = line.left_bottom() + egui::vec2(4.0, 3.0);
     let backing = Rect::from_min_size(corner, label.size()).expand(2.0);
     painter.rect_filled(backing, 2.0, ctx.config.theme.overlay_bg);
     painter.galley(corner, label, ctx.config.theme.overlay_text);

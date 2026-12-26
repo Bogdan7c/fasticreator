@@ -62,3 +62,11 @@ Rules:
 - No piece shorter than a frame: `remove_range` widens itself to clip edges closer than a frame (`without_scraps`, retimed clips end between frames), `remove_ranges` merges ranges that close; `split_clips` refuses to cut that near an edge. Inner multi-step edits use `split_anywhere`.
 - Autosave never writes an open gesture: `EditorController::begin_autosave` takes `history.current()` while a gesture is open (a clip under the hand, an unapplied crop). `begin_save` (Ctrl+S, closing) writes what is on screen.
 
+## Occupied places (2026-12-26)
+
+- `model/project/occupied.rs` answers for a clip led onto another clip; it never edits, commands do. `settle_aside` moves the gesture's clips of one kind together to the nearest free row or returns `NewRow`s; `settle_over` (setting "Replace") returns `TakenSpot`s, but only for the kind led by hand, linked sound still goes aside; `pressed_start` = edge to edge after a small overlap; `row_for_new` for library drops.
+- `gesture/move_step.rs::MovePlan::without_covering` is the only caller for drags; it runs after every planner (magnet, shift, lift). `PendingTrack { rows, companions, spots }` is applied on release. Commands: `MoveToNewTrack(NewRow)`, `ClearSpot { spot, keep, links }` (goes before the moves in one `Group`).
+- Sounds of two main-track pictures may overlap (J/L cuts): `sounds_may_meet`. Everything else on one track must not. Trims of pictures/titles and `fine_trim` slides stop at a neighbour on every track, sound edges do not.
+- Setting: `workspace/occupied.rs`, `[occupied]`, page Settings → Timeline, reaches the timeline through `TimelineOptions` → `EditModes`.
+- Row heights during a drag come from the document before the drag (`fill_row_offsets`), otherwise an emptied effect-layer row grows under the pointer and the clip flips between rows.
+- `random_edits_tests::newly_covered` checks that a move hides nobody.

@@ -91,3 +91,45 @@ fn an_edge_dragged_past_the_material_stops_exactly_at_its_end() {
     let placed = app.document().clip(clip).unwrap();
     assert_eq!(placed.end(), secs(6.0));
 }
+
+/// Файл бросают на занятое место верхней дорожки: по умолчанию он встаёт дорожкой выше, а с настройкой
+/// «Replace» затирает то, что там лежало.
+#[test]
+fn a_drop_on_a_taken_place_above_the_montage_hides_nobody() {
+    use crate::{model::project::TrackKind, workspace::*};
+    for choice in OccupiedChoice::ALL {
+        let (mut project, _, _) = project_with_clip((0.0, 4.0), 0.0, 2.0, 0.5);
+        project.add_track(TrackKind::Video, "V0");
+        let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+        app.workspace.set_occupied(OccupiedSettings {
+            clip: choice,
+            ..Default::default()
+        });
+        let context = Context::default();
+        let chips = video_chips(&context, &mut app);
+        let chip = *chips
+            .iter()
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap();
+        let card = card_rects(&context, &mut app, 0.01)[0].center();
+        let to = Pos2::new(chip.left() + chip.width() / 4.0, chip.center().y);
+        drag_from_to(&context, &mut app, card, to);
+        let row = |index: usize| -> Vec<(Time, Time)> {
+            let clips = app.document().tracks()[index].clips().iter();
+            clips.map(|clip| (clip.start(), clip.end())).collect()
+        };
+        let dropped = (secs(1.0), secs(3.0));
+        match choice {
+            OccupiedChoice::FreeTrack => {
+                assert_eq!(row(0), [dropped]);
+                assert_eq!(row(1), [(secs(0.0), secs(4.0))]);
+            }
+            OccupiedChoice::Replace => {
+                let rest = [(secs(0.0), secs(1.0)), dropped, (secs(3.0), secs(4.0))];
+                assert_eq!(row(0), rest);
+            }
+        }
+        app.apply_actions(vec![EditorAction::Undo]);
+        assert_eq!(app.document().clip_count(), 1, "бросок — одна отмена");
+    }
+}

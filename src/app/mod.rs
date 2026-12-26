@@ -2144,6 +2144,9 @@ mod random_edits_tests;
 mod speech_edit_tests;
 #[cfg(test)]
 mod transcript_tests;
+// Клип, который ведут на занятое место.
+#[cfg(test)]
+mod occupied_tests;
 // Перенос клипов мышью с магнитом: перестановка, другая дорожка, новая дорожка.
 #[cfg(test)]
 mod magnetic_move_tests;

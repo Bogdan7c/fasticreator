@@ -558,6 +558,7 @@ mod tests {
                 linked: true,
                 // Порог прилипания не участвует.
                 snap_threshold_px: 0.0,
+                ..EditModes::default()
             },
         );
         // Разбираем шаги плана.
@@ -601,6 +602,7 @@ mod tests {
                 linked: true,
                 // Порог прилипания не участвует.
                 snap_threshold_px: 0.0,
+                ..EditModes::default()
             },
         );
         // Отказ называет материал ролика, а не что-то ещё.
@@ -655,6 +657,7 @@ mod tests {
                     linked: true,
                     // Порог прилипания не участвует.
                     snap_threshold_px: 0.0,
+                    ..EditModes::default()
                 },
             );
             // Причина называет предел материала ролика, а не замок на дорожке пары.
@@ -703,6 +706,7 @@ mod tests {
                 linked: true,
                 // Порог прилипания не участвует.
                 snap_threshold_px: 0.0,
+                ..EditModes::default()
             },
         );
         // Помеха названа клипом-соседом, а не спрятана за планом пары.

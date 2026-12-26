@@ -12,13 +12,15 @@
 // Импортируем план размещения и его итоги: по ним строится предпросмотр.
 use crate::model::project::{ClipOpError, EditPlan, EditStep, NewTrackPlace, ShiftPlan, TrackKind};
 // Импортируем перенос с магнитом, политику связи и ответ магнита.
-use crate::model::project::{LinkPolicy, MagneticMove, RipplePlan};
+use crate::model::project::{
+    LinkPolicy, MagneticMove, NewRow, OccupiedSpot, RipplePlan, Settled, TakenSpot,
+};
 // Импортируем документ: по нему проверяется место.
 use crate::model::project::Project;
 // Импортируем устойчивый идентификатор клипа: занимать место может конкретный клип.
 use crate::model::ids::ClipId;
 // Импортируем точное время: сдвиг считается в тиках.
-use crate::model::time::Time;
+use crate::model::time::{Time, TimeRange};
 // Импортируем состояние интерфейса: жест живёт в нём.
 use crate::state::UiState;
 // Импортируем состояние активного жеста.
@@ -26,20 +28,25 @@ use crate::state::drag::{PendingTrack, TimelineDrag};
 use crate::ui::timeline::rows::RowUnderPointer;
 // Импортируем вид цели прилипания для направляющей линии.
 use crate::state::timeline::SnapGuide;
+use crate::timeline::snap::SnapKind;
 // Импортируем прилипание сдвига клипа.
 use crate::timeline::snap::{home_is_closer, snap_shift, targets};
 // Импортируем видимое окно времени: через него порог прилипания переводится во время.
 use crate::timeline::view::TimelineView;
 // Импортируем действия интерфейса: панель отправляет их владельцу документа.
 // Импортируем описание места клипа: по нему рисуется предпросмотр.
-use crate::model::project::PlacedClip;
 // Импортируем действия и режимы монтажа из родительского модуля жеста.
-use super::{DragStep, EditModes, actions_for_steps};
+use super::{DragStep, EditModes, command_for_step, moved_clips, one_action, replacing};
 
 /// Решение по перемещению: что показать и что отправить документу.
 enum MovePlan {
     /// Клипы встают на места. Вместе с ними могут ехать соседи и связанный звук.
     Steps(Vec<EditStep>),
+    /// То же, но сначала под них расчищают места: так просит настройка.
+    Replacing {
+        steps: Vec<EditStep>,
+        spots: Vec<TakenSpot>,
+    },
     /// Место занято: мешающий клип краснеет, команда не отправляется.
     Conflict { by: ClipId },
     /// Правка не описывает монтаж: причину покажет отпускание кнопки.
@@ -64,8 +71,21 @@ impl MovePlan {
         place: NewTrackPlace,
         modes: EditModes,
     ) -> Self {
+        let clip = project.clip(edit.primary).ok_or(ClipOpError::ClipNotFound);
+        let kind = match clip.and_then(|clip| project.seating_of(clip)) {
+            Ok(seating) => seating.home(),
+            Err(error) => return Self::Refused(error),
+        };
         match project.plan_lift(edit, modes.magnet) {
-            Ok(lift) => Self::NewTrack(PendingTrack { place, lift }),
+            Ok(lift) => Self::NewTrack(PendingTrack {
+                rows: vec![NewRow {
+                    kind,
+                    place,
+                    clips: vec![(edit.primary, lift.start)],
+                }],
+                companions: lift.companions,
+                spots: Vec::new(),
+            }),
             Err(ClipOpError::SpotTaken { by }) => Self::Conflict { by },
             Err(error) => Self::Refused(error),
         }
@@ -73,7 +93,13 @@ impl MovePlan {
 
     /// Обычный перенос группы: занятое место обходят по свободным дорожкам.
     fn shift(project: &Project, edit: MagneticMove<'_>, modes: EditModes) -> Self {
-        let plan = project.plan_shift(edit.moving, edit.primary, edit.time_shift, edit.track_delta);
+        let plan = project.plan_shift(
+            edit.moving,
+            edit.primary,
+            edit.time_shift,
+            edit.track_delta,
+            modes.occupied,
+        );
         match plan {
             ShiftPlan::Placed(placed) => Self::Steps(
                 placed
@@ -90,6 +116,50 @@ impl MovePlan {
             ShiftPlan::NeedsTrack { above, .. } => {
                 Self::lift(project, edit, NewTrackPlace::Above(above), modes)
             }
+        }
+    }
+
+    fn of_settled(settled: Settled, spots: Vec<TakenSpot>) -> Self {
+        if !settled.new_rows.is_empty() {
+            return Self::NewTrack(PendingTrack {
+                rows: settled.new_rows,
+                companions: settled.steps,
+                spots,
+            });
+        }
+        if spots.is_empty() {
+            Self::Steps(settled.steps)
+        } else {
+            Self::Replacing {
+                steps: settled.steps,
+                spots,
+            }
+        }
+    }
+
+    /// Никто не должен оказаться под чужим клипом: занятое место обходят или расчищают.
+    fn without_covering(self, project: &Project, drag: &TimelineDrag, modes: EditModes) -> Self {
+        let moving = drag.anchors();
+        match self {
+            Self::Steps(steps) => match modes.occupied {
+                OccupiedSpot::GoesAside => {
+                    Self::of_settled(project.settle_aside(steps, moving), Vec::new())
+                }
+                OccupiedSpot::Replaces => {
+                    let links = LinkPolicy::of(modes.linked);
+                    let (spots, settled) =
+                        project.settle_over(steps, moving, drag.primary(), links);
+                    Self::of_settled(settled, spots)
+                }
+            },
+            // Клип сам уходит на новую дорожку: затирать его звуку тем более нечего.
+            Self::NewTrack(mut pending) => {
+                let settled = project.settle_aside(pending.companions, moving);
+                pending.rows.extend(settled.new_rows);
+                pending.companions = settled.steps;
+                Self::NewTrack(pending)
+            }
+            other => other,
         }
     }
 }
@@ -179,6 +249,9 @@ fn decide(
     };
     // Прилипание притягивает границы клипа к важным точкам.
     let (time_shift, guide) = snap_move(project, view, playhead, drag, requested_shift, modes);
+    let pressed = press_to_neighbour(project, view, drag, time_shift, track_delta, modes);
+    let (time_shift, guide) =
+        pressed.map_or((time_shift, guide), |(shift, guide)| (shift, Some(guide)));
     let edit = MagneticMove {
         moving: drag.anchors(),
         primary: drag.primary(),
@@ -202,6 +275,7 @@ fn decide(
             RipplePlan::NotApplicable => MovePlan::shift(project, edit, modes),
         }
     };
+    let plan = plan.without_covering(project, drag, modes);
     // Клип, вставший на склейку, к цели прилипания уже не относится: линия бы врала.
     let guide = guide.filter(|_| !lands_elsewhere(&plan, drag, time_shift));
     // Отдаём посчитанное решение.
@@ -215,6 +289,55 @@ fn decide(
         // Направляющая линия прилипания.
         guide,
     }
+}
+
+/// Клип лишь задел соседа краем: он встаёт к нему вплотную и остаётся на своей дорожке.
+///
+/// Главную дорожку с магнитом это не касается: на ней клип встаёт между соседями сам.
+fn press_to_neighbour(
+    project: &Project,
+    view: TimelineView,
+    drag: &TimelineDrag,
+    time_shift: Time,
+    track_delta: i64,
+    modes: EditModes,
+) -> Option<(Time, SnapGuide)> {
+    if !modes.snapping || modes.occupied == OccupiedSpot::Replaces {
+        return None;
+    }
+    let mut anchors = drag.anchors().iter();
+    let anchor = anchors.find(|anchor| anchor.clip == drag.primary())?;
+    let row = i64::try_from(anchor.track_index).ok()? + track_delta;
+    let track = project.tracks().get(usize::try_from(row).ok()?)?;
+    if modes.magnet && project.is_main_track(track.id()) {
+        return None;
+    }
+    // На чужой по виду дорожке клип всё равно не останется.
+    let seating = project.seating_of(project.clip(anchor.clip)?).ok()?;
+    if !seating.accepts(track.kind()) {
+        return None;
+    }
+    let start = Time::from_ticks(anchor.start.ticks().checked_add(time_shift.ticks())?);
+    let end = Time::from_ticks(start.ticks().checked_add(anchor.duration.ticks())?);
+    let range = TimeRange::new(start, end).ok()?;
+    let moving: Vec<ClipId> = drag.anchors().iter().map(|entry| entry.clip).collect();
+    let reach = view.visible_span(modes.press_px);
+    let pressed = project.pressed_start(track.id(), range, &moving, reach)?;
+    let shift = Time::from_ticks(pressed.ticks() - anchor.start.ticks());
+    // Остальные клипы жеста едут на столько же и не должны уйти за начало проекта.
+    if drag.keep_after_start(shift) != shift {
+        return None;
+    }
+    let touched = if pressed > start {
+        pressed
+    } else {
+        Time::from_ticks(pressed.ticks() + anchor.duration.ticks())
+    };
+    let guide = SnapGuide {
+        at: touched,
+        kind: SnapKind::ClipEdge,
+    };
+    Some((shift, guide))
 }
 
 /// Место новой дорожки, если указатель вышел за край списка: картинке сверху, звуку снизу, а титру и фигуре
@@ -276,7 +399,7 @@ fn lowest_title_track(project: &Project) -> Option<usize> {
 
 /// Поставил ли магнит клип не туда, куда его ведёт прилипание.
 fn lands_elsewhere(plan: &MovePlan, drag: &TimelineDrag, time_shift: Time) -> bool {
-    let MovePlan::Steps(steps) = plan else {
+    let (MovePlan::Steps(steps) | MovePlan::Replacing { steps, .. }) = plan else {
         return false;
     };
     let wanted = super::shift_start(drag, time_shift);
@@ -367,22 +490,36 @@ fn apply(
     // Сдвиг группы по дорожкам.
     track_delta: i64,
 ) -> DragStep {
+    // Связь клипов решает, уйдёт ли вместе с затёртой картинкой её звук.
+    let links = LinkPolicy::of(state.timeline.linked_tracks);
     // Берём жест на изменение: решение уже посчитано по документу.
     let Some(drag) = state.timeline.drag_mut() else {
         // Жест закрылся между расчётом и применением: команд не будет.
         return DragStep::Idle;
     };
     // Что показать рядом с курсором: места клипов, помеху, новую дорожку или причину отказа.
-    let (preview, conflict, pending, refusal, steps) = match plan {
-        MovePlan::Steps(steps) => (moved_clips(&steps), None, None, None, Some(steps)),
+    let (preview, conflict, pending, refusal, commands) = match plan {
+        MovePlan::Steps(steps) => {
+            let commands = steps.iter().copied().map(command_for_step).collect();
+            (moved_clips(&steps), None, None, None, Some(commands))
+        }
+        MovePlan::Replacing { steps, spots } => {
+            let commands = replacing(&steps, spots, links);
+            (moved_clips(&steps), None, None, None, Some(commands))
+        }
         MovePlan::Conflict { by } => (Vec::new(), Some(by), None, None, None),
         MovePlan::Refused(error) => (Vec::new(), None, None, Some(error), None),
-        MovePlan::NewTrack(pending) => (Vec::new(), None, Some(pending), None, None),
+        MovePlan::NewTrack(pending) => {
+            // Тени показывают, куда встанут клипы жеста, которым новая дорожка не нужна.
+            let mut placed = moved_clips(&pending.companions);
+            placed.retain(|place| drag.anchors().iter().any(|own| own.clip == place.clip));
+            (placed, None, Some(pending), None, None)
+        }
     };
     drag.set_preview(time_shift, track_delta, preview, conflict);
     drag.set_pending_track(pending);
     drag.set_refusal(refusal);
-    let Some(steps) = steps else {
+    let Some(commands) = commands else {
         return DragStep::Blocked;
     };
     // Стоящий на месте курсор не отправляет повторную команду.
@@ -391,23 +528,5 @@ fn apply(
     }
     drag.mark_sent();
     // Жест открыт, поэтому история получит одну запись на все шаги.
-    DragStep::Commands(actions_for_steps(&steps))
-}
-
-fn moved_clips(steps: &[EditStep]) -> Vec<PlacedClip> {
-    steps
-        .iter()
-        .filter_map(|step| match *step {
-            EditStep::Move {
-                clip,
-                to_track,
-                start,
-            } => Some(PlacedClip {
-                clip,
-                track: to_track,
-                start,
-            }),
-            EditStep::Trim { .. } => None,
-        })
-        .collect()
+    DragStep::Commands(one_action(commands))
 }

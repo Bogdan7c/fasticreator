@@ -1084,6 +1084,7 @@ fn plan_shift_finds_a_free_track_for_a_single_clip() {
         first,
         Time::ZERO,
         0,
+        crate::model::project::OccupiedSpot::GoesAside,
     );
     // План перескакивает на свободный оверлей выше.
     match plan {
@@ -1130,6 +1131,7 @@ fn plan_shift_asks_for_a_new_track_when_every_track_is_taken() {
         first,
         Time::ZERO,
         0,
+        crate::model::project::OccupiedSpot::GoesAside,
     );
     // План просит новую дорожку над дорожкой помехи.
     match plan {
@@ -1202,6 +1204,7 @@ fn plan_shift_refuses_a_group_that_cannot_keep_its_offsets() {
         first,
         seconds(1.0),
         0,
+        crate::model::project::OccupiedSpot::GoesAside,
     );
     // Группа не расставляется: план сообщает конфликт, а не режет группу по частям.
     match plan {

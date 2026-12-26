@@ -108,6 +108,7 @@ pub fn show(
                 // курсором, видимые строки и предпросмотр перетаскивания пользуются ей же.
                 rows::fill_row_offsets(
                     document.tracks(),
+                    before_drag.tracks(),
                     config,
                     |track| groups::is_tucked_away(document, track),
                     &mut row_offsets,

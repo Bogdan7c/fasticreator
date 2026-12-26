@@ -66,6 +66,7 @@ use crate::project_file::{AtomicProjectWriter, load_document, save_document};
 use crate::state::timeline::TimelineTool;
 use crate::test_support::{TempDir, lut_named};
 use crate::ui::editor_request::{EditPoint, EditorActionRequest, RangeEdit};
+use crate::workspace::{OccupiedChoice, OccupiedSettings};
 use color::{LutInput, Profile};
 use egui::{Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
@@ -346,6 +347,17 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
     if dice.roll(6) == 0 {
         return formats::edit_formats(window, dice);
     }
+    // Звук, который ведут рукой, затирает только чужой звук: пары после этого стоят по-разному, и
+    // место этому режиму только здесь.
+    if dice.roll(12) == 0 {
+        let clip = dice.pick(&OccupiedChoice::ALL);
+        let settings = OccupiedSettings {
+            clip,
+            ..Default::default()
+        };
+        window.app().workspace.set_occupied(settings);
+        return format!("occupied {clip:?}");
+    }
     let chosen = window.app().state.selection().clips().first().copied();
     let command = match (dice.roll(54), chosen) {
         (0, _) => {
@@ -517,6 +529,56 @@ fn invoke(window: &mut Window, request: EditorActionRequest) -> String {
     format!("{request:?}")
 }
 
+/// Пары клипов, которые легли друг на друга после переноса клипов `moved`.
+///
+/// Подрезка края соседа ещё может закрыть, поэтому шаг, поменявший длину, не считается. Звук соседей
+/// главной дорожки заходит друг на друга нарочно.
+fn newly_covered(before: &Project, after: &Project, moved: &[ClipId]) -> Vec<(ClipId, ClipId)> {
+    let is_moved = |clip: &ClipId| moved.contains(clip);
+    let lengths = |project: &Project| -> std::collections::BTreeMap<ClipId, Time> {
+        let clips = project.tracks().iter().flat_map(Track::clips);
+        clips.map(|clip| (clip.id(), clip.duration())).collect()
+    };
+    let is_trimmed = lengths(before)
+        .iter()
+        .any(|(clip, length)| after.clip(*clip).is_some_and(|it| it.duration() != *length));
+    if is_trimmed {
+        return Vec::new();
+    }
+    let belongs_to_main = |clip: ClipId| {
+        let mut partners = after.linked_partners(clip).into_iter();
+        partners.any(|it| after.track_of_clip(it).map(Track::id) == after.main_track())
+    };
+    let place = |clip: ClipId| {
+        let known = |project: &Project| {
+            Some((
+                project.track_of_clip(clip)?.id(),
+                project.clip(clip)?.start(),
+            ))
+        };
+        (known(before), known(after))
+    };
+    let mut hidden = Vec::new();
+    for track in after.tracks() {
+        for (index, first) in track.clips().iter().enumerate() {
+            for second in &track.clips()[index + 1..] {
+                let pair = [first.id(), second.id()];
+                // Клип, который остался на месте, за чужие старые нахлёсты не отвечает.
+                let has_come = pair.iter().any(|clip| {
+                    let (was, now) = place(*clip);
+                    is_moved(clip) && was != now
+                });
+                let is_sound = track.kind() == TrackKind::Audio;
+                let on_purpose = is_sound && pair.into_iter().all(belongs_to_main);
+                if has_come && !on_purpose && first.timeline().intersects(second.timeline()) {
+                    hidden.push((first.id(), second.id()));
+                }
+            }
+        }
+    }
+    hidden
+}
+
 /// Делает один случайный шаг и называет его словами.
 fn random_step(window: &mut Window, dice: &mut Dice) -> String {
     use EditorActionRequest as Action;
@@ -569,7 +631,37 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
                 );
                 return format!("drag {from:?} -> {aside:?} -> {to:?} {modifiers:?}");
             }
+            let before = window.app().document().clone();
             drag(window, from, &[to], modifiers);
+            let app = window.app();
+            let hidden = newly_covered(&before, app.document(), app.state.selection().clips());
+            assert!(
+                hidden.is_empty(),
+                "перенос спрятал клипы {hidden:?}: {from:?} -> {to:?} {modifiers:?}\n{}\nдо: {:#?}\nрежимы {:?} {:?}",
+                differences(&before, app.document()).join("\n"),
+                before
+                    .tracks()
+                    .iter()
+                    .map(|t| (
+                        t.kind(),
+                        t.id(),
+                        t.clips()
+                            .iter()
+                            .map(|c| (
+                                c.id(),
+                                c.start().as_secs_f64(),
+                                c.end().as_secs_f64(),
+                                c.link()
+                            ))
+                            .collect::<Vec<_>>()
+                    ))
+                    .collect::<Vec<_>>(),
+                app.state.timeline.tool,
+                (
+                    app.state.timeline.main_magnet,
+                    app.workspace.settings().occupied
+                )
+            );
             format!("drag {from:?} -> {to:?} {modifiers:?}")
         }
         5 => {
