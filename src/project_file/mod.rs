@@ -37,6 +37,7 @@ mod particles;
 mod read;
 // Подмодуль схемы файла: имена полей и версия формата.
 pub(crate) mod schema;
+mod seen_cells;
 // Подмодуль тестов файла проекта: собирается только для cargo test.
 #[cfg(test)]
 mod tests;

@@ -1,8 +1,8 @@
 //! Баланс звука глазами окна: начать, дождаться, применить одной правкой и сказать, что вышло.
 use super::EditorApp;
-use super::sound_balance::{Balanced, Montage};
 use crate::model::project::SequenceId;
 use crate::model::sound_care::LoudnessTarget;
+use crate::sound_balance::{Balanced, Montage};
 use crate::ui::notices;
 
 impl EditorApp {

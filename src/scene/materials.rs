@@ -13,7 +13,7 @@ use crate::{
         time::Time,
         tracking::MotionPath,
     },
-    ui::notices::engine_error_text,
+    refusal_words::engine_error_text,
 };
 use media_engine::{Gpu, Neural, Validation, tracking::TrackingProgress};
 use std::path::{Path, PathBuf};

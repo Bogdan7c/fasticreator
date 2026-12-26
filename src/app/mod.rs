@@ -44,7 +44,7 @@ use crate::model::project::TableEdit;
 use crate::ui::left_library::LibraryAction;
 use crate::ui::source_color::ColorChoice;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
-use crate::model::fixtures::{Fixture, FixtureId, RunRequest};
+use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::project::{ClipClipboard, Project};
 use crate::state::UiState;
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
@@ -54,6 +54,7 @@ use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
 use crate::effect_library::EffectFolder;
 use crate::font_shelf::FontShelf;
+use crate::sound_balance::SoundBalancer;
 use crate::title_styles::TitleStyles;
 use crate::workspace::{Workspace, WorkspaceStore};
 
@@ -87,12 +88,10 @@ mod proxy_desk;
 mod record_desk;
 mod relink;
 mod smooth_desk;
-pub(crate) mod sound_balance;
 mod table_desk;
 mod template_desk;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
-// Модуль открыт внутри crate: надписи интерфейса объясняют события этого потока.
-pub(crate) mod save_flow;
+mod save_flow;
 // Подмодуль фоновой записи файла проекта.
 mod save_worker;
 // Подмодуль компоновки окна: панели собираются по плану настроек рабочего пространства.
@@ -115,6 +114,8 @@ mod caption_actions;
 mod import_flow;
 mod speech_actions;
 mod speech_gaps;
+/// С чего начинает редактор.
+mod start;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod chart_desk;
 mod creative_actions;
@@ -126,7 +127,6 @@ mod color_probe;
 mod cutout_work;
 mod draw_keys;
 /// Маска: клавиши и открытие из инспектора.
-pub(crate) mod lut_file;
 mod mask_actions;
 #[cfg(test)]
 mod matter_tests;
@@ -160,7 +160,8 @@ mod history_steps;
 use file_dialogs::FilePurpose;
 use picker::SystemFilePicker;
 // Импортируем поток работы с файлом и его события.
-use save_flow::{SaveEvent, SaveFlow, UnsavedChoice};
+use crate::saving::{SaveEvent, UnsavedChoice};
+use save_flow::SaveFlow;
 // Импортируем кодирование файла проекта: запись идёт через исполнителя.
 use crate::project_file::AtomicProjectWriter;
 // Импортируем меню файла и подтверждение потери правок.
@@ -173,6 +174,7 @@ use crate::ui::project_settings::{self, ProjectSettingsWindow};
 use editor_actions::EditorActionRequest;
 use export_ui::{ExportUiAction, ExportUiState};
 use services::EngineServices;
+pub(crate) use start::StartRequest;
 
 pub struct EditorApp {
     close: close::CloseState,
@@ -183,7 +185,7 @@ pub struct EditorApp {
     playback: playback_bridge::PlaybackBridge,
     /// Что услышано в файлах и какие кривые громкости из этого вышли.
     sound: sound_keeper::SoundKeeper,
-    balancer: sound_balance::SoundBalancer,
+    balancer: SoundBalancer,
     /// Речь монтажа текстом и модели для неё.
     transcript: transcript::TranscriptDesk,
     gaps: speech_gaps::GapDesk,
@@ -324,13 +326,16 @@ pub struct EditorApp {
 
 impl EditorApp {
     // Собираем приложение по запросу запуска: набор данных и место настроек компоновки.
-    // Ключи запуска — механизм разработки: ими снимают окно при заданном размере,
-    // и тогда файл настроек указывают отдельно, чтобы не менять настройки пользователя.
-    pub fn start(config: AppConfig, run: RunRequest, gpu: GpuSession) -> anyhow::Result<Self> {
+    // Файл настроек указывают отдельно, когда проверка не должна менять настройки пользователя.
+    pub fn start(
+        config: AppConfig,
+        request: StartRequest,
+        gpu: GpuSession,
+    ) -> anyhow::Result<Self> {
         // Без ключей открывается пустой проект; наборы данных нужны только разработке.
-        let fixture = Fixture::load(run.fixture.unwrap_or(FixtureId::EmptyProject));
+        let fixture = Fixture::load(request.fixture.unwrap_or(FixtureId::EmptyProject));
         // Место настроек компоновки: заданный файл или системный каталог настроек.
-        let store = match run.workspace_path {
+        let store = match request.workspace_path {
             // Разработчик указал файл настроек: приложение работает с ним.
             Some(path) => WorkspaceStore::at(path),
             // Пути нет: компоновка живёт в системном каталоге настроек.
@@ -341,9 +346,11 @@ impl EditorApp {
         // Собираем приложение из выбранного документа, места настроек и движка.
         let wake = gpu.wake.clone();
         // Движок открывает кеш сразу, поэтому место выбирают раньше него.
-        let storage = store.load(&config.layout).into_settings().storage;
+        let settings = store.load(&config.layout).into_settings();
+        let storage = &settings.storage;
         choose_cache_home(storage.folder.clone());
-        let services = EngineServices::on_gpu(gpu, &config, storage.limit())?;
+        let services =
+            EngineServices::on_gpu(gpu, &config, storage.limit(), settings.footage_looks())?;
         let settings_folder = store.folder();
         let mut app = Self::build(config, document, store, services);
         app.fonts = FontShelf::system();
@@ -361,7 +368,7 @@ impl EditorApp {
         app.start_drawings(wake.clone())?;
         app.start_tables(wake.clone())?;
         app.start_templates(wake)?;
-        if let Some(path) = run.project_path {
+        if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
             app.save.open_file(path, &mut app.save_events);
         }
@@ -439,7 +446,7 @@ impl EditorApp {
             )
             .with_physics(services.solids),
             sound: sound_keeper::SoundKeeper::default(),
-            balancer: sound_balance::SoundBalancer::default(),
+            balancer: SoundBalancer::default(),
             gaps: Default::default(),
             tracking: tracking_desk::TrackingDesk::new(services.tracker),
             tracking_network: tracking_network::TrackingNetwork::new(
@@ -1026,7 +1033,10 @@ impl EditorApp {
         for news in self.exports.poll() {
             self.state.notify(match news {
                 ExportNews::Finished { file } => format!("Exported {file}"),
-                ExportNews::Failed { file, reason } => format!("Export of {file} failed. {reason}"),
+                ExportNews::Failed { file, reason } => {
+                    let reason = notices::helper_failure_text(&reason);
+                    format!("Export of {file} failed. {reason}")
+                }
             });
         }
     }

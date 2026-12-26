@@ -7,7 +7,10 @@ use super::frames::timeline_of;
 use super::task::OpenMontage;
 use crate::{
     editor::{EditorCommand, EditorController},
-    engine::{plan::PlaybackPlan, shelves::Shelves},
+    engine::{
+        plan::PlaybackPlan,
+        shelves::{FootageLooks, Shelves},
+    },
     model::project::Project,
 };
 use media_engine::render::{FrameRenderer, RenderPace};
@@ -105,7 +108,7 @@ fn scene_cost() {
     editor.commit_gesture();
 
     let gpu = media_engine::test_support::gpu();
-    let montage = OpenMontage::of(&project, &Shelves::of_system()).unwrap();
+    let montage = OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();
     let Ok(timeline) = timeline_of(&gpu, &montage, &AtomicBool::new(false)) else {
         panic!("монтаж не собрался");
     };

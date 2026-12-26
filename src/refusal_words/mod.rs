@@ -1,0 +1,12 @@
+//! Английские слова к причинам отказа: общий словарь окна и запуска без окна.
+//!
+//! Документ, движок и помощники отдают причину значением, а не строкой. Словами её делает тот, кто
+//! показывает, и словарь у показывающих один: окно и сборка сценария говорят об одном отказе одинаково.
+//! Окна модуль не знает. Слова, которые нужны только окну, лежат в `ui::notices`.
+mod engine;
+mod files;
+mod montage;
+
+pub(crate) use engine::{engine_error_text, helper_failure_text};
+pub(crate) use files::{load_error_text, write_error_text};
+pub(crate) use montage::{clip_error_text, command_error_text, compound_error_text};

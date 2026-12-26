@@ -1,6 +1,8 @@
 //! Задание помощнику.
 use crate::engine::{
-    cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe, solids::KeptShelf,
+    cutouts::CutoutRecipe,
+    shelves::{FootageLooks, Shelves},
+    smooth_frames::SmoothRecipe,
 };
 use crate::{
     model::{
@@ -21,7 +23,7 @@ use media_engine::{
     timeline::PixelSize,
 };
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -139,27 +141,14 @@ impl OpenMontage {
         })
     }
 
-    pub(super) const fn smooth(&self) -> SmoothRecipe {
-        self.smooth
-    }
-
-    pub(super) const fn noise(&self) -> NoiseLook {
-        self.noise
-    }
-
-    pub(super) const fn detail(&self) -> DetailLook {
-        self.detail
-    }
-
-    pub(super) fn physics(&self) -> KeptShelf {
-        KeptShelf {
-            beside_project: self.kept_physics.clone(),
-            ..KeptShelf::of_system()
-        }
-    }
-
-    pub(super) fn recipe(&self) -> Arc<CutoutRecipe> {
-        Arc::new(self.recipe.clone())
+    /// Те же полки, что у окна.
+    pub(super) fn shelves(&self) -> Shelves {
+        let looks = FootageLooks {
+            noise: self.noise,
+            detail: self.detail,
+            smooth: self.smooth,
+        };
+        Shelves::of_task(looks, self.recipe.clone(), self.kept_physics.clone())
     }
 
     pub(super) fn project(&self) -> Result<Project, String> {

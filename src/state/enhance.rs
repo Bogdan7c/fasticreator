@@ -1,5 +1,5 @@
 //! Раздел «Enhance» выделенного клипа: как идёт работа и с чем она включается.
-use crate::{state::prepared::PreparedView, workspace::DetailSettings};
+use crate::{preferences::DetailSettings, state::prepared::PreparedView};
 use std::time::Duration;
 
 /// Сколько ждать, пока клип целиком сделают быстро или точно. `None` — судить пока не по чему.

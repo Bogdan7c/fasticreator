@@ -14,9 +14,7 @@
 pub mod auto_layout;
 // Подмодуль геометрии компоновки: размеры панелей и пределы, которые защищают центр.
 pub mod limits;
-/// Расстановка цветовых приборов.
 pub mod render_cache;
-pub mod scopes;
 // Подмодуль настроек рабочего пространства: поля файла и их значения по умолчанию.
 pub mod settings;
 // Подмодуль файла настроек: чтение, проверка и безопасная запись.
@@ -27,10 +25,6 @@ pub mod storage;
 pub mod store;
 // Как искать предметы.
 mod charts;
-pub mod detail;
-mod drawings;
-pub mod frame_formats;
-pub mod frame_snap;
 pub mod noise;
 pub mod object_masks;
 pub mod occupied;
@@ -55,17 +49,17 @@ pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 #[cfg(test)]
 pub(crate) use settings::PitchSettings;
-pub use settings::{KeyPanelSettings, PanelId, RecordingSettings, UiScale, WorkspaceSettings};
+pub use settings::{KeyPanelSettings, PanelId, UiScale, WorkspaceSettings};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
-pub use detail::DetailSettings;
-pub use drawings::DrawingSettings;
-pub use frame_formats::{FrameFormatSettings, KeepCare};
-pub use frame_snap::FrameSnapSettings;
+pub use crate::preferences::{
+    DetailSettings, FrameFormatSettings, FrameSnapSettings, KeepCare, ProxyWish, RecordingSettings,
+    scopes,
+};
 pub use noise::NoiseSettings;
 pub use object_masks::{CutoutOrder, ObjectMaskSettings};
 pub use occupied::{OccupiedChoice, OccupiedSettings};
 pub use originals::OriginalsSettings;
-pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize, ProxyWish};
+pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize};
 pub use smooth::SmoothSettings;
 pub use storage::{KeepFor, StorageSettings};
 pub use tracking::{DropPlace, HiddenFace, NetworkUse, TrackingSettings};
@@ -74,7 +68,7 @@ pub use store::{LoadOutcome, WorkspaceError, WorkspaceStore};
 
 // Импортируем геометрию окна: минимальный размер окна зависит от масштаба интерфейса.
 use crate::config::LayoutConfig;
-use crate::state::speech_gaps::GapRules;
+use crate::spoken::gaps::GapRules;
 use crate::theme::ThemeChoice;
 // Импортируем контекст egui: владелец отдаёт ему масштаб и забывает размеры панелей.
 use egui::{Context, Vec2, ViewportCommand};

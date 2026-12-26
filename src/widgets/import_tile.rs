@@ -8,8 +8,20 @@ use crate::widgets::control::{
 use egui::{Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 use fasticut_ui::import_tile::{ImportTileAppearance, paint};
 
+/// Что написано на плитке: слова знает панель, а не виджет.
+#[derive(Debug, Clone, Copy)]
+pub struct ImportTileWords<'a> {
+    pub title: &'a str,
+    pub hint: &'a str,
+}
+
 /// Выделяем один настоящий control; компактный режим сохраняет тот же import intent.
-pub fn import_tile(ui: &mut Ui, availability: Availability, config: &AppConfig) -> Response {
+pub fn import_tile(
+    ui: &mut Ui,
+    words: ImportTileWords<'_>,
+    availability: Availability,
+    config: &AppConfig,
+) -> Response {
     let metrics = &config.widget_layout.import_tile;
     let width = ui.available_width().max(0.0);
     let response = allocate_control(
@@ -25,8 +37,8 @@ pub fn import_tile(ui: &mut Ui, availability: Availability, config: &AppConfig) 
         response.rect,
         metrics,
         ImportTileAppearance {
-            title: crate::ui::notices::LIBRARY_IMPORT_LABEL,
-            hint: crate::ui::notices::LIBRARY_IMPORT_HINT,
+            title: words.title,
+            hint: words.hint,
             fill: style.fill(state),
             title_color: style.text(state),
             hint_color: config.theme.text_secondary,
@@ -49,12 +61,8 @@ pub fn import_tile(ui: &mut Ui, availability: Availability, config: &AppConfig) 
         WidgetInfo::labeled(
             WidgetType::Button,
             availability.is_enabled(),
-            accessible_label(crate::ui::notices::LIBRARY_IMPORT_LABEL, availability),
+            accessible_label(words.title, availability),
         )
     });
-    response.on_hover_text(
-        availability
-            .reason()
-            .unwrap_or(crate::ui::notices::LIBRARY_IMPORT_HINT),
-    )
+    response.on_hover_text(availability.reason().unwrap_or(words.hint))
 }

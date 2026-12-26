@@ -26,7 +26,7 @@ use crate::{
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
-        shelves::{Shelves, steady_shelf},
+        shelves::{FootageLooks, Shelves, steady_shelf},
         solids::SolidsWorks,
         speech::{GpuSpeech, SpeechListening},
         steady_making::{GpuSteadyMaking, SteadyMaking},
@@ -114,8 +114,14 @@ pub(super) struct EngineServices {
 
 impl EngineServices {
     /// Настоящий движок на видеокарте окна. `cache_limit` — сколько байт можно занять всему кешу:
-    /// общий предел держит [`CacheCare`], а каждая полка не растёт дальше него сама.
-    pub(super) fn on_gpu(gpu: GpuSession, config: &AppConfig, cache_limit: u64) -> Result<Self> {
+    /// общий предел держит [`CacheCare`], а каждая полка не растёт дальше него сама. `looks` — как человек
+    /// просил улучшать кадры.
+    pub(super) fn on_gpu(
+        gpu: GpuSession,
+        config: &AppConfig,
+        cache_limit: u64,
+        looks: FootageLooks,
+    ) -> Result<Self> {
         let settings = ProviderSettings {
             still_duration: Time::try_from_secs_f64(config.media.still_duration.as_secs_f64())
                 .map_err(|error| {
@@ -206,7 +212,7 @@ impl EngineServices {
             cutouts: Box::new(cutouts),
             objects: Box::new(objects),
             steady: Box::new(steady),
-            shelves: Shelves::of_system(),
+            shelves: Shelves::of_system(looks),
             solids: Some(solids),
             cache_maker,
             cache_care,

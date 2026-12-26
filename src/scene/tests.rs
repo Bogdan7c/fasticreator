@@ -11,12 +11,17 @@ use crate::{
     project_file::{decode, encode},
 };
 
+/// С чем сценарий собирает сама программа.
+fn usual() -> Usual {
+    crate::usual_of_scenes()
+}
+
 fn built(source: &str) -> Project {
-    built_by(source, Path::new("/")).unwrap_or_else(|reason| panic!("{reason}"))
+    built_by(source, Path::new("/"), usual()).unwrap_or_else(|reason| panic!("{reason}"))
 }
 
 fn refusal(source: &str) -> String {
-    built_by(source, Path::new("/")).expect_err("сценарий с ошибкой собрался")
+    built_by(source, Path::new("/"), usual()).expect_err("сценарий с ошибкой собрался")
 }
 
 /// Клипы снизу вверх.
@@ -320,7 +325,7 @@ fn the_examples_build() {
     let mut built = 0;
     for script in scripts {
         let source = std::fs::read_to_string(&script).unwrap();
-        let project = built_by(&source, &folder);
+        let project = built_by(&source, &folder, usual());
         let project = project.unwrap_or_else(|reason| panic!("{}: {reason}", script.display()));
         assert!(clips(&project).len() > 1, "{}", script.display());
         built += 1;

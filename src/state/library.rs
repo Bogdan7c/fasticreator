@@ -16,7 +16,7 @@ use crate::library::{
 };
 use crate::model::project::Material;
 use crate::template_shelf::{ShelvedTemplate, Template};
-use crate::{model::ids::MediaId, workspace::ProxyWish};
+use crate::{model::ids::MediaId, preferences::ProxyWish};
 use property::Id;
 use std::collections::{BTreeSet, HashMap};
 

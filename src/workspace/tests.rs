@@ -290,6 +290,22 @@ fn both_side_panels_at_maximum_keep_center() {
     );
 }
 
+/// Движок своих обычных значений не держит: полки кадров он открывает с теми, что стоят в настройках.
+#[test]
+fn footage_is_improved_the_way_the_settings_say() {
+    let mut settings = WorkspaceSettings::default();
+    // На этих же значениях стоят проверки движка.
+    let usual = crate::engine::shelves::FootageLooks::usual();
+    assert_eq!(settings.footage_looks(), usual);
+    settings.noise.frames += 1;
+    settings.detail.calm += 1;
+    settings.smooth_motion.shutter = 100.0;
+    let chosen = settings.footage_looks();
+    assert_eq!(chosen.noise.neighbours, usual.noise.neighbours + 1);
+    assert_eq!(chosen.detail.calm, usual.detail.calm + 1);
+    assert_eq!(chosen.smooth.shutter, 1.0);
+}
+
 // Проверяем, что стартовые настройки не хранят размеров: панели считает авто-режим по долям окна.
 #[test]
 fn settings_defaults_leave_panel_sizes_to_auto_mode() {

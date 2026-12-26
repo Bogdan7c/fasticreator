@@ -4,6 +4,7 @@ use super::{
     error::LoadError,
     keyframes::{AnimatedParameterFile, mask_animation_file, mask_animation_of},
     schema::is_default,
+    seen_cells,
     tracking::{FollowFile, follow_file, follow_of},
 };
 use crate::model::{
@@ -11,12 +12,11 @@ use crate::model::{
     mask::{
         ClueSide, Contour, ContourPoint, FixAction, FixFigure, FixStroke, Mask, MaskAnchor,
         MaskObject, MaskOperation, MaskOwner, MaskParameter, MaskSettings, MaskShape, MaskStack,
-        MaskTemplate, MaskValues, MaskVector, ObjectClue, ObjectEdge, ObjectFix, SeenCells,
+        MaskTemplate, MaskValues, MaskVector, ObjectClue, ObjectEdge, ObjectFix,
     },
     time::Time,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use media_engine::cutouts::{pack_shape, unpack_shape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -209,11 +209,10 @@ fn fix_file(fix: &ObjectFix) -> ObjectFixFile {
             points: stroke.points.clone(),
         }
     };
-    let (side, shares) = (fix.shape.side(), fix.shape.shares());
     ObjectFixFile {
         at: fix.at.ticks(),
-        side,
-        shape: STANDARD.encode(pack_shape(side, shares)),
+        side: fix.shape.side(),
+        shape: STANDARD.encode(seen_cells::pack(&fix.shape)),
         strokes: fix.strokes.iter().map(stroke).collect(),
     }
 }
@@ -221,7 +220,7 @@ fn fix_file(fix: &ObjectFix) -> ObjectFixFile {
 /// `None` — форма правки испорчена.
 fn fix_of(file: &ObjectFixFile) -> Option<ObjectFix> {
     let packed = STANDARD.decode(&file.shape).ok()?;
-    let shares = unpack_shape(file.side, &packed)?;
+    let shape = seen_cells::unpack(file.side, &packed)?;
     let strokes = file.strokes.iter().map(|stroke| FixStroke {
         action: match stroke.action {
             FixActionFile::Add => FixAction::Add,
@@ -236,7 +235,7 @@ fn fix_of(file: &ObjectFixFile) -> Option<ObjectFix> {
     });
     Some(ObjectFix {
         at: Time::from_ticks(file.at),
-        shape: SeenCells::new(file.side, shares)?,
+        shape,
         strokes: strokes.collect(),
     })
 }

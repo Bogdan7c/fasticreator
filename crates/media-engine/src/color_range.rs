@@ -1,5 +1,7 @@
 //! Диапазон цвета числами приборов. Им маска выбирает место, а штриховка показывает выделенное.
-use crate::scopes::chroma;
+pub use color::signal::{chroma_of, hue_and_saturation, hue_degrees, saturation};
+
+use color::signal::red_direction;
 
 /// Шейдерная часть: структура `ColorRange` и функция `share_in_range`. Ждёт постоянную `LUMA`.
 pub(crate) const WGSL: &str = include_str!("render/shaders/color_range.wgsl");
@@ -57,65 +59,9 @@ impl ColorRange {
     }
 }
 
-/// Направление на красный, в градусах против часовой стрелки от оси синего.
-fn red_direction() -> f32 {
-    let [blue, red] = chroma([1.0, 0.0, 0.0]);
-    red.atan2(blue).to_degrees()
-}
-
-/// Оттенок цвета в градусах от красного, от 0 до 360. У серого он ничего не значит.
-pub fn hue_degrees(color: [f32; 3]) -> f32 {
-    hue_and_saturation(chroma(color)).0
-}
-
-/// Насыщенность цвета: 1.0 — окружность векторскопа.
-pub fn saturation(color: [f32; 3]) -> f32 {
-    hue_and_saturation(chroma(color)).1
-}
-
-/// Оттенок в градусах и насыщенность места на векторскопе.
-pub fn hue_and_saturation([blue, red]: [f32; 2]) -> (f32, f32) {
-    let direction = red.atan2(blue).to_degrees();
-    let hue = (direction - red_direction()).rem_euclid(360.0);
-    (hue, blue.hypot(red) * 2.0)
-}
-
-/// Место на векторскопе, где лежит такой цвет: обратна [`hue_degrees`] и [`saturation`].
-pub fn chroma_of(hue_degrees: f32, saturation: f32) -> [f32; 2] {
-    let (red, blue) = (hue_degrees + red_direction()).to_radians().sin_cos();
-    [blue, red].map(|part| part * saturation / 2.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hues_go_round_from_red_through_yellow_and_green() {
-        let hues = [
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 1.0, 1.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 1.0],
-        ]
-        .map(hue_degrees);
-        assert!(hues[0].abs() < 0.01);
-        assert!(hues.is_sorted(), "{hues:?}");
-        // Экспозиция оттенка не меняет.
-        let dark = hue_degrees([0.4, 0.2, 0.1]);
-        assert!((dark - hue_degrees([0.8, 0.4, 0.2])).abs() < 0.01);
-    }
-
-    #[test]
-    fn a_place_on_the_vectorscope_and_its_numbers_agree() {
-        let color = [0.7, 0.45, 0.3];
-        let place = chroma_of(hue_degrees(color), saturation(color));
-        for (part, expected) in place.into_iter().zip(chroma(color)) {
-            assert!((part - expected).abs() < 1e-5);
-        }
-    }
 
     #[test]
     fn swapped_ends_and_the_top_of_the_scale_are_understood() {

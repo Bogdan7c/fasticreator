@@ -1,8 +1,13 @@
 //! Чего монтажу не хватает: этот вопрос задают и экспорт, и помощник, который его готовит.
 use crate::{
     engine::{
-        automation::SoundAutomation, build_timeline, cutouts::CutoutRecipe,
-        effect_permits::EffectPermits, plan::PlaybackPlan, shelves::Shelves,
+        automation::SoundAutomation,
+        build_timeline,
+        cutouts::CutoutRecipe,
+        effect_permits::EffectPermits,
+        plan::PlaybackPlan,
+        shelves::{FootageLooks, Shelves},
+        smooth_frames::SmoothRecipe,
         steady_making::ReadyPaths,
     },
     model::project::Project,
@@ -10,9 +15,25 @@ use crate::{
 };
 use media_engine::{
     cutouts::missing,
+    denoise::NoiseLook,
+    detail::DetailLook,
+    smooth::SmoothLook,
     timeline::{CutoutNeed, VeilNeed},
 };
 use std::sync::Arc;
+
+/// Предметы вырезают из исходных кадров: как те чистят и сглаживают, на маски не влияет, и подойдёт любой
+/// ответ.
+fn looks_that_do_not_matter() -> FootageLooks {
+    FootageLooks {
+        noise: NoiseLook::default(),
+        detail: DetailLook::default(),
+        smooth: SmoothRecipe {
+            look: SmoothLook::default(),
+            shutter: 0.0,
+        },
+    }
+}
 
 /// Маски, которых монтажу ещё не хватает.
 pub(super) struct MaskNeeds {
@@ -32,7 +53,7 @@ pub(super) fn masks_to_make(
     let shelves = Shelves {
         steadied,
         recipe: Arc::new(recipe.clone()),
-        ..Shelves::of_system()
+        ..Shelves::of_system(looks_that_do_not_matter())
     };
     // Ни звук, ни проверка эффектов на накидки не влияют, а маска непроверенного эффекта досчитается зря, но верно.
     let (automation, permits) = (SoundAutomation::default(), EffectPermits::default());

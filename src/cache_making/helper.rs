@@ -17,10 +17,9 @@ use crate::{
         smooth_frames::SmoothRecipe,
         steady_making::{ReadyPaths, needs_of},
     },
-    export::protocol::{HelperMessage, to_line},
+    helper_channel::{HelperFailure, HelperMessage, to_line},
     model::project::Project,
     project_file,
-    ui::notices::engine_error_text,
 };
 use media_engine::{
     Gpu, Neural, Validation, cutouts,
@@ -70,14 +69,15 @@ pub(crate) fn run() -> ExitCode {
     }
 }
 
+#[derive(Debug)]
 pub(super) enum Failure {
     Cancelled,
-    Broken(String),
+    Broken(HelperFailure),
 }
 
 impl From<String> for Failure {
     fn from(reason: String) -> Self {
-        Self::Broken(reason)
+        Self::Broken(reason.into())
     }
 }
 
@@ -88,7 +88,7 @@ impl From<EngineError> for Failure {
         }
         // Подробности для разбора; просившему уходит короткая причина.
         eprintln!("cache: {error}");
-        Self::Broken(engine_error_text(&error))
+        Self::Broken((&error).into())
     }
 }
 
@@ -283,7 +283,7 @@ fn recipe_failure(error: EngineError) -> Failure {
     match error {
         EngineError::Encode(reason) | EngineError::InvalidRequest(reason) => {
             eprintln!("cache: {reason}");
-            Failure::Broken(reason)
+            Failure::from(reason)
         }
         error => error.into(),
     }
@@ -293,7 +293,7 @@ fn recipe_failure(error: EngineError) -> Failure {
 fn check(gpu: &Gpu, recipe: &FilmRecipe) -> Result<(), Failure> {
     let trial = try_recipe(gpu, cache_home(), recipe).map_err(recipe_failure)?;
     let kept = recipe_check::remember(&cache_folder(recipe_check::FOLDER), recipe, trial);
-    kept.map_err(|error| Failure::Broken(format!("The result cannot be saved: {error}")))
+    kept.map_err(|error| Failure::from(format!("The result cannot be saved: {error}")))
 }
 
 fn weigh_file(gpu: &Gpu, source: &Path, from: MediaTime, orders: &Orders) -> Result<(), Failure> {
@@ -301,7 +301,7 @@ fn weigh_file(gpu: &Gpu, source: &Path, from: MediaTime, orders: &Orders) -> Res
     let note = pace.map_or(FileNote::NeedsNoProxy, FileNote::Takes);
     let mut paces = FilePaces::of_card(&gpu.card());
     let kept = paces.remember(source, note);
-    kept.map_err(|error| Failure::Broken(format!("The result cannot be saved: {error}")))
+    kept.map_err(|error| Failure::from(format!("The result cannot be saved: {error}")))
 }
 
 /// Замеры движения камеры и накидки: всё, для чего экспорту пришлось бы декодировать заранее.

@@ -1,10 +1,14 @@
-//! Сообщения между редактором и помощником: по одной строке JSON.
+//! Задание помощнику, который пишет ролик. Отвечает он словами [`crate::helper_channel`].
 //!
 //! Редактор пишет задание первой строкой stdin и держит канал открытым. Закрытый канал значит
 //! «отмена»: так помощник узнаёт и о кнопке Cancel, и о том, что редактора больше нет.
 use super::queue::ExportSnapshot;
 use super::request::ExportFormat;
-use crate::engine::{cutouts::CutoutRecipe, smooth_frames::SmoothRecipe};
+use crate::engine::{
+    cutouts::CutoutRecipe,
+    shelves::{FootageLooks, Shelves},
+    smooth_frames::SmoothRecipe,
+};
 use crate::model::project::Project;
 use crate::project_file;
 use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle, reshape::SpareSpace};
@@ -74,32 +78,18 @@ impl ExportTask {
         })
     }
 
+    /// Те же полки, что были у окна в момент заказа.
+    pub(super) fn shelves(&self) -> Shelves {
+        let looks = FootageLooks {
+            noise: self.noise,
+            detail: self.detail,
+            smooth: self.smooth,
+        };
+        Shelves::of_task(looks, self.recipe.clone(), self.kept_physics.clone())
+    }
+
     pub(super) fn montage(&self) -> Result<Project, String> {
         project_file::decode(self.project.as_bytes())
             .map_err(|error| format!("The project cannot be read: {error:?}"))
     }
-}
-
-/// Что помощник сообщает в stdout. Всё, кроме `Progress`, — последнее сообщение.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum HelperMessage {
-    /// Доля готового от 0 до 1.
-    Progress(f64),
-    Finished,
-    Cancelled,
-    Failed(String),
-}
-
-impl HelperMessage {
-    pub(crate) const fn is_last(&self) -> bool {
-        !matches!(self, Self::Progress(_))
-    }
-}
-
-/// Одна строка канала. Перевод строки внутри JSON всегда экранирован.
-pub(crate) fn to_line(message: &impl Serialize) -> Result<String, String> {
-    serde_json::to_string(message)
-        .map(|text| text + "\n")
-        .map_err(|error| error.to_string())
 }

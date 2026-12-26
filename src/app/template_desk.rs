@@ -93,7 +93,10 @@ impl EditorApp {
             }
             ShelfNews::Imported { file, name } => match name {
                 Ok(name) => notices::template_imported(&name),
-                Err(problem) => notices::template_not_imported(&file, &problem),
+                Err(problem) => {
+                    let problem = notices::template_problem_text(&problem);
+                    notices::template_not_imported(&file, &problem)
+                }
             },
             ShelfNews::Refused(problem) => notices::template_not_changed(&problem),
         };

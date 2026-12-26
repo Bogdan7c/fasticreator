@@ -2,12 +2,12 @@
 
 use super::EditorApp;
 use super::file_dialogs::FilePurpose;
-use super::lut_file::read_lut;
 use crate::editor::{EditorAction, EditorCommand, PhysicsEdit};
 use crate::effect_library::LutKey;
 use crate::engine::visible_area;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::library::{LibraryTab, Tied, WorldPiece};
+use crate::lut_file::read_lut;
 use crate::model::creative::EffectPlacement;
 use crate::model::creative::{EffectKind, Joint, Transition};
 use crate::model::effects::EffectTarget;

@@ -18,7 +18,7 @@ pub enum LutFileError {
     Unusable { path: PathBuf, reason: LutError },
 }
 
-pub(super) fn read_lut(path: &Path) -> Result<Arc<Lut>, LutFileError> {
+pub(crate) fn read_lut(path: &Path) -> Result<Arc<Lut>, LutFileError> {
     let bytes = read_bytes(path).map_err(|error| LutFileError::Unreadable {
         path: path.to_owned(),
         kind: error.kind(),

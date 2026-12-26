@@ -4,13 +4,13 @@ use super::{
     cache_care::CacheKind,
     cache_folder::cache_folder,
     cutouts::{CutoutRecipe, Footage},
+    smooth_frames::SmoothRecipe,
     solids::KeptShelf,
     steady_making::ReadyPaths,
 };
-use crate::{
-    model::{mask::MaskObject, media::MediaSource},
-    workspace::{DetailSettings, NoiseSettings, SmoothSettings},
-};
+use crate::model::{mask::MaskObject, media::MediaSource};
+#[cfg(test)]
+use media_engine::smooth::SmoothLook;
 use media_engine::{
     denoise::{CleanShelf, NoiseLook},
     detail::{DetailLook, DetailShelf},
@@ -31,6 +31,30 @@ const EDGES_FOLDER: &str = CacheKind::Edges.folder();
 const SMOOTH_FOLDER: &str = CacheKind::SmoothFrames.folder();
 const CLEAN_FOLDER: &str = CacheKind::CleanFootage.folder();
 const DETAIL_FOLDER: &str = CacheKind::DetailedFootage.folder();
+
+/// Как улучшают кадры файлов: с другими числами подошли бы другие готовые копии. Обычных чисел движок не
+/// держит, их знает тот, у кого лежат настройки человека.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FootageLooks {
+    pub(crate) noise: NoiseLook,
+    pub(crate) detail: DetailLook,
+    pub(crate) smooth: SmoothRecipe,
+}
+
+#[cfg(test)]
+impl FootageLooks {
+    /// Те же, что в чистых настройках: это сверяет `workspace::tests`.
+    pub(crate) fn usual() -> Self {
+        Self {
+            noise: NoiseLook::default(),
+            detail: DetailLook::default(),
+            smooth: SmoothRecipe {
+                look: SmoothLook::default(),
+                shutter: 0.5,
+            },
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Shelves {
@@ -54,18 +78,34 @@ pub(crate) struct Shelves {
 
 impl Shelves {
     /// Полки программы.
-    pub(crate) fn of_system() -> Self {
-        let usual = SmoothSettings::default();
+    pub(crate) fn of_system(looks: FootageLooks) -> Self {
         Self {
             voices: VoiceShelf::new(cache_folder(VOICES_FOLDER)),
             veils: VeilShelf::new(cache_folder(VEILS_FOLDER)),
             cutouts: CutoutShelf::new(cache_folder(CUTOUTS_FOLDER)),
             recipe: Arc::default(),
             steadied: ReadyPaths::default(),
-            smooth: SmoothShelf::open(smooth_folder(), usual.look(), usual.shutter()),
-            clean: clean_shelf(NoiseSettings::default().look()),
-            detail: detail_shelf(DetailSettings::default().look()),
+            smooth: looks.smooth.shelf(),
+            clean: clean_shelf(looks.noise),
+            detail: detail_shelf(looks.detail),
             physics: KeptShelf::of_system(),
+        }
+    }
+
+    /// Полки помощника. Настроек он не читает: всё, что в окне выбрал человек, приезжает в задании, и с потерянным
+    /// выбором нашлись бы не те готовые копии, что видны в окне.
+    pub(crate) fn of_task(
+        looks: FootageLooks,
+        recipe: CutoutRecipe,
+        kept_physics: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            recipe: Arc::new(recipe),
+            physics: KeptShelf {
+                beside_project: kept_physics,
+                ..KeptShelf::of_system()
+            },
+            ..Self::of_system(looks)
         }
     }
 
@@ -84,6 +124,7 @@ impl Shelves {
     #[cfg(test)]
     pub(crate) fn within(folder: impl AsRef<Path>) -> Self {
         let folder = folder.as_ref();
+        let looks = FootageLooks::usual();
         Self {
             voices: VoiceShelf::new(folder.join(VOICES_FOLDER)),
             veils: VeilShelf::new(folder.join(VEILS_FOLDER)),
@@ -94,12 +135,12 @@ impl Shelves {
                 beside_project: None,
                 cache: Some(folder.join(CacheKind::Physics.folder())),
             },
-            clean: CleanShelf::open(folder.join(CLEAN_FOLDER), NoiseSettings::default().look()),
-            detail: DetailShelf::open(folder.join(DETAIL_FOLDER), DetailSettings::default().look()),
+            clean: CleanShelf::open(folder.join(CLEAN_FOLDER), looks.noise),
+            detail: DetailShelf::open(folder.join(DETAIL_FOLDER), looks.detail),
             smooth: SmoothShelf::open(
                 folder.join(SMOOTH_FOLDER),
-                SmoothSettings::default().look(),
-                SmoothSettings::default().shutter(),
+                looks.smooth.look,
+                looks.smooth.shutter,
             ),
         }
     }

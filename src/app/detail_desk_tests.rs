@@ -167,7 +167,7 @@ fn a_file_that_cannot_be_enlarged_says_so_and_does_not_stop_the_rest() {
     window.click("Smooth");
     smooth::wait(&mut window);
     assert!(ordered(&mut window).is_some());
-    finish(&mut window, Err(Stop::Failed("Broken".to_owned())));
+    finish(&mut window, Err(Stop::from("Broken".to_owned())));
     window
         .harness
         .get_by_label("Detail cannot be restored in this file.");

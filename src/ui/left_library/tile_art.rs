@@ -1,7 +1,7 @@
 //! Картинки плиток каталога. Плитку эффекта рисует он сам (`app/effect_tiles`), остальное —
 //! условные рисунки: кадры пользователя сюда не попадают.
 
-use super::{chart_art, world_art};
+use super::{chart_art, creative::TileSource, world_art};
 use crate::config::AppConfig;
 use crate::library::{CreativeEntry, Shelves};
 use crate::model::effects::{BuiltInEffect, EffectTarget};
@@ -26,9 +26,10 @@ pub(super) fn paint(
     painter: &Painter,
     rect: Rect,
     entry: CreativeEntry,
-    shelves: Shelves<'_>,
+    source: TileSource<'_>,
     config: &AppConfig,
 ) {
+    let shelves = source.shelves;
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let art = &config.theme.sample;
     match entry {
@@ -64,7 +65,7 @@ pub(super) fn paint(
             let mut drawings = shelves.drawings.iter();
             let known = drawings.find(|drawing| drawing.compound == compound);
             let key = known.map(|drawing| TileKey::Drawing(drawing.print));
-            match key.and_then(|key| shelves.tiles.get(&key)) {
+            match key.and_then(|key| source.pictures.get(&key)) {
                 Some(drawn) => paint_effect(&painter, rect, Some(drawn), config),
                 None => {
                     painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
@@ -83,7 +84,7 @@ pub(super) fn paint(
                 .template(key)
                 .and_then(|it| it.content.as_ref().ok());
             let tile = template.map(|it| TileKey::Template(it.mark));
-            match tile.and_then(|tile| shelves.tiles.get(&tile)) {
+            match tile.and_then(|tile| source.pictures.get(&tile)) {
                 Some(drawn) => paint_effect(&painter, rect, Some(drawn), config),
                 // Картинка ещё рисуется, или файл не прочёлся: об этом говорит знак в углу.
                 None => {
@@ -105,7 +106,7 @@ pub(super) fn paint(
         CreativeEntry::Effect { id, target } => {
             match (target, BuiltInEffect::from_key(id.as_str())) {
                 (EffectTarget::Sound, Some(effect)) => paint_sound(&painter, rect, effect, config),
-                _ => paint_own(&painter, rect, effect_key(shelves, id), shelves, config),
+                _ => paint_own(&painter, rect, effect_key(shelves, id), source, config),
             }
         }
         CreativeEntry::LutFile => {
@@ -120,10 +121,10 @@ pub(super) fn paint(
             }
         }
         CreativeEntry::Transition(id) => {
-            paint_own(&painter, rect, effect_key(shelves, id), shelves, config);
+            paint_own(&painter, rect, effect_key(shelves, id), source, config);
         }
         CreativeEntry::Lut(key) => {
-            paint_own(&painter, rect, Some(TileKey::Lut(key)), shelves, config);
+            paint_own(&painter, rect, Some(TileKey::Lut(key)), source, config);
         }
     }
 }
@@ -137,10 +138,10 @@ fn paint_own(
     painter: &Painter,
     rect: Rect,
     key: Option<TileKey>,
-    shelves: Shelves<'_>,
+    source: TileSource<'_>,
     config: &AppConfig,
 ) {
-    let drawn = key.and_then(|key| shelves.tiles.get(&key));
+    let drawn = key.and_then(|key| source.pictures.get(&key));
     paint_effect(painter, rect, drawn, config);
 }
 

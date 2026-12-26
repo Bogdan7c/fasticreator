@@ -10,9 +10,9 @@ use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelv
 use crate::model::effects::EffectTarget;
 use crate::state::UiState;
 use crate::state::effect_tile::{EffectTile, TileKey};
-use crate::template_shelf::ShelvedTemplate;
+use crate::template_shelf::{ShelvedTemplate, TemplateTrouble};
 use crate::theme::shape::{CARD_RADIUS, icon_in};
-use crate::ui::effect_menu;
+use crate::ui::{effect_menu, notices};
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
 use crate::widgets::icons::{IconKind, draw_icon};
@@ -22,7 +22,7 @@ use egui::{Align, Layout};
 use egui::{
     FontId, LayerId, Order, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap};
 
 /// Уже плитка не бывает; лишняя ширина панели делится между плитками поровну.
 const MIN_TILE_WIDTH: f32 = 92.0;
@@ -78,11 +78,24 @@ pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
     Shelves {
         styles: &state.title_styles,
         effects: &state.effects,
-        tiles: &state.effect_tiles,
         favorites: &state.library.favorites,
         drawings: &state.library.drawings,
         templates: &state.library.templates.all,
         shelf: state.library.effect_shelf,
+    }
+}
+
+/// Из чего складывается плитка: что лежит на полках и готовые картинки к нему.
+#[derive(Clone, Copy)]
+pub(super) struct TileSource<'a> {
+    pub(super) shelves: Shelves<'a>,
+    pub(super) pictures: &'a HashMap<TileKey, EffectTile>,
+}
+
+fn tile_source(state: &UiState) -> TileSource<'_> {
+    TileSource {
+        shelves: shelves(state),
+        pictures: &state.effect_tiles,
     }
 }
 
@@ -183,7 +196,7 @@ fn show_group(
         for &entry in &group.entries {
             let effect = entry.effect_id();
             let own = effect.and_then(|id| state.effects.own_effect(id));
-            let tile = tile(row, entry, width, shelves(state), config);
+            let tile = tile(row, entry, width, tile_source(state), config);
             if let Some(id) = effect
                 && favorite_star(row, &tile, state.library.favorites.contains(&id), config)
             {
@@ -222,7 +235,8 @@ fn show_group(
                     tip.label(&template.name);
                 }
                 let trouble = template.and_then(ShelvedTemplate::trouble);
-                let refused = table.and_then(|table| refusal(shelves(state), table));
+                let trouble = trouble.map(notices::template_trouble_text);
+                let refused = table.and_then(|table| refusal(&state.effect_tiles, table));
                 let problem = own.and_then(own_effects::problem_text);
                 if let Some(problem) = problem.or(refused).or(trouble) {
                     tip.colored_label(config.theme.conflict, problem);
@@ -266,28 +280,29 @@ fn tile(
     ui: &mut Ui,
     entry: CreativeEntry,
     width: f32,
-    shelves: Shelves<'_>,
+    source: TileSource<'_>,
     config: &AppConfig,
 ) -> Response {
+    let shelves = source.shelves;
     let art_size = art_size(width);
     let size = art_size + Vec2::new(0.0, LABEL_HEIGHT);
     let response = allocate_control(ui, size, Sense::click_and_drag(), Availability::enabled());
     let rect = response.rect;
     let art = Rect::from_min_size(rect.min, art_size);
     let painter = ui.painter_at(rect);
-    tile_art::paint(&painter, art, entry, shelves, config);
+    tile_art::paint(&painter, art, entry, source, config);
     let own = entry
         .effect_id()
         .and_then(|id| shelves.effects.own_effect(id));
     let table = own_table(entry, shelves.effects);
     if own.is_some_and(|own| own.problem().is_some())
-        || table.is_some_and(|table| refusal(shelves, table).is_some())
+        || table.is_some_and(|table| refusal(source.pictures, table).is_some())
         || template_trouble(entry, shelves).is_some()
     {
         own_effects::paint_problem_mark(&painter, art, config);
     }
     let ghost = art.size() * GHOST_SCALE;
-    carry(ui, &response, entry, ghost, shelves, config);
+    carry(ui, &response, entry, ghost, source, config);
     if response.hovered() || response.has_focus() {
         painter.rect_stroke(
             art,
@@ -309,7 +324,7 @@ fn tile(
 }
 
 /// Чего не хватает шаблону, если плитка — он.
-fn template_trouble(entry: CreativeEntry, shelves: Shelves<'_>) -> Option<String> {
+fn template_trouble(entry: CreativeEntry, shelves: Shelves<'_>) -> Option<TemplateTrouble<'_>> {
     match entry {
         CreativeEntry::Template(key) => shelves.template(key)?.trouble(),
         _ => None,
@@ -325,8 +340,8 @@ fn own_table(entry: CreativeEntry, library: &EffectLibrary) -> Option<&OwnLut> {
 }
 
 /// Почему файл таблицы негоден. `None` — годен или ещё не прочитан.
-fn refusal(shelves: Shelves<'_>, table: &OwnLut) -> Option<String> {
-    match shelves.tiles.get(&TileKey::Lut(table.key()))? {
+fn refusal(pictures: &HashMap<TileKey, EffectTile>, table: &OwnLut) -> Option<String> {
+    match pictures.get(&TileKey::Lut(table.key()))? {
         EffectTile::Refused(problem) => Some(problem.clone()),
         EffectTile::Drawn { .. } => None,
     }
@@ -362,7 +377,7 @@ fn carry(
     response: &Response,
     entry: CreativeEntry,
     ghost: Vec2,
-    shelves: Shelves<'_>,
+    source: TileSource<'_>,
     config: &AppConfig,
 ) {
     response.dnd_set_drag_payload(entry);
@@ -371,13 +386,7 @@ fn carry(
     {
         let layer = LayerId::new(Order::Tooltip, response.id);
         let ghost = Rect::from_min_size(pointer + GHOST_OFFSET, ghost);
-        tile_art::paint(
-            &ui.ctx().layer_painter(layer),
-            ghost,
-            entry,
-            shelves,
-            config,
-        );
+        tile_art::paint(&ui.ctx().layer_painter(layer), ghost, entry, source, config);
     }
 }
 
@@ -413,12 +422,12 @@ pub(super) fn subtitle_button(
     actions: &mut Vec<LibraryAction>,
 ) {
     let entry = CreativeEntry::Subtitle;
-    let shelves = shelves(state);
-    let button = labelled_icon_button(ui, IconKind::Plus, entry.label(shelves), config)
+    let source = tile_source(state);
+    let button = labelled_icon_button(ui, IconKind::Plus, entry.label(source.shelves), config)
         .interact(Sense::drag())
         .on_hover_text(hint(entry));
     let ghost = Vec2::new(MIN_TILE_WIDTH, MIN_TILE_WIDTH * TILE_RATIO) * GHOST_SCALE;
-    carry(ui, &button, entry, ghost, shelves, config);
+    carry(ui, &button, entry, ghost, source, config);
     if button.clicked() {
         actions.push(action_for(entry));
     }

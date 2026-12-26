@@ -12,6 +12,7 @@ use crate::model::project::Project;
 use crate::model::time::TimeRange;
 use crate::theme::fonts;
 use crate::theme::shape::CARD_RADIUS;
+use crate::ui::notices;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::Availability;
 use crate::widgets::dialog::dialog;
@@ -289,7 +290,10 @@ fn export_phase(phase: &ExportPhase) -> (String, Option<f32>) {
         }
         ExportPhase::Cancelling => ("Cancelling…".to_owned(), None),
         ExportPhase::Succeeded => ("Exported".to_owned(), None),
-        ExportPhase::Failed(reason) => (format!("Failed. {reason}"), None),
+        ExportPhase::Failed(reason) => {
+            let reason = notices::helper_failure_text(reason);
+            (format!("Failed. {reason}"), None)
+        }
         ExportPhase::Cancelled => ("Cancelled".to_owned(), None),
     }
 }

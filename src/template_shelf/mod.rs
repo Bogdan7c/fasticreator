@@ -15,12 +15,16 @@ mod tests;
 pub(crate) use folder::{Shelf, ShelfNews, ShelfOrder};
 pub(crate) use packing::{PackError, TemplateDraft};
 
-use crate::model::project::{Project, TemplateMark};
+use crate::{
+    model::project::{Project, TemplateMark},
+    project_file::LoadError,
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
+use template_file::ReadError;
 
 /// Расширение файла шаблона. Не настройка: по нему файл узнают при вставке.
 pub(crate) const EXTENSION: &str = "fcuttemplate";
@@ -61,23 +65,45 @@ pub(crate) struct ShelvedTemplate {
     pub(crate) key: TemplateKey,
     pub(crate) name: String,
     pub(crate) path: PathBuf,
-    pub(crate) content: Result<Arc<Template>, String>,
+    pub(crate) content: Result<Arc<Template>, TemplateProblem>,
+}
+
+/// Почему шаблон не взять.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TemplateProblem {
+    /// Монтаж внутри не читается.
+    Montage(LoadError),
+    /// Негоден сам файл. Причину называет тот, кто его читал: диск или разбор архива.
+    File(String),
+}
+
+impl From<String> for TemplateProblem {
+    fn from(reason: String) -> Self {
+        Self::File(reason)
+    }
+}
+
+impl From<ReadError> for TemplateProblem {
+    fn from(error: ReadError) -> Self {
+        Self::File(error.to_string())
+    }
+}
+
+/// Что человеку стоит знать до того, как он поставит шаблон.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TemplateTrouble<'a> {
+    Unusable(&'a TemplateProblem),
+    /// Шрифтов нет на этом компьютере, а приложить их не позволила лицензия.
+    FontsMissing(&'a [String]),
 }
 
 impl ShelvedTemplate {
-    /// Что человеку стоит знать до того, как он поставит шаблон.
-    pub(crate) fn trouble(&self) -> Option<String> {
-        let template = match &self.content {
-            Ok(template) => template,
-            Err(problem) => return Some(format!("It cannot be used: {problem}.")),
-        };
-        let fonts = &template.missing_fonts;
-        (!fonts.is_empty()).then(|| {
-            format!(
-                "Fonts missing on this computer: {}. Their license does not let a template carry them.",
-                fonts.join(", ")
-            )
-        })
+    pub(crate) fn trouble(&self) -> Option<TemplateTrouble<'_>> {
+        match &self.content {
+            Err(problem) => Some(TemplateTrouble::Unusable(problem)),
+            Ok(template) if template.missing_fonts.is_empty() => None,
+            Ok(template) => Some(TemplateTrouble::FontsMissing(&template.missing_fonts)),
+        }
     }
 }
 

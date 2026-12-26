@@ -13,10 +13,10 @@ use crate::engine::{
 use crate::library::LibraryTab;
 use crate::model::ids::MediaId;
 use crate::model::speech_fixes::SpeechFixes;
+use crate::spoken::{Seam, SpokenText, TranscriptLine};
 use crate::state::player::TransportAction;
 use crate::state::transcript::{
-    MusicOnMontage, Seam, SpeechClips, SpeechModelView, SpokenText, SubtitlesView, TranscriptLine,
-    TranscriptStage, TranscriptView,
+    MusicOnMontage, SpeechClips, SpeechModelView, SubtitlesView, TranscriptStage, TranscriptView,
 };
 use crate::ui::left_library::TranscriptAction;
 use crate::ui::notices::{speech_error_text, store_error_text};

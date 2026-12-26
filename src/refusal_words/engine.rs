@@ -1,0 +1,104 @@
+//! Слова об отказах движка и его помощников.
+use crate::{engine::refusal::EngineRefusal, helper_channel::HelperFailure};
+use media_engine::error::EngineError;
+
+/// Что пошло не так при показе или звуке.
+pub(crate) fn engine_error_text(error: &EngineError) -> String {
+    engine_refusal_text(&error.into())
+}
+
+/// Почему помощник не доделал работу.
+pub(crate) fn helper_failure_text(failure: &HelperFailure) -> String {
+    match failure {
+        HelperFailure::Engine(refusal) => engine_refusal_text(refusal),
+        HelperFailure::Told(reason) => reason.clone(),
+    }
+}
+
+fn engine_refusal_text(refusal: &EngineRefusal) -> String {
+    let words = match refusal {
+        EngineRefusal::FileMissing { file } => return format!("File not found: {file}"),
+        EngineRefusal::CannotOpen { file } => return format!("Cannot open {file}"),
+        EngineRefusal::NoPicture { file } => return format!("No picture in {file}"),
+        EngineRefusal::NoSound { file } => return format!("No sound in {file}"),
+        EngineRefusal::CannotDecode { file } => return format!("Cannot decode {file}"),
+        EngineRefusal::BrokenEffect { effect } => {
+            return format!("There is a mistake in the effect {effect}.");
+        }
+        EngineRefusal::NoSoundOutput => "No sound output: check the audio device.",
+        EngineRefusal::NoMicrophone => "No microphone: check the sound settings.",
+        EngineRefusal::GraphicsCard => "The graphics card could not draw this frame.",
+        EngineRefusal::NeuralNetwork => "The graphics card could not clean this voice.",
+        EngineRefusal::Filter => "An effect could not be applied.",
+        EngineRefusal::NotWritten => "Export failed.",
+        EngineRefusal::NotPlayable => "This project cannot be played.",
+        EngineRefusal::NothingToTrack => {
+            "There is too little detail here to track. Draw a box around a more distinct part."
+        }
+        EngineRefusal::SurfaceChanges => {
+            "The surface itself changes here, so what passes in front of it cannot be told apart."
+        }
+        EngineRefusal::Cancelled => "Cancelled.",
+    };
+    words.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use media_engine::error::StreamKind;
+
+    /// Путь отказа тот же, что у настоящего: помощник пишет строку, окно её читает и показывает слова.
+    #[test]
+    fn a_refusal_of_the_helper_is_shown_in_the_same_words_as_one_of_the_window() {
+        let path = || "/films/день рождения.mov".into();
+        let reason = || "corrupt header".to_owned();
+        let cases = [
+            (
+                EngineError::SourceMissing(path()),
+                "File not found: день рождения.mov",
+            ),
+            (
+                EngineError::Decode {
+                    path: path(),
+                    reason: reason(),
+                },
+                "Cannot decode день рождения.mov",
+            ),
+            (
+                EngineError::NoStream {
+                    path: path(),
+                    kind: StreamKind::Audio,
+                },
+                "No sound in день рождения.mov",
+            ),
+            (
+                EngineError::Gpu(reason()),
+                "The graphics card could not draw this frame.",
+            ),
+            (EngineError::Encode(reason()), "Export failed."),
+        ];
+        for (error, words) in cases {
+            let line = serde_json::to_string(&HelperFailure::from(&error)).unwrap();
+            assert!(
+                !line.contains("corrupt"),
+                "подробности остаются в журнале: {line}"
+            );
+            let heard: HelperFailure = serde_json::from_str(&line).unwrap();
+            assert_eq!(helper_failure_text(&heard), words);
+            assert_eq!(engine_error_text(&error), words);
+        }
+    }
+
+    /// Файл с именем не в UTF-8 тоже называют: помощник не имеет права замолчать из-за имени.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_a_broken_name_is_still_told() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let name = std::ffi::OsStr::from_bytes(b"/films/\xff.mov");
+        let error = EngineError::SourceMissing(name.into());
+        let line = serde_json::to_string(&HelperFailure::from(&error)).unwrap();
+        let heard: HelperFailure = serde_json::from_str(&line).unwrap();
+        assert_eq!(helper_failure_text(&heard), "File not found: \u{fffd}.mov");
+    }
+}

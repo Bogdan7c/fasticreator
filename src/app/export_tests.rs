@@ -7,6 +7,7 @@ use crate::test_support::TempDir;
 use crate::ui::editor_request::RangeEdit;
 use crate::ui::top_bar::TopBarAction;
 use egui::Context;
+use media_engine::error::EngineError;
 use std::path::{Path, PathBuf};
 
 /// Приложение с открытым окном экспорта, которое предлагает файл в своей папке.
@@ -101,11 +102,28 @@ fn existing_file_is_replaced_only_after_the_second_press() {
 fn failure_shows_the_reason_and_retry_starts_again() {
     let mut stage = Stage::new();
     stage.press("Export video");
-    stage.send(RunEvent::Failed("The disk is full.".to_owned()));
+    stage.send(RunEvent::Failed("The disk is full.".to_owned().into()));
     assert!(stage.sees("Failed. The disk is full."));
     stage.press("Retry");
     assert_eq!(stage.started(), 2);
     assert_eq!(*stage.phase(), ExportPhase::Running { progress: 0.0 });
+}
+
+/// Помощник сообщает об отказе движка кодом: слова к нему подбирает окно.
+#[test]
+fn an_engine_refusal_of_the_helper_is_shown_in_words() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    let error = EngineError::Decode {
+        path: "/films/intro.mov".into(),
+        reason: "moov atom not found".to_owned(),
+    };
+    stage.send(RunEvent::Failed((&error).into()));
+    assert!(stage.sees("Failed. Cannot decode intro.mov"));
+    assert_eq!(
+        stage.app.state.last_notice.as_deref(),
+        Some("Export of film.mp4 failed. Cannot decode intro.mov")
+    );
 }
 
 #[test]

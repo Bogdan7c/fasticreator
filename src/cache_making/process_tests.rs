@@ -43,7 +43,7 @@ fn a_reason_and_a_sudden_death_are_both_failures() {
         &Control::default(),
         &mut quiet,
     );
-    assert_eq!(told, Err(Stop::Failed("No space".to_owned())));
+    assert_eq!(told, Err(Stop::from("No space".to_owned())));
     let died = run("exit 3", &Control::default(), &mut quiet);
     assert!(matches!(died, Err(Stop::Failed(_))), "{died:?}");
 }

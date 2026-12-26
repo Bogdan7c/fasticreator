@@ -13,7 +13,7 @@ use crate::{
         ears::hear_for_motions,
         frame_costs::{Footage, FrameCosts, SeenAs},
         plan::PlaybackPlan,
-        shelves::{Shelves, clean_shelf, detail_shelf, proxy_shelf, steady_shelf},
+        shelves::{Shelves, proxy_shelf, steady_shelf},
         solids::{SolidsWorks, Stock},
         steady_making::{ReadyPaths, needs_of},
     },
@@ -124,12 +124,7 @@ pub(super) fn timeline_of(
     let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
     let shelves = Shelves {
         steadied,
-        recipe: montage.recipe(),
-        smooth: montage.smooth().shelf(),
-        clean: clean_shelf(montage.noise()),
-        detail: detail_shelf(montage.detail()),
-        physics: montage.physics(),
-        ..Shelves::of_system()
+        ..montage.shelves()
     };
     let permits = permits_now(&HelperJudge::new(gpu), &project);
     let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
@@ -157,7 +152,8 @@ pub(super) fn timeline_of(
 mod tests {
     use super::*;
     use crate::{
-        engine::effect_permits::EffectPermits,
+        cache_making::same_as_window_tests::every_choice_reaches_the_helper,
+        engine::{effect_permits::EffectPermits, shelves::FootageLooks},
         model::fixtures::{Fixture, FixtureId},
         model::project::Project,
     };
@@ -181,6 +177,19 @@ mod tests {
         ))
     }
 
+    /// С другими настройками помощник искал бы и клал не те готовые копии, что ждёт окно.
+    #[test]
+    fn the_helper_improves_footage_the_way_the_window_does() {
+        let gpu = media_engine::test_support::gpu();
+        every_choice_reaches_the_helper("frames-looks", |project, window| {
+            let handed = OpenMontage::of(project, window).unwrap();
+            let text = serde_json::to_string(&handed).unwrap();
+            let heard: OpenMontage = serde_json::from_str(&text).unwrap();
+            let timeline = timeline_of(&gpu, &heard, &AtomicBool::new(false)).unwrap();
+            (timeline, heard.shelves())
+        });
+    }
+
     #[test]
     fn the_helper_sees_the_same_montage_as_the_window() {
         for id in FixtureId::ALL {
@@ -188,7 +197,7 @@ mod tests {
             let known = survey(&project);
             // Второй раз из тех же данных: в отпечатке нет ничего случайного.
             assert_eq!(survey(&project), known, "{id:?}");
-            let handed = OpenMontage::of(&project, &Shelves::of_system())
+            let handed = OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual()))
                 .unwrap()
                 .project()
                 .unwrap();
@@ -203,7 +212,8 @@ mod tests {
     fn frame_by_frame_cost() {
         let path = std::env::var("FASTICUT_COST_PROJECT").unwrap();
         let project = crate::project_file::decode(&std::fs::read(path).unwrap()).unwrap();
-        let montage = OpenMontage::of(&project, &Shelves::of_system()).unwrap();
+        let montage =
+            OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();
         let gpu = media_engine::test_support::gpu();
         let timeline = timeline_of(&gpu, &montage, &AtomicBool::new(false));
         let Ok(timeline) = timeline else {
@@ -241,7 +251,8 @@ mod tests {
     fn frames_late_for_the_show() {
         let path = std::env::var("FASTICUT_COST_PROJECT").unwrap();
         let project = crate::project_file::decode(&std::fs::read(path).unwrap()).unwrap();
-        let montage = OpenMontage::of(&project, &Shelves::of_system()).unwrap();
+        let montage =
+            OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();
         let gpu = media_engine::test_support::gpu();
         let Ok(timeline) = timeline_of(&gpu, &montage, &AtomicBool::new(false)) else {
             panic!("монтаж не собрался");

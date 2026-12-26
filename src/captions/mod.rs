@@ -19,7 +19,7 @@ use crate::model::{
     text::{SubtitleOrigin, TextLayer, TextPresentation, ready_templates},
     time::Time,
 };
-use crate::state::transcript::TranscriptLine;
+use crate::spoken::TranscriptLine;
 
 /// Сколько текста показывать за раз.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -12,6 +12,7 @@ mod writing;
 
 pub(crate) use folder::{EffectFolder, Found, Snapshot};
 pub use luts::{LutKey, MAX_LUTS, OwnLut, OwnLuts};
+pub use offers::EffectAction;
 pub(crate) use writing::write;
 
 use crate::model::creative::EffectKind;

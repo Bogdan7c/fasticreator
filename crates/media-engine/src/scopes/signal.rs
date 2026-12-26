@@ -1,32 +1,13 @@
 //! Формулы приборов вне видеокарты: ими подписи и отметки попадают туда же, куда след.
 //!
-//! Шейдеры получают отсюда числа, а не держат свои копии.
+//! Шейдеры получают отсюда числа, а не держат свои копии. Чистые формулы сигнала лежат в `color`: ими
+//! пользуется и документ, которому видеокарта не нужна.
+pub use color::signal::{chroma, luma, with_chroma};
 
-const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
 /// Последняя ступень восьми бит: дальше у кадра уже нет запаса.
 pub const LAST_STEP: f32 = 1.5 / 255.0;
 /// Поле с каждой стороны одной части парада, в долях её ширины.
 pub const PARADE_MARGIN: f32 = 0.018;
-
-/// Яркость сигнала BT.709.
-pub fn luma(color: [f32; 3]) -> f32 {
-    color.iter().zip(LUMA).map(|(it, weight)| it * weight).sum()
-}
-
-/// Цветность сигнала: синяя и красная, от -0,5 до 0,5.
-pub fn chroma(color: [f32; 3]) -> [f32; 2] {
-    let luma = luma(color);
-    let [red, _, blue] = color;
-    [(blue - luma) / 1.8556, (red - luma) / 1.5748]
-}
-
-/// Сигнал с такой яркостью и цветностью: обратна [`chroma`].
-pub fn with_chroma(luma: f32, [blue, red]: [f32; 2]) -> [f32; 3] {
-    let (red, blue) = (luma + 1.5748 * red, luma + 1.8556 * blue);
-    let [red_share, green_share, blue_share] = LUMA;
-    let green = (luma - red_share * red - blue_share * blue) / green_share;
-    [red, green, blue]
-}
 
 /// Краска для отрезка яркости. Яркость вне отрезков остаётся серой.
 #[derive(Clone, Copy, Debug, PartialEq)]

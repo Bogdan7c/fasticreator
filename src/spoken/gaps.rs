@@ -3,10 +3,7 @@
 //! Чистый расчёт по словам монтажа. Пауза — молчание между двумя словами одного непрерывного
 //! куска: клип без речи, поставленный между фразами, паузой не считается. Если в это время
 //! говорит кто-то ещё, это тоже не пауза.
-use super::{
-    speech_selection::WordKey,
-    transcript::{RunId, SaidAt, Seam, TranscriptLine},
-};
+use super::{RunId, SaidAt, Seam, TranscriptLine, WordKey};
 use crate::model::{
     project::CutPlace,
     settings::FrameRate,
@@ -344,5 +341,5 @@ fn cut_gaps(lines: &[TranscriptLine], seams: &[Seam]) -> Vec<CutGap> {
 }
 
 #[cfg(test)]
-#[path = "speech_gaps_tests.rs"]
+#[path = "gaps_tests.rs"]
 mod tests;
