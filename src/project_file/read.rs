@@ -577,11 +577,15 @@ fn repeats_of(file: &CopiesFile) -> Result<Copies, LoadError> {
 }
 
 fn physics_of(file: &PhysicsFile) -> Result<Physics, LoadError> {
-    Ok(Physics::restored(
+    let mut physics = Physics::restored(
         &knob_values_of(&file.values)?,
         knob_animation_of(&file.animation)?,
         file.named.iter().copied().map(ClipId::from).collect(),
-    ))
+    );
+    physics.set_sound(file.sound.map(MediaId::from));
+    let on_keys = file.on_keys_from_ticks.filter(|from| *from >= 0);
+    physics.set_on_keys(on_keys.map(Time::from_ticks));
+    Ok(physics)
 }
 
 fn pins_of(file: &PinsFile) -> Result<Pins, LoadError> {

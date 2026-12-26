@@ -381,6 +381,8 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
             animation: knob_animation_file(copies.keyframes()),
         }),
         physics: clip.physics().map(|physics| PhysicsFile {
+            sound: physics.sound().map(Into::into),
+            on_keys_from_ticks: physics.on_keys().map(|from| from.ticks()),
             named: physics.named().iter().map(|piece| piece.into()).collect(),
             values: knob_values_file(physics.values()),
             animation: knob_animation_file(physics.keyframes()),

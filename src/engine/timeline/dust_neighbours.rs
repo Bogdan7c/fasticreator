@@ -13,7 +13,8 @@ use crate::{
         ids::ClipId,
         mask::MaskStack,
         project::{ClipContent, LaidArea},
-        simulation::MeetingKind,
+        simulation::{MeetingKind, ParticleOrigin},
+        time::Time,
     },
 };
 use media_engine::timeline::{
@@ -36,7 +37,8 @@ impl MontagePicture<'_> {
         let has_outline = |clip: &PlaybackClip| matches!(clip.content(), ClipContent::Shape(_));
         let looks_from_picture = {
             let mut clips = self.tracks_from_below().flat_map(|track| track.clips());
-            clips.any(|clip| own.source().contains(&clip.id()) && !has_outline(clip))
+            own.origin_at(Time::ZERO) != ParticleOrigin::Hits
+                && clips.any(|clip| own.source().contains(&clip.id()) && !has_outline(clip))
         };
         let neighbours = DustNeighbours {
             picture: self.card_tracks(clip),

@@ -400,9 +400,11 @@ impl PlaybackBridge {
             && loaded.steady == *project.steady_pictures()
             && loaded.heard == *project.heard()
             && !sound.has_news()
+            && !self.builder.has_new_hits()
         {
             return;
         }
+        let has_new_hits = self.builder.has_new_hits();
         let Some(device) = &mut self.device else {
             return;
         };
@@ -464,12 +466,12 @@ impl PlaybackBridge {
                     && old.detailed == detailed
                     && old.plan.has_same_playback_as(&plan)
             });
-        if same && !sound.has_news() {
+        if same && !sound.has_news() && !has_new_hits {
             return;
         }
         // Новый файл мог ничего не изменить: тогда и проигрывателю сообщать нечего.
         let retuned = sound.consider(&plan);
-        if same && !retuned {
+        if same && !retuned && !has_new_hits {
             return;
         }
         let settings = plan.settings();

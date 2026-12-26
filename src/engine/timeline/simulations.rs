@@ -137,6 +137,8 @@ impl ClipDust {
             (ParticleOrigin::Box, _) => (DustOrigin::Box, 1.0),
             (ParticleOrigin::Edge, Some(guide)) => (DustOrigin::Edge(guide), 1.0),
             (ParticleOrigin::Inside, Some(guide)) => (DustOrigin::Inside(guide), 1.0),
+            // Удары расставляет сам шаг, а между ними никто не рождается.
+            (ParticleOrigin::Hits, _) => (DustOrigin::Point, 0.0),
             // Когда клипа ещё не выбрали, лететь неоткуда.
             (ParticleOrigin::Edge, None) => from_picture(DustOrigin::PictureEdge),
             (ParticleOrigin::Inside, None) => from_picture(DustOrigin::PictureInside),
@@ -210,6 +212,48 @@ impl ClipDust {
     }
 }
 
+/// Искры от ударов, которые пришлись на этот шаг: чем сильнее удар, тем их больше.
+fn strike(
+    step: &mut DustStep,
+    own: &Simulation,
+    (clip, at): (&PlaybackClip, Time),
+    laid: impl Fn() -> [f64; 6],
+) {
+    const STEP: i64 = TICKS_PER_SECOND / STEPS_PER_SECOND;
+    (step.burst, step.rate) = (0, 0.0);
+    let start = montage_time(clip, at);
+    let end = Time::from_ticks(start.ticks().saturating_add(STEP));
+    let strikes = clip.strikes_of(own.source(), TimeRange::assume(start, end));
+    if strikes.is_empty() {
+        return;
+    }
+    let [a, b, c, d, x, y] = laid();
+    let area = a * d - b * c;
+    if area.abs() < 1e-9 {
+        return;
+    }
+    let number = |knob| f64::from(own.number_at(knob, at));
+    let whole: f64 = strikes.iter().map(|strike| f64::from(strike.force)).sum();
+    let count = number(Knob::Burst) * number(Knob::Amount) / 100.0 * whole;
+    step.burst = count.round().min(f64::from(MOST_GRAINS)) as u32;
+    // Каждый удар — короткий отрезок, длинный у сильного: на него попадёт и больше искр.
+    const LONGEST: f64 = 6.0;
+    let segments = strikes.iter().map(|strike| {
+        let away = [f64::from(strike.place.x) - x, f64::from(strike.place.y) - y];
+        // Место удара известно в кадре, а частицам нужно место в клипе.
+        let place = [
+            (away[0] * d - away[1] * b) / area,
+            (away[1] * a - away[0] * c) / area,
+        ];
+        let half = LONGEST * f64::from(strike.force);
+        [place[0] - half, place[1], place[0] + half, place[1]].map(|side| side as f32)
+    });
+    match Guide::new(segments.collect()) {
+        Some(guide) => step.origin = DustOrigin::Edge(Arc::new(guide)),
+        None => step.burst = 0,
+    }
+}
+
 /// Насколько расчёт старше клипа.
 fn earlier(clip: &PlaybackClip) -> Time {
     let seconds = clip
@@ -275,7 +319,15 @@ impl DustSource for ClipDust {
         }
         life += stays;
         // Пока живёт первый залп, вылетают и следующие.
-        let shots = (life / soonest).floor() + 1.0;
+        // Ударов заранее не сосчитать: места хватит на столько сразу, а дальше новые искры гасят самые старые.
+        const HITS_AT_ONCE: f64 = 256.0;
+        let at_hits = own.origin_at(Time::ZERO) == ParticleOrigin::Hits;
+        let shots = if at_hits {
+            rate = 0.0;
+            HITS_AT_ONCE
+        } else {
+            (life / soonest).floor() + 1.0
+        };
         let crowd = rate * life + burst * shots;
         let crowd = crowd.ceil().min(f64::from(MOST_GRAINS)) as u32;
         DustPlan {
@@ -298,11 +350,14 @@ impl DustSource for ClipDust {
         let step = self.steady.clone().or_else(|| self.step_of(&clip, at));
         // Источник есть только у клипа с частицами, и сменить содержимое в копии некому.
         let step = step.unwrap_or_else(nothing_happens);
-        let step = DustStep { burst, ..step };
+        let mut step = DustStep { burst, ..step };
         let Some(own) = clip.simulation() else {
             return step;
         };
         let laid = || motion::look_at(&clip, to_media_time(montage_time(&clip, at))).flat_place();
+        if own.origin_at(at) == ParticleOrigin::Hits {
+            strike(&mut step, own, (&clip, at), laid);
+        }
         let is_met = !self.nearby.0.is_empty();
         if own.leaves_trail() {
             let meeting = is_met.then(|| self.meeting_of(&clip, number, still::PLACE));

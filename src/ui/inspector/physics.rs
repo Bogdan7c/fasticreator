@@ -4,7 +4,7 @@
 //! остальное лежит в свёрнутой группе.
 use super::{
     creative::small_button,
-    knob_owner::KnobOwner,
+    knob_owner::{KnobOwner, PhysicsPart},
     knobs::{self, KnobPanel},
     particles::note,
     rows::{Edits, TALL_ROW_HEIGHT, combo_row, section_header},
@@ -14,8 +14,10 @@ use crate::{
     config::AppConfig,
     editor::{EditorCommand, PhysicsEdit},
     model::{
+        media::{MediaKind, MediaSource},
         physics::{ForceKind, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
-        project::Clip,
+        project::{Clip, ClipSpec, GapPolicy, LinkPolicy},
+        simulation::ParticlePreset,
     },
     ui::preview::physics_canvas::picking_id,
     widgets::{
@@ -110,6 +112,10 @@ pub(super) fn show_card(
     if !is_open {
         return;
     }
+    if physics.on_keys().is_some() {
+        on_keys_rows(ui, config, clip, availability, edits);
+        return;
+    }
     let mut chosen = role;
     ui.add_enabled_ui(availability.is_enabled(), |ui| {
         segmented(ui, &ROLES, &mut chosen, config);
@@ -117,8 +123,20 @@ pub(super) fn show_card(
     if chosen != role {
         edits.commands.extend(turn_on(selection, chosen));
     }
-    show_knobs(ui, config, selection, (clip, physics), availability, edits);
+    let body = PhysicsPart::Body;
+    show_knobs(
+        ui,
+        config,
+        selection,
+        (clip, physics, body),
+        availability,
+        edits,
+    );
     meeting_rows(ui, config, selection, (clip, physics), availability, edits);
+    if role == PhysicsRole::Solid && selection.single_clip().is_some() {
+        keys_button(ui, config, selection, clip, availability, edits);
+        hit_rows(ui, config, selection, (clip, physics), availability, edits);
+    }
     ui.add_space(6.0);
 }
 
@@ -126,7 +144,7 @@ fn show_knobs(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    (clip, physics): (&Clip, &Physics),
+    (clip, physics, part): (&Clip, &Physics, PhysicsPart),
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -137,6 +155,7 @@ fn show_knobs(
             selection,
             clip,
             physics,
+            part,
         },
         availability,
         frame_aspect: frame.aspect_ratio(),
@@ -239,6 +258,157 @@ fn toggle(clip: &Clip, other: &Clip) -> EditorCommand {
     }
 }
 
+/// Превращает падение в ключи, которые правят руками.
+fn keys_button(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    clip: &Clip,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    if clip.falls_apart() {
+        note(
+            ui,
+            config,
+            "To turn the fall into keyframes, set Pieces to Whole",
+        );
+        return;
+    }
+    let document = selection.document();
+    let sights = document.sights_of(clip.id());
+    let availability = if !clip.is_fall_known(&sights) && availability.is_enabled() {
+        Availability::disabled("The fall is still being computed")
+    } else {
+        availability
+    };
+    let look = ButtonLook::Raised;
+    let button = labelled_button(ui, None, "Turn into keyframes", look, availability, config);
+    let frame = document.settings().frame_rate().frame_duration();
+    let fall = || clip.fall_takes(&sights, frame);
+    if let Some((from, takes)) = button.clicked().then(fall).flatten() {
+        edits.commands.push(EditorCommand::EditPhysics {
+            clip: clip.id(),
+            edit: PhysicsEdit::TurnIntoKeys { from, takes },
+        });
+    }
+}
+
+/// Карточка клипа, падение которого уже лежит на ключах.
+fn on_keys_rows(
+    ui: &mut Ui,
+    config: &AppConfig,
+    clip: &Clip,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    note(
+        ui,
+        config,
+        "The fall is on keyframes now. Others still hit this object",
+    );
+    let look = ButtonLook::Raised;
+    let label = "Back to physics";
+    if labelled_button(ui, None, label, look, availability, config).clicked() {
+        edits.commands.push(EditorCommand::EditPhysics {
+            clip: clip.id(),
+            edit: PhysicsEdit::BackToPhysics,
+        });
+    }
+    ui.add_space(6.0);
+}
+
+const NOTHING: &str = "Nothing";
+
+/// Что бывает от удара: частицы, которые лежат на таймлайне своим клипом, и звук.
+fn hit_rows(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    (clip, physics): (&Clip, &Physics),
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    ui.add_space(4.0);
+    ui.colored_label(config.theme.text_secondary, "When it hits");
+    let document = selection.document();
+    let released = document.hit_particles_of(clip.id());
+    let shown = released.first().map_or(NOTHING, |own| own.title());
+    combo_row(ui, config, "Release", shown, availability, |menu| {
+        let remove = || {
+            let clips = released.iter().map(|own| own.id()).collect();
+            EditorCommand::DeleteClips {
+                clips,
+                gap: GapPolicy::Keep,
+                links: LinkPolicy::PreserveLinks,
+            }
+        };
+        if menu_marked_row(menu, NOTHING, released.is_empty(), config).clicked()
+            && !released.is_empty()
+        {
+            edits.commands.push(remove());
+        }
+        for preset in ParticlePreset::for_hits() {
+            let mut known = released.iter().filter_map(|own| own.simulation());
+            let is_own = known.any(|own| own.preset() == Some(preset.id()));
+            if menu_marked_row(menu, preset.name(), is_own, config).clicked() && !is_own {
+                let frame = document.settings().frame_size();
+                let simulation = preset.at_hits_of(clip.id(), frame);
+                let spec = ClipSpec::simulation(preset.name(), simulation, clip.timeline());
+                let add = EditorCommand::ConnectClip { spec };
+                let old = (!released.is_empty()).then(remove);
+                edits
+                    .commands
+                    .extend(pack_commands(old.into_iter().chain([add]).collect()));
+            }
+        }
+    });
+    if !released.is_empty() {
+        note(ui, config, "Tune it as its own clip on the timeline");
+    }
+    let sounds = document.media_sources().iter();
+    let sounds: Vec<_> = sounds
+        .filter(|source| source.streams().has(MediaKind::Audio))
+        .collect();
+    let current = physics.sound().and_then(|own| document.media_source(own));
+    if sounds.is_empty() {
+        note(ui, config, "Import a sound to play it at every hit");
+        return;
+    }
+    let shown = current.map_or(NOTHING, MediaSource::name);
+    let mut choose = |sound| {
+        edits.commands.push(EditorCommand::EditPhysics {
+            clip: clip.id(),
+            edit: PhysicsEdit::Sound(sound),
+        });
+    };
+    combo_row(ui, config, "Play", shown, availability, |menu| {
+        if menu_marked_row(menu, NOTHING, current.is_none(), config).clicked() {
+            choose(None);
+        }
+        for source in &sounds {
+            // Файлы с одинаковыми именами не должны нажиматься вместе.
+            menu.push_id(source.id(), |menu| {
+                let is_own = physics.sound() == Some(source.id());
+                if menu_marked_row(menu, source.name(), is_own, config).clicked() {
+                    choose(Some(source.id()));
+                }
+            });
+        }
+    });
+    if current.is_some() {
+        let hits = PhysicsPart::Hits;
+        show_knobs(
+            ui,
+            config,
+            selection,
+            (clip, physics, hits),
+            availability,
+            edits,
+        );
+    }
+}
+
 /// Раздел силы. Обычному клипу он не нужен.
 pub(super) fn show_force(
     ui: &mut Ui,
@@ -266,7 +436,15 @@ pub(super) fn show_force(
             }
         }
     });
-    show_knobs(ui, config, selection, (clip, physics), availability, edits);
+    let body = PhysicsPart::Body;
+    show_knobs(
+        ui,
+        config,
+        selection,
+        (clip, physics, body),
+        availability,
+        edits,
+    );
     let document = selection.document();
     if !document.has_falling_clips() {
         note(

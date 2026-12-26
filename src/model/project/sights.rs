@@ -679,7 +679,7 @@ impl Project {
         let mut sights = ClipSights {
             steady: self.steady_picture(tracks, clip).cloned(),
             frame: self.frame_of(tracks),
-            bodies: clip.released_at().map(|_| self.bodies.clone()),
+            bodies: clip.asks_physics().then(|| self.bodies.clone()),
             ..ClipSights::default()
         };
         ancestors.push(clip.id());

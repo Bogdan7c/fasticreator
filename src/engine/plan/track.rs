@@ -15,7 +15,7 @@ use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Crowd, Edge, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, ShutterAngle};
-use crate::model::physics::{Physics, PhysicsKnob, Pieces, Ride};
+use crate::model::physics::{Physics, PhysicsKnob, Pieces, Ride, Strike};
 use crate::model::pins::Pins;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
@@ -469,6 +469,36 @@ impl PlaybackClip {
     /// Куда физика увела каждую часть титра.
     pub(in crate::engine) fn fallen_pieces_at(&self, at: Time) -> Option<Vec<Option<Ride>>> {
         self.clip.fallen_pieces_at(at, &self.sights)
+    }
+
+    /// Удары этих клипов за время `within`. Ждёт расчёт, если он ещё не дошёл.
+    pub(in crate::engine) fn strikes_of(&self, clips: &[ClipId], within: TimeRange) -> Vec<Strike> {
+        let bodies = self.sights.bodies();
+        let bodies = bodies.into_iter();
+        bodies
+            .flat_map(|bodies| {
+                let clips = clips.iter();
+                clips
+                    .flat_map(|clip| bodies.strikes_of(*clip, within))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// Собственные удары клипа, сколько их уже посчитано.
+    pub(in crate::engine) fn known_strikes(&self) -> Vec<Strike> {
+        let bodies = self.sights.bodies();
+        let bodies = bodies.map(|bodies| bodies.unhurried());
+        bodies.map_or_else(Vec::new, |own| own.strikes_of(self.id(), self.timeline()))
+    }
+
+    /// Досчитано ли падение клипа не до конца.
+    pub(in crate::engine) fn is_still_falling(&self) -> bool {
+        let bodies = self.sights.bodies();
+        bodies.is_some_and(|bodies| {
+            let known = bodies.unhurried().readiness();
+            known.is_none_or(|known| known.ready < known.end)
+        })
     }
 
     /// Край фигуры вместе с обводкой, от середины клипа. `None` — он показывает не фигуру.

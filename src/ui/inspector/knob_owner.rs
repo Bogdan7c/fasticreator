@@ -136,7 +136,16 @@ pub(super) enum KnobOwner<'a> {
         selection: &'a InspectorSelection<'a>,
         clip: &'a Clip,
         physics: &'a Physics,
+        part: PhysicsPart,
     },
+}
+
+/// Какие ручки физики показать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PhysicsPart {
+    Body,
+    /// Звук удара.
+    Hits,
 }
 
 impl<'a> KnobOwner<'a> {
@@ -277,10 +286,15 @@ impl<'a> KnobOwner<'a> {
                 selection,
                 clip,
                 physics,
+                part,
             } => {
                 let shown = physics.shown_knobs(clip.local_time(selection.playhead()));
                 let is_title = clip.text_presentation().is_some();
                 let has_row = |knob: &&Knob| match PhysicsKnob::of(knob.id()) {
+                    Some(PhysicsKnob::HitVolume | PhysicsKnob::HitLeast) => {
+                        part == PhysicsPart::Hits
+                    }
+                    _ if part == PhysicsPart::Hits => false,
                     Some(PhysicsKnob::Acts | PhysicsKnob::Meets) => false,
                     Some(PhysicsKnob::Pieces) => is_title,
                     _ => true,

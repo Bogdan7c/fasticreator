@@ -11,7 +11,7 @@ mod path;
 pub use path::{Bodies, BodyBoard, Readiness, Ride, Strike};
 
 use super::{
-    ids::ClipId,
+    ids::{ClipId, MediaId},
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
     mask::MaskVector,
     time::Time,
@@ -48,10 +48,12 @@ pub enum PhysicsKnob {
     Throw,
     Spin,
     Meets,
+    HitVolume,
+    HitLeast,
 }
 
 impl PhysicsKnob {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 20] = [
         Self::Acts,
         Self::Strength,
         Self::Direction,
@@ -70,6 +72,8 @@ impl PhysicsKnob {
         Self::Throw,
         Self::Spin,
         Self::Meets,
+        Self::HitVolume,
+        Self::HitLeast,
     ];
 
     pub fn knob(self) -> &'static Knob {
@@ -234,6 +238,11 @@ pub struct Physics {
     keyframes: KnobKeyframes,
     /// Кого назвали в «Collides with»; разрезанный клип — всеми кусками.
     named: Vec<ClipId>,
+    /// Что звучит при ударе.
+    sound: Option<MediaId>,
+    /// Падение превращено в ключи: с этого момента от начала клипа его ведут они. Сам клип больше не падает, но другим
+    /// по-прежнему мешает.
+    on_keys: Option<Time>,
 }
 
 impl Inherit for Physics {
@@ -242,6 +251,8 @@ impl Inherit for Physics {
             values: pick_each(&self.values, &then.values, &now.values),
             keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
             named: pick(&self.named, &then.named, &now.named),
+            sound: pick(&self.sound, &then.sound, &now.sound),
+            on_keys: pick(&self.on_keys, &then.on_keys, &now.on_keys),
         }
     }
 }
@@ -354,6 +365,23 @@ impl Physics {
         &self.named
     }
 
+    /// С какого момента падение лежит на ключах. `None` — его считает физика.
+    pub const fn on_keys(&self) -> Option<Time> {
+        self.on_keys
+    }
+
+    pub(crate) const fn set_on_keys(&mut self, from: Option<Time>) {
+        self.on_keys = from;
+    }
+
+    pub const fn sound(&self) -> Option<MediaId> {
+        self.sound
+    }
+
+    pub(crate) const fn set_sound(&mut self, sound: Option<MediaId>) {
+        self.sound = sound;
+    }
+
     pub(crate) const fn named_mut(&mut self) -> &mut Vec<ClipId> {
         &mut self.named
     }
@@ -437,6 +465,8 @@ impl Physics {
 
     /// Правая половина клипа, разрезанного в `cut` от начала: отпускают её в тот же момент монтажа, что и целую.
     pub(crate) fn go_on_from(&mut self, cut: Time) {
+        let left = |from: Time| Time::from_ticks((from.ticks() - cut.ticks()).max(0));
+        self.on_keys = self.on_keys.map(left);
         if let Start::At(start) = self.start() {
             let left = (start.as_secs_f64() - cut.as_secs_f64()).max(0.0);
             self.set_constant(PhysicsKnob::StartTime.id(), &KnobValue::Number(left as f32));

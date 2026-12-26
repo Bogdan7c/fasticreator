@@ -222,6 +222,11 @@ impl DustContent {
     }
 
     /// Больше предела частиц не бывает, что бы ни просил источник.
+    /// Запись одного шага, какой её отдаёт монтаж.
+    pub fn step_at(&self, number: u32, shown: Moment<'_>) -> DustStep {
+        self.0.source.step(number, shown)
+    }
+
     pub(crate) fn plan(&self, shown: Moment<'_>) -> DustPlan {
         let plan = self.0.source.plan(shown);
         DustPlan {

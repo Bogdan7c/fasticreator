@@ -59,4 +59,6 @@ impl Units {
 #[cfg(test)]
 mod form_tests;
 #[cfg(test)]
+mod hit_tests;
+#[cfg(test)]
 mod tests;

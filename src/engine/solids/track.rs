@@ -1,11 +1,16 @@
 //! Посчитанный мир: место каждого тела на каждом шаге, удары и то, чем из этого пользуются клипы.
-use super::{Units, actor::step_at, cast::Cast, works::Office};
+use super::{
+    Units,
+    actor::{moment_of, step_at},
+    cast::Cast,
+    works::Office,
+};
 use crate::{
     engine::plan::World,
     model::{
         ids::ClipId,
         physics::{Bodies, Readiness, Ride, Strike},
-        time::Time,
+        time::{Time, TimeRange},
     },
 };
 use physics::State;
@@ -353,10 +358,10 @@ impl Bodies for Fallen {
         })
     }
 
-    fn strikes_of(&self, clip: ClipId) -> Vec<Strike> {
+    fn strikes_of(&self, clip: ClipId, within: TimeRange) -> Vec<Strike> {
         /// Столько шагов тело после удара молчит: отскок тут же ударил снова — это тот же удар.
         const QUIET: i64 = 6;
-        let progress = self.course.progress();
+        let progress = self.progress(within.end());
         let Some(layout) = progress.layout() else {
             return Vec::new();
         };
@@ -365,24 +370,27 @@ impl Bodies for Fallen {
         };
         // Тело, которое упало с высоты всего кадра, ударяется так.
         let full = (2.0 * super::script::full::GRAVITY * Units::FRAME_HEIGHT).sqrt();
-        let own = owner
-            .parts
-            .iter()
-            .flatten()
-            .map(|body| (body.number, i64::MIN));
-        let mut last: HashMap<usize, i64> = own.collect();
+        let own = owner.parts.iter().flatten();
+        let mut last: HashMap<usize, i64> = own.map(|body| (body.number, i64::MIN)).collect();
+        // Недавний удар до начала отрезка тоже заставляет молчать.
+        let first = (step_at(within.start()).0 - QUIET).max(layout.first);
+        let end = step_at(within.end()).0 + 1;
         let mut strikes = Vec::new();
-        for (number, step) in progress.steps.iter().enumerate() {
-            let number = layout.first + number as i64;
+        for number in first..end {
+            let place = usize::try_from(number - layout.first).ok();
+            let Some(step) = place.and_then(|place| progress.steps.get(place)) else {
+                break;
+            };
+            let at = moment_of(number);
             for hit in &step.hits {
                 let Some(before) = last.get_mut(&hit.body) else {
                     continue;
                 };
                 let is_new = number.saturating_sub(*before) > QUIET;
                 *before = number;
-                if is_new {
+                if is_new && within.contains(at) {
                     strikes.push(Strike {
-                        at: super::actor::moment_of(number),
+                        at,
                         place: layout.units.on_frame(hit.place),
                         force: hit.speed / full,
                     });

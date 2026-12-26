@@ -1,6 +1,7 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
 pub(in crate::engine) mod copies;
 mod dust_neighbours;
+mod knocks;
 mod picture;
 mod pins;
 mod silhouette;
@@ -99,6 +100,8 @@ struct Built {
     permits: EffectPermits,
     montages: HashMap<CompoundId, Arc<Timeline>>,
     dressed: DressedMontages,
+    /// Удары ещё считались: звуков в этой сборке не хватает.
+    awaits_hits: bool,
 }
 
 /// Собственное содержимое копий по номеру клипа. Внутри вложенной графики клип с одним номером бывает
@@ -121,7 +124,15 @@ impl TimelineBuilder {
         materials.montages = RefCell::new(built.montages.clone());
         materials.dressed = RefCell::new(built.dressed.clone());
         materials.look = look;
+        materials.hurries = true;
         Some(open_timeline(&built.plan, &materials))
+    }
+
+    /// Не хватает ли последней сборке звуков ударов, которые теперь уже известны.
+    pub(crate) fn has_new_hits(&self) -> bool {
+        self.previous
+            .as_ref()
+            .is_some_and(|built| built.awaits_hits && !knocks::awaits(&built.plan))
     }
 
     pub(crate) fn build(
@@ -133,8 +144,11 @@ impl TimelineBuilder {
         permits: &EffectPermits,
     ) -> Timeline {
         let mut materials = Materials::new(plan, offline, automation, shelves, permits);
+        materials.hurries = true;
         materials.previous = self.previous.take().filter(|previous| {
-            previous.permits == *permits && previous.suits(plan, &materials.files)
+            !previous.awaits_hits
+                && previous.permits == *permits
+                && previous.suits(plan, &materials.files)
         });
         let timeline = open_timeline(plan, &materials);
         self.previous = Some(Built {
@@ -144,6 +158,7 @@ impl TimelineBuilder {
             permits: permits.clone(),
             montages: materials.montages.into_inner(),
             dressed: materials.dressed.into_inner(),
+            awaits_hits: knocks::awaits(plan),
         });
         timeline
     }
@@ -223,6 +238,11 @@ fn montage_timeline(
             // У стоп-кадра звука нет: время в нём стоит.
             .filter(|(_, clip)| clip.motion() != ClipMotion::Hold)
             .filter_map(|(height, clip)| audio_clip(height, clip, materials, &transitions, &seams))
+            .chain(knocks::knocks(
+                montage,
+                materials,
+                montage.audio().tracks().len(),
+            ))
             .collect(),
         audio_layers: sounding_clips(montage, PlaybackTrack::contributes_to_output)
             .filter_map(|(height, clip)| audio_layer(height, clip))
@@ -330,6 +350,8 @@ struct Materials<'plan> {
     dressed: RefCell<DressedMontages>,
     /// Прошлая сборка, из которой можно взять неизменившееся.
     previous: Option<Built>,
+    /// Берутся ли удары физики, какие уже известны, вместо того чтобы дождаться всех.
+    hurries: bool,
     /// Каким показать монтаж.
     look: FrameLook,
 }
@@ -368,6 +390,7 @@ impl<'plan> Materials<'plan> {
             montages: RefCell::default(),
             dressed: RefCell::default(),
             previous: None,
+            hurries: false,
             look: FrameLook::Finished,
         }
     }

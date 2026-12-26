@@ -68,7 +68,7 @@ impl Bodies for Fallen {
         None
     }
 
-    fn strikes_of(&self, _: ClipId) -> Vec<Strike> {
+    fn strikes_of(&self, _: ClipId, _: TimeRange) -> Vec<Strike> {
         Vec::new()
     }
 }

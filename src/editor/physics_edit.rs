@@ -2,10 +2,11 @@
 //! остальных — постоянное значение.
 use super::{CommandError, DocumentChange, EditorCommand, style_edit::EditMoment};
 use crate::model::{
-    ids::ClipId,
+    ids::{ClipId, MediaId},
     keyframe::KeyframeParameter,
     physics::Physics,
-    project::{Clip, EditOutcome, Project},
+    project::{Clip, EditOutcome, KnobTake, Project},
+    time::Time,
 };
 use effect_catalog::KnobValues;
 use property::{Id, KnobValue};
@@ -18,6 +19,15 @@ pub enum PhysicsEdit {
     Values(KnobValues),
     /// Назвать этот клип в «Collides with» или вычеркнуть его.
     ToggleName(ClipId),
+    /// Что звучит при ударе. `None` — ничего.
+    Sound(Option<MediaId>),
+    /// Падение ложится ключами: с какого момента клипа и какими были ручки на каждом кадре.
+    TurnIntoKeys {
+        from: Time,
+        takes: Vec<KnobTake>,
+    },
+    /// Ключи падения уходят, и клип снова падает сам.
+    BackToPhysics,
 }
 
 pub(super) fn run(
@@ -30,6 +40,11 @@ pub(super) fn run(
         PhysicsEdit::Remove => document.set_clip_physics(clip, None),
         PhysicsEdit::Values(values) => document.set_physics_values(clip, &values),
         PhysicsEdit::ToggleName(other) => document.toggle_physics_name(clip, other),
+        PhysicsEdit::TurnIntoKeys { from, takes } => {
+            document.turn_fall_into_keys(clip, from, &takes)
+        }
+        PhysicsEdit::BackToPhysics => document.bring_fall_back(clip),
+        PhysicsEdit::Sound(sound) => document.set_hit_sound(clip, sound),
     };
     match outcome.map_err(CommandError::Clip)? {
         EditOutcome::Changed => Ok(DocumentChange::ClipPhysicsChanged { clip }),

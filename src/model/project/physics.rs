@@ -1,20 +1,34 @@
 //! Физика клипов: включить, выключить, поставить ручки, назвать тех, с кем тело сталкивается, и показать клип там,
 //! куда его увёл расчёт.
-use super::{Clip, ClipContent, ClipOpError, ClipSights, ClipSpec, EditOutcome, Project, Speed};
+use super::{
+    Clip, ClipContent, ClipOpError, ClipSights, ClipSpec, EditOutcome, HandCare, KnobTake, Project,
+    Speed,
+};
 use crate::model::{
-    ids::ClipId,
-    keyframe::KeyframeError,
+    clip_style::ClipStyle,
+    ids::{ClipId, MediaId},
+    keyframe::{KeyframeError, KeyframeParameter, StyleParameter, TrackRef},
     media::MediaKind,
     motion::{Edge, PosedLook},
-    physics::{BodyBoard, ForceKind, Physics, PhysicsRole, Pieces, Ride, Start},
+    physics::{Bodies, BodyBoard, ForceKind, Physics, PhysicsRole, Pieces, Ride, Start},
+    simulation::{ParticleOrigin, Simulation},
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
 use effect_catalog::KnobValues;
+use property::KnobValue;
+use std::sync::Arc;
 
 /// Шагов расчёта в секунду. Не настройка: от шага зависит, кто куда упадёт, и с другим числом разъехались бы все
 /// готовые проекты.
 pub const PHYSICS_STEPS: i64 = 60;
 const STEP: i64 = TICKS_PER_SECOND / PHYSICS_STEPS;
+
+impl ClipSights {
+    /// Расчёт физики монтажа, в котором клип стоит. `None` — там никто не падает.
+    pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
+        self.bodies.as_ref().and_then(BodyBoard::bodies)
+    }
+}
 
 impl ClipSpec {
     /// Сила: ветер, тяжесть, вихрь.
@@ -67,6 +81,12 @@ impl Clip {
         self.is_force() && force.is_some_and(|force| !force.is_everywhere())
     }
 
+    /// Нужен ли клипу ответ расчёта: он падает сам или пускает искры от чужих ударов.
+    pub(super) fn asks_physics(&self) -> bool {
+        let is_from_hits = |own: &Simulation| own.origin_at(Time::ZERO) == ParticleOrigin::Hits;
+        self.released_at().is_some() || self.simulation().is_some_and(is_from_hits)
+    }
+
     pub const fn is_force(&self) -> bool {
         matches!(self.content, ClipContent::Force)
     }
@@ -99,6 +119,9 @@ impl Clip {
     /// Момент монтажа, с которого клип ведёт физика, на границе шага расчёта. `None` — он не падает.
     pub fn released_at(&self) -> Option<Time> {
         let physics = self.physics().filter(|physics| physics.is_solid())?;
+        if physics.on_keys().is_some() {
+            return None;
+        }
         self.body_pieces()?;
         let local = match physics.start() {
             Start::At(local) => local,
@@ -121,7 +144,7 @@ impl Clip {
         if self.falls_apart() {
             return None;
         }
-        let bodies = sights.bodies.as_ref().and_then(BodyBoard::bodies)?;
+        let bodies = sights.bodies()?;
         bodies.ride_at(self.id(), at)
     }
 
@@ -142,13 +165,66 @@ impl Clip {
 }
 
 impl Clip {
+    /// Ручки, которыми падение ложится на ключи.
+    fn place_knobs(&self) -> Vec<KeyframeParameter> {
+        let mut knobs = if self.style().separate_axes {
+            vec![
+                StyleParameter::PositionX.into(),
+                StyleParameter::PositionY.into(),
+            ]
+        } else {
+            vec![KeyframeParameter::Position]
+        };
+        knobs.push(StyleParameter::Rotation.into());
+        knobs
+    }
+
+    /// Падает ли клип целиком и досчитан ли он до конца: тогда падение можно переложить на ключи.
+    pub fn is_fall_known(&self, sights: &ClipSights) -> bool {
+        let known = sights.bodies().and_then(|bodies| bodies.readiness());
+        let is_counted = known.is_some_and(|known| known.ready >= known.end.min(self.end()));
+        is_counted && self.released_at().is_some() && !self.falls_apart()
+    }
+
+    /// Падение по кадрам: с какого момента клипа и какими были ручки. `None` — он не падает целиком или расчёт ещё не
+    /// дошёл до его конца.
+    pub fn fall_takes(&self, sights: &ClipSights, frame: Time) -> Option<(Time, Vec<KnobTake>)> {
+        let released = self.released_at().filter(|_| self.is_fall_known(sights))?;
+        let last = self.end().ticks() - 1;
+        let step = frame.ticks().max(1);
+        let moments = (0..).map(|number| released.ticks() + number * step);
+        let mut moments: Vec<i64> = moments.take_while(|at| *at < last).collect();
+        moments.push(last);
+        let looks: Vec<_> = moments
+            .iter()
+            .map(|at| self.posed_look_at(Time::from_ticks(*at), sights).style)
+            .collect();
+        let take = |parameter: KeyframeParameter| {
+            let value_of = |style: &ClipStyle| match parameter {
+                KeyframeParameter::Style(knob) => KnobValue::Number(knob.read(style)),
+                _ => KnobValue::Vector2([style.pos_x, style.pos_y]),
+            };
+            let samples = moments.iter().zip(&looks);
+            let samples = samples.map(|(at, style)| {
+                let local = Time::from_ticks(at - self.start().ticks());
+                (local, value_of(style))
+            });
+            KnobTake {
+                parameter,
+                samples: samples.collect(),
+            }
+        };
+        let takes = self.place_knobs().into_iter().map(take).collect();
+        Some((self.local_time(released), takes))
+    }
+
     /// Куда физика увела каждую часть титра. `None` — его ещё не отпустили или расчёта нет.
     pub fn fallen_pieces_at(&self, at: Time, sights: &ClipSights) -> Option<Vec<Option<Ride>>> {
         let released = self.released_at()?;
         if at <= released {
             return None;
         }
-        let bodies = sights.bodies.as_ref().and_then(BodyBoard::bodies)?;
+        let bodies = sights.bodies()?;
         bodies.pieces_at(self.id(), at)
     }
 }
@@ -232,6 +308,87 @@ impl Project {
             named.push(other);
         }
         Ok(EditOutcome::Changed)
+    }
+
+    /// Падение ложится ключами места и поворота. `takes` — где клип был на каждом кадре с момента `from` от своего
+    /// начала.
+    pub fn turn_fall_into_keys(
+        &mut self,
+        clip: ClipId,
+        from: Time,
+        takes: &[KnobTake],
+    ) -> Result<EditOutcome, ClipOpError> {
+        let own = self.editable_clip_mut(clip)?;
+        if own.falls_apart() || own.released_at().is_none() {
+            return Err(ClipOpError::PhysicsRejected);
+        }
+        // Физика не дрожит, сглаживать нечего, а ошибка в полточки кадра глазу не видна.
+        let care = HandCare {
+            smoothing: Time::ZERO,
+            looseness: 0.0005,
+        };
+        self.record_clip_knobs(clip, takes, care)?;
+        let own = self.editable_clip_mut(clip)?;
+        let physics = own.physics_mut().ok_or(ClipOpError::PhysicsRejected)?;
+        physics.set_on_keys(Some(from));
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Ключи падения уходят, и клип снова падает сам.
+    pub fn bring_fall_back(&mut self, clip: ClipId) -> Result<EditOutcome, ClipOpError> {
+        let own = self.editable_clip_mut(clip)?;
+        let physics = own.physics_mut().ok_or(ClipOpError::PhysicsRejected)?;
+        let Some(from) = physics.on_keys() else {
+            return Ok(EditOutcome::Unchanged);
+        };
+        physics.set_on_keys(None);
+        for parameter in own.place_knobs() {
+            let own = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+            let track = own.keyframe_track(parameter);
+            let keys = track.map_or_else(Vec::new, TrackRef::keys);
+            let mut times: Vec<Time> = keys.into_iter().map(|key| key.at).collect();
+            // Ключ, с которого началось падение, нужен, только если до него клип вели свои ключи.
+            let has_own = times.iter().any(|at| *at < from);
+            times.retain(|at| if has_own { *at > from } else { *at >= from });
+            // С последним убранным ключом ручка остаётся на его значении: пусть это будет самый ранний.
+            for at in times.into_iter().rev() {
+                self.delete_clip_keyframe(clip, parameter, at)?;
+            }
+        }
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Что звучит при ударе. Файл без звука не годится.
+    pub fn set_hit_sound(
+        &mut self,
+        clip: ClipId,
+        sound: Option<MediaId>,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let is_heard = |media: MediaId| {
+            let source = self.media_source(media);
+            source.is_some_and(|source| source.streams().has(MediaKind::Audio))
+        };
+        if sound.is_some_and(|media| !is_heard(media)) {
+            return Err(ClipOpError::MediaSourceNotFound);
+        }
+        let own = self.editable_clip_mut(clip)?;
+        let physics = own.physics_mut().ok_or(ClipOpError::PhysicsRejected)?;
+        if physics.sound() == sound {
+            return Ok(EditOutcome::Unchanged);
+        }
+        physics.set_sound(sound);
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Частицы, которые вылетают от ударов этого клипа.
+    pub fn hit_particles_of(&self, clip: ClipId) -> Vec<&Clip> {
+        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let from_hits = clips.filter(|other| {
+            other.simulation().is_some_and(|own| {
+                own.origin_at(Time::ZERO) == ParticleOrigin::Hits && own.source().contains(&clip)
+            })
+        });
+        from_hits.collect()
     }
 
     /// Кто ещё участвует в физике рядом с этим клипом: видны они хоть в один момент вместе. Ближние по дорожкам —

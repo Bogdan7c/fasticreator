@@ -19,7 +19,7 @@ fn every_knob_reads_its_own_description() {
     ] {
         assert_eq!(knob.id().as_str(), name);
     }
-    assert_eq!(PhysicsKnob::all().len(), PhysicsKnob::Meets as usize + 1);
+    assert_eq!(PhysicsKnob::all().len(), PhysicsKnob::HitLeast as usize + 1);
     let label = PhysicsKnob::label(PhysicsKnob::Bounce.id());
     assert_eq!(label.as_deref(), Some("Physics: Bounce"));
 }
@@ -32,10 +32,7 @@ fn every_role_shows_its_own_knobs() {
     assert!(knobs.contains(&"weight") && knobs.contains(&"starts"));
     assert!(!knobs.contains(&"reach") && !knobs.contains(&"start_time"));
     let obstacle = Physics::new(PhysicsRole::Obstacle);
-    assert_eq!(
-        shown(&obstacle),
-        ["acts", "pieces", "bounce", "grip", "meets"]
-    );
+    assert_eq!(shown(&obstacle), ["acts", "bounce", "grip", "meets"]);
     for force in ForceKind::ALL {
         let physics = Physics::new(PhysicsRole::Force(force));
         assert_eq!(physics.force(), Some(force));

@@ -109,6 +109,8 @@ pub enum ParticleOrigin {
     Edge,
     /// Всё, что внутри него.
     Inside,
+    /// Места, где чужой клип обо что-то стукнулся.
+    Hits,
 }
 
 impl ParticleOrigin {
@@ -119,13 +121,14 @@ impl ParticleOrigin {
             "box" => Self::Box,
             "edge" => Self::Edge,
             "inside" => Self::Inside,
+            "hits" => Self::Hits,
             _ => Self::Line,
         }
     }
 
     /// Нужен ли такому источнику чужой клип.
     pub const fn needs_clip(self) -> bool {
-        matches!(self, Self::Edge | Self::Inside)
+        matches!(self, Self::Edge | Self::Inside | Self::Hits)
     }
 }
 

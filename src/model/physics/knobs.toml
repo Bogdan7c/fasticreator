@@ -78,7 +78,7 @@ options = [
     { id = "words", name = "Words" },
     { id = "letters", name = "Letters" },
 ]
-show_when = { acts = ["solid", "obstacle"] }
+show_when = { acts = ["solid"] }
 
 [[knob]]
 id = "weight"
@@ -228,3 +228,29 @@ options = [
     { id = "except", name = "Everything except…" },
 ]
 show_when = { acts = ["solid", "obstacle"] }
+
+[[knob]]
+id = "hit_volume"
+name = "Volume"
+about = "How loud a strong hit sounds. Weaker ones are quieter by themselves"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 1000]
+step = 1
+animate = "never"
+show_when = { acts = ["solid"] }
+
+[[knob]]
+id = "hit_least"
+name = "Skip weak hits"
+about = "Hits weaker than this make no sound. At 100 only a fall from the height of the whole frame is heard"
+type = "float"
+unit = "percent"
+default = 15
+slider = [0, 100]
+limits = [0, 1000]
+step = 1
+animate = "never"
+show_when = { acts = ["solid"] }

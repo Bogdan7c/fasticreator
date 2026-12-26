@@ -45,10 +45,7 @@ pub(super) fn paint(
     strip(released, ready, theme.slider_fill);
     strip(ready, clip.end(), theme.accent);
     let mut shown: Vec<(f32, f32)> = Vec::new();
-    for strike in bodies.strikes_of(clip.id()) {
-        if !clip.timeline().contains(strike.at) {
-            continue;
-        }
+    for strike in bodies.strikes_of(clip.id(), clip.timeline()) {
         let x = x_of(strike.at);
         match shown.last_mut() {
             Some(last) if x - last.0 < APART => {

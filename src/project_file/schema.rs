@@ -254,6 +254,12 @@ pub struct PastSpanFile {
 /// Физика клипа. Запись есть, даже если все ручки заводские: само участие включено.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PhysicsFile {
+    /// Файл, который звучит при ударе.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<Number>,
+    /// С какого тика от начала клипа падение лежит на ключах.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_keys_from_ticks: Option<i64>,
     /// Клипы, названные в «Collides with».
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named: Vec<Number>,

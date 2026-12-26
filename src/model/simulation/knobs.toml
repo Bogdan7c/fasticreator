@@ -201,6 +201,7 @@ options = [
     { id = "box", name = "A box" },
     { id = "edge", name = "Edge of an object" },
     { id = "inside", name = "Inside an object" },
+    { id = "hits", name = "Where an object hits" },
 ]
 
 [[knob]]
@@ -257,11 +258,12 @@ default = 100
 slider = [0, 2000]
 limits = [0, 1000000]
 step = 1
+show_when = { origin = ["point", "line", "ellipse", "box", "edge", "inside"] }
 
 [[knob]]
 id = "burst"
 name = "At once"
-about = "How many more particles appear together in one shot"
+about = "How many more particles appear together in one shot. At hits it is the number for a strong one"
 group = "Source"
 type = "integer"
 default = 0
@@ -280,6 +282,7 @@ default = 0
 slider = [0, 10]
 limits = [0, 3600]
 step = 0.1
+show_when = { origin = ["point", "line", "ellipse", "box", "edge", "inside"] }
 
 [[knob]]
 id = "earlier"

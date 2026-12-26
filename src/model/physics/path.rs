@@ -1,5 +1,9 @@
 //! Куда физика увела тело. Клип не знает, кто и как это считает: он только спрашивает.
-use crate::model::{ids::ClipId, mask::MaskVector, time::Time};
+use crate::model::{
+    ids::ClipId,
+    mask::MaskVector,
+    time::{Time, TimeRange},
+};
 use std::{
     fmt,
     sync::{Arc, PoisonError, RwLock},
@@ -41,8 +45,8 @@ pub trait Bodies: Send + Sync {
     /// Докуда расчёт дошёл. `None` — он ещё не начинался.
     fn readiness(&self) -> Option<Readiness>;
 
-    /// Удары клипа, сколько их уже известно, по порядку времени.
-    fn strikes_of(&self, clip: ClipId) -> Vec<Strike>;
+    /// Удары клипа за время `within`, по порядку. Кто ждёт расчёт, ждёт и здесь; остальным — сколько уже известно.
+    fn strikes_of(&self, clip: ClipId, within: TimeRange) -> Vec<Strike>;
 }
 
 /// Клип или его часть обо что-то ударились.
