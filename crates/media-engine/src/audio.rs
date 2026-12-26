@@ -35,6 +35,8 @@ pub use card_report::{CardReport, PlayedRun};
 pub use levels::{Loudness, Peaks, SoundLevels, TrackLevel};
 pub(crate) use loudness::KWeighting;
 pub use loudness::LoudnessMeter;
+#[cfg(test)]
+pub(crate) use master::lookahead;
 pub use soft_edge::SoftEdge;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
@@ -117,6 +119,16 @@ impl AudioMixer {
         self.soft_edge = edge;
     }
 
+    /// Следующий кусок начинает звучание заново: пуск, прыжок, другая скорость. От прежнего
+    /// звучания в нём не будет ничего, а открытые файлы остаются открытыми.
+    ///
+    /// Прыжок на другой отсчёт [`Self::mix`] замечает и сам. Говорить о новом запуске надо потому,
+    /// что начаться он вправе ровно там, где встал прошлый, а монтаж за это время поправили.
+    pub fn start_over(&mut self) {
+        self.sound.start_over();
+        self.master.start_over();
+    }
+
     /// Записывает в `target` общий звук, начиная с отсчёта `start` от начала проекта.
     /// `format` задаёт получатель: у звуковой карты частота может быть своя.
     /// Клип со сбоем молчит, остальные продолжают звучать.
@@ -169,6 +181,17 @@ struct Stack {
 }
 
 impl Stack {
+    /// Забывает прежнее звучание: чем клипы звучали, что ещё стихает и что прочитано вперёд.
+    /// Всё это верно, только пока читают подряд. Файлы остаются открытыми.
+    fn start_over(&mut self) {
+        self.reach = Reach::default();
+        self.tails.clear();
+        self.track_effects.clear();
+        self.clips.values_mut().for_each(OpenClip::start_over);
+        self.strips.values_mut().for_each(Strip::start_over);
+        self.layers.values_mut().for_each(OpenLayer::start_over);
+    }
+
     /// Записывает в `target` звук всего, что лежит под потолком `ceiling`.
     fn render(
         &mut self,
@@ -178,6 +201,9 @@ impl Stack {
         target: &mut [f32],
         faults: &mut Faults,
     ) {
+        if self.reach.is_left_for(start) {
+            self.start_over();
+        }
         target.fill(0.0);
         let channels = scene.channels();
         let end = start + (target.len() / channels) as i64;

@@ -38,7 +38,7 @@ struct Run {
 }
 
 /// На сколько отсчётов выход читает вперёд: столько нужно лимитеру и поиску пиков вместе.
-pub(super) fn lookahead(sample_rate: u32) -> usize {
+pub(crate) fn lookahead(sample_rate: u32) -> usize {
     Limiter::lookahead(sample_rate) + TruePeak::DELAY
 }
 
@@ -122,6 +122,11 @@ impl Run {
 }
 
 impl Master {
+    /// Забывает звук, прочитанный вперёд: дальше сведение читается с начала.
+    pub(super) fn start_over(&mut self) {
+        self.run = None;
+    }
+
     /// Заполняет `target` готовым звуком с отсчёта `start`. `pull` отдаёт сведение с места,
     /// которое ему назовут.
     pub(super) fn read(

@@ -189,6 +189,17 @@ impl OpenClip {
         }
     }
 
+    /// Забывает, каким клип слышали и что прочитано вперёд. Место в файле он найдёт заново.
+    pub(super) fn start_over(&mut self) {
+        self.heard = None;
+        self.arrived = None;
+        self.next_sample = i64::MIN;
+        self.effects.forget();
+        if let OpenMaterial::Montage(desk) = &self.material {
+            desk.start_over();
+        }
+    }
+
     /// Клип вступает на отсчёте монтажа `at`. Отвечает, откуда он нарастает, если его застали
     /// посреди волны.
     pub(super) fn enter(&mut self, entry: Entry, at: i64) -> Option<i64> {

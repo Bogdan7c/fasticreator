@@ -201,6 +201,28 @@ fn the_length_of_the_edge_is_a_setting() {
     assert!(step(SoftEdge::new(Duration::from_millis(20))) < steepest_allowed(960));
 }
 
+/// Клип удалили и ушли с этого места, на ходу или встав на нём. С нового места его не слышно ни
+/// сразу, ни когда чтение снова дойдёт туда, где он оборвался.
+#[test]
+fn a_removed_clip_is_not_heard_after_a_jump() {
+    let (before, after) = (with_clips(vec![sounding(1)]), with_clips(Vec::new()));
+    let mut block = vec![0.0; BLOCK * 2];
+    for blocks_after_edit in [0, 1] {
+        let mut mixer = AudioMixer::new();
+        mixer.set_soft_edge(SoftEdge::new(SoftEdge::LONGEST));
+        let edited = EDIT_AT + BLOCK * blocks_after_edit;
+        for at in (FROM..edited).step_by(BLOCK) {
+            let montage = if at < EDIT_AT { &before } else { &after };
+            mixer.mix(montage, montage.audio, at as i64, &mut block);
+        }
+        for at in (FROM..TO).step_by(BLOCK) {
+            mixer.mix(&after, after.audio, at as i64, &mut block);
+            let is_silent = block.iter().all(|sample| *sample == 0.0);
+            assert!(is_silent, "кусков после правки {blocks_after_edit}, {at}");
+        }
+    }
+}
+
 /// Прыжок правкой не считается: с нового места клип сразу звучит в полную громкость.
 #[test]
 fn a_jump_into_a_clip_is_not_an_arrival() {

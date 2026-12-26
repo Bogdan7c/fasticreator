@@ -77,6 +77,11 @@ pub(super) struct OpenLayer {
 }
 
 impl OpenLayer {
+    pub(super) fn start_over(&mut self) {
+        self.effects.forget();
+        self.beneath.start_over();
+    }
+
     /// Стопка дорожек под слоем.
     pub(super) fn beneath(&mut self) -> &mut Stack {
         &mut self.beneath

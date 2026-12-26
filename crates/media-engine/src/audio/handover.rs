@@ -132,6 +132,11 @@ enum Track {
 }
 
 impl Reach {
+    /// Прыгнули ли с прочитанного места: следующий кусок начнётся на отсчёте `at`.
+    pub(super) fn is_left_for(&self, at: i64) -> bool {
+        self.piece.is_some_and(|(until, _)| until != at)
+    }
+
     /// Читали ли дорожку подряд до отсчёта `at`.
     pub(super) fn leads_to(&self, height: usize, at: i64) -> bool {
         match self.tracks.get(&height) {

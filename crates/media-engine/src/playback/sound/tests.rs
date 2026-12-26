@@ -12,6 +12,7 @@ use rtrb::{Producer, RingBuffer};
 use stand::{RATE, StandCard, player_on, ramp_montage, wait_for};
 
 mod guard;
+mod restart;
 mod stand;
 
 /// Ответ подставной карты, которой нет.

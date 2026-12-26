@@ -75,6 +75,7 @@ impl PlainSound for MixedSound {
     fn read_at(&mut self, at: i64, target: &mut [f32]) -> Result<()> {
         let channels = usize::from(self.format.channels.max(1));
         if self.next_sample != Some(at) {
+            self.desk.borrow_mut().mixer.start_over();
             self.warm_up_before(at, channels);
         }
         let desk = &mut *self.desk.borrow_mut();
@@ -227,6 +228,8 @@ impl Soundtrack {
 }
 
 #[cfg(test)]
+mod restart_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
@@ -247,9 +250,20 @@ mod tests {
             self.play(self.range.end, -1.0)
         }
 
-        fn play(&self, from: MediaTime, rate: f64) -> Vec<f32> {
-            use crate::playback::sound::{BLOCK_FRAMES, CHANNELS};
+        /// То же место, сыгранное второй раз подряд, как после паузы: сведение осталось прежним.
+        pub(crate) fn as_replayed(&self) -> Vec<f32> {
             let mut soundtrack = Soundtrack::new(Arc::new(self.timeline.clone()));
+            self.play_on(&mut soundtrack, self.range.start, 1.0);
+            self.play_on(&mut soundtrack, self.range.start, 1.0)
+        }
+
+        fn play(&self, from: MediaTime, rate: f64) -> Vec<f32> {
+            let mut soundtrack = Soundtrack::new(Arc::new(self.timeline.clone()));
+            self.play_on(&mut soundtrack, from, rate)
+        }
+
+        fn play_on(&self, soundtrack: &mut Soundtrack, from: MediaTime, rate: f64) -> Vec<f32> {
+            use crate::playback::sound::{BLOCK_FRAMES, CHANNELS};
             let format = self.timeline.audio;
             soundtrack.start(format, from, rate).unwrap();
             let mut played = Vec::new();

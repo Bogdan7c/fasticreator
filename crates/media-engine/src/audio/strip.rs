@@ -17,6 +17,11 @@ pub(super) struct Strip {
 }
 
 impl Strip {
+    /// Следующий кусок не продолжает прошлый: громкости нарастать не от чего.
+    pub(super) fn start_over(&mut self) {
+        self.gains = Ramp::default();
+    }
+
     /// Прибавляет к `target` звук дорожки. `sound` — сумма её клипов, начиная с отсчёта `start`.
     /// Дорожка без описания звучит как есть.
     pub(super) fn add(
