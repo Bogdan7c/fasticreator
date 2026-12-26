@@ -1,0 +1,447 @@
+//! Физика клипа: падает ли он, держит ли других или сам их толкает.
+//!
+//! Документ хранит только ручки. Где лежит каждая буква, знает расчёт ([`path`]): он идёт отдельно, а клип спрашивает
+//! у него своё место, как спрашивает у предмета на видео.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | `path` | Куда физика увела тело: вопрос клипа к расчёту |
+mod path;
+
+pub use path::{Bodies, BodyBoard, Readiness, Ride};
+
+use super::{
+    ids::ClipId,
+    keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
+    mask::MaskVector,
+    time::Time,
+};
+use crate::model::inherit::{Inherit, pick, pick_each};
+use effect_catalog::KnobValues;
+use property::{Id, Knob, KnobValue, description, holds};
+use std::sync::LazyLock;
+
+/// Описания в том же порядке, что в `knobs.toml`.
+static KNOBS: LazyLock<Vec<Knob>> = LazyLock::new(|| {
+    description::read_list(include_str!("knobs.toml"))
+        .unwrap_or_else(|error| panic!("описание физики не читается: {error}"))
+});
+
+/// Чем управляет ручка физики. Порядок тот же, что в `knobs.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhysicsKnob {
+    Acts,
+    Strength,
+    Direction,
+    Reach,
+    Gusts,
+    Pieces,
+    Weight,
+    Bounce,
+    Grip,
+    Starts,
+    StartTime,
+    KeepsPush,
+    Edges,
+    Turns,
+    Air,
+    Throw,
+    Spin,
+    Meets,
+}
+
+impl PhysicsKnob {
+    pub fn knob(self) -> &'static Knob {
+        &KNOBS[self as usize]
+    }
+
+    pub fn id(self) -> Id {
+        self.knob().id()
+    }
+
+    /// Все ручки, видны они сейчас или нет.
+    pub fn all() -> &'static [Knob] {
+        &KNOBS
+    }
+
+    pub fn described(id: Id) -> Option<&'static Knob> {
+        KNOBS.iter().find(|knob| knob.id() == id)
+    }
+
+    /// Название для списка ключей: там не видно, чья это ручка.
+    pub fn label(id: Id) -> Option<String> {
+        Some(format!("Physics: {}", Self::described(id)?.name()))
+    }
+}
+
+/// Что клип делает с миром вокруг.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PhysicsRole {
+    /// Падает, катится и сталкивается.
+    Solid,
+    /// Сам не падает, но сквозь него не пройти. Едет он — толкает.
+    Obstacle,
+    Force(ForceKind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ForceKind {
+    Gravity,
+    Wind,
+    Vortex,
+    Push,
+    Pull,
+}
+
+impl ForceKind {
+    pub const ALL: [Self; 5] = [
+        Self::Gravity,
+        Self::Wind,
+        Self::Vortex,
+        Self::Push,
+        Self::Pull,
+    ];
+
+    /// Имя значения ручки «Acts as».
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Gravity => "gravity",
+            Self::Wind => "wind",
+            Self::Vortex => "vortex",
+            Self::Push => "push",
+            Self::Pull => "pull",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Gravity => "Gravity",
+            Self::Wind => "Wind",
+            Self::Vortex => "Vortex",
+            Self::Push => "Push away",
+            Self::Pull => "Pull in",
+        }
+    }
+
+    /// Действует ли сила во всём кадре. Остальные живут в круге.
+    pub const fn is_everywhere(self) -> bool {
+        matches!(self, Self::Gravity | Self::Wind)
+    }
+}
+
+impl PhysicsRole {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Obstacle => "obstacle",
+            Self::Force(force) => force.name(),
+        }
+    }
+
+    pub fn value(self) -> KnobValue {
+        choice(self.name())
+    }
+
+    fn named(name: &str) -> Self {
+        let mut forces = ForceKind::ALL.into_iter();
+        match forces.find(|force| force.name() == name) {
+            Some(force) => Self::Force(force),
+            None if name == Self::Obstacle.name() => Self::Obstacle,
+            None => Self::Solid,
+        }
+    }
+}
+
+fn choice(name: &str) -> KnobValue {
+    let id = Id::new(name).unwrap_or_else(|| panic!("негодное имя {name}"));
+    KnobValue::Choice(id)
+}
+
+/// На какие тела распадается титр.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pieces {
+    Whole,
+    Words,
+    Letters,
+}
+
+/// Когда тело отпускают.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Start {
+    /// Когда закончится его появление.
+    AfterIn,
+    /// Через столько времени от начала клипа.
+    At(Time),
+    WhenHit,
+}
+
+/// Какие края кадра держат тело.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldingEdges {
+    Bottom,
+    All,
+    None,
+}
+
+/// С кем тело сталкивается.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeetingRule {
+    Everything,
+    Only,
+    Except,
+}
+
+/// Физика клипа вместе с ключами.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Physics {
+    values: KnobValues,
+    keyframes: KnobKeyframes,
+    /// Кого назвали в «Collides with»; разрезанный клип — всеми кусками.
+    named: Vec<ClipId>,
+}
+
+impl Inherit for Physics {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        Self {
+            values: pick_each(&self.values, &then.values, &now.values),
+            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            named: pick(&self.named, &then.named, &now.named),
+        }
+    }
+}
+
+/// Саму физику вид добавляет или убирает целиком, а ручки меняет по одной.
+impl Inherit for Option<Physics> {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        match (self, then, now) {
+            (Some(own), Some(then), Some(now)) => Some(own.inherited(then, now)),
+            _ => pick(self, then, now),
+        }
+    }
+}
+
+impl Physics {
+    pub fn new(role: PhysicsRole) -> Self {
+        let mut fresh = Self::default();
+        fresh.set_constant(PhysicsKnob::Acts.id(), &role.value());
+        if role == PhysicsRole::Force(ForceKind::Wind) {
+            // Заводское направление — вниз, как у тяжести, а ветер чаще дует сбоку.
+            fresh.set_constant(PhysicsKnob::Direction.id(), &KnobValue::Number(0.0));
+        }
+        fresh
+    }
+
+    /// Физика из файла. Чужие и негодные значения не остаются.
+    pub fn restored(saved: &KnobValues, mut keyframes: KnobKeyframes, named: Vec<ClipId>) -> Self {
+        let mut fresh = Self {
+            named,
+            ..Self::default()
+        };
+        for (key, value) in saved {
+            fresh.set_constant(*key, value);
+        }
+        keyframes.retain(|key| PhysicsKnob::described(key).is_some());
+        fresh.keyframes = keyframes;
+        fresh
+    }
+
+    pub fn role(&self) -> PhysicsRole {
+        self.chosen(PhysicsKnob::Acts)
+            .map_or(PhysicsRole::Solid, |id| PhysicsRole::named(id.as_str()))
+    }
+
+    pub fn is_solid(&self) -> bool {
+        self.role() == PhysicsRole::Solid
+    }
+
+    /// `None` — клип не сила.
+    pub fn force(&self) -> Option<ForceKind> {
+        match self.role() {
+            PhysicsRole::Force(force) => Some(force),
+            PhysicsRole::Solid | PhysicsRole::Obstacle => None,
+        }
+    }
+
+    pub fn pieces(&self) -> Pieces {
+        match self
+            .chosen(PhysicsKnob::Pieces)
+            .as_ref()
+            .map(|id| id.as_str())
+        {
+            Some("whole") => Pieces::Whole,
+            Some("words") => Pieces::Words,
+            _ => Pieces::Letters,
+        }
+    }
+
+    pub fn start(&self) -> Start {
+        match self
+            .chosen(PhysicsKnob::Starts)
+            .as_ref()
+            .map(|id| id.as_str())
+        {
+            Some("at_time") => {
+                let seconds = f64::from(self.number_at(PhysicsKnob::StartTime, Time::ZERO));
+                Start::At(Time::try_from_secs_f64(seconds).unwrap_or(Time::ZERO))
+            }
+            Some("when_hit") => Start::WhenHit,
+            _ => Start::AfterIn,
+        }
+    }
+
+    pub fn edges(&self) -> HoldingEdges {
+        match self
+            .chosen(PhysicsKnob::Edges)
+            .as_ref()
+            .map(|id| id.as_str())
+        {
+            Some("all") => HoldingEdges::All,
+            Some("none") => HoldingEdges::None,
+            _ => HoldingEdges::Bottom,
+        }
+    }
+
+    pub fn meeting_rule(&self) -> MeetingRule {
+        match self
+            .chosen(PhysicsKnob::Meets)
+            .as_ref()
+            .map(|id| id.as_str())
+        {
+            Some("only") => MeetingRule::Only,
+            Some("except") => MeetingRule::Except,
+            _ => MeetingRule::Everything,
+        }
+    }
+
+    /// Кого назвали в «Collides with».
+    pub fn named(&self) -> &[ClipId] {
+        &self.named
+    }
+
+    pub(crate) const fn named_mut(&mut self) -> &mut Vec<ClipId> {
+        &mut self.named
+    }
+
+    /// Сталкивается ли тело с этим клипом, если спросить только его самого.
+    pub fn meets(&self, other: ClipId) -> bool {
+        match self.meeting_rule() {
+            MeetingRule::Everything => true,
+            MeetingRule::Only => self.named.contains(&other),
+            MeetingRule::Except => !self.named.contains(&other),
+        }
+    }
+
+    pub const fn values(&self) -> &KnobValues {
+        &self.values
+    }
+
+    pub const fn keyframes(&self) -> &KnobKeyframes {
+        &self.keyframes
+    }
+
+    pub(crate) const fn keyframes_mut(&mut self) -> &mut KnobKeyframes {
+        &mut self.keyframes
+    }
+
+    pub fn constant(&self, key: Id) -> Option<KnobValue> {
+        let knob = PhysicsKnob::described(key)?;
+        let own = self.values.get(&key).cloned();
+        Some(own.unwrap_or_else(|| knob.default()))
+    }
+
+    pub fn value_at(&self, key: Id, at: Time) -> Option<KnobValue> {
+        let (knob, own) = (PhysicsKnob::described(key)?, self.constant(key)?);
+        Some(self.keyframes.settle(key, knob, &own, at))
+    }
+
+    fn settled(&self, knob: PhysicsKnob, at: Time) -> KnobValue {
+        let value = self.value_at(knob.id(), at);
+        value.unwrap_or_else(|| knob.knob().default())
+    }
+
+    /// Имя выбранного значения. Такие ручки ключей не держат.
+    fn chosen(&self, knob: PhysicsKnob) -> Option<Id> {
+        match self.settled(knob, Time::ZERO) {
+            KnobValue::Choice(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn number_at(&self, knob: PhysicsKnob, at: Time) -> f32 {
+        self.settled(knob, at).number().unwrap_or_default()
+    }
+
+    pub fn vector_at(&self, knob: PhysicsKnob, at: Time) -> MaskVector {
+        match self.settled(knob, at).vector() {
+            Some(&[x, y]) => MaskVector::new(x, y),
+            _ => MaskVector::ZERO,
+        }
+    }
+
+    pub fn flag(&self, knob: PhysicsKnob) -> bool {
+        self.settled(knob, Time::ZERO) == KnobValue::Flag(true)
+    }
+
+    /// Ручки, которые сейчас на что-то влияют.
+    pub fn shown_knobs(&self, at: Time) -> Vec<&'static Knob> {
+        let value_of = |knob: &Knob| {
+            let value = self.value_at(knob.id(), at);
+            value.unwrap_or_else(|| knob.default())
+        };
+        let knobs = KNOBS.iter();
+        knobs
+            .filter(|knob| holds(&KNOBS, knob.shown_when(), &value_of))
+            .collect()
+    }
+
+    pub(crate) fn set_constant(&mut self, key: Id, value: &KnobValue) {
+        let Some(knob) = PhysicsKnob::described(key) else {
+            return;
+        };
+        let Some(value) = knob.accepted(value) else {
+            return;
+        };
+        if value == knob.default() {
+            self.values.remove(&key);
+        } else {
+            self.values.insert(key, value);
+        }
+    }
+
+    /// Правая половина клипа, разрезанного в `cut` от начала: отпускают её в тот же момент монтажа, что и целую.
+    pub(crate) fn go_on_from(&mut self, cut: Time) {
+        if let Start::At(start) = self.start() {
+            let left = (start.as_secs_f64() - cut.as_secs_f64()).max(0.0);
+            self.set_constant(PhysicsKnob::StartTime.id(), &KnobValue::Number(left as f32));
+        }
+    }
+
+    pub(crate) fn upsert_key(
+        &mut self,
+        key: Id,
+        at: Time,
+        value: &KnobValue,
+    ) -> Result<(), KeyframeError> {
+        let knob = PhysicsKnob::described(key).ok_or(KeyframeError::ParameterNotAnimated)?;
+        self.keyframes.upsert_knob(knob, at, value)
+    }
+
+    pub(crate) fn change_track(&mut self, key: Id, edit: TrackEdit) -> Result<(), KeyframeError> {
+        self.keyframes
+            .change_knob(key, PhysicsKnob::described(key), edit)
+    }
+
+    /// Останавливает анимацию на том, что видно в момент `at`.
+    pub(crate) fn freeze_at(&mut self, at: Time) {
+        let moving: Vec<Id> = self.keyframes.moving().collect();
+        for key in moving {
+            if let Some(value) = self.value_at(key, at) {
+                self.set_constant(key, &value);
+            }
+        }
+        self.keyframes = KnobKeyframes::default();
+    }
+}
+
+#[cfg(test)]
+mod tests;

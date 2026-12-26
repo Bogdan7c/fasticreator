@@ -137,13 +137,16 @@ impl Clip {
         self.change_guide(|pieces| pieces.retain(&is_known));
     }
 
-    /// Чужие клипы, на которые смотрят копии и частицы.
+    /// Чужие клипы, на которые смотрят копии, частицы и физика.
     fn change_guide(&mut self, change: impl Fn(&mut Vec<ClipId>)) {
         if let Some(copies) = self.copies_mut() {
             change(copies.guide_mut());
         }
         if let Some(simulation) = self.simulation_mut() {
-            simulation.change_clips(change);
+            simulation.change_clips(&change);
+        }
+        if let Some(physics) = self.physics_mut() {
+            change(physics.named_mut());
         }
     }
 }

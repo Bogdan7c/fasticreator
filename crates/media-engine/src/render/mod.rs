@@ -81,7 +81,7 @@ mod transition_tests;
 
 #[cfg(test)]
 pub(crate) use dust::tests::meeting;
-pub use letters::{text_origin, typeset};
+pub use letters::{LetterPlace, letter_places, text_origin, typeset};
 
 use crate::{
     decode::stream::{DecodePath, Footage},

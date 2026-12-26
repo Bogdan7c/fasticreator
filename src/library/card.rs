@@ -361,7 +361,8 @@ fn cover(document: &Project, compound: CompoundId) -> Option<PictureKey> {
         | ClipContent::Shape(_)
         | ClipContent::Simulation(_)
         | ClipContent::Adjustment
-        | ClipContent::Group { .. } => None,
+        | ClipContent::Group { .. }
+        | ClipContent::Force => None,
     })
 }
 

@@ -19,6 +19,7 @@ pub enum LostOnUnfold {
     Masks,
     Pins,
     Copies,
+    Physics,
     /// Положение, размер, прозрачность, обрезка, наложение, громкость.
     Look,
     Animation,
@@ -302,6 +303,7 @@ fn own_settings(clip: &Clip) -> impl Iterator<Item = LostOnUnfold> {
         (!clip.masks.masks().is_empty(), LostOnUnfold::Masks),
         (!clip.pins.is_empty(), LostOnUnfold::Pins),
         (clip.copies.is_some(), LostOnUnfold::Copies),
+        (clip.physics.is_some(), LostOnUnfold::Physics),
         (
             clip.style != plain || !clip.repaint.is_empty(),
             LostOnUnfold::Look,

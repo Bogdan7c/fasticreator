@@ -29,7 +29,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 45;
+pub const FORMAT_VERSION: u32 = 46;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -248,6 +248,18 @@ pub enum ParticlePictureFile {
 pub struct PastSpanFile {
     /// На сколько тогдашнее начало клипа раньше нынешнего.
     pub before_ticks: i64,
+    pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
+}
+
+/// Физика клипа. Запись есть, даже если все ручки заводские: само участие включено.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PhysicsFile {
+    /// Клипы, названные в «Collides with».
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<Number>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: KnobValuesFile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
 }
 
@@ -486,6 +498,9 @@ pub struct ClipFile {
     pub pins: Option<PinsFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copies: Option<CopiesFile>,
+    /// Участие клипа в физике.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics: Option<PhysicsFile>,
     /// Новые цвета графики.
     #[serde(default, skip_serializing_if = "RepaintFile::is_empty")]
     pub repaint: RepaintFile,
@@ -529,6 +544,8 @@ pub enum ClipContentFile {
         #[serde(flatten)]
         particles: Box<ParticlesFile>,
     },
+    /// Сила: ветер, тяжесть, вихрь. Ручки лежат в физике клипа.
+    Force,
     /// Фигура, нарисованная самим редактором.
     Shape {
         /// Её вид: `rectangle`, `ellipse`…

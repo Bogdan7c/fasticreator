@@ -20,6 +20,7 @@ impl InspectorSelection<'_> {
             | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
+            | ClipContent::Force
             | ClipContent::Compound(_) => None,
         }))
     }

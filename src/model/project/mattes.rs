@@ -14,7 +14,7 @@ impl Clip {
 
     /// Может ли картинка клипа быть маской: у группы и слоя эффектов своей нет.
     pub fn has_picture(&self) -> bool {
-        self.has_place() && !self.is_group()
+        self.has_place() && !self.is_group() && !self.is_force()
     }
 
     /// Что в картинке этого клипа удобнее считать формой.

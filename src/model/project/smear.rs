@@ -1,5 +1,6 @@
 //! Смаз движения у клипа: настройка и вопрос, есть ли чему смазываться.
 use super::{Clip, ClipOpError, EditOutcome, Project};
+use crate::model::physics::Physics;
 use crate::model::{
     ids::ClipId,
     keyframe::StyleParameter,
@@ -70,6 +71,7 @@ impl Clip {
         self.follow().is_some()
             || self.belonging().is_some()
             || self.pins.keyframes().changes_over_time()
+            || self.physics().is_some_and(Physics::is_solid)
             || self
                 .copies()
                 .is_some_and(|copies| copies.keyframes().changes_over_time())

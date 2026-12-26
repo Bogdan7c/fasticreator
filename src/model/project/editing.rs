@@ -456,6 +456,9 @@ impl Project {
         left.fades = left_fades;
         left.keep_animation(Time::ZERO, local_at);
         left.motions.divide(&mut right.motions, local_at);
+        if let Some(physics) = &mut right.physics {
+            physics.go_on_from(local_at);
+        }
         left.divide_ends(&mut right);
         // Запоминаем идентификатор правой части до вставки в список.
         let right_id = right.id();

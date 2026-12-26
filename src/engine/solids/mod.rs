@@ -1,0 +1,56 @@
+//! Физика монтажа: из клипов получаются тела, из ручек — записи шагов, а из ответа видеокарты — места клипов.
+//!
+//! Расчёт идёт в своём потоке. Плеер и экспорт ждут нужного им шага, интерфейс — никогда: он берёт последнее, что
+//! уже посчитано.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | `actor` | Кто падает: клип вместе со своими кусками, его части и их место в любой момент |
+//! | `cast` | Все тела мира с их формами |
+//! | `script` | Запись каждого шага: кого ведут, кого отпустили, какая погода |
+//! | `track` | Посчитанное: места, удары и то, как ими пользуются клипы |
+//! | `works` | Поток расчёта и память готовых миров |
+mod actor;
+mod cast;
+mod script;
+mod track;
+mod works;
+
+pub(crate) use works::SolidsWorks;
+
+use crate::model::{mask::MaskVector, settings::FrameSize};
+
+/// Перевод точек кадра в единицы расчёта.
+///
+/// Единица — сто точек в кадре высотой 1080. Все пороги решателя подобраны под тела размером около единицы, поэтому
+/// в 4K и в вертикальном кадре буквы падают одинаково.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Units {
+    /// Точек кадра в одной единице.
+    pixels: f32,
+}
+
+impl Units {
+    const FRAME_HEIGHT: f32 = 10.8;
+
+    fn of(frame: FrameSize) -> Self {
+        Self {
+            pixels: frame.height() as f32 / Self::FRAME_HEIGHT,
+        }
+    }
+
+    fn length(self, pixels: f32) -> f32 {
+        pixels / self.pixels
+    }
+
+    fn point(self, place: MaskVector) -> [f32; 2] {
+        [self.length(place.x), self.length(place.y)]
+    }
+
+    fn on_frame(self, [x, y]: [f32; 2]) -> MaskVector {
+        MaskVector::new(x * self.pixels, y * self.pixels)
+    }
+}
+
+#[cfg(test)]
+mod tests;

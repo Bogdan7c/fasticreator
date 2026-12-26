@@ -27,6 +27,7 @@ use crate::{
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
         shelves::{Shelves, steady_shelf},
+        solids::SolidsWorks,
         speech::{GpuSpeech, SpeechListening},
         steady_making::{GpuSteadyMaking, SteadyMaking},
         surface_finding::{GpuSurfaceFinding, SurfaceFinding},
@@ -57,6 +58,8 @@ pub(super) struct EngineServices {
     pub(super) objects: Box<dyn ObjectFinding>,
     pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
+    /// Физика. `None` — считать не на чем.
+    pub(super) solids: Option<SolidsWorks>,
     pub(super) cache_care: CacheCare,
     pub(super) format_trials: FormatTrials,
     /// Как быстро видеокарта прибавляет детали.
@@ -188,6 +191,8 @@ impl EngineServices {
         let cache_maker = Box::new(ProcessMaker::new(gpu.wake.clone()));
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
+        let solids = SolidsWorks::new(gpu.gpu.clone(), gpu.wake.clone())
+            .context("Не удалось запустить физику")?;
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -202,6 +207,7 @@ impl EngineServices {
             objects: Box::new(objects),
             steady: Box::new(steady),
             shelves: Shelves::of_system(),
+            solids: Some(solids),
             cache_maker,
             cache_care,
             format_trials,
@@ -293,6 +299,7 @@ impl EngineServices {
             objects: Box::new(objects.clone()),
             steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
+            solids: None,
             cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,
             format_trials: FormatTrials::within("/nonexistent".into(), "test card"),

@@ -10,6 +10,7 @@ use super::{
     timeline::copies::{CopiesMoment, look_at},
     titles::letters_area,
 };
+use crate::model::physics::PhysicsKnob;
 use crate::model::{
     clip_style::CropInsets,
     copies::Copies,
@@ -57,7 +58,23 @@ pub(crate) fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<L
         | ClipContent::Compound(_)
         | ClipContent::Simulation(_)
         | ClipContent::Adjustment
-        | ClipContent::Group { .. } => None,
+        | ClipContent::Group { .. }
+        | ClipContent::Force => None,
+    }
+}
+
+/// Место силы на картинке: круг, в котором она действует, а у ветра и тяжести — место для стрелки.
+fn force_area(clip: &Clip, at: Time) -> LaidArea {
+    /// Сторона квадрата, в котором стоит стрелка, в точках кадра.
+    const ARROW: f32 = 160.0;
+    let physics = clip.physics();
+    let round = physics.filter(|own| own.force().is_some_and(|force| !force.is_everywhere()));
+    let side = round.map_or(ARROW, |own| {
+        2.0 * own.number_at(PhysicsKnob::Reach, clip.local_time(at))
+    });
+    LaidArea {
+        center: MaskVector::ZERO,
+        size: MaskVector::new(side, side),
     }
 }
 
@@ -141,6 +158,7 @@ impl<'a> Scene<'a> {
                 center: MaskVector::ZERO,
                 size: MaskVector::new(frame.width() as f32, frame.height() as f32),
             }),
+            ClipContent::Force => Some(force_area(clip, at)),
             ClipContent::Media(_) | ClipContent::Adjustment => self.document.area_of_file(clip),
         }
     }
@@ -399,7 +417,10 @@ fn cropped(
     let crop = clip.evaluated_style_at(at).crop();
     let is_drawn = matches!(
         clip.content(),
-        ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Group { .. }
+        ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Group { .. }
+            | ClipContent::Force
     );
     // Нарисованное бывает больше кадра: клип сдвинут, и покажется то, чего сейчас не видно.
     if is_drawn && crop == CropInsets::NONE {

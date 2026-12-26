@@ -30,6 +30,7 @@ impl ClipSpec {
             speed: Speed::NORMAL,
             motions: Vec::new(),
             style: None,
+            physics: None,
         })
     }
 }

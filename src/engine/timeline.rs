@@ -450,7 +450,8 @@ impl<'plan> Materials<'plan> {
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
             | ClipContent::Adjustment
-            | ClipContent::Group { .. } => None,
+            | ClipContent::Group { .. }
+            | ClipContent::Force => None,
         }
     }
 

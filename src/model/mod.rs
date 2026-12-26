@@ -73,6 +73,7 @@ pub mod volume_scale;
 pub mod marker;
 // Готовые места точки вращения.
 pub mod per_row;
+pub mod physics;
 pub mod pins;
 pub mod pivot;
 // Движения без ключей: появление, уход и то, что идёт всё время.

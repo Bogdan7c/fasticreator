@@ -46,20 +46,22 @@ struct Step {
     // Мир изменился: спящие просыпаются.
     is_stirred: u32,
     unused: u32,
-    fields: array<Force, 8>,
+    fields: array<Force, 32>,
 }
 
 struct Now {
-    // Где тело ведут в начале и в конце шага.
+    // Где тело ведут в начале и в конце шага и во сколько раз оно больше своей формы. У отпущенного вместо второго
+    // места — начальный толчок.
     held_from: vec4f,
     held_to: vec4f,
     // 0 — тела нет, 1 — его ведут, 2 — оно свободно.
     motion: u32,
     // Каких краёв кадра касается: по биту на край.
     edges: u32,
-    // Отпустили только что: 1 — без толчка, 2 — с той скоростью, с какой вели.
+    // Отпустили только что: 1 — без разгона, 2 — с той скоростью, с какой вели, 3 — ждёт, пока его не тронут.
     released: u32,
-    unused: u32,
+    // Тело не поворачивается.
+    is_upright: u32,
     friction: f32,
     bounce: f32,
     weight: f32,
@@ -165,6 +167,8 @@ const FASTEST_SPIN = 60.0;
 // Медленнее этого тело считается спокойным, а через столько шагов засыпает.
 const CALM = 0.06;
 const REST = 30.0;
+// Столько стоит у тела, которое ждёт первого касания: ни ветер, ни движение рядом его не будят.
+const WAITING = 1e6;
 const WAKE = 0.12;
 // Почти улёгшееся тело, которое чего-то касается, тормозит само: иначе куча букв шевелилась бы вечно от мелких
 // поправок. Тело, которое разгоняется, не трогаем: оно съезжает со склона.
@@ -184,6 +188,26 @@ fn at_arm(speed: vec4f, arm: vec2f) -> vec2f { return speed.xy + vec2f(-arm.y, a
 
 fn is_edge(body: u32) -> bool { return body >= EDGE; }
 
+fn size_of(step: u32, body: u32) -> f32 { return now(step, body).held_to.w; }
+
+// Форма тела в его нынешний размер. Клетки поля хранят расстояния для обычного: их домножает `grown`.
+struct Grown {
+    own: Form,
+    grown: f32,
+}
+
+fn form_of(step: u32, body: u32) -> Grown {
+    let grown = size_of(step, body);
+    var own = forms[bodies[body].form];
+    own.half *= grown;
+    own.radius *= grown;
+    own.cell *= grown;
+    own.corner *= grown;
+    return Grown(own, grown);
+}
+
+fn reach_of(step: u32, body: u32) -> f32 { return forms[bodies[body].form].radius * size_of(step, body); }
+
 // Поле в этой точке: наклон и само расстояние. Все три числа выходят из одних и тех же четырёх клеток.
 fn sampled(form: Form, at: vec2f) -> vec3f {
     let last = vec2f(form.size - 1u);
@@ -200,7 +224,8 @@ fn sampled(form: Form, at: vec2f) -> vec3f {
 }
 
 // Направление наружу и расстояние до края в точках самого тела; внутри расстояние с минусом.
-fn outside(form: Form, at: vec2f) -> vec3f {
+fn outside(shape: Grown, at: vec2f) -> vec3f {
+    let form = shape.own;
     switch form.kind {
         case 1u: {
             let away = abs(at) - form.half;
@@ -225,13 +250,14 @@ fn outside(form: Form, at: vec2f) -> vec3f {
             let long = length(found.xy);
             // На гребне, равно далёком от краёв, наружу — в любую сторону: пусть решают соседние точки.
             if long < 1e-6 { return vec3f(0.0, 0.0, 1e6); }
-            return vec3f(found.xy / long, found.z + length(at - near));
+            return vec3f(found.xy / long, found.z * shape.grown + length(at - near));
         }
     }
 }
 
 // Только расстояние: направление поля стоит впятеро дороже, а нужно оно редко.
-fn away(form: Form, at: vec2f) -> f32 {
+fn away(shape: Grown, at: vec2f) -> f32 {
+    let form = shape.own;
     switch form.kind {
         case 1u: {
             let gap = abs(at) - form.half;
@@ -240,7 +266,7 @@ fn away(form: Form, at: vec2f) -> f32 {
         case 2u: { return length(at) - form.radius; }
         default: {
             let near = clamp(at, form.corner, form.corner + vec2f(form.size - 1u) * form.cell);
-            return sampled(form, near).z + length(at - near);
+            return sampled(form, near).z * shape.grown + length(at - near);
         }
     }
 }
@@ -262,8 +288,15 @@ fn is_asleep(body: u32) -> bool { return states[body].pose.w >= REST; }
 
 // Насколько тело поддаётся толчку и повороту. Спящее поддаётся как все: иначе удар разбился бы о него, как о стену.
 fn give(step: u32, body: u32) -> vec2f {
-    if now(step, body).motion != 2u { return vec2f(0.0); }
-    return vec2f(bodies[body].light, bodies[body].nimble) / max(now(step, body).weight, 1e-3);
+    let own = now(step, body);
+    if own.motion != 2u { return vec2f(0.0); }
+    let nimble = select(bodies[body].nimble / pow(own.held_to.w, 4.0), 0.0, own.is_upright == 1u);
+    return vec2f(light_of(step, body), nimble) / max(own.weight, 1e-3);
+}
+
+fn light_of(step: u32, body: u32) -> f32 {
+    let grown = size_of(step, body);
+    return bodies[body].light / (grown * grown);
 }
 
 fn is_stranger(a: u32, b: u32) -> bool {
@@ -288,9 +321,13 @@ fn begin(step: u32, body: u32) {
     if own.motion == 0u { state.speed = vec4f(0.0); }
     if own.released > 0u {
         state.pose = vec4f(own.held_from.xyz, 0.0);
-        if own.released == 1u { state.speed = vec4f(0.0); }
+        if own.released != 2u { state.speed = vec4f(0.0); }
+        state.speed += vec4f(own.held_to.xyz, 0.0);
+        if own.is_upright == 1u { state.speed.z = 0.0; }
+        if own.released == 3u { state.pose.w = WAITING; }
     }
-    if steps[step].is_stirred > 0u { state.pose.w = 0.0; }
+    let waits = state.pose.w >= WAITING;
+    if steps[step].is_stirred > 0u && !waits { state.pose.w = 0.0; }
     var count = 0u;
     if own.motion > 0u {
         for (var other = 0u; other < order.bodies; other++) {
@@ -299,11 +336,11 @@ fn begin(step: u32, body: u32) {
             if is_stranger(body, other) { continue; }
             // Чужие места и скорости здесь ещё прошлого шага: этого запаса хватает.
             let speed = length(state.speed.xy) + length(states[other].speed.xy);
-            let reach = forms[bodies[body].form].radius + forms[bodies[other].form].radius + speed * DT * 2.0 + 0.1;
+            let reach = reach_of(step, body) + reach_of(step, other) + speed * DT * 2.0 + 0.1;
             let stands = select(states[other].pose.xy, its.held_from.xy, its.motion == 1u);
             if distance(state.pose.xy, stands) > reach { continue; }
             let its_speed = select(length(states[other].speed.xy), distance(its.held_from.xy, its.held_to.xy) / DT, its.motion == 1u);
-            if its_speed + abs(states[other].speed.z) * forms[bodies[other].form].radius > WAKE { state.pose.w = 0.0; }
+            if !waits && its_speed + abs(states[other].speed.z) * reach_of(step, other) > WAKE { state.pose.w = 0.0; }
             if count < NEAR { links[near_place(body) + 1u + count] = other; }
             count++;
         }
@@ -316,7 +353,7 @@ fn begin(step: u32, body: u32) {
 fn enter(step: u32, body: u32) {
     let draft = drafts[body];
     states[body] = State(draft.start, draft.before, draft.push);
-    drafts[body].push = vec4f(0.0, 0.0, 0.0, pace(body));
+    drafts[body].push = vec4f(0.0, 0.0, 0.0, pace(step, body));
     links[own_place(body)] = 0u;
     links[incoming_place(body)] = 0u;
 }
@@ -332,9 +369,9 @@ fn closest(step: u32, body: u32, at: vec2f, speed: vec2f) -> Closest {
         if (inside >> place & 1u) == 1u { continue; }
         let other = links[near_place(body) + 1u + place];
         let pose = states[other].pose;
-        let form = forms[bodies[other].form];
         let gap = at - pose.xy;
-        if dot(gap, gap) > pow(form.radius + MARGIN + length(speed - states[other].speed.xy) * DT, 2.0) { continue; }
+        if dot(gap, gap) > pow(reach_of(step, other) + MARGIN + length(speed - states[other].speed.xy) * DT, 2.0) { continue; }
+        let form = form_of(step, other);
         let local = turned(-pose.z, gap);
         let toward = speed - at_arm(states[other].speed, gap);
         if away(form, local) >= min(MARGIN + length(toward) * DT, best.away) { continue; }
@@ -357,15 +394,16 @@ fn closest(step: u32, body: u32, at: vec2f, speed: vec2f) -> Closest {
 fn sink(step: u32, body: u32) {
     var inside = 0u;
     let form = forms[bodies[body].form];
+    let grown = size_of(step, body);
     let pose = states[body].pose;
     let count = links[near_place(body)];
     for (var place = 0u; place < count; place++) {
         let other = links[near_place(body) + 1u + place];
         let its = states[other].pose;
-        let its_form = forms[bodies[other].form];
-        let least = -min(min(form.radius, its_form.radius) * INSIDE, INSIDE_MOST);
+        let its_form = form_of(step, other);
+        let least = -min(min(form.radius * grown, its_form.own.radius) * INSIDE, INSIDE_MOST);
         for (var number = 0u; number < form.count; number++) {
-            let at = pose.xy + turned(pose.z, points[form.points + number]) - its.xy;
+            let at = pose.xy + turned(pose.z, points[form.points + number] * grown) - its.xy;
             if away(its_form, turned(-its.z, at)) < least {
                 inside |= 1u << place;
                 break;
@@ -391,13 +429,14 @@ fn stands_inside(body: u32, other: u32) -> bool {
 fn touch(step: u32, body: u32) {
     let form = forms[bodies[body].form];
     if now(step, body).motion == 0u { return; }
+    let grown = size_of(step, body);
     let state = states[body];
     var kept = 0u;
     var total = 0u;
     for (var turn = 0u; turn < 2u; turn++) {
         var seen = 0u;
         for (var number = 0u; number < form.count; number++) {
-            let local = points[form.points + number];
+            let local = points[form.points + number] * grown;
             let arm = turned(state.pose.z, local);
             let found = closest(step, body, state.pose.xy + arm, at_arm(state.speed, arm));
             if found.other == NOBODY { continue; }
@@ -470,7 +509,7 @@ fn move_on(step: u32, share: u32, body: u32) {
     let weather = steps[step];
     var speed = state.speed.xyz;
     speed += vec3f(weather.gravity + pushed(step, state.pose.xy, speed.xy), 0.0) * H;
-    let kept = exp(-weather.drag * own.windage * bodies[body].light * H);
+    let kept = exp(-weather.drag * own.windage * light_of(step, body) * H);
     speed = vec3f(weather.wind + (speed.xy - weather.wind) * kept, speed.z * kept);
     speed.z = clamp(speed.z, -FASTEST_SPIN, FASTEST_SPIN);
     states[body].speed = vec4f(speed, 0.0);
@@ -502,7 +541,7 @@ fn pressed(step: u32, owner: u32, contact: Contact) -> Press {
     if is_edge(contact.other) {
         side = beyond_edge(step, contact.other, at);
     } else {
-        let form = forms[bodies[contact.other].form];
+        let form = form_of(step, contact.other);
         let its = states[contact.other].pose;
         other_arm = at - its.xy;
         let local = turned(-its.z, other_arm);
@@ -515,7 +554,10 @@ fn pressed(step: u32, owner: u32, contact: Contact) -> Press {
             side = vec3f(entry.xy, entry.z + dot(local - local_start, entry.xy));
         }
         side = vec3f(turned(its.z, side.xy), side.z);
-        slid -= at - its_start.xy - turned(its_start.z, local);
+        // Растущее тело толкает и само по себе: эта же точка его края мелкий шаг назад была ближе к середине.
+        let sizes = now(step, contact.other);
+        let grew = 1.0 - (1.0 - sizes.held_from.w / sizes.held_to.w) / f32(SHARES);
+        slid -= at - its_start.xy - turned(its_start.z, local * grew);
         other_give = give(step, contact.other);
         other_grip = now(step, contact.other).friction;
     }
@@ -532,7 +574,7 @@ fn pressed(step: u32, owner: u32, contact: Contact) -> Press {
 }
 
 // Быстрая точка за мелкий шаг проскакивает тонкое тело насквозь или ту его половину, откуда ближе назад.
-fn crosses(form: Form, before: vec2f, after: vec2f, side: vec3f) -> bool {
+fn crosses(form: Grown, before: vec2f, after: vec2f, side: vec3f) -> bool {
     const LOOKS = 4;
     let way = after - before;
     if dot(way, way) < MARGIN * MARGIN || away(form, before) < 0.0 { return false; }
@@ -633,7 +675,7 @@ fn shift(step: u32, body: u32) {
     push *= EAGER;
     if is_asleep(body) {
         // Лёгкое касание спящего не будит.
-        if length(push.xy) + abs(push.z) * forms[bodies[body].form].radius < WAKE * H { return; }
+        if length(push.xy) + abs(push.z) * reach_of(step, body) < WAKE * H { return; }
         states[body].pose.w = 0.0;
     }
     states[body].pose += vec4f(push, 0.0);
@@ -692,14 +734,14 @@ fn settle(step: u32, body: u32) {
 }
 
 // Как быстро движется самая дальняя точка тела.
-fn pace(body: u32) -> f32 {
+fn pace(step: u32, body: u32) -> f32 {
     let speed = states[body].speed;
-    return length(speed.xy) + abs(speed.z) * forms[bodies[body].form].radius;
+    return length(speed.xy) + abs(speed.z) * reach_of(step, body);
 }
 
 fn finish(step: u32, body: u32) {
     if now(step, body).motion == 2u {
-        let fast = pace(body);
+        let fast = pace(step, body);
         if is_asleep(body) {
             states[body].speed = vec4f(0.0);
         } else {

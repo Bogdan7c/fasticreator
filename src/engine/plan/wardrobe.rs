@@ -3,12 +3,13 @@
 //! Копия без изменений показывает общее содержимое. Копия с изменениями получает собственный монтаж, где
 //! эти значения уже стоят. Если они ещё и движутся, у каждого клипа внутри есть **гардероб**: по часам
 //! монтажа, где лежит копия, он отдаёт тот же клип, каким тот выглядит в этот момент.
-use super::{MontagePlan, track::PlaybackClip};
+use super::{MontagePlan, WorldMaker, track::PlaybackClip};
 use crate::{
     engine::timeline::to_project_time,
     model::{
         ids::ClipId,
         outside::OutsideChoices,
+        physics::BodyBoard,
         project::{ClipContent, Dressing, Project, Stage},
         time::Time,
     },
@@ -39,6 +40,8 @@ pub(super) struct Wardrobe {
     /// Копия графики, внутри которой лежит клип.
     holder: PlaybackClip,
     stage: Stage,
+    /// Тела графики. Считаются они по тому, что стоит в начале клипа.
+    bodies: BodyBoard,
     worn: Mutex<VecDeque<Outfit>>,
 }
 
@@ -55,14 +58,26 @@ impl PartialEq for Wardrobe {
 }
 
 /// Что для клипов монтажа значит копия, внутри которой они лежат.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub(super) struct Surroundings {
     pub(super) wardrobe: Option<Arc<Wardrobe>>,
+    /// Кто считает физику. `None` — никто.
+    pub(super) worlds: Option<Arc<dyn WorldMaker>>,
+    /// Тела этого монтажа: их вешают сюда, когда мир собран.
+    pub(super) bodies: BodyBoard,
     /// Клипы, чьи ручки двигают прямо снаружи.
     driven: HashSet<ClipId>,
 }
 
 impl Surroundings {
+    /// Монтаж, который лежит сам по себе.
+    pub(super) fn with_worlds(worlds: Option<Arc<dyn WorldMaker>>) -> Self {
+        Self {
+            worlds,
+            ..Self::default()
+        }
+    }
+
     /// Двигают ли снаружи ручки самого этого клипа.
     pub(super) fn drives(&self, clip: ClipId) -> bool {
         self.driven.contains(&clip)
@@ -90,10 +105,12 @@ impl Dressed {
             &outside.changes_at(Time::ZERO),
             holder.clip.content_length(),
         );
+        let bodies = BodyBoard::default();
         let wardrobe = moves.then(|| {
             Arc::new(Wardrobe {
                 holder: holder.clone(),
                 stage,
+                bodies: bodies.clone(),
                 worn: Mutex::default(),
             })
         });
@@ -104,6 +121,8 @@ impl Dressed {
                 HashSet::new()
             },
             wardrobe: wardrobe.clone(),
+            worlds: around.worlds.clone(),
+            bodies,
         };
         let view = content.montage(content.open_sequence())?;
         Some(Arc::new(Self {
@@ -148,6 +167,7 @@ impl Wardrobe {
         let content = self
             .stage
             .dressed(&changes.unwrap_or_default(), holder.clip.content_length());
+        let content = content.with_bodies(self.bodies.clone());
         let clips: Arc<[PlaybackClip]> = PlaybackClip::alone_in(&content).into();
         if worn.len() == REMEMBERED {
             worn.pop_front();

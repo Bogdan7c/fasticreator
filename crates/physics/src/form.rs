@@ -1,5 +1,6 @@
 //! Форма тела: из контура выходит всё, что нужно столкновениям.
 use bytemuck::{Pod, Zeroable};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 type Point = [f32; 2];
 
@@ -101,6 +102,27 @@ impl Form {
     /// Самая дальняя от центра тяжести точка края.
     pub const fn radius(&self) -> f32 {
         self.radius
+    }
+
+    /// Отпечаток формы.
+    pub fn print(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        let numbers = self.segments.iter().flatten().chain([&self.radius]);
+        numbers.for_each(|number| number.to_bits().hash(&mut hasher));
+        hasher.finish()
+    }
+
+    /// Та же ли это форма. Одинаковые буквы стоят в разных местах строки, и последний знак у них не совпадает.
+    pub fn is_like(&self, other: &Self) -> bool {
+        const NEAR: f32 = 1e-4;
+        let sides = |form: &Self| form.segments.iter().flatten().copied().collect::<Vec<_>>();
+        std::mem::discriminant(&self.kind) == std::mem::discriminant(&other.kind)
+            && self.segments.len() == other.segments.len()
+            && (self.radius - other.radius).abs() < NEAR
+            && sides(self)
+                .iter()
+                .zip(sides(other))
+                .all(|(one, other)| (one - other).abs() < NEAR)
     }
 
     pub const fn area(&self) -> f32 {

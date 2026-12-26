@@ -1063,6 +1063,7 @@ fn run_command(
             .map_err(CommandError::Clip),
         EditorCommand::EditPins { clip, edit } => super::pin_edit::run(document, clip, edit),
         EditorCommand::EditCopies { clip, edit } => super::copies_edit::run(document, clip, edit),
+        EditorCommand::EditPhysics { clip, edit } => super::physics_edit::run(document, clip, edit),
         EditorCommand::EditParticles { clip, edit } => {
             super::particles_edit::run(document, clip, edit)
         }

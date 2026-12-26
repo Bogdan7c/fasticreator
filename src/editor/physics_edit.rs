@@ -1,0 +1,59 @@
+//! Команды о физике клипа. Правило ключей то же, что у копий: у ручки с анимацией меняется ключ на курсоре, у
+//! остальных — постоянное значение.
+use super::{CommandError, DocumentChange, EditorCommand, style_edit::EditMoment};
+use crate::model::{
+    ids::ClipId,
+    keyframe::KeyframeParameter,
+    physics::Physics,
+    project::{Clip, EditOutcome, Project},
+};
+use effect_catalog::KnobValues;
+use property::{Id, KnobValue};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PhysicsEdit {
+    Add(Box<Physics>),
+    Remove,
+    /// Новые постоянные значения ручек.
+    Values(KnobValues),
+    /// Назвать этот клип в «Collides with» или вычеркнуть его.
+    ToggleName(ClipId),
+}
+
+pub(super) fn run(
+    document: &mut Project,
+    clip: ClipId,
+    edit: PhysicsEdit,
+) -> Result<DocumentChange, CommandError> {
+    let outcome = match edit {
+        PhysicsEdit::Add(physics) => document.set_clip_physics(clip, Some(*physics)),
+        PhysicsEdit::Remove => document.set_clip_physics(clip, None),
+        PhysicsEdit::Values(values) => document.set_physics_values(clip, &values),
+        PhysicsEdit::ToggleName(other) => document.toggle_physics_name(clip, other),
+    };
+    match outcome.map_err(CommandError::Clip)? {
+        EditOutcome::Changed => Ok(DocumentChange::ClipPhysicsChanged { clip }),
+        EditOutcome::Unchanged => Ok(DocumentChange::Unchanged),
+    }
+}
+
+/// Команда, после которой ручка физики на курсоре стоит так, как просят. `None` — она так и стоит.
+pub fn command_for_physics(
+    clip: &Clip,
+    key: Id,
+    wanted: &KnobValue,
+    moment: EditMoment,
+) -> Option<EditorCommand> {
+    let physics = clip.physics()?;
+    let parameter = KeyframeParameter::Physics(key);
+    let accepted = crate::model::physics::PhysicsKnob::described(key)?.accepted(wanted)?;
+    let own = clip.own_for_shown(parameter, accepted, moment.at())?;
+    if clip.keyframe_track(parameter).is_some() {
+        return Some(moment.key(clip, parameter, own));
+    }
+    let is_new = physics.constant(key) != Some(own.clone());
+    is_new.then(|| EditorCommand::EditPhysics {
+        clip: clip.id(),
+        edit: PhysicsEdit::Values(KnobValues::from([(key, own)])),
+    })
+}

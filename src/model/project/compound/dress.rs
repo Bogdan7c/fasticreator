@@ -55,6 +55,8 @@ impl Project {
                 tables: self.tables.clone(),
                 steady_pictures: self.steady_pictures.clone(),
                 heard: self.heard.clone(),
+                // Чужие тела — в чужом монтаже.
+                bodies: Default::default(),
                 ids: IdAllocator::default(),
             },
         })

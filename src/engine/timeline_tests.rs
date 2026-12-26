@@ -14,6 +14,8 @@ use std::path::Path;
 
 #[path = "blur_tests.rs"]
 mod blur;
+#[path = "falling_tests.rs"]
+mod falling;
 #[path = "follow_tests.rs"]
 mod follow;
 #[path = "mix_tests.rs"]

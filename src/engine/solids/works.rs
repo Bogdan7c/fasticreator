@@ -1,0 +1,299 @@
+//! Поток расчёта: берёт миры, считает их порциями и помнит недавние, чтобы правка не начинала всё с начала.
+use super::{
+    cast::Cast,
+    script::Script,
+    track::{Counted, Course, Fallen, Layout},
+};
+use crate::{
+    engine::plan::{World, WorldMaker},
+    model::physics::Bodies,
+};
+use media_engine::{Gpu, playback::Wake};
+use physics::{PhysicsError, Solver, State, Step};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+/// Столько миров помнят, даже если их уже никто не показывает: отмена правки берёт готовое. Число ограничивает только
+/// память.
+const REMEMBERED: usize = 8;
+/// Столько длится одна отправка: видеокарта успевает и показать кадр, и посчитать физику.
+const TARGET: Duration = Duration::from_millis(20);
+const MOST_STEPS: usize = 60;
+
+/// Физика всех монтажей проекта. Поток живёт, пока ответов ждёт хоть кто-нибудь: и сам владелец, и собранный монтаж.
+#[derive(Clone)]
+pub(crate) struct SolidsWorks(Arc<Office>);
+
+pub(super) struct Office {
+    shared: Arc<Shared>,
+    /// `None` — уже закончил.
+    worker: Option<JoinHandle<()>>,
+}
+
+struct Shared {
+    desk: Mutex<Desk>,
+    asked: Condvar,
+}
+
+#[derive(Default)]
+struct Desk {
+    /// Последние миры, новые — в конце.
+    known: VecDeque<Arc<Course>>,
+    /// Что считать; последний просят сейчас.
+    queue: Vec<Order>,
+    is_closed: bool,
+}
+
+struct Order {
+    course: Arc<Course>,
+    /// Мир, из которого можно взять начало.
+    before: Option<Arc<Course>>,
+}
+
+impl SolidsWorks {
+    /// `wake` просит окно перерисоваться, когда посчитано ещё немного.
+    pub(crate) fn new(gpu: Gpu, wake: Wake) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared {
+            desk: Mutex::default(),
+            asked: Condvar::new(),
+        });
+        let own = shared.clone();
+        let worker = std::thread::Builder::new()
+            .name("fasticut-physics".into())
+            .spawn(move || own.work(&gpu, &wake))?;
+        Ok(Self(Arc::new(Office {
+            shared,
+            worker: Some(worker),
+        })))
+    }
+
+    /// Тот же расчёт для снимка монтажа.
+    pub(crate) fn maker(&self) -> Arc<dyn WorldMaker> {
+        Arc::new(Maker(self.0.clone()))
+    }
+}
+
+impl Drop for Office {
+    fn drop(&mut self) {
+        self.shared.desk().is_closed = true;
+        self.shared.asked.notify_all();
+        // Видеокарту нельзя закрывать под ногами у расчёта, а начатая порция коротка.
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            eprintln!("Поток физики упал");
+        }
+    }
+}
+
+struct Maker(Arc<Office>);
+
+impl WorldMaker for Maker {
+    fn bodies_of(&self, world: World) -> Arc<dyn Bodies> {
+        let shared = &self.0.shared;
+        let mut desk = shared.desk();
+        let same = desk.known.iter().position(|known| known.world == world);
+        let course = match same.and_then(|place| desk.known.remove(place)) {
+            Some(course) => course,
+            None => {
+                let course = Arc::new(Course::new(world));
+                let before = desk.known.iter().rev();
+                let before = before.max_by_key(|known| known.world.shared_with(&course.world));
+                let before = before.cloned();
+                if desk.is_closed {
+                    course.finish();
+                }
+                desk.queue.push(Order {
+                    course: course.clone(),
+                    before,
+                });
+                shared.asked.notify_all();
+                course
+            }
+        };
+        if desk.known.len() >= REMEMBERED {
+            desk.known.pop_front();
+        }
+        desk.known.push_back(course.clone());
+        Arc::new(Fallen::waiting(course, self.0.clone()))
+    }
+}
+
+impl World {
+    /// Сколько тел у двух миров одни и те же: у правленого мира их больше всего с ним самим до правки.
+    fn shared_with(&self, other: &Self) -> usize {
+        let own = self.members.iter().map(|member| member.clip.id());
+        own.filter(|id| other.members.iter().any(|member| member.clip.id() == *id))
+            .count()
+    }
+}
+
+impl Shared {
+    fn desk(&self) -> MutexGuard<'_, Desk> {
+        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn work(&self, gpu: &Gpu, wake: &Wake) {
+        let _closing = Closing(self);
+        let mut running: Vec<Running> = Vec::new();
+        loop {
+            {
+                let mut desk = self.desk();
+                while running.is_empty() && desk.queue.is_empty() && !desk.is_closed {
+                    desk = self
+                        .asked
+                        .wait(desk)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                if desk.is_closed {
+                    running.iter().for_each(|job| job.course.finish());
+                    return;
+                }
+                for order in std::mem::take(&mut desk.queue) {
+                    running.push(Running::new(order));
+                }
+                // Мир, который никто уже не показывает и не помнит, считать незачем.
+                running.retain(|job| Arc::strong_count(&job.course) > 1);
+            }
+            let Some(job) = running.last_mut() else {
+                continue;
+            };
+            match job.advance(gpu) {
+                Ok(Pace::Goes) => {}
+                Ok(Pace::Done) => {
+                    job.course.finish();
+                    running.pop();
+                }
+                Err(error) => {
+                    // Клипы останутся там, где их отпустили: это лучше, чем плеер, который ждёт вечно.
+                    eprintln!("Физика не посчиталась: {error}");
+                    job.course.finish();
+                    running.pop();
+                }
+            }
+            wake();
+        }
+    }
+}
+
+/// Поток кончился сам или упал: ждать его больше некому.
+struct Closing<'a>(&'a Shared);
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        let mut desk = self.0.desk();
+        desk.is_closed = true;
+        desk.known.iter().for_each(|course| course.finish());
+        desk.queue.iter().for_each(|order| order.course.finish());
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    Goes,
+    Done,
+}
+
+/// Мир, который сейчас считают.
+struct Running {
+    course: Arc<Course>,
+    before: Option<Arc<Course>>,
+    ready: Option<Ready>,
+    /// Сколько шагов отправлять за раз: зависит от того, сколько заняли прошлые.
+    batch: usize,
+}
+
+/// Собранные тела и то, на чём остановились.
+struct Ready {
+    cast: Cast,
+    solver: Solver,
+    state: Arc<[State]>,
+    done: usize,
+}
+
+impl Running {
+    fn new(order: Order) -> Self {
+        Self {
+            course: order.course,
+            before: order.before,
+            ready: None,
+            batch: 4,
+        }
+    }
+
+    fn advance(&mut self, gpu: &Gpu) -> Result<Pace, PhysicsError> {
+        let Some(ready) = &mut self.ready else {
+            self.ready = self.assemble(gpu)?;
+            return Ok(if self.ready.is_some() {
+                Pace::Goes
+            } else {
+                Pace::Done
+            });
+        };
+        let Some(script) = Script::of(&self.course.world, &ready.cast) else {
+            return Ok(Pace::Done);
+        };
+        let left = (script.last - script.first) as usize - ready.done;
+        if left == 0 {
+            return Ok(Pace::Done);
+        }
+        let numbers = ready.done..ready.done + left.min(self.batch);
+        let steps: Vec<Step> = numbers
+            .map(|number| script.step(script.first + number as i64))
+            .collect();
+        let started = Instant::now();
+        let states = ready.solver.run(&ready.state, &steps)?.read(gpu)?;
+        let spent = started.elapsed().as_secs_f64() / steps.len() as f64;
+        self.batch = ((TARGET.as_secs_f64() / spent) as usize).clamp(1, MOST_STEPS);
+        let counted = steps.iter().zip(&states);
+        let counted = counted.map(|(step, states)| Counted::new(step.print(), states));
+        self.course.add(counted.collect(), &states);
+        ready.done += steps.len();
+        if let Some(last) = states.last() {
+            ready.state = last.as_slice().into();
+        }
+        Ok(Pace::Goes)
+    }
+
+    /// Собирает тела и берёт готовое начало из прежнего мира. `None` — считать нечего.
+    fn assemble(&mut self, gpu: &Gpu) -> Result<Option<Ready>, PhysicsError> {
+        let cast = Cast::of(&self.course.world);
+        let Some(script) = Script::of(&self.course.world, &cast) else {
+            return Ok(None);
+        };
+        if cast.bodies.is_empty() {
+            return Ok(None);
+        }
+        let (first, last) = (script.first, script.last);
+        let start: Arc<[State]> = vec![State::default(); cast.bodies.len()].into();
+        let layout = Layout::of(&cast, first, last);
+        let ready = self
+            .before
+            .take()
+            .and_then(|before| before.progress().reusable(&layout));
+        let print_of = |number: usize| script.step(first + number as i64).print();
+        let ready = ready.map(|ready| ready.until_differs((last - first) as usize, print_of));
+        self.course.begin(layout, start.clone());
+        if let Some(ready) = ready {
+            self.course.take(ready);
+        }
+        let progress = self.course.progress();
+        let done = progress.steps.len();
+        let state = progress.state();
+        drop(progress);
+        if done == (last - first) as usize {
+            return Ok(None);
+        }
+        let solver = Solver::new(gpu, &cast.forms, &cast.for_solver(), &cast.strangers())?;
+        Ok(Some(Ready {
+            cast,
+            solver,
+            state: state.unwrap_or(start),
+            done,
+        }))
+    }
+}

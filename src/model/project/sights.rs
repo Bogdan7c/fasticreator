@@ -12,6 +12,7 @@ use crate::model::{
     mask::{Mask, MaskAnchor, MaskLook, MaskPlane, MaskStack, MaskVector},
     media::MediaKind,
     motion::{self, Actor, PosedLook, Shift, Subject},
+    physics::BodyBoard,
     settings::{FrameSize, ProjectSettings},
     shape::{EndShifts, LineEnd},
     steadiness::SteadyPicture,
@@ -113,6 +114,8 @@ pub struct ClipSights {
     steady: Option<SteadyPicture>,
     /// Кадр проекта: движения клипа меряются его долями.
     frame: FrameSize,
+    /// Куда упал сам клип. `None` — он не падает.
+    pub(super) bodies: Option<BodyBoard>,
 }
 
 /// Клип, которого нет: ни предметов, ни стабилизации.
@@ -129,6 +132,7 @@ impl Default for ClipSights {
             ends: [None, None],
             steady: None,
             frame: ProjectSettings::default().frame_size(),
+            bodies: None,
         }
     }
 }
@@ -550,19 +554,26 @@ impl Clip {
                 Actor::new(subject, sights.frame).among(self.crowd()),
             )
         });
+        // Дальше отпускания клип ведёт физика: ни ключи, ни тот, за кем он ехал, его больше не двигают.
+        let led = self.led_until(at);
         let own = Shift::new(pose, sights.frame).place(self.lined_up(
-            self.evaluated_style_at(at),
-            at,
+            self.evaluated_style_at(led),
+            led,
             sights,
         ));
+        let own = ClipStyle {
+            opacity: self.evaluated_style_at(at).opacity,
+            ..own
+        };
         let shown = self
-            .carry_at(at, sights)
+            .carry_at(led, sights)
             .map_or_else(|| own.clone(), |carry| carry.show_style(&own));
         let look = PosedLook::new(shown, pose);
-        match self.posed_hitch_at(at, sights) {
+        let look = match self.posed_hitch_at(led, sights) {
             Some(hitch) => hitch.show_look(look),
             None => look,
-        }
+        };
+        self.fallen(look, at, sights)
     }
 
     /// Как клип, уже поставленный своими ручками, ложится на поверхность предмета. Без привязки к
@@ -668,6 +679,7 @@ impl Project {
         let mut sights = ClipSights {
             steady: self.steady_picture(tracks, clip).cloned(),
             frame: self.frame_of(tracks),
+            bodies: clip.released_at().map(|_| self.bodies.clone()),
             ..ClipSights::default()
         };
         ancestors.push(clip.id());

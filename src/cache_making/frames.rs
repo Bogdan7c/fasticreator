@@ -14,6 +14,7 @@ use crate::{
         frame_costs::{Footage, FrameCosts, SeenAs},
         plan::PlaybackPlan,
         shelves::{Shelves, clean_shelf, detail_shelf, proxy_shelf, steady_shelf},
+        solids::SolidsWorks,
         steady_making::{ReadyPaths, needs_of},
     },
     project_file::unresolved_sources,
@@ -24,7 +25,10 @@ use media_engine::{
     steady::steady_known,
     timeline::{PixelSize, Timeline},
 };
-use std::{path::PathBuf, sync::atomic::AtomicBool};
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 impl FramesShelf {
     pub(crate) fn folder(self) -> PathBuf {
@@ -111,7 +115,9 @@ fn timeline_of(gpu: &Gpu, montage: &OpenMontage, cancel: &AtomicBool) -> Result<
     project.show_steady_pictures(steadied.pictures());
     hear_for_motions(&mut project, cancel)
         .map_err(|error| format!("The sound cannot be heard: {error}"))?;
-    let plan = PlaybackPlan::snapshot(&project)
+    let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
+        .map_err(|error| format!("The physics cannot start: {error}"))?;
+    let plan = PlaybackPlan::snapshot_with(&project, Some(solids.maker()))
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     let offline = unresolved_sources(&project).into_iter().collect();
     let shelves = Shelves {

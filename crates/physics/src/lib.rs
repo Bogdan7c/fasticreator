@@ -15,7 +15,9 @@ mod world;
 
 pub use form::{Form, Outline};
 pub use solver::{Batch, Solver};
-pub use world::{Body, Edges, Force, Hit, Hold, MOST_FORCES, Moment, Motion, Push, State, Step};
+pub use world::{
+    Body, Edges, Force, Hit, Hold, MOST_FORCES, Moment, Motion, Push, Release, State, Step, Turns,
+};
 
 /// Шагов расчёта в секунду. То же число — `DT` в `solids.wgsl`.
 pub const STEPS_PER_SECOND: u32 = 60;

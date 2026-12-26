@@ -4,6 +4,7 @@ use super::wardrobe::{Dressed, Surroundings, Wardrobe};
 use crate::engine::copies_guide::{guide_at, particle_guide_at};
 use crate::engine::copy_waves;
 use crate::engine::fit::fitted_area;
+use crate::engine::shapes::silhouette_of;
 use crate::model::clip_style::ClipStyle;
 use crate::model::copies::Copies;
 use crate::model::creative::EffectStack;
@@ -12,8 +13,9 @@ use crate::model::keyframe::{ClipKeyframes, StyleParameter};
 use crate::model::mask::{Mask, MaskLook, MaskStack};
 use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
-use crate::model::motion::{Actor, ClipMotions, Crowd, Pose, PosedLook, Subject};
+use crate::model::motion::{Actor, ClipMotions, Crowd, Edge, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, ShutterAngle};
+use crate::model::physics::{Physics, PhysicsKnob, Pieces, Ride};
 use crate::model::pins::Pins;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
@@ -128,8 +130,8 @@ impl PlaybackTrack {
             clips: track
                 .clips()
                 .iter()
-                // Группа только ведёт клипы: рисовать и озвучивать у неё нечего.
-                .filter(|clip| !clip.is_group())
+                // Группа только ведёт клипы, а сила — тела: рисовать и озвучивать у них нечего.
+                .filter(|clip| !clip.is_group() && !clip.is_force())
                 .map(|clip| {
                     let mut own = PlaybackClip::alone(project, track, neighbours, clip);
                     own.wardrobe.clone_from(&around.wardrobe);
@@ -236,7 +238,7 @@ impl PlaybackClip {
             ClipContent::Text { .. } => SelectedStream::GeneratedText,
             ClipContent::Shape(_) => SelectedStream::GeneratedShape,
             ClipContent::Simulation(_) => SelectedStream::Simulated,
-            ClipContent::Group { .. } => SelectedStream::Nothing,
+            ClipContent::Group { .. } | ClipContent::Force => SelectedStream::Nothing,
             ClipContent::Adjustment => SelectedStream::Adjustment(self.clip.stream()),
             ClipContent::Compound(_) => SelectedStream::Compound(self.clip.stream()),
         }
@@ -436,6 +438,58 @@ impl PlaybackClip {
     /// Копии клипа. `None` — он один.
     pub fn copies(&self) -> Option<&Copies> {
         self.clip.copies()
+    }
+
+    /// Физика клипа. `None` — он в ней не участвует.
+    pub fn physics(&self) -> Option<&Physics> {
+        self.clip.physics()
+    }
+
+    /// Распадается ли титр на тела.
+    pub fn falls_apart(&self) -> bool {
+        self.clip.falls_apart()
+    }
+
+    /// На что распадается тело клипа. `None` — тела у него нет.
+    pub fn body_pieces(&self) -> Option<Pieces> {
+        self.clip.body_pieces()
+    }
+
+    /// Момент монтажа, к которому клип весь появился.
+    pub(in crate::engine) fn settled_at(&self) -> Time {
+        let shown = self.clip.edge_motion(Edge::In).ticks();
+        Time::from_ticks(self.timeline().start().ticks() + shown)
+    }
+
+    /// Момент монтажа, с которого клип ведёт физика. `None` — он не падает.
+    pub fn released_at(&self) -> Option<Time> {
+        self.clip.released_at()
+    }
+
+    /// Куда физика увела каждую часть титра.
+    pub(in crate::engine) fn fallen_pieces_at(&self, at: Time) -> Option<Vec<Option<Ride>>> {
+        self.clip.fallen_pieces_at(at, &self.sights)
+    }
+
+    /// Край фигуры вместе с обводкой, от середины клипа. `None` — он показывает не фигуру.
+    pub(in crate::engine) fn silhouette_at(
+        &self,
+        project_time: Time,
+    ) -> Option<Vec<Vec<[f32; 2]>>> {
+        silhouette_of(&self.clip, project_time, &self.sights)
+    }
+
+    /// Показывает ли `next` то же самое сразу после этого клипа: так стоят половины разрезанного.
+    pub(in crate::engine) fn goes_on_in(&self, next: &Self) -> bool {
+        // Момент отпускания у половин свой: он отсчитан от начала каждой.
+        let values = |clip: &Self| {
+            let mut values = clip.physics()?.values().clone();
+            values.remove(&PhysicsKnob::StartTime.id());
+            Some(values)
+        };
+        self.timeline().end() == next.timeline().start()
+            && self.content() == next.content()
+            && values(self) == values(next)
     }
 
     /// Чем клип перекрасил свою графику. `None` — он не составной.

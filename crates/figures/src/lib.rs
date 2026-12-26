@@ -13,7 +13,7 @@ mod tip;
 mod track;
 
 pub use between::Between;
-pub use edges::{Canvas, Edges, Segment, Traced, steps, trace};
+pub use edges::{Canvas, Edges, Segment, Traced, rings_of, silhouette, steps, trace};
 pub use figure::Figure;
 pub use line::{Cap, Dashes, Join, Line, Side, Step, reach};
 pub use outlines::{Outlines, Piece, Rule};

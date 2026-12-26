@@ -1,0 +1,92 @@
+#![allow(clippy::unwrap_used)]
+use super::*;
+
+fn shown(physics: &Physics) -> Vec<&'static str> {
+    let knobs = physics.shown_knobs(Time::ZERO).into_iter();
+    knobs.map(|knob| knob.id().as_str()).collect()
+}
+
+/// Порядок имён в коде и в описании один: иначе ручка читала бы чужое значение.
+#[test]
+fn every_knob_reads_its_own_description() {
+    for (knob, name) in [
+        (PhysicsKnob::Acts, "acts"),
+        (PhysicsKnob::Reach, "reach"),
+        (PhysicsKnob::Weight, "weight"),
+        (PhysicsKnob::KeepsPush, "keeps_push"),
+        (PhysicsKnob::Throw, "throw"),
+        (PhysicsKnob::Meets, "meets"),
+    ] {
+        assert_eq!(knob.id().as_str(), name);
+    }
+    assert_eq!(PhysicsKnob::all().len(), PhysicsKnob::Meets as usize + 1);
+    let label = PhysicsKnob::label(PhysicsKnob::Bounce.id());
+    assert_eq!(label.as_deref(), Some("Physics: Bounce"));
+}
+
+/// У каждой роли видны только её ручки, и у новичка их немного.
+#[test]
+fn every_role_shows_its_own_knobs() {
+    let solid = Physics::new(PhysicsRole::Solid);
+    let knobs = shown(&solid);
+    assert!(knobs.contains(&"weight") && knobs.contains(&"starts"));
+    assert!(!knobs.contains(&"reach") && !knobs.contains(&"start_time"));
+    let obstacle = Physics::new(PhysicsRole::Obstacle);
+    assert_eq!(
+        shown(&obstacle),
+        ["acts", "pieces", "bounce", "grip", "meets"]
+    );
+    for force in ForceKind::ALL {
+        let physics = Physics::new(PhysicsRole::Force(force));
+        assert_eq!(physics.force(), Some(force));
+        let knobs = shown(&physics);
+        assert_eq!(
+            knobs.contains(&"reach"),
+            !force.is_everywhere(),
+            "{force:?}"
+        );
+        assert_eq!(knobs.contains(&"direction"), force.is_everywhere());
+        assert!(!knobs.contains(&"weight"));
+    }
+}
+
+#[test]
+fn chosen_words_are_understood() {
+    let mut physics = Physics::new(PhysicsRole::Solid);
+    assert_eq!(physics.pieces(), Pieces::Letters);
+    assert_eq!(physics.start(), Start::AfterIn);
+    assert_eq!(physics.edges(), HoldingEdges::Bottom);
+    for (knob, name) in [
+        (PhysicsKnob::Pieces, "words"),
+        (PhysicsKnob::Starts, "at_time"),
+        (PhysicsKnob::Edges, "all"),
+        (PhysicsKnob::Meets, "except"),
+    ] {
+        physics.set_constant(knob.id(), &choice(name));
+    }
+    assert_eq!(physics.pieces(), Pieces::Words);
+    assert_eq!(
+        physics.start(),
+        Start::At(Time::try_from_secs_f64(1.0).unwrap())
+    );
+    assert_eq!(physics.edges(), HoldingEdges::All);
+    assert_eq!(physics.meeting_rule(), MeetingRule::Except);
+}
+
+#[test]
+fn a_ride_carries_points_like_a_rigid_body() {
+    let ride = Ride {
+        start: MaskVector::new(10.0, 0.0),
+        place: MaskVector::new(100.0, 50.0),
+        turn: 90.0,
+    };
+    let near = |point: MaskVector, x: f32, y: f32| {
+        assert!(
+            (point.x - x).abs() < 1e-3 && (point.y - y).abs() < 1e-3,
+            "{point:?}"
+        );
+    };
+    near(ride.carried(ride.start), 100.0, 50.0);
+    // Точка справа от середины после поворота по часовой стрелке оказалась снизу.
+    near(ride.carried(MaskVector::new(20.0, 0.0)), 100.0, 60.0);
+}

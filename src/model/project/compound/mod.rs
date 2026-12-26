@@ -384,7 +384,8 @@ impl Project {
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
                 | ClipContent::Simulation(_)
-                | ClipContent::Group { .. } => true,
+                | ClipContent::Group { .. }
+                | ClipContent::Force => true,
                 // Составной клип сам себя не содержит, поэтому спуск кончается.
                 ClipContent::Compound(inner) => self.is_graphic(*inner),
                 ClipContent::Media(_) | ClipContent::Adjustment => false,
@@ -569,7 +570,8 @@ impl Clip {
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
             | ClipContent::Adjustment
-            | ClipContent::Group { .. } => None,
+            | ClipContent::Group { .. }
+            | ClipContent::Force => None,
         }
     }
 
@@ -581,7 +583,8 @@ impl Clip {
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
-            | ClipContent::Group { .. } => false,
+            | ClipContent::Group { .. }
+            | ClipContent::Force => false,
         }
     }
 }
@@ -599,7 +602,8 @@ impl Project {
             | ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
-            | ClipContent::Group { .. } => None,
+            | ClipContent::Group { .. }
+            | ClipContent::Force => None,
         }
     }
 }

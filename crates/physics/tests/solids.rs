@@ -32,6 +32,9 @@ fn open() -> Strict {
     )
 }
 
+/// Меняет запись шага с таким номером.
+type Script = Box<dyn Fn(usize, &mut Step)>;
+
 /// Сцена теста. Ось Y смотрит вниз, земля — нижний край кадра на нуле.
 struct Scene {
     forms: Vec<Form>,
@@ -40,12 +43,14 @@ struct Scene {
     strangers: Vec<(usize, usize)>,
     weather: Step,
     /// Меняет запись шага: ведёт тела, поднимает ветер.
-    script: Box<dyn Fn(usize, &mut Step)>,
+    script: Script,
 }
 
 const CALM: Moment = Moment {
     motion: Motion::Free,
     edges: [true, false, false, false],
+    sizes: [1.0; 2],
+    turns: Turns::Freely,
     friction: 0.5,
     bounce: 0.0,
     weight: 1.0,
@@ -97,7 +102,8 @@ impl Scene {
                 for (moment, from) in step.moments.iter_mut().zip(&self.start) {
                     moment.motion = Motion::Released {
                         from: *from,
-                        keeps_push: false,
+                        how: Release::AtRest,
+                        launch: [0.0; 3],
                     };
                 }
             }
@@ -287,7 +293,8 @@ fn a_bullet_does_not_fly_through_a_thin_wall() {
         if number == 2 {
             step.moments[0].motion = Motion::Released {
                 from: still(-1.4),
-                keeps_push: true,
+                how: Release::KeepsPush,
+                launch: [0.0; 3],
             };
         }
         step.moments[1].motion = Motion::Held {
@@ -373,6 +380,90 @@ fn a_led_shelf_carries_and_wakes() {
     assert!((fallen + 0.5).abs() < 0.02, "{fallen}");
 }
 
+/// Плашка выросла вдвое: брусок на ней поднялся вместе с краем, а не утонул. И сам он вдвое больше своей формы.
+#[test]
+fn a_growing_body_lifts_what_lies_on_it() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let shelf = scene.form(&letter_l());
+    let square = scene.form(&boxes([0.5, 0.5]));
+    let still = Hold {
+        place: [0.0, -5.0],
+        turn: 0.0,
+    };
+    scene.put(shelf, still.place, 0.0);
+    // Полка буквы шириной 0,7: брусок стоит на её верхней грани, справа от ножки.
+    scene.put(square, [0.0, -8.0], 0.0);
+    scene.bodies[1].1.sizes = [2.0; 2];
+    scene.script = Box::new(move |number, step| {
+        let size = |number: usize| 3.0 + (number.clamp(120, 180) - 120) as f32 * 0.02;
+        step.moments[0].motion = Motion::Held {
+            from: still,
+            to: still,
+        };
+        step.moments[0].sizes = [size(number), size(number + 1)];
+        step.moments[1].turns = Turns::Never;
+    });
+    let states = scene.play(&gpu, 4.0);
+    // Верх буквы над её серединой, в её размерах.
+    let top = {
+        let form = Form::new(&letter_l()).unwrap();
+        form.middle()[1]
+    };
+    let above = |step: usize| -5.0 - place(&states[step][1])[1] - 0.5;
+    assert!(
+        (above(115) - top * 3.0).abs() < 0.05,
+        "{} {}",
+        above(115),
+        top * 3.0
+    );
+    assert!(
+        (above(239) - top * 4.2).abs() < 0.05,
+        "{} {}",
+        above(239),
+        top * 4.2
+    );
+}
+
+/// Тело, которое ждёт удара, висит в воздухе, пока его не тронут; брошенное летит, прямое не вертится.
+#[test]
+fn a_waiting_body_hangs_until_it_is_touched() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let square = scene.form(&boxes([1.0, 1.0]));
+    for x in [0.0, 6.0, -8.0] {
+        scene.put(square, [x, -6.0], 0.0);
+    }
+    scene.bodies[2].1.turns = Turns::Never;
+    scene.script = Box::new(|number, step| {
+        if number > 0 {
+            return;
+        }
+        for (body, x, how, launch) in [
+            (0, 0.0, Release::WaitsForTouch, [0.0; 3]),
+            (1, 6.0, Release::WaitsForTouch, [0.0; 3]),
+            (2, -8.0, Release::AtRest, [16.0, -2.0, 9.0]),
+        ] {
+            step.moments[body].motion = Motion::Released {
+                from: Hold {
+                    place: [x, -6.0],
+                    turn: 0.0,
+                },
+                how,
+                launch,
+            };
+        }
+        step.is_stirred = true;
+    });
+    let states = scene.play(&gpu, 3.0);
+    assert_eq!(place(&states[15][0]), [0.0, -6.0], "ждёт");
+    assert!(states[15][2].speed()[0] > 15.0, "летит");
+    assert_eq!(states[15][2].hold().turn, 0.0, "не вертится");
+    let last = states.last().unwrap();
+    assert!(place(&last[0])[1] > -1.0, "сбили: {:?}", last[0]);
+    assert_eq!(place(&last[1]), [6.0, -6.0], "не тронули");
+}
+
 /// Удар никуда не пропадает: сколько один отдал, столько другой получил, сколько бы соседей у него ни было.
 #[test]
 fn a_hit_keeps_the_momentum() {
@@ -405,7 +496,8 @@ fn a_hit_keeps_the_momentum() {
             5 => {
                 step.moments[0].motion = Motion::Released {
                     from: at(5),
-                    keeps_push: true,
+                    how: Release::KeepsPush,
+                    launch: [0.0; 3],
                 }
             }
             _ => {}
@@ -450,7 +542,8 @@ fn a_hit_wakes_the_neighbours() {
             },
             120 => Motion::Released {
                 from: at(120),
-                keeps_push: true,
+                how: Release::KeepsPush,
+                launch: [0.0; 3],
             },
             _ => Motion::Free,
         };

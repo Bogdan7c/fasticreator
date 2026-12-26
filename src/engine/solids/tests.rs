@@ -1,0 +1,339 @@
+//! Физика от документа до мест клипов на экране.
+#![allow(clippy::unwrap_used)]
+use super::SolidsWorks;
+use crate::{
+    engine::plan::{PlaybackPlan, track::PlaybackClip},
+    model::{
+        ids::ClipId,
+        mask::MaskVector,
+        motion::{Edge, MotionKind, MovePreset, Subject},
+        physics::{ForceKind, Physics, PhysicsKnob, PhysicsRole, Readiness},
+        project::{ClipSpec, MotionEdit, Project, TrackKind},
+        shape::{Shape, ShapeKind, ShapeKnob},
+        time::{Time, TimeRange},
+    },
+};
+use media_engine::test_support::gpu;
+use property::{Id, KnobValue};
+use std::sync::Arc;
+
+fn seconds(count: f64) -> Time {
+    Time::try_from_secs_f64(count).unwrap()
+}
+
+/// Кадр 1920 на 1080: низ кадра на 540 ниже середины.
+struct Stage {
+    project: Project,
+    works: SolidsWorks,
+}
+
+impl Stage {
+    fn new() -> Self {
+        Self {
+            project: Project::new(Default::default()),
+            works: SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap(),
+        }
+    }
+
+    fn put(&mut self, spec: ClipSpec, place: [f32; 2]) -> ClipId {
+        let track = self.project.add_track(TrackKind::Text, "T");
+        let clip = self.project.add_clip(track, spec).unwrap();
+        self.restyle(clip, |style| {
+            (style.pos_x, style.pos_y) = (place[0], place[1]);
+        });
+        clip
+    }
+
+    fn restyle(
+        &mut self,
+        clip: ClipId,
+        change: impl FnOnce(&mut crate::model::clip_style::ClipStyle),
+    ) {
+        let mut style = self.project.clip(clip).unwrap().style().clone();
+        change(&mut style);
+        self.project.set_clip_style(clip, style).unwrap();
+    }
+
+    /// Квадрат сто на сто от нулевой до шестой секунды.
+    fn square(&mut self, role: PhysicsRole, place: [f32; 2]) -> ClipId {
+        let clip = self.put(square(role), place);
+        self.set(clip, PhysicsKnob::Bounce, 0.0.into());
+        clip
+    }
+
+    fn title(&mut self, text: &str, place: [f32; 2]) -> ClipId {
+        let spec = ClipSpec::text("T", text, range(0.0, 6.0));
+        let clip = self.put(spec.with_physics(Physics::new(PhysicsRole::Solid)), place);
+        self.set(clip, PhysicsKnob::Bounce, 0.0.into());
+        clip
+    }
+
+    fn set(&mut self, clip: ClipId, knob: PhysicsKnob, value: KnobValue) {
+        let values = [(knob.id(), value)];
+        self.project
+            .set_physics_values(clip, &values.into())
+            .unwrap();
+    }
+
+    fn plan(&self) -> PlaybackPlan {
+        PlaybackPlan::snapshot_with(&self.project, Some(self.works.maker())).unwrap()
+    }
+
+    /// Где середина клипа и как он повёрнут.
+    fn look(&self, clip: ClipId, at: f64) -> (MaskVector, f32) {
+        let plan = self.plan();
+        let look = found(&plan, clip).posed_look_at(seconds(at));
+        (look.middle, look.style.rotation)
+    }
+
+    /// На сколько точек кадра уехала каждая буква.
+    fn letters(&self, clip: ClipId, at: f64) -> Vec<MaskVector> {
+        let plan = self.plan();
+        let rides = found(&plan, clip).fallen_pieces_at(seconds(at)).unwrap();
+        let rides = rides.into_iter().flatten();
+        rides.map(|ride| ride.place.minus(ride.start)).collect()
+    }
+}
+
+fn square(role: PhysicsRole) -> ClipSpec {
+    let mut shape = Shape::new(ShapeKind::Rectangle);
+    for side in ShapeKnob::SIZE {
+        shape.set_constant(side.id(), &KnobValue::Number(100.0));
+    }
+    ClipSpec::shape(shape, range(0.0, 6.0)).with_physics(Physics::new(role))
+}
+
+fn range(start: f64, end: f64) -> TimeRange {
+    TimeRange::new(seconds(start), seconds(end)).unwrap()
+}
+
+fn choice(name: &str) -> KnobValue {
+    KnobValue::Choice(Id::new(name).unwrap())
+}
+
+fn found(plan: &PlaybackPlan, clip: ClipId) -> &PlaybackClip {
+    let mut clips = plan.montage().clips();
+    clips.find(|own| own.id() == clip).unwrap()
+}
+
+#[track_caller]
+fn near(value: f32, expected: f32, tolerance: f32) {
+    assert!(
+        (value - expected).abs() < tolerance,
+        "{value} вместо {expected}"
+    );
+}
+
+/// Квадрат падает на нижний край кадра и лежит на нём; за край монтажа он не уходит.
+#[test]
+fn a_shape_falls_to_the_bottom_of_the_frame() {
+    let mut stage = Stage::new();
+    let clip = stage.square(PhysicsRole::Solid, [200.0, -300.0]);
+    assert_eq!(stage.look(clip, 0.0).0, MaskVector::new(200.0, -300.0));
+    // За полсекунды — половина g·t²: четверть от тысячи точек… в единицах расчёта сто точек на единицу.
+    let fallen = stage.look(clip, 0.5).0;
+    near(fallen.y, -300.0 + 125.0, 6.0);
+    let (lying, turn) = stage.look(clip, 4.0);
+    near(lying.y, 490.0, 1.5);
+    near(lying.x, 200.0, 1.5);
+    near(turn, 0.0, 0.5);
+}
+
+/// Сначала появляется, потом падает, и ждёт своей секунды, если так велели.
+#[test]
+fn a_body_waits_for_its_moment() {
+    let mut stage = Stage::new();
+    let clip = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+    let mut movement = MovePreset::Fade.movement(Subject::Drawing);
+    movement.duration = seconds(1.0);
+    let edge = Edge::In;
+    let motion = MotionEdit::Add(MotionKind::Move { edge, movement });
+    stage.project.edit_clip_motion(clip, motion).unwrap();
+    near(stage.look(clip, 0.99).0.y, 0.0, 0.1);
+    near(stage.look(clip, 1.5).0.y, 125.0, 6.0);
+    stage.set(clip, PhysicsKnob::Starts, choice("at_time"));
+    stage.set(clip, PhysicsKnob::StartTime, 2.0.into());
+    near(stage.look(clip, 1.99).0.y, 0.0, 0.1);
+    near(stage.look(clip, 2.5).0.y, 125.0, 6.0);
+}
+
+/// Буквы падают порознь, складываются на полку и в пол не проваливаются.
+#[test]
+fn letters_fall_one_by_one() {
+    let mut stage = Stage::new();
+    let title = stage.title("FALL IT", [0.0, -200.0]);
+    let letters = stage.letters(title, 5.0);
+    assert_eq!(letters.len(), 6, "пробел не падает");
+    for letter in &letters {
+        assert!((500.0..760.0).contains(&letter.y), "{letters:?}");
+    }
+    // Клип рисуется на месте: место уже в позах букв.
+    stage.set(title, PhysicsKnob::Pieces, choice("words"));
+    assert_eq!(stage.letters(title, 5.0).len(), 2);
+    stage.set(title, PhysicsKnob::Pieces, choice("whole"));
+    let (middle, _) = stage.look(title, 5.0);
+    assert!(middle.y > 200.0, "{middle:?}");
+}
+
+/// Полка держит, выключенная — нет, а названная в исключениях пропускает. Связь обоюдная: исключить может любой.
+#[test]
+fn an_obstacle_holds_unless_it_is_told_not_to() {
+    let mut stage = Stage::new();
+    let ball = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+    let shelf = stage.square(PhysicsRole::Obstacle, [0.0, 100.0]);
+    stage.restyle(shelf, |style| {
+        style.set_uniform_scale(false);
+        style.set_scale_axes(500.0, 40.0);
+    });
+    let rests = |stage: &Stage| stage.look(ball, 5.0).0.y;
+    near(rests(&stage), 100.0 - 20.0 - 50.0, 2.0);
+    for (one, other) in [(ball, shelf), (shelf, ball)] {
+        stage.set(one, PhysicsKnob::Meets, choice("except"));
+        stage.project.toggle_physics_name(one, other).unwrap();
+        near(rests(&stage), 490.0, 2.0);
+        stage.set(one, PhysicsKnob::Meets, choice("only"));
+        near(rests(&stage), 30.0, 2.0);
+        stage.project.toggle_physics_name(one, other).unwrap();
+        near(rests(&stage), 490.0, 2.0);
+        stage.set(one, PhysicsKnob::Meets, choice("everything"));
+    }
+    stage
+        .project
+        .set_clips_enabled(
+            &[shelf],
+            false,
+            crate::model::project::LinkPolicy::IgnoreLinks,
+        )
+        .unwrap();
+    near(rests(&stage), 490.0, 2.0);
+}
+
+/// Полку ведут ключами: она сбивает висящий квадрат, который ждал удара.
+#[test]
+fn a_moving_obstacle_knocks_a_waiting_body_down() {
+    let mut stage = Stage::new();
+    let waiting = stage.square(PhysicsRole::Solid, [0.0, -100.0]);
+    stage.set(waiting, PhysicsKnob::Starts, choice("when_hit"));
+    let ram = stage.square(PhysicsRole::Obstacle, [-600.0, -100.0]);
+    for (at, x) in [(1.0, -600.0), (2.0, -50.0)] {
+        stage
+            .project
+            .set_clip_path_point(
+                ram,
+                seconds(at),
+                MaskVector::new(x, -100.0),
+                Default::default(),
+            )
+            .unwrap();
+    }
+    near(stage.look(waiting, 1.7).0.y, -100.0, 0.5);
+    let knocked = stage.look(waiting, 4.0).0;
+    near(knocked.y, 490.0, 30.0);
+    assert!(knocked.x > 80.0, "{knocked:?}");
+}
+
+/// Разрез падения не прерывает: вторая половина продолжает с того же места.
+#[test]
+fn a_cut_does_not_stop_the_fall() {
+    for starts in ["after_in", "at_time"] {
+        let mut stage = Stage::new();
+        let clip = stage.square(PhysicsRole::Solid, [0.0, -400.0]);
+        stage.restyle(clip, |style| style.rotation = 20.0);
+        stage.set(clip, PhysicsKnob::Starts, choice(starts));
+        stage.set(clip, PhysicsKnob::StartTime, 0.6.into());
+        let whole = [1.0, 1.4, 3.0].map(|at| stage.look(clip, at));
+        for cut in [0.4, 0.9] {
+            let mut stage = Stage {
+                project: stage.project.clone(),
+                works: SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap(),
+            };
+            let right = stage.project.split_clip(clip, seconds(cut)).unwrap();
+            for (at, (place, turn)) in [1.0, 1.4, 3.0].into_iter().zip(whole) {
+                let (now, turned) = stage.look(right, at);
+                near(now.minus(place).length(), 0.0, 0.5);
+                near(turned, turn, 0.5);
+            }
+        }
+    }
+}
+
+/// Своя тяжесть заменяет обычную, ветер сносит, притяжение держит.
+#[test]
+fn forces_change_the_fall() {
+    let mut stage = Stage::new();
+    let clip = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+    let wind = stage.put(ClipSpec::force(ForceKind::Wind, range(0.0, 6.0)), [0.0; 2]);
+    stage.set(clip, PhysicsKnob::Grip, 0.0.into());
+    assert!(stage.look(clip, 2.0).0.x > 100.0, "снесло вправо");
+    stage.set(wind, PhysicsKnob::Direction, 180.0.into());
+    assert!(stage.look(clip, 2.0).0.x < -100.0, "теперь влево");
+    stage.set(wind, PhysicsKnob::Strength, 0.0.into());
+    let gravity = ClipSpec::force(ForceKind::Gravity, range(0.0, 6.0));
+    let gravity = stage.put(gravity, [0.0; 2]);
+    stage.set(gravity, PhysicsKnob::Direction, (-90.0).into());
+    assert!(stage.look(clip, 1.0).0.y < -300.0, "упал вверх");
+    stage.set(gravity, PhysicsKnob::Strength, 0.0.into());
+    let pull = ClipSpec::force(ForceKind::Pull, range(0.0, 6.0));
+    stage.put(pull, [150.0, -100.0]);
+    let pulled = stage.look(clip, 0.4).0;
+    assert!(pulled.x > 20.0 && pulled.y < -10.0, "{pulled:?}");
+}
+
+/// Правка в конце не пересчитывает начало, и ответ после неё тот же, что с чистого листа.
+#[test]
+fn an_edit_recomputes_only_what_comes_after_it() {
+    let mut stage = Stage::new();
+    let clip = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+    let ram = stage.square(PhysicsRole::Obstacle, [-900.0, 400.0]);
+    let lead = |stage: &mut Stage, x: f32| {
+        for (at, x) in [(3.0, -900.0), (4.0, x)] {
+            let place = MaskVector::new(x, 490.0);
+            let project = &mut stage.project;
+            project
+                .set_clip_path_point(ram, seconds(at), place, Default::default())
+                .unwrap();
+        }
+    };
+    lead(&mut stage, -300.0);
+    let before = stage.look(clip, 5.5);
+    let changed = {
+        lead(&mut stage, 100.0);
+        stage.look(clip, 5.5)
+    };
+    assert!(changed.0.x > before.0.x + 100.0, "{before:?} {changed:?}");
+    let fresh = Stage {
+        project: stage.project.clone(),
+        works: SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap(),
+    };
+    assert_eq!(fresh.look(clip, 5.5), changed, "до последнего знака");
+    lead(&mut stage, -300.0);
+    assert_eq!(stage.look(clip, 5.5), before, "отмена");
+}
+
+/// Интерфейс ответа не ждёт, а полоска готовности доходит до конца.
+#[test]
+fn the_window_never_waits() {
+    let mut stage = Stage::new();
+    let clip = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+    let plan = stage.plan();
+    let bodies = plan.bodies().unwrap();
+    let unhurried = bodies.unhurried();
+    let _ = unhurried.ride_at(clip, seconds(5.0));
+    assert!(bodies.ride_at(clip, seconds(5.9)).is_some());
+    let Readiness { start, ready, end } = unhurried.readiness().unwrap();
+    assert_eq!(start, Time::ZERO);
+    assert!(ready >= seconds(5.9) && end >= seconds(6.0));
+    assert!(unhurried.ride_at(clip, seconds(5.0)).is_some());
+}
+
+/// Без падающих мира нет, а без того, кто считает, клипы стоят на месте.
+#[test]
+fn nobody_falls_without_physics() {
+    let mut stage = Stage::new();
+    stage.square(PhysicsRole::Obstacle, [0.0, 0.0]);
+    assert!(stage.plan().bodies().is_none());
+    let clip = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+    let still = PlaybackPlan::snapshot(&stage.project).unwrap();
+    let look = found(&still, clip).posed_look_at(seconds(3.0));
+    assert_eq!(look.middle, MaskVector::ZERO);
+}

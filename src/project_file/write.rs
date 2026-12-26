@@ -8,7 +8,7 @@ use super::drawings::{drawing_file, origin_file};
 use super::numbers::Number;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
-use super::schema::{CopiesFile, PinsFile, RepaintFile};
+use super::schema::{CopiesFile, PhysicsFile, PinsFile, RepaintFile};
 use super::speed::speed_points_file;
 use super::steadiness::steadiness_file;
 use super::tables::table_file;
@@ -321,6 +321,7 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Force
             | ClipContent::Group { .. } => None,
         },
         // Диапазон клипа на таймлайне.
@@ -379,6 +380,11 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
             values: knob_values_file(copies.values()),
             animation: knob_animation_file(copies.keyframes()),
         }),
+        physics: clip.physics().map(|physics| PhysicsFile {
+            named: physics.named().iter().map(|piece| piece.into()).collect(),
+            values: knob_values_file(physics.values()),
+            animation: knob_animation_file(physics.keyframes()),
+        }),
         repaint: clip
             .repaint()
             .map_or_else(RepaintFile::default, |repaint| RepaintFile {
@@ -408,6 +414,7 @@ pub(super) fn transition_file(transition: &Transition) -> TransitionFile {
 fn clip_content_file(content: &ClipContent) -> ClipContentFile {
     // Сопоставляем содержимое варианту файла.
     match content {
+        ClipContent::Force => ClipContentFile::Force,
         // Медиаклип ссылается на источник по идентификатору.
         ClipContent::Media(source) => ClipContentFile::Media {
             // Идентификатор источника.
@@ -636,6 +643,7 @@ mod tests {
                         matte: None,
                         pins: Default::default(),
                         copies: None,
+                        physics: None,
                         repaint: Default::default(),
                         outside: Default::default(),
                         content_length: None,

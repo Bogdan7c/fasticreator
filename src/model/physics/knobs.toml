@@ -1,0 +1,230 @@
+# Физика клипа. Имена (`id`) стоят в файлах проектов. На первом уровне — только то, что крутят у любого тела;
+# остальное лежит в свёрнутых группах. Порядок тот же, что у `PhysicsKnob`.
+
+[[knob]]
+id = "acts"
+name = "Acts as"
+about = "What the object does: falls and hits others, stays put while others hit it, or pushes everything around"
+type = "enum"
+default = "solid"
+animate = "never"
+options = [
+    { id = "solid", name = "Solid" },
+    { id = "obstacle", name = "Obstacle" },
+    { id = "gravity", name = "Gravity" },
+    { id = "wind", name = "Wind" },
+    { id = "vortex", name = "Vortex" },
+    { id = "push", name = "Push away" },
+    { id = "pull", name = "Pull in" },
+]
+
+[[knob]]
+id = "strength"
+name = "Strength"
+about = "How strong the force is, next to its usual strength"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [-10000, 10000]
+step = 1
+show_when = { acts = ["gravity", "wind", "vortex", "push", "pull"] }
+
+[[knob]]
+id = "direction"
+name = "Direction"
+about = "Where the force pulls: 0 is to the right, 90 is down"
+type = "float"
+unit = "degrees"
+default = 90
+slider = [-180, 180]
+limits = [-3600, 3600]
+step = 1
+show_when = { acts = ["gravity", "wind"] }
+
+[[knob]]
+id = "reach"
+name = "Reach"
+about = "How far the force is felt. Drag the circle on the picture"
+type = "float"
+unit = "pixels"
+default = 300
+slider = [10, 2000]
+limits = [1, 100000]
+step = 1
+show_when = { acts = ["vortex", "push", "pull"] }
+
+[[knob]]
+id = "gusts"
+name = "Gusts"
+about = "How much the wind rises and falls by itself"
+type = "float"
+unit = "percent"
+default = 25
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+show_when = { acts = ["wind"] }
+
+[[knob]]
+id = "pieces"
+name = "Pieces"
+about = "What falls on its own: the whole title, every word or every letter"
+type = "enum"
+default = "letters"
+animate = "never"
+options = [
+    { id = "whole", name = "Whole" },
+    { id = "words", name = "Words" },
+    { id = "letters", name = "Letters" },
+]
+show_when = { acts = ["solid", "obstacle"] }
+
+[[knob]]
+id = "weight"
+name = "Weight"
+about = "How heavy the object is for its size: a heavy one pushes light ones aside"
+type = "float"
+default = 1
+slider = [0.1, 10]
+limits = [0.01, 1000]
+step = 0.1
+show_when = { acts = ["solid"] }
+
+[[knob]]
+id = "bounce"
+name = "Bounce"
+about = "How much of the speed comes back after a hit"
+type = "float"
+unit = "percent"
+default = 45
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+show_when = { acts = ["solid", "obstacle"] }
+
+[[knob]]
+id = "grip"
+name = "Grip"
+about = "How well the object holds on to what it touches: 0 is ice, 100 is rubber"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 100]
+limits = [0, 1000]
+step = 1
+show_when = { acts = ["solid", "obstacle"] }
+
+[[knob]]
+id = "starts"
+name = "Starts"
+about = "When the object is let go"
+type = "enum"
+default = "after_in"
+animate = "never"
+options = [
+    { id = "after_in", name = "After it appears" },
+    { id = "at_time", name = "At a moment" },
+    { id = "when_hit", name = "When something hits it" },
+]
+show_when = { acts = ["solid"] }
+
+[[knob]]
+id = "start_time"
+name = "Moment"
+about = "How long after the start of the clip the object is let go"
+type = "float"
+unit = "seconds"
+default = 1
+slider = [0, 10]
+limits = [0, 36000]
+step = 0.1
+animate = "never"
+show_when = { starts = ["at_time"], acts = ["solid"] }
+
+[[knob]]
+id = "keeps_push"
+name = "Keeps the push"
+about = "The object flies on with the speed its own animation gave it"
+type = "boolean"
+default = true
+animate = "never"
+show_when = { starts = ["after_in", "at_time"], acts = ["solid"] }
+
+[[knob]]
+id = "edges"
+name = "Frame edges"
+about = "Which edges of the frame hold the object"
+group = "Material and collisions"
+type = "enum"
+default = "bottom"
+animate = "never"
+options = [
+    { id = "bottom", name = "Bottom" },
+    { id = "all", name = "All" },
+    { id = "none", name = "None" },
+]
+show_when = { acts = ["solid"] }
+
+[[knob]]
+id = "turns"
+name = "Can turn"
+about = "Hits turn the object. Off: it falls and slides but stays upright"
+group = "Material and collisions"
+type = "boolean"
+default = true
+animate = "never"
+show_when = { acts = ["solid"] }
+
+[[knob]]
+id = "air"
+name = "Catches wind"
+about = "How well the wind carries the object"
+group = "Material and collisions"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [0, 10000]
+step = 1
+show_when = { acts = ["solid"] }
+
+[[knob]]
+id = "throw"
+name = "Throw"
+about = "The speed the object gets when it is let go, across and down, in pixels a second"
+group = "Material and collisions"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [-100000, 100000]
+animate = "never"
+show_when = { acts = ["solid"] }
+
+[[knob]]
+id = "spin"
+name = "Spin"
+about = "How fast the object turns when it is let go, in degrees a second"
+group = "Material and collisions"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-720, 720]
+limits = [-3600, 3600]
+step = 1
+animate = "never"
+show_when = { acts = ["solid"] }
+
+[[knob]]
+id = "meets"
+name = "Collides with"
+about = "Who the object does not fly through. The other one always knows"
+type = "enum"
+default = "everything"
+animate = "never"
+options = [
+    { id = "everything", name = "Everything" },
+    { id = "only", name = "Only…" },
+    { id = "except", name = "Everything except…" },
+]
+show_when = { acts = ["solid", "obstacle"] }

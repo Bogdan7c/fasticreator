@@ -1,0 +1,227 @@
+#![allow(clippy::unwrap_used)]
+use super::super::MotionEdit;
+use super::*;
+use crate::model::{
+    keyframe::KeyframeParameter,
+    mask::MaskVector,
+    motion::{Edge, MotionKind, MovePreset},
+    physics::{Bodies, PhysicsKnob, Readiness, Ride},
+    project::{GapPolicy, LinkPolicy, TrackKind},
+    shape::{Shape, ShapeKind},
+};
+use property::KnobValue;
+use std::sync::Arc;
+
+fn seconds(count: f64) -> Time {
+    Time::try_from_secs_f64(count).unwrap()
+}
+
+fn range(start: f64, end: f64) -> TimeRange {
+    TimeRange::new(seconds(start), seconds(end)).unwrap()
+}
+
+fn put(project: &mut Project, spec: ClipSpec) -> ClipId {
+    let track = project.add_track(TrackKind::Text, "T");
+    project.add_clip(track, spec).unwrap()
+}
+
+fn solid() -> Physics {
+    Physics::new(PhysicsRole::Solid)
+}
+
+fn boxed(project: &mut Project) -> ClipId {
+    let shape = Shape::new(ShapeKind::Rectangle);
+    let spec = ClipSpec::shape(shape, range(1.0, 5.0)).with_physics(solid());
+    put(project, spec)
+}
+
+fn set(project: &mut Project, clip: ClipId, knob: PhysicsKnob, value: KnobValue) {
+    let values = [(knob.id(), value)];
+    project.set_physics_values(clip, &values.into()).unwrap();
+}
+
+fn choice(name: &str) -> KnobValue {
+    KnobValue::Choice(property::Id::new(name).unwrap())
+}
+
+/// Тело, которое за секунду уехало вниз на сто точек и повернулось на четверть.
+struct Fallen;
+
+impl Bodies for Fallen {
+    fn ride_at(&self, _: ClipId, _: Time) -> Option<Ride> {
+        Some(Ride {
+            start: MaskVector::ZERO,
+            place: MaskVector::new(0.0, 100.0),
+            turn: 90.0,
+        })
+    }
+
+    fn pieces_at(&self, _: ClipId, _: Time) -> Option<Vec<Option<Ride>>> {
+        None
+    }
+
+    fn unhurried(&self) -> Arc<dyn Bodies> {
+        Arc::new(Self)
+    }
+
+    fn readiness(&self) -> Option<Readiness> {
+        None
+    }
+}
+
+/// Отпускают тело, когда оно появилось, и всегда на границе шага расчёта.
+#[test]
+fn a_body_is_let_go_when_it_has_appeared() {
+    let mut project = Project::new(Default::default());
+    let clip = boxed(&mut project);
+    let released = |project: &Project| project.clip(clip).unwrap().released_at();
+    assert_eq!(released(&project), Some(seconds(1.0)), "появления нет");
+    let subject = project.clip(clip).unwrap().motion_subject().unwrap();
+    let mut movement = MovePreset::Rise.movement(subject);
+    movement.duration = seconds(0.61);
+    let edge = Edge::In;
+    project
+        .edit_clip_motion(clip, MotionEdit::Add(MotionKind::Move { edge, movement }))
+        .unwrap();
+    let step = 1.0 / PHYSICS_STEPS as f64;
+    let moment = released(&project).unwrap().as_secs_f64();
+    assert!((moment - (1.0 + 37.0 * step)).abs() < 1e-9, "{moment}");
+
+    set(&mut project, clip, PhysicsKnob::Starts, choice("at_time"));
+    set(
+        &mut project,
+        clip,
+        PhysicsKnob::StartTime,
+        KnobValue::Number(2.0),
+    );
+    assert_eq!(released(&project), Some(seconds(3.0)));
+    let role = PhysicsRole::Obstacle.value();
+    set(&mut project, clip, PhysicsKnob::Acts, role);
+    assert_eq!(released(&project), None, "препятствие не падает");
+}
+
+/// После отпускания клип там, куда его увёл расчёт. Ключи места его больше не двигают, а прозрачность — двигает.
+#[test]
+fn physics_takes_the_clip_over_from_its_keys() {
+    let mut project = Project::new(Default::default());
+    let clip = boxed(&mut project);
+    set(&mut project, clip, PhysicsKnob::Starts, choice("at_time"));
+    let mut style = project.clip(clip).unwrap().style().clone();
+    style.pos_x = 50.0;
+    project.set_clip_style(clip, style).unwrap();
+    for (at, place) in [(0.0, 0.0), (1.0, 50.0), (2.0, 400.0)] {
+        project
+            .set_clip_path_point(
+                clip,
+                seconds(at),
+                MaskVector::new(place, 0.0),
+                Default::default(),
+            )
+            .unwrap();
+    }
+    let project = project.with_bodies(BodyBoard::with(Arc::new(Fallen)));
+    let look = |at: f64| {
+        let own = project.clip(clip).unwrap();
+        own.posed_look_at(seconds(at), &project.sights_of(clip))
+    };
+    assert!((look(1.5).middle.x - 25.0).abs() < 1.0, "ещё ведут ключи");
+    // Стоял на пятидесяти справа; четверть поворота вокруг середины кадра — и он внизу.
+    let fallen = look(3.0);
+    assert!(fallen.middle.minus(MaskVector::new(0.0, 150.0)).length() < 0.01);
+    assert_eq!(fallen.style.rotation, 90.0);
+    // Без расчёта клип стоит там, где его отпустили.
+    let still = project.with_bodies(BodyBoard::default());
+    let own = still.clip(clip).unwrap();
+    let still = own.posed_look_at(seconds(3.0), &still.sights_of(clip));
+    assert!((still.middle.x - 50.0).abs() < 0.01);
+}
+
+/// Титр падает по буквам: сам клип стоит на месте, а двигаются его части.
+#[test]
+fn a_title_falls_apart_and_its_clip_stays() {
+    let mut project = Project::new(Default::default());
+    let spec = ClipSpec::text("T", "HI", range(0.0, 4.0)).with_physics(solid());
+    let clip = put(&mut project, spec);
+    let project = project.with_bodies(BodyBoard::with(Arc::new(Fallen)));
+    let own = project.clip(clip).unwrap();
+    assert!(own.falls_apart());
+    let look = own.posed_look_at(seconds(2.0), &project.sights_of(clip));
+    assert_eq!(look.style.rotation, 0.0);
+    let mut whole = project.clone();
+    set(&mut whole, clip, PhysicsKnob::Pieces, choice("whole"));
+    let own = whole.clip(clip).unwrap();
+    assert!(!own.falls_apart());
+    let look = own.posed_look_at(seconds(2.0), &whole.sights_of(clip));
+    assert_eq!(look.style.rotation, 90.0);
+}
+
+/// Физика — только у того, у кого есть край. Сила физику не теряет и телом не становится.
+#[test]
+fn physics_goes_only_where_it_makes_sense() {
+    let mut project = Project::new(Default::default());
+    let wind = put(
+        &mut project,
+        ClipSpec::force(ForceKind::Wind, range(0.0, 4.0)),
+    );
+    assert_eq!(
+        project.set_clip_physics(wind, None),
+        Err(ClipOpError::PhysicsRejected)
+    );
+    assert_eq!(
+        project.set_clip_physics(wind, Some(solid())),
+        Err(ClipOpError::PhysicsRejected)
+    );
+    let values = [(PhysicsKnob::Acts.id(), PhysicsRole::Solid.value())];
+    assert!(project.set_physics_values(wind, &values.into()).is_err());
+    let clip = boxed(&mut project);
+    let force = Physics::new(PhysicsRole::Force(ForceKind::Wind));
+    assert_eq!(
+        project.set_clip_physics(clip, Some(force)),
+        Err(ClipOpError::PhysicsRejected)
+    );
+    assert_eq!(
+        project.set_clip_physics(clip, None),
+        Ok(EditOutcome::Changed)
+    );
+}
+
+/// Кого назвали, того помнят и после разреза: обе половины — один предмет.
+#[test]
+fn a_named_object_stays_named_when_it_is_cut() {
+    let mut project = Project::new(Default::default());
+    let (ball, wall) = (boxed(&mut project), boxed(&mut project));
+    project.toggle_physics_name(ball, wall).unwrap();
+    let right = project.split_clip(wall, seconds(3.0)).unwrap();
+    let named = |project: &Project| project.clip(ball).unwrap().physics().unwrap().named().len();
+    assert_eq!(named(&project), 2);
+    let physics = project.clip(right).unwrap().physics();
+    assert!(physics.is_some_and(Physics::is_solid), "физика у обеих");
+    project.toggle_physics_name(ball, right).unwrap();
+    assert_eq!(named(&project), 1);
+    project
+        .delete_clips(&[wall], GapPolicy::Keep, LinkPolicy::IgnoreLinks)
+        .unwrap();
+    project.drop_lost_parents_everywhere();
+    assert_eq!(named(&project), 0, "убранного не помнят");
+}
+
+/// Вес, отскок и сцепление ставятся на ключи, как любая ручка.
+#[test]
+fn physics_knobs_take_keys() {
+    let mut project = Project::new(Default::default());
+    let clip = boxed(&mut project);
+    let bounce = KeyframeParameter::Physics(PhysicsKnob::Bounce.id());
+    for (at, value) in [(0.0, 0.0), (2.0, 100.0)] {
+        project
+            .set_clip_keyframe(clip, bounce, seconds(at), KnobValue::Number(value))
+            .unwrap();
+    }
+    let own = project.clip(clip).unwrap();
+    let physics = own.physics().unwrap();
+    assert_eq!(physics.number_at(PhysicsKnob::Bounce, seconds(1.0)), 50.0);
+    assert_eq!(own.animated_parameters(), [bounce]);
+    assert_eq!(
+        own.parameter_label(bounce).as_deref(),
+        Some("Physics: Bounce")
+    );
+}

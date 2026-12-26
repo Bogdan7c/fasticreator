@@ -26,14 +26,19 @@ use std::sync::Arc;
 pub(super) fn look_at(clip: &PlaybackClip, at: MediaTime) -> VisualStyle {
     let shown_at = to_project_time(at);
     let look = clip.posed_look_at(shown_at);
+    // Буквы, которые падают порознь, стоят в кадре сами: место клипа уже в их позах.
+    let is_whole = !clip.falls_apart();
     let crop = look.style.crop();
-    let [scale_x, scale_y] = look.scale.map(f64::from);
+    let [scale_x, scale_y] = look
+        .scale
+        .map(|side| if is_whole { f64::from(side) } else { 1.0 });
+    let place = |value: f32| if is_whole { f64::from(value) } else { 0.0 };
     VisualStyle {
         scale_x,
         scale_y,
-        offset_x: f64::from(look.middle.x),
-        offset_y: f64::from(look.middle.y),
-        rotation_degrees: f64::from(look.style.rotation),
+        offset_x: place(look.middle.x),
+        offset_y: place(look.middle.y),
+        rotation_degrees: place(look.style.rotation),
         opacity: f64::from(look.opacity),
         crop: Crop {
             left: f64::from(crop.left()),

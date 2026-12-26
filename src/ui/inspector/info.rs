@@ -93,6 +93,7 @@ fn kind_of(selection: &InspectorSelection<'_>, clip: &Clip) -> &'static str {
         ClipContent::Simulation(_) => "Particles",
         ClipContent::Adjustment => "Effect layer",
         ClipContent::Group { .. } => "Group",
+        ClipContent::Force => "Force",
         ClipContent::Compound(_) => "Compound clip",
         ClipContent::Media(_) if !is_picture(clip) => "Sound",
         ClipContent::Media(_) if source.is_some_and(MediaSource::is_still) => "Image",

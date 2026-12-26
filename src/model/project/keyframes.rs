@@ -3,6 +3,7 @@
 //! Ключи вида хранит клип, ключи эффекта — эффект. Снаружи это не видно: ручку называет
 //! [`KeyframeParameter`].
 use super::{Clip, ClipOpError, EditOutcome, Project};
+use crate::model::physics::PhysicsKnob;
 use crate::model::{
     copies::{self, CopiesKnob},
     creative::EffectInstance,
@@ -77,6 +78,9 @@ impl Clip {
                 let keyframes = self.simulation()?.keyframes();
                 keyframes.track(key).map(TrackRef::Knob)
             }
+            KeyframeParameter::Physics(key) => {
+                self.physics()?.keyframes().track(key).map(TrackRef::Knob)
+            }
             KeyframeParameter::Outside(key) => {
                 self.outside()?.keyframes().track(key).map(TrackRef::Knob)
             }
@@ -95,6 +99,9 @@ impl Clip {
             || self
                 .simulation()
                 .is_some_and(|simulation| simulation.keyframes().is_animated())
+            || self
+                .physics()
+                .is_some_and(|physics| physics.keyframes().is_animated())
             || effects.any(|effect| effect.keyframes().is_animated())
             || masks.any(|(_, mask)| mask.keyframes().is_animated())
             || self
@@ -153,6 +160,10 @@ impl Clip {
         let simulation = simulation
             .flat_map(|simulation| simulation.keyframes().iter())
             .map(|(key, _)| KeyframeParameter::Simulation(key));
+        let physics = self.physics().into_iter();
+        let physics = physics
+            .flat_map(|physics| physics.keyframes().iter())
+            .map(|(key, _)| KeyframeParameter::Physics(key));
         let outside = self.outside().into_iter().flat_map(|outside| {
             let keys = outside.keyframes().iter().map(|(key, _)| key);
             keys.filter(|key| outside.knob(*key).is_some())
@@ -163,6 +174,7 @@ impl Clip {
             .chain(text)
             .chain(shape)
             .chain(simulation)
+            .chain(physics)
             .chain(paint)
             .chain(copies)
             .chain(pins)
@@ -215,6 +227,9 @@ impl Clip {
             KeyframeParameter::Simulation(key) => {
                 return self.simulation()?.value_at(key, self.local_time(at));
             }
+            KeyframeParameter::Physics(key) => {
+                return self.physics()?.value_at(key, self.local_time(at));
+            }
             KeyframeParameter::Outside(key) => {
                 return self.outside()?.value_at(key, self.local_time(at));
             }
@@ -246,6 +261,9 @@ impl Clip {
             KeyframeParameter::Simulation(key) => {
                 ParticleKnob::any(key).is_some_and(changes_smoothly)
             }
+            KeyframeParameter::Physics(key) => {
+                PhysicsKnob::described(key).is_some_and(changes_smoothly)
+            }
         }
     }
 
@@ -275,6 +293,7 @@ impl Clip {
             KeyframeParameter::Pin(key) => Some(PinKnob::from_id(key)?.label()),
             KeyframeParameter::Copies(key) => CopiesKnob::label(key),
             KeyframeParameter::Simulation(key) => ParticleKnob::label(key),
+            KeyframeParameter::Physics(key) => PhysicsKnob::label(key),
             KeyframeParameter::Outside(key) => Some(self.outside()?.find(key)?.name.clone()),
         }
     }
@@ -292,6 +311,7 @@ impl Clip {
             | KeyframeParameter::Pin(_)
             | KeyframeParameter::Copies(_)
             | KeyframeParameter::Simulation(_)
+            | KeyframeParameter::Physics(_)
             | KeyframeParameter::Outside(_) => {
                 return match self.knob_of(parameter).map(Knob::kind) {
                     Some(KnobKind::Number(number)) => number.unit().suffix(),
@@ -391,6 +411,9 @@ impl Clip {
         if let Some(simulation) = self.simulation_mut() {
             simulation.freeze_at(local);
         }
+        if let Some(physics) = &mut self.physics {
+            physics.freeze_at(local);
+        }
         self.outside.freeze_at(local);
     }
 
@@ -412,6 +435,9 @@ impl Clip {
         change(self.pins.keyframes_mut());
         if let Some(copies) = &mut self.copies {
             change(copies.keyframes_mut());
+        }
+        if let Some(physics) = &mut self.physics {
+            change(physics.keyframes_mut());
         }
         change(self.outside.keyframes_mut());
         if let Some(shape) = self.shape_mut() {
@@ -444,6 +470,9 @@ impl Clip {
         self.pins.keyframes().validate_duration(duration)?;
         if let Some(copies) = &self.copies {
             copies.keyframes().validate_duration(duration)?;
+        }
+        if let Some(physics) = &self.physics {
+            physics.keyframes().validate_duration(duration)?;
         }
         self.outside.keyframes().validate_duration(duration)?;
         let mut effects = self.effects.instances().iter();
@@ -482,6 +511,9 @@ impl Clip {
         if let KeyframeParameter::Simulation(key) = parameter {
             return self.keyed_simulation()?.upsert_key(key, at, value);
         }
+        if let KeyframeParameter::Physics(key) = parameter {
+            return self.keyed_physics()?.upsert_key(key, at, value);
+        }
         if let KeyframeParameter::Outside(key) = parameter {
             return self.keyed_outside()?.upsert_key(key, at, value);
         }
@@ -499,6 +531,7 @@ impl Clip {
             | KeyframeParameter::Pin(_)
             | KeyframeParameter::Copies(_)
             | KeyframeParameter::Simulation(_)
+            | KeyframeParameter::Physics(_)
             | KeyframeParameter::Outside(_) => Err(KeyframeError::ParameterNotAnimated),
             KeyframeParameter::Style(parameter) => {
                 if StyleParameter::PLACE.contains(&parameter) {
@@ -549,6 +582,7 @@ impl Clip {
             KeyframeParameter::Pin(key) => self.keyed_pins()?.change_track(key, edit),
             KeyframeParameter::Copies(key) => self.keyed_copies()?.change_track(key, edit),
             KeyframeParameter::Simulation(key) => self.keyed_simulation()?.change_track(key, edit),
+            KeyframeParameter::Physics(key) => self.keyed_physics()?.change_track(key, edit),
             KeyframeParameter::Outside(key) => self.keyed_outside()?.change_track(key, edit),
         }
     }
@@ -593,6 +627,12 @@ impl Clip {
             }
             return;
         }
+        if let KeyframeParameter::Physics(key) = parameter {
+            if let Some(physics) = &mut self.physics {
+                physics.set_constant(key, value);
+            }
+            return;
+        }
         if let KeyframeParameter::Outside(key) = parameter {
             self.outside.put(key, OutsideValue::Knob(value.clone()));
             return;
@@ -615,6 +655,7 @@ impl Clip {
             | KeyframeParameter::Pin(_)
             | KeyframeParameter::Copies(_)
             | KeyframeParameter::Simulation(_)
+            | KeyframeParameter::Physics(_)
             | KeyframeParameter::Outside(_) => {}
             KeyframeParameter::Style(parameter) => parameter.write(&mut self.style, value),
             KeyframeParameter::Mask { mask, parameter } => {
@@ -694,6 +735,7 @@ impl Project {
             | KeyframeParameter::Pin(_)
             | KeyframeParameter::Copies(_)
             | KeyframeParameter::Simulation(_)
+            | KeyframeParameter::Physics(_)
             | KeyframeParameter::Outside(_) => None,
         };
         match effect {

@@ -6,13 +6,14 @@ use super::{
 };
 use crate::model::mask::MaskVector;
 use crate::model::motion::{self, MotionKind};
+use crate::model::physics::Pieces;
 use crate::model::project::{Clip, ClipContent, LaidArea};
 use crate::model::settings::FrameSize;
 use crate::model::text::{
     self, Overflow, SpokenShape, TextEdit, TextInk, TextLayer, TextPresentation, TextStyle,
 };
 use crate::model::time::{Time, TimeRange};
-use lettering::{Fonts, Rect, Typeset};
+use lettering::{Fonts, Outlines, Rect, Typeset};
 use media_engine::{
     render::{text_origin, typeset},
     time::MediaTime,
@@ -30,16 +31,14 @@ pub(crate) fn text_content(text: &str, clip: &PlaybackClip) -> TextContent {
     let plain = TextPresentation::title();
     let presentation = clip.text_presentation().unwrap_or(&plain);
     let source = || Arc::new(TitleSource(clip.clone()));
+    let moves = clip.falls_apart() || clip.motions().poses_something(clip.crowd());
     TextContent {
         look: if presentation.changes_over_time() || clip.changes_from_outside() {
             TextLooks::Animated(source())
         } else {
             TextLooks::Constant(engine_look(presentation.style()))
         },
-        motion: clip
-            .motions()
-            .poses_something(clip.crowd())
-            .then(|| source() as Arc<dyn TextMotionSource>),
+        motion: moves.then(|| source() as Arc<dyn TextMotionSource>),
         word_starts: word_starts(text, presentation, clip.timeline()),
         counting: presentation
             .style()
@@ -80,6 +79,24 @@ pub(crate) fn letters_on_frame(
     let set = typeset(Fonts::shared(), &content, &engine_look(style), frame);
     let origin = text_origin(&content, &set, frame);
     (set, origin)
+}
+
+/// Края одного знака набора: кольца в точках полосы.
+pub(super) fn glyph_rings(set: &Typeset, number: usize) -> Vec<Vec<[f32; 2]>> {
+    let Some(glyph) = set.glyphs.get(number) else {
+        return Vec::new();
+    };
+    let contour = Outlines::default().contour(&set.faces[glyph.face], glyph.glyph, glyph.size);
+    let place = |at: [f32; 2]| {
+        [
+            glyph.x + at[0] * glyph.size,
+            glyph.baseline + at[1] * glyph.size,
+        ]
+    };
+    let rings = figures::rings_of(&figures::Edges(contour.segments.clone())).into_iter();
+    rings
+        .map(|ring| ring.into_iter().map(place).collect())
+        .collect()
 }
 
 /// Где стоят буквы титра, пока его ручки не тронуты: от середины кадра, как считает [`LaidArea`].
@@ -259,35 +276,12 @@ impl TextLookSource for TitleSource {
 impl TextMotionSource for TitleSource {
     fn poses_at(&self, at: Moment<'_>, count: &TextCount) -> Vec<UnitPoses> {
         let clip = self.0.worn_at(at);
-        let local = clip.local_time(to_project_time(at.at));
-        let size = f64::from(style_at(&clip, at.at).format.size);
-        // Сдвиг в долях кегля ужатым буквам нужен тоже ужатый.
-        let size = size * count.scale;
-        let count = |unit| count.of(engine_unit(unit));
-        let length = clip.timeline().duration();
-        let moves = clip.motions().poses_at(local, length, clip.crowd(), count);
-        moves
-            .into_iter()
-            .map(|part| UnitPoses {
-                unit: engine_unit(part.unit),
-                poses: part
-                    .poses
-                    .iter()
-                    .map(|pose| {
-                        let mut placed = engine_pose(pose, size);
-                        if matches!(
-                            part.unit,
-                            motion::TextUnit::Whole
-                                | motion::TextUnit::Part
-                                | motion::TextUnit::Copy
-                        ) {
-                            lean_on_pivot(&clip, &mut placed, at.at);
-                        }
-                        placed
-                    })
-                    .collect(),
-            })
-            .collect()
+        if !clip.falls_apart() {
+            return motion_poses(&clip, at.at, count);
+        }
+        let mut poses = standing_poses(&clip, at.at, count);
+        poses.extend(fallen_poses(&clip, to_project_time(at.at)));
+        poses
     }
 
     fn most_blur(&self, at: Moment<'_>) -> f64 {
@@ -300,6 +294,97 @@ impl TextMotionSource for TitleSource {
         });
         percent(blurs.sum()) * f64::from(style_at(&clip, at.at).format.size)
     }
+}
+
+/// Позы букв титра, который распадается на тела, пока физика его не тронула: собственные движения, а поверх — место
+/// самого клипа. Картинка такого титра стоит в кадре неподвижно, иначе упавшие буквы срезал бы её край.
+pub(super) fn standing_poses(
+    clip: &PlaybackClip,
+    at: MediaTime,
+    count: &TextCount,
+) -> Vec<UnitPoses> {
+    let look = clip.posed_look_at(to_project_time(at));
+    let [wide, tall] = look.scale.map(f64::from);
+    let place = TextPose {
+        offset: [f64::from(look.middle.x), f64::from(look.middle.y)],
+        scale: tall,
+        stretch: if tall > 0.0 { wide / tall } else { 1.0 },
+        about: Some([0.0; 2]),
+        rotation_degrees: f64::from(look.style.rotation),
+        blur: 0.0,
+        opacity: 1.0,
+    };
+    let mut poses = motion_poses(clip, at, count);
+    poses.push(UnitPoses {
+        unit: TextUnit::Whole,
+        poses: vec![place],
+    });
+    poses
+}
+
+/// Куда физика увела каждую букву или слово. `None` — титр ещё не отпустили или расчёта нет.
+fn fallen_poses(clip: &PlaybackClip, at: Time) -> Option<UnitPoses> {
+    let unit = match clip.body_pieces()? {
+        Pieces::Whole => return None,
+        Pieces::Words => TextUnit::Word,
+        Pieces::Letters => TextUnit::Letter,
+    };
+    let still = TextPose {
+        offset: [0.0; 2],
+        scale: 1.0,
+        stretch: 1.0,
+        about: Some([0.0; 2]),
+        rotation_degrees: 0.0,
+        blur: 0.0,
+        opacity: 1.0,
+    };
+    let rides = clip.fallen_pieces_at(at)?.into_iter();
+    let poses = rides.map(|ride| {
+        ride.map_or(still, |ride| {
+            let moved = ride.place.minus(ride.start);
+            TextPose {
+                offset: [f64::from(moved.x), f64::from(moved.y)],
+                about: Some([f64::from(ride.start.x), f64::from(ride.start.y)]),
+                rotation_degrees: f64::from(ride.turn),
+                ..still
+            }
+        })
+    });
+    Some(UnitPoses {
+        unit,
+        poses: poses.collect(),
+    })
+}
+
+/// Собственные движения титра, буква за буквой.
+fn motion_poses(clip: &PlaybackClip, at: MediaTime, count: &TextCount) -> Vec<UnitPoses> {
+    let local = clip.local_time(to_project_time(at));
+    let size = f64::from(style_at(clip, at).format.size);
+    // Сдвиг в долях кегля ужатым буквам нужен тоже ужатый.
+    let size = size * count.scale;
+    let count = |unit| count.of(engine_unit(unit));
+    let length = clip.timeline().duration();
+    let moves = clip.motions().poses_at(local, length, clip.crowd(), count);
+    moves
+        .into_iter()
+        .map(|part| UnitPoses {
+            unit: engine_unit(part.unit),
+            poses: part
+                .poses
+                .iter()
+                .map(|pose| {
+                    let mut placed = engine_pose(pose, size);
+                    if matches!(
+                        part.unit,
+                        motion::TextUnit::Whole | motion::TextUnit::Part | motion::TextUnit::Copy
+                    ) {
+                        lean_on_pivot(clip, &mut placed, at);
+                    }
+                    placed
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 fn percent(value: f32) -> f64 {
@@ -322,6 +407,8 @@ fn engine_pose(pose: &motion::Pose, size: f64) -> TextPose {
     TextPose {
         offset: [percent(pose.x) * size, percent(pose.y) * size],
         scale: percent(pose.scale),
+        stretch: 1.0,
+        about: None,
         rotation_degrees: f64::from(pose.rotation),
         blur: percent(pose.blur) * size,
         opacity: percent(pose.opacity),

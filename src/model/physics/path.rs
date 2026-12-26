@@ -1,0 +1,85 @@
+//! Куда физика увела тело. Клип не знает, кто и как это считает: он только спрашивает.
+use crate::model::{ids::ClipId, mask::MaskVector, time::Time};
+use std::{
+    fmt,
+    sync::{Arc, PoisonError, RwLock},
+};
+
+/// Перевод точек кадра: где тело было, когда его отпустили, и где оно сейчас. Отсчёт — от середины кадра.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ride {
+    /// Вокруг какой точки тело вертится и где эта точка теперь.
+    pub start: MaskVector,
+    pub place: MaskVector,
+    /// Насколько повернулось, в градусах по часовой стрелке.
+    pub turn: f32,
+}
+
+impl Ride {
+    /// Где теперь точка кадра, которая едет вместе с телом.
+    pub fn carried(&self, point: MaskVector) -> MaskVector {
+        self.place.plus(point.minus(self.start).turned(self.turn))
+    }
+}
+
+/// Тела одного монтажа.
+pub trait Bodies: Send + Sync {
+    /// Куда уехал клип целиком. `None` — его ещё ведёт анимация, он распался на части или расчёт сюда не дошёл.
+    fn ride_at(&self, clip: ClipId, at: Time) -> Option<Ride>;
+
+    /// То же для каждой буквы или слова. Части, которой нет, досталось `None`.
+    fn pieces_at(&self, clip: ClipId, at: Time) -> Option<Vec<Option<Ride>>>;
+
+    /// Те же тела для того, кому ждать нельзя: он получает последнее посчитанное место.
+    fn unhurried(&self) -> Arc<dyn Bodies>;
+
+    /// Докуда расчёт дошёл. `None` — он ещё не начинался.
+    fn readiness(&self) -> Option<Readiness>;
+}
+
+/// Какая часть монтажа посчитана.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Readiness {
+    /// Когда отпускают первое тело.
+    pub start: Time,
+    /// До этого момента место тел известно.
+    pub ready: Time,
+    pub end: Time,
+}
+
+/// Доска, на которой расчёт вывешивает свои тела. Правки документа её не меняют, а на картинку влияют только сами
+/// тела: что считать, решает содержимое клипов. Поэтому все копии документа смотрят на одну доску.
+#[derive(Clone, Default)]
+pub struct BodyBoard(Arc<RwLock<Option<Arc<dyn Bodies>>>>);
+
+impl BodyBoard {
+    pub fn with(bodies: Arc<dyn Bodies>) -> Self {
+        Self(Arc::new(RwLock::new(Some(bodies))))
+    }
+
+    pub fn show(&self, bodies: Option<Arc<dyn Bodies>>) {
+        // Паника соседа доску не портит: на ней либо старые тела, либо новые.
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = bodies;
+    }
+
+    pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Документы с одинаковыми клипами одинаковы, где бы их ни считали.
+impl PartialEq for BodyBoard {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl fmt::Debug for BodyBoard {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let is_shown = self.bodies().is_some();
+        formatter.debug_tuple("BodyBoard").field(&is_shown).finish()
+    }
+}

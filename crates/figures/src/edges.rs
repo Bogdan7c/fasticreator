@@ -50,6 +50,28 @@ impl Traced {
     }
 }
 
+/// Замкнутые кольца этих отрезков: берега и дырки.
+pub fn rings_of(edges: &Edges) -> Vec<Vec<[f32; 2]>> {
+    let mut rings: Vec<Vec<[f32; 2]>> = Vec::new();
+    let mut last = None;
+    for [x0, y0, x1, y1] in edges.0.iter().copied() {
+        match rings.last_mut() {
+            Some(ring) if last == Some([x0, y0]) && ring[0] != [x0, y0] => ring.push([x0, y0]),
+            _ => rings.push(vec![[x0, y0]]),
+        }
+        last = Some([x1, y1]);
+    }
+    rings.retain(|ring| ring.len() > 2);
+    rings
+}
+
+/// Общий край заливки и обводки: там, где они налезают друг на друга, внутренних краёв не остаётся.
+pub fn silhouette(fill: &Edges, line: &Edges) -> Vec<Vec<[f32; 2]>> {
+    let (fill, line) = (rings_of(fill), rings_of(line));
+    let shapes = fill.overlay(&line, OverlayRule::Union, FillRule::NonZero);
+    shapes.into_iter().flatten().collect()
+}
+
 /// Края фигуры размером `size` и её обводки.
 pub fn trace(figure: &Figure, size: [f64; 2], line: Option<&Line>, canvas: Canvas) -> Traced {
     if canvas.scale <= 0.0 {

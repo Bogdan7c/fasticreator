@@ -92,7 +92,8 @@ impl Project {
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
             | ClipContent::Adjustment
-            | ClipContent::Group { .. } => {
+            | ClipContent::Group { .. }
+            | ClipContent::Force => {
                 return None;
             }
         };

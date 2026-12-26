@@ -92,7 +92,8 @@ impl<'a> Speech<'a> {
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
             | ClipContent::Adjustment
-            | ClipContent::Group { .. } => {}
+            | ClipContent::Group { .. }
+            | ClipContent::Force => {}
         }
     }
 

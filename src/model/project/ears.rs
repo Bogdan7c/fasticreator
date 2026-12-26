@@ -501,7 +501,8 @@ impl Project {
                 | ClipContent::Simulation(_)
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
-                | ClipContent::Group { .. } => {
+                | ClipContent::Group { .. }
+                | ClipContent::Force => {
                     continue;
                 }
             };

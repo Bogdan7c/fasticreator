@@ -51,7 +51,8 @@ impl Clip {
             ClipContent::Text { .. } => Subject::Letters,
             ClipContent::Media(_) => Subject::Picture,
             ClipContent::Compound(_) => Subject::Graphic,
-            ClipContent::Group { .. } => Subject::Group,
+            // Силу, как и группу, движение только возит.
+            ClipContent::Group { .. } | ClipContent::Force => Subject::Group,
             ClipContent::Shape(_) => Subject::Drawing,
             ClipContent::Simulation(_) => Subject::Cloud,
             ClipContent::Adjustment => Subject::Layer,

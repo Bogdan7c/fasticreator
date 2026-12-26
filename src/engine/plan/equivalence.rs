@@ -57,6 +57,7 @@ impl PlaybackPlan {
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
+                | ClipContent::Force
                 | ClipContent::Compound(_) => None,
             })
             .collect()
@@ -126,6 +127,7 @@ fn same_clip(left: &PlaybackClip, right: &PlaybackClip) -> bool {
         && left.matte() == right.matte()
         && left.pins() == right.pins()
         && left.copies() == right.copies()
+        && left.physics() == right.physics()
         && left.repaint() == right.repaint()
         && left.follows_same_as(right)
         && left.wears_same_as(right)

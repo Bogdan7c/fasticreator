@@ -375,7 +375,10 @@ fn fills(project: &Project, clip: &Clip, seen: LaidArea, frame: LaidArea) -> boo
     let is_picture = match clip.content() {
         ClipContent::Media(_) | ClipContent::Shape(_) | ClipContent::Simulation(_) => true,
         ClipContent::Compound(compound) => !project.is_graphic(*compound),
-        ClipContent::Text { .. } | ClipContent::Adjustment | ClipContent::Group { .. } => false,
+        ClipContent::Text { .. }
+        | ClipContent::Adjustment
+        | ClipContent::Group { .. }
+        | ClipContent::Force => false,
     };
     let axes = [Axis::Across, Axis::Down].map(|axis| (axis.of(seen), axis.of(frame)));
     let reaches = |(seen, frame): (Part, Part)| seen.size >= frame.size * (1.0 - NEAR_EDGE);

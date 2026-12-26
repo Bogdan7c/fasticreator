@@ -267,6 +267,8 @@ fn rich_title(moves: bool) -> VisualClip {
             let pose = TextPose {
                 offset: [0.0, 0.0],
                 scale: 1.0,
+                stretch: 1.0,
+                about: None,
                 rotation_degrees: at.at.as_secs_f64() * 90.0,
                 blur: 0.0,
                 opacity: 1.0,

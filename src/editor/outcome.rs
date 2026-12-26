@@ -75,6 +75,9 @@ pub enum DocumentChange {
     ClipParticlesChanged {
         clip: ClipId,
     },
+    ClipPhysicsChanged {
+        clip: ClipId,
+    },
     ClipFadesChanged,
     ClipMotionsChanged,
     ClipVolumeChanged,

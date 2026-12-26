@@ -48,6 +48,38 @@ pub fn typeset(fonts: &Fonts, content: &TextContent, look: &TextLook, frame: Pix
     fonts.typeset(&text_block(content, look, frame))
 }
 
+/// Середина кадра от начала полосы набора.
+fn frame_middle([left, top]: [f64; 2], frame: PixelSize) -> [f32; 2] {
+    let middle = |side: u32, from: f64| (f64::from(side) / 2.0 - from) as f32;
+    [middle(frame.width, left), middle(frame.height, top)]
+}
+
+/// Перевод точек полосы набора в точки кадра от его середины: `[x', y'] = rows * [x, y, 1]`.
+pub type LetterPlace = [[f32; 3]; 2];
+
+/// Где поставили каждый знак набора такие позы. Рисуются буквы ровно там же.
+pub fn letter_places(
+    set: &Typeset,
+    origin: [f64; 2],
+    poses: &[UnitPoses],
+    frame: PixelSize,
+) -> Vec<LetterPlace> {
+    let Some(whole) = set.bounds() else {
+        return Vec::new();
+    };
+    let middle = frame_middle(origin, frame);
+    let motion = motion::Motion::new(set, poses, whole, middle);
+    let glyphs = set.glyphs.iter();
+    glyphs
+        .map(|glyph| {
+            let [mut across, mut down] = motion.letter(glyph).rows;
+            across[2] -= middle[0];
+            down[2] -= middle[1];
+            [across, down]
+        })
+        .collect()
+}
+
 /// Левый верхний угол полосы набора в кадре проекта.
 pub fn text_origin(content: &TextContent, set: &Typeset, frame: PixelSize) -> [f64; 2] {
     let (width, height) = (f64::from(frame.width), f64::from(frame.height));
@@ -284,7 +316,7 @@ impl TextCache {
             return Ok(graph.external(texture));
         }
         let demand = Demand {
-            pixels_per_unit: pixels_per_unit as f32,
+            pixels_per_unit: pixels_per_unit as f32 * motion::lasting_growth(&key.poses),
             // Мягкий край уходит от буквы на половину своей ширины.
             reach: shapes::reach(&look)
                 + motion.map_or(0.0, |motion| motion.most_blur(at).max(0.0) as f32) * set.scale()
@@ -319,6 +351,7 @@ impl TextCache {
                 look: &key.look,
                 spoken: key.spoken,
                 poses: &key.poses,
+                frame_middle: frame_middle(text_origin(content, &set, frame), frame),
             },
             &set,
             &ink,
@@ -356,8 +389,9 @@ impl TextCache {
         };
         let poses = content.motion.as_deref();
         let poses = poses.map_or_else(Vec::new, |motion| motion.poses_at(at, &motion::count(&set)));
-        let motion = motion::Motion::new(&set, &poses, whole);
-        let [left, top] = text_origin(content, &set, frame);
+        let origin = text_origin(content, &set, frame);
+        let motion = motion::Motion::new(&set, &poses, whole, frame_middle(origin, frame));
+        let [left, top] = origin;
         let letters = set.glyphs.iter().flat_map(|glyph| {
             let corners = [
                 [glyph.left, glyph.baseline - glyph.size],

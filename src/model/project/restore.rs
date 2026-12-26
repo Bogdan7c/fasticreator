@@ -18,6 +18,7 @@ use crate::model::matte::Matte;
 use crate::model::motion::ClipMotions;
 use crate::model::motion_blur::ClipBlur;
 use crate::model::outside::{OutsideChoices, OutsideKnob};
+use crate::model::physics::Physics;
 use crate::model::pins::Pins;
 use crate::model::repaint::Repaint;
 use crate::model::sound_care::VoiceCare;
@@ -134,6 +135,7 @@ pub struct ClipRestore {
     pub matte: Option<Matte>,
     pub pins: Pins,
     pub copies: Option<Copies>,
+    pub physics: Option<Physics>,
     pub repaint: Repaint,
     pub outside: OutsideChoices,
     pub content_length: Option<Time>,
@@ -416,6 +418,7 @@ impl Project {
                 | ClipContent::Simulation(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
+                | ClipContent::Force
                 | ClipContent::Compound(_) => MediaKind::Video,
             },
         };
@@ -429,6 +432,7 @@ impl Project {
             | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
+            | ClipContent::Force
             | ClipContent::Compound(_) => None,
         };
         // Собираем клип из описания.
@@ -471,6 +475,7 @@ impl Project {
             matte: clip.matte,
             pins: clip.pins,
             copies: clip.copies,
+            physics: clip.physics,
             repaint: clip.repaint,
             outside: clip.outside,
             content_length: clip.content_length,
@@ -816,6 +821,7 @@ mod tests {
             matte: None,
             pins: Pins::default(),
             copies: None,
+            physics: None,
             repaint: Repaint::default(),
             outside: OutsideChoices::default(),
             content_length: None,

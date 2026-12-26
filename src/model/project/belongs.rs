@@ -45,6 +45,9 @@ impl Clip {
                 .copies()
                 .is_some_and(|copies| !copies.guide().is_empty())
             || self.simulation().is_some_and(Simulation::leans_on_others)
+            || self
+                .physics()
+                .is_some_and(|physics| !physics.named().is_empty())
     }
 
     /// Есть ли у клипа место в кадре. Слой эффектов накрывает кадр целиком, а звук не виден.
@@ -97,6 +100,7 @@ impl ClipSpec {
             speed: Speed::NORMAL,
             motions: Vec::new(),
             style: Some(Box::new(style)),
+            physics: None,
         }
     }
 }

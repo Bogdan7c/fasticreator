@@ -57,6 +57,7 @@ pub(crate) use track::{RepeatedKeys, Retime};
 use formula::Repeats;
 use property::{Id, Knob};
 
+use crate::model::physics::PhysicsKnob;
 use crate::model::{
     clip_style::{ClipStyle, CropEdge, CropInsets},
     ids::{EffectId, MaskId},
@@ -235,6 +236,8 @@ pub enum KeyframeParameter {
     Copies(Id),
     /// Ручка частиц или их силы.
     Simulation(Id),
+    /// Ручка физики клипа.
+    Physics(Id),
     /// Ручка графики, вынесенная наружу: у каждой копии она стоит по-своему.
     Outside(Id),
 }
@@ -280,6 +283,7 @@ impl KeyframeParameter {
             Self::Pin(key) => PinKnob::from_id(key).map(PinKnob::knob),
             Self::Copies(key) => copies::described(key),
             Self::Simulation(key) => ParticleKnob::any(key),
+            Self::Physics(key) => PhysicsKnob::described(key),
             Self::Effect { .. } | Self::Shape(_) | Self::Outside(_) => None,
         }
     }

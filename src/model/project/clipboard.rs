@@ -147,6 +147,9 @@ impl Project {
             target.effects = effects;
             target.masks = masks;
             target.copies.clone_from(&sample.copies);
+            if target.can_have_body() && sample.can_have_body() {
+                target.physics.clone_from(&sample.physics);
+            }
             // Буквы меряют движение кеглем, а картинки — кадром: между собой они не меняются.
             let subjects = (target.motion_subject(), sample.motion_subject());
             let is_alike = subjects.0 == subjects.1

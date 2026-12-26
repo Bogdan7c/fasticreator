@@ -398,6 +398,11 @@ pub enum EditorCommand {
         clip: ClipId,
         edit: super::CopiesEdit,
     },
+    /// Включает физику клипа, выключает её и правит её ручки.
+    EditPhysics {
+        clip: ClipId,
+        edit: super::PhysicsEdit,
+    },
     /// Правит частицы: ручки, силы и клипы, на которые они смотрят.
     EditParticles {
         clip: ClipId,

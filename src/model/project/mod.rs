@@ -14,6 +14,7 @@
 use crate::model::clip_style::ClipStyle;
 use crate::model::ear::HeardSounds;
 use crate::model::motion_blur::ClipBlur;
+use crate::model::physics::{BodyBoard, Physics};
 use crate::model::shape::Shape;
 use crate::model::simulation::Simulation;
 use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
@@ -112,6 +113,7 @@ mod paints;
 mod parcel;
 mod path_edit;
 mod per_row;
+mod physics;
 mod picture_spot;
 mod seating;
 mod shapes;
@@ -165,6 +167,7 @@ pub use outside::{ListedKnob, OutsideEdit, OutsideListEdit};
 pub use paints::Swatch;
 pub use parcel::Delivery;
 pub use path_edit::{PathEdit, PlaceAxes};
+pub use physics::PHYSICS_STEPS;
 pub use picture_spot::PictureSpot;
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
@@ -358,6 +361,8 @@ pub enum ClipContent {
     Shape(Box<Shape>),
     /// Частицы: каждая помнит свой путь, и кадр зависит от всего, что было до него.
     Simulation(Box<Simulation>),
+    /// Сила: ветер, тяжесть, вихрь. Картинки у неё нет, а ручки лежат в физике клипа.
+    Force,
     /// Своего материала нет: эффекты клипа меняют всё, что лежит под ним.
     Adjustment,
     /// Другой монтаж проекта, показанный одним клипом.
@@ -390,6 +395,8 @@ pub struct ClipSpec {
     motions: Vec<MotionKind>,
     /// Место и размер нового клипа. `None` — посередине кадра.
     style: Option<Box<ClipStyle>>,
+    /// Физика нового клипа. Без неё нет только сил.
+    physics: Option<Physics>,
 }
 
 // Реализация описаний для двух видов содержимого.
@@ -475,6 +482,7 @@ impl ClipSpec {
             speed,
             motions: Vec::new(),
             style: None,
+            physics: None,
         }
     }
 
@@ -503,6 +511,7 @@ impl ClipSpec {
             speed: Speed::NORMAL,
             motions: Vec::new(),
             style: None,
+            physics: None,
         }
     }
 
@@ -518,6 +527,7 @@ impl ClipSpec {
             speed: Speed::NORMAL,
             motions: Vec::new(),
             style: None,
+            physics: None,
         }
     }
 
@@ -551,6 +561,7 @@ impl ClipSpec {
             speed: Speed::NORMAL,
             motions: Vec::new(),
             style: None,
+            physics: None,
         }
     }
 
@@ -627,6 +638,7 @@ impl ClipSpec {
             speed: Speed::NORMAL,
             motions: Vec::new(),
             style: None,
+            physics: None,
         }
     }
 }
@@ -688,6 +700,8 @@ pub struct Clip {
     pins: Pins,
     /// Клип, повторённый много раз. `None` — он один.
     copies: Option<Copies>,
+    /// Как клип участвует в физике. `None` — никак.
+    physics: Option<Physics>,
     /// Новые цвета графики. Пусто у всех, кроме составных клипов.
     repaint: Repaint,
     /// Что эта копия графики поменяла у себя. Пусто у всех, кроме составных клипов.
@@ -753,6 +767,7 @@ impl Clip {
             matte: None,
             pins: Pins::default(),
             copies: None,
+            physics: spec.physics,
             repaint: Repaint::default(),
             outside: OutsideChoices::default(),
             content_length: None,
@@ -785,7 +800,8 @@ impl Clip {
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
             | ClipContent::Adjustment
-            | ClipContent::Group { .. } => None,
+            | ClipContent::Group { .. }
+            | ClipContent::Force => None,
         };
         let mut lines = words.into_iter().flat_map(str::lines).map(str::trim);
         lines.find(|line| !line.is_empty()).unwrap_or(&self.name)
@@ -827,6 +843,7 @@ impl Clip {
             | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
+            | ClipContent::Force
             | ClipContent::Compound(_) => None,
         }
     }
@@ -1005,6 +1022,8 @@ pub enum ClipOpError {
     PinRejected,
     /// Повторять нечего: своей картинки у клипа нет.
     CopiesRejected,
+    /// Такому клипу физика не подходит.
+    PhysicsRejected,
     /// По этому клипу копии не поставить: он не фигура.
     GuideRejected,
     /// Зон у копий уже столько, сколько видеокарта успевает спросить.
@@ -1236,6 +1255,8 @@ pub struct Project {
     steady_pictures: SteadyPictures,
     /// Что услышано в файлах. Тоже не часть документа.
     heard: HeardSounds,
+    /// Где сейчас тела открытого монтажа. Тоже не часть документа.
+    bodies: BodyBoard,
     // Выдача идентификаторов живёт в документе: значения не повторяются после сохранения.
     ids: IdAllocator,
 }
@@ -1289,6 +1310,7 @@ impl Project {
             tables: Tables::default(),
             steady_pictures: SteadyPictures::default(),
             heard: HeardSounds::default(),
+            bodies: BodyBoard::default(),
             // Счётчик начинает выдачу с первого значения.
             ids: IdAllocator::default(),
         }

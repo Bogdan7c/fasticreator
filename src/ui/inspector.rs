@@ -208,6 +208,7 @@ enum InspectorPage {
     Shape,
     Particles,
     Group,
+    Force,
     Layer,
 }
 
@@ -226,6 +227,7 @@ fn page(state: &UiState, project: &Project) -> InspectorPage {
         Some(ClipContent::Shape(_)) => InspectorPage::Shape,
         Some(ClipContent::Simulation(_)) => InspectorPage::Particles,
         Some(ClipContent::Group { .. }) => InspectorPage::Group,
+        Some(ClipContent::Force) => InspectorPage::Force,
         Some(ClipContent::Adjustment) => InspectorPage::Layer,
     }
 }

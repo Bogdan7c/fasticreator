@@ -37,6 +37,7 @@ pub(crate) mod recorder;
 mod shapes;
 pub(crate) mod shelves;
 pub(crate) mod smooth_frames;
+pub(crate) mod solids;
 pub(crate) mod speech;
 pub(crate) mod steady_making;
 pub(crate) mod surface_finding;

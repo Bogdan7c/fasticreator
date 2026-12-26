@@ -44,7 +44,8 @@ impl Clip {
             | ClipContent::Compound(_)
             | ClipContent::Simulation(_)
             | ClipContent::Adjustment
-            | ClipContent::Group { .. } => Vec::new(),
+            | ClipContent::Group { .. }
+            | ClipContent::Force => Vec::new(),
         }
     }
 }

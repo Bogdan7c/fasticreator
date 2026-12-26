@@ -429,7 +429,8 @@ impl EditorApp {
                 services.steady,
                 services.shelves,
                 services.trials,
-            ),
+            )
+            .with_physics(services.solids),
             sound: sound_keeper::SoundKeeper::default(),
             balancer: sound_balance::SoundBalancer::default(),
             gaps: Default::default(),

@@ -47,7 +47,8 @@ impl Moved {
         let scale = pose.scale.max(0.0) as f32;
         let (sin, cos) = (pose.rotation_degrees.to_radians() as f32).sin_cos();
         let [x, y] = center;
-        let turned = [[cos * scale, -sin * scale], [sin * scale, cos * scale]];
+        let wide = scale * pose.stretch as f32;
+        let turned = [[cos * wide, -sin * scale], [sin * wide, cos * scale]];
         let offset = pose.offset.map(|side| side as f32);
         let rows = [
             [
@@ -68,6 +69,15 @@ impl Moved {
             opacity: self.opacity * pose.opacity.clamp(0.0, 1.0) as f32,
         }
     }
+}
+
+/// Во сколько раз буквы крупнее набора из-за поз, которые держат их так всё время. Короткие появления сюда не
+/// входят: пока буква летит, её зернистости не видно.
+pub(super) fn lasting_growth(poses: &[UnitPoses]) -> f32 {
+    let lasting = poses.iter().flat_map(|part| &part.poses);
+    let lasting = lasting.filter(|pose| pose.about.is_some());
+    let growth = lasting.map(|pose| (pose.scale * pose.stretch.max(1.0)) as f32);
+    growth.fold(1.0, f32::max)
 }
 
 /// Буква вращается вокруг середины своего роста, а не вокруг строки.
@@ -95,12 +105,19 @@ pub(super) struct Motion<'a> {
     set: &'a Typeset,
     moves: &'a [UnitPoses],
     whole: Rect,
+    /// Середина кадра в отсчёте набора.
+    frame_middle: [f32; 2],
     /// Место каждого слова целиком, даже если оно разрезано переносом.
     words: Vec<Rect>,
 }
 
 impl<'a> Motion<'a> {
-    pub(super) fn new(set: &'a Typeset, moves: &'a [UnitPoses], whole: Rect) -> Self {
+    pub(super) fn new(
+        set: &'a Typeset,
+        moves: &'a [UnitPoses],
+        whole: Rect,
+        frame_middle: [f32; 2],
+    ) -> Self {
         let mut words: Vec<Option<Rect>> = Vec::new();
         if moves.iter().any(|part| part.unit == TextUnit::Word) {
             words = vec![None; set.word_count];
@@ -121,6 +138,7 @@ impl<'a> Motion<'a> {
             set,
             moves,
             whole,
+            frame_middle,
             words: words.into_iter().map(Option::unwrap_or_default).collect(),
         }
     }
@@ -138,7 +156,17 @@ impl<'a> Motion<'a> {
                 unit => self.larger_unit(unit, glyph.word, glyph.line),
             };
             let pose = part.poses.get(index);
-            pose.map_or(moved, |pose| moved.posed(pose, center))
+            pose.map_or(moved, |pose| {
+                moved.posed(pose, self.fixed_point(pose, center))
+            })
+        })
+    }
+
+    /// Точка, которую поза оставляет на месте.
+    fn fixed_point(&self, pose: &TextPose, own_middle: [f32; 2]) -> [f32; 2] {
+        let [x, y] = self.frame_middle;
+        pose.about.map_or(own_middle, |[right, down]| {
+            [x + right as f32, y + down as f32]
         })
     }
 
@@ -149,7 +177,9 @@ impl<'a> Motion<'a> {
             if part.unit >= spot.unit {
                 let (index, center) = self.larger_unit(part.unit, spot.word, spot.line);
                 let pose = part.poses.get(index);
-                return pose.map_or(moved, |pose| moved.posed(pose, center));
+                return pose.map_or(moved, |pose| {
+                    moved.posed(pose, self.fixed_point(pose, center))
+                });
             }
             let inside = self.set.glyphs.iter().filter(|glyph| match spot.unit {
                 TextUnit::Letter | TextUnit::Word => {

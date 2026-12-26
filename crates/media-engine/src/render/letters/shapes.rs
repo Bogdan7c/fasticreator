@@ -157,6 +157,8 @@ pub(super) struct Moment<'a> {
     /// Номер слова, которое сейчас звучит и выделено.
     pub(super) spoken: Option<usize>,
     pub(super) poses: &'a [UnitPoses],
+    /// Середина кадра в отсчёте набора.
+    pub(super) frame_middle: [f32; 2],
 }
 
 /// Слои снизу вверх.
@@ -174,8 +176,9 @@ pub(super) fn layers(
         look,
         spoken,
         poses,
+        frame_middle,
     } = *moment;
-    let motion = Motion::new(set, poses, bounds);
+    let motion = Motion::new(set, poses, bounds, frame_middle);
     let mut layers = Vec::new();
     if let Some(plate) = &look.plate {
         layers.push(Layer {

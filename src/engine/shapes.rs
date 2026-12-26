@@ -1,5 +1,7 @@
 //! Перевод фигур документа в язык движка.
-use super::{parts::engine_sketch, plan::track::PlaybackClip, timeline::to_project_time};
+use super::{
+    fit::shape_area, parts::engine_sketch, plan::track::PlaybackClip, timeline::to_project_time,
+};
 use crate::model::{
     clip_style::ClipStyle,
     mask::MaskVector,
@@ -92,6 +94,36 @@ pub(super) fn drawn_edge(
     segments
         .flat_map(|[x0, y0, x1, y1]| [MaskVector::new(x0, y0), MaskVector::new(x1, y1)])
         .collect()
+}
+
+/// Край фигуры вместе с её обводкой: кольца от середины клипа. Недорисованная линия и пунктир — целиком. `None` —
+/// клип показывает не фигуру.
+pub(super) fn silhouette_of(
+    clip: &Clip,
+    at: Time,
+    sights: &ClipSights,
+) -> Option<Vec<Vec<[f32; 2]>>> {
+    let area = shape_area(clip, at, sights)?;
+    let shape = clip.shape()?;
+    let shifts = clip.held_ends_at(at, sights).shifts;
+    let form = shape.form_at(clip.local_time(at), clip.style().pivot, shifts);
+    let grown = growth(&clip.evaluated_style_at(at));
+    let line = form.outline.as_ref().map(|outline| ShapeLine {
+        drawn: [0.0, 1.0],
+        dashes: None,
+        ..line_of(outline, grown)
+    });
+    let canvas = figures::Canvas {
+        center: sides(area.center),
+        scale: 1.0,
+    };
+    let traced = figures::trace(&form.figure, sides(area.size), line.as_ref(), canvas);
+    let fill = if form.fill.is_some() {
+        traced.fill
+    } else {
+        figures::Edges::default()
+    };
+    Some(figures::silhouette(&fill, &traced.line))
 }
 
 /// Сама линия или край фигуры без обводки, отрезками от начала до конца, от середины клипа.

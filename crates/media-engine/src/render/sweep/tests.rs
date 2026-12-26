@@ -322,6 +322,8 @@ impl TextMotionSource for Flight {
         let pose = TextPose {
             offset: self.0.map(|way| way * since),
             scale: 1.0,
+            stretch: 1.0,
+            about: None,
             rotation_degrees: 0.0,
             blur: 0.0,
             opacity: 1.0,

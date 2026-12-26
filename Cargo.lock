@@ -1252,6 +1252,7 @@ dependencies = [
  "media-engine",
  "model-store",
  "percent-encoding",
+ "physics",
  "pollster",
  "projection",
  "property",

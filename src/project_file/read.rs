@@ -17,8 +17,8 @@ use super::motions::motions_of;
 use super::numbers::Renumbering;
 use super::outside::choices_of;
 use super::particles::particles_of;
-use super::schema::ClipMotionFile;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile, MotionBlurFile};
+use super::schema::{ClipMotionFile, PhysicsFile};
 use super::speed::speed_curve_of;
 use super::steadiness::steadiness_of;
 use super::tables::table_of;
@@ -29,6 +29,7 @@ use crate::model::copies::{Copies, ZoneNumber};
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
 use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle};
+use crate::model::physics::Physics;
 use crate::model::pins::{PinNumber, Pins};
 use crate::model::project::{ClipEnds, EndLengths, EndMarks};
 use crate::model::project::{ClipFades, ClipMotion};
@@ -549,6 +550,7 @@ pub(super) fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, Loa
             .transpose()?
             .unwrap_or_default(),
         copies: file.copies.as_ref().map(repeats_of).transpose()?,
+        physics: file.physics.as_ref().map(physics_of).transpose()?,
         repaint: Repaint::restored(
             knob_values_of(&file.repaint.values)?,
             knob_animation_of(&file.repaint.animation)?,
@@ -571,6 +573,14 @@ fn repeats_of(file: &CopiesFile) -> Result<Copies, LoadError> {
         knob_animation_of(&file.animation)?,
         file.guide.iter().copied().map(ClipId::from).collect(),
         file.zones.iter().copied().filter_map(ZoneNumber::new),
+    ))
+}
+
+fn physics_of(file: &PhysicsFile) -> Result<Physics, LoadError> {
+    Ok(Physics::restored(
+        &knob_values_of(&file.values)?,
+        knob_animation_of(&file.animation)?,
+        file.named.iter().copied().map(ClipId::from).collect(),
     ))
 }
 
@@ -659,6 +669,7 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
             }
             ClipContent::Shape(Box::new(shape))
         }
+        ClipContentFile::Force => ClipContent::Force,
         ClipContentFile::Particles { particles } => {
             ClipContent::Simulation(Box::new(particles_of(particles)?))
         }

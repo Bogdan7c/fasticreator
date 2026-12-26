@@ -8,18 +8,23 @@ mod equivalence;
 pub mod particle;
 mod source;
 mod wardrobe;
+mod world;
 
 pub use source::{PlaybackSource, SnapshotError};
 pub use track::PlaybackTrack;
+pub(super) use world::Member;
+pub use world::{World, WorldMaker};
 pub mod track;
 
 use crate::model::creative::Transition;
 use crate::model::ids::{CompoundId, MediaId};
+use crate::model::physics::{Bodies, BodyBoard};
 use crate::model::project::{ClipContent, MontageView, Project, SequenceId, TrackKind};
 use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::Time;
 use media_engine::timeline::AfterEnd;
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 use track::PlaybackClip;
 use wardrobe::Surroundings;
 
@@ -32,6 +37,8 @@ pub struct PlaybackPlan {
     /// Содержимое составных клипов, до которых можно дойти из открытого монтажа. Каждый лежит
     /// здесь один раз, сколько бы копий его ни показывало.
     compounds: BTreeMap<CompoundId, MontagePlan>,
+    /// Тела открытого монтажа.
+    bodies: BodyBoard,
 }
 
 /// Один монтаж: дорожки и переходы. Порядок дорожек внутри каждой ветви сохраняет порядок
@@ -58,15 +65,26 @@ pub struct PlaybackBranch {
 impl PlaybackPlan {
     /// Read-only boundary: вызывается с `controller.document()`, не меняет
     /// revision/history/savepoint и не читает selection или файловую систему.
+    ///
+    /// Физику никто не считает: тела стоят там, где их отпустили. Так хватает тому, кому место клипов не важно.
     pub fn snapshot(project: &Project) -> Result<Self, SnapshotError> {
+        Self::snapshot_with(project, None)
+    }
+
+    /// То же вместе с физикой: каждый монтаж, в котором кто-то падает, отдаёт свой мир `worlds`.
+    pub fn snapshot_with(
+        project: &Project,
+        worlds: Option<Arc<dyn WorldMaker>>,
+    ) -> Result<Self, SnapshotError> {
         let sources = project
             .media_sources()
             .iter()
             .map(PlaybackSource::snapshot)
             .collect::<Result<Vec<_>, _>>()?;
+        let open = Surroundings::with_worlds(worlds.clone());
         let montage = project
             .montage(project.open_sequence())
-            .map(|montage| MontagePlan::snapshot(project, &montage, &Surroundings::default()))
+            .map(|montage| MontagePlan::snapshot(project, &montage, &open))
             .unwrap_or_default();
         let mut compounds = BTreeMap::new();
         let mut pending = montage.compounds();
@@ -77,7 +95,8 @@ impl PlaybackPlan {
             // Ссылку на несуществующий составной клип документ не допускает.
             let inside = project.measured_for(id);
             if let Some(view) = inside.montage(SequenceId::Compound(id)) {
-                let inner = MontagePlan::snapshot(&inside, &view, &Surroundings::default());
+                let around = Surroundings::with_worlds(worlds.clone());
+                let inner = MontagePlan::snapshot(&inside, &view, &around);
                 pending.extend(inner.compounds());
                 compounds.insert(id, inner);
             }
@@ -87,6 +106,7 @@ impl PlaybackPlan {
             sources,
             montage,
             compounds,
+            bodies: open.bodies,
         })
     }
 
@@ -101,6 +121,10 @@ impl PlaybackPlan {
     /// Подтверждённые описания источников, включая пока неиспользуемые материалы.
     pub fn sources(&self) -> &[PlaybackSource] {
         &self.sources
+    }
+    /// Тела открытого монтажа. `None` — в нём никто не падает.
+    pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
+        self.bodies.bodies()
     }
     pub fn montage(&self) -> &MontagePlan {
         &self.montage
@@ -144,7 +168,8 @@ impl PlaybackPlan {
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
-                | ClipContent::Group { .. } => false,
+                | ClipContent::Group { .. }
+                | ClipContent::Force => false,
             })
     }
 }
@@ -152,6 +177,13 @@ impl PlaybackPlan {
 impl MontagePlan {
     /// `around` — копия графики, внутри которой этот монтаж лежит.
     fn snapshot(project: &Project, montage: &MontageView, around: &Surroundings) -> Self {
+        let world = || World::of(project, montage);
+        let maker = around.worlds.as_ref();
+        let bodies = maker.and_then(|maker| Some(maker.bodies_of(world()?)));
+        let is_falling = bodies.is_some();
+        around.bodies.show(bodies);
+        let fallen = is_falling.then(|| project.with_bodies(around.bodies.clone()));
+        let project = fallen.as_ref().unwrap_or(project);
         let mut visual = PlaybackBranch::default();
         let mut audio = PlaybackBranch::default();
         for (layer_order, track) in montage.tracks().iter().enumerate() {

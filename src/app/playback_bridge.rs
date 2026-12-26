@@ -23,6 +23,7 @@ use crate::{
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         shelves::Shelves,
         smooth_frames::SmoothRecipe,
+        solids::SolidsWorks,
         steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of},
         to_media_time, to_project_time,
         veil_making::VeilMaking,
@@ -161,6 +162,8 @@ pub(super) struct PlaybackBridge {
     /// Для какой версии документа и какого ответа о них спрашивали последний раз.
     steady_seen: Option<(DocumentRevision, u64)>,
     shelves: Shelves,
+    /// Физика. `None` — считать не на чем: так бывает в проверках без видеокарты.
+    solids: Option<SolidsWorks>,
     /// Пробы незнакомых эффектов: до итога эффекта в кадре нет.
     trials: EffectTrials,
     phase: PlaybackPhase,
@@ -180,6 +183,12 @@ pub(super) struct PlaybackBridge {
 }
 
 impl PlaybackBridge {
+    /// Тот же мост, который умеет считать физику.
+    #[must_use]
+    pub(super) fn with_physics(self, solids: Option<SolidsWorks>) -> Self {
+        Self { solids, ..self }
+    }
+
     pub(super) fn new(
         device: Box<dyn PlaybackDevice>,
         voices: Box<dyn VoiceCleaning>,
@@ -204,6 +213,7 @@ impl PlaybackBridge {
             steady,
             steady_seen: None,
             shelves,
+            solids: None,
             trials,
             phase: PlaybackPhase::Paused,
             rate: 1.0,
@@ -400,7 +410,8 @@ impl PlaybackBridge {
         let project = trial.as_ref().map_or(project, |trial| trial.project());
         let previewed = preview.map(|preview| preview.applied_to(project));
         let project = previewed.as_ref().unwrap_or(project);
-        let plan = match PlaybackPlan::snapshot(project) {
+        let worlds = self.solids.as_ref().map(SolidsWorks::maker);
+        let plan = match PlaybackPlan::snapshot_with(project, worlds) {
             Ok(plan) => Arc::new(plan),
             Err(error) => {
                 self.unreported
@@ -409,6 +420,10 @@ impl PlaybackBridge {
                 return;
             }
         };
+        // Рамкам и ручкам ждать расчёт нельзя: они берут последнее, что готово.
+        project
+            .body_board()
+            .show(plan.bodies().map(|bodies| bodies.unhurried()));
         self.trials.want(unfamiliar_effects(project));
         let previous = self.loaded.replace(Loaded {
             revision,

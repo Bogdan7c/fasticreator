@@ -709,6 +709,8 @@ struct Posed {
 const REST: TextPose = TextPose {
     offset: [0.0, 0.0],
     scale: 1.0,
+    stretch: 1.0,
+    about: None,
     rotation_degrees: 0.0,
     blur: 0.0,
     opacity: 1.0,
@@ -789,6 +791,8 @@ fn a_moved_and_scaled_title_lands_where_it_is_told() {
         pose: TextPose {
             offset: [30.0, -20.0],
             scale: 2.0,
+            stretch: 1.0,
+            about: None,
             ..REST
         },
         settled: 0,
