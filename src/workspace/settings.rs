@@ -342,6 +342,10 @@ pub struct WorkspaceSettings {
     /// Сколько секунд длятся новые появления и уходы. Без ключа у каждого движения длина своя.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_seconds: Option<f32>,
+    /// Сколько секунд льётся самое большее новая вода, песок или снег: каждую секунду надо посчитать. Длиннее клип тянут за
+    /// край. Своего поля в окне настроек нет.
+    #[serde(default = "default_matter_seconds")]
+    pub matter_seconds: f32,
     /// Ввоз рисунков SVG.
     #[serde(default, skip_serializing_if = "DrawingSettings::is_usual")]
     pub drawings: DrawingSettings,
@@ -463,6 +467,18 @@ impl Default for WorkspaceSettings {
 
 // Реализация чтения и правки отдельных значений.
 impl WorkspaceSettings {
+    /// Самая большая длина нового клипа вещества. Нелепое число из файла прижато.
+    pub fn longest_new_matter(&self) -> Time {
+        // Короче секунды вода не успеет долететь, а час расчёта никому не нужен.
+        let limits = 1.0..=600.0;
+        let usual = default_matter_seconds();
+        let seconds = Some(self.matter_seconds).filter(|seconds| seconds.is_finite());
+        let seconds = seconds
+            .unwrap_or(usual)
+            .clamp(*limits.start(), *limits.end());
+        Time::try_from_secs_f64(f64::from(seconds)).unwrap_or(Time::ZERO)
+    }
+
     // Собираем стартовую компоновку: размеры панелей не заданы, их считает авто-режим.
     //
     // Конкретные доли окна живут в `LayoutConfig::auto_layout` и применяются при расчёте плана,
@@ -501,6 +517,7 @@ impl WorkspaceSettings {
             frame_snap: FrameSnapSettings::default(),
             frame_formats: FrameFormatSettings::default(),
             motion_seconds: None,
+            matter_seconds: default_matter_seconds(),
             drawings: DrawingSettings::default(),
             tables: TableSettings::default(),
             charts: ChartSettings::default(),
@@ -665,6 +682,10 @@ fn is_valid_optional_size(size: Option<f32>) -> bool {
 
 const fn default_round_paths() -> bool {
     true
+}
+
+const fn default_matter_seconds() -> f32 {
+    10.0
 }
 
 const fn default_keep_music() -> bool {

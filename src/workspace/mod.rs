@@ -332,6 +332,12 @@ impl Workspace {
         self.settings.pitch = pitch;
     }
 
+    /// Будто эта длина новой воды прочитана из файла настроек: своего поля в окне у неё нет.
+    #[cfg(test)]
+    pub(crate) fn pretend_matter_seconds(&mut self, seconds: f32) {
+        self.settings.matter_seconds = seconds;
+    }
+
     /// Длина новых появлений и уходов. Запись ждёт, пока поле перестанут тянуть.
     pub fn set_motion_seconds(&mut self, seconds: Option<f32>) {
         self.settings.motion_seconds = seconds;
@@ -552,6 +558,7 @@ impl Workspace {
             frame_snap: self.settings.frame_snap,
             frame_formats: std::mem::take(&mut self.settings.frame_formats),
             motion_seconds: self.settings.motion_seconds,
+            matter_seconds: self.settings.matter_seconds,
             drawings: self.settings.drawings,
             tables: self.settings.tables,
             charts: self.settings.charts.clone(),

@@ -5,7 +5,7 @@ use crate::{
         keyframe::KeyframeParameter,
         mask::MaskVector,
         media::{MediaSourceSpec, MediaStreams},
-        physics::{ForceKind, JointKind, LinkKind, Physics, PhysicsKnob, PhysicsRole},
+        physics::{ForceKind, JointKind, LinkKind, MatterKind, Physics, PhysicsKnob, PhysicsRole},
         project::{ClipSpec, Project, TrackKind},
         shape::{LineEnd, Shape, ShapeKind},
         simulation::ParticlePreset,
@@ -92,6 +92,34 @@ fn ties_come_back_with_what_they_hold() {
         let joint = put(&mut project, ClipSpec::joint(joint, range));
         let held = [Some(load), Some(flag)];
         project.fasten_joint(joint, held, Time::ZERO).unwrap();
+    }
+    let restored = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(restored, project);
+}
+
+/// Вещество помнит, какое оно, чью форму берёт и все свои ручки.
+#[test]
+fn matter_comes_back_with_its_source_and_object() {
+    let mut project = Project::new(Default::default());
+    let range = TimeRange::new(Time::ZERO, seconds(6.0)).unwrap();
+    let vessel = put(
+        &mut project,
+        ClipSpec::shape(Shape::new(ShapeKind::Star), range),
+    );
+    let frame = project.settings().frame_size();
+    for kind in MatterKind::ALL {
+        let own = put(&mut project, ClipSpec::matter(kind, frame, range));
+        let fills = property::KnobValue::Choice(Id::new("fills").unwrap());
+        let values = [
+            (PhysicsKnob::ComesFrom.id(), fills),
+            (PhysicsKnob::Density.id(), 3.0.into()),
+            (
+                PhysicsKnob::Tint.id(),
+                property::KnobValue::Color([0.25, 0.5, 0.75, 1.0]),
+            ),
+        ];
+        project.set_physics_values(own, &values.into()).unwrap();
+        project.set_matter_object(own, Some(vessel)).unwrap();
     }
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);

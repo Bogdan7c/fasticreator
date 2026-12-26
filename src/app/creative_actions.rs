@@ -87,7 +87,24 @@ impl EditorApp {
         } else {
             DEFAULT_TEXT_DURATION
         };
-        self.insert_text(piece.spec(frame, TimeRange::assume(Time::ZERO, end), None));
+        let whole = TimeRange::assume(Time::ZERO, end);
+        let range = match piece {
+            WorldPiece::Matter(_) => self.range_of_matter(whole),
+            _ => whole,
+        };
+        self.insert_text(piece.spec(frame, range, None));
+    }
+
+    /// Вода начинает литься там, где стоит курсор, и льётся до конца монтажа, но не слишком долго: каждую её секунду надо
+    /// посчитать. Длиннее её тянут за край.
+    fn range_of_matter(&self, montage: TimeRange) -> TimeRange {
+        let start = self.edit_point().max(Time::ZERO);
+        let left = montage.end().ticks() - start.ticks();
+        // У самого конца монтажа вода длится, как новый титр.
+        let longest = self.workspace.settings().longest_new_matter();
+        let length = left.max(DEFAULT_TEXT_DURATION.ticks());
+        let length = length.min(longest.ticks());
+        TimeRange::assume(start, Time::from_ticks(start.ticks() + length))
     }
 
     /// Привязывает связь к выделенному предмету. Предмет без физики её получает: привязывать неподвижное незачем.
@@ -150,7 +167,7 @@ impl EditorApp {
         }
         if let CreativeEntry::World(piece) = entry {
             let frame = self.controller.document().settings().frame_size();
-            // Сила действует на весь монтаж, а вода льётся недолго: её каждую секунду надо посчитать.
+            // Сила действует на весь монтаж, а воду кладут туда, куда показали.
             let range = match piece {
                 WorldPiece::Matter(_) => range,
                 _ => self.range_over_montage(start),

@@ -7,7 +7,7 @@ use crate::{
     model::{
         ids::ClipId,
         keyframe::KeyframeParameter,
-        physics::{ForceKind, Physics, PhysicsKnob, PhysicsRole},
+        physics::{ForceKind, MatterKind, Physics, PhysicsKnob, PhysicsRole},
         project::ClipSpec,
         simulation::ParticlePreset,
     },
@@ -22,7 +22,12 @@ pub(super) fn edit_physics(window: &mut Window, dice: &mut Dice) -> String {
         .collect();
     let frame = document.settings().frame_size();
     if dice.roll(6) == 0 {
-        let piece = dice.pick(&[WorldPiece::FORCES.as_slice(), &WorldPiece::CONNECT].concat());
+        let pieces = [
+            WorldPiece::FORCES.as_slice(),
+            &WorldPiece::CONNECT,
+            &WorldPiece::MATTER,
+        ];
+        let piece = dice.pick(&pieces.concat());
         window.app().create_world_piece(piece);
         window.settle();
         return format!("world {piece:?}");
@@ -40,7 +45,7 @@ pub(super) fn edit_physics(window: &mut Window, dice: &mut Dice) -> String {
     } else {
         let clip = bodies[dice.roll(bodies.len())];
         let knob = &PhysicsKnob::all()[dice.roll(PhysicsKnob::all().len())];
-        match dice.roll(10) {
+        match dice.roll(12) {
             0 => edit(clip, PhysicsEdit::Remove),
             1 => edit(clip, PhysicsEdit::ToggleName(any)),
             2 => edit(clip, PhysicsEdit::Force(dice.pick(&ForceKind::ALL))),
@@ -61,6 +66,9 @@ pub(super) fn edit_physics(window: &mut Window, dice: &mut Dice) -> String {
                 },
             ),
             5 => edit(clip, PhysicsEdit::BackToPhysics),
+            // Отказ — тоже исход: телу вещества не поменять, а само вещество чужой формой не станет.
+            10 => edit(clip, PhysicsEdit::Matter(dice.pick(&MatterKind::ALL))),
+            11 => edit(clip, PhysicsEdit::MatterObject(Some(any))),
             6 => EditorCommand::SetClipKeyframe {
                 clip,
                 parameter: KeyframeParameter::Physics(knob.id()),

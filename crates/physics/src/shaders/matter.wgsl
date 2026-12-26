@@ -168,6 +168,13 @@ const RECALL = 0.02;
 const EVEN = 0.97;
 // Насколько вода помнит, что разошлась: сойдясь обратно, она не толкается, пока не займёт прежнее место.
 const MOST_VOLUME = 1.03;
+// Во столько раз просторнее обычного песок уже рассыпан. У поверхности кучи крупинка видит половину соседей: это ещё куча.
+const LOOSE = 2.2;
+// Во сколько раз круче песок теряет напор, чем набирал: отдача удара — корень из обратного.
+const UNLOADS = 24.0;
+// Насколько быстро, долей объёма за секунду, расходится песок, который лежит, и тот, который отскакивает.
+const CALM_GROWTH = 0.1;
+const HARD_GROWTH = 0.6;
 // Медленнее этого, в единицах за секунду, вещество почти стоит, и такая доля скорости у него за секунду пропадает.
 const SLOW = 0.8;
 const SETTLES = 4.0;
@@ -677,7 +684,7 @@ fn settled(stuff: Stuff, old: Grain, spin: vec4f, mass: f32) -> Grain {
             long = kept;
         }
         case SAND: {
-            long = poured(stuff, &grain, long);
+            long = poured(stuff, &grain, deadened(long, grows), FULL * stuff.weight / max(mass, 1e-3));
         }
         default: { long = clamp(long, vec2f(-1.2), vec2f(1.2)); }
     }
@@ -685,8 +692,24 @@ fn settled(stuff: Stuff, old: Grain, spin: vec4f, mass: f32) -> Grain {
     return grain;
 }
 
+// Песок не пружинит: ударившись, он распрямляется много быстрее, чем разлетается, и толкать его уже нечему. Лежащего это не
+// касается: он расходится медленно, и без опоры куча бы оплыла.
+fn deadened(long: vec2f, grows: f32) -> vec2f {
+    let whole = long.x + long.y;
+    let rate = grows * f32(order.shares) / DT;
+    if whole >= 0.0 || rate <= 0.0 { return long; }
+    let lost = grows * UNLOADS * smoothstep(CALM_GROWTH, HARD_GROWTH, rate);
+    return long + min(lost, -whole) * 0.5;
+}
+
 // Песок держит сдвиг, только пока его прижимают. Объём, который он набрал, пока рассыпался, он потом отдаёт.
-fn poured(stuff: Stuff, grain: ptr<function, Grain>, long: vec2f) -> vec2f {
+// `seen` — во сколько раз просторнее, чем в плотной куче, сейчас вокруг крупинки по сетке.
+fn poured(stuff: Stuff, grain: ptr<function, Grain>, long: vec2f, seen: f32) -> vec2f {
+    // Крупинки, между которыми пусто, друг на друга не опираются: иначе песок, разорванный на лету, повисал бы рядами.
+    if seen > LOOSE {
+        (*grain).strain.w = log(LOOSE);
+        return vec2f(0.0);
+    }
     let extra = (*grain).strain.w;
     let own = long + extra * 0.5;
     let whole = own.x + own.y;
@@ -694,7 +717,7 @@ fn poured(stuff: Stuff, grain: ptr<function, Grain>, long: vec2f) -> vec2f {
     let far = length(twist);
     if whole >= 0.0 || far < 1e-9 {
         if whole >= 0.0 {
-            (*grain).strain.w = clamp(extra + long.x + long.y, 0.0, 0.3);
+            (*grain).strain.w = clamp(extra + long.x + long.y, 0.0, log(LOOSE));
             return vec2f(0.0);
         }
         (*grain).strain.w = 0.0;

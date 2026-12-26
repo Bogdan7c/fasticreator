@@ -524,6 +524,41 @@ fn sand_rests_in_a_pile_and_water_spreads() {
     assert!(pool < 0.8, "вода стоит горой: {pool}");
 }
 
+/// Упавший с высоты песок гасит удар: не отскакивает и не оставляет внутри кучи пустот.
+#[test]
+fn falling_sand_lands_dead_and_packs() {
+    let gpu = open();
+    let own = block(sand(), CELL, [3.0, 2.0], [0.0, -1.0]);
+    let scene = Scene::of(
+        vec![wall([0.5, 0.5], [8.0, -4.0])],
+        vec![(own, Amount::AtOnce)],
+    );
+    let played = scene.play(&gpu.0, 3.0, 6);
+    // Середина всего песка: после удара о дно она больше не поднимается.
+    let middles = played.grains.iter().map(|grains| {
+        let heights: Vec<f32> = grains.iter().flatten().map(|at| at[1]).collect();
+        heights.iter().sum::<f32>() / heights.len() as f32
+    });
+    let mut lowest = f32::MIN;
+    for middle in middles {
+        assert!(
+            middle > lowest - 0.05,
+            "песок отскочил: {lowest} → {middle}"
+        );
+        lowest = lowest.max(middle);
+    }
+    // Клетки в середине кучи у самого дна заполнены все.
+    let last = played.grains.last().unwrap();
+    for column in -5..5 {
+        for row in 0..4 {
+            let corner = [column as f32 * 0.2, 5.4 - 0.2 * (row + 1) as f32];
+            let inside = |at: &&[f32; 2]| (0..2).all(|i| (0.0..0.2).contains(&(at[i] - corner[i])));
+            let count = last.iter().flatten().filter(inside).count();
+            assert!(count > 0, "пусто у {corner:?}");
+        }
+    }
+}
+
 /// Снег раскалывается, глина помнит вмятину, желе возвращается к своей форме.
 #[test]
 fn every_kind_keeps_its_own_shape() {

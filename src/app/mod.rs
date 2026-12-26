@@ -127,6 +127,8 @@ mod draw_keys;
 /// Маска: клавиши и открытие из инспектора.
 pub(crate) mod lut_file;
 mod mask_actions;
+#[cfg(test)]
+mod matter_tests;
 mod model_pair;
 mod object_desk;
 mod object_fix_desk;

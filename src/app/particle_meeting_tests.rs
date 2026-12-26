@@ -36,7 +36,7 @@ fn clip(window: &Window, id: ClipId) -> &Clip {
 }
 
 /// Открывает список с подписью `label` и берёт в нём строку `row`.
-fn choose(window: &mut Window, label: &str, row: &str) {
+pub(super) fn choose(window: &mut Window, label: &str, row: &str) {
     let line = window.harness.get_by_label(label).rect().center().y;
     let lists = window
         .harness

@@ -3,8 +3,9 @@
 use super::{
     picture_tests::VIEW,
     stage_of,
-    tests::{Stage, choice, range, seconds},
+    tests::{Stage, choice, range, seconds, stock},
 };
+use crate::engine::plan::{PlaybackPlan, Purpose};
 use crate::model::{
     ids::ClipId,
     physics::{MatterKind, Physics, PhysicsKnob as Knob, PhysicsRole},
@@ -339,6 +340,68 @@ fn every_knob_reaches_the_frame() {
         "stream",
     );
     assert!(red.0 != usual.0 && red.1 == usual.1);
+}
+
+/// Черновик виден только на монтаже: он считает меньше крупинок, а экспорт остаётся чистовым.
+#[test]
+fn a_draft_is_only_for_editing() {
+    let grains = |quality: &str, purpose: Purpose| {
+        let mut stage = Stage::new();
+        let heap = stage.heap(MatterKind::Water, [0.0, 0.0], [600.0, 300.0]);
+        stage.set(heap, Knob::WhileEditing, choice(quality));
+        let stock = crate::engine::solids::Stock { purpose, ..stock() };
+        let maker = stage.works.maker(stock);
+        let plan = PlaybackPlan::snapshot_with(&stage.project, Some(maker)).unwrap();
+        let whole = stage_of(&plan.bodies().unwrap()).unwrap();
+        whole.flow_at(heap, seconds(0.5)).unwrap().grains
+    };
+    let whole = grains("final", Purpose::Final);
+    assert_eq!(grains("final", Purpose::Editing), whole);
+    assert_eq!(grains("draft", Purpose::Final), whole);
+    let draft = grains("draft", Purpose::Editing);
+    assert!(draft * 3 < whole && draft * 5 > whole, "{draft} из {whole}");
+}
+
+/// Тяжёлое давит снег и глину, и след остаётся после того, как предмет убрали. Вода же затягивается.
+#[test]
+fn a_dent_stays_in_snow_and_clay_but_not_in_water() {
+    let middle_and_side = |kind: MatterKind| {
+        let mut stage = Stage::new();
+        let heap = stage.heap(kind, [0.0, 390.0], [1000.0, 300.0]);
+        stage.set(heap, Knob::Tint, KnobValue::Color([1.0, 1.0, 1.0, 1.0]));
+        let weight = stage.block(PhysicsRole::Solid, [0.0, 0.0], [240.0, 240.0]);
+        stage.set(weight, Knob::Density, 8.0.into());
+        // Через две секунды груза уже нет.
+        let rest = stage.project.split_clip(weight, seconds(2.0)).unwrap();
+        stage.project.delete_clip(rest).unwrap();
+        let frame = stage.shoot(4.0);
+        let is_there = |pixels: &Pixels, at| seen(pixels, at)[0] > 60;
+        [0.0, 200.0].map(|x| top_of(&frame, x, 520, is_there))
+    };
+    for kind in [MatterKind::Snow, MatterKind::Clay] {
+        let [dent, side] = middle_and_side(kind);
+        assert!(dent > side + 12, "{kind:?}: яма {dent}, рядом {side}");
+    }
+    let [middle, side] = middle_and_side(MatterKind::Water);
+    assert!((middle - side).abs() < 25, "вода {middle} и {side}");
+}
+
+/// Вещество пропускает того, с кем ему запретили сталкиваться.
+#[test]
+fn matter_passes_through_the_named_one() {
+    let lands_on = |is_named: bool| {
+        let mut stage = Stage::new();
+        let shelf = stage.block(PhysicsRole::Obstacle, [0.0, 200.0], [900.0, 40.0]);
+        let sand = stage.heap(MatterKind::Sand, [0.0, 0.0], [300.0, 200.0]);
+        if is_named {
+            stage.set(sand, Knob::Meets, choice("except"));
+            stage.project.toggle_physics_name(sand, shelf).unwrap();
+        }
+        let frame = stage.shoot(2.0);
+        [150.0, 500.0].map(|y| seen(&frame, [0.0, y])[0] > 90)
+    };
+    assert_eq!(lands_on(false), [true, false]);
+    assert_eq!(lands_on(true), [false, true]);
 }
 
 /// Разрезанный клип льётся дальше, как целый, а после конца клипа вещества нет.
