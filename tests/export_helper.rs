@@ -5,7 +5,13 @@
 //! `cargo test -p fasticut --test export_helper -- --ignored --exact <имя>`.
 #![cfg(target_os = "linux")]
 
-use media_engine::test_support::{media, quadrants};
+use media_engine::{
+    denoise::NoiseLook,
+    detail::DetailLook,
+    films::FilmStyle,
+    smooth::SmoothLook,
+    test_support::{media, quadrants},
+};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -160,10 +166,18 @@ fn task_with_tracks(output: &Path, video: &Path, movie: Movie, tracks: Value) ->
     let task = json!({
         "project": project.to_string(), "output": output,
         "start_ticks": SECOND / 2, "end_ticks": SECOND / 2 + SECOND,
-        "width": movie.width, "height": movie.height,
+        "width": movie.width, "height": movie.height, "crops": false,
         "frame_rate_numerator": 30, "frame_rate_denominator": 1,
         "format": {"container": movie.container, "codec": movie.codec},
-        "video_bit_rate": 8_000_000, "audio_bit_rate": 256_000
+        "video_bit_rate": 8_000_000, "audio_bit_rate": 256_000,
+        // Чем готовить кадры впрок: в этих роликах готовить нечего, поэтому всё по умолчанию.
+        "prepared": FilmStyle::default(), "noise": NoiseLook::default(),
+        "detail": DetailLook::default(), "kept_physics": null,
+        "smooth": {"look": SmoothLook::default(), "shutter": 0.5},
+        "recipe": {
+            "follower": "", "edge": "", "detail": 0, "soft_reach": 0.0, "hair_reach": 0.0,
+            "hardness": 0.0, "fix_blend": 0.0
+        }
     });
     format!("{task}\n")
 }
