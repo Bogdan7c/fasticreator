@@ -90,8 +90,10 @@ impl WorldPiece {
         let thick = height * THICKNESS;
         let (sides, place) = match self {
             Self::Matter(matter) => {
-                let mut style = ClipStyle::default();
-                style.pos_y = -height * SOURCE_HEIGHT;
+                let style = ClipStyle {
+                    pos_y: -height * SOURCE_HEIGHT,
+                    ..ClipStyle::default()
+                };
                 return ClipSpec::matter(matter, frame, range).with_style(style);
             }
             Self::Force(force) => return ClipSpec::force(force, range),

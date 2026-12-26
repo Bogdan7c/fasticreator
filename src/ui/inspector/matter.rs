@@ -12,9 +12,13 @@ use crate::{
     model::{
         ids::ClipId,
         physics::{ComesFrom, MatterKind, Physics, PhysicsKnob},
-        project::Clip,
+        project::{Clip, LinkPolicy},
     },
-    widgets::{control::Availability, menu::menu_marked_row},
+    widgets::{
+        button::{ButtonLook, labelled_button},
+        control::Availability,
+        menu::menu_marked_row,
+    },
 };
 use effect_catalog::KnobValues;
 use egui::Ui;
@@ -148,12 +152,21 @@ fn source_rows(
             });
         }
     });
-    let is_seen = name.is_some_and(Clip::enabled);
-    if physics.comes_from() == ComesFrom::Object && is_seen {
-        note(
-            ui,
-            config,
-            "The object itself stays. To make it fall apart, disable its clip on the timeline",
-        );
+    let Some(object) = name.filter(|_| physics.comes_from() == ComesFrom::Object) else {
+        return;
+    };
+    // Рассыпаться должен сам предмет: пока он виден, песок сыплется из-за него.
+    let label = if object.enabled() {
+        "Hide the object itself"
+    } else {
+        "Show the object itself"
+    };
+    let look = ButtonLook::Raised;
+    if labelled_button(ui, None, label, look, availability, config).clicked() {
+        edits.commands.push(EditorCommand::SetClipsEnabled {
+            clips: vec![object.id()],
+            enabled: !object.enabled(),
+            links: LinkPolicy::IgnoreLinks,
+        });
     }
 }

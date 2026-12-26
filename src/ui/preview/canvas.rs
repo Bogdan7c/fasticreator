@@ -936,7 +936,9 @@ fn editable_target_by_id(
     playhead: Time,
 ) -> Option<EditableTarget<'_>> {
     // У слоя нет ни места, ни размера: двигать в кадре нечего.
-    let clip = clip_in_sight(document, clip, playhead).filter(|clip| !clip.is_adjustment())?;
+    let clip = clip_in_sight(document, clip, playhead)?;
+    // И у вещества, которое взяло чужую форму, своего места нет.
+    let clip = (!clip.is_adjustment() && !clip.takes_form()).then_some(clip)?;
     Some(EditableTarget {
         // Обрезать можно только видео: у титра и облака частиц своих краёв нет.
         crop_supported: clip.has_material()

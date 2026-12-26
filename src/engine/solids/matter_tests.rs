@@ -275,7 +275,9 @@ fn every_knob_reaches_the_frame() {
         let all = all.map(|[x, y]| pixels.at(place(x, VIEW.width), place(y, VIEW.height)));
         (all.collect::<Vec<_>>(), stage.flow(own, 1.6).1)
     };
-    let cases: [(MatterKind, &str, &[(Knob, f32)]); 4] = [
+    /// Вещество, источник и ручки с другими значениями.
+    type Case = (MatterKind, &'static str, &'static [(Knob, f32)]);
+    let cases: [Case; 4] = [
         (
             MatterKind::Water,
             "stream",

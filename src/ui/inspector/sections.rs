@@ -455,7 +455,10 @@ fn show_picture(
     edits: &mut Edits,
 ) {
     let capabilities = part.capabilities();
-    if !capabilities.layer {
+    // Вещество в чужой форме своего места не имеет, а размножать и гнуть разлитое по всему кадру нечего.
+    let takes_form = part.clips().any(Clip::takes_form);
+    let is_matter = part.clips().any(Clip::is_matter);
+    if !capabilities.layer && !takes_form {
         show_transform(ui, config, part, masks.frame, keep, availability, edits);
     }
     if capabilities.text {
@@ -463,9 +466,11 @@ fn show_picture(
     }
     show_opacity(ui, config, part, availability, edits);
     show_clip_masks(ui, config, part, masks, availability, edits);
-    copies::show(ui, config, part, availability, edits);
-    zones::show(ui, config, part, masks.zones, availability, edits);
-    pins::show(ui, config, part, masks.pins, availability, edits);
+    if !is_matter {
+        copies::show(ui, config, part, availability, edits);
+        zones::show(ui, config, part, masks.zones, availability, edits);
+        pins::show(ui, config, part, masks.pins, availability, edits);
+    }
     if capabilities.video {
         show_crop(ui, config, part, availability, edits);
     }

@@ -68,6 +68,12 @@ impl Clip {
         self.has_picture() && self.simulation().is_none() && !self.is_matter()
     }
 
+    /// Вещество стоит там, где чужой предмет: своё место ему ни к чему.
+    pub fn takes_form(&self) -> bool {
+        let physics = self.physics().filter(|_| self.is_matter());
+        physics.is_some_and(|own| own.comes_from().needs_object())
+    }
+
     /// Нарисована ли фигура одной обводкой: внутри у неё пусто.
     pub(crate) fn is_hollow(&self) -> bool {
         self.shape().is_some_and(|shape| {
