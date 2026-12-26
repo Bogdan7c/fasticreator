@@ -41,6 +41,7 @@ mod outside;
 mod own_look;
 mod particle_meeting;
 mod particles;
+mod physics;
 mod pins;
 mod place;
 mod record;

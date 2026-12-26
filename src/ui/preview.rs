@@ -37,6 +37,7 @@ mod path_canvas;
 mod pen_canvas;
 mod pen_draft;
 /// Выделение щелчком по картинке.
+pub(crate) mod physics_canvas;
 mod pick_canvas;
 mod pick_ring;
 mod pins_canvas;

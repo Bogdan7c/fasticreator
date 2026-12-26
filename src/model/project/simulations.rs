@@ -181,7 +181,7 @@ impl Project {
     }
 
     /// Клипы, которые видны вместе с этим, от ближней дорожки к дальней.
-    fn neighbours_of(&self, clip: ClipId, suits: impl Fn(&Clip) -> bool) -> Vec<&Clip> {
+    pub(super) fn neighbours_of(&self, clip: ClipId, suits: impl Fn(&Clip) -> bool) -> Vec<&Clip> {
         let tracks = || self.tracks.iter().enumerate();
         let own = tracks().find_map(|(height, track)| Some((height, track.clip(clip)?)));
         let Some((height, own)) = own else {

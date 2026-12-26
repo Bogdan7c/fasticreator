@@ -58,7 +58,7 @@ use crate::state::timeline::TimelineTool;
 // но этому модулю нужно вернуть только документные действия.
 use super::keyframes;
 use super::volume_line::{self, VolumeLineView};
-use super::{blade, clip_menu, fade_handles, fine_trim, groups, speed_line};
+use super::{blade, clip_menu, fade_handles, fall_marks, fine_trim, groups, speed_line};
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
 
@@ -221,6 +221,9 @@ pub fn show_clips(
         let on_line = (volume_line::has_line(clip) && !state.timeline.speed_line.is_shown())
             .then_some(KeyframeParameter::Style(StyleParameter::Volume));
         keyframes::paint_marks(&painter, rect, clip, on_line, &ctx.config.theme);
+        let place = (ctx.frame, ctx.view);
+        let owner = (ctx.document, clip);
+        fall_marks::paint(&painter, rect, place, owner, &ctx.config.theme);
         if track.locked() {
             draw_lock_hatch(&painter, rect, &ctx.config.theme);
         }

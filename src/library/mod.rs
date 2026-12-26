@@ -18,6 +18,7 @@
 pub(crate) mod card;
 // Открытый словарь typed creative providers без UI и без сторонних каталогов.
 pub(crate) mod creative;
+mod world_piece;
 // Подмодуль переноса карточки на таймлайн.
 pub(crate) mod drag;
 // Подмодуль очереди импорта: файлы, которые ещё не стали источниками.
@@ -46,3 +47,4 @@ pub use import::{ImportId, ImportQueue, ImportStatus};
 pub use query::{CardFilter, CardSort, CardView, LibraryQuery};
 // Отдаём наружу вкладки и подразделы панели.
 pub use tab::{EffectShelf, LibraryTab};
+pub use world_piece::WorldPiece;

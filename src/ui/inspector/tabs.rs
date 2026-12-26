@@ -87,6 +87,8 @@ fn label_of(tab: InspectorTab, selection: &InspectorSelection<'_>) -> &'static s
         && selection.clips().all(|clip| clip.simulation().is_some())
     {
         "Particles"
+    } else if tab == InspectorTab::Video && selection.clips().all(Clip::is_force) {
+        "Force"
     } else if tab == InspectorTab::Video && selection.clips().all(|clip| clip.is_group()) {
         "Group"
     } else if tab == InspectorTab::Video && selection.clips().all(is_graphic) {
@@ -111,12 +113,16 @@ fn remembered(context: &Context) -> InspectorTab {
     tab.unwrap_or(InspectorTab::Video)
 }
 
+const fn has_no_picture(clip: &Clip) -> bool {
+    clip.is_group() || clip.is_force()
+}
+
 fn offered(selection: &InspectorSelection<'_>) -> Vec<InspectorTab> {
     let is_useful = |tab: &InspectorTab| {
         tab.target()
             .is_none_or(|target| !selection.part(target).is_empty())
-            // У группы нет картинки: красить и украшать нечего.
-            && (*tab != InspectorTab::Color || !selection.clips().all(Clip::is_group))
+            // У группы и у силы нет картинки: красить и украшать нечего.
+            && (*tab != InspectorTab::Color || !selection.clips().all(has_no_picture))
     };
     InspectorTab::ALL.into_iter().filter(is_useful).collect()
 }

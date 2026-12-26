@@ -78,6 +78,7 @@ fn resolve(
         | CreativeEntry::TitleStyle(_)
         | CreativeEntry::Shape(_)
         | CreativeEntry::Particles(_)
+        | CreativeEntry::World(_)
         | CreativeEntry::Chart(_)
         | CreativeEntry::Counter
         | CreativeEntry::Drawing(_)

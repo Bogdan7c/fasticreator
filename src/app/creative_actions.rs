@@ -5,8 +5,8 @@ use super::file_dialogs::FilePurpose;
 use super::lut_file::read_lut;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::effect_library::LutKey;
-use crate::library::LibraryTab;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
+use crate::library::{LibraryTab, WorldPiece};
 use crate::model::creative::EffectPlacement;
 use crate::model::creative::{EffectKind, Joint, Transition};
 use crate::model::effects::EffectTarget;
@@ -70,6 +70,20 @@ impl EditorApp {
         self.create_text(CreativeEntry::Particles(preset), self.edit_point());
     }
 
+    /// Сила действует на то, что рядом с ней на дорожках, поэтому тоже ложится внутрь графики.
+    pub(super) fn create_world_piece(&mut self, piece: WorldPiece) {
+        self.enter_selected_graphic();
+        // С середины падения сила или земля появились бы посреди действия: они нужны всё время.
+        let frame = self.controller.document().settings().frame_size();
+        let content = self.controller.document().content_duration();
+        let end = if content > Time::ZERO {
+            content
+        } else {
+            DEFAULT_TEXT_DURATION
+        };
+        self.insert_text(piece.spec(frame, TimeRange::assume(Time::ZERO, end)));
+    }
+
     pub(super) fn create_text(&mut self, entry: CreativeEntry, at: Time) {
         match entry {
             CreativeEntry::Chart(kind) => return self.create_chart(kind, at),
@@ -93,6 +107,11 @@ impl EditorApp {
                 self.range_over_montage(start)
             };
             self.insert_text(ClipSpec::simulation(preset.name(), simulation, range));
+            return;
+        }
+        if let CreativeEntry::World(piece) = entry {
+            let frame = self.controller.document().settings().frame_size();
+            self.insert_text(piece.spec(frame, self.range_over_montage(start)));
             return;
         }
         if let CreativeEntry::Shape(kind) = entry {
@@ -151,6 +170,7 @@ impl EditorApp {
                 | CreativeEntry::TitleStyle(_)
                 | CreativeEntry::Shape(_)
                 | CreativeEntry::Particles(_)
+                | CreativeEntry::World(_)
                 | CreativeEntry::Chart(_)
                 | CreativeEntry::Counter
                 | CreativeEntry::Drawing(_)
@@ -243,6 +263,7 @@ impl EditorApp {
             | CreativeEntry::Counter
             | CreativeEntry::Shape(_)
             | CreativeEntry::Particles(_)
+            | CreativeEntry::World(_)
             | CreativeEntry::Drawing(_)
             | CreativeEntry::Template(_)
             | CreativeEntry::Transition(_) => {}

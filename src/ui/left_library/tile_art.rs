@@ -1,7 +1,7 @@
 //! Картинки плиток каталога. Плитку эффекта рисует он сам (`app/effect_tiles`), остальное —
 //! условные рисунки: кадры пользователя сюда не попадают.
 
-use super::chart_art;
+use super::{chart_art, world_art};
 use crate::config::AppConfig;
 use crate::library::{CreativeEntry, Shelves};
 use crate::model::effects::{BuiltInEffect, EffectTarget};
@@ -49,6 +49,10 @@ pub(super) fn paint(
             if let Some(preset) = ParticlePreset::find(id) {
                 particle_art::paint(&painter, rect, preset, config.theme.text_primary);
             }
+        }
+        CreativeEntry::World(piece) => {
+            painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
+            world_art::paint(&painter, rect, piece, config);
         }
         CreativeEntry::Chart(kind) => {
             painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);

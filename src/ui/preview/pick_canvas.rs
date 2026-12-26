@@ -17,6 +17,7 @@ use crate::{
     model::{
         ids::ClipId,
         mask::MaskVector,
+        physics::Ride,
         project::{Clip, LaidArea, Project},
         time::Time,
     },
@@ -220,6 +221,16 @@ fn hits(stage: &PickStage<'_>, at: Pos2) -> Vec<Hit> {
     found
 }
 
+/// Как далеко от середины буквы за неё ещё берутся, в точках титра.
+fn piece_reach(clip: &Clip, at: Time) -> f32 {
+    /// Доля кегля: буквы чуть ниже его и разной ширины.
+    const SHARE: f32 = 0.45;
+    let text = clip.text_presentation();
+    text.map_or(0.0, |text| {
+        text.style_at(clip.local_time(at)).format.size * SHARE
+    })
+}
+
 /// Лежит ли клип под точкой экрана и закрывает ли он при этом весь кадр. `None` — точка мимо него.
 fn under_hand(stage: &PickStage<'_>, clip: &Clip, at: Pos2) -> Option<bool> {
     let sights = stage.document.sights_of(clip.id());
@@ -228,7 +239,19 @@ fn under_hand(stage: &PickStage<'_>, clip: &Clip, at: Pos2) -> Option<bool> {
         return None;
     }
     let viewport = stage.viewport.on_plane(clip.laid_at(stage.at, &sights));
-    let own = |place: ProjectPoint| shown.untouched(MaskVector::new(place.x, place.y));
+    if let Some(pieces) = clip.fallen_pieces_at(stage.at, &sights) {
+        // Упавшую букву берут за неё саму: рамка титра осталась там, где он стоял.
+        let ProjectPoint { x, y } = viewport.viewport_to_project(at);
+        let reach = piece_reach(clip, stage.at) * shown.scale_y() / 100.0;
+        let is_near = |ride: Ride| ride.place.minus(MaskVector::new(x, y)).length() < reach;
+        return pieces.into_iter().flatten().any(is_near).then_some(false);
+    }
+    let ride = clip.ride_of_fall(stage.at, &sights);
+    // Упавшее ищут там, где оно лежит, а меряют там, где стояло.
+    let own = |ProjectPoint { x, y }: ProjectPoint| {
+        let place = MaskVector::new(x, y);
+        shown.untouched(ride.map_or(place, |ride| ride.origin(place)))
+    };
     let area = visible_area(stage.document, clip, stage.at)?;
     let is_inside = |place: MaskVector| {
         let away = place.minus(area.center);
@@ -236,7 +259,7 @@ fn under_hand(stage: &PickStage<'_>, clip: &Clip, at: Pos2) -> Option<bool> {
     };
     let place = own(viewport.viewport_to_project(at));
     let course = Course::of(clip, stage.at, &sights, viewport);
-    let is_hit = course.is_under(at)
+    let is_hit = ride.is_none() && course.is_under(at)
         || is_inside(place) && !is_in_hollow(stage, clip, &course, area, place, shown.scale_x());
     if !is_hit || !is_seen_through_matte(stage, clip, at) {
         return None;

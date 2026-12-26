@@ -8,6 +8,7 @@ use super::copies;
 use super::masks::{MaskPanel, show_clip_masks};
 use super::motion_blur;
 use super::particles;
+use super::physics;
 use super::pins;
 use super::place::{axis_rows, pivot_row, position_row};
 use super::template;
@@ -212,6 +213,16 @@ impl ShownTab<'_> {
         graphic::colors(ui, config, &part, document, availability, edits);
         let panel = self.panels.masks;
         particles::show(ui, config, &part, panel, availability, edits);
+        if part.clips().next().is_some() && part.clips().all(Clip::is_force) {
+            // Силу не видно: ни движений, ни масок, ни скорости у неё нет. А у ветра и тяжести нет и места.
+            physics::show_force(ui, config, &part, availability, edits);
+            if part.clips().all(Clip::has_reach) {
+                family::show(ui, config, &part, document, availability, edits);
+                let (frame, keep) = (self.panels.masks.frame, self.panels.keep);
+                show_transform(ui, config, &part, frame, keep, availability, edits);
+            }
+            return None;
+        }
         follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);
         let animate = |ui: &mut Ui, edits: &mut Edits| {
             let panel = animate::AnimatePanel {

@@ -440,6 +440,7 @@ fn show_menu(
         | CreativeEntry::TitleStyle(_)
         | CreativeEntry::Shape(_)
         | CreativeEntry::Particles(_)
+        | CreativeEntry::World(_)
         | CreativeEntry::Chart(_)
         | CreativeEntry::Counter
         | CreativeEntry::Drawing(_)
@@ -491,6 +492,9 @@ const fn hint(entry: CreativeEntry) -> &'static str {
         CreativeEntry::Shape(_) => {
             "Click to put it in the middle, or drag it onto the picture or the timeline"
         }
+        CreativeEntry::World(_) => {
+            "Click to add it at the playhead, or drag it onto the picture. It acts on everything with physics"
+        }
         CreativeEntry::Particles(_) => {
             "Click to add it at the playhead, or drag it onto the picture or the timeline"
         }
@@ -510,6 +514,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
         CreativeEntry::Shape(kind) => LibraryAction::CreateShape(kind),
         CreativeEntry::Particles(preset) => LibraryAction::CreateParticles(preset),
+        CreativeEntry::World(piece) => LibraryAction::CreateWorldPiece(piece),
         CreativeEntry::Chart(kind) => LibraryAction::CreateChart { kind, table: None },
         CreativeEntry::Counter => LibraryAction::CreateCounter,
         CreativeEntry::Drawing(compound) => LibraryAction::PlaceDrawing(compound),

@@ -43,6 +43,7 @@ pub mod object_search;
 pub mod originals;
 pub mod outline_pull;
 pub mod particle_desk;
+pub mod physics_desk;
 pub mod pin_tool;
 /// Лёгкие копии: сколько готово и облегчён ли кадр.
 pub mod proxies;

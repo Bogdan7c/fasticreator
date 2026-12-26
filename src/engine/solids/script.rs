@@ -17,9 +17,9 @@ use std::{
 };
 
 /// Что значат сто процентов, в единицах расчёта: кадр в них высотой 10,8.
-mod full {
+pub(super) mod full {
     /// Тяжесть: за полторы секунды буква пролетает весь кадр.
-    pub(super) const GRAVITY: f32 = 10.0;
+    pub(in crate::engine::solids) const GRAVITY: f32 = 10.0;
     /// Скорость ветра.
     pub(super) const WIND: f32 = 8.0;
     /// Скорость на вихре.

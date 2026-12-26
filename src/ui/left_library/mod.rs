@@ -49,6 +49,7 @@ pub(crate) mod actions;
 mod captions;
 mod chart_art;
 mod empty;
+mod world_art;
 // Плитки титров, эффектов и переходов.
 mod creative;
 pub use creative::TILE_RATIO;

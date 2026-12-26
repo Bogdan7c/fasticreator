@@ -33,6 +33,12 @@ impl ClipSpec {
         }
     }
 
+    /// Клип под своим именем.
+    pub fn named(mut self, name: &str) -> Self {
+        name.clone_into(&mut self.name);
+        self
+    }
+
     /// Клип сразу участвует в физике.
     pub fn with_physics(mut self, physics: Physics) -> Self {
         self.physics = Some(physics);
@@ -53,6 +59,12 @@ impl Clip {
     pub(super) fn keyed_physics(&mut self) -> Result<&mut Physics, KeyframeError> {
         self.physics_mut()
             .ok_or(KeyframeError::ParameterNotAnimated)
+    }
+
+    /// Сила, которая действует только в своём круге: у такой есть место.
+    pub fn has_reach(&self) -> bool {
+        let force = self.physics().and_then(Physics::force);
+        self.is_force() && force.is_some_and(|force| !force.is_everywhere())
     }
 
     pub const fn is_force(&self) -> bool {
@@ -103,15 +115,19 @@ impl Clip {
         self.released_at().map_or(at, |released| at.min(released))
     }
 
+    /// Куда физика увела клип целиком. `None` — его ещё не отпустили, он распался на буквы или расчёта нет.
+    pub fn ride_of_fall(&self, at: Time, sights: &ClipSights) -> Option<Ride> {
+        self.released_at().filter(|released| at > *released)?;
+        if self.falls_apart() {
+            return None;
+        }
+        let bodies = sights.bodies.as_ref().and_then(BodyBoard::bodies)?;
+        bodies.ride_at(self.id(), at)
+    }
+
     /// Клип там, куда его увела физика.
     pub(super) fn fallen(&self, own: PosedLook, at: Time, sights: &ClipSights) -> PosedLook {
-        let is_falling = self.released_at().is_some_and(|released| at > released);
-        if !is_falling || self.falls_apart() {
-            return own;
-        }
-        let bodies = sights.bodies.as_ref().and_then(BodyBoard::bodies);
-        let ride = bodies.and_then(|bodies| bodies.ride_at(self.id(), at));
-        let Some(ride) = ride else {
+        let Some(ride) = self.ride_of_fall(at, sights) else {
             return own;
         };
         let mut fallen = own;
@@ -216,6 +232,14 @@ impl Project {
             named.push(other);
         }
         Ok(EditOutcome::Changed)
+    }
+
+    /// Кто ещё участвует в физике рядом с этим клипом: видны они хоть в один момент вместе. Ближние по дорожкам —
+    /// первыми.
+    pub fn bodies_beside(&self, clip: ClipId) -> Vec<&Clip> {
+        self.neighbours_of(clip, |other| {
+            other.enabled() && other.body_pieces().is_some()
+        })
     }
 
     /// Участвует ли в открытом монтаже в физике хоть кто-нибудь, кто падает.

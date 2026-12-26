@@ -8,7 +8,7 @@
 //! | `path` | Куда физика увела тело: вопрос клипа к расчёту |
 mod path;
 
-pub use path::{Bodies, BodyBoard, Readiness, Ride};
+pub use path::{Bodies, BodyBoard, Readiness, Ride, Strike};
 
 use super::{
     ids::ClipId,
@@ -51,6 +51,27 @@ pub enum PhysicsKnob {
 }
 
 impl PhysicsKnob {
+    const ALL: [Self; 18] = [
+        Self::Acts,
+        Self::Strength,
+        Self::Direction,
+        Self::Reach,
+        Self::Gusts,
+        Self::Pieces,
+        Self::Weight,
+        Self::Bounce,
+        Self::Grip,
+        Self::Starts,
+        Self::StartTime,
+        Self::KeepsPush,
+        Self::Edges,
+        Self::Turns,
+        Self::Air,
+        Self::Throw,
+        Self::Spin,
+        Self::Meets,
+    ];
+
     pub fn knob(self) -> &'static Knob {
         &KNOBS[self as usize]
     }
@@ -62,6 +83,11 @@ impl PhysicsKnob {
     /// Все ручки, видны они сейчас или нет.
     pub fn all() -> &'static [Knob] {
         &KNOBS
+    }
+
+    /// Чья это ручка по её имени.
+    pub fn of(id: Id) -> Option<Self> {
+        Self::ALL.into_iter().find(|own| own.id() == id)
     }
 
     pub fn described(id: Id) -> Option<&'static Knob> {
@@ -189,6 +215,16 @@ pub enum MeetingRule {
     Everything,
     Only,
     Except,
+}
+
+impl MeetingRule {
+    pub fn value(self) -> KnobValue {
+        choice(match self {
+            Self::Everything => "everything",
+            Self::Only => "only",
+            Self::Except => "except",
+        })
+    }
 }
 
 /// Физика клипа вместе с ключами.
@@ -320,15 +356,6 @@ impl Physics {
 
     pub(crate) const fn named_mut(&mut self) -> &mut Vec<ClipId> {
         &mut self.named
-    }
-
-    /// Сталкивается ли тело с этим клипом, если спросить только его самого.
-    pub fn meets(&self, other: ClipId) -> bool {
-        match self.meeting_rule() {
-            MeetingRule::Everything => true,
-            MeetingRule::Only => self.named.contains(&other),
-            MeetingRule::Except => !self.named.contains(&other),
-        }
     }
 
     pub const fn values(&self) -> &KnobValues {

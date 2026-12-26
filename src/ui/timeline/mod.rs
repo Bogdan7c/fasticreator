@@ -52,6 +52,7 @@ pub use effect_layer::layer_range;
 mod balance_button;
 mod drop_media;
 mod fade_handles;
+mod fall_marks;
 mod mixer;
 mod object_lanes;
 mod repair_bar;

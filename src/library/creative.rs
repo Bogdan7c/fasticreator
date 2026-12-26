@@ -3,6 +3,7 @@
 //! Здесь только перечень: что показать и под каким заголовком. Рисует его левая панель,
 //! а применяет приложение.
 
+use super::WorldPiece;
 use crate::effect_library::{EffectLibrary, LutKey, OwnLut};
 use crate::library::{EffectShelf, LibraryTab, search::Facts};
 use crate::model::chart::ChartKind;
@@ -70,6 +71,8 @@ pub enum CreativeEntry {
     Shape(ShapeKind),
     /// Частицы из готового набора.
     Particles(Id),
+    /// То, с чем сталкиваются и что толкает: сила, земля, стена.
+    World(WorldPiece),
     /// Диаграмма по таблице проекта.
     Chart(ChartKind),
     /// Титр с бегущим числом.
@@ -111,6 +114,7 @@ impl CreativeEntry {
             | Self::TitleStyle(_)
             | Self::Shape(_)
             | Self::Particles(_)
+            | Self::World(_)
             | Self::Chart(_)
             | Self::Counter
             | Self::Drawing(_)
@@ -146,6 +150,12 @@ impl CreativeEntry {
                 ..named
             };
         }
+        if matches!(self, Self::World(_)) {
+            return Facts {
+                keywords: vec!["physics", "force"],
+                ..named
+            };
+        }
         let Some(id) = self.effect_id() else {
             return named;
         };
@@ -167,6 +177,7 @@ impl CreativeEntry {
             Self::TitleStyle(place) => shelves.styles.get(place).map_or("", |style| &style.name),
             Self::Shape(kind) => kind.label(),
             Self::Particles(id) => ParticlePreset::find(id).map_or("", ParticlePreset::name),
+            Self::World(piece) => piece.label(),
             // Рядом лежит фигура «Line»: в поиске их было бы не различить.
             Self::Chart(ChartKind::Line) => "Line chart",
             Self::Chart(kind) => kind.label(),
@@ -274,6 +285,7 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
                 group("Shapes", shapes.to_vec()),
                 group("Charts", charts),
                 group("Particles", particles.collect()),
+                group("Forces", WorldPiece::ALL.map(CreativeEntry::World).to_vec()),
             ];
             // Пока своих шаблонов нет, слова о них не отодвигают то, чем уже можно рисовать.
             if templates.entries.is_empty() {

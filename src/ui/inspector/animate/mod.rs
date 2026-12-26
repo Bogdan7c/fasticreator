@@ -17,6 +17,7 @@ mod tile_art;
 
 use super::{
     creative::{EffectTools, small_button},
+    physics,
     rows::{Edits, HeaderButton, TALL_ROW_HEIGHT, section_header_with},
     selection_view::{InspectorSelection, pack_commands},
 };
@@ -109,6 +110,7 @@ pub(super) fn show(
             });
         }
     }
+    physics::show_card(ui, config, selection, availability, rows.edits);
 }
 
 /// Открытое движение помнит само окно: в проекте ему делать нечего.

@@ -545,7 +545,9 @@ impl EditorApp {
         // Фигура остаётся там, куда её бросили: ею обводят и закрывают. Титр у лица встаёт рядом.
         let keeps_place = matches!(
             pending.hand.cargo,
-            Cargo::Text(CreativeEntry::Shape(_) | CreativeEntry::Particles(_))
+            Cargo::Text(
+                CreativeEntry::Shape(_) | CreativeEntry::Particles(_) | CreativeEntry::World(_)
+            )
         );
         if let Some(beside) = goal.beside.filter(|_| !keeps_place) {
             let frame = self.controller.document().settings().frame_size();

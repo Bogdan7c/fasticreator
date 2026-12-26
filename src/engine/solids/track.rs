@@ -4,7 +4,7 @@ use crate::{
     engine::plan::World,
     model::{
         ids::ClipId,
-        physics::{Bodies, Readiness, Ride},
+        physics::{Bodies, Readiness, Ride, Strike},
         time::Time,
     },
 };
@@ -351,6 +351,45 @@ impl Bodies for Fallen {
             patience: Patience::TakesWhatIsReady,
             office: self.office.clone(),
         })
+    }
+
+    fn strikes_of(&self, clip: ClipId) -> Vec<Strike> {
+        /// Столько шагов тело после удара молчит: отскок тут же ударил снова — это тот же удар.
+        const QUIET: i64 = 6;
+        let progress = self.course.progress();
+        let Some(layout) = progress.layout() else {
+            return Vec::new();
+        };
+        let Some(owner) = layout.owners.get(&clip) else {
+            return Vec::new();
+        };
+        // Тело, которое упало с высоты всего кадра, ударяется так.
+        let full = (2.0 * super::script::full::GRAVITY * Units::FRAME_HEIGHT).sqrt();
+        let own = owner
+            .parts
+            .iter()
+            .flatten()
+            .map(|body| (body.number, i64::MIN));
+        let mut last: HashMap<usize, i64> = own.collect();
+        let mut strikes = Vec::new();
+        for (number, step) in progress.steps.iter().enumerate() {
+            let number = layout.first + number as i64;
+            for hit in &step.hits {
+                let Some(before) = last.get_mut(&hit.body) else {
+                    continue;
+                };
+                let is_new = number.saturating_sub(*before) > QUIET;
+                *before = number;
+                if is_new {
+                    strikes.push(Strike {
+                        at: super::actor::moment_of(number),
+                        place: layout.units.on_frame(hit.place),
+                        force: hit.speed / full,
+                    });
+                }
+            }
+        }
+        strikes
     }
 
     fn readiness(&self) -> Option<Readiness> {

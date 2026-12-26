@@ -1638,6 +1638,7 @@ impl EditorApp {
                 LibraryAction::CreateTitle => self.create_title(),
                 LibraryAction::CreateShape(kind) => self.create_shape(kind),
                 LibraryAction::CreateParticles(preset) => self.create_particles(preset),
+                LibraryAction::CreateWorldPiece(piece) => self.create_world_piece(piece),
                 LibraryAction::CreateStyledTitle(style) => self.create_styled_title(style),
                 LibraryAction::CreateSubtitle => self.create_subtitle(),
                 LibraryAction::Transcript(action) => self.apply_transcript_action(action),

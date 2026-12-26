@@ -144,7 +144,7 @@ show_when = { starts = ["at_time"], acts = ["solid"] }
 
 [[knob]]
 id = "keeps_push"
-name = "Keeps the push"
+name = "Keep the push"
 about = "The object flies on with the speed its own animation gave it"
 type = "boolean"
 default = true

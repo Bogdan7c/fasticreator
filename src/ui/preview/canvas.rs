@@ -37,8 +37,8 @@ use super::{
     course::{self, Course},
     draw_canvas,
     guides::{self, GuideLine, Guides},
-    mask_canvas, particles_canvas, path_canvas, pick_canvas, pins_canvas, pivot_canvas,
-    shape_canvas,
+    mask_canvas, particles_canvas, path_canvas, physics_canvas, pick_canvas, pins_canvas,
+    pivot_canvas, shape_canvas,
     title_canvas::{self, TypingPlace},
     title_sides, track_canvas, zones_canvas,
 };
@@ -446,6 +446,7 @@ pub(super) fn show(
         actions.extend(pivot_canvas::show(ui, &stage, state));
         actions.extend(zones_canvas::show(ui, &stage, state));
         actions.extend(particles_canvas::show(ui, &stage, state));
+        actions.extend(physics_canvas::show(ui, &stage, state));
     }
     // Этот интерактивный rect держит pointer capture на всё время drag, даже когда курсор вышел за handle.
     // Показать курсор только для допустимого действия; клик мимо handles и тела не создаёт transform.
@@ -521,7 +522,7 @@ fn held_area(document: &Project, clip: &Clip, at: Time) -> LaidArea {
     let frame = document.settings().material_frame();
     let is_graphic = clip.compound().is_some_and(|it| document.is_graphic(it));
     let is_title = clip.text_presentation().is_some();
-    let is_tight = is_title || is_graphic || clip.is_group();
+    let is_tight = is_title || is_graphic || clip.is_group() || clip.is_force();
     let inside = is_tight.then(|| untouched_area(document, clip, at));
     inside.flatten().unwrap_or(LaidArea {
         center: MaskVector::ZERO,

@@ -81,6 +81,7 @@ pub struct UiState {
     pub zones: super::zone_desk::ZoneDesk,
     /// Силы частиц: какая открыта и что тянут на картинке.
     pub particles: super::particle_desk::ParticleDesk,
+    pub physics: super::physics_desk::PhysicsDesk,
     /// Сети для вырезания предметов и ход счёта у масок выделенного клипа.
     pub cutouts: super::object_search::CutoutsView,
     /// Правка цвета прямо на кадре.

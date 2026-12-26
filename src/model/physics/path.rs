@@ -20,6 +20,11 @@ impl Ride {
     pub fn carried(&self, point: MaskVector) -> MaskVector {
         self.place.plus(point.minus(self.start).turned(self.turn))
     }
+
+    /// Обратно: откуда приехала точка, которая теперь здесь.
+    pub fn origin(&self, point: MaskVector) -> MaskVector {
+        self.start.plus(point.minus(self.place).turned(-self.turn))
+    }
 }
 
 /// Тела одного монтажа.
@@ -35,6 +40,19 @@ pub trait Bodies: Send + Sync {
 
     /// Докуда расчёт дошёл. `None` — он ещё не начинался.
     fn readiness(&self) -> Option<Readiness>;
+
+    /// Удары клипа, сколько их уже известно, по порядку времени.
+    fn strikes_of(&self, clip: ClipId) -> Vec<Strike>;
+}
+
+/// Клип или его часть обо что-то ударились.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Strike {
+    pub at: Time,
+    /// Где это случилось, от середины кадра.
+    pub place: MaskVector,
+    /// Сила: единица — упал с высоты всего кадра. Бывает и больше.
+    pub force: f32,
 }
 
 /// Какая часть монтажа посчитана.
@@ -53,6 +71,8 @@ pub struct Readiness {
 pub struct BodyBoard(Arc<RwLock<Option<Arc<dyn Bodies>>>>);
 
 impl BodyBoard {
+    /// Доска, на которой уже что-то висит.
+    #[cfg(test)]
     pub fn with(bodies: Arc<dyn Bodies>) -> Self {
         Self(Arc::new(RwLock::new(Some(bodies))))
     }

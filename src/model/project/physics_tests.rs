@@ -5,7 +5,7 @@ use crate::model::{
     keyframe::KeyframeParameter,
     mask::MaskVector,
     motion::{Edge, MotionKind, MovePreset},
-    physics::{Bodies, PhysicsKnob, Readiness, Ride},
+    physics::{Bodies, PhysicsKnob, Readiness, Ride, Strike},
     project::{GapPolicy, LinkPolicy, TrackKind},
     shape::{Shape, ShapeKind},
 };
@@ -66,6 +66,10 @@ impl Bodies for Fallen {
 
     fn readiness(&self) -> Option<Readiness> {
         None
+    }
+
+    fn strikes_of(&self, _: ClipId) -> Vec<Strike> {
+        Vec::new()
     }
 }
 

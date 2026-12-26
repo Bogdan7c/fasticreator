@@ -5,12 +5,13 @@ use crate::{
     config::AppConfig,
     model::{
         motion::{Actor, MotionKind, MotionPlace, Pose, Subject, TextUnit},
+        physics::PhysicsRole,
         settings::ProjectSettings,
         time::{TICKS_PER_SECOND, Time},
     },
     theme::shape::CONTROL_RADIUS,
 };
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, epaint::RectShape};
+use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2, epaint::RectShape};
 
 /// Какая доля плитки занята нарисованным клипом.
 const CLIP_SHARE: f32 = 0.42;
@@ -84,6 +85,66 @@ pub(super) fn paint(
     };
     painter.add(Shape::closed_line(clip.corners(&Pose::REST), trace));
     clip.paint(painter, &pose, ink);
+}
+
+/// Плитка физики: тело падает и отскакивает, а препятствие стоит, пока об него стукаются.
+pub(super) fn paint_fall(
+    painter: &Painter,
+    place: Rect,
+    role: PhysicsRole,
+    playing: Option<f64>,
+    config: &AppConfig,
+) {
+    /// Одно падение вместе с отскоками, в секундах, и что видно на стоящей плитке.
+    const LOOP: f64 = 1.6;
+    const STILL: f64 = 0.28;
+    /// Ускорение в высотах пути за секунду в квадрате и доля скорости после удара.
+    const PULL: f64 = 9.0;
+    const BOUNCE: f64 = 0.5;
+    let theme = &config.theme;
+    painter.rect_filled(place, CONTROL_RADIUS, theme.field_bg);
+    let side = place.height() * 0.24;
+    let floor = place.bottom() - place.height() * 0.16;
+    let ink = theme.text_primary;
+    let mut left = playing.map_or(STILL, |seconds| seconds % LOOP);
+    // Свободное падение по отрезкам между ударами: высота в долях всего пути.
+    let (mut speed, mut height) = (0.0, 1.0);
+    let height = loop {
+        let root: f64 = speed * speed + 2.0 * PULL * height;
+        let hit = (speed + root.sqrt()) / PULL;
+        if left < hit {
+            break height + speed * left - PULL * left * left / 2.0;
+        }
+        left -= hit;
+        speed = (PULL * hit - speed) * BOUNCE;
+        height = 0.0;
+        if speed < 0.2 {
+            break 0.0;
+        }
+    };
+    let is_solid = role == PhysicsRole::Solid;
+    let ground = Rect::from_min_max(Pos2::new(place.left(), floor), place.right_bottom());
+    // Главное на плитке — тот, о ком она: второй нарисован бледнее.
+    let shade = |is_main: bool| {
+        if is_main {
+            ink
+        } else {
+            ink.gamma_multiply(0.35)
+        }
+    };
+    let low = CornerRadius {
+        sw: CONTROL_RADIUS as u8,
+        se: CONTROL_RADIUS as u8,
+        ..CornerRadius::ZERO
+    };
+    painter.rect_filled(ground, low, shade(!is_solid));
+    let way = floor - place.top() - side * 1.4;
+    let bottom = floor - height as f32 * way;
+    let body = Rect::from_min_size(
+        Pos2::new(place.center().x - side / 2.0, bottom - side),
+        Vec2::splat(side),
+    );
+    painter.rect_filled(body, 1.0, shade(is_solid));
 }
 
 /// Стрелка, от которой нарисована доля `share`.

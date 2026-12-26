@@ -10,7 +10,7 @@
 // Импортируем устойчивые идентификаторы: намерения адресуются значениями.
 use crate::captions::CaptionLength;
 use crate::effect_library::LutKey;
-use crate::library::CreativeEntry;
+use crate::library::{CreativeEntry, WorldPiece};
 use crate::model::chart::ChartKind;
 use crate::model::ids::{CompoundId, MediaId, TableId};
 use crate::model::project::{Material, SourceEdit};
@@ -160,6 +160,8 @@ pub enum LibraryAction {
     CreateShape(ShapeKind),
     /// Частицы из готового набора.
     CreateParticles(property::Id),
+    /// Сила, земля или стена.
+    CreateWorldPiece(WorldPiece),
     /// Диаграмма под курсором. Таблицу, которой не назвали, выбирает приложение.
     CreateChart {
         kind: ChartKind,

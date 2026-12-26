@@ -1,7 +1,8 @@
 //! Меню под «+»: плитки готовых движений. Пока мышь стоит на плитке, движение играет на ней и на
 //! самом клипе в просмотре; воспроизведение при этом не включается, и звука нет.
-use super::{MotionRows, audition, tile_art};
+use super::{MotionRows, audition, physics, tile_art};
 use crate::{
+    config::AppConfig,
     editor::EditorCommand,
     library::DEFAULT_TRANSITION_DURATION,
     model::{
@@ -12,6 +13,7 @@ use crate::{
             Cycle, CycleKind, Edge, Edges, FOLLOW_SOUND, MotionKind, MotionPlace, MoveOrder,
             MovePreset, Subject, TextUnit, TravelPreset,
         },
+        physics::PhysicsRole,
         project::{Clip, MotionEdit},
         time::{TICKS_PER_SECOND, Time},
     },
@@ -47,6 +49,29 @@ const BEAT: Cycle = Cycle {
     order: MoveOrder::Forward,
     crossing: Time::ZERO,
 };
+
+/// Вкладка меню.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Motion(MotionPlace),
+    Physics,
+}
+
+impl Tab {
+    const ALL: [Self; 4] = [
+        Self::Motion(MotionPlace::In),
+        Self::Motion(MotionPlace::During),
+        Self::Motion(MotionPlace::Out),
+        Self::Physics,
+    ];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Motion(place) => place.label(),
+            Self::Physics => "Physics",
+        }
+    }
+}
 
 /// Движение на плитке. У титра и у картинки ручки разные, поэтому каждому клипу его собирают
 /// отдельно.
@@ -107,12 +132,20 @@ pub(super) fn show(button: &Response, rows: &mut MotionRows<'_, '_>, subject: Su
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|menu| {
             menu.set_width(TILE.x * COLUMNS as f32 + GAP * (COLUMNS as f32 - 1.0) + BAR);
-            let mut place = menu
+            let offers_physics = physics::fits(rows.selection);
+            let tabs = Tab::ALL.map(|tab| (tab, tab.label()));
+            // Звуку, слою и силе падать нечем: вкладки у них нет.
+            let tabs = if offers_physics {
+                &tabs[..]
+            } else {
+                &tabs[..3]
+            };
+            let mut tab = menu
                 .data(|kept| kept.get_temp(id))
-                .unwrap_or(MotionPlace::In);
-            let places = MotionPlace::ALL.map(|place| (place, place.label()));
-            segmented(menu, &places, &mut place, rows.config);
-            menu.data_mut(|kept| kept.insert_temp(id, place));
+                .filter(|tab| tabs.iter().any(|(known, _)| known == tab))
+                .unwrap_or(Tab::Motion(MotionPlace::In));
+            segmented(menu, tabs, &mut tab, rows.config);
+            menu.data_mut(|kept| kept.insert_temp(id, tab));
             menu.add_space(4.0);
             // Вкладки одной высоты — по самой полной: иначе меню перескочило бы из-под мыши на другую
             // сторону кнопки.
@@ -124,9 +157,70 @@ pub(super) fn show(button: &Response, rows: &mut MotionRows<'_, '_>, subject: Su
                 .min_scrolled_height(height)
                 .show(menu, |list| {
                     list.set_min_height(height);
-                    offers(list, rows, subject, place);
+                    match tab {
+                        Tab::Motion(place) => offers(list, rows, subject, place),
+                        Tab::Physics => physics_offers(list, rows),
+                    }
                 });
         });
+}
+
+/// Плитки физики.
+fn physics_offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>) {
+    ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+    ui.horizontal(|ui| {
+        for (role, name) in physics::ROLES {
+            let size = TILE + Vec2::new(0.0, LABEL_HEIGHT);
+            let (place, response) = ui.allocate_exact_size(size, Sense::click());
+            let label = format!("Physics: {name}");
+            response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+            let playing = response.hovered().then(|| watched_for(ui, response.id));
+            let art = Rect::from_min_size(place.min, TILE);
+            let painter = ui.painter().with_clip_rect(art.intersect(ui.clip_rect()));
+            tile_art::paint_fall(&painter, art, role, playing, rows.config);
+            frame_tile(ui, &response, art, name, playing.is_some(), rows.config);
+            if playing.is_some() {
+                ui.ctx().request_repaint();
+            }
+            let hint = match role {
+                PhysicsRole::Obstacle => "Stays where it is, and others hit it",
+                _ => "Falls, rolls and hits others",
+            };
+            if response.on_hover_text(hint).clicked() {
+                rows.edits
+                    .commands
+                    .extend(physics::turn_on(rows.selection, role));
+                ui.close();
+            }
+        }
+    });
+}
+
+/// Рамка плитки и её подпись.
+fn frame_tile(
+    ui: &Ui,
+    response: &Response,
+    art: Rect,
+    name: &str,
+    is_playing: bool,
+    config: &AppConfig,
+) {
+    let theme = &config.theme;
+    let edge = if is_playing || response.has_focus() {
+        theme.focus_ring
+    } else {
+        theme.field_border
+    };
+    let stroke = Stroke::new(1.0, edge);
+    ui.painter()
+        .rect_stroke(art, CONTROL_RADIUS, stroke, StrokeKind::Inside);
+    ui.painter().text(
+        Pos2::new(art.center().x, art.bottom() + LABEL_HEIGHT / 2.0),
+        Align2::CENTER_CENTER,
+        name,
+        FontId::proportional(10.0),
+        theme.text_secondary,
+    );
 }
 
 /// Высота вкладки без прокрутки.
@@ -225,7 +319,6 @@ fn tile(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, offer: &Of
     let kind = offer.kind(subject, usual);
     let playing = response.hovered().then(|| watched_for(ui, response.id));
     let art = Rect::from_min_size(place.min, TILE);
-    let theme = &rows.config.theme;
     let painter = ui.painter().with_clip_rect(art.intersect(ui.clip_rect()));
     match offer {
         Offer::Join(_, effect) => {
@@ -239,21 +332,8 @@ fn tile(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, subject: Subject, offer: &Of
         }
         _ => tile_art::paint(&painter, art, (&kind, subject), playing, rows.config),
     }
-    let edge = if playing.is_some() || response.has_focus() {
-        theme.focus_ring
-    } else {
-        theme.field_border
-    };
-    let stroke = Stroke::new(1.0, edge);
-    ui.painter()
-        .rect_stroke(art, CONTROL_RADIUS, stroke, StrokeKind::Inside);
-    ui.painter().text(
-        Pos2::new(art.center().x, art.bottom() + LABEL_HEIGHT / 2.0),
-        Align2::CENTER_CENTER,
-        offer.label(),
-        FontId::proportional(10.0),
-        theme.text_secondary,
-    );
+    let is_playing = playing.is_some();
+    frame_tile(ui, &response, art, offer.label(), is_playing, rows.config);
     if response.clicked() {
         add(ui, rows, offer, usual);
         ui.close();
