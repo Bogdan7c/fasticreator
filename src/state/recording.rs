@@ -4,7 +4,7 @@
 //! поэтому не бывает, а нажимать «старт» и бежать к мыши не нужно.
 use crate::{
     model::{ids::ClipId, mask::MaskVector, time::Time},
-    workspace::RecordingSettings,
+    preferences::RecordingSettings,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]

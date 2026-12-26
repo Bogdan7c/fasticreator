@@ -4,7 +4,7 @@
 //! в том же потоке: пока шаблон пишется, читать его незачем.
 use super::{
     PackError, REMOVED_FOLDER, ShelfPlaces, ShelvedTemplate, TemplateDraft, TemplateKey,
-    free_place, is_template, opening, packing,
+    TemplateProblem, free_place, is_template, opening, packing,
 };
 use crate::model::project::TemplateMark;
 use lettering::Fonts;
@@ -50,7 +50,7 @@ pub(crate) enum ShelfNews {
     Imported {
         file: PathBuf,
         /// Имя, под которым шаблон встал на полку, или почему не встал.
-        name: Result<String, String>,
+        name: Result<String, TemplateProblem>,
     },
     /// Переименовать или убрать не вышло.
     Refused(String),
@@ -278,7 +278,7 @@ impl Keeper {
         );
     }
 
-    fn import(&mut self, file: &Path) -> Result<String, String> {
+    fn import(&mut self, file: &Path) -> Result<String, TemplateProblem> {
         // Непригодный файл на полку не кладут: о нём говорят сразу.
         let sent = opening::open(file, &self.places, &self.fonts)?;
         let mut shelved = self.known.values().filter_map(|it| it.shelved.as_ref());

@@ -1,5 +1,6 @@
 //! Настройки запуска host: CLI не зависит от реализации оконного цикла.
-use crate::{config::AppConfig, model::fixtures::RunRequest};
+use super::launch::RunRequest;
+use crate::config::AppConfig;
 use winit::{dpi::LogicalSize, window::WindowAttributes};
 
 /// Старый override не игнорируем: владелец должен увидеть удаление legacy host,

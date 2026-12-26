@@ -12,16 +12,11 @@ use crate::model::ids::CompoundId;
 use crate::model::shape::ShapeKind;
 use crate::model::simulation::ParticlePreset;
 use crate::model::time::{TICKS_PER_SECOND, Time};
-use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::template_shelf::{ShelvedTemplate, TemplateKey};
 use crate::title_styles::{StylePlace, TitleStyles};
 use effect_catalog::{Effect, EffectTarget, Role, built_in};
 use property::Id;
-use std::{
-    borrow::Cow,
-    collections::{BTreeSet, HashMap},
-    sync::Arc,
-};
+use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
 
 /// Длительность нового титра или субтитра.
 pub const DEFAULT_TEXT_DURATION: Time = Time::from_ticks(3 * TICKS_PER_SECOND);
@@ -33,8 +28,6 @@ pub const DEFAULT_TRANSITION_DURATION: Time = Time::from_ticks(TICKS_PER_SECOND)
 pub struct Shelves<'a> {
     pub styles: &'a TitleStyles,
     pub effects: &'a EffectLibrary,
-    /// Готовые картинки эффектов.
-    pub tiles: &'a HashMap<TileKey, EffectTile>,
     pub favorites: &'a BTreeSet<Id>,
     /// Графика из файлов, какая есть в проекте.
     pub drawings: &'a [ShelvedDrawing],
@@ -398,13 +391,12 @@ mod tests {
 
     #[test]
     fn every_built_in_effect_and_transition_is_reachable_from_the_library() {
-        let (styles, effects, tiles, favorites) = Default::default();
+        let (styles, effects, favorites) = Default::default();
         let shelves = Shelves {
             drawings: &[],
             templates: &[],
             styles: &styles,
             effects: &effects,
-            tiles: &tiles,
             favorites: &favorites,
             shelf: EffectShelf::default(),
         };
@@ -422,13 +414,12 @@ mod tests {
 
     #[test]
     fn only_source_and_caption_tabs_have_no_catalogue() {
-        let (styles, effects, tiles, favorites) = Default::default();
+        let (styles, effects, favorites) = Default::default();
         let shelves = Shelves {
             drawings: &[],
             templates: &[],
             styles: &styles,
             effects: &effects,
-            tiles: &tiles,
             favorites: &favorites,
             shelf: EffectShelf::default(),
         };

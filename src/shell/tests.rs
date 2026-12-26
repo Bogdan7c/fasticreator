@@ -1,10 +1,6 @@
 //! Config/CLI boundary и прежний headless compose без оконного lifecycle.
 use super::*;
-use crate::{
-    app::EditorApp,
-    config::AppConfig,
-    model::fixtures::{CliRequest, parse_args},
-};
+use crate::{app::EditorApp, config::AppConfig};
 
 #[test]
 fn native_selection_is_explicit_and_unknown_host_keeps_cause() {
@@ -49,7 +45,7 @@ fn cli_and_config_reach_undecorated_window_without_mutating_request() {
     assert_eq!(settings.minimum_size, config.layout.min_window_size);
     assert_eq!(request, original);
     assert_eq!(
-        request.workspace_path.unwrap(),
+        request.start.workspace_path.unwrap(),
         std::path::PathBuf::from("/tmp/s19-workspace.toml")
     );
     assert_eq!(
@@ -65,7 +61,7 @@ fn empty_and_demo_still_produce_renderable_ui_without_a_native_window() {
         else {
             panic!("run expected")
         };
-        let fixture = crate::model::fixtures::Fixture::load(request.fixture.unwrap());
+        let fixture = crate::model::fixtures::Fixture::load(request.start.fixture.unwrap());
         let mut editor = EditorApp::for_tests_with_fixture(AppConfig::default(), fixture);
         let context = egui::Context::default();
         let mut output = context.run_ui(

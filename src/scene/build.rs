@@ -2,7 +2,7 @@
 //!
 //! Своих правил у сборщика нет: всё, чего нельзя сделать руками, откажет и здесь.
 use super::{
-    materials, motions, shapes,
+    Usual, materials, motions, shapes,
     steps::{Action, Gathering, MadeId, Options, Reads, Step, StepEnd},
     titles,
     values::{Refusal, Taking, easing, knob_value, number, seconds, unknown},
@@ -12,7 +12,6 @@ use crate::{
         CommandError, CompoundEdit, DocumentChange, EditorCommand, EditorController, FamilyEdit,
     },
     engine::{self, frames_when_wrapped},
-    library::DEFAULT_TEXT_DURATION,
     model::{
         clip_style::ClipStyle,
         ids::{ClipId, ObjectId},
@@ -29,8 +28,7 @@ use crate::{
         time::{Time, TimeRange},
         tracking::{ObjectSpec, SurfaceFit, WhenHidden},
     },
-    ui::notices::command_error_text,
-    workspace::DrawingSettings,
+    refusal_words::command_error_text,
 };
 use property::KnobValue;
 use std::{
@@ -79,8 +77,8 @@ struct Builder {
     failed: HashSet<MadeId>,
     /// Папка сценария: от неё считаются пути файлов.
     folder: PathBuf,
-    /// Длина клипа, если сценарий её не назвал.
-    usual_length: Time,
+    /// То, чего сценарий не назвал.
+    usual: Usual,
 }
 
 /// Когда клип на экране и как стоит в кадре.
@@ -100,13 +98,17 @@ struct Look {
 }
 
 /// Собирает проект или называет все неверные шаги сразу: исправлять их по одному — это прогон на каждый.
-pub(super) fn build(steps: Vec<Step>, folder: &Path) -> Result<Project, Vec<Refused>> {
+pub(super) fn build(
+    steps: Vec<Step>,
+    folder: &Path,
+    usual: Usual,
+) -> Result<Project, Vec<Refused>> {
     let mut builder = Builder {
         controller: EditorController::new(Project::new(ProjectSettings::default())),
         made: HashMap::new(),
         failed: HashSet::new(),
         folder: folder.to_owned(),
-        usual_length: DEFAULT_TEXT_DURATION,
+        usual,
     };
     let mut refused = Vec::new();
     for Step { line, action } in steps {
@@ -233,7 +235,7 @@ impl Builder {
                 .map_err(|_| format!("{fps} frames per second is impossible"))?,
             None => usual.frame_rate(),
         };
-        self.usual_length = options.time("length")?.unwrap_or(self.usual_length);
+        self.usual.length = options.time("length")?.unwrap_or(self.usual.length);
         options.finish(&SCENE)?;
         let settings = ProjectSettings::new(frame, rate, usual.audio());
         self.controller = EditorController::new(Project::new(settings));
@@ -299,7 +301,7 @@ impl Builder {
         options.finish(&[
             "from", "start", "length", "at", "pivot", "scale", "rotation", "opacity", "volume",
         ])?;
-        let still_length = placement.length.unwrap_or(self.usual_length);
+        let still_length = placement.length.unwrap_or(self.usual.length);
         let spec = materials::media_spec(&self.path(path), still_length)?;
         let change = self.apply(EditorCommand::AddMediaSource { spec })?;
         let DocumentChange::MediaSourceAdded { media } = change else {
@@ -324,7 +326,7 @@ impl Builder {
     fn add_drawing(&mut self, id: MadeId, path: &str, options: Options) -> Result<(), Refusal> {
         let mut options = Taking::new(options);
         let placement = self.placement(&mut options)?;
-        let mut size = DrawingSettings::default();
+        let mut size = self.usual.drawings;
         if let Some(share) = options.number("share")? {
             size.size_percent = share;
         }
@@ -334,7 +336,7 @@ impl Builder {
         let read = materials::drawing(&self.path(path))?;
         let add = CompoundEdit::AddDrawing {
             drawing: Box::new(read.fitted(self.frame(), size.share())),
-            length: placement.length.unwrap_or(self.usual_length),
+            length: placement.length.unwrap_or(self.usual.length),
         };
         let change = self.apply(EditorCommand::Compound(add))?;
         let DocumentChange::DrawingAdded { compound } = change else {
@@ -603,7 +605,7 @@ impl Builder {
     }
 
     fn range(&self, placement: &Placement) -> Result<TimeRange, Refusal> {
-        let length = placement.length.unwrap_or(self.usual_length);
+        let length = placement.length.unwrap_or(self.usual.length);
         let end = placement.start.checked_add(length);
         let range = end.and_then(|end| TimeRange::new(placement.start, end));
         range.map_err(|_| "`length` must be longer than nothing".into())

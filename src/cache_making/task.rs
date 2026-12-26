@@ -1,6 +1,9 @@
 //! Задание помощнику.
 use crate::engine::{
-    cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe, solids::KeptShelf,
+    cutouts::CutoutRecipe,
+    shelves::{FootageLooks, Shelves},
+    smooth_frames::SmoothRecipe,
+    solids::KeptShelf,
 };
 use crate::{
     model::{
@@ -139,16 +142,13 @@ impl OpenMontage {
         })
     }
 
-    pub(super) const fn smooth(&self) -> SmoothRecipe {
-        self.smooth
-    }
-
-    pub(super) const fn noise(&self) -> NoiseLook {
-        self.noise
-    }
-
-    pub(super) const fn detail(&self) -> DetailLook {
-        self.detail
+    /// Как улучшать кадры, чтобы подошли те же готовые копии, что и у окна.
+    pub(super) const fn looks(&self) -> FootageLooks {
+        FootageLooks {
+            noise: self.noise,
+            detail: self.detail,
+            smooth: self.smooth,
+        }
     }
 
     pub(super) fn physics(&self) -> KeptShelf {
@@ -250,5 +250,24 @@ mod tests {
         };
         assert_eq!(task.part(), Ok(part));
         assert_eq!(task.style(), style);
+    }
+
+    /// С другими числами помощник искал бы и клал не те готовые копии, что ждёт окно.
+    #[test]
+    fn the_helper_improves_footage_the_way_the_window_does() {
+        let project = Project::new(crate::model::settings::ProjectSettings::default());
+        let usual = FootageLooks::usual();
+        let mut chosen = usual;
+        chosen.noise.neighbours += 1;
+        chosen.detail.calm += 1;
+        chosen.smooth.look.samples += 1;
+        chosen.smooth.shutter = 0.75;
+        for looks in [usual, chosen] {
+            let window = Shelves::of_system(looks);
+            let handed = OpenMontage::of(&project, &window).unwrap();
+            let text = serde_json::to_string(&handed).unwrap();
+            let heard: OpenMontage = serde_json::from_str(&text).unwrap();
+            assert_eq!(heard.looks(), looks);
+        }
     }
 }

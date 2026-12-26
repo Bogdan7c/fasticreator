@@ -99,7 +99,7 @@ fn a_file_that_cannot_be_cleaned_says_so_and_does_not_stop_the_rest() {
     window.click("Smooth");
     smooth::wait(&mut window);
     assert!(ordered(&mut window).is_some());
-    finish(&mut window, Err(Stop::Failed("Transparent".to_owned())));
+    finish(&mut window, Err(Stop::from("Transparent".to_owned())));
     window
         .harness
         .get_by_label("Noise cannot be removed from this file.");

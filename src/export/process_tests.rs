@@ -2,6 +2,7 @@
 use super::super::queue::{ExportNews, ExportPhase, ExportQueue};
 use super::super::request::tests::{demo, request};
 use super::*;
+use crate::{engine::refusal::EngineRefusal, helper_channel::HelperFailure};
 use media_engine::films::FilmStyle;
 use std::path::Path;
 
@@ -65,6 +66,32 @@ fn helper_receives_the_whole_task_and_its_words_reach_the_queue() {
 }
 
 #[test]
+fn a_refusal_reaches_the_queue_as_a_code_or_as_the_words_of_the_helper() {
+    let folder = folder("export-refusal");
+    let refusal = EngineRefusal::NoSound {
+        file: "intro.mov".to_owned(),
+    };
+    for (line, expected) in [
+        (
+            r#"{"failed":{"engine":{"no_sound":{"file":"intro.mov"}}}}"#,
+            HelperFailure::Engine(refusal),
+        ),
+        (
+            r#"{"failed":"Missing files: intro.mov"}"#,
+            HelperFailure::Told("Missing files: intro.mov".to_owned()),
+        ),
+    ] {
+        let mut queue = queue(&format!("echo '{line}'"));
+        submit(&mut queue, &folder.join("movie.mp4"));
+        let news = wait(&mut queue, |phase| matches!(phase, ExportPhase::Failed(_)));
+        let file = "movie.mp4".to_owned();
+        let reason = expected;
+        assert_eq!(news, [ExportNews::Failed { file, reason }]);
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn crashed_helper_is_a_failure_and_leaves_no_debris() {
     let folder = folder("export-crash");
     // Так же падает настоящий помощник: драйвер обрывает его посреди записи.
@@ -76,6 +103,9 @@ fn crashed_helper_is_a_failure_and_leaves_no_debris() {
     let news = wait(&mut queue, |phase| matches!(phase, ExportPhase::Failed(_)));
     let [ExportNews::Failed { reason, .. }] = &news[..] else {
         panic!("{news:?}");
+    };
+    let HelperFailure::Told(reason) = reason else {
+        panic!("{reason:?}");
     };
     assert!(reason.contains("signal: 6"), "{reason}");
     assert_eq!(

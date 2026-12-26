@@ -154,8 +154,7 @@ fn a_file_that_cannot_be_smoothed_is_left_alone() {
     wait(&mut window);
     assert!(ordered(&mut window).is_some());
     let reason = "Transparent".to_owned();
-    window.app().fake_cache_maker.state().events =
-        vec![CacheEvent::Ended(Err(Stop::Failed(reason)))];
+    window.app().fake_cache_maker.state().events = vec![CacheEvent::Ended(Err(Stop::from(reason)))];
     window.settle();
     window
         .harness

@@ -3,9 +3,9 @@ use super::music;
 use crate::{
     config::AppConfig,
     model::time::{TICKS_PER_SECOND, Time},
+    spoken::gaps::GapRules,
     state::{
         UiState,
-        speech_gaps::GapRules,
         transcript::{GapsView, TranscriptStage},
     },
     theme::shape::BUTTON_HEIGHT,

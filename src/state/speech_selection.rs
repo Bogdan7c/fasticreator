@@ -2,13 +2,13 @@
 //!
 //! Слово узнают по месту в файле и на монтаже, а не по номеру в списке: пока речь ещё слушают,
 //! список растёт. Слово, которого больше нет, выделенным не считается.
-use super::transcript::{SaidAt, TranscriptLine, TranscriptWord};
 use crate::model::{
     ids::MediaId,
     project::CutPlace,
     settings::FrameRate,
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
+use crate::spoken::{TranscriptLine, TranscriptWord, WordKey};
 use std::ops::Range;
 
 /// Сколько тишины остаётся рядом с вырезанным, если она там была: края слов найдены неточно,
@@ -17,22 +17,6 @@ const KEPT_SILENCE: i64 = TICKS_PER_SECOND / 25;
 /// Молчание длиннее — уже не пауза между словами, а происходящее в кадре. Вместе со словами
 /// оно не уходит.
 const LONGEST_PAUSE: i64 = TICKS_PER_SECOND;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct WordKey {
-    said: SaidAt,
-    /// Один и тот же кусок файла бывает на монтаже не раз.
-    start: Time,
-}
-
-impl WordKey {
-    pub const fn of(word: &TranscriptWord) -> Self {
-        Self {
-            said: word.said,
-            start: word.start,
-        }
-    }
-}
 
 /// Слова от одного до другого, в любую сторону.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

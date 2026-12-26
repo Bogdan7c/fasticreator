@@ -20,6 +20,8 @@ mod curve_shelf;
 mod drawings;
 mod effect_library;
 mod effect_presets;
+/// Таблица цвета из файла.
+mod lut_file;
 // Показ папки средствами рабочего стола.
 mod desktop;
 // Декларируем пробу незнакомых эффектов в отдельном процессе.
@@ -31,19 +33,31 @@ mod file_watch;
 mod model;
 // Декларируем мост к медиадвижку: таймлайн, проигрыватель, разбор файлов.
 mod engine;
+/// Язык, которым помощники рассказывают о работе.
+mod helper_channel;
 // Декларируем кадры движка внутри интерфейса без копирования.
 mod gpu_textures;
 // Рисование интерфейса видеокартой.
 mod painter;
 // Декларируем библиотеку медиа: вкладки, правила списка и очередь импорта.
 mod library;
+/// Настройки инструментов без раскладки окна.
+mod preferences;
 // Декларируем файл проекта: версионированное описание документа, чтение и запись.
 mod personal_file;
 mod project_file;
+/// Слова к причинам отказа: одни и те же в окне и без него.
+mod refusal_words;
 // Сборка сцены сценарием без окна.
 mod scene;
 // Декларируем границу медиасервисов: контракт запросов, мок и службу очереди.
 mod media;
+/// Просьбы и события файла проекта.
+mod saving;
+/// «Сбалансировать звук»: расчёт в своём потоке.
+mod sound_balance;
+/// Речь монтажа: слова на своих местах и паузы между ними.
+mod spoken;
 // Декларируем состояние интерфейса.
 mod state;
 // Декларируем геометрию таймлайна: перевод время↔пиксели, деления линейки, области панели.
@@ -69,7 +83,7 @@ use config::AppConfig;
 // Импортируем структуру приложения.
 use app::EditorApp;
 // Импортируем разбор аргументов, запрос запуска и текст справки.
-use model::fixtures::{CliRequest, parse_args, usage};
+use shell::{CliRequest, parse_args, usage};
 
 // Запускаем нативное окно редактора или, по особому ключу, экспорт без окна.
 fn main() -> anyhow::Result<std::process::ExitCode> {
@@ -92,7 +106,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     if let Some((flag, rest)) = args.split_first()
         && flag == scene::HELPER_FLAG
     {
-        return Ok(scene::run_helper(rest));
+        return Ok(scene::run_helper(rest, usual_of_scenes()));
     }
     // И так же считают впрок то, чему нужен свежий процесс.
     if args
@@ -155,8 +169,16 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         .spawn(|| lettering::Fonts::shared().families())?;
     // Единственный native host получает готовые настройки и владельцев редактора.
     shell::run(
-        move |gpu| EditorApp::start(config, run, gpu),
+        move |gpu| EditorApp::start(config, run.start, gpu),
         shell_settings,
     )?;
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// Обычные значения сценария: те же, что у клипов и рисунков, поставленных руками.
+fn usual_of_scenes() -> scene::Usual {
+    scene::Usual {
+        length: library::DEFAULT_TEXT_DURATION,
+        drawings: preferences::DrawingSettings::default(),
+    }
 }

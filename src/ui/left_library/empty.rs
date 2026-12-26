@@ -2,8 +2,9 @@
 
 use super::LibraryAction;
 use crate::config::AppConfig;
+use crate::ui::notices;
 use crate::widgets::control::Availability;
-use crate::widgets::import_tile::import_tile;
+use crate::widgets::import_tile::{ImportTileWords, import_tile};
 use egui::{ScrollArea, Ui};
 
 /// Возвращаем тот же typed import intent, который использует populated-library toolbar.
@@ -20,18 +21,19 @@ pub(super) fn show(
         .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show(ui, |content| {
-            if import_tile(content, availability, config).clicked() {
+            let words = ImportTileWords {
+                title: notices::LIBRARY_IMPORT_LABEL,
+                hint: notices::LIBRARY_IMPORT_HINT,
+            };
+            if import_tile(content, words, availability, config).clicked() {
                 actions.push(LibraryAction::ImportFiles);
             }
             content.add_space(config.widget_layout.content_gap);
-            content.colored_label(
-                config.theme.text_secondary,
-                crate::ui::notices::LIBRARY_EMPTY,
-            );
+            content.colored_label(config.theme.text_secondary, notices::LIBRARY_EMPTY);
             content.add_space(config.widget_layout.content_gap);
             content.colored_label(
                 config.theme.text_secondary,
-                crate::ui::notices::LIBRARY_EMPTY_CAPABILITIES,
+                notices::LIBRARY_EMPTY_CAPABILITIES,
             );
         });
 }

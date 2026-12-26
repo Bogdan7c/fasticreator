@@ -25,7 +25,7 @@ impl DrawingSettings {
     /// Мельче рисунок в кадре не найти, а крупнее он вылез бы за край вдесятеро.
     const SIZES: std::ops::RangeInclusive<f32> = 1.0..=1000.0;
 
-    pub(super) fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         *self == Self::default()
     }
 

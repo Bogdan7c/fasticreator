@@ -122,7 +122,7 @@ fn a_failure_is_said_and_the_picture_stays_live() {
     bench.window.seek(0.0);
     bench.window.click("Original");
     bench.window.settle();
-    let failure = Stop::Failed("No space".into());
+    let failure = Stop::from("No space".to_owned());
     bench.maker().events = vec![CacheEvent::Ended(Err(failure))];
     bench.window.settle();
     // Формат проверен и исправен: дело не в нём.

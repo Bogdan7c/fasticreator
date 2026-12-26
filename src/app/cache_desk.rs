@@ -31,6 +31,7 @@ use crate::{
         prepared::PreparedView,
         settings_window::{Measuring, RecipeCheck},
     },
+    ui::notices,
     workspace::FrameChoice,
 };
 use media_engine::{
@@ -305,7 +306,8 @@ impl CacheDesk {
             Ok(()) => {}
             // Остановили сами: понадобится — посчитается снова.
             Err(Stop::Cancelled) => return None,
-            Err(Stop::Failed(reason)) => {
+            Err(Stop::Failed(failure)) => {
+                let reason = notices::helper_failure_text(&failure);
                 if let Some((film, format)) = job.film() {
                     self.lost(film, format, &reason);
                     return None;
@@ -332,20 +334,21 @@ impl CacheDesk {
         match (job, outcome) {
             (_, Err(Stop::Cancelled)) => None,
             (ProxyJob::Weigh { source, .. }, outcome) => {
-                if let Err(Stop::Failed(reason)) = outcome {
+                if let Err(Stop::Failed(failure)) = outcome {
+                    let reason = notices::helper_failure_text(&failure);
                     eprintln!("Файл {} не измерен: {reason}", source.display());
                 }
                 Some(Done::FileWeighed(source))
             }
             (ProxyJob::Make { part, .. }, Ok(())) => Some(Done::Proxy(part)),
-            (ProxyJob::Make { part, recipe }, Err(Stop::Failed(reason))) => {
+            (ProxyJob::Make { part, recipe }, Err(Stop::Failed(failure))) => {
                 if let FilmCoder::Card(format) = recipe.coder {
                     self.suspect(format);
                 }
                 Some(Done::ProxyLost {
                     part,
                     recipe,
-                    reason,
+                    reason: notices::helper_failure_text(&failure),
                 })
             }
         }
@@ -373,7 +376,9 @@ impl CacheDesk {
                 RecipeCheck::Works,
             ),
             Err(Stop::Cancelled) => RecipeCheck::Waiting,
-            Err(Stop::Failed(reason)) => RecipeCheck::Fails(reason),
+            Err(Stop::Failed(failure)) => {
+                RecipeCheck::Fails(notices::helper_failure_text(&failure))
+            }
         };
         // Пока проверяли, могли попросить о другом.
         if self.check_of(&recipe).is_some() {
@@ -398,7 +403,8 @@ impl CacheDesk {
         match outcome {
             Ok(()) => self.trials.refresh(format),
             Err(Stop::Cancelled) => {}
-            Err(Stop::Failed(reason)) => {
+            Err(Stop::Failed(failure)) => {
+                let reason = notices::helper_failure_text(&failure);
                 eprintln!("Формат {} не годится: {reason}", format.key());
                 self.trials.remember(format, Verdict::Fails);
             }

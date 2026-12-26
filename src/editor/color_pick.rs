@@ -1,8 +1,7 @@
 //! Диапазон маски по цвету, на который показали мышью: щелчок берёт похожие цвета, протяжка —
 //! всё более далёкие. Окна и видеокарты здесь нет.
 use crate::model::mask::{MaskParameter, MaskValues, WHOLE_CIRCLE};
-use media_engine::color_range::{hue_degrees, saturation};
-use media_engine::scopes::luma;
+use color::signal::{hue_degrees, luma, saturation};
 
 /// Слабее этого цвет считается серым: оттенка у него нет, и маска смотрит только на яркость.
 const COLORLESS: f32 = 0.06;

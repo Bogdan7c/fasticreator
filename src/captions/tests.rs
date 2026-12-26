@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::ids::MediaId;
-use crate::state::transcript::{RunId, SaidAt, TranscriptWord};
+use crate::spoken::{RunId, SaidAt, TranscriptWord};
 
 const WIDE: (u32, u32) = (1920, 1080);
 const TALL: (u32, u32) = (1080, 1920);

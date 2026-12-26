@@ -1,6 +1,9 @@
 //! Слова о шаблонах: сохранены, приняты, обновлены.
 use super::load_error_text;
-use crate::project_file::LoadError;
+use crate::{
+    project_file::LoadError,
+    template_shelf::{TemplateProblem, TemplateTrouble},
+};
 use std::path::Path;
 
 pub(crate) const NO_TEMPLATES: &str = "Templates cannot be kept on this computer.";
@@ -14,6 +17,26 @@ pub(crate) fn template_load_error(error: &LoadError) -> String {
     match error {
         LoadError::UnsupportedVersion { .. } => "it was made by a newer version".to_owned(),
         error => load_error_text(error),
+    }
+}
+
+pub(crate) fn template_problem_text(problem: &TemplateProblem) -> String {
+    match problem {
+        TemplateProblem::Montage(error) => template_load_error(error),
+        TemplateProblem::File(reason) => reason.clone(),
+    }
+}
+
+/// Подсказка плитки: что не так с шаблоном.
+pub(crate) fn template_trouble_text(trouble: TemplateTrouble<'_>) -> String {
+    match trouble {
+        TemplateTrouble::Unusable(problem) => {
+            format!("It cannot be used: {}.", template_problem_text(problem))
+        }
+        TemplateTrouble::FontsMissing(fonts) => format!(
+            "Fonts missing on this computer: {}. Their license does not let a template carry them.",
+            fonts.join(", ")
+        ),
     }
 }
 
@@ -45,4 +68,31 @@ pub(crate) fn template_not_changed(problem: &str) -> String {
 
 pub(crate) fn templates_unreadable(problem: &str) -> String {
     format!("The templates folder cannot be read: {problem}.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tile_tells_what_is_wrong_with_a_template() {
+        let text = |problem| template_trouble_text(TemplateTrouble::Unusable(&problem));
+        assert_eq!(
+            text(TemplateProblem::File("it is not a template".to_owned())),
+            "It cannot be used: it is not a template."
+        );
+        let newer = LoadError::UnsupportedVersion {
+            found: 900,
+            supported: 50,
+        };
+        assert_eq!(
+            text(TemplateProblem::Montage(newer)),
+            "It cannot be used: it was made by a newer version."
+        );
+        let fonts = ["Onest".to_owned(), "Lora".to_owned()];
+        assert_eq!(
+            template_trouble_text(TemplateTrouble::FontsMissing(&fonts)),
+            "Fonts missing on this computer: Onest, Lora. Their license does not let a template carry them."
+        );
+    }
 }

@@ -1,5 +1,5 @@
 //! Лёгкие копии тяжёлых файлов: раздел `[proxies]` файла настроек.
-use crate::engine::format_trials::FormatTrials;
+use crate::{engine::format_trials::FormatTrials, preferences::ProxyWish};
 use media_engine::{
     films::{FilmCoder, FilmQuality, FilmRate, FilmRecipe},
     playback::Stills,
@@ -78,15 +78,6 @@ pub enum ProxySize {
 pub enum ProxyMeasure {
     Quality,
     BitRate,
-}
-
-/// Что владелец решил о файле.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProxyWish {
-    /// Как у всех: по общему правилу.
-    Automatic,
-    Always,
-    Never,
 }
 
 impl ProxySettings {

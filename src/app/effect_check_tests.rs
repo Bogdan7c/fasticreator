@@ -1,12 +1,13 @@
 //! Незнакомый эффект в настоящем окне: до итога пробы в кадре его нет, после — появляется,
 //! а отказ виден словами.
 use crate::{
-    app::{editing_tests::Window, save_flow::SaveEvent},
+    app::editing_tests::Window,
     effect_trial::{Outcome, Refusal},
     model::{
         creative::{EffectKind, UnknownEffect},
         ids::ClipId,
     },
+    saving::SaveEvent,
     test_support::sample_effect,
 };
 use egui::Vec2;

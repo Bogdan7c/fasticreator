@@ -62,7 +62,7 @@ impl CacheMaker for ProcessMaker {
             .name("cache-making".into())
             .spawn(work);
         if let Err(error) = spawned {
-            let stop = Stop::Failed(format!("Cannot start: {error}"));
+            let stop = Stop::from(format!("Cannot start: {error}"));
             // Приёмник рядом, поэтому отправка всегда удаётся.
             let _ = failed.send(CacheEvent::Ended(Err(stop)));
         }

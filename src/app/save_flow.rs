@@ -25,7 +25,9 @@ use crate::model::project::Project;
 // Импортируем настройки проекта для нового документа.
 use crate::model::settings::ProjectSettings;
 // Импортируем чтение файла и причину отказа чтения.
-use crate::project_file::{LoadError, ProjectWriter, WriteError, load_document};
+use crate::project_file::{ProjectWriter, load_document};
+// События этого потока и просьбы, которые он откладывает: их объясняет интерфейс.
+use crate::saving::{PendingIntent, SaveEvent, SaveReason, UnsavedChoice};
 
 // Импортируем выбор файла проекта.
 use super::file_dialogs::{FileAnswer, FileDialogs, FilePurpose};
@@ -35,85 +37,6 @@ use super::save_worker::{SaveWorker, SubmitError, WriteJob, WriteOutcome};
 
 // Интервал автоматического сохранения: раз в полминуты, пока есть несохранённые правки.
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
-
-// Отложенное действие: New, Open или закрытие окна ждут ответа про несохранённые правки.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PendingIntent {
-    // Создать новый проект.
-    NewProject,
-    // Открыть проект из файла.
-    OpenProject,
-    // Закрыть окно приложения.
-    CloseWindow,
-}
-
-// Ответ пользователя на вопрос о несохранённых изменениях.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnsavedChoice {
-    // Сначала записать документ, потом выполнить действие.
-    Save,
-    // Выполнить действие, потеряв правки.
-    Discard,
-    // Отказаться от действия.
-    Cancel,
-}
-
-// Почему началась запись: от этого зависит, показывать ли подтверждение.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SaveReason {
-    // Пользователь попросил сохранить.
-    User,
-    // Сработало автоматическое сохранение.
-    Autosave,
-}
-
-// Что произошло при работе с файлом проекта.
-// Тексты для пользователя живут в слое интерфейса: этот модуль слов не знает.
-pub enum SaveEvent {
-    // Документ записан в файл.
-    Saved {
-        // Путь файла проекта: из него выводится имя проекта в шапке окна.
-        path: PathBuf,
-        // Причина записи: автосохранение подтверждается словами только при отказе.
-        reason: SaveReason,
-    },
-    // Запись файла не удалась: прежний файл проекта остался целым.
-    WriteFailed {
-        // Путь, по которому пытались записать файл.
-        path: PathBuf,
-        // Причина отказа.
-        error: WriteError,
-    },
-    // Запись уже идёт: второй раз тот же документ не пишется.
-    AlreadySaving,
-    // Документ совпадает с файлом: писать нечего.
-    NothingToSave,
-    // Начать запись прямо сейчас нельзя.
-    SaveUnavailable,
-    // Проект прочитан из файла: приложение заменяет документ целиком.
-    ProjectOpened {
-        // Путь файла проекта.
-        path: PathBuf,
-        // Прочитанный документ: он уже проверен целиком.
-        document: Box<Project>,
-        // Время последней записи файла, если оно известно.
-        written_at: Option<std::time::SystemTime>,
-        // Источники, файлы которых недоступны: из документа они не выбрасываются.
-        unresolved: Vec<MediaId>,
-    },
-    // Прочитать файл не удалось: документ приложения остался прежним.
-    OpenFailed {
-        // Путь, по которому читали файл.
-        path: PathBuf,
-        // Причина отказа.
-        error: LoadError,
-    },
-    // Создан новый пустой проект: приложение заменяет документ целиком.
-    ProjectCreated {
-        // Новый документ с настройками по умолчанию.
-        document: Box<Project>,
-    },
-}
 
 // Автоматическое сохранение: включено ли оно и когда срабатывало последний раз.
 #[derive(Debug, Clone, Copy)]

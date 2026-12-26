@@ -8,7 +8,7 @@ use crate::model::{
     text::{WordTimes, words_of},
     time::{TICKS_PER_SECOND, Time},
 };
-use crate::state::transcript::TranscriptLine;
+use crate::spoken::TranscriptLine;
 use std::ops::Range;
 
 /// Молчание, через которое подпись не тянется.

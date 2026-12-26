@@ -5,11 +5,11 @@
 use super::lines::TEXT_SIZE;
 use crate::{
     model::time::Time,
-    state::{
-        speech_gaps::{CutGap, GapKind, SpeechGap},
-        speech_selection::{SelectedWords, WordKey},
-        transcript::{GapsView, TranscriptLine},
+    spoken::{
+        TranscriptLine, WordKey,
+        gaps::{CutGap, GapKind, SpeechGap},
     },
+    state::{speech_selection::SelectedWords, transcript::GapsView},
     theme::AppTheme,
     ui::left_library::{GapsAction, LibraryAction, TranscriptAction},
 };

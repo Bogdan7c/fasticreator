@@ -23,9 +23,10 @@ mod titles;
 mod values;
 
 use crate::{
-    model::project::Project,
+    model::{project::Project, time::Time},
+    preferences::DrawingSettings,
     project_file::{AtomicProjectWriter, save_document},
-    ui::notices::write_error_text,
+    refusal_words::write_error_text,
 };
 use scripting::{Limits, Script};
 use std::{
@@ -44,14 +45,22 @@ const LIMITS: Limits = Limits {
     memory_bytes: 256 << 20,
 };
 
+/// То, чего сценарий не назвал. Обычные значения знает программа, а сборщик своих не заводит.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Usual {
+    /// Сколько стоят титр, фигура и рисунок.
+    pub(crate) length: Time,
+    pub(crate) drawings: DrawingSettings,
+}
+
 /// Собирает проект по сценарию и пишет рядом, сколько на это ушло.
-pub(crate) fn run_helper(arguments: &[String]) -> ExitCode {
+pub(crate) fn run_helper(arguments: &[String], usual: Usual) -> ExitCode {
     let [script, project] = arguments else {
         // Без файлов ключ рассказывает, какими словами говорит сценарий.
         println!("{}", handbook::handbook());
         return ExitCode::SUCCESS;
     };
-    match build_file(Path::new(script), Path::new(project)) {
+    match build_file(Path::new(script), Path::new(project), usual) {
         Ok(report) => {
             println!("{report}");
             ExitCode::SUCCESS
@@ -63,12 +72,12 @@ pub(crate) fn run_helper(arguments: &[String]) -> ExitCode {
     }
 }
 
-fn build_file(script: &Path, project: &Path) -> Result<String, String> {
+fn build_file(script: &Path, project: &Path, usual: Usual) -> Result<String, String> {
     let source = std::fs::read_to_string(script).map_err(|error| error.to_string())?;
     // Пути в проекте полные: открыть его можно из любой папки.
     let folder = script.canonicalize().map_err(|error| error.to_string())?;
     let started = Instant::now();
-    let built = built_by(&source, folder.parent().unwrap_or(&folder))?;
+    let built = built_by(&source, folder.parent().unwrap_or(&folder), usual)?;
     let spent = started.elapsed().as_millis();
     save_document(&built, project, &AtomicProjectWriter::new())
         .map_err(|error| write_error_text(&error))?;
@@ -83,7 +92,7 @@ fn build_file(script: &Path, project: &Path) -> Result<String, String> {
 }
 
 /// Проект по тексту сценария. Пути файлов считаются от `folder`.
-fn built_by(source: &str, folder: &Path) -> Result<Project, String> {
+fn built_by(source: &str, folder: &Path, usual: Usual) -> Result<Project, String> {
     let script = Script {
         words: WORDS,
         source,
@@ -91,7 +100,7 @@ fn built_by(source: &str, folder: &Path) -> Result<Project, String> {
     };
     let steps = scripting::run(script, LIMITS).map_err(|error| error.to_string())?;
     let steps = serde_json::from_str(&steps).map_err(|error| error.to_string())?;
-    build::build(steps, folder).map_err(|refused| {
+    build::build(steps, folder, usual).map_err(|refused| {
         let reasons: Vec<_> = refused.iter().map(ToString::to_string).collect();
         reasons.join("\n")
     })

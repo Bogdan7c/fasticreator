@@ -256,7 +256,7 @@ fn a_project_with_an_absent_font_names_it() {
 /// Строка сообщений одна: о пропавших видео она обязана сказать вместе со шрифтом.
 #[test]
 fn an_absent_font_does_not_hide_absent_files() {
-    use crate::{app::save_flow::SaveEvent, model::ids::MediaId};
+    use crate::{model::ids::MediaId, saving::SaveEvent};
     let (mut window, clip) = window("Привет");
     let edit = crate::model::text::TextEdit::Font(crate::model::text::FontChange::Family(
         "Нет такого".to_owned(),

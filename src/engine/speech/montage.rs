@@ -12,7 +12,7 @@ use crate::model::{
     speech_fixes::{SpeechFix, SpeechFixes},
     time::{Time, TimeRange},
 };
-use crate::state::transcript::{RunId, SaidAt, Seam, SpokenText, TranscriptLine, TranscriptWord};
+use crate::spoken::{RunId, SaidAt, Seam, SpokenText, TranscriptLine, TranscriptWord};
 use media_engine::{
     time::MediaRange,
     transcript::{SpeechNeed, Spoken, Transcripts},

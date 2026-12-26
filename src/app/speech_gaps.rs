@@ -10,10 +10,13 @@ use crate::{
         settings::FrameRate,
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
+    spoken::{
+        Seam, TranscriptLine,
+        gaps::{CutGap, FoundGaps, GapKey, GapRules},
+    },
     state::{
         player::TransportAction,
-        speech_gaps::{CutGap, FoundGaps, GapKey, GapRules},
-        transcript::{GapsView, Seam, TranscriptLine, TranscriptStage},
+        transcript::{GapsView, TranscriptStage},
     },
     ui::{left_library::GapsAction, notices},
 };

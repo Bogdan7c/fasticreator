@@ -1,5 +1,5 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
-use super::protocol::{ExportTask, HelperMessage, to_line};
+use super::protocol::ExportTask;
 use super::request::{ExportCodec, ExportContainer};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
@@ -8,15 +8,15 @@ use crate::engine::{
     build_timeline,
     ears::hear_for_motions,
     plan::{MontagePlan, PlaybackPlan},
-    shelves::{Shelves, clean_shelf, detail_shelf, steady_shelf},
+    shelves::{FootageLooks, Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
     steady_making::{ReadyPaths, needs_of},
 };
+use crate::helper_channel::{HelperFailure, HelperMessage, to_line};
 use crate::model::ids::MediaId;
 use crate::model::project::{ClipContent, Project};
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::unresolved_sources;
-use crate::ui::notices::engine_error_text;
 use media_engine::{
     Gpu, Neural, Validation,
     cleaning::clean_now,
@@ -62,12 +62,12 @@ pub(crate) fn run() -> ExitCode {
 
 enum Stop {
     Cancelled,
-    Failed(String),
+    Failed(HelperFailure),
 }
 
 impl From<String> for Stop {
     fn from(reason: String) -> Self {
-        Self::Failed(reason)
+        Self::Failed(reason.into())
     }
 }
 
@@ -86,16 +86,16 @@ impl From<EngineError> for Stop {
         eprintln!("export: {error}");
         match error {
             EngineError::Cancelled => Self::Cancelled,
-            EngineError::Encode(reason) => {
-                Self::Failed(format!("The video encoder failed: {reason}"))
-            }
+            EngineError::Encode(reason) => format!("The video encoder failed: {reason}").into(),
             EngineError::Output { reason, .. } => {
-                Self::Failed(format!("The file cannot be written: {reason}"))
+                format!("The file cannot be written: {reason}").into()
             }
             EngineError::InvalidRequest(_) => {
-                Self::Failed("This montage cannot be exported with these settings.".to_owned())
+                "This montage cannot be exported with these settings."
+                    .to_owned()
+                    .into()
             }
-            other => Self::Failed(engine_error_text(&other)),
+            other => Self::Failed(HelperFailure::from(&other)),
         }
     }
 }
@@ -140,7 +140,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
     let lost = lost_sources(&project, &plan, range, &offline);
     if !lost.is_empty() {
-        return Err(Stop::Failed(format!("Missing files: {}", lost.join(", "))));
+        return Err(format!("Missing files: {}", lost.join(", ")).into());
     }
     let mut reported = 0.0;
     let mut report = |done: f64| {
@@ -153,12 +153,13 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
             cancel.store(true, Ordering::Relaxed);
         }
     };
-    let mut shelves = Shelves::of_system();
+    let mut shelves = Shelves::of_system(FootageLooks {
+        noise: task.noise,
+        detail: task.detail,
+        smooth: task.smooth,
+    });
     shelves.recipe = Arc::new(task.recipe.clone());
     shelves.physics.beside_project = task.kept_physics.clone();
-    shelves.smooth = task.smooth.shelf();
-    shelves.clean = clean_shelf(task.noise);
-    shelves.detail = detail_shelf(task.detail);
     let mut prepared = 0.0;
     let (steadied, spent) = prepare(task, &project, control, &mut report)?;
     prepared += spent;
@@ -286,7 +287,7 @@ fn prepare(
             // Без краёв картинка просто приближена сильнее: так же она выглядит и в окне.
             Err(cache_making::Stop::Failed(reason)) => {
                 eprintln!(
-                    "export: края {} не достроены: {reason}",
+                    "export: края {} не достроены: {reason:?}",
                     part.source.display()
                 );
             }
@@ -326,7 +327,7 @@ fn make_copies<L: CopyLook>(
         match outcome {
             // Клип останется таким, каким он виден в окне, но ролик будет.
             Err(cache_making::Stop::Failed(reason)) => {
-                eprintln!("export: {} не улучшен: {reason}", part.source.display());
+                eprintln!("export: {} не улучшен: {reason:?}", part.source.display());
                 hopeless.insert(&part.source);
             }
             outcome => outcome?,
@@ -378,7 +379,7 @@ fn draw_smooth(
             // Без них соседние кадры смешиваются: так же клип выглядит и в окне.
             Err(cache_making::Stop::Failed(reason)) => {
                 let file = part.source.display();
-                eprintln!("export: плавные кадры {file} не нарисованы: {reason}");
+                eprintln!("export: плавные кадры {file} не нарисованы: {reason:?}");
                 hopeless.push(part.source);
             }
             outcome => {

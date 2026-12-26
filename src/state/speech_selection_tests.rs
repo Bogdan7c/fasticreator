@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::{ids::ClipId, text::words_of};
-use crate::state::transcript::RunId;
+use crate::spoken::{RunId, SaidAt};
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()

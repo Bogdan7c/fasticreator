@@ -2,7 +2,7 @@
 //!
 //! Панель и просмотр записывают просьбы, пока рисуют кадр окна. Владелец приборов исполняет их
 //! перед следующим и кладёт сюда готовое, поэтому прибор и картинка всегда от одного кадра.
-use crate::workspace::scopes::ScopeKind;
+use crate::preferences::scopes::ScopeKind;
 use egui::TextureId;
 use media_engine::color_range::ColorRange;
 use std::collections::BTreeMap;

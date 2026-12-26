@@ -4,7 +4,7 @@ use crate::{
         ids::{ClipId, MediaId},
         text::words_of,
     },
-    state::transcript::TranscriptWord,
+    spoken::TranscriptWord,
 };
 
 fn seconds(value: f64) -> Time {

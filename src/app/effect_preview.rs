@@ -1,5 +1,6 @@
 //! Эффект под мышью: что именно показать в просмотре. Документ и история о нём не знают.
-use super::{EditorApp, lut_file::read_lut};
+use super::EditorApp;
+use crate::lut_file::read_lut;
 use crate::{
     effect_library::LutKey,
     library::CreativeEntry,

@@ -107,7 +107,7 @@ fn a_part_that_failed_is_not_tried_again_and_an_unwanted_one_is_dropped() {
     let (mut window, ..) = lacking();
     wait(&mut window);
     let reason = "No space".to_owned();
-    maker(&mut window).events = vec![CacheEvent::Ended(Err(Stop::Failed(reason)))];
+    maker(&mut window).events = vec![CacheEvent::Ended(Err(Stop::from(reason)))];
     window.settle();
     // Виноват мог быть формат, поэтому его пробуют. Он исправен — значит, дело в самом куске.
     let trial = CacheTask::Trial {
@@ -141,7 +141,7 @@ fn a_part_that_failed_is_not_tried_again_and_an_unwanted_one_is_dropped() {
 /// Кончает идущее задание так, как если бы помощник не справился.
 fn fail(window: &mut Window) {
     let reason = "No such encoder".to_owned();
-    maker(window).events = vec![CacheEvent::Ended(Err(Stop::Failed(reason)))];
+    maker(window).events = vec![CacheEvent::Ended(Err(Stop::from(reason)))];
     window.settle();
 }
 

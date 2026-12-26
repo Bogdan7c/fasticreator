@@ -1,7 +1,10 @@
 //! Сторона редактора: запускает помощника, пересказывает его сообщения и убирает за ним.
-use super::protocol::{ExportTask, HELPER_FLAG, HelperMessage, to_line};
+use super::protocol::{ExportTask, HELPER_FLAG};
 use super::queue::{ExportRun, ExportRunner, ExportSnapshot, RunEvent};
-use crate::engine::cache_folder::share_cache_home;
+use crate::{
+    engine::cache_folder::share_cache_home,
+    helper_channel::{HelperMessage, to_line},
+};
 use media_engine::{export::unfinished_path, playback::Wake};
 use std::{
     ffi::OsString,
@@ -199,7 +202,8 @@ impl Watch {
                     RunEvent::Cancelled
                 } else {
                     let status = status.map_or_else(|error| error.to_string(), |it| it.to_string());
-                    RunEvent::Failed(format!("The exporter stopped unexpectedly ({status})."))
+                    let reason = format!("The exporter stopped unexpectedly ({status}).");
+                    RunEvent::Failed(reason.into())
                 }
             }
         };

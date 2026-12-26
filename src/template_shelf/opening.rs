@@ -1,10 +1,9 @@
 //! Чтение шаблона: распаковать картинки, подключить шрифты, прочитать монтаж.
-use super::{ShelfPlaces, Template, store};
+use super::{ShelfPlaces, Template, TemplateProblem, store};
 use crate::{
     font_shelf::FontShelf,
     model::project::{Project, TemplateMark},
     project_file::{LoadError, Renumbering, decode, decode_renumbered},
-    ui::notices,
 };
 use lettering::Fonts;
 use std::{collections::HashMap, fs::File, io::BufReader, path::Path};
@@ -12,25 +11,29 @@ use template_file::{Folder, Limits, Manifest, ReadError, TemplateFile};
 
 type Opened = TemplateFile<BufReader<File>>;
 
-/// Читает шаблон. Отказ — слова для человека.
-pub(super) fn open(path: &Path, places: &ShelfPlaces, fonts: &Fonts) -> Result<Template, String> {
+/// Читает шаблон.
+pub(super) fn open(
+    path: &Path,
+    places: &ShelfPlaces,
+    fonts: &Fonts,
+) -> Result<Template, TemplateProblem> {
     let file = File::open(path).map_err(|error| error.to_string())?;
     let limits = Limits {
         attachments: places.most_bytes,
     };
-    let mut file = TemplateFile::open(BufReader::new(file), limits).map_err(words)?;
-    let mark = mark_of(file.manifest()).ok_or("it is damaged")?;
-    let bytes = file.project().map_err(words)?;
-    let mut project = decode(&bytes).map_err(|error| notices::template_load_error(&error))?;
+    let mut file = TemplateFile::open(BufReader::new(file), limits)?;
+    let mark = mark_of(file.manifest()).ok_or_else(|| "it is damaged".to_owned())?;
+    let bytes = file.project()?;
+    let mut project = decode(&bytes).map_err(TemplateProblem::Montage)?;
     if project.parcel_subject().is_none() {
-        return Err("there is no graphic in it".to_owned());
+        return Err("there is no graphic in it".to_owned().into());
     }
     let mut files = HashMap::new();
     for attached in file.manifest().media.clone() {
         let place = store::keep(&places.files, attached.name(), |target| {
             file.unpack(Folder::Media, &attached, target)
         });
-        files.insert(attached.name().to_owned(), place.map_err(words)?);
+        files.insert(attached.name().to_owned(), place?);
     }
     let missing_fonts = connect_fonts(&mut file, places, fonts)?;
     settle(&mut project, &files)?;
@@ -56,7 +59,7 @@ fn connect_fonts(
     file: &mut Opened,
     places: &ShelfPlaces,
     fonts: &Fonts,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ReadError> {
     let shelf = FontShelf::in_folder(places.fonts.clone());
     let mut missing = Vec::new();
     for font in file.manifest().fonts.clone() {
@@ -65,8 +68,7 @@ fn connect_fonts(
         }
         for attached in &font.files {
             let mut bytes = Vec::new();
-            file.unpack(Folder::Fonts, attached, &mut bytes)
-                .map_err(words)?;
+            file.unpack(Folder::Fonts, attached, &mut bytes)?;
             let extension = attached.name().rsplit('.').next().unwrap_or("ttf");
             let name = format!("{}.{extension}", super::file_name(&font.family));
             match shelf.take(Path::new(&name), bytes, fonts) {
@@ -112,8 +114,4 @@ impl Template {
         project.forget_origins();
         Ok(project)
     }
-}
-
-fn words(error: ReadError) -> String {
-    error.to_string()
 }

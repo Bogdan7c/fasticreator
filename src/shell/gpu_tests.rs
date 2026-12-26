@@ -1,11 +1,8 @@
 //! Native contract gate: настоящий window -> compose -> draw -> present.
 //! Один ignored gate запускается явно на рабочем столе, а не выдаёт headless за GPU.
 use super::*;
-use crate::shell::gpu::FrameDropReason;
-use crate::{
-    config::AppConfig,
-    model::fixtures::{CliRequest, parse_args},
-};
+use crate::config::AppConfig;
+use crate::shell::{CliRequest, gpu::FrameDropReason, parse_args};
 #[path = "input_probe.rs"]
 mod input_probe;
 
@@ -167,7 +164,7 @@ fn run_probe(kind: NativeProbeKind) {
         let config = AppConfig::default();
         settings = Some(WindowSettings::from_request(&config, &request).unwrap());
         // Тест не читает и не пишет системные workspace settings владельца.
-        let fixture = crate::model::fixtures::Fixture::load(request.fixture.unwrap());
+        let fixture = crate::model::fixtures::Fixture::load(request.start.fixture.unwrap());
         editors.push(EditorApp::for_tests_with_fixture(config, fixture));
     }
     let mut builder = EventLoop::with_user_event();

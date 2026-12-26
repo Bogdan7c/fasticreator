@@ -3,6 +3,7 @@
 //! Одновременно работает одна задача: видеоблок у видеокарты один.
 use super::request::{ExportRequest, ExportValidationError};
 use crate::engine::{cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe};
+use crate::helper_channel::HelperFailure;
 use crate::model::project::Project;
 use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle};
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ pub(crate) enum RunEvent {
     Progress(f32),
     Finished,
     Cancelled,
-    Failed(String),
+    Failed(HelperFailure),
 }
 
 /// Монтаж на момент нажатия Export: поздние правки в файл не попадут.
@@ -91,7 +92,7 @@ pub(crate) enum ExportPhase {
     Running { progress: f32 },
     Cancelling,
     Succeeded,
-    Failed(String),
+    Failed(HelperFailure),
     Cancelled,
 }
 
@@ -125,7 +126,7 @@ impl ExportJob {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ExportNews {
     Finished { file: String },
-    Failed { file: String, reason: String },
+    Failed { file: String, reason: HelperFailure },
 }
 
 pub(crate) struct ExportQueue {
@@ -260,7 +261,7 @@ impl ExportQueue {
                 }
                 Err(reason) => {
                     let id = job.id;
-                    news.extend(self.follow(id, RunEvent::Failed(reason)));
+                    news.extend(self.follow(id, RunEvent::Failed(reason.into())));
                 }
             }
         }
@@ -482,7 +483,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        let (file, reason) = ("a.mp4".to_owned(), "no memory".to_owned());
+        let (file, reason) = ("a.mp4".to_owned(), "no memory".to_owned().into());
         assert_eq!(queue.poll(), [ExportNews::Failed { file, reason }]);
         assert_eq!(
             *queue.jobs()[1].phase(),

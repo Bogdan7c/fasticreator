@@ -8,10 +8,10 @@ use crate::widgets::hand::hand_modifiers;
 use crate::{
     config::AppConfig,
     model::time::Time,
+    spoken::{TranscriptLine, WordKey},
     state::{
         UiState, format_timecode_compact,
-        speech_selection::{WordKey, WordSpan, piece_of},
-        transcript::TranscriptLine,
+        speech_selection::{WordSpan, piece_of},
     },
     theme::shape::SMALL_RADIUS,
     ui::{

@@ -249,8 +249,8 @@ fn a_broken_file_tells_why() {
     std::fs::write(folder.join("notes.txt"), b"text").unwrap();
     let shelf = studio.shelf();
     let troubles: Vec<_> = shelf.iter().map(ShelvedTemplate::trouble).collect();
-    let refusal = "It cannot be used: it is not a template.".to_owned();
-    assert_eq!(troubles, [Some(refusal), None]);
+    let refusal = TemplateProblem::File("it is not a template".to_owned());
+    assert_eq!(troubles, [Some(TemplateTrouble::Unusable(&refusal)), None]);
     let news = studio
         .keeper
         .fulfil(ShelfOrder::Import(folder.join("notes.txt")));

@@ -72,22 +72,22 @@ impl Drop for Job {
 }
 
 /// Монтаж в том виде, в каком он открыт сейчас.
-pub(super) struct Montage<'a> {
-    pub(super) document: &'a Project,
-    pub(super) revision: DocumentRevision,
-    pub(super) hearing: &'a Hearing,
-    pub(super) offline: HashSet<MediaId>,
-    pub(super) shelves: Shelves,
+pub(crate) struct Montage<'a> {
+    pub(crate) document: &'a Project,
+    pub(crate) revision: DocumentRevision,
+    pub(crate) hearing: &'a Hearing,
+    pub(crate) offline: HashSet<MediaId>,
+    pub(crate) shelves: Shelves,
 }
 
 #[derive(Default)]
-pub(super) struct SoundBalancer {
+pub(crate) struct SoundBalancer {
     job: Option<Job>,
 }
 
 impl SoundBalancer {
     /// Начинает расчёт. Прежний, если он ещё шёл, останавливается.
-    pub(super) fn start(&mut self, target: LoudnessTarget, montage: Montage<'_>) {
+    pub(crate) fn start(&mut self, target: LoudnessTarget, montage: Montage<'_>) {
         let order = Order {
             document: montage.document.clone(),
             hearing: montage.hearing.clone(),
@@ -117,23 +117,23 @@ impl SoundBalancer {
         });
     }
 
-    pub(super) fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.job = None;
     }
 
     /// Доля сделанного, пока расчёт идёт.
-    pub(super) fn progress(&self) -> Option<f32> {
+    pub(crate) fn progress(&self) -> Option<f32> {
         self.job.as_ref().map(|job| job.watch.progress())
     }
 
     /// Цель расчёта, который устарел: монтаж с тех пор поменяли.
-    pub(super) fn outdated(&self, revision: DocumentRevision) -> Option<LoudnessTarget> {
+    pub(crate) fn outdated(&self, revision: DocumentRevision) -> Option<LoudnessTarget> {
         let job = self.job.as_ref()?;
         (job.revision != revision).then_some(job.target)
     }
 
     /// Забирает готовый ответ.
-    pub(super) fn poll(&mut self) -> Option<Result<Balanced, Unbalanced>> {
+    pub(crate) fn poll(&mut self) -> Option<Result<Balanced, Unbalanced>> {
         let answer = match self.job.as_ref()?.answer.try_recv() {
             Ok(answer) => answer,
             Err(TryRecvError::Empty) => return None,
@@ -149,12 +149,12 @@ impl SoundBalancer {
 
 impl Balanced {
     /// Громкость ролика с этими настройками.
-    pub(super) fn loudness(&self) -> f64 {
+    pub(crate) fn loudness(&self) -> f64 {
         self.loudness
     }
 
     /// Одна правка на весь баланс: одна отмена возвращает всё. `None` — менять нечего.
-    pub(super) fn command(&self) -> Option<EditorCommand> {
+    pub(crate) fn command(&self) -> Option<EditorCommand> {
         (!self.commands.is_empty()).then(|| EditorCommand::Group(self.commands.clone()))
     }
 }

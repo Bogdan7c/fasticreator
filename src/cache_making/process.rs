@@ -2,7 +2,7 @@
 use super::{HELPER_FLAG, task::CacheTask};
 use crate::{
     engine::cache_folder::share_cache_home,
-    export::protocol::{HelperMessage, to_line},
+    helper_channel::{HelperFailure, HelperMessage, to_line},
 };
 use std::{
     ffi::OsString,
@@ -58,7 +58,13 @@ pub(crate) struct Control {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Stop {
     Cancelled,
-    Failed(String),
+    Failed(HelperFailure),
+}
+
+impl From<String> for Stop {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason.into())
+    }
 }
 
 /// Выполняет задание и возвращается, когда помощник отпустил видеокарту.
@@ -78,8 +84,8 @@ fn make_with(
     control: &Control,
     progress: &mut dyn FnMut(f32),
 ) -> Result<(), Stop> {
-    let task = to_line(task).map_err(Stop::Failed)?;
-    let cannot_start = |error: std::io::Error| Stop::Failed(format!("Cannot start: {error}"));
+    let task = to_line(task)?;
+    let cannot_start = |error: std::io::Error| Stop::from(format!("Cannot start: {error}"));
     let child = share_cache_home(&mut Command::new(program))
         .args(arguments)
         .stdin(Stdio::piped())
@@ -90,7 +96,7 @@ fn make_with(
         .map_err(cannot_start)?;
     let mut helper = Helper(child);
     let (Some(mut input), Some(output)) = (helper.0.stdin.take(), helper.0.stdout.take()) else {
-        return Err(Stop::Failed("Cannot talk to the helper.".to_owned()));
+        return Err("Cannot talk to the helper.".to_owned().into());
     };
     if let Err(error) = input
         .write_all(task.as_bytes())
@@ -196,7 +202,7 @@ fn follow(
             Ok(HelperMessage::Failed(reason)) => return Err(Stop::Failed(reason)),
             Err(RecvTimeoutError::Disconnected) if input.is_none() => return Err(Stop::Cancelled),
             Err(RecvTimeoutError::Disconnected) => {
-                return Err(Stop::Failed("The helper stopped unexpectedly.".to_owned()));
+                return Err("The helper stopped unexpectedly.".to_owned().into());
             }
             Err(RecvTimeoutError::Timeout) if is_held && input.is_some() => {
                 // Молчит, потому что так попросили.
@@ -205,7 +211,7 @@ fn follow(
             Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
             Err(RecvTimeoutError::Timeout) if input.is_none() => return Err(Stop::Cancelled),
             Err(RecvTimeoutError::Timeout) => {
-                return Err(Stop::Failed("The helper does not answer.".to_owned()));
+                return Err("The helper does not answer.".to_owned().into());
             }
         }
     }

@@ -1,0 +1,114 @@
+//! Слова о том, почему файл проекта не прочитан или не записан.
+use super::montage::{clip_error_text, marker_error_text, model_value_text};
+use crate::{
+    model::project::restore::RestoreError,
+    project_file::{LoadError, WriteError},
+};
+
+// Переводим причину отказа чтения файла в короткий текст.
+pub(crate) fn load_error_text(
+    // Причина отказа чтения.
+    error: &LoadError,
+) -> String {
+    // Не сливаем разные причины в одно общее «не получилось».
+    match error {
+        // Файл прочитать не удалось: называем вид отказа ввода-вывода.
+        LoadError::Read { kind, .. } => read_error_text(*kind).to_string(),
+        // Текст файла повреждён: называем место.
+        LoadError::Malformed { line, column, .. } => {
+            format!("the file is damaged at line {line}, column {column}")
+        }
+        // Файл принадлежит другому приложению.
+        LoadError::NotAProjectFile { .. } => "the file is not an Fasticut project".to_string(),
+        // Версия формата новее: подсказываем, что делать.
+        LoadError::UnsupportedVersion { found, supported } => {
+            format!("the file uses format version {found}, this build reads version {supported}")
+        }
+        // Значение из файла недопустимо: называем причину модели.
+        LoadError::Value(error) => model_value_text(*error).to_string(),
+        LoadError::BrokenTable => "the file contains a broken table".to_string(),
+        LoadError::BrokenSpeechFix => "the file contains a broken speech correction".to_string(),
+        LoadError::UnknownColorProfile { key } => {
+            format!("the file uses an unknown color profile “{key}”")
+        }
+        LoadError::BrokenLut { name } => {
+            format!("the color lookup table “{name}” in the file is broken")
+        }
+        LoadError::BrokenKnob { name } => {
+            format!("the file contains a broken effect setting “{name}”")
+        }
+        LoadError::UnknownShape(name) => {
+            format!("the file uses the shape \"{name}\", which this version does not know")
+        }
+        LoadError::BrokenPath => "the file contains a broken pen path".to_string(),
+        LoadError::BrokenTextPart => "the file contains a broken title".to_string(),
+        LoadError::BrokenEffectFolder => "the file contains a broken effect folder".to_string(),
+        LoadError::BrokenTrackedObject { name } => {
+            format!("the file contains a broken track of \"{name}\"")
+        }
+        LoadError::BrokenFollow { .. } => {
+            "the file contains a broken link to a tracked object".to_string()
+        }
+        LoadError::BrokenMask { .. } => "the file contains an invalid mask".to_string(),
+        LoadError::Keyframe(_) => "the file contains an invalid keyframe track".to_string(),
+        // Документ не собирается: называем причину сборки.
+        LoadError::Restore(error) => restore_error_text(error),
+    }
+}
+
+// Переводим причину отказа сборки документа в короткий текст.
+fn restore_error_text(
+    // Причина отказа сборки.
+    error: &RestoreError,
+) -> String {
+    // Разбираем причину по видам.
+    match error {
+        // Повторяющийся номер объекта.
+        RestoreError::DuplicateId { value, .. } => {
+            format!("two objects share identifier {value}")
+        }
+        // Нулевой номер не выдаётся документом.
+        RestoreError::ZeroId { .. } => "the file uses a zero identifier".to_string(),
+        // Источник не прошёл проверки модели.
+        RestoreError::EmptyCompound => "a compound clip has no length".to_string(),
+        RestoreError::SourceRejected(error) => model_value_text(*error).to_string(),
+        // Клип ссылается на отсутствующий источник или нарушает диапазон.
+        RestoreError::ClipRejected(error) => clip_error_text(*error).to_string(),
+        // Маркер нарушает правила линейки.
+        RestoreError::MarkerRejected(error) => marker_error_text(*error).to_string(),
+        // Свободных номеров больше нет.
+        RestoreError::IdSpaceExhausted => "the document has no free identifiers".to_string(),
+    }
+}
+
+// Переводим вид отказа ввода-вывода в короткий текст.
+fn read_error_text(
+    // Вид отказа ввода-вывода.
+    kind: std::io::ErrorKind,
+) -> &'static str {
+    // Разбираем виды отказа, которые различимы для пользователя.
+    match kind {
+        // Файла нет по указанному пути.
+        std::io::ErrorKind::NotFound => "the file does not exist",
+        // Доступа к файлу или каталогу нет.
+        std::io::ErrorKind::PermissionDenied => "access is denied",
+        // Путь оказался каталогом.
+        std::io::ErrorKind::IsADirectory => "the path is a folder",
+        // Остальные отказы описываем общим текстом без выдумывания причины.
+        _ => "the file could not be read",
+    }
+}
+
+// Переводим причину отказа записи файла в короткий текст.
+pub(crate) fn write_error_text(
+    // Причина отказа записи.
+    error: &WriteError,
+) -> String {
+    // Разбираем причину по видам.
+    match error {
+        // Документ не удалось превратить в текст файла.
+        WriteError::NotSerializable { .. } => "the document cannot be written".to_string(),
+        // Запись не удалась: называем вид отказа ввода-вывода.
+        WriteError::Write { kind, .. } => read_error_text(*kind).to_string(),
+    }
+}

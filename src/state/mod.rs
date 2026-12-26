@@ -68,7 +68,6 @@ pub mod prepared;
 pub mod settings_window;
 pub mod sound_drag;
 /// Выделенные слова речи.
-pub mod speech_gaps;
 pub mod speech_selection;
 pub mod speed_line;
 pub mod steadiness;

@@ -12,7 +12,7 @@ use crate::model::mask::MaskVector;
 use crate::model::project::{Clip, LaidArea};
 use crate::model::shape::LineEnd;
 use crate::model::time::Time;
-use crate::workspace::{FrameFormatSettings, FrameSnapSettings};
+use crate::preferences::{FrameFormatSettings, FrameSnapSettings};
 
 // Режим инструмента preview: обычное transform-редактирование или отдельная crop-сессия.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

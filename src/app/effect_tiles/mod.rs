@@ -12,13 +12,13 @@ pub(super) use painter::GpuTilePainter;
 
 use super::{
     EditorApp,
-    lut_file::read_lut,
     presentation::{Picture, PictureLoader},
 };
 use crate::{
     effect_library::{LutKey, OwnEffect, OwnLut},
     engine::effect_permits::EffectPermits,
     library::LibraryTab,
+    lut_file::read_lut,
     media::FramePicture,
     state::effect_tile::{EffectTile, TileKey},
     ui::left_library::TILE_RATIO,

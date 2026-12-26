@@ -262,7 +262,7 @@ fn a_failed_copy_is_not_repeated_until_it_is_written_differently() {
     });
     bench.wait();
     bench.weigh(20);
-    bench.end(Err(Stop::Failed("Invalid argument".into())));
+    bench.end(Err(Stop::from("Invalid argument".to_owned())));
     bench
         .window
         .harness
@@ -370,7 +370,7 @@ fn the_page_changes_the_format_and_tries_it() {
         other => panic!("{other:?}"),
     };
     assert_eq!(Some(recipe.coder.clone()), coder);
-    bench.end(Err(Stop::Failed("no such profile".into())));
+    bench.end(Err(Stop::from("no such profile".to_owned())));
     bench
         .window
         .harness
