@@ -86,9 +86,9 @@ pub(super) fn turn_on(selection: &InspectorSelection<'_>, role: PhysicsRole, edi
         }
     });
     edits.commands.extend(pack_commands(commands.collect()));
-    // Снятому клипу сразу предлагают показать предмет: сам по себе он — прямоугольник во весь кадр. Ткани хватает
-    // и прямоугольника: она и есть вся картинка.
-    if role != PhysicsRole::Cloth
+    // Снятому клипу сразу предлагают показать предмет: сам по себе он — прямоугольник во весь кадр. Ткани и тому, что
+    // бьётся, хватает и прямоугольника: чаще всего разбить хотят саму картинку.
+    if !matches!(role, PhysicsRole::Cloth | PhysicsRole::Brittle)
         && let Some(clip) = selection.single_clip()
     {
         ask_for_silhouette(selection.document(), clip, edits);

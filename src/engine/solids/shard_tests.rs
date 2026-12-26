@@ -7,7 +7,7 @@ use super::{
 };
 use crate::model::{
     ids::ClipId,
-    physics::{ForceKind, Physics, PhysicsKnob as Knob, PhysicsRole},
+    physics::{ForceKind, Physics, PhysicsKnob as Knob, PhysicsRole, Strike},
     project::ClipSpec,
     shape::{Shape, ShapeKind},
 };
@@ -87,12 +87,15 @@ fn a_falling_pane_shatters_on_the_frame() {
     let [left, top, right, bottom] = stage.frame_of(pane, 0.4);
     assert!((right - left - 400.0).abs() < 1.0 && (bottom - top - 200.0).abs() < 1.0);
     assert!(top > -190.0, "падает: {top}");
-    let strikes = stage.plan().bodies().unwrap();
-    let whole = crate::model::time::TimeRange::new(seconds(0.0), seconds(5.0)).unwrap();
-    assert!(
-        strikes.strikes_of(pane, whole).len() > 3,
-        "осколки звенят каждый сам"
-    );
+    let bodies = stage.plan().bodies().unwrap();
+    let strikes = bodies.strikes_of(pane, range(0.0, 5.0));
+    // Первым ударяется целое, а осколки звенят каждый сам, но пылят все вместе не в полсотни раз сильнее.
+    assert_eq!(strikes[0].share, 1.0);
+    let shards = &strikes[1..];
+    assert!(shards.len() > 20 && shards.iter().all(|strike| strike.share == 0.02));
+    let effect: f32 = shards.iter().map(Strike::effect).sum();
+    let plain: f32 = shards.iter().map(|strike| strike.force).sum();
+    assert!(effect < plain / 5.0, "{effect} из {plain}");
     // Осколки лежат внизу шире, чем была пластина, и ничего не пропало.
     let after = stage.shoot(5.5);
     assert_eq!(filled(&after, own), 0.0);

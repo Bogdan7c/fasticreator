@@ -93,7 +93,8 @@ struct Order {
 @group(0) @binding(11) var<storage, read_write> told: array<vec4f>;
 // Что услышит процессор. На шаг — заголовок с самой большой скоростью и `EARS` ударов.
 @group(0) @binding(19) var<storage, read_write> news: array<vec4f>;
-// Самый сильный удар каждого уха, а за ними — самая большая скорость шага и самое быстрое вращение.
+// Самый сильный удар каждого уха, а за ними — самая большая скорость шага, самое быстрое вращение и скорость самой быстрой
+// точки края.
 @group(0) @binding(20) var<storage, read_write> ears: array<atomic<u32>>;
 // Что стало с телом: у осколка 1 — ещё держится за целое, 2 — летит сам; у предмета 1 — от него откололось, 2 — его больше
 // нет. Пишет сюда только резка.
@@ -805,6 +806,7 @@ fn finish(step: u32, body: u32) {
     // Положительные числа сравниваются так же, как их биты.
     atomicMax(&ears[EARS], bitcast<u32>(length(own.speed.xy)));
     atomicMax(&ears[EARS + 1u], bitcast<u32>(abs(own.speed.z)));
+    atomicMax(&ears[EARS + 2u], bitcast<u32>(pace(step, body)));
     if own.hit.x > LEAST_HIT {
         let loud = u32(clamp(own.hit.x * HEARD_SCALE, 1.0, LOUDEST));
         atomicMax(&ears[body % EARS], (loud << HEARD_SHIFT) | (body & HEARD_BODIES));
@@ -824,7 +826,8 @@ fn tell(step: u32, ear: u32) {
     if ear == 0u {
         let fastest = bitcast<f32>(atomicExchange(&ears[EARS], 0u));
         let spin = bitcast<f32>(atomicExchange(&ears[EARS + 1u], 0u));
-        news[first] = vec4f(fastest, spin, 0.0, 0.0);
+        let swiftest = bitcast<f32>(atomicExchange(&ears[EARS + 2u], 0u));
+        news[first] = vec4f(fastest, spin, swiftest, 0.0);
     }
 }
 

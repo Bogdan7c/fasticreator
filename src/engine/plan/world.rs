@@ -58,7 +58,7 @@ pub(in crate::engine) struct Bare {
 impl Bare {
     fn of(project: &Project, clip: &Clip, area: LaidArea) -> Option<Self> {
         let is_used = |stack: &MaskStack| stack.masks().iter().any(|mask| mask.settings().enabled);
-        let is_cut = is_used(clip.form_masks());
+        let is_cut = is_used(clip.body_masks());
         let has_own_form = match clip.content() {
             ClipContent::Media(media) => project
                 .media_source(*media)

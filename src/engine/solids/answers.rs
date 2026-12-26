@@ -277,7 +277,7 @@ fn answered(
             let Some(at) = question.moments.first() else {
                 return Ok(None);
             };
-            let posture = course.progress().posture(owner, *at, 0.0);
+            let posture = course.progress().posture(owner, *at, None);
             let Some((posture, _)) = posture else {
                 return Ok(None);
             };

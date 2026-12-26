@@ -187,6 +187,8 @@ pub struct News {
     pub fastest: f32,
     /// Самое быстрое вращение, радианов в секунду. У узелка — как быстро он идёт на зрителя.
     pub spin: f32,
+    /// Скорость самой быстрой точки края: мелкий осколок вертится быстро, но далеко его края не уходят.
+    pub swiftest: f32,
     /// Самые сильные удары.
     pub hits: Vec<Knock>,
 }
@@ -242,8 +244,8 @@ impl Solver {
             pieces: gpu.create_geometry(&[some(&pieces, &PieceRecord::NONE)])?,
             pulls: storage(setup.ties.len().max(1) as u64 * PULL_BYTES)?,
             leads: storage(setup.pieces.len().max(1) as u64 * LEAD_BYTES)?,
-            // Кроме ударов — самая большая скорость и самое быстрое вращение.
-            ears: storage((EARS as u64 + 2) * 4)?,
+            // Кроме ударов — самая большая скорость, самое быстрое вращение и самая быстрая точка края.
+            ears: storage((EARS as u64 + 3) * 4)?,
         };
         Ok(Self {
             gpu: gpu.clone(),
@@ -793,6 +795,7 @@ impl Batch {
         let steps = records.chunks(NEWS).map(|step| News {
             fastest: step[0][0],
             spin: step[0][1],
+            swiftest: step[0][2],
             hits: step[1..]
                 .iter()
                 .filter(|[speed, ..]| *speed > 0.0)

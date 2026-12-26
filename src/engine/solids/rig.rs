@@ -31,13 +31,18 @@ pub(super) struct Owner {
     /// Тело каждой твёрдой части или средний узелок гибкой.
     pub(super) parts: Vec<Option<Bearer>>,
     /// Тела, удар которых — удар клипа. Узелки одного куска бьются почти разом: это один удар.
-    pub(super) struck: Vec<Range<usize>>,
-    /// Дальше этого от середины тела, в единицах расчёта, у клипа ничего нет.
-    pub(super) reach: f32,
+    pub(super) struck: Vec<Struck>,
     /// Линия и сдвиг каждой её пряди: по ним находят концы, которые ведёт анимация.
     pub(super) line: Option<(usize, Vec<Asides>)>,
     /// Концы средней пряди: за какое тело и в какой его точке держатся.
     pub(super) ends: [Option<(Bearer, [f32; 2])>; 2],
+}
+
+/// Тела, удар которых считают одним, и какая это доля предмета.
+#[derive(Clone)]
+pub(super) struct Struck {
+    pub(super) bodies: Range<usize>,
+    pub(super) share: f32,
 }
 
 impl Layout {
@@ -53,37 +58,41 @@ impl Layout {
                 continue;
             }
             let strips: Vec<&Strip> = strips_of(cast, Holder::Actor(number)).collect();
-            let (plan, parts, reach) = if actor.role.is_limp() {
+            let (plan, parts) = if actor.role.is_limp() {
                 let meshes = laid_by_parts(strips.iter().map(|strip| {
                     let mesh = mesh_of(strip, cast, first, 0);
                     (strip.part, mesh)
                 }));
-                (
-                    SkeletonPlan::Bent(meshes),
-                    middles_of(&strips, cast, first),
-                    0.0,
-                )
+                (SkeletonPlan::Bent(meshes), middles_of(&strips, cast, first))
             } else {
-                let (bearers, reach) = bearers_of(number, cast, first);
+                let bearers = bearers_of(number, cast, first);
                 let plan = match actor.role {
                     PhysicsRole::Brittle => {
                         SkeletonPlan::Breakable(breakables_of(number, &bearers, cast))
                     }
                     _ => SkeletonPlan::Rigid(bearers.clone()),
                 };
-                (plan, bearers, reach)
+                (plan, bearers)
             };
             let solids = parts.iter().flatten().filter(|_| strips.is_empty());
+            let whole = |bodies| Struck { bodies, share: 1.0 };
             let solids = solids.map(|part| part.body..part.body + 1);
             // Осколки звенят и искрят сами, каждый по себе.
             let shards = cast.brittle.iter();
             let shards = shards.filter(|own| cast.bodies[own.whole].actor == number);
-            let shards = shards.flat_map(|own| own.shards.clone().map(|body| body..body + 1));
+            let shards = shards.flat_map(|own| {
+                let share = 1.0 / own.shards.len() as f32;
+                let shards = own.shards.clone();
+                shards.map(move |body| Struck {
+                    bodies: body..body + 1,
+                    share,
+                })
+            });
+            let struck = solids.chain(knots_of(&strips)).map(whole).chain(shards);
             let owner = Arc::new(Owner {
                 skeleton: Arc::new(Skeleton::new(gpu, &plan)?),
-                struck: solids.chain(knots_of(&strips)).chain(shards).collect(),
+                struck: struck.collect(),
                 parts,
-                reach,
                 line: None,
                 ends: [None; 2],
             });
@@ -106,8 +115,9 @@ impl Layout {
             let owner = Arc::new(Owner {
                 skeleton: Arc::new(Skeleton::new(gpu, &SkeletonPlan::Bent(meshes))?),
                 parts: middles_of(&strips, cast, first),
-                struck: knots_of(&strips).collect(),
-                reach: 0.0,
+                struck: knots_of(&strips)
+                    .map(|bodies| Struck { bodies, share: 1.0 })
+                    .collect(),
                 line: Some((number, asides_of(&strips))),
                 ends: ends.map(|ending| held(ending, cast, first)),
             });
@@ -173,8 +183,8 @@ fn since(first: i64, step: i64) -> i32 {
     i32::try_from(step - first).unwrap_or(i32::MAX)
 }
 
-/// Тела твёрдого клипа по частям и как далеко от середины тела уходит его край.
-fn bearers_of(number: usize, cast: &Cast, first: i64) -> (Vec<Option<Bearer>>, f32) {
+/// Тела твёрдого клипа по частям.
+fn bearers_of(number: usize, cast: &Cast, first: i64) -> Vec<Option<Bearer>> {
     let actor = &cast.actors[number];
     let released = actor.released().unwrap_or(first);
     let own = cast.bodies.iter().enumerate();
@@ -182,20 +192,18 @@ fn bearers_of(number: usize, cast: &Cast, first: i64) -> (Vec<Option<Bearer>>, f
     let count = own.iter().map(|(_, body)| body.part + 1).max().unwrap_or(0);
     let mut parts = vec![None; count];
     let stands = actor.stands_before(released);
-    let mut reach = 0.0_f32;
     for (body, own) in own {
         let stand = stands.get(own.part);
-        let (hold, size) = stand
+        let (hold, _) = stand
             .map(|stand| stand.hold(own.middle, cast.units))
             .unwrap_or_default();
-        reach = reach.max(cast.forms[own.form].radius() * size);
         parts[own.part] = Some(Bearer {
             body,
             rest: [hold.place[0], hold.place[1], hold.turn],
             released: since(first, released),
         });
     }
-    (parts, reach)
+    parts
 }
 
 /// Бьющиеся части клипа: из чего видеокарта сложит его картинку до удара и после.

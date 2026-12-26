@@ -3,10 +3,10 @@ use super::super::MotionEdit;
 use super::*;
 use crate::model::{
     keyframe::KeyframeParameter,
-    mask::MaskVector,
+    mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
     motion::{Edge, MotionKind, MovePreset},
     physics::{Bodies, PhysicsKnob, Readiness, Ride, Strike},
-    project::{GapPolicy, LinkPolicy, TrackKind},
+    project::{GapPolicy, LinkPolicy, MaskEdit, TrackKind},
     shape::{Shape, ShapeKind},
     simulation::ParticlePreset,
 };
@@ -294,4 +294,25 @@ fn hits_release_one_kind_of_particles_at_a_time() {
     project.release_at_hits(body, None).unwrap();
     assert!(project.hit_particles_of(body).is_empty());
     assert!(project.clip(body).unwrap().physics().is_some());
+}
+
+/// Бьётся то, что видно: силуэт, показанный для снега, осколкам край не режет, а своя маска клипа — режет.
+#[test]
+fn what_breaks_is_the_picture_and_not_the_hidden_silhouette() {
+    let mut project = Project::new(Default::default());
+    let clip = boxed(&mut project);
+    for owner in [MaskOwner::Silhouette, MaskOwner::Clip] {
+        let template = MaskTemplate::centered(MaskShape::Ellipse, (100.0, 100.0));
+        let edit = MaskEdit::Add { owner, template };
+        project.edit_clip_mask(clip, edit).unwrap();
+    }
+    let shapes = |project: &Project| {
+        let own = project.clip(clip).unwrap();
+        let (hidden, seen) = (own.silhouette().clone(), own.masks().clone());
+        let body = own.body_masks().clone();
+        (body == hidden, body == seen)
+    };
+    assert_eq!(shapes(&project), (true, false));
+    set(&mut project, clip, PhysicsKnob::Acts, choice("brittle"));
+    assert_eq!(shapes(&project), (false, true));
 }

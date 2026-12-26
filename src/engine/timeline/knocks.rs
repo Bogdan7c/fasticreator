@@ -75,8 +75,8 @@ fn heard(clip: &PlaybackClip, hurries: bool, least: f32) -> Vec<Strike> {
         }
         match heard.last_mut() {
             Some(last) if strike.at.ticks() - last.at.ticks() < TOGETHER.ticks() => {
-                if strike.force > last.force {
-                    last.force = strike.force;
+                if strike.effect() > last.effect() {
+                    (last.force, last.share) = (strike.force, strike.share);
                 }
             }
             _ => heard.push(strike),
@@ -135,7 +135,7 @@ impl<'a> Sound<'a> {
             },
             cleaning: None,
             // Громче самого сильного обычного удара звук не делают: он бы захрипел.
-            style: Arc::new(Loudness(strike.force.min(1.0) * volume)),
+            style: Arc::new(Loudness(strike.effect().min(1.0) * volume)),
             effects: Effects::default(),
             fade_in: MediaTime::ZERO,
             fade_out: MediaTime::ZERO,

@@ -125,7 +125,6 @@ impl Fallen {
         let progress = self.tape(at);
         let layout = progress.layout()?;
         let owner: &Owner = layout.owners.get(&clip)?;
-        let reach = reach.unwrap_or(owner.reach * layout.units.pixels);
         let (posture, pace) = progress.posture(owner, at, reach)?;
         Some(Posed { posture, pace })
     }
@@ -224,8 +223,10 @@ impl Bodies for Fallen {
             };
             let at = moment_of(number);
             for hit in hits {
-                let own = last.iter_mut().find(|(own, _)| own.contains(&hit.body));
-                let Some((_, before)) = own else {
+                let own = last
+                    .iter_mut()
+                    .find(|(own, _)| own.bodies.contains(&hit.body));
+                let Some((own, before)) = own else {
                     continue;
                 };
                 let is_new = number.saturating_sub(*before) > QUIET;
@@ -235,6 +236,7 @@ impl Bodies for Fallen {
                         at,
                         place: layout.units.on_frame(hit.place),
                         force: hit.speed / full,
+                        share: own.share,
                     });
                 }
             }

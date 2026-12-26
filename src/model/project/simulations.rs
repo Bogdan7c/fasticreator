@@ -8,6 +8,7 @@ use crate::model::{
     keyframe::KeyframeError,
     mask::{Mask, MaskOwner, MaskVector},
     media::MediaSource,
+    physics::{Physics, PhysicsRole},
     simulation::{ForceNumber, ForcePush, MeetingKind, ParticlePicture, Simulation},
     time::Time,
 };
@@ -140,7 +141,10 @@ impl Project {
             // Своего края нет только у снятого: остальным показывать нечего.
             let is_shot = |own: &&Clip| {
                 let media = own.media_source().and_then(|id| self.media_source(id));
-                media.is_some_and(|media| !media.is_still())
+                // Ткань и то, что бьётся, — вся картинка целиком.
+                let role = own.physics().map(Physics::role);
+                let is_sheet = matches!(role, Some(PhysicsRole::Cloth | PhysicsRole::Brittle));
+                !is_sheet && media.is_some_and(|media| !media.is_still())
             };
             let own = self.clip(clip.id()).into_iter();
             let own = own.chain(self.bodies_beside(clip.id()));

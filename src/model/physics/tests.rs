@@ -114,3 +114,21 @@ fn ties_and_cloth_show_their_own_knobs() {
     weak.set_constant(PhysicsKnob::Breaks.id(), &KnobValue::Flag(true));
     assert!(shown(&weak).contains(&"breaks_at"));
 }
+
+/// У бьющегося сначала то, чем оно отличается, потом общее; тонкости осколков лежат в своей группе.
+#[test]
+fn a_brittle_object_shows_first_what_makes_it_brittle() {
+    let brittle = Physics::new(PhysicsRole::Brittle);
+    let knobs = brittle.shown_knobs(Time::ZERO).into_iter();
+    let front = knobs.filter(|knob| knob.group().is_none());
+    let front: Vec<_> = front.map(|knob| knob.id().as_str()).collect();
+    assert_eq!(
+        front[..5],
+        ["acts", "looks_like", "toughness", "shards", "breaks_off"]
+    );
+    assert!(front.contains(&"stays") && !front.contains(&"burst") && !front.contains(&"variant"));
+    assert!(!shown(&brittle).contains(&"pieces"));
+    assert_eq!(brittle.looks_like(), LooksLike::Glass);
+    let all = shown(&Physics::new(PhysicsRole::Solid));
+    assert!(!all.contains(&"shards") && !all.contains(&"stays"));
+}

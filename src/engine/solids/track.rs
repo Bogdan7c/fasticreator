@@ -230,8 +230,13 @@ impl Progress {
     }
 
     /// Поза клипа в момент `at` и как быстро, в пикселях кадра в секунду, движется самая быстрая его точка: `reach` —
-    /// насколько далеко от середины тела она бывает, в тех же пикселях.
-    pub(super) fn posture(&self, owner: &Owner, at: Time, reach: f32) -> Option<(Posture, f64)> {
+    /// насколько далеко от середины тела она бывает, в тех же пикселях; `None` — не дальше края самих тел.
+    pub(super) fn posture(
+        &self,
+        owner: &Owner,
+        at: Time,
+        reach: Option<f32>,
+    ) -> Option<(Posture, f64)> {
         let layout = self.layout()?;
         let (step, part) = step_at(at);
         let sides = [step - 1, step];
@@ -251,7 +256,10 @@ impl Progress {
             mixed((shown.shown, next.shown), part.to_bits())
         };
         let pixels = layout.units.pixels;
-        let speed = |step: &Counted| step.news.fastest * pixels + step.news.spin * reach;
+        let speed = |step: &Counted| match reach {
+            None => step.news.swiftest * pixels,
+            Some(reach) => step.news.fastest * pixels + step.news.spin * reach,
+        };
         let pace = f64::from(speed(shown).max(speed(next)));
         let posture = Posture {
             skeleton: owner.skeleton.clone(),

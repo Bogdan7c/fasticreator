@@ -310,9 +310,9 @@ fn a_ball_punches_a_hole_and_flies_on() {
     scene.ball = Some(([-6.0, -4.2], [14.0, 0.0]));
     // Стекло стоит ребром: шар пролетает его высоту насквозь.
     scene.outline = Outline::Rectangle { sides: [0.4, 6.0] };
-    // Шар впятеро легче стекла и сдвинул бы его на шестую долю своей скорости.
+    // Стекло в раме бьют в одно место: лёгкий шар тратит на него половину скорости, семь из четырнадцати.
     scene.fragile = Fragile {
-        strength: 2.0,
+        strength: 6.0,
         breaks_off: 0.25,
         burst: 0.0,
     };
@@ -478,5 +478,28 @@ fn a_broken_setup_is_refused() {
             ..Default::default()
         };
         assert!(Solver::new(&programs, &setup).is_err(), "{brittle:?}");
+    }
+}
+
+/// Сколько стоят десять секунд с бьющимся стеклом. `cargo test --release -p physics shards_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "замер, а не проверка"]
+fn shards_cost() {
+    let gpu = open();
+    for (shards, breaks_off) in [(50, 1.0), (200, 1.0), (200, 0.3), (256, 1.0)] {
+        let mut scene = Scene::pane(shards);
+        scene.fragile.breaks_off = breaks_off;
+        let steps: Vec<Step> = (0..600).map(|number| scene.step(number)).collect();
+        let mut solver = scene.solver(&gpu.0);
+        let reel = Reel::new(&gpu.0, shards + 2, 600, shards).unwrap();
+        let started = std::time::Instant::now();
+        for (number, portion) in steps.chunks(5).enumerate() {
+            let batch = solver.run(portion, &reel, number * 5).unwrap();
+            batch.wait(&gpu.0).unwrap();
+        }
+        println!(
+            "{shards} осколков, отколется {breaks_off}: {:?}",
+            started.elapsed()
+        );
     }
 }

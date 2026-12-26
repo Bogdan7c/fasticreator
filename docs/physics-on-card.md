@@ -47,6 +47,8 @@
 | Скелеты клипов | `src/engine/solids/rig.rs` → `media_engine::timeline::Skeleton` |
 | Поза кадра | `timeline/posture.rs`, `render/posture.rs`, `posture.wgsl` |
 | Копии и частицы за телом или верёвкой | `timeline/lead.rs`, `render/lead.rs`, `carry.wgsl`, `lead.wgsl`, вход `lay_way` в `rope_lay.wgsl` |
+| Разрушение: удар, узор, осколки, дыра | `crates/physics/src/shatter.rs`, `shatter.wgsl`; край формы — `shape.wgsl` |
+| Рисование осколков и их рамка | `render/shards.rs`, `shards.wgsl`, `surround.wgsl` |
 | Вопросы окна | `src/engine/solids/answers.rs`, `render/glance.rs` |
 | Тест на байты и на выброшенные куски | `src/engine/solids/tape_tests.rs` |
 

@@ -75,7 +75,7 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
     let picks = ui.data(|kept| kept.get_temp(picking_id())) == Some(stage.clip.id().value())
         && physics.meeting_rule() != MeetingRule::Everything;
     let silhouettes = &state.particles.silhouettes;
-    if met_canvas::is_cut_out(stage.clip) {
+    if met_canvas::is_cut_out(stage.clip) && !stage.clip.is_brittle() {
         for ring in met_canvas::rings_of(stage, silhouettes, stage.clip) {
             met_canvas::paint(stage, &ring, Meeting::Touches);
         }
@@ -91,7 +91,7 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
             continue;
         }
         let corners = || Vec::from_iter(corners_of(stage, other));
-        let rings = if met_canvas::is_cut_out(other) {
+        let rings = if met_canvas::is_cut_out(other) && !other.is_brittle() {
             met_canvas::rings_of(stage, silhouettes, other)
         } else {
             corners()

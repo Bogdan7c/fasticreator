@@ -234,7 +234,10 @@ fn strike(
         return;
     }
     let number = |knob| f64::from(own.number_at(knob, at));
-    let whole: f64 = strikes.iter().map(|strike| f64::from(strike.force)).sum();
+    let whole: f64 = strikes
+        .iter()
+        .map(|strike| f64::from(strike.effect()))
+        .sum();
     let count = number(Knob::Burst) * number(Knob::Amount) / 100.0 * whole;
     step.burst = count.round().min(f64::from(MOST_GRAINS)) as u32;
     // Каждый удар — короткий отрезок, длинный у сильного: на него попадёт и больше искр.
@@ -246,7 +249,7 @@ fn strike(
             (away[0] * d - away[1] * b) / area,
             (away[1] * a - away[0] * c) / area,
         ];
-        let half = LONGEST * f64::from(strike.force);
+        let half = LONGEST * f64::from(strike.effect());
         [place[0] - half, place[1], place[0] + half, place[1]].map(|side| side as f32)
     });
     match Guide::new(segments.collect()) {

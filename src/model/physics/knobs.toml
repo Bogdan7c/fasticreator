@@ -105,6 +105,95 @@ options = [
 show_when = { acts = ["cloth"] }
 
 [[knob]]
+id = "looks_like"
+name = "Looks like"
+about = "How it cracks: glass in rays and rings around the hit, stone in chunks, wood in long splinters"
+type = "enum"
+default = "glass"
+animate = "never"
+options = [
+    { id = "glass", name = "Glass" },
+    { id = "stone", name = "Stone" },
+    { id = "wood", name = "Wood" },
+]
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "toughness"
+name = "Strength"
+about = "How hard a hit it takes. 100 survives a nudge but not a fall from a tenth of the frame"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 400]
+limits = [0, 10000]
+step = 1
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "shards"
+name = "Pieces"
+about = "How many pieces it breaks into. They are smaller near the hit"
+type = "integer"
+default = 50
+slider = [3, 200]
+limits = [2, 256]
+step = 1
+animate = "never"
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "breaks_off"
+name = "Breaks off"
+about = "How much of it comes off around the hit. 100 is all of it; less leaves the rest whole, with a hole"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "burst"
+name = "Burst"
+about = "How fast the pieces fly away from the hit on their own"
+type = "float"
+unit = "percent"
+default = 15
+slider = [0, 200]
+limits = [0, 1000]
+step = 1
+group = "Shards"
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "crack_edges"
+name = "Edges"
+about = "How much the broken edges catch the light"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+group = "Shards"
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "variant"
+name = "Variant"
+about = "Another number cracks it another way"
+type = "integer"
+default = 1
+slider = [1, 100]
+limits = [0, 1000000]
+step = 1
+animate = "never"
+group = "Shards"
+show_when = { acts = ["brittle"] }
+
+[[knob]]
 id = "weight"
 name = "Weight"
 about = "How heavy the object is for its size: a heavy one pushes light ones aside"
@@ -320,99 +409,12 @@ step = 1
 show_when = { breaks = [true], acts = ["cloth", "rope", "spring", "hinge", "motor"] }
 
 [[knob]]
-id = "looks_like"
-name = "Looks like"
-about = "How it cracks: glass in rays and rings around the hit, stone in chunks, wood in long splinters"
-type = "enum"
-default = "glass"
-animate = "never"
-options = [
-    { id = "glass", name = "Glass" },
-    { id = "stone", name = "Stone" },
-    { id = "wood", name = "Wood" },
-]
-show_when = { acts = ["brittle"] }
-
-[[knob]]
-id = "toughness"
-name = "Strength"
-about = "How hard a hit it takes. 100 survives a nudge but not a fall from a tenth of the frame"
-type = "float"
-unit = "percent"
-default = 100
-slider = [0, 400]
-limits = [0, 10000]
-step = 1
-show_when = { acts = ["brittle"] }
-
-[[knob]]
-id = "shards"
-name = "Shards"
-about = "How many pieces it breaks into. They are smaller near the hit"
-type = "integer"
-default = 50
-slider = [3, 200]
-limits = [2, 256]
-step = 1
-animate = "never"
-show_when = { acts = ["brittle"] }
-
-[[knob]]
-id = "breaks_off"
-name = "Breaks off"
-about = "How much of it comes off around the hit. 100 is all of it; less leaves the rest whole, with a hole"
-type = "float"
-unit = "percent"
-default = 100
-slider = [0, 100]
-limits = [0, 100]
-step = 1
-show_when = { acts = ["brittle"] }
-
-[[knob]]
-id = "burst"
-name = "Burst"
-about = "How fast the pieces fly away from the hit on their own"
-type = "float"
-unit = "percent"
-default = 15
-slider = [0, 200]
-limits = [0, 1000]
-step = 1
-show_when = { acts = ["brittle"] }
-
-[[knob]]
-id = "crack_edges"
-name = "Edges"
-about = "How much the broken edges catch the light"
-type = "float"
-unit = "percent"
-default = 60
-slider = [0, 100]
-limits = [0, 100]
-step = 1
-show_when = { acts = ["brittle"] }
-
-[[knob]]
 id = "stays"
 name = "Stays in place"
 about = "It does not fall itself, like a window in its frame. Only what breaks off falls"
 type = "boolean"
 default = false
 animate = "never"
-show_when = { acts = ["brittle"] }
-
-[[knob]]
-id = "variant"
-name = "Variant"
-about = "Another number cracks it another way"
-type = "integer"
-default = 1
-slider = [1, 100]
-limits = [0, 1000000]
-step = 1
-animate = "never"
-group = "Material and collisions"
 show_when = { acts = ["brittle"] }
 
 [[knob]]

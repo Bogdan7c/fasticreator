@@ -3,6 +3,7 @@ use super::{Clip, ClipFades, LaidArea, Project, TrackKind};
 use crate::model::{
     clip_style::ClipStyle,
     keyframe::{ClipKeyframes, MotionPath, ParameterTracks, StyleParameter},
+    mask::MaskStack,
     motion::ClipMotions,
     motion_blur::ClipBlur,
     shape::{Shape, ShapeKind, ShapeKnob},
@@ -35,6 +36,9 @@ impl Project {
             return None;
         }
         let mut own = clip.clone();
+        if clip.is_brittle() {
+            own.silhouette = MaskStack::default();
+        }
         let mut style = ClipStyle {
             crop: clip.style.crop,
             ..ClipStyle::default()

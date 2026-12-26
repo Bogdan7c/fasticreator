@@ -80,6 +80,16 @@ impl Clip {
         }
     }
 
+    /// Маски, которые задают форму тела. Бьётся то, что видно: невидимый силуэт отрезал бы осколкам край, а картинка осталась
+    /// бы целой.
+    pub fn body_masks(&self) -> &MaskStack {
+        if self.is_brittle() {
+            &self.masks
+        } else {
+            self.form_masks()
+        }
+    }
+
     /// Можно ли ограничить клип маской: у звука видимой части нет.
     pub fn accepts_masks(&self) -> bool {
         self.accepts_effects_on(EffectTarget::Picture)
