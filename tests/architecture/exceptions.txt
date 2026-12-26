@@ -1,0 +1,112 @@
+# Известные нарушения архитектуры. Список может только уменьшаться: новое нарушение и строка,
+# которой нечему соответствовать, одинаково роняют проверку (`cargo xtask check --fast`).
+#
+# правило | файл | цель | сколько раз | шаг, который уберёт | причина
+
+# Направления: модуль называет то, что стоит выше него в ORDER (layers.rs).
+direction | src/cache_making/helper.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
+direction | src/captions/cut.rs | state | 1 | CORE-02 | типы для полок и библиотеки лежат в состоянии окна: переносятся вниз
+direction | src/captions/mod.rs | state | 1 | CORE-02 | типы для полок и библиотеки лежат в состоянии окна: переносятся вниз
+direction | src/effect_library/offers.rs | state | 1 | CORE-02 | типы для полок и библиотеки лежат в состоянии окна: переносятся вниз
+direction | src/engine/shelves.rs | workspace | 3 | CORE-02 | движок берёт умолчания из настроек окна: получать параметром
+direction | src/engine/speech/montage.rs | state | 6 | CORE-02 | типы расшифровки лежат в состоянии окна: переносятся вниз
+direction | src/export/helper.rs | cache_making | 5 | CORE-02 | экспорт и работа впрок зовут друг друга: общий сборщик монтажа в engine
+direction | src/export/helper.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
+direction | src/library/creative.rs | state | 2 | CORE-02 | типы для полок и библиотеки лежат в состоянии окна: переносятся вниз
+direction | src/model/ruler.rs | engine | 7 | CORE-02 | замер букв и фигур спускается в document (контракты, раздел 1)
+direction | src/scene/build.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
+direction | src/scene/build.rs | workspace | 1 | CORE-02 | сценарий берёт настройки окна: получать параметром
+direction | src/scene/materials.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
+direction | src/scene/mod.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
+direction | src/template_shelf/opening.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
+direction | src/ui/notices.rs | app | 5 | CORE-03 | тексты отказов знают типы ошибок окна: ошибки переезжают к владельцам
+direction | src/widgets/import_tile.rs | ui | 4 | CORE-02 | виджет берёт части панелей и тексты из ui: общее переезжает вниз
+direction | src/workspace/mod.rs | state | 1 | CORE-02 | правило пауз лежит в состоянии окна, ему место в ядре
+direction | src/workspace/settings.rs | state | 1 | CORE-02 | правило пауз лежит в состоянии окна, ему место в ядре
+
+# Будущие крейты документа, ядра и движка называют окно или движок.
+extern | src/drawings/mod.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
+extern | src/editor/color_grip.rs | media_engine | 2 | CORE-02 | чистая математика цвета лежит в движке: переносится в crates/color
+extern | src/editor/color_match.rs | media_engine | 3 | CORE-02 | чистая математика цвета лежит в движке: переносится в crates/color
+extern | src/editor/color_pick.rs | media_engine | 3 | CORE-02 | чистая математика цвета лежит в движке: переносится в crates/color
+extern | src/effect_library/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
+extern | src/file_watch.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
+extern | src/model/fixtures/mod.rs | egui | 1 | CORE-02 | размер окна в ключах запуска: разбор ключей уходит в оболочку
+extern | src/project_file/masks.rs | media_engine | 2 | CORE-02 | упаковка маски — чистая функция, ей место вне движка
+extern | src/scene/materials.rs | media_engine | 5 | CORE-02 | разбор материалов сценария идёт через порт ядра, а не движок
+extern | src/template_shelf/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
+
+# Записи мимо владельца (bypass.rs). Уходят, когда окно станет клиентом сессии.
+bypass | src/app/balance_actions.rs | controller.apply | 1 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
+bypass | src/app/chart_desk.rs | controller.apply | 1 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
+bypass | src/app/chart_desk.rs | controller.begin_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии
+bypass | src/app/chart_desk.rs | controller.cancel_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии
+bypass | src/app/chart_desk.rs | controller.commit_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии
+bypass | src/app/drawing_desk.rs | controller.apply | 2 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
+bypass | src/app/effect_actions.rs | presets.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
+bypass | src/app/effect_actions.rs | presets.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
+bypass | src/app/effect_actions.rs | workspace.remember_favorite_effects | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/layout.rs | controller.finish_typing | 1 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
+bypass | src/app/layout.rs | workspace.observe_size | 1 | CORE-04 | потянутый край панели меняет настройки мимо команд: станет операцией сессии
+bypass | src/app/library_media.rs | controller.hear | 1 | CORE-02 | измеренное пишется в документ без версии: переезжает в Knowledge
+bypass | src/app/mod.rs | controller.apply | 2 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
+bypass | src/app/mod.rs | controller.apply_beside_gesture | 1 | CORE-04 | поздний ответ пишется в документ из окна: станет операцией ядра
+bypass | src/app/mod.rs | controller.begin_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии
+bypass | src/app/mod.rs | controller.cancel_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии
+bypass | src/app/mod.rs | controller.commit_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии
+bypass | src/app/mod.rs | controller.complete | 1 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
+bypass | src/app/mod.rs | controller.finish_typing | 1 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
+bypass | src/app/mod.rs | controller.preview | 1 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
+bypass | src/app/mod.rs | controller.preview_nothing | 1 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
+bypass | src/app/mod.rs | controller.redo | 1 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
+bypass | src/app/mod.rs | controller.replace_document | 1 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
+bypass | src/app/mod.rs | controller.undo | 1 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
+bypass | src/app/mod.rs | workspace.apply | 2 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/mod.rs | workspace.remember_autosave | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/object_fix_desk.rs | workspace.set_object_masks | 3 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/particle_picture.rs | controller.apply_beside_gesture | 1 | CORE-04 | поздний ответ пишется в документ из окна: станет операцией ядра
+bypass | src/app/playback_bridge.rs | body_board.show | 1 | CORE-02 | плеер пишет тела в документ: переезжают в Knowledge
+bypass | src/app/playback_bridge.rs | controller.show_steady_pictures | 1 | CORE-02 | измеренное пишется в документ без версии: переезжает в Knowledge
+bypass | src/app/preview.rs | workspace.toggle_hover_previews | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/preview.rs | workspace.toggle_picture_picking | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/proxy_desk.rs | workspace.set_proxies | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/record_desk.rs | controller.cancel_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии
+bypass | src/app/record_desk.rs | workspace.set_recording | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/relink.rs | controller.apply_beside_gesture | 1 | CORE-04 | поздний ответ пишется в документ из окна: станет операцией ядра
+bypass | src/app/save_flow.rs | controller.begin_autosave | 1 | CORE-02 | запись проекта ведёт окно: станет работой ядра с единым I/O
+bypass | src/app/save_flow.rs | controller.begin_save | 1 | CORE-02 | запись проекта ведёт окно: станет работой ядра с единым I/O
+bypass | src/app/save_flow.rs | controller.complete_save | 1 | CORE-02 | запись проекта ведёт окно: станет работой ядра с единым I/O
+bypass | src/app/save_flow.rs | controller.fail_save | 2 | CORE-02 | запись проекта ведёт окно: станет работой ядра с единым I/O
+bypass | src/app/scope_desk.rs | workspace.apply | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/sequences.rs | controller.enter_sequence | 1 | CORE-04 | открытый монтаж и вид меняет окно: станет состоянием сессии
+bypass | src/app/sequences.rs | controller.wear_format | 1 | CORE-04 | открытый монтаж и вид меняет окно: станет состоянием сессии
+bypass | src/app/sequences.rs | controller.wear_look | 1 | CORE-04 | открытый монтаж и вид меняет окно: станет состоянием сессии
+bypass | src/app/settings_desk.rs | workspace.apply | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_detail | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_key_panel | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_motion_seconds | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_noise | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_object_masks | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_occupied | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_originals | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_proxies | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_render_cache | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_smooth_motion | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_storage | 2 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_tracking | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.toggle_frame_snap | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.toggle_hover_previews | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.toggle_keep_music | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.toggle_round_paths | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/speech_gaps.rs | workspace.set_gap_rules | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/table_desk.rs | controller.apply | 2 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
+bypass | src/app/table_desk.rs | workspace.show_panel | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/title_actions.rs | curves.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
+bypass | src/app/title_actions.rs | curves.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
+bypass | src/app/title_actions.rs | title_styles.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
+bypass | src/app/title_actions.rs | title_styles.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
+bypass | src/app/transcript.rs | workspace.remember_speech_model | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/transcript.rs | workspace.toggle_keep_music | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/voice_actions.rs | controller.apply | 1 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
+bypass | src/scene/build.rs | controller.apply | 1 | CORE-04 | сценарий держит свой контроллер: станет клиентом сессии
+bypass | src/ui/inspector/live_preview.rs | apply_to | 1 | CORE-04 | предпросмотр под мышью правит копию документа: станет пробным прогоном

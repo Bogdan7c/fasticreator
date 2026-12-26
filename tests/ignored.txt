@@ -1,0 +1,90 @@
+# Все выключенные тесты репозитория: `файл::тест | причина`. Новый или пропавший `#[ignore]`
+# роняет проверку. Они не запускаются ни `cargo xtask check`, ни CI: часть вешает видеоблок.
+
+crates/formula/src/tests.rs::speed_of_one_knob_and_of_many_copies | замер скорости
+crates/media-engine/src/analysis/bands.rs::tests::measure_listening_speed | замер скорости
+crates/media-engine/src/analysis/loudness.rs::tests::what_is_heard | слушает файлы, которые назовут
+crates/media-engine/src/audio/pace_tests.rs::sound_cost | замер скорости
+crates/media-engine/src/cutouts/shown_dust_tests.rs::a_person_in_the_snow_costs | замер, а не проверка
+crates/media-engine/src/cutouts/shown_tests.rs::a_real_object_is_cut_out_of_real_footage | нужны скачанные модели и ролик
+crates/media-engine/src/denoise/tests.rs::a_real_film_against_the_truth | нужно видео
+crates/media-engine/src/denoise/tests.rs::frames_of_a_folder_are_calmed | нужны кадры
+crates/media-engine/src/export/tests.rs::cancel_and_failure_keep_the_previous_file | подвешивает видеоблок Radeon 780M, см. модуль export
+crates/media-engine/src/export/tests.rs::every_exported_frame_is_its_own_moment | подвешивает видеоблок Radeon 780M, см. модуль export
+crates/media-engine/src/export/tests.rs::exported_file_plays_back_with_same_picture_and_sound | подвешивает видеоблок Radeon 780M, см. модуль export
+crates/media-engine/src/facets/tests.rs::real_networks_find_real_surfaces | нужны скачанные модели и видео
+crates/media-engine/src/films/tests.rs::$name | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/films/tests.rs::a_film_plays_in_an_ordinary_montage | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/films/tests.rs::trial_of_a_format | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/proxies/tests.rs::a_card_copy_shows_the_same_frames_and_colours | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/proxies/tests.rs::a_copy_keeps_the_light_above_video_white | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/proxies/tests.rs::a_part_in_the_middle_holds_the_frame_seen_at_its_start | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/proxies/tests.rs::any_ffmpeg_coder_can_write_a_copy | рисует кадры в поверхности видеоблока: только отдельным процессом
+crates/media-engine/src/recording/tests.rs::a_recorded_click_lands_on_the_click_that_was_heard | нужна звуковая петля: bash docs/voice-loop.sh
+crates/media-engine/src/render/camera_tests.rs::bench_one_camera_file | замер скорости на своём файле
+crates/media-engine/src/render/camera_tests.rs::camera_gallery | картинки для просмотра
+crates/media-engine/src/render/copies_tests.rs::copies_cost | замер, а не проверка
+crates/media-engine/src/render/dust_tests.rs::dust_lab | рисует картинки, смотрит на них человек
+crates/media-engine/src/render/letters/tests.rs::title_gallery | картинки для просмотра
+crates/media-engine/src/render/matter_tests.rs::matter_looks | рисует картинки, а не проверяет
+crates/media-engine/src/render/reference.rs::reference_frames_match | сверка с сохранённым образцом
+crates/media-engine/src/render/reference.rs::reference_speed | замер скорости
+crates/media-engine/src/render/shapes/tests.rs::price_of_a_hundred_shapes | замер скорости
+crates/media-engine/src/render/sweep/tests.rs::price_of_the_blur | замер скорости
+crates/media-engine/src/render/tests.rs::bench_two_animated_layers | замер скорости на своём файле
+crates/media-engine/src/smooth/tests.rs::cuts_and_repeats_of_a_real_file | нужно видео
+crates/media-engine/src/stacks/tests.rs::a_made_stack_looks_like_the_live_picture | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/stacks/tests.rs::a_stack_with_holes_says_so_and_leaves_nothing_when_stopped | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/steady/hard_tests.rs::table_of_hard_footage | стенд для замеров, не проверка
+crates/media-engine/src/steady/rim_tests.rs::a_tripod_needs_less_zoom_when_edges_come_from_neighbours | кодирует на видеокарте: только отдельным процессом
+crates/media-engine/src/steady/rim_tests.rs::edges_of_a_bright_clip_are_as_bright_as_the_clip | кодирует на видеокарте: только отдельным процессом
+crates/model-store/tests/download.rs::the_real_catalogue_downloads | нужна сеть: cargo test -p model-store -- --ignored
+crates/neural/src/between/tests.rs::missing_frames_of_a_real_video_come_back | нужно видео
+crates/neural/src/detail/tests.rs::a_real_network_enlarges_a_whole_frame | долго
+crates/neural/src/detail/tests.rs::frames_of_a_folder_are_enlarged | нужны кадры
+crates/neural/src/faces/tests.rs::faces_of_a_folder_are_found | нужны кадры
+crates/neural/src/follow/tests.rs::a_real_model_answers_like_the_original_program | нужна скачанная модель: cargo test -p neural --release follow -- --ignored --nocapture
+crates/neural/src/matte/tests.rs::a_real_model_draws_the_same_edge_as_the_original_program | нужна скачанная модель: cargo test -p neural --release matte -- --ignored --nocapture
+crates/neural/src/relief/depth/tests.rs::a_real_model_answers_like_the_original_program | нужна скачанная модель: cargo test -p neural --release relief::depth -- --ignored --nocapture
+crates/neural/src/relief/tests.rs::a_real_model_answers_like_the_original_program | нужна скачанная модель: cargo test -p neural --release relief -- --ignored --nocapture
+crates/neural/src/speech/model_tests.rs::speed_of_a_real_model | замер скорости, нужна скачанная модель: cargo test -p neural --release -- --ignored --nocapture speed
+crates/neural/src/speech/text_tests.rs::real_speech | нужны скачанная модель и запись: cargo test -p neural --release -- --ignored --nocapture real_speech
+crates/neural/src/timing/tests.rs::words_of_real_recordings | нужна скачанная модель: cargo test -p neural --release -- --ignored --nocapture words_of_real
+crates/neural/tests/voice.rs::picture_is_not_delayed_by_the_network | замер скорости: cargo test -p neural --release -- --ignored --nocapture
+crates/neural/tests/voice.rs::speed | замер скорости: cargo test -p neural --release -- --ignored --nocapture
+crates/physics/tests/gas.rs::gas_cost | замер
+crates/physics/tests/gas.rs::gas_frames | пишет картинки, смотрит на них человек
+crates/physics/tests/matter.rs::matter_cost | замер, а не проверка
+crates/physics/tests/matter.rs::matter_frames | рисует картинки, а не проверяет
+crates/physics/tests/ripples.rs::cost | меряет время, а не проверяет
+crates/physics/tests/ripples.rs::frames | рисует картинки, а не проверяет
+crates/physics/tests/shatter.rs::shards_cost | замер, а не проверка
+crates/physics/tests/solids.rs::ten_seconds_cost | замер, а не проверка
+crates/physics/tests/ties.rs::ten_seconds_cost | замер, а не проверка
+src/app/icon_sheet_tests.rs::capture_icon_sheet | Ручной генератор листа значков для сверки с эталоном
+src/app/load_tests.rs::long_project_frame_cost | замер, а не проверка
+src/app/playback_tests.rs::write_live_project | готовит файл для ручного запуска
+src/app/title_tests.rs::title_inspector_picture | пишет картинку в FASTICUT_GALLERY
+src/app/visual_tests.rs::capture_visual_candidates | Explicit candidate generator; inspect images before copying any accepted golden
+src/cache_making/cost_tests.rs::scene_cost | замер, а не проверка
+src/cache_making/frames.rs::tests::frame_by_frame_cost | замер, а не проверка
+src/cache_making/frames.rs::tests::frames_late_for_the_show | замер, а не проверка
+src/engine/particles_tests.rs::a_crowd_costs | замер, а не проверка
+src/engine/plan/wardrobe_tests.rs::hundred_copies_are_measured | замер времени, а не проверка
+src/engine/solids/gas_tests.rs::gas_scenes | рисует картинки, а не проверяет
+src/engine/solids/matter_tests.rs::matter_scenes | рисует картинки, а не проверяет
+src/engine/solids/picture_tests.rs::limp_frames | рисует картинки, а не проверяет
+src/engine/solids/shard_tests.rs::shard_frames | рисует картинки, а не проверяет
+src/engine/solids/waves_tests.rs::wave_scenes | рисует картинки, а не проверяет
+src/engine/tool_tests.rs::waiting_for_the_first_frame | замер, а не проверка
+src/model/project/compound/center_tests.rs::a_hundred_copies_are_measured | замер, а не проверка
+src/model/project/ears_tests.rs::a_wave_under_sound_costs | замер, а не проверка
+src/shell/gpu_tests.rs::native_empty_demo_refuse_and_submit | Requires Linux desktop and Vulkan/NV12 GPU; run explicitly for S19 acceptance
+src/shell/gpu_tests.rs::native_input_platform_editor_submit | Requires X11/XWayland desktop and Vulkan/NV12 GPU; synthetic WindowEvent IME is not OS candidates
+tests/export_helper.rs::av1_full_hd_has_no_black_edge | нужен кодер видеокарты; запускать отдельно от остальных
+tests/export_helper.rs::av1_mp4_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
+tests/export_helper.rs::closed_channel_stops_the_export_and_keeps_the_previous_file | нужен кодер видеокарты; запускать отдельно от остальных
+tests/export_helper.rs::effect_layers_are_in_the_finished_file | нужен кодер видеокарты; запускать отдельно от остальных
+tests/export_helper.rs::h264_mp4_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
+tests/export_helper.rs::hevc_mkv_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
+tests/export_helper.rs::hevc_mov_is_written_by_a_separate_process | нужен кодер видеокарты; запускать отдельно от остальных
