@@ -1,8 +1,9 @@
 //! Точное время движка: целые тики без накопления ошибки округления.
 use ffmpeg_next::Rational;
 
-/// Тиков в секунде. Делится без остатка на все ходовые частоты кадров и звука;
-/// совпадает с шагом времени документа Fasticut.
+/// Тиков в секунде. Делится без остатка на частоты кадров и на 44,1 и 48 кГц; на 32, 96 и 192 кГц
+/// отсчёт занимает дробное число тиков, см. [`MediaTime::from_samples`].
+/// Совпадает с шагом времени документа Fasticut.
 pub const TICKS_PER_SECOND: i64 = 35_280_000;
 
 /// Момент или длительность в тиках.
@@ -58,11 +59,27 @@ impl MediaTime {
         )
     }
 
+    /// Первый тик, в который звучит этот отсчёт. Округление вверх: тик раньше принадлежал бы ещё
+    /// прошлому отсчёту, и [`Self::to_samples`] вернул бы его.
     pub fn from_samples(samples: i64, sample_rate: u32) -> Self {
-        Self(clamp_to_i64(
-            i128::from(samples) * i128::from(TICKS_PER_SECOND) / i128::from(sample_rate.max(1)),
-        ))
+        let ticks = i128::from(samples) * i128::from(TICKS_PER_SECOND);
+        Self(clamp_to_i64(divide_up(
+            ticks,
+            i128::from(sample_rate.max(1)),
+        )))
     }
+}
+
+/// Номер звукового отсчёта, который звучит в метке потока. Мимо тиков: метка бывает точнее тика,
+/// и по дороге через него отсчёт терялся бы.
+pub(crate) fn stream_units_to_samples(units: i64, time_base: Rational, sample_rate: u32) -> i64 {
+    let numerator = i128::from(units) * i128::from(time_base.numerator()) * i128::from(sample_rate);
+    clamp_to_i64(numerator.div_euclid(i128::from(time_base.denominator().max(1))))
+}
+
+/// Деление с округлением вверх при любом знаке делимого; делитель больше нуля.
+const fn divide_up(dividend: i128, divisor: i128) -> i128 {
+    -(-dividend).div_euclid(divisor)
 }
 
 fn clamp_to_i64(value: i128) -> i64 {
@@ -106,8 +123,10 @@ impl FrameRate {
         // Округление вверх гарантирует, что начало кадра попадает именно в этот кадр.
         let numerator =
             i128::from(index) * i128::from(self.denominator) * i128::from(TICKS_PER_SECOND);
-        let denominator = i128::from(self.numerator.max(1));
-        MediaTime(clamp_to_i64(-((-numerator).div_euclid(denominator))))
+        MediaTime(clamp_to_i64(divide_up(
+            numerator,
+            i128::from(self.numerator.max(1)),
+        )))
     }
 
     /// Номер кадра, который виден в этот момент.
@@ -144,6 +163,57 @@ mod tests {
         assert_eq!(MediaTime::from_stream_units(180_000, base), two_seconds);
         assert_eq!(two_seconds.to_samples(48_000), 96_000);
         assert_eq!(MediaTime::from_samples(96_000, 48_000), two_seconds);
+    }
+
+    /// Прыжок на отсчёт идёт через тики: по дороге отсчёт не вправе потеряться ни на какой частоте.
+    #[test]
+    fn every_sample_survives_the_way_through_ticks() {
+        for rate in [
+            8_000, 11_025, 16_000, 22_050, 32_000, 37_123, 44_100, 48_000, 88_200, 96_000, 176_400,
+            192_000, 768_000,
+        ] {
+            let far = i64::from(rate) * 86_400;
+            for start in [-1000, 0, 48_000, far] {
+                for sample in start..start + 1000 {
+                    let at = MediaTime::from_samples(sample, rate);
+                    assert_eq!(at.to_samples(rate), sample, "{rate} Гц");
+                    let before = MediaTime(at.0 - 1);
+                    assert_eq!(before.to_samples(rate), sample - 1, "{rate} Гц");
+                }
+            }
+        }
+    }
+
+    /// Там, где отсчёт занимает целое число тиков, перевод точен: округлять нечего.
+    #[test]
+    fn usual_rates_hold_a_whole_number_of_ticks() {
+        for (rate, ticks) in [(44_100, 800), (48_000, 735), (88_200, 400), (176_400, 200)] {
+            for sample in [-7, 0, 1, 2, 3, 12_345_677] {
+                assert_eq!(MediaTime::from_samples(sample, rate).0, sample * ticks);
+            }
+        }
+    }
+
+    /// Метка потока, у которого единица времени и есть отсчёт, находит свой отсчёт всегда. А на
+    /// ходовых частотах прямой путь отвечает то же, что и путь через тики.
+    #[test]
+    fn stream_marks_find_their_sample_directly() {
+        for rate in [32_000, 44_100, 48_000, 96_000, 192_000] {
+            let own = Rational::new(1, rate as i32);
+            for units in [-1025, 0, 1, 3, 4097, 1_234_567] {
+                assert_eq!(stream_units_to_samples(units, own, rate), units, "{rate}");
+            }
+        }
+        for rate in [44_100, 48_000] {
+            for scale in [1000, 90_000, 44_100, 48_000, 14_112_000] {
+                let base = Rational::new(1, scale);
+                for units in (-3000..3000).chain(77_777_000..77_780_000) {
+                    let through_ticks = MediaTime::from_stream_units(units, base).to_samples(rate);
+                    let direct = stream_units_to_samples(units, base, rate);
+                    assert_eq!(direct, through_ticks, "{units} по 1/{scale} на {rate} Гц");
+                }
+            }
+        }
     }
 
     #[test]

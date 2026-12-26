@@ -1,7 +1,9 @@
 use super::*;
 use crate::{test_support::*, timeline::*};
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
+#[path = "handover_tests.rs"]
+mod handover;
 #[path = "mixing_tests.rs"]
 mod mixing;
 #[path = "pace_tests.rs"]

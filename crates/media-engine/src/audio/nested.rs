@@ -16,6 +16,8 @@ pub(super) struct Desk(Rc<RefCell<State>>);
 struct State {
     timeline: Arc<Timeline>,
     faults: Faults,
+    /// Следующий кусок не продолжает прошлый: читателю пора забыть прежнее звучание.
+    starts_over: bool,
 }
 
 impl Desk {
@@ -23,6 +25,7 @@ impl Desk {
         Self(Rc::new(RefCell::new(State {
             timeline,
             faults: Faults::default(),
+            starts_over: false,
         })))
     }
 
@@ -36,6 +39,12 @@ impl Desk {
             state.faults.broken.clear();
         }
         changed
+    }
+
+    /// Просит забыть прежнее звучание. Стопка дорожек живёт в читателе, а он узнает об этом,
+    /// когда его спросят о звуке.
+    pub(super) fn start_over(&self) {
+        self.0.borrow_mut().starts_over = true;
     }
 
     /// Сбои внутри, о которых ещё не говорили.
@@ -67,10 +76,17 @@ impl PlainSound for NestedSound {
     fn read_at(&mut self, at: i64, target: &mut [f32]) -> Result<()> {
         // Монтаж не бывает вложен сам в себя, поэтому внутри этот стол никто не займёт.
         let mut state = self.desk.0.borrow_mut();
-        let State { timeline, faults } = &mut *state;
+        if std::mem::take(&mut state.starts_over) {
+            self.stack.start_over();
+        }
+        let State {
+            timeline, faults, ..
+        } = &mut *state;
         let scene = Scene {
             timeline,
             format: self.format,
+            // После правки внутри содержимое перечитывается заново, и переходить не от чего.
+            edge: 0,
         };
         self.stack.render(scene, Ceiling::Open, at, target, faults);
         Ok(())

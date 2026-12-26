@@ -7,7 +7,7 @@ use super::frame_grid::FrameGrid;
 use super::plain_sound::{FileSound, PlainSound, PlainStream, packed_frame};
 use crate::{
     error::{EngineError, Result, StreamKind},
-    time::MediaTime,
+    time::{MediaTime, stream_units_to_samples},
     timeline::{AudioFormat, PlaybackSpeed},
 };
 use ffmpeg_next::{Error, Packet, Rational, codec, ffi, format, frame, media};
@@ -164,7 +164,7 @@ impl SoundStream {
         let rate = decoded.rate();
         let samples = |pts: i64| {
             let from_origin = pts.saturating_sub(self.origin_pts);
-            MediaTime::from_stream_units(from_origin, self.time_base).to_samples(rate)
+            stream_units_to_samples(from_origin, self.time_base, rate)
         };
         let written = samples(decoded.timestamp().unwrap_or(self.origin_pts));
         let length = decoded.samples();

@@ -17,6 +17,11 @@ pub(super) struct Strip {
 }
 
 impl Strip {
+    /// Следующий кусок не продолжает прошлый: громкости нарастать не от чего.
+    pub(super) fn start_over(&mut self) {
+        self.gains = Ramp::default();
+    }
+
     /// Прибавляет к `target` звук дорожки. `sound` — сумма её клипов, начиная с отсчёта `start`.
     /// Дорожка без описания звучит как есть.
     pub(super) fn add(
@@ -58,6 +63,12 @@ impl Strip {
         for (sum, sample) in target.iter_mut().zip(sound) {
             *sum += *sample;
         }
+    }
+
+    /// Дорожку убрали вместе с её последним клипом. Он стихает с той громкостью, с которой звучал.
+    pub(super) fn keep_gains(&mut self, format: AudioFormat, start: i64, sound: &mut [f32]) {
+        let channels = usize::from(format.channels.max(1));
+        self.gains.hold(channels, start, sound);
     }
 
     /// Пропускает кусок молчащей дорожки. Отвечает, пропущен ли он: дорожку, которую только что
