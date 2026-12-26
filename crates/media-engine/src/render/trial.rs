@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{effect_cost::EffectCost, error::EngineError, timeline::PixelSize};
 use effect_catalog::{Effect, Settings};
-use gpu::{CanvasPool, Format, Gpu, Graph, Load, Purpose, ShaderOrigin};
+use gpu::{CanvasPool, Format, Gpu, GpuFault, Graph, Load, Purpose, ShaderOrigin, TimingFeed};
 use property::{Id, Knob, KnobKind, KnobValue};
 use std::{sync::Arc, time::Duration};
 
@@ -76,11 +76,11 @@ fn unfit(failure: EngineError) -> TrialFailure {
 /// Рисует эффект с обычными и с самыми тяжёлыми значениями ручек. После ошибки показывать его
 /// нельзя.
 ///
-/// Замеры у `gpu` общие, поэтому во время пробы другой работы на нём быть не должно.
+/// Видеокарта на всех одна, и чужая работа удлинила бы проходы пробы: во время неё другой работы быть не должно.
 pub fn try_out(gpu: &Gpu, effect: &Arc<Effect>) -> Result<EffectCost> {
-    gpu.set_profiling(true);
     let mut bench = TrialBench {
         gpu,
+        feed: gpu.watch_timings(TimingFeed::USUAL_DEPTH),
         passes: Passes::new(gpu.clone(), ShaderOrigin::Embedded, RenderPace::Offline),
         machines: MachineStore::default(),
         steps: StepCost::default(),
@@ -144,6 +144,7 @@ fn extreme_value(knob: &Knob, most: bool) -> Option<KnobValue> {
 
 struct TrialBench<'a> {
     gpu: &'a Gpu,
+    feed: TimingFeed,
     passes: Passes,
     machines: MachineStore,
     /// Самая высокая цена шагов из измеренных.
@@ -242,9 +243,9 @@ impl TrialBench<'_> {
         let report = graph.run(self.gpu, &mut self.canvases, |_| {})?;
         self.gpu.wait(report.submission, PATIENCE)?;
         if let Some(reason) = self.gpu.lost() {
-            return Err(EngineError::Gpu(reason).into());
+            return Err(EngineError::gpu(GpuFault::Lost, reason).into());
         }
-        let mut timings = self.gpu.take_timings().into_iter();
+        let mut timings = self.feed.take().timings.into_iter();
         // Без замера эффект показался бы бесплатным, и его рисовали бы одним куском.
         let timing = timings
             .find(|timing| timing.submission == report.submission)

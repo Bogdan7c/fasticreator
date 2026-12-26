@@ -7,8 +7,10 @@ use crate::{
     device::Device,
     error::{GpuError, Result, Stage},
     lane::Lane,
+    memory::Purpose,
     queue::{Departure, Gpu, Resources, Submission, WindowSignals},
-    timing::Stopwatch,
+    stopwatch::Stopwatch,
+    transfers::{Transfer, TransferDirection, TransferReason},
 };
 use ash::vk;
 use std::{any::Any, collections::HashMap, sync::Arc};
@@ -118,6 +120,16 @@ impl Access {
     const fn only_reads(self) -> bool {
         matches!(self, Self::ShaderReads | Self::DrawReads | Self::CopyFrom)
     }
+
+    /// Одно обращение вместо двух, если команда работает с разными местами одной памяти.
+    fn joined(self, other: Self) -> Self {
+        match (self, other) {
+            (own, other) if own == other => own,
+            (Self::CopyFrom | Self::CopyTo, Self::CopyFrom | Self::CopyTo) => Self::CopyWithin,
+            // Запись шейдера включает и его чтение.
+            _ => Self::ShaderWrites,
+        }
+    }
 }
 
 /// Начатый замер времени.
@@ -133,8 +145,11 @@ pub(crate) struct Tape {
     resources: Resources,
     /// Чью работу надо дождаться до начала этой.
     after: Vec<Submission>,
-    /// Только при включённом профайлере.
+    /// Только когда замеры кому-то нужны.
     stopwatch: Option<Stopwatch>,
+    /// Места, которые процессор трогает сам.
+    exchanged: Vec<Buffer>,
+    transfers: Vec<Transfer>,
     gpu: Gpu,
 }
 
@@ -150,8 +165,17 @@ impl Tape {
         }
         .stage("запись команд")?;
         let stopwatch = gpu
-            .is_profiling()
-            .then(|| Stopwatch::start(gpu.device(), commands.buffer))
+            .profiler()
+            .audience()
+            .map(|audience| {
+                Stopwatch::start(
+                    gpu.device(),
+                    gpu.mark_shelf(),
+                    commands.lane,
+                    commands.buffer,
+                    audience,
+                )
+            })
             .transpose()?;
         Ok(Self {
             commands: Some(commands),
@@ -159,6 +183,8 @@ impl Tape {
             resources: Vec::new(),
             after: Vec::new(),
             stopwatch,
+            exchanged: Vec::new(),
+            transfers: Vec::new(),
             gpu,
         })
     }
@@ -191,9 +217,24 @@ impl Tape {
     }
 
     pub(crate) fn end_span(&mut self, span: OpenSpan) {
-        if let (Some(stopwatch), OpenSpan(Some(number))) = (&self.stopwatch, span) {
-            stopwatch.end(self.commands(), number);
+        let buffer = self.commands();
+        if let (Some(stopwatch), OpenSpan(Some(number))) = (&mut self.stopwatch, span) {
+            stopwatch.end(buffer, number);
         }
+    }
+
+    /// Записывает в учёт копию, которую сделает эта запись.
+    pub(crate) fn note_copy(
+        &mut self,
+        direction: TransferDirection,
+        reason: TransferReason,
+        bytes: u64,
+    ) {
+        self.transfers.push(Transfer {
+            direction,
+            reason,
+            bytes,
+        });
     }
 
     /// Ставит работу с буферами после прежней работы с ними же.
@@ -207,13 +248,25 @@ impl Tape {
         } else {
             vk::PipelineStageFlags2::NONE
         };
-        let mut barriers = Vec::with_capacity(wanted.len());
+        // Барьер ставится на всю память: порядок между её местами по отдельности не ведётся.
+        let mut memories: Vec<(&Buffer, Access)> = Vec::with_capacity(wanted.len());
         for (buffer, next) in wanted {
+            if buffer.card_uses().is_some() && !self.exchanged.contains(buffer) {
+                self.exchanged.push((*buffer).clone());
+            }
+            let same = |(known, _): &&mut (&Buffer, Access)| known.raw() == buffer.raw();
+            match memories.iter_mut().find(same) {
+                Some((_, access)) => *access = access.joined(*next),
+                None => memories.push((*buffer, *next)),
+            }
+        }
+        let mut barriers = Vec::with_capacity(memories.len());
+        for (buffer, next) in memories {
             let known = self
                 .buffers
-                .insert(buffer.raw(), ((*buffer).clone(), *next))
+                .insert(buffer.raw(), (buffer.clone(), next))
                 .map(|(_, access)| access);
-            if known == Some(*next) && next.only_reads() {
+            if known == Some(next) && next.only_reads() {
                 continue;
             }
             // Впервые встреченный буфер могла писать или ещё рисовать прошлая запись той же очереди. Вычислительная
@@ -304,16 +357,19 @@ impl Tape {
                 (*buffer, access)
             })
             .collect();
-        // Один буфер на вход и на выход сразу: порядок внутри вычисления не определён.
+        // Одно место на вход и на выход сразу: порядок внутри вычисления не определён.
         let clash = wanted.iter().enumerate().any(|(index, (buffer, access))| {
             wanted[..index].iter().any(|(other, usage)| {
-                other.raw() == buffer.raw() && !(access.only_reads() && usage.only_reads())
+                other.overlaps(buffer) && !(access.only_reads() && usage.only_reads())
             })
         });
         if clash {
             return Err(GpuError::failed(
                 "вычисление",
-                format!("{}: вход и выход — один буфер", work.pipeline.label()),
+                format!(
+                    "{}: вход и выход — одно место буфера",
+                    work.pipeline.label()
+                ),
             ));
         }
         self.prepare(&wanted);
@@ -341,7 +397,8 @@ impl Tape {
             .map(|buffer| {
                 [vk::DescriptorBufferInfo::default()
                     .buffer(buffer.raw())
-                    .range(vk::WHOLE_SIZE)]
+                    .offset(buffer.offset())
+                    .range(buffer.size())]
             })
             .collect();
         let textures = images.iter().map(|image| {
@@ -392,7 +449,8 @@ impl Tape {
         let within = from.buffer.raw() == to.buffer.raw();
         let inside =
             from.offset + bytes <= from.buffer.size() && to.offset + bytes <= to.buffer.size();
-        let overlaps = within && from.offset.abs_diff(to.offset) < bytes;
+        let [source, target] = [from, to].map(|slice| slice.buffer.offset() + slice.offset);
+        let overlaps = within && source.abs_diff(target) < bytes;
         if !inside || overlaps {
             return Err(GpuError::failed(
                 "копирование",
@@ -402,14 +460,10 @@ impl Tape {
         if bytes == 0 {
             return Ok(());
         }
-        if within {
-            self.prepare(&[(from.buffer, Access::CopyWithin)]);
-        } else {
-            self.prepare(&[(from.buffer, Access::CopyFrom), (to.buffer, Access::CopyTo)]);
-        }
+        self.prepare(&[(from.buffer, Access::CopyFrom), (to.buffer, Access::CopyTo)]);
         let regions = [vk::BufferCopy::default()
-            .src_offset(from.offset)
-            .dst_offset(to.offset)
+            .src_offset(source)
+            .dst_offset(target)
             .size(bytes)];
         // SAFETY: границы проверены выше, буферы живут в `buffers`.
         unsafe {
@@ -420,20 +474,30 @@ impl Tape {
                 &regions,
             );
         }
+        // Промежуточный буфер о причине не говорит: её знает другой конец пути.
+        let purpose = match to.buffer.purpose() {
+            Purpose::Transfer => from.buffer.purpose(),
+            purpose => purpose,
+        };
+        self.note_copy(
+            TransferDirection::WithinCard,
+            TransferReason::Resource(purpose),
+            bytes,
+        );
         Ok(())
     }
 
     /// Заполняет буфер нулями.
     pub(crate) fn clear(&mut self, buffer: &Buffer) {
         self.prepare(&[(buffer, Access::CopyTo)]);
-        // SAFETY: буфер живёт в `buffers`, размер всегда кратен четырём.
+        // SAFETY: буфер живёт в `buffers`, начало и размер всегда кратны четырём.
         unsafe {
             self.gpu.device().raw.cmd_fill_buffer(
                 self.commands(),
                 buffer.raw(),
-                0,
-                vk::WHOLE_SIZE,
-                0,
+                buffer.offset(),
+                buffer.size(),
+                0, // чем заполнять
             );
         }
     }
@@ -455,7 +519,45 @@ impl Tape {
         }
     }
 
+    /// Показывает процессору всё, что эта запись написала в открытую ему память. Без этого после ожидания он вправе
+    /// увидеть прежние числа.
+    fn show_outputs(&mut self) {
+        let written: Vec<_> = self
+            .buffers
+            .values()
+            .filter(|(buffer, _)| buffer.is_read_by_processor())
+            .map(|(buffer, _)| {
+                vk::BufferMemoryBarrier2::default()
+                    .buffer(buffer.raw())
+                    .size(vk::WHOLE_SIZE)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::COMPUTE_SHADER
+                            | vk::PipelineStageFlags2::ALL_TRANSFER,
+                    )
+                    .src_access_mask(
+                        vk::AccessFlags2::SHADER_STORAGE_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
+                    )
+                    .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+                    .dst_access_mask(vk::AccessFlags2::HOST_READ)
+            })
+            .collect();
+        if written.is_empty() {
+            return;
+        }
+        let info = vk::DependencyInfo::default().buffer_memory_barriers(&written);
+        // SAFETY: запись открыта, буферы живут в `buffers` до конца её выполнения.
+        unsafe {
+            self.gpu
+                .device()
+                .raw
+                .cmd_pipeline_barrier2(self.commands(), &info);
+        }
+    }
+
     pub(crate) fn submit(mut self, window: Option<WindowSignals>) -> Result<Submission> {
+        self.show_outputs();
         // SAFETY: запись открыта, незаконченных проходов в ней нет: они держат её занятой.
         unsafe { self.gpu.device().raw.end_command_buffer(self.commands()) }
             .stage("запись команд")?;
@@ -474,6 +576,8 @@ impl Tape {
             resources: self.resources,
             after: self.after,
             window,
+            exchanged: self.exchanged,
+            transfers: self.transfers,
         })
     }
 }

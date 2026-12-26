@@ -10,6 +10,7 @@ use crate::{
     reflection::ParameterSource,
     tape::{OpenSpan, Slice, Tape},
     texture::{Origin, Region, Sampler, Texture, WHOLE},
+    transfers::{TransferDirection, TransferReason},
 };
 use ash::vk;
 use std::{any::Any, collections::HashMap, num::NonZeroU32};
@@ -185,8 +186,13 @@ impl Recorder {
         }
         self.prepare(&[(texture, Access::CopyTo)]);
         self.tape.prepare_copy_from(from.buffer);
+        self.tape.note_copy(
+            TransferDirection::WithinCard,
+            TransferReason::Resource(texture.purpose()),
+            bytes,
+        );
         let copies = [vk::BufferImageCopy::default()
-            .buffer_offset(from.offset)
+            .buffer_offset(from.buffer.offset() + from.offset)
             .image_subresource(LAYER)
             .image_extent(texture.size().extent().into())];
         // SAFETY: буфер вмещает всю картинку, оба живут до конца выполнения записи.
@@ -326,7 +332,10 @@ impl Recorder {
             .take(rows)
             .map(|line| &line[..row])
             .collect();
-        let source = Buffer::filled(self.gpu().device(), &packed)?;
+        let reason = TransferReason::Resource(texture.purpose());
+        let source = Buffer::filled(self.gpu().device(), reason, &packed)?;
+        self.tape
+            .note_copy(TransferDirection::WithinCard, reason, (row * rows) as u64);
         self.prepare(&[(texture, Access::CopyTo)]);
         let copies = [vk::BufferImageCopy::default()
             .image_subresource(LAYER)
@@ -353,6 +362,10 @@ impl Recorder {
     #[cfg(feature = "readback")]
     pub(crate) fn copy_to_buffer(&mut self, texture: &Texture, target: &Buffer) {
         self.prepare(&[(texture, Access::CopyFrom)]);
+        for direction in [TransferDirection::WithinCard, TransferDirection::FromCard] {
+            self.tape
+                .note_copy(direction, TransferReason::Inspection, target.size());
+        }
         let copies = [vk::BufferImageCopy::default()
             .image_subresource(LAYER)
             .image_extent(texture.size().extent().into())];
@@ -583,7 +596,8 @@ impl Pass<'_> {
 
     fn bind_parameters(&mut self, bytes: &[u8]) -> Result<()> {
         let number = self.current()?.interface().textures + 1;
-        let buffer = Buffer::filled(self.recorder.gpu().device(), &[bytes])?;
+        let device = self.recorder.gpu().device();
+        let buffer = Buffer::filled(device, TransferReason::Parameters, &[bytes])?;
         self.push_buffer(number, &buffer)?;
         self.recorder.keep(buffer);
         Ok(())
@@ -608,13 +622,14 @@ impl Pass<'_> {
     }
 
     fn push_buffer(&self, number: u32, buffer: &Buffer) -> Result<()> {
-        let whole = [vk::DescriptorBufferInfo::default()
+        let place = [vk::DescriptorBufferInfo::default()
             .buffer(buffer.raw())
-            .range(vk::WHOLE_SIZE)];
+            .offset(buffer.offset())
+            .range(buffer.size())];
         let writes = [vk::WriteDescriptorSet::default()
             .dst_binding(number)
             .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-            .buffer_info(&whole)];
+            .buffer_info(&place)];
         // SAFETY: вход описан в конвейере, буфер живёт до конца выполнения записи.
         // Остальные входы, записанные раньше, эта команда не трогает.
         unsafe {
@@ -656,11 +671,16 @@ impl Pass<'_> {
         let device = &self.device().raw;
         // SAFETY: буфер живёт в `resources` до конца выполнения.
         unsafe {
-            device.cmd_bind_vertex_buffers(self.recorder.buffer(), 0, &[buffer.raw()], &[0]);
+            device.cmd_bind_vertex_buffers(
+                self.recorder.buffer(),
+                0, // первый вход вершин
+                &[buffer.raw()],
+                &[buffer.offset()],
+            );
             device.cmd_bind_index_buffer(
                 self.recorder.buffer(),
                 buffer.raw(),
-                indices_at,
+                buffer.offset() + indices_at,
                 vk::IndexType::UINT32,
             );
         }

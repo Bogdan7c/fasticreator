@@ -44,7 +44,7 @@ impl GpuDevice {
         DEVICE
             .get_or_init(open)
             .as_ref()
-            .map_err(|reason| EngineError::Gpu(reason.clone()))
+            .map_err(|reason| EngineError::Gpu(reason.as_str().into()))
     }
 }
 

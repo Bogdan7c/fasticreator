@@ -6,7 +6,7 @@ use crate::{
     painter::{Finish, Painter, Screen},
 };
 use anyhow::{Context, Result};
-use gpu::{NoFrame, Size, WindowOutput};
+use gpu::{NoFrame, Presented, Size, WindowOutput};
 use media_engine::{Gpu, Validation};
 use std::{sync::Arc, time::Duration};
 use winit::window::Window;
@@ -22,7 +22,7 @@ pub(super) enum FrameDropReason {
     /// Система показа не отдала картинку вовремя.
     SurfaceTimeout,
     SurfaceLost,
-    /// Окно изменилось, и настроить вывод заново не вышло.
+    /// Окно изменилось: вывод не настроился заново или готовый кадр к нему уже не подошёл.
     SurfaceOutdatedRecoveryFailed,
 }
 
@@ -48,8 +48,19 @@ pub(super) struct UiFrame {
 /// Чем закончилась попытка показать кадр. Поломка приходит ошибкой.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DrawOutcome {
+    /// Кадр принят очередью показа. Дошёл ли он до экрана, знает только [`WindowOutput::fate`].
     Shown,
     Dropped(FrameDropReason),
+}
+
+impl From<Presented> for DrawOutcome {
+    fn from(presented: Presented) -> Self {
+        match presented {
+            Presented::Accepted(_) => Self::Shown,
+            Presented::Outdated => Self::Dropped(FrameDropReason::SurfaceOutdatedRecoveryFailed),
+            Presented::SurfaceLost => Self::Dropped(FrameDropReason::SurfaceLost),
+        }
+    }
 }
 
 /// Владелец видеокарты и вывода в окно.
@@ -171,11 +182,35 @@ impl Renderer {
             screen,
         )?;
         recorder.end_span(span);
-        self.output
+        let presented = self
+            .output
             .present(recorder, target, || window.pre_present_notify())?;
         self.textures.release_retired();
-        // Иначе память показанных кадров копилась бы до следующего ожидания.
-        self.gpu.collect()?;
-        Ok(DrawOutcome::Shown)
+        // Иначе память показанных кадров копилась бы до следующего ожидания. Соседа, который уже убирает, поток
+        // окна не ждёт.
+        self.gpu.tidy();
+        Ok(presented.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::frame_policy::{DropAction, DroppedFramePolicy};
+
+    /// Кадр, который окно не приняло, рисуют ещё раз, а не считают показанным.
+    #[test]
+    fn a_refused_frame_is_drawn_again() {
+        let delay = Duration::from_millis(16);
+        for refused in [Presented::Outdated, Presented::SurfaceLost] {
+            let DrawOutcome::Dropped(reason) = refused.into() else {
+                panic!("{refused:?} назван показанным");
+            };
+            let mut policy = DroppedFramePolicy::new(delay, 3);
+            assert_eq!(
+                policy.on_dropped(reason).action,
+                DropAction::RetryAfter(delay)
+            );
+        }
     }
 }

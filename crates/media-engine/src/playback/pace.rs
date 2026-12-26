@@ -1,7 +1,7 @@
 //! Успевают ли кадры: сколько стоит каждый и сколько пришлось пропустить.
 use super::session::PictureJob;
 use crate::{render::RenderedFrame, time::MediaTime};
-use gpu::{Gpu, Submission};
+use gpu::{Gpu, Submission, TimingFeed};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -72,9 +72,11 @@ struct Waiting {
 }
 
 /// Меряет кадры проигрывания. Кадр на паузе не меряется: он часто первый после прыжка, и его время
-/// ничего не говорит о ходе.
+/// ничего не говорит о ходе. Замеры видеокарты берёт из своей подписки: другим читателям она не мешает.
 pub(super) struct Stopwatch {
     gpu: Gpu,
+    /// Появляется с первым кадром проигрывания: до него мерить нечего.
+    feed: Option<TimingFeed>,
     started: Option<(MediaTime, Instant)>,
     waiting: VecDeque<Waiting>,
 }
@@ -83,6 +85,7 @@ impl Stopwatch {
     pub(super) fn new(gpu: Gpu) -> Self {
         Self {
             gpu,
+            feed: None,
             started: None,
             waiting: VecDeque::new(),
         }
@@ -90,7 +93,14 @@ impl Stopwatch {
 
     pub(super) fn start(&mut self, job: &PictureJob) {
         let is_playing = job.is_playing();
-        self.gpu.set_profiling(is_playing);
+        if is_playing {
+            self.feed
+                .get_or_insert_with(|| self.gpu.watch_timings(TimingFeed::USUAL_DEPTH))
+                .resume();
+        } else if let Some(feed) = &self.feed {
+            // Последние кадры перед паузой ещё не посчитаны: их замеры придут и без новых просьб.
+            feed.pause();
+        }
         self.started = is_playing.then(|| (job.at, Instant::now()));
     }
 
@@ -114,11 +124,12 @@ impl Stopwatch {
 
     /// Кадры, о которых видеокарта уже рассказала.
     pub(super) fn finished(&mut self) -> Vec<FrameCost> {
-        if self.waiting.is_empty() {
+        let Some(feed) = self.feed.as_ref().filter(|_| !self.waiting.is_empty()) else {
             return Vec::new();
-        }
+        };
         let mut costs = Vec::new();
-        for timing in self.gpu.take_timings() {
+        // Вытесненный замер значит кадр без цены: из ожидания он уйдёт сам, как и пропавший.
+        for timing in feed.take().timings {
             let mine = |frame: &Waiting| frame.submission == timing.submission;
             let Some(place) = self.waiting.iter().position(mine) else {
                 continue;
@@ -143,6 +154,46 @@ impl Stopwatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        playback::Player,
+        test_support::{CANVAS, clip, own_gpu, range, seconds, segment, solid, timeline},
+        timeline::{VisualContent, VisualStyle},
+    };
+    use gpu::Lane;
+    use std::sync::Arc;
+
+    /// Цены кадров доходят до приложения, даже когда замеры той же видеокарты всё время читает кто-то ещё, и он тоже
+    /// видит каждый оценённый кадр.
+    #[test]
+    fn another_reader_does_not_take_the_prices() {
+        const ENOUGH: usize = 6;
+        let gpu = own_gpu();
+        let observer = gpu.watch_timings(TimingFeed::USUAL_DEPTH);
+        let picture = VisualContent::Media(segment(solid("808080"), 0.0));
+        let mut long = clip(1, picture, VisualStyle::default());
+        long.range = range(0.0, 60.0);
+        let mut montage = timeline(vec![vec![long]]);
+        montage.duration = seconds(60.0);
+        let player = Player::new(gpu.clone(), Arc::new(montage), CANVAS, Arc::new(|| {})).unwrap();
+        // Быстрее четырёхкратного звук молчит, и звуковая карта проверке не нужна.
+        player.play(8.0);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let (mut prices, mut seen) = (Vec::new(), 0);
+        while prices.len() < ENOUGH {
+            assert!(Instant::now() < deadline, "цен только {}", prices.len());
+            let measured = observer.take().timings;
+            let drawn = |timing: &&Arc<gpu::Timing>| {
+                timing.lane() == Lane::Picture && !timing.spans.is_empty()
+            };
+            seen += measured.iter().filter(drawn).count();
+            prices.extend(player.poll().pace.costs);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(prices.iter().all(|price| price.time > Duration::ZERO));
+        assert!(seen >= ENOUGH, "второй читатель увидел {seen}");
+        drop(player);
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
 
     #[test]
     fn skipped_frames_are_counted_at_any_speed() {

@@ -12,6 +12,7 @@ use crate::{
     timeline::Past,
 };
 use effect_catalog::Settings;
+use gpu::{GpuFault, TimingFeed};
 use std::time::Duration;
 
 /// Дольше одна проба длиться не должна.
@@ -33,7 +34,7 @@ pub(in crate::render) struct StepCost {
 impl MachineStore {
     /// Меряет шаги эффекта. `None` — памяти у него нет.
     ///
-    /// Замеры у видеокарты общие, поэтому другой работы на ней в это время быть не должно.
+    /// Чужая работа удлинила бы шаги, поэтому на видеокарте её в это время быть не должно.
     pub(in crate::render) fn rehearse(
         &mut self,
         passes: &mut Passes,
@@ -54,6 +55,7 @@ impl MachineStore {
         let work = self.forged.work(passes, effect, machine)?;
         let run = self.started(effect, work, RunKey::of(effect, need), need)?;
         let gpu = passes.gpu().clone();
+        let feed = gpu.watch_timings(TimingFeed::USUAL_DEPTH);
         let mut walk = Walk::new(gpu.clone(), &mut self.pool, machine, need, self.room);
         let memories = walk.empty(&run)?;
         let step = past.0.step(0);
@@ -71,7 +73,7 @@ impl MachineStore {
                     walk.batch = Batch::default();
                     walk.only(&run, (&memories, place), &step, tried)?;
                     walk.send(&run, None)?;
-                    fastest = fastest.min(walk.measured()?);
+                    fastest = fastest.min(walk.measured(&feed)?);
                 }
                 let cost = fastest.as_secs_f64() * 1e9 / f64::from(tried);
                 let next = tried.saturating_mul(GROWTH).min(count);
@@ -91,14 +93,14 @@ impl MachineStore {
 
 impl Walk<'_> {
     /// Сколько видеокарта считала последнюю отправку.
-    fn measured(&mut self) -> Result<Duration> {
+    fn measured(&mut self, feed: &TimingFeed) -> Result<Duration> {
         let sent = self.last.take();
         let sent = sent.ok_or_else(|| EngineError::Gpu("проба шага не отправлена".into()))?;
         self.gpu.wait(sent, super::store::PATIENCE)?;
         if let Some(reason) = self.gpu.lost() {
-            return Err(EngineError::Gpu(reason));
+            return Err(EngineError::gpu(GpuFault::Lost, reason));
         }
-        let mut timings = self.gpu.take_timings().into_iter();
+        let mut timings = feed.take().timings.into_iter();
         let timing = timings.find(|timing| timing.submission == sent);
         // Без замера шаг показался бы бесплатным.
         let timing =

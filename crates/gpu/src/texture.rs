@@ -283,6 +283,15 @@ impl Texture {
         self.0.format
     }
 
+    /// Для чего память под картинкой. Поверхности кодеков и окна выделил не Vulkan.
+    pub(crate) fn purpose(&self) -> Purpose {
+        match &self.0.memory {
+            Some(Memory::Pool(purpose, _)) => *purpose,
+            Some(Memory::Imported(_)) => Purpose::Decoder,
+            Some(Memory::Window) | None => Purpose::Interface,
+        }
+    }
+
     pub(crate) fn image(&self) -> vk::Image {
         self.0.image
     }

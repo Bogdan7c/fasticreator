@@ -227,7 +227,7 @@ impl MachineStore {
 }
 
 fn lost(what: &str) -> EngineError {
-    EngineError::Gpu(format!("{what}: не найдена"))
+    EngineError::Gpu(format!("{what}: не найдена").into())
 }
 
 /// Отпечаток шагов подряд: каждый следующий помнит прежние.

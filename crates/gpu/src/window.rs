@@ -1,8 +1,8 @@
 //! Вывод в окно: очередь картинок, которые система показа меняет в такт экрану.
 use crate::{
-    device::{SurfaceParts, WindowHandles},
+    device::{SurfaceParts, SurfaceSource},
     error::{GpuError, Result, Stage},
-    queue::{Gpu, Submission, WindowSignals},
+    queue::{Gpu, Readiness, Submission, WindowSignals},
     recorder::Recorder,
     texture::{Format, Memory, Origin, Size, Texture},
     validation::Validation,
@@ -26,6 +26,38 @@ pub enum NoFrame {
     /// Окно изменилось, и настроить вывод заново сразу не вышло.
     Outdated,
     SurfaceLost,
+}
+
+/// Чем кончилась передача кадра на показ. Принятый кадр на экране ещё не был.
+#[must_use = "непринятый кадр человек не увидит"]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presented {
+    /// Очередь показа приняла кадр. Дошёл ли он до экрана, говорит [`WindowOutput::fate`].
+    Accepted(PresentTicket),
+    /// Окно изменилось, пока кадр рисовался: на экран он не попадёт.
+    Outdated,
+    SurfaceLost,
+}
+
+/// Номер кадра в очереди показа.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentTicket {
+    /// Какой по счёту настройке вывода отдан кадр: у каждой своя очередь.
+    chain: u64,
+    number: u64,
+}
+
+/// Что известно о кадре, который приняла очередь показа.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameFate {
+    /// Ещё ждёт своей очереди.
+    Queued,
+    /// Был на экране: это подтвердила система показа.
+    Shown,
+    /// До экрана не дошёл: окно изменилось раньше.
+    Dropped,
+    /// Драйвер о показе не сообщает, или вывод с тех пор настроен заново.
+    Unknown,
 }
 
 /// Картинка окна, в которую можно рисовать.
@@ -52,11 +84,15 @@ pub struct WindowOutput {
     pixels: Format,
     slots: Vec<Slot>,
     next_slot: usize,
+    /// Сколько раз вывод настраивали.
+    chains: u64,
+    /// Сколько кадров отдано на показ.
+    presented: u64,
     swapchain: khr::swapchain::Device,
     surface: SurfaceParts,
     gpu: Gpu,
-    /// Последнее поле: окно закрывается после поверхности.
-    _window: Arc<dyn WindowTarget>,
+    /// Последнее поле: окно закрывается после поверхности. `None` — вывод без окна.
+    _window: Option<Arc<dyn WindowTarget>>,
 }
 
 /// Сигнал «картинка свободна» нельзя занять снова, пока его не дождалась прежняя отправка.
@@ -66,6 +102,7 @@ struct Slot {
 }
 
 struct Chain {
+    number: u64,
     raw: vk::SwapchainKHR,
     images: Vec<ChainImage>,
 }
@@ -87,11 +124,29 @@ impl Gpu {
         W: HasDisplayHandle + HasWindowHandle + Send + Sync + 'static,
     {
         let no_window = |error| GpuError::failed("поверхность окна", error);
-        let handles = WindowHandles {
+        let source = SurfaceSource::Window {
             display: window.display_handle().map_err(no_window)?.as_raw(),
             window: window.window_handle().map_err(no_window)?.as_raw(),
         };
-        let (gpu, surface) = Self::open(validation, Some(&handles))?;
+        Self::with_output(source, Some(window), size, validation)
+    }
+
+    /// Вывод без окна и экрана: кадр проходит весь путь показа, но смотреть на него некому. Только для проверок.
+    #[cfg(feature = "readback")]
+    pub fn with_headless_output(
+        size: Size,
+        validation: Validation,
+    ) -> Result<(Self, WindowOutput)> {
+        Self::with_output(SurfaceSource::Headless, None, size, validation)
+    }
+
+    fn with_output(
+        source: SurfaceSource,
+        window: Option<Arc<dyn WindowTarget>>,
+        size: Size,
+        validation: Validation,
+    ) -> Result<(Self, WindowOutput)> {
+        let (gpu, surface) = Self::open(validation, Some(&source))?;
         let surface = surface.ok_or_else(|| GpuError::failed("поверхность окна", "не создана"))?;
         let output = WindowOutput::new(gpu.clone(), surface, window, size)?;
         Ok((gpu, output))
@@ -102,7 +157,7 @@ impl WindowOutput {
     fn new(
         gpu: Gpu,
         surface: SurfaceParts,
-        window: Arc<dyn WindowTarget>,
+        window: Option<Arc<dyn WindowTarget>>,
         size: Size,
     ) -> Result<Self> {
         let device = gpu.device().clone();
@@ -113,6 +168,8 @@ impl WindowOutput {
             pixels: Format::Bgra8,
             slots: Vec::new(),
             next_slot: 0,
+            chains: 0,
+            presented: 0,
             swapchain: khr::swapchain::Device::new(&device.instance, &device.raw),
             surface,
             gpu,
@@ -248,7 +305,9 @@ impl WindowOutput {
             self.destroy_chain(old);
         }
         let raw = created?;
+        self.chains += 1;
         let mut chain = Chain {
+            number: self.chains,
             raw,
             images: Vec::new(),
         };
@@ -295,10 +354,10 @@ impl WindowOutput {
             };
             let slot = &mut self.slots[self.next_slot];
             if let Some(submission) = slot.used_by {
-                match self.gpu.wait(submission, PATIENCE) {
-                    Ok(()) => slot.used_by = None,
-                    Err(GpuError::Timeout { .. }) => return Ok(Err(NoFrame::Timeout)),
-                    Err(error) => return Err(error),
+                // Чужую память поток окна здесь не освобождает: её уберёт отправка этого кадра.
+                match self.gpu.wait_for(submission, PATIENCE)? {
+                    Readiness::Ready => slot.used_by = None,
+                    Readiness::Late => return Ok(Err(NoFrame::Timeout)),
                 }
             }
             // SAFETY: сигнал свободен: прежняя отправка его уже дождалась.
@@ -347,37 +406,52 @@ impl WindowOutput {
         recorder: Recorder,
         frame: WindowFrame,
         before_present: impl FnOnce(),
-    ) -> Result<()> {
+    ) -> Result<Presented> {
         let submission = recorder.submit_to_window(frame.signals)?;
         self.slots[self.next_slot].used_by = Some(submission);
         self.next_slot = (self.next_slot + 1) % self.slots.len();
         before_present();
         let Some(chain) = &self.chain else {
-            return Ok(());
+            return Ok(Presented::Outdated);
+        };
+        self.presented += 1;
+        let ticket = PresentTicket {
+            chain: chain.number,
+            number: self.presented,
         };
         let waits = [frame.signals.rendered];
         let chains = [chain.raw];
         let images = [frame.image_index];
-        let info = vk::PresentInfoKHR::default()
+        let numbers = [ticket.number];
+        let mut numbered = vk::PresentIdKHR::default().present_ids(&numbers);
+        let mut info = vk::PresentInfoKHR::default()
             .wait_semaphores(&waits)
             .swapchains(&chains)
             .image_indices(&images);
-        let shown = self
+        if self.gpu.device().shown_reports.is_some() {
+            info = info.push_next(&mut numbered);
+        }
+        let answer = self
             .gpu
             // SAFETY: очередь под замком; картинка получена от этого же вывода.
             .with_queue(|queue| unsafe { self.swapchain.queue_present(queue, &info) });
-        match shown {
-            // Устаревший размер исправит следующий `acquire`; потерянная поверхность тоже
-            // проявится там, и о ней скажет уже он.
-            Ok(_) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::ERROR_SURFACE_LOST_KHR) => {
-                Ok(())
-            }
-            Err(code) => {
-                let error = GpuError::vulkan("показ кадра", code);
-                self.gpu.note_loss(&error);
-                Err(error)
-            }
+        accepted(answer, ticket).inspect_err(|error| self.gpu.note_loss(error))
+    }
+
+    /// Что стало с кадром после очереди показа. Не ждёт.
+    pub fn fate(&self, ticket: PresentTicket) -> Result<FrameFate> {
+        let device = self.gpu.device();
+        let (Some(reports), Some(chain)) = (&device.shown_reports, &self.chain) else {
+            return Ok(FrameFate::Unknown);
+        };
+        // Спрашивать прежнюю настройку вывода уже нельзя: она уничтожена.
+        if chain.number != ticket.chain {
+            return Ok(FrameFate::Unknown);
         }
+        const NO_WAIT: u64 = 0;
+        // SAFETY: очередь картинок жива, а кадр с этим номером ей уже отдан.
+        let answer = unsafe { reports.wait_for_present(chain.raw, ticket.number, NO_WAIT) };
+        fate(answer).inspect_err(|error| self.gpu.note_loss(error))
     }
 
     /// Убирает очередь картинок. Вызывающий уже дождался видеокарты.
@@ -422,6 +496,30 @@ impl Drop for WindowOutput {
     }
 }
 
+/// Ответ очереди показа. «Размер уже не совсем тот» — тоже согласие: такой кадр показывают.
+fn accepted(
+    answer: std::result::Result<bool, vk::Result>,
+    ticket: PresentTicket,
+) -> Result<Presented> {
+    match answer {
+        Ok(_) => Ok(Presented::Accepted(ticket)),
+        Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Ok(Presented::Outdated),
+        Err(vk::Result::ERROR_SURFACE_LOST_KHR) => Ok(Presented::SurfaceLost),
+        Err(code) => Err(GpuError::vulkan("показ кадра", code)),
+    }
+}
+
+fn fate(answer: std::result::Result<(), vk::Result>) -> Result<FrameFate> {
+    match answer {
+        Ok(()) | Err(vk::Result::SUBOPTIMAL_KHR) => Ok(FrameFate::Shown),
+        Err(vk::Result::TIMEOUT) => Ok(FrameFate::Queued),
+        Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::ERROR_SURFACE_LOST_KHR) => {
+            Ok(FrameFate::Dropped)
+        }
+        Err(code) => Err(GpuError::vulkan("судьба кадра", code)),
+    }
+}
+
 fn create_signal(gpu: &Gpu) -> Result<vk::Semaphore> {
     // SAFETY: устройство живо; сигнал освобождает владелец вывода.
     unsafe {
@@ -430,4 +528,43 @@ fn create_signal(gpu: &Gpu) -> Result<vk::Semaphore> {
             .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
     }
     .stage("сигнал кадра")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TICKET: PresentTicket = PresentTicket {
+        chain: 1,
+        number: 7,
+    };
+
+    #[test]
+    fn a_refused_frame_is_never_called_accepted() {
+        let accepted = |answer| accepted(answer, TICKET);
+        assert_eq!(accepted(Ok(false)), Ok(Presented::Accepted(TICKET)));
+        assert_eq!(accepted(Ok(true)), Ok(Presented::Accepted(TICKET)));
+        assert_eq!(
+            accepted(Err(vk::Result::ERROR_OUT_OF_DATE_KHR)),
+            Ok(Presented::Outdated)
+        );
+        assert_eq!(
+            accepted(Err(vk::Result::ERROR_SURFACE_LOST_KHR)),
+            Ok(Presented::SurfaceLost)
+        );
+        assert!(matches!(
+            accepted(Err(vk::Result::ERROR_DEVICE_LOST)),
+            Err(GpuError::Lost(_))
+        ));
+    }
+
+    #[test]
+    fn only_a_confirmed_frame_is_shown() {
+        assert_eq!(fate(Ok(())), Ok(FrameFate::Shown));
+        assert_eq!(fate(Err(vk::Result::TIMEOUT)), Ok(FrameFate::Queued));
+        assert_eq!(
+            fate(Err(vk::Result::ERROR_OUT_OF_DATE_KHR)),
+            Ok(FrameFate::Dropped)
+        );
+    }
 }

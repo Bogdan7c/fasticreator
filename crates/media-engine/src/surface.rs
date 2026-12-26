@@ -5,7 +5,7 @@ use crate::{
     timeline::PixelSize,
 };
 use ffmpeg_next::{Error, ffi::*, format::Pixel, frame};
-use gpu::{Format, Gpu, SharedPlane, SharedUse, Texture};
+use gpu::{Format, Gpu, GpuFault, SharedPlane, SharedUse, Texture};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::os::fd::BorrowedFd;
 
@@ -33,7 +33,7 @@ unsafe impl Send for SharedSurface {}
 unsafe impl Sync for SharedSurface {}
 
 fn gpu_error(stage: &str, reason: impl std::fmt::Display) -> EngineError {
-    EngineError::Gpu(format!("{stage}: {reason}"))
+    EngineError::Gpu(format!("{stage}: {reason}").into())
 }
 
 /// Код формата DRM из четырёх символов.
@@ -130,7 +130,10 @@ fn wait_until_written(memory: BorrowedFd<'_>) -> Result<()> {
     let ready = rustix::io::retry_on_intr(|| poll(&mut waited, Some(&FRAME_PATIENCE)))
         .map_err(|error| gpu_error("ожидание кадра", error))?;
     if ready == 0 {
-        return Err(gpu_error("ожидание кадра", "видеокарта не ответила"));
+        return Err(EngineError::gpu(
+            GpuFault::Timeout,
+            "ожидание кадра: видеокарта не ответила",
+        ));
     }
     Ok(())
 }
