@@ -71,6 +71,8 @@ impl PlainSound for NestedSound {
         let scene = Scene {
             timeline,
             format: self.format,
+            // После правки внутри содержимое перечитывается заново, и переходить не от чего.
+            edge: 0,
         };
         self.stack.render(scene, Ceiling::Open, at, target, faults);
         Ok(())

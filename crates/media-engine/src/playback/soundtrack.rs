@@ -4,7 +4,7 @@
 //! сведение служит исходником той же цепочки, что меняет скорость файла: высота остаётся
 //! прежней, и речь можно разобрать.
 use crate::{
-    audio::{AudioMixer, SoundLevels},
+    audio::{AudioMixer, SoftEdge, SoundLevels},
     decode::{
         audio::{AudioReader, AudioShape},
         plain_sound::PlainSound,
@@ -179,6 +179,11 @@ impl Soundtrack {
     /// Свежий снимок монтажа. Чтение продолжается с того же места.
     pub(super) fn show(&mut self, timeline: &Arc<Timeline>) {
         self.desk.borrow_mut().timeline = timeline.clone();
+    }
+
+    /// За сколько стихает клип, который убрали посреди звучания.
+    pub(super) fn set_soft_edge(&mut self, edge: SoftEdge) {
+        self.desk.borrow_mut().mixer.set_soft_edge(edge);
     }
 
     /// Забывает прошлые сбои: монтаж изменился, пропавший файл мог вернуться.

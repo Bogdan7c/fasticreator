@@ -4,7 +4,10 @@ use super::{
     card::{CardCalls, CardHost, CardShape},
     *,
 };
-use crate::{error::EngineError, test_support::seconds};
+use crate::{
+    error::EngineError,
+    test_support::{audio_clip, media, seconds, timeline},
+};
 use rtrb::{Producer, RingBuffer};
 use stand::{RATE, StandCard, player_on, ramp_montage, wait_for};
 
@@ -354,19 +357,23 @@ fn sound_never_starts_or_breaks_off_with_a_click() {
     }
 }
 
-/// То же через весь проигрыватель: пуск, прыжок на ходу и пауза. Край берётся из настройки.
-#[test]
-fn playback_starts_jumps_and_stops_without_a_click() {
-    use crate::test_support::{audio_clip, media, timeline};
+/// Ровный уровень 0,5: любой обрыв равен ему самому.
+fn level_montage() -> Timeline {
     let level = media(
         "half.wav",
         "-f lavfi -i aevalsrc=0.5|0.5:s=48000:d=4 -c:a pcm_f32le",
     );
+    let mut montage = timeline(Vec::new());
+    montage.audio_clips = vec![audio_clip(1, level, 0.0, 4.0, 0.0)];
+    montage
+}
+
+/// То же через весь проигрыватель: пуск, прыжок на ходу и пауза. Край берётся из настройки.
+#[test]
+fn playback_starts_jumps_and_stops_without_a_click() {
     let listen = |edge: Option<SoftEdge>| {
-        let mut montage = timeline(Vec::new());
-        montage.audio_clips = vec![audio_clip(1, level.clone(), 0.0, 4.0, 0.0)];
         let card = StandCard::default();
-        let player = player_on(&card, montage);
+        let player = player_on(&card, level_montage());
         if let Some(edge) = edge {
             player.set_soft_edge(edge);
         }
@@ -393,4 +400,24 @@ fn playback_starts_jumps_and_stops_without_a_click() {
     let longer = SoftEdge::new(Duration::from_millis(20));
     assert!(listen(Some(longer)) < slope(960.0));
     assert_eq!(listen(Some(SoftEdge::NONE)), 0.5);
+}
+
+/// Клип удалили, пока он играет: в динамиках он стихает, а с резким краем обрывается, как прежде.
+#[test]
+fn a_clip_deleted_during_playback_does_not_click_in_the_speakers() {
+    let listen = |edge: SoftEdge| {
+        let card = StandCard::default();
+        let player = player_on(&card, level_montage());
+        player.set_soft_edge(edge);
+        player.play(1.0);
+        wait_for(|| player.card_report().run.filter(|run| run.frames > 5_000));
+        let mut empty = level_montage();
+        empty.audio_clips.clear();
+        player.set_content(Arc::new(empty), crate::test_support::CANVAS);
+        wait_for(|| card.played().ends_with(&[0.0; 512]).then_some(()));
+        assert_eq!(player.poll().phase, PlaybackPhase::Playing);
+        steepest(&card.played())
+    };
+    assert!(listen(SoftEdge::default()) < 0.5 / 240.0 * 1.01);
+    assert_eq!(listen(SoftEdge::NONE), 0.5);
 }

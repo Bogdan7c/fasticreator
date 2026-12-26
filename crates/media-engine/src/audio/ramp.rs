@@ -31,6 +31,13 @@ impl<const CHANNELS: usize> Ramp<CHANNELS> {
         self.next_sample = Some(start + length as i64);
     }
 
+    /// Умножает кусок на те же множители, что и прошлый. После прыжка звук остаётся как есть.
+    pub(super) fn hold(&mut self, channels: usize, start: i64, sound: &mut [f32]) {
+        if self.next_sample == Some(start) {
+            self.apply(self.current, channels, start, sound);
+        }
+    }
+
     /// Умножает кусок на `wanted`. Каналам сверх известных достаётся последний множитель.
     pub(super) fn apply(
         &mut self,

@@ -103,6 +103,10 @@ impl Speakers {
             .store(nanoseconds(edge), Ordering::Relaxed);
     }
 
+    pub(super) fn soft_edge(&self) -> SoftEdge {
+        self.dial.soft_edge()
+    }
+
     pub(super) fn dial(&self) -> Arc<Dial> {
         self.dial.clone()
     }

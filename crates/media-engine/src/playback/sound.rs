@@ -51,7 +51,8 @@ impl Player {
         self.speakers.report()
     }
 
-    /// За сколько звук нарастает при пуске и стихает на паузе и перед прыжком. Действует сразу.
+    /// За сколько звук нарастает при пуске и стихает на паузе и перед прыжком, а клип — когда его
+    /// убрали посреди звучания. Действует сразу.
     pub fn set_soft_edge(&self, edge: SoftEdge) {
         self.speakers.set_soft_edge(edge);
     }
@@ -163,6 +164,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             self.content = order.content;
             self.soundtrack.retry_broken();
         }
+        self.soundtrack.set_soft_edge(self.speakers.soft_edge());
         self.soundtrack.show(&order.timeline);
         self.notice_broken_card();
         if self.ready_start != order.start {

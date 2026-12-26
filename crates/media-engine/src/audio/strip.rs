@@ -60,6 +60,12 @@ impl Strip {
         }
     }
 
+    /// Дорожку убрали вместе с её последним клипом. Он стихает с той громкостью, с которой звучал.
+    pub(super) fn keep_gains(&mut self, format: AudioFormat, start: i64, sound: &mut [f32]) {
+        let channels = usize::from(format.channels.max(1));
+        self.gains.hold(channels, start, sound);
+    }
+
     /// Пропускает кусок молчащей дорожки. Отвечает, пропущен ли он: дорожку, которую только что
     /// выключили, надо ещё раз прочитать и увести в тишину плавно.
     pub(super) fn skips(&mut self, track: Option<&AudioTrack>, start: i64, length: usize) -> bool {
