@@ -151,6 +151,7 @@ impl Scene {
             moments: vec![moment(whole, Some(self.fragile)), moment(ball, None)],
             bonds: Vec::new(),
             anchors: Vec::new(),
+            stuffs: Vec::new(),
         }
     }
 

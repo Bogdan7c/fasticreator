@@ -2,6 +2,7 @@
 use crate::{
     PhysicsError, Result,
     form::{Form, FormKind},
+    matter::{self, Around, Basin, Pool, StuffRecord},
     reel::{Reel, Snapshot},
     shatter::{At, Brittle, Remains, Reserve, Shards, Table, Tools},
     tie::{
@@ -19,6 +20,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 const SOLIDS: &str = concat!(
     include_str!("shaders/solids.wgsl"),
     include_str!("shaders/ties.wgsl"),
+    include_str!("shaders/bodies.wgsl"),
     include_str!("shaders/shape.wgsl"),
 );
 const FIELD: &str = include_str!("shaders/form.wgsl");
@@ -60,6 +62,8 @@ pub struct Setup<'a> {
     pub pieces: &'a [Piece],
     /// Кто бьётся и какие тела станут его осколками.
     pub brittle: &'a [Brittle],
+    /// Сетка вещества. `None` — его в мире нет.
+    pub basin: Option<Basin>,
 }
 
 /// Собранный мир: формы и тела уже в видеопамяти.
@@ -77,6 +81,7 @@ pub struct Solver {
     anchors: usize,
     pieces: usize,
     shards: Shards,
+    pool: Option<Pool>,
     /// С чего начать, прежде чем идти дальше. `None` — с того, на чём остановились.
     start: Option<Start>,
 }
@@ -107,6 +112,7 @@ struct Pipelines {
     together: ComputePipeline,
     passes: [ComputePipeline; 18],
     tools: Tools,
+    matter: matter::Tools,
 }
 
 /// Буферы, которые не меняются от шага к шагу или живут только внутри расчёта.
@@ -177,6 +183,8 @@ struct Order {
 /// Отправленные шаги. Процессору от них достаются только удары.
 pub struct Batch {
     news: Download,
+    /// Что рассказало вещество: скорость и сколько раз число не поместилось.
+    matter: Option<Download>,
     submission: Submission,
 }
 
@@ -189,6 +197,10 @@ pub struct News {
     pub spin: f32,
     /// Скорость самой быстрой точки края: мелкий осколок вертится быстро, но далеко его края не уходят.
     pub swiftest: f32,
+    /// Скорость самой быстрой крупинки вещества.
+    pub flowing: f32,
+    /// Сколько раз веществу не хватило чисел: его сжали сильнее, чем оно умеет считать.
+    pub overflows: u32,
     /// Самые сильные удары.
     pub hits: Vec<Knock>,
 }
@@ -259,6 +271,7 @@ impl Solver {
             anchors: fasteners.anchors,
             pieces: setup.pieces.len(),
             shards: Shards::new(gpu, &reserve)?,
+            pool: Pool::new(gpu, setup)?,
             start: Some(Start::Nothing),
         })
     }
@@ -276,10 +289,14 @@ impl Solver {
         self.stand_at_start(&mut work)?;
         work.copy(whole(&self.world.states), whole(&kept), bytes)?;
         let broken = self.shards.keep(&self.gpu, &mut work)?;
+        let grains = self.pool.as_ref();
+        let grains = grains.map(|pool| pool.keep(&self.gpu, &mut work));
+        let grains = grains.transpose()?;
         work.submit()?;
         Ok(Snapshot {
             states: kept,
             broken,
+            grains,
         })
     }
 
@@ -293,11 +310,21 @@ impl Solver {
             Start::Nothing => {
                 work.clear(&world.states);
                 self.shards.rewind(work, None)?;
+                if let Some(pool) = &self.pool {
+                    pool.rewind(work, None)?;
+                }
             }
-            Start::From(Snapshot { states, broken }) => {
+            Start::From(Snapshot {
+                states,
+                broken,
+                grains,
+            }) => {
                 let bytes = (self.bodies * size_of::<State>()) as u64;
                 work.copy(whole(&states), whole(&world.states), bytes)?;
                 self.shards.rewind(work, broken.as_ref())?;
+                if let Some(pool) = &self.pool {
+                    pool.rewind(work, grains.as_ref())?;
+                }
             }
         }
         // Записей шага и ленты возвращённому узору не нужно: на их месте то, что есть под рукой.
@@ -337,6 +364,7 @@ impl Solver {
         if living.any(|living| living.between.iter().any(|form| *form >= self.forms)) {
             return Err(mismatch("силуэту не досталось формы"));
         }
+        let flow = self.flow(steps, reel)?;
         let weather: Vec<StepRecord> = steps.iter().map(Step::record).collect();
         let moments = steps.iter().flat_map(|step| &step.moments);
         let moments: Vec<MomentRecord> = moments.map(crate::world::Moment::record).collect();
@@ -392,6 +420,9 @@ impl Solver {
         for step in 0..steps.len() as u32 {
             let told = first as u32 + step;
             self.shards.before(&mut work, &self.world.states)?;
+            if let Some(pool) = &self.pool {
+                pool.before(&mut work, &self.world.states)?;
+            }
             self.record(&mut work, &buffers, (step, told))?;
             let at = At {
                 step,
@@ -400,15 +431,74 @@ impl Solver {
             };
             let tools = &self.pipelines.tools;
             self.shards.after(&mut work, tools, &table, (at, remains))?;
+            if let (Some(pool), Some(flow)) = (&self.pool, &flow) {
+                let around = Around {
+                    forms: &self.world.forms,
+                    fields: &self.world.fields,
+                    cells: &self.shards.cells,
+                    bodies: &self.world.bodies,
+                    steps: &weather,
+                    moments: &moments,
+                    strangers: &self.world.strangers,
+                    fates: &self.shards.fates,
+                    states: &self.world.states,
+                    stuffs: &flow.stuffs,
+                    tape: flow.tape,
+                    news: &flow.news,
+                };
+                let at = matter::At {
+                    step,
+                    told,
+                    moments: self.moments as u32,
+                    words: self.words,
+                    poured: flow.poured[step as usize],
+                };
+                pool.forget(&mut work);
+                pool.after(&mut work, &self.pipelines.matter, &around, at)?;
+            }
         }
         if let Some(cells) = &reel.cells {
             work.copy(whole(&self.shards.cells), whole(cells), cells.size())?;
         }
         let news = work.download(whole(&news), bytes)?;
+        let told = flow.map(|flow| work.download(whole(&flow.news), flow.news.size()));
         Ok(Batch {
             news,
+            matter: told.transpose()?,
             submission: work.submit()?,
         })
+    }
+
+    /// Записи вещества на эти шаги. `None` — его в мире нет.
+    fn flow<'a>(&self, steps: &[Step], reel: &'a Reel) -> Result<Option<Flow<'a>>> {
+        let Some(pool) = &self.pool else {
+            let is_empty = steps.iter().all(|step| step.stuffs.is_empty());
+            return is_empty
+                .then_some(None)
+                .ok_or_else(|| mismatch("веществу негде поместиться"));
+        };
+        let basin = pool.basin();
+        let tape = reel.grains.as_ref();
+        let Some((tape, _)) = tape.filter(|(_, count)| *count == basin.grains) else {
+            return Err(mismatch("веществу не хватило ленты"));
+        };
+        let mut records: Vec<StuffRecord> = Vec::new();
+        for step in steps {
+            pool.check(&step.stuffs, self.forms)?;
+            let stuffs = step.stuffs.iter().enumerate();
+            records.extend(stuffs.map(|(number, stuff)| basin.record(stuff, number)));
+        }
+        let poured = steps.iter().map(|step| {
+            let ends = step.stuffs.iter().map(|stuff| stuff.grains.end);
+            ends.max().unwrap_or(0)
+        });
+        let bytes = (steps.len() * size_of::<[f32; 4]>()) as u64;
+        Ok(Some(Flow {
+            stuffs: self.gpu.create_geometry(&[cast_slice(&records)])?,
+            news: self.gpu.create_storage(Purpose::Simulation, bytes)?,
+            poured: poured.collect(),
+            tape,
+        }))
     }
 
     /// Записывает один шаг: одним запуском, пока все тела помещаются в группу, иначе проход за проходом. Считают
@@ -487,6 +577,15 @@ impl Solver {
     }
 }
 
+/// Вещество на отрезке шагов.
+struct Flow<'a> {
+    stuffs: Buffer,
+    news: Buffer,
+    /// Сколько крупинок появилось к концу каждого шага.
+    poured: Vec<usize>,
+    tape: &'a Buffer,
+}
+
 /// Проходы шага, когда тел много. Порядок тот же, что в `Pipelines::PASSES`.
 #[derive(Clone, Copy)]
 enum Pass {
@@ -547,6 +646,7 @@ impl Pipelines {
         Ok(Self {
             together: pipeline("together")?,
             tools: Tools::build(gpu)?,
+            matter: matter::Tools::build(gpu)?,
             passes: passes
                 .try_into()
                 .map_err(|_| mismatch("проходов не столько, сколько имён"))?,
@@ -565,8 +665,9 @@ fn some<'a, T: Pod>(records: &'a [T], empty: &'a T) -> &'a [u8] {
 
 /// Таблица «кто с кем не сталкивается» и сколько в её строке слов.
 fn strangers(setup: &Setup<'_>) -> (Vec<u32>, u32) {
-    let clips = setup.bodies.iter().map(|body| body.clip + 1).max();
-    let clips = clips.unwrap_or(1);
+    let clips = setup.bodies.iter().map(|body| body.clip);
+    let pools = setup.basin.iter().flat_map(|basin| &basin.clips);
+    let clips = clips.chain(pools.copied()).max().map_or(1, |clip| clip + 1);
     let words = clips.div_ceil(32);
     let mut table = vec![0_u32; words * clips];
     for (one, other) in setup.strangers {
@@ -792,7 +893,17 @@ impl Batch {
     pub fn wait(&self, gpu: &Gpu) -> Result<Vec<News>> {
         let bytes = self.news.read(gpu, self.submission, PATIENCE)?;
         let records: Vec<[f32; 4]> = bytemuck::allocation::pod_collect_to_vec(bytes);
-        let steps = records.chunks(NEWS).map(|step| News {
+        let matter: Vec<[f32; 4]> = match &self.matter {
+            Some(told) => {
+                let bytes = told.read(gpu, self.submission, PATIENCE)?;
+                bytemuck::allocation::pod_collect_to_vec(bytes)
+            }
+            None => Vec::new(),
+        };
+        let matter_at = |step: usize| matter.get(step).copied().unwrap_or_default();
+        let steps = records.chunks(NEWS).enumerate().map(|(number, step)| News {
+            flowing: matter_at(number)[0],
+            overflows: matter_at(number)[1] as u32,
             fastest: step[0][0],
             spin: step[0][1],
             swiftest: step[0][2],

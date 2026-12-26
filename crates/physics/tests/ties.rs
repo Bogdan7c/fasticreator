@@ -91,6 +91,7 @@ impl Scene {
                 moments: Vec::new(),
                 bonds: Vec::new(),
                 anchors: Vec::new(),
+                stuffs: Vec::new(),
             },
             script: Box::new(|_, _| {}),
         }

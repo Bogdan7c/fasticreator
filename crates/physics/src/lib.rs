@@ -11,11 +11,13 @@
 //! | `tie` | Связи и куски из узелков: верёвка, ткань, мягкое, пружина, шарнир, мотор |
 //! | `solver` | Буферы, конвейеры и отправка шагов |
 //! | `shatter` | Разрушение: предмет, который бьётся, его осколки и проходы резки |
+//! | `matter` | Вещество: вода, желе, снег, песок — крупинки, которые толкаются с телами |
 //! | `reel` | Посчитанное в видеопамяти: лента мест и снимки состояния |
 //!
 //! Состояние тел процессор не видит: расчёт продолжает с того, что лежит на карте, а наружу выходят удары и записи
 //! немногих названных тел.
 mod form;
+mod matter;
 mod reel;
 mod shatter;
 mod solver;
@@ -23,6 +25,7 @@ mod tie;
 mod world;
 
 pub use form::{Form, Outline};
+pub use matter::{Basin, Build, GRAINS_IN_CELL, Laid, Source, Stuff};
 pub use reel::{Pick, Reel, Snapshot, pick};
 pub use shatter::{Brittle, CELL_RECORDS, Grain, MOST_SHARDS};
 pub use solver::{Batch, Knock, News, Programs, Setup, Solver};

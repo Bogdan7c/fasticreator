@@ -10,6 +10,8 @@ pub struct Reel {
     pub(crate) steps: usize,
     /// Клетки осколков: по ним разбитое рисуют. Узор у предмета один на всё падение, поэтому он общий у всех шагов.
     pub(crate) cells: Option<Buffer>,
+    /// Места крупинок вещества: по числу на крупинку, две половины — доли сетки.
+    pub(crate) grains: Option<(Buffer, usize)>,
 }
 
 /// Полное состояние всех тел после какого-то шага. Лежит в видеопамяти: с него расчёт продолжают.
@@ -18,6 +20,8 @@ pub struct Snapshot {
     pub(crate) states: Buffer,
     /// Где что треснуло и какие осколки уже отлетели.
     pub(crate) broken: Option<[Buffer; 2]>,
+    /// Крупинки вещества со всеми их скоростями.
+    pub(crate) grains: Option<Buffer>,
 }
 
 /// Какая запись нужна: из какой ленты, после какого её шага и какого тела.
@@ -66,6 +70,8 @@ pub fn pick(gpu: &Gpu, picks: &[Pick<'_>]) -> Result<Vec<[f32; 4]>> {
 impl Reel {
     /// Байтов на тело после одного шага: место, поворот или глубина, порванные связи.
     pub const RECORD: usize = size_of::<[f32; 4]>();
+    /// Байтов на крупинку после одного шага.
+    pub const GRAIN: usize = size_of::<u32>();
 
     /// `shards` — сколько в мире осколков, разбитых и ещё нет.
     pub fn new(gpu: &Gpu, bodies: usize, steps: usize, shards: usize) -> Result<Self> {
@@ -76,7 +82,23 @@ impl Reel {
             bodies,
             steps,
             cells: cells.transpose()?,
+            grains: None,
         })
+    }
+
+    /// Та же лента с местом под крупинки вещества: по числу на каждую после каждого шага.
+    pub fn with_grains(self, gpu: &Gpu, count: usize) -> Result<Self> {
+        let bytes = (count * self.steps * Self::GRAIN) as u64;
+        let records = gpu.create_storage(Purpose::Simulation, bytes)?;
+        Ok(Self {
+            grains: Some((records, count)),
+            ..self
+        })
+    }
+
+    /// Места крупинок: в каждом числе две половины — доли ширины и высоты сетки; одни единицы — крупинки нет.
+    pub fn grains(&self) -> Option<&Buffer> {
+        self.grains.as_ref().map(|(records, _)| records)
     }
 
     /// Клетки осколков: на каждый — запись в [`CELL_RECORDS`] четвёрок чисел.
@@ -94,7 +116,8 @@ impl Reel {
 
     pub fn bytes(&self) -> u64 {
         let cells = self.cells.as_ref().map_or(0, Buffer::size);
-        (self.bodies * self.steps * Self::RECORD) as u64 + cells
+        let grains = self.grains();
+        (self.bodies * self.steps * Self::RECORD) as u64 + cells + grains.map_or(0, Buffer::size)
     }
 }
 

@@ -1,5 +1,5 @@
 //! Записи, которыми процессор задаёт мир, а видеокарта отвечает.
-use crate::tie::Bond;
+use crate::{matter::Stuff, tie::Bond};
 use bytemuck::{Pod, Zeroable};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -66,6 +66,8 @@ pub struct Step {
     pub bonds: Vec<Bond>,
     /// Точки, за которые держатся связи: где каждая в начале и в конце шага.
     pub anchors: Vec<[[f32; 2]; 2]>,
+    /// Вещество мира на этом шаге: по записи на каждое.
+    pub stuffs: Vec<Stuff>,
 }
 
 /// Где края кадра.
