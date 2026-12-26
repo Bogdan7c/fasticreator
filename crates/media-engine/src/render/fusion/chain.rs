@@ -401,6 +401,8 @@ impl Chain {
                 steps.iter().map(|step| &step.parameters),
             ),
             vertices: 3,
+            copies: Draw::ONCE,
+            buffers: Vec::new(),
             bands: cost.bands(self.size),
         });
         self.picture = Some(Picture {

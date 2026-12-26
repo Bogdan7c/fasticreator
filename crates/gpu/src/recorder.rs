@@ -12,7 +12,7 @@ use crate::{
     texture::{Origin, Region, Sampler, Texture, WHOLE},
 };
 use ash::vk;
-use std::{any::Any, collections::HashMap};
+use std::{any::Any, collections::HashMap, num::NonZeroU32};
 
 /// Кто сейчас работает с текстурой.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,6 +223,12 @@ impl Recorder {
                 .raw
                 .cmd_pipeline_barrier2(self.buffer(), &info);
         }
+    }
+
+    /// Готовит буферы, которые прочтёт следующий проход. Вызывают до [`Recorder::pass`]: внутри
+    /// прохода ждать вычислений уже нельзя.
+    pub fn prepare_buffers(&mut self, buffers: &[&Buffer]) {
+        self.tape.prepare_draw(buffers);
     }
 
     /// Начинает рисование в `target`. `inputs` — все текстуры, которые прочтёт этот проход:
@@ -564,27 +570,50 @@ impl Pass<'_> {
     }
 
     fn bind_parameters(&mut self, bytes: &[u8]) -> Result<()> {
-        let pipeline = self.current()?;
+        let number = self.current()?.interface().textures + 1;
         let buffer = Buffer::filled(self.recorder.gpu().device(), &[bytes])?;
+        self.push_buffer(number, &buffer)?;
+        self.recorder.keep(buffer);
+        Ok(())
+    }
+
+    /// Подключает буферы с данными по порядку их номеров в шейдере. Каждый должен быть готов:
+    /// см. [`Recorder::prepare_buffers`].
+    pub fn bind_buffers(&mut self, buffers: &[&Buffer]) -> Result<()> {
+        let interface = self.current()?.interface();
+        if buffers.len() != interface.buffers as usize {
+            return Err(GpuError::failed("проход", "не то число буферов"));
+        }
+        let is_ready = |buffer: &&Buffer| self.recorder.tape.is_ready_to_draw(buffer);
+        if !buffers.iter().all(is_ready) {
+            return Err(GpuError::failed("проход", "буфер не подготовлен к чтению"));
+        }
+        let first = interface.first_buffer();
+        for (number, buffer) in (first..).zip(buffers) {
+            self.push_buffer(number, buffer)?;
+        }
+        Ok(())
+    }
+
+    fn push_buffer(&self, number: u32, buffer: &Buffer) -> Result<()> {
         let whole = [vk::DescriptorBufferInfo::default()
             .buffer(buffer.raw())
             .range(vk::WHOLE_SIZE)];
         let writes = [vk::WriteDescriptorSet::default()
-            .dst_binding(pipeline.interface().textures + 1)
+            .dst_binding(number)
             .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
             .buffer_info(&whole)];
-        // SAFETY: вход описан в конвейере, буфер живёт в `resources` до конца выполнения.
+        // SAFETY: вход описан в конвейере, буфер живёт до конца выполнения записи.
         // Остальные входы, записанные раньше, эта команда не трогает.
         unsafe {
             self.device().push_descriptor.cmd_push_descriptor_set(
                 self.recorder.buffer(),
                 vk::PipelineBindPoint::GRAPHICS,
-                pipeline.layout(),
+                self.current()?.layout(),
                 0,
                 &writes,
             );
         }
-        self.recorder.keep(buffer);
         Ok(())
     }
 
@@ -628,11 +657,17 @@ impl Pass<'_> {
 
     /// Рисует вершины, которые шейдер вычисляет сам.
     pub fn draw(&mut self, vertices: u32) {
+        self.draw_copies(vertices, NonZeroU32::MIN);
+    }
+
+    /// Рисует одну фигуру много раз одной командой. Номер копии шейдер узнаёт из
+    /// `instance_index`; более поздняя копия ложится поверх ранней.
+    pub fn draw_copies(&mut self, vertices: u32, copies: NonZeroU32) {
         // SAFETY: запись открыта, конвейер и входы подключены.
         unsafe {
             self.device()
                 .raw
-                .cmd_draw(self.recorder.buffer(), vertices, 1, 0, 0);
+                .cmd_draw(self.recorder.buffer(), vertices, copies.get(), 0, 0);
         }
     }
 

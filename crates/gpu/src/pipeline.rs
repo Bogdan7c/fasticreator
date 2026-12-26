@@ -302,14 +302,11 @@ fn create_bindings(device: &Device, interface: &Interface) -> Result<vk::Descrip
         vk::DescriptorType::SAMPLER,
         fragment,
     ));
-    if interface.source == ParameterSource::Buffer {
-        bindings.push(binding(
-            interface.textures + 1,
-            vk::DescriptorType::STORAGE_BUFFER,
-            // По списку фигур вершинная ступень расставляет их сама.
-            CONSTANT_STAGES,
-        ));
-    }
+    // Буфер параметров и буферы с данными: по ним вершинная ступень расставляет фигуры сама.
+    let buffers = interface.textures + 1..interface.first_buffer() + interface.buffers;
+    bindings.extend(
+        buffers.map(|number| binding(number, vk::DescriptorType::STORAGE_BUFFER, CONSTANT_STAGES)),
+    );
     let info = vk::DescriptorSetLayoutCreateInfo::default()
         // Привязки пишутся прямо в команды: заводить и чистить их списки не нужно.
         .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)

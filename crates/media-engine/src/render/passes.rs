@@ -436,6 +436,8 @@ impl Passes {
             parameters: bytemuck::cast_slice(request.slots).to_vec(),
             // Наложение рисует четырёхугольник полосой, остальные — один большой треугольник.
             vertices: if request.shader.lays_over() { 4 } else { 3 },
+            copies: Draw::ONCE,
+            buffers: Vec::new(),
             bands: Draw::WHOLE,
         });
         Ok(())
@@ -453,6 +455,8 @@ impl Passes {
             sampler: Sampler::LINEAR,
             parameters: request.parameters.to_vec(),
             vertices: 3,
+            copies: Draw::ONCE,
+            buffers: Vec::new(),
             bands: Draw::WHOLE,
         });
         Ok(())
@@ -469,6 +473,8 @@ impl Passes {
             sampler: Sampler::LINEAR,
             parameters: request.parameters.to_vec(),
             vertices: 3,
+            copies: Draw::ONCE,
+            buffers: Vec::new(),
             bands: request.bands,
         });
         Ok(())
@@ -486,6 +492,8 @@ impl Passes {
             sampler: Sampler::LINEAR,
             parameters: request.parameters,
             vertices: request.count as u32 * QUAD_VERTICES,
+            copies: Draw::ONCE,
+            buffers: Vec::new(),
             bands: Draw::WHOLE,
         });
         Ok(())

@@ -44,6 +44,9 @@ pub struct Interface {
     pub list_item_bytes: u32,
     pub source: ParameterSource,
     pub parameters: Vec<Parameter>,
+    /// Буферы с данными, которые проход только читает: места копий, частиц, узлов. Идут номерами
+    /// сразу после способа чтения и буфера параметров, если он есть.
+    pub buffers: u32,
 }
 
 impl Interface {
@@ -53,13 +56,26 @@ impl Interface {
         let mut textures = Vec::new();
         let mut samplers = Vec::new();
         let mut buffers = Vec::new();
+        let in_command = module
+            .global_variables
+            .iter()
+            .any(|(_, variable)| variable.space == AddressSpace::Immediate);
+        // Параметры из буфера лежат в первом из них.
+        let parameter_buffer = module
+            .global_variables
+            .iter()
+            .filter(|(_, variable)| !in_command && is_read_only(variable.space))
+            .filter_map(|(_, variable)| variable.binding.as_ref())
+            .map(|binding| binding.binding)
+            .min();
         for (_, variable) in module.global_variables.iter() {
             let name = variable.name.as_deref().unwrap_or("?");
             let kind = &module.types[variable.ty].inner;
             let source = match variable.space {
                 AddressSpace::Immediate => Some(ParameterSource::Command),
-                AddressSpace::Storage { access } if access == StorageAccess::LOAD => {
-                    Some(ParameterSource::Buffer)
+                space if is_read_only(space) => {
+                    let number = variable.binding.as_ref().map(|binding| binding.binding);
+                    (number == parameter_buffer).then_some(ParameterSource::Buffer)
                 }
                 _ => None,
             };
@@ -84,7 +100,7 @@ impl Interface {
             match kind {
                 TypeInner::Image { .. } => textures.push(binding.binding),
                 TypeInner::Sampler { .. } => samplers.push(binding.binding),
-                _ if source.is_some() => buffers.push(binding.binding),
+                _ if is_read_only(variable.space) => buffers.push(binding.binding),
                 _ => return Err(format!("{name}: такой вход не поддерживается")),
             }
         }
@@ -96,10 +112,21 @@ impl Interface {
         if samplers != [interface.textures] {
             return Err("нужен один способ чтения с номером сразу после текстур".into());
         }
-        if !buffers.is_empty() && buffers != [interface.textures + 1] {
-            return Err("буфер параметров должен идти сразу после способа чтения".into());
+        buffers.sort_unstable();
+        if !(interface.textures + 1..)
+            .zip(&buffers)
+            .all(|(expected, number)| expected == *number)
+        {
+            return Err("буферы должны идти номерами подряд сразу после способа чтения".into());
         }
+        let for_parameters = usize::from(interface.source == ParameterSource::Buffer);
+        interface.buffers = (buffers.len() - for_parameters) as u32;
         Ok(interface)
+    }
+
+    /// Номер первого буфера с данными.
+    pub(crate) fn first_buffer(&self) -> u32 {
+        self.textures + 1 + u32::from(self.source == ParameterSource::Buffer)
     }
 
     /// Подходит ли шейдеру набор параметров такого размера.
@@ -110,6 +137,10 @@ impl Interface {
             item => bytes >= fixed && (bytes - fixed).is_multiple_of(item),
         }
     }
+}
+
+fn is_read_only(space: AddressSpace) -> bool {
+    matches!(space, AddressSpace::Storage { access } if access == StorageAccess::LOAD)
 }
 
 /// Размер элемента списка без заданной длины: он бывает самим буфером или последним полем.

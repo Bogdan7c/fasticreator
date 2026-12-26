@@ -58,6 +58,8 @@ fn add(pipeline: &Pipeline, label: &str, from: Image, target: Image) -> Draw {
             .flat_map(|value| value.to_ne_bytes())
             .collect(),
         vertices: 3,
+        copies: Draw::ONCE,
+        buffers: Vec::new(),
         bands: Draw::WHOLE,
     }
 }

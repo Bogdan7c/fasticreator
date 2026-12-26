@@ -12,6 +12,15 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Buffer(Arc<Inner>);
 
+/// Равны только копии одного и того же буфера, а не буферы с одинаковым содержимым.
+impl PartialEq for Buffer {
+    fn eq(&self, other: &Self) -> bool {
+        self.raw() == other.raw()
+    }
+}
+
+impl Eq for Buffer {}
+
 struct Inner {
     raw: vk::Buffer,
     /// `None` только внутри `Drop`.

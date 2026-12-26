@@ -72,11 +72,19 @@ impl Drop for Commands {
     }
 }
 
+/// Ступени рисования, которым виден буфер.
+const DRAWING: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::from_raw(
+    vk::PipelineStageFlags2::VERTEX_SHADER.as_raw()
+        | vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw(),
+);
+
 /// Кто сейчас работает с буфером.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Access {
     ShaderReads,
     ShaderWrites,
+    /// Читает рисование: из буфера расставляют копии и точки.
+    DrawReads,
     CopyFrom,
     CopyTo,
     /// Копирование из одной части буфера в другую.
@@ -87,6 +95,7 @@ impl Access {
     const fn stage(self) -> vk::PipelineStageFlags2 {
         match self {
             Self::ShaderReads | Self::ShaderWrites => vk::PipelineStageFlags2::COMPUTE_SHADER,
+            Self::DrawReads => DRAWING,
             // Заливка нулями и копирование — разные ступени, но обе относятся к пересылке.
             Self::CopyFrom | Self::CopyTo | Self::CopyWithin => {
                 vk::PipelineStageFlags2::ALL_TRANSFER
@@ -96,7 +105,7 @@ impl Access {
 
     fn access(self) -> vk::AccessFlags2 {
         match self {
-            Self::ShaderReads => vk::AccessFlags2::SHADER_STORAGE_READ,
+            Self::ShaderReads | Self::DrawReads => vk::AccessFlags2::SHADER_STORAGE_READ,
             Self::ShaderWrites => {
                 vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE
             }
@@ -107,7 +116,7 @@ impl Access {
     }
 
     const fn only_reads(self) -> bool {
-        matches!(self, Self::ShaderReads | Self::CopyFrom)
+        matches!(self, Self::ShaderReads | Self::DrawReads | Self::CopyFrom)
     }
 }
 
@@ -198,10 +207,12 @@ impl Tape {
             if known == Some(*next) && next.only_reads() {
                 continue;
             }
-            // Впервые встреченный буфер могла писать прошлая запись той же очереди.
+            // Впервые встреченный буфер могла писать или ещё рисовать прошлая запись той же очереди.
             let (stage, access) = known.map_or(
                 (
-                    vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::ALL_TRANSFER,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER
+                        | vk::PipelineStageFlags2::ALL_TRANSFER
+                        | DRAWING,
                     vk::AccessFlags2::SHADER_STORAGE_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
                 ),
                 |previous| (previous.stage(), previous.access()),
@@ -234,6 +245,22 @@ impl Tape {
     /// Готовит буфер к копированию в текстуру.
     pub(crate) fn prepare_copy_from(&mut self, buffer: &Buffer) {
         self.prepare(&[(buffer, Access::CopyFrom)]);
+    }
+
+    /// Готовит буферы к чтению из рисования. Внутри начатого прохода это делать уже нельзя.
+    pub(crate) fn prepare_draw(&mut self, buffers: &[&Buffer]) {
+        let wanted: Vec<_> = buffers
+            .iter()
+            .map(|buffer| (*buffer, Access::DrawReads))
+            .collect();
+        self.prepare(&wanted);
+    }
+
+    /// Готов ли буфер к чтению из рисования.
+    pub(crate) fn is_ready_to_draw(&self, buffer: &Buffer) -> bool {
+        self.buffers
+            .get(&buffer.raw())
+            .is_some_and(|(_, access)| *access == Access::DrawReads)
     }
 
     /// Записывает вычисление. Текстуры к этому моменту уже готовы к чтению.

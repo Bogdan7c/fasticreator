@@ -7,8 +7,13 @@
 //! - долгий проход рисуется полосами, и каждая уходит видеокарте отдельно: драйвер сбрасывает
 //!   видеокарту, если одна отправка занимает её слишком надолго.
 //!
+//! Вычисление кадра — такой же шаг: оно заполняет буфер, из которого потом рисуют. Если рисовать из
+//! него некому, оно пропускается.
+//!
 //! Барьеры между проходами расставляет `Recorder`.
 use crate::{
+    buffer::Buffer,
+    compute::{BufferUse, ComputePipeline, Dispatch},
     error::{GpuError, Result},
     memory::Purpose,
     pipeline::Pipeline,
@@ -39,6 +44,10 @@ pub struct Draw {
     /// Параметры шейдера целиком.
     pub parameters: Vec<u8>,
     pub vertices: u32,
+    /// Сколько раз повторить эти вершины одной командой.
+    pub copies: NonZeroU32,
+    /// Буферы с данными по порядку их номеров в шейдере.
+    pub buffers: Vec<Buffer>,
     /// На сколько полос разрезать проход. Больше строк холста полос не бывает.
     pub bands: NonZeroU32,
 }
@@ -46,6 +55,33 @@ pub struct Draw {
 impl Draw {
     /// Проход рисуется целиком, вместе с соседними.
     pub const WHOLE: NonZeroU32 = NonZeroU32::MIN;
+    /// Фигуры рисуются по одному разу.
+    pub const ONCE: NonZeroU32 = NonZeroU32::MIN;
+}
+
+/// Вычисление внутри кадра. Его результат остаётся в видеопамяти.
+pub struct Compute {
+    /// Подпись для профайлера.
+    pub label: String,
+    pub pipeline: ComputePipeline,
+    /// Текстуры по порядку их номеров в шейдере.
+    pub inputs: Vec<Image>,
+    /// Буферы по порядку номеров; какие из них заполняются, знает сам шейдер.
+    pub buffers: Vec<Buffer>,
+    pub parameters: Vec<u8>,
+    /// Сколько групп запустить по каждой оси.
+    pub groups: [u32; 3],
+}
+
+impl Compute {
+    fn filled(&self) -> impl Iterator<Item = &Buffer> {
+        let uses = &self.pipeline.interface().buffers;
+        self.buffers
+            .iter()
+            .zip(uses)
+            .filter(|(_, usage)| **usage == BufferUse::Writes)
+            .map(|(buffer, _)| buffer)
+    }
 }
 
 enum Source {
@@ -56,19 +92,32 @@ enum Source {
 enum Step {
     Draw(Draw),
     Clear { target: Image, color: [f32; 4] },
+    Compute(Compute),
 }
 
 impl Step {
-    fn target(&self) -> Image {
+    /// Куда шаг рисует. Вычисление картинок не трогает.
+    fn target(&self) -> Option<Image> {
         match self {
-            Self::Draw(draw) => draw.target,
-            Self::Clear { target, .. } => *target,
+            Self::Draw(draw) => Some(draw.target),
+            Self::Clear { target, .. } => Some(*target),
+            Self::Compute(_) => None,
+        }
+    }
+
+    /// Буферы, которые шаг держит в руках.
+    fn buffers(&self) -> &[Buffer] {
+        match self {
+            Self::Draw(draw) => &draw.buffers,
+            Self::Compute(compute) => &compute.buffers,
+            Self::Clear { .. } => &[],
         }
     }
 
     fn inputs(&self) -> &[Image] {
         match self {
             Self::Draw(draw) => &draw.inputs,
+            Self::Compute(compute) => &compute.inputs,
             Self::Clear { .. } => &[],
         }
     }
@@ -78,6 +127,7 @@ impl Step {
         match self {
             Self::Draw(draw) => matches!(draw.load, Load::Clear(_)),
             Self::Clear { .. } => true,
+            Self::Compute(_) => false,
         }
     }
 }
@@ -141,6 +191,12 @@ impl Graph {
         self.steps.push(Step::Draw(draw));
     }
 
+    /// Добавляет вычисление. Оно выполнится, только если заполненный им буфер прочтёт нужный
+    /// проход, стоящий позже.
+    pub fn compute(&mut self, compute: Compute) {
+        self.steps.push(Step::Compute(compute));
+    }
+
     pub fn clear(&mut self, target: Image, color: [f32; 4]) {
         self.steps.push(Step::Clear { target, color });
     }
@@ -151,27 +207,34 @@ impl Graph {
     }
 
     /// Какие проходы нужны. Идём с конца: нужен тот, кто рисует в готовую текстуру или в холст,
-    /// который прочтёт нужный проход.
+    /// который прочтёт нужный проход. Вычисление нужно, если нужный шаг читает его буфер.
     fn needed(&self) -> Vec<bool> {
         let mut wanted: Vec<bool> = self
             .images
             .iter()
             .map(|source| matches!(source, Source::External(_)))
             .collect();
+        let mut wanted_buffers: Vec<&Buffer> = Vec::new();
         let mut needed = vec![false; self.steps.len()];
         for (step, needed) in self.steps.iter().zip(&mut needed).rev() {
-            let target = step.target().0;
-            if !wanted[target] {
+            *needed = match step {
+                Step::Compute(compute) => compute
+                    .filled()
+                    .any(|buffer| wanted_buffers.contains(&buffer)),
+                Step::Draw(Draw { target, .. }) | Step::Clear { target, .. } => wanted[target.0],
+            };
+            if !*needed {
                 continue;
             }
-            *needed = true;
-            if step.starts_afresh() {
+            if let Some(target) = step.target().filter(|_| step.starts_afresh()) {
                 // Всё, что нарисовано сюда раньше, этот проход сотрёт.
-                wanted[target] = false;
+                wanted[target.0] = false;
             }
             for input in step.inputs() {
                 wanted[input.0] = true;
             }
+            // Вычисление бывает дописывает буфер, поэтому нужны и те, кто заполнял его раньше.
+            wanted_buffers.extend(step.buffers());
         }
         needed
     }
@@ -192,9 +255,8 @@ impl Graph {
             .enumerate()
             .filter(|(index, _)| needed[*index])
         {
-            last_use[step.target().0] = Some(index);
-            for input in step.inputs() {
-                last_use[input.0] = Some(index);
+            for image in step.inputs().iter().copied().chain(step.target()) {
+                last_use[image.0] = Some(index);
             }
         }
         let mut tapes = Tapes::start(gpu, self.resources)?;
@@ -215,8 +277,9 @@ impl Graph {
             .filter(|(index, _)| needed[*index])
         {
             let target = step.target();
-            if let (None, Source::Transient { size, format }) =
-                (&placed[target.0], &self.images[target.0])
+            if let Some(target) = target
+                && let (None, Source::Transient { size, format }) =
+                    (&placed[target.0], &self.images[target.0])
             {
                 if !step.starts_afresh() {
                     // В памяти холста лежит чужая прежняя картинка: поверх неё рисовать нельзя.
@@ -234,7 +297,7 @@ impl Graph {
             }
             execute(&mut tapes, step, &placed)?;
             // Холст больше никому не нужен: его память может занять следующий.
-            for image in step.inputs().iter().chain([&target]) {
+            for image in step.inputs().iter().copied().chain(target) {
                 if last_use[image.0] == Some(index)
                     && matches!(self.images[image.0], Source::Transient { .. })
                     && let Some(texture) = placed[image.0].take()
@@ -316,7 +379,25 @@ fn execute(tapes: &mut Tapes<'_>, step: &Step, placed: &[Option<Texture>]) -> Re
     };
     match step {
         Step::Clear { target, color } => tapes.recorder.clear(find(target)?, *color),
+        Step::Compute(compute) => {
+            let textures = compute
+                .inputs
+                .iter()
+                .map(find)
+                .collect::<Result<Vec<_>>>()?;
+            let recorder = &mut tapes.recorder;
+            let span = recorder.begin_span(&compute.label);
+            recorder.dispatch(&Dispatch {
+                pipeline: &compute.pipeline,
+                textures: &textures,
+                buffers: &compute.buffers.iter().collect::<Vec<_>>(),
+                parameters: &compute.parameters,
+                groups: compute.groups,
+            })?;
+            recorder.end_span(span);
+        }
         Step::Draw(draw) => {
+            let buffers: Vec<_> = draw.buffers.iter().collect();
             let inputs = draw.inputs.iter().map(find).collect::<Result<Vec<_>>>()?;
             let target = find(&draw.target)?;
             if inputs.contains(&target) {
@@ -332,12 +413,14 @@ fn execute(tapes: &mut Tapes<'_>, step: &Step, placed: &[Option<Texture>]) -> Re
                 let load = if number == 0 { draw.load } else { Load::Keep };
                 let recorder = &mut tapes.recorder;
                 let span = recorder.begin_span(&draw.label);
+                recorder.prepare_buffers(&buffers);
                 let mut pass = recorder.pass(target, load, &inputs);
                 pass.set_scissor(band);
                 pass.set_pipeline(&draw.pipeline);
                 pass.bind(&inputs, draw.sampler)?;
                 pass.set_parameters(&draw.parameters)?;
-                pass.draw(draw.vertices);
+                pass.bind_buffers(&buffers)?;
+                pass.draw_copies(draw.vertices, draw.copies);
                 drop(pass);
                 recorder.end_span(span);
                 if is_long {
