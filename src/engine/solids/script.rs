@@ -206,7 +206,7 @@ impl<'a> Script<'a> {
 /// Завихрения воздуха: три волны, которые бегут сквозь кадр и начинают складки ткани.
 fn swirl_at(at: Time) -> [f32; 3] {
     /// Радианов в секунду. Не кратны друг другу, поэтому узор не повторяется.
-    const RATES: [f64; 3] = [5.0, -7.3, 6.1];
+    const RATES: [f64; 3] = [8.0, 13.1, 5.3];
     RATES.map(|rate| (at.as_secs_f64() * rate).rem_euclid(std::f64::consts::TAU) as f32)
 }
 
@@ -236,6 +236,7 @@ pub(super) fn moment(
             bounce: 0.0,
             weight: 1.0,
             windage: 0.0,
+            thickness: 0.0,
             frame: [Hold::default(); 2],
             living: None,
         };
@@ -286,6 +287,7 @@ pub(super) fn moment(
         bounce: share(Knob::Bounce),
         weight: physics.number_at(Knob::Weight, local),
         windage: share(Knob::Air),
+        thickness: 0.0,
         frame: [Hold::default(); 2],
         living: None,
     }

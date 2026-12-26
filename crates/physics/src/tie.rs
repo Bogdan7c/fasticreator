@@ -233,10 +233,9 @@ impl KnotRecord {
     const KNOT: u32 = 1;
     const PINNED: u32 = 2;
     const DEEP: u32 = 4;
-    const GHOST: u32 = 8;
 
     pub(crate) fn new(knot: Option<&Knot>) -> Self {
-        use crate::world::{Depth, Meets, Pinned};
+        use crate::world::{Depth, Pinned};
         let Some(knot) = knot else {
             return Self {
                 kind: 0,
@@ -250,18 +249,13 @@ impl KnotRecord {
         } else {
             0
         };
-        let ghost = if knot.meets == Meets::Nobody {
-            Self::GHOST
-        } else {
-            0
-        };
         let deep = if knot.depth == Depth::Deep {
             Self::DEEP
         } else {
             0
         };
         Self {
-            kind: Self::KNOT | pinned | deep | ghost,
+            kind: Self::KNOT | pinned | deep,
             spot: knot.spot,
             puff: knot.puff,
             around: knot

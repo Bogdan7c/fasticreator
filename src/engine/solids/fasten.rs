@@ -5,7 +5,7 @@ use super::{
     limp::{BondSource, Bundle, BundleKind, Link, Owner, Strand},
 };
 use crate::model::{ids::ClipId, mask::MaskVector, physics::Grip};
-use physics::{End, Meets, Tie, TieKind};
+use physics::{End, Tie, TieKind};
 
 /// Точка картинки, за которую держится связь. Где она на каждом шаге, знает сам клип связи.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -283,7 +283,6 @@ impl Cast {
         let strips = strips.filter(|strip| strip.owner == Owner::Actor(number));
         let knots = strips.flat_map(|strip| {
             let knots = strip.knots.iter().enumerate();
-            let knots = knots.filter(|(_, knot)| knot.meets == Meets::Others);
             knots.map(|(place, knot)| {
                 let [x, y] = turned(knot.spot.map(|side| side * size), hold.turn);
                 let [across, down] = away([x + hold.place[0], y + hold.place[1]]);

@@ -55,6 +55,7 @@ const CALM: Moment = Moment {
     bounce: 0.0,
     weight: 1.0,
     windage: 1.0,
+    thickness: 0.0,
     frame: [Hold {
         place: [0.0; 2],
         turn: 0.0,

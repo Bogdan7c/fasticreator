@@ -381,10 +381,14 @@ fn look_around(body: u32) {
 fn swirled(step: u32, at: vec3f) -> vec3f {
     let own = steps[step];
     let strength = length(own.wind);
-    let wave = own.swirl;
-    let across = sin(at.x * 0.9 + at.y * 0.6 + wave.x) + 0.6 * sin(at.x * -1.7 + at.y * 1.3 + wave.y);
-    let aside = sin(at.y * 1.1 - at.x * 0.5 + wave.z) + 0.6 * sin(at.y * 2.3 + at.x * 0.8 + wave.x);
-    return vec3f(own.wind, 0.0) + vec3f(0.15 * aside, 0.15 * across, 0.3 * across) * strength;
+    if strength < 1e-6 { return vec3f(0.0); }
+    let ahead = own.wind / strength;
+    let along = dot(at.xy, ahead);
+    let aside = dot(at.xy, vec2f(-ahead.y, ahead.x));
+    // Волны бегут по ветру, поэтому и складки у флага идут поперёк него.
+    let wave = sin(along * 1.4 + aside * 0.35 - own.swirl.x) + 0.55 * sin(along * 2.5 - aside * 0.8 - own.swirl.y);
+    let sway = sin(along * 0.9 + aside * 1.1 - own.swirl.z);
+    return vec3f(own.wind + vec2f(-ahead.y, ahead.x) * sway * 0.2 * strength, wave * 0.6 * strength);
 }
 
 // Скорость узелка ткани после того, как на неё подул ветер: поперёк ткани давит сильно, вдоль почти скользит.

@@ -22,7 +22,13 @@ const THREAD_SHARE: f32 = 0.05;
 const FULL_TORQUE: f32 = 600.0;
 /// Полотнище парусит сильнее твёрдого предмета того же веса.
 const SAIL: f32 = 25.0;
+/// Какую долю скорости в секунду отбирает неподвижный воздух: полотнище обвисает за секунды, верёвка качается дольше.
+/// Обе доли растут вместе с ручкой «Catches wind».
+const CLOTH_CALMS: f32 = 3.0;
+const ROPE_CALMS: f32 = 0.7;
 
+/// Предмет такой величины упруг ровно настолько, насколько сказано: пятая часть высоты кадра.
+const USUAL_SIZE: f32 = 2.2;
 /// Сильнее мягкое не сжать и не растянуть: иначе от удара оно вывернулось бы наизнанку.
 const JELLY_ROOM: [f32; 2] = [0.45, 1.9];
 
@@ -42,13 +48,20 @@ impl Script<'_> {
                 let hold = |number| Some(actor.limp_hold(number, cast.units));
                 let own = moment(actor, number, [hold(number), hold(number + 1)], cast);
                 let is_cloth = matches!(strip.kind, BundleKind::Cloth);
+                let (sail, calms) = if is_cloth {
+                    (SAIL, CLOTH_CALMS)
+                } else {
+                    (1.0, 0.0)
+                };
+                let air = own.windage * mass;
                 let frame = if is_cloth {
                     [number, number + 1].map(|number| actor.frame_hold(number, cast.units).0)
                 } else {
                     [Hold::default(); 2]
                 };
                 Moment {
-                    windage: own.windage * mass * if is_cloth { SAIL } else { 1.0 },
+                    windage: air * sail,
+                    thickness: air * calms,
                     frame,
                     ..own
                 }
@@ -126,9 +139,12 @@ impl Script<'_> {
             },
             BondSource::Jelly(actor) | BondSource::JellySkin(actor) => {
                 let puff = share(Knob::Puff);
-                let growth = self.cast.growths.get(&actor).copied().unwrap_or(1.0);
+                let grown = self.cast.growths.get(&actor).copied();
+                let (growth, size) = grown.unwrap_or((1.0, USUAL_SIZE));
+                // Маленькое при той же скорости удара сминалось бы сильнее большого.
+                let tight = (USUAL_SIZE / size.max(0.01)).clamp(0.5, 6.0);
                 Bond {
-                    hertz: between(1.0, 12.0, share(Knob::Firmness)),
+                    hertz: tight * between(1.5, 20.0, share(Knob::Firmness)),
                     damping: calm.max(0.02),
                     stretch: (1.0 + puff * (growth - 1.0)).max(0.05),
                     puff,
@@ -187,6 +203,7 @@ fn rope_moment(rope: &Link, number: i64, mass: f32) -> Moment {
     };
     let (physics, local, _) = held_by(rope, number);
     let value = |knob| physics.map_or(0.0, |own| own.number_at(knob, local));
+    let air = value(Knob::Air) / 100.0 * mass;
     Moment {
         motion,
         edges: match physics.map_or(HoldingEdges::None, Physics::edges) {
@@ -199,7 +216,8 @@ fn rope_moment(rope: &Link, number: i64, mass: f32) -> Moment {
         friction: value(Knob::Grip) / 100.0,
         bounce: 0.0,
         weight: value(Knob::Weight),
-        windage: value(Knob::Air) / 100.0 * mass,
+        windage: air,
+        thickness: air * ROPE_CALMS,
         frame: [Hold::default(); 2],
         living: None,
     }

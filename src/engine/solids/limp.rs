@@ -3,7 +3,7 @@ use super::{
     Units,
     actor::{Actor, moment_of, step_at},
     films::Film,
-    lattice::{Lattice, Node},
+    lattice::{Cover, Lattice, Node},
 };
 use crate::{
     engine::plan::track::PlaybackClip,
@@ -15,7 +15,7 @@ use crate::{
         time::Time,
     },
 };
-use physics::{Depth, End, Form, Knot, Meets, Pinned, Tie, TieKind};
+use physics::{Depth, End, Form, Knot, Pinned, Tie, TieKind};
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 /// Мягкое весит, сколько твёрдое той же площади, а ткань тонкая.
@@ -50,6 +50,22 @@ pub(super) struct Bundle {
     /// Узелков в ряду сетки и прямоугольник картинки, на который она легла.
     pub(super) columns: usize,
     pub(super) window: [MaskVector; 2],
+    /// Как узнать места всей сетки, если узелки стоят не везде.
+    pub(super) cover: Option<Arc<Laid>>,
+}
+
+/// Сетка мягкого куска: где стоят её места в самом куске и на чём держатся пустые.
+#[derive(Debug, PartialEq)]
+pub(super) struct Laid {
+    cover: Cover,
+    spots: Vec<[f32; 2]>,
+}
+
+impl Laid {
+    /// Места всей сетки, когда узелки стоят в `knots`.
+    pub(super) fn places(&self, knots: &[[f32; 2]]) -> Vec<[f32; 2]> {
+        self.cover.places(&self.spots, knots)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,6 +140,8 @@ pub(super) struct Limbs {
     pub(super) bundles: Vec<Bundle>,
     /// Во сколько раз вырастает надутое на сто процентов: связи соседних узелков должны знать, на сколько разойтись.
     pub(super) growth: f32,
+    /// Длинная сторона самого большого куска, в единицах расчёта.
+    pub(super) size: f32,
 }
 
 /// Куски мягкого клипа или ткани. Точки куска — в единицах расчёта и в том размере, с каким клип отпустили.
@@ -142,17 +160,19 @@ pub(super) fn limbs_of(
         return Limbs {
             bundles: bundle.into_iter().collect(),
             growth: 1.0,
+            size: 1.0,
         };
     }
     let shapes = actor.limp_shapes(films);
     let is_whole = shapes.len() == 1;
-    let mut growth: f32 = 1.0;
+    let (mut growth, mut long): (f32, f32) = (1.0, 0.0);
     let shapes = shapes.iter().enumerate();
     let shapes = shapes.filter_map(|(part, shape)| Some((part, shape.as_ref()?)));
     let bundles = shapes.filter_map(|(part, shape)| {
         // У целого клипа своя рамка, а картинка одной буквы кончается рядом с ней.
         let lattice = Lattice::of_shape(&shape.rings, picture.filter(|_| is_whole))?;
         growth = growth.max(lattice.growth);
+        long = long.max(units.length(lattice.long * size));
         let placed = Placed {
             spot: &|spot| laid(shape.shift.at(spot)),
             length: &|length| units.length(length * size),
@@ -163,7 +183,11 @@ pub(super) fn limbs_of(
         })
     });
     let bundles = bundles.collect();
-    Limbs { bundles, growth }
+    Limbs {
+        bundles,
+        growth,
+        size: long,
+    }
 }
 
 /// Как точки картинки становятся точками куска.
@@ -201,29 +225,31 @@ fn neighbours(columns: usize, rows: usize) -> impl Iterator<Item = (usize, usize
 fn jelly(actor: usize, lattice: &Lattice, placed: &Placed<'_>, bonds: &mut Bonds) -> Bundle {
     let nodes = &lattice.nodes;
     let spots: Vec<[f32; 2]> = nodes.iter().map(|node| (placed.spot)(node.spot)).collect();
-    let inside = nodes.iter().filter(|node| node.radius.is_some()).count();
-    // Масса — площадь самого предмета, а узелки снаружи почти ничего не весят.
-    let cell = gap(spots[0], spots[1]) * gap(spots[0], spots[lattice.columns]);
-    let mass = cell * inside.max(1) as f32 / nodes.len() as f32;
-    let forms = nodes.iter().map(|node| {
-        let radius = node.radius.map_or(THINNEST, placed.length);
+    // Масса — площадь самого предмета.
+    let mass = gap(spots[0], spots[1]) * gap(spots[0], spots[lattice.columns]);
+    let inside = lattice.inside();
+    let mut knot_at = vec![None; nodes.len()];
+    for (knot, place) in inside.iter().enumerate() {
+        knot_at[*place] = Some(knot);
+    }
+    let forms = inside.iter().map(|place| {
+        let radius = nodes[*place].radius.map_or(THINNEST, placed.length);
         Form::knot(radius.max(THINNEST), mass)
     });
-    let knots = nodes.iter().zip(&spots).map(|(node, own)| Knot {
-        spot: *own,
-        puff: puffed(node, *own, placed),
+    let knots = inside.iter().map(|place| Knot {
+        spot: spots[*place],
+        puff: puffed(&nodes[*place], spots[*place], placed),
         is_pinned: Pinned::No,
-        meets: if node.radius.is_some() {
-            Meets::Others
-        } else {
-            Meets::Nobody
-        },
         depth: Depth::Flat,
         around: [None; 4],
     });
-    let bond = bonds.of(BondSource::JellySkin(actor));
-    let ties = neighbours(lattice.columns, lattice.rows())
-        .map(|(own, other)| between(own, other, gap(spots[own], spots[other]), bond));
+    let mut ties = Vec::new();
+    for (own, other) in neighbours(lattice.columns, lattice.rows()) {
+        if let (Some(knot), Some(beside)) = (knot_at[own], knot_at[other]) {
+            let bond = bonds.of(BondSource::JellySkin(actor));
+            ties.push(between(knot, beside, gap(spots[own], spots[other]), bond));
+        }
+    }
     Bundle {
         owner: Owner::Actor(actor),
         part: 0,
@@ -232,9 +258,13 @@ fn jelly(actor: usize, lattice: &Lattice, placed: &Placed<'_>, bonds: &mut Bonds
         },
         forms: forms.collect(),
         knots: knots.collect(),
-        ties: ties.collect(),
+        ties,
         columns: lattice.columns,
         window: window_of(lattice),
+        cover: Some(Arc::new(Laid {
+            cover: lattice.cover(),
+            spots,
+        })),
     }
 }
 
@@ -287,7 +317,6 @@ fn cloth(
             } else {
                 Pinned::No
             },
-            meets: Meets::Others,
             depth: Depth::Deep,
             around: [
                 column.checked_sub(1).and_then(|left| at(left, row)),
@@ -334,6 +363,7 @@ fn cloth(
         ties,
         columns,
         window: window_of(lattice),
+        cover: None,
     }
 }
 
@@ -544,7 +574,6 @@ pub(super) fn strands_of(
             spot: *spot,
             puff: [0.0; 2],
             is_pinned: Pinned::No,
-            meets: Meets::Others,
             depth: Depth::Flat,
             around: [None; 4],
         });
@@ -561,6 +590,7 @@ pub(super) fn strands_of(
                 ties,
                 columns: count,
                 window: [MaskVector::ZERO; 2],
+                cover: None,
             },
             aside,
         }

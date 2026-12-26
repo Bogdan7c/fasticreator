@@ -35,6 +35,7 @@ const FREE: Moment = Moment {
     bounce: 0.0,
     weight: 1.0,
     windage: 1.0,
+    thickness: 0.0,
     frame: [Hold {
         place: [0.0; 2],
         turn: 0.0,
@@ -131,7 +132,6 @@ impl Scene {
                 spot: *spot,
                 puff: [0.0; 2],
                 is_pinned: Pinned::No,
-                meets: Meets::Others,
                 depth,
                 around: [None; 4],
             }),

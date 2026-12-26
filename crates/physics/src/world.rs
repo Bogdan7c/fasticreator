@@ -27,7 +27,6 @@ pub struct Knot {
     /// Куда уходит, когда предмет надут.
     pub puff: [f32; 2],
     pub is_pinned: Pinned,
-    pub meets: Meets,
     pub depth: Depth,
     /// Соседи по ткани: слева, справа, сверху, снизу. По ним узнают, куда она повёрнута к ветру.
     pub around: [Option<usize>; 4],
@@ -38,14 +37,6 @@ pub struct Knot {
 pub enum Pinned {
     Yes,
     No,
-}
-
-/// Сталкивается ли узелок с другими.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Meets {
-    Others,
-    /// Только несёт край картинки: ни пол, ни тела его не замечают.
-    Nobody,
 }
 
 /// Может ли узелок уйти из плоскости кадра.
@@ -164,6 +155,8 @@ pub struct Moment {
     pub weight: f32,
     /// Насколько его слушается ветер.
     pub windage: f32,
+    /// Насколько оно вязнет в воздухе, даже когда ветра нет: с этим гибкое успокаивается, а не качается без конца.
+    pub thickness: f32,
     /// Куда анимация ведёт приколотые узелки, когда остальные уже отпущены.
     pub frame: [Hold; 2],
     /// Форма, которая меняется на глазах. `None` — всё время та, что у тела.
@@ -306,6 +299,9 @@ pub(crate) struct MomentRecord {
     windage: f32,
     living: [u32; 2],
     parts: [f32; 2],
+    thickness: f32,
+    /// Запись в шейдере кратна шестнадцати байтам.
+    padding: [f32; 3],
 }
 
 impl Step {
@@ -399,6 +395,8 @@ impl Moment {
             bounce: self.bounce.clamp(0.0, 1.0),
             weight: self.weight,
             windage: self.windage.max(0.0),
+            thickness: self.thickness.max(0.0),
+            padding: [0.0; 3],
             living: self.living.map_or([UNCHANGING; 2], |living| {
                 living.between.map(|form| form as u32)
             }),

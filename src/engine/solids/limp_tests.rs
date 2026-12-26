@@ -30,7 +30,7 @@ impl Stage {
         project.set_grip(link, end, held, seconds(0.0)).unwrap();
     }
 
-    fn limp(&self, clip: ClipId, time: f64) -> Limp {
+    pub(super) fn limp(&self, clip: ClipId, time: f64) -> Limp {
         let plan = self.plan();
         let bodies = plan.bodies().unwrap();
         bodies.limp_at(clip, seconds(time)).unwrap()

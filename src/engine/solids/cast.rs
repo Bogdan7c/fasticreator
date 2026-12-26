@@ -4,7 +4,7 @@ use super::{
     actor::{Actor, step_at},
     fasten::{AnchorSource, Ending},
     films::{Film, Rings, STEPS_PER_FRAME, Shooting},
-    limp::{BondSource, Bonds, Bundle, BundleKind, Link, Owner, limbs_of, strands_of},
+    limp::{BondSource, Bonds, Bundle, BundleKind, Laid, Link, Owner, limbs_of, strands_of},
 };
 use crate::{
     engine::plan::World,
@@ -39,8 +39,8 @@ pub(super) struct Cast {
     pub(super) joints: Vec<Link>,
     /// Концы пружин по номерам связей: узелков у пружины нет.
     pub(super) spring_ends: Vec<(usize, [Ending; 2])>,
-    /// Во сколько раз вырастает надутый до конца мягкий клип.
-    pub(super) growths: HashMap<usize, f32>,
+    /// Во сколько раз вырастает надутый до конца мягкий клип и какой он величины.
+    pub(super) growths: HashMap<usize, (f32, f32)>,
     /// Кто скреплён и поэтому друг с другом не сталкивается.
     pub(super) apart: Vec<(usize, usize)>,
     /// Группы, которые проходят друг сквозь друга целиком. Первые — по одной на участника, дальше — куски из узелков.
@@ -64,6 +64,7 @@ pub(super) struct Strip {
     pub(super) chain: Range<usize>,
     pub(super) columns: usize,
     pub(super) window: [MaskVector; 2],
+    pub(super) cover: Option<Arc<Laid>>,
     pub(super) tears: Vec<Tear>,
     pub(super) ends: [Ending; 2],
     pub(super) aside: MaskVector,
@@ -95,6 +96,7 @@ impl Strip {
             chain: 0..0,
             columns: bundle.columns,
             window: bundle.window,
+            cover: bundle.cover.clone(),
             tears: Vec::new(),
             ends: [Ending::Loose; 2],
             aside: MaskVector::ZERO,
@@ -308,7 +310,7 @@ impl Cast {
                 &mut bonds,
             );
             self.bonds = bonds;
-            self.growths.insert(number, limbs.growth);
+            self.growths.insert(number, (limbs.growth, limbs.size));
             for bundle in limbs.bundles {
                 // Мягкие буквы стукаются друг о друга, а узелки одной буквы — нет.
                 let group = self.new_group(bundle.owner);

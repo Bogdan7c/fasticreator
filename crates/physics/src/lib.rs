@@ -19,8 +19,8 @@ pub use form::{Form, Outline};
 pub use solver::{Batch, Programs, Setup, Solver};
 pub use tie::{Bond, End, Holds, MOST_OWN_TIES, Piece, PieceKind, Tie, TieKind};
 pub use world::{
-    Body, Depth, Edges, Force, Hit, Hold, Knot, Living, MOST_FORCES, Meets, Moment, Motion, Pinned,
-    Push, Release, State, Step, Turns,
+    Body, Depth, Edges, Force, Hit, Hold, Knot, Living, MOST_FORCES, Moment, Motion, Pinned, Push,
+    Release, State, Step, Turns,
 };
 
 /// Шагов расчёта в секунду. То же число — `DT` в `solids.wgsl`.

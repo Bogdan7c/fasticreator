@@ -123,7 +123,8 @@ fn paint(input: ShapeFragment) -> @location(0) vec4f {
         // Согнутая фигура местами растянута: пикселей холста на единицу текста везде по-своему.
         let laid = length(vec2f(shape.row_x.x, shape.row_y.x));
         let here = 2.0 / max(length(dpdx(input.place)) + length(dpdy(input.place)), 1e-6);
-        shape.row_y.w *= here / max(laid, 1e-6);
+        // Сильнее четверти не ужимают: иначе пустое поле вокруг буквы, сплющенное в линию, само стало бы её краем.
+        shape.row_y.w *= max(here / max(laid, 1e-6), 0.25);
     }
     let across = dpdx(input.place) / 4.0;
     let down = dpdy(input.place) / 4.0;

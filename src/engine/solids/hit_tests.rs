@@ -29,7 +29,7 @@ fn hit_sound(stage: &mut Stage) -> MediaId {
     stage.project.add_source(spec).unwrap()
 }
 
-fn timeline(plan: &PlaybackPlan) -> Timeline {
+pub(super) fn timeline(plan: &PlaybackPlan) -> Timeline {
     let Stock {
         offline,
         shelves,

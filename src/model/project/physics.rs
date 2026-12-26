@@ -160,14 +160,16 @@ impl Clip {
             return None;
         }
         Some(match self.content {
-            ClipContent::Text { .. } => physics.pieces(),
+            // Полотнище у титра одно: по буквам ткань не режут.
+            ClipContent::Text { .. } if physics.role() != PhysicsRole::Cloth => physics.pieces(),
             _ => Pieces::Whole,
         })
     }
 
-    /// Падает ли клип по частям: тогда его картинка стоит на месте, а движутся буквы внутри неё.
+    /// Падает ли клип по частям, твёрдым или мягким: тогда его картинка стоит на месте, а движутся буквы внутри неё.
     pub fn falls_apart(&self) -> bool {
-        self.physics().is_some_and(Physics::is_solid)
+        let role = self.physics().map(Physics::role);
+        matches!(role, Some(PhysicsRole::Solid | PhysicsRole::Soft))
             && self
                 .body_pieces()
                 .is_some_and(|pieces| pieces != Pieces::Whole)
@@ -292,11 +294,16 @@ impl Clip {
         knobs
     }
 
+    /// Можно ли вообще сказать его падение ключами места и поворота. Гнущемуся их не хватило бы.
+    pub fn can_turn_into_keys(&self) -> bool {
+        self.physics().is_some_and(Physics::is_solid)
+    }
+
     /// Падает ли клип целиком и досчитан ли он до конца: тогда падение можно переложить на ключи.
     pub fn is_fall_known(&self, sights: &ClipSights) -> bool {
         let known = sights.bodies().and_then(|bodies| bodies.readiness());
         let is_counted = known.is_some_and(|known| known.ready >= known.end.min(self.end()));
-        let is_whole = self.physics().is_some_and(Physics::is_solid) && !self.falls_apart();
+        let is_whole = self.can_turn_into_keys() && !self.falls_apart();
         is_counted && is_whole && self.released_at().is_some()
     }
 
@@ -332,9 +339,10 @@ impl Clip {
         Some((self.local_time(released), takes))
     }
 
-    /// Куда физика увела каждую часть титра. `None` — его ещё не отпустили или расчёта нет.
+    /// Куда физика увела каждую твёрдую часть титра. `None` — его ещё не отпустили, он мягкий или расчёта нет.
     pub fn fallen_pieces_at(&self, at: Time, sights: &ClipSights) -> Option<Vec<Option<Ride>>> {
-        let released = self.released_at().filter(|_| self.falls_apart())?;
+        let is_apart = self.falls_apart() && !self.is_limp();
+        let released = self.released_at().filter(|_| is_apart)?;
         if at <= released {
             return None;
         }
@@ -446,7 +454,7 @@ impl Project {
         takes: &[KnobTake],
     ) -> Result<EditOutcome, ClipOpError> {
         let own = self.editable_clip_mut(clip)?;
-        if own.falls_apart() || own.released_at().is_none() {
+        if !own.can_turn_into_keys() || own.falls_apart() || own.released_at().is_none() {
             return Err(ClipOpError::PhysicsRejected);
         }
         // Физика не дрожит, сглаживать нечего, а ошибка в полточки кадра глазу не видна.

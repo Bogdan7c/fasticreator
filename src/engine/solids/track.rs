@@ -4,7 +4,7 @@ use super::{
     actor::{moment_of, step_at},
     cast::{Cast, Strip, Tear},
     fasten::{Ending, turned},
-    limp::{Link, Owner as Holder},
+    limp::{Laid, Link, Owner as Holder},
     works::Office,
 };
 use crate::{
@@ -85,6 +85,7 @@ struct OwnStrip {
     let_go: Arc<[Pose]>,
     columns: usize,
     window: [MaskVector; 2],
+    cover: Option<Arc<Laid>>,
     tears: Arc<[Tear]>,
     ends: LinkEnds,
 }
@@ -250,6 +251,7 @@ impl OwnStrip {
             let_go: let_go.collect(),
             columns: strip.columns,
             window: strip.window,
+            cover: strip.cover.clone(),
             tears: strip.tears.as_slice().into(),
             ends: LinkEnds {
                 link,
@@ -393,14 +395,20 @@ impl Progress {
         let units = layout.units;
         let released = owner.released?;
         let knots = strip.let_go.iter().enumerate();
-        let knots: Option<Vec<[f32; 3]>> = knots
-            .map(|(place, start)| {
-                let pose = self.pose_at((strip.first + place, *start), released, at)?;
-                let on_frame = units.on_frame([pose[0], pose[1]]);
-                Some([on_frame.x, on_frame.y, pose[2] * units.pixels])
-            })
+        let knots: Option<Vec<Pose>> = knots
+            .map(|(place, start)| self.pose_at((strip.first + place, *start), released, at))
             .collect();
-        let mut places = knots?;
+        let mut knots = knots?;
+        if let Some(cover) = &strip.cover {
+            let flat: Vec<[f32; 2]> = knots.iter().map(|[x, y, _]| [*x, *y]).collect();
+            let whole = cover.places(&flat).into_iter();
+            knots = whole.map(|[x, y]| [x, y, 0.0]).collect();
+        }
+        let knots = knots.into_iter().map(|[x, y, near]| {
+            let on_frame = units.on_frame([x, y]);
+            [on_frame.x, on_frame.y, near * units.pixels]
+        });
+        let mut places: Vec<[f32; 3]> = knots.collect();
         // Там, где верёвка держится, узелка нет: её кончает само место.
         let [start, finish] = [0, 1].map(|end| self.end_place(&strip.ends, end, at));
         if let Some(start) = start {

@@ -71,4 +71,6 @@ mod hit_tests;
 #[cfg(test)]
 mod limp_tests;
 #[cfg(test)]
+mod picture_tests;
+#[cfg(test)]
 mod tests;
