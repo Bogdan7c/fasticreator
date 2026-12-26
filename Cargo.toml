@@ -83,7 +83,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/scripting", "crates/sheets", "crates/svg-picture", "crates/template-file"]
+members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/scripting", "crates/sheets", "crates/svg-picture", "crates/template-file", "crates/trace"]
 resolver = "2"
 
 [workspace.package]
@@ -107,6 +107,10 @@ thiserror = "2.0"
 
 # Зависимости оптимизированы и в отладочной сборке; сам редактор собирается быстро.
 [profile.dev.package."*"]
+opt-level = 3
+
+# Запись событий стоит на пути каждого кадра: в отладочной сборке она не должна искажать картину.
+[profile.dev.package.trace]
 opt-level = 3
 
 # Движок обрабатывает миллионы пикселей и звуковых отсчётов на секунду видео.

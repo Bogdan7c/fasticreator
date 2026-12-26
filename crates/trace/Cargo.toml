@@ -1,0 +1,11 @@
+# Запись событий для всех слоёв: кольцо на поток, уровни, номера и граф причин. Лежит ниже всех крейтов,
+# поэтому не зависит ни от проекта, ни от чужих библиотек: только стандартная библиотека Rust.
+[package]
+name = "trace"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
