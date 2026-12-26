@@ -131,7 +131,10 @@ fn ride_of(places: &[[f32; 4]]) -> Ride {
 
 /// Где в кадре середина клипа и как он повёрнут: место, где его отпустили, и поза, которую посчитала видеокарта.
 pub(super) fn look_in(plan: &PlaybackPlan, clip: ClipId, at: f64) -> (MaskVector, f32) {
-    let own = found(plan, clip);
+    look_of(found(plan, clip), at)
+}
+
+pub(super) fn look_of(own: &PlaybackClip, at: f64) -> (MaskVector, f32) {
     let look = own.posed_look_at(seconds(at));
     let Some(posed) = own.carrier_posture_at(seconds(at)) else {
         return (look.middle, look.style.rotation);

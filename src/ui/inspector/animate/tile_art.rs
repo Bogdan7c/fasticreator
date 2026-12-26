@@ -12,7 +12,9 @@ use crate::{
     },
     theme::shape::CONTROL_RADIUS,
 };
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2, epaint::RectShape};
+use egui::{
+    Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, epaint::RectShape,
+};
 
 /// Какая доля плитки занята нарисованным клипом.
 const CLIP_SHARE: f32 = 0.42;
@@ -151,6 +153,15 @@ pub(super) fn paint_fall(
         ..CornerRadius::ZERO
     };
     painter.rect_filled(ground, low, shade(!is_solid));
+    if role == PhysicsRole::Inside {
+        // Рамка графики, из которой предмет падает наружу.
+        let frame = Rect::from_center_size(
+            Pos2::new(place.center().x, place.top() + side * 1.1),
+            Vec2::new(side * 2.6, side * 1.7),
+        );
+        let edge = Stroke::new(1.0, ink.gamma_multiply(0.6));
+        painter.rect_stroke(frame, 2.0, edge, StrokeKind::Inside);
+    }
     let way = floor - place.top() - side * 1.4;
     let bottom = floor - height as f32 * way;
     let body = Rect::from_min_size(

@@ -15,6 +15,8 @@ pub enum PhysicsRole {
     Brittle,
     /// Сам не падает, но сквозь него не пройти. Едет он — толкает.
     Obstacle,
+    /// Графика сама не участвует, а то, что в ней лежит, падает вместе со всем, что вокруг неё.
+    Inside,
     /// Линия, которая держит то, к чему привязаны её концы.
     Link(LinkKind),
     /// Точка на картинке, которая скрепляет предметы под собой.
@@ -63,6 +65,8 @@ pub enum MatterKind {
 pub enum RoleGround {
     /// Клип с картинкой.
     Picture,
+    /// Графика, внутри которой есть кому падать.
+    Contents,
     /// Незамкнутая линия.
     Line,
     /// Клип без картинки: сила, шарнир.
@@ -201,6 +205,7 @@ impl PhysicsRole {
             Self::Cloth,
             Self::Brittle,
             Self::Obstacle,
+            Self::Inside,
         ];
         bodies
             .into_iter()
@@ -218,6 +223,7 @@ impl PhysicsRole {
             Self::Cloth => "cloth",
             Self::Brittle => "brittle",
             Self::Obstacle => "obstacle",
+            Self::Inside => "inside",
             Self::Link(LinkKind::Rope) => "rope",
             Self::Link(LinkKind::Spring) => "spring",
             Self::Joint(JointKind::Hinge) => "hinge",
@@ -252,6 +258,7 @@ impl PhysicsRole {
             Self::Solid | Self::Soft | Self::Cloth | Self::Brittle | Self::Obstacle => {
                 RoleGround::Picture
             }
+            Self::Inside => RoleGround::Contents,
             Self::Link(_) => RoleGround::Line,
             Self::Joint(_) | Self::Force(_) => RoleGround::Nothing,
             Self::Matter(_) => RoleGround::Matter,

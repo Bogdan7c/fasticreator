@@ -192,6 +192,7 @@ fn physics_row(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, roles: &[(PhysicsRole
             }
             let hint = match role {
                 PhysicsRole::Obstacle => "Stays where it is, and others hit it",
+                PhysicsRole::Inside => "What is inside falls together with everything around",
                 PhysicsRole::Soft => "Falls, squashes and springs back",
                 PhysicsRole::Cloth => "Hangs, flies in the wind and folds",
                 PhysicsRole::Brittle => "Falls whole and shatters from a hard hit",

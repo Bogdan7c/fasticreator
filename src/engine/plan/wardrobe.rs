@@ -85,6 +85,14 @@ impl Surroundings {
 }
 
 impl Dressed {
+    /// Содержимое, которое снаружи никто не меняет.
+    pub(super) const fn still(montage: MontagePlan) -> Self {
+        Self {
+            montage,
+            wardrobe: None,
+        }
+    }
+
     /// `None` — копия показывает графику как есть.
     pub(super) fn of(
         project: &Project,

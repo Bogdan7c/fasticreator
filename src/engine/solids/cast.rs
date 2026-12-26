@@ -12,7 +12,7 @@ use super::{
     waves::{Water, waves_span},
 };
 use crate::{
-    engine::plan::{Purpose, World, track::PlaybackClip},
+    engine::plan::{Company, Purpose, World, track::PlaybackClip},
     model::{
         ids::ClipId,
         mask::MaskVector,
@@ -67,6 +67,8 @@ pub(super) struct Cast {
     pub(super) pond_frame: [f32; 2],
     /// Группы, которые проходят друг сквозь друга целиком. Первые — по одной на участника, дальше — куски из узелков.
     groups: Vec<Owner>,
+    /// Графики, детали которых вошли в этот мир.
+    companies: Vec<Company>,
 }
 
 /// Кусок из узелков среди тел мира.
@@ -196,6 +198,7 @@ pub(super) struct Troupe {
     rippled: Vec<PlaybackClip>,
     frame: FrameSize,
     purpose: Purpose,
+    companies: Vec<Company>,
     /// Первый и последний шаг.
     pub(super) span: (i64, i64),
 }
@@ -235,6 +238,7 @@ impl Troupe {
             rippled: world.rippled.clone(),
             frame: world.frame,
             purpose: world.purpose,
+            companies: world.companies.clone(),
             links,
             actors,
         })
@@ -274,6 +278,7 @@ impl Troupe {
             pond: None,
             pond_frame: [0.0; 2],
             groups: Vec::new(),
+            companies: self.companies,
         };
         cast.groups = (0..cast.actors.len()).map(Owner::Actor).collect();
         let frames = first.div_euclid(STEPS_PER_FRAME)..last.div_euclid(STEPS_PER_FRAME) + 2;
@@ -517,7 +522,12 @@ impl Cast {
                 pairs.push((one, one));
             }
             for (other, met) in self.groups.iter().enumerate().skip(one + 1) {
-                if own != met && !(self.agrees(*own, *met) && self.agrees(*met, *own)) {
+                let agree = || {
+                    self.agrees(*own, *met)
+                        && self.agrees(*met, *own)
+                        && self.companies_agree(*own, *met)
+                };
+                if own != met && !agree() {
                     pairs.push((one, other));
                 }
             }
@@ -536,23 +546,51 @@ impl Cast {
         let Some(physics) = self.physics_of(own) else {
             return true;
         };
+        self.accepts(physics, other)
+    }
+
+    /// Пускает ли к себе другого тот, у кого такое правило. Деталь графики зовут и её именем, и именем графики.
+    fn accepts(&self, physics: &Physics, other: Owner) -> bool {
         let names = || {
-            let mut named = physics.named().iter();
-            match other {
-                Owner::Actor(actor) => {
-                    named.any(|id| self.actors[actor].ids().any(|own| own == *id))
-                }
-                Owner::Rope(rope) => named.any(|id| self.links[rope].ids().any(|own| own == *id)),
-                Owner::Matter(own) => named.any(|id| self.pours[own].ids().any(|own| own == *id)),
-                Owner::Gas(own) => named.any(|id| self.puffs[own].ids().any(|own| own == *id)),
-                Owner::Waves => false,
-            }
+            let mut ids = self.ids_of(other);
+            ids.extend(self.company_of(other).map(|company| company.holder));
+            physics.named().iter().any(|named| ids.contains(named))
         };
         match physics.meeting_rule() {
             MeetingRule::Everything => true,
             MeetingRule::Only => names(),
             MeetingRule::Except => !names(),
         }
+    }
+
+    fn ids_of(&self, owner: Owner) -> Vec<ClipId> {
+        match owner {
+            Owner::Actor(actor) => self.actors[actor].ids().collect(),
+            Owner::Rope(rope) => self.links[rope].ids().collect(),
+            Owner::Matter(own) => self.pours[own].ids().collect(),
+            Owner::Gas(own) => self.puffs[own].ids().collect(),
+            Owner::Waves => Vec::new(),
+        }
+    }
+
+    /// Графика, вместе с которой участник вошёл в общий мир.
+    fn company_of(&self, owner: Owner) -> Option<&Company> {
+        let own = self.ids_of(owner).first().copied()?;
+        let mut companies = self.companies.iter();
+        companies.find(|company| company.clips.contains(&own))
+    }
+
+    /// Согласны ли графики двоих: детали одной и той же решают сами, а с чужими — ещё и правило самой графики.
+    fn companies_agree(&self, own: Owner, other: Owner) -> bool {
+        let (one, two) = (self.company_of(own), self.company_of(other));
+        let holder = |company: Option<&Company>| company.map(|own| own.holder);
+        if holder(one) == holder(two) {
+            return true;
+        }
+        let lets_in = |company: Option<&Company>, other| {
+            other == Owner::Waves || company.is_none_or(|own| self.accepts(&own.rule, other))
+        };
+        lets_in(one, other) && lets_in(two, own)
     }
 
     /// Встречается ли предмет, который дал веществу форму, с этим веществом и с остальными. `None` — решает обычное

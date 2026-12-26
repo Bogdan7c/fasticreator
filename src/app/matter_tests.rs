@@ -5,10 +5,11 @@ use super::{
     particle_meeting_tests::choose,
 };
 use crate::{
+    editor::{EditorAction, EditorCommand, PhysicsEdit},
     library::{CreativeEntry, WorldPiece},
     model::{
         ids::ClipId,
-        physics::{ComesFrom, MatterKind, Physics, PhysicsKnob},
+        physics::{ComesFrom, MatterKind, Physics, PhysicsKnob, PhysicsRole},
         project::Clip,
         shape::ShapeKind,
         time::Time,
@@ -196,4 +197,52 @@ fn an_object_seen_before_ends_where_the_sand_begins() {
             .iter()
             .any(|own| own.id() == star)
     );
+}
+
+/// Две графики с падающим внутри: у каждой появляется «Inside», а названная в «Only…» соседка входит в общий мир сама.
+#[test]
+fn a_graphic_lets_its_parts_out_to_fall_with_the_others() {
+    let mut window = window();
+    let graphic = |window: &mut Window, role: PhysicsRole| {
+        // Выделенная графика приняла бы новую фигуру внутрь.
+        window.app().state.clear_selection();
+        window.app().create_shape(ShapeKind::Rectangle);
+        wait(window);
+        let shape = window.app().state.selection().clips()[0];
+        let edit = PhysicsEdit::Add(Box::new(Physics::new(role)));
+        let command = EditorCommand::EditPhysics { clip: shape, edit };
+        window
+            .app()
+            .apply_actions(vec![EditorAction::Command(command)]);
+        window.app().compound_selection();
+        wait(window);
+        window.app().state.selection().clips()[0]
+    };
+    let standing = graphic(&mut window, PhysicsRole::Obstacle);
+    let falling = graphic(&mut window, PhysicsRole::Solid);
+    window.click("Add animation");
+    window.click("Physics");
+    window.click("Physics: Inside");
+    assert!(clip(&window, falling).joins_in());
+    assert!(is_shown(&window, "falls together with everything around"));
+    assert!(!is_shown(&window, "Bounce"), "ручек тела у графики нет");
+    assert!(!clip(&window, standing).joins_in());
+
+    choose(&mut window, "Collides with", "Only…");
+    let name = clip(&window, standing).title().to_owned();
+    let row = window.harness.get_all_by_label(&name).last().unwrap();
+    row.click();
+    wait(&mut window);
+    assert!(clip(&window, standing).joins_in());
+    assert_eq!(physics(&window, falling).named(), [standing]);
+    // Графике, которую сплющили, говорят, почему она падает сама по себе.
+    let project = window.app();
+    let mut style = project.document().clip(falling).unwrap().style().clone();
+    style.set_uniform_scale(false);
+    style.set_scale_axes(100.0, 40.0);
+    let clip = falling;
+    let command = EditorCommand::SetClipStyle { clip, style };
+    project.apply_actions(vec![EditorAction::Command(command)]);
+    wait(&mut window);
+    assert!(is_shown(&window, "Scale the graphic evenly"));
 }

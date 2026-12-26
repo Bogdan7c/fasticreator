@@ -1,7 +1,7 @@
 //! Owned экземпляры клипов и порядок дорожек без editing APIs и lazy caches.
 use super::particle::ParticleCard;
 use super::wardrobe::{Dressed, Surroundings, Wardrobe};
-use super::world::Part;
+use super::{together::Inside, world::Part};
 use crate::engine::copies_guide::{guide_at, particle_guide_at};
 use crate::engine::copy_waves;
 use crate::engine::fit::fitted_area;
@@ -121,6 +121,7 @@ impl PlaybackTrack {
         layer_order: usize,
         neighbours: &[Track],
         around: &Surroundings,
+        joined: &[Inside],
     ) -> Self {
         Self {
             id: track.id(),
@@ -137,6 +138,13 @@ impl PlaybackTrack {
                 // Группа только ведёт клипы, а сила — тела: рисовать и озвучивать у них нечего.
                 .filter(|clip| !clip.is_group() && !clip.is_force())
                 .map(|clip| {
+                    // Содержимое графики, вошедшей в общий мир, уже стоит на местах монтажа.
+                    if let Some(inside) = joined.iter().find(|own| own.holder.id() == clip.id()) {
+                        let holder = &inside.holder;
+                        let mut own = PlaybackClip::alone(project, track, neighbours, holder);
+                        own.inside = Some(inside.content.clone());
+                        return own;
+                    }
                     let mut own = PlaybackClip::alone(project, track, neighbours, clip);
                     own.wardrobe.clone_from(&around.wardrobe);
                     if around.drives(clip.id()) {

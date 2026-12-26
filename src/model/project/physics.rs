@@ -12,8 +12,8 @@ use crate::model::{
     media::MediaKind,
     motion::{Edge, PosedLook},
     physics::{
-        Bodies, BodyBoard, ForceKind, JointKind, LimpCourse, LinkKind, MatterKind, Physics,
-        PhysicsKnob, PhysicsRole, Pieces, Ride, Rings, RoleGround, Start, coiled,
+        Bodies, BodyBoard, ForceKind, JointKind, LimpCourse, LinkKind, MatterKind, MeetingRule,
+        Physics, PhysicsKnob, PhysicsRole, Pieces, Ride, Rings, RoleGround, Start, coiled,
     },
     settings::FrameSize,
     shape::ShapeBuild,
@@ -143,6 +143,7 @@ impl Clip {
     pub fn suits(&self, role: PhysicsRole) -> bool {
         match role.ground() {
             RoleGround::Picture => !self.is_force() && self.can_have_body(),
+            RoleGround::Contents => self.compound().is_some() && self.can_have_body(),
             RoleGround::Line => self.is_open_line() && self.copies().is_none(),
             RoleGround::Nothing => self.is_force(),
             RoleGround::Matter => self.is_matter(),
@@ -496,16 +497,26 @@ impl Project {
         clip: ClipId,
         other: ClipId,
     ) -> Result<EditOutcome, ClipOpError> {
-        if clip == other || self.clip(other).is_none() {
-            return Err(ClipOpError::ClipNotFound);
-        }
+        let met = self.clip(other).filter(|_| clip != other);
+        let met = met.ok_or(ClipOpError::ClipNotFound)?;
+        // Графику зовут ради того, что в ней лежит: со своим отдельным миром она никого бы не встретила.
+        let lets_in = met.physics().is_none() && self.could_join_in(met);
         let own = self.editable_clip_mut(clip)?;
         let physics = own.physics_mut().ok_or(ClipOpError::PhysicsRejected)?;
+        let is_wanted = physics.meeting_rule() == MeetingRule::Only;
         let named = physics.named_mut();
         if named.contains(&other) {
             named.retain(|known| *known != other);
-        } else {
-            named.push(other);
+            return Ok(EditOutcome::Changed);
+        }
+        named.push(other);
+        if is_wanted && lets_in {
+            // На запертой дорожке графика остаётся какой была, а назвать её всё равно можно.
+            let inside = Physics::new(PhysicsRole::Inside);
+            match self.set_clip_physics(other, Some(inside)) {
+                Ok(_) | Err(ClipOpError::TrackLocked) => {}
+                Err(error) => return Err(error),
+            }
         }
         Ok(EditOutcome::Changed)
     }
@@ -628,8 +639,18 @@ impl Project {
     /// То же вместе с водой и песком: с ними сталкиваются, а держаться за них нельзя.
     pub fn met_beside(&self, clip: ClipId) -> Vec<&Clip> {
         self.neighbours_of(clip, |other| {
-            other.enabled() && (other.body_pieces().is_some() || other.is_matter())
+            other.enabled()
+                && (other.body_pieces().is_some() || other.is_matter() || self.could_join_in(other))
         })
+    }
+
+    /// Есть ли у графики чем войти в общий мир, если её назовут.
+    pub fn could_join_in(&self, clip: &Clip) -> bool {
+        (clip.physics().is_none() || clip.joins_in())
+            && clip.suits(PhysicsRole::Inside)
+            && clip
+                .compound()
+                .is_some_and(|inside| self.has_physics_inside(inside))
     }
 
     /// Есть ли в открытом монтаже хоть кто-нибудь, ради кого считают мир.

@@ -103,4 +103,6 @@ mod tape_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod together_tests;
+#[cfg(test)]
 mod waves_tests;

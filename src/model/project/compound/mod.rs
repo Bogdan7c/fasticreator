@@ -39,6 +39,7 @@ mod stacking;
 mod stretch;
 mod swap;
 mod template;
+mod together;
 mod unfold;
 mod worlds;
 
@@ -48,6 +49,7 @@ pub(in crate::model::project) use looks::look_knob_id;
 pub use looks::{Look, LookEdit, Viewpoint};
 pub use stacking::FoldedPicture;
 pub use template::TemplateMark;
+pub use together::{Joined, Surrounded};
 pub use unfold::LostOnUnfold;
 
 const NO_STREAMS: MediaStreams = MediaStreams {

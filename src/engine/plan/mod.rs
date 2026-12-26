@@ -7,25 +7,27 @@
 mod equivalence;
 pub mod particle;
 mod source;
+mod together;
 mod wardrobe;
 mod world;
 
 pub use source::{PlaybackSource, SnapshotError};
 pub use track::PlaybackTrack;
 pub(crate) use world::Purpose;
-pub(super) use world::{Bare, Member, Part};
+pub(super) use world::{Bare, Company, Member, Part};
 pub use world::{World, WorldMaker};
 pub mod track;
 
 use crate::model::creative::Transition;
 use crate::model::ids::{CompoundId, MediaId};
 use crate::model::physics::{Bodies, BodyBoard};
-use crate::model::project::{ClipContent, MontageView, Project, SequenceId, TrackKind};
+use crate::model::project::{ClipContent, MontageView, Project, SequenceId, Surrounded, TrackKind};
 use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::Time;
 use media_engine::timeline::AfterEnd;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use together::Inside;
 use track::PlaybackClip;
 use wardrobe::Surroundings;
 
@@ -182,11 +184,20 @@ impl MontagePlan {
     /// `around` — копия графики, внутри которой этот монтаж лежит.
     fn snapshot(project: &Project, montage: &MontageView, around: &Surroundings) -> Self {
         let maker = around.worlds.as_ref();
-        let world = maker.and_then(|_| World::of(project, montage));
+        // Без расчёта и общий мир ни к чему: каждая графика рисуется как есть.
+        let joined = maker.map(|_| project.joined_in(montage));
+        let mut joined = joined.unwrap_or_default();
+        let whole = Surrounded::of(project, montage, &joined);
+        let world = maker.and_then(|_| World::of(montage, &joined, &whole));
         let forces = match &world {
             Some(world) => world.unseen(),
-            None => World::forces_on_particles(project, montage),
+            None => {
+                joined.clear();
+                World::forces_on_particles(project, montage)
+            }
         };
+        let everyone = world.as_ref().filter(|_| !joined.is_empty());
+        let everyone = everyone.map(World::everyone).unwrap_or_default();
         let bodies = maker
             .zip(world)
             .map(|(maker, world)| maker.bodies_of(world));
@@ -194,6 +205,11 @@ impl MontagePlan {
         around.bodies.show(bodies);
         let fallen = is_falling.then(|| project.with_bodies(around.bodies.clone()));
         let project = fallen.as_ref().unwrap_or(project);
+        let whole = whole.with_bodies(around.bodies.clone());
+        let insides: Vec<_> = joined
+            .into_iter()
+            .map(|own| Inside::of(own, &whole, &everyone, around))
+            .collect();
         let mut visual = PlaybackBranch::default();
         let mut audio = PlaybackBranch::default();
         for (layer_order, track) in montage.tracks().iter().enumerate() {
@@ -207,6 +223,7 @@ impl MontagePlan {
                 layer_order,
                 montage.tracks(),
                 around,
+                &insides,
             ));
         }
         Self {

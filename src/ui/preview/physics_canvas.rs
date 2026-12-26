@@ -101,7 +101,8 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         } else {
             corners()
         };
-        let meeting = if agree(stage.clip, other) && agree(other, stage.clip) {
+        let is_here = other.compound().is_none() || other.physics().is_some();
+        let meeting = if is_here && agree(stage.clip, other) && agree(other, stage.clip) {
             Meeting::Touches
         } else {
             Meeting::PassesThrough

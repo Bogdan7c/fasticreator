@@ -145,7 +145,11 @@ impl Project {
     }
 
     /// Содержимое, которое было видно или слышно в клипе `outer`, уже на его месте.
-    fn shown_part(&self, sequence: SequenceId, outer: &Clip) -> Result<Montage, ClipOpError> {
+    pub(super) fn shown_part(
+        &self,
+        sequence: SequenceId,
+        outer: &Clip,
+    ) -> Result<Montage, ClipOpError> {
         let from = outer.source_start();
         let until = outer.source_range().end();
         let mut inner = self
@@ -296,7 +300,7 @@ impl Project {
 }
 
 /// Всё, что настроено у самого составного клипа.
-fn own_settings(clip: &Clip) -> impl Iterator<Item = LostOnUnfold> {
+pub(super) fn own_settings(clip: &Clip) -> impl Iterator<Item = LostOnUnfold> {
     let plain = crate::model::clip_style::ClipStyle::default();
     let settings = [
         (!clip.effects.instances().is_empty(), LostOnUnfold::Effects),

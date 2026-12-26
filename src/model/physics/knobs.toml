@@ -14,6 +14,7 @@ options = [
     { id = "cloth", name = "Cloth" },
     { id = "brittle", name = "Breaks" },
     { id = "obstacle", name = "Obstacle" },
+    { id = "inside", name = "Inside" },
     { id = "rope", name = "Rope" },
     { id = "spring", name = "Spring" },
     { id = "hinge", name = "Hinge" },
@@ -966,7 +967,7 @@ options = [
     { id = "only", name = "Only…" },
     { id = "except", name = "Everything except…" },
 ]
-show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
+show_when = { acts = ["solid", "soft", "cloth", "obstacle", "inside", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
 
 [[knob]]
 id = "hit_volume"

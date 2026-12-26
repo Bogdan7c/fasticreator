@@ -153,8 +153,8 @@ pub use animate::MotionEdit;
 pub use beside::LineUp;
 pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::{
-    Compound, CompoundOpError, Dressing, FoldedPicture, Look, LookEdit, LostOnUnfold, MontageView,
-    SequenceId, Stage, TemplateMark, Viewpoint,
+    Compound, CompoundOpError, Dressing, FoldedPicture, Joined, Look, LookEdit, LostOnUnfold,
+    MontageView, SequenceId, Stage, Surrounded, TemplateMark, Viewpoint,
 };
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind};

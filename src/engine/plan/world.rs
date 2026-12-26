@@ -10,7 +10,7 @@ use crate::{
         mask::{MaskStack, MaskVector},
         media::MediaSource,
         physics::{Bodies, BodyBoard, ComesFrom, Physics, PhysicsRole, Pieces},
-        project::{Clip, ClipContent, LaidArea, MontageView, Project},
+        project::{Clip, ClipContent, Joined, LaidArea, MontageView, Project, Surrounded, Track},
         settings::FrameSize,
     },
 };
@@ -36,6 +36,8 @@ pub struct World {
     pub(in crate::engine) matters: Vec<PlaybackClip>,
     /// Клипы, на которых стоит рябь. Сами они при этом могут ни в чём не участвовать.
     pub(in crate::engine) rippled: Vec<PlaybackClip>,
+    /// Графики, содержимое которых здесь падает вместе со всеми.
+    pub(in crate::engine) companies: Vec<Company>,
     pub(in crate::engine) purpose: Purpose,
 }
 
@@ -58,6 +60,28 @@ pub(in crate::engine) struct Member {
     /// Из чего её снимать. Знает это тот, кто считает мир: ему видны файлы и готовые маски.
     pub(in crate::engine) look: Option<Look>,
     pub(in crate::engine) part: Part,
+}
+
+/// Графика, детали которой участвуют в мире поодиночке. С кем они встречаются снаружи, решает она.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::engine) struct Company {
+    pub(in crate::engine) holder: ClipId,
+    pub(in crate::engine) rule: Physics,
+    pub(in crate::engine) clips: BTreeSet<ClipId>,
+}
+
+/// Клип среди своих соседей.
+struct Seat<'a> {
+    project: &'a Project,
+    tracks: &'a [Track],
+    track: &'a Track,
+    clip: &'a Clip,
+}
+
+impl Seat<'_> {
+    fn alone(&self) -> PlaybackClip {
+        PlaybackClip::alone(self.project, self.track, self.tracks, self.clip)
+    }
 }
 
 /// Зачем клип в мире.
@@ -136,15 +160,57 @@ impl World {
             .collect()
     }
 
-    /// `None` — в этом монтаже никто не падает, ничего не льётся и не рябит: считать нечего.
-    pub(super) fn of(project: &Project, montage: &MontageView) -> Option<Self> {
-        let mut clips = montage.clips();
-        if !clips.any(|clip| clip.enabled() && clip.runs_physics()) {
+    /// Все, кто в мире есть. По ним деталь вошедшей графики узнаёт, что вокруг неё что-то поменялось.
+    pub(super) fn everyone(&self) -> Vec<PlaybackClip> {
+        let members = self.members.iter().map(|member| &member.clip);
+        let lists = [
+            &self.forces,
+            &self.links,
+            &self.joints,
+            &self.matters,
+            &self.rippled,
+        ];
+        members
+            .chain(lists.into_iter().flatten())
+            .cloned()
+            .collect()
+    }
+
+    /// `None` — в этом монтаже никто не падает, ничего не льётся и не рябит: считать нечего. `around` — монтаж вместе с
+    /// деталями график `joined`, которые в него вошли.
+    pub(super) fn of(
+        montage: &MontageView,
+        joined: &[Joined],
+        around: &Surrounded,
+    ) -> Option<Self> {
+        // Место участников считается без физики: её ответ от него и зависит.
+        let around = around.with_bodies(BodyBoard::default());
+        let (project, tracks) = (around.project(), around.tracks());
+        let seat = |track, clip| Seat {
+            project,
+            tracks,
+            track,
+            clip,
+        };
+        // Детали стоят на том слое, где лежит их графика.
+        let shown = montage.tracks().iter().filter(|track| track.visible());
+        let seats: Vec<Seat<'_>> = shown
+            .flat_map(|track| track.clips().iter().map(move |clip| (track, clip)))
+            .filter(|(_, clip)| clip.enabled())
+            .flat_map(|(track, clip)| {
+                let own = joined.iter().find(|own| own.holder.id() == clip.id());
+                let Some(own) = own else {
+                    return vec![seat(track, clip)];
+                };
+                let inside = own.tracks.iter().filter(|track| track.visible());
+                let inside = inside
+                    .flat_map(|track| track.clips().iter().map(move |clip| seat(track, clip)));
+                inside.filter(|seat| seat.clip.enabled()).collect()
+            })
+            .collect();
+        if !seats.iter().any(|seat| seat.clip.runs_physics()) {
             return None;
         }
-        // Место участников считается без физики: её ответ от него и зависит.
-        let project = project.with_bodies(BodyBoard::default());
-        let tracks = montage.tracks();
         let mut world = Self {
             frame: project.frame_of(tracks),
             members: Vec::new(),
@@ -153,48 +219,54 @@ impl World {
             joints: Vec::new(),
             matters: Vec::new(),
             rippled: Vec::new(),
+            companies: joined.iter().filter_map(Company::of).collect(),
             purpose: Purpose::Final,
         };
-        for track in tracks.iter().filter(|track| track.visible()) {
-            for clip in track.clips().iter().filter(|clip| clip.enabled()) {
-                if clip.has_ripples() {
-                    let own = PlaybackClip::alone(&project, track, tracks, clip);
-                    world.rippled.push(own);
-                }
-                let Some(physics) = clip.physics() else {
-                    continue;
-                };
-                let own = PlaybackClip::alone(&project, track, tracks, clip);
-                match physics.role() {
-                    PhysicsRole::Force(_) => world.forces.push(own),
-                    PhysicsRole::Joint(_) => world.joints.push(own),
-                    PhysicsRole::Matter(_) => world.matters.push(own),
-                    PhysicsRole::Link(_) if own.tether().is_some() => world.links.push(own),
-                    PhysicsRole::Link(_) => {}
-                    _ if own.body_pieces().is_some() => {
-                        let area = resting_area(&project, clip, clip.start());
-                        // Ткань — вся картинка целиком: силуэт ей ни к чему.
-                        let has_form = physics.role() != PhysicsRole::Cloth;
-                        let bare = area.filter(|_| has_form);
-                        let bare = bare.and_then(|area| Bare::of(&project, clip, area));
-                        world.members.push(Member {
-                            clip: own,
-                            area,
-                            bare,
-                            look: None,
-                            part: Part::Takes,
-                        });
-                    }
-                    _ => {}
-                }
-            }
+        for seat in &seats {
+            world.add(seat);
         }
-        world.add_forms(&project, montage);
+        let all = tracks
+            .iter()
+            .flat_map(|track| track.clips().iter().map(move |clip| seat(track, clip)));
+        world.add_forms(&all.collect::<Vec<_>>());
         Some(world)
     }
 
+    fn add(&mut self, seat: &Seat<'_>) {
+        let clip = seat.clip;
+        if clip.has_ripples() {
+            self.rippled.push(seat.alone());
+        }
+        let Some(physics) = clip.physics() else {
+            return;
+        };
+        let own = seat.alone();
+        match physics.role() {
+            PhysicsRole::Force(_) => self.forces.push(own),
+            PhysicsRole::Joint(_) => self.joints.push(own),
+            PhysicsRole::Matter(_) => self.matters.push(own),
+            PhysicsRole::Link(_) if own.tether().is_some() => self.links.push(own),
+            PhysicsRole::Link(_) => {}
+            _ if own.body_pieces().is_some() => {
+                let area = resting_area(seat.project, clip, clip.start());
+                // Ткань — вся картинка целиком: силуэт ей ни к чему.
+                let has_form = physics.role() != PhysicsRole::Cloth;
+                let bare = area.filter(|_| has_form);
+                let bare = bare.and_then(|area| Bare::of(seat.project, clip, area));
+                self.members.push(Member {
+                    clip: own,
+                    area,
+                    bare,
+                    look: None,
+                    part: Part::Takes,
+                });
+            }
+            _ => {}
+        }
+    }
+
     /// Предметы, форму которых берёт вещество. Кто участвует в физике одним твёрдым телом, тот здесь уже есть.
-    fn add_forms(&mut self, project: &Project, montage: &MontageView) {
+    fn add_forms(&mut self, seats: &[Seat<'_>]) {
         let mut wanted: Vec<(ClipId, ComesFrom)> = Vec::new();
         for physics in self.matters.iter().filter_map(PlaybackClip::physics) {
             let from = physics.comes_from();
@@ -204,24 +276,22 @@ impl World {
                     .flat_map(|grip| grip.pieces.iter().map(|own| (*own, from))),
             );
         }
-        let tracks = montage.tracks();
-        for track in tracks {
-            for clip in track.clips() {
-                let own = wanted.iter().filter(|(id, _)| *id == clip.id());
-                let own: BTreeSet<Part> = own.map(|(_, from)| Part::of(clip, *from)).collect();
-                for part in own {
-                    if !clip.has_form() || (part == Part::GivesForm && self.has_firm(clip)) {
-                        continue;
-                    }
-                    let area = resting_area(project, clip, clip.start());
-                    self.members.push(Member {
-                        clip: PlaybackClip::alone(project, track, tracks, clip),
-                        area,
-                        bare: area.and_then(|area| Bare::of(project, clip, area)),
-                        look: None,
-                        part,
-                    });
+        for seat in seats {
+            let clip = seat.clip;
+            let own = wanted.iter().filter(|(id, _)| *id == clip.id());
+            let own: BTreeSet<Part> = own.map(|(_, from)| Part::of(clip, *from)).collect();
+            for part in own {
+                if !clip.has_form() || (part == Part::GivesForm && self.has_firm(clip)) {
+                    continue;
                 }
+                let area = resting_area(seat.project, clip, clip.start());
+                self.members.push(Member {
+                    clip: seat.alone(),
+                    area,
+                    bare: area.and_then(|area| Bare::of(seat.project, clip, area)),
+                    look: None,
+                    part,
+                });
             }
         }
     }
@@ -233,6 +303,21 @@ impl World {
         is_firm
             && clip.body_pieces() == Some(Pieces::Whole)
             && self.members.iter().any(|own| own.clip.id() == clip.id())
+    }
+}
+
+impl Company {
+    fn of(joined: &Joined) -> Option<Self> {
+        Some(Self {
+            holder: joined.holder.id(),
+            rule: joined.holder.physics()?.clone(),
+            clips: joined
+                .tracks
+                .iter()
+                .flat_map(Track::clips)
+                .map(Clip::id)
+                .collect(),
+        })
     }
 }
 

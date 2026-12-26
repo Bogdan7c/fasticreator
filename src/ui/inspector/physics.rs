@@ -19,7 +19,7 @@ use crate::{
     model::{
         media::{MediaKind, MediaSource},
         physics::{ForceKind, LinkKind, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
-        project::{Clip, ClipSpec},
+        project::{Clip, ClipSpec, Project},
         simulation::ParticlePreset,
         time::TimeRange,
     },
@@ -43,6 +43,15 @@ const BODY_ROLES: [(PhysicsRole, &str); 5] = [
     (PhysicsRole::Brittle, "Breaks"),
     (PhysicsRole::Obstacle, "Obstacle"),
 ];
+/// Графика, внутри которой есть кому падать, ещё и впускает свои детали в общий мир.
+const GRAPHIC_ROLES: [(PhysicsRole, &str); 6] = [
+    (PhysicsRole::Solid, "Solid"),
+    (PhysicsRole::Soft, "Soft"),
+    (PhysicsRole::Cloth, "Cloth"),
+    (PhysicsRole::Brittle, "Breaks"),
+    (PhysicsRole::Obstacle, "Obstacle"),
+    (PhysicsRole::Inside, "Inside"),
+];
 const LINE_ROLES: [(PhysicsRole, &str); 4] = [
     (PhysicsRole::Link(LinkKind::Rope), "Rope"),
     (PhysicsRole::Link(LinkKind::Spring), "Spring"),
@@ -50,8 +59,11 @@ const LINE_ROLES: [(PhysicsRole, &str); 4] = [
     (PhysicsRole::Obstacle, "Obstacle"),
 ];
 
-fn roles_of(clip: &Clip) -> &'static [(PhysicsRole, &'static str)] {
-    if clip.suits(PhysicsRole::Link(LinkKind::Rope)) {
+fn roles_of(document: &Project, clip: &Clip) -> &'static [(PhysicsRole, &'static str)] {
+    let has_own_physics = |compound| document.has_physics_inside(compound);
+    if clip.joins_in() || clip.compound().is_some_and(has_own_physics) {
+        &GRAPHIC_ROLES
+    } else if clip.suits(PhysicsRole::Link(LinkKind::Rope)) {
         &LINE_ROLES
     } else {
         &BODY_ROLES
@@ -64,7 +76,7 @@ pub(super) fn offered(
 ) -> &'static [(PhysicsRole, &'static str)] {
     let mut clips = selection.clips();
     let first = clips.find(|clip| clip.can_have_body());
-    first.map_or(&BODY_ROLES, roles_of)
+    first.map_or(&BODY_ROLES, |clip| roles_of(selection.document(), clip))
 }
 
 /// Есть ли среди выделенного то, чему физика подходит.
@@ -88,8 +100,10 @@ pub(super) fn turn_on(selection: &InspectorSelection<'_>, role: PhysicsRole, edi
     edits.commands.extend(pack_commands(commands.collect()));
     // Снятому клипу сразу предлагают показать предмет: сам по себе он — прямоугольник во весь кадр. Ткани и тому, что
     // бьётся, хватает и прямоугольника: чаще всего разбить хотят саму картинку.
-    if !matches!(role, PhysicsRole::Cloth | PhysicsRole::Brittle)
-        && let Some(clip) = selection.single_clip()
+    if !matches!(
+        role,
+        PhysicsRole::Cloth | PhysicsRole::Brittle | PhysicsRole::Inside
+    ) && let Some(clip) = selection.single_clip()
     {
         ask_for_silhouette(selection.document(), clip, edits);
     }
@@ -120,7 +134,7 @@ pub(super) fn show_card(
     let open = Id::new("animate-physics-open");
     let mut is_open = ui.data(|kept| kept.get_temp(open)).unwrap_or(true);
     let role = physics.role();
-    let roles = roles_of(clip);
+    let roles = roles_of(selection.document(), clip);
     let name = roles.iter().find(|(known, _)| *known == role);
     let name = name.map_or("Solid", |(_, name)| name);
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
@@ -163,6 +177,8 @@ pub(super) fn show_card(
     if let PhysicsRole::Link(link) = role {
         let own = (clip, physics, link);
         grips::show_ends(ui, config, selection, own, availability, edits);
+    } else if role == PhysicsRole::Inside {
+        inside_rows(ui, config, selection.document(), clip);
     } else if role != PhysicsRole::Cloth {
         particle_meeting::silhouettes(
             ui,
@@ -194,6 +210,15 @@ pub(super) fn show_card(
         hit_rows(ui, config, selection, (clip, physics), availability, edits);
     }
     ui.add_space(6.0);
+}
+
+/// Графика впустила свои детали в общий мир: что это значит и что ей мешает.
+fn inside_rows(ui: &mut Ui, config: &AppConfig, document: &Project, clip: &Clip) {
+    let said = match document.kept_apart(clip) {
+        Some(reason) => reason.to_string(),
+        None => "What is inside falls together with everything around the graphic".into(),
+    };
+    note(ui, config, &said);
 }
 
 pub(super) fn show_knobs(

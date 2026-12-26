@@ -40,7 +40,11 @@ pub(super) fn edit_physics(window: &mut Window, dice: &mut Dice) -> String {
     let edit = |clip, edit| EditorCommand::EditPhysics { clip, edit };
     let command = if bodies.is_empty() || dice.roll(5) == 0 {
         // Отказ — тоже исход: у звука и слоя тела нет.
-        let role = dice.pick(&[PhysicsRole::Solid, PhysicsRole::Obstacle]);
+        let role = dice.pick(&[
+            PhysicsRole::Solid,
+            PhysicsRole::Obstacle,
+            PhysicsRole::Inside,
+        ]);
         edit(any, PhysicsEdit::Add(Box::new(Physics::new(role))))
     } else {
         let clip = bodies[dice.roll(bodies.len())];
