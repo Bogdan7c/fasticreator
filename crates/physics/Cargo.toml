@@ -1,0 +1,18 @@
+# Физика тел на видеокарте: формы, столкновения, трение, отскок и сон.
+# Крейт не знает про монтаж и рисование: ему дают контуры и записи шагов, а забирают места тел.
+[package]
+name = "physics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Видеокарта: память, шейдеры и фоновая полоса.
+gpu = { path = "../gpu" }
+# Числа уходят в буферы байтами без ручных преобразований.
+bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,608 @@
+//! Тела на настоящем Vulkan со строгой проверкой: падают, стоят, отскакивают, засыпают и повторяются.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use gpu::{Gpu, Validation};
+use physics::*;
+use std::time::Duration;
+
+const GRAVITY: f32 = 10.0;
+const DT: f32 = 1.0 / STEPS_PER_SECOND as f32;
+
+/// Видеокарта теста. При уничтожении проверяет, что нарушений Vulkan не было.
+struct Strict(Gpu);
+
+impl std::ops::Deref for Strict {
+    type Target = Gpu;
+    fn deref(&self) -> &Gpu {
+        &self.0
+    }
+}
+
+impl Drop for Strict {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.0.wait_idle(Duration::from_secs(20)).unwrap();
+            assert_eq!(self.0.complaints(), Vec::<String>::new());
+        }
+    }
+}
+
+fn open() -> Strict {
+    Strict(
+        Gpu::headless(Validation::Strict).expect("для проверки нужны Vulkan 1.3 и слой проверки"),
+    )
+}
+
+/// Сцена теста. Ось Y смотрит вниз, земля — нижний край кадра на нуле.
+struct Scene {
+    forms: Vec<Form>,
+    bodies: Vec<(Body, Moment)>,
+    start: Vec<Hold>,
+    strangers: Vec<(usize, usize)>,
+    weather: Step,
+    /// Меняет запись шага: ведёт тела, поднимает ветер.
+    script: Box<dyn Fn(usize, &mut Step)>,
+}
+
+const CALM: Moment = Moment {
+    motion: Motion::Free,
+    edges: [true, false, false, false],
+    friction: 0.5,
+    bounce: 0.0,
+    weight: 1.0,
+    windage: 1.0,
+};
+
+impl Scene {
+    fn new() -> Self {
+        Self {
+            forms: Vec::new(),
+            bodies: Vec::new(),
+            start: Vec::new(),
+            strangers: Vec::new(),
+            weather: Step {
+                gravity: [0.0, GRAVITY],
+                wind: [0.0; 2],
+                drag: 0.0,
+                edges: Edges {
+                    bottom: 0.0,
+                    top: -40.0,
+                    left: -20.0,
+                    right: 20.0,
+                },
+                forces: Vec::new(),
+                is_stirred: false,
+                moments: Vec::new(),
+            },
+            script: Box::new(|_, _| {}),
+        }
+    }
+
+    fn form(&mut self, outline: &Outline) -> usize {
+        self.forms.push(Form::new(outline).unwrap());
+        self.forms.len() - 1
+    }
+
+    fn put(&mut self, form: usize, place: [f32; 2], turn: f32) -> usize {
+        let clip = self.bodies.len();
+        self.bodies.push((Body { form, clip }, CALM));
+        self.start.push(Hold { place, turn });
+        clip
+    }
+
+    fn steps(&self, range: std::ops::Range<usize>) -> Vec<Step> {
+        let step = |number: usize| {
+            let mut step = self.weather.clone();
+            step.moments = self.bodies.iter().map(|(_, moment)| *moment).collect();
+            if number == 0 {
+                for (moment, from) in step.moments.iter_mut().zip(&self.start) {
+                    moment.motion = Motion::Released {
+                        from: *from,
+                        keeps_push: false,
+                    };
+                }
+            }
+            (self.script)(number, &mut step);
+            step
+        };
+        range.map(step).collect()
+    }
+
+    fn solver(&self, gpu: &Gpu) -> Solver {
+        let bodies: Vec<Body> = self.bodies.iter().map(|(body, _)| *body).collect();
+        Solver::new(gpu, &self.forms, &bodies, &self.strangers).unwrap()
+    }
+
+    /// Все состояния за столько секунд.
+    fn play(&self, gpu: &Gpu, seconds: f32) -> Vec<Vec<State>> {
+        let count = (seconds / DT).round() as usize;
+        let mut solver = self.solver(gpu);
+        let mut states = vec![vec![State::default(); self.bodies.len()]];
+        for first in (0..count).step_by(30) {
+            let steps = self.steps(first..(first + 30).min(count));
+            let batch = solver.run(states.last().unwrap(), &steps).unwrap();
+            states.extend(batch.read(gpu).unwrap());
+        }
+        states.remove(0);
+        states
+    }
+}
+
+fn boxes(sides: [f32; 2]) -> Outline {
+    Outline::Rectangle { sides }
+}
+
+fn letter_l() -> Outline {
+    Outline::Rings(vec![vec![
+        [0.0, 0.0],
+        [0.25, 0.0],
+        [0.25, 0.75],
+        [0.7, 0.75],
+        [0.7, 1.0],
+        [0.0, 1.0],
+    ]])
+}
+
+fn place(state: &State) -> [f32; 2] {
+    state.hold().place
+}
+
+fn fastest(states: &[State]) -> f32 {
+    let speeds = states
+        .iter()
+        .map(|own| own.speed()[0].hypot(own.speed()[1]));
+    speeds.fold(0.0, f32::max)
+}
+
+#[test]
+fn a_body_falls_by_the_law_and_lies_down() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let square = scene.form(&boxes([1.0, 1.0]));
+    scene.put(square, [0.0, -5.5], 0.0);
+    let states = scene.play(&gpu, 3.0);
+    // За полсекунды — четверть от g.
+    let fallen = place(&states[29][0])[1] + 5.5;
+    assert!((fallen - 1.25).abs() < 0.05, "{fallen}");
+    let last = &states[179][0];
+    assert!((place(last)[1] + 0.5).abs() < 0.01, "{last:?}");
+    assert_eq!(last.speed(), [0.0, 0.0], "спит");
+    // Удар один, снизу, со скоростью падения.
+    let hits: Vec<Hit> = states.iter().filter_map(|step| step[0].hit()).collect();
+    let hits: Vec<&Hit> = hits.iter().filter(|hit| hit.speed > 2.0).collect();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!((hits[0].speed - 10.0).abs() < 0.5 && hits[0].place[1].abs() < 0.1);
+    assert_eq!(hits[0].other, None);
+}
+
+#[test]
+fn a_column_and_a_pyramid_stand_still() {
+    let gpu = open();
+    let mut column = Scene::new();
+    let square = column.form(&boxes([1.0, 1.0]));
+    for row in 0..20 {
+        column.put(square, [0.0, -0.5 - row as f32], 0.0);
+    }
+    let mut pyramid = Scene::new();
+    let square = pyramid.form(&boxes([1.0, 1.0]));
+    for row in 0..10 {
+        for place in 0..10 - row {
+            let x = (place as f32 - (10 - row) as f32 / 2.0) * 1.05;
+            pyramid.put(square, [x, -0.5 - row as f32], 0.0);
+        }
+    }
+    for scene in [column, pyramid] {
+        let states = scene.play(&gpu, 6.0);
+        for (state, from) in states.last().unwrap().iter().zip(&scene.start) {
+            let [x, y] = place(state);
+            assert!(
+                (x - from.place[0]).abs() < 0.03 && (y - from.place[1]).abs() < 0.03,
+                "{from:?} {state:?}"
+            );
+        }
+        assert_eq!(fastest(states.last().unwrap()), 0.0, "все спят");
+    }
+}
+
+/// Куча букв: никто ни в ком не застрял, и всё улеглось.
+#[test]
+fn letters_pile_up_without_sinking_into_each_other() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let letter = scene.form(&letter_l());
+    let ball = scene.form(&Outline::Disc { radius: 0.4 });
+    for number in 0..40 {
+        let form = if number % 3 == 0 { ball } else { letter };
+        let (column, row) = ((number % 5) as f32, (number / 5) as f32);
+        scene.put(
+            form,
+            [column * 1.3 - 2.6 + row * 0.07, -1.5 - row * 1.4],
+            number as f32 * 1.7,
+        );
+    }
+    for (_, moment) in &mut scene.bodies {
+        moment.edges = [true, false, true, true];
+    }
+    scene.weather.edges.left = -3.5;
+    scene.weather.edges.right = 3.5;
+    let states = scene.play(&gpu, 10.0);
+    let last = states.last().unwrap();
+    assert!(fastest(last) < 0.1, "{}", fastest(last));
+    // Общий центр: сорок букв в коробке семь на высоту лежат не выше трёх рядов.
+    let height = last.iter().map(|own| -place(own)[1]).sum::<f32>() / 40.0;
+    assert!((0.5..2.6).contains(&height), "{height}");
+    for state in last {
+        let [x, y] = place(state);
+        assert!(x.abs() < 3.5 && y < 0.0, "{state:?}");
+    }
+    // Шары не ближе друг к другу, чем их радиусы.
+    let balls: Vec<_> = last.iter().step_by(3).map(place).collect();
+    for (number, one) in balls.iter().enumerate() {
+        for other in &balls[number + 1..] {
+            let far = (one[0] - other[0]).hypot(one[1] - other[1]);
+            assert!(far > 0.78, "{far}");
+        }
+    }
+}
+
+#[test]
+fn a_ball_bounces_as_high_as_it_is_told() {
+    let gpu = open();
+    for bounce in [0.0_f32, 0.5, 0.9] {
+        let mut scene = Scene::new();
+        let ball = scene.form(&Outline::Disc { radius: 0.5 });
+        scene.put(ball, [0.0, -5.5], 0.0);
+        scene.bodies[0].1.bounce = bounce;
+        let states = scene.play(&gpu, 2.0);
+        // Выше всего после первого удара, который приходит через секунду.
+        let after = states.iter().skip(62).map(|step| -place(&step[0])[1] - 0.5);
+        let peak = after.fold(0.0, f32::max);
+        let wanted = 5.0 * bounce * bounce;
+        assert!(
+            (peak - wanted).abs() < 0.12 + wanted * 0.04,
+            "{bounce}: {peak} вместо {wanted}"
+        );
+    }
+}
+
+#[test]
+fn a_bullet_does_not_fly_through_a_thin_wall() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let bullet = scene.form(&Outline::Disc { radius: 0.15 });
+    let wall = scene.form(&boxes([0.1, 6.0]));
+    scene.put(bullet, [-8.0, -3.0], 0.0);
+    scene.put(wall, [0.0, -3.0], 0.0);
+    scene.script = Box::new(|number, step| {
+        let still = |x: f32| Hold {
+            place: [x, -3.0],
+            turn: 0.0,
+        };
+        // Разгон: за шаг — на три с лишним единицы, в двадцать раз толще стены.
+        if number < 2 {
+            step.moments[0].motion = Motion::Held {
+                from: still(-8.0 + number as f32 * 3.3),
+                to: still(-8.0 + (number + 1) as f32 * 3.3),
+            };
+        }
+        if number == 2 {
+            step.moments[0].motion = Motion::Released {
+                from: still(-1.4),
+                keeps_push: true,
+            };
+        }
+        step.moments[1].motion = Motion::Held {
+            from: still(0.0),
+            to: still(0.0),
+        };
+    });
+    let states = scene.play(&gpu, 0.5);
+    for step in &states {
+        assert!(place(&step[0])[0] < 0.0, "{:?}", step[0]);
+    }
+    let hit = states.iter().find_map(|step| step[0].hit()).unwrap();
+    assert!(hit.speed > 150.0 && hit.other == Some(1), "{hit:?}");
+}
+
+/// На склоне тридцать градусов (тангенс 0,577) при трении 0,7 брусок стоит, а при 0,3 съезжает.
+#[test]
+fn friction_holds_on_a_slope_or_lets_go() {
+    let gpu = open();
+    for (friction, slides) in [(0.7, false), (0.3, true)] {
+        let mut scene = Scene::new();
+        let slope = scene.form(&boxes([20.0, 1.0]));
+        let square = scene.form(&boxes([1.0, 1.0]));
+        let turn = 30.0_f32.to_radians();
+        scene.put(slope, [0.0, -10.0], turn);
+        // Над серединой склона, вплотную.
+        scene.put(square, [turn.sin() * 1.0, -10.0 - turn.cos() * 1.0], turn);
+        for (_, moment) in &mut scene.bodies {
+            moment.friction = friction;
+        }
+        scene.script = Box::new(move |_, step| {
+            let still = Hold {
+                place: [0.0, -10.0],
+                turn,
+            };
+            step.moments[0].motion = Motion::Held {
+                from: still,
+                to: still,
+            };
+        });
+        let states = scene.play(&gpu, 1.5);
+        let from = scene.start[1].place;
+        let [x, y] = place(&states[89][1]);
+        let slid = (x - from[0]).hypot(y - from[1]);
+        // Ускорение g·(sin − μ·cos) на полутора секундах — два с половиной метра.
+        assert_eq!(slid > 1.5, slides, "{friction}: {slid}");
+        if !slides {
+            assert!(slid < 0.05, "{slid}");
+        }
+    }
+}
+
+/// Рука ведёт полку: брусок едет на ней, а убрали полку — падает, хотя уже спал.
+#[test]
+fn a_led_shelf_carries_and_wakes() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let shelf = scene.form(&boxes([4.0, 0.5]));
+    let square = scene.form(&boxes([1.0, 1.0]));
+    scene.put(shelf, [0.0, -5.0], 0.0);
+    scene.put(square, [0.0, -5.75], 0.0);
+    scene.script = Box::new(|number, step| {
+        let at = |number: usize| Hold {
+            place: [(number.clamp(90, 150) - 90) as f32 * 0.03, -5.0],
+            turn: 0.0,
+        };
+        step.moments[0].motion = if number < 200 {
+            Motion::Held {
+                from: at(number),
+                to: at(number + 1),
+            }
+        } else {
+            Motion::Absent
+        };
+        step.is_stirred = number == 200;
+    });
+    let states = scene.play(&gpu, 5.0);
+    assert_eq!(states[85][1].speed(), [0.0, 0.0], "уснул");
+    let carried = place(&states[199][1]);
+    assert!((carried[0] - 1.8).abs() < 0.3, "{carried:?}");
+    assert!((carried[1] + 5.75).abs() < 0.03, "{carried:?}");
+    let fallen = place(&states[299][1])[1];
+    assert!((fallen + 0.5).abs() < 0.02, "{fallen}");
+}
+
+/// Удар никуда не пропадает: сколько один отдал, столько другой получил, сколько бы соседей у него ни было.
+#[test]
+fn a_hit_keeps_the_momentum() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let square = scene.form(&boxes([1.0, 1.0]));
+    let ball = scene.form(&Outline::Disc { radius: 0.5 });
+    scene.weather.gravity = [0.0; 2];
+    for (form, x, y) in [
+        (ball, -4.0, -10.0),
+        (square, 0.0, -10.0),
+        (square, 1.01, -10.4),
+        (square, 1.01, -9.35),
+    ] {
+        scene.put(form, [x, y], 0.0);
+    }
+    scene.bodies[0].1.weight = 3.0;
+    scene.script = Box::new(|number, step| {
+        let at = |number: usize| Hold {
+            place: [-4.0 + number as f32 * 0.1, -10.0],
+            turn: 0.0,
+        };
+        match number {
+            0..5 => {
+                step.moments[0].motion = Motion::Held {
+                    from: at(number),
+                    to: at(number + 1),
+                }
+            }
+            5 => {
+                step.moments[0].motion = Motion::Released {
+                    from: at(5),
+                    keeps_push: true,
+                }
+            }
+            _ => {}
+        }
+    });
+    let states = scene.play(&gpu, 2.0);
+    let ball_mass = 3.0 * Form::new(&Outline::Disc { radius: 0.5 }).unwrap().area();
+    let momentum = |step: &[State], axis: usize| {
+        let boxes: f32 = step[1..].iter().map(|own| own.speed()[axis]).sum();
+        step[0].speed()[axis] * ball_mass + boxes
+    };
+    let before = momentum(&states[8], 0);
+    let after = momentum(states.last().unwrap(), 0);
+    assert!((before - 6.0 * ball_mass).abs() < 0.05, "{before}");
+    assert!(
+        (after - before).abs() < before * 0.03,
+        "{before} -> {after}"
+    );
+    assert!(momentum(states.last().unwrap(), 1).abs() < before * 0.03);
+}
+
+/// Спящего соседа будит удар.
+#[test]
+fn a_hit_wakes_the_neighbours() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let square = scene.form(&boxes([1.0, 1.0]));
+    let ball = scene.form(&Outline::Disc { radius: 0.5 });
+    scene.put(square, [0.0, -0.5], 0.0);
+    scene.put(square, [1.02, -0.5], 0.0);
+    scene.put(ball, [-6.0, -0.5], 0.0);
+    scene.bodies[2].1.weight = 5.0;
+    scene.script = Box::new(|number, step| {
+        let at = |number: usize| Hold {
+            place: [-6.0 + number.saturating_sub(100) as f32 * 0.2, -0.5],
+            turn: 0.0,
+        };
+        step.moments[2].motion = match number {
+            0..120 => Motion::Held {
+                from: at(number),
+                to: at(number + 1),
+            },
+            120 => Motion::Released {
+                from: at(120),
+                keeps_push: true,
+            },
+            _ => Motion::Free,
+        };
+    });
+    let states = scene.play(&gpu, 4.0);
+    assert_eq!(fastest(&states[99][..2]), 0.0, "уснули");
+    let moved = [0, 1].map(|body| place(&states[239][body])[0] - scene.start[body].place[0]);
+    assert!(moved[0] > 0.3 && moved[1] > 0.3, "{moved:?}");
+}
+
+#[test]
+fn strangers_and_other_edges_are_not_noticed() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let square = scene.form(&boxes([1.0, 1.0]));
+    scene.put(square, [0.0, -0.5], 0.0);
+    scene.put(square, [0.0, -3.0], 0.0);
+    scene.put(square, [5.0, -3.0], 0.0);
+    scene.strangers.push((0, 1));
+    scene.bodies[2].1.edges = [false; 4];
+    let states = scene.play(&gpu, 2.0);
+    let last = states.last().unwrap();
+    assert!(
+        (place(&last[1])[1] + 0.5).abs() < 0.02,
+        "прошёл сквозь соседа"
+    );
+    assert!(place(&last[2])[1] > 10.0, "улетел за нижний край");
+}
+
+/// Тела, которые с самого начала стоят одно в другом, друг друга не замечают и не выстреливают. А разошлись — снова
+/// сталкиваются.
+#[test]
+fn overlapping_bodies_do_not_explode() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let square = scene.form(&boxes([1.0, 1.0]));
+    scene.put(square, [0.0, -0.5], 0.0);
+    scene.put(square, [0.3, -0.5], 0.0);
+    let states = scene.play(&gpu, 3.0);
+    let speed = states.iter().map(|step| fastest(step)).fold(0.0, f32::max);
+    assert!(speed < 6.0, "{speed}");
+    let last = states.last().unwrap();
+    let gap = place(&last[1])[0] - place(&last[0])[0];
+    assert!((gap - 0.3).abs() < 0.05, "пропускают друг друга: {gap}");
+}
+
+#[test]
+fn wind_and_forces_carry_bodies_away() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let square = scene.form(&boxes([1.0, 1.0]));
+    for x in [-10.0, 0.0, 10.0] {
+        scene.put(square, [x, -10.0], 0.0);
+    }
+    scene.weather.gravity = [0.0; 2];
+    scene.weather.wind = [6.0, 0.0];
+    scene.weather.drag = 1.0;
+    scene.bodies[1].1.windage = 0.0;
+    scene.bodies[2].1.windage = 0.0;
+    scene.weather.forces.push(Force {
+        push: Push::Attract,
+        place: [10.0, -14.0],
+        radius: 6.0,
+        strength: 20.0,
+        turn: 0.0,
+    });
+    let states = scene.play(&gpu, 1.0);
+    let last = states.last().unwrap();
+    assert!(place(&last[0])[0] > -8.5, "ветер унёс: {:?}", last[0]);
+    assert!((place(&last[1])[0]).abs() < 0.01, "ветра не слушается");
+    assert!(place(&last[2])[1] < -11.0, "притянуло: {:?}", last[2]);
+}
+
+/// Считать дальше можно с любого шага, и ответ тот же до последнего знака. Оба способа — одной группой и проход за
+/// проходом — считают одно и то же, но это разные программы, и последний знак у них может не совпасть.
+#[test]
+fn the_same_world_gives_the_same_numbers() {
+    let gpu = open();
+    let scene = |extra: usize| {
+        let mut scene = Scene::new();
+        let letter = scene.form(&letter_l());
+        for number in 0..12 {
+            let (column, row) = ((number % 4) as f32, (number / 4) as f32);
+            scene.put(letter, [column * 1.1, -2.0 - row * 1.5], number as f32);
+        }
+        for _ in 0..extra {
+            scene.put(letter, [0.0, 0.0], 0.0);
+        }
+        scene.script = Box::new(|_, step| {
+            for moment in step.moments.iter_mut().skip(12) {
+                moment.motion = Motion::Absent;
+            }
+        });
+        scene
+    };
+    let own = scene(0);
+    let whole = own.play(&gpu, 2.0);
+    assert!(own.play(&gpu, 2.0) == whole, "повтор");
+    let mut solver = own.solver(&gpu);
+    let batch = solver.run(&whole[44], &own.steps(45..120)).unwrap();
+    assert!(batch.read(&gpu).unwrap() == whole[45..], "с середины");
+    let crowd = scene(300).play(&gpu, 2.0);
+    // Пока буквы не разлетелись от ударов, мелкая разница ещё не выросла.
+    for (one, other) in crowd[25].iter().zip(&whole[25]) {
+        let [a, b] = [place(one), place(other)];
+        assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 1e-3, "{a:?} {b:?}");
+    }
+    assert!(scene(300).play(&gpu, 2.0) == crowd, "повтор проходов");
+}
+
+#[test]
+fn a_wrong_record_is_refused() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let square = scene.form(&boxes([1.0, 1.0]));
+    scene.put(square, [0.0, 0.0], 0.0);
+    let mut solver = scene.solver(&gpu);
+    let state = [State::default()];
+    assert!(solver.run(&[], &scene.steps(0..1)).is_err());
+    assert!(solver.run(&state, &[]).is_err());
+    let mut steps = scene.steps(0..1);
+    steps[0].moments.clear();
+    assert!(solver.run(&state, &steps).is_err());
+    let lost = Body { form: 7, clip: 0 };
+    assert!(Solver::new(&gpu, &scene.forms, &[lost], &[]).is_err());
+}
+
+/// Сколько стоят десять секунд физики. Запускать с `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "замер, а не проверка"]
+fn ten_seconds_cost() {
+    let gpu = Gpu::headless(Validation::Off).unwrap();
+    for count in [10, 50, 200, 256, 257, 1000] {
+        let mut scene = Scene::new();
+        let letter = scene.form(&letter_l());
+        for number in 0..count {
+            let (column, row) = ((number % 20) as f32, (number / 20) as f32);
+            scene.put(
+                letter,
+                [column * 1.2 - 12.0, -2.0 - row * 1.4],
+                number as f32,
+            );
+        }
+        let started = std::time::Instant::now();
+        let _ = scene.play(&gpu, DT);
+        eprintln!("{count} букв: сборка {:?}", started.elapsed());
+        let started = std::time::Instant::now();
+        let states = scene.play(&gpu, 10.0);
+        eprintln!(
+            "{count} букв: {:?}, в конце скорость {}",
+            started.elapsed(),
+            fastest(states.last().unwrap())
+        );
+    }
+}
