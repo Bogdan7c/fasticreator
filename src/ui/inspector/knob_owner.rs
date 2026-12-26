@@ -30,6 +30,13 @@ use effect_catalog::{Effect, KnobValues};
 use property::{Id, Knob, KnobKind, KnobValue};
 use std::sync::Arc;
 
+/// Между выбором расстановки и остальными ручками копий стоит строка с чужой фигурой.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CopiesPart {
+    Arrange,
+    Rest,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum KnobOwner<'a> {
     Clip {
@@ -77,6 +84,7 @@ pub(super) enum KnobOwner<'a> {
         selection: &'a InspectorSelection<'a>,
         clip: &'a Clip,
         copies: &'a Copies,
+        part: CopiesPart,
     },
 }
 
@@ -174,7 +182,15 @@ impl<'a> KnobOwner<'a> {
                 selection,
                 clip,
                 copies,
-            } => copies.shown_knobs(clip.local_time(selection.playhead())),
+                part,
+            } => {
+                let shown = copies.shown_knobs(clip.local_time(selection.playhead()));
+                let is_first = |knob: &&Knob| knob.id() == CopiesKnob::Arrange.id();
+                shown
+                    .into_iter()
+                    .filter(|knob| is_first(knob) == (part == CopiesPart::Arrange))
+                    .collect()
+            }
         }
     }
 

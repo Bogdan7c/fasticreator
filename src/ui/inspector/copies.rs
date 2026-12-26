@@ -1,18 +1,23 @@
 //! Раздел «Copies»: клип, повторённый много раз.
 use super::{
-    knob_owner::KnobOwner,
+    knob_owner::{CopiesPart, KnobOwner},
     knobs::{self, KnobPanel},
-    rows::{Edits, HeaderButton, section_header_with},
-    selection_view::InspectorSelection,
+    rows::{Edits, HeaderButton, combo_row, section_header_with},
+    selection_view::{InspectorSelection, pack_commands},
 };
 use crate::{
     config::AppConfig,
     editor::{CopiesEdit, EditorCommand},
     engine::one_copy_area,
-    model::{copies::Copies, mask::MaskVector, project::Clip},
-    widgets::{control::Availability, icons::IconKind},
+    model::{
+        copies::{Copies, CopiesArrange, CopiesKnob},
+        mask::MaskVector,
+        project::Clip,
+    },
+    widgets::{control::Availability, icons::IconKind, menu::menu_marked_row},
 };
-use egui::Ui;
+use egui::{Label, RichText, Ui};
+use property::KnobValue;
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -52,17 +57,99 @@ pub(super) fn show(
         return;
     };
     let frame = selection.document().settings().frame_size();
-    let panel = KnobPanel {
-        config,
-        owner: KnobOwner::Copies {
-            selection,
-            clip,
-            copies,
-        },
-        availability,
-        frame_aspect: frame.aspect_ratio(),
+    let show_part = |ui: &mut Ui, part, edits: &mut Edits| {
+        let panel = KnobPanel {
+            config,
+            owner: KnobOwner::Copies {
+                selection,
+                clip,
+                copies,
+                part,
+            },
+            availability,
+            frame_aspect: frame.aspect_ratio(),
+        };
+        knobs::show(ui, &panel, edits);
     };
-    knobs::show(ui, &panel, edits);
+    let known = edits.commands.len();
+    show_part(ui, CopiesPart::Arrange, edits);
+    choose_first_guide(selection, clip, copies, known, edits);
+    let at = clip.local_time(selection.playhead());
+    if copies.arrange_at(at).needs_guide() {
+        guide_row(ui, config, selection, (clip, copies), availability, edits);
+    }
+    show_part(ui, CopiesPart::Rest, edits);
+}
+
+const NO_GUIDE: &str = "Draw a line or a shape, and the copies will follow it";
+const NOTE_SIZE: f32 = 11.0;
+
+/// Человек только что попросил поставить копии по фигуре, а какой — ещё не сказал: берётся ближайшая, той же
+/// правкой. Сама собой фигура не меняется никогда.
+fn choose_first_guide(
+    selection: &InspectorSelection<'_>,
+    clip: &Clip,
+    copies: &Copies,
+    known: usize,
+    edits: &mut Edits,
+) {
+    if edits.commands.len() == known || !copies.guide().is_empty() {
+        return;
+    }
+    let arrange = CopiesKnob::Arrange.id();
+    let asks = |command: &EditorCommand| {
+        matches!(command, EditorCommand::EditCopies { edit: CopiesEdit::Values(values), .. }
+            if matches!(values.get(&arrange), Some(KnobValue::Choice(id))
+                if CopiesArrange::named(*id).needs_guide()))
+    };
+    if !edits.commands[known..].iter().any(asks) {
+        return;
+    }
+    let Some(guide) = selection.document().guides_for(clip.id()).first().copied() else {
+        return;
+    };
+    let mut parts = edits.commands.split_off(known);
+    parts.push(EditorCommand::EditCopies {
+        clip: clip.id(),
+        edit: CopiesEdit::Guide(guide.id()),
+    });
+    edits.commands.extend(pack_commands(parts));
+}
+
+/// Какой фигуре следуют копии.
+fn guide_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    (clip, copies): (&Clip, &Copies),
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let document = selection.document();
+    let offered = document.guides_for(clip.id());
+    let is_own = |shape: &Clip| copies.guide().contains(&shape.id());
+    let mut pieces = copies.guide().iter();
+    let current = pieces.find_map(|piece| document.clip(*piece));
+    if offered.is_empty() && current.is_none() {
+        let note = RichText::new(NO_GUIDE).color(config.theme.text_secondary);
+        ui.add(Label::new(note.size(NOTE_SIZE)).wrap());
+        return;
+    }
+    let shown = current.map_or("Choose a shape", Clip::title);
+    combo_row(ui, config, "Shape", shown, availability, |menu| {
+        for shape in offered {
+            // Фигуры с одинаковыми именами не должны нажиматься вместе.
+            menu.push_id(shape.id(), |menu| {
+                let row = menu_marked_row(menu, shape.title(), is_own(shape), config);
+                if row.clicked() && !is_own(shape) {
+                    edits.commands.push(EditorCommand::EditCopies {
+                        clip: clip.id(),
+                        edit: CopiesEdit::Guide(shape.id()),
+                    });
+                }
+            });
+        }
+    });
 }
 
 /// Копии, которые сразу помещаются в кадр: дальше их правят, а не ищут за его краем.

@@ -567,6 +567,7 @@ fn repeats_of(file: &CopiesFile) -> Result<Copies, LoadError> {
     Ok(Copies::restored(
         &knob_values_of(&file.values)?,
         knob_animation_of(&file.animation)?,
+        file.guide.iter().copied().map(ClipId::from).collect(),
     ))
 }
 

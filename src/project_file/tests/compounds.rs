@@ -293,6 +293,16 @@ fn copies_come_back() {
             .set_clip_keyframe(clip, turn, second(at), property::KnobValue::Number(degrees))
             .unwrap();
     }
+    let line = project
+        .add_clip(
+            track,
+            ClipSpec::shape(
+                Shape::new(ShapeKind::Line),
+                TimeRange::new(second(4.0), second(8.0)).unwrap(),
+            ),
+        )
+        .unwrap();
+    project.set_copies_guide(clip, line).unwrap();
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);
     let copies = restored.clip(clip).unwrap().copies().unwrap();

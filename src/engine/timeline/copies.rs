@@ -10,7 +10,7 @@ use crate::{
 };
 use media_engine::timeline::{
     Arrangement, CopiesLook, CopiesSource, CopyCourse, CopyFormula, CopyFormulas, CopyLane,
-    CopyLook, CopyScatter, Moment,
+    CopyLook, CopyScatter, Guide, Moment,
 };
 use property::{KnobKind, Unit};
 use std::sync::Arc;
@@ -26,17 +26,34 @@ pub(super) fn source_of(clip: &PlaybackClip) -> Arc<dyn CopiesSource> {
 impl CopiesSource for ClipCopies {
     fn copies_at(&self, at: Moment<'_>) -> CopiesLook {
         let clip = self.0.worn_at(at);
-        let local = clip.local_time(to_project_time(at.at));
+        let at = to_project_time(at.at);
+        let moment = CopiesMoment {
+            at: clip.local_time(at),
+            length: clip.timeline().duration(),
+            guide: clip.copies_guide_at(at),
+        };
         // Источник есть только у клипа с копиями, а связи их не выключают.
         clip.copies().map_or_else(
-            || look_at(&Copies::default(), local, clip.timeline().duration()),
-            |copies| look_at(copies, local, clip.timeline().duration()),
+            || look_at(&Copies::default(), moment.clone()),
+            |copies| look_at(copies, moment.clone()),
         )
     }
 }
 
-/// Вид копий в момент `at` от начала клипа длиной `length`.
-pub(in crate::engine) fn look_at(copies: &Copies, at: Time, length: Time) -> CopiesLook {
+/// Всё, что копиям нужно знать о клипе в один момент.
+#[derive(Clone)]
+pub(in crate::engine) struct CopiesMoment {
+    /// От начала клипа.
+    pub(in crate::engine) at: Time,
+    /// Длина клипа.
+    pub(in crate::engine) length: Time,
+    /// Чужая фигура, по которой стоять. `None` — её не выбрали.
+    pub(in crate::engine) guide: Option<Arc<Guide>>,
+}
+
+/// Вид копий в такой момент.
+pub(in crate::engine) fn look_at(copies: &Copies, moment: CopiesMoment) -> CopiesLook {
+    let CopiesMoment { at, length, guide } = moment;
     let number = |knob| f64::from(copies.number_at(knob, at));
     let vector = |knob| {
         let MaskVector { x, y } = copies.vector_at(knob, at);
@@ -44,14 +61,38 @@ pub(in crate::engine) fn look_at(copies: &Copies, at: Time, length: Time) -> Cop
     };
     let share = |knob| number(knob) / 100.0;
     let whole = |knob| number(knob).round().max(0.0) as u32;
-    let (count, arrangement) = match copies.arrange_at(at) {
-        CopiesArrange::Grid => {
+    let (count, arrangement) = match (copies.arrange_at(at), guide) {
+        (CopiesArrange::Path, Some(guide)) => (
+            whole(Knob::Count),
+            Arrangement::Along {
+                guide,
+                slide: share(Knob::Slide),
+                turns_along: copies.flag_at(Knob::Along, at),
+            },
+        ),
+        (CopiesArrange::Fill, Some(guide)) => {
+            let spacing = vector(Knob::Spacing);
+            let arrangement = Arrangement::inside(guide, spacing);
+            (arrangement.usual_count(), arrangement)
+        }
+        // Фигуру ещё не выбрали: клип стоит один на своём месте.
+        (CopiesArrange::Path | CopiesArrange::Fill, None) => {
+            let spacing = [0.0; 2];
+            (
+                1,
+                Arrangement::Grid {
+                    columns: 1,
+                    spacing,
+                },
+            )
+        }
+        (CopiesArrange::Grid, _) => {
             let (columns, rows) = (whole(Knob::Columns).max(1), whole(Knob::Rows));
             let spacing = vector(Knob::Spacing);
             let grid = Arrangement::Grid { columns, spacing };
             (columns.saturating_mul(rows), grid)
         }
-        CopiesArrange::Circle => (
+        (CopiesArrange::Circle, _) => (
             whole(Knob::Count),
             Arrangement::Circle {
                 radius: number(Knob::Radius),

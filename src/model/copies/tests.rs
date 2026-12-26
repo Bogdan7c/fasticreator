@@ -66,7 +66,7 @@ fn silly_values_from_a_file_are_clamped_or_dropped() {
         (CopiesKnob::Rows.id(), KnobValue::Number(f32::NAN)),
         (Id::new("stranger").unwrap(), KnobValue::Number(1.0)),
     ]);
-    let copies = Copies::restored(&saved, KnobKeyframes::default());
+    let copies = Copies::restored(&saved, KnobKeyframes::default(), Vec::new());
     assert_eq!(number(&copies, CopiesKnob::Columns), 1000.0);
     assert_eq!(number(&copies, CopiesKnob::Rows), 3.0);
     assert_eq!(copies.values().len(), 1);

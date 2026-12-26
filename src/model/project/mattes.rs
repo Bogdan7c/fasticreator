@@ -129,8 +129,12 @@ impl Project {
         let mut next = 0;
         while let Some(clip) = all.get(next).copied() {
             next += 1;
-            let matte = self.clip(clip).and_then(Clip::matte);
-            for piece in matte.into_iter().flat_map(|matte| &matte.pieces) {
+            let clip = self.clip(clip);
+            let matte = clip.and_then(Clip::matte).into_iter();
+            // Фигура, по которой стоят копии, нужна им не меньше маски.
+            let guide = clip.and_then(Clip::copies).into_iter();
+            let guide = guide.flat_map(|copies| copies.guide());
+            for piece in matte.flat_map(|matte| &matte.pieces).chain(guide) {
                 if !all.contains(piece) {
                     all.push(*piece);
                 }

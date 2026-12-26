@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub const MOST_COPIES: u32 = 1_000_000;
 
 /// Как копии расставлены.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Arrangement {
     /// Строками, середина сетки — середина клипа.
     Grid {
@@ -29,7 +29,151 @@ pub enum Arrangement {
         /// Копия повёрнута вслед за своим местом на круге.
         turns_along: bool,
     },
+    /// Через равные промежутки вдоль чужой линии или края фигуры.
+    Along {
+        guide: Arc<Guide>,
+        /// Насколько все сдвинуты по линии: единица — вся её длина.
+        slide: f64,
+        turns_along: bool,
+    },
+    /// Сеткой внутри чужой фигуры. Копии снаружи не видны, но номера у них есть.
+    Inside {
+        guide: Arc<Guide>,
+        spacing: [f64; 2],
+    },
 }
+
+impl Arrangement {
+    pub fn inside(guide: Arc<Guide>, spacing: [f64; 2]) -> Self {
+        Self::Inside { guide, spacing }
+    }
+
+    /// Сколько копий нужно самой расстановке: сетка внутри фигуры закрывает её целиком. У остальных число
+    /// выбирает человек, и здесь единица.
+    pub fn usual_count(&self) -> u32 {
+        match self {
+            Self::Inside { guide, spacing } => {
+                let ([columns, rows], _) = cells_inside(guide, *spacing);
+                columns.saturating_mul(rows)
+            }
+            _ => 1,
+        }
+    }
+}
+
+/// Чужая фигура или линия отрезками, в точках клипа с копиями.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Guide {
+    segments: Vec<[f32; 4]>,
+    /// Длина линии от начала до конца каждого отрезка.
+    reached: Vec<f32>,
+    is_closed: bool,
+}
+
+impl Guide {
+    /// `None` — отрезков нет или их длина не число.
+    pub fn new(segments: Vec<[f32; 4]>) -> Option<Self> {
+        /// Точки ближе этого — одна и та же.
+        const SAME: f32 = 0.01;
+        let mut whole = 0.0;
+        let reached: Vec<f32> = segments
+            .iter()
+            .map(|[x0, y0, x1, y1]| {
+                whole += (x1 - x0).hypot(y1 - y0);
+                whole
+            })
+            .collect();
+        let (first, last) = (segments.first()?, segments.last()?);
+        let is_closed = (first[0] - last[2]).hypot(first[1] - last[3]) < SAME;
+        (whole.is_finite() && whole > 0.0).then_some(Self {
+            is_closed,
+            reached,
+            segments,
+        })
+    }
+
+    pub(crate) fn segments(&self) -> &[[f32; 4]] {
+        &self.segments
+    }
+
+    pub(crate) fn reached(&self) -> &[f32] {
+        &self.reached
+    }
+
+    pub(crate) const fn is_closed(&self) -> bool {
+        self.is_closed
+    }
+
+    fn length(&self) -> f32 {
+        self.reached.last().copied().unwrap_or(0.0)
+    }
+
+    /// Левый верхний и правый нижний углы.
+    pub(crate) fn bounds(&self) -> [f64; 4] {
+        let start = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        self.segments.iter().fold(start, |known, segment| {
+            let [x0, y0, x1, y1] = segment.map(f64::from);
+            [
+                known[0].min(x0).min(x1),
+                known[1].min(y0).min(y1),
+                known[2].max(x0).max(x1),
+                known[3].max(y0).max(y1),
+            ]
+        })
+    }
+
+    /// Место на доле `share` длины и направление линии там. То же, что `along_guide` в `copies.wgsl`.
+    fn along(&self, share: f64) -> ([f64; 2], f64) {
+        let share = if (0.0..=1.0).contains(&share) && !(self.is_closed && share == 1.0) {
+            share
+        } else {
+            share - share.floor()
+        };
+        let wanted = share * f64::from(self.length());
+        let place = self
+            .reached
+            .partition_point(|reached| f64::from(*reached) < wanted);
+        let place = place.min(self.segments.len() - 1);
+        let before = place
+            .checked_sub(1)
+            .map_or(0.0, |before| self.reached[before]);
+        let own = f64::from(self.reached[place] - before).max(1e-6);
+        let part = ((wanted - f64::from(before)) / own).clamp(0.0, 1.0);
+        let [x0, y0, x1, y1] = self.segments[place].map(f64::from);
+        let at = [x0 + (x1 - x0) * part, y0 + (y1 - y0) * part];
+        (at, (y1 - y0).atan2(x1 - x0).to_degrees())
+    }
+
+    /// Внутри ли фигуры эта точка: сколько раз её край обходит точку кругом.
+    fn contains(&self, [x, y]: [f64; 2]) -> bool {
+        let turns = self.segments.iter().map(|segment| {
+            let [x0, y0, x1, y1] = segment.map(f64::from);
+            if (y0 <= y) == (y1 <= y) || x0 + (y - y0) / (y1 - y0) * (x1 - x0) <= x {
+                return 0;
+            }
+            if y1 > y0 { 1 } else { -1 }
+        });
+        turns.sum::<i32>() != 0
+    }
+}
+
+/// Сетка внутри фигуры: столбцы, строки и её середина. Она закрывает фигуру целиком.
+pub(crate) fn cells_inside(guide: &Guide, spacing: [f64; 2]) -> ([u32; 2], [f64; 2]) {
+    let [left, top, right, bottom] = guide.bounds();
+    let count = |length: f64, step: f64| {
+        // Нечётное число: одна копия всегда стоит посередине.
+        let half = (length / 2.0 / step.abs().max(LEAST_SPACING)).floor();
+        half.min(f64::from(MOST_COPIES)) as u32 * 2 + 1
+    };
+    let cells = [
+        count(right - left, spacing[0]),
+        count(bottom - top, spacing[1]),
+    ];
+    (cells, [(left + right) / 2.0, (top + bottom) / 2.0])
+}
+
+/// Теснее копии внутри фигуры не стоят: с нулевым шагом их было бы бесконечно много.
+const LEAST_SPACING: f64 = 0.5;
 
 /// Сдвиг, поворот, размер и видимость одной копии.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -195,6 +339,15 @@ impl CopiesLook {
     pub fn copy(&self, index: u32) -> CopyLook {
         let step = f64::from(index);
         let (place, turn) = self.arranged(index);
+        if let Arrangement::Inside { guide, .. } = &self.arrangement
+            && !guide.contains(place)
+        {
+            return CopyLook {
+                offset: place,
+                opacity: 0.0,
+                ..CopyLook::PLAIN
+            };
+        }
         let each = self.each_of(index);
         // От -1 до 1.
         let random = |lane: u32| {
@@ -242,9 +395,9 @@ impl CopiesLook {
     }
 
     fn arranged(&self, index: u32) -> ([f64; 2], f64) {
-        match self.arrangement {
+        match &self.arrangement {
             Arrangement::Grid { columns, spacing } => {
-                let columns = columns.max(1);
+                let columns = (*columns).max(1);
                 let rows = self.count().div_ceil(columns).max(1);
                 let cell = [index % columns, index / columns];
                 let sides = [columns, rows];
@@ -253,7 +406,7 @@ impl CopiesLook {
                 });
                 (place, 0.0)
             }
-            Arrangement::Circle {
+            &Arrangement::Circle {
                 radius,
                 start_degrees,
                 arc_degrees,
@@ -269,6 +422,30 @@ impl CopiesLook {
                 let (sin, cos) = degrees.to_radians().sin_cos();
                 let turn = if turns_along { degrees } else { 0.0 };
                 ([radius * sin, -radius * cos], turn)
+            }
+            Arrangement::Along {
+                guide,
+                slide,
+                turns_along,
+            } => {
+                let gaps = if guide.is_closed() {
+                    self.count()
+                } else {
+                    self.count().saturating_sub(1)
+                };
+                let share = f64::from(index) / f64::from(gaps.max(1)) + slide;
+                let (place, degrees) = guide.along(share);
+                (place, if *turns_along { degrees } else { 0.0 })
+            }
+            Arrangement::Inside { guide, spacing } => {
+                let ([columns, rows], middle) = cells_inside(guide, *spacing);
+                let cell = [index % columns, index / columns];
+                let sides = [columns, rows];
+                let place = [0, 1].map(|axis| {
+                    let from_middle = f64::from(cell[axis]) - f64::from(sides[axis] - 1) / 2.0;
+                    middle[axis] + from_middle * spacing[axis]
+                });
+                (place, 0.0)
             }
         }
     }
@@ -293,22 +470,32 @@ impl CopiesLook {
     /// немного, сколько бы ни было самих копий.
     pub fn outposts(&self) -> Vec<u32> {
         const EVENLY: u32 = 96;
+        /// Внутри фигуры край не угадать по номерам: смотрят чаще.
+        const INSIDE: u32 = 1024;
+        let evenly = match self.arrangement {
+            Arrangement::Inside { .. } => INSIDE,
+            _ => EVENLY,
+        };
         let count = self.count();
         let Some(last) = count.checked_sub(1) else {
             return Vec::new();
         };
-        let mut found: Vec<u32> = (0..EVENLY.min(count))
+        let mut found: Vec<u32> = (0..evenly.min(count))
             .map(|step| {
-                (u64::from(last) * u64::from(step) / u64::from(EVENLY.min(count).max(2) - 1)) as u32
+                (u64::from(last) * u64::from(step) / u64::from(evenly.min(count).max(2) - 1)) as u32
             })
             .collect();
-        if let Arrangement::Grid { columns, .. } = self.arrangement {
+        if let Arrangement::Grid { columns, .. } = &self.arrangement {
+            let columns = *columns;
             let first_in_last_row = last / columns.max(1) * columns.max(1);
             found.extend([columns.max(1) - 1, first_in_last_row, last]);
         }
         found.retain(|index| *index < count);
         found.sort_unstable();
         found.dedup();
+        if matches!(self.arrangement, Arrangement::Inside { .. }) {
+            found.retain(|index| self.copy(*index).opacity > 0.0);
+        }
         found
     }
 }

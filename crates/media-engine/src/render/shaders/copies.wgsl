@@ -1,51 +1,61 @@
-// Много копий одной картинки. Функции `each_…` перед этим текстом ставит `render/copies.rs`: в них либо одно
-// число на всех, либо формула человека. Место каждой считается прямо здесь по её номеру, поэтому работа процессора
-// не растёт с их числом. Та же формула записана в `timeline/copies.rs`: менять можно только вместе.
-struct Copies {
-    // Точка клипа → холст, вместе с глубиной.
-    onto: array<vec4f, 3>,
-    // Видимая часть картинки: левый верхний и правый нижний углы.
-    visible: vec4f,
-    // Стороны картинки в пикселях проекта; есть ли своя маска; зерно случайности.
-    sides: vec4f,
-    // Вид расстановки, число копий, их в строке, строк.
-    arranged: vec4f,
-    // Сетка: шаг по сторонам. Круг: радиус, начало, дуга в градусах, поворот вслед за местом.
-    course: vec4f,
-    // Сдвиг каждой и сдвиг каждой следующей.
-    offsets: vec4f,
-    // Поворот в градусах, размер, видимость: у каждой, у каждой следующей и случайный разброс.
-    each: vec4f,
-    next: vec4f,
-    scatter: vec4f,
-    scatter_offset: vec4f,
-    // Числа формул: сначала описания записанных движений и входы, потом сами записи.
-    numbers: array<vec4f>,
-}
-
+// Много копий одной картинки. Место каждой считается прямо здесь по её номеру, поэтому работа процессора не
+// растёт с их числом. Та же формула записана в `timeline/copies.rs`: менять можно только вместе.
+//
+// Описание копий стоит в `copies_shared.wgsl`, а функции `each_…` ставит `render/copies.rs`: в них либо одно
+// число на всех, либо ответ формулы человека, посчитанный заранее.
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var own_mask: texture_2d<f32>;
 @group(0) @binding(2) var linear_sampler: sampler;
-@group(0) @binding(3) var<storage, read> copies: Copies;
 
 const CIRCLE = 1.0;
+const ALONG = 2.0;
+const INSIDE = 3.0;
 const RANDOM_LANES = 5.0;
 const LARGEST_SIZE = 100.0;
 
-fn number_at(place: u32) -> f32 { return copies.numbers[place / 4u][place % 4u]; }
-
-// Чужая ручка в другой момент. В описании — секунда первой записи, шаг, номер последней и место первой.
-fn course_at(described: u32, seconds: f32) -> f32 {
-    let course = copies.numbers[described / 4u];
-    let place = clamp((seconds - course.x) / course.y, 0.0, course.z);
-    let first = u32(course.w);
-    let one = number_at(first + u32(floor(place)));
-    return mix(one, number_at(first + u32(ceil(place))), fract(place));
-}
-
 struct Spot { place: vec2f, degrees: f32 }
 
+fn guide_segment(place: u32) -> vec4f { return copies.numbers[u32(copies.guide.x) + place]; }
+
+// Место на доле длины чужой линии. Отрезок ищем делением пополам: длины идут по возрастанию.
+fn along_guide(wanted_share: f32) -> Spot {
+    let is_closed = copies.course.z > 0.5;
+    let stays = wanted_share >= 0.0 && wanted_share <= 1.0 && !(is_closed && wanted_share == 1.0);
+    let wanted = select(fract(wanted_share), wanted_share, stays) * copies.course.y;
+    let lengths = u32(copies.guide.z);
+    let last = u32(copies.guide.y) - 1u;
+    var low = 0u;
+    var high = last;
+    for (var step = 0u; step < 32u && low < high; step++) {
+        let middle = (low + high) / 2u;
+        if number_at(lengths + middle) < wanted { low = middle + 1u; } else { high = middle; }
+    }
+    var before = 0.0;
+    if low > 0u { before = number_at(lengths + low - 1u); }
+    let part = clamp((wanted - before) / max(number_at(lengths + low) - before, 1e-6), 0.0, 1.0);
+    let segment = guide_segment(low);
+    let way = segment.zw - segment.xy;
+    return Spot(segment.xy + way * part, degrees(atan2(way.y, way.x)) * copies.course.w);
+}
+
+// Сколько раз край фигуры обходит точку кругом: ноль — точка снаружи.
+fn is_inside_guide(point: vec2f) -> bool {
+    var turns = 0;
+    let count = u32(copies.guide.y);
+    for (var place = 0u; place < count; place++) {
+        let segment = guide_segment(place);
+        if (segment.y <= point.y) == (segment.w <= point.y) { continue; }
+        let share = (point.y - segment.y) / (segment.w - segment.y);
+        if mix(segment.x, segment.z, share) > point.x { turns += select(-1, 1, segment.w > segment.y); }
+    }
+    return turns != 0;
+}
+
 fn arranged_spot(index: f32) -> Spot {
+    if copies.arranged.x == ALONG {
+        let gaps = select(copies.arranged.y - 1.0, copies.arranged.y, copies.course.z > 0.5);
+        return along_guide(index / max(gaps, 1.0) + copies.course.x);
+    }
     if copies.arranged.x == CIRCLE {
         let is_whole = abs(copies.course.z) >= 360.0;
         let gaps = select(copies.arranged.y - 1.0, copies.arranged.y, is_whole);
@@ -57,7 +67,7 @@ fn arranged_spot(index: f32) -> Spot {
     let sides = copies.arranged.zw;
     let row = floor(index / sides.x);
     let cell = vec2f(index - row * sides.x, row);
-    return Spot((cell - (sides - 1.0) / 2.0) * copies.course.xy, 0.0);
+    return Spot((cell - (sides - 1.0) / 2.0) * copies.course.xy + copies.course.zw, 0.0);
 }
 
 // Множитель, применённый `steps` раз.
@@ -79,6 +89,7 @@ const NOWHERE = Placed(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), 0.0);
 fn place_copy(@builtin(vertex_index) corner: u32, @builtin(instance_index) number: u32) -> Placed {
     let index = f32(number);
     let spot = arranged_spot(index);
+    if copies.arranged.x == INSIDE && !is_inside_guide(spot.place) { return NOWHERE; }
     // От -1 до 1, своё у каждой копии и у каждой её ручки.
     var random: array<f32, 5>;
     for (var lane = 0u; lane < 5u; lane++) {

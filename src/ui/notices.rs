@@ -143,6 +143,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::ShapeExpected => "Only a shape has these settings.",
         ClipOpError::PinRejected => "This clip cannot take another pin.",
         ClipOpError::CopiesRejected => "This clip has no picture to copy.",
+        ClipOpError::GuideRejected => "Copies can follow only a shape or a line.",
         ClipOpError::MatteRejected => "That clip cannot be the mask here.",
         ClipOpError::ParentRejected => "This clip cannot belong to that one.",
         ClipOpError::NothingToGroup => "Select clips that are seen in the frame to group them.",

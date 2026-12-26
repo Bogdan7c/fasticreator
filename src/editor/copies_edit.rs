@@ -16,6 +16,8 @@ pub enum CopiesEdit {
     Add(Box<Copies>),
     /// Клип снова один.
     Remove,
+    /// Поставить копии по фигуре этого клипа.
+    Guide(ClipId),
     /// Новые постоянные значения ручек.
     Values(KnobValues),
 }
@@ -28,6 +30,7 @@ pub(super) fn run(
     let outcome = match edit {
         CopiesEdit::Add(copies) => document.set_clip_copies(clip, Some(*copies)),
         CopiesEdit::Remove => document.set_clip_copies(clip, None),
+        CopiesEdit::Guide(guide) => document.set_copies_guide(clip, guide),
         CopiesEdit::Values(values) => document.set_copies_values(clip, &values),
     };
     match outcome.map_err(CommandError::Clip)? {

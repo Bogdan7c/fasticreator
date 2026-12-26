@@ -368,6 +368,7 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
                 animation: knob_animation_file(pins.keyframes()),
             }),
         copies: clip.copies().map(|copies| CopiesFile {
+            guide: copies.guide().iter().map(|piece| piece.into()).collect(),
             values: knob_values_file(copies.values()),
             animation: knob_animation_file(copies.keyframes()),
         }),

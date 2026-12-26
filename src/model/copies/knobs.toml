@@ -4,10 +4,15 @@
 [[knob]]
 id = "arrange"
 name = "Arrange"
-about = "How the copies stand: in rows or around a circle"
+about = "How the copies stand: in rows, around a circle, along a line or inside a shape"
 type = "enum"
 default = "grid"
-options = [{ id = "grid", name = "Grid" }, { id = "circle", name = "Circle" }]
+options = [
+    { id = "grid", name = "Grid" },
+    { id = "circle", name = "Circle" },
+    { id = "path", name = "Along a shape" },
+    { id = "fill", name = "Inside a shape" },
+]
 
 [[knob]]
 id = "columns"
@@ -39,18 +44,30 @@ type = "vector2"
 unit = "pixels"
 default = [200, 200]
 limits = [-20000, 20000]
-show_when = { arrange = ["grid"] }
+show_when = { arrange = ["grid", "fill"] }
 
 [[knob]]
 id = "count"
 name = "Count"
-about = "How many copies stand around the circle"
+about = "How many copies stand around the circle or along the line"
 type = "integer"
 default = 8
 slider = [1, 60]
 limits = [1, 100000]
 step = 1
-show_when = { arrange = ["circle"] }
+show_when = { arrange = ["circle", "path"] }
+
+[[knob]]
+id = "slide"
+name = "Slide"
+about = "Moves the copies along the line: 100 brings each one back where it was"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+limits = [-100000, 100000]
+step = 0.5
+show_when = { arrange = ["path"] }
 
 [[knob]]
 id = "radius"
@@ -91,10 +108,10 @@ show_when = { arrange = ["circle"] }
 [[knob]]
 id = "along"
 name = "Turn along"
-about = "Every copy looks away from the middle"
+about = "Every copy turns together with its place on the circle or on the line"
 type = "boolean"
 default = true
-show_when = { arrange = ["circle"] }
+show_when = { arrange = ["circle", "path"] }
 
 [[knob]]
 id = "each_shift"

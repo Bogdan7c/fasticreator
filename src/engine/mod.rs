@@ -6,6 +6,7 @@ pub(crate) mod automation;
 pub(crate) mod cache_care;
 pub(crate) mod cache_folder;
 mod clip_area;
+mod copies_guide;
 pub(crate) mod cutout_making;
 pub(crate) mod cutouts;
 pub(crate) mod detail_pace;

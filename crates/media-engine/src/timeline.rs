@@ -21,9 +21,10 @@ mod text;
 mod veil;
 
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
+pub(crate) use copies::cells_inside;
 pub use copies::{
     Arrangement, CopiesLook, CopiesSource, CopyCourse, CopyFormula, CopyFormulas, CopyLane,
-    CopyLook, CopyScatter, MOST_COPIES,
+    CopyLook, CopyScatter, Guide, MOST_COPIES,
 };
 pub(crate) use cutout::cutouts_of;
 pub use cutout::{

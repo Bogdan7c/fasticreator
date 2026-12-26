@@ -141,8 +141,21 @@ fn apply(window: &mut Window, command: EditorCommand) -> String {
 /// Повторяет клип, крутит ручки копий, ставит им ключи и снова оставляет один клип.
 fn edit_copies(window: &mut Window, dice: &mut Dice, clip: ClipId, at: Time) -> String {
     let known = window.app().document().clip(clip).and_then(Clip::copies);
-    let edit = match (dice.roll(5), known) {
+    let edit = match (dice.roll(6), known) {
         (0, Some(_)) => CopiesEdit::Remove,
+        (5, Some(_)) => {
+            let shapes = window.app().document().guides_for(clip);
+            let shapes: Vec<ClipId> = shapes.iter().map(|shape| shape.id()).collect();
+            let Some(shape) = shapes.get(dice.roll(shapes.len().max(1))) else {
+                return "copies: no shape to follow".to_owned();
+            };
+            let way = dice.pick(&["path", "fill", "grid"]);
+            let arrange = property::KnobValue::Choice(property::Id::new(way).unwrap());
+            let values = [(CopiesKnob::Arrange.id(), arrange)];
+            let edit = CopiesEdit::Values(values.into());
+            apply(window, EditorCommand::EditCopies { clip, edit });
+            CopiesEdit::Guide(*shape)
+        }
         (1 | 2, Some(_)) => {
             let knob = dice.pick(&[
                 CopiesKnob::Columns,

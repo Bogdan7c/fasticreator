@@ -5,14 +5,14 @@
 use super::{
     FrameRenderer,
     geometry::{Extent, clip_rows, crop_window},
-    passes::{CopiesRequest, canvas},
+    passes::{COUNTED_TOGETHER, CopiesRequest, Counting, canvas},
     pins::Rubber,
 };
 use crate::{
     error::{EngineError, Result},
     timeline::{
         Arrangement, CopiesLook, CopyFormula, CopyFormulas, CopyLane, CopyLook, Pinned, PixelSize,
-        VisualStyle,
+        VisualStyle, cells_inside,
     },
 };
 use formula::wgsl::OtherMoments;
@@ -32,6 +32,7 @@ struct Parameters {
     sides: [f32; 4],
     arranged: [f32; 4],
     course: [f32; 4],
+    guide: [f32; 4],
     offsets: [f32; 4],
     each: [f32; 4],
     next: [f32; 4],
@@ -101,15 +102,17 @@ impl FrameRenderer {
         (project, output): (PixelSize, PixelSize),
     ) -> Result<Image> {
         let target = canvas(graph, output);
-        let parameters = Parameters::of(&finished, style, copies, project);
-        let told = Told::by(&copies.formulas)?;
+        let mut told = Told::by(&copies.formulas)?;
+        let guide = told.add_guide(&copies.arrangement);
+        let parameters = Parameters::of(&finished, style, copies, project, guide);
         let numbers = bytemuck::cast_slice(&told.numbers);
         let request = CopiesRequest {
             target,
             picture: finished.picture,
             mask: finished.mask,
             parameters: [bytemuck::bytes_of(&parameters), numbers].concat(),
-            each: told.functions,
+            drawing: told.drawing,
+            counting: told.counting,
             count: copies.count(),
             bands: bands(&finished, style, copies, (project, output)),
         };
@@ -118,29 +121,33 @@ impl FrameRenderer {
     }
 }
 
-/// Ручки «у каждой копии» на языке шейдера и числа, которые им нужны.
+/// Ручки «у каждой копии» на языке шейдеров и числа, которые им нужны.
 struct Told {
-    functions: String,
+    /// Входы рисования и функции `each_…`: число на всех или готовый ответ формулы.
+    drawing: String,
+    counting: Option<Counting>,
     /// Описания движений и входы стоят раньше самих записей: их места не зависят от длины клипа, и текст
     /// шейдера от кадра к кадру не меняется.
     numbers: Vec<[f32; 4]>,
 }
 
-/// Одна из таких ручек: имя, вид ответа, часть ответа формулы и число, если формулы нет.
+/// Одна из таких ручек: имя, вид ответа, сколько в нём чисел и откуда взять число, если формулы нет.
 struct EachKnob<'a> {
     name: &'static str,
     kind: &'static str,
-    answer: &'static str,
+    parts: usize,
     plain: &'static str,
     formula: &'a Option<CopyFormula>,
 }
 
 impl Told {
+    /// Формулу считает отдельный проход, один раз на копию: в рисовании её повторила бы каждая вершина. На
+    /// длинных формулах это впятеро дороже, на коротких — столько же (`copy_formulas` в крейте `formula`).
     fn by(formulas: &CopyFormulas) -> Result<Self> {
         let number = |name, plain, formula| EachKnob {
             name,
             kind: "f32",
-            answer: "answer[0]",
+            parts: 1,
             plain,
             formula,
         };
@@ -148,7 +155,7 @@ impl Told {
             EachKnob {
                 name: "offset",
                 kind: "vec2f",
-                answer: "vec2f(answer[0], answer[1])",
+                parts: 2,
                 plain: "copies.offsets.xy",
                 formula: &formulas.offset,
             },
@@ -156,20 +163,28 @@ impl Told {
             number("size", "copies.each.y", &formulas.size),
             number("opacity", "copies.each.z", &formulas.opacity),
         ];
-        let mut functions = String::new();
+        // Столько чисел отвечают формулы одной копии: место каждого ответа известно заранее.
+        let told = knobs.iter().filter(|knob| knob.formula.is_some());
+        let stride: usize = told.map(|knob| knob.parts).sum();
+        let mut drawing = "@group(0) @binding(3) var<storage, read> copies: Copies;\n".to_owned();
+        if stride > 0 {
+            drawing += "@group(0) @binding(4) var<storage, read> answers: array<f32>;\n";
+        }
+        let mut counting = String::new();
+        let mut steps = String::new();
         let mut heads: Vec<[f32; 4]> = Vec::new();
         let mut records = Vec::new();
+        let mut slot = 0;
         for knob in &knobs {
             let EachKnob {
                 name,
                 kind,
-                answer,
+                parts,
                 plain,
                 ..
-            } = knob;
+            } = *knob;
             let Some(told) = knob.formula else {
-                functions +=
-                    &format!("fn each_{name}(index: f32) -> {kind} {{ return {plain}; }}\n");
+                drawing += &format!("fn each_{name}(index: f32) -> {kind} {{ return {plain}; }}\n");
                 continue;
             };
             let courses_at = heads.len() * 4;
@@ -200,20 +215,28 @@ impl Told {
                 .formula
                 .wgsl(&format!("{name}_formula"), OtherMoments::ReadBy(&moved))
                 .map_err(|error| EngineError::InvalidRequest(format!("формула копий: {error}")))?;
-            let [least, most] = told.limits;
-            functions += &format!(
+            let ([least, most], unit) = (told.limits, told.unit);
+            counting += &format!(
                 "fn {moved}(place: u32, seconds: f32) -> f32 {{
     return course_at({courses_at}u + place * 4u, seconds);
 }}
-{formula}
-fn each_{name}(index: f32) -> {kind} {{
-    let answer = {name}_formula({});
-    return clamp({answer}, {kind}({least:?}), {kind}({most:?})) * {:?};
-}}
-",
-                inputs.join(", "),
-                told.unit,
+{formula}"
             );
+            steps += &format!("    let {name} = {name}_formula({});\n", inputs.join(", "));
+            for part in 0..parts {
+                steps += &format!(
+                    "    answers[copy * {stride}u + {}u] = clamp({name}[{part}], {least:?}, {most:?}) * {unit:?};\n",
+                    slot + part
+                );
+            }
+            let answers = (slot..slot + parts)
+                .map(|place| format!("answers[u32(index) * {stride}u + {place}u]"))
+                .collect::<Vec<_>>();
+            drawing += &format!(
+                "fn each_{name}(index: f32) -> {kind} {{ return {kind}({}); }}\n",
+                answers.join(", ")
+            );
+            slot += parts;
         }
         let mut numbers = heads;
         for (head, samples) in records {
@@ -224,7 +247,42 @@ fn each_{name}(index: f32) -> {kind} {{
             // Список в буфере не бывает пустым.
             numbers.push([0.0; 4]);
         }
-        Ok(Self { functions, numbers })
+        let counting = (stride > 0).then(|| Counting {
+            stride: stride as u32,
+            text: format!(
+                "@group(0) @binding(0) var<storage, read> copies: Copies;
+@group(0) @binding(1) var<storage, read_write> answers: array<f32>;
+{counting}
+@compute @workgroup_size({COUNTED_TOGETHER})
+fn count_copies(@builtin(global_invocation_id) id: vec3u) {{
+    let copy = id.x;
+    if f32(copy) >= copies.arranged.y {{ return; }}
+    let index = f32(copy);
+{steps}}}
+"
+            ),
+        });
+        Ok(Self {
+            drawing,
+            counting,
+            numbers,
+        })
+    }
+}
+
+impl Told {
+    /// Добавляет к числам чужую фигуру. Отдаёт поле `guide` шейдера: где она лежит.
+    fn add_guide(&mut self, arrangement: &Arrangement) -> [f32; 4] {
+        let (Arrangement::Along { guide, .. } | Arrangement::Inside { guide, .. }) = arrangement
+        else {
+            return [0.0; 4];
+        };
+        let first_segment = self.numbers.len();
+        self.numbers.extend(guide.segments());
+        let first_length = self.numbers.len() * 4;
+        self.numbers.extend(packed(guide.reached().iter().copied()));
+        let count = guide.segments().len();
+        [first_segment, count, first_length, 0].map(|place| place as f32)
     }
 }
 
@@ -297,15 +355,17 @@ impl Parameters {
         style: &VisualStyle,
         copies: &CopiesLook,
         project: PixelSize,
+        guide: [f32; 4],
     ) -> Self {
         let (width, height) = finished.extent.laid();
         let has_mask = f32::from(finished.mask.is_some());
         let count = copies.count();
-        let (kind, columns, course) = match copies.arrangement {
+        let (kind, columns, course) = match &copies.arrangement {
             Arrangement::Grid { columns, spacing } => {
-                (0.0, columns.max(1), [spacing[0], spacing[1], 0.0, 0.0])
+                let course = [spacing[0], spacing[1], 0.0, 0.0];
+                (0.0, (*columns).max(1), course)
             }
-            Arrangement::Circle {
+            &Arrangement::Circle {
                 radius,
                 start_degrees,
                 arc_degrees,
@@ -313,6 +373,27 @@ impl Parameters {
             } => {
                 let turns = f64::from(u8::from(turns_along));
                 (1.0, 1, [radius, start_degrees, arc_degrees, turns])
+            }
+            Arrangement::Along {
+                guide,
+                slide,
+                turns_along,
+            } => {
+                let length = guide.reached().last().copied().unwrap_or(0.0);
+                let flag = |is_on| f64::from(u8::from(is_on));
+                // Целые обороты на место не влияют, а точность у больших чисел хуже.
+                let slide = slide % 1.0;
+                let course = [
+                    slide,
+                    f64::from(length),
+                    flag(guide.is_closed()),
+                    flag(*turns_along),
+                ];
+                (2.0, 1, course)
+            }
+            Arrangement::Inside { guide, spacing } => {
+                let ([columns, _], [x, y]) = cells_inside(guide, *spacing);
+                (3.0, columns, [spacing[0], spacing[1], x, y])
             }
         };
         let rows = count.div_ceil(columns).max(1);
@@ -328,6 +409,7 @@ impl Parameters {
             sides: [width as f32, height as f32, has_mask, scatter.seed],
             arranged: [kind, count as f32, columns as f32, rows as f32],
             course: course.map(|number| number as f32),
+            guide,
             offsets: [each_x, each_y, next_x, next_y].map(|number| number as f32),
             each: look(&copies.each),
             next: look(&copies.next),

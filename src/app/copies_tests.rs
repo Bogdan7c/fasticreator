@@ -1,6 +1,7 @@
 //! Копии глазами человека: кнопка, ручки, кадр, рамка, ключи и отмена.
 use super::{editing_tests::Window, matte_tests::color_at};
 use crate::{
+    editor::{EditorAction, EditorCommand},
     engine::visible_area,
     library::LibraryTab,
     model::{
@@ -13,7 +14,7 @@ use crate::{
         time::Time,
     },
 };
-use egui::{Key, Modifiers, Vec2};
+use egui::{Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 
 /// Прямоугольник посередине кадра.
@@ -162,4 +163,65 @@ fn a_formula_gives_every_copy_its_own_value() {
     let mut seen = |index| color_at(&mut window, middle(index).plus(corner));
     assert_ne!(seen(0.0), bare, "первая стоит прямо");
     assert_eq!(seen(1.0), bare, "вторая повёрнута");
+}
+
+/// «Along a shape»: ближайшая фигура нашлась сама и той же правкой, копии стоят на её краю, где бы ни был сам
+/// клип. Разрез фигуры ничего не меняет, а без неё клип снова стоит один на своём месте.
+#[test]
+fn copies_follow_another_shape() {
+    let (mut window, plate) = with_rectangle();
+    window.app().create_shape(ShapeKind::Star);
+    window.settle();
+    let star = window.harness.state().state.selection().clips()[0];
+    press(&mut window, "Add copies");
+    let arrange = |window: &mut Window, name: &str| {
+        {
+            let mut lists = window.harness.get_all_by_role(Role::ComboBox);
+            let arrange = lists.find(|list| list.value().as_deref() == Some("Grid"));
+            arrange.unwrap().click();
+        }
+        window.settle();
+        press(window, name);
+    };
+    arrange(&mut window, "Along a shape");
+    assert_eq!(copies(&window, star).guide(), [plate]);
+    let places = |window: &Window| {
+        let document = window.harness.state().document();
+        let points = crate::engine::drawn_points(document, clip(window, star), Time::ZERO);
+        points.iter().map(|point| point.x.abs()).fold(0.0, f32::max)
+    };
+    let edge = {
+        let document = window.harness.state().document();
+        let area = visible_area(document, clip(&window, plate), Time::ZERO).unwrap();
+        area.size.x / 2.0
+    };
+    assert!(places(&window) >= edge, "{} и {edge}", places(&window));
+    let before = places(&window);
+
+    // Одна отмена возвращает и расстановку, и выбор фигуры.
+    window.press(Modifiers::CTRL, Key::Z);
+    assert!(copies(&window, star).guide().is_empty());
+    arrange(&mut window, "Along a shape");
+
+    let mut document = window.harness.state().document().clone();
+    let (start, end) = {
+        let plate = clip(&window, plate);
+        (plate.start().ticks(), plate.end().ticks())
+    };
+    let half = document
+        .split_clip(plate, Time::from_ticks((start + end) / 2))
+        .unwrap();
+    let guide = document.clip(star).unwrap().copies().unwrap().guide();
+    assert_eq!(guide, [plate, half], "ведут обе половины");
+
+    let delete = EditorCommand::DeleteClips {
+        clips: vec![plate],
+        gap: crate::model::project::GapPolicy::Keep,
+        links: crate::model::project::LinkPolicy::PreserveLinks,
+    };
+    let actions = vec![EditorAction::Command(delete)];
+    window.app().apply_actions(actions);
+    window.settle();
+    assert!(copies(&window, star).guide().is_empty());
+    assert!(places(&window) < before, "звезда снова одна");
 }

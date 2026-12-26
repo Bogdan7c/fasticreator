@@ -2,7 +2,13 @@
 //!
 //! У титра это буквы, у фигуры — она сама, у файла — его картинка, у составного клипа — весь кадр, а у графики — её детали. Буквы ставит тот же
 //! набор, что рисует кадр, поэтому ответ живёт в движке.
-use super::{fit::shape_area, shapes::drawn_edge, timeline::copies::look_at, titles::letters_area};
+use super::{
+    copies_guide::guide_at,
+    fit::shape_area,
+    shapes::drawn_edge,
+    timeline::copies::{CopiesMoment, look_at},
+    titles::letters_area,
+};
 use crate::model::{
     clip_style::CropInsets,
     ids::{ClipId, CompoundId},
@@ -134,7 +140,7 @@ impl<'a> Scene<'a> {
         } else {
             points
         };
-        repeated(clip, at, points)
+        repeated(clip, at, &self.sights_of(clip), points)
     }
 
     fn group_area(self, group: &Clip, at: Time) -> Option<LaidArea> {
@@ -252,7 +258,7 @@ impl<'a> Scene<'a> {
                 });
                 let area = cropped(self.document, clip, moment, area);
                 let corners = area.into_iter().flat_map(LaidArea::corners).collect();
-                on_frame(repeated(clip, moment, corners))
+                on_frame(repeated(clip, moment, &self.sights_of(clip), corners))
             })
             .collect()
     }
@@ -273,7 +279,8 @@ pub(crate) fn visible_area(document: &Project, clip: &Clip, at: Time) -> Option<
     if clip.copies().is_none() {
         return Some(area);
     }
-    LaidArea::around(repeated(clip, at, area.corners().to_vec()))
+    let sights = Scene::open(document).sights_of(clip);
+    LaidArea::around(repeated(clip, at, &sights, area.corners().to_vec()))
 }
 
 /// Место одной картинки клипа, сколько бы раз её ни повторили.
@@ -282,11 +289,23 @@ pub(crate) fn one_copy_area(document: &Project, clip: &Clip, at: Time) -> Option
 }
 
 /// Точки картинки на каждой из крайних копий клипа; у клипа без копий — они же.
-fn repeated(clip: &Clip, at: Time, points: Vec<MaskVector>) -> Vec<MaskVector> {
+fn repeated(
+    clip: &Clip,
+    at: Time,
+    sights: &ClipSights,
+    points: Vec<MaskVector>,
+) -> Vec<MaskVector> {
     let Some(copies) = clip.copies() else {
         return points;
     };
-    let look = look_at(copies, clip.local_time(at), clip.duration());
+    let look = look_at(
+        copies,
+        CopiesMoment {
+            at: clip.local_time(at),
+            length: clip.duration(),
+            guide: guide_at(clip, at, sights),
+        },
+    );
     let outposts = look.outposts().into_iter();
     outposts
         .map(|index| look.copy(index))

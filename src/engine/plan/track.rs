@@ -1,5 +1,6 @@
 //! Owned экземпляры клипов и порядок дорожек без editing APIs и lazy caches.
 use super::wardrobe::{Dressed, Surroundings, Wardrobe};
+use crate::engine::copies_guide::guide_at;
 use crate::engine::fit::fitted_area;
 use crate::model::clip_style::ClipStyle;
 use crate::model::copies::Copies;
@@ -26,6 +27,7 @@ use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
 use crate::model::{motion::Sketch, repaint::Repaint};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
+use media_engine::timeline::Guide;
 use projection::Projection;
 use std::sync::Arc;
 
@@ -327,6 +329,11 @@ impl PlaybackClip {
     /// Концы линии, уехавшие за своими предметами.
     pub fn held_ends_at(&self, project_time: Time) -> HeldEnds {
         self.clip.held_ends_at(project_time, &self.sights)
+    }
+
+    /// Фигура, по которой стоят копии клипа.
+    pub(in crate::engine) fn copies_guide_at(&self, project_time: Time) -> Option<Arc<Guide>> {
+        guide_at(&self.clip, project_time, &self.sights)
     }
 
     /// Рамка фигуры, которая облегает текст. `None` — у неё свой размер.

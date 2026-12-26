@@ -94,6 +94,34 @@ pub(super) fn drawn_edge(
         .collect()
 }
 
+/// Сама линия или край фигуры без обводки, отрезками от начала до конца, от середины клипа.
+pub(super) fn plain_course(
+    clip: &Clip,
+    at: Time,
+    sights: &ClipSights,
+    area: LaidArea,
+) -> Vec<[f32; 4]> {
+    let Some(shape) = clip.shape() else {
+        return Vec::new();
+    };
+    let (local, shifts) = (clip.local_time(at), clip.held_ends_at(at, sights).shifts);
+    let line = shape.course_at(local, shifts);
+    if !line.is_empty() {
+        let pairs = line.windows(2);
+        return pairs
+            .map(|pair| [pair[0].x, pair[0].y, pair[1].x, pair[1].y])
+            .collect();
+    }
+    let form = shape.form_at(local, clip.style().pivot, shifts);
+    let canvas = figures::Canvas {
+        center: sides(area.center),
+        scale: 1.0,
+    };
+    figures::trace(&form.figure, sides(area.size), None, canvas)
+        .fill
+        .0
+}
+
 fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
     let local = clip.local_time(at);
     let held = clip.held_ends_at(at);

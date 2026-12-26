@@ -3,6 +3,7 @@
 //! Документ хранит только ручки. Где стоит каждая копия, считает видеокарта, а процессору достаются
 //! несколько крайних для рамки выделения.
 use super::{
+    ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, settled},
     lead::PerCopy,
     mask::MaskVector,
@@ -27,6 +28,7 @@ pub enum CopiesKnob {
     Rows,
     Spacing,
     Count,
+    Slide,
     Radius,
     Arc,
     Start,
@@ -91,6 +93,27 @@ impl CopiesKnob {
 pub enum CopiesArrange {
     Grid,
     Circle,
+    /// Вдоль края или линии другой фигуры.
+    Path,
+    /// Сеткой внутри неё.
+    Fill,
+}
+
+impl CopiesArrange {
+    /// Нужна ли такой расстановке чужая фигура.
+    pub const fn needs_guide(self) -> bool {
+        matches!(self, Self::Path | Self::Fill)
+    }
+
+    /// Расстановка, которую называет значение ручки.
+    pub fn named(id: Id) -> Self {
+        match id.as_str() {
+            "circle" => Self::Circle,
+            "path" => Self::Path,
+            "fill" => Self::Fill,
+            _ => Self::Grid,
+        }
+    }
 }
 
 /// Копии клипа вместе с их ключами.
@@ -98,6 +121,9 @@ pub enum CopiesArrange {
 pub struct Copies {
     values: KnobValues,
     keyframes: KnobKeyframes,
+    /// Клип с фигурой, вдоль которой или внутри которой стоят копии; разрезанный — всеми кусками. Пусто —
+    /// фигуру не выбрали.
+    guide: Vec<ClipId>,
 }
 
 impl Inherit for Copies {
@@ -105,6 +131,7 @@ impl Inherit for Copies {
         Self {
             values: pick_each(&self.values, &then.values, &now.values),
             keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            guide: pick(&self.guide, &then.guide, &now.guide),
         }
     }
 }
@@ -167,14 +194,25 @@ impl Copies {
     }
 
     /// Копии из файла. Чужие и негодные значения не остаются.
-    pub fn restored(saved: &KnobValues, mut keyframes: KnobKeyframes) -> Self {
-        let mut fresh = Self::default();
+    pub fn restored(saved: &KnobValues, mut keyframes: KnobKeyframes, guide: Vec<ClipId>) -> Self {
+        let mut fresh = Self {
+            guide,
+            ..Self::default()
+        };
         for (key, value) in saved {
             fresh.set_constant(*key, value);
         }
         keyframes.retain(|key| CopiesKnob::described(key).is_some());
         fresh.keyframes = keyframes;
         fresh
+    }
+
+    pub fn guide(&self) -> &[ClipId] {
+        &self.guide
+    }
+
+    pub(crate) const fn guide_mut(&mut self) -> &mut Vec<ClipId> {
+        &mut self.guide
     }
 
     pub const fn values(&self) -> &KnobValues {
@@ -234,7 +272,7 @@ impl Copies {
 
     pub fn arrange_at(&self, at: Time) -> CopiesArrange {
         match self.settled(CopiesKnob::Arrange, at) {
-            KnobValue::Choice(id) if id.as_str() == "circle" => CopiesArrange::Circle,
+            KnobValue::Choice(id) => CopiesArrange::named(id),
             _ => CopiesArrange::Grid,
         }
     }

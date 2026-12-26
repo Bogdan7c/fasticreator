@@ -195,11 +195,19 @@ fn card_and_processor_place_copies_alike() {
             ..grid(12, 4, [38.0, 34.0])
         },
     ];
-    for look in looks.into_iter().chain([led_by_formulas()]) {
+    for look in looks
+        .into_iter()
+        .chain([led_by_formulas()])
+        .chain(led_by_shapes())
+    {
         let pixels = shoot(copied(plate([12.0, 6.0], RED), look.clone()));
         let mut area = 0.0;
         for index in 0..look.count() {
             let copy = look.copy(index);
+            if copy.opacity == 0.0 {
+                // Копия вне фигуры есть только по счёту.
+                continue;
+            }
             area += 12.0 * 6.0 * copy.size * copy.size;
             // Почти у самых углов: по ним видны и место, и поворот, и размер.
             for corner in [
@@ -217,6 +225,74 @@ fn card_and_processor_place_copies_alike() {
         let dots = red_dots(&pixels) as f64;
         assert!((dots - area).abs() < area * 0.06, "{dots} вместо {area}");
     }
+}
+
+/// Копии вдоль ломаной, вокруг квадрата и внутри треугольника с дыркой.
+fn led_by_shapes() -> Vec<CopiesLook> {
+    let ring = |points: &[[f32; 2]]| -> Vec<[f32; 4]> {
+        let next = points.iter().cycle().skip(1);
+        points
+            .iter()
+            .zip(next)
+            .map(|(one, other)| [one[0], one[1], other[0], other[1]])
+            .collect()
+    };
+    let along = |segments, slide, count| CopiesLook {
+        arrangement: Arrangement::Along {
+            guide: Arc::new(Guide::new(segments).unwrap()),
+            slide,
+            turns_along: true,
+        },
+        ..grid(count, 1, [0.0; 2])
+    };
+    let open = vec![
+        [-90.0, 40.0, -20.0, -40.0],
+        [-20.0, -40.0, 30.0, 10.0],
+        [30.0, 10.0, 95.0, 10.0],
+    ];
+    let square = ring(&[[-50.0, -40.0], [50.0, -40.0], [50.0, 40.0], [-50.0, 40.0]]);
+    let mut holed = ring(&[[-110.0, 70.0], [0.0, -75.0], [110.0, 70.0]]);
+    holed.extend(ring(&[
+        [-20.0, 10.0],
+        [-20.0, 45.0],
+        [20.0, 45.0],
+        [20.0, 10.0],
+    ]));
+    let inside = Arrangement::inside(Arc::new(Guide::new(holed).unwrap()), [24.0, 18.0]);
+    vec![
+        along(open, 0.0, 6),
+        along(square, 0.13, 7),
+        CopiesLook {
+            count: inside.usual_count(),
+            arrangement: inside,
+            ..grid(1, 1, [0.0; 2])
+        },
+    ]
+}
+
+/// Копии внутри фигуры не выходят за её край и не попадают в дырку, а на открытой линии первая стоит в
+/// начале и последняя в конце.
+#[test]
+fn copies_follow_the_shape() {
+    let [open, _, inside] = led_by_shapes().try_into().unwrap();
+    assert_eq!(open.copy(0).offset, [-90.0, 40.0]);
+    assert_eq!(open.copy(5).offset, [95.0, 10.0]);
+    assert_eq!(
+        open.copy(5).turn_degrees,
+        0.0,
+        "последний отрезок лежит прямо"
+    );
+    let seen = (0..inside.count()).map(|index| inside.copy(index));
+    let seen: Vec<_> = seen.filter(|copy| copy.opacity > 0.0).collect();
+    assert!(seen.len() > 10, "{}", seen.len());
+    assert!(seen.len() < inside.count() as usize, "сетка шире фигуры");
+    let in_the_hole = |[x, y]: [f64; 2]| x.abs() < 20.0 && (10.0..45.0).contains(&y);
+    assert!(seen.iter().all(|copy| !in_the_hole(copy.offset)));
+    assert!(Guide::new(Vec::new()).is_none());
+    assert!(
+        Guide::new(vec![[1.0, 1.0, 1.0, 1.0]]).is_none(),
+        "линия без длины"
+    );
 }
 
 /// Пределы ручки действуют и на формулу: копия не вырастает во весь мир от опечатки.
@@ -360,7 +436,7 @@ fn own_mask_is_repeated_with_the_picture() {
         inverted: false,
     };
     let mut wall = copied(plate([20.0; 2], RED), grid(3, 3, [60.0, 0.0]));
-    wall.masks = Effects::Constant(vec![half].into());
+    wall.masks = Effects::Constant(vec![half]);
     let pixels = shoot(wall);
     for middle in [-60.0, 0.0, 60.0] {
         assert_eq!(point(&pixels, [middle + 5.0, 0.0]), SEEN_RED, "{middle}");
@@ -408,14 +484,25 @@ fn copies_cost() {
         width: 1920,
         height: 1080,
     };
+    const WARM_UP: u32 = 10;
+    const MEASURED: u32 = 200;
+    /// Сколько процессор действительно работал: сон в ожидании видеокарты сюда не входит.
+    fn worked() -> f64 {
+        let told = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
+        told.split(' ').next().unwrap().parse::<f64>().unwrap() / 1e6
+    }
     let gpu = gpu();
     gpu.set_profiling(true);
     let run = |name: &str, look: CopiesLook| {
         let wall = timeline(vec![vec![copied(plate([4.0, 4.0], RED), look)]]);
         let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
         let mut spent = Vec::new();
-        for number in 0..40 {
+        let mut before = 0.0;
+        for number in 0..WARM_UP + MEASURED {
             let at = MediaTime::from_secs_f64(f64::from(number) / 60.0);
+            if number == WARM_UP {
+                before = worked();
+            }
             let start = Instant::now();
             let frame = renderer.render(&wall, at, FULL).unwrap();
             spent.push(start.elapsed().as_secs_f64() * 1e3);
@@ -424,18 +511,21 @@ fn copies_cost() {
         }
         // Первые кадры собирают шейдеры и заводят память.
         let first = spent[0];
-        let mut settled = spent.split_off(10);
+        // Ядро считает работу потока крупными кусками, поэтому делим сумму за все кадры.
+        let busy = (worked() - before) / f64::from(MEASURED);
+        let mut settled = spent.split_off(WARM_UP as usize);
         settled.sort_by(f64::total_cmp);
         let timings = gpu.take_timings();
         let mut card: Vec<f64> = timings
             .iter()
             .flat_map(|timing| &timing.spans)
-            .filter(|span| span.label == "Copies")
-            .map(|span| f64::from(span.milliseconds))
+            .filter(|span| span.label.starts_with("Cop"))
+            .map(|span| span.milliseconds)
             .collect();
         card.sort_by(f64::total_cmp);
         println!(
-            "{name:>34}: процессор {:.3} мс (первый кадр {first:.1}), копии на видеокарте {:.2} мс",
+            "{name:>34}: процессор работал {:.3} мс, прошло {:.3} (первый кадр {first:.1}), копии на видеокарте {:.2} мс",
+            busy,
             settled[settled.len() / 2],
             card.get(card.len() / 2).copied().unwrap_or_default(),
         );

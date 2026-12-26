@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{color_range, error::Result, timeline::PixelSize};
 use gpu::{
-    Blend, Draw, EmbeddedShader, Format, Gpu, Graph, Image, Load, Pipeline, PipelineSpec, Sampler,
-    ShaderOrigin, ShaderTexts, Topology,
+    Blend, Compute, ComputePipeline, ComputeSpec, Draw, EmbeddedShader, Format, Gpu, Graph, Image,
+    Load, Pipeline, PipelineSpec, Purpose, Sampler, ShaderOrigin, ShaderTexts, Topology,
 };
 use std::{collections::HashMap, num::NonZeroU32, time::Instant};
 
@@ -42,6 +42,11 @@ pub(super) const INPUTS: EmbeddedShader = EmbeddedShader {
 const FORMULA: EmbeddedShader = EmbeddedShader {
     file: "formula.wgsl",
     text: formula::wgsl::LIBRARY,
+};
+
+const COPIES_SHARED: EmbeddedShader = EmbeddedShader {
+    file: "copies_shared.wgsl",
+    text: include_str!("shaders/copies_shared.wgsl"),
 };
 
 const COLOR_RANGE: EmbeddedShader = EmbeddedShader {
@@ -353,6 +358,17 @@ pub(super) struct ListRequest<'a> {
     pub(super) count: usize,
 }
 
+/// Столько копий считает одна группа вычисления.
+pub(super) const COUNTED_TOGETHER: u32 = 64;
+
+/// Вычисление, которое отвечает на формулы каждой копии.
+pub(super) struct Counting {
+    /// Входы, формулы и сам проход `count_copies`.
+    pub(super) text: String,
+    /// Сколько чисел в ответе одной копии.
+    pub(super) stride: u32,
+}
+
 /// Много копий одной картинки на пустом холсте.
 pub(super) struct CopiesRequest {
     pub(super) target: Image,
@@ -360,8 +376,10 @@ pub(super) struct CopiesRequest {
     /// Маска самой картинки: повторяется вместе с ней.
     pub(super) mask: Option<Image>,
     pub(super) parameters: Vec<u8>,
-    /// Функции `each_…`: числа на всех или формулы человека.
-    pub(super) each: String,
+    /// Входы и функции `each_…` рисования.
+    pub(super) drawing: String,
+    /// Проход, который заранее отвечает за формулы. `None` — формул нет.
+    pub(super) counting: Option<Counting>,
     pub(super) count: u32,
     /// На сколько полос разрезать холст, если точек слишком много.
     pub(super) bands: NonZeroU32,
@@ -370,6 +388,10 @@ pub(super) struct CopiesRequest {
 /// Вершин на четырёхугольник: два треугольника.
 const QUAD_VERTICES: u32 = 6;
 
+/// Каждая правка формулы оставляет прежний шейдер в запасе: отмена возвращает его сразу. Больше стольких не
+/// держим, чтобы память не росла.
+const MOST_FORMULAS: usize = 64;
+
 /// Конвейеры собираются при первом использовании и живут вместе с рендером.
 pub(super) struct Passes {
     gpu: Gpu,
@@ -377,6 +399,8 @@ pub(super) struct Passes {
     pipelines: HashMap<(Shader, Format), Pipeline>,
     /// Копии с разными формулами: в каждом шейдере своя.
     copies: HashMap<(String, Format), Pipeline>,
+    /// Формулы копий, по тексту.
+    counting: HashMap<String, ComputePipeline>,
     /// Шейдеры цепочек эффектов.
     programs: Programs,
 }
@@ -389,6 +413,7 @@ impl Passes {
             texts: ShaderTexts::new(shaders),
             pipelines: HashMap::new(),
             copies: HashMap::new(),
+            counting: HashMap::new(),
         }
     }
 
@@ -427,11 +452,17 @@ impl Passes {
         if changes.is_empty() {
             return false;
         }
-        let copied = [COMMON.file, FORMULA.file, Shader::Copies.text().file];
+        let copied = [
+            COMMON.file,
+            FORMULA.file,
+            COPIES_SHARED.file,
+            Shader::Copies.text().file,
+        ];
         let has_copies =
             !self.copies.is_empty() && changes.iter().any(|file| copied.contains(file));
         if has_copies {
             self.copies.clear();
+            self.counting.clear();
         }
         let affected: Vec<_> = self
             .pipelines
@@ -539,7 +570,24 @@ impl Passes {
             graph.clear(request.target, TRANSPARENT);
             return Ok(());
         };
-        let pipeline = self.copies_pipeline(&request.each, graph.format(request.target))?;
+        let pipeline = self.copies_pipeline(&request.drawing, graph.format(request.target))?;
+        let buffers = match &request.counting {
+            None => Vec::new(),
+            Some(counting) => {
+                let answers = u64::from(copies.get()) * u64::from(counting.stride) * 4;
+                let answers = self.gpu.create_storage(Purpose::Canvas, answers)?;
+                let described = self.gpu.create_geometry(&[&request.parameters])?;
+                graph.compute(Compute {
+                    label: "Copy formulas".to_owned(),
+                    pipeline: self.counting_pipeline(&counting.text)?,
+                    inputs: Vec::new(),
+                    buffers: vec![described, answers.clone()],
+                    parameters: Vec::new(),
+                    groups: [copies.get().div_ceil(COUNTED_TOGETHER), 1, 1],
+                });
+                vec![answers]
+            }
+        };
         graph.draw(Draw {
             label: "Copies".to_owned(),
             pipeline,
@@ -552,7 +600,7 @@ impl Passes {
             // Четырёхугольник полосой.
             vertices: 4,
             copies,
-            buffers: Vec::new(),
+            buffers,
             bands: request.bands,
         });
         Ok(())
@@ -568,19 +616,36 @@ impl Passes {
     }
 
     /// Шейдер копий с такими функциями `each_…`.
-    fn copies_pipeline(&mut self, each: &str, target: Format) -> Result<Pipeline> {
-        /// Каждая правка формулы оставляет прежний шейдер в запасе: отмена возвращает его сразу. Больше
-        /// стольких не держим, чтобы память не росла.
-        const MOST: usize = 64;
-        let key = (each.to_owned(), target);
+    fn copies_pipeline(&mut self, drawing: &str, target: Format) -> Result<Pipeline> {
+        let key = (drawing.to_owned(), target);
         if let Some(pipeline) = self.copies.get(&key) {
             return Ok(pipeline.clone());
         }
-        let pipeline = self.build_with(Shader::Copies, target, each)?;
-        if self.copies.len() >= MOST {
+        let shared = self.texts.text(COPIES_SHARED).to_owned();
+        let extra = format!("{shared}{drawing}");
+        let pipeline = self.build_with(Shader::Copies, target, &extra)?;
+        if self.copies.len() >= MOST_FORMULAS {
             self.copies.clear();
         }
         self.copies.insert(key, pipeline.clone());
+        Ok(pipeline)
+    }
+
+    fn counting_pipeline(&mut self, text: &str) -> Result<ComputePipeline> {
+        if let Some(pipeline) = self.counting.get(text) {
+            return Ok(pipeline.clone());
+        }
+        let parts = [FORMULA, COPIES_SHARED].map(|part| self.texts.text(part).to_owned());
+        let wgsl = format!("{}\n{text}", parts.concat());
+        let pipeline = self.gpu.create_compute_pipeline(&ComputeSpec {
+            label: "формулы копий",
+            wgsl: &wgsl,
+            entry: "count_copies",
+        })?;
+        if self.counting.len() >= MOST_FORMULAS {
+            self.counting.clear();
+        }
+        self.counting.insert(text.to_owned(), pipeline.clone());
         Ok(pipeline)
     }
 

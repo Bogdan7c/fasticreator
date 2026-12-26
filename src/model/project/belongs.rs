@@ -40,6 +40,9 @@ impl Clip {
             || self.matte.is_some()
             || self.beside.is_some()
             || self.shape().is_some_and(|shape| !shape.wraps().is_empty())
+            || self
+                .copies()
+                .is_some_and(|copies| !copies.guide().is_empty())
     }
 
     /// Есть ли у клипа место в кадре. Слой эффектов накрывает кадр целиком, а звук не виден.
@@ -386,6 +389,7 @@ impl Project {
             if let Some(shape) = clip.shape_mut() {
                 shape.share_wraps(left, right);
             }
+            clip.share_guide(left, right);
         }
     }
 
@@ -439,6 +443,7 @@ impl Project {
             if let Some(shape) = clip.shape_mut() {
                 shape.drop_lost_wraps(|title| known.contains(title));
             }
+            clip.drop_lost_guide(|guide| known.contains(guide));
         }
         for id in known {
             if self.members_of(id).contains(&id)
@@ -469,8 +474,9 @@ impl Clip {
             }
         }
         if let Some(shape) = self.shape_mut() {
-            shape.move_wraps(copy_of);
+            shape.move_wraps(&copy_of);
         }
+        self.move_guide(copy_of);
     }
 }
 

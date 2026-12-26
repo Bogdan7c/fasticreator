@@ -210,6 +210,9 @@ pub struct PinsFile {
 /// Копии клипа. Запись есть, даже если все ручки заводские: сами копии включены.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CopiesFile {
+    /// Клипы с фигурой, по которой копии стоят.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guide: Vec<Number>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
