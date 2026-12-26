@@ -373,3 +373,65 @@ fn an_edited_force_is_news_for_the_player() {
     stage.project.set_force_kind(wind, ForceKind::Wind).unwrap();
     expect_news(&stage, "другая сила");
 }
+
+/// Падение на несколько минут: досчитать его до конца за время теста нельзя.
+fn endless_fall(stage: &mut Stage, height: f32) -> ClipId {
+    let shape = Shape::new(ShapeKind::Rectangle);
+    let spec = ClipSpec::shape(shape, range(0.0, 600.0));
+    let physics = Physics::new(PhysicsRole::Solid);
+    stage.put(spec.with_physics(physics), [0.0, height])
+}
+
+fn is_counted_whole(plan: &PlaybackPlan) -> bool {
+    let readiness = plan.bodies().unwrap().unhurried().readiness();
+    readiness.is_some_and(|known| known.ready >= known.end)
+}
+
+/// Пока тянут ручку, плеер рисует кадр прежнего мира. Ждать, пока досчитают новый, он не должен.
+#[test]
+fn a_frame_in_progress_does_not_wait_for_the_newest_world() {
+    let mut stage = Stage::new();
+    let clip = endless_fall(&mut stage, -300.0);
+    let older = stage.plan();
+    stage.set(clip, PhysicsKnob::Bounce, 90.0.into());
+    let newest = stage.plan();
+    let look = found(&older, clip).posed_look_at(seconds(1.0));
+    assert!(look.middle.y > -300.0);
+    assert!(!is_counted_whole(&newest), "сначала досчитали новый");
+    // А новый никуда не делся.
+    let look = found(&newest, clip).posed_look_at(seconds(2.0));
+    assert!(look.middle.y > -300.0);
+}
+
+/// Брошенный мир видеокарту не занимает, но если на него снова смотрят, его досчитывают.
+#[test]
+fn an_abandoned_world_waits_until_somebody_looks_again() {
+    let mut stage = Stage::new();
+    let clip = endless_fall(&mut stage, -300.0);
+    let ready_of = |plan: &PlaybackPlan| {
+        let readiness = plan.bodies().unwrap().unhurried().readiness();
+        readiness.map_or(Time::ZERO, |known| known.ready)
+    };
+    let first = stage.plan();
+    found(&first, clip).posed_look_at(seconds(0.5));
+    drop(first);
+    stage.set(clip, PhysicsKnob::Bounce, 90.0.into());
+    let second = stage.plan();
+    // Начатая порция могла застать момент, когда на прежний мир ещё смотрели.
+    found(&second, clip).posed_look_at(seconds(0.5));
+    let peek = |stage: &mut Stage, bounce: f32| {
+        stage.set(clip, PhysicsKnob::Bounce, bounce.into());
+        ready_of(&stage.plan())
+    };
+    let left_at = peek(&mut stage, 45.0);
+    found(&second, clip).posed_look_at(seconds(4.0));
+    let found_at = peek(&mut stage, 45.0);
+    let grown = found_at.as_secs_f64() - left_at.as_secs_f64();
+    assert!(
+        grown < 2.0,
+        "считали без зрителей: {left_at:?} {found_at:?}"
+    );
+    let again = stage.plan();
+    let look = found(&again, clip).posed_look_at(found_at.max(seconds(5.0)));
+    assert!(look.middle.y > -300.0);
+}

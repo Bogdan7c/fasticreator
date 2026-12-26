@@ -40,6 +40,7 @@ Owner decisions (binding):
 - Text room, rows and columns, middle and length of a graphic: `mem:layout`.
 - A clip as a mask for another one, puppet pins: `mem:mattes-pins`.
 - A clip repeated many times (grid, circle, along or inside a shape), formulas per copy: `mem:copies`.
+- Rigid bodies: falling letters, obstacles, forces, hits (`crates/physics`, `src/engine/solids`): `mem:physics`.
 - Particles, forces, the fixed-step clock and snapshots: `mem:simulations`.
 - Building a project by a JavaScript scene script: `mem:scene-scripts`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.

@@ -16,7 +16,10 @@ use crate::{
 use physics::State;
 use std::{
     collections::HashMap,
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -32,6 +35,10 @@ pub(super) struct Course {
     pub(super) world: World,
     progress: Mutex<Progress>,
     advanced: Condvar,
+    /// Сколько кадров прямо сейчас стоят из-за этого мира.
+    waiting: AtomicUsize,
+    /// Билет есть у каждого, кто на этот мир смотрит.
+    ticket: Arc<()>,
 }
 
 #[derive(Default)]
@@ -248,7 +255,19 @@ impl Course {
             world,
             progress: Mutex::default(),
             advanced: Condvar::new(),
+            waiting: AtomicUsize::new(0),
+            ticket: Arc::default(),
         }
+    }
+
+    /// Стоит ли из-за этого мира чей-нибудь кадр.
+    pub(super) fn holds_someone_up(&self) -> bool {
+        self.waiting.load(Ordering::Relaxed) > 0
+    }
+
+    /// Смотрит ли на мир хоть кто-нибудь: плеер, экспорт или окно.
+    pub(super) fn is_watched(&self) -> bool {
+        Arc::strong_count(&self.ticket) > 1
     }
 
     /// Паника соседа готовое не портит: шаги только дописывают.
@@ -286,6 +305,7 @@ impl Course {
         /// Просыпаться время от времени надёжнее, чем верить, что разбудят.
         const NAP: Duration = Duration::from_millis(200);
         let mut progress = self.progress();
+        let mut place = None;
         loop {
             let wanted = progress.layout().map(|layout| {
                 let step = step_at(at).0 - layout.first;
@@ -294,9 +314,26 @@ impl Course {
             if progress.is_over || wanted.is_some_and(|wanted| progress.steps.len() > wanted) {
                 return progress;
             }
+            place.get_or_insert_with(|| Queued::new(&self.waiting));
             let woken = self.advanced.wait_timeout(progress, NAP);
             progress = woken.unwrap_or_else(PoisonError::into_inner).0;
         }
+    }
+}
+
+/// Место в очереди за кадром: пока оно есть, расчёт занят этим миром прежде остальных.
+struct Queued<'a>(&'a AtomicUsize);
+
+impl<'a> Queued<'a> {
+    fn new(waiting: &'a AtomicUsize) -> Self {
+        waiting.fetch_add(1, Ordering::Relaxed);
+        Self(waiting)
+    }
+}
+
+impl Drop for Queued<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -313,6 +350,7 @@ enum Patience {
 pub(super) struct Fallen {
     course: Arc<Course>,
     patience: Patience,
+    _ticket: Arc<()>,
     /// Пока на тела смотрят, поток расчёта не закрывают.
     office: Arc<Office>,
 }
@@ -321,6 +359,7 @@ impl Fallen {
     pub(super) fn waiting(course: Arc<Course>, office: Arc<Office>) -> Self {
         Self {
             office,
+            _ticket: course.ticket.clone(),
             course,
             patience: Patience::Waits,
         }
@@ -353,6 +392,7 @@ impl Bodies for Fallen {
     fn unhurried(&self) -> Arc<dyn Bodies> {
         Arc::new(Self {
             course: self.course.clone(),
+            _ticket: self.course.ticket.clone(),
             patience: Patience::TakesWhatIsReady,
             office: self.office.clone(),
         })

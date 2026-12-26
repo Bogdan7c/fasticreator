@@ -119,7 +119,6 @@ impl WorldMaker for Maker {
                     course: course.clone(),
                     before,
                 });
-                shared.asked.notify_all();
                 course
             }
         };
@@ -127,7 +126,10 @@ impl WorldMaker for Maker {
             desk.known.pop_front();
         }
         desk.known.push_back(course.clone());
-        Arc::new(Fallen::waiting(course, self.office.clone()))
+        let fallen = Fallen::waiting(course, self.office.clone());
+        // Мир могли бросить на полпути, а теперь на него снова смотрят.
+        shared.asked.notify_all();
+        Arc::new(fallen)
     }
 }
 
@@ -150,9 +152,9 @@ impl Shared {
         let mut running: Vec<Running> = Vec::new();
         let mut studio = Studio::default();
         loop {
-            {
+            let next = {
                 let mut desk = self.desk();
-                while running.is_empty() && desk.queue.is_empty() && !desk.is_closed {
+                while next_of(&running).is_none() && desk.queue.is_empty() && !desk.is_closed {
                     desk = self
                         .asked
                         .wait(desk)
@@ -167,29 +169,41 @@ impl Shared {
                 }
                 // Мир, который никто уже не показывает и не помнит, считать незачем.
                 running.retain(|job| Arc::strong_count(&job.course) > 1);
-            }
-            let Some(job) = running.last_mut() else {
+                next_of(&running)
+            };
+            let Some(next) = next else {
+                studio.rest();
                 continue;
             };
+            let job = &mut running[next];
             match job.advance(gpu, &mut studio) {
                 Ok(Pace::Goes) => {}
                 Ok(Pace::Done) => {
                     job.course.finish();
-                    running.pop();
+                    running.remove(next);
                 }
                 Err(error) => {
                     // Клипы останутся там, где их отпустили: это лучше, чем плеер, который ждёт вечно.
                     eprintln!("Физика не посчиталась: {error}");
                     job.course.finish();
-                    running.pop();
+                    running.remove(next);
                 }
             }
-            if running.is_empty() {
+            if next_of(&running).is_none() {
                 studio.rest();
             }
             wake();
         }
     }
+}
+
+/// Какой мир считать сейчас. Пока тянут ручку, миры сменяются быстрее кадров, и плеер стоит из-за одного из прежних:
+/// его и считают первым. Потом — самый новый. Мир, который помнят на случай отмены, но никто не смотрит, ждёт.
+fn next_of(running: &[Running]) -> Option<usize> {
+    let urgent = running
+        .iter()
+        .rposition(|job| job.course.holds_someone_up());
+    urgent.or_else(|| running.iter().rposition(|job| job.course.is_watched()))
 }
 
 /// Поток кончился сам или упал: ждать его больше некому.
