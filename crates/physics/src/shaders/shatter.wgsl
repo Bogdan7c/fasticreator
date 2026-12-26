@@ -337,6 +337,8 @@ fn carve(@builtin(global_invocation_id) id: vec3u) {
     let header = header_of(id.x);
     let is_fresh = cracks[bodies[id.x].piece].news == FRESH;
     cells[header] = vec4f(0.0);
+    // Сторон у клетки бывает меньше, чем мест: в пустых не должно остаться чужое, иначе повтор отличался бы.
+    for (var side = 0u; side < MOST_SIDES; side++) { cells[header + 1u + side] = vec4f(0.0); }
     if is_fresh { fates[id.x] = 0u; }
     let seed = seeds[id.x];
     if seed.x >= NOWHERE { return; }
