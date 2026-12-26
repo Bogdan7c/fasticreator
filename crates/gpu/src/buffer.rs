@@ -6,7 +6,7 @@ use crate::{
 };
 use ash::vk;
 use gpu_allocator::{MemoryLocation, vulkan::Allocation};
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 
 /// Копия дешёвая: память одна на всех.
 #[derive(Clone)]
@@ -71,6 +71,9 @@ impl Buffer {
     /// Буфер, в который видеокарта складывает данные для процессора.
     pub(crate) fn for_reading(device: &Arc<Device>, size: usize) -> Result<Self> {
         let usage = vk::BufferUsageFlags::TRANSFER_DST;
+        device
+            .told_processor
+            .fetch_add(size as u64, Ordering::Relaxed);
         Inner::create(
             device,
             Purpose::Transfer,

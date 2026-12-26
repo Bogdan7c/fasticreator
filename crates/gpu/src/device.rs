@@ -14,7 +14,7 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::{
     ffi::{CStr, c_char},
     mem::ManuallyDrop,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
 };
 
 /// Версия Vulkan, где рисование без объектов прохода, новые барьеры и счётчик готовности
@@ -72,6 +72,8 @@ pub(crate) struct Device {
     /// Кого просить освободить память, когда её не хватает.
     pub(crate) evictors: Evictors,
     pub(crate) reports_budget: bool,
+    /// Сколько байтов видеокарта отдала процессору за всё время.
+    pub(crate) told_processor: AtomicU64,
     pub(crate) instance: ash::Instance,
     messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     pub(crate) complaints: Arc<Complaints>,
@@ -162,6 +164,7 @@ impl Device {
             ledger: Ledger::default(),
             evictors: Evictors::default(),
             reports_budget: candidate.reports_budget,
+            told_processor: AtomicU64::new(0),
             instance,
             messenger: guard.messenger.take(),
             complaints,

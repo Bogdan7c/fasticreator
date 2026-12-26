@@ -96,6 +96,17 @@ impl Fallen {
         })
     }
 
+    /// То же вместе с лентой: рисование читает её само.
+    fn tape(&self, at: Time) -> MutexGuard<'_, Progress> {
+        match self.patience {
+            Patience::Waits => {
+                let ask = || self.office.wonder(&self.course);
+                self.course.wait_for_tape(at, ask)
+            }
+            Patience::TakesWhatIsReady => self.course.progress(),
+        }
+    }
+
     fn progress(&self, at: Time) -> MutexGuard<'_, Progress> {
         match self.patience {
             Patience::Waits => self.course.wait_for(at),
@@ -111,7 +122,7 @@ impl Fallen {
         at: Time,
         reach: Option<f32>,
     ) -> Option<Posed> {
-        let progress = self.progress(at);
+        let progress = self.tape(at);
         let layout = progress.layout()?;
         let owner: &Owner = layout.owners.get(&clip)?;
         let reach = reach.unwrap_or(owner.reach * layout.units.pixels);

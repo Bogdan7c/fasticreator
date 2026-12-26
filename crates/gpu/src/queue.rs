@@ -159,6 +159,11 @@ impl Gpu {
         lock(&self.0.lost).clone()
     }
 
+    /// Сколько байтов видеокарта отдала процессору за всё время. Состояние расчётов сюда попадать не должно.
+    pub fn told_processor(&self) -> u64 {
+        self.0.device.told_processor.load(Ordering::Relaxed)
+    }
+
     /// Нарушения, найденные строгой проверкой. Без неё список пуст.
     pub fn complaints(&self) -> Vec<String> {
         self.0.device.complaints.list()

@@ -24,15 +24,17 @@ pub const CANVAS: PixelSize = PixelSize {
 /// её выключает `FASTICUT_GPU_CHECK=0`.
 pub fn gpu() -> gpu::Gpu {
     static GPU: OnceLock<gpu::Gpu> = OnceLock::new();
-    GPU.get_or_init(|| {
-        let validation = match std::env::var_os(gpu::Validation::VARIABLE) {
-            Some(_) => gpu::Validation::from_environment(),
-            None => gpu::Validation::Strict,
-        };
-        gpu::Gpu::headless(validation)
-            .expect("для тестов движка нужны видеокарта и vulkan-validation-layers")
-    })
-    .clone()
+    GPU.get_or_init(own_gpu).clone()
+}
+
+/// Видеокарта, которую не делят с другими проверками: по ней можно считать, сколько она отдала процессору.
+pub fn own_gpu() -> gpu::Gpu {
+    let validation = match std::env::var_os(gpu::Validation::VARIABLE) {
+        Some(_) => gpu::Validation::from_environment(),
+        None => gpu::Validation::Strict,
+    };
+    gpu::Gpu::headless(validation)
+        .expect("для тестов движка нужны видеокарта и vulkan-validation-layers")
 }
 
 /// Создаёт файл командой `ffmpeg`. Готовый файл лежит в `target` и служит следующим

@@ -128,8 +128,29 @@ impl Answers {
         }
     }
 
+    /// Моменты, о которых спросили и ещё не услышали ответа.
+    pub(super) fn asked_moments(&self) -> Vec<Time> {
+        let desk = self.desk();
+        let asked = desk.asked.iter();
+        asked
+            .flat_map(|question| question.moments.clone())
+            .collect()
+    }
+
     fn take_asked(&self) -> Vec<Question> {
         std::mem::take(&mut self.desk().asked)
+    }
+
+    /// Возвращает вопросы, на которые ещё нечем ответить. Если о том же успели спросить иначе, прежний вопрос не нужен.
+    fn put_back(&self, questions: Vec<Question>) {
+        let mut desk = self.desk();
+        for question in questions {
+            let is_known =
+                |other: &Question| (other.clip, other.topic) == (question.clip, question.topic);
+            if !desk.asked.iter().any(is_known) {
+                desk.asked.push(question);
+            }
+        }
     }
 
     fn put(&self, question: Question, answer: Answer, is_final: bool) {
@@ -151,11 +172,19 @@ pub(super) fn answer_all(
     glance: &mut Option<Glance>,
 ) -> Result<bool, AnswerError> {
     let mut has_told = false;
+    let mut waiting = Vec::new();
     for question in course.answers.take_asked() {
         let is_final = {
             let progress = course.progress();
-            // Пока нет ни одного шага, отвечать нечем: спросят ещё раз, когда расчёт двинется.
-            if progress.steps().is_empty() {
+            let is_torn = question
+                .moments
+                .iter()
+                .any(|at| progress.missing(*at).next().is_some());
+            // Пока нет ни одного шага или нужного куска ленты, отвечать нечем: вопрос подождёт, пока расчёт двинется.
+            if !progress.is_over() && progress.steps().is_empty()
+                || is_torn && !progress.is_broken()
+            {
+                waiting.push(question);
                 continue;
             }
             question.moments.iter().all(|at| progress.covers(*at))
@@ -165,6 +194,7 @@ pub(super) fn answer_all(
         course.answers.put(question, answer, is_final);
         has_told = true;
     }
+    course.answers.put_back(waiting);
     Ok(has_told)
 }
 

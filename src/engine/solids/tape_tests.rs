@@ -1,0 +1,96 @@
+//! Лента с местами тел: сколько она занимает, как её выбрасывают и возвращают, и что из видеопамяти уходит процессору.
+#![allow(clippy::unwrap_used)]
+use super::{
+    hit_tests::timeline,
+    picture_tests::VIEW,
+    stage_of,
+    tests::{Stage, range, seconds},
+    works::SolidsWorks,
+};
+use crate::{
+    engine::{plan::PlaybackPlan, to_media_time},
+    model::{
+        physics::{Physics, PhysicsKnob as Knob, PhysicsRole},
+        project::ClipSpec,
+    },
+};
+use media_engine::{
+    render::{FrameRenderer, RenderPace},
+    test_support::{gpu, own_gpu},
+};
+use std::sync::Arc;
+
+/// Лента не помещается, и далёкие секунды выброшены. Кадр и окно всё равно получают то же самое, в каком порядке бы их ни
+/// смотрели.
+#[test]
+fn a_forgotten_second_is_counted_again_and_is_the_same() {
+    let mut stage = Stage::new();
+    let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+    stage.set(load, Knob::Bounce, 80.0.into());
+    stage.set(load, Knob::Throw, 200.0.into());
+    let moments = [0.4, 5.6, 2.2, 0.41, 3.99, 4.01, 1.0];
+    let places = |stage: &Stage| moments.map(|at| stage.look(load, at));
+    let whole = places(&stage);
+    let way: Vec<_> = moments.iter().map(|at| seconds(*at)).collect();
+    let keys = |stage: &Stage| {
+        let bodies = stage.plan().bodies().unwrap();
+        bodies.rides_of(load, &way).unwrap()
+    };
+    let kept = keys(&stage);
+
+    // Места хватает на одну секунду из шести.
+    stage.works = SolidsWorks::within(1, gpu(), Arc::new(|| {})).unwrap();
+    // Монтаж держат, как его держит плеер: тогда выбрасывает только нехватка места.
+    let plan: PlaybackPlan = stage.plan();
+    let _bodies = plan.bodies();
+    assert_eq!(places(&stage), whole);
+    assert_eq!(keys(&stage), kept);
+    assert_eq!(places(&stage), whole);
+    let left = stage.works.reels();
+    assert!((1..=5).contains(&left), "{left} кусков");
+}
+
+/// Главное обещание: состояние остаётся в видеопамяти. Сколько бы тел ни падало, процессору уходит одно и то же число
+/// байтов: удары, рамка выделения и путь.
+#[test]
+fn the_processor_hears_as_much_about_a_thousand_bodies_as_about_fifty() {
+    let told_about = |letters: usize| {
+        let gpu = own_gpu();
+        let mut stage = Stage::new();
+        stage.works = SolidsWorks::new(gpu.clone(), Arc::new(|| {})).unwrap();
+        // Длинный титр ложится строками.
+        let lines: Vec<String> = (0..letters / 48).map(|_| "o".repeat(48)).collect();
+        let spec = ClipSpec::text("T", &lines.join("\n"), range(0.0, 1.0));
+        let solid = Physics::new(PhysicsRole::Solid);
+        let title = stage.put(spec.with_physics(solid), [0.0; 2]);
+        stage.restyle(title, |style| style.set_scale_axes(20.0, 20.0));
+        let plan = stage.plan();
+        let montage = timeline(&plan);
+        let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+        for at in [0.3, 0.6, 0.9] {
+            let at = to_media_time(seconds(at));
+            let frame = renderer.render(&montage, at, VIEW).unwrap();
+            assert_eq!(frame.issues, vec![]);
+        }
+        // Мир досчитывают в фоне: сравнивать можно только целые.
+        let whole = stage_of(&plan.bodies().unwrap()).unwrap();
+        let posed = whole.posture_at(title, seconds(1.0), None).unwrap();
+        assert_eq!(posed.posture.skeleton.parts(), letters);
+        let drawn = gpu.told_processor();
+        // Окно спрашивает о том же титре: путь и края частей.
+        let window = plan.bodies().unwrap().unhurried();
+        let moments = [seconds(0.5), seconds(0.9)];
+        let started = std::time::Instant::now();
+        while window.way_of(title, &moments).is_empty()
+            || window.rings_at(title, seconds(0.9)).is_none()
+        {
+            assert!(started.elapsed().as_secs() < 20, "окно не дождалось ответа");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        (drawn, gpu.told_processor() - drawn)
+    };
+    // Рамок в ответе шестнадцать, и на них буквы делятся поровну.
+    let (few, many) = (told_about(48), told_about(960));
+    assert!(few.0 > 0 && few.1 > 0);
+    assert_eq!(few, many);
+}

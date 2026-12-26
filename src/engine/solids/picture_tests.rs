@@ -20,7 +20,7 @@ use media_engine::{
     timeline::{PixelSize, TextCount, VisualContent},
 };
 
-const VIEW: PixelSize = PixelSize {
+pub(super) const VIEW: PixelSize = PixelSize {
     width: 960,
     height: 540,
 };

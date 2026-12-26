@@ -77,6 +77,10 @@ impl Reel {
     pub const fn bodies(&self) -> usize {
         self.bodies
     }
+
+    pub const fn bytes(&self) -> u64 {
+        (self.bodies * self.steps * Self::RECORD) as u64
+    }
 }
 
 impl Snapshot {

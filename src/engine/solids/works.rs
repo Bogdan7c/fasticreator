@@ -27,6 +27,9 @@ const REMEMBERED: usize = 8;
 /// Столько длится одна отправка: видеокарта успевает и показать кадр, и посчитать физику.
 const TARGET: Duration = Duration::from_millis(20);
 const MOST_STEPS: usize = 60;
+/// Столько видеопамяти занимают ленты всех миров вместе: это восемь минут падения тысячи предметов. Это защита памяти, а
+/// не вкус: ответ от неё не меняется, выброшенное считают снова.
+const ROOM: u64 = 512 * 1024 * 1024;
 
 /// Физика всех монтажей проекта. Поток живёт, пока ответов ждёт хоть кто-нибудь: и сам владелец, и собранный монтаж.
 #[derive(Clone)]
@@ -39,6 +42,8 @@ pub(super) struct Office {
 }
 
 struct Shared {
+    /// Сколько байтов отдано лентам всех миров.
+    room: u64,
     desk: Mutex<Desk>,
     asked: Condvar,
 }
@@ -63,7 +68,12 @@ struct Order {
 impl SolidsWorks {
     /// `wake` просит окно перерисоваться, когда посчитано ещё немного.
     pub(crate) fn new(gpu: Gpu, wake: Wake) -> std::io::Result<Self> {
+        Self::within(ROOM, gpu, wake)
+    }
+
+    pub(super) fn within(room: u64, gpu: Gpu, wake: Wake) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
+            room,
             desk: Mutex::default(),
             asked: Condvar::new(),
         });
@@ -75,6 +85,13 @@ impl SolidsWorks {
             shared,
             worker: Some(worker),
         })))
+    }
+
+    /// Сколько кусков ленты лежит в видеопамяти у всех миров вместе.
+    #[cfg(test)]
+    pub(super) fn reels(&self) -> usize {
+        let desk = self.0.shared.desk();
+        desk.known.iter().map(|own| own.progress().reels()).sum()
     }
 
     /// Тот же расчёт для снимка монтажа.
@@ -199,35 +216,92 @@ impl Shared {
                     running.push(Running::new(order));
                 }
                 // Мир, который никто уже не показывает и не помнит, считать незачем.
-                running.retain(|job| Arc::strong_count(&job.course) > 1);
+                running.retain(|job| {
+                    Arc::strong_count(&job.course) > 1 && (!job.is_done || job.course.is_watched())
+                });
                 (next_of(&running), std::mem::take(&mut desk.curious))
             };
             // Ответ короткий, а рука ждёт его прямо сейчас: сначала он.
+            bring_back(&curious, &mut running, gpu);
             if tell(&curious, gpu, &mut glance) {
                 wake();
             }
+            // Вернувшееся тоже занимает место, а ответ уже отдан.
+            self.tidy();
             let Some(next) = next else {
                 studio.rest();
                 continue;
             };
             let job = &mut running[next];
+            let course = job.course.clone();
             match job.advance(gpu, (&mut studio, &mut programs)) {
                 Ok(Pace::Goes) => {}
                 Ok(Pace::Done) => {
                     job.course.finish();
-                    running.remove(next);
+                    // Собранные тела ещё пригодятся: по ним возвращают выброшенные куски ленты.
+                    job.is_done = true;
                 }
                 Err(error) => {
                     // Клипы останутся там, где их отпустили: это лучше, чем плеер, который ждёт вечно.
                     eprintln!("Физика не посчиталась: {error}");
+                    job.course.give_up();
                     job.course.finish();
                     running.remove(next);
                 }
+            }
+            self.tidy();
+            // Вопрос мог ждать как раз этих шагов.
+            if tell(&[course], gpu, &mut glance) {
+                wake();
             }
             if next_of(&running).is_none() {
                 studio.rest();
             }
             wake();
+        }
+    }
+}
+
+impl Shared {
+    /// Следит, чтобы ленты не заняли лишнего. Первыми страдают миры, на которые никто не смотрит.
+    fn tidy(&self) {
+        let known: Vec<_> = self.desk().known.iter().cloned().collect();
+        let sizes = known.iter().map(|course| course.progress().bytes());
+        let mut extra = sizes.sum::<u64>().saturating_sub(self.room);
+        let (watched, idle): (Vec<_>, Vec<_>) =
+            known.into_iter().partition(|course| course.is_watched());
+        for course in idle.iter().chain(&watched) {
+            if extra == 0 {
+                return;
+            }
+            let mut progress = course.progress();
+            let before = progress.bytes();
+            progress.shrink(before.saturating_sub(extra));
+            extra = extra.saturating_sub(before - progress.bytes());
+        }
+    }
+}
+
+/// Считает заново выброшенные куски ленты, без которых не ответить: и те, что ждёт кадр, и те, о которых спросило окно.
+fn bring_back(curious: &[Arc<Course>], running: &mut Vec<Running>, gpu: &Gpu) {
+    for course in curious {
+        course.want(&course.answers.asked_moments());
+        let has_job = running.iter().any(|job| Arc::ptr_eq(&job.course, course));
+        if course.next_wanted().is_some() && !has_job {
+            // Мир давно посчитан, и тела разобрали. Соберут их снова, а всё готовое он возьмёт у самого себя.
+            running.push(Running::new(Order {
+                course: course.clone(),
+                before: Some(course.clone()),
+            }));
+        }
+    }
+    for job in running {
+        if job.course.next_wanted().is_none() {
+            continue;
+        }
+        if let Err(error) = job.bring_back(gpu) {
+            eprintln!("Физика не вернула выброшенное: {error}");
+            job.course.give_up();
         }
     }
 }
@@ -247,10 +321,15 @@ fn tell(curious: &[Arc<Course>], gpu: &Gpu, glance: &mut Option<Glance>) -> bool
 /// Какой мир считать сейчас. Пока тянут ручку, миры сменяются быстрее кадров, и плеер стоит из-за одного из прежних:
 /// его и считают первым. Потом — самый новый. Мир, который помнят на случай отмены, но никто не смотрит, ждёт.
 fn next_of(running: &[Running]) -> Option<usize> {
+    let left = |job: &Running| !job.is_done;
     let urgent = running
         .iter()
-        .rposition(|job| job.course.holds_someone_up());
-    urgent.or_else(|| running.iter().rposition(|job| job.course.is_watched()))
+        .rposition(|job| left(job) && job.course.holds_someone_up());
+    urgent.or_else(|| {
+        running
+            .iter()
+            .rposition(|job| left(job) && job.course.is_watched())
+    })
 }
 
 /// Поток кончился сам или упал: ждать его больше некому.
@@ -278,6 +357,7 @@ struct Running {
     stage: Stage,
     /// Сколько шагов отправлять за раз: зависит от того, сколько заняли прошлые.
     batch: usize,
+    is_done: bool,
 }
 
 /// До чего дошла работа.
@@ -310,6 +390,7 @@ impl Running {
             before: order.before,
             stage: Stage::New,
             batch: 4,
+            is_done: false,
         }
     }
 
@@ -389,10 +470,9 @@ impl Running {
         let steps: Vec<Step> = numbers
             .map(|number| script.step(script.first + number as i64))
             .collect();
-        let started = Instant::now();
-        let news = ready.solver.run(&steps, &reel, place)?.wait(gpu)?;
-        let spent = started.elapsed().as_secs_f64() / steps.len() as f64;
-        self.batch = ((TARGET.as_secs_f64() / spent) as usize).clamp(1, MOST_STEPS);
+        let news = timed(&mut self.batch, &steps, || {
+            ready.solver.run(&steps, &reel, place)?.wait(gpu)
+        })?;
         ready.done += count;
         let is_reel_over = ready.done.is_multiple_of(REEL_STEPS);
         let kept = is_reel_over.then(|| ready.solver.keep()).transpose()?;
@@ -400,6 +480,40 @@ impl Running {
             .add(steps.iter().map(Step::print).zip(news), kept);
         ready.reel = Some(reel);
         Ok(Pace::Goes)
+    }
+
+    /// Проходит выброшенные куски ленты ещё раз, со снимка перед каждым. Там, где расчёт остановился, он потом и продолжит.
+    fn bring_back(&mut self, gpu: &Gpu) -> Result<(), WorkError> {
+        // Тела ещё собирают: кусок вернут, как только соберут.
+        let Stage::Counting(ready) = &mut self.stage else {
+            return Ok(());
+        };
+        let script = Script::of(&self.course.world, &ready.cast, ready.span);
+        let whole = (script.last - script.first) as usize;
+        let here = ready.solver.keep()?;
+        while let Some(number) = self.course.next_wanted() {
+            let first = number * REEL_STEPS;
+            let length = (whole - first).min(REEL_STEPS);
+            let reel = Reel::new(gpu, ready.cast.count(), length)?;
+            let start = self.course.progress().start_of(number);
+            ready.solver.rewind(start);
+            let mut place = 0;
+            while place < length {
+                let count = (length - place).min(self.batch);
+                let numbers = first + place..first + place + count;
+                let steps: Vec<Step> = numbers
+                    .map(|number| script.step(script.first + number as i64))
+                    .collect();
+                // Удары и отпечатки этих шагов уже известны.
+                timed(&mut self.batch, &steps, || {
+                    ready.solver.run(&steps, &reel, place)?.wait(gpu)
+                })?;
+                place += count;
+            }
+            self.course.restore(number, reel);
+        }
+        ready.solver.rewind(Some(here));
+        Ok(())
     }
 
     /// Собирает тела и берёт готовое начало из прежнего мира. `None` — считать нечего.
@@ -426,9 +540,6 @@ impl Running {
             let progress = self.course.progress();
             (progress.steps().len(), progress.start())
         };
-        if done == (last - first) as usize {
-            return Ok(None);
-        }
         let programs = match programs {
             Some(ready) => ready,
             None => programs.insert(Programs::build(gpu)?),
@@ -452,4 +563,17 @@ impl Running {
             done,
         }))
     }
+}
+
+/// Делает работу и подбирает, сколько шагов отправить в следующий раз.
+fn timed<T>(
+    batch: &mut usize,
+    steps: &[Step],
+    work: impl FnOnce() -> Result<T, PhysicsError>,
+) -> Result<T, PhysicsError> {
+    let started = Instant::now();
+    let done = work()?;
+    let spent = started.elapsed().as_secs_f64() / steps.len() as f64;
+    *batch = ((TARGET.as_secs_f64() / spent) as usize).clamp(1, MOST_STEPS);
+    Ok(done)
 }

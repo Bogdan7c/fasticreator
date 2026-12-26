@@ -9,6 +9,7 @@ use crate::{engine::plan::World, model::time::Time};
 use media_engine::timeline::{BodyRecords, BodyUnits, Posture};
 use physics::{Knock, News, Reel, Snapshot};
 use std::{
+    collections::BTreeSet,
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -42,12 +43,19 @@ pub(super) struct Progress {
     tape: Tape,
     /// Больше ничего не посчитают: всё готово или случилась беда.
     is_over: bool,
+    /// Куски ленты, которые выбросили, а теперь без них не обойтись.
+    wanted: BTreeSet<usize>,
+    /// Пересчитать выброшенное не вышло: ждать его нельзя.
+    is_broken: bool,
+    /// Кусок, на который смотрели последним: рядом с ним лента нужнее всего.
+    looked: usize,
 }
 
-/// Лента кусками и снимок перед каждым. Все они лежат в видеопамяти, а миры, у которых общее начало, делят их.
+/// Лента кусками и снимок перед каждым. Все они лежат в видеопамяти, а миры, у которых общее начало, делят их. `None`
+/// вместо куска — его выбросили, чтобы не занимать память: по снимку его посчитают снова, когда до него дойдут.
 #[derive(Clone, Default)]
 struct Tape {
-    reels: Vec<Reel>,
+    reels: Vec<Option<Reel>>,
     /// Снимок перед куском. `None` — тел ещё не отпускали.
     starts: Vec<Option<Snapshot>>,
 }
@@ -116,6 +124,14 @@ impl Progress {
         &self.steps
     }
 
+    pub(super) const fn is_over(&self) -> bool {
+        self.is_over
+    }
+
+    pub(super) const fn is_broken(&self) -> bool {
+        self.is_broken
+    }
+
     /// Что уже посчитано, если тела те же самые. Сравнивать записи шагов долго, поэтому это копия: пока её
     /// разглядывают, прежний мир никого не задерживает. Самих мест она не копирует.
     pub(super) fn reusable(&self, layout: &Layout) -> Option<Reusable> {
@@ -160,8 +176,57 @@ impl Progress {
     /// Где на ленте лежат места тел в конце шага `number`; за краями посчитанного — ближайшего.
     pub(super) fn place_after(&self, number: i64) -> Option<(Reel, usize)> {
         let step = self.nearest(number)?;
-        let reel = self.tape.reels.get(step / REEL_STEPS)?;
+        let reel = self.tape.reels.get(step / REEL_STEPS)?.as_ref()?;
         Some((reel.clone(), step % REEL_STEPS))
+    }
+
+    /// Какие куски ленты выбросили из тех, что нужны моменту `at`.
+    pub(super) fn missing(&self, at: Time) -> impl Iterator<Item = usize> {
+        let (step, _) = step_at(at);
+        let sides = [step - 1, step].map(|number| {
+            let reel = self.nearest(number)? / REEL_STEPS;
+            matches!(self.tape.reels.get(reel), Some(None)).then_some(reel)
+        });
+        sides.into_iter().flatten()
+    }
+
+    /// Снимок, с которого начинается кусок `reel`. `None` — самое начало мира.
+    pub(super) fn start_of(&self, reel: usize) -> Option<Snapshot> {
+        self.tape.starts.get(reel).cloned().flatten()
+    }
+
+    /// Сколько байтов ленты лежит в видеопамяти.
+    pub(super) fn bytes(&self) -> u64 {
+        let reels = self.tape.reels.iter().flatten();
+        reels.map(Reel::bytes).sum()
+    }
+
+    #[cfg(test)]
+    pub(super) fn reels(&self) -> usize {
+        self.tape.reels.iter().flatten().count()
+    }
+
+    /// Выбрасывает далёкие куски, пока лента не уместится в `room` байтов.
+    pub(super) fn shrink(&mut self, room: u64) {
+        /// У кадра и у смаза всегда есть кусок, на который смотрят, и его соседи.
+        const NEAREST: usize = 1;
+        // Недописанный кусок трогать нельзя: расчёт ещё пишет в него.
+        let written = if self.is_over {
+            self.tape.reels.len()
+        } else {
+            self.steps.len() / REEL_STEPS
+        };
+        while self.bytes() > room {
+            let looked = self.looked;
+            let reels = self.tape.reels.iter().enumerate().take(written);
+            let far = reels.filter(|(number, reel)| {
+                reel.is_some() && number.abs_diff(looked) > NEAREST && !self.wanted.contains(number)
+            });
+            let Some((farthest, _)) = far.max_by_key(|(number, _)| number.abs_diff(looked)) else {
+                return;
+            };
+            self.tape.reels[farthest] = None;
+        }
     }
 
     /// Поза клипа в момент `at` и как быстро, в пикселях кадра в секунду, движется самая быстрая его точка: `reach` —
@@ -271,7 +336,38 @@ impl Course {
 
     /// Следующий кусок ленты: пока на нём ничего нет, его никто не читает.
     pub(super) fn add_reel(&self, reel: Reel) {
-        self.progress().tape.reels.push(reel);
+        self.progress().tape.reels.push(Some(reel));
+    }
+
+    /// Просит вернуть выброшенные куски, нужные этим моментам, и говорит, есть ли такие.
+    pub(super) fn want(&self, moments: &[Time]) -> bool {
+        let mut progress = self.progress();
+        let missing: Vec<usize> = moments
+            .iter()
+            .flat_map(|at| progress.missing(*at))
+            .collect();
+        progress.wanted.extend(&missing);
+        !missing.is_empty()
+    }
+
+    /// Какой кусок возвращать следующим.
+    pub(super) fn next_wanted(&self) -> Option<usize> {
+        self.progress().wanted.first().copied()
+    }
+
+    pub(super) fn restore(&self, number: usize, reel: Reel) {
+        let mut progress = self.progress();
+        progress.tape.reels[number] = Some(reel);
+        progress.wanted.remove(&number);
+        self.advanced.notify_all();
+    }
+
+    /// Вернуть выброшенное не вышло: предметы останутся там, где их отпустили.
+    pub(super) fn give_up(&self) {
+        let mut progress = self.progress();
+        progress.wanted.clear();
+        progress.is_broken = true;
+        self.advanced.notify_all();
     }
 
     /// Ещё несколько шагов: отпечаток записи каждого и что о нём рассказала видеокарта. `kept` — снимок после них.
@@ -306,6 +402,30 @@ impl Course {
             }
             place.get_or_insert_with(|| Queued::new(&self.waiting));
             progress = self.nap(progress);
+        }
+    }
+
+    /// То же, но вместе с самой лентой: выброшенный кусок посчитают снова. `ask` будит расчёт.
+    pub(super) fn wait_for_tape(&self, at: Time, ask: impl Fn()) -> MutexGuard<'_, Progress> {
+        let mut place = None;
+        loop {
+            let mut progress = self.wait_for(at);
+            let missing: Vec<usize> = progress.missing(at).collect();
+            if missing.is_empty() || progress.is_broken {
+                let (step, _) = step_at(at);
+                progress.looked = progress.nearest(step).unwrap_or(0) / REEL_STEPS;
+                return progress;
+            }
+            place.get_or_insert_with(|| Queued::new(&self.waiting));
+            let is_new = missing.iter().any(|reel| !progress.wanted.contains(reel));
+            progress.wanted.extend(missing);
+            if is_new {
+                // Расчёт берёт те же замки в другом порядке.
+                drop(progress);
+                ask();
+                continue;
+            }
+            drop(self.nap(progress));
         }
     }
 
