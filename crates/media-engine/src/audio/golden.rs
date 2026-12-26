@@ -552,3 +552,20 @@ fn the_player_and_the_file_carry_the_same_samples() {
         );
     }
 }
+
+/// С какого отсчёта ни начни, слышно то же, что и подряд с самого начала. Отсчёт на 32, 96 и
+/// 192 кГц — дробное число тиков, и по дороге через тики терялся именно он.
+#[test]
+fn a_start_from_any_sample_continues_the_whole() {
+    for rate in [32_000, 44_100, 48_000, 96_000, 192_000] {
+        let mut whole = plain_cases(rate, [0; 4]).remove(0);
+        let sound = whole.as_exported();
+        for first in [1, 3, 4801, 12_346, 12_347] {
+            whole.range.start = MediaTime::from_samples(first, rate);
+            let expected = &sound[first as usize * 2..];
+            for heard in [whole.as_exported(), whole.as_played()] {
+                assert!(heard == expected, "{rate} Гц с отсчёта {first}");
+            }
+        }
+    }
+}

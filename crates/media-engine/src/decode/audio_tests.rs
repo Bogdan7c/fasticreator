@@ -21,7 +21,7 @@ fn difference_after_jumps(name: &str, file_rate: u32, codec: &str, output_rate: 
     let mut whole = vec![0.0; output_rate as usize * 2 * SECONDS];
     reader.read(&mut whole).unwrap();
     let length = 4_800;
-    let worst = [0, 7, 333, 20_001, 55_555, 100_003].map(|start: usize| {
+    let worst = [0, 7, 333, 20_001, 55_554, 55_555, 100_003].map(|start: usize| {
         reader
             .seek(MediaTime::from_samples(start as i64, output_rate))
             .unwrap();
@@ -52,6 +52,16 @@ fn a_jump_lands_on_the_same_sound_whatever_the_rates_and_the_container() {
         ("jump-22.wav", 22_050, "pcm_f32le", 48_000, EXACT),
         ("jump-48.wav", 48_000, "pcm_f32le", 44_100, EXACT),
         ("jump-same.wav", 48_000, "pcm_f32le", 48_000, EXACT),
+        // Здесь отсчёт — дробное число тиков.
+        ("jump-32.wav", 32_000, "pcm_f32le", 32_000, EXACT),
+        ("jump-96.wav", 96_000, "pcm_f32le", 96_000, EXACT),
+        ("jump-192.wav", 192_000, "pcm_f32le", 192_000, EXACT),
+        ("jump-96-to-48.wav", 96_000, "pcm_f32le", 48_000, EXACT),
+        ("jump-44-to-96.wav", 44_100, "pcm_f32le", 96_000, EXACT),
+        ("jump-96-to-192.wav", 96_000, "pcm_f32le", 192_000, EXACT),
+        ("jump-96.flac", 96_000, "flac", 96_000, EXACT),
+        ("jump-192.flac", 192_000, "flac", 192_000, EXACT),
+        ("jump-96.mkv", 96_000, "pcm_s24le", 96_000, EXACT),
         ("jump.flac", 48_000, "flac", 48_000, EXACT),
         ("jump.mp3", 48_000, "libmp3lame", 48_000, EXACT),
         ("jump.m4a", 44_100, aac, 48_000, EXACT),
