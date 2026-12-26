@@ -472,6 +472,39 @@ fn letters_shapes_and_copies_are_measured_as_before() {
     }
 }
 
+/// Слова из таблицы сначала примеряют, а потом ставят в титр, и ужиматься они обязаны одинаково. Часть титра набрана
+/// крупнее, и граница её прежних байтов падает на середину русской буквы.
+#[test]
+fn words_are_tried_on_exactly_as_they_will_stand() {
+    const NEW: &str = "Съешь ещё этих мягких французских булок";
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T");
+    let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let spec = ClipSpec::text("Anna Lane", "Anna Lane", range);
+    let clip = project.add_clip(track, spec).unwrap();
+    for edit in [
+        TextEdit::Overflow(Overflow::Shrink),
+        TextEdit::Values(vec![
+            (TextParameter::Longest, 30.0),
+            (TextParameter::Smallest, 10.0),
+        ]),
+        TextEdit::PartSize {
+            range: 5..9,
+            percent: 180.0,
+        },
+    ] {
+        project.edit_clip_text(clip, edit).unwrap();
+    }
+    let frame = project.settings().frame_size();
+    let squeezed = |project: &Project| squeeze_of(NEW, project.clip(clip).unwrap(), frame);
+    let tried = squeezed(&project);
+    assert!(tried < 1.0, "{tried}");
+    project
+        .edit_clip_text(clip, TextEdit::Write(NEW.to_owned()))
+        .unwrap();
+    assert_eq!(tried, squeezed(&project));
+}
+
 /// Числа, какими они вышли сейчас: сравнить с прежними, когда правило замера меняют нарочно.
 #[test]
 #[ignore = "пишет файл"]

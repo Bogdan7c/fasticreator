@@ -137,11 +137,21 @@ pub fn words_width(clip: &Clip, frame: FrameSize) -> Option<f32> {
 
 /// Во сколько раз ужмутся слова `text` на месте титра `clip`. Единица — помещаются как есть.
 pub fn squeeze_of(text: &str, clip: &Clip, frame: FrameSize) -> f32 {
-    let Some(presentation) = clip.text_presentation() else {
+    let (ClipContent::Text { text: known }, Some(presentation)) =
+        (clip.content(), clip.text_presentation())
+    else {
         return 1.0;
     };
-    let style = presentation.style_at(Time::ZERO);
-    letters_of(text, presentation, &style, frame).scale
+    // Отрезки со своим видом размечены по прежним словам. Их места в новых находит та же правка, что и при наборе.
+    let (mut words, mut dressed) = (known.clone(), presentation.clone());
+    if dressed
+        .edit(&mut words, TextEdit::Write(text.to_owned()))
+        .is_err()
+    {
+        return 1.0;
+    }
+    let style = dressed.style_at(Time::ZERO);
+    letters_of(&words, &dressed, &style, frame).scale
 }
 
 fn measured(
