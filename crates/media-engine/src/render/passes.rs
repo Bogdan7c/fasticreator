@@ -38,6 +38,12 @@ pub(super) const INPUTS: EmbeddedShader = EmbeddedShader {
     text: include_str!("shaders/inputs.wgsl"),
 };
 
+/// Счёт, одинаковый на процессоре и видеокарте: случайные числа, синус.
+const FORMULA: EmbeddedShader = EmbeddedShader {
+    file: "formula.wgsl",
+    text: formula::wgsl::LIBRARY,
+};
+
 const COLOR_RANGE: EmbeddedShader = EmbeddedShader {
     file: "color_range.wgsl",
     text: color_range::WGSL,
@@ -124,6 +130,8 @@ pub(super) enum Shader {
     PinsPlaces,
     /// Картинка на этой сетке.
     PinsMesh,
+    /// Одна картинка много раз.
+    Copies,
 }
 
 impl Shader {
@@ -175,6 +183,7 @@ impl Shader {
             | Self::PinsSpread
             | Self::PinsPlaces => ("pins.wgsl", include_str!("shaders/pins.wgsl")),
             Self::PinsMesh => ("pins_mesh.wgsl", include_str!("shaders/pins_mesh.wgsl")),
+            Self::Copies => ("copies.wgsl", include_str!("shaders/copies.wgsl")),
         };
         EmbeddedShader { file, text }
     }
@@ -220,6 +229,7 @@ impl Shader {
             Self::PinsSpread => ("fullscreen", "spread"),
             Self::PinsPlaces => ("fullscreen", "places"),
             Self::PinsMesh => ("place_node", "paint_mesh"),
+            Self::Copies => ("place_copy", "paint_copy"),
         }
     }
 
@@ -230,7 +240,7 @@ impl Shader {
 
     fn blend(self) -> Blend {
         match self {
-            Self::Letters | Self::PinsMesh => Blend::Over,
+            Self::Letters | Self::PinsMesh | Self::Copies => Blend::Over,
             Self::LettersUnited => Blend::Union,
             Self::ShapeCover => Blend::Sum,
             _ if self.lays_over() => Blend::Over,
@@ -274,6 +284,7 @@ impl Shader {
             | Self::PinsSpread
             | Self::PinsPlaces
             | Self::PinsMesh => None,
+            Self::Copies => Some(FORMULA),
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
             Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),
             Self::Composite
@@ -340,6 +351,18 @@ pub(super) struct ListRequest<'a> {
     pub(super) inputs: Vec<Image>,
     pub(super) parameters: Vec<u8>,
     pub(super) count: usize,
+}
+
+/// Много копий одной картинки на пустом холсте.
+pub(super) struct CopiesRequest<'a> {
+    pub(super) target: Image,
+    pub(super) picture: Image,
+    /// Маска самой картинки: повторяется вместе с ней.
+    pub(super) mask: Option<Image>,
+    pub(super) parameters: &'a [u8],
+    pub(super) count: u32,
+    /// На сколько полос разрезать холст, если точек слишком много.
+    pub(super) bands: NonZeroU32,
 }
 
 /// Вершин на четырёхугольник: два треугольника.
@@ -495,6 +518,35 @@ impl Passes {
             copies: Draw::ONCE,
             buffers: Vec::new(),
             bands: Draw::WHOLE,
+        });
+        Ok(())
+    }
+
+    /// Добавляет копии. Ноль копий — пустой холст.
+    pub(super) fn add_copies(
+        &mut self,
+        graph: &mut Graph,
+        request: CopiesRequest<'_>,
+    ) -> Result<()> {
+        let Some(copies) = NonZeroU32::new(request.count) else {
+            graph.clear(request.target, TRANSPARENT);
+            return Ok(());
+        };
+        let pipeline = self.pipeline(Shader::Copies, graph.format(request.target))?;
+        graph.draw(Draw {
+            label: "Copies".to_owned(),
+            pipeline,
+            target: request.target,
+            load: Load::Clear(TRANSPARENT),
+            // Без своей маски её место занимает картинка, и шейдер туда не смотрит.
+            inputs: vec![request.picture, request.mask.unwrap_or(request.picture)],
+            sampler: Sampler::LINEAR,
+            parameters: request.parameters.to_vec(),
+            // Четырёхугольник полосой.
+            vertices: 4,
+            copies,
+            buffers: Vec::new(),
+            bands: request.bands,
         });
         Ok(())
     }

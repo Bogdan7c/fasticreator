@@ -1,0 +1,277 @@
+//! Копии клипа: одна картинка, повторённая много раз. На таймлайне это по-прежнему один клип.
+//!
+//! Документ хранит только ручки. Где стоит каждая копия, считает видеокарта, а процессору достаются
+//! несколько крайних для рамки выделения.
+use super::{
+    keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
+    mask::MaskVector,
+    time::Time,
+};
+use crate::model::inherit::{Inherit, pick, pick_each};
+use effect_catalog::KnobValues;
+use property::{Id, Knob, KnobValue, description, holds};
+use std::sync::LazyLock;
+
+/// Описания в том же порядке, что в `knobs.toml`.
+static KNOBS: LazyLock<Vec<Knob>> = LazyLock::new(|| {
+    description::read_list(include_str!("knobs.toml"))
+        .unwrap_or_else(|error| panic!("описание копий не читается: {error}"))
+});
+
+/// Чем управляет ручка копий. Порядок тот же, что в `knobs.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopiesKnob {
+    Arrange,
+    Columns,
+    Rows,
+    Spacing,
+    Count,
+    Radius,
+    Arc,
+    Start,
+    Along,
+    EachShift,
+    EachTurn,
+    EachSize,
+    EachOpacity,
+    NextShift,
+    NextTurn,
+    NextSize,
+    NextOpacity,
+    RandomShift,
+    RandomTurn,
+    RandomSize,
+    RandomOpacity,
+    Seed,
+}
+
+impl CopiesKnob {
+    pub fn knob(self) -> &'static Knob {
+        &KNOBS[self as usize]
+    }
+
+    pub fn id(self) -> Id {
+        self.knob().id()
+    }
+
+    /// Все ручки, видны они сейчас или нет.
+    pub fn all() -> &'static [Knob] {
+        &KNOBS
+    }
+
+    pub fn described(id: Id) -> Option<&'static Knob> {
+        KNOBS.iter().find(|knob| knob.id() == id)
+    }
+
+    /// Название для списка ключей: там не видно, чья это ручка, а «Turn» у копий не один.
+    pub fn label(id: Id) -> Option<String> {
+        let knob = Self::described(id)?;
+        Some(match knob.group() {
+            Some(group) => format!("Copies: {}, {}", knob.name(), group.to_lowercase()),
+            None => format!("Copies: {}", knob.name()),
+        })
+    }
+}
+
+/// Как копии стоят.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopiesArrange {
+    Grid,
+    Circle,
+}
+
+/// Копии клипа вместе с их ключами.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Copies {
+    values: KnobValues,
+    keyframes: KnobKeyframes,
+}
+
+impl Inherit for Copies {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        Self {
+            values: pick_each(&self.values, &then.values, &now.values),
+            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+        }
+    }
+}
+
+/// Сами копии вид добавляет или убирает целиком, а ручки меняет по одной.
+impl Inherit for Option<Copies> {
+    fn inherited(&self, then: &Self, now: &Self) -> Self {
+        match (self, then, now) {
+            (Some(own), Some(then), Some(now)) => Some(own.inherited(then, now)),
+            _ => pick(self, then, now),
+        }
+    }
+}
+
+/// Сколько копий стоит поперёк и вниз сразу после включения.
+const FIRST_COLUMNS: f32 = 5.0;
+const FIRST_ROWS: f32 = 3.0;
+/// Столько же, но у картинки во весь кадр: из видео сразу выходит стена экранов.
+const FULL_FRAME_SIDE: f32 = 3.0;
+/// Какую часть места копия занимает сама; остальное — промежуток до соседней.
+const FILLED_SHARE: f32 = 0.8;
+
+impl Copies {
+    /// Копии картинки размером `picture` так, чтобы все поместились в `frame`. Оба размера — в точках
+    /// клипа.
+    pub fn fitting(picture: MaskVector, frame: MaskVector) -> Self {
+        let mut fresh = Self::default();
+        let step = picture.times(1.0 / FILLED_SHARE);
+        let is_sound = |side: MaskVector| {
+            side.x.is_finite() && side.y.is_finite() && side.x > 0.0 && side.y > 0.0
+        };
+        if !is_sound(step) || !is_sound(frame) {
+            return fresh;
+        }
+        let fits = |frame: f32, step: f32, most: f32| (frame / step).floor().clamp(1.0, most);
+        let mut columns = fits(frame.x, step.x, FIRST_COLUMNS);
+        let mut rows = fits(frame.y, step.y, FIRST_ROWS);
+        let mut size = 1.0;
+        if columns * rows < 2.0 {
+            (columns, rows) = (FULL_FRAME_SIDE, FULL_FRAME_SIDE);
+            size = (frame.x / (step.x * columns)).min(frame.y / (step.y * rows));
+        }
+        let spacing = step.times(size);
+        let around = spacing.x.max(spacing.y) * CopiesKnob::Count.default_number();
+        let radius = (around / std::f32::consts::TAU).min(frame.x.min(frame.y) * 0.4);
+        let whole = |value: f32| KnobValue::Number(value.round());
+        for (knob, value) in [
+            (CopiesKnob::Columns, whole(columns)),
+            (CopiesKnob::Rows, whole(rows)),
+            (
+                CopiesKnob::Spacing,
+                KnobValue::Vector2([spacing.x.round(), spacing.y.round()]),
+            ),
+            (CopiesKnob::Radius, whole(radius)),
+            (CopiesKnob::EachSize, whole(size * 100.0)),
+        ] {
+            fresh.set_constant(knob.id(), &value);
+        }
+        fresh
+    }
+
+    /// Копии из файла. Чужие и негодные значения не остаются.
+    pub fn restored(saved: &KnobValues, mut keyframes: KnobKeyframes) -> Self {
+        let mut fresh = Self::default();
+        for (key, value) in saved {
+            fresh.set_constant(*key, value);
+        }
+        keyframes.retain(|key| CopiesKnob::described(key).is_some());
+        fresh.keyframes = keyframes;
+        fresh
+    }
+
+    pub const fn values(&self) -> &KnobValues {
+        &self.values
+    }
+
+    pub const fn keyframes(&self) -> &KnobKeyframes {
+        &self.keyframes
+    }
+
+    pub(crate) const fn keyframes_mut(&mut self) -> &mut KnobKeyframes {
+        &mut self.keyframes
+    }
+
+    pub fn constant(&self, key: Id) -> Option<KnobValue> {
+        let knob = CopiesKnob::described(key)?;
+        let own = self.values.get(&key).cloned();
+        Some(own.unwrap_or_else(|| knob.default()))
+    }
+
+    pub fn value_at(&self, key: Id, at: Time) -> Option<KnobValue> {
+        let (knob, own) = (CopiesKnob::described(key)?, self.constant(key)?);
+        Some(self.keyframes.settle(key, knob, &own, at))
+    }
+
+    fn settled(&self, knob: CopiesKnob, at: Time) -> KnobValue {
+        let value = self.value_at(knob.id(), at);
+        value.unwrap_or_else(|| knob.knob().default())
+    }
+
+    pub fn number_at(&self, knob: CopiesKnob, at: Time) -> f32 {
+        self.settled(knob, at).number().unwrap_or_default()
+    }
+
+    pub fn vector_at(&self, knob: CopiesKnob, at: Time) -> MaskVector {
+        match self.settled(knob, at).vector() {
+            Some(&[x, y]) => MaskVector::new(x, y),
+            _ => MaskVector::ZERO,
+        }
+    }
+
+    pub fn flag_at(&self, knob: CopiesKnob, at: Time) -> bool {
+        self.settled(knob, at) == KnobValue::Flag(true)
+    }
+
+    pub fn arrange_at(&self, at: Time) -> CopiesArrange {
+        match self.settled(CopiesKnob::Arrange, at) {
+            KnobValue::Choice(id) if id.as_str() == "circle" => CopiesArrange::Circle,
+            _ => CopiesArrange::Grid,
+        }
+    }
+
+    /// Ручки, которые сейчас на что-то влияют.
+    pub fn shown_knobs(&self, at: Time) -> Vec<&'static Knob> {
+        let value_of = |knob: &Knob| {
+            let value = self.value_at(knob.id(), at);
+            value.unwrap_or_else(|| knob.default())
+        };
+        let knobs = KNOBS.iter();
+        knobs
+            .filter(|knob| holds(&KNOBS, knob.shown_when(), &value_of))
+            .collect()
+    }
+
+    pub(crate) fn set_constant(&mut self, key: Id, value: &KnobValue) {
+        let Some(knob) = CopiesKnob::described(key) else {
+            return;
+        };
+        let Some(value) = knob.accepted(value) else {
+            return;
+        };
+        if value == knob.default() {
+            self.values.remove(&key);
+        } else {
+            self.values.insert(key, value);
+        }
+    }
+
+    pub(crate) fn upsert_key(
+        &mut self,
+        key: Id,
+        at: Time,
+        value: &KnobValue,
+    ) -> Result<(), KeyframeError> {
+        let knob = CopiesKnob::described(key).ok_or(KeyframeError::ParameterNotAnimated)?;
+        self.keyframes.upsert_knob(knob, at, value)
+    }
+
+    pub(crate) fn change_track(&mut self, key: Id, edit: TrackEdit) -> Result<(), KeyframeError> {
+        self.keyframes
+            .change_knob(key, CopiesKnob::described(key), edit)
+    }
+
+    /// Останавливает анимацию на том, что видно в момент `at`.
+    pub(crate) fn freeze_at(&mut self, at: Time) {
+        let moving: Vec<Id> = self.keyframes.moving().collect();
+        for key in moving {
+            if let Some(value) = self.value_at(key, at) {
+                self.set_constant(key, &value);
+            }
+        }
+        self.keyframes = KnobKeyframes::default();
+    }
+}
+
+impl CopiesKnob {
+    fn default_number(self) -> f32 {
+        self.knob().default().number().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests;

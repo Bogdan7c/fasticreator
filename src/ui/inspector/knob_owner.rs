@@ -9,11 +9,13 @@ use super::selection_view::{InspectorSelection, pack_commands};
 use crate::{
     editor::{
         EditorCommand,
+        copies_edit::command_for_copies,
         pin_edit::command_for_pin,
         shape_edit::{command_for_outside, command_for_paint, commands_for_shape_knobs},
         style_edit::{command_for_knob, commands_for_effect_reset, commands_for_knobs},
     },
     model::{
+        copies::{Copies, CopiesKnob},
         creative::{EffectInstance, EffectKind, EffectPlacement, Transition},
         ids::ClipId,
         keyframe::KeyframeParameter,
@@ -70,6 +72,12 @@ pub(super) enum KnobOwner<'a> {
         clip: &'a Clip,
         knobs: &'a [Knob],
     },
+    /// Копии клипа.
+    Copies {
+        selection: &'a InspectorSelection<'a>,
+        clip: &'a Clip,
+        copies: &'a Copies,
+    },
 }
 
 impl<'a> KnobOwner<'a> {
@@ -80,9 +88,11 @@ impl<'a> KnobOwner<'a> {
             Self::Cut(transition) => Some(transition.kind()),
             Self::Edge { effect, .. } => Some(effect),
             Self::Offered { kind, .. } => Some(kind),
-            Self::Shape { .. } | Self::Paint { .. } | Self::Outside { .. } | Self::Pins { .. } => {
-                None
-            }
+            Self::Shape { .. }
+            | Self::Paint { .. }
+            | Self::Outside { .. }
+            | Self::Pins { .. }
+            | Self::Copies { .. } => None,
         }
     }
 
@@ -90,6 +100,7 @@ impl<'a> KnobOwner<'a> {
     pub(super) fn knobs(self) -> &'a [Knob] {
         match self {
             Self::Shape { shape, .. } => shape.kind().knobs(),
+            Self::Copies { .. } => CopiesKnob::all(),
             Self::Paint { knobs, .. } | Self::Outside { knobs, .. } | Self::Pins { knobs, .. } => {
                 knobs
             }
@@ -104,6 +115,7 @@ impl<'a> KnobOwner<'a> {
             Self::Paint { .. } => Some("graphic-colors"),
             Self::Outside { .. } => Some("graphic-controls"),
             Self::Pins { .. } => Some("pins"),
+            Self::Copies { .. } => Some("copies"),
             _ => {
                 let settings = self.effect()?.settings()?;
                 Some(settings.effect().id().as_str())
@@ -118,7 +130,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Shape { selection, .. }
             | Self::Paint { selection, .. }
             | Self::Outside { selection, .. }
-            | Self::Pins { selection, .. } => Some(selection),
+            | Self::Pins { selection, .. }
+            | Self::Copies { selection, .. } => Some(selection),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
@@ -133,7 +146,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Shape { .. }
             | Self::Paint { .. }
             | Self::Outside { .. }
-            | Self::Pins { .. } => None,
+            | Self::Pins { .. }
+            | Self::Copies { .. } => None,
         }
     }
 
@@ -156,6 +170,11 @@ impl<'a> KnobOwner<'a> {
             Self::Paint { knobs, .. } | Self::Outside { knobs, .. } | Self::Pins { knobs, .. } => {
                 knobs.iter().collect()
             }
+            Self::Copies {
+                selection,
+                clip,
+                copies,
+            } => copies.shown_knobs(clip.local_time(selection.playhead())),
         }
     }
 
@@ -170,6 +189,7 @@ impl<'a> KnobOwner<'a> {
             Self::Paint { .. } => Some(KeyframeParameter::Paint(key)),
             Self::Outside { .. } => Some(KeyframeParameter::Outside(key)),
             Self::Pins { .. } => Some(KeyframeParameter::Pin(key)),
+            Self::Copies { .. } => Some(KeyframeParameter::Copies(key)),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
@@ -199,6 +219,9 @@ impl<'a> KnobOwner<'a> {
             Self::Pins {
                 selection, clip, ..
             } => clip.parameter_at(KeyframeParameter::Pin(key), selection.playhead()),
+            Self::Copies {
+                selection, clip, ..
+            } => clip.parameter_at(KeyframeParameter::Copies(key), selection.playhead()),
         }
     }
 
@@ -230,6 +253,7 @@ impl<'a> KnobOwner<'a> {
                 same.value_at(id, Time::ZERO)
             }
             Self::Pins { .. } => base.pins()?.constant(id),
+            Self::Copies { .. } => base.copies()?.constant(id),
             _ => None,
         }
     }
@@ -256,6 +280,11 @@ impl<'a> KnobOwner<'a> {
             }),
             _ => self.set(knob.id(), self.home(knob)),
         }
+    }
+
+    /// Группы этих ручек сначала свёрнуты: на первом уровне хватает того, что стоит без группы.
+    pub(super) const fn folds_groups(self) -> bool {
+        matches!(self, Self::Copies { .. })
     }
 
     /// Принадлежат ли ручки одной копии графики: её отличия от остальных помечают точкой.
@@ -305,6 +334,9 @@ impl<'a> KnobOwner<'a> {
             Self::Pins {
                 selection, clip, ..
             } => command_for_pin(clip, key, &value, selection.moment()),
+            Self::Copies {
+                selection, clip, ..
+            } => command_for_copies(clip, key, &value, selection.moment()),
         }
     }
 
@@ -325,9 +357,11 @@ impl<'a> KnobOwner<'a> {
             Self::Edge { effect, .. } => self.change_edge(effect.with_values(values)),
             Self::Offered { clips, kind } => Self::accept(clips, kind, kind.with_values(values)),
             // Наборы настроек есть только у эффектов.
-            Self::Shape { .. } | Self::Paint { .. } | Self::Outside { .. } | Self::Pins { .. } => {
-                None
-            }
+            Self::Shape { .. }
+            | Self::Paint { .. }
+            | Self::Outside { .. }
+            | Self::Pins { .. }
+            | Self::Copies { .. } => None,
         }
     }
 
@@ -346,7 +380,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Shape { .. }
             | Self::Paint { .. }
             | Self::Outside { .. }
-            | Self::Pins { .. } => None,
+            | Self::Pins { .. }
+            | Self::Copies { .. } => None,
         }
     }
 
@@ -364,7 +399,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Shape { .. }
             | Self::Paint { .. }
             | Self::Outside { .. }
-            | Self::Pins { .. } => None,
+            | Self::Pins { .. }
+            | Self::Copies { .. } => None,
         }
     }
 

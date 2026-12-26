@@ -32,6 +32,7 @@ use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
 use crate::model::belonging::Belonging;
 use crate::model::beside::Beside;
+use crate::model::copies::Copies;
 use crate::model::ids::{
     ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
 };
@@ -103,6 +104,7 @@ mod ripple_start;
 // Разрез нескольких клипов в одной точке.
 mod belongs;
 mod beside;
+mod copying;
 mod lay;
 mod outside;
 mod paints;
@@ -663,6 +665,8 @@ pub struct Clip {
     matte: Option<Matte>,
     /// Точки, приколотые к картинке. Пусто у всех, кому гнуться незачем.
     pins: Pins,
+    /// Клип, повторённый много раз. `None` — он один.
+    copies: Option<Copies>,
     /// Новые цвета графики. Пусто у всех, кроме составных клипов.
     repaint: Repaint,
     /// Что эта копия графики поменяла у себя. Пусто у всех, кроме составных клипов.
@@ -726,6 +730,7 @@ impl Clip {
             beside: None,
             matte: None,
             pins: Pins::default(),
+            copies: None,
             repaint: Repaint::default(),
             outside: OutsideChoices::default(),
             content_length: None,
@@ -974,6 +979,8 @@ pub enum ClipOpError {
     MatteRejected,
     /// Приколоть нечего, такой булавки нет или их уже слишком много.
     PinRejected,
+    /// Повторять нечего: своей картинки у клипа нет.
+    CopiesRejected,
     /// Среди выбранного нет ничего, что видно в кадре.
     NothingToGroup,
     /// Действие относится к группе, а выбран другой клип.

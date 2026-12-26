@@ -9,6 +9,7 @@ use super::{
     recording::{Rest, Shot},
 };
 use crate::model::{
+    copies::CopiesKnob,
     ids::{ClipId, MaskId},
     keyframe::{KeyframeError, KeyframeParameter, StyleParameter, TimeShift},
     lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay},
@@ -98,6 +99,10 @@ macro_rules! with_knobs {
             KeyframeParameter::Pin($key) => {
                 $clip.pins().map(|it| it.keyframes()).map(|$knobs| $action)
             }
+            KeyframeParameter::Copies($key) => $clip
+                .copies()
+                .map(|it| it.keyframes())
+                .map(|$knobs| $action),
             KeyframeParameter::Outside($key) => $clip
                 .outside()
                 .map(|it| it.keyframes())
@@ -141,6 +146,10 @@ macro_rules! with_knobs_mut {
                 .map(|$knobs| $action),
             KeyframeParameter::Pin($key) => $clip
                 .pins_mut()
+                .map(|it| it.keyframes_mut())
+                .map(|$knobs| $action),
+            KeyframeParameter::Copies($key) => $clip
+                .copies_mut()
                 .map(|it| it.keyframes_mut())
                 .map(|$knobs| $action),
             KeyframeParameter::Outside($key) => $clip
@@ -197,11 +206,14 @@ impl Clip {
         let paint = paint.map(|(key, lead)| (KeyframeParameter::Paint(key), lead));
         let pins = self.pins.keyframes().leads();
         let pins = pins.map(|(key, lead)| (KeyframeParameter::Pin(key), lead));
+        let copies = self.copies().into_iter();
+        let copies = copies.flat_map(|copies| copies.keyframes().leads());
+        let copies = copies.map(|(key, lead)| (KeyframeParameter::Copies(key), lead));
         let outside = self.outside.keyframes().leads();
         let outside = outside.map(|(key, lead)| (KeyframeParameter::Outside(key), lead));
         let all = place.chain(style).chain(effects).chain(masks);
         let all = all.chain(text).chain(shape).chain(paint).chain(pins);
-        all.chain(outside)
+        all.chain(copies).chain(outside)
     }
 
     pub(super) fn lead_mut(&mut self, parameter: KeyframeParameter) -> Option<&mut Lead> {
@@ -222,6 +234,7 @@ impl Clip {
             KeyframeParameter::Shape(key) => self.shape_mut()?.keyframes_mut().lead_mut(key),
             KeyframeParameter::Paint(key) => self.repaint_mut()?.keyframes_mut().lead_mut(key),
             KeyframeParameter::Pin(key) => self.pins_mut()?.keyframes_mut().lead_mut(key),
+            KeyframeParameter::Copies(key) => self.copies_mut()?.keyframes_mut().lead_mut(key),
             KeyframeParameter::Outside(key) => self.outside_mut()?.keyframes_mut().lead_mut(key),
         }
     }
@@ -300,6 +313,7 @@ impl Clip {
             | KeyframeParameter::Shape(_)
             | KeyframeParameter::Paint(_)
             | KeyframeParameter::Pin(_)
+            | KeyframeParameter::Copies(_)
             | KeyframeParameter::Outside(_) => self.parameter_at(parameter, self.start()).is_some(),
         }
     }
@@ -874,7 +888,10 @@ impl Clip {
         let shape = shape.flat_map(|shape| shape.kind().knobs());
         let shape = shape.map(|knob| KeyframeParameter::Shape(knob.id()));
         let all = place.chain(style).chain(text).chain(shape);
-        let all = all.chain(effects).chain(masks);
+        let copies = self.copies().into_iter();
+        let copies = copies.flat_map(|_| CopiesKnob::all());
+        let copies = copies.map(|knob| KeyframeParameter::Copies(knob.id()));
+        let all = all.chain(effects).chain(masks).chain(copies);
         all.filter(|knob| self.takes_lead(*knob)).collect()
     }
 }

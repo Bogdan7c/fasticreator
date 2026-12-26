@@ -66,6 +66,9 @@ impl Clip {
         self.follow().is_some()
             || self.belonging().is_some()
             || self.pins.keyframes().changes_over_time()
+            || self
+                .copies()
+                .is_some_and(|copies| copies.keyframes().changes_over_time())
             || style.any(|parameter| moves_picture(parameter) && keys.drives(parameter))
             || self.text_presentation().is_some_and(|text| {
                 let mut moving = text.keyframes().moving();

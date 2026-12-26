@@ -452,6 +452,10 @@ fn chain(input: Fragment) -> @location(0) vec4f {{
                     .collect::<gpu::Result<_>>()?,
             );
         }
+        // Рисование эффекта таких буферов не даёт: без отказа здесь пропал бы весь кадр, а не один эффект.
+        if pipeline.interface().buffers > 0 {
+            return Err(self.error("эффект объявил свой буфер, а данные в него никто не положит"));
+        }
         // Все переданные ручки нашлись, поэтому расхождение в числе — это лишнее поле шейдера.
         if expected.len() != given + COMMON_FIELDS {
             return Err(self.error("в Params есть ручка, которой никто не управляет"));

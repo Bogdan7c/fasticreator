@@ -123,6 +123,7 @@ impl Printer {
             veil,
             matte,
             pins,
+            copies,
             steady,
             blend,
             shutter,
@@ -151,6 +152,9 @@ impl Printer {
                 note(mark, &clip.style.visual_at(moment));
                 if let Some(pins) = pins {
                     note(mark, &pins.pins_at(moment));
+                }
+                if let Some(copies) = copies {
+                    note(mark, &copies.copies_at(moment));
                 }
                 match content {
                     VisualContent::Text(content) => text_print(mark, content, moment),
@@ -192,6 +196,9 @@ impl Printer {
         }
         if let Some(pins) = pins {
             note(mark, &("pins", pins.pins_at(now)));
+        }
+        if let Some(copies) = copies {
+            note(mark, &("copies", copies.copies_at(now)));
         }
         if let Some(matte) = matte {
             note(mark, &("matte", matte.reading, matte.is_inverted));

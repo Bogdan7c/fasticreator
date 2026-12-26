@@ -2,10 +2,11 @@
 use super::super::editing_tests::{Window, seconds};
 use super::Dice;
 use crate::{
-    editor::{CompoundEdit, EditorAction, EditorCommand, FamilyEdit, PinEdit},
+    editor::{CompoundEdit, CopiesEdit, EditorAction, EditorCommand, FamilyEdit, PinEdit},
     engine::{area_on_frame, frames_when_wrapped},
     model::{
         beside::{Beside, Side},
+        copies::{Copies, CopiesKnob},
         ids::ClipId,
         keyframe::KeyframeParameter,
         mask::MaskVector,
@@ -105,6 +106,7 @@ pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
                 at,
             }
         }
+        6 if dice.roll(2) == 0 => return edit_copies(window, dice, one, at),
         6 => return edit_pins(window, dice, one, at),
         5 => {
             let mut matte = Matte::new(other, MatteReading::Brightness);
@@ -134,6 +136,42 @@ fn apply(window: &mut Window, command: EditorCommand) -> String {
         .apply_actions(vec![EditorAction::Command(command)]);
     window.settle();
     told
+}
+
+/// Повторяет клип, крутит ручки копий, ставит им ключи и снова оставляет один клип.
+fn edit_copies(window: &mut Window, dice: &mut Dice, clip: ClipId, at: Time) -> String {
+    let known = window.app().document().clip(clip).and_then(Clip::copies);
+    let edit = match (dice.roll(5), known) {
+        (0, Some(_)) => CopiesEdit::Remove,
+        (1 | 2, Some(_)) => {
+            let knob = dice.pick(&[
+                CopiesKnob::Columns,
+                CopiesKnob::EachTurn,
+                CopiesKnob::NextSize,
+                CopiesKnob::RandomSize,
+            ]);
+            let value = dice.between(1.0, 40.0);
+            CopiesEdit::Values([(knob.id(), value.into())].into())
+        }
+        (3, Some(_)) => {
+            let parameter = KeyframeParameter::Copies(CopiesKnob::NextTurn.id());
+            return apply(
+                window,
+                EditorCommand::SetClipKeyframe {
+                    clip,
+                    parameter,
+                    at,
+                    value: dice.between(-30.0, 30.0).into(),
+                },
+            );
+        }
+        _ => {
+            let picture = MaskVector::new(dice.between(20.0, 900.0), dice.between(20.0, 500.0));
+            let fresh = Copies::fitting(picture, MaskVector::new(1920.0, 1080.0));
+            CopiesEdit::Add(Box::new(fresh))
+        }
+    };
+    apply(window, EditorCommand::EditCopies { clip, edit })
 }
 
 /// Прикалывает, тянет, крутит и вынимает булавки.

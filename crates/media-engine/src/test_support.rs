@@ -147,6 +147,7 @@ pub fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {
         veil: None,
         matte: None,
         pins: None,
+        copies: None,
         steady: None,
         blend: BlendMode::Normal,
         shutter: None,

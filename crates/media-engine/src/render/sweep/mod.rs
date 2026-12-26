@@ -11,20 +11,20 @@ mod tests;
 use super::{
     Assembly, ClipPicture, FrameRenderer, Scene,
     colour::Picture,
-    effects,
+    copies, effects,
     fusion::Chain,
     geometry::{self, Extent, MaskSpace, Placement, Stand},
     layers::Blending,
     letters::TextMoment,
     mask,
     pins::Rubber,
-    shape_room,
+    shape_room, title_room,
 };
 use crate::{
     error::Result,
     time::MediaTime,
     timeline::{
-        LayerShutter, Mask, MaskAnchor, PinsSource, PixelSize, ShapeContent, TextContent,
+        CopiesLook, LayerShutter, Mask, MaskAnchor, PinsSource, ShapeContent, TextContent,
         VisualClip, VisualContent, VisualStyle,
     },
 };
@@ -55,6 +55,10 @@ pub(super) struct Finished<'a> {
     pub(super) rubber: Option<Rubber>,
     pub(super) extent: Extent,
     pub(super) style: &'a VisualStyle,
+    /// Тот же вид, но в размере, в котором готовят картинку: копии бывают крупнее самого клипа.
+    pub(super) drawn: &'a VisualStyle,
+    /// Точек картинки на пиксель проекта.
+    pub(super) pixels_per_unit: f64,
     pub(super) ground: &'a effects::Ground,
     /// Чего касаться накидке: маска во весь холст, если она есть.
     pub(super) canvas_mask: Option<Image>,
@@ -66,6 +70,25 @@ pub(super) struct Finished<'a> {
 enum Redrawn<'a> {
     Title(&'a TextContent),
     Shape(&'a ShapeContent),
+}
+
+fn redrawn_content(clip: &VisualClip) -> Option<Redrawn<'_>> {
+    match &clip.content {
+        VisualContent::Text(content) => Some(Redrawn::Title(content)),
+        VisualContent::Shape(content) => Some(Redrawn::Shape(content)),
+        _ => None,
+    }
+}
+
+/// Углы копий с номерами `outposts`, от середины клипа.
+fn copied_points(copies: &CopiesLook, outposts: &[u32], extent: Extent) -> Vec<[f64; 2]> {
+    let (width, height) = extent.laid();
+    let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+    let corners = corners.map(|[x, y]| [x * width / 2.0, y * height / 2.0]);
+    let copies = outposts.iter().map(|index| copies.copy(*index));
+    copies
+        .flat_map(|copy| corners.map(|corner| copy.place(corner)))
+        .collect()
 }
 
 /// Какая маска движется с клипом, а какая стоит в кадре.
@@ -111,6 +134,10 @@ impl FrameRenderer {
             places.chain(corners).collect::<Vec<_>>()
         };
         let mut own_points = |at| match source {
+            _ if clip.copies.is_some() => clip.copies.as_ref().map(|copies| {
+                let outposts = copies.copies_at(scene.near(scene.at)).outposts();
+                copied_points(&copies.copies_at(scene.near(at)), &outposts, extent)
+            }),
             _ if clip.pins.is_some() => clip.pins.as_ref().map(|pins| bent_points(pins, at)),
             ClipPicture::Text(content, _) => {
                 let letters = self
@@ -136,8 +163,10 @@ impl FrameRenderer {
             let onto = geometry::onto_canvas(&style, project, output);
             places.into_iter().map(|place| onto.apply(place)).collect()
         })?;
-        // Согнутую картинку на каждое место кладут заново, даже если сами булавки стоят.
-        let redrawn = clip.pins.is_some() || travel(found.open, scene.at, own_points).is_some();
+        // Согнутую и повторённую картинку на каждое место кладут заново, даже если сама она стоит.
+        let redrawn = clip.pins.is_some()
+            || clip.copies.is_some()
+            || travel(found.open, scene.at, own_points).is_some();
         let (step, most) = if redrawn {
             (
                 REDRAWN_STEP,
@@ -195,11 +224,11 @@ impl FrameRenderer {
         blending: Blending,
     ) -> Result<Image> {
         let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
-        if let Some((rubber, pins)) = layer.rubber.as_ref().zip(clip.pins.as_ref()) {
+        if layer.rubber.is_some() || clip.copies.is_some() {
             let look = SweptLook {
                 opacity: layer.style.opacity,
                 backdrop: assembly.scene.backdrop,
-                // Своя маска уже согнута вместе с картинкой.
+                // Своя маска уже согнута и повторена вместе с картинкой.
                 on_picture: None,
                 on_canvas: layer.canvas_mask,
             };
@@ -208,10 +237,29 @@ impl FrameRenderer {
             let mut sweeping = Sweeping::new((canvas, output), &stands, look, blending);
             for at in &exposure.times {
                 let moment = assembly.scene.near(*at);
-                let (style, pinned) = (clip.style.visual_at(moment), pins.pins_at(moment));
+                let style = clip.style.visual_at(moment);
+                let pinned = clip.pins.as_ref().map(|pins| pins.pins_at(moment));
+                let copies = clip.copies.as_ref();
+                let copies = copies.map(|copies| copies.copies_at(moment));
+                let picture = match redrawn_content(clip) {
+                    // Летящие буквы и растущая фигура на каждой копии такие же, как у самого клипа.
+                    Some(content) if copies.is_some() && layer.rubber.is_none() => {
+                        self.drawn_at(assembly, clip, content, layer, *at)?
+                    }
+                    _ => layer.picture,
+                };
+                let finished = copies::Finished {
+                    picture,
+                    mask: layer.own_mask,
+                    rubber: layer.rubber.as_ref(),
+                    extent: layer.extent,
+                    pixels_per_unit: layer.pixels_per_unit,
+                };
+                let changes = (pinned.as_ref(), copies.as_ref());
                 let sizes = (project, output);
-                let bent = self.bent(&mut assembly.graph, rubber, &style, &pinned, sizes)?;
-                sweeping.add(&mut self.passes, &mut assembly.graph, bent, &stand)?;
+                let alone =
+                    self.on_own_canvas(&mut assembly.graph, finished, &style, changes, sizes)?;
+                sweeping.add(&mut self.passes, &mut assembly.graph, alone, &stand)?;
             }
             return Ok(sweeping.finish());
         }
@@ -230,12 +278,7 @@ impl FrameRenderer {
             on_canvas: layer.canvas_mask,
         };
         let mut sweeping = Sweeping::new((canvas, output), &stands, look, blending);
-        let redrawn = match &clip.content {
-            VisualContent::Text(content) if exposure.redrawn => Some(Redrawn::Title(content)),
-            VisualContent::Shape(content) if exposure.redrawn => Some(Redrawn::Shape(content)),
-            _ => None,
-        };
-        match redrawn {
+        match redrawn_content(clip).filter(|_| exposure.redrawn) {
             Some(content) => {
                 for (at, stand) in exposure.times.iter().zip(&stands) {
                     let picture = self.drawn_at(assembly, clip, content, layer, *at)?;
@@ -260,15 +303,14 @@ impl FrameRenderer {
         layer: &Finished<'_>,
         at: MediaTime,
     ) -> Result<Image> {
-        let (project, output): (PixelSize, PixelSize) =
-            (assembly.scene.timeline.canvas, assembly.scene.output);
+        let project = assembly.scene.timeline.canvas;
         let (picture, size) = match content {
             Redrawn::Title(content) => {
                 let content = assembly.scene.parts.text(content, assembly.scene.near(at));
                 // Холст у всех мест один, по тому виду, какой у титра сейчас.
                 let now = assembly.scene.now();
                 let reach = self.texts.reach(&content, now, project);
-                let room = geometry::text_room(reach, layer.style, project, output);
+                let room = title_room(&assembly.scene, clip, &content, reach, layer.drawn);
                 let title = self.texts.picture(
                     &mut self.passes,
                     &mut assembly.graph,
@@ -284,7 +326,7 @@ impl FrameRenderer {
             }
             Redrawn::Shape(content) => {
                 // Холст у всех мест один: в нём хватает места на всю выдержку.
-                let room = shape_room(&assembly.scene, clip, content, layer.style);
+                let room = shape_room(&assembly.scene, clip, content, layer.drawn);
                 let look = assembly
                     .scene
                     .parts

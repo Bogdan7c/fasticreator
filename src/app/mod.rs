@@ -2062,6 +2062,8 @@ mod chart_tests;
 #[cfg(test)]
 mod compound_tests;
 #[cfg(test)]
+mod copies_tests;
+#[cfg(test)]
 mod drawing_tests;
 #[cfg(test)]
 mod format_tests;

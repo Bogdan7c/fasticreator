@@ -69,6 +69,9 @@ pub enum DocumentChange {
     ClipPinsChanged {
         clip: ClipId,
     },
+    ClipCopiesChanged {
+        clip: ClipId,
+    },
     ClipFadesChanged,
     ClipMotionsChanged,
     ClipVolumeChanged,

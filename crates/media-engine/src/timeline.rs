@@ -4,6 +4,7 @@
 //! с ключевыми кадрами движок спрашивает через [`StyleSource`], поэтому правило
 //! интерполяции остаётся в одном месте — в модели документа.
 mod cleaning;
+mod copies;
 mod cutout;
 mod gain_curve;
 mod look;
@@ -20,6 +21,7 @@ mod text;
 mod veil;
 
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
+pub use copies::{Arrangement, CopiesLook, CopiesSource, CopyLook, CopyScatter, MOST_COPIES};
 pub(crate) use cutout::cutouts_of;
 pub use cutout::{
     Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, Start, Takes,
@@ -157,6 +159,8 @@ pub struct VisualClip {
     pub veil: Option<Arc<Veil>>,
     /// Булавки, за которыми картинка гнётся.
     pub pins: Option<Arc<dyn PinsSource>>,
+    /// Клип, повторённый много раз.
+    pub copies: Option<Arc<dyn CopiesSource>>,
     /// Картинка другого клипа, которой этот вырезан. Сама собой она не вырезана ни прямо, ни через другие:
     /// за этим следит документ.
     pub matte: Option<Arc<LayerMatte>>,

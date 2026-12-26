@@ -113,7 +113,7 @@ pub(crate) fn divide(top: f32, bottom: f32) -> f32 {
 /// Случайное число от нуля до единицы, одно и то же для тех же `place` и `seed`. Считается целыми, поэтому
 /// видеокарта даёт в точности такое же.
 #[inline(always)]
-pub(crate) fn rand(place: f32, seed: f32) -> f32 {
+pub fn rand(place: f32, seed: f32) -> f32 {
     // У нуля два вида записи, а ответ должен быть один.
     let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
     let mut mixed = bits(place).wrapping_mul(0x9E37_79B1) ^ bits(seed).wrapping_mul(0x85EB_CA77);

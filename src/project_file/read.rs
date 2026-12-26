@@ -24,6 +24,7 @@ use super::tables::table_of;
 use super::text::text_presentation_of;
 use super::tracking::{FollowFile, follow_of, object_of};
 use crate::model::blend::BlendMode;
+use crate::model::copies::Copies;
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
 use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle};
@@ -83,7 +84,7 @@ use super::keyframes::{legacy_animation_of, style_animation_of};
 use crate::model::project::Formats;
 // Импортируем структуры файла и его константы.
 use super::schema::{
-    ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FileHeader,
+    ClipContentFile, ClipFile, CopiesFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FileHeader,
     FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile, MediaStreamsFile, PinsFile,
     PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
     SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
@@ -545,6 +546,7 @@ pub(super) fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, Loa
             .map(pins_of)
             .transpose()?
             .unwrap_or_default(),
+        copies: file.copies.as_ref().map(repeats_of).transpose()?,
         repaint: Repaint::restored(
             knob_values_of(&file.repaint.values)?,
             knob_animation_of(&file.repaint.animation)?,
@@ -559,6 +561,13 @@ pub(super) fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, Loa
         frames: places_of(&file.formats)?,
         link: file.link.map(LinkGroupId::from),
     })
+}
+
+fn repeats_of(file: &CopiesFile) -> Result<Copies, LoadError> {
+    Ok(Copies::restored(
+        &knob_values_of(&file.values)?,
+        knob_animation_of(&file.animation)?,
+    ))
 }
 
 fn pins_of(file: &PinsFile) -> Result<Pins, LoadError> {

@@ -27,6 +27,7 @@ pub mod blend;
 pub mod chart;
 pub mod clip_style;
 // Типизированные данные панелей текста, эффектов и переходов.
+pub mod copies;
 pub mod creative;
 pub mod detail;
 // Как движение слушает звук.

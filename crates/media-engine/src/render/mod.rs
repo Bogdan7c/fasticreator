@@ -4,6 +4,7 @@ mod catalog;
 mod clean_color;
 mod color_mask;
 mod colour;
+mod copies;
 mod effects;
 mod exposure;
 mod fusion;
@@ -86,8 +87,9 @@ use crate::{
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
     timeline::{
-        BlendMode, Level, Material, MediaSegment, Moment, PartsLook, PixelSize, ShapeContent,
-        ShapeLook, Timeline, VisualClip, VisualContent, VisualStyle, VisualTrack,
+        BlendMode, CopiesLook, Level, Material, MediaSegment, Moment, PartsLook, PixelSize,
+        ShapeContent, ShapeLook, TextContent, Timeline, VisualClip, VisualContent, VisualStyle,
+        VisualTrack,
     },
 };
 use colour::Picture;
@@ -668,13 +670,25 @@ impl FrameRenderer {
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
-        let Some(source) = self.clip_source(assembly, clip, &style)? else {
+        let copies = clip.copies.as_ref();
+        let copies = copies.map(|copies| copies.copies_at(assembly.scene.now()));
+        // Картинку готовят такой крупной, какой её покажет самая большая копия.
+        let largest = copies.as_ref().map_or(1.0, CopiesLook::largest);
+        if largest <= 0.0 {
+            return Ok(canvas);
+        }
+        let drawn = VisualStyle {
+            scale_x: style.scale_x * largest,
+            scale_y: style.scale_y * largest,
+            ..style
+        };
+        let Some(source) = self.clip_source(assembly, clip, &drawn)? else {
             return Ok(canvas);
         };
         let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
         let extent = source.extent(project, assembly.scene.timeline.material_frame);
         let Some(placement) =
-            Placement::of_sharper(extent, source.sharpness(), &style, project, output)
+            Placement::of_sharper(extent, source.sharpness(), &drawn, project, output)
         else {
             return Ok(canvas);
         };
@@ -752,7 +766,7 @@ impl FrameRenderer {
                 (Chain::over(picture, room.size), room.pixels_per_unit)
             }
             ClipPicture::Montage(segment, montage) => {
-                let size = geometry::montage_raster(&style, montage.canvas, project, output);
+                let size = geometry::montage_raster(&drawn, montage.canvas, project, output);
                 let picture = self.nested_picture(assembly, clip, segment, montage, size)?;
                 let pixels_per_unit =
                     f64::from(size.width) / f64::from(montage.canvas.width.max(1));
@@ -810,6 +824,8 @@ impl FrameRenderer {
                 picture,
                 extent,
                 style: &style,
+                drawn: &drawn,
+                pixels_per_unit: placement.pixels_per_unit,
                 ground: &ground,
                 canvas_mask,
                 own_mask,
@@ -819,16 +835,28 @@ impl FrameRenderer {
         let space = MaskSpace::on_canvas(&style, project);
         let mut mask;
         let mut layer;
-        if let Some(pinned) = pinned.filter(|pinned| !pinned.is_at_rest()) {
-            // Маска, которая едет с клипом, гнётся вместе с ним.
+        let pinned = pinned.filter(|pinned| !pinned.is_at_rest());
+        if pinned.is_some() || copies.is_some() {
+            // Маска, которая едет с клипом, гнётся и повторяется вместе с ним.
             let masks = self.swept_masks(assembly, clip, &style, &ground, &placement)?;
             let [own_mask, canvas_mask] = masks;
             let graph = &mut assembly.graph;
             let own = (picture, own_mask);
-            let rubber = self.rubber(graph, own, extent, &style, &pinned)?;
-            let bent = self.bent(graph, &rubber, &style, &pinned, (project, output))?;
+            let rubber = pinned
+                .as_ref()
+                .map(|pinned| self.rubber(graph, own, extent, &style, pinned))
+                .transpose()?;
+            let finished = copies::Finished {
+                picture,
+                mask: own_mask,
+                rubber: rubber.as_ref(),
+                extent,
+                pixels_per_unit: placement.pixels_per_unit,
+            };
+            let changes = (pinned.as_ref(), copies.as_ref());
+            let alone = self.on_own_canvas(graph, finished, &style, changes, (project, output))?;
             mask = canvas_mask;
-            layer = Layer::whole(bent, output).with_opacity(style.opacity);
+            layer = Layer::whole(alone, output).with_opacity(style.opacity);
             layer.mask = mask;
         } else {
             mask = self.clip_mask(assembly, clip, &space, &ground.objects)?;
@@ -1003,7 +1031,7 @@ impl FrameRenderer {
                 let (now, frame) = (scene.now(), scene.timeline.canvas);
                 let shown = scene.parts.text(content, now);
                 let reach = self.texts.reach(&shown, now, frame);
-                let room = geometry::text_room(reach, style, frame, scene.output);
+                let room = title_room(scene, clip, content, reach, style);
                 Ok(Some(ClipPicture::Text(content, room)))
             }
             VisualContent::Shape(content) => {
@@ -1072,6 +1100,26 @@ impl FrameRenderer {
             }
         }
     }
+}
+
+/// Холст титра. Копий бывают тысячи, и пустые поля вокруг букв видеокарта закрашивала бы у каждой:
+/// неподвижному титру хватает места по самим буквам.
+fn title_room(
+    scene: &Scene<'_>,
+    clip: &VisualClip,
+    content: &TextContent,
+    reach: [f64; 2],
+    style: &VisualStyle,
+) -> geometry::Room {
+    let project = scene.timeline.canvas;
+    let is_tight = clip.copies.is_some()
+        && content.motion.is_none()
+        && clip.effects.at(scene.now()).is_empty();
+    if is_tight {
+        let sides = reach.map(|reach| reach * 2.0);
+        return geometry::drawn_room(sides, style, project, scene.output);
+    }
+    geometry::text_room(reach, style, project, scene.output)
 }
 
 /// Холст фигуры на этот кадр, вместе со всем, что с ней случится, пока открыт затвор.

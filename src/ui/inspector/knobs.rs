@@ -63,7 +63,14 @@ pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
     let knobs = open_page(ui, panel, panel.owner.shown_knobs());
     for section in sections(knobs) {
         let is_open = match section.title {
-            Some(title) => group_header(ui, title, panel.config),
+            Some(title) => {
+                let first = if title == RARE || panel.owner.folds_groups() {
+                    GroupAtFirst::Folded
+                } else {
+                    GroupAtFirst::Open
+                };
+                group_header(ui, title, first, panel.config)
+            }
             None => true,
         };
         if is_open {
@@ -124,11 +131,23 @@ fn sections(knobs: Vec<&Knob>) -> Vec<Section<'_>> {
     sections
 }
 
+/// Какой группа стоит, пока её не трогали.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GroupAtFirst {
+    Open,
+    /// Тонкости сами наружу не лезут.
+    Folded,
+}
+
 /// Заголовок группы. Отдаёт, раскрыта ли она; помнит это до закрытия программы.
-pub(super) fn group_header(ui: &mut Ui, title: &str, config: &AppConfig) -> bool {
+pub(super) fn group_header(
+    ui: &mut Ui,
+    title: &str,
+    first: GroupAtFirst,
+    config: &AppConfig,
+) -> bool {
     let id = ui.make_persistent_id(("knob-group", title));
-    // Тонкости лежат под «More» и сами наружу не лезут.
-    let is_folded_at_first = title == RARE;
+    let is_folded_at_first = first == GroupAtFirst::Folded;
     let was_folded = ui
         .data(|kept| kept.get_temp::<bool>(id))
         .unwrap_or(is_folded_at_first);

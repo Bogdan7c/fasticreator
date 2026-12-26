@@ -29,7 +29,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 41;
+pub const FORMAT_VERSION: u32 = 42;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -201,6 +201,15 @@ pub struct EndLengthsFile {
 pub struct PinsFile {
     /// Место каждой на несогнутой картинке, в точках клипа, по номеру булавки.
     pub rests: BTreeMap<u32, [f32; 2]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: KnobValuesFile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
+}
+
+/// Копии клипа. Запись есть, даже если все ручки заводские: сами копии включены.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CopiesFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -422,6 +431,8 @@ pub struct ClipFile {
     /// Булавки, за которыми картинка гнётся.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pins: Option<PinsFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<CopiesFile>,
     /// Новые цвета графики.
     #[serde(default, skip_serializing_if = "RepaintFile::is_empty")]
     pub repaint: RepaintFile,

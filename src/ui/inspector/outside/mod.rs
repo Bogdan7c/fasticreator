@@ -10,7 +10,7 @@ pub(super) use offer::{explain_knob, offer_picture, offer_row};
 
 use super::{
     knob_owner::KnobOwner,
-    knobs::{self, KnobPanel, RARE},
+    knobs::{self, GroupAtFirst, KnobPanel, RARE},
     rows::{Edits, RIGHT_MARGIN, combo_row, key_slot, label_column, reset_beside, section_header},
     selection_view::InspectorSelection,
 };
@@ -73,7 +73,7 @@ pub(super) fn show(
     for known in first {
         rows.row(ui, known, edits);
     }
-    if !rest.is_empty() && knobs::group_header(ui, RARE, config) {
+    if !rest.is_empty() && knobs::group_header(ui, RARE, GroupAtFirst::Folded, config) {
         for known in rest {
             rows.row(ui, known, edits);
         }

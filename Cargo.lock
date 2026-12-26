@@ -2213,6 +2213,7 @@ dependencies = [
  "effect-catalog",
  "ffmpeg-next",
  "figures",
+ "formula",
  "gpu",
  "half",
  "lettering",

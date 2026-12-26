@@ -10,6 +10,7 @@ use super::frames::Formats;
 use super::{ClipEnds, EndLengths, TemplateMark};
 use crate::model::belonging::Belonging;
 use crate::model::beside::Beside;
+use crate::model::copies::Copies;
 use crate::model::drawing::DrawingFile;
 use crate::model::frame_place::FramePlaces;
 use crate::model::mask::MaskStack;
@@ -131,6 +132,7 @@ pub struct ClipRestore {
     pub beside: Option<Beside>,
     pub matte: Option<Matte>,
     pub pins: Pins,
+    pub copies: Option<Copies>,
     pub repaint: Repaint,
     pub outside: OutsideChoices,
     pub content_length: Option<Time>,
@@ -464,6 +466,7 @@ impl Project {
             beside: clip.beside,
             matte: clip.matte,
             pins: clip.pins,
+            copies: clip.copies,
             repaint: clip.repaint,
             outside: clip.outside,
             content_length: clip.content_length,
@@ -806,6 +809,7 @@ mod tests {
             beside: None,
             matte: None,
             pins: Pins::default(),
+            copies: None,
             repaint: Repaint::default(),
             outside: OutsideChoices::default(),
             content_length: None,

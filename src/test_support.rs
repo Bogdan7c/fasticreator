@@ -313,6 +313,7 @@ pub(crate) fn project_with_asset_path(
                     beside: None,
                     matte: None,
                     pins: Default::default(),
+                    copies: None,
                     // Клип ни с чем не связан.
                     link: None,
                 }],

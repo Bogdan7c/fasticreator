@@ -1062,6 +1062,7 @@ fn run_command(
             .map(|outcome| edited(outcome, DocumentChange::ClipShapeChanged { clip }))
             .map_err(CommandError::Clip),
         EditorCommand::EditPins { clip, edit } => super::pin_edit::run(document, clip, edit),
+        EditorCommand::EditCopies { clip, edit } => super::copies_edit::run(document, clip, edit),
         EditorCommand::EditOutsideList { compound, edit } => document
             .edit_outside_list(compound, edit)
             .map(|outcome| edited(outcome, DocumentChange::OutsideListChanged { compound }))

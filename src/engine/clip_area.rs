@@ -2,7 +2,7 @@
 //!
 //! У титра это буквы, у фигуры — она сама, у файла — его картинка, у составного клипа — весь кадр, а у графики — её детали. Буквы ставит тот же
 //! набор, что рисует кадр, поэтому ответ живёт в движке.
-use super::{fit::shape_area, shapes::drawn_edge, titles::letters_area};
+use super::{fit::shape_area, shapes::drawn_edge, timeline::copies::look_at, titles::letters_area};
 use crate::model::{
     clip_style::CropInsets,
     ids::{ClipId, CompoundId},
@@ -129,11 +129,12 @@ impl<'a> Scene<'a> {
             }
             _ => Vec::new(),
         };
-        if points.is_empty() {
+        let points = if points.is_empty() {
             area.corners().to_vec()
         } else {
             points
-        }
+        };
+        repeated(clip, at, points)
     }
 
     fn group_area(self, group: &Clip, at: Time) -> Option<LaidArea> {
@@ -250,7 +251,8 @@ impl<'a> Scene<'a> {
                     None => area,
                 });
                 let area = cropped(self.document, clip, moment, area);
-                on_frame(area.into_iter().flat_map(LaidArea::corners).collect())
+                let corners = area.into_iter().flat_map(LaidArea::corners).collect();
+                on_frame(repeated(clip, moment, corners))
             })
             .collect()
     }
@@ -265,17 +267,45 @@ fn whole_frame(document: &Project) -> LaidArea {
     }
 }
 
-/// То же, но без обрезанного: углы и стороны того, что действительно видно.
+/// То же, но без обрезанного и вместе с копиями: углы и стороны того, что действительно видно.
 pub(crate) fn visible_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+    let area = one_copy_area(document, clip, at)?;
+    if clip.copies().is_none() {
+        return Some(area);
+    }
+    LaidArea::around(repeated(clip, at, area.corners().to_vec()))
+}
+
+/// Место одной картинки клипа, сколько бы раз её ни повторили.
+pub(crate) fn one_copy_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     cropped(document, clip, at, untouched_area(document, clip, at))
 }
 
-/// То же, пока линию никуда не увели предметы: от этого места считают точку вращения, а она за
-/// концом линии не ходит.
+/// Точки картинки на каждой из крайних копий клипа; у клипа без копий — они же.
+fn repeated(clip: &Clip, at: Time, points: Vec<MaskVector>) -> Vec<MaskVector> {
+    let Some(copies) = clip.copies() else {
+        return points;
+    };
+    let look = look_at(copies, clip.local_time(at));
+    let outposts = look.outposts().into_iter();
+    outposts
+        .map(|index| look.copy(index))
+        .flat_map(|copy| {
+            let place = |point: &MaskVector| {
+                let [x, y] = copy.place([point.x, point.y].map(f64::from));
+                MaskVector::new(x as f32, y as f32)
+            };
+            points.iter().map(place).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Место одной картинки, пока линию никуда не увели предметы: от него считают точку вращения, а она за
+/// концом линии и вслед за копиями не ходит.
 pub(crate) fn resting_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     let is_tied = |shape: &Shape| shape.ties().iter().any(Option::is_some);
     if !clip.shape().is_some_and(is_tied) {
-        return visible_area(document, clip, at);
+        return one_copy_area(document, clip, at);
     }
     let area = Scene::open(document).area_among(clip, at, &ClipSights::default());
     cropped(document, clip, at, area)

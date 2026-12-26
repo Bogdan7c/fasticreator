@@ -142,6 +142,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         // Текст можно менять только у текстового клипа, не превращая медиа в другой тип.
         ClipOpError::ShapeExpected => "Only a shape has these settings.",
         ClipOpError::PinRejected => "This clip cannot take another pin.",
+        ClipOpError::CopiesRejected => "This clip has no picture to copy.",
         ClipOpError::MatteRejected => "That clip cannot be the mask here.",
         ClipOpError::ParentRejected => "This clip cannot belong to that one.",
         ClipOpError::NothingToGroup => "Select clips that are seen in the frame to group them.",
@@ -327,6 +328,7 @@ fn broken_apart_notice(lost: &[LostOnUnfold]) -> String {
             LostOnUnfold::Effects => "effects",
             LostOnUnfold::Masks => "masks",
             LostOnUnfold::Pins => "pins",
+            LostOnUnfold::Copies => "copies",
             LostOnUnfold::Look => "look and volume",
             LostOnUnfold::Animation => "animation",
             LostOnUnfold::Fades => "fades",

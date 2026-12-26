@@ -1,0 +1,243 @@
+# Копии клипа. Имена (`id`) стоят в файлах проектов. Группы сначала свёрнуты: на первом уровне только то,
+# без чего копии не поставить.
+
+[[knob]]
+id = "arrange"
+name = "Arrange"
+about = "How the copies stand: in rows or around a circle"
+type = "enum"
+default = "grid"
+options = [{ id = "grid", name = "Grid" }, { id = "circle", name = "Circle" }]
+
+[[knob]]
+id = "columns"
+name = "Across"
+about = "How many copies stand in a row"
+type = "integer"
+default = 5
+slider = [1, 30]
+limits = [1, 1000]
+step = 1
+show_when = { arrange = ["grid"] }
+
+[[knob]]
+id = "rows"
+name = "Down"
+about = "How many rows there are"
+type = "integer"
+default = 3
+slider = [1, 30]
+limits = [1, 1000]
+step = 1
+show_when = { arrange = ["grid"] }
+
+[[knob]]
+id = "spacing"
+name = "Spacing"
+about = "The distance between the middles of neighbours, across and down"
+type = "vector2"
+unit = "pixels"
+default = [200, 200]
+limits = [-20000, 20000]
+show_when = { arrange = ["grid"] }
+
+[[knob]]
+id = "count"
+name = "Count"
+about = "How many copies stand around the circle"
+type = "integer"
+default = 8
+slider = [1, 60]
+limits = [1, 100000]
+step = 1
+show_when = { arrange = ["circle"] }
+
+[[knob]]
+id = "radius"
+name = "Radius"
+about = "How far the copies are from the middle"
+type = "float"
+unit = "pixels"
+default = 300
+slider = [0, 1000]
+limits = [-20000, 20000]
+step = 1
+show_when = { arrange = ["circle"] }
+
+[[knob]]
+id = "arc"
+name = "Arc"
+about = "How much of the circle is taken: 180 is a half"
+type = "float"
+unit = "degrees"
+default = 360
+slider = [0, 360]
+limits = [-3600, 3600]
+step = 1
+show_when = { arrange = ["circle"] }
+
+[[knob]]
+id = "start"
+name = "Start"
+about = "Where the first copy stands: 0 is the top"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-3600, 3600]
+step = 1
+show_when = { arrange = ["circle"] }
+
+[[knob]]
+id = "along"
+name = "Turn along"
+about = "Every copy looks away from the middle"
+type = "boolean"
+default = true
+show_when = { arrange = ["circle"] }
+
+[[knob]]
+id = "each_shift"
+name = "Move"
+about = "Moves every copy by the same distance"
+group = "Each copy"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [-20000, 20000]
+
+[[knob]]
+id = "each_turn"
+name = "Turn"
+about = "Turns every copy around its own middle"
+group = "Each copy"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-36000, 36000]
+step = 1
+
+[[knob]]
+id = "each_size"
+name = "Size"
+about = "Changes the size of every copy, not the distance between them"
+group = "Each copy"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 10000]
+step = 1
+
+[[knob]]
+id = "each_opacity"
+name = "Opacity"
+about = "How visible every copy is"
+group = "Each copy"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "next_shift"
+name = "Move"
+about = "Each next copy is moved this much further than the one before it"
+group = "Each next one"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [-20000, 20000]
+
+[[knob]]
+id = "next_turn"
+name = "Turn"
+about = "Each next copy is turned this much more than the one before it"
+group = "Each next one"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-90, 90]
+limits = [-3600, 3600]
+step = 1
+
+[[knob]]
+id = "next_size"
+name = "Size"
+about = "The size of each next copy next to the one before it: at 90 the copies shrink one by one"
+group = "Each next one"
+type = "float"
+unit = "percent"
+default = 100
+slider = [50, 150]
+limits = [0, 1000]
+step = 0.5
+
+[[knob]]
+id = "next_opacity"
+name = "Opacity"
+about = "The opacity of each next copy next to the one before it: at 90 the copies fade one by one"
+group = "Each next one"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+limits = [0, 100]
+step = 0.5
+
+[[knob]]
+id = "random_shift"
+name = "Move"
+about = "How far a copy may stand from its place"
+group = "Random"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [0, 20000]
+
+[[knob]]
+id = "random_turn"
+name = "Turn"
+about = "How much a copy may be turned either way"
+group = "Random"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [0, 180]
+limits = [0, 3600]
+step = 1
+
+[[knob]]
+id = "random_size"
+name = "Size"
+about = "How much larger or smaller a copy may be"
+group = "Random"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "random_opacity"
+name = "Opacity"
+about = "How much a copy may fade"
+group = "Random"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "seed"
+name = "Variant"
+about = "Another number spreads the copies in another way; the same number always gives the same picture"
+group = "Random"
+type = "seed"
+default = 1

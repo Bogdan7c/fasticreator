@@ -393,6 +393,11 @@ pub enum EditorCommand {
         clip: ClipId,
         edit: super::PinEdit,
     },
+    /// Повторяет клип много раз, снова оставляет один и правит ручки копий.
+    EditCopies {
+        clip: ClipId,
+        edit: super::CopiesEdit,
+    },
     /// Меняет постоянные цвета графики снаружи: ключ — цвет, каким он лежит внутри.
     RepaintClip {
         clip: ClipId,

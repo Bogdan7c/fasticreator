@@ -202,6 +202,7 @@ fn only_clip(segment: MediaSegment, size: PixelSize) -> Timeline {
                 veil: None,
                 matte: None,
                 pins: None,
+                copies: None,
                 steady: None,
                 shutter: None,
             }],

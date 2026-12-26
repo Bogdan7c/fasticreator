@@ -350,6 +350,7 @@ fn single_frame(id: u64, segment: MediaSegment, size: PixelSize) -> Timeline {
                 veil: None,
                 matte: None,
                 pins: None,
+                copies: None,
                 steady: None,
                 blend: BlendMode::Normal,
                 shutter: None,

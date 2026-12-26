@@ -53,6 +53,7 @@ struct PinSlot {
 }
 
 /// Картинка, готовая гнуться: известно, что от чего далеко.
+#[derive(Clone, Copy)]
 pub(super) struct Rubber {
     picture: Image,
     /// Маска, которая гнётся вместе с картинкой.

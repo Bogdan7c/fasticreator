@@ -24,6 +24,9 @@ pub use batch::{Batch, Room, WrongLanes};
 pub use functions::{FUNCTIONS, FunctionHelp};
 pub use mistake::{Mistake, MistakeKind, similar};
 
+/// Случайное число от нуля до единицы: то же, что `rand` в формуле и `formula_rand` в шейдере.
+pub use numbers::rand as random;
+
 use graph::{Ask, Graph, Op};
 
 /// Версия языка: что значат слова и чему в точности равны ответы.

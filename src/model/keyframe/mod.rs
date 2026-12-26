@@ -34,6 +34,7 @@ mod settled;
 mod spring;
 mod track;
 
+use super::copies::CopiesKnob;
 use super::pins::PinKnob;
 use super::repaint::Repaint;
 pub(crate) use any::TrackEdit;
@@ -228,6 +229,8 @@ pub enum KeyframeParameter {
     Paint(Id),
     /// Ручка булавок: у каждой булавки свои, имя складывается из её номера.
     Pin(Id),
+    /// Ручка копий клипа.
+    Copies(Id),
     /// Ручка графики, вынесенная наружу: у каждой копии она стоит по-своему.
     Outside(Id),
 }
@@ -263,6 +266,7 @@ impl KeyframeParameter {
             Self::Position => Some(&knobs::POSITION),
             Self::Paint(key) => Repaint::knob(key),
             Self::Pin(key) => PinKnob::from_id(key).map(PinKnob::knob),
+            Self::Copies(key) => CopiesKnob::described(key),
             Self::Effect { .. } | Self::Shape(_) | Self::Outside(_) => None,
         }
     }

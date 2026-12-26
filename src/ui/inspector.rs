@@ -15,6 +15,7 @@ mod chart;
 mod color_button;
 mod color_tools;
 mod compound;
+mod copies;
 mod ear_rows;
 mod effect_list;
 mod effect_presets;

@@ -1,4 +1,5 @@
 //! Составные клипы в файле: полный круг, версия и отказ от невозможных ссылок.
+use crate::model::copies::{Copies, CopiesKnob};
 use crate::model::keyframe::KeyframeParameter;
 use crate::model::mask::MaskVector;
 use crate::model::matte::{Matte, MatteReading};
@@ -265,6 +266,37 @@ fn a_clip_mask_comes_back() {
     pieces.push(json!(987_654));
     let restored = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
     assert_eq!(restored, project, "чужой номер забыт");
+}
+
+/// Копии возвращаются вместе с ручками и ключами. Включённые, но нетронутые тоже не теряются.
+#[test]
+fn copies_come_back() {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let second = |value| Time::try_from_secs_f64(value).unwrap();
+    let range = TimeRange::new(Time::ZERO, second(4.0)).unwrap();
+    let clip = project
+        .add_clip(track, ClipSpec::text("Title", "Anna", range))
+        .unwrap();
+    project
+        .set_clip_copies(clip, Some(Copies::default()))
+        .unwrap();
+    assert_eq!(decode(&encode(&project).unwrap()).unwrap(), project);
+    let values = [
+        (CopiesKnob::Rows.id(), 7.0.into()),
+        (CopiesKnob::RandomTurn.id(), 15.0.into()),
+    ];
+    project.set_copies_values(clip, &values.into()).unwrap();
+    let turn = KeyframeParameter::Copies(CopiesKnob::NextTurn.id());
+    for (at, degrees) in [(0.0, 0.0_f32), (1.0, 30.0)] {
+        project
+            .set_clip_keyframe(clip, turn, second(at), property::KnobValue::Number(degrees))
+            .unwrap();
+    }
+    let restored = decode(&encode(&project).unwrap()).unwrap();
+    assert_eq!(restored, project);
+    let copies = restored.clip(clip).unwrap().copies().unwrap();
+    assert_eq!(copies.number_at(CopiesKnob::NextTurn, second(0.5)), 15.0);
 }
 
 /// Булавки возвращаются вместе с местами, ручками и ключами, а чужие ручки не остаются.

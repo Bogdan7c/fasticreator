@@ -87,6 +87,7 @@ impl Clip {
             beside: pick(&self.beside, &then.beside, &now.beside),
             matte: pick(&self.matte, &then.matte, &now.matte),
             pins: self.pins.inherited(&then.pins, &now.pins),
+            copies: self.copies.inherited(&then.copies, &now.copies),
             repaint: self.repaint.inherited(&then.repaint, &now.repaint),
             outside: self.outside.inherited(&then.outside, &now.outside),
             content_length: now.content_length,

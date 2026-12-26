@@ -2,6 +2,7 @@
 use super::wardrobe::{Dressed, Surroundings, Wardrobe};
 use crate::engine::fit::fitted_area;
 use crate::model::clip_style::ClipStyle;
+use crate::model::copies::Copies;
 use crate::model::creative::EffectStack;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::keyframe::{ClipKeyframes, StyleParameter};
@@ -372,6 +373,11 @@ impl PlaybackClip {
     /// Булавки, за которыми картинка гнётся. `None` — их нет.
     pub fn pins(&self) -> Option<&Pins> {
         self.clip.pins().filter(|pins| !pins.is_empty())
+    }
+
+    /// Копии клипа. `None` — он один.
+    pub fn copies(&self) -> Option<&Copies> {
+        self.clip.copies()
     }
 
     /// Чем клип перекрасил свою графику. `None` — он не составной.

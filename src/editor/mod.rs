@@ -33,6 +33,7 @@ pub mod color_grip;
 pub mod color_match;
 pub mod color_pick;
 /// Правка вида клипа с учётом ключевых кадров.
+pub mod copies_edit;
 pub mod follow_edit;
 mod history;
 pub mod mask_edit;
@@ -57,6 +58,7 @@ pub use action::EditorAction;
 // Отдаём наружу команды и причины отказа команд.
 pub use command::EditorCommand;
 pub use compounds::{CompoundEdit, EnterError};
+pub use copies_edit::CopiesEdit;
 pub use family::FamilyEdit;
 pub use pin_edit::PinEdit;
 // Отдаём наружу причины отказа команд.

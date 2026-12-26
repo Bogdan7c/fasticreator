@@ -8,7 +8,7 @@ use super::drawings::{drawing_file, origin_file};
 use super::numbers::Number;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
-use super::schema::{PinsFile, RepaintFile};
+use super::schema::{CopiesFile, PinsFile, RepaintFile};
 use super::speed::speed_points_file;
 use super::steadiness::steadiness_file;
 use super::tables::table_file;
@@ -367,6 +367,10 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
                 values: knob_values_file(pins.values()),
                 animation: knob_animation_file(pins.keyframes()),
             }),
+        copies: clip.copies().map(|copies| CopiesFile {
+            values: knob_values_file(copies.values()),
+            animation: knob_animation_file(copies.keyframes()),
+        }),
         repaint: clip
             .repaint()
             .map_or_else(RepaintFile::default, |repaint| RepaintFile {
@@ -619,6 +623,7 @@ mod tests {
                         beside: None,
                         matte: None,
                         pins: Default::default(),
+                        copies: None,
                         repaint: Default::default(),
                         outside: Default::default(),
                         content_length: None,

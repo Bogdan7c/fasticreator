@@ -1,0 +1,118 @@
+// Много копий одной картинки. Место каждой считается прямо здесь по её номеру, поэтому работа процессора
+// не растёт с их числом. Та же формула записана в `timeline/copies.rs`: менять можно только вместе.
+struct Copies {
+    // Точка клипа → холст, вместе с глубиной.
+    onto: array<vec4f, 3>,
+    // Видимая часть картинки: левый верхний и правый нижний углы.
+    visible: vec4f,
+    // Стороны картинки в пикселях проекта; есть ли своя маска; зерно случайности.
+    sides: vec4f,
+    // Вид расстановки, число копий, их в строке, строк.
+    arranged: vec4f,
+    // Сетка: шаг по сторонам. Круг: радиус, начало, дуга в градусах, поворот вслед за местом.
+    course: vec4f,
+    // Сдвиг каждой и сдвиг каждой следующей.
+    offsets: vec4f,
+    // Поворот в градусах, размер, видимость: у каждой, у каждой следующей и случайный разброс.
+    each: vec4f,
+    next: vec4f,
+    scatter: vec4f,
+    scatter_offset: vec4f,
+}
+
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var own_mask: texture_2d<f32>;
+@group(0) @binding(2) var linear_sampler: sampler;
+@group(0) @binding(3) var<storage, read> copies: Copies;
+
+const CIRCLE = 1.0;
+const RANDOM_LANES = 5.0;
+const LARGEST_SIZE = 100.0;
+
+struct Spot { place: vec2f, degrees: f32 }
+
+fn arranged_spot(index: f32) -> Spot {
+    if copies.arranged.x == CIRCLE {
+        let is_whole = abs(copies.course.z) >= 360.0;
+        let gaps = select(copies.arranged.y - 1.0, copies.arranged.y, is_whole);
+        let degrees = copies.course.y + copies.course.z * index / max(gaps, 1.0);
+        let angle = radians(degrees);
+        let place = copies.course.x * vec2f(sin(angle), -cos(angle));
+        return Spot(place, degrees * copies.course.w);
+    }
+    let sides = copies.arranged.zw;
+    let row = floor(index / sides.x);
+    let cell = vec2f(index - row * sides.x, row);
+    return Spot((cell - (sides - 1.0) / 2.0) * copies.course.xy, 0.0);
+}
+
+// Множитель, применённый `steps` раз.
+fn grown(factor: f32, steps: f32) -> f32 {
+    if factor == 1.0 || steps == 0.0 { return 1.0; }
+    return pow(max(factor, 0.0), steps);
+}
+
+struct Placed {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) opacity: f32,
+}
+
+// Копия, которой не видно, видеокарта отбрасывает до закраски.
+const NOWHERE = Placed(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), 0.0);
+
+@vertex
+fn place_copy(@builtin(vertex_index) corner: u32, @builtin(instance_index) number: u32) -> Placed {
+    let index = f32(number);
+    let spot = arranged_spot(index);
+    // От -1 до 1, своё у каждой копии и у каждой её ручки.
+    var random: array<f32, 5>;
+    for (var lane = 0u; lane < 5u; lane++) {
+        random[lane] = formula_rand(index * RANDOM_LANES + f32(lane), copies.sides.w) * 2.0 - 1.0;
+    }
+    let size = copies.each.y * grown(copies.next.y, index) * (1.0 + copies.scatter.y * random[3]);
+    let faded = 1.0 - copies.scatter.z * (random[4] + 1.0) / 2.0;
+    let opacity = clamp(copies.each.z * grown(copies.next.z, index) * faded, 0.0, 1.0);
+    if size <= 0.0 || opacity <= 0.0 { return NOWHERE; }
+    let degrees = spot.degrees + copies.each.x + copies.next.x * index + copies.scatter.x * random[2];
+    let offset = spot.place + copies.offsets.xy + copies.offsets.zw * index
+        + copies.scatter_offset.xy * vec2f(random[0], random[1]);
+
+    let uv = mix(copies.visible.xy, copies.visible.zw, vec2f(f32(corner & 1u), f32(corner >> 1u)));
+    let own = (uv - 0.5) * copies.sides.xy * min(size, LARGEST_SIZE);
+    let angle = radians(degrees);
+    let turned = vec2f(cos(angle) * own.x - sin(angle) * own.y, sin(angle) * own.x + cos(angle) * own.y);
+    let point = vec3f(turned + offset, 1.0);
+    let x = dot(copies.onto[0].xyz, point);
+    let y = dot(copies.onto[1].xyz, point);
+    return Placed(vec4f(x, y, 0.0, dot(copies.onto[2].xyz, point)), uv, opacity);
+}
+
+fn picture_at(uv: vec2f) -> vec4f {
+    var color = textureSampleLevel(picture, linear_sampler, uv, 0.0);
+    if copies.sides.z > 0.5 { color *= textureSampleLevel(own_mask, linear_sampler, uv, 0.0).r; }
+    return color;
+}
+
+// Картинка готова в размере самой крупной копии. Мелкая копия перескакивала бы через её точки и мерцала,
+// поэтому берёт среднее из нескольких мест внутри своего пикселя.
+const MOST_LOOKS = 4.0;
+
+@fragment
+fn paint_copy(input: Placed) -> @location(0) vec4f {
+    let across = dpdx(input.uv);
+    let down = dpdy(input.uv);
+    let texels = vec2f(textureDimensions(picture));
+    let stride = max(length(across * texels), length(down * texels));
+    // Одно чтение само усредняет две соседние точки.
+    let looks = clamp(ceil(stride / 2.0), 1.0, MOST_LOOKS);
+    var color = vec4f(0.0);
+    for (var row = 0.0; row < looks; row += 1.0) {
+        for (var column = 0.0; column < looks; column += 1.0) {
+            let aside = (vec2f(column, row) + 0.5) / looks - 0.5;
+            let uv = input.uv + across * aside.x + down * aside.y;
+            color += picture_at(clamp(uv, copies.visible.xy, copies.visible.zw));
+        }
+    }
+    return color / (looks * looks) * input.opacity;
+}

@@ -1,0 +1,331 @@
+//! Копии до самого кадра. Файлов здесь нет, поэтому проверки идут и на программном Vulkan.
+#![allow(clippy::unwrap_used)]
+use crate::{render::*, test_support::*, timeline::*};
+use std::sync::Arc;
+
+const BLACK: [u8; 3] = [0, 0, 0];
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const SEEN_RED: [u8; 3] = [255, 0, 0];
+
+#[derive(Debug)]
+struct Fixed(CopiesLook);
+
+impl CopiesSource for Fixed {
+    fn copies_at(&self, _: Moment<'_>) -> CopiesLook {
+        self.0.clone()
+    }
+}
+
+/// Стена едет вправо со временем, а сам клип стоит.
+#[derive(Debug)]
+struct Sliding(CopiesLook, f64);
+
+impl CopiesSource for Sliding {
+    fn copies_at(&self, at: Moment<'_>) -> CopiesLook {
+        let mut look = self.0.clone();
+        look.each.offset[0] += at.at.as_secs_f64() * self.1;
+        look
+    }
+}
+
+fn grid(count: u32, columns: u32, spacing: [f64; 2]) -> CopiesLook {
+    CopiesLook {
+        count,
+        arrangement: Arrangement::Grid { columns, spacing },
+        each: CopyLook::PLAIN,
+        next: CopyLook::PLAIN,
+        scatter: CopyScatter::default(),
+    }
+}
+
+fn plate(size: [f64; 2], color: [f32; 4]) -> VisualClip {
+    let look = ShapeLook {
+        figure: ShapeFigure::Rectangle { corners: [0.0; 4] },
+        size,
+        shift: [0.0; 2],
+        fill: Some(ShapeInk::Flat(color)),
+        line: None,
+    };
+    let content = VisualContent::Shape(ShapeContent::Constant(Box::new(look)));
+    clip(1, content, VisualStyle::default())
+}
+
+fn copied(mut clip: VisualClip, look: CopiesLook) -> VisualClip {
+    clip.copies = Some(Arc::new(Fixed(look)));
+    clip
+}
+
+fn shoot(clip: VisualClip) -> Pixels {
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let frame = renderer
+        .render(&timeline(vec![vec![clip]]), seconds(0.5), CANVAS)
+        .unwrap();
+    assert_eq!(frame.issues, vec![]);
+    read_pixels(&frame)
+}
+
+/// Точка кадра от его середины, в пикселях проекта.
+fn point(pixels: &Pixels, [x, y]: [f64; 2]) -> [u8; 3] {
+    let (width, height) = (f64::from(CANVAS.width), f64::from(CANVAS.height));
+    pixels.at((x + 0.5) / width + 0.5, (y + 0.5) / height + 0.5)
+}
+
+fn red_dots(pixels: &Pixels) -> usize {
+    let (width, height) = (CANVAS.width as i32, CANVAS.height as i32);
+    let dots = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+    dots.filter(|(x, y)| {
+        let at = [f64::from(x - width / 2), f64::from(y - height / 2)];
+        point(pixels, at)[0] > 127
+    })
+    .count()
+}
+
+#[test]
+fn grid_repeats_the_picture_around_the_middle() {
+    let pixels = shoot(copied(plate([10.0; 2], RED), grid(6, 3, [40.0, 30.0])));
+    for x in [-40.0, 0.0, 40.0] {
+        for y in [-15.0, 15.0] {
+            assert_eq!(point(&pixels, [x, y]), SEEN_RED, "{x} {y}");
+        }
+        assert_eq!(point(&pixels, [x, 0.0]), BLACK, "между строками пусто");
+    }
+    assert_eq!(red_dots(&pixels), 6 * 100);
+}
+
+#[test]
+fn one_copy_is_the_same_clip() {
+    let alone = shoot(plate([31.0, 17.0], RED));
+    let copy = shoot(copied(plate([31.0, 17.0], RED), grid(1, 1, [40.0, 30.0])));
+    assert_eq!(red_dots(&alone), red_dots(&copy));
+    let nothing = shoot(copied(plate([31.0, 17.0], RED), grid(0, 1, [40.0; 2])));
+    assert_eq!(red_dots(&nothing), 0);
+}
+
+/// Где копия стоит по счёту процессора, там видеокарта её и нарисовала, и больше нигде.
+#[test]
+fn card_and_processor_place_copies_alike() {
+    let circle = |arc_degrees, turns_along| Arrangement::Circle {
+        radius: 55.0,
+        start_degrees: 20.0,
+        arc_degrees,
+        turns_along,
+    };
+    let looks = [
+        CopiesLook {
+            arrangement: circle(360.0, true),
+            ..grid(9, 1, [0.0; 2])
+        },
+        CopiesLook {
+            arrangement: circle(-180.0, false),
+            ..grid(7, 1, [0.0; 2])
+        },
+        CopiesLook {
+            each: CopyLook {
+                offset: [-3.0, 4.0],
+                turn_degrees: 30.0,
+                ..CopyLook::PLAIN
+            },
+            next: CopyLook {
+                offset: [1.5, -1.0],
+                turn_degrees: 11.0,
+                size: 0.97,
+                opacity: 1.0,
+            },
+            ..grid(15, 5, [33.0, 30.0])
+        },
+        CopiesLook {
+            scatter: CopyScatter {
+                offset: [7.0, 5.0],
+                turn_degrees: 90.0,
+                size: 0.3,
+                opacity: 0.0,
+                seed: 7.0,
+            },
+            ..grid(12, 4, [38.0, 34.0])
+        },
+    ];
+    for look in looks {
+        let pixels = shoot(copied(plate([12.0, 6.0], RED), look.clone()));
+        let mut area = 0.0;
+        for index in 0..look.count() {
+            let copy = look.copy(index);
+            area += 12.0 * 6.0 * copy.size * copy.size;
+            // Почти у самых углов: по ним видны и место, и поворот, и размер.
+            for corner in [
+                [0.0, 0.0],
+                [4.6, 1.9],
+                [-4.6, 1.9],
+                [4.6, -1.9],
+                [-4.6, -1.9],
+            ] {
+                let at = copy.place(corner);
+                let seen = point(&pixels, at.map(|side| side - 0.5));
+                assert!(seen[0] > 200, "{look:?}: копия {index} в {at:?}: {seen:?}");
+            }
+        }
+        let dots = red_dots(&pixels) as f64;
+        assert!((dots - area).abs() < area * 0.06, "{dots} вместо {area}");
+    }
+}
+
+#[test]
+fn each_next_copy_fades_and_shrinks() {
+    let look = CopiesLook {
+        next: CopyLook {
+            size: 0.5,
+            opacity: 0.5,
+            ..CopyLook::PLAIN
+        },
+        ..grid(3, 3, [50.0, 0.0])
+    };
+    let pixels = shoot(copied(plate([20.0; 2], RED), look));
+    let level = |x: f64| point(&pixels, [x, 0.0])[0];
+    assert_eq!(level(-50.0), 255);
+    assert!((120..136).contains(&level(0.0)), "{}", level(0.0));
+    assert!((56..72).contains(&level(50.0)), "{}", level(50.0));
+    assert_eq!(level(-42.0), 255);
+    assert_eq!(level(8.0), 0, "вторая вдвое меньше");
+}
+
+/// Прозрачность клипа — прозрачность всей стены: там, где копии перекрылись, она не плотнее.
+#[test]
+fn clip_opacity_covers_the_wall_as_a_whole() {
+    let mut wall = copied(plate([20.0; 2], RED), grid(2, 2, [10.0, 0.0]));
+    let style = VisualStyle {
+        opacity: 0.5,
+        ..VisualStyle::default()
+    };
+    wall.style = Arc::new(FixedStyle(style, 1.0));
+    let pixels = shoot(wall);
+    assert_eq!(point(&pixels, [0.0, 0.0]), point(&pixels, [-12.0, 0.0]));
+}
+
+/// Масштаб и поворот клипа — у всей стены вместе с промежутками.
+#[test]
+fn clip_transform_moves_the_whole_wall() {
+    let mut wall = copied(plate([10.0; 2], RED), grid(2, 2, [40.0, 0.0]));
+    let style = VisualStyle {
+        rotation_degrees: 90.0,
+        scale_x: 1.5,
+        scale_y: 1.5,
+        ..VisualStyle::default()
+    };
+    wall.style = Arc::new(FixedStyle(style, 1.0));
+    let pixels = shoot(wall);
+    assert_eq!(point(&pixels, [0.0, 30.0]), SEEN_RED);
+    assert_eq!(point(&pixels, [0.0, -30.0]), SEEN_RED);
+    assert_eq!(point(&pixels, [30.0, 0.0]), BLACK);
+}
+
+/// Большая копия мелкой фигуры остаётся чёткой: её край не шире пикселя.
+#[test]
+fn large_copy_keeps_a_sharp_edge() {
+    let look = CopiesLook {
+        each: CopyLook {
+            size: 8.0,
+            ..CopyLook::PLAIN
+        },
+        ..grid(1, 1, [0.0; 2])
+    };
+    let pixels = shoot(copied(plate([8.0; 2], RED), look));
+    assert_eq!(point(&pixels, [30.0, 0.0]), SEEN_RED);
+    assert_eq!(point(&pixels, [33.0, 0.0]), BLACK);
+}
+
+#[test]
+fn moving_wall_is_blurred() {
+    let slide = |shutter| {
+        let mut wall = plate([10.0; 2], RED);
+        wall.copies = Some(Arc::new(Sliding(grid(2, 2, [80.0, 0.0]), 600.0)));
+        wall.shutter = shutter;
+        wall
+    };
+    let shutter = LayerShutter {
+        share: 1.0,
+        most_samples: 32,
+    };
+    let (sharp, blurred) = (shoot(slide(None)), shoot(slide(Some(shutter))));
+    let reddest = |pixels: &Pixels| {
+        let row = -(CANVAS.width as i32) / 2..CANVAS.width as i32 / 2;
+        row.filter(|x| point(pixels, [f64::from(*x), 0.0])[0] > 10)
+            .count()
+    };
+    assert!(
+        reddest(&blurred) > reddest(&sharp) + 10,
+        "{} против {}",
+        reddest(&blurred),
+        reddest(&sharp)
+    );
+}
+
+#[test]
+fn a_few_copies_tell_where_the_wall_ends() {
+    let look = grid(10_007, 100, [3.0, 3.0]);
+    let outposts = look.outposts();
+    assert!(outposts.len() < 128, "{}", outposts.len());
+    let reach = |indices: &mut dyn Iterator<Item = u32>| {
+        indices.fold([0.0f64; 2], |reach, index| {
+            let [x, y] = look.copy(index).offset;
+            [reach[0].max(x.abs()), reach[1].max(y.abs())]
+        })
+    };
+    let few = reach(&mut outposts.into_iter());
+    assert_eq!(few, reach(&mut (0..look.count())));
+    assert_eq!(grid(0, 1, [0.0; 2]).outposts(), Vec::<u32>::new());
+}
+
+/// Своя маска клипа режет картинку до копирования: у каждой копии видна та же половина.
+#[test]
+fn own_mask_is_repeated_with_the_picture() {
+    let half = Mask {
+        shape: MaskShape::Rectangle {
+            size: [20.0, 40.0],
+            roundness: 0.0,
+        },
+        operation: MaskOperation::Add,
+        anchor: MaskAnchor::Clip,
+        center: [10.0, 0.0],
+        rotation_degrees: 0.0,
+        feather: 0.0,
+        expansion: 0.0,
+        opacity: 1.0,
+        presence: 1.0,
+        inverted: false,
+    };
+    let mut wall = copied(plate([20.0; 2], RED), grid(3, 3, [60.0, 0.0]));
+    wall.masks = Effects::Constant(vec![half].into());
+    let pixels = shoot(wall);
+    for middle in [-60.0, 0.0, 60.0] {
+        assert_eq!(point(&pixels, [middle + 5.0, 0.0]), SEEN_RED, "{middle}");
+        assert_eq!(point(&pixels, [middle - 5.0, 0.0]), BLACK, "{middle}");
+    }
+}
+
+#[derive(Debug)]
+struct Pulled;
+
+impl PinsSource for Pulled {
+    fn pins_at(&self, _: Moment<'_>) -> Pinned {
+        Pinned {
+            pins: vec![Pin {
+                place: [15.0, 0.0],
+                ..Pin::at([0.0; 2])
+            }],
+            falloff: 2.0,
+            mesh: 64,
+        }
+    }
+}
+
+/// Булавка гнёт картинку, и копируется уже согнутая: она вышла за свой прежний край и не обрезана.
+#[test]
+fn bent_picture_is_repeated() {
+    let mut wall = copied(plate([20.0; 2], RED), grid(2, 2, [100.0, 0.0]));
+    wall.pins = Some(Arc::new(Pulled));
+    let pixels = shoot(wall);
+    for middle in [-50.0, 50.0] {
+        assert_eq!(point(&pixels, [middle + 23.0, 0.0]), SEEN_RED, "{middle}");
+        assert_eq!(point(&pixels, [middle, 0.0]), BLACK, "{middle}");
+    }
+    assert!((red_dots(&pixels) as i32 - 800).abs() < 50);
+}
