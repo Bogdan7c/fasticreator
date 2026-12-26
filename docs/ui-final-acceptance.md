@@ -116,6 +116,6 @@ blocked для CapCut parity. Полный паритет не заявлен.
 
 По уточнению владельца актуальный CapCut Desktop 9.5.0.4050 работает в проектном
 gitignored prefix: настоящий import → timeline → playback → H.264/AAC MP4 export
-проверен повторно в свежем окружении. [Снимки, версия, DPI, матрица и доказательства](references/capcut-local/README.md).
+проверен повторно в свежем окружении.
 Это отдельный reference setup: медиадвижок/capabilities Fasticut не изменились,
 исторические 9.2 blockers и полный визуальный/функциональный паритет не сняты.

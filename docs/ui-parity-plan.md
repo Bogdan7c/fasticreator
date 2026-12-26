@@ -42,7 +42,6 @@ Web/Mobile, иллюстрации и сгенерированные изобр�
 
 Источники текущего состояния:
 
-- [Реальный CapCut, установка и таблица состояний](references/capcut-local/README.md).
 - Manifest референсов.
 - Матрица расхождений и существующие наложения 1:1.
 - [Историческая визуальная приёмка 9.2 и Fasticut regressions](visual-parity/README.md).
@@ -94,7 +93,6 @@ Wine LogPixels=96 и monitor scale=1 подтверждены в существ�
 | Preview/transport/canvas | `src/ui/preview.rs`, `src/ui/preview/`, `src/app/preview.rs` | UI показывает presented frame и requested/shown status; pipeline остаётся владельцем доставки |
 | Export/menu/modal UI | `src/ui/export.rs` и профильные UI-модули | Видимость/компоновка отделены от очереди задач и реального capability |
 | Документ/история/сохранность | EditorController и существующие history/savepoint/save flow | Единственный маршрут мутаций, одна gesture transaction — одна запись history |
-| Wine/reference capture | `tools/`, `.local/capcut-wine/` | Изолированное tooling, не зависимость приложения; prefix/installers/logs исключены из Git |
 
 Новые painter-элементы сначала искать среди существующих primitives, затем выделять
 в профильный модуль общего crate. Не копировать paths и размеры в соседние панели.
