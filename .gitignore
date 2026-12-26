@@ -6,3 +6,5 @@
 /docs/visual-parity/goldens/*.new.png
 /docs/visual-parity/goldens/*.diff.png
 .local/icon-fit/
+/.freebuff/
+/.claude/worktrees/

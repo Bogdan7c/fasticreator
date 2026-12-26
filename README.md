@@ -52,4 +52,4 @@ cargo build --workspace
 
 Поэтому модели нейросетей, включённые сразу, обязаны разрешать коммерческое использование. Модель с запретом
 может быть только на выбор, с предупреждением рядом с ней. Лицензия каждой записана в
-`crates/model-store/src/catalogue.toml`.
+`crates/model-store/src/catalogue.toml`. Чужие веса, шрифты и значки: [THIRD_PARTY.md](THIRD_PARTY.md).
