@@ -361,6 +361,11 @@ fn nearness(now: Step, depth: f32) -> f32 {
 // Лежит ли частица на таком склоне. При полной цепкости держится и снизу, при нулевой — только на ровном верху.
 fn holds(now: Step, outward: vec2f) -> bool { return -outward.y >= 0.98 - 1.98 * now.landing.z; }
 
+// На столько клеток край может отпрыгнуть за один шаг, а севшая частица всё ещё на нём: с нулевой цепкостью и с
+// полной. Рывок сильнее стряхивает её. Дальше `BAND` из `dust_field.wgsl` края уже не видно.
+const SLIPS = 1.0;
+const CLINGS = 10.0;
+
 fn met(now: Step, before: Grain, flying: Grain, slot: u32) -> Grain {
     if now.landing.x == 0.0 || now.sights.x == NO_FIELD || now.sights.y == NO_FIELD { return flying; }
     var grain = flying;
@@ -377,7 +382,7 @@ fn met(now: Step, before: Grain, flying: Grain, slot: u32) -> Grain {
         let carried = began_at + first.speed * STEP;
         let last = touched(now, share, carried);
         let is_lost = last.outward.x == 0.0 && last.outward.y == 0.0;
-        if is_lost || !is_seen(carried) || abs(last.away - rest) > order.cell * 3.0 || !holds(now, last.outward) {
+        if is_lost || !is_seen(carried) || abs(last.away - rest) > order.cell * mix(SLIPS, CLINGS, sqrt(now.landing.z)) || !holds(now, last.outward) {
             // Опоры больше нет: дальше летит сама, с той скоростью, какая была у края.
             grain = before;
             grain.landed.x = 0.0;

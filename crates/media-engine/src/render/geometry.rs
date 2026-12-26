@@ -29,6 +29,30 @@ fn clip_to_frame(style: &VisualStyle) -> Projection {
     placed.then(&style.laid)
 }
 
+impl VisualStyle {
+    /// Куда в кадре попадает точка клипа `(x, y)`: `[a, b, c, d, e, f]` значит `(a·x + b·y + e, c·x + d·y + f)`.
+    /// Перспективу заменяет ближайший к ней наклон у середины клипа.
+    pub fn flat_place(&self) -> [f64; 6] {
+        let placed = clip_to_frame(self);
+        let middle = placed.apply([0.0; 2]);
+        let Some(([right, down], [x, y])) = placed.arrows([0.0; 2]).zip(middle) else {
+            // Середина ушла за глаз: клипа в кадре нет.
+            return [0.0; 6];
+        };
+        [right[0], down[0], right[1], down[1], x, y]
+    }
+
+    /// Тот же вид на своём месте, будто клип не двигали.
+    pub fn unmoved(self) -> Self {
+        let still = Self::default();
+        Self {
+            opacity: self.opacity,
+            crop: self.crop,
+            ..still
+        }
+    }
+}
+
 /// Обратный перевод. `None` — клип сложен в линию и не виден.
 fn frame_to_clip(style: &VisualStyle) -> Option<Projection> {
     clip_to_frame(style).back()

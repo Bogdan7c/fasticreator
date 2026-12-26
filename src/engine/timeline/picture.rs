@@ -1,7 +1,6 @@
 //! Видимая часть одного монтажа: дорожки снизу вверх и картинки, которыми вырезаны их клипы.
 use super::{
-    ClipLook, Materials, Transitions, copies, pins, simulations::ClipDust, to_media_range,
-    to_media_time,
+    ClipLook, Materials, TrailLook, Transitions, copies, pins, to_media_range, to_media_time,
 };
 use crate::engine::{
     effects, masks, motion,
@@ -10,24 +9,20 @@ use crate::engine::{
     titles,
 };
 use crate::model::{
-    creative,
-    ids::ClipId,
-    matte,
-    media::MediaKind,
-    project::{ClipContent, LaidArea},
+    creative, ids::ClipId, matte, media::MediaKind, project::ClipContent, simulation::Simulation,
 };
 use media_engine::{
     time::{MediaRange, MediaTime},
     timeline::{
-        DustContent, DustPicture, LayerMatte, LayerShutter, MatteReading, Sides, Transition, Veil,
-        VeilFrame, VisualClip, VisualContent, VisualTrack,
+        LayerMatte, LayerShutter, MatteReading, Sides, Transition, Veil, VeilFrame, VisualClip,
+        VisualContent, VisualTrack,
     },
 };
 use std::{collections::HashSet, sync::Arc};
 
 pub(super) struct MontagePicture<'plan> {
     montage: &'plan MontagePlan,
-    materials: &'plan Materials<'plan>,
+    pub(super) materials: &'plan Materials<'plan>,
     transitions: &'plan Transitions<'plan>,
     /// Клипы, которые нужны только своей формой: сами они не видны.
     hidden: HashSet<ClipId>,
@@ -59,7 +54,7 @@ impl<'plan> MontagePicture<'plan> {
     }
 
     /// В документе верхняя дорожка первая, движок рисует снизу вверх.
-    fn tracks_from_below(&self) -> impl Iterator<Item = &'plan PlaybackTrack> {
+    pub(super) fn tracks_from_below(&self) -> impl Iterator<Item = &'plan PlaybackTrack> {
         self.montage.visual().tracks().iter().rev()
     }
 
@@ -83,48 +78,6 @@ impl<'plan> MontagePicture<'plan> {
                 is_inverted: own.is_inverted,
             })
         })
-    }
-
-    /// Частицы клипа вместе с картинкой, если она у них своя.
-    fn dust(&self, clip: &PlaybackClip) -> DustContent {
-        let card = clip.particle_card();
-        let place = card.map(|card| {
-            let LaidArea { center, size } = card.place;
-            [center.x, center.y, size.x, size.y].map(f64::from)
-        });
-        let range = to_media_range(clip.timeline());
-        let tracks = match card.map(|card| &card.picture) {
-            None => Vec::new(),
-            Some(CardPicture::File(file)) => vec![VisualTrack {
-                clips: self.clip(file).into_iter().collect(),
-                transitions: Vec::new(),
-            }],
-            Some(CardPicture::Clips(pieces)) => {
-                let shown = |clip: &&PlaybackClip| clip.enabled() && pieces.contains(&clip.id());
-                let tracks = self.tracks_from_below().map(|track| VisualTrack {
-                    // Без чужой маски: ею могли бы оказаться сами эти частицы.
-                    clips: track
-                        .clips()
-                        .iter()
-                        .filter(shown)
-                        .filter_map(|clip| self.uncut_clip(clip))
-                        .collect(),
-                    transitions: Vec::new(),
-                });
-                let mut tracks: Vec<_> = tracks.filter(|track| !track.clips.is_empty()).collect();
-                // Частицы летят и до, и после самой картинки: на краях она стоит.
-                for track in &mut tracks {
-                    if let Some(first) = track.clips.first_mut() {
-                        first.range.start = first.range.start.min(range.start);
-                    }
-                    if let Some(last) = track.clips.last_mut() {
-                        last.range.end = last.range.end.max(range.end);
-                    }
-                }
-                tracks
-            }
-        };
-        DustContent::new(ClipDust::new(clip, place), DustPicture { tracks })
     }
 
     /// Дорожка из тех её включённых клипов, которые отобрал `is_shown`.
@@ -183,14 +136,14 @@ impl<'plan> MontagePicture<'plan> {
         }
     }
 
-    fn clip(&self, clip: &PlaybackClip) -> Option<VisualClip> {
+    pub(super) fn clip(&self, clip: &PlaybackClip) -> Option<VisualClip> {
         let matte = self.matte(clip);
         let own = self.uncut_clip(clip)?;
         Some(VisualClip { matte, ..own })
     }
 
     /// Клип без маски из другого клипа.
-    fn uncut_clip(&self, clip: &PlaybackClip) -> Option<VisualClip> {
+    pub(super) fn uncut_clip(&self, clip: &PlaybackClip) -> Option<VisualClip> {
         let materials = self.materials;
         let content = match clip.content() {
             ClipContent::Text { text } => {
@@ -216,7 +169,11 @@ impl<'plan> MontagePicture<'plan> {
             id: clip.id().value(),
             range: to_media_range(clip.timeline()),
             content,
-            style: Arc::new(ClipLook(clip.clone())),
+            style: if clip.simulation().is_some_and(Simulation::leaves_trail) {
+                Arc::new(TrailLook(clip.clone()))
+            } else {
+                Arc::new(ClipLook(clip.clone()))
+            },
             effects: motion::with_blur(
                 materials
                     .look

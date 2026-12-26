@@ -482,3 +482,124 @@ group = "Source"
 type = "seed"
 default = 1
 animate = "never"
+
+[[knob]]
+id = "landing"
+name = "On landing"
+about = "What a particle does when it touches the object"
+group = "Meets the footage"
+type = "enum"
+options = [
+    { id = "stays", name = "Stays" },
+    { id = "melts", name = "Melts" },
+    { id = "bounces", name = "Bounces" },
+]
+default = "stays"
+
+[[knob]]
+id = "catch"
+name = "Catch"
+about = "The object stands inside the cloud: this share of its depth touches it, the rest flies in front or behind"
+group = "Meets the footage"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "stands"
+name = "Stands at"
+about = "Where in the cloud the object stands: 0 is the middle, -100 is the front, so that everything goes behind it"
+group = "Meets the footage"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+limits = [-100, 100]
+step = 1
+
+[[knob]]
+id = "stay_time"
+name = "Stays for"
+about = "How long a particle lies on the object. A long time makes every jump on the timeline slower to prepare"
+group = "Meets the footage"
+type = "float"
+unit = "seconds"
+default = 8
+slider = [0, 20]
+limits = [0, 120]
+step = 0.1
+show_when = { landing = ["stays"] }
+
+[[knob]]
+id = "melt_time"
+name = "Melts in"
+about = "How long a particle takes to disappear after it touches the object"
+group = "Meets the footage"
+type = "float"
+unit = "seconds"
+default = 0.4
+slider = [0, 5]
+limits = [0, 60]
+step = 0.05
+show_when = { landing = ["melts"] }
+
+[[knob]]
+id = "bounce"
+name = "Bounce"
+about = "How much of its speed a particle keeps when it jumps off"
+group = "Landing"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]
+limits = [0, 200]
+step = 1
+show_when = { landing = ["stays", "bounces"] }
+
+[[knob]]
+id = "grip"
+name = "Grip"
+about = "How steep a slope still holds a particle and how hard a sudden move must be to shake it off"
+group = "Landing"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "push"
+name = "Push"
+about = "How much of its speed a moving object gives to the particles: a hand scatters the snow"
+group = "Landing"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [-1000, 1000]
+step = 1
+
+[[knob]]
+id = "heap"
+name = "Pile"
+about = "How unevenly the particles lie along the edge, in their own sizes"
+group = "Landing"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 300]
+limits = [0, 2000]
+step = 1
+
+[[knob]]
+id = "trail"
+name = "Leaves a trail"
+about = "When the clip moves or follows an object, only the source moves and the particles already in the air stay behind. Off: the whole cloud moves with the clip"
+group = "Source"
+type = "boolean"
+default = false
+animate = "never"

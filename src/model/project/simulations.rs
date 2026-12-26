@@ -1,11 +1,14 @@
 //! Частицы на таймлайне: чем они заданы, на какие клипы смотрят и какой момент им соответствует.
-use super::{Clip, ClipContent, ClipOpError, ClipSights, ClipSpec, EditOutcome, Project, Speed};
+use super::{
+    Clip, ClipContent, ClipOpError, ClipSights, ClipSpec, EditOutcome, Project, SequenceId, Speed,
+};
 use crate::model::{
     clip_style::ClipStyle,
-    ids::{ClipId, IdAllocator, MediaId},
+    ids::{ClipId, IdAllocator, MaskId, MediaId},
     keyframe::KeyframeError,
-    mask::MaskVector,
-    simulation::{ForceNumber, ForcePush, ParticlePicture, Simulation},
+    mask::{Mask, MaskOwner, MaskVector},
+    media::MediaSource,
+    simulation::{ForceNumber, ForcePush, MeetingKind, ParticlePicture, Simulation},
     time::Time,
 };
 use effect_catalog::KnobValues;
@@ -88,10 +91,86 @@ impl Project {
         pictures.flatten().copied().collect()
     }
 
+    /// Клипы, на которые садятся частицы.
+    pub fn particle_obstacles(&self) -> HashSet<ClipId> {
+        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let simulations = clips.filter_map(Clip::simulation);
+        simulations
+            .flat_map(|own| own.met(MeetingKind::LandsOn))
+            .copied()
+            .collect()
+    }
+
     /// Клипы, с которых могут лететь частицы: у них есть край. Ближние по дорожкам — первыми. Выключенный
     /// клип тоже годится: так его не видно в кадре, а частицы летят.
     pub fn particle_sources_for(&self, clip: ClipId) -> Vec<&Clip> {
-        self.neighbours_of(clip, |other| other.shape().is_some())
+        self.neighbours_of(clip, |other| self.has_form(other))
+    }
+
+    /// Клипы, на которые частицы могут сесть или за которые уйти, в том же порядке.
+    pub fn particle_objects_for(&self, clip: ClipId) -> Vec<&Clip> {
+        self.particle_sources_for(clip)
+    }
+
+    /// Есть ли у клипа форма, которой могут коснуться частицы. Монтаж внутри клипа годится только нарисованный:
+    /// ради одной формы пришлось бы читать съёмку с диска за каждую тридцатую долю секунды.
+    fn has_form(&self, clip: &Clip) -> bool {
+        let is_drawn = |inside: &Clip| {
+            inside.simulation().is_none()
+                && inside.compound().is_none()
+                && inside
+                    .media_source()
+                    .and_then(|media| self.media_source(media))
+                    .is_none_or(MediaSource::is_still)
+        };
+        clip.has_picture()
+            && clip.simulation().is_none()
+            && clip.compound().is_none_or(|compound| {
+                let montage = self.montage(SequenceId::Compound(compound));
+                montage.is_some_and(|montage| montage.clips().all(is_drawn))
+            })
+    }
+
+    /// Клипы, с формой которых работают частицы этого: их силуэты правят, не снимая выделения с частиц.
+    pub fn forms_around(&self, clip: &Clip) -> Vec<&Clip> {
+        let Some(simulation) = clip.simulation() else {
+            return Vec::new();
+        };
+        let met = MeetingKind::BOTH
+            .into_iter()
+            .flat_map(|kind| simulation.met(kind));
+        let mut pieces: Vec<ClipId> = met.chain(simulation.source()).copied().collect();
+        pieces.sort_unstable();
+        pieces.dedup();
+        pieces
+            .into_iter()
+            .filter_map(|piece| self.clip(piece))
+            .collect()
+    }
+
+    /// Маска самого клипа или силуэта рядом с ним, вместе с клипом, на котором она лежит.
+    pub fn mask_around<'a>(&'a self, clip: &'a Clip, mask: MaskId) -> Option<(&'a Clip, &'a Mask)> {
+        let own = clip.mask(mask).map(|mask| (clip, mask));
+        own.or_else(|| {
+            let mut around = self.forms_around(clip).into_iter();
+            around.find_map(|other| {
+                let mut silhouette = other.silhouette().masks().iter();
+                Some((other, silhouette.find(|own| own.id() == mask)?))
+            })
+        })
+    }
+
+    /// Нужно ли сначала показать, что на снятом клипе — предмет: без этого у него нет формы.
+    pub fn needs_silhouette(&self, clip: &Clip) -> bool {
+        let is_shot = clip
+            .media_source()
+            .and_then(|media| self.media_source(media))
+            .is_some_and(|media| !media.is_still());
+        let is_shown = |owner| {
+            let mut own = clip.all_masks();
+            own.any(|(of, mask)| of == owner && mask.settings().enabled)
+        };
+        is_shot && !is_shown(MaskOwner::Silhouette) && !is_shown(MaskOwner::Clip)
     }
 
     /// Клипы, которые могут стать картинкой каждой частицы.
@@ -135,7 +214,7 @@ impl Project {
         clip: ClipId,
         source: ClipId,
     ) -> Result<EditOutcome, ClipOpError> {
-        let suits = self.clip(source).is_some_and(|clip| clip.shape().is_some());
+        let suits = self.clip(source).is_some_and(|clip| self.has_form(clip));
         if source == clip || !suits {
             return Err(ClipOpError::ParticleClipRejected);
         }
@@ -143,6 +222,49 @@ impl Project {
             // Разрезанный клип остаётся всеми своими кусками.
             if !simulation.source().contains(&source) {
                 *simulation.source_mut() = vec![source];
+            }
+            Ok(())
+        })
+    }
+
+    /// Частицы встречаются с этим клипом или больше ни с кем. Тот, на кого они садятся, заодно закрывает собой
+    /// дальние, если этого ещё не решили сами.
+    pub fn set_particle_meeting(
+        &mut self,
+        clip: ClipId,
+        meeting: MeetingKind,
+        object: Option<ClipId>,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let suits = |object| {
+            self.clip(object)
+                .is_some_and(|object| self.has_form(object))
+        };
+        if object.is_some_and(|object| object == clip || !suits(object)) {
+            return Err(ClipOpError::ParticleClipRejected);
+        }
+        self.edit_simulation(clip, |simulation| {
+            let Some(object) = object else {
+                let left = std::mem::take(simulation.met_mut(meeting));
+                // Без посадки прятаться за тем же предметом тоже незачем.
+                let behind = simulation.met_mut(MeetingKind::GoesBehind);
+                if meeting == MeetingKind::LandsOn && *behind == left {
+                    behind.clear();
+                }
+                return Ok(());
+            };
+            let mut kinds = vec![meeting];
+            if meeting == MeetingKind::LandsOn {
+                let own = simulation.met(MeetingKind::LandsOn).to_vec();
+                let behind = simulation.met(MeetingKind::GoesBehind);
+                if behind.is_empty() || behind == own {
+                    kinds.push(MeetingKind::GoesBehind);
+                }
+            }
+            for kind in kinds {
+                // Разрезанный клип остаётся всеми своими кусками.
+                if !simulation.met(kind).contains(&object) {
+                    *simulation.met_mut(kind) = vec![object];
+                }
             }
             Ok(())
         })

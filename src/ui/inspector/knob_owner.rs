@@ -23,7 +23,7 @@ use crate::{
         motion::{Motion, MotionKind},
         project::{Clip, MotionEdit, OutsideEdit},
         shape::Shape,
-        simulation::{ParticleKnob, Simulation},
+        simulation::{MeetingKind, ParticleKnob, Simulation},
         time::Time,
     },
     state::effect_note::EffectSubject,
@@ -44,6 +44,21 @@ pub(super) enum CopiesPart {
 pub(super) enum ParticlesPart {
     First,
     Rest,
+    /// Встреча с предметами: у неё свой раздел.
+    Meeting,
+}
+
+impl ParticlesPart {
+    /// Группы, которые стоят в разделе встречи; у первой заголовок — сам раздел.
+    const MEETING: [&str; 2] = ["Meets the footage", "Landing"];
+
+    fn of(knob: &Knob) -> Self {
+        match knob.group() {
+            None => Self::First,
+            Some(group) if Self::MEETING.contains(&group) => Self::Meeting,
+            Some(_) => Self::Rest,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -230,10 +245,18 @@ impl<'a> KnobOwner<'a> {
                 part,
             } => {
                 let shown = simulation.shown_knobs(clip.local_time(selection.playhead()));
-                let is_first = |knob: &&Knob| knob.group().is_none();
+                // Пока ни на кого не садятся, важно только, где предмет стоит в толще облака.
+                let meets = |kind| !simulation.met(kind).is_empty();
+                let (lands, hides) = (meets(MeetingKind::LandsOn), meets(MeetingKind::GoesBehind));
+                let is_used = |knob: &&Knob| {
+                    part != ParticlesPart::Meeting
+                        || lands
+                        || hides && knob.id() == ParticleKnob::Stands.id()
+                };
                 shown
                     .into_iter()
-                    .filter(|knob| is_first(knob) == (part == ParticlesPart::First))
+                    .filter(|knob| ParticlesPart::of(knob) == part)
+                    .filter(is_used)
                     .collect()
             }
             Self::Copies {
@@ -386,6 +409,11 @@ impl<'a> KnobOwner<'a> {
     /// Группы этих ручек сначала свёрнуты: на первом уровне хватает того, что стоит без группы.
     pub(super) const fn folds_groups(self) -> bool {
         matches!(self, Self::Copies { .. } | Self::Particles { .. })
+    }
+
+    /// Стоит ли над этой группой уже заголовок раздела.
+    pub(super) fn heads_group(self, title: &str) -> bool {
+        matches!(self, Self::Particles { .. }) && title == ParticlesPart::MEETING[0]
     }
 
     /// Принадлежат ли ручки одной копии графики: её отличия от остальных помечают точкой.

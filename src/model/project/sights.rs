@@ -802,6 +802,7 @@ impl Stage {
         let mut clip = clip.clone();
         clip.effects = EffectStack::default();
         clip.masks = MaskStack::default();
+        clip.silhouette = MaskStack::default();
         Self {
             clip,
             sights: ClipSights {

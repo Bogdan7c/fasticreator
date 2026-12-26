@@ -198,6 +198,15 @@ impl Tape {
 
     /// Ставит работу с буферами после прежней работы с ними же.
     fn prepare(&mut self, wanted: &[(&Buffer, Access)]) {
+        let can_draw = self
+            .commands
+            .as_ref()
+            .is_some_and(|commands| self.gpu.device().queues.can_draw(commands.lane));
+        let drawing = if can_draw {
+            DRAWING
+        } else {
+            vk::PipelineStageFlags2::NONE
+        };
         let mut barriers = Vec::with_capacity(wanted.len());
         for (buffer, next) in wanted {
             let known = self
@@ -207,12 +216,14 @@ impl Tape {
             if known == Some(*next) && next.only_reads() {
                 continue;
             }
-            // Впервые встреченный буфер могла писать или ещё рисовать прошлая запись той же очереди.
+            // Впервые встреченный буфер могла писать или ещё рисовать прошлая запись той же очереди. Вычислительная
+            // очередь рисовать не умеет: на ней ступеней рисования нет, и называть их нельзя. Работу чужой очереди
+            // ждут сигналом, а не этим барьером.
             let (stage, access) = known.map_or(
                 (
                     vk::PipelineStageFlags2::COMPUTE_SHADER
                         | vk::PipelineStageFlags2::ALL_TRANSFER
-                        | DRAWING,
+                        | drawing,
                     vk::AccessFlags2::SHADER_STORAGE_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
                 ),
                 |previous| (previous.stage(), previous.access()),

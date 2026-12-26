@@ -112,6 +112,20 @@ impl Guide {
         })
     }
 
+    /// Та же линия там, куда её уводит плоский перевод `[a, b, c, d, e, f]`: `(a·x + b·y + e, c·x + d·y + f)`.
+    /// `None` — он сжал её в точку.
+    pub fn placed(&self, [a, b, c, d, e, f]: [f64; 6]) -> Option<Self> {
+        let place = |x: f32, y: f32| {
+            let (x, y) = (f64::from(x), f64::from(y));
+            [a * x + b * y + e, c * x + d * y + f].map(|side| side as f32)
+        };
+        let segments = self.segments.iter().map(|[x0, y0, x1, y1]| {
+            let ([x0, y0], [x1, y1]) = (place(*x0, *y0), place(*x1, *y1));
+            [x0, y0, x1, y1]
+        });
+        Self::new(segments.collect())
+    }
+
     pub(crate) fn segments(&self) -> &[[f32; 4]] {
         &self.segments
     }

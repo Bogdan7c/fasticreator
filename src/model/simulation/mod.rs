@@ -16,7 +16,7 @@ mod past;
 mod preset;
 
 pub use forces::{Force, ForceKnob, ForceNumber, ForcePush, MOST_FORCES};
-pub use particles::{ParticleKnob, ParticleOrigin, ParticleShape};
+pub use particles::{ParticleKnob, ParticleLanding, ParticleOrigin, ParticleShape};
 pub use past::{PastKeys, PastSpan};
 pub use preset::ParticlePreset;
 
@@ -44,6 +44,17 @@ pub enum ParticlePicture {
     Clips(Vec<ClipId>),
 }
 
+/// Как частицы встречаются с чужим клипом.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MeetingKind {
+    LandsOn,
+    GoesBehind,
+}
+
+impl MeetingKind {
+    pub const BOTH: [Self; 2] = [Self::LandsOn, Self::GoesBehind];
+}
+
 /// Частицы клипа со значениями ручек и их ключами.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Simulation {
@@ -56,6 +67,9 @@ pub struct Simulation {
     /// Клип, с края или изнутри которого летят частицы; разрезанный — всеми кусками.
     source: Vec<ClipId>,
     picture: Option<ParticlePicture>,
+    /// На кого частицы садятся и кто закрывает собой дальние. Каждый клип — всеми своими кусками.
+    lands_on: Vec<ClipId>,
+    behind: Vec<ClipId>,
     forces: BTreeSet<ForceNumber>,
 }
 
@@ -68,6 +82,8 @@ impl Inherit for Simulation {
             past: pick(&self.past, &then.past, &now.past),
             source: pick(&self.source, &then.source, &now.source),
             picture: pick(&self.picture, &then.picture, &now.picture),
+            lands_on: pick(&self.lands_on, &then.lands_on, &now.lands_on),
+            behind: pick(&self.behind, &then.behind, &now.behind),
             forces: pick(&self.forces, &then.forces, &now.forces),
         }
     }
@@ -80,6 +96,8 @@ pub struct SimulationParts {
     pub past: PastKeys,
     pub source: Vec<ClipId>,
     pub picture: Option<ParticlePicture>,
+    pub lands_on: Vec<ClipId>,
+    pub behind: Vec<ClipId>,
     pub forces: Vec<ForceNumber>,
 }
 
@@ -99,6 +117,8 @@ impl Simulation {
             past: parts.past,
             source: parts.source,
             picture: parts.picture,
+            lands_on: parts.lands_on,
+            behind: parts.behind,
             forces: parts.forces.into_iter().take(MOST_FORCES).collect(),
             ..Self::default()
         };
@@ -182,17 +202,37 @@ impl Simulation {
     /// Нужны ли частицам другие клипы монтажа.
     pub fn leans_on_others(&self) -> bool {
         let has_clips = matches!(&self.picture, Some(ParticlePicture::Clips(_)));
-        has_clips || !self.source.is_empty()
+        has_clips
+            || [&self.source, &self.lands_on, &self.behind]
+                .iter()
+                .any(|clips| !clips.is_empty())
     }
 
     /// Правит списки чужих клипов: их режут, копируют и убирают.
     pub(crate) fn change_clips(&mut self, change: impl Fn(&mut Vec<ClipId>)) {
-        change(&mut self.source);
+        for clips in [&mut self.source, &mut self.lands_on, &mut self.behind] {
+            change(clips);
+        }
         if let Some(ParticlePicture::Clips(pieces)) = &mut self.picture {
             change(pieces);
             if pieces.is_empty() {
                 self.picture = None;
             }
+        }
+    }
+
+    /// Клипы, с которыми частицы встречаются.
+    pub fn met(&self, meeting: MeetingKind) -> &[ClipId] {
+        match meeting {
+            MeetingKind::LandsOn => &self.lands_on,
+            MeetingKind::GoesBehind => &self.behind,
+        }
+    }
+
+    pub(crate) const fn met_mut(&mut self, meeting: MeetingKind) -> &mut Vec<ClipId> {
+        match meeting {
+            MeetingKind::LandsOn => &mut self.lands_on,
+            MeetingKind::GoesBehind => &mut self.behind,
         }
     }
 
@@ -267,6 +307,18 @@ impl Simulation {
     /// Возвращается ли унесённое ветром с другого конца источника.
     pub fn wraps_at(&self, at: Time) -> bool {
         self.settled(ParticleKnob::Wraps, at) == KnobValue::Flag(true)
+    }
+
+    /// Остаются ли уже вылетевшие частицы в кадре, когда клип едет.
+    pub fn leaves_trail(&self) -> bool {
+        self.settled(ParticleKnob::Trail, Time::ZERO) == KnobValue::Flag(true)
+    }
+
+    pub fn landing_at(&self, at: Time) -> ParticleLanding {
+        match self.settled(ParticleKnob::Landing, at) {
+            KnobValue::Choice(id) => ParticleLanding::named(id),
+            _ => ParticleLanding::Stays,
+        }
     }
 
     /// Идёт ли хоть одна ручка своим ходом: иначе все шаги расчёта одинаковы.

@@ -674,6 +674,8 @@ pub struct Clip {
     effects: EffectStack,
     /// Какая часть клипа видна; у слоя эффектов — где он действует.
     masks: MaskStack,
+    /// Форма для других: на неё садятся частицы и за неё уходят. Самого клипа не режет.
+    silhouette: MaskStack,
     /// Предмет, за которым клип едет.
     follow: Option<Follow>,
     /// Клип, вместе с которым этот едет, растёт и поворачивается.
@@ -744,6 +746,7 @@ impl Clip {
             // Новый клип не получает неявных эффектов.
             effects: EffectStack::default(),
             masks: MaskStack::default(),
+            silhouette: MaskStack::default(),
             follow: None,
             belonging: None,
             beside: None,

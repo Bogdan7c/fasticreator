@@ -125,6 +125,7 @@ pub struct ClipRestore {
     // Effects/filters уже разобраны файловым слоем и сохраняют порядок instances.
     pub effects: EffectStack,
     pub masks: MaskStack,
+    pub silhouette: MaskStack,
     /// Предмет, за которым клип едет.
     pub follow: Option<Follow>,
     /// Кому клип принадлежит.
@@ -463,6 +464,7 @@ impl Project {
             // Файловый слой сохранил порядок instances; модель не пересортировывает stack.
             effects: clip.effects,
             masks: clip.masks,
+            silhouette: clip.silhouette,
             follow: clip.follow,
             belonging: clip.belonging,
             beside: clip.beside,
@@ -556,7 +558,7 @@ impl Project {
                 // Номер клипа обязан быть свободным и ненулевым.
                 claim_id(IdKind::Clip, clip.id.value(), &mut claims.ids)?;
                 // Effect instance имеет свой stable ID и не может совпасть ни с клипом, ни с другим effect.
-                for mask in clip.masks.masks() {
+                for mask in clip.masks.masks().iter().chain(clip.silhouette.masks()) {
                     claim_id(IdKind::Mask, mask.id().value(), &mut claims.ids)?;
                 }
                 for motion in clip.motions.as_slice() {
@@ -670,7 +672,8 @@ impl Claims {
         let folders = clip.effects.folders();
         self.ids.extend(folders.iter().map(|one| one.id.value()));
         let of_effects = effects.iter().flat_map(|one| one.masks().masks());
-        let masks = clip.masks.masks().iter().chain(of_effects);
+        let own = clip.masks.masks().iter().chain(clip.silhouette.masks());
+        let masks = own.chain(of_effects);
         self.ids.extend(masks.map(|mask| mask.id().value()));
         let motions = clip.motions.as_slice();
         self.ids.extend(motions.iter().map(|one| one.id().value()));
@@ -806,6 +809,7 @@ mod tests {
             // Тестовый клип не содержит effects.
             effects: crate::model::creative::EffectStack::default(),
             masks: crate::model::mask::MaskStack::default(),
+            silhouette: crate::model::mask::MaskStack::default(),
             follow: None,
             belonging: None,
             beside: None,

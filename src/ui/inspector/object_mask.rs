@@ -76,7 +76,7 @@ pub(super) fn progress_note(mask: &Mask, view: &CutoutsView) -> Option<String> {
 }
 
 /// Счёт встал и ждёт человека.
-fn progress_row(
+pub(super) fn progress_row(
     ui: &mut Ui,
     config: &AppConfig,
     mask: &Mask,

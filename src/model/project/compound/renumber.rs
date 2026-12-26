@@ -28,6 +28,9 @@ impl Clip {
         let mut numbered = self.clone();
         numbered.effects = self.effects.numbered_as(&own.effects, &copy.effects, ids);
         numbered.masks = self.masks.numbered_as(&own.masks, &copy.masks, ids);
+        numbered.silhouette = self
+            .silhouette
+            .numbered_as(&own.silhouette, &copy.silhouette, ids);
         numbered.motions = self.motions.numbered_as(&own.motions, &copy.motions, ids);
         numbered.stand_like(copy);
         let copy_of = |id: ClipId| {
@@ -62,6 +65,7 @@ impl Montage {
                 clip.id = copy;
                 clip.effects = clip.effects.with_fresh_ids(ids);
                 clip.masks = clip.masks.with_fresh_ids(ids);
+                clip.silhouette = clip.silhouette.with_fresh_ids(ids);
                 clip.motions = clip.motions.with_fresh_ids(ids);
                 clip.link = clip.link.map(|link| links.copy_of(link, ids));
                 copies.push((own, clip.clone()));

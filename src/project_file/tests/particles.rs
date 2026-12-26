@@ -3,10 +3,12 @@ use crate::{
     model::{
         ids::ClipId,
         keyframe::KeyframeParameter,
-        mask::MaskVector,
-        project::{ClipContent, ClipSpec, Project, TrackKind},
+        mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
+        project::{ClipContent, ClipSpec, MaskEdit, Project, TrackKind},
         shape::{Shape, ShapeKind},
-        simulation::{ForceKnob, ForceNumber, ForcePush, ParticleKnob, ParticlePreset},
+        simulation::{
+            ForceKnob, ForceNumber, ForcePush, MeetingKind, ParticleKnob, ParticlePreset,
+        },
         time::{Time, TimeRange},
     },
     project_file::{read::decode, write::encode},
@@ -40,6 +42,17 @@ fn particles_come_back_as_they_were() {
     let star = project.add_clip(track, star).unwrap();
     project.set_particle_source(snow, star).unwrap();
     project.set_particle_clip(clips[1], star).unwrap();
+    for (kind, met) in [MeetingKind::LandsOn, MeetingKind::GoesBehind]
+        .into_iter()
+        .zip([Some(star), None])
+    {
+        project.set_particle_meeting(clips[2], kind, met).unwrap();
+    }
+    let silhouette = MaskEdit::Add {
+        owner: MaskOwner::Silhouette,
+        template: MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0)),
+    };
+    project.edit_clip_mask(star, silhouette).unwrap();
     let place = (MaskVector::new(40.0, -10.0), 250.0);
     project
         .add_particle_force(snow, ForcePush::Blow, place)

@@ -8,7 +8,7 @@ use crate::{
         keyframe::KeyframeParameter,
         mask::MaskVector,
         project::Clip,
-        simulation::{ForcePush, ParticleKnob, ParticlePreset},
+        simulation::{ForcePush, MeetingKind, ParticleKnob, ParticlePreset},
     },
 };
 
@@ -34,7 +34,7 @@ pub(super) fn edit_particles(window: &mut Window, dice: &mut Dice) -> String {
     let knob = &ParticleKnob::all()[dice.roll(ParticleKnob::all().len())];
     let edit = |edit| EditorCommand::EditParticles { clip, edit };
     let other = (!others.is_empty()).then(|| others[dice.roll(others.len())]);
-    let command = match (dice.roll(8), other, forces.first()) {
+    let command = match (dice.roll(10), other, forces.first()) {
         (0, ..) => edit(ParticlesEdit::AddForce {
             push: dice.pick(&ForcePush::ALL),
             place: MaskVector::new(dice.between(-900.0, 900.0), dice.between(-500.0, 500.0)),
@@ -44,6 +44,10 @@ pub(super) fn edit_particles(window: &mut Window, dice: &mut Dice) -> String {
         // Отказ — тоже исход: не всякий клип годится в источники.
         (2, Some(other), _) => edit(ParticlesEdit::Source(other)),
         (3, Some(other), _) => edit(ParticlesEdit::Clip(other)),
+        (8 | 9, other, _) => edit(ParticlesEdit::Meeting {
+            kind: dice.pick(&MeetingKind::BOTH),
+            object: other.filter(|_| dice.roll(4) > 0),
+        }),
         (4 | 5, ..) => EditorCommand::SetClipKeyframe {
             clip,
             parameter: KeyframeParameter::Simulation(knob.id()),

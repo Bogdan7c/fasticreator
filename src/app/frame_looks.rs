@@ -141,7 +141,7 @@ impl EditorApp {
             MaskOwner::Effect(effect) if mask.shape() == MaskShape::Color => {
                 Some((clip.id(), effect))
             }
-            MaskOwner::Effect(_) | MaskOwner::Clip => None,
+            MaskOwner::Effect(_) | MaskOwner::Clip | MaskOwner::Silhouette => None,
         }
     }
 

@@ -195,6 +195,7 @@ impl Project {
             keyframes: Default::default(),
             effects: Default::default(),
             masks: Default::default(),
+            silhouette: Default::default(),
             fades: Default::default(),
             motions: Default::default(),
             link: None,

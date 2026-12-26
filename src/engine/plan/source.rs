@@ -11,6 +11,7 @@ pub struct PlaybackSource {
     content_key: MediaContentKey,
     streams: MediaStreams,
     duration: Time,
+    is_still: bool,
     resolved: ResolvedMediaSource,
 }
 
@@ -42,6 +43,7 @@ impl PlaybackSource {
             content_key: source.content_key(),
             streams: source.streams(),
             duration: source.duration(),
+            is_still: source.is_still(),
             resolved,
         })
     }
@@ -57,6 +59,10 @@ impl PlaybackSource {
     /// Длительность исходного материала до clip trim/speed.
     pub fn duration(&self) -> Time {
         self.duration
+    }
+    /// Снимок ли это: у него один кадр на всё время.
+    pub fn is_still(&self) -> bool {
+        self.is_still
     }
     /// Provider-safe metadata с явно отсутствующими path/video geometry.
     pub fn resolved(&self) -> &ResolvedMediaSource {

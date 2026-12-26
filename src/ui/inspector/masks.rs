@@ -126,6 +126,33 @@ pub(super) fn show_clip_masks(
         availability,
         edits,
     );
+    show_silhouette(ui, config, selection, clip, panel, availability, edits);
+}
+
+/// Форма, на которую садятся частицы. Сам клип она не режет, поэтому стоит отдельно от его масок.
+fn show_silhouette(
+    ui: &mut Ui,
+    config: &AppConfig,
+    selection: &InspectorSelection<'_>,
+    clip: &Clip,
+    panel: MaskPanel<'_>,
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let owner = MaskOwner::Silhouette;
+    let is_showing = panel.tool.showing() == Some((clip.id(), owner));
+    if clip.silhouette().masks().is_empty() && !is_showing {
+        return;
+    }
+    let button = HeaderButton {
+        icon: IconKind::Plus,
+        label: "Add to the silhouette",
+    };
+    let title = "Silhouette for particles";
+    if let Some(button) = section_header_with(ui, config, title, Some(button), availability) {
+        add_mask_menu(&button, config, clip, owner, panel, edits);
+    }
+    show_masks(ui, config, selection, owner, panel, availability, edits);
 }
 
 /// Маски эффекта над его ручками.
@@ -282,7 +309,12 @@ fn show_masks(
 }
 
 /// Без сетей предмет не вырезать: здесь их предлагают скачать.
-fn object_networks(ui: &mut Ui, config: &AppConfig, network: &NetworkView, edits: &mut Edits) {
+pub(super) fn object_networks(
+    ui: &mut Ui,
+    config: &AppConfig,
+    network: &NetworkView,
+    edits: &mut Edits,
+) {
     let offer = notices::object_model_offer;
     match network_rows(ui, config, network, offer) {
         Some(NetworkAnswer::Fetch) => edits.mask = Some(MaskRequest::FetchNetworks),

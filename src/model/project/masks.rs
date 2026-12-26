@@ -65,6 +65,21 @@ impl Clip {
         &self.masks
     }
 
+    /// Форма клипа для других: чего частицы касаются и за что уходят. Пусто — это вся его картинка.
+    pub const fn silhouette(&self) -> &MaskStack {
+        &self.silhouette
+    }
+
+    /// Маски, которые задают форму клипа для частиц: своя для них или те, которыми он вырезан.
+    pub fn form_masks(&self) -> &MaskStack {
+        let mut own = self.silhouette.masks().iter();
+        if own.any(|mask| mask.settings().enabled) {
+            &self.silhouette
+        } else {
+            &self.masks
+        }
+    }
+
     /// Можно ли ограничить клип маской: у звука видимой части нет.
     pub fn accepts_masks(&self) -> bool {
         self.accepts_effects_on(EffectTarget::Picture)
@@ -77,7 +92,10 @@ impl Clip {
             let owner = MaskOwner::Effect(effect.id());
             effect.masks().masks().iter().map(move |mask| (owner, mask))
         });
-        own.map(|mask| (MaskOwner::Clip, mask)).chain(effects)
+        let silhouette = self.silhouette.masks().iter();
+        own.map(|mask| (MaskOwner::Clip, mask))
+            .chain(silhouette.map(|mask| (MaskOwner::Silhouette, mask)))
+            .chain(effects)
     }
 
     pub fn mask(&self, id: MaskId) -> Option<&Mask> {
@@ -88,12 +106,15 @@ impl Clip {
     pub fn masks_of(&self, owner: MaskOwner) -> Option<&MaskStack> {
         match owner {
             MaskOwner::Clip => Some(&self.masks),
+            MaskOwner::Silhouette => Some(&self.silhouette),
             MaskOwner::Effect(effect) => Some(self.effects.instance(effect)?.masks()),
         }
     }
 
     pub(super) fn mask_stacks_mut(&mut self) -> impl Iterator<Item = &mut MaskStack> {
-        std::iter::once(&mut self.masks).chain(self.effects.mask_stacks_mut())
+        [&mut self.masks, &mut self.silhouette]
+            .into_iter()
+            .chain(self.effects.mask_stacks_mut())
     }
 
     pub(super) fn mask_mut(&mut self, id: MaskId) -> Option<&mut Mask> {
@@ -119,6 +140,7 @@ impl Clip {
             MaskEdit::Add { owner, template } => {
                 let stack = match owner {
                     MaskOwner::Clip => &mut self.masks,
+                    MaskOwner::Silhouette => &mut self.silhouette,
                     MaskOwner::Effect(effect) => self
                         .effects
                         .instance_mut(effect)
@@ -256,7 +278,7 @@ impl Project {
             Some(MaskOwner::Effect(effect)) => {
                 self.edit_shared(clip, effect, |project| project.edit_own_mask(clip, edit))
             }
-            Some(MaskOwner::Clip) | None => self.edit_own_mask(clip, edit),
+            Some(MaskOwner::Clip | MaskOwner::Silhouette) | None => self.edit_own_mask(clip, edit),
         }
     }
 

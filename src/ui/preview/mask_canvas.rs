@@ -23,7 +23,10 @@ use crate::{
     },
     model::{
         ids::MaskId,
-        mask::{Contour, ContourEdit, ContourPoint, MaskAnchor, MaskLook, MaskPlane, MaskShape},
+        mask::{
+            Contour, ContourEdit, ContourPoint, MaskAnchor, MaskLook, MaskOwner, MaskPlane,
+            MaskShape,
+        },
         project::{Clip, ClipSights, MaskEdit, Project},
     },
     state::{
@@ -157,18 +160,20 @@ pub(super) fn show(
     Some(stage.actions)
 }
 
-/// Клип, к которому относится открытый инструмент, пока выделен именно он.
+/// Клип, к которому относится открытый инструмент, пока выделен он или частицы, которым нужен его силуэт.
 fn owner_of_tool<'a>(state: &UiState, document: &'a Project) -> Option<&'a Clip> {
     let clip = document.sole_subject(state.selection().clips())?;
     let tool = &state.mask_tool;
-    let edited = tool.edited().is_some_and(|mask| clip.mask(mask).is_some());
-    let shown = tool
-        .showing()
-        .is_some_and(|(shown, owner)| shown == clip.id() && clip.masks_of(owner).is_some());
-    let drawn = tool
-        .draft()
-        .is_some_and(|draft| draft.clip() == clip.id() && clip.masks_of(draft.owner()).is_some());
-    (edited || drawn || shown).then_some(clip)
+    if let Some(mask) = tool.edited() {
+        return document.mask_around(clip, mask).map(|(owner, _)| owner);
+    }
+    let draft = tool.draft().map(|draft| (draft.clip(), draft.owner()));
+    let (wanted, owner) = tool.showing().or(draft)?;
+    if wanted == clip.id() {
+        return clip.masks_of(owner).map(|_| clip);
+    }
+    let mut around = document.forms_around(clip).into_iter();
+    around.find(|other| owner == MaskOwner::Silhouette && other.id() == wanted)
 }
 
 /// Кадр просмотра, в котором рисуют и правят маску.

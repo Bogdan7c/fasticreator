@@ -305,6 +305,7 @@ pub(crate) fn project_with_asset_path(
                     // Fixture начинается без effects.
                     effects: Default::default(),
                     masks: crate::model::mask::MaskStack::default(),
+                    silhouette: crate::model::mask::MaskStack::default(),
                     follow: None,
                     repaint: Default::default(),
                     outside: Default::default(),

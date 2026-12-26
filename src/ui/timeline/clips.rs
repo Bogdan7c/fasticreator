@@ -131,6 +131,7 @@ pub fn show_clips(
     let clips = track.clips();
     let only_masks = ctx.document.hidden_mattes();
     let only_particles = ctx.document.particle_clips();
+    let obstacles = ctx.document.particle_obstacles();
     // Идентификатор клипа, за который тянет пользователь: он ведёт жест, даже уехав из вида.
     let speed_dragged = state.timeline.speed_line.drag().map(|drag| drag.clip);
     let volume_dragged = state.timeline.sound_hand.line().map(|drag| drag.clip);
@@ -194,6 +195,8 @@ pub fn show_clips(
                     ShownAs::Mask
                 } else if only_particles.contains(&clip.id()) {
                     ShownAs::Particle
+                } else if obstacles.contains(&clip.id()) {
+                    ShownAs::Obstacle
                 } else {
                     ShownAs::Itself
                 },

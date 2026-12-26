@@ -357,6 +357,7 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
         effects: clip.effects().instances().iter().map(effect_file).collect(),
         effect_folders: clip.effects().folders().iter().map(folder_file).collect(),
         masks: masks_file(clip.masks()),
+        silhouette: masks_file(clip.silhouette()),
         follow: clip.follow().map(follow_file),
         belongs_to: clip.belonging().map(belonging_file),
         beside: clip.beside().map(beside_file),
@@ -628,6 +629,7 @@ mod tests {
                         // В тесте нет effects.
                         effects: crate::model::creative::EffectStack::default(),
                         masks: crate::model::mask::MaskStack::default(),
+                        silhouette: crate::model::mask::MaskStack::default(),
                         follow: None,
                         belonging: None,
                         beside: None,

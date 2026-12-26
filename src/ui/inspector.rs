@@ -39,6 +39,7 @@ mod open_correction;
 /// Ручки графики снаружи: значения копии и список внутри.
 mod outside;
 mod own_look;
+mod particle_meeting;
 mod particles;
 mod pins;
 mod place;

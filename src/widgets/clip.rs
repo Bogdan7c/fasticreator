@@ -204,6 +204,15 @@ pub enum ShownAs {
     Mask,
     /// Картинкой каждой частицы.
     Particle,
+    /// Самим собой, и вдобавок на него садятся частицы.
+    Obstacle,
+}
+
+impl ShownAs {
+    /// Виден ли клип в кадре сам.
+    const fn is_seen(self) -> bool {
+        matches!(self, Self::Itself | Self::Obstacle)
+    }
 }
 
 // Пакет параметров плашки клипа вместо восьми отдельных аргументов.
@@ -258,7 +267,7 @@ pub fn clip_chip(
     paint_body(painter, body);
     paint_edges(painter, body, params.clip, &params.config.theme);
     // Маску на экране не видно, но она работает: её имя остаётся ярким.
-    if params.shown_as != ShownAs::Itself {
+    if !params.shown_as.is_seen() {
         painter.rect_filled(rect, CARD_RADIUS, params.config.theme.clip_veil);
     }
     paint_title(painter, rect, params);
@@ -329,6 +338,7 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
         ShownAs::Itself => {}
         ShownAs::Mask => title = format!("{title} · mask"),
         ShownAs::Particle => title = format!("{title} · particle"),
+        ShownAs::Obstacle => title = format!("{title} · catches particles"),
     }
     let mut name =
         LayoutJob::simple_singleline(title, FontId::proportional(11.0), theme.clip_label);

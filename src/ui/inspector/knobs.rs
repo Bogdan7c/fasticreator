@@ -64,7 +64,10 @@ pub(super) struct Row {
 pub(super) fn show(ui: &mut Ui, panel: &KnobPanel<'_>, edits: &mut Edits) {
     let knobs = open_page(ui, panel, panel.owner.shown_knobs());
     for section in sections(knobs) {
-        let is_open = match section.title {
+        let title = section
+            .title
+            .filter(|title| !panel.owner.heads_group(title));
+        let is_open = match title {
             Some(title) => {
                 let first = if title == RARE || panel.owner.folds_groups() {
                     GroupAtFirst::Folded

@@ -342,3 +342,6 @@ fn a_crowd_costs() {
         eprintln!("{alive}: первый кадр {first:?}, обычный: процессор и всё вместе {middle:?}");
     }
 }
+
+#[path = "particles_meeting_tests.rs"]
+mod meeting;

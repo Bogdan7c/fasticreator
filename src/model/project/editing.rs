@@ -434,6 +434,7 @@ impl Project {
         // Эффекты адресуются своими номерами: общий номер у двух клипов испортил бы файл проекта.
         right.effects = original.effects.with_fresh_ids(&mut self.ids);
         right.masks = original.masks.with_fresh_ids(&mut self.ids);
+        right.silhouette = original.silhouette.with_fresh_ids(&mut self.ids);
         right.motions = original.motions.with_fresh_ids(&mut self.ids);
         // Связь остаётся у левой части: две части одной дорожки в одной группе недопустимы.
         // Новую связь правым половинам выдаёт `split_clips`.

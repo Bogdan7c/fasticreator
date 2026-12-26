@@ -1,5 +1,6 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
 pub(in crate::engine) mod copies;
+mod dust_neighbours;
 mod picture;
 mod pins;
 mod simulations;
@@ -81,6 +82,10 @@ pub(crate) struct TimelineBuilder {
 struct SourceFile {
     path: PathBuf,
     color: SourceColor,
+    /// Стороны кадра. `None` — картинки в файле нет.
+    sides: Option<[f64; 2]>,
+    /// Снимок: форму ему может дать его прозрачность.
+    is_still: bool,
 }
 
 /// Прошлая сборка.
@@ -349,6 +354,11 @@ impl<'plan> Materials<'plan> {
                     let file = SourceFile {
                         path: PathBuf::from(path.as_str()),
                         color: source.resolved().color(),
+                        sides: source
+                            .resolved()
+                            .frame_size()
+                            .map(|frame| [frame.width(), frame.height()].map(f64::from)),
+                        is_still: source.is_still(),
                     };
                     Some((source.resolved().media(), file))
                 })
@@ -793,6 +803,20 @@ fn fade_length(transition_half: MediaTime, own: Time) -> MediaTime {
 /// Отвечает движку, как клип выглядит в нужный момент. Ключевые кадры считает модель.
 #[derive(Debug)]
 struct ClipLook(PlaybackClip);
+
+/// Вид частиц, которые остаются в кадре, когда клип едет: едет только место, откуда они летят.
+#[derive(Debug)]
+struct TrailLook(PlaybackClip);
+
+impl StyleSource for TrailLook {
+    fn visual_at(&self, at: media_engine::timeline::Moment<'_>) -> VisualStyle {
+        motion::look_at(&self.0.worn_at(at), at.at).unmoved()
+    }
+
+    fn gain_at(&self, _: MediaTime) -> f32 {
+        1.0
+    }
+}
 
 impl StyleSource for ClipLook {
     fn visual_at(&self, at: media_engine::timeline::Moment<'_>) -> VisualStyle {

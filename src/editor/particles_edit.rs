@@ -6,7 +6,7 @@ use crate::model::{
     keyframe::KeyframeParameter,
     mask::MaskVector,
     project::{Clip, EditOutcome, Project},
-    simulation::{ForceNumber, ForcePush},
+    simulation::{ForceNumber, ForcePush, MeetingKind},
 };
 use effect_catalog::KnobValues;
 use property::{Id, KnobValue};
@@ -17,6 +17,11 @@ pub enum ParticlesEdit {
     Values(KnobValues),
     /// Частицы летят с этого клипа.
     Source(ClipId),
+    /// Частицы встречаются с этим клипом. `None` — больше ни с кем.
+    Meeting {
+        kind: MeetingKind,
+        object: Option<ClipId>,
+    },
     /// Каждая частица — картинка этого файла.
     Media(MediaId),
     /// Каждая частица — картинка этого клипа.
@@ -38,6 +43,9 @@ pub(super) fn run(
     let outcome = match edit {
         ParticlesEdit::Values(values) => document.set_simulation_values(clip, &values),
         ParticlesEdit::Source(source) => document.set_particle_source(clip, source),
+        ParticlesEdit::Meeting { kind, object } => {
+            document.set_particle_meeting(clip, kind, object)
+        }
         ParticlesEdit::Media(media) => document.set_particle_media(clip, media),
         ParticlesEdit::Clip(picture) => document.set_particle_clip(clip, picture),
         ParticlesEdit::AddForce {

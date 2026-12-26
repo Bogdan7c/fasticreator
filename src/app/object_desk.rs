@@ -15,7 +15,7 @@ use crate::{
     model::{
         ids::{ClipId, MaskId},
         mask::{Mask, MaskObject, MaskOwner, MaskTemplate, MaskVector, ObjectClue, ObjectEdge},
-        project::{MaskEdit, PictureSpot},
+        project::{Clip, MaskEdit, PictureSpot},
         time::Time,
     },
     state::{
@@ -33,6 +33,7 @@ use media_engine::{
     facets::Study,
     timeline::Takes,
 };
+use std::collections::HashMap;
 
 const NOTHING_HERE: &str = "Nothing to cut out here. Drag a box around the object instead.";
 /// Точка относится к кадру, где показали предмет: на другом она лежала бы на чужом месте.
@@ -124,6 +125,7 @@ impl EditorApp {
         self.drive_cutouts(context);
         self.search_under_hand(context);
         self.follow_object_fixes();
+        self.follow_particle_silhouettes();
     }
 
     pub(super) fn fetch_object_networks(&mut self) {
@@ -165,18 +167,27 @@ impl EditorApp {
         self.state.cutouts.masks.clear();
         let document = self.controller.document();
         let selected = document.sole_subject(self.state.selection().clips());
-        let Some(clip) = selected.map(|clip| clip.id()) else {
+        let Some(selected) = selected else {
             return;
         };
-        let masks: Vec<_> = self.cutouts_of(clip);
+        let around = document.forms_around(selected).into_iter().map(Clip::id);
+        let clips: Vec<_> = std::iter::once(selected.id()).chain(around).collect();
+        let masks = clips.iter().flat_map(|clip| {
+            let own = self.cutouts_of(*clip).into_iter();
+            own.map(move |(mask, takes)| (*clip, mask, takes))
+        });
+        let masks: Vec<_> = masks.collect();
         let mut is_working = false;
         let edited = self.state.mask_tool.edited();
         let at = self.shown_moment();
-        let shown = document.own_picture(clip, at);
-        for (mask, takes) in masks {
+        let pictures: HashMap<_, _> = clips
+            .iter()
+            .filter_map(|clip| Some((*clip, document.own_picture(*clip, at)?)))
+            .collect();
+        for (clip, mask, takes) in masks {
             if edited == Some(mask) {
                 // Первой считается та правка, на которую сейчас смотрят.
-                let shown = shown.as_ref();
+                let shown = pictures.get(&clip);
                 let main = shown.and_then(|spot| takes.main_at(to_media_time(spot.moment)));
                 let first = main.unwrap_or(&takes.all()[0]).clone();
                 self.playback.cutouts_mut().put_first(first);
@@ -225,7 +236,8 @@ impl EditorApp {
     pub(super) fn retry_cutout(&mut self, mask: MaskId) {
         let document = self.controller.document();
         let selected = document.sole_subject(self.state.selection().clips());
-        let Some(clip) = selected.map(|clip| clip.id()) else {
+        let owner = selected.and_then(|clip| document.mask_around(clip, mask));
+        let Some(clip) = owner.map(|(clip, _)| clip.id()) else {
             return;
         };
         for (_, takes) in self.cutouts_of(clip).iter().filter(|(id, _)| *id == mask) {
@@ -238,11 +250,17 @@ impl EditorApp {
     pub(super) fn picture_for_objects(&self) -> Option<LivePreview> {
         let tool = &self.state.mask_tool;
         let document = self.controller.document();
-        if let Some((clip, _)) = tool.showing() {
+        if let Some((clip, owner)) = tool.showing() {
             let is_masked = !document.clip(clip)?.masks().masks().is_empty();
-            return is_masked.then(|| LivePreview::ForTracking {
+            // Снег поверх человека мешал бы показать, где он.
+            let selected = document.sole_subject(self.state.selection().clips());
+            let hidden = selected
+                .filter(|_| owner == MaskOwner::Silhouette)
+                .filter(|selected| selected.simulation().is_some())
+                .map(Clip::id);
+            return (is_masked || hidden.is_some()).then(|| LivePreview::ForTracking {
                 unmasked: vec![clip],
-                hidden: None,
+                hidden,
             });
         }
         if tool.fixing.tool().is_none() {
@@ -311,8 +329,8 @@ impl EditorApp {
             });
         }
         let document = self.controller.document();
-        let clip = document.sole_subject(self.state.selection().clips())?;
-        let mask = clip.mask(tool.edited()?)?;
+        let selected = document.sole_subject(self.state.selection().clips())?;
+        let (clip, mask) = document.mask_around(selected, tool.edited()?)?;
         // Кадр разглядывают, только когда о нём спрашивают: у простоя цена — видеопамять.
         // Уже разглядывали — держим, пока плеер стоит: следующая поправка ответит сразу.
         let is_studied = self

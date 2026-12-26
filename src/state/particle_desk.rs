@@ -1,5 +1,10 @@
 //! Частицы в просмотре: какая сила открыта и что тянут на картинке.
-use crate::model::{ids::ClipId, mask::MaskVector, project::Clip, simulation::ForceNumber};
+use crate::model::{
+    ids::{ClipId, MaskId},
+    mask::MaskVector,
+    project::{Clip, PictureSpot},
+    simulation::ForceNumber,
+};
 
 /// За что держат рукой.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +34,16 @@ pub struct ParticleGrip {
 pub struct ParticleDesk {
     chosen: Option<(ClipId, ForceNumber)>,
     grip: Option<ParticleGrip>,
+    /// Края вырезанных предметов, с которыми встречаются частицы выделенного клипа.
+    pub silhouettes: Silhouettes,
+}
+
+/// Замкнутые линии в точках кадра и то, для чего их посчитали.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Silhouettes {
+    pub lines: Vec<Vec<MaskVector>>,
+    /// Чьи это маски, где их картинки в кадре и какая по счёту работа их последней меняла.
+    pub key: Option<(Vec<(MaskId, PictureSpot)>, u64)>,
 }
 
 impl ParticleDesk {

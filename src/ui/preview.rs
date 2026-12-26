@@ -28,6 +28,7 @@ mod line_canvas;
 mod looks_bar;
 mod mask_canvas;
 mod mask_figure;
+mod met_canvas;
 mod object_canvas;
 mod object_fix_canvas;
 mod originals;

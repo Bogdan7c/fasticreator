@@ -63,22 +63,42 @@ pub(super) fn masked_effect(
     })
 }
 
+/// Маски самого клипа.
 pub(super) fn clip_masks(clip: &PlaybackClip, footage: Option<Footage>) -> Effects<engine::Mask> {
-    if clip.masks().changes_over_time() || clip.changes_from_outside() {
+    masks_of(clip, clip.masks(), |clip| clip.masks(), footage)
+}
+
+/// Форма, которую клип показывает другим.
+pub(super) fn silhouette(clip: &PlaybackClip, footage: Option<Footage>) -> Effects<engine::Mask> {
+    masks_of(clip, clip.silhouette(), |clip| clip.silhouette(), footage)
+}
+
+/// `stack_of` находит ту же стопку у этого же клипа в другой момент.
+fn masks_of(
+    clip: &PlaybackClip,
+    stack: &MaskStack,
+    stack_of: StackOf,
+    footage: Option<Footage>,
+) -> Effects<engine::Mask> {
+    if stack.changes_over_time() || clip.changes_from_outside() {
         let clip = clip.clone();
-        Effects::Animated(Arc::new(AnimatedMasks { clip, footage }))
+        Effects::Animated(Arc::new(AnimatedMasks {
+            clip,
+            stack_of,
+            footage,
+        }))
     } else {
-        Effects::Constant(masks_at(
-            clip.masks(),
-            &Moment::start_of(clip, footage.as_ref()),
-        ))
+        Effects::Constant(masks_at(stack, &Moment::start_of(clip, footage.as_ref())))
     }
 }
+
+type StackOf = fn(&PlaybackClip) -> &MaskStack;
 
 /// Маски клипа, которые меняются со временем. Кривые считает модель.
 #[derive(Debug)]
 struct AnimatedMasks {
     clip: PlaybackClip,
+    stack_of: StackOf,
     footage: Option<Footage>,
 }
 
@@ -86,7 +106,7 @@ impl EffectSource<engine::Mask> for AnimatedMasks {
     fn effects_at(&self, at: media_engine::timeline::Moment<'_>) -> Vec<engine::Mask> {
         let clip = self.clip.worn_at(at);
         let moment = Moment::new(&clip, to_project_time(at.at), self.footage.as_ref());
-        masks_at(clip.masks(), &moment)
+        masks_at((self.stack_of)(&clip), &moment)
     }
 }
 

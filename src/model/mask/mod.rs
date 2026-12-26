@@ -125,6 +125,8 @@ pub enum MaskAnchor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MaskOwner {
     Clip,
+    /// Форма, которую клип показывает другим: на неё садятся частицы, за неё они уходят. Самого клипа не режет.
+    Silhouette,
     Effect(EffectId),
 }
 

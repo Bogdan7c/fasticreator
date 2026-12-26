@@ -106,3 +106,41 @@ fn both_edges_of_a_cloud_are_free() {
     let range = project.clip(snow).unwrap().timeline();
     assert_eq!([range.start(), range.end()], [Time::ZERO, secs(4000.0)]);
 }
+
+/// Севшие заодно уходят за тот же предмет, а решённое отдельно остаётся.
+#[test]
+fn what_catches_the_snow_also_hides_it() {
+    let (mut project, snow, star) = scene();
+    let track = project.add_track(TrackKind::Text, "T");
+    let range = TimeRange::new(secs(1.0), secs(5.0)).unwrap();
+    let title = ClipSpec::text("Title", "Title", range);
+    let title = project.add_clip(track, title).unwrap();
+    let met = |project: &Project| {
+        let own = project.clip(snow).unwrap().simulation().unwrap();
+        MeetingKind::BOTH.map(|kind| own.met(kind).to_vec())
+    };
+    let [lands, behind] = MeetingKind::BOTH;
+    let set = |project: &mut Project, kind, object| {
+        project.set_particle_meeting(snow, kind, object).unwrap();
+    };
+    set(&mut project, lands, Some(star));
+    assert_eq!(met(&project), [vec![star], vec![star]]);
+    set(&mut project, lands, Some(title));
+    assert_eq!(met(&project), [vec![title], vec![title]]);
+    set(&mut project, behind, Some(star));
+    set(&mut project, lands, Some(star));
+    set(&mut project, lands, Some(title));
+    assert_eq!(met(&project), [vec![title], vec![title]]);
+    set(&mut project, behind, None);
+    assert_eq!(met(&project), [vec![title], vec![]]);
+    set(&mut project, lands, None);
+    assert_eq!(met(&project), [vec![], vec![]]);
+
+    // Удалённый предмет из списков уходит, на себя и на другие частицы сесть нельзя.
+    set(&mut project, lands, Some(star));
+    project.delete_clip(star).unwrap();
+    project.drop_lost_parents();
+    assert_eq!(met(&project), [vec![], vec![]]);
+    let refused = project.set_particle_meeting(snow, lands, Some(snow));
+    assert_eq!(refused, Err(ClipOpError::ParticleClipRejected));
+}

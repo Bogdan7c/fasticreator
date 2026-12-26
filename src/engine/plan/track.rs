@@ -343,6 +343,11 @@ impl PlaybackClip {
         self.clip.masks()
     }
 
+    /// Форма, которую клип показывает другим.
+    pub fn silhouette(&self) -> &MaskStack {
+        self.clip.silhouette()
+    }
+
     pub fn effects(&self) -> &EffectStack {
         self.clip.effects()
     }

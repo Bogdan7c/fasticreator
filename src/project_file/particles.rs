@@ -7,21 +7,24 @@ use super::{
 };
 use crate::model::{
     ids::{ClipId, MediaId},
-    simulation::{ForceNumber, ParticlePicture, PastKeys, PastSpan, Simulation, SimulationParts},
+    simulation::{
+        ForceNumber, MeetingKind, ParticlePicture, PastKeys, PastSpan, Simulation, SimulationParts,
+    },
     time::Time,
 };
 use property::Id;
 
 pub(super) fn particles_file(simulation: &Simulation) -> ParticlesFile {
+    let numbers = |clips: &[ClipId]| clips.iter().map(|clip| clip.into()).collect::<Vec<_>>();
     ParticlesFile {
         preset: simulation.preset().map(|id| id.as_str().to_owned()),
-        source: simulation.source().iter().map(|clip| clip.into()).collect(),
+        source: numbers(simulation.source()),
         picture: simulation.picture().map(|picture| match picture {
             ParticlePicture::Media(media) => ParticlePictureFile::Media(media.into()),
-            ParticlePicture::Clips(pieces) => {
-                ParticlePictureFile::Clips(pieces.iter().map(|clip| clip.into()).collect())
-            }
+            ParticlePicture::Clips(pieces) => ParticlePictureFile::Clips(numbers(pieces)),
         }),
+        lands_on: numbers(simulation.met(MeetingKind::LandsOn)),
+        behind: numbers(simulation.met(MeetingKind::GoesBehind)),
         forces: simulation.forces().map(ForceNumber::value).collect(),
         values: knob_values_file(simulation.values()),
         animation: knob_animation_file(simulation.keyframes()),
@@ -55,6 +58,8 @@ pub(super) fn particles_of(file: &ParticlesFile) -> Result<Simulation, LoadError
             ParticlePictureFile::Media(media) => ParticlePicture::Media(MediaId::from(*media)),
             ParticlePictureFile::Clips(pieces) => ParticlePicture::Clips(clips(pieces)),
         }),
+        lands_on: clips(&file.lands_on),
+        behind: clips(&file.behind),
         forces: file
             .forces
             .iter()

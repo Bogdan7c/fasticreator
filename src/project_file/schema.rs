@@ -29,7 +29,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 44;
+pub const FORMAT_VERSION: u32 = 45;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -218,6 +218,11 @@ pub struct ParticlesFile {
     pub source: Vec<Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<ParticlePictureFile>,
+    /// На кого садятся и за кого уходят.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lands_on: Vec<Number>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub behind: Vec<Number>,
     /// Номера сил; сами силы лежат среди ручек.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forces: Vec<u32>,
@@ -461,6 +466,9 @@ pub struct ClipFile {
     pub effect_folders: Vec<EffectFolderFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<MaskFile>,
+    /// Форма клипа для других.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub silhouette: Vec<MaskFile>,
     /// Предмет, за которым клип едет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowFile>,

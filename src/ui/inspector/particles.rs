@@ -3,6 +3,8 @@ use super::{
     creative::small_button,
     knob_owner::{KnobOwner, ParticlesPart},
     knobs::{self, KnobPanel},
+    masks::MaskPanel,
+    particle_meeting,
     rows::{
         Edits, HeaderButton, NumberChip, TALL_ROW_HEIGHT, combo_row, number_chips, section_header,
         section_header_with,
@@ -29,14 +31,14 @@ use crate::{
 };
 use egui::{Align, Label, Layout, RichText, Ui, Vec2};
 
-const NO_SOURCE: &str = "Draw a shape, and the particles will fly from it";
+const NO_SOURCE: &str = "Draw a shape or add a title, and the particles will fly from it";
 const NOTE_SIZE: f32 = 11.0;
 
 pub(super) fn show(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
-    desk: &ParticleDesk,
+    panel: MaskPanel<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -85,18 +87,28 @@ pub(super) fn show(
         );
     }
     show_part(ui, ParticlesPart::Rest, edits);
+    particle_meeting::show(
+        ui,
+        config,
+        selection,
+        (clip, simulation),
+        panel,
+        availability,
+        edits,
+    );
+    show_part(ui, ParticlesPart::Meeting, edits);
     show_forces(
         ui,
         config,
         selection,
         (clip, simulation),
-        desk,
+        panel.particles,
         availability,
         edits,
     );
 }
 
-fn note(ui: &mut Ui, config: &AppConfig, text: &str) {
+pub(super) fn note(ui: &mut Ui, config: &AppConfig, text: &str) {
     let text = RichText::new(text).color(config.theme.text_secondary);
     ui.add(Label::new(text.size(NOTE_SIZE)).wrap());
 }
@@ -126,6 +138,7 @@ fn source_row(
             menu.push_id(other.id(), |menu| {
                 let row = menu_marked_row(menu, other.title(), is_own(other), config);
                 if row.clicked() && !is_own(other) {
+                    particle_meeting::ask_for_silhouette(document, other, edits);
                     edits.commands.push(EditorCommand::EditParticles {
                         clip: clip.id(),
                         edit: ParticlesEdit::Source(other.id()),

@@ -73,6 +73,11 @@ impl QueuePlaces {
         }
     }
 
+    /// Умеет ли очередь полосы рисовать: отдельный вычислительный блок только считает.
+    pub(crate) fn can_draw(&self, lane: Lane) -> bool {
+        self.of(lane).family == self.picture.family
+    }
+
     /// Семейства, которым нужна общая память; одно, если полосы из одного семейства.
     pub(crate) fn families(&self) -> Vec<u32> {
         let mut families = vec![self.picture.family, self.background.family];
@@ -161,6 +166,8 @@ mod tests {
             }
         );
         assert_eq!(places.families(), [0, 1]);
+        // Барьер не вправе называть ступени рисования там, где рисовать нечем.
+        assert_eq!(Lane::ALL.map(|lane| places.can_draw(lane)), [true, false]);
     }
 
     #[test]
@@ -174,6 +181,7 @@ mod tests {
             }
         );
         assert_eq!(places.families(), [0]);
+        assert_eq!(Lane::ALL.map(|lane| places.can_draw(lane)), [true, true]);
     }
 
     #[test]

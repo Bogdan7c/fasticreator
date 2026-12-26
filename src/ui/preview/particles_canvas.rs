@@ -2,7 +2,7 @@
 //!
 //! Источник и силу ведут за середину, размер меняют за край. Ветер — стрелка: её остриё показывает, куда и как
 //! сильно он дует. Все эти числа стоят и в инспекторе, и ключи на них обычные.
-use super::{canvas::overlay_name, path_canvas::Stage};
+use super::{canvas::overlay_name, met_canvas, path_canvas::Stage};
 use crate::{
     editor::{
         EditorAction, EditorCommand, particles_edit::command_for_particles, style_edit::EditMoment,
@@ -24,7 +24,7 @@ use property::{Id, KnobValue};
 
 /// Во сколько прямых рисуется круг: на глаз он уже гладкий.
 const CIRCLE_STEPS: u16 = 72;
-const DASH: f32 = 5.0;
+pub(super) const DASH: f32 = 5.0;
 /// Где в кадре стоит стрелка ветра, в долях его сторон от середины: там её не закрывает то, что снимают.
 const WIND_PLACE: [f32; 2] = [0.3, -0.32];
 /// Столько секунд ветра показывает длина стрелки.
@@ -42,6 +42,7 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
     if state.player.is_playing() && !is_held {
         return Vec::new();
     }
+    met_canvas::show(stage, &state.particles.silhouettes);
     let mut actions = Vec::new();
     let view = View::of(simulation, clip.local_time(stage.at), stage);
     let open = state.particles.open_of(clip);

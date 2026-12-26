@@ -2,19 +2,21 @@
 //!
 //! Движок спрашивает запись на каждый шаг расчёта, в том числе до начала клипа: снежинка на первом кадре вылетела
 //! раньше него. Пока ни одна ручка не движется, все записи одинаковы, и ручки читаются один раз.
+use super::to_media_time;
 use crate::{
-    engine::{plan::track::PlaybackClip, to_project_time},
+    engine::{motion, plan::track::PlaybackClip, to_project_time},
     model::{
         simulation::{
-            Force, ForcePush, MOST_FORCES, ParticleKnob as Knob, ParticleOrigin, ParticleShape,
-            Simulation,
+            Force, ForcePush, MOST_FORCES, ParticleKnob as Knob, ParticleLanding, ParticleOrigin,
+            ParticleShape, Simulation,
         },
-        time::{TICKS_PER_SECOND, Time},
+        time::{TICKS_PER_SECOND, Time, TimeRange},
     },
 };
 use media_engine::timeline::{
-    DUST_COLORS, DustColoring, DustForce, DustLook, DustOrigin, DustPlan, DustPush, DustShape,
-    DustSource, DustStep, MOST_GRAINS, Moment, STEPS_PER_SECOND,
+    DUST_COLORS, DustColoring, DustForce, DustLanding, DustLook, DustMeeting, DustOrigin, DustPlan,
+    DustPush, DustShape, DustSource, DustStep, Guide, LandingKind, MOST_GRAINS, Moment,
+    STEPS_PER_SECOND,
 };
 use std::sync::Arc;
 
@@ -42,6 +44,33 @@ pub(super) struct ClipDust {
     steady: Option<DustStep>,
     /// Где лежит картинка частицы: середина и стороны.
     picture: Option<[f64; 4]>,
+    /// Когда рядом те, на кого частицы садятся.
+    met: Presence,
+    /// Когда рядом и они, и клип, с картинки которого частицы летят.
+    nearby: Presence,
+    is_born_on_picture: bool,
+}
+
+/// Когда чужие клипы стоят на таймлайне.
+#[derive(Debug, Default)]
+pub(super) struct Presence(Vec<TimeRange>);
+
+impl Presence {
+    /// Куда смотреть в момент `at`, если частицы на таймлайне появляются в `appears`. Часть расчёта идёт раньше
+    /// клипа: пока предмета ещё нет, он стоит таким, каким войдёт в кадр, иначе снег на первом кадре лежал бы
+    /// уже внутри него.
+    fn looked_at(&self, at: Time, appears: Time) -> Time {
+        if at >= appears || self.0.iter().any(|range| range.contains(at)) {
+            return at;
+        }
+        let first = self.0.iter().map(|range| range.start()).min();
+        let first = first.filter(|first| *first <= appears);
+        first.map_or(at, |first| first.max(at))
+    }
+
+    pub(super) fn of(ranges: impl Iterator<Item = TimeRange>) -> Self {
+        Self(ranges.collect())
+    }
 }
 
 impl ClipDust {
@@ -50,15 +79,33 @@ impl ClipDust {
             clip: clip.clone(),
             steady: None,
             picture,
+            met: Presence::default(),
+            nearby: Presence::default(),
+            is_born_on_picture: false,
         };
         let is_steady = |simulation: &Simulation| {
             // Чужая фигура может ехать сама по себе.
-            !simulation.changes_over_time() && simulation.source().is_empty()
+            !simulation.changes_over_time()
+                && simulation.source().is_empty()
+                && !simulation.leaves_trail()
         };
         if clip.simulation().is_some_and(is_steady) && !clip.changes_from_outside() {
             own.steady = own.step_of(clip, Time::ZERO);
         }
         own
+    }
+
+    /// Те же частицы рядом с клипами, на которые они садятся и с картинки которых летят.
+    pub(super) fn among(self, met: Presence, birthplace: Option<Presence>) -> Self {
+        let is_born_on_picture = birthplace.is_some();
+        let mut nearby = met.0.clone();
+        nearby.extend(birthplace.into_iter().flat_map(|own| own.0));
+        Self {
+            met,
+            nearby: Presence(nearby),
+            is_born_on_picture,
+            ..self
+        }
     }
 
     /// Время от начала клипа в начале шага `number`.
@@ -78,7 +125,8 @@ impl ClipDust {
             [f64::from(place.x), f64::from(place.y)]
         };
         let origin = own.origin_at(at);
-        let guide = origin.needs_clip().then(|| {
+        let from_picture = |origin| (origin, if self.is_born_on_picture { 1.0 } else { 0.0 });
+        let guide = (origin.needs_clip() && !self.is_born_on_picture).then(|| {
             let start = clip.timeline().start().ticks();
             clip.particle_guide_at(Time::from_ticks(start.saturating_add(at.ticks())))
         });
@@ -89,8 +137,9 @@ impl ClipDust {
             (ParticleOrigin::Box, _) => (DustOrigin::Box, 1.0),
             (ParticleOrigin::Edge, Some(guide)) => (DustOrigin::Edge(guide), 1.0),
             (ParticleOrigin::Inside, Some(guide)) => (DustOrigin::Inside(guide), 1.0),
-            // Фигуру ещё не выбрали: лететь неоткуда.
-            (ParticleOrigin::Edge | ParticleOrigin::Inside, None) => (DustOrigin::Point, 0.0),
+            // Когда клипа ещё не выбрали, лететь неоткуда.
+            (ParticleOrigin::Edge, None) => from_picture(DustOrigin::PictureEdge),
+            (ParticleOrigin::Inside, None) => from_picture(DustOrigin::PictureInside),
         };
         let wind_turn = number(Knob::WindTurn).to_radians();
         let wind = number(Knob::Wind);
@@ -120,7 +169,27 @@ impl ClipDust {
             swirl_size,
             swirl_pace: share(Knob::FlutterPace),
             forces: own.forces_at(at).iter().map(engine_force).collect(),
+            meeting: None,
         })
+    }
+
+    /// Встреча на шаге `number` с теми, кто рядом.
+    fn meeting_of(&self, clip: &PlaybackClip, number: u32, laid: [f64; 6]) -> DustMeeting {
+        let own = clip.simulation();
+        let appears = clip.timeline().start();
+        // Силуэты берут тридцать раз в секунду, а между ними ведут по прямой.
+        let first = number & !1;
+        let seen_at = |number| {
+            let at = montage_time(clip, Self::local_time(clip, number));
+            to_media_time(self.nearby.looked_at(at, appears))
+        };
+        let at = Self::local_time(clip, number);
+        DustMeeting {
+            from: seen_at(first),
+            to: seen_at(first + 2),
+            laid,
+            landing: landing(own.unwrap_or(&Simulation::default()), at),
+        }
     }
 
     /// Сколько частиц вылетает залпом на шаге `number`.
@@ -186,7 +255,7 @@ impl DustSource for ClipDust {
         } else {
             0
         };
-        let (mut rate, mut burst, mut life) = (0.0_f64, 0.0_f64, 0.0_f64);
+        let (mut rate, mut burst, mut life, mut stays) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
         let mut soonest = f64::INFINITY;
         for look in 0..=looks {
             let at = Time::from_ticks(length * look / looks.max(1));
@@ -195,11 +264,16 @@ impl DustSource for ClipDust {
             rate = rate.max(number(Knob::Rate) * amount);
             burst = burst.max(number(Knob::Burst) * amount);
             life = life.max(number(Knob::Life) * (1.0 + number(Knob::LifeRandom) / 100.0));
+            if !self.met.0.is_empty() {
+                // Севшая перед самой смертью ещё полежит.
+                stays = stays.max(rest(own, at));
+            }
             let every = number(Knob::BurstEvery);
             if every > 0.0 {
                 soonest = soonest.min(every);
             }
         }
+        life += stays;
         // Пока живёт первый залп, вылетают и следующие.
         let shots = (life / soonest).floor() + 1.0;
         let crowd = rate * life + burst * shots;
@@ -224,14 +298,35 @@ impl DustSource for ClipDust {
         let step = self.steady.clone().or_else(|| self.step_of(&clip, at));
         // Источник есть только у клипа с частицами, и сменить содержимое в копии некому.
         let step = step.unwrap_or_else(nothing_happens);
-        DustStep { burst, ..step }
+        let step = DustStep { burst, ..step };
+        let Some(own) = clip.simulation() else {
+            return step;
+        };
+        let laid = || motion::look_at(&clip, to_media_time(montage_time(&clip, at))).flat_place();
+        let is_met = !self.nearby.0.is_empty();
+        if own.leaves_trail() {
+            let meeting = is_met.then(|| self.meeting_of(&clip, number, still::PLACE));
+            return DustStep {
+                meeting,
+                ..carried(step, laid())
+            };
+        }
+        DustStep {
+            meeting: is_met.then(|| self.meeting_of(&clip, number, laid())),
+            ..step
+        }
     }
 
     fn look_at(&self, at: Moment<'_>) -> DustLook {
         let clip = self.clip.worn_at(at);
         let own = clip.simulation();
         let at = clip.local_time(to_project_time(at.at));
-        let own = own.map_or_else(|| look(&Simulation::default(), at), |own| look(own, at));
+        let shown = at;
+        let mut own = own.map_or_else(|| look(&Simulation::default(), at), |own| look(own, at));
+        if clip.simulation().is_some_and(Simulation::leaves_trail) {
+            let place = motion::look_at(&clip, to_media_time(montage_time(&clip, shown)));
+            own.size *= growth(place.flat_place());
+        }
         if self.picture.is_none() && own.shape == DustShape::Picture {
             // Картинку ещё не выбрали: место частиц видно и так.
             return DustLook {
@@ -277,6 +372,7 @@ fn nothing_happens() -> DustStep {
         swirl_size: 1.0,
         swirl_pace: 0.0,
         forces: Vec::new(),
+        meeting: None,
     }
 }
 
@@ -320,5 +416,99 @@ fn look(own: &Simulation, at: Time) -> DustLook {
         },
         colors: Arc::new(colors),
         opacity: 1.0,
+        stands_at: stands_at(own, at),
+        hides_from: 0.0,
     }
+}
+
+/// Где в толще облака стоит предмет.
+fn stands_at(own: &Simulation, at: Time) -> f64 {
+    let half = f64::from(own.number_at(Knob::Depth, at)) / 2.0;
+    f64::from(own.number_at(Knob::Stands, at)) / 100.0 * half
+}
+
+/// Сколько секунд частица остаётся на предмете.
+fn rest(own: &Simulation, at: Time) -> f64 {
+    let knob = match own.landing_at(at) {
+        ParticleLanding::Stays => Knob::StayTime,
+        ParticleLanding::Melts => Knob::MeltTime,
+        ParticleLanding::Bounces => return 0.0,
+    };
+    f64::from(own.number_at(knob, at))
+}
+
+fn landing(own: &Simulation, at: Time) -> DustLanding {
+    let number = |knob| f64::from(own.number_at(knob, at));
+    let share = |knob| number(knob) / 100.0;
+    DustLanding {
+        kind: match own.landing_at(at) {
+            ParticleLanding::Stays => LandingKind::Stays,
+            ParticleLanding::Melts => LandingKind::Melts,
+            ParticleLanding::Bounces => LandingKind::Bounces,
+        },
+        stands_at: stands_at(own, at),
+        reach: share(Knob::Catch) * number(Knob::Depth) / 2.0,
+        bounce: share(Knob::Bounce),
+        grip: share(Knob::Grip),
+        push: share(Knob::Push),
+        melts: number(Knob::MeltTime),
+        stays: number(Knob::StayTime),
+        heap: share(Knob::Heap) * number(Knob::OwnSize) * share(Knob::Size) / 2.0,
+    }
+}
+
+/// Место клипа, который не двигали.
+mod still {
+    pub(super) const PLACE: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+}
+
+/// Во сколько раз клип крупнее себя обычного.
+fn growth([a, b, c, d, ..]: [f64; 6]) -> f64 {
+    (a * d - b * c).abs().sqrt()
+}
+
+/// Шаг, у которого источник и силы стоят там, где сейчас клип, а сами частицы летят уже в кадре.
+fn carried(step: DustStep, laid: [f64; 6]) -> DustStep {
+    let [a, b, c, d, x, y] = laid;
+    let growth = growth(laid);
+    let turned = c.atan2(a).to_degrees();
+    let place =
+        |[from_x, from_y]: [f64; 2]| [a * from_x + b * from_y + x, c * from_x + d * from_y + y];
+    let forces = step.forces.into_iter().map(|force| DustForce {
+        place: place(force.place),
+        radius: force.radius * growth,
+        strength: force.strength * growth,
+        direction_degrees: force.direction_degrees + turned,
+        ..force
+    });
+    let placed = |guide: &Guide| guide.placed(laid).map(Arc::new);
+    // Клип сжат в точку: лететь неоткуда.
+    let nowhere = (DustOrigin::Point, 0.0);
+    let (origin, rate) = match step.origin {
+        DustOrigin::Edge(guide) => {
+            placed(&guide).map_or(nowhere, |guide| (DustOrigin::Edge(guide), step.rate))
+        }
+        DustOrigin::Inside(guide) => {
+            placed(&guide).map_or(nowhere, |guide| (DustOrigin::Inside(guide), step.rate))
+        }
+        other => (other, step.rate),
+    };
+    DustStep {
+        rate,
+        origin,
+        place: place(step.place),
+        sides: step.sides.map(|side| side * growth),
+        turn_degrees: step.turn_degrees + turned,
+        direction_degrees: step.direction_degrees + turned,
+        speed: step.speed * growth,
+        gravity: step.gravity * growth,
+        forces: forces.collect(),
+        ..step
+    }
+}
+
+/// Момент монтажа, который отстоит от начала клипа на `local`; у частиц до начала клипа он тоже бывает.
+fn montage_time(clip: &PlaybackClip, local: Time) -> Time {
+    let start = clip.timeline().start().ticks();
+    Time::from_ticks(start.saturating_add(local.ticks()))
 }

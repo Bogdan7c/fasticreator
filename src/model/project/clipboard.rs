@@ -258,6 +258,7 @@ impl Project {
             );
             duplicated.effects = duplicated.effects.with_fresh_ids(&mut self.ids);
             duplicated.masks = duplicated.masks.with_fresh_ids(&mut self.ids);
+            duplicated.silhouette = duplicated.silhouette.with_fresh_ids(&mut self.ids);
             duplicated.motions = duplicated.motions.with_fresh_ids(&mut self.ids);
             duplicated.link = match copied.clip.link() {
                 Some(group) if group_members.get(&group).copied().unwrap_or_default() > 1 => {

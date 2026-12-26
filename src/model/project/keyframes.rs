@@ -428,6 +428,7 @@ impl Clip {
         let duration = self.duration();
         self.keyframes.validate_duration(duration)?;
         self.masks.validate_duration(duration)?;
+        self.silhouette.validate_duration(duration)?;
         if let Some(text) = &self.text_presentation {
             text.keyframes().validate_duration(duration)?;
         }
@@ -682,7 +683,7 @@ impl Project {
                 let mut masks = clip.all_masks();
                 masks.find_map(|(owner, known)| match owner {
                     MaskOwner::Effect(effect) if known.id() == mask => Some(effect),
-                    MaskOwner::Effect(_) | MaskOwner::Clip => None,
+                    MaskOwner::Effect(_) | MaskOwner::Clip | MaskOwner::Silhouette => None,
                 })
             }),
             KeyframeParameter::Position

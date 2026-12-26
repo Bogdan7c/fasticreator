@@ -160,7 +160,6 @@ impl ResolvedMediaSource {
     }
 
     // Отдаём подтверждённую geometry видеопотока, если она была в отчёте.
-    #[cfg(test)]
     pub const fn frame_size(&self) -> Option<FrameSize> {
         // Legacy source без metadata честно сохраняет отсутствие geometry.
         self.frame_size

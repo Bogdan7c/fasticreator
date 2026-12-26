@@ -53,6 +53,16 @@ pub enum ParticleKnob {
     DepthBlur,
     Camera,
     Seed,
+    Landing,
+    Catch,
+    Stands,
+    StayTime,
+    MeltTime,
+    Bounce,
+    Grip,
+    Push,
+    Heap,
+    Trail,
 }
 
 impl ParticleKnob {
@@ -116,6 +126,24 @@ impl ParticleOrigin {
     /// Нужен ли такому источнику чужой клип.
     pub const fn needs_clip(self) -> bool {
         matches!(self, Self::Edge | Self::Inside)
+    }
+}
+
+/// Что частица делает, когда касается предмета.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParticleLanding {
+    Stays,
+    Melts,
+    Bounces,
+}
+
+impl ParticleLanding {
+    pub fn named(id: Id) -> Self {
+        match id.as_str() {
+            "melts" => Self::Melts,
+            "bounces" => Self::Bounces,
+            _ => Self::Stays,
+        }
     }
 }
 

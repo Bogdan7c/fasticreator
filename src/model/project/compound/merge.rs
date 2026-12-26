@@ -87,6 +87,7 @@ impl Clip {
             keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
             effects: self.effects.inherited(&then.effects, &now.effects),
             masks: self.masks.inherited(&then.masks, &now.masks),
+            silhouette: self.silhouette.inherited(&then.silhouette, &now.silhouette),
             follow: pick(&self.follow, &then.follow, &now.follow),
             belonging: pick(&self.belonging, &then.belonging, &now.belonging),
             beside: pick(&self.beside, &then.beside, &now.beside),

@@ -537,6 +537,7 @@ pub(super) fn clip_of(file: &ClipFile, shelf: &Shelf) -> Result<ClipRestore, Loa
         effects: effects_of(&file.effects, &file.effect_folders, shelf)?,
         // Метка связи с другими экземплярами того же материала.
         masks: masks_of(&file.masks, MaskOwner::Clip)?,
+        silhouette: masks_of(&file.silhouette, MaskOwner::Silhouette)?,
         follow: file.follow.as_ref().map(follow_of).transpose()?,
         belonging: file.belongs_to.as_ref().map(belonging_of).transpose()?,
         beside: file.beside.as_ref().map(beside_of).transpose()?,

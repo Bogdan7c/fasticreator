@@ -210,8 +210,8 @@ impl ShownTab<'_> {
         outside::show(ui, config, &part, availability, edits);
         outside::offer_picture(ui, config, &part, availability, edits);
         graphic::colors(ui, config, &part, document, availability, edits);
-        let particles = self.panels.masks.particles;
-        particles::show(ui, config, &part, particles, availability, edits);
+        let panel = self.panels.masks;
+        particles::show(ui, config, &part, panel, availability, edits);
         follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);
         let animate = |ui: &mut Ui, edits: &mut Edits| {
             let panel = animate::AnimatePanel {

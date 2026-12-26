@@ -77,7 +77,10 @@ mod file_dialogs;
 mod file_requests;
 mod originals;
 mod own_effects;
+#[cfg(test)]
+mod particle_meeting_tests;
 mod particle_picture;
+mod particle_silhouettes;
 mod picker;
 mod proxy_desk;
 mod record_desk;

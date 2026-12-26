@@ -25,11 +25,15 @@ fn names_and_descriptions_go_side_by_side() {
         (ParticleKnob::FlutterPace, "flutter_pace"),
         (ParticleKnob::FadeOut, "fade_out"),
         (ParticleKnob::Seed, "seed"),
+        (ParticleKnob::Landing, "landing"),
+        (ParticleKnob::StayTime, "stay_time"),
+        (ParticleKnob::Heap, "heap"),
+        (ParticleKnob::Trail, "trail"),
     ];
     for (knob, id) in named {
         assert_eq!(knob.id().as_str(), id);
     }
-    assert_eq!(ParticleKnob::all().len(), ParticleKnob::Seed as usize + 1);
+    assert_eq!(ParticleKnob::all().len(), ParticleKnob::Trail as usize + 1);
     let forces = ["push", "strength", "radius", "turn", "place"];
     for (knob, id) in ForceKnob::ALL.into_iter().zip(forces) {
         assert_eq!(knob.knob().id().as_str(), id);
@@ -180,6 +184,8 @@ fn saved_parts_come_back() {
         past: PastKeys::restored(own.past().spans().iter().rev().cloned()),
         source: own.source().to_vec(),
         picture: own.picture().cloned(),
+        lands_on: own.met(MeetingKind::LandsOn).to_vec(),
+        behind: own.met(MeetingKind::GoesBehind).to_vec(),
         forces: own.forces().collect(),
     };
     let mut values = own.values().clone();
