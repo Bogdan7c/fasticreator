@@ -86,6 +86,8 @@ mod limp_tests;
 #[cfg(test)]
 mod picture_tests;
 #[cfg(test)]
+mod shard_tests;
+#[cfg(test)]
 mod tape_tests;
 #[cfg(test)]
 mod tests;

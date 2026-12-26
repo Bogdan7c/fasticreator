@@ -13,10 +13,13 @@ use crate::{
     model::{
         ids::ClipId,
         mask::MaskVector,
-        physics::{MeetingRule, Physics, PhysicsRole},
+        physics::{LooksLike, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
+        time::Time,
     },
 };
-use physics::{Body, End, Form, Knot, Living, Outline, Piece, PieceKind, Tie};
+use physics::{
+    Body, Brittle, End, Form, Grain, Knot, Living, MOST_SHARDS, Outline, Piece, PieceKind, Tie,
+};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -45,6 +48,8 @@ pub(super) struct Cast {
     pub(super) growths: HashMap<usize, (f32, f32)>,
     /// Кто скреплён и поэтому друг с другом не сталкивается.
     pub(super) apart: Vec<(usize, usize)>,
+    /// Кто бьётся. Его осколки стоят в конце всех тел.
+    pub(super) brittle: Vec<Brittle>,
     /// Группы, которые проходят друг сквозь друга целиком. Первые — по одной на участника, дальше — куски из узелков.
     groups: Vec<Owner>,
 }
@@ -225,6 +230,7 @@ impl Troupe {
             spring_ends: Vec::new(),
             growths: HashMap::new(),
             apart: Vec::new(),
+            brittle: Vec::new(),
             groups: Vec::new(),
         };
         cast.groups = (0..cast.actors.len()).map(Owner::Actor).collect();
@@ -274,6 +280,7 @@ impl Troupe {
         }
         cast.forms = forms;
         cast.add_limp(films);
+        cast.add_shards();
         cast
     }
 }
@@ -349,9 +356,41 @@ impl Cast {
         last.map_or(self.bodies.len(), |strip| strip.first + strip.knots.len())
     }
 
-    /// Сколько всего тел: твёрдых и узелков.
+    /// Сколько всего тел: твёрдых, узелков и осколков.
     pub(super) fn count(&self) -> usize {
-        self.next_body()
+        self.next_body() + self.shards()
+    }
+
+    /// Сколько из них осколков.
+    pub(super) fn shards(&self) -> usize {
+        self.brittle.iter().map(|own| own.shards.len()).sum()
+    }
+
+    /// Оставляет осколкам место в конце: тогда номера остальных тел не меняются.
+    fn add_shards(&mut self) {
+        let mut next = self.next_body();
+        for (whole, body) in self.bodies.iter().enumerate() {
+            let actor = &self.actors[body.actor];
+            let physics = actor.physics();
+            let physics = physics.filter(|_| actor.role == PhysicsRole::Brittle);
+            // Силуэт, который меняется на глазах, на осколки не режут: у него нет одной формы.
+            let Some(physics) = physics.filter(|_| body.living.is_none()) else {
+                continue;
+            };
+            let number = |knob| physics.number_at(knob, Time::ZERO).max(0.0);
+            let count = (number(PhysicsKnob::Shards) as usize).clamp(1, MOST_SHARDS);
+            self.brittle.push(Brittle {
+                whole,
+                shards: next..next + count,
+                grain: match physics.looks_like() {
+                    LooksLike::Glass => Grain::Glass,
+                    LooksLike::Stone => Grain::Stone,
+                    LooksLike::Wood => Grain::Wood,
+                },
+                seed: number(PhysicsKnob::Variant) as u32,
+            });
+            next += count;
+        }
     }
 
     /// Записывает связь, а если от её разрыва картинка расходится — и место разрыва.
@@ -399,7 +438,13 @@ impl Cast {
                 knot: Some(*knot),
             })
         });
-        solids.chain(knots).collect()
+        let mut bodies: Vec<Body> = solids.chain(knots).collect();
+        for own in &self.brittle {
+            // Запись шага и группа у осколка те же, что у целого.
+            let whole = bodies[own.whole];
+            bodies.extend(own.shards.clone().map(|_| whole));
+        }
+        bodies
     }
 
     pub(super) fn pieces(&self) -> Vec<Piece> {
@@ -485,6 +530,10 @@ impl Cast {
                 End::Body { body, arm } => (0, body, arm.map(f32::to_bits)).hash(&mut hasher),
                 End::Anchor(anchor) => (1, anchor).hash(&mut hasher),
             }
+        }
+        for own in &self.brittle {
+            let grain = own.grain as u32;
+            (own.whole, &own.shards, grain, own.seed).hash(&mut hasher);
         }
         self.bonds.0.hash(&mut hasher);
         self.strangers().hash(&mut hasher);

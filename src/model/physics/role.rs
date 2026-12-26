@@ -11,6 +11,8 @@ pub enum PhysicsRole {
     Soft,
     /// Ткань: висит, летит на ветру и ложится складками.
     Cloth,
+    /// Падает целым, а от сильного удара разлетается на осколки.
+    Brittle,
     /// Сам не падает, но сквозь него не пройти. Едет он — толкает.
     Obstacle,
     /// Линия, которая держит то, к чему привязаны её концы.
@@ -103,7 +105,13 @@ impl ForceKind {
 impl PhysicsRole {
     /// Все роли, силы — в конце.
     fn all() -> impl Iterator<Item = Self> {
-        let bodies = [Self::Solid, Self::Soft, Self::Cloth, Self::Obstacle];
+        let bodies = [
+            Self::Solid,
+            Self::Soft,
+            Self::Cloth,
+            Self::Brittle,
+            Self::Obstacle,
+        ];
         bodies
             .into_iter()
             .chain(LinkKind::ALL.map(Self::Link))
@@ -117,6 +125,7 @@ impl PhysicsRole {
             Self::Solid => "solid",
             Self::Soft => "soft",
             Self::Cloth => "cloth",
+            Self::Brittle => "brittle",
             Self::Obstacle => "obstacle",
             Self::Link(LinkKind::Rope) => "rope",
             Self::Link(LinkKind::Spring) => "spring",
@@ -141,7 +150,9 @@ impl PhysicsRole {
 
     pub const fn ground(self) -> RoleGround {
         match self {
-            Self::Solid | Self::Soft | Self::Cloth | Self::Obstacle => RoleGround::Picture,
+            Self::Solid | Self::Soft | Self::Cloth | Self::Brittle | Self::Obstacle => {
+                RoleGround::Picture
+            }
             Self::Link(_) => RoleGround::Line,
             Self::Joint(_) | Self::Force(_) => RoleGround::Nothing,
         }
@@ -149,7 +160,7 @@ impl PhysicsRole {
 
     /// Падает ли клип с этой ролью сам.
     pub const fn falls(self) -> bool {
-        matches!(self, Self::Solid | Self::Soft | Self::Cloth)
+        matches!(self, Self::Solid | Self::Soft | Self::Cloth | Self::Brittle)
     }
 
     /// Мнётся ли его картинка: такую рисуют по узелкам, а не целиком.

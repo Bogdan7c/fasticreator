@@ -148,11 +148,11 @@ pub(super) fn corners_of(stage: &Stage<'_>, clip: &Clip) -> Option<Vec<Pos2>> {
     let sights = stage.document.sights_of(clip.id());
     let shown = clip.shown_style_at(stage.at, &sights);
     if let Some(rings) = clip.fallen_rings_at(stage.at, &sights) {
-        if let ([ring], true) = (&*rings, clip.is_limp()) {
+        if let ([ring], true) = (&*rings, clip.is_drawn_in_parts()) {
             return Some(ring.iter().map(|place| on_screen(stage, *place)).collect());
         }
         // Распавшийся титр обведён одной рамкой вокруг всех букв. У твёрдых букв известны только середины.
-        let reach = if clip.is_limp() {
+        let reach = if clip.is_drawn_in_parts() {
             0.0
         } else {
             let text = clip.text_presentation()?;
@@ -206,13 +206,13 @@ fn paint_way(stage: &Stage<'_>) {
     let step = TICKS_PER_SECOND / PHYSICS_STEPS;
     let whole = (end - released.ticks()).max(0) / step;
     let every = DOT_EVERY.max(whole / MOST_DOTS);
-    // Приколотая ткань никуда не летит: точки её середины легли бы клубком.
-    let role = stage.clip.physics().map(Physics::role);
-    let whole = if role == Some(PhysicsRole::Cloth) {
-        0
-    } else {
-        whole
-    };
+    // Приколотая ткань и окно в раме никуда не летят: точки их середины легли бы клубком.
+    let stands = stage.clip.physics().is_some_and(|own| match own.role() {
+        PhysicsRole::Cloth => true,
+        PhysicsRole::Brittle => own.flag(PhysicsKnob::Stays),
+        _ => false,
+    });
+    let whole = if stands { 0 } else { whole };
     let theme = &stage.config.theme;
     let shade = theme.overlay_bg.gamma_multiply(FAINT);
     let moments = (1..=whole / every)

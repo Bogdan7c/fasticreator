@@ -11,6 +11,10 @@ struct Order {
 }
 var<immediate> order: Order;
 
+// То же, что в `shards.wgsl`.
+const SIZE = 3u;
+const BOUNDS = 4u;
+const WHOLE = 5u;
 const SIDES = 15u;
 const FAR = 1e30;
 
@@ -28,14 +32,14 @@ fn surround(@builtin(global_invocation_id) id: vec3u) {
     for (var item = 0u; item < u32(order.items); item++) {
         let own = items[item];
         let head = u32(own.x);
-        let scale = order.pixels * places[head + 1u].x;
+        let scale = order.pixels * places[head + SIZE].x;
         if own.w < 0.5 {
             // Части идут подряд, и каждую открывает её целое.
             part++;
             if part != id.x + 1u { continue; }
-            let whole = places[head + 3u];
+            let whole = places[head + WHOLE];
             if whole.w == 0.0 {
-                let bounds = places[head + 2u];
+                let bounds = places[head + BOUNDS];
                 answer[id.x * 2u] = vec4f(put(whole, bounds.xy, scale), put(whole, bounds.zy, scale));
                 answer[id.x * 2u + 1u] = vec4f(put(whole, bounds.zw, scale), put(whole, bounds.xw, scale));
                 return;

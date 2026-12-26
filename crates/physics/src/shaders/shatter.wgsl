@@ -131,11 +131,13 @@ fn judge(@builtin(global_invocation_id) id: vec3u) {
     let hit = states[own.whole].hit;
     if now.motion == 0u || fates[own.whole] == GONE || now.strength <= 0.0 || hit.x <= 0.0 { return; }
     let other = u32(hit.w);
-    let mine = heft(order.step, own.whole);
+    var mine = heft(order.step, own.whole);
     var its = 0.0;
     // Стена и то, что ведёт анимация, не поддаются: весь удар достаётся предмету.
     let is_loose = other < order.bodies && now_of(order.step, other).motion == 2u;
     if is_loose { its = heft(order.step, other); }
+    // Стекло в раме бьют в одно место, а не сдвигают целиком: большое окно от мяча трескается так же, как маленькое.
+    if now.motion == 1u { mine = max(mine, its); }
     let jolt = hit.x * mine / (mine + its);
     if jolt < now.strength { return; }
     let pose = states[own.whole].pose;

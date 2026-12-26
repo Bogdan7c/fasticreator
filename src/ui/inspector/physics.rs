@@ -36,10 +36,11 @@ use effect_catalog::KnobValues;
 use egui::{Align, Id, Layout, Ui, Vec2};
 
 /// Чем может быть обычный предмет и чем — линия.
-const BODY_ROLES: [(PhysicsRole, &str); 4] = [
+const BODY_ROLES: [(PhysicsRole, &str); 5] = [
     (PhysicsRole::Solid, "Solid"),
     (PhysicsRole::Soft, "Soft"),
     (PhysicsRole::Cloth, "Cloth"),
+    (PhysicsRole::Brittle, "Breaks"),
     (PhysicsRole::Obstacle, "Obstacle"),
 ];
 const LINE_ROLES: [(PhysicsRole, &str); 4] = [
@@ -184,7 +185,10 @@ pub(super) fn show_card(
     if role == PhysicsRole::Solid && selection.single_clip().is_some() {
         keys_button(ui, config, selection, clip, availability, edits);
     }
-    let hits = matches!(role, PhysicsRole::Solid | PhysicsRole::Soft);
+    let hits = matches!(
+        role,
+        PhysicsRole::Solid | PhysicsRole::Soft | PhysicsRole::Brittle
+    );
     if hits && selection.single_clip().is_some() {
         hit_rows(ui, config, selection, (clip, physics), availability, edits);
     }

@@ -62,6 +62,14 @@ pub enum PhysicsKnob {
     Spread,
     Breaks,
     BreaksAt,
+    LooksLike,
+    Toughness,
+    Shards,
+    BreaksOff,
+    Burst,
+    CrackEdges,
+    Stays,
+    Variant,
     Starts,
     StartTime,
     KeepsPush,
@@ -76,7 +84,7 @@ pub enum PhysicsKnob {
 }
 
 impl PhysicsKnob {
-    const ALL: [Self; 37] = [
+    const ALL: [Self; 45] = [
         Self::Acts,
         Self::Strength,
         Self::Direction,
@@ -103,6 +111,14 @@ impl PhysicsKnob {
         Self::Spread,
         Self::Breaks,
         Self::BreaksAt,
+        Self::LooksLike,
+        Self::Toughness,
+        Self::Shards,
+        Self::BreaksOff,
+        Self::Burst,
+        Self::CrackEdges,
+        Self::Stays,
+        Self::Variant,
         Self::Starts,
         Self::StartTime,
         Self::KeepsPush,
@@ -194,6 +210,14 @@ pub enum HeldBy {
     TopCorners,
     Right,
     Nothing,
+}
+
+/// Как трескается то, что бьётся.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LooksLike {
+    Glass,
+    Stone,
+    Wood,
 }
 
 /// С кем тело сталкивается.
@@ -314,6 +338,15 @@ impl Physics {
         match self.role() {
             PhysicsRole::Force(force) => Some(force),
             _ => None,
+        }
+    }
+
+    pub fn looks_like(&self) -> LooksLike {
+        let chosen = self.chosen(PhysicsKnob::LooksLike);
+        match chosen.as_ref().map(|id| id.as_str()) {
+            Some("stone") => LooksLike::Stone,
+            Some("wood") => LooksLike::Wood,
+            _ => LooksLike::Glass,
         }
     }
 

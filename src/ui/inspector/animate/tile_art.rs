@@ -108,6 +108,9 @@ pub(super) fn paint_fall(
     let room = place.shrink2(place.size() * Vec2::new(0.24, 0.2));
     match role {
         PhysicsRole::Cloth => return physics_art::flag(painter, room, seconds, theme.text_primary),
+        PhysicsRole::Brittle => {
+            return physics_art::shatter(painter, room, seconds, theme.text_primary);
+        }
         PhysicsRole::Link(link) => {
             return physics_art::link(painter, room, link, seconds, theme.text_primary);
         }

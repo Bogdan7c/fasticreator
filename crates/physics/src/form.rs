@@ -292,8 +292,8 @@ impl Form {
         }
     }
 
-    /// Верхний левый и нижний правый угол.
-    pub(crate) fn bounds(&self) -> [Point; 2] {
+    /// Верхний левый и нижний правый угол, от центра тяжести.
+    pub fn bounds(&self) -> [Point; 2] {
         let ends = self.segments.iter();
         let ends = ends.flat_map(|[ax, ay, bx, by]| [[*ax, *ay], [*bx, *by]]);
         ends.fold([[f32::MAX; 2], [f32::MIN; 2]], |[low, high], [x, y]| {

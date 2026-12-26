@@ -459,7 +459,8 @@ impl Running {
         let reel = match ready.reel.take().filter(|_| place > 0) {
             Some(reel) => reel,
             None => {
-                let reel = Reel::new(gpu, ready.cast.count(), left.min(REEL_STEPS))?;
+                let (bodies, shards) = (ready.cast.count(), ready.cast.shards());
+                let reel = Reel::new(gpu, bodies, left.min(REEL_STEPS), shards)?;
                 self.course.add_reel(reel.clone());
                 reel
             }
@@ -494,7 +495,8 @@ impl Running {
         while let Some(number) = self.course.next_wanted() {
             let first = number * REEL_STEPS;
             let length = (whole - first).min(REEL_STEPS);
-            let reel = Reel::new(gpu, ready.cast.count(), length)?;
+            let (bodies, shards) = (ready.cast.count(), ready.cast.shards());
+            let reel = Reel::new(gpu, bodies, length, shards)?;
             let start = self.course.progress().start_of(number);
             ready.solver.rewind(start);
             let mut place = 0;
@@ -552,6 +554,7 @@ impl Running {
                 strangers: &cast.strangers(),
                 ties: &cast.ties,
                 pieces: &cast.pieces(),
+                brittle: &cast.brittle,
             },
         )?;
         solver.rewind(start);

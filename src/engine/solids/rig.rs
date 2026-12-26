@@ -6,11 +6,11 @@ use super::{
     fasten::{Ending, turned},
     limp::{Asides, Link, Owner as Holder},
 };
-use crate::model::{ids::ClipId, mask::MaskVector, time::Time};
+use crate::model::{ids::ClipId, mask::MaskVector, physics::PhysicsRole, time::Time};
 use media_engine::{
     Gpu,
     error::EngineError,
-    timeline::{Bearer, Mesh, MeshPlace, Skeleton, SkeletonPlan, Tear},
+    timeline::{Bearer, Breakable, Mesh, MeshPlace, SHARD_RECORDS, Skeleton, SkeletonPlan, Tear},
 };
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
@@ -65,13 +65,23 @@ impl Layout {
                 )
             } else {
                 let (bearers, reach) = bearers_of(number, cast, first);
-                (SkeletonPlan::Rigid(bearers.clone()), bearers, reach)
+                let plan = match actor.role {
+                    PhysicsRole::Brittle => {
+                        SkeletonPlan::Breakable(breakables_of(number, &bearers, cast))
+                    }
+                    _ => SkeletonPlan::Rigid(bearers.clone()),
+                };
+                (plan, bearers, reach)
             };
             let solids = parts.iter().flatten().filter(|_| strips.is_empty());
             let solids = solids.map(|part| part.body..part.body + 1);
+            // Осколки звенят и искрят сами, каждый по себе.
+            let shards = cast.brittle.iter();
+            let shards = shards.filter(|own| cast.bodies[own.whole].actor == number);
+            let shards = shards.flat_map(|own| own.shards.clone().map(|body| body..body + 1));
             let owner = Arc::new(Owner {
                 skeleton: Arc::new(Skeleton::new(gpu, &plan)?),
-                struck: solids.chain(knots_of(&strips)).collect(),
+                struck: solids.chain(knots_of(&strips)).chain(shards).collect(),
                 parts,
                 reach,
                 line: None,
@@ -186,6 +196,38 @@ fn bearers_of(number: usize, cast: &Cast, first: i64) -> (Vec<Option<Bearer>>, f
         });
     }
     (parts, reach)
+}
+
+/// Бьющиеся части клипа: из чего видеокарта сложит его картинку до удара и после.
+fn breakables_of(number: usize, bearers: &[Option<Bearer>], cast: &Cast) -> Vec<Option<Breakable>> {
+    let actor = &cast.actors[number];
+    let released = actor.released().unwrap_or_default();
+    let stands = actor.stands_before(released);
+    let stretch = actor.stretch();
+    let pixels = cast.units.pixels;
+    let mut passed = 0;
+    let mut parts = vec![None; bearers.len()];
+    for own in &cast.brittle {
+        let cells = passed * SHARD_RECORDS;
+        passed += own.shards.len();
+        let body = &cast.bodies[own.whole];
+        let bearer = bearers.get(body.part).copied().flatten();
+        let Some(bearer) = bearer.filter(|_| body.actor == number) else {
+            continue;
+        };
+        let stand = stands.get(body.part);
+        parts[body.part] = Some(Breakable {
+            whole: bearer,
+            shards: own.shards.clone(),
+            cells,
+            middle: body.middle,
+            // Форма растянута вширь вместе с предметом, а картинка под ней — нет.
+            pixels: [pixels / stretch, pixels],
+            size: stand.map_or(1.0, |stand| stand.hold([0.0; 2], cast.units).1),
+            bounds: cast.forms[body.form].bounds(),
+        });
+    }
+    parts
 }
 
 /// Где стоял каждый узелок, когда его отпустили.

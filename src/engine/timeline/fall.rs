@@ -45,6 +45,14 @@ impl FallSource for Falling {
             return Some(Fall { look, pace });
         }
         let Posed { posture, pace } = clip.carrier_posture_at(moment)?;
+        if clip.is_brittle() && clip.is_let_go_at(moment) {
+            let edges = clip.physics().map_or(0.0, |physics| {
+                physics.number_at(PhysicsKnob::CrackEdges, clip.local_time(moment))
+            });
+            let edges = edges / 100.0;
+            let look = FallLook::Broken { posture, edges };
+            return Some(Fall { look, pace });
+        }
         // Тело клипа, который не распался, у своей позы одно.
         let look = FallLook::Rigid { posture, part: 0 };
         Some(Fall { look, pace })

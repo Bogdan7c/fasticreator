@@ -194,6 +194,7 @@ fn physics_row(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, roles: &[(PhysicsRole
                 PhysicsRole::Obstacle => "Stays where it is, and others hit it",
                 PhysicsRole::Soft => "Falls, squashes and springs back",
                 PhysicsRole::Cloth => "Hangs, flies in the wind and folds",
+                PhysicsRole::Brittle => "Falls whole and shatters from a hard hit",
                 PhysicsRole::Link(LinkKind::Rope) => "Hangs, swings and holds what you tie to it",
                 PhysicsRole::Link(LinkKind::Spring) => "Pulls and pushes what you tie to it",
                 _ => "Falls, rolls and hits others",

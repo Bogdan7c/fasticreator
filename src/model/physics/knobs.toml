@@ -12,6 +12,7 @@ options = [
     { id = "solid", name = "Solid" },
     { id = "soft", name = "Soft" },
     { id = "cloth", name = "Cloth" },
+    { id = "brittle", name = "Breaks" },
     { id = "obstacle", name = "Obstacle" },
     { id = "rope", name = "Rope" },
     { id = "spring", name = "Spring" },
@@ -112,7 +113,7 @@ default = 1
 slider = [0.1, 10]
 limits = [0.01, 1000]
 step = 0.1
-show_when = { acts = ["solid", "soft", "cloth", "rope"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle"] }
 
 [[knob]]
 id = "bounce"
@@ -124,7 +125,7 @@ default = 45
 slider = [0, 100]
 limits = [0, 100]
 step = 1
-show_when = { acts = ["solid", "soft", "obstacle"] }
+show_when = { acts = ["solid", "soft", "obstacle", "brittle"] }
 
 [[knob]]
 id = "grip"
@@ -136,7 +137,7 @@ default = 60
 slider = [0, 100]
 limits = [0, 1000]
 step = 1
-show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope"] }
+show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope", "brittle"] }
 
 [[knob]]
 id = "firmness"
@@ -319,6 +320,102 @@ step = 1
 show_when = { breaks = [true], acts = ["cloth", "rope", "spring", "hinge", "motor"] }
 
 [[knob]]
+id = "looks_like"
+name = "Looks like"
+about = "How it cracks: glass in rays and rings around the hit, stone in chunks, wood in long splinters"
+type = "enum"
+default = "glass"
+animate = "never"
+options = [
+    { id = "glass", name = "Glass" },
+    { id = "stone", name = "Stone" },
+    { id = "wood", name = "Wood" },
+]
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "toughness"
+name = "Strength"
+about = "How hard a hit it takes. 100 survives a nudge but not a fall from a tenth of the frame"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 400]
+limits = [0, 10000]
+step = 1
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "shards"
+name = "Shards"
+about = "How many pieces it breaks into. They are smaller near the hit"
+type = "integer"
+default = 50
+slider = [3, 200]
+limits = [2, 256]
+step = 1
+animate = "never"
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "breaks_off"
+name = "Breaks off"
+about = "How much of it comes off around the hit. 100 is all of it; less leaves the rest whole, with a hole"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "burst"
+name = "Burst"
+about = "How fast the pieces fly away from the hit on their own"
+type = "float"
+unit = "percent"
+default = 15
+slider = [0, 200]
+limits = [0, 1000]
+step = 1
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "crack_edges"
+name = "Edges"
+about = "How much the broken edges catch the light"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "stays"
+name = "Stays in place"
+about = "It does not fall itself, like a window in its frame. Only what breaks off falls"
+type = "boolean"
+default = false
+animate = "never"
+show_when = { acts = ["brittle"] }
+
+[[knob]]
+id = "variant"
+name = "Variant"
+about = "Another number cracks it another way"
+type = "integer"
+default = 1
+slider = [1, 100]
+limits = [0, 1000000]
+step = 1
+animate = "never"
+group = "Material and collisions"
+show_when = { acts = ["brittle"] }
+
+[[knob]]
 id = "starts"
 name = "Starts"
 about = "When the object is let go"
@@ -330,7 +427,7 @@ options = [
     { id = "at_time", name = "At a moment" },
     { id = "when_hit", name = "When something hits it" },
 ]
-show_when = { acts = ["solid", "soft", "cloth"] }
+show_when = { acts = ["solid", "soft", "cloth", "brittle"] }
 
 [[knob]]
 id = "start_time"
@@ -343,7 +440,7 @@ slider = [0, 10]
 limits = [0, 36000]
 step = 0.1
 animate = "never"
-show_when = { starts = ["at_time"], acts = ["solid", "soft", "cloth"] }
+show_when = { starts = ["at_time"], acts = ["solid", "soft", "cloth", "brittle"] }
 
 [[knob]]
 id = "keeps_push"
@@ -352,7 +449,7 @@ about = "The object flies on with the speed its own animation gave it"
 type = "boolean"
 default = true
 animate = "never"
-show_when = { starts = ["after_in", "at_time"], acts = ["solid", "soft", "cloth"] }
+show_when = { starts = ["after_in", "at_time"], acts = ["solid", "soft", "cloth", "brittle"] }
 
 [[knob]]
 id = "edges"
@@ -367,7 +464,7 @@ options = [
     { id = "all", name = "All" },
     { id = "none", name = "None" },
 ]
-show_when = { acts = ["solid", "soft", "cloth", "rope"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle"] }
 
 [[knob]]
 id = "turns"
@@ -377,7 +474,7 @@ group = "Material and collisions"
 type = "boolean"
 default = true
 animate = "never"
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "brittle"] }
 
 [[knob]]
 id = "air"
@@ -390,7 +487,7 @@ default = 100
 slider = [0, 300]
 limits = [0, 10000]
 step = 1
-show_when = { acts = ["solid", "soft", "cloth", "rope"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle"] }
 
 [[knob]]
 id = "throw"
@@ -402,7 +499,7 @@ unit = "pixels"
 default = [0, 0]
 limits = [-100000, 100000]
 animate = "never"
-show_when = { acts = ["solid", "soft", "cloth"] }
+show_when = { acts = ["solid", "soft", "cloth", "brittle"] }
 
 [[knob]]
 id = "spin"
@@ -416,7 +513,7 @@ slider = [-720, 720]
 limits = [-3600, 3600]
 step = 1
 animate = "never"
-show_when = { acts = ["solid", "soft", "cloth"] }
+show_when = { acts = ["solid", "soft", "cloth", "brittle"] }
 
 [[knob]]
 id = "meets"
@@ -430,7 +527,7 @@ options = [
     { id = "only", name = "Only…" },
     { id = "except", name = "Everything except…" },
 ]
-show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope"] }
+show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope", "brittle"] }
 
 [[knob]]
 id = "hit_volume"

@@ -49,6 +49,45 @@ fn spring(painter: &Painter, room: Rect, seconds: f32, ink: Color32) {
     painter.rect_filled(load, 1.0, ink);
 }
 
+/// Пластинка падает и разбивается. На стоящей плитке осколки уже немного разошлись.
+pub fn shatter(painter: &Painter, room: Rect, seconds: f32, ink: Color32) {
+    /// Одно падение вместе с осколками, миг удара и что видно на стоящей плитке.
+    const LOOP: f32 = 1.5;
+    const HIT: f32 = 0.4;
+    const STILL: f32 = 0.52;
+    /// Углы пластинки и точка удара в долях её стороны: осколки — треугольники вокруг неё.
+    const RIM: [Vec2; 7] = [
+        vec2(0.0, 0.0),
+        vec2(0.6, 0.0),
+        vec2(1.0, 0.0),
+        vec2(1.0, 0.55),
+        vec2(1.0, 1.0),
+        vec2(0.0, 1.0),
+        vec2(0.0, 0.4),
+    ];
+    const BLOW: Vec2 = vec2(0.45, 0.7);
+    let side = room.height() * 0.62;
+    let floor = room.bottom();
+    let now = if seconds > 0.0 { seconds % LOOP } else { STILL };
+    let fallen = (now.min(HIT) / HIT).powi(2);
+    let top = egui::lerp(room.top()..=floor - side, fallen);
+    let corner = Pos2::new(room.center().x - side / 2.0, top);
+    let flown = (now - HIT).max(0.0);
+    let ink = ink.gamma_multiply(1.0 - (flown / (LOOP - HIT)).powi(3));
+    for (number, from) in RIM.iter().enumerate() {
+        let to = RIM[(number + 1) % RIM.len()];
+        let away = (*from + to) / 2.0 - BLOW;
+        let drop = room.height() * 2.2 * flown * flown;
+        let shift = away * room.height() * 1.7 * flown + vec2(0.0, drop);
+        let place = |own: Vec2| {
+            let at = corner + own * side + shift;
+            Pos2::new(at.x, at.y.min(floor))
+        };
+        let points = vec![place(*from), place(to), place(BLOW)];
+        painter.add(egui::Shape::convex_polygon(points, ink, Stroke::NONE));
+    }
+}
+
 /// Планка на шарнире; у мотора вокруг него стрелка.
 pub fn joint(painter: &Painter, room: Rect, kind: JointKind, seconds: f32, ink: Color32) {
     let long = room.height() * 0.8;

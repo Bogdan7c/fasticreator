@@ -13,12 +13,16 @@ struct Broken {
 @group(0) @binding(1) var own_mask: texture_2d<f32>;
 @group(0) @binding(2) var linear_sampler: sampler;
 @group(0) @binding(3) var<storage, read> broken: Broken;
-// Поза: у каждой части середина и масштаб картинки, во сколько раз предмет больше неё, его углы, место целого, места
-// осколков.
+// Поза: у каждой части две записи для тех, кто за ней едет, потом середина и масштаб картинки, во сколько раз предмет
+// больше неё, его углы, место целого, места осколков.
 @group(0) @binding(4) var<storage, read> places: array<vec4f>;
 // Что рисовать: начало части, место осколка в позе, его запись среди клеток, 0 — целое, 1 — осколок.
 @group(0) @binding(5) var<storage, read> items: array<vec4f>;
 @group(0) @binding(6) var<storage, read> shards: array<vec4f>;
+
+const ONTO = 2u;
+const SIZE = 3u;
+const WHOLE = 5u;
 
 const SIDES = 15u;
 const OUTER_SHIFT = 4u;
@@ -48,8 +52,8 @@ fn place_shard(@builtin(vertex_index) vertex: u32) -> Piece {
     let item = vertex / 6u;
     let own = items[item];
     let head = u32(own.x);
-    let onto = places[head];
-    let whole = places[head + 3u];
+    let onto = places[head + ONTO];
+    let whole = places[head + WHOLE];
     let is_shard = own.w > 0.5;
     var place = whole;
     var middle = vec2f(0.0);
@@ -83,7 +87,7 @@ fn place_shard(@builtin(vertex_index) vertex: u32) -> Piece {
         return GONE;
     }
     let point = mix(low, high, quad_corner(vertex % 6u));
-    let at = place.xy + cos_sin(place.z) * (point - middle) * broken.look.z * places[head + 1u].x;
+    let at = place.xy + cos_sin(place.z) * (point - middle) * broken.look.z * places[head + SIZE].x;
     let clip = at / broken.sides.zw * vec2f(2.0, -2.0);
     return Piece(vec4f(clip, 0.0, 1.0), (onto.xy + point * onto.zw) / broken.sides.xy + 0.5, point - middle, item);
 }
@@ -109,7 +113,7 @@ fn paint_shard(input: Piece) -> @location(0) vec4f {
         let away = dot(record.xy, input.own - record.zw);
         past = max(past, away);
         // Грань у самого скола: к свету — светлее, от света — темнее.
-        let depth = 1.0 + away * broken.look.z * places[u32(own.x) + 1u].x / BEVEL;
+        let depth = 1.0 + away * broken.look.z * places[u32(own.x) + SIZE].x / BEVEL;
         shade += clamp(depth, 0.0, 1.0) * dot(turn * record.xy, LIGHT);
     }
     // Соседи заходят друг на друга на полпикселя: пока осколки вместе, щели между ними не видно.

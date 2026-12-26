@@ -241,7 +241,7 @@ fn under_hand(stage: &PickStage<'_>, clip: &Clip, at: Pos2) -> Option<bool> {
     let viewport = stage.viewport.on_plane(clip.laid_at(stage.at, &sights));
     let fallen = clip.fallen_rings_at(stage.at, &sights);
     if let Some(rings) = fallen.filter(|_| clip.tether().is_none()) {
-        if clip.is_limp() {
+        if clip.is_drawn_in_parts() {
             let ring = |border: &Vec<MaskVector>| -> Vec<Pos2> {
                 let places = border.iter();
                 places

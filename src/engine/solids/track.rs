@@ -240,6 +240,7 @@ impl Progress {
             Some(BodyRecords {
                 records: reel.records().clone(),
                 first: place * reel.bodies(),
+                shards: reel.cells().cloned(),
             })
         });
         let [shown, next] = sides.map(|number| Some(&self.steps[self.nearest(number)?]));

@@ -7,11 +7,12 @@ use super::{
 };
 use crate::{
     engine::plan::{World, track::PlaybackClip},
-    model::physics::{ForceKind, HoldingEdges, Physics, PhysicsKnob as Knob},
+    model::physics::{ForceKind, HoldingEdges, Physics, PhysicsKnob as Knob, PhysicsRole},
     model::time::Time,
 };
 use physics::{
-    Bond, Edges, Force, Hold, Living, MOST_FORCES, Moment, Motion, Push, Release, Step, Turns,
+    Bond, Edges, Force, Fragile, Hold, Living, MOST_FORCES, Moment, Motion, Push, Release, Step,
+    Turns,
 };
 use std::{
     borrow::Cow,
@@ -28,6 +29,10 @@ pub(super) mod full {
     pub(super) const VORTEX: f32 = 6.0;
     /// Втрое сильнее тяжести: иначе притяжение не удержало бы падающее.
     pub(super) const PULL: f32 = 30.0;
+    /// Такой удар разбивает обычное стекло: так падают с десятой части кадра.
+    pub(super) const BREAK: f32 = 5.0;
+    /// С такой скоростью осколки разлетаются.
+    pub(super) const BURST: f32 = 8.0;
 }
 
 /// Насколько тормозит неподвижный воздух и насколько сильнее — каждая единица скорости ветра.
@@ -239,6 +244,7 @@ pub(super) fn moment(
             thickness: 0.0,
             frame: [Hold::default(); 2],
             living: None,
+            fragile: None,
         };
     };
     let (mut then, next_size) = next.unwrap_or((stands, size));
@@ -246,7 +252,12 @@ pub(super) fn moment(
     let physics = clip.physics().cloned().unwrap_or_default();
     let local = clip.local_time(moment_of(number));
     let share = |knob| physics.number_at(knob, local) / 100.0;
-    let motion = match actor.released() {
+    let is_brittle = physics.role() == PhysicsRole::Brittle;
+    // Окно в раме не отпускают никогда, а бить его можно с того же мига, что и всё остальное.
+    let released = actor.released();
+    let is_framed = is_brittle && physics.flag(Knob::Stays);
+    let is_brittle = is_brittle && released.is_some_and(|released| number >= released);
+    let motion = match released.filter(|_| !is_framed) {
         Some(released) if number > released => Motion::Free,
         Some(released) if number == released => {
             let throw = physics.vector_at(Knob::Throw, Time::ZERO);
@@ -290,6 +301,11 @@ pub(super) fn moment(
         thickness: 0.0,
         frame: [Hold::default(); 2],
         living: None,
+        fragile: is_brittle.then(|| Fragile {
+            strength: share(Knob::Toughness) * full::BREAK,
+            breaks_off: share(Knob::BreaksOff),
+            burst: share(Knob::Burst) * full::BURST,
+        }),
     }
 }
 

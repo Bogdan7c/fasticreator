@@ -160,8 +160,12 @@ impl Clip {
             return None;
         }
         Some(match self.content {
-            // Полотнище у титра одно: по буквам ткань не режут.
-            ClipContent::Text { .. } if physics.role() != PhysicsRole::Cloth => physics.pieces(),
+            // Полотнище у титра одно, и бьётся он тоже весь: осколки режут из одной картинки.
+            ClipContent::Text { .. }
+                if !matches!(physics.role(), PhysicsRole::Cloth | PhysicsRole::Brittle) =>
+            {
+                physics.pieces()
+            }
             _ => Pieces::Whole,
         })
     }
@@ -200,9 +204,11 @@ impl Clip {
     /// Момент, в который ручки ещё ведут клип: дальше отпускания они ничего не двигают.
     pub(super) fn led_until(&self, at: Time) -> Time {
         // Ткань приколота к своей рамке, а верёвка — к своим концам: их анимация идёт дальше.
-        let is_let_go = self
-            .physics()
-            .is_some_and(|own| matches!(own.role(), PhysicsRole::Solid | PhysicsRole::Soft));
+        let is_let_go = self.physics().is_some_and(|own| match own.role() {
+            PhysicsRole::Solid | PhysicsRole::Soft => true,
+            PhysicsRole::Brittle => !own.flag(PhysicsKnob::Stays),
+            _ => false,
+        });
         let released = self.released_at().filter(|_| is_let_go);
         released.map_or(at, |released| at.min(released))
     }
@@ -222,6 +228,19 @@ impl Clip {
         self.body_pieces().is_some() && self.physics().is_some_and(|own| own.role().is_limp())
     }
 
+    /// Бьётся ли клип: тогда его картинку рисуют по осколкам.
+    pub fn is_brittle(&self) -> bool {
+        self.body_pieces().is_some()
+            && self
+                .physics()
+                .is_some_and(|own| own.role() == PhysicsRole::Brittle)
+    }
+
+    /// Ставит ли физика его картинку по частям: по узелкам или по осколкам.
+    pub fn is_drawn_in_parts(&self) -> bool {
+        self.is_limp() || self.is_brittle()
+    }
+
     /// Отпустили ли клип к этому моменту.
     pub fn is_let_go_at(&self, at: Time) -> bool {
         self.released_at().is_some_and(|released| at > released)
@@ -230,7 +249,8 @@ impl Clip {
     /// Края того, что гнётся или распалось на буквы, на экране. `None` — клип цел и твёрд, его ещё не отпустили или
     /// ответа ещё нет.
     pub fn fallen_rings_at(&self, at: Time, sights: &ClipSights) -> Option<Rings> {
-        let has_parts = self.falls_apart() || self.is_limp() || self.tether().is_some();
+        let has_parts =
+            self.falls_apart() || self.is_limp() || self.is_brittle() || self.tether().is_some();
         if !has_parts || !self.is_let_go_at(at) {
             return None;
         }

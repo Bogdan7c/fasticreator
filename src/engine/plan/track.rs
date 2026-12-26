@@ -461,6 +461,11 @@ impl PlaybackClip {
         self.clip.is_limp()
     }
 
+    /// Бьётся ли клип на осколки.
+    pub(in crate::engine) fn is_brittle(&self) -> bool {
+        self.clip.is_brittle()
+    }
+
     pub(in crate::engine) fn is_cloth(&self) -> bool {
         let role = self.clip.physics().map(Physics::role);
         role == Some(PhysicsRole::Cloth)

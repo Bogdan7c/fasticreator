@@ -225,5 +225,6 @@ fn rope_moment(rope: &Link, number: i64, mass: f32) -> Moment {
         thickness: air * ROPE_CALMS,
         frame: [Hold::default(); 2],
         living: None,
+        fragile: None,
     }
 }

@@ -61,7 +61,7 @@ pub(super) fn rings_of(
     object: &Clip,
 ) -> Vec<Vec<Pos2>> {
     let sights = stage.document.sights_of(object.id());
-    if object.is_limp() && object.fallen_rings_at(stage.at, &sights).is_some() {
+    if object.is_drawn_in_parts() && object.fallen_rings_at(stage.at, &sights).is_some() {
         // Вырезанное на смятой ткани мнётся вместе с ней: известен только край самой ткани.
         return corners_of(stage, object).into_iter().collect();
     }

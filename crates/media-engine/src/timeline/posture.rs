@@ -289,9 +289,13 @@ impl Mesh {
 }
 
 impl Breakable {
-    /// Середина и масштаб картинки, размер предмета, его углы, само целое, осколки подряд.
+    /// Поворот и место целого — как у твёрдой части: на них едет всё, что ему принадлежит. За ними середина и масштаб
+    /// картинки, размер предмета, его углы, само целое, осколки подряд.
     fn add_to(&self, records: &mut Records) -> usize {
         let head = records.bones.len();
+        for kind in [kind::TURN, kind::PLACE] {
+            records.bones.push(BoneRecord::borne(kind, &self.whole));
+        }
         let ([x, y], [across, down]) = (self.middle, self.pixels);
         let onto = BoneRecord::still([x, y, across, down]);
         let whole = BoneRecord {
