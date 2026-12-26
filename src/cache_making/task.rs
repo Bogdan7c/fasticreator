@@ -3,7 +3,6 @@ use crate::engine::{
     cutouts::CutoutRecipe,
     shelves::{FootageLooks, Shelves},
     smooth_frames::SmoothRecipe,
-    solids::KeptShelf,
 };
 use crate::{
     model::{
@@ -24,7 +23,7 @@ use media_engine::{
     timeline::PixelSize,
 };
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -142,24 +141,14 @@ impl OpenMontage {
         })
     }
 
-    /// Как улучшать кадры, чтобы подошли те же готовые копии, что и у окна.
-    pub(super) const fn looks(&self) -> FootageLooks {
-        FootageLooks {
+    /// Те же полки, что у окна.
+    pub(super) fn shelves(&self) -> Shelves {
+        let looks = FootageLooks {
             noise: self.noise,
             detail: self.detail,
             smooth: self.smooth,
-        }
-    }
-
-    pub(super) fn physics(&self) -> KeptShelf {
-        KeptShelf {
-            beside_project: self.kept_physics.clone(),
-            ..KeptShelf::of_system()
-        }
-    }
-
-    pub(super) fn recipe(&self) -> Arc<CutoutRecipe> {
-        Arc::new(self.recipe.clone())
+        };
+        Shelves::of_task(looks, self.recipe.clone(), self.kept_physics.clone())
     }
 
     pub(super) fn project(&self) -> Result<Project, String> {
@@ -250,24 +239,5 @@ mod tests {
         };
         assert_eq!(task.part(), Ok(part));
         assert_eq!(task.style(), style);
-    }
-
-    /// С другими числами помощник искал бы и клал не те готовые копии, что ждёт окно.
-    #[test]
-    fn the_helper_improves_footage_the_way_the_window_does() {
-        let project = Project::new(crate::model::settings::ProjectSettings::default());
-        let usual = FootageLooks::usual();
-        let mut chosen = usual;
-        chosen.noise.neighbours += 1;
-        chosen.detail.calm += 1;
-        chosen.smooth.look.samples += 1;
-        chosen.smooth.shutter = 0.75;
-        for looks in [usual, chosen] {
-            let window = Shelves::of_system(looks);
-            let handed = OpenMontage::of(&project, &window).unwrap();
-            let text = serde_json::to_string(&handed).unwrap();
-            let heard: OpenMontage = serde_json::from_str(&text).unwrap();
-            assert_eq!(heard.looks(), looks);
-        }
     }
 }

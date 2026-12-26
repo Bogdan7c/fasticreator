@@ -124,9 +124,7 @@ pub(super) fn timeline_of(
     let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
     let shelves = Shelves {
         steadied,
-        recipe: montage.recipe(),
-        physics: montage.physics(),
-        ..Shelves::of_system(montage.looks())
+        ..montage.shelves()
     };
     let permits = permits_now(&HelperJudge::new(gpu), &project);
     let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
@@ -154,6 +152,7 @@ pub(super) fn timeline_of(
 mod tests {
     use super::*;
     use crate::{
+        cache_making::same_as_window_tests::every_choice_reaches_the_helper,
         engine::{effect_permits::EffectPermits, shelves::FootageLooks},
         model::fixtures::{Fixture, FixtureId},
         model::project::Project,
@@ -176,6 +175,19 @@ mod tests {
             &shelves,
             &permits,
         ))
+    }
+
+    /// С другими настройками помощник искал бы и клал не те готовые копии, что ждёт окно.
+    #[test]
+    fn the_helper_improves_footage_the_way_the_window_does() {
+        let gpu = media_engine::test_support::gpu();
+        every_choice_reaches_the_helper("frames-looks", |project, window| {
+            let handed = OpenMontage::of(project, window).unwrap();
+            let text = serde_json::to_string(&handed).unwrap();
+            let heard: OpenMontage = serde_json::from_str(&text).unwrap();
+            let timeline = timeline_of(&gpu, &heard, &AtomicBool::new(false)).unwrap();
+            (timeline, heard.shelves())
+        });
     }
 
     #[test]

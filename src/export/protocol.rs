@@ -4,7 +4,11 @@
 //! «отмена»: так помощник узнаёт и о кнопке Cancel, и о том, что редактора больше нет.
 use super::queue::ExportSnapshot;
 use super::request::ExportFormat;
-use crate::engine::{cutouts::CutoutRecipe, smooth_frames::SmoothRecipe};
+use crate::engine::{
+    cutouts::CutoutRecipe,
+    shelves::{FootageLooks, Shelves},
+    smooth_frames::SmoothRecipe,
+};
 use crate::model::project::Project;
 use crate::project_file;
 use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle, reshape::SpareSpace};
@@ -72,6 +76,16 @@ impl ExportTask {
             noise: snapshot.noise(),
             detail: snapshot.detail(),
         })
+    }
+
+    /// Те же полки, что были у окна в момент заказа.
+    pub(super) fn shelves(&self) -> Shelves {
+        let looks = FootageLooks {
+            noise: self.noise,
+            detail: self.detail,
+            smooth: self.smooth,
+        };
+        Shelves::of_task(looks, self.recipe.clone(), self.kept_physics.clone())
     }
 
     pub(super) fn montage(&self) -> Result<Project, String> {

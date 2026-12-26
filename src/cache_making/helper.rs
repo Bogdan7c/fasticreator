@@ -69,6 +69,7 @@ pub(crate) fn run() -> ExitCode {
     }
 }
 
+#[derive(Debug)]
 pub(super) enum Failure {
     Cancelled,
     Broken(HelperFailure),

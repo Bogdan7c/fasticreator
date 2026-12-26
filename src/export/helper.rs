@@ -8,7 +8,7 @@ use crate::engine::{
     build_timeline,
     ears::hear_for_motions,
     plan::{MontagePlan, PlaybackPlan},
-    shelves::{FootageLooks, Shelves, steady_shelf},
+    shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
     steady_making::{ReadyPaths, needs_of},
 };
@@ -60,6 +60,7 @@ pub(crate) fn run() -> ExitCode {
     }
 }
 
+#[derive(Debug)]
 enum Stop {
     Cancelled,
     Failed(HelperFailure),
@@ -153,35 +154,14 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
             cancel.store(true, Ordering::Relaxed);
         }
     };
-    let mut shelves = Shelves::of_system(FootageLooks {
-        noise: task.noise,
-        detail: task.detail,
-        smooth: task.smooth,
-    });
-    shelves.recipe = Arc::new(task.recipe.clone());
-    shelves.physics.beside_project = task.kept_physics.clone();
     let mut prepared = 0.0;
     let (steadied, spent) = prepare(task, &project, control, &mut report)?;
     prepared += spent;
-    shelves.steadied = steadied;
-    project.show_steady_pictures(shelves.steadied.pictures());
+    project.show_steady_pictures(steadied.pictures());
     let hearing = listen_to(&plan, cancel)?;
     let automation = SoundAutomation::of(&plan, &hearing);
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
-    let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
-        .map_err(|error| format!("The physics cannot start: {error}"))?;
-    // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
-    let permits = permits_now(&HelperJudge::new(&gpu), &project);
-    let stock = Stock {
-        offline: offline.clone(),
-        shelves: shelves.clone(),
-        permits: permits.clone(),
-        purpose: crate::engine::plan::Purpose::Final,
-    };
-    // Титры и маски едут за выправленным кадром, поэтому снимок монтажа берётся заново.
-    let plan = PlaybackPlan::snapshot_with(&project, Some(solids.maker(stock)))
-        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
-    let mut timeline = build_timeline(&plan, &offline, &automation, &shelves, &permits);
+    let (mut timeline, shelves) = assemble(&gpu, task, &project, steadied, &offline, &automation)?;
     let settings = settings(task);
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
     timeline.frame_rate = settings.frame_rate;
@@ -228,6 +208,36 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         report(cleaned + (1.0 - cleaned) * done);
     })?;
     Ok(())
+}
+
+/// Монтаж, который ляжет в файл, и полки, откуда он берёт готовое. Титры и маски едут за выправленным кадром, поэтому
+/// снимок проекта берётся заново: пути камеры `steadied` в нём уже показаны.
+fn assemble(
+    gpu: &Gpu,
+    task: &ExportTask,
+    project: &Project,
+    steadied: ReadyPaths,
+    offline: &HashSet<MediaId>,
+    automation: &SoundAutomation,
+) -> Result<(Timeline, Shelves), Stop> {
+    let shelves = Shelves {
+        steadied,
+        ..task.shelves()
+    };
+    let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
+        .map_err(|error| format!("The physics cannot start: {error}"))?;
+    // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
+    let permits = permits_now(&HelperJudge::new(gpu), project);
+    let stock = Stock {
+        offline: offline.clone(),
+        shelves: shelves.clone(),
+        permits: permits.clone(),
+        purpose: crate::engine::plan::Purpose::Final,
+    };
+    let plan = PlaybackPlan::snapshot_with(project, Some(solids.maker(stock)))
+        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
+    let timeline = build_timeline(&plan, offline, automation, &shelves, &permits);
+    Ok((timeline, shelves))
 }
 
 /// Доля полосы, которая достаётся очистке голоса, если её ещё не сделал редактор.
@@ -513,8 +523,33 @@ fn send(message: &HelperMessage) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{queue::ExportQueue, request::tests::request};
     use super::*;
-    use crate::model::project::TrackKind;
+    use crate::{
+        cache_making::same_as_window_tests::every_choice_reaches_the_helper, export::fake,
+        model::project::TrackKind,
+    };
+    use media_engine::films::FilmStyle;
+
+    /// Ролик собирают по тем же готовым копиям, что видны в окне: с другими настройками помощник их не нашёл бы.
+    #[test]
+    fn the_film_is_improved_the_way_the_window_shows_it() {
+        let gpu = media_engine::test_support::gpu();
+        every_choice_reaches_the_helper("export-looks", |project, window| {
+            let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()));
+            let request = request(project, "/tmp/movie.mp4");
+            queue
+                .submit(request, project, FilmStyle::default(), window)
+                .unwrap();
+            let handed = ExportTask::new(queue.jobs()[0].snapshot()).unwrap();
+            let text = serde_json::to_string(&handed).unwrap();
+            let heard: ExportTask = serde_json::from_str(&text).unwrap();
+            let project = heard.montage().unwrap();
+            let (steadied, offline) = (ReadyPaths::default(), HashSet::new());
+            let automation = SoundAutomation::default();
+            assemble(&gpu, &heard, &project, steadied, &offline, &automation).unwrap()
+        });
+    }
 
     #[test]
     fn lost_files_are_named_once_and_only_when_they_are_used() {

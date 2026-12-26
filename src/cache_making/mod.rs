@@ -16,6 +16,8 @@ mod frames;
 mod helper;
 mod needs;
 mod process;
+#[cfg(test)]
+pub(crate) mod same_as_window_tests;
 mod task;
 
 #[cfg(test)]

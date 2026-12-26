@@ -92,6 +92,23 @@ impl Shelves {
         }
     }
 
+    /// Полки помощника. Настроек он не читает: всё, что в окне выбрал человек, приезжает в задании, и с потерянным
+    /// выбором нашлись бы не те готовые копии, что видны в окне.
+    pub(crate) fn of_task(
+        looks: FootageLooks,
+        recipe: CutoutRecipe,
+        kept_physics: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            recipe: Arc::new(recipe),
+            physics: KeptShelf {
+                beside_project: kept_physics,
+                ..KeptShelf::of_system()
+            },
+            ..Self::of_system(looks)
+        }
+    }
+
     /// Заказ движку на вырезанный предмет. `None` — у исходника нет файла или предмет не назван.
     pub(crate) fn takes(&self, source: &MediaSource, object: &MaskObject) -> Option<Takes> {
         let footage = Footage {
