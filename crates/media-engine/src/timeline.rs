@@ -31,11 +31,7 @@ mod veil;
 mod waves;
 
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
-pub use copies::{
-    Arrangement, CopiesLook, CopiesSource, CopyCourse, CopyFormula, CopyFormulas, CopyLane,
-    CopyLook, CopyOrder, CopyScatter, CopyWave, CopyZone, Guide, MOST_COPIES, ZoneOutline,
-};
-pub(crate) use copies::{LEAST_REACH, WAVE_SEED, cells_inside};
+pub use copies::CopiesSource;
 pub(crate) use cutout::cutouts_of;
 pub use cutout::{
     Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, Start, Takes,
@@ -56,6 +52,13 @@ pub use look::{
 };
 pub use matte::{LayerMatte, MatteReading};
 pub use matter::{Matter, MatterContent, MatterFlow, MatterLook, MatterSource, MatterTexture};
+/// Места букв и копий считает общий с документом крейт: второй такой же формулы здесь нет.
+pub use measure::copies::{
+    Arrangement, CopiesLook, CopyCourse, CopyFormula, CopyFormulas, CopyLane, CopyLook, CopyOrder,
+    CopyScatter, CopyWave, CopyZone, Guide, MOST_COPIES, ZoneOutline,
+};
+pub(crate) use measure::copies::{LEAST_REACH, WAVE_SEED, cells_inside};
+pub use measure::title::{Digits, TextAlignment, TextFont, TextPlacement, TextRoom};
 pub use moment::{Level, Moment};
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
@@ -76,10 +79,9 @@ pub use shutter::{LayerShutter, MOST_SAMPLES};
 pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use tape::{TapeKeeper, TapePiece};
 pub use text::{
-    Digits, PlateShape, TextAlignment, TextContent, TextCount, TextCountingSource, TextFill,
-    TextFont, TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource,
-    TextOutline, TextPart, TextPlacement, TextPlate, TextPose, TextRoom, TextShadow, TextSpoken,
-    TextUnit, UnitPoses,
+    PlateShape, TextContent, TextCount, TextCountingSource, TextFill, TextGlow, TextGradient,
+    TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline, TextPart, TextPlate,
+    TextPose, TextShadow, TextSpoken, TextUnit, UnitPoses,
 };
 pub use veil::{Veil, VeilFrame, VeilNeed, VeilShelf, VeilSight};
 pub use waves::{WaveFlow, WaveLook, WaveSource, Waves};
@@ -97,6 +99,12 @@ use std::{borrow::Cow, path::PathBuf, sync::Arc};
 pub struct PixelSize {
     pub width: u32,
     pub height: u32,
+}
+
+impl PixelSize {
+    pub(crate) fn sides(self) -> [f64; 2] {
+        [self.width, self.height].map(f64::from)
+    }
 }
 
 impl From<PixelSize> for gpu::Size {

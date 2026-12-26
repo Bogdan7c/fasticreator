@@ -2,10 +2,7 @@
 use super::particle::ParticleCard;
 use super::wardrobe::{Dressed, Surroundings, Wardrobe};
 use super::{together::Inside, world::Part};
-use crate::engine::copies_guide::{guide_at, particle_guide_at};
-use crate::engine::copy_waves;
-use crate::engine::fit::fitted_area;
-use crate::engine::shapes::silhouette_of;
+use crate::engine::copies_guide::{LedGuide, copies_lead_at, particle_guide_at};
 use crate::engine::solids::{Posed, carrier_posture_at, line_posture_at, stage_of};
 use crate::model::clip_style::ClipStyle;
 use crate::model::copies::Copies;
@@ -25,6 +22,7 @@ use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
     SpeedStretch, Track, TrackKind,
 };
+use crate::model::ruler::{self, SeenShape};
 use crate::model::settings::FrameSize;
 use crate::model::shape::Shape;
 use crate::model::simulation::Simulation;
@@ -36,7 +34,7 @@ use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
 use crate::model::{motion::Sketch, repaint::Repaint};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
-use media_engine::timeline::{CopyWave, GasFlow, Guide, MatterFlow, WaveFlow};
+use media_engine::timeline::{CopyWave, GasFlow, Guide, GuideLead, MatterFlow, WaveFlow};
 use projection::Projection;
 use std::sync::Arc;
 
@@ -343,7 +341,7 @@ impl PlaybackClip {
         self.clip.local_time_of_source(source)
     }
     /// Край клипа, с которого летят частицы.
-    pub(in crate::engine) fn particle_guide_at(&self, project_time: Time) -> Option<Arc<Guide>> {
+    pub(in crate::engine) fn particle_guide_at(&self, project_time: Time) -> Option<LedGuide> {
         particle_guide_at(&self.clip, project_time, &self.sights)
     }
     /// Движет ли масштаб клипа что-нибудь: ключи или другая ручка.
@@ -390,7 +388,12 @@ impl PlaybackClip {
 
     /// Фигура, по которой стоят копии клипа.
     pub(in crate::engine) fn copies_guide_at(&self, project_time: Time) -> Option<Arc<Guide>> {
-        guide_at(&self.clip, project_time, &self.sights)
+        SeenShape::for_copies(&self.clip, project_time, &self.sights)?.guide()
+    }
+
+    /// Кто из тел везёт эту фигуру.
+    pub(in crate::engine) fn copies_lead_at(&self, project_time: Time) -> Option<GuideLead> {
+        copies_lead_at(&self.clip, project_time, &self.sights)
     }
 
     pub const fn crowd(&self) -> Crowd {
@@ -403,12 +406,12 @@ impl PlaybackClip {
         project_time: Time,
         copies: u32,
     ) -> Vec<CopyWave> {
-        copy_waves::waves_at(&self.clip, project_time, &self.sights, copies, |_| true)
+        ruler::waves_at(&self.clip, project_time, &self.sights, copies, |_| true)
     }
 
     /// Рамка фигуры, которая облегает текст. `None` — у неё свой размер.
     pub fn fitted_area_at(&self, project_time: Time) -> Option<LaidArea> {
-        fitted_area(&self.clip, project_time, &self.sights)
+        ruler::fitted_area(&self.clip, project_time, &self.sights)
     }
 
     /// Вид картинки вместе со всеми движениями и предметом, за которым она едет.
@@ -594,7 +597,7 @@ impl PlaybackClip {
         &self,
         project_time: Time,
     ) -> Option<Vec<Vec<[f32; 2]>>> {
-        silhouette_of(&self.clip, project_time, &self.sights)
+        ruler::silhouette_of(&self.clip, project_time, &self.sights)
     }
 
     /// Показывает ли `next` то же самое сразу после этого клипа: так стоят половины разрезанного.
@@ -617,7 +620,7 @@ impl PlaybackClip {
 
     /// Где стоят буквы титра, пока его ручки не тронуты.
     pub(in crate::engine) fn letters_area(&self, project_time: Time) -> Option<LaidArea> {
-        crate::engine::titles::letters_area(&self.clip, project_time, self.project_frame())
+        ruler::letters_area(&self.clip, project_time, self.project_frame())
     }
 
     pub fn project_frame(&self) -> FrameSize {

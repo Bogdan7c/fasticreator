@@ -1,14 +1,13 @@
 //! Какой прямоугольник у клипа видно, пока его ручки не тронуты.
 //!
-//! У титра это буквы, у фигуры — она сама, у файла — его картинка, у составного клипа — весь кадр, а у графики — её детали. Буквы ставит тот же
-//! набор, что рисует кадр, поэтому ответ живёт в движке.
+//! У титра это буквы, у фигуры — она сама, у файла — его картинка, у составного клипа — весь кадр, а у графики — её детали.
 use super::{
-    copies_guide::{guide_area, guide_at},
-    copy_waves::waves_at,
+    copies::{CopiesMoment, copies_look},
+    edges::drawn_edge,
     fit::shape_area,
-    shapes::drawn_edge,
-    timeline::copies::{CopiesMoment, look_at},
-    titles::letters_area,
+    guide::SeenShape,
+    letters::letters_area,
+    waves::waves_at,
 };
 use crate::model::physics::{ComesFrom, PhysicsKnob};
 use crate::model::{
@@ -21,16 +20,21 @@ use crate::model::{
     shape::Shape,
     time::Time,
 };
-use media_engine::timeline::{Arrangement, CopiesLook};
+use measure::copies::{Arrangement, CopiesLook};
 use std::borrow::Cow;
 
 /// `None` — у клипа нет картинки: это звук или пустой титр.
-pub(crate) fn untouched_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+pub fn untouched_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     Scene::open(document).untouched(clip, at)
 }
 
+/// Рамка графики: вокруг её деталей, какими их показывает эта копия.
+pub fn graphic_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+    untouched_area(document, clip, at)
+}
+
 /// Прямоугольник вокруг всего, что видно у этих клипов, в кадре проекта.
-pub(crate) fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> Option<LaidArea> {
+pub fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> Option<LaidArea> {
     let scene = Scene::open(document);
     // У группы своей картинки нет: меряют то, что внутри.
     let clips = document.with_members(clips);
@@ -41,7 +45,7 @@ pub(crate) fn area_on_frame(document: &Project, clips: &[ClipId], at: Time) -> O
 /// Прямоугольник вокруг того, что нарисовано внутри составного клипа, в кадре открытого монтажа. Рамка
 /// такого клипа — целый кадр, а нарисована в нём бывает одна карточка. `None` — это не составной клип, или
 /// рисовать в нём нечего.
-pub(crate) fn content_on_frame(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+pub fn content_on_frame(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     let scene = Scene::open(document);
     let points = scene.graphic_points(clip, clip.compound()?, at, Measure::Frames);
     let style = clip.shown_style_at(at, &scene.sights_of(clip));
@@ -50,7 +54,7 @@ pub(crate) fn content_on_frame(document: &Project, clip: &Clip, at: Time) -> Opt
 
 /// Рамка титра или фигуры, пока ручки клипа не тронуты: им не нужен проект. `None` — размер клипа
 /// другого вида зависит от того, что вокруг него.
-pub(crate) fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
+pub fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
     match clip.content() {
         ClipContent::Text { .. } => letters_area(clip, at, sights.frame()),
         ClipContent::Shape(_) => shape_area(clip, at, sights),
@@ -100,16 +104,12 @@ fn source_area(clip: &Clip, at: Time) -> LaidArea {
 
 /// Точки, между которыми лежит всё нарисованное у клипа, от его середины. Рамка
 /// ([`visible_area`]) бывает просторнее: лучи повёрнутой звезды до её углов не достают.
-pub(crate) fn drawn_points(document: &Project, clip: &Clip, at: Time) -> Vec<MaskVector> {
+pub fn drawn_points(document: &Project, clip: &Clip, at: Time) -> Vec<MaskVector> {
     Scene::open(document).drawn_points(clip, at)
 }
 
 /// Прямоугольник, в котором клип лежит в кадре всё своё время: повёрнутая звезда то выше, то шире.
-pub(crate) fn place_on_frame(
-    document: &Project,
-    tracks: &[Track],
-    clip: &Clip,
-) -> Option<LaidArea> {
+pub fn place_on_frame(document: &Project, tracks: &[Track], clip: &Clip) -> Option<LaidArea> {
     /// Во сколько моментов смотрят на клип.
     const LOOKS: i64 = 8;
     let scene = Scene { document, tracks };
@@ -340,7 +340,7 @@ fn whole_frame(document: &Project) -> LaidArea {
 }
 
 /// То же, но без обрезанного и вместе с копиями: углы и стороны того, что действительно видно.
-pub(crate) fn visible_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+pub fn visible_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     let area = one_copy_area(document, clip, at)?;
     if clip.copies().is_none() {
         return Some(area);
@@ -350,18 +350,18 @@ pub(crate) fn visible_area(document: &Project, clip: &Clip, at: Time) -> Option<
 }
 
 /// Место одной картинки клипа, сколько бы раз её ни повторили.
-pub(crate) fn one_copy_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+pub fn one_copy_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     cropped(document, clip, at, untouched_area(document, clip, at))
 }
 
 /// Копии там, куда они придут: появление и уход рамку не двигают. `None` — клип один.
 fn standing_wall(clip: &Clip, at: Time, sights: &ClipSights) -> Option<CopiesLook> {
-    let mut look = look_at(
+    let mut look = copies_look(
         clip.copies()?,
         CopiesMoment {
             at: clip.local_time(at),
             length: clip.duration(),
-            guide: guide_at(clip, at, sights),
+            guide: SeenShape::for_copies(clip, at, sights).and_then(|seen| seen.guide()),
         },
     );
     let is_steady = |place| place == MotionPlace::During;
@@ -371,7 +371,7 @@ fn standing_wall(clip: &Clip, at: Time, sights: &ClipSights) -> Option<CopiesLoo
 
 /// Где в стене точно есть копия: посередине, а у кольца и линии, пустых внутри, — на первой. `None` — копий нет
 /// или картинки у клипа не видно.
-pub(crate) fn heart_of_wall(document: &Project, clip: &Clip, at: Time) -> Option<MaskVector> {
+pub fn heart_of_wall(document: &Project, clip: &Clip, at: Time) -> Option<MaskVector> {
     let look = standing_wall(clip, at, &Scene::open(document).sights_of(clip))?;
     if let Arrangement::Circle { .. } | Arrangement::Along { .. } = look.arrangement {
         let middle = one_copy_area(document, clip, at)?.center;
@@ -407,10 +407,11 @@ fn repeated(
 /// Место одной картинки, пока линию никуда не увели предметы: от него считают точку вращения, а она за
 /// концом линии и вслед за копиями не ходит. У стены, которая стоит по чужой фигуре, это место фигуры: своего
 /// места у картинки там нет.
-pub(crate) fn resting_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
+pub fn resting_area(document: &Project, clip: &Clip, at: Time) -> Option<LaidArea> {
     let follows = |copies: &Copies| copies.arrange_at(clip.local_time(at)).needs_guide();
     if clip.copies().is_some_and(follows) {
-        let guided = guide_area(clip, at, &Scene::open(document).sights_of(clip));
+        let sights = Scene::open(document).sights_of(clip);
+        let guided = SeenShape::for_copies(clip, at, &sights).and_then(|seen| seen.area());
         if guided.is_some() {
             return guided;
         }

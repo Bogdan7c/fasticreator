@@ -1,5 +1,5 @@
 //! Рамка фигуры на экране: своя или по размеру текста, который она облегает.
-use super::titles::letters_box;
+use super::letters::letters_box;
 use crate::model::{
     ids::ClipId,
     mask::MaskVector,
@@ -13,13 +13,13 @@ use crate::model::{
 const AROUND_CORNERS: f32 = std::f32::consts::SQRT_2;
 
 /// Рамка фигуры от середины клипа. `None` — клип показывает не фигуру.
-pub(crate) fn shape_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
+pub fn shape_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
     let own = clip.shape_area(at, sights)?;
     Some(fitted_area(clip, at, sights).unwrap_or(own))
 }
 
 /// Рамка по тексту вместе с отступами. `None` — фигура ничего не облегает или букв в титрах нет.
-pub(super) fn fitted_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
+pub fn fitted_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
     let text = text_area(clip, at, sights)?;
     let padding = clip.padding_at(at);
     Some(LaidArea {
@@ -30,7 +30,7 @@ pub(super) fn fitted_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<
 
 /// Место, которое облегает фигура, без отступов: буквы от верха заглавных до опорной линии, в точках
 /// фигуры.
-pub(crate) fn text_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
+pub fn text_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea> {
     let kind = clip.shape()?.kind();
     let titles = clip.wrapped_at(at, sights);
     let frame = sights.frame();
@@ -55,7 +55,7 @@ fn corners_on_plate(title: &WrappedTitle<'_>, frame: FrameSize) -> Vec<MaskVecto
 }
 
 /// Рамки фигуры сейчас и после того, как ей велят облегать `titles`.
-pub(crate) fn frames_when_wrapped(
+pub fn frames_when_wrapped(
     document: &Project,
     plate: ClipId,
     titles: &[ClipId],

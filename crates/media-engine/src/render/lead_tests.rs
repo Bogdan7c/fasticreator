@@ -49,19 +49,28 @@ fn along(guide: Guide, count: u32) -> CopiesLook {
     }
 }
 
+/// Стена и тот, кто везёт фигуру под ней.
 #[derive(Debug)]
-struct Fixed(CopiesLook);
+struct Wall(CopiesLook, Option<GuideLead>);
 
-impl CopiesSource for Fixed {
+impl CopiesSource for Wall {
     fn copies_at(&self, _: Moment<'_>) -> CopiesLook {
         self.0.clone()
+    }
+
+    fn lead_at(&self, _: Moment<'_>) -> Option<GuideLead> {
+        self.1.clone()
     }
 }
 
 /// Чёрточки: по ним видно и место, и поворот.
 fn dashes(look: CopiesLook) -> VisualClip {
+    led_dashes(look, None)
+}
+
+fn led_dashes(look: CopiesLook, lead: impl Into<Option<GuideLead>>) -> VisualClip {
     let mut clip = plate([14.0, 4.0]);
-    clip.copies = Some(Arc::new(Fixed(look)));
+    clip.copies = Some(Arc::new(Wall(look, lead.into())));
     clip
 }
 
@@ -99,8 +108,8 @@ fn copies_stay_on_a_fallen_shape() {
     let (body, way) = turned([-10.0, 5.0], [15.0, 10.0]);
     let still = shoot_at(dashes(along(corner(), 6)), 0.5);
     let wanted = shoot_at(dashes(along(corner().placed(way).unwrap(), 6)), 0.5);
-    let led = || corner().led(lead(Some(body.clone())));
-    let seen = shoot_at(dashes(along(led(), 6)), 0.5);
+    let led = lead(Some(body.clone()));
+    let seen = shoot_at(led_dashes(along(corner(), 6), led.clone()), 0.5);
     assert_same(&wanted, &seen);
     assert!(differing(&still, &seen).0 > 100, "фигура правда уехала");
 
@@ -114,7 +123,7 @@ fn copies_stay_on_a_fallen_shape() {
         ..VisualStyle::default()
     };
     let half = VisualClip {
-        copies: dashes(along(led().placed(onto).unwrap(), 6)).copies,
+        copies: led_dashes(along(corner().placed(onto).unwrap(), 6), led.placed(onto)).copies,
         ..clip(1, plate([7.0, 2.0]).content, style)
     };
     assert_same(&wanted, &shoot_at(half, 0.5));
@@ -124,15 +133,15 @@ fn copies_stay_on_a_fallen_shape() {
 #[test]
 fn a_wall_and_its_shape_ride_the_same_body() {
     let (body, way) = turned([-10.0, 5.0], [15.0, 10.0]);
-    let led = corner().led(GuideLead {
+    let led = GuideLead {
         own: Some(body.clone()),
         ..lead(Some(body.clone()))
-    });
+    };
     let look = FallLook::Rigid {
         posture: body.posture,
         part: body.part,
     };
-    let seen = shoot_at(fallen(dashes(along(led, 6)), look, 0.0), 0.5);
+    let seen = shoot_at(fallen(led_dashes(along(corner(), 6), led), look, 0.0), 0.5);
     let wanted = shoot_at(dashes(along(corner().placed(way).unwrap(), 6)), 0.5);
     assert_same(&wanted, &seen);
 }
@@ -156,7 +165,7 @@ fn a_filled_shape_carries_its_copies() {
         }
     };
     let (body, _) = turned([0.0, 0.0], [60.0, 0.0]);
-    let seen = shoot_at(dashes(filled(guide.clone().led(lead(Some(body))))), 0.5);
+    let seen = shoot_at(led_dashes(filled(guide.clone()), lead(Some(body))), 0.5);
     // Строки сетки стали столбцами, и каждая чёрточка стоит стоймя.
     let still = shoot_at(dashes(filled(guide)), 0.5);
     let lit = |pixels: &Pixels, [x, y]: [f64; 2]| point(pixels, [x, y]) == SEEN_RED;
@@ -206,12 +215,12 @@ fn copies_hang_on_a_live_rope() {
     let knots: Vec<_> = (0..6)
         .map(|knot| [-75.3 + 30.0 * knot as f32, 20.4])
         .collect();
-    let seen = shoot_at(dashes(along(drawn().led(cord(&knots, &[])), 5)), 0.5);
+    let seen = shoot_at(led_dashes(along(drawn(), 5), cord(&knots, &[])), 0.5);
     let straight = Guide::new(vec![[-75.3, 20.4, 74.7, 20.4]]).unwrap();
     let wanted = shoot_at(dashes(along(straight, 5)), 0.5);
     assert_same(&wanted, &seen);
 
-    let torn = shoot_at(dashes(along(drawn().led(cord(&knots, &[2])), 60)), 0.5);
+    let torn = shoot_at(led_dashes(along(drawn(), 60), cord(&knots, &[2])), 0.5);
     let row = |pixels: &Pixels, x: f64| point(pixels, [x, 20.0]) == SEEN_RED;
     assert!(row(&torn, -40.0) && row(&torn, 40.0));
     assert!(!row(&torn, 0.0), "между третьим узелком и четвёртым пусто");
@@ -234,22 +243,22 @@ fn flying(step: impl FnOnce(DustStep) -> DustStep) -> Pixels {
 /// С упавшей фигуры и с висящей верёвки частицы летят оттуда, где те сейчас.
 #[test]
 fn particles_leave_the_place_where_physics_put_their_source() {
-    let slow = |origin| {
+    let slow = |guide: Guide, lead: Option<GuideLead>| {
         flying(|step| DustStep {
-            origin,
+            origin: DustOrigin::Edge(Arc::new(guide)),
+            lead,
             speed: 10.0,
             ..step
         })
     };
     let (body, way) = turned([-10.0, 5.0], [15.0, 10.0]);
-    let wanted = slow(DustOrigin::Edge(Arc::new(corner().placed(way).unwrap())));
-    let led = corner().led(lead(Some(body)));
-    assert_same(&wanted, &slow(DustOrigin::Edge(Arc::new(led))));
+    let wanted = slow(corner().placed(way).unwrap(), None);
+    assert_same(&wanted, &slow(corner(), Some(lead(Some(body)))));
 
     let knots: Vec<_> = (0..6)
         .map(|knot| [-75.3 + 30.0 * knot as f32, 20.4])
         .collect();
-    let rope = slow(DustOrigin::Edge(Arc::new(corner().led(cord(&knots, &[])))));
+    let rope = slow(corner(), Some(cord(&knots, &[])));
     let near = lit(&rope, [0.0, 24.0], [160.0, 12.0]);
     let whole = lit(&rope, [0.0, 0.0], [320.0, 180.0]);
     assert!(near > 100 && near == whole, "{near} из {whole}");

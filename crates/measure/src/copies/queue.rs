@@ -55,21 +55,21 @@ impl CopyWave {
 
 /// Где стоит стена: по этому месту копии и узнают, кто ближе к середине, а кто левее.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Stand {
+pub struct Stand {
     /// Копии стоят цепочкой: середина у неё — средний номер, а не середина картинки.
-    pub(crate) is_chain: bool,
-    pub(crate) middle: [f64; 2],
+    pub is_chain: bool,
+    pub middle: [f64; 2],
     /// От середины до самой дальней копии.
-    pub(crate) farthest: f64,
-    pub(crate) corner: [f64; 2],
-    pub(crate) sides: [f64; 2],
+    pub farthest: f64,
+    pub corner: [f64; 2],
+    pub sides: [f64; 2],
 }
 
 /// Стороны короче этого, в пикселях, делить не на что: все копии стоят на одной линии.
 const SHORTEST: f64 = 1e-3;
 
 impl CopiesLook {
-    pub(crate) fn stand(&self) -> Stand {
+    pub fn stand(&self) -> Stand {
         let around = |middle: [f64; 2], sides: [f64; 2], farthest: f64, is_chain| Stand {
             is_chain,
             middle,
@@ -173,4 +173,4 @@ impl CopiesLook {
 }
 
 /// Случайная очередь не должна повторять случайный разброс тех же копий.
-pub(crate) const WAVE_SEED: f32 = 100.0;
+pub const WAVE_SEED: f32 = 100.0;

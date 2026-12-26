@@ -207,7 +207,7 @@ impl Leg {
             if let Some(ride) = &told.ride {
                 leads.lead_step(ride, place * ToldStep::LINES);
             }
-            if let Some(lead) = told.origin.guide().and_then(|guide| guide.lead()) {
+            if let Some(lead) = &told.lead {
                 let step = &mut self.steps[place];
                 let place = leads.lead_guide(lead, step.guide_place(), &mut self.numbers);
                 step.move_guide(place);

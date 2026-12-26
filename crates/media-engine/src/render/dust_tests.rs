@@ -75,6 +75,7 @@ fn snow() -> Snow {
             forces: Vec::new(),
             outer: Vec::new(),
             meeting: None,
+            lead: None,
             ride: None,
         },
         look: DustLook {

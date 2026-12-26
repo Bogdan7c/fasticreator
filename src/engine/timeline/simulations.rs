@@ -4,7 +4,12 @@
 //! раньше него. Пока ни одна ручка не движется, все записи одинаковы, и ручки читаются один раз.
 use super::{dust_air::Air, to_media_time};
 use crate::{
-    engine::{copies_guide::whole, motion, plan::track::PlaybackClip, to_project_time},
+    engine::{
+        copies_guide::{LedGuide, whole},
+        motion,
+        plan::track::PlaybackClip,
+        to_project_time,
+    },
     model::{
         simulation::{
             Force, ForcePush, MOST_FORCES, ParticleKnob as Knob, ParticleLanding, ParticleOrigin,
@@ -134,11 +139,16 @@ impl ClipDust {
         };
         let origin = own.origin_at(at);
         let from_picture = |origin| (origin, if self.is_born_on_picture { 1.0 } else { 0.0 });
-        let guide = (origin.needs_clip() && !self.is_born_on_picture).then(|| {
+        let flies_from_shape = matches!(origin, ParticleOrigin::Edge | ParticleOrigin::Inside);
+        let guide = (flies_from_shape && !self.is_born_on_picture).then(|| {
             let start = clip.timeline().start().ticks();
             clip.particle_guide_at(Time::from_ticks(start.saturating_add(at.ticks())))
         });
-        let (origin, rate) = match (origin, guide.flatten()) {
+        let (guide, lead) = match guide.flatten() {
+            Some(LedGuide { guide, lead }) => (Some(guide), lead),
+            None => (None, None),
+        };
+        let (origin, rate) = match (origin, guide) {
             (ParticleOrigin::Point, _) => (DustOrigin::Point, 1.0),
             (ParticleOrigin::Line, _) => (DustOrigin::Line, 1.0),
             (ParticleOrigin::Ellipse, _) => (DustOrigin::Ellipse, 1.0),
@@ -181,6 +191,7 @@ impl ClipDust {
             forces: own.forces_at(at).iter().map(engine_force).collect(),
             outer: Vec::new(),
             meeting: None,
+            lead,
             ride: None,
         })
     }
@@ -394,9 +405,9 @@ impl DustSource for ClipDust {
             meeting: is_met.then(|| self.meeting_of(&clip, number, laid())),
             // Картинку облака увезёт рисование, а расчёту тело нужно, только чтобы встретиться с соседями.
             ride: ride(RideScope::Cloud).filter(|_| is_met),
-            origin: match &carrier {
-                Some(carrier) => held_in_frame(step.origin, carrier, laid()),
-                None => step.origin,
+            lead: match &carrier {
+                Some(carrier) => held_in_frame(&step, carrier, laid()),
+                None => step.lead,
             },
             ..step
         }
@@ -459,6 +470,7 @@ fn nothing_happens() -> DustStep {
         forces: Vec::new(),
         outer: Vec::new(),
         meeting: None,
+        lead: None,
         ride: None,
     }
 }
@@ -568,17 +580,22 @@ fn carried(step: DustStep, laid: [f64; 6]) -> DustStep {
         direction_degrees: force.direction_degrees + turned,
         ..force
     });
-    let placed = |guide: &Guide| guide.placed(laid).map(Arc::new);
-    // Клип сжат в точку: лететь неоткуда.
-    let nowhere = (DustOrigin::Point, 0.0);
-    let (origin, rate) = match step.origin {
-        DustOrigin::Edge(guide) => {
-            placed(&guide).map_or(nowhere, |guide| (DustOrigin::Edge(guide), step.rate))
-        }
-        DustOrigin::Inside(guide) => {
-            placed(&guide).map_or(nowhere, |guide| (DustOrigin::Inside(guide), step.rate))
-        }
-        other => (other, step.rate),
+    // Фигура и тот, кто её везёт, переходят в кадр вместе. `None` — клип сжат в точку.
+    let placed = |guide: &Guide| {
+        let guide = guide.placed(laid).map(Arc::new)?;
+        Some(match &step.lead {
+            Some(lead) => (guide, Some(lead.placed(laid)?)),
+            None => (guide, None),
+        })
+    };
+    let nowhere = (DustOrigin::Point, 0.0, None);
+    let from = |guide: &Guide, origin: fn(Arc<Guide>) -> DustOrigin| {
+        placed(guide).map_or(nowhere, |(guide, lead)| (origin(guide), step.rate, lead))
+    };
+    let (origin, rate, lead) = match &step.origin {
+        DustOrigin::Edge(guide) => from(guide, DustOrigin::Edge),
+        DustOrigin::Inside(guide) => from(guide, DustOrigin::Inside),
+        other => (other.clone(), step.rate, None),
     };
     DustStep {
         rate,
@@ -590,35 +607,33 @@ fn carried(step: DustStep, laid: [f64; 6]) -> DustStep {
         speed: step.speed * growth,
         gravity: step.gravity.map(|pull| pull * growth),
         forces: forces.collect(),
+        lead,
         ..step
     }
 }
 
-/// Чужая фигура или место удара, которые не едут вместе с облаком: `carrier` увозит его картинку, а они стоят в кадре.
+/// Кто везёт чужую фигуру или место удара, которые не едут вместе с облаком: `carrier` увозит его картинку, а они стоят в
+/// кадре. `None` — частицы летят не с фигуры.
 fn held_in_frame(
-    origin: DustOrigin,
+    step: &DustStep,
     carrier: &Carrier,
     [a, b, c, d, x, y]: [f64; 6],
-) -> DustOrigin {
-    let hold = |guide: Arc<Guide>| {
-        let nobody = GuideLead {
-            line: None,
-            source: None,
-            own: None,
-            to_frame: [[a, b, x], [c, d, y]].map(|row| row.map(|number| number as f32)),
-            pace: 0.0,
-        };
-        let lead = guide.lead().cloned().unwrap_or(nobody);
-        Arc::new(Guide::clone(&guide).led(GuideLead {
-            own: Some(carrier.clone()),
-            ..lead
-        }))
-    };
-    match origin {
-        DustOrigin::Edge(guide) => DustOrigin::Edge(hold(guide)),
-        DustOrigin::Inside(guide) => DustOrigin::Inside(hold(guide)),
-        own => own,
+) -> Option<GuideLead> {
+    if !matches!(step.origin, DustOrigin::Edge(_) | DustOrigin::Inside(_)) {
+        return None;
     }
+    let nobody = GuideLead {
+        line: None,
+        source: None,
+        own: None,
+        to_frame: [[a, b, x], [c, d, y]].map(|row| row.map(|number| number as f32)),
+        pace: 0.0,
+    };
+    let lead = step.lead.clone().unwrap_or(nobody);
+    Some(GuideLead {
+        own: Some(carrier.clone()),
+        ..lead
+    })
 }
 
 /// Момент монтажа, который отстоит от начала клипа на `local`; у частиц до начала клипа он тоже бывает.

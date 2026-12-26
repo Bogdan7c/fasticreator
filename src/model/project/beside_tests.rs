@@ -1,13 +1,11 @@
 use super::*;
-use crate::{
-    engine::{area_on_frame, frames_when_wrapped},
-    model::{
-        pivot::PivotSpot,
-        project::{ClipSpec, GapPolicy, LinkPolicy, TrackKind},
-        shape::{Shape, ShapeKind},
-        text::TextEdit,
-        time::TimeRange,
-    },
+use crate::model::{
+    pivot::PivotSpot,
+    project::{ClipSpec, GapPolicy, LinkPolicy, TrackKind},
+    ruler::{area_on_frame, frames_when_wrapped},
+    shape::{Shape, ShapeKind},
+    text::TextEdit,
+    time::TimeRange,
 };
 
 fn secs(value: f64) -> Time {

@@ -10,8 +10,9 @@ use super::{
 use crate::model::{
     ids::{ClipId, EffectId},
     mask::MaskVector,
-    physics::{Bodies, LinkKind, Readiness, Ride, Rings, Strike},
+    physics::{Bodies, Readiness, Ride, Rings, Strike},
     project::{Clip, ClipSights},
+    ruler::is_led_line,
     time::{Time, TimeRange},
 };
 use gpu::Buffer;
@@ -145,17 +146,13 @@ pub(in crate::engine) fn carrier_posture_at(
     stage_of(&bodies)?.posture_at(carrier, at, reach)
 }
 
-/// Поза верёвки или пружины. Верёвка до отпускания лежит там, где её нарисовали, а пружина видна сразу.
+/// Поза верёвки или пружины. `None` — линию физика не ведёт.
 pub(in crate::engine) fn line_posture_at(
     clip: &Clip,
     at: Time,
     sights: &ClipSights,
 ) -> Option<Posed> {
-    let is_seen = match clip.tether()? {
-        LinkKind::Rope => clip.is_let_go_at(at),
-        LinkKind::Spring => true,
-    };
-    let bodies = sights.bodies().filter(|_| is_seen)?;
+    let bodies = sights.bodies().filter(|_| is_led_line(clip, at, sights))?;
     stage_of(&bodies)?.posture_at(clip.id(), at, None)
 }
 

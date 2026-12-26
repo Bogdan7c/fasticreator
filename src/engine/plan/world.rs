@@ -4,7 +4,7 @@
 //! спрашивают у него своё место.
 use super::{PlaybackPlan, track::PlaybackClip};
 use crate::{
-    engine::{clip_area::resting_area, solids::Look},
+    engine::{resting_area, solids::Look},
     model::{
         creative::EffectInstance,
         ids::ClipId,

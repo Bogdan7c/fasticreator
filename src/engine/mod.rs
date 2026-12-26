@@ -5,9 +5,7 @@
 pub(crate) mod automation;
 pub(crate) mod cache_care;
 pub(crate) mod cache_folder;
-mod clip_area;
 mod copies_guide;
-mod copy_waves;
 pub(crate) mod cutout_making;
 pub(crate) mod cutouts;
 pub(crate) mod detail_pace;
@@ -19,11 +17,9 @@ pub(crate) mod face_finding;
 #[cfg(test)]
 pub(crate) mod fake;
 pub(crate) mod file_paces;
-mod fit;
 pub(crate) mod format_trials;
 pub(crate) mod frame_costs;
 mod frame_look;
-mod letter_measures;
 mod masks;
 pub(crate) mod models;
 mod motion;
@@ -47,11 +43,10 @@ pub(crate) mod titles;
 pub(crate) mod veil_making;
 pub(crate) mod voice_cleaning;
 
-pub(crate) use clip_area::{
-    area_on_frame, content_on_frame, drawn_area, drawn_points, heart_of_wall, one_copy_area,
-    resting_area, untouched_area, visible_area,
+/// Размеры нарисованного меряет документ, а окно спрашивает их там же, где и картинку.
+pub(crate) use crate::model::ruler::{
+    area_on_frame, drawn_points, frames_when_wrapped, heart_of_wall, one_copy_area, resting_area,
+    shape_area, text_area, untouched_area, visible_area,
 };
-pub(crate) use fit::{frames_when_wrapped, shape_area, text_area};
 pub(crate) use frame_look::{FrameLook, ToolInput, Unapplied, layers_above};
 pub(crate) use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};
-pub(crate) use titles::{letters_area, squeeze_of, widest_word};

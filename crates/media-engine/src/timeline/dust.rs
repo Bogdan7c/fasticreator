@@ -13,7 +13,7 @@ use neighbours::Prints;
 pub use neighbours::{DustLanding, DustMeeting, DustNeighbours, LandingKind};
 pub(crate) use neighbours::{Sight, SightRole};
 
-use super::{DustRide, Guide, Moment};
+use super::{DustRide, Guide, GuideLead, Moment};
 use crate::{
     stacks::Printer,
     time::{MediaTime, TICKS_PER_SECOND},
@@ -126,6 +126,8 @@ pub struct DustStep {
     pub outer: Vec<DustForce>,
     /// Что вокруг облака на этом шаге. `None` — облако ни с кем не встречается.
     pub meeting: Option<DustMeeting>,
+    /// Кто везёт чужую фигуру из [`Self::origin`]. `None` — она стоит там, где её нарисовали.
+    pub lead: Option<GuideLead>,
     /// Тело, которое везёт облако. Всё остальное в записи — о том, где оно было бы без физики. `None` — его не везут.
     pub ride: Option<DustRide>,
 }

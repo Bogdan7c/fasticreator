@@ -1,6 +1,6 @@
 //! Память замеров титров. Набор букв — самая дорогая часть замера, а меряют все титры монтажа при каждой
 //! правке в другом формате кадра: с сотнями субтитров перетаскивание иначе дёргалось бы.
-use super::titles::letters_on_frame;
+use super::letters::letters_on_frame;
 use crate::model::{
     settings::FrameSize,
     text::{TextKind, TextParts, TextPresentation, TextStyle},

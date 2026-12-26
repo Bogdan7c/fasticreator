@@ -185,7 +185,7 @@ impl History {
             self.forces.push((number, forces));
         }
         let mut print = mixed(self.print(number), bytemuck::bytes_of(&record));
-        let lead = step.origin.guide().and_then(|guide| guide.lead());
+        let lead = step.lead.as_ref();
         if lead.is_some() || step.ride.is_some() {
             self.led.insert(number);
             print = mixed(print, &print_of(&(lead, &step.ride)).to_le_bytes());
@@ -200,16 +200,13 @@ impl History {
         let Some(guide) = origin.guide() else {
             return [0; 4];
         };
-        let is_same = |known: &Arc<Guide>| Arc::ptr_eq(known, guide) || known.looks_like(guide);
+        let is_same =
+            |known: &Arc<Guide>| Arc::ptr_eq(known, guide) || known.segments() == guide.segments();
         // Ищем с конца: фигура почти всегда та же, что на прошлом шаге.
         let known = self.guides.iter().rposition(|(known, _)| is_same(known));
         let place = known.unwrap_or_else(|| {
             let print = mixed(0, bytemuck::cast_slice(guide.segments()));
-            let own = match guide.lead() {
-                Some(_) => Arc::new(guide.at_rest()),
-                None => guide.clone(),
-            };
-            self.guides.push((own, print));
+            self.guides.push((guide.clone(), print));
             self.guides.len() - 1
         });
         let print = self.guides[place].1;

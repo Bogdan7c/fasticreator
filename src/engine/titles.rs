@@ -1,6 +1,7 @@
 //! Перевод титров документа в язык движка. Проценты кегля становятся пикселями проекта здесь.
+pub(crate) use crate::model::ruler::{letters_area, letters_on_frame, letters_shift};
+
 use super::{
-    letter_measures::{Letters, letters_of},
     plan::track::PlaybackClip,
     solids::Posed,
     timeline::{to_media_time, to_project_time},
@@ -8,21 +9,18 @@ use super::{
 use crate::model::mask::MaskVector;
 use crate::model::motion::{self, MotionKind};
 use crate::model::physics::Pieces;
-use crate::model::project::{Clip, ClipContent, LaidArea};
-use crate::model::settings::FrameSize;
-use crate::model::text::{
-    self, Overflow, SpokenShape, TextEdit, TextInk, TextLayer, TextPresentation, TextStyle,
-};
+use crate::model::project::ClipContent;
+use crate::model::ruler::{parts_of, setting_of, wording_of};
+use crate::model::text::{self, SpokenShape, TextInk, TextLayer, TextPresentation, TextStyle};
 use crate::model::time::{Time, TimeRange};
-use lettering::{Fonts, Outlines, Rect, Typeset};
+use lettering::{Outlines, Typeset};
+use measure::title::Setting;
 use media_engine::{
-    render::{text_origin, typeset},
     time::MediaTime,
     timeline::{
-        Digits, Moment, PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount,
-        TextCountingSource, TextFall, TextFill, TextFont, TextGlow, TextGradient, TextLook,
-        TextLookSource, TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement,
-        TextPlate, TextPose, TextRoom, TextShadow, TextSpoken, TextUnit, UnitPoses,
+        Moment, PlateShape, Rgba, TextContent, TextCount, TextCountingSource, TextFall, TextFill,
+        TextGlow, TextGradient, TextLook, TextLookSource, TextLooks, TextMotionSource, TextOutline,
+        TextPart, TextPlate, TextPose, TextShadow, TextSpoken, TextUnit, UnitPoses,
     },
 };
 use std::sync::Arc;
@@ -64,24 +62,6 @@ fn word_starts(text: &str, title: &TextPresentation, clip: TimeRange) -> Vec<Med
         .collect()
 }
 
-/// Буквы титра в кадре проекта и левый верхний угол их полосы. Их ставит тот же набор, что рисует
-/// кадр, поэтому курсор набора в просмотре стоит точно у своей буквы.
-pub(crate) fn letters_on_frame(
-    text: &str,
-    presentation: &TextPresentation,
-    style: &TextStyle,
-    frame: FrameSize,
-) -> (Typeset, [f64; 2]) {
-    let frame = PixelSize {
-        width: frame.width(),
-        height: frame.height(),
-    };
-    let content = still_content(text, presentation, style);
-    let set = typeset(Fonts::shared(), &content, &engine_look(style), frame);
-    let origin = text_origin(&content, &set, frame);
-    (set, origin)
-}
-
 /// Края одного знака набора: кольца в точках полосы.
 pub(super) fn glyph_rings(set: &Typeset, number: usize) -> Vec<Vec<[f32; 2]>> {
     let Some(glyph) = set.glyphs.get(number) else {
@@ -100,132 +80,33 @@ pub(super) fn glyph_rings(set: &Typeset, number: usize) -> Vec<Vec<[f32; 2]>> {
         .collect()
 }
 
-/// Где стоят буквы титра, пока его ручки не тронуты: от середины кадра, как считает [`LaidArea`].
-/// `None` — букв нет.
-pub(crate) fn letters_area(clip: &Clip, at: Time, frame: FrameSize) -> Option<LaidArea> {
-    measured(clip, at, frame, |letters| letters.bounds)
-}
-
-/// То же без хвостов под строкой: от верха заглавных до опорной линии. По этому месту плашка держит
-/// отступы.
-pub(super) fn letters_box(clip: &Clip, at: Time, frame: FrameSize) -> Option<LaidArea> {
-    measured(clip, at, frame, |letters| letters.letter_box)
-}
-
-/// Ширина самого длинного слова титра, если его ничто не теснит. `None` — букв нет.
-pub(crate) fn widest_word(clip: &Clip, at: Time, frame: FrameSize) -> Option<f32> {
-    let ClipContent::Text { text } = clip.content() else {
-        return None;
-    };
-    let presentation = clip.text_presentation()?;
-    let mut style = presentation.style_at(clip.local_time(at));
-    style.room.overflow = Overflow::Free;
-    // Каждое слово на своей строке. Длина текста прежняя: слова со своим видом остаются на местах.
-    let words = text.replace(' ', "\n");
-    let letters = letters_of(&words, presentation, &style, frame);
-    letters.bounds.map(|bounds| bounds.width())
-}
-
-/// Во сколько раз ужмутся слова `text` на месте титра `clip`. Единица — помещаются как есть.
-pub(crate) fn squeeze_of(text: &str, clip: &Clip, frame: FrameSize) -> f32 {
-    let Some(presentation) = clip.text_presentation() else {
-        return 1.0;
-    };
-    let style = presentation.style_at(Time::ZERO);
-    letters_of(text, presentation, &style, frame).scale
-}
-
-fn measured(
-    clip: &Clip,
-    at: Time,
-    frame: FrameSize,
-    pick: impl Fn(&Letters) -> Option<Rect>,
-) -> Option<LaidArea> {
-    let ClipContent::Text { text } = clip.content() else {
-        return None;
-    };
-    let presentation = clip.text_presentation()?;
-    let style = presentation.style_at(clip.local_time(at));
-    let letters = letters_of(text, presentation, &style, frame);
-    let bounds = pick(&letters)?;
-    let [left, top] = letters.origin;
-    let middle = |from: f32, to: f32| (from + to) / 2.0;
-    // Полосу набора движок ставит от угла кадра.
-    let half = MaskVector::new(frame.width() as f32, frame.height() as f32).times(0.5);
-    let origin = MaskVector::new(left as f32, top as f32).minus(half);
-    let center = MaskVector::new(
-        middle(bounds.left, bounds.right),
-        middle(bounds.top, bounds.bottom),
-    );
-    Some(LaidArea {
-        center: origin.plus(center),
-        size: MaskVector::new(bounds.right - bounds.left, bounds.bottom - bounds.top),
-    })
-}
-
-/// На сколько правка вида `edit` сдвинет середину букв, если клип останется, где стоит. Субтитры стоят у
-/// нижнего края кадра, и правка обязана двигать их сама.
-pub(crate) fn letters_shift(clip: &Clip, at: Time, frame: FrameSize, edit: TextEdit) -> MaskVector {
-    let (ClipContent::Text { text }, Some(before)) = (clip.content(), clip.text_presentation())
-    else {
-        return MaskVector::ZERO;
-    };
-    let (mut words, mut after) = (text.clone(), before.clone());
-    if clip.is_caption() || after.edit(&mut words, edit).is_err() {
-        return MaskVector::ZERO;
-    }
-    let middle = |text: &str, presentation: &TextPresentation| {
-        let style = presentation.style_at(clip.local_time(at));
-        let (set, [left, top]) = letters_on_frame(text, presentation, &style, frame);
-        let bounds = set.bounds()?;
-        Some(MaskVector::new(
-            left as f32 + (bounds.left + bounds.right) / 2.0,
-            top as f32 + (bounds.top + bounds.bottom) / 2.0,
-        ))
-    };
-    match (middle(text, before), middle(&words, &after)) {
-        (Some(before), Some(after)) => after.minus(before),
-        // Букв нет: двигать нечего.
-        _ => MaskVector::ZERO,
-    }
-}
-
 /// Титр, каким он выглядит со стилем `style`, без движения.
 fn still_content(text: &str, presentation: &TextPresentation, style: &TextStyle) -> TextContent {
+    // Где стоят буквы, решает замер документа: рисуют по тем же числам.
+    let wording = wording_of(text, presentation, style);
     TextContent {
         text: text.to_owned(),
-        font: engine_font(&style.format.font),
+        font: wording.font.into_owned(),
         parts: engine_parts(presentation.parts(), style),
-        alignment: match style.format.alignment {
-            text::TextAlignment::Left => TextAlignment::Left,
-            text::TextAlignment::Center => TextAlignment::Center,
-            text::TextAlignment::Right => TextAlignment::Right,
-        },
-        placement: match presentation.kind() {
-            text::TextKind::Title => TextPlacement::Held(style.held_spot().share().map(f64::from)),
-            text::TextKind::Subtitle { .. } => TextPlacement::Bottom,
-        },
+        alignment: wording.alignment,
+        placement: wording.placement,
         look: TextLooks::Constant(engine_look(style)),
         motion: None,
         word_starts: Vec::new(),
-        // Меряют и рисуют одинаково: у бегущего числа все цифры одной ширины.
-        digits: if style.counter.enabled {
-            Digits::Even
-        } else {
-            Digits::AsDrawn
-        },
+        digits: wording.digits,
         counting: None,
     }
 }
 
 fn engine_parts(parts: &text::TextParts, style: &TextStyle) -> Vec<TextPart> {
-    let parts = parts.as_slice().iter().map(|part| TextPart {
-        range: part.range.clone(),
-        font: engine_font(&part.style.font(&style.format.font)),
-        size_ratio: part.style.size.map_or(1.0, percent),
+    let set = parts_of(parts, style).into_iter().zip(parts.as_slice());
+    set.map(|(set, part)| TextPart {
+        range: set.range,
+        font: set.font.into_owned(),
+        size_ratio: set.size_ratio,
         color: part.style.color.map(engine_color),
-    });
-    parts.collect()
+    })
+    .collect()
 }
 
 /// Отвечает движку, как титр выглядит и где стоят его буквы. Ключи и движение считает модель.
@@ -402,14 +283,6 @@ fn engine_pose(pose: &motion::Pose, size: f64) -> TextPose {
     }
 }
 
-fn engine_font(font: &text::TextFont) -> TextFont {
-    TextFont {
-        family: font.family.clone(),
-        weight: font.weight,
-        italic: font.italic,
-    }
-}
-
 const fn engine_color(color: text::TextColor) -> Rgba {
     Rgba {
         red: color.red(),
@@ -419,30 +292,21 @@ const fn engine_color(color: text::TextColor) -> Rgba {
     }
 }
 
-/// Доли кадра и кегля вместо процентов.
-fn engine_room(room: text::TextRoom) -> TextRoom {
-    let width = percent(room.longest);
-    match room.overflow {
-        Overflow::Wrap => TextRoom::Wrap { width },
-        Overflow::Shrink => TextRoom::Shrink {
-            width,
-            least: percent(room.smallest),
-            lines: room.most_lines.round() as usize,
-        },
-        Overflow::Free => TextRoom::Free,
-    }
-}
-
 fn engine_look(style: &TextStyle) -> TextLook {
-    let (format, look) = (&style.format, &style.look);
-    let size = f64::from(format.size);
+    let look = &style.look;
+    let Setting {
+        size,
+        room,
+        letter_spacing,
+        line_spacing,
+    } = setting_of(style);
     let share = |value: f32| percent(value) * size;
     let color = |layer| engine_color(look.ink(TextInk::Layer(layer)));
     TextLook {
         size,
-        room: engine_room(style.room),
-        letter_spacing: percent(format.letter_spacing),
-        line_spacing: percent(format.line_spacing),
+        room,
+        letter_spacing,
+        line_spacing,
         fill: TextFill {
             color: engine_color(look.color),
             gradient: look.gradient.enabled.then(|| TextGradient {

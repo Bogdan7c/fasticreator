@@ -37,6 +37,7 @@ fn calm() -> DustStep {
         forces: Vec::new(),
         outer: Vec::new(),
         meeting: None,
+        lead: None,
         ride: None,
     }
 }

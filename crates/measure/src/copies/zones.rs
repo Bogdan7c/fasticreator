@@ -28,7 +28,7 @@ pub struct CopyZone {
 }
 
 /// Стороны короче этого, в пикселях, делить не на что.
-pub(crate) const LEAST_REACH: f64 = 1e-3;
+pub const LEAST_REACH: f64 = 1e-3;
 
 impl CopyZone {
     /// Насколько зона действует на копию в `place`: от нуля до единицы.

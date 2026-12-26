@@ -1,11 +1,9 @@
 use super::*;
-use crate::{
-    engine::{area_on_frame, resting_area},
-    model::{
-        project::{ClipSpec, LaidArea, TrackKind},
-        shape::{Shape, ShapeKind},
-        time::TimeRange,
-    },
+use crate::model::{
+    project::{ClipSpec, LaidArea, TrackKind},
+    ruler::{area_on_frame, resting_area},
+    shape::{Shape, ShapeKind},
+    time::TimeRange,
 };
 use property::Id;
 
