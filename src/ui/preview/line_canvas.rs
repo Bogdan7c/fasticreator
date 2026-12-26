@@ -90,6 +90,18 @@ impl Line {
     }
 }
 
+/// Конец пунктира к предмету. Предмет может лежать за миллион точек от кадра, а чертят пунктир по чёрточке: дальше двух
+/// диагоналей поля его всё равно не видно.
+fn within_reach(from: Pos2, to: Pos2, area: egui::Rect) -> Pos2 {
+    let farthest = area.size().length() * 2.0;
+    let way = to - from;
+    let length = way.length();
+    if !length.is_finite() {
+        return from;
+    }
+    from + way * (farthest / length.max(farthest))
+}
+
 /// Пунктир от конца к предмету, за которым он едет.
 fn draw_tie(stage: &Stage<'_>, end: LineEnd, at: Pos2) {
     let Some(carry) = stage.clip.end_carry_at(end, stage.at, stage.sights) else {
@@ -97,7 +109,7 @@ fn draw_tie(stage: &Stage<'_>, end: LineEnd, at: Pos2) {
     };
     let theme = &stage.config.theme;
     let object = on_screen(stage, carry.target().place);
-    let path = [at, object];
+    let path = [at, within_reach(at, object, stage.area)];
     for (width, ink) in [(3.0, theme.overlay_bg), (1.5, theme.accent)] {
         let dashes = Drawing::dashed_line(&path, Stroke::new(width, ink), TIE_DASH, TIE_DASH);
         stage.painter.extend(dashes);
@@ -205,6 +217,17 @@ pub(super) fn on_screen(stage: &Stage<'_>, place: MaskVector) -> Pos2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tie_to_a_lost_object_is_cut_short() {
+        let area = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(300.0, 400.0));
+        let near = Pos2::new(120.0, 80.0);
+        assert_eq!(within_reach(Pos2::ZERO, near, area), near);
+        let far = within_reach(Pos2::ZERO, Pos2::new(3.0e9, 4.0e9), area);
+        assert!((far.to_vec2().length() - 1000.0).abs() < 1.0, "{far:?}");
+        let lost = Pos2::new(f32::NAN, 0.0);
+        assert_eq!(within_reach(near, lost, area), near);
+    }
 
     #[test]
     fn shift_turns_the_line_by_even_steps() {

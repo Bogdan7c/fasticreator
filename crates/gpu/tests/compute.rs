@@ -382,3 +382,45 @@ fn absurd_request_is_refused_before_touching_memory() {
         Err(GpuError::OutOfMemory(_))
     ));
 }
+
+/// Потоки одной группы передают числа по кругу через общий буфер, соседу за две волны от себя. У видеокарты группа лежит
+/// на нескольких вычислительных блоках со своими кэшами: без пометки «согласованный» половина прочла бы старое.
+const RELAY: &str = "
+@group(0) @binding(0) var<storage, read_write> hands: array<u32, 512>;
+@compute @workgroup_size(256) fn main(@builtin(local_invocation_id) id: vec3u) {
+    hands[id.x] = id.x;
+    storageBarrier();
+    for (var round = 0u; round < 200u; round++) {
+        let own = round % 2u * 256u;
+        let next = 256u - own;
+        hands[next + id.x] = hands[own + (id.x + 147u) % 256u] + 1u;
+        storageBarrier();
+    }
+}";
+
+#[test]
+fn a_wide_group_sees_what_its_threads_wrote() {
+    let gpu = open();
+    let relay = pipeline(&gpu, RELAY);
+    let hands = gpu.create_storage(Purpose::Canvas, 512 * 4).unwrap();
+    let mut work = gpu.computation().unwrap();
+    work.dispatch(&Dispatch {
+        pipeline: &relay,
+        textures: &[],
+        buffers: &[&hands],
+        parameters: &[],
+        groups: [1, 1, 1],
+    })
+    .unwrap();
+    let whole = Slice {
+        buffer: &hands,
+        offset: 0,
+    };
+    let told = work.download(whole, 256 * 4).unwrap();
+    let submission = work.submit().unwrap();
+    let told = told.read(&gpu, submission, WAIT).unwrap();
+    for (place, four) in told.as_chunks::<4>().0.iter().enumerate() {
+        let wanted = (place as u32 + 147 * 200) % 256 + 200;
+        assert_eq!(u32::from_le_bytes(*four), wanted, "место {place}");
+    }
+}

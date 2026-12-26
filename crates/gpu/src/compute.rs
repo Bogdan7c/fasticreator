@@ -1,6 +1,7 @@
 //! Вычисления: конвейер из одного шейдера и запись, в которой нет рисования.
 use crate::{
     buffer::Buffer,
+    coherence::keep_storage_coherent,
     device::Device,
     error::{GpuError, Result, Stage},
     lane::Lane,
@@ -170,12 +171,15 @@ fn shader_error(spec: &ComputeSpec<'_>, reason: impl std::fmt::Display) -> GpuEr
 
 /// Переводит шейдер на язык Vulkan.
 fn compile(spec: &ComputeSpec<'_>) -> Result<(Vec<u32>, ComputeInterface)> {
-    let module = wgsl::parse_str(spec.wgsl)
+    let mut module = wgsl::parse_str(spec.wgsl)
         .map_err(|error| shader_error(spec, error.emit_to_string(spec.wgsl)))?;
+    keep_storage_coherent(&mut module, spec.entry);
     let info = valid::Validator::new(
         valid::ValidationFlags::all(),
         // Числа половинной точности внутри слова: их распаковка есть в любом Vulkan.
-        valid::Capabilities::IMMEDIATES | valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        valid::Capabilities::IMMEDIATES
+            | valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32
+            | valid::Capabilities::MEMORY_DECORATION_COHERENT,
     )
     .validate(&module)
     .map_err(|error| shader_error(spec, error.emit_to_string(spec.wgsl)))?;

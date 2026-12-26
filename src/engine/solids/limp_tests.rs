@@ -404,3 +404,29 @@ fn cuts_and_repeats_change_nothing() {
         }
     }
 }
+
+/// Пучок держит тяжёлый груз и после разрыва никого не выстреливает: десять прядей — это больше тел, чем помещается на
+/// одном вычислительном блоке видеокарты, и считать их он обязан так же, как одну верёвку. Рвётся у каждой несколько
+/// звеньев из восемнадцати, а не все.
+#[test]
+fn a_bundle_of_strands_holds_and_breaks_calmly() {
+    for (breaks, last) in [(false, 0..1), (true, 1..60)] {
+        let mut stage = Stage::new();
+        let load = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+        stage.set(load, Knob::Weight, 20.0.into());
+        let rope = stage.link(LinkKind::Rope, at(485.0, -440.0), at(-30.0, -30.0));
+        stage.grip(rope, LineEnd::Finish, load, at(-30.0, -30.0));
+        stage.set(rope, Knob::Strands, 10.0.into());
+        stage.set(rope, Knob::Spread, 300.0.into());
+        stage.set(rope, Knob::Breaks, KnobValue::Flag(breaks));
+        stage.set(rope, Knob::BreaksAt, 10.0.into());
+        for moment in 1..=15 {
+            let time = f64::from(moment) * 0.2;
+            let place = stage.look(load, time).0;
+            assert!(place.x.abs() < 960.0 && place.y.abs() < 545.0, "{place:?}");
+        }
+        let strands = stage.stood(rope, 3.0).into_iter().flatten();
+        let torn = strands.flatten().filter(|knot| knot[3] > 0.5).count();
+        assert!(last.contains(&torn), "{breaks}: {torn}");
+    }
+}
