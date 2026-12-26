@@ -106,7 +106,11 @@ pub(super) fn weigh(
 
 /// Тот же таймлайн, что собрало окно. Чего на диске ещё нет, того нет и в кадре: тогда отпечаток не
 /// сойдётся, и работа не начнётся.
-fn timeline_of(gpu: &Gpu, montage: &OpenMontage, cancel: &AtomicBool) -> Result<Timeline, Failure> {
+pub(super) fn timeline_of(
+    gpu: &Gpu,
+    montage: &OpenMontage,
+    cancel: &AtomicBool,
+) -> Result<Timeline, Failure> {
     let mut project = montage.project()?;
     let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
     let (paths, _) = steady_known(&steady_shelf(u64::MAX), &needs);

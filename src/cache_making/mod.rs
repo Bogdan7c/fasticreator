@@ -10,6 +10,8 @@
 //! - [`process`] — сторона того, кто просит: ведёт помощника, просит подождать, останавливает.
 //! - [`background`] — те же задания без ожидания: их просит окно.
 mod background;
+#[cfg(test)]
+mod cost_tests;
 mod frames;
 mod helper;
 mod needs;
