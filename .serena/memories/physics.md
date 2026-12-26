@@ -1,4 +1,4 @@
-# Физика тел, вещества, газа и ряби (шаги 5–9 этапа 4)
+# Физика тел, вещества, газа и ряби (шаги 5–10 этапа 4)
 
 - **Состояние живёт только в видеопамяти** (строгое правило владельца, `docs/physics-on-card.md` — устройство и карта файлов). Процессор знает отпечатки шагов, удары и короткие ответы окну; тест `engine::solids::tape_tests` считает скачанные байты: от числа тел они не растут.
 - `crates/physics` — только видеокарта: `form.rs` (контур → поле расстояний), `world.rs` (`Moment`, `Living`), `tie.rs` (связи, куски: верёвка/ткань/мягкое), `reel.rs` (лента `Reel`, `Snapshot`, `pick`), `solver.rs` (`run`/`keep`/`rewind`, `News` с ударами), `shaders/solids.wgsl` + `ties.wgsl`. 120 шагов в секунду. До 256 тел — один запуск группой в 256 потоков, больше — проходами. Отправка ~20 мс, предел amdgpu 2 с.
@@ -27,4 +27,9 @@
 - Удары: искры — клип частиц с `ParticleOrigin::Hits`, звук — `src/engine/timeline/knocks.rs`.
 - Кадр: `src/ui/preview/physics_canvas.rs`, `grip_canvas.rs`, `course.rs`, `met_canvas.rs`.
 - Проверка: `cargo test -p physics` (в т. ч. `--test shatter`), `-p gpu`, `engine::solids`, `falling`, `particles`, `media-engine fall_tests leads copies dust`; всегда ещё и на Radeon.
+- Погода монтажа на частицы: `src/engine/solids/weather.rs`, `src/engine/timeline/dust_air.rs`; `World::forces_on_the_rest` отдаёт ветер и тяжесть инструментам из папок. Вода гасит огонь: `gas.wgsl` читает сетку вещества, ручки `Quenched`, `Relights`.
+- Общий мир графиков: роль `PhysicsRole::Inside`, `src/model/project/compound/together.rs`, `src/engine/plan/together.rs`, `World.companies`; почему нельзя — `KeptApart`.
+- Описание кадра видеопамять не держит: `MatterFlow`/`GasFlow`/`WaveFlow`/`BodyRecords` несут `TapePiece` (`media-engine timeline/tape.rs`), буфер достаёт только рисование (`TapePiece::buffer`). Отпечатки и сравнения ленту возвращать не должны, иначе кеш кадров роняет показ. Потоку расчёта — `Bring::Ready` (ждать самого себя нельзя), кадру — `Bring::Later`.
+- `Progress::look_at` просит следующий выброшенный кусок заранее; тест `the_next_piece_is_ready_before_it_is_needed`, замер показа — `frames_late_for_the_show` (`FASTICUT_COST_PROJECT`).
+- Физика в файле: `src/engine/solids/kept.rs` (`KeptShelf`, `TapeWriter`, `KeptTape`), ключ — `World::essence()` (Debug без путей: порядок обязан быть устойчивым, поэтому у `BodyBoard` и `Wardrobe` свой Debug). Не тот ключ, но те же тела и отпечатки шагов — файл годится. Окно: `src/app/physics_desk.rs`, раздел Calculation — `src/ui/inspector/kept_physics.rs`; экспорт и помощник кеша получают папку проекта в задании. Кусок, возвращённый ради записи, забирают сразу, до `tidy`.
 - Не сделано: `docs/backlog.md`.

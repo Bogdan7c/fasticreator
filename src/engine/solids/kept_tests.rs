@@ -201,7 +201,11 @@ fn a_prepared_fall_waits_in_the_cache() {
 #[test]
 fn a_fall_too_long_for_the_memory_is_kept_whole() {
     let folder = Folder::new("cramped");
-    let (project, _) = everything();
+    // Букв хватает: выбрасывают куски ленты целиком, что бы на них ни лежало, а программный Vulkan воду считает долго.
+    let mut stage = Stage::new();
+    let title = stage.title("FALL", [0.0, -300.0]);
+    stage.set(title, Knob::Bounce, 60.0.into());
+    let project = stage.project;
     let roomy = Desk::open(&project, &Folder::new("cramped-roomy"));
     Desk::cramped(&project, &folder).keep(KeepPlace::Project);
     let next = Desk::cramped(&project, &folder);

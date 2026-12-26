@@ -3,7 +3,8 @@ use super::{
     answers::answer_all,
     cast::{Cast, Films, Troupe},
     films::{Shooting, Stock, Studio},
-    kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, KeptTape, TapeOrder, TapeWriter},
+    keeping::Keeping,
+    kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, KeptTape},
     rig::Layout,
     script::Script,
     stage::{Fallen, stage_of},
@@ -14,10 +15,9 @@ use crate::{
     model::{ids::ClipId, physics::Bodies},
 };
 use media_engine::{Gpu, error::EngineError, playback::Wake, render::Glance};
-use physics::{PhysicsError, Programs, Reel, ReelShape, Setup, Solver, Step};
+use physics::{PhysicsError, Programs, Reel, Setup, Solver, Step};
 use std::{
     collections::{HashSet, VecDeque},
-    path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -111,16 +111,9 @@ impl SolidsWorks {
     ) -> Option<Arc<KeepReport>> {
         let course = stage_of(bodies)?.course().clone();
         let path = shelf.path_for(place, &course.world)?;
-        let report = Arc::new(KeepReport::default());
-        self.0.shared.desk().keeping.push_back(Keeping {
-            _ticket: course.ticket(),
-            course,
-            path,
-            report: report.clone(),
-            writer: None,
-            sent: 0,
-            shape: None,
-        });
+        let keeping = Keeping::new(course, path);
+        let report = keeping.report().clone();
+        self.0.shared.desk().keeping.push_back(keeping);
         self.0.shared.asked.notify_all();
         Some(report)
     }
@@ -258,7 +251,9 @@ impl Shared {
                 }
                 if desk.is_closed {
                     for order in keeping.drain(..).chain(std::mem::take(&mut desk.keeping)) {
-                        order.report.finish(Err("the editor is closing".to_owned()));
+                        order
+                            .report()
+                            .finish(Err("the editor is closing".to_owned()));
                     }
                     running.iter().for_each(|job| job.course.finish());
                     return;
@@ -276,7 +271,9 @@ impl Shared {
             // Ответ короткий, а рука ждёт его прямо сейчас: сначала он.
             bring_back(&curious, &mut running, gpu);
             if let Some(order) = keeping.front_mut()
-                && order.advance(&mut running, gpu)
+                && order.advance(gpu, |course| {
+                    bring_back(std::slice::from_ref(course), &mut running, gpu);
+                })
             {
                 keeping.pop_front();
                 wake();
@@ -691,94 +688,6 @@ impl Running {
             reel: None,
             done,
         }))
-    }
-}
-
-/// Просьба записать посчитанный мир на диск.
-struct Keeping {
-    course: Arc<Course>,
-    /// Пока файл пишут, мир нужен, даже если его никто не показывает.
-    _ticket: Arc<()>,
-    path: PathBuf,
-    report: Arc<KeepReport>,
-    /// `None` — ещё не начали.
-    writer: Option<TapeWriter>,
-    /// Сколько кусков отдано на запись.
-    sent: usize,
-    shape: Option<ReelShape>,
-}
-
-impl Keeping {
-    /// Отдаёт на запись следующий кусок. `true` — здесь больше делать нечего.
-    fn advance(&mut self, running: &mut Vec<Running>, gpu: &Gpu) -> bool {
-        match self.next(running, gpu) {
-            Ok(is_done) => is_done,
-            Err(reason) => {
-                self.report.finish(Err(reason));
-                true
-            }
-        }
-    }
-
-    fn next(&mut self, running: &mut Vec<Running>, gpu: &Gpu) -> Result<bool, String> {
-        let progress = self.course.progress();
-        if !progress.is_over() {
-            // Писать начинают с готового: описание шагов стоит в файле одним куском.
-            return Ok(false);
-        }
-        let Some(layout) = progress.layout().cloned() else {
-            return Err("there is nothing to calculate here".to_owned());
-        };
-        if progress.is_broken() {
-            return Err("the calculation has failed".to_owned());
-        }
-        let steps = progress.steps().to_vec();
-        let reel = progress.reel(self.sent);
-        drop(progress);
-        let reels = steps.len().div_ceil(REEL_STEPS);
-        if reels == 0 {
-            return Err("there is nothing to calculate here".to_owned());
-        }
-        if self.sent == reels {
-            // Очередь закрывается, и писатель дописывает конец файла сам.
-            self.writer = None;
-            return Ok(true);
-        }
-        // Вернувшийся кусок забирают сразу: уборка сочла бы его лишним, и он возвращался бы без конца.
-        let reel = reel.or_else(|| {
-            self.course.want_reel(self.sent);
-            bring_back(std::slice::from_ref(&self.course), running, gpu);
-            self.course.progress().reel(self.sent)
-        });
-        let Some(reel) = reel else {
-            // Тела этого мира ещё собирают.
-            return Ok(false);
-        };
-        let shape = *self.shape.get_or_insert_with(|| layout.shape);
-        if self.writer.is_none() {
-            self.report.expect(reels);
-            let order = TapeOrder {
-                layout: layout.print,
-                first: layout.first,
-                shape,
-                steps: steps.clone(),
-                ..TapeOrder::about(&self.course.world, self.path.clone())
-            };
-            let course = self.course.clone();
-            let keep = move |tape| course.keep(Arc::new(tape));
-            let writer = TapeWriter::start(order, self.report.clone(), keep);
-            self.writer = Some(writer.map_err(|error| error.to_string())?);
-        }
-        let left = steps.len() - self.sent * REEL_STEPS;
-        let own = ReelShape {
-            steps: left.min(REEL_STEPS),
-            ..shape
-        };
-        let bytes = reel.download(gpu, own).map_err(|error| error.to_string())?;
-        self.sent += 1;
-        let is_taken = self.writer.as_ref().is_some_and(|writer| writer.add(bytes));
-        // Писатель остановился сам, и причина уже в отчёте.
-        Ok(!is_taken)
     }
 }
 
