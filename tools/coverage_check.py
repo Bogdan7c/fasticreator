@@ -4,6 +4,9 @@
 Инвентарь независим от будущего реестра команд: сверять его можно только с самим кодом. Поэтому
 проверка берёт варианты перечислений прямо из исходников, а ссылки на файлы и тесты — с диска.
 
+Ссылка на код — `путь` или `путь#символ` (имя функции, типа, константы либо `Тип::Вариант`). Номеров
+строк нет: они уезжают молча, и ссылка начинает указывать на соседнее действие.
+
     python3 tools/coverage_check.py             проверить
     python3 tools/coverage_check.py --summary   напечатать сводку для docs/core/coverage.md
 """
@@ -12,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import functools
 import json
 import pathlib
 import re
@@ -37,6 +41,12 @@ STATES = {"todo", "done"}
 ADAPTERS = {"window", "js", "cli"}
 BYPASS_CLASSES = {"document", "files", "settings", "jobs", "session", "playback", "rule"}
 ID_SHAPE = re.compile(r"[a-z]+(\.[a-z0-9_]+)+")
+LINE_NUMBER = re.compile(r"\.rs:\d")
+DEFINITION = r"\b(?:fn|struct|enum|trait|const|static|type|mod|macro_rules!)\s+{}\b"
+
+# Владелец `workspace.toml`: всё, что в нём заводит запись на диск, обязано быть в инвентаре.
+WORKSPACE = "src/workspace/mod.rs"
+WORKSPACE_WRITE = ("pending_at = Some", "mark_pending(")
 
 # Перечисления, каждый вариант которых обязана назвать хотя бы одна строка. Вложенные правки
 # пишутся в `commands` как `Тип::Вариант`, два верхних — одним именем варианта.
@@ -53,10 +63,26 @@ NESTED_ENUMS = {
 }
 
 
+@functools.cache
+def code_of(path: str) -> str:
+    """Текст файла без комментариев: упоминание в комментарии ничего не доказывает."""
+    return re.sub(r"//[^\n]*", "", (ROOT / path).read_text(encoding="utf-8"))
+
+
+def block_after(source: str, start: int) -> str:
+    """Тело в фигурных скобках, открывающееся после `start`."""
+    opened = source.index("{", start) + 1
+    depth = 1
+    for offset in range(opened, len(source)):
+        depth += {"{": 1, "}": -1}.get(source[offset], 0)
+        if depth == 0:
+            return source[opened:offset]
+    raise SystemExit("незакрытая скобка в исходнике — поправьте разбор в проверке")
+
+
 def enum_variants(path: str, name: str) -> list[str]:
     """Имена вариантов `pub enum name` из файла. Пустого ответа не бывает: лучше упасть."""
-    source = (ROOT / path).read_text(encoding="utf-8")
-    source = re.sub(r"//[^\n]*", "", source)
+    source = code_of(path)
     header = re.search(rf"\bpub enum {name}\b[^{{]*\{{", source)
     if header is None:
         raise SystemExit(f"{path}: перечисление {name} не найдено — поправьте таблицу в проверке")
@@ -153,21 +179,75 @@ def check_shape(report: Report, area: str, row: dict) -> bool:
     return True
 
 
-def check_code_reference(report: Report, ident: str, reference: str, lengths: dict[str, int]) -> None:
-    path, _, lines = reference.partition(":")
-    target = ROOT / path
-    if not target.is_file():
+def check_code_reference(report: Report, ident: str, reference: str, commands: list[str]) -> None:
+    """Файл и символ есть; ветка команды названа в строке, которая на неё ссылается."""
+    path, _, symbol = reference.partition("#")
+    if ":" in path:
+        report.add(ident, f"{reference}: номера строк уезжают, назовите символ: путь#имя")
+        return
+    if not (ROOT / path).is_file():
         report.add(ident, f"нет файла {path}")
         return
-    if not lines:
+    if not symbol:
         return
-    if not re.fullmatch(r"\d+(-\d+)?", lines):
-        report.add(ident, f"непонятная ссылка {reference}")
+    kind, _, variant = symbol.rpartition("::")
+    wanted = rf"\b{re.escape(symbol)}\b" if kind else DEFINITION.format(re.escape(symbol))
+    if not re.search(wanted, code_of(path)):
+        report.add(ident, f"в {path} нет {symbol}")
         return
-    if path not in lengths:
-        lengths[path] = len(target.read_text(encoding="utf-8").splitlines())
-    if max(int(number) for number in lines.split("-")) > lengths[path]:
-        report.add(ident, f"{reference}: строка за концом файла ({lengths[path]})")
+    if kind in TOP_ENUMS or kind in NESTED_ENUMS:
+        command = variant if kind in TOP_ENUMS else symbol
+        if command not in commands:
+            report.add(ident, f"ссылка ведёт на {symbol}, а в commands строки его нет: чужое действие")
+
+
+def check_meaning(report: Report, row: dict, document_commands: set[str]) -> None:
+    """Вид строки не спорит с тем, что она делает."""
+    ident, kind = row["id"], row["kind"]
+    changes = [command for command in row["commands"] if command in document_commands]
+    if ident.endswith(".read") and kind != "query":
+        report.add(ident, f"чтение записано как {kind}")
+    if kind in ("query", "session") and changes:
+        report.add(ident, f"{kind} не меняет документ, а названы команды: {', '.join(changes)}")
+    if kind == "command":
+        if changes and row["history"] == "none":
+            report.add(ident, "команда документа без истории")
+        if not row["commands"] and not row["bypass"] and not row.get("notes"):
+            report.add(ident, "команда без commands и без bypass: объясните в notes")
+    texts = [row[field] for field in TEXT_FIELDS] + [row.get("notes", "")]
+    if row["bypass"]:
+        texts.append(row["bypass"]["what"])
+    if any(LINE_NUMBER.search(text) for text in texts):
+        report.add(ident, "номер строки в тексте: назовите символ: путь#имя")
+
+
+def settings_writers() -> set[str]:
+    """Символы, через которые настройки уходят в `workspace.toml`: методы владельца и ветки действий."""
+    source = code_of(WORKSPACE)
+    writers = {f"WorkspaceAction::{name}" for name in enum_variants(WORKSPACE, "WorkspaceAction")}
+    for header in re.finditer(r"\bpub(?:\(\w+\))? fn (\w+)", source):
+        body = block_after(source, header.end())
+        # `apply` разбирает действия: вместо него названы сами ветки.
+        if header[1] != "apply" and any(mark in body for mark in WORKSPACE_WRITE):
+            writers.add(header[1])
+    return writers
+
+
+def check_settings(report: Report, rows: list[dict]) -> None:
+    writers = settings_writers()
+    named: set[str] = set()
+    for row in rows:
+        anchors = {ref.partition("#")[2] for ref in row["code"] if ref.startswith(f"{WORKSPACE}#")}
+        written = anchors & writers
+        named |= written
+        if not written or row["state"] != "todo":
+            continue
+        if row["kind"] not in ("command", "job"):
+            report.add(row["id"], f"пишет настройки, а записана как {row['kind']}")
+        if not row["bypass"]:
+            report.add(row["id"], "пишет настройки мимо контроллера, а bypass пуст")
+    for writer in sorted(writers - named):
+        report.add(writer, "настройки пишутся, но ни одна строка инвентаря на это не ссылается")
 
 
 def check(rows: list[tuple[str, dict]], report: Report) -> None:
@@ -178,9 +258,11 @@ def check(rows: list[tuple[str, dict]], report: Report) -> None:
         for name, names in variants.items()
         for variant in names
     }
+    # Имена, общие с просьбами окна, ничего не говорят о том, меняется ли документ.
+    document_commands = expected - set(variants["EditorActionRequest"])
     seen: set[str] = set()
     mentioned: set[str] = set()
-    lengths: dict[str, int] = {}
+    whole: list[dict] = []
     for area, row in rows:
         if not check_shape(report, area, row):
             continue
@@ -188,13 +270,15 @@ def check(rows: list[tuple[str, dict]], report: Report) -> None:
         if ident in seen:
             report.add(ident, "id повторяется")
         seen.add(ident)
+        whole.append(row)
+        check_meaning(report, row, document_commands)
         references = list(row["code"])
         if row["bypass"]:
             references.append(row["bypass"].get("where", ""))
         if not row["code"]:
             report.add(ident, "нет ни одной ссылки на код")
         for reference in references:
-            check_code_reference(report, ident, reference, lengths)
+            check_code_reference(report, ident, reference, row["commands"])
         for test in row["tests"]:
             if test not in tests:
                 report.add(ident, f"нет теста {test}")
@@ -204,6 +288,7 @@ def check(rows: list[tuple[str, dict]], report: Report) -> None:
             mentioned.add(command)
     for command in sorted(expected - mentioned):
         report.add(command, "вариант есть в коде, но ни одна строка инвентаря его не называет")
+    check_settings(report, whole)
 
 
 def summary(rows: list[tuple[str, dict]]) -> str:
