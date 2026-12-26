@@ -97,11 +97,6 @@ impl EditorController {
         self.seen.as_ref().unwrap_or(&self.document)
     }
 
-    /// Документ, каким он хранится и записывается: виды графики в нём лежат отдельно от содержимого.
-    pub const fn stored_document(&self) -> &Project {
-        &self.document
-    }
-
     /// Отдаёт документу готовые пути камеры. Ни правкой, ни поводом сохраниться это не становится:
     /// в файле их нет.
     pub fn show_steady_pictures(&mut self, pictures: SteadyPictures) {
@@ -137,6 +132,7 @@ impl EditorController {
     // Отказ не оставляет частичных изменений: документ либо меняется целиком, либо не меняется.
     // Пока открыт жест, команда входит в этот жест и отдельной записи истории не создаёт.
     pub fn apply(&mut self, command: EditorCommand) -> Result<CommandOutcome, CommandError> {
+        let step = self.gesture.is_some().then(|| command.clone());
         // Применяем команду к единственному документу владельца.
         let change = match &mut self.gesture {
             Some(gesture) if gesture.base().is_some() => {
@@ -146,8 +142,64 @@ impl EditorController {
             }
             _ => apply_one(&mut self.document, command)?,
         };
+        if let (Some(gesture), Some(step)) = (&mut self.gesture, step)
+            && !change.is_unchanged()
+        {
+            gesture.remember_step(step);
+        }
         // Дополняем изменение ревизией и учётом в истории.
         Ok(self.finish(change))
+    }
+
+    /// Применяет правку, которую делает не рука, держащая жест: файл разобрался, служба ответила.
+    ///
+    /// Правка сразу становится своей записью истории, а жест повторяется поверх неё. Поэтому Escape её не
+    /// стирает, а Undo отменяет отдельно. Без жеста это обычная команда.
+    pub fn apply_beside_gesture(
+        &mut self,
+        command: EditorCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        let Some(mut gesture) = self.gesture.take() else {
+            return self.apply(command);
+        };
+        let hand_moved = gesture.changed_since(self.revision);
+        let place = self.document.viewpoint();
+        let before_command = std::mem::replace(&mut self.document, self.history.current().clone());
+        self.keep_open(place);
+        self.settle();
+        let applied = apply_one(&mut self.document, command);
+        let change = match applied {
+            Ok(change) if !change.is_unchanged() => change,
+            // Документа правка не коснулась: жест продолжается, будто её не было.
+            nothing_done => {
+                self.document = before_command;
+                self.settle();
+                self.gesture = Some(gesture);
+                return nothing_done.map(|change| CommandOutcome::new(self.revision, change));
+            }
+        };
+        // Жеста у контроллера сейчас нет, поэтому правка попадает в историю обычным порядком.
+        self.typing = false;
+        let outcome = self.finish(change);
+        self.document = gesture.replay_on(&self.document, |document, command| {
+            apply_one(document, command).ok()
+        });
+        self.settle();
+        self.base_seen = gesture.base().and_then(Project::seen);
+        if !hand_moved {
+            gesture.restart_at(self.revision);
+        }
+        self.gesture = Some(gesture);
+        self.savepoint.refresh(&self.document);
+        Ok(outcome)
+    }
+
+    /// Последнее подтверждённое состояние: без вещи, которую ещё тянут, и без непринятой обрезки. Виды
+    /// графики лежат в нём отдельно от содержимого, как и в файле.
+    ///
+    /// Его пишут в файл и отдают экспорту.
+    pub fn confirmed_document(&self) -> &Project {
+        confirmed_of(self.gesture.as_ref(), &self.history, &self.document)
     }
 
     /// Правка посреди перетаскивания входит в основу, а текущий кадр ложится поверх неё.
@@ -489,17 +541,15 @@ impl EditorController {
             return None;
         }
         // Снимок документа берёт контрольная точка: он же станет эталоном после успеха.
-        Some(self.savepoint.begin_write(&self.document))
+        let confirmed = confirmed_of(self.gesture.as_ref(), &self.history, &self.document);
+        Some(self.savepoint.begin_write(confirmed))
     }
 
     /// Начинает автосохранение. Оно случается само, в том числе посреди движения руки, поэтому пишет
     /// последнее подтверждённое состояние: вещь на полпути или непринятая обрезка в файл не попадает.
     /// `None` — подтверждённого, чего ещё нет в файле, нет, либо запись уже идёт.
     pub fn begin_autosave(&mut self) -> Option<SaveBegin> {
-        let confirmed = match self.gesture {
-            Some(_) => self.history.current(),
-            None => &self.document,
-        };
+        let confirmed = confirmed_of(self.gesture.as_ref(), &self.history, &self.document);
         if self.savepoint.is_write_pending() || self.savepoint.is_in_file(confirmed) {
             return None;
         }
@@ -553,6 +603,18 @@ impl EditorController {
         self.revision = self.revision.advanced();
         // Возвращаем ревизию, на которой стоит открытый документ.
         self.revision
+    }
+}
+
+/// Отдельная функция, а не метод: точка сохранения меняется, пока документ только читают.
+fn confirmed_of<'a>(
+    gesture: Option<&OpenGesture>,
+    history: &'a History,
+    document: &'a Project,
+) -> &'a Project {
+    match gesture {
+        Some(_) => history.current(),
+        None => document,
     }
 }
 

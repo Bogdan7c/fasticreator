@@ -41,6 +41,15 @@ pub(super) struct TableDesk {
     wants_panel: bool,
 }
 
+impl TableDesk {
+    /// Номера таблиц у каждого проекта свои: просьбы и пометки прежнего к новому не относятся.
+    pub(super) fn forget_project(&mut self) {
+        self.oddities.clear();
+        self.relinking.clear();
+        self.wants_panel = false;
+    }
+}
+
 /// Таблица ли это, судя по имени файла. Книги Excel и других программ тоже сюда: их ещё не читаем,
 /// зато знаем, что посоветовать.
 pub(super) fn is_table(path: &Path) -> bool {

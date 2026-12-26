@@ -28,6 +28,13 @@ pub(super) struct DrawingDesk {
     relinking: Vec<(PathBuf, CompoundId)>,
 }
 
+impl DrawingDesk {
+    /// Номера графики у каждого проекта свои: выбор файла для прежней к новому не относится.
+    pub(super) fn forget_project(&mut self) {
+        self.relinking.clear();
+    }
+}
+
 impl EditorApp {
     pub(super) fn start_drawings(&mut self, wake: Wake) -> anyhow::Result<()> {
         let every = self.config.background.drawing_check_interval;

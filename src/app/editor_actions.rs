@@ -335,6 +335,7 @@ impl EditorApp {
             }
             EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
                 if self.selected_speech().is_some()
+                    || self.selected_table_to_delete().is_some()
                     || self.library_selection_to_delete().is_some() =>
             {
                 Availability::enabled()

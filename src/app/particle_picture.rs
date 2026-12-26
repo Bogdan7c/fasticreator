@@ -4,7 +4,7 @@
 use super::{EditorApp, row_desk::media_at};
 use crate::{
     drawings::is_drawing,
-    editor::{EditorAction, EditorCommand, ParticlesEdit},
+    editor::{EditorCommand, ParticlesEdit},
     library::ImportStatus,
     model::ids::ClipId,
     ui::notices,
@@ -47,7 +47,12 @@ impl EditorApp {
             self.awaited_picture = None;
             let edit = ParticlesEdit::Media(media);
             let command = EditorCommand::EditParticles { clip, edit };
-            self.apply_actions(vec![EditorAction::Command(command)]);
+            // Файл разобрался сам, а рука тем временем может тянуть что угодно.
+            match self.controller.apply_beside_gesture(command) {
+                Ok(outcome) => self.follow_change(outcome.change()),
+                Err(error) => self.state.notify(notices::command_error_text(&error)),
+            }
+            self.sync_playback_plan();
             return;
         }
         let mut jobs = self.imports.jobs().iter();

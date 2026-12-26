@@ -619,6 +619,12 @@ impl EditorApp {
         // держали бы запросы отменённой сессии и вечно просили перерисовку.
         self.imports.clear();
         self.awaited_picture = None;
+        // Номера таблиц у каждого проекта свои: открытая таблица и подставленная строка остались бы от чужой.
+        self.state.tables = Default::default();
+        self.state.rows = Default::default();
+        self.rows = Default::default();
+        self.tables.forget_project();
+        self.drawings.forget_project();
         // Выделение библиотеки проверяется: прежних адресов в новом проекте нет.
         self.state.library.clear_card();
         // Показанный кадр относился к прежнему проекту и переживать его не должен.
@@ -895,11 +901,20 @@ impl EditorApp {
                         FileMenuChoice::Open => {
                             self.invoke_editor_action(EditorActionRequest::OpenProject, context)
                         }
+                        FileMenuChoice::SaveAs => {
+                            self.invoke_editor_action(EditorActionRequest::SaveProjectAs, context)
+                        }
+                        FileMenuChoice::New => {
+                            self.invoke_editor_action(EditorActionRequest::NewProject, context)
+                        }
                         other => self.apply_file_choice(other, frame_time),
                     }
                 }
                 // Диалог берёт current document defaults и provider capabilities только при открытии.
-                top_bar::TopBarAction::OpenExport => self.open_export(),
+                // Кнопка идёт тем же путём, что и клавиша: открытая обрезка сначала принимается.
+                top_bar::TopBarAction::OpenExport => {
+                    self.invoke_editor_action(EditorActionRequest::ExportVideo, context)
+                }
                 // Справка не меняет документ и не живёт в проектном файле.
                 top_bar::TopBarAction::OpenShortcuts => self.state.set_shortcuts_open(true),
                 // Действие меню компоновки: панели, масштаб интерфейса и возврат компоновки.
@@ -972,7 +987,7 @@ impl EditorApp {
         // Отмена при открытом окне экспорта могла увести внутрь составного клипа.
         let project = match self
             .controller
-            .stored_document()
+            .confirmed_document()
             .opened_at(SequenceId::Root)
         {
             Ok(project) => project,
@@ -1481,9 +1496,11 @@ impl EditorApp {
             } => {
                 let spec = report.into_source(&path);
                 // Добавляем источник командой: документ меняется только через контроллер.
+                // Файл разобрался сам по себе: если в это время тянут клип или обрезают кадр, Escape
+                // вернёт только сделанное рукой, а файл останется.
                 match self
                     .controller
-                    .apply(EditorCommand::AddMediaSource { spec })
+                    .apply_beside_gesture(EditorCommand::AddMediaSource { spec })
                 {
                     // Источник появился в документе: строку импорта можно закрывать.
                     Ok(outcome) => {
@@ -2077,6 +2094,8 @@ mod mask_tests;
 #[cfg(test)]
 mod path_tests;
 // Составные клипы: клавиши, вход, путь, библиотека и перенос мышью.
+#[cfg(test)]
+mod beside_hand_tests;
 #[cfg(test)]
 mod beside_tests;
 #[cfg(test)]

@@ -87,7 +87,7 @@ impl Montage {
     }
 
     fn stored(&self, clip: ClipId) -> &Clip {
-        self.controller.stored_document().clip(clip).unwrap()
+        self.controller.confirmed_document().clip(clip).unwrap()
     }
 
     /// Прямоугольник клипа на экране.
@@ -145,7 +145,7 @@ fn footage_fills_the_new_frame_and_a_title_keeps_its_edge() {
     assert!(
         montage
             .controller
-            .stored_document()
+            .confirmed_document()
             .settings()
             .frame_size()
             .width()
@@ -236,7 +236,7 @@ fn a_split_clip_keeps_its_places_in_every_format() {
         links: LINKS,
     };
     apply_ok(&mut montage.controller, split);
-    let tracks = montage.controller.stored_document().tracks().iter();
+    let tracks = montage.controller.confirmed_document().tracks().iter();
     let halves: Vec<ClipId> = tracks
         .filter(|track| track.kind() == TrackKind::Text)
         .flat_map(|track| track.clips())
@@ -421,7 +421,7 @@ fn project_size_belongs_to_the_shown_format() {
         &mut montage.controller,
         EditorCommand::SetProjectSettings { settings },
     );
-    let stored = montage.controller.stored_document();
+    let stored = montage.controller.confirmed_document();
     assert_eq!(stored.settings().frame_size().width(), 1920);
     assert_eq!(stored.settings().material_frame().width(), 1920);
     assert_eq!(stored.formats().get(format).unwrap().size(), size);
@@ -438,7 +438,7 @@ fn folding_happens_in_the_main_frame() {
         center: None,
     };
     apply_ok(&mut montage.controller, EditorCommand::Compound(fold));
-    let document = montage.controller.stored_document();
+    let document = montage.controller.confirmed_document();
     let mut clips = document.tracks().iter().flat_map(|track| track.clips());
     let graphic = clips.find(|clip| clip.compound().is_some()).unwrap().id();
     let area = montage.area(graphic);

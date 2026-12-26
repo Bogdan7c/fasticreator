@@ -93,7 +93,7 @@ impl EditorApp {
         let path = path.as_str().to_owned();
         match self
             .controller
-            .apply(EditorCommand::RelinkMediaSource { media, path })
+            .apply_beside_gesture(EditorCommand::RelinkMediaSource { media, path })
         {
             Ok(outcome) => {
                 // Файл только что прочитан: он на месте, пометку о потере снимаем.
