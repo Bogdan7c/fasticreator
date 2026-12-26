@@ -137,6 +137,8 @@ pub struct Skeleton {
     pub(crate) is_rigid: bool,
     /// Столбцов и рядов в каждой сетке, которая гнётся.
     pub(crate) sides: Vec<[usize; 2]>,
+    /// За каким телом едет каждая часть, если она не гнётся.
+    pub(crate) bearers: Vec<Option<Bearer>>,
     print: u64,
 }
 
@@ -284,6 +286,10 @@ impl Skeleton {
             }
             SkeletonPlan::Rigid(_) => Vec::new(),
         };
+        let bearers = match plan {
+            SkeletonPlan::Bent(_) => Vec::new(),
+            SkeletonPlan::Rigid(bearers) => bearers.clone(),
+        };
         let slots = records.bones.len();
         // Опоры лежат сразу за пустыми местами: так шейдеру хватает одного списка.
         let shift = records.beyond.len() as u32;
@@ -312,6 +318,7 @@ impl Skeleton {
             heads,
             is_rigid: matches!(plan, SkeletonPlan::Rigid(_)),
             sides,
+            bearers,
             print: print.finish(),
         })
     }

@@ -38,7 +38,7 @@ mod works;
 
 pub(super) use films::Look;
 pub(crate) use films::Stock;
-pub(super) use stage::{Posed, stage_of};
+pub(super) use stage::{Posed, carrier_posture_at, line_posture_at, stage_of};
 pub(crate) use works::SolidsWorks;
 
 use crate::model::{mask::MaskVector, settings::FrameSize};
@@ -79,6 +79,8 @@ impl Units {
 mod form_tests;
 #[cfg(test)]
 mod hit_tests;
+#[cfg(test)]
+mod lead_tests;
 #[cfg(test)]
 mod limp_tests;
 #[cfg(test)]

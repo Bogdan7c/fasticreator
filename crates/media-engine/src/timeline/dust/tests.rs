@@ -36,6 +36,7 @@ fn calm() -> DustStep {
         swirl_pace: 0.0,
         forces: Vec::new(),
         meeting: None,
+        ride: None,
     }
 }
 

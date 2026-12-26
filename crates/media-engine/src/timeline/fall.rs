@@ -64,9 +64,10 @@ pub struct TextFall {
 }
 
 impl TextFall {
-    /// Сколько частей ждёт титр: чужие тела на его буквы не ложатся.
+    /// Не больше ли у позы частей, чем у титра: чужие тела на его буквы не ложатся. Меньше бывает: у последних частей может
+    /// не быть тела.
     pub(crate) fn fits(&self, count: &TextCount) -> bool {
-        self.posture.skeleton.parts() == count.of(self.unit)
+        self.posture.skeleton.parts() <= count.of(self.unit)
     }
 }
 

@@ -9,6 +9,7 @@ mod cutout;
 mod dust;
 mod fall;
 mod gain_curve;
+mod lead;
 mod look;
 mod matte;
 mod moment;
@@ -42,6 +43,8 @@ pub use dust::{
 pub(crate) use dust::{DustClock, History, Sight, ToldStep};
 pub use fall::{BentLine, Coils, Fall, FallLook, FallSource, TextFall};
 pub use gain_curve::{GainCurve, GainPoint};
+pub(crate) use lead::print_of;
+pub use lead::{Carrier, DustRide, FlatRows, GuideLead, RideScope};
 pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
 };

@@ -10,7 +10,8 @@ use super::{
 use crate::model::{
     ids::ClipId,
     mask::MaskVector,
-    physics::{Bodies, Readiness, Ride, Rings, Strike},
+    physics::{Bodies, LinkKind, Readiness, Ride, Rings, Strike},
+    project::{Clip, ClipSights},
     time::{Time, TimeRange},
 };
 use media_engine::timeline::Posture;
@@ -46,6 +47,34 @@ pub(in crate::engine) struct Posed {
 /// Расчёт, который понимает рисование. `None` — тела посчитал кто-то другой: такие бывают только в проверках.
 pub(in crate::engine) fn stage_of(bodies: &Arc<dyn Bodies>) -> Option<Arc<Fallen>> {
     bodies.stage()?.downcast().ok()
+}
+
+/// Поза того, чьё тело везёт клип: его самого или того, кому он принадлежит. `None` — клип стоит.
+pub(in crate::engine) fn carrier_posture_at(
+    clip: &Clip,
+    at: Time,
+    sights: &ClipSights,
+) -> Option<Posed> {
+    let (carrier, bodies) = clip.carried_by(at, sights)?;
+    // Чужой предмет висит на теле где угодно: дальше половины диагонали кадра его не видно.
+    let frame = sights.frame();
+    let far = (frame.width() as f32).hypot(frame.height() as f32) / 2.0;
+    let reach = (carrier != clip.id()).then_some(far);
+    stage_of(&bodies)?.posture_at(carrier, at, reach)
+}
+
+/// Поза верёвки или пружины. Верёвка до отпускания лежит там, где её нарисовали, а пружина видна сразу.
+pub(in crate::engine) fn line_posture_at(
+    clip: &Clip,
+    at: Time,
+    sights: &ClipSights,
+) -> Option<Posed> {
+    let is_seen = match clip.tether()? {
+        LinkKind::Rope => clip.is_let_go_at(at),
+        LinkKind::Spring => true,
+    };
+    let bodies = sights.bodies().filter(|_| is_seen)?;
+    stage_of(&bodies)?.posture_at(clip.id(), at, None)
 }
 
 impl Fallen {

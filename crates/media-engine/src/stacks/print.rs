@@ -15,7 +15,7 @@ use crate::{
     time::{MediaRange, MediaTime},
     timeline::Retouch,
     timeline::{
-        Arrangement, CopiesLook, CopyFormulas, Cutout, DustContent, DustLook, Effects, Level, Mask,
+        CopiesLook, CopyFormulas, Cutout, DustContent, DustLook, Effects, Level, Mask,
         MaskedEffect, Material, MediaSegment, Moment, Plate, TextContent, TextCount, Timeline,
         Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle, VisualTrack,
         cutouts_of,
@@ -417,8 +417,7 @@ fn copies_print(mark: &mut Fingerprint, mut look: CopiesLook) {
         note(mark, &("wave", wave.order, wave.poses.len()));
         mark.add(bytemuck::cast_slice(&wave.poses));
     }
-    if let Arrangement::Along { guide, .. } | Arrangement::Inside { guide, .. } = &look.arrangement
-    {
+    if let Some(guide) = look.arrangement.guide() {
         note(mark, &("guide", guide.segments().len()));
         mark.add(bytemuck::cast_slice(guide.segments()));
     }

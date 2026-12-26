@@ -72,6 +72,18 @@ pub(super) const ROPE_LAY: EmbeddedShader = EmbeddedShader {
     text: include_str!("shaders/rope_lay.wgsl"),
 };
 
+/// Узнаёт, куда тела увезли своих предметов, сразу для многих моментов.
+pub(super) const CARRY: EmbeddedShader = EmbeddedShader {
+    file: "carry.wgsl",
+    text: include_str!("shaders/carry.wgsl"),
+};
+
+/// Ведёт чужие фигуры и облака частиц за телами.
+pub(super) const LEAD: EmbeddedShader = EmbeddedShader {
+    file: "lead.wgsl",
+    text: include_str!("shaders/lead.wgsl"),
+};
+
 const DUST_SHARED: EmbeddedShader = EmbeddedShader {
     file: "dust_shared.wgsl",
     text: include_str!("shaders/dust_shared.wgsl"),
@@ -499,8 +511,8 @@ pub(super) struct CopiesRequest {
     pub(super) drawing: String,
     /// Проход, который заранее отвечает за формулы. `None` — формул нет.
     pub(super) counting: Option<Counting>,
-    /// Поза тела, с которым копии уехали.
-    pub(super) ride: Option<Buffer>,
+    /// Что ещё читает рисование: чужая фигура, которую ведёт физика, и поза тела, с которым копии уехали.
+    pub(super) places: Vec<Buffer>,
     pub(super) count: u32,
     /// На сколько полос разрезать холст, если точек слишком много.
     pub(super) bands: NonZeroU32,
@@ -735,7 +747,7 @@ impl Passes {
                 vec![answers]
             }
         };
-        buffers.extend(request.ride);
+        buffers.extend(request.places);
         graph.draw(Draw {
             label: "Copies".to_owned(),
             pipeline,

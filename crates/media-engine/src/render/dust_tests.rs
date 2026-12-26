@@ -74,6 +74,7 @@ fn snow() -> Snow {
             swirl_pace: 0.4,
             forces: Vec::new(),
             meeting: None,
+            ride: None,
         },
         look: DustLook {
             shape: DustShape::Disc,

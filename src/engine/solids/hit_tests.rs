@@ -55,7 +55,7 @@ fn sparks(stage: &mut Stage, of: ClipId) -> ClipId {
 }
 
 /// Записи шагов частиц за первые `count` шестидесятых.
-fn steps(timeline: &Timeline, clip: ClipId, count: u32) -> Vec<DustStep> {
+pub(super) fn steps(timeline: &Timeline, clip: ClipId, count: u32) -> Vec<DustStep> {
     let clips = timeline.visual_tracks.iter().flat_map(|track| &track.clips);
     let own = clips.clone().find(|own| own.id == clip.value()).unwrap();
     let VisualContent::Dust(dust) = &own.content else {

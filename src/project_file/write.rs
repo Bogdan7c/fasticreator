@@ -536,6 +536,19 @@ pub(super) fn rational_file(value: crate::model::rational::Rational) -> Rational
     }
 }
 
+fn grips_file(physics: &Physics) -> std::collections::BTreeMap<usize, GripFile> {
+    let grips = physics.grips().iter().enumerate();
+    let held = grips.filter_map(|(end, grip)| {
+        let grip = grip.as_ref()?;
+        let file = GripFile {
+            pieces: grip.pieces.iter().map(|piece| piece.into()).collect(),
+            spot: [grip.spot.x, grip.spot.y],
+        };
+        Some((end, file))
+    });
+    held.collect()
+}
+
 // Проверяем, что время записывается именно тиками: это контракт точности файла.
 #[cfg(test)]
 // Модуль тестов собирается только для cargo test.
@@ -687,17 +700,4 @@ mod tests {
             Some("/media/clip.mp4")
         );
     }
-}
-
-fn grips_file(physics: &Physics) -> std::collections::BTreeMap<usize, GripFile> {
-    let grips = physics.grips().iter().enumerate();
-    let held = grips.filter_map(|(end, grip)| {
-        let grip = grip.as_ref()?;
-        let file = GripFile {
-            pieces: grip.pieces.iter().map(|piece| piece.into()).collect(),
-            spot: [grip.spot.x, grip.spot.y],
-        };
-        Some((end, file))
-    });
-    held.collect()
 }

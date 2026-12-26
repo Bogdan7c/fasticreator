@@ -1,6 +1,6 @@
 //! Состояния частиц в видеопамяти: то, из которого сейчас рисуют, и снимки, чтобы не считать с начала.
 use super::{
-    super::{ClipPath, FrameRenderer, LayerIssue, Scene, passes::Passes},
+    super::{ClipPath, FrameRenderer, LayerIssue, Scene, lead::Leads, passes::Passes},
     deck::{Deck, Easel, Shown},
 };
 use crate::{
@@ -192,6 +192,29 @@ struct Leg {
     sights: HashMap<u64, Sight>,
     /// После них состояние стоит запомнить.
     is_landmark: bool,
+    /// Номера шагов, которые ведёт физика.
+    led: Vec<u32>,
+}
+
+impl Leg {
+    /// Кто везёт облако и его источник на этих шагах. Чужим фигурам отводит место среди чисел.
+    fn leads(&mut self, easel: &Easel<'_, '_>) -> Leads {
+        let mut leads = Leads::default();
+        let first = self.to - self.steps.len() as u32;
+        for number in &self.led {
+            let place = (number - first) as usize;
+            let told = easel.content.step_at(*number, easel.scene.now());
+            if let Some(ride) = &told.ride {
+                leads.lead_step(ride, place * ToldStep::LINES);
+            }
+            if let Some(lead) = told.origin.guide().and_then(|guide| guide.lead()) {
+                let step = &mut self.steps[place];
+                let place = leads.lead_guide(lead, step.guide_place(), &mut self.numbers);
+                step.move_guide(place);
+            }
+        }
+        leads
+    }
 }
 
 struct Path {
@@ -293,6 +316,7 @@ impl Cloud {
                 steps,
                 numbers,
                 is_landmark: to == landmark,
+                led: history.led(from, to),
             });
             from = to;
         }
@@ -342,7 +366,8 @@ impl Cloud {
         if is_fresh && path.legs.is_empty() {
             // Ни одного шага ещё не было: буфер очищает пустая отправка.
             let grains = &self.states[place].grains;
-            let graph = steps(passes, (&self.plan, grains), None, None, is_fresh)?;
+            let nothing = (None, Leads::default());
+            let graph = steps(passes, (&self.plan, grains), nothing, None, is_fresh)?;
             run(passes, easel.pool, graph, None)?;
         }
         let every = path.legs.iter().flat_map(|leg| leg.sights.keys());
@@ -357,13 +382,15 @@ impl Cloud {
             let sights = std::mem::take(&mut leg.sights);
             let find = |print| sights.get(&print).copied();
             let fields = self.deck.settle(easel, &mut leg.steps, find)?;
+            let leads = leg.leads(easel);
             let grains = &self.states[place].grains;
             #[cfg(test)]
             {
                 self.worked += leg.steps.len() as u64 * u64::from(self.plan.crowd);
             }
             let passes = &mut easel.renderer.passes;
-            let graph = steps(passes, (&self.plan, grains), Some(&leg), fields, is_fresh)?;
+            let work = (Some(&leg), leads);
+            let graph = steps(passes, (&self.plan, grains), work, fields, is_fresh)?;
             is_fresh = false;
             let since = self.states[place].since;
             let snapshot = if leg.is_landmark {
@@ -464,7 +491,7 @@ impl Cloud {
 fn steps(
     passes: &mut Passes,
     (plan, grains): (&DustPlan, &Buffer),
-    leg: Option<&Leg>,
+    (leg, leads): (Option<&Leg>, Leads),
     fields: Option<Shown<'_>>,
     is_fresh: bool,
 ) -> Result<Graph> {
@@ -483,7 +510,7 @@ fn steps(
         0,
         0,
     ];
-    let gpu = passes.gpu();
+    let gpu = passes.gpu().clone();
     let fields = match fields {
         Some(Shown { buffer, grid }) => {
             let PixelSize { width, height } = grid.size;
@@ -498,16 +525,14 @@ fn steps(
         None => gpu.create_geometry(&[&[0; 16]])?,
     };
     let mut graph = Graph::default();
+    let steps = gpu.create_geometry(&[bytemuck::cast_slice(steps)])?;
+    let numbers = gpu.create_geometry(&[bytemuck::cast_slice(numbers)])?;
+    leads.run(passes, &mut graph, &numbers, Some(&steps))?;
     graph.compute(Compute {
         label: "Particle steps".to_owned(),
         pipeline,
         inputs: Vec::new(),
-        buffers: vec![
-            gpu.create_geometry(&[bytemuck::cast_slice(steps)])?,
-            gpu.create_geometry(&[bytemuck::cast_slice(numbers)])?,
-            grains.clone(),
-            fields,
-        ],
+        buffers: vec![steps, numbers, grains.clone(), fields],
         parameters: bytemuck::cast_slice(&order).to_vec(),
         groups: [plan.crowd.div_ceil(GROUP), 1, 1],
     });

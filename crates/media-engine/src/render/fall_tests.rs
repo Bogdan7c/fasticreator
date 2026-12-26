@@ -582,3 +582,6 @@ fn a_skeleton_fills_its_gaps() {
     }
     assert_eq!(point(&pixels, [24.0, 0.0]), BLACK);
 }
+
+#[path = "lead_tests.rs"]
+mod leads;

@@ -40,6 +40,8 @@ struct Piece {
 // Точка хода, пройденный до неё путь и 1 — за ней разрыв.
 @group(0) @binding(3) var<storage, read_write> points: array<vec4f>;
 @group(0) @binding(4) var<storage, read_write> pieces: array<Piece>;
+// Числа с чужими фигурами: сюда ложится ход для копий и частиц.
+@group(0) @binding(5) var<storage, read_write> told: array<vec4f>;
 
 // Отрезков гладкой кривой между соседними узелками. То же число — в `render/rope.rs`.
 const FINE = 6u;
@@ -284,5 +286,28 @@ fn lay(@builtin(global_invocation_id) id: vec3u) {
     // Кому нужен сам ход, тот узнаёт его длину по последней точке.
     for (var number = count; number < strand.points; number++) {
         points[strand.first_point + number] = vec4f(0.0, 0.0, -1.0, 1.0);
+    }
+}
+
+// Один ход, без кусков: по нему встают копии и с него летят частицы. Здесь `first_piece` — строка первого отрезка, а
+// `pieces` — сколько их отведено. За отрезками, по четыре в строке, лежит путь до конца каждого.
+@compute @workgroup_size(1)
+fn lay_way(@builtin(global_invocation_id) id: vec3u) {
+    let strand = strands[id.x];
+    let count = trace(strand);
+    var at = points[strand.first_point].xy;
+    var reached = 0.0;
+    for (var number = 0u; number < strand.pieces; number++) {
+        var segment = vec4f(at, at);
+        if number + 1u < count {
+            let before = points[strand.first_point + number];
+            at = points[strand.first_point + number + 1u].xy;
+            segment = vec4f(before.xy, at);
+            // В разрыве линии нет: отрезок сжат в точку и пути не прибавляет.
+            if before.w > 0.5 { segment = vec4f(at, at); }
+            reached += distance(segment.xy, segment.zw);
+        }
+        told[strand.first_piece + number] = segment;
+        told[strand.first_piece + strand.pieces + number / 4u][number % 4u] = reached;
     }
 }

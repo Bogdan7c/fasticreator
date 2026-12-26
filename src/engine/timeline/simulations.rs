@@ -4,7 +4,7 @@
 //! раньше него. Пока ни одна ручка не движется, все записи одинаковы, и ручки читаются один раз.
 use super::to_media_time;
 use crate::{
-    engine::{motion, plan::track::PlaybackClip, to_project_time},
+    engine::{copies_guide::whole, motion, plan::track::PlaybackClip, to_project_time},
     model::{
         simulation::{
             Force, ForcePush, MOST_FORCES, ParticleKnob as Knob, ParticleLanding, ParticleOrigin,
@@ -14,9 +14,9 @@ use crate::{
     },
 };
 use media_engine::timeline::{
-    DUST_COLORS, DustColoring, DustForce, DustLanding, DustLook, DustMeeting, DustOrigin, DustPlan,
-    DustPush, DustShape, DustSource, DustStep, Guide, LandingKind, MOST_GRAINS, Moment,
-    STEPS_PER_SECOND,
+    Carrier, DUST_COLORS, DustColoring, DustForce, DustLanding, DustLook, DustMeeting, DustOrigin,
+    DustPlan, DustPush, DustRide, DustShape, DustSource, DustStep, Guide, GuideLead, LandingKind,
+    MOST_GRAINS, Moment, RideScope, STEPS_PER_SECOND,
 };
 use std::sync::Arc;
 
@@ -172,6 +172,7 @@ impl ClipDust {
             swirl_pace: share(Knob::FlutterPace),
             forces: own.forces_at(at).iter().map(engine_force).collect(),
             meeting: None,
+            ride: None,
         })
     }
 
@@ -359,15 +360,24 @@ impl DustSource for ClipDust {
             strike(&mut step, own, (&clip, at), laid);
         }
         let is_met = !self.nearby.0.is_empty();
+        let carrier = clip.carrier_posture_at(montage_time(&clip, at)).map(whole);
+        let ride = |scope| carrier.clone().map(|carrier| DustRide { carrier, scope });
         if own.leaves_trail() {
             let meeting = is_met.then(|| self.meeting_of(&clip, number, still::PLACE));
             return DustStep {
                 meeting,
+                ride: ride(RideScope::Source),
                 ..carried(step, laid())
             };
         }
         DustStep {
             meeting: is_met.then(|| self.meeting_of(&clip, number, laid())),
+            // Картинку облака увезёт рисование, а расчёту тело нужно, только чтобы встретиться с соседями.
+            ride: ride(RideScope::Cloud).filter(|_| is_met),
+            origin: match &carrier {
+                Some(carrier) => held_in_frame(step.origin, carrier, laid()),
+                None => step.origin,
+            },
             ..step
         }
     }
@@ -428,6 +438,7 @@ fn nothing_happens() -> DustStep {
         swirl_pace: 0.0,
         forces: Vec::new(),
         meeting: None,
+        ride: None,
     }
 }
 
@@ -559,6 +570,33 @@ fn carried(step: DustStep, laid: [f64; 6]) -> DustStep {
         gravity: step.gravity * growth,
         forces: forces.collect(),
         ..step
+    }
+}
+
+/// Чужая фигура или место удара, которые не едут вместе с облаком: `carrier` увозит его картинку, а они стоят в кадре.
+fn held_in_frame(
+    origin: DustOrigin,
+    carrier: &Carrier,
+    [a, b, c, d, x, y]: [f64; 6],
+) -> DustOrigin {
+    let hold = |guide: Arc<Guide>| {
+        let nobody = GuideLead {
+            line: None,
+            source: None,
+            own: None,
+            to_frame: [[a, b, x], [c, d, y]].map(|row| row.map(|number| number as f32)),
+            pace: 0.0,
+        };
+        let lead = guide.lead().cloned().unwrap_or(nobody);
+        Arc::new(Guide::clone(&guide).led(GuideLead {
+            own: Some(carrier.clone()),
+            ..lead
+        }))
+    };
+    match origin {
+        DustOrigin::Edge(guide) => DustOrigin::Edge(hold(guide)),
+        DustOrigin::Inside(guide) => DustOrigin::Inside(hold(guide)),
+        own => own,
     }
 }
 

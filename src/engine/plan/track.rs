@@ -5,7 +5,7 @@ use crate::engine::copies_guide::{guide_at, particle_guide_at};
 use crate::engine::copy_waves;
 use crate::engine::fit::fitted_area;
 use crate::engine::shapes::silhouette_of;
-use crate::engine::solids::{Posed, stage_of};
+use crate::engine::solids::{Posed, carrier_posture_at, line_posture_at, stage_of};
 use crate::model::clip_style::ClipStyle;
 use crate::model::copies::Copies;
 use crate::model::creative::EffectStack;
@@ -481,23 +481,14 @@ impl PlaybackClip {
         stage_of(&self.sights.bodies()?)?.posture_at(self.id(), at, None)
     }
 
-    /// Поза верёвки или пружины. Верёвка до отпускания лежит там, где её нарисовали, а пружина видна сразу.
+    /// См. [`line_posture_at`].
     pub(in crate::engine) fn line_posture_at(&self, at: Time) -> Option<Posed> {
-        let is_seen = match self.tether()? {
-            LinkKind::Rope => self.is_let_go_at(at),
-            LinkKind::Spring => true,
-        };
-        is_seen.then(|| self.posture_at(at)).flatten()
+        line_posture_at(&self.clip, at, &self.sights)
     }
 
-    /// Поза того, чьё тело везёт клип: его самого или того, кому он принадлежит. `None` — клип стоит.
+    /// См. [`carrier_posture_at`].
     pub(in crate::engine) fn carrier_posture_at(&self, at: Time) -> Option<Posed> {
-        let (carrier, bodies) = self.clip.carried_by(at, &self.sights)?;
-        // Чужой предмет висит на теле где угодно: дальше половины диагонали кадра его не видно.
-        let frame = self.project_frame();
-        let far = (frame.width() as f32).hypot(frame.height() as f32) / 2.0;
-        let reach = (carrier != self.id()).then_some(far);
-        stage_of(&bodies)?.posture_at(carrier, at, reach)
+        carrier_posture_at(&self.clip, at, &self.sights)
     }
 
     /// Распадается ли титр на тела.

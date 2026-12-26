@@ -15,7 +15,11 @@ const LARGEST_SIZE = 100.0;
 
 struct Spot { place: vec2f, degrees: f32 }
 
-fn guide_segment(place: u32) -> vec4f { return copies.numbers[u32(copies.guide.x) + place]; }
+// Строку с чужой фигурой отдаёт `guide_line`: её тоже ставит `render/copies.rs`. Фигура лежит либо среди общих чисел,
+// либо там, куда её поставила физика.
+fn guide_segment(place: u32) -> vec4f { return guide_line(u32(copies.guide.x) + place); }
+
+fn guide_number(place: u32) -> f32 { return guide_line(place / 4u)[place % 4u]; }
 
 // Место на доле длины чужой линии. Отрезок ищем делением пополам: длины идут по возрастанию.
 fn along_guide(wanted_share: f32) -> Spot {
@@ -24,18 +28,19 @@ fn along_guide(wanted_share: f32) -> Spot {
     let is_at_the_end = abs(wanted_share - 1.0) < 1e-5;
     let is_on_line = wanted_share >= 0.0 && wanted_share <= 1.0;
     let share = select(fract(wanted_share), wanted_share, is_on_line);
-    let wanted = select(share, select(1.0, 0.0, is_closed), is_at_the_end) * copies.course.y;
     let lengths = u32(copies.guide.z);
     let last = u32(copies.guide.y) - 1u;
+    let whole = guide_number(lengths + last);
+    let wanted = select(share, select(1.0, 0.0, is_closed), is_at_the_end) * whole;
     var low = 0u;
     var high = last;
     for (var step = 0u; step < 32u && low < high; step++) {
         let middle = (low + high) / 2u;
-        if number_at(lengths + middle) < wanted { low = middle + 1u; } else { high = middle; }
+        if guide_number(lengths + middle) < wanted { low = middle + 1u; } else { high = middle; }
     }
     var before = 0.0;
-    if low > 0u { before = number_at(lengths + low - 1u); }
-    let part = clamp((wanted - before) / max(number_at(lengths + low) - before, 1e-6), 0.0, 1.0);
+    if low > 0u { before = guide_number(lengths + low - 1u); }
+    let part = clamp((wanted - before) / max(guide_number(lengths + low) - before, 1e-6), 0.0, 1.0);
     let segment = guide_segment(low);
     let way = segment.zw - segment.xy;
     return Spot(segment.xy + way * part, degrees(atan2(way.y, way.x)) * copies.course.w);
@@ -72,6 +77,18 @@ fn arranged_spot(index: f32) -> Spot {
     let columns = max(u32(sides.x), 1u);
     let cell = vec2f(f32(u32(index) % columns), f32(u32(index) / columns));
     return Spot((cell - (sides - 1.0) / 2.0) * copies.course.xy + copies.course.zw, 0.0);
+}
+
+// Куда физика увезла фигуру вместе с копией, которая на ней стоит.
+fn led(spot: Spot) -> Spot {
+    let line = u32(copies.guide.w);
+    if line == 0u { return spot; }
+    let x = guide_line(line);
+    let y = guide_line(line + 1u);
+    let at = vec3f(spot.place, 1.0);
+    // Вдоль линии копия поворачивается, только если её об этом просили, а внутри фигуры едет как приклеенная.
+    let turns = select(1.0, copies.course.w, copies.arranged.x == ALONG);
+    return Spot(vec2f(dot(x.xyz, at), dot(y.xyz, at)), spot.degrees + degrees(atan2(y.x, x.x)) * turns);
 }
 
 // Множитель, применённый `steps` раз.
@@ -169,14 +186,16 @@ fn place_copy(@builtin(vertex_index) corner: u32, @builtin(instance_index) numbe
         random[lane] = formula_rand(index * RANDOM_LANES + f32(lane), copies.sides.w) * 2.0 - 1.0;
     }
     let waved = moved_by_waves(index, spot.place);
-    let rest = spot.place + each_offset(index) + copies.offsets.zw * index
+    // Очередь волн идёт по местам в самой фигуре: от того, как она упала, порядок не меняется.
+    let stood = led(spot);
+    let rest = stood.place + each_offset(index) + copies.offsets.zw * index
         + copies.scatter_offset.xy * vec2f(random[0], random[1]);
     let zoned = changed_by_zones(rest);
     let size = waved.size * zoned.size * each_size(index) * grown(copies.next.y, index) * (1.0 + copies.scatter.y * random[3]);
     let faded = 1.0 - copies.scatter.z * (random[4] + 1.0) / 2.0;
     let opacity = clamp(waved.opacity * zoned.opacity * each_opacity(index) * grown(copies.next.z, index) * faded, 0.0, 1.0);
     if size <= 0.0 || opacity <= 0.0 { return NOWHERE; }
-    let degrees = spot.degrees + waved.degrees + zoned.degrees + each_turn(index) + copies.next.x * index
+    let degrees = stood.degrees + waved.degrees + zoned.degrees + each_turn(index) + copies.next.x * index
         + copies.scatter.x * random[2];
     let offset = rest + waved.offset + zoned.offset;
 

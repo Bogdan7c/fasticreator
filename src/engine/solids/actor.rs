@@ -274,10 +274,10 @@ impl Actor {
 
     /// Мягкие части в точках клипа. `None` — у части нет края.
     pub(super) fn limp_shapes(&self, films: &Films) -> Vec<Option<LimpShape>> {
-        let own = self.own_outlines(films).into_iter().enumerate();
+        let own = self.own_outlines(films);
         let Some(letters) = &self.letters else {
             let still = Shift::STILL;
-            let shapes = own.map(|(_, rings)| {
+            let shapes = own.into_iter().map(|rings| {
                 Some(LimpShape {
                     rings: rings?,
                     shift: still,
@@ -290,7 +290,7 @@ impl Actor {
         let at = self.posing_moment();
         let look = clip.posed_look_at(at);
         let stands = self.stands_of(clip, at);
-        let shapes = own.map(|(part, rings)| {
+        let shapes = own.into_iter().enumerate().map(|(part, rings)| {
             let stand = stands.get(part)?;
             let carried =
                 |[x, y]: [f32; 2]| look.untouched(stand.on_frame([x - corner[0], y - corner[1]]));

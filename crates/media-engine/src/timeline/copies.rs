@@ -11,7 +11,10 @@ pub use queue::{CopyOrder, CopyWave};
 pub(crate) use zones::LEAST_REACH;
 pub use zones::{CopyZone, ZoneOutline};
 
-use super::Moment;
+use super::{
+    BentLine, GuideLead, Moment,
+    lead::{combined, reversed},
+};
 use formula::{Formula, Input, Surroundings};
 use std::sync::Arc;
 
@@ -52,6 +55,14 @@ pub enum Arrangement {
 }
 
 impl Arrangement {
+    /// Чужая фигура, по которой стоят копии.
+    pub(crate) fn guide(&self) -> Option<&Guide> {
+        match self {
+            Self::Along { guide, .. } | Self::Inside { guide, .. } => Some(guide),
+            Self::Grid { .. } | Self::Circle { .. } => None,
+        }
+    }
+
     pub fn inside(guide: Arc<Guide>, spacing: [f64; 2]) -> Self {
         Self::Inside { guide, spacing }
     }
@@ -76,6 +87,8 @@ pub struct Guide {
     /// Длина линии от начала до конца каждого отрезка.
     reached: Vec<f32>,
     is_closed: bool,
+    /// Фигуру ведёт физика: где она сейчас, знает видеокарта, а отрезки помнят, какой её нарисовали.
+    lead: Option<Box<GuideLead>>,
 }
 
 /// Отрезков бывают тысячи: словами о фигуре сказано только то, что можно прочесть.
@@ -86,6 +99,7 @@ impl std::fmt::Debug for Guide {
             .field("segments", &self.segments.len())
             .field("length", &self.length())
             .field("is_closed", &self.is_closed)
+            .field("lead", &self.lead)
             .finish()
     }
 }
@@ -109,7 +123,35 @@ impl Guide {
             is_closed,
             reached,
             segments,
+            lead: None,
         })
+    }
+
+    /// Та же фигура, но стоит она там, куда её увела физика.
+    #[must_use]
+    pub fn led(self, lead: GuideLead) -> Self {
+        Self {
+            is_closed: self.is_closed && lead.line.is_none(),
+            lead: Some(Box::new(lead)),
+            ..self
+        }
+    }
+
+    pub fn lead(&self) -> Option<&GuideLead> {
+        self.lead.as_deref()
+    }
+
+    /// Та же ли это фигура, если забыть о физике.
+    pub(crate) fn looks_like(&self, other: &Self) -> bool {
+        self.segments == other.segments
+    }
+
+    /// Фигура без физики: такой её нарисовали.
+    pub(crate) fn at_rest(&self) -> Self {
+        Self {
+            lead: None,
+            ..self.clone()
+        }
     }
 
     /// Та же линия там, куда её уводит плоский перевод `[a, b, c, d, e, f]`: `(a·x + b·y + e, c·x + d·y + f)`.
@@ -123,7 +165,20 @@ impl Guide {
             let ([x0, y0], [x1, y1]) = (place(*x0, *y0), place(*x1, *y1));
             [x0, y0, x1, y1]
         });
-        Self::new(segments.collect())
+        let placed = Self::new(segments.collect())?;
+        let Some(lead) = self.lead() else {
+            return Some(placed);
+        };
+        let onto = [[a, b, e], [c, d, f]].map(|row| row.map(|number| number as f32));
+        let line = lead.line.clone().map(|line| BentLine {
+            to_clip: combined(onto, line.to_clip),
+            ..line
+        });
+        Some(placed.led(GuideLead {
+            line,
+            to_frame: combined(lead.to_frame, reversed(onto)?),
+            ..lead.clone()
+        }))
     }
 
     pub(crate) fn segments(&self) -> &[[f32; 4]] {

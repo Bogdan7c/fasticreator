@@ -1,7 +1,7 @@
 //! Перевод снимка документа в таймлайн движка: единицы, порядок слоёв, эффекты, переходы.
 pub(in crate::engine) mod copies;
 mod dust_neighbours;
-mod fall;
+pub(super) mod fall;
 mod falls;
 mod knocks;
 mod picture;

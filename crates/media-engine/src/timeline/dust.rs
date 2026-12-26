@@ -13,7 +13,7 @@ use neighbours::Prints;
 pub use neighbours::{DustLanding, DustMeeting, DustNeighbours, LandingKind};
 pub(crate) use neighbours::{Sight, SightRole};
 
-use super::{Guide, Moment};
+use super::{DustRide, Guide, Moment};
 use crate::{
     stacks::Printer,
     time::{MediaTime, TICKS_PER_SECOND},
@@ -49,6 +49,20 @@ pub enum DustOrigin {
     PictureEdge,
     /// Любая точка на ней.
     PictureInside,
+}
+
+impl DustOrigin {
+    pub(crate) fn guide(&self) -> Option<&Arc<Guide>> {
+        match self {
+            Self::Edge(guide) | Self::Inside(guide) => Some(guide),
+            Self::Point
+            | Self::Line
+            | Self::Ellipse
+            | Self::Box
+            | Self::PictureEdge
+            | Self::PictureInside => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +123,8 @@ pub struct DustStep {
     pub forces: Vec<DustForce>,
     /// Что вокруг облака на этом шаге. `None` — облако ни с кем не встречается.
     pub meeting: Option<DustMeeting>,
+    /// Тело, которое везёт облако. Всё остальное в записи — о том, где оно было бы без физики. `None` — его не везут.
+    pub ride: Option<DustRide>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

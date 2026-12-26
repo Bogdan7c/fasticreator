@@ -124,7 +124,14 @@ fn flight_pace(clip: &VisualClip, at: Moment<'_>) -> Option<f64> {
         let motion = content.motion.as_ref()?;
         Some(motion.fall_at(at, &nothing)?.pace)
     };
-    clip.fall_at(at).map(|fall| fall.pace).or_else(of_letters)
+    let of_guide = || {
+        let copies = clip.copies.as_ref()?.copies_at(at);
+        let guide = copies.arrangement.guide()?;
+        Some(guide.lead()?.pace)
+    };
+    let own = clip.fall_at(at).map(|fall| fall.pace).or_else(of_letters);
+    // Копии едут и сами, и вместе с фигурой, по которой стоят.
+    [own, of_guide()].into_iter().flatten().reduce(|a, b| a + b)
 }
 
 /// Уносит ли физика клип целиком: картинка у такого одна на все места.

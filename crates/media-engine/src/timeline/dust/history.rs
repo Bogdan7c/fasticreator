@@ -7,8 +7,11 @@ use super::{
     MOST_FORCES, Moment, Sight, SightRole,
 };
 use crate::time::MediaTime;
-use crate::timeline::dust::STEPS_PER_SECOND;
-use std::{collections::HashMap, sync::Arc};
+use crate::timeline::{dust::STEPS_PER_SECOND, print_of};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 /// Все силы шага, парами строк: место, радиус, сила; вид и направление.
 type Forces = [[f32; 4]; MOST_FORCES * 2];
@@ -31,7 +34,8 @@ struct Record {
     air: [f32; 4],
     /// Скорость завихрений, частота, их время.
     swirl: [f32; 4],
-    /// Чужая фигура. Здесь — её отпечаток и номер в списке, а при отправке — места её чисел.
+    /// Чужая фигура. Здесь — её отпечаток и номер в списке, а при отправке — места её чисел: первый отрезок, их число,
+    /// место первой длины и строка перевода за телом.
     guide: [u32; 4],
     /// Точка облака → точка кадра: поворот и рост.
     laid: [f32; 4],
@@ -77,6 +81,18 @@ impl ToldStep {
             .filter(|print| *print != 0)
     }
 
+    /// Строк в записи: столько же, сколько у `Step` в шейдере.
+    pub(crate) const LINES: usize = size_of::<Self>() / size_of::<[f32; 4]>();
+
+    /// Где среди чисел лежит чужая фигура этого шага.
+    pub(crate) const fn guide_place(&self) -> [u32; 4] {
+        self.record.guide
+    }
+
+    pub(crate) const fn move_guide(&mut self, place: [u32; 4]) {
+        self.record.guide = place;
+    }
+
     /// Ставит вместо отпечатков места полей в видеопамяти.
     pub(crate) fn settle(&mut self, place: impl Fn(u64) -> Option<u32>) {
         let find = |low: u32, high: u32| {
@@ -106,6 +122,9 @@ pub(crate) struct History {
     forces: Vec<(u32, Forces)>,
     prints: Vec<u64>,
     guides: Vec<(Arc<Guide>, u64)>,
+    /// Шаги, на которых облако или его источник ведёт физика. Самих поз здесь нет: они держали бы в видеопамяти всю ленту
+    /// расчёта. Их спрашивают снова, когда шаг считают.
+    led: BTreeSet<u32>,
     /// Силуэты, которые встречались: по отпечатку — кто это и когда его таким видно.
     sights: HashMap<u64, Sight>,
     /// Сколько частиц родилось бы к этому шагу, если бы они бывали дробными.
@@ -164,7 +183,12 @@ impl History {
         if self.forces.last().is_none_or(|(_, last)| *last != forces) {
             self.forces.push((number, forces));
         }
-        let print = mixed(self.print(number), bytemuck::bytes_of(&record));
+        let mut print = mixed(self.print(number), bytemuck::bytes_of(&record));
+        let lead = step.origin.guide().and_then(|guide| guide.lead());
+        if lead.is_some() || step.ride.is_some() {
+            self.led.insert(number);
+            print = mixed(print, &print_of(&(lead, &step.ride)).to_le_bytes());
+        }
         let print = mixed(print, bytemuck::cast_slice(&forces[..acting * 2]));
         self.steps.push(record);
         self.prints.push(print);
@@ -172,19 +196,28 @@ impl History {
 
     /// Чужая фигура хранится один раз, сколько бы шагов по ней ни шло.
     fn guide(&mut self, origin: &DustOrigin) -> [u32; 4] {
-        let (DustOrigin::Edge(guide) | DustOrigin::Inside(guide)) = origin else {
+        let Some(guide) = origin.guide() else {
             return [0; 4];
         };
-        let is_same = |known: &Arc<Guide>| Arc::ptr_eq(known, guide) || known == guide;
+        let is_same = |known: &Arc<Guide>| Arc::ptr_eq(known, guide) || known.looks_like(guide);
         // Ищем с конца: фигура почти всегда та же, что на прошлом шаге.
         let known = self.guides.iter().rposition(|(known, _)| is_same(known));
         let place = known.unwrap_or_else(|| {
             let print = mixed(0, bytemuck::cast_slice(guide.segments()));
-            self.guides.push((guide.clone(), print));
+            let own = match guide.lead() {
+                Some(_) => Arc::new(guide.at_rest()),
+                None => guide.clone(),
+            };
+            self.guides.push((own, print));
             self.guides.len() - 1
         });
         let print = self.guides[place].1;
         [print as u32, (print >> 32) as u32, place as u32, 0]
+    }
+
+    /// Шаги из `from..to`, которые ведёт физика.
+    pub(crate) fn led(&self, from: u32, to: u32) -> Vec<u32> {
+        self.led.range(from..to).copied().collect()
     }
 
     /// Сколько частиц родилось за все известные шаги.
@@ -258,7 +291,7 @@ impl History {
     }
 }
 
-/// Кладёт фигуру к числам. Отдаёт место первого отрезка, их число, место первой длины и замкнута ли линия.
+/// Кладёт фигуру к числам. Отдаёт место первого отрезка, их число, место первой длины и ноль: её никто не везёт.
 fn put(guide: &Guide, numbers: &mut Vec<[f32; 4]>) -> [u32; 4] {
     let first = numbers.len() as u32;
     numbers.extend(guide.segments());
@@ -269,7 +302,7 @@ fn put(guide: &Guide, numbers: &mut Vec<[f32; 4]>) -> [u32; 4] {
         four
     }));
     let count = guide.segments().len() as u32;
-    [first, count, lengths, u32::from(guide.is_closed())]
+    [first, count, lengths, 0]
 }
 
 fn record(number: u32, step: &DustStep) -> Record {

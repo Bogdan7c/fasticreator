@@ -79,6 +79,13 @@ fn on_edge(guide: vec4u, share: f32) -> vec2f {
     return mix(segment.xy, segment.zw, part);
 }
 
+// Куда физика увезла точку чужой фигуры: перевод поставил `lead.wgsl`.
+fn led(guide: vec4u, point: vec2f) -> vec2f {
+    if guide.w == 0u { return point; }
+    let at = vec3f(point, 1.0);
+    return vec2f(dot(numbers[guide.w].xyz, at), dot(numbers[guide.w + 1u].xyz, at));
+}
+
 fn is_inside(guide: vec4u, point: vec2f) -> bool {
     var turns = 0;
     for (var place = 0u; place < guide.y; place++) {
@@ -186,11 +193,11 @@ fn birthplace(now: Step, number: u32) -> Spot {
     } else if kind == BOX {
         own = (random.xy * 2.0 - 1.0) * now.sides.xy;
     } else if kind == EDGE {
-        return Spot(on_edge(now.guide, random.x), true);
+        return Spot(led(now.guide, on_edge(now.guide, random.x)), true);
     } else if kind == INSIDE {
         for (var turn = 0u; turn < TRIES; turn++) {
             let point = now.origin.xy + (chance(number, 16u + turn).xy * 2.0 - 1.0) * now.sides.xy;
-            if is_inside(now.guide, point) { return Spot(point, true); }
+            if is_inside(now.guide, point) { return Spot(led(now.guide, point), true); }
         }
         return Spot(own, false);
     } else if kind == PICTURE_EDGE || kind == PICTURE_INSIDE {

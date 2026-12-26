@@ -26,7 +26,7 @@ const VIEW: PixelSize = PixelSize {
 };
 
 impl Stage {
-    fn shoot(&self, at: f64) -> Pixels {
+    pub(super) fn shoot(&self, at: f64) -> Pixels {
         let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
         let montage = timeline(&self.plan());
         let at = to_media_time(seconds(at));
@@ -37,12 +37,12 @@ impl Stage {
 }
 
 /// Светло ли в точке кадра, отсчитанной от его середины, как в документе.
-fn is_lit(pixels: &Pixels, [x, y]: [f64; 2]) -> bool {
+pub(super) fn is_lit(pixels: &Pixels, [x, y]: [f64; 2]) -> bool {
     let [red, green, blue] = pixels.at(x / 1920.0 + 0.5, y / 1080.0 + 0.5);
     red.max(green).max(blue) > 40
 }
 
-fn rope(stage: &mut Stage, from: [f32; 2], to: [f32; 2]) -> crate::model::ids::ClipId {
+pub(super) fn rope(stage: &mut Stage, from: [f32; 2], to: [f32; 2]) -> crate::model::ids::ClipId {
     let [from, to] = [from, to].map(|[x, y]| MaskVector::new(x, y));
     let frame = stage.project.settings().frame_size();
     let line = Shape::between(ShapeKind::Line, frame, from, to);

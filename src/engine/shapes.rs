@@ -168,7 +168,7 @@ fn frame_in(clip: &PlaybackClip, at: Time) -> Option<LaidArea> {
     .corners();
     let corners = corners.map(|corner| style.untouched(corner));
     let is_known = corners.iter().all(|corner| corner.is_finite());
-    LaidArea::around(corners.into_iter()).filter(|_| is_known)
+    LaidArea::around(corners).filter(|_| is_known)
 }
 
 fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {

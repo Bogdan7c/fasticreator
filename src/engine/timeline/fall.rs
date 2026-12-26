@@ -4,11 +4,12 @@ use crate::{
     model::{
         clip_style::ClipStyle,
         mask::MaskVector,
-        physics::{LinkKind, PhysicsKnob},
+        physics::{LinkKind, Physics, PhysicsKnob},
+        simulation::Simulation,
         time::Time,
     },
 };
-use media_engine::timeline::{BentLine, Coils, Fall, FallLook, FallSource, Moment};
+use media_engine::timeline::{BentLine, Coils, Fall, FallLook, FallSource, FlatRows, Moment};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -16,7 +17,9 @@ struct Falling(PlaybackClip);
 
 /// `None` — физики в монтаже нет или она клипа не касается.
 pub(super) fn source_of(clip: &PlaybackClip) -> Option<Arc<dyn FallSource>> {
-    let may_fall = clip.bodies().is_some() || clip.belongs_to_another();
+    // За облаком, которое оставляет след, едет только источник: его уводит сам расчёт частиц, а картинка стоит в кадре.
+    let stays = clip.simulation().is_some_and(Simulation::leaves_trail);
+    let may_fall = !stays && (clip.bodies().is_some() || clip.belongs_to_another());
     may_fall.then(|| Arc::new(Falling(clip.clone())) as Arc<dyn FallSource>)
 }
 
@@ -50,31 +53,39 @@ impl FallSource for Falling {
 
 fn line_of(clip: &PlaybackClip, at: Time) -> Option<Fall> {
     let Posed { posture, pace } = clip.line_posture_at(at)?;
-    let coils = match clip.tether()? {
+    let look = FallLook::Line(BentLine {
+        posture,
+        to_clip: to_clip(&clip.shown_style_at(at))?,
+        coils: coils_of(clip.tether()?, clip.physics()?, clip.local_time(at)),
+    });
+    Some(Fall { look, pace })
+}
+
+/// Витки пружины в момент `local` от начала её клипа. `None` — это верёвка.
+pub(in crate::engine) fn coils_of(kind: LinkKind, physics: &Physics, local: Time) -> Option<Coils> {
+    match kind {
         LinkKind::Rope => None,
         LinkKind::Spring => {
-            let physics = clip.physics()?;
-            let number = |knob| physics.number_at(knob, clip.local_time(at));
+            let number = |knob| physics.number_at(knob, local);
             Some(Coils {
                 count: number(PhysicsKnob::Coils).max(0.0) as u32,
                 width: number(PhysicsKnob::CoilWidth),
             })
         }
-    };
-    let look = FallLook::Line(BentLine {
-        posture,
-        to_clip: to_clip(&clip.shown_style_at(at))?,
-        coils,
-    });
-    Some(Fall { look, pace })
+    }
 }
 
 /// Перевод точки кадра в точку клипа. `None` — клип сжат в точку, и места в нём не различить.
-fn to_clip(style: &ClipStyle) -> Option<[[f32; 3]; 2]> {
+fn to_clip(style: &ClipStyle) -> Option<FlatRows> {
+    flat_rows(|point| style.untouched(point))
+}
+
+/// Плоский перевод строками, каким его видит видеокарта. `None` — ответы не числа.
+pub(in crate::engine) fn flat_rows(way: impl Fn(MaskVector) -> MaskVector) -> Option<FlatRows> {
     /// Чем дальше пробные точки, тем меньше значит округление.
     const FAR: f32 = 1000.0;
     let [origin, right, below] =
-        [[0.0, 0.0], [FAR, 0.0], [0.0, FAR]].map(|[x, y]| style.untouched(MaskVector::new(x, y)));
+        [[0.0, 0.0], [FAR, 0.0], [0.0, FAR]].map(|[x, y]| way(MaskVector::new(x, y)));
     let across = right.minus(origin).times(1.0 / FAR);
     let down = below.minus(origin).times(1.0 / FAR);
     let is_known = [origin, across, down].iter().all(|place| place.is_finite());

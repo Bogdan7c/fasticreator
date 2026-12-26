@@ -5,6 +5,7 @@
 use super::{
     FrameRenderer,
     geometry::{Extent, clip_rows, crop_window},
+    lead::Leads,
     passes::{COUNTED_TOGETHER, CopiesRequest, Counting, canvas},
     pins::Rubber,
     posture,
@@ -150,18 +151,24 @@ impl FrameRenderer {
     ) -> Result<Image> {
         let target = canvas(graph, output);
         let mut told = Told::by(&copies.formulas)?;
-        let ride = match ride {
+        let mut places = Vec::new();
+        let (guide, live) = told.add_guide(&copies.arrangement);
+        if let Some(LiveGuide { lines, leads }) = live {
+            let gpu = self.passes.gpu();
+            let lines = gpu.create_geometry(&[bytemuck::cast_slice(&lines)])?;
+            leads.run(&mut self.passes, graph, &lines, None)?;
+            places.push(lines);
+        }
+        match ride {
             Some((posture, part)) => {
-                let places = posture::stand(&mut self.passes, graph, &[posture], [0.0; 2])?.places;
-                told.add_ride(posture.skeleton.heads.get(part).copied().flatten(), project);
-                Some(places)
+                let standing = posture::stand(&mut self.passes, graph, &[posture], [0.0; 2])?;
+                let head = posture.skeleton.heads.get(part).copied().flatten();
+                if told.add_ride(head, project, places.len()) {
+                    places.push(standing.places);
+                }
             }
-            None => {
-                told.stay();
-                None
-            }
-        };
-        let guide = told.add_guide(&copies.arrangement);
+            None => told.stay(),
+        }
         let lists = Lists {
             guide,
             waves: told.add_waves(copies),
@@ -176,7 +183,7 @@ impl FrameRenderer {
             parameters: [bytemuck::bytes_of(&parameters), numbers].concat(),
             drawing: told.drawing,
             counting: told.counting,
-            ride,
+            places,
             count: copies.count(),
             bands: bands(&finished, style, copies, (project, output)),
         };
@@ -340,14 +347,21 @@ impl Told {
         self.drawing += "fn carried(at: vec3f) -> vec3f { return at; }\n";
     }
 
-    /// Вся стена уехала вместе с телом, поза которого начинается в `head`. Места на холсте — от -1 до 1.
-    fn add_ride(&mut self, head: Option<usize>, project: PixelSize) {
+    /// Номер входа для буфера, перед которым рисование читает ещё `before`. Входы идут подряд, а ответы формул есть не
+    /// всегда.
+    fn binding(&self, before: usize) -> usize {
+        4 + usize::from(self.counting.is_some()) + before
+    }
+
+    /// Вся стена уехала вместе с телом, поза которого начинается в `head`. Места на холсте — от -1 до 1. Отвечает, нужна ли
+    /// рисованию поза: без тела ехать не с кем.
+    fn add_ride(&mut self, head: Option<usize>, project: PixelSize, before: usize) -> bool {
         let Some(head) = head else {
-            return self.stay();
+            self.stay();
+            return false;
         };
         let half = [project.width, project.height].map(|side| side as f32 / 2.0);
-        // Буферы идут подряд: ответы формул есть не всегда.
-        let binding = if self.counting.is_some() { 5 } else { 4 };
+        let binding = self.binding(before);
         self.drawing += &format!(
             "@group(0) @binding({binding}) var<storage, read> places: array<vec4f>;
 fn carried(at: vec3f) -> vec3f {{
@@ -359,21 +373,51 @@ fn carried(at: vec3f) -> vec3f {{
             half[1],
             head + 1,
         );
+        true
     }
 
-    /// Добавляет к числам чужую фигуру. Отдаёт поле `guide` шейдера: где она лежит.
-    fn add_guide(&mut self, arrangement: &Arrangement) -> [f32; 4] {
-        let (Arrangement::Along { guide, .. } | Arrangement::Inside { guide, .. }) = arrangement
-        else {
-            return [0.0; 4];
+    /// Добавляет чужую фигуру. Отдаёт поле `guide` шейдера: где она лежит. Ту, которую ведёт физика, видеокарта ставит
+    /// сама, поэтому у неё свои строки, а не общие числа.
+    fn add_guide(&mut self, arrangement: &Arrangement) -> ([f32; 4], Option<LiveGuide>) {
+        let guide = arrangement.guide();
+        let lead = guide.and_then(|guide| guide.lead());
+        if lead.is_some() {
+            self.drawing += &format!(
+                "@group(0) @binding({}) var<storage, read> guide_lines: array<vec4f>;
+fn guide_line(line: u32) -> vec4f {{ return guide_lines[line]; }}
+",
+                self.binding(0)
+            );
+        } else {
+            self.drawing += "fn guide_line(line: u32) -> vec4f { return copies.numbers[line]; }\n";
+        }
+        let Some(guide) = guide else {
+            return ([0.0; 4], None);
         };
-        let first_segment = self.numbers.len();
-        self.numbers.extend(guide.segments());
-        let first_length = self.numbers.len() * 4;
-        self.numbers.extend(packed(guide.reached().iter().copied()));
-        let count = guide.segments().len();
-        [first_segment, count, first_length, 0].map(|place| place as f32)
+        let mut lines = Vec::new();
+        let onto = match lead {
+            Some(_) => &mut lines,
+            None => &mut self.numbers,
+        };
+        let first = onto.len();
+        onto.extend(guide.segments());
+        let lengths = onto.len() * 4;
+        onto.extend(packed(guide.reached().iter().copied()));
+        let place = [first, guide.segments().len(), lengths, 0].map(|place| place as u32);
+        let Some(lead) = lead else {
+            return (place.map(|place| place as f32), None);
+        };
+        let mut leads = Leads::default();
+        let place = leads.lead_guide(lead, place, &mut lines);
+        let live = LiveGuide { lines, leads };
+        (place.map(|place| place as f32), Some(live))
     }
+}
+
+/// Фигура, которую ведёт физика: строки, где она лежит, и кто её по ним расставит.
+struct LiveGuide {
+    lines: Vec<[f32; 4]>,
+    leads: Leads,
 }
 
 impl Told {
@@ -542,16 +586,10 @@ impl Parameters {
                 slide,
                 turns_along,
             } => {
-                let length = guide.reached().last().copied().unwrap_or(0.0);
                 let flag = |is_on| f64::from(u8::from(is_on));
                 // Целые обороты на место не влияют, а точность у больших чисел хуже.
                 let slide = slide % 1.0;
-                let course = [
-                    slide,
-                    f64::from(length),
-                    flag(guide.is_closed()),
-                    flag(*turns_along),
-                ];
+                let course = [slide, 0.0, flag(guide.is_closed()), flag(*turns_along)];
                 (2.0, 1, course)
             }
             Arrangement::Inside { guide, spacing } => {
