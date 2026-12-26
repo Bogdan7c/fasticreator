@@ -3,7 +3,7 @@
 //! Процессор говорит, сколько крупинок появляется на шаге, откуда и какие у вещества свойства. Где каждая из них, он не знает:
 //! места уходят на ту же ленту ([`crate::Reel`]), и рисование читает их там.
 use crate::{
-    Hold, PhysicsError, Result,
+    Hold, PhysicsError, Result, near,
     solver::{Setup, whole},
     world::State,
 };
@@ -13,6 +13,7 @@ use std::ops::Range;
 
 const MATTER: &str = concat!(
     include_str!("shaders/matter.wgsl"),
+    include_str!("shaders/near.wgsl"),
     include_str!("shaders/bodies.wgsl"),
     include_str!("shaders/shape.wgsl"),
 );
@@ -21,9 +22,6 @@ const MATTER: &str = concat!(
 const DT: f32 = 1.0 / crate::STEPS_PER_SECOND as f32;
 /// Крупинок в клетке в покое: `FULL`.
 pub const GRAINS_IN_CELL: f32 = 4.0;
-/// Сторона квадрата, у которого свой список тел, и слов в списке: `TILE` и `RECORD`.
-const TILE: u32 = 4;
-const NEAR_WORDS: u64 = 16;
 const GRAIN_BYTES: u64 = 64;
 const GROUP: u32 = 64;
 /// Так шейдер узнаёт, что тела или числа нет: `NOBODY` и `EMPTY`.
@@ -207,7 +205,7 @@ impl Basin {
     }
 
     fn tiles(&self) -> u32 {
-        self.size[0].div_ceil(TILE) * self.size[1].div_ceil(TILE)
+        near::tiles(self.size)
     }
 
     /// Проверяет, что записи шагов подходят этому миру.
@@ -424,7 +422,7 @@ impl Pool {
             grains: storage(basin.grains as u64 * GRAIN_BYTES)?,
             given: storage(nodes * 12)?,
             flow: storage(nodes * 16)?,
-            near: storage(u64::from(basin.tiles()) * NEAR_WORDS * 4)?,
+            near: storage(near::bytes(basin.size))?,
             nudges: storage(bodies * 16)?,
             swept: storage(bodies * 16)?,
             heard: storage(16)?,

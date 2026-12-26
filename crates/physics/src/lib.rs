@@ -18,6 +18,7 @@
 //! немногих названных тел.
 mod form;
 mod matter;
+mod near;
 mod reel;
 mod shatter;
 mod solver;
