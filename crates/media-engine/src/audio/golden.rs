@@ -569,3 +569,16 @@ fn a_start_from_any_sample_continues_the_whole() {
         }
     }
 }
+
+/// Монтаж, сыгранный назад, — тот же звук с конца, до бита и на стыках кусков.
+#[test]
+fn the_montage_played_backward_mirrors_itself() {
+    for rate in RATES {
+        for case in plain_cases(rate, [0; 4]) {
+            let mut backward = case.as_played_backward();
+            backward.reverse();
+            backward.chunks_exact_mut(2).for_each(<[f32]>::reverse);
+            assert!(backward == case.as_exported(), "{}", case.name);
+        }
+    }
+}

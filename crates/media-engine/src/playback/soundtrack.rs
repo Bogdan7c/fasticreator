@@ -234,10 +234,19 @@ mod tests {
     impl crate::audio::golden::SoundCase {
         /// Звук, который получает карта, теми же кусками, какими его досыпает поток звука.
         pub(crate) fn as_played(&self) -> Vec<f32> {
+            self.play(self.range.start, 1.0)
+        }
+
+        /// То же место, сыгранное с конца к началу.
+        pub(crate) fn as_played_backward(&self) -> Vec<f32> {
+            self.play(self.range.end, -1.0)
+        }
+
+        fn play(&self, from: MediaTime, rate: f64) -> Vec<f32> {
             use crate::playback::sound::{BLOCK_FRAMES, CHANNELS};
             let mut soundtrack = Soundtrack::new(Arc::new(self.timeline.clone()));
             let format = self.timeline.audio;
-            soundtrack.start(format, self.range.start, 1.0).unwrap();
+            soundtrack.start(format, from, rate).unwrap();
             let mut played = Vec::new();
             let mut block = vec![0.0; BLOCK_FRAMES * CHANNELS];
             while played.len() < self.length() {
@@ -358,6 +367,66 @@ mod tests {
             .skip(RATE / 2);
         let worst = apart.fold(0.0, f32::max);
         assert!(worst < 0.001, "{worst}");
+    }
+
+    /// Сколько раз файл сейчас открыт у нашего процесса.
+    #[cfg(target_os = "linux")]
+    fn times_open(path: &std::path::Path) -> usize {
+        let path = path.canonicalize().unwrap();
+        let open = std::fs::read_dir("/proc/self/fd").unwrap();
+        // Пока читаем список, соседние тесты закрывают свои файлы: их ссылок уже нет.
+        open.filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .filter(|target| *target == path)
+            .count()
+    }
+
+    /// Монтаж из сотни коротких склеек. Файлы пройденных клипов закрываются, в какую сторону ни
+    /// играть; составной клип внутри себя ведёт себя так же.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn passed_clips_close_their_files_in_both_directions() {
+        const CLIPS: u64 = 100;
+        const LENGTH: f64 = 0.05;
+        /// Между кусками открыты клипы у края последнего. Без закрытия каждые полсекунды хода
+        /// назад добавляли бы ещё два.
+        const NEARBY: usize = 4;
+        let montage = |file: &str| {
+            let path = media(
+                file,
+                "-f lavfi -i aevalsrc=0.1|0.1:s=48000:d=1 -c:a pcm_f32le",
+            );
+            let clips = (0..CLIPS).map(|index| {
+                let start = index as f64 * LENGTH;
+                crate::test_support::audio_clip(index, path.clone(), start, start + LENGTH, 0.2)
+            });
+            let mut montage = timeline(Vec::new());
+            montage.audio_clips = clips.collect();
+            montage.duration = seconds(CLIPS as f64 * LENGTH);
+            (montage, path)
+        };
+        let (flat, flat_file) = montage("closing-flat.wav");
+        let (inner, inner_file) = montage("closing-nested.wav");
+        let mut nested = timeline(Vec::new());
+        let mut outer = crate::test_support::audio_clip(1, "".into(), 0.0, 5.0, 0.0);
+        outer.segment.material = crate::timeline::Material::Montage(Arc::new(inner));
+        nested.audio_clips = vec![outer];
+        for (montage, path) in [(flat, flat_file), (nested, inner_file)] {
+            let montage = Arc::new(montage);
+            for (from, rate) in [(0.0, 1.0), (5.0, -1.0)] {
+                let mut soundtrack = Soundtrack::new(montage.clone());
+                soundtrack
+                    .start(montage.audio, seconds(from), rate)
+                    .unwrap();
+                let mut most = 0;
+                let mut heard = vec![0.0; RATE / 10 * 2];
+                for _ in 0..45 {
+                    soundtrack.read(&mut heard).unwrap();
+                    assert!(heard.iter().all(|sample| *sample > 0.05), "{rate}x");
+                    most = most.max(times_open(&path));
+                }
+                assert!((1..=NEARBY).contains(&most), "{rate}x: открыт {most} раз");
+            }
+        }
     }
 
     #[test]

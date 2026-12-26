@@ -44,6 +44,10 @@ pub use loudness::LoudnessMeter;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
 const GAIN_STEP: usize = 64;
+/// Насколько впереди клип остаётся открытым, если чтение ушло от него назад. Обратный ход читает
+/// звук кусками по полсекунды: дальше этого клип в ближайшем куске не понадобится. Настройкой не
+/// делаем: от числа зависит только, сколько раз откроют один и тот же файл.
+const KEPT_AHEAD: MediaTime = MediaTime::from_ticks(crate::time::TICKS_PER_SECOND / 2);
 
 /// Что именно читает открытый клип.
 enum OpenMaterial {
@@ -362,11 +366,16 @@ impl Stack {
             self.add_tracks(scene, floor, ceiling, at, block, faults);
             at = stretch.end;
         }
-        // Закрываем файлы, которые этому снимку монтажа больше не нужны рядом.
-        let still_ahead = |range: MediaRange| scene.samples(range).1 > start;
+        // Закрываем файлы, которые этому снимку монтажа больше не нужны рядом. При ходе вперёд это
+        // уже пройденные клипы, при ходе назад — те, что начинаются далеко впереди.
+        let kept_until = end + KEPT_AHEAD.to_samples(scene.format.sample_rate);
+        let is_near = |range: MediaRange| {
+            let (from, to) = scene.samples(range);
+            to > start && from < kept_until
+        };
         self.clips.retain(|id, _| {
             let mut clips = scene.timeline.audio_clips.iter();
-            clips.any(|clip| clip.id == *id && still_ahead(clip.range))
+            clips.any(|clip| clip.id == *id && is_near(clip.range))
         });
         self.track_effects.retain(|id, _| {
             let mut tracks = scene.timeline.audio_tracks.iter();
@@ -374,7 +383,7 @@ impl Stack {
         });
         self.layers.retain(|id, _| {
             let mut layers = scene.timeline.audio_layers.iter();
-            layers.any(|layer| layer.id == *id && still_ahead(layer.range))
+            layers.any(|layer| layer.id == *id && is_near(layer.range))
         });
     }
 
