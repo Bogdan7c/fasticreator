@@ -11,8 +11,6 @@ use std::path::Path;
 
 /// Частоты, на которых обычно собирают монтаж, и одна, где отсчёт не делится на тики.
 const RATES: [u32; 3] = [44_100, 48_000, 96_000];
-/// Столько отсчётов принимает за раз кодер AAC: такими кусками звук уходит в файл.
-const FILE_BLOCK: usize = 1024;
 /// Длина исходников. Монтажи читают их с разных мест и в обе стороны.
 const SOURCE_SECONDS: f64 = 4.0;
 
@@ -72,22 +70,6 @@ impl SoundCase {
         let frames = self.range.end.to_samples(rate) - self.range.start.to_samples(rate);
         frames as usize * usize::from(self.timeline.audio.channels)
     }
-
-    /// Звук, который уходит в файл, до кодера.
-    fn as_exported(&self) -> Vec<f32> {
-        let format = self.timeline.audio;
-        let first = self.range.start.to_samples(format.sample_rate);
-        let mut mixer = AudioMixer::new();
-        let mut written = Vec::new();
-        let mut block = vec![0.0; FILE_BLOCK * usize::from(format.channels)];
-        while written.len() < self.length() {
-            let at = first + (written.len() / usize::from(format.channels)) as i64;
-            assert_eq!(mixer.mix(&self.timeline, format, at, &mut block), vec![]);
-            written.extend_from_slice(&block);
-        }
-        written.truncate(self.length());
-        written
-    }
 }
 
 /// Свёртка отсчётов: FNV-1a по их битам.
@@ -130,7 +112,7 @@ impl Noise {
 }
 
 /// Файл с шумом в четверть предельной громкости; каналы разные.
-fn noise(rate: u32, seed: u64) -> PathBuf {
+pub(crate) fn noise(rate: u32, seed: u64) -> PathBuf {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-media");
     let path = folder.join(format!("golden-noise-{rate}-{seed}.wav"));
     if path.exists() {
