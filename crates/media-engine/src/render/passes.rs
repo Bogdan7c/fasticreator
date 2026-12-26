@@ -187,6 +187,8 @@ pub(super) enum Shader {
     PinsMesh,
     /// Картинка на сетке, которую мнёт физика.
     LimpMesh,
+    /// Картинка, которую физика разбила на осколки.
+    Shards,
     LettersBent,
     LettersBentUnited,
     /// Буквы, которые уехали вместе со своими телами.
@@ -253,6 +255,7 @@ impl Shader {
             | Self::PinsPlaces => ("pins.wgsl", include_str!("shaders/pins.wgsl")),
             Self::PinsMesh => ("pins_mesh.wgsl", include_str!("shaders/pins_mesh.wgsl")),
             Self::LimpMesh => ("limp_mesh.wgsl", include_str!("shaders/limp_mesh.wgsl")),
+            Self::Shards => ("shards.wgsl", include_str!("shaders/shards.wgsl")),
             Self::LettersBent | Self::LettersBentUnited => (
                 "letters_bent.wgsl",
                 include_str!("shaders/letters_bent.wgsl"),
@@ -316,6 +319,7 @@ impl Shader {
             Self::PinsPlaces => ("fullscreen", "places"),
             Self::PinsMesh => ("place_node", "paint_mesh"),
             Self::LimpMesh => ("place_drape", "paint_drape"),
+            Self::Shards => ("place_shard", "paint_shard"),
             Self::LettersBent | Self::LettersBentUnited => ("place_bent_shape", "paint"),
             Self::LettersRidden | Self::LettersRiddenUnited => ("place_ridden_shape", "paint"),
             Self::RopeCover => ("place_piece", "cover_piece"),
@@ -341,6 +345,7 @@ impl Shader {
             | Self::LettersRidden
             | Self::PinsMesh
             | Self::LimpMesh
+            | Self::Shards
             | Self::Copies
             | Self::Dust => Blend::Over,
             Self::LettersUnited
@@ -363,6 +368,7 @@ impl Shader {
             | Self::ShapeCourse
             | Self::PinsMesh
             | Self::LimpMesh
+            | Self::Shards
             | Self::LettersBent
             | Self::LettersBentUnited
             | Self::LettersRidden
@@ -412,7 +418,8 @@ impl Shader {
             | Self::LettersRidden
             | Self::LettersRiddenUnited
             | Self::RopeCover
-            | Self::RopeCourse => None,
+            | Self::RopeCourse
+            | Self::Shards => None,
             Self::LimpMesh | Self::LettersBent | Self::LettersBentUnited => Some(LIMP_SHARED),
             Self::Copies => Some(FORMULA),
             Self::Dust => Some(DUST_SHARED),

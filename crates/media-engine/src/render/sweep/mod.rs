@@ -275,10 +275,7 @@ impl FrameRenderer {
             .iter()
             .map(|at| Some(clip.fall_at(assembly.scene.near(*at))?.look))
             .collect();
-        let is_bent = falls
-            .iter()
-            .flatten()
-            .any(|fall| matches!(fall, FallLook::Bent { .. }));
+        let is_bent = falls.iter().flatten().any(FallLook::is_in_parts);
         let is_carried = falls
             .iter()
             .flatten()

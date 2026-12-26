@@ -24,6 +24,10 @@ const TURN = 5u;
 const PLACE = 6u;
 // Прямоугольник картинки: едет только вместе с отсчётом.
 const WINDOW = 7u;
+// Предмет, который бьётся, и его осколок: место, поворот и что с ним стало. У осколка `lead` — его запись в `shards`,
+// `first_tear` — тело целого; `spot.x` — во сколько раз предмет больше картинки.
+const WHOLE = 8u;
+const SHARD = 9u;
 
 // Одна сетка с пустыми местами: первое место, сколько их, первое пустое и сколько пустых.
 struct Patch {
@@ -57,6 +61,7 @@ struct Order {
 @group(0) @binding(5) var<storage, read> later: array<vec4f>;
 @group(0) @binding(6) var<storage, read> leads: array<vec2f>;
 @group(0) @binding(7) var<storage, read_write> places: array<vec4f>;
+@group(0) @binding(8) var<storage, read> shards: array<vec4f>;
 var<immediate> order: Order;
 
 const NOBODY = 0xffffffffu;
@@ -93,8 +98,28 @@ fn is_torn(bone: Bone) -> bool {
     return false;
 }
 
+// Где осколок и что с ним: 0 — его нет, 1 — держится за целое, 2 — летит сам. До удара он часть целого, и между шагом, где оно
+// ещё было, и шагом, где его уже нет, едет от своего места в нём.
+fn shard_place(bone: Bone) -> vec4f {
+    let after = later[order.after + bone.body];
+    if after.w == 0.0 || order.step < bone.released { return vec4f(0.0); }
+    var before = earlier[order.before + bone.body];
+    if before.w == 0.0 {
+        let whole = select(earlier[order.before + bone.first_tear].xyz, bone.rest.xyz, order.step - 1 < bone.released);
+        before = vec4f(whole.xy + turned(whole.z, shards[bone.lead].xy * bone.spot.x), whole.z, 0.0);
+    }
+    let pose = mix(before.xyz, after.xyz, order.part);
+    return vec4f(on_frame(pose.xy), pose.z, after.w);
+}
+
 fn place_of(bone: Bone) -> vec4f {
     switch bone.kind {
+        case WHOLE: {
+            let pose = pose_of(bone);
+            let fate = select(later[order.after + bone.body].w, 0.0, order.step < bone.released);
+            return vec4f(on_frame(pose.xy), pose.z, fate);
+        }
+        case SHARD: { return shard_place(bone); }
         case KNOT: {
             let pose = pose_of(bone);
             return vec4f(on_frame(pose.xy), pose.z * order.pixels, 0.0);

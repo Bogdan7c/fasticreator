@@ -585,3 +585,6 @@ fn a_skeleton_fills_its_gaps() {
 
 #[path = "lead_tests.rs"]
 mod leads;
+
+#[path = "shard_tests.rs"]
+mod shards;

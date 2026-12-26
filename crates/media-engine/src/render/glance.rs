@@ -7,6 +7,7 @@ use gpu::{Buffer, Computation, ComputePipeline, ComputeSpec, Dispatch, Gpu, Purp
 use std::time::Duration;
 
 const GLANCE: &str = include_str!("shaders/glance.wgsl");
+const SURROUND: &str = include_str!("shaders/surround.wgsl");
 /// Колец в ответе и точек в кольце самое большее. Это ограничение ответа, а не вида: частей больше — соседние делят
 /// одну рамку.
 const MOST_RINGS: usize = 16;
@@ -20,6 +21,7 @@ pub struct Glance {
     stand_beyond: ComputePipeline,
     point_out: ComputePipeline,
     enclose: ComputePipeline,
+    surround: ComputePipeline,
 }
 
 /// Что спросить: точки по местам или рамки вокруг частей.
@@ -41,12 +43,16 @@ impl Glance {
             stand_beyond: pipeline(POSTURE.file, POSTURE.text, "stand_beyond")?,
             point_out: pipeline("glance.wgsl", GLANCE, "point_out")?,
             enclose: pipeline("glance.wgsl", GLANCE, "enclose")?,
+            surround: pipeline("surround.wgsl", SURROUND, "surround")?,
         })
     }
 
     /// Кольца вокруг частей, в пикселях проекта от середины кадра. У линии вместо кольца — точки её хода.
     pub fn rings(&self, gpu: &Gpu, posture: &Posture) -> Result<Vec<Vec<[f32; 2]>>> {
         let skeleton = &posture.skeleton;
+        if skeleton.is_breakable {
+            return self.broken_rings(gpu, posture);
+        }
         let wanted = Wanted::of(posture);
         if wanted.entries.is_empty() {
             return Ok(Vec::new());
@@ -91,6 +97,36 @@ impl Glance {
         Ok(wanted.answered(&told))
     }
 
+    /// Рамка вокруг целого или вокруг всех его осколков: по одной на часть.
+    fn broken_rings(&self, gpu: &Gpu, posture: &Posture) -> Result<Vec<Vec<[f32; 2]>>> {
+        let skeleton = &posture.skeleton;
+        let parts = skeleton.heads.iter().flatten().count().min(MOST_RINGS);
+        if parts == 0 {
+            return Ok(Vec::new());
+        }
+        let shards = posture.after.shards.as_ref().unwrap_or(&skeleton.bones);
+        let answer = gpu.create_storage(Purpose::Simulation, bytes(parts * 2))?;
+        let mut work = gpu.computation()?;
+        let places = self.stood(&mut work, posture)?;
+        let buffers = [&places, &skeleton.cells, shards, &answer];
+        let pixels = posture.units.pixels;
+        let order = [skeleton.cell_count as f32, pixels];
+        run(&mut work, &self.surround, &buffers, bytes_of(&order), parts)?;
+        let whole = Slice {
+            buffer: &answer,
+            offset: 0,
+        };
+        let told = work.download(whole, bytes(parts * 2))?;
+        let submission = work.submit()?;
+        let told = told.read(gpu, submission, PATIENCE)?;
+        let told: Vec<[f32; 2]> = bytemuck::pod_collect_to_vec(told);
+        let rings = told.chunks(4).map(<[_]>::to_vec);
+        // У части, от которой ничего не видно, углов нет.
+        Ok(rings
+            .filter(|ring| ring.iter().flatten().all(|side| side.is_finite()))
+            .collect())
+    }
+
     /// Ставит позу и отдаёт буфер с её местами.
     fn stood(&self, work: &mut Computation, posture: &Posture) -> Result<Buffer> {
         let skeleton = &posture.skeleton;
@@ -104,6 +140,7 @@ impl Glance {
         };
         let leads = gpu.create_geometry(&[cast_slice(leads)])?;
         let order = Standing::of(posture, [0.0; 2], 0);
+        let shards = posture.after.shards.as_ref().unwrap_or(&skeleton.bones);
         let buffers = [
             &skeleton.bones,
             &skeleton.tears,
@@ -113,6 +150,7 @@ impl Glance {
             &posture.after.records,
             &leads,
             &places,
+            shards,
         ];
         let slots = skeleton.slots.div_ceil(GROUP);
         run(work, &self.stand, &buffers, bytes_of(&order), slots)?;

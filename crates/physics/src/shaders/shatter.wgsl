@@ -104,6 +104,7 @@ fn chance(seed: u32, number: u32, salt: u32) -> f32 {
 
 fn header_of(body: u32) -> u32 { return forms[bodies[body].form].size.x - 1u; }
 fn is_there(body: u32) -> bool { return cells[header_of(body)].w > 0.0; }
+fn sides_of(body: u32) -> u32 { return u32(cells[header_of(body)].z) & SIDES; }
 fn middle_of(body: u32) -> vec2f { return cells[header_of(body)].xy; }
 
 fn now_of(step: u32, body: u32) -> Now { return moments[step * order.moments + bodies[body].moment]; }
@@ -364,7 +365,9 @@ fn carve(@builtin(global_invocation_id) id: vec3u) {
 
     let form = bodies[id.x].form;
     var radius = 0.0;
+    var outer = 0u;
     for (var side = 0u; side < cell.count; side++) {
+        if cell.behind[side] == NOBODY { outer |= 1u << side; }
         let from_ = cell.corners[side];
         let next = cell.corners[(side + 1u) % cell.count];
         let way = next - from_;
@@ -373,7 +376,7 @@ fn carve(@builtin(global_invocation_id) id: vec3u) {
         beside[id.x * MOST_SIDES + side] = select(cell.behind[side], NOBODY, is_apart(own, from_, next));
         radius = max(radius, distance(from_, weight.middle));
     }
-    cells[header] = vec4f(weight.middle, f32(cell.count), select(1.0, 2.0, is_inner));
+    cells[header] = vec4f(weight.middle, f32(cell.count | outer << OUTER_SHIFT), select(1.0, 2.0, is_inner));
     forms[form].kind = 3u;
     forms[form].field = own.form;
     forms[form].half = vec2f(select(0.0, 1.0, is_inner), 0.0);
@@ -491,7 +494,7 @@ fn let_go(number: u32, own: Brittle) {
         for (var place = 0u; place < own.count; place++) {
             if clump[place] == 0u { continue; }
             let shard = own.first + place;
-            for (var side = 0u; side < u32(cells[header_of(shard)].z); side++) {
+            for (var side = 0u; side < sides_of(shard); side++) {
                 let other = beside[shard * MOST_SIDES + side];
                 if other == NOBODY { continue; }
                 let its = clump[other - own.first];
@@ -602,7 +605,7 @@ fn hollow(@builtin(global_invocation_id) id: vec3u) {
             nearest = shard;
         }
         let header = header_of(shard);
-        let side = cell_side(header + 1u, u32(cells[header].z), at - cells[header].xy).z;
+        let side = cell_side(header + 1u, sides_of(shard), at - cells[header].xy).z;
         if fates[shard] == HELD_ON { to_rest = min(to_rest, side); } else { to_hole = min(to_hole, side); }
     }
     let is_kept = nearest != NOBODY && fates[nearest] == HELD_ON;

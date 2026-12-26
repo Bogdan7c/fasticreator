@@ -7,6 +7,8 @@ pub enum FallLook {
     /// Мнёт её: вместо своего места клип лежит на сетках. `shading` — сколько света и тени достаётся складкам, ноль —
     /// ровный цвет.
     Bent { posture: Posture, shading: f32 },
+    /// Уносит целой, а от удара разбивает. `edges` — насколько видно грани осколков, ноль — не видно вовсе.
+    Broken { posture: Posture, edges: f32 },
     /// Уносит целиком. `part` — за каким телом позы клип едет; место клипа при этом то, где его отпустили.
     Rigid { posture: Posture, part: usize },
     /// Ведёт саму линию: верёвку по узелкам, пружину витками между концами.
@@ -39,12 +41,19 @@ pub struct Fall {
     pub pace: f64,
 }
 
+impl FallLook {
+    /// Ставит ли физика саму картинку по частям: тогда вид клипа на его месте не нужен.
+    pub(crate) const fn is_in_parts(&self) -> bool {
+        matches!(self, Self::Bent { .. } | Self::Broken { .. })
+    }
+}
+
 impl Fall {
     /// Ход линии, если физика ведёт её.
     pub(crate) fn line(&self) -> Option<&BentLine> {
         match &self.look {
             FallLook::Line(line) => Some(line),
-            FallLook::Bent { .. } | FallLook::Rigid { .. } => None,
+            FallLook::Bent { .. } | FallLook::Broken { .. } | FallLook::Rigid { .. } => None,
         }
     }
 }

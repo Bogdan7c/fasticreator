@@ -71,6 +71,8 @@ pub(super) fn stand(
             &posture.leads
         };
         let leads = gpu.create_geometry(&[bytemuck::cast_slice(leads)])?;
+        // Без осколков читать нечего: вход занимает сам скелет.
+        let shards = posture.after.shards.as_ref().unwrap_or(&skeleton.bones);
         let order = Order::of(posture, origin, number * length);
         let mut add = |entry, groups: usize| -> Result<()> {
             graph.compute(Compute {
@@ -86,6 +88,7 @@ pub(super) fn stand(
                     posture.after.records.clone(),
                     leads.clone(),
                     places.clone(),
+                    shards.clone(),
                 ],
                 parameters: bytemuck::bytes_of(&order).to_vec(),
                 groups: [groups as u32, 1, 1],

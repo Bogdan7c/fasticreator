@@ -92,14 +92,13 @@ impl FrameRenderer {
             copies,
         } = changes;
         let bending = finished.rubber.zip(pinned);
-        if let Some(FallLook::Bent { posture, shading }) = fall {
-            let limp = (posture, *shading);
-            // Физика мнёт уже согнутую картинку. Копий у такого клипа не бывает.
+        // Физика мнёт и бьёт уже согнутую картинку. Копий у такого клипа не бывает.
+        if let Some(fall) = fall.filter(|fall| fall.is_in_parts()) {
             let Some((rubber, pinned)) = bending else {
-                return self.draped(graph, &finished, style, limp, sizes);
+                return self.in_parts(graph, &finished, style, fall, sizes);
             };
             let bent = self.bent_alone(graph, (rubber, pinned), &finished, style)?;
-            return self.draped(graph, &bent, &uncropped(style), limp, sizes);
+            return self.in_parts(graph, &bent, &uncropped(style), fall, sizes);
         }
         let ride = match fall {
             Some(FallLook::Rigid { posture, part }) => Some((posture, *part)),
@@ -117,6 +116,26 @@ impl FrameRenderer {
         // Сначала гнётся одна картинка, потом её повторяют и уносят.
         let bent = self.bent_alone(graph, (rubber, pinned), &finished, style)?;
         self.copied(graph, bent, &uncropped(style), copies, sizes)
+    }
+
+    fn in_parts(
+        &mut self,
+        graph: &mut Graph,
+        finished: &Finished<'_>,
+        style: &VisualStyle,
+        fall: &FallLook,
+        sizes: (PixelSize, PixelSize),
+    ) -> Result<Image> {
+        match fall {
+            FallLook::Bent { posture, shading } => {
+                self.draped(graph, finished, style, (posture, *shading), sizes)
+            }
+            FallLook::Broken { posture, edges } => {
+                self.shattered(graph, finished, style, (posture, *edges), sizes)
+            }
+            // Эти едут целиком: им хватает пустого холста.
+            FallLook::Rigid { .. } | FallLook::Line(_) => Ok(canvas(graph, sizes.1)),
+        }
     }
 
     /// Согнутая картинка сама по себе, ещё не поставленная на своё место. Она выходит за прежний край.

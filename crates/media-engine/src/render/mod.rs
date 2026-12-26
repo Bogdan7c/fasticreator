@@ -33,6 +33,7 @@ mod rope;
 mod sample;
 mod settle;
 mod shapes;
+mod shards;
 mod smooth;
 mod source;
 mod stack;
@@ -885,7 +886,7 @@ impl FrameRenderer {
         let mut layer;
         let pinned = pinned.filter(|pinned| !pinned.is_at_rest());
         let fall = clip.fall_at(assembly.scene.now()).map(|fall| fall.look);
-        let is_bent = matches!(fall, Some(FallLook::Bent { .. }));
+        let is_bent = fall.as_ref().is_some_and(FallLook::is_in_parts);
         // Маска, матовый слой и накидка стоят в кадре, а тело уезжает: такой клип сначала ложится на свой холст.
         let ride = match &fall {
             Some(FallLook::Rigid { posture, part }) => {

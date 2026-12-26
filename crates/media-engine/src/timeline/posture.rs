@@ -2,7 +2,7 @@
 //! сложена сетка. Сами места он не видит.
 use crate::error::Result;
 use gpu::{Buffer, Gpu};
-use std::{fmt, hash::Hasher, sync::Arc};
+use std::{fmt, hash::Hasher, ops::Range, sync::Arc};
 
 /// Записи всех тел после одного шага: место, поворот или глубина, порванные связи.
 #[derive(Clone)]
@@ -10,6 +10,8 @@ pub struct BodyRecords {
     pub records: Buffer,
     /// Номер записи первого тела.
     pub first: usize,
+    /// Клетки осколков. `None` — в мире нечему биться.
+    pub shards: Option<Buffer>,
 }
 
 /// Тело, за которое держится место, и где оно стояло, когда его отпустили: до того шага расчёт за него не отвечает.
@@ -67,6 +69,27 @@ pub struct Mesh {
     pub tears: Vec<Tear>,
 }
 
+/// Предмет, который бьётся: тело целого и его осколки.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Breakable {
+    pub whole: Bearer,
+    /// Тела осколков.
+    pub shards: Range<usize>,
+    /// Где начинается запись первого из них среди клеток мира: по [`SHARD_RECORDS`] на каждый.
+    pub cells: usize,
+    /// Середина целого в точках картинки, от её середины.
+    pub middle: [f32; 2],
+    /// Сколько точек картинки в единице расчёта, вширь и ввысь.
+    pub pixels: [f32; 2],
+    /// Во сколько раз предмет больше своей картинки.
+    pub size: f32,
+    /// Верхний левый и нижний правый угол целого от его середины, в единицах расчёта.
+    pub bounds: [[f32; 2]; 2],
+}
+
+/// Записей на осколок среди клеток: заголовок и стороны. То же число — `CELL` в шейдерах физики.
+pub const SHARD_RECORDS: usize = 13;
+
 /// Из чего сложена картинка.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SkeletonPlan {
@@ -74,6 +97,8 @@ pub enum SkeletonPlan {
     Bent(Vec<Option<Mesh>>),
     /// Части едут вместе со своими телами и формы не меняют.
     Rigid(Vec<Option<Bearer>>),
+    /// Части едут целыми, а от сильного удара рассыпаются.
+    Breakable(Vec<Option<Breakable>>),
 }
 
 /// Поля те же, что у `Bone` в `posture.wgsl`.
@@ -100,6 +125,8 @@ mod kind {
     pub(super) const TURN: u32 = 5;
     pub(super) const PLACE: u32 = 6;
     pub(super) const WINDOW: u32 = 7;
+    pub(super) const WHOLE: u32 = 8;
+    pub(super) const SHARD: u32 = 9;
 }
 
 /// Поля те же, что у `Patch` в `posture.wgsl`: одна сетка, у которой есть пустые места.
@@ -126,7 +153,8 @@ pub struct Skeleton {
     pub(crate) tears: Buffer,
     pub(crate) patches: Buffer,
     pub(crate) beyond: Buffer,
-    /// Клетки всех сеток: начало сетки, столбец, ряд.
+    /// Клетки всех сеток: начало сетки, столбец, ряд. У бьющегося — всё, что придётся нарисовать: начало части, место осколка
+    /// в позе и его запись среди клеток мира; у целого оба числа — нули.
     pub(crate) cells: Buffer,
     pub(crate) cell_count: usize,
     pub(crate) patch_count: usize,
@@ -135,6 +163,7 @@ pub struct Skeleton {
     /// Где в позе начинается каждая часть.
     pub(crate) heads: Vec<Option<usize>>,
     pub(crate) is_rigid: bool,
+    pub(crate) is_breakable: bool,
     /// Столбцов и рядов в каждой сетке, которая гнётся.
     pub(crate) sides: Vec<[usize; 2]>,
     /// За каким телом едет каждая часть, если она не гнётся.
@@ -259,6 +288,38 @@ impl Mesh {
     }
 }
 
+impl Breakable {
+    /// Середина и масштаб картинки, размер предмета, его углы, само целое, осколки подряд.
+    fn add_to(&self, records: &mut Records) -> usize {
+        let head = records.bones.len();
+        let ([x, y], [across, down]) = (self.middle, self.pixels);
+        let onto = BoneRecord::still([x, y, across, down]);
+        let whole = BoneRecord {
+            spot: [self.size, 0.0],
+            ..BoneRecord::borne(kind::WHOLE, &self.whole)
+        };
+        let size = BoneRecord::still([self.size, 0.0, 0.0, 0.0]);
+        let [[left, top], [right, bottom]] = self.bounds;
+        let bounds = BoneRecord::still([left, top, right, bottom]);
+        records.bones.extend([onto, size, bounds, whole]);
+        records.cells.push([head as f32, 0.0, 0.0, 0.0]);
+        for (number, body) in self.shards.clone().enumerate() {
+            let cell = self.cells + number * SHARD_RECORDS;
+            let place = records.bones.len() as f32;
+            records.cells.push([head as f32, place, cell as f32, 1.0]);
+            records.bones.push(BoneRecord {
+                body: body as u32,
+                // Пока целое цело, осколок стоит на его теле.
+                first_tear: self.whole.body as u32,
+                lead: cell as u32,
+                kind: kind::SHARD,
+                ..whole
+            });
+        }
+        head
+    }
+}
+
 impl Skeleton {
     pub fn new(gpu: &Gpu, plan: &SkeletonPlan) -> Result<Self> {
         let mut records = Records::default();
@@ -278,17 +339,26 @@ impl Skeleton {
                     Some(head)
                 })
                 .collect(),
+            SkeletonPlan::Breakable(parts) => parts
+                .iter()
+                .map(|part| Some(part.as_ref()?.add_to(&mut records)))
+                .collect(),
         };
         let sides = match plan {
             SkeletonPlan::Bent(meshes) => {
                 let meshes = meshes.iter().flatten();
                 meshes.map(|mesh| [mesh.columns, mesh.rows()]).collect()
             }
-            SkeletonPlan::Rigid(_) => Vec::new(),
+            SkeletonPlan::Rigid(_) | SkeletonPlan::Breakable(_) => Vec::new(),
         };
         let bearers = match plan {
             SkeletonPlan::Bent(_) => Vec::new(),
             SkeletonPlan::Rigid(bearers) => bearers.clone(),
+            // Кто едет за разбитым, едет за тем, что было целым.
+            SkeletonPlan::Breakable(parts) => {
+                let parts = parts.iter();
+                parts.map(|part| Some(part.as_ref()?.whole)).collect()
+            }
         };
         let slots = records.bones.len();
         // Опоры лежат сразу за пустыми местами: так шейдеру хватает одного списка.
@@ -301,6 +371,7 @@ impl Skeleton {
         print.write(bytemuck::cast_slice(&records.bones));
         print.write(bytemuck::cast_slice(&records.tears));
         print.write(bytemuck::cast_slice(&records.beyond));
+        print.write(bytemuck::cast_slice(&records.cells));
         // Пустых буферов не бывает.
         let whole = |bytes: &[u8]| {
             let nothing = [0_u8; 48];
@@ -317,6 +388,7 @@ impl Skeleton {
             slots,
             heads,
             is_rigid: matches!(plan, SkeletonPlan::Rigid(_)),
+            is_breakable: matches!(plan, SkeletonPlan::Breakable(_)),
             sides,
             bearers,
             print: print.finish(),
@@ -380,6 +452,17 @@ impl BodyRecords {
     #[cfg(any(test, feature = "test-support"))]
     pub fn of(gpu: &Gpu, records: &[[f32; 4]]) -> Result<Self> {
         let records = gpu.create_geometry(&[bytemuck::cast_slice(records)])?;
-        Ok(Self { records, first: 0 })
+        Ok(Self {
+            records,
+            first: 0,
+            shards: None,
+        })
+    }
+
+    /// То же для мира с осколками.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_shards(self, gpu: &Gpu, cells: &[[f32; 4]]) -> Result<Self> {
+        let shards = Some(gpu.create_geometry(&[bytemuck::cast_slice(cells)])?);
+        Ok(Self { shards, ..self })
     }
 }

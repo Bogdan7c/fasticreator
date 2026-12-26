@@ -55,7 +55,8 @@ pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use parts::{PartsLook, PartsSource, Repaint, Sketch, faded};
 pub use pins::{MOST_PINS, Pin, Pinned, PinsSource};
 pub use posture::{
-    Bearer, Beyond, BodyRecords, BodyUnits, Mesh, MeshPlace, Posture, Skeleton, SkeletonPlan, Tear,
+    Bearer, Beyond, BodyRecords, BodyUnits, Breakable, Mesh, MeshPlace, Posture, SHARD_RECORDS,
+    Skeleton, SkeletonPlan, Tear,
 };
 pub use reckoning::Reckoning;
 pub use retouch::{Retouch, RetouchMark, RetouchShelves};

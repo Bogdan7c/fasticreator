@@ -200,7 +200,7 @@ impl Played {
         let shards = shards.filter(|cell| cell[0][3] > 0.0);
         let corners = shards.map(|cell| {
             let [x, y, sides, _] = cell[0];
-            let sides = &cell[1..=sides as usize];
+            let sides = &cell[1..=sides as usize & 15];
             sides
                 .iter()
                 .map(|side| [side[2] + x, side[3] + y])
@@ -326,7 +326,7 @@ fn a_ball_punches_a_hole_and_flies_on() {
         .zip(&last[1..=80])
         .filter(|(_, shard)| shard[3] == FREE);
     let knocked = knocked.map(|(cell, _)| {
-        let sides = cell[1..=cell[0][2] as usize].iter();
+        let sides = cell[1..=cell[0][2] as usize & 15].iter();
         area_of(&sides.map(|side| [side[2], side[3]]).collect::<Vec<_>>())
     });
     let share = knocked.sum::<f32>() / 2.4;
@@ -382,7 +382,7 @@ fn a_chipped_block_goes_on_as_one_body() {
     let corners = held.iter().flat_map(|shard| {
         let cell = &played.cells[(shard - 1) * CELL_RECORDS..][..CELL_RECORDS];
         let [x, y, turn, _] = last[*shard];
-        let sides = cell[1..=cell[0][2] as usize].to_vec();
+        let sides = cell[1..=cell[0][2] as usize & 15].to_vec();
         sides.into_iter().map(move |[_, _, side_x, side_y]| {
             [
                 x + side_x * turn.cos() - side_y * turn.sin(),
