@@ -22,27 +22,60 @@ fn smooth_through(before: vec3f, from_: vec3f, to: vec3f, after: vec3f, part: f3
         + (3.0 * from_ - before - 3.0 * to + after) * cube);
 }
 
-fn along_row(head: u32, size: vec2i, cell: vec2i, part: f32) -> vec3f {
+// Куда и как быстро идёт та же кривая.
+fn slope_through(before: vec3f, from_: vec3f, to: vec3f, after: vec3f, part: f32) -> vec3f {
+    return 0.5 * ((to - before) + 2.0 * (2.0 * before - 5.0 * from_ + 4.0 * to - after) * part
+        + 3.0 * (3.0 * from_ - before - 3.0 * to + after) * part * part);
+}
+
+// Точка на кривой ряда и её наклон вдоль ряда.
+struct Bend {
+    place: vec3f,
+    slope: vec3f,
+}
+
+fn along_row(head: u32, size: vec2i, cell: vec2i, part: f32) -> Bend {
     let own = knot_at(head, size, cell);
     let next = knot_at(head, size, cell + vec2i(1, 0));
     let before = beyond(own, next, knot_at(head, size, cell - vec2i(1, 0)), cell.x < 1);
     let after = beyond(next, own, knot_at(head, size, cell + vec2i(2, 0)), cell.x + 2 >= size.x);
-    return smooth_through(before, own, next, after, part);
+    return Bend(smooth_through(before, own, next, after, part), slope_through(before, own, next, after, part));
+}
+
+// Точка поверхности и её наклоны вдоль ряда и вдоль столбца. Наклоны берутся из самой кривой, поэтому на границе
+// клеток они сходятся, и свет в складках ложится без ступенек.
+struct Surface {
+    place: vec3f,
+    across: vec3f,
+    down: vec3f,
+}
+
+fn surface_in(head: u32, cell: vec2i, part: vec2f) -> Surface {
+    let size = vec2i(knots[head].xy);
+    let own = along_row(head, size, cell, part.x);
+    let next = along_row(head, size, cell + vec2i(0, 1), part.x);
+    let above = along_row(head, size, cell - vec2i(0, 1), part.x);
+    let below = along_row(head, size, cell + vec2i(0, 2), part.x);
+    let before = beyond(own.place, next.place, above.place, cell.y < 1);
+    let after = beyond(next.place, own.place, below.place, cell.y + 2 >= size.y);
+    // Ряд, вместо которого взяли продолжение, наклон тоже продолжает.
+    let before_slope = select(2.0 * own.slope - next.slope, above.slope, all(before == above.place));
+    let after_slope = select(2.0 * next.slope - own.slope, below.slope, all(after == below.place));
+    return Surface(
+        smooth_through(before, own.place, next.place, after, part.y),
+        smooth_through(before_slope, own.slope, next.slope, after_slope, part.y),
+        slope_through(before, own.place, next.place, after, part.y),
+    );
 }
 
 // Где сейчас точка клетки. `part` за её краями продолжает клетку прямой: у свечения и обводки край дальше сетки.
 fn bent_in(head: u32, cell: vec2i, part: vec2f) -> vec3f {
     let size = vec2i(knots[head].xy);
     let inside = clamp(part, vec2f(0.0), vec2f(1.0));
-    let own = along_row(head, size, cell, inside.x);
-    let next = along_row(head, size, cell + vec2i(0, 1), inside.x);
-    let above = beyond(own, next, along_row(head, size, cell - vec2i(0, 1), inside.x), cell.y < 1);
-    let below = beyond(next, own, along_row(head, size, cell + vec2i(0, 2), inside.x), cell.y + 2 >= size.y);
-    let place = smooth_through(above, own, next, below, inside.y);
     let across = knot_at(head, size, cell + vec2i(1, 0)) - knot_at(head, size, cell);
     let down = knot_at(head, size, cell + vec2i(0, 1)) - knot_at(head, size, cell);
     let past = part - inside;
-    return place + across * past.x + down * past.y;
+    return surface_in(head, cell, inside).place + across * past.x + down * past.y;
 }
 
 // Где сейчас точка картинки.

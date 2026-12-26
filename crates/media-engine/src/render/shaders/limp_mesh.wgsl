@@ -33,19 +33,16 @@ fn place_drape(@builtin(vertex_index) vertex: u32) -> Draped {
     let part = (vec2f(vec2u(quad % FINE, quad / FINE)) + quad_corner(vertex % 6u)) / f32(FINE);
     let head = u32(cell.x);
     let own = vec2i(cell.yz);
-    let place = bent_in(head, own, part);
+    let surface = surface_in(head, own, part);
     let window = knots[head + 1u];
     let cells = knots[head].xy - 1.0;
     let point = mix(window.xy, window.zw, (cell.yz + part) / cells);
-    let across = bent_in(head, own, part + vec2f(STEP, 0.0)) - bent_in(head, own, part - vec2f(STEP, 0.0));
-    let down = bent_in(head, own, part + vec2f(0.0, STEP)) - bent_in(head, own, part - vec2f(0.0, STEP));
-    let at = place.xy / limp.sides.zw * vec2f(2.0, -2.0);
-    return Draped(vec4f(at, 0.0, 1.0), point / limp.sides.xy + 0.5, cross(across, down));
+    let at = surface.place.xy / limp.sides.zw * vec2f(2.0, -2.0);
+    return Draped(vec4f(at, 0.0, 1.0), point / limp.sides.xy + 0.5, cross(surface.across, surface.down));
 }
 
 // Четырёхугольников в стороне клетки: по ним складка гнётся гладко. То же число — в `render/limp.rs`.
 const FINE = 4u;
-const STEP = 0.1;
 
 fn lit(normal: vec3f) -> f32 {
     let long = length(normal);

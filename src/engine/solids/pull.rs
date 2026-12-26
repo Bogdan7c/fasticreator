@@ -121,7 +121,12 @@ impl Script<'_> {
                 let stiffness = share(Knob::Stiffness);
                 Bond {
                     holds: if stiffness > 0.0 { holds } else { Holds::No },
-                    hertz: between(0.4, 20.0, stiffness),
+                    // У полотнища узелки частые и лёгкие: той же жёсткости, что у верёвки, оно бы не заметило.
+                    hertz: if matches!(source, BondSource::ClothBend(_)) {
+                        between(25.0, 300.0, stiffness)
+                    } else {
+                        between(0.4, 20.0, stiffness)
+                    },
                     damping: 0.5,
                     strength: f32::INFINITY,
                     ..own
