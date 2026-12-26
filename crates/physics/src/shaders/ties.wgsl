@@ -50,7 +50,8 @@ struct Pull {
     way: vec4f,
     // Поворот хозяину и две промежуточные суммы решения верёвки.
     turn: vec4f,
-    // Сколько связь уже вытерпела за этот шаг, в долях своей прочности.
+    // Сколько связь уже вытерпела за этот шаг, в долях своей прочности, и сколько вытерпела нитка полотна за весь шаг:
+    // пока шаг не кончился — ноль.
     load: vec4f,
 }
 
@@ -76,6 +77,8 @@ struct Lead {
 const TURNS = 1u;
 const CHAINED = 2u;
 const TO_ANCHOR = 4u;
+// Во сколько раз надорвать целую ткань труднее, чем рвать дальше начатое. Потому разрыв и бежит швом, а не точками.
+const WHOLE_CLOTH = 3.0;
 
 fn bond_of(step: u32, bond: u32) -> Bond { return bonds[step * order.bonds + bond]; }
 
@@ -168,7 +171,7 @@ fn fan_of(body: u32, is_chain: bool) -> f32 {
 }
 
 // Во сколько раз связь перегружена. Растянутую толкает обратно, то есть с минусом; сжатием её не порвать.
-fn overload_of(bond: Bond, push: f32) -> f32 { return max(-push, 0.0) / (H * H * bond.strength); }
+fn overload_of(bond: Bond, push: f32) -> f32 { return -push / (H * H * bond.strength); }
 
 // Во сколько раз связь перегружена в среднем за шаг. Рвут её тогда, когда шаг кончается: рывок в одну тысячную секунды, с
 // которым узелок встаёт на пол, верёвку не рвёт. Счёт начинается с каждым шагом заново, поэтому снимку он не нужен.
@@ -177,6 +180,43 @@ fn endured(slot: u32, share: u32, bond: Bond, push: f32) -> f32 {
     let load = before + overload_of(bond, push) / f32(SHARES);
     pulls[slot].load.x = load;
     return select(0.0, load, share + 1u == SHARES);
+}
+
+// Самая ли это перегруженная нитка вокруг. Удар перегружает сразу сотню, но порвись они все — на месте удара осталась бы
+// дыра с лохмотьями. Рвётся одна, соседям становится легче, а груз ложится на край разрыва: так он и бежит дальше швом.
+fn is_weakest_around(slot: u32, tie: Tie) -> bool {
+    let load = pulls[slot].load.y;
+    for (var side = 0u; side < 2u; side++) {
+        let end = select(tie.body, tie.other, side == 1u);
+        let near = bodies[end];
+        for (var number = near.first_tie; number < near.first_tie + near.ties; number++) {
+            let beside = fastened[number] >> 1u;
+            let next = ties[beside];
+            if (next.kind & TO_ANCHOR) != 0u { continue; }
+            let far = bodies[select(next.body, next.other, next.body == end)];
+            for (var one = far.first_tie; one < far.first_tie + far.ties; one++) {
+                let rival = fastened[one] >> 1u;
+                let its = pulls[rival].load.y;
+                if its > load || (its == load && rival < slot) { return false; }
+            }
+        }
+    }
+    return true;
+}
+
+// Рядом ли уже порвано.
+fn is_beside_tear(tie: Tie) -> bool {
+    for (var side = 0u; side < 2u; side++) {
+        let near = bodies[select(tie.body, tie.other, side == 1u)];
+        for (var number = near.first_tie; number < near.first_tie + near.ties; number++) {
+            if is_torn(ties[fastened[number] >> 1u]) { return true; }
+        }
+    }
+    return false;
+}
+
+fn is_thread(tie: Tie) -> bool {
+    return (tie.kind & (TO_ANCHOR | CHAINED)) == 0u && is_knot(tie.body) && is_knot(tie.other);
 }
 
 fn idle(slot: u32) { pulls[slot] = Pull(vec4f(0.0), vec4f(0.0), vec4f(0.0)); }
@@ -221,7 +261,11 @@ fn tie_press(step: u32, share: u32, body: u32) {
         let far = strain.gap + usual;
         if far < usual * bond.shortest { push = max(push, (usual * bond.shortest - far) / weight); }
         if far > usual * bond.longest { push = min(push, (usual * bond.longest - far) / weight); }
-        let is_broken = endured(slot, share, bond, push) > 1.0;
+        let load = endured(slot, share, bond, push);
+        let is_thread = is_thread(tie);
+        pulls[slot].load.y = 0.0;
+        if is_thread && load > 1.0 { pulls[slot].load.y = load / select(WHOLE_CLOTH, 1.0, is_beside_tear(tie)); }
+        let is_broken = !is_thread && load > 1.0;
         pulls[slot].way = vec4f(select(strain.way * push, vec3f(0.0), is_broken), f32(is_broken));
     }
 }
@@ -368,7 +412,8 @@ fn tie_shift(step: u32, body: u32, chained: u32) {
         let pull = pulls[link >> 1u];
         let is_other = (link & 1u) == 1u;
         let side = select(1.0, -1.0, is_other);
-        if !is_other && pull.way.w > 0.0 { torn |= 1u << tie.place; }
+        let gives_way = pull.way.w > 0.0 || (pull.load.y > 1.0 && is_weakest_around(link >> 1u, tie));
+        if !is_other && gives_way { torn |= 1u << tie.place; }
         push += vec3f(pull.way.xy * yields.x, 0.0) * side;
         if is_knot(body) {
             push.z += pull.way.z * yields.x * side;

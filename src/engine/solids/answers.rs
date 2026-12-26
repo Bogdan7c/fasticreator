@@ -66,6 +66,8 @@ struct Known {
 struct Desk {
     known: HashMap<(ClipId, Topic), Known>,
     asked: Vec<Question>,
+    /// Их взял поток расчёта и сейчас на них отвечает. Для окна это всё ещё заданные вопросы.
+    in_work: Vec<Question>,
 }
 
 /// Вопросы к одному миру и ответы на них.
@@ -103,7 +105,7 @@ impl Answers {
         }
         desk.asked
             .retain(|other| (other.clip, other.topic) != key || *other == question);
-        let is_new = !desk.asked.contains(&question);
+        let is_new = !desk.asked.contains(&question) && !desk.in_work.contains(&question);
         if is_new {
             desk.asked.push(question);
         }
@@ -138,7 +140,14 @@ impl Answers {
     }
 
     fn take_asked(&self) -> Vec<Question> {
-        std::mem::take(&mut self.desk().asked)
+        let mut desk = self.desk();
+        desk.in_work = std::mem::take(&mut desk.asked);
+        desk.in_work.clone()
+    }
+
+    /// Поток расчёта закончил с тем, что взял, пусть и ошибкой: о том же можно спросить снова.
+    fn finish_work(&self) {
+        self.desk().in_work.clear();
     }
 
     /// Возвращает вопросы, на которые ещё нечем ответить. Если о том же успели спросить иначе, прежний вопрос не нужен.
@@ -160,13 +169,27 @@ impl Answers {
             is_final,
         };
         let key = (known.question.clip, known.question.topic);
-        self.desk().known.insert(key, known);
+        let mut desk = self.desk();
+        // Неокончательный ответ окно вправе уточнить уже следующим кадром.
+        desk.in_work.retain(|other| *other != known.question);
+        desk.known.insert(key, known);
+        drop(desk);
         self.answered.notify_all();
     }
 }
 
 /// Отвечает на всё, что о мире успели спросить, и говорит, сказал ли что-нибудь. Зовёт поток расчёта.
 pub(super) fn answer_all(
+    course: &Course,
+    gpu: &Gpu,
+    glance: &mut Option<Glance>,
+) -> Result<bool, AnswerError> {
+    let has_told = answer_asked(course, gpu, glance);
+    course.answers.finish_work();
+    has_told
+}
+
+fn answer_asked(
     course: &Course,
     gpu: &Gpu,
     glance: &mut Option<Glance>,
@@ -380,4 +403,54 @@ fn poses_of(
         }))
     });
     Ok(poses.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::project::{ClipSpec, Project, TrackKind};
+
+    fn question(at: Time) -> Question {
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Text, "T");
+        let range = crate::model::time::TimeRange::new(Time::ZERO, Time::from_ticks(1000)).unwrap();
+        let clip = project
+            .add_clip(track, ClipSpec::text("T", "o", range))
+            .unwrap();
+        Question {
+            clip,
+            topic: Topic::Way,
+            moments: vec![at],
+        }
+    }
+
+    /// Пока на вопрос отвечают, он не новый: иначе окно, спрашивающее каждый кадр, заказало бы ту же работу дважды.
+    #[test]
+    fn a_question_in_work_is_not_asked_again() {
+        let answers = Answers::default();
+        let [own, other] = [0, 5].map(|at| question(Time::from_ticks(at)));
+        let is_new = |question: &Question| answers.ask(question.clone()).1;
+        assert!(is_new(&own) && !is_new(&own));
+        assert_eq!(answers.take_asked(), std::slice::from_ref(&own));
+        assert!(!is_new(&own), "на него уже отвечают");
+        assert!(is_new(&other), "а о другом моменте спросить можно");
+
+        // Окончательный ответ вопрос закрывает, неокончательный разрешает уточнить.
+        answers.put(own.clone(), Answer::Nothing, false);
+        assert!(is_new(&own));
+        answers.take_asked();
+        answers.put(own.clone(), Answer::Nothing, true);
+        assert!(!is_new(&own));
+    }
+
+    /// Ошибка вопрос не теряет: его зададут снова.
+    #[test]
+    fn a_failed_question_can_be_asked_again() {
+        let answers = Answers::default();
+        let own = question(Time::ZERO);
+        answers.ask(own.clone());
+        answers.take_asked();
+        answers.finish_work();
+        assert!(answers.ask(own).1);
+    }
 }

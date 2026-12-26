@@ -329,6 +329,42 @@ fn a_loose_cloth_covers_what_it_falls_on() {
     let _ = ball;
 }
 
+/// Ткань, упавшая на острое, рвётся швом: клеток пропадает немного, и почти все стоят рядом, а не россыпью по месту удара.
+#[test]
+fn a_cloth_tears_along_a_seam() {
+    for (strength, tears) in [(100.0, true), (300.0, false)] {
+        let mut stage = Stage::new();
+        stage.square(PhysicsRole::Obstacle, [0.0, 250.0]);
+        let cloth = stage.square(PhysicsRole::Cloth, [0.0, 0.0]);
+        stage.restyle(cloth, |style| {
+            style.set_uniform_scale(false);
+            style.set_scale_axes(700.0, 400.0);
+        });
+        stage.set(cloth, Knob::HeldBy, choice("nothing"));
+        stage.set(cloth, Knob::Breaks, KnobValue::Flag(true));
+        stage.set(cloth, Knob::BreaksAt, strength.into());
+        let knots = stage.stood(cloth, 1.2).remove(0).unwrap();
+        // У полотнища столбцов столько же, сколько рядов: клетки тянутся вместе с ним.
+        let columns = knots.len().isqrt();
+        assert_eq!(columns * columns, knots.len());
+        let torn = knots.iter().enumerate().filter(|(_, knot)| knot[3] > 0.5);
+        let torn: Vec<[usize; 2]> = torn
+            .map(|(own, _)| [own % columns, own / columns])
+            .collect();
+        assert_eq!(!torn.is_empty(), tears, "{strength}: {}", torn.len());
+        assert!(torn.len() < knots.len() / 10, "{} дыр", torn.len());
+        let in_seam = torn.iter().filter(|own| {
+            torn.iter().any(|other| {
+                let apart = [0, 1].map(|axis| own[axis].abs_diff(other[axis]));
+                other != *own && apart[0].max(apart[1]) <= 2
+            })
+        });
+        // Одинокий надрыв — это начало второго шва: где он появится, зависит от последних знаков видеокарты.
+        let in_seam = in_seam.count();
+        assert!(in_seam * 4 >= torn.len() * 3, "{in_seam} в шве из {torn:?}");
+    }
+}
+
 /// Мягкий квадрат от удара сплющивается, а потом возвращается; надутый становится больше.
 #[test]
 fn a_soft_square_squashes_and_puffs_up() {
