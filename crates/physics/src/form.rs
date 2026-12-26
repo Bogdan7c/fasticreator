@@ -170,6 +170,20 @@ impl Form {
         crossed.count() % 2 == 1
     }
 
+    /// Куда и сколько от точки внутри до ближайшего края. `None` — она снаружи.
+    pub fn way_out(&self, [x, y]: Point) -> Option<Point> {
+        if !self.holds([x, y]) {
+            return None;
+        }
+        let ways = self.segments.iter().map(|[ax, ay, bx, by]| {
+            let (along, away) = ([bx - ax, by - ay], [x - ax, y - ay]);
+            let long = (along[0] * along[0] + along[1] * along[1]).max(f32::MIN_POSITIVE);
+            let part = ((away[0] * along[0] + away[1] * along[1]) / long).clamp(0.0, 1.0);
+            [along[0] * part - away[0], along[1] * part - away[1]]
+        });
+        ways.min_by(|one, other| one[0].hypot(one[1]).total_cmp(&other[0].hypot(other[1])))
+    }
+
     pub const fn area(&self) -> f32 {
         self.area
     }

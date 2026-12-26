@@ -332,6 +332,7 @@ impl Cast {
         for (number, joint) in self.joints.clone().iter().enumerate() {
             self.tie_joint(number, joint);
         }
+        self.part_drawn_across();
     }
 
     pub(super) fn new_group(&mut self, owner: Owner) -> usize {

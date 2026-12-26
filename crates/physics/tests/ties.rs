@@ -256,6 +256,36 @@ fn sign() -> Outline {
     Outline::Rectangle { sides: [2.0, 1.0] }
 }
 
+/// Гвозди развели дальше, чем верёвке хватает длины. Она растягивается ровно и стоит, а не мечется в поисках места.
+#[test]
+fn a_rope_pulled_too_far_apart_stretches_evenly() {
+    const LINKS: usize = 40;
+    let gpu = open();
+    let mut scene = Scene::new();
+    let [near, away] = [[-2.0, 0.0], [2.0, 0.0]].map(|at| scene.anchor(at));
+    let ends = [Some(near), Some(away)];
+    let rope = scene.rope(([-2.0, 0.0], [2.0, 0.0]), LINKS, ends, Bond::RIGID);
+    // За секунду второй гвоздь уезжает на треть длины.
+    scene.script = Box::new(|number, step| {
+        let at = |number: usize| 2.0 + 1.3 * (number as f32 / STEPS_PER_SECOND as f32).min(1.0);
+        step.anchors[1] = [[at(number), 0.0], [at(number + 1), 0.0]];
+    });
+    let states = scene.play(&gpu, 3.0);
+    let last = &states.last().unwrap()[rope];
+    let usual = 5.3 / LINKS as f32;
+    for pair in last.windows(2) {
+        let link = far(place(&pair[0]), place(&pair[1]));
+        assert!(
+            (link / usual - 1.0).abs() < 0.1,
+            "звено {link}, а не {usual}"
+        );
+    }
+    let before = &states[states.len() - 10][scene.bodies.len() - last.len()..];
+    let moved = before.iter().zip(last);
+    let moved = moved.map(|(from, to)| far(place(from), place(to)));
+    assert!(moved.fold(0.0, f32::max) < 0.02, "мечется");
+}
+
 /// Вывеска в сорок раз тяжелее верёвки качается маятником, а верёвка держит длину.
 #[test]
 fn a_heavy_sign_swings_on_a_light_rope_without_stretching_it() {

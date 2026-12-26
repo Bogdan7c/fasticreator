@@ -6,7 +6,7 @@ use crate::model::{
     mask::MaskVector,
     physics::{ForceKind, JointKind, Limp, LinkKind, Physics, PhysicsKnob as Knob, PhysicsRole},
     project::ClipSpec,
-    shape::{LineEnd, Shape, ShapeKind},
+    shape::{LineEnd, Shape, ShapeKind, ShapeKnob},
 };
 use property::KnobValue;
 
@@ -108,6 +108,62 @@ fn a_loose_rope_drapes_over_a_shelf() {
     assert!(places[0].y > 90.0, "края свисают: {places:?}");
     near(length(&places), 300.0, 8.0);
     let _ = shelf;
+}
+
+/// Верёвка, туго натянутая между двумя гвоздями, висит на них, а не осыпается: звеньям у прямой почти нечем
+/// ответить на вес, и расчёт обязан это выдержать.
+#[test]
+fn a_taut_rope_stays_on_its_nails() {
+    let mut stage = Stage::new();
+    let rope = stage.link(LinkKind::Rope, at(-350.0, 0.0), at(350.0, 0.0));
+    for time in [0.5, 2.0, 5.5] {
+        let places = stage.places(rope, time);
+        assert!(lowest(&places) < 40.0, "провисла на {}", lowest(&places));
+        near(length(&places), 700.0, 10.0);
+    }
+}
+
+/// Верёвка, которую провели по предмету с краю, ложится на него, а проведённая через середину висит перед ним. Ни та,
+/// ни другая не дёргается.
+#[test]
+fn a_rope_drawn_over_an_object_wraps_it_or_hangs_in_front() {
+    let mut stage = Stage::new();
+    let frame = stage.project.settings().frame_size();
+    let circle = Shape::fitting(ShapeKind::Ellipse, frame);
+    let radius = circle.own_area().size.x / 2.0;
+    let physics = Physics::new(PhysicsRole::Obstacle);
+    let circle = ClipSpec::shape(circle, range(0.0, 6.0));
+    stage.put(circle.with_physics(physics), [0.0; 2]);
+    // Прогиб линии вниз: первая верёвка идёт сквозь середину круга, вторая — у самого верха, третья прямая.
+    for (height, bend) in [(-160.0, 190.0), (-160.0, 100.0), (-40.0, 0.0)] {
+        let mut line = Shape::between(
+            ShapeKind::Line,
+            frame,
+            at(-346.0, height),
+            at(346.0, height),
+        );
+        line.set_constant(ShapeKnob::Bend.id(), &at(0.0, bend).into());
+        let physics = Physics::new(PhysicsRole::Link(LinkKind::Rope));
+        let spec = ClipSpec::shape(line, range(0.0, 6.0)).with_physics(physics);
+        let rope = stage.put(spec, [0.0; 2]);
+        let [before, after] = [5.0, 5.2].map(|time| stage.places(rope, time));
+        let moved = before.iter().zip(&after);
+        let fastest = moved.map(|(from, to)| to.minus(*from).length());
+        let fastest = fastest.fold(0.0, f32::max);
+        assert!(
+            fastest < 12.0,
+            "{bend}: за пятую долю секунды ушла на {fastest}"
+        );
+        if bend > 150.0 {
+            near(after[after.len() / 2].y, height + bend, 15.0);
+            stage.project.delete_clip(rope).unwrap();
+            continue;
+        }
+        let deepest = after.iter().map(|place| radius - place.length());
+        let deepest = deepest.fold(f32::MIN, f32::max);
+        assert!(deepest < 4.0, "{bend}: внутри круга на {deepest}");
+        stage.project.delete_clip(rope).unwrap();
+    }
 }
 
 /// Разорванная верёвка рисуется двумя кусками, и груз летит вниз.

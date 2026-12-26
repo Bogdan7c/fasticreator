@@ -907,6 +907,7 @@ fn bounce_back(step: u32, body: u32) {
             hit = vec4f(-contact.closing, states[body].pose.xy + turned(states[body].pose.z, contact.other_arm), f32(slot / OWN));
         }
     }
+    push += rubbed(step, body);
     drafts[body].push = vec4f(push, drafts[body].push.w);
     drafts[body].before = hit;
 }

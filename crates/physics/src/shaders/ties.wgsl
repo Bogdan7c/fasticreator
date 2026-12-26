@@ -209,6 +209,40 @@ fn tie_press(step: u32, share: u32, body: u32) {
 
 fn facing_way(before: u32, own: u32) -> f32 { return select(-1.0, 1.0, before == own); }
 
+// Насколько податливо звено верёвки, которое растянули. На глаз не видно, но у прямой верёвки, прибитой с двух сторон,
+// без этого не было бы решения: она отвечала бы бесконечной силой.
+const YIELDS = 0.002;
+// Настолько же оно поддаётся, если его длины уже не хватает: верёвку завели за предмет, который ей не обогнуть. Жёсткие
+// звенья метались бы зигзагом в поисках места, которого нет.
+const YIELDS_WHEN_SHORT = 0.1;
+// При какой доле лишней длины звено поддаётся полностью. Груз столько не вытягивает.
+const SHORT_BY = 0.05;
+
+// Насколько поддаётся звено, растянутое или сжатое на `gap`.
+fn yields_at(gap: f32, usual: f32) -> f32 {
+    let short_by = min(abs(gap) / max(usual * SHORT_BY, 1e-6), 1.0);
+    return mix(YIELDS, YIELDS_WHEN_SHORT, short_by * short_by);
+}
+// Какую часть разницы скоростей узелок верёвки перенимает у каждого соседа за мелкий шаг. Больше четверти нельзя.
+const KINSHIP = 0.2;
+
+// Внутреннее трение верёвки: узелок подравнивается под соседей. Почти прямое звено отвечает на ошибку в доли пикселя
+// рывком вбок, и без трения смятая верёвка тряслась бы без конца. Качание целиком и вес груза трение не замечают:
+// там соседи и так движутся вместе.
+fn rubbed(step: u32, body: u32) -> vec3f {
+    let own = bodies[body];
+    var pull = vec3f(0.0);
+    if !is_knot(body) { return pull; }
+    for (var number = own.first_tie; number < own.first_tie + own.ties; number++) {
+        let link = fastened[number];
+        let tie = ties[link >> 1u];
+        if (tie.kind & CHAINED) == 0u || (tie.kind & TO_ANCHOR) != 0u || !holds(step, tie) { continue; }
+        let other = select(tie.other, tie.body, (link & 1u) == 1u);
+        if is_knot(other) { pull += states[other].speed - states[body].speed; }
+    }
+    return pull * KINSHIP;
+}
+
 // Верёвка целиком: у каждого звена два соседа, и такая система решается одним проходом туда и одним обратно.
 fn chain(step: u32, share: u32, number: u32) {
     let piece = pieces[number];
@@ -238,7 +272,7 @@ fn chain(step: u32, share: u32, number: u32) {
         }
         let slow = bond.give / H;
         let calm = 2.0 * bond.damping * slow;
-        var whole = weight * (1.0 + calm + slow * slow);
+        var whole = weight * (1.0 + yields_at(strain.gap, tie.length * bond.stretch) + calm + slow * slow);
         var wanted = -(strain.gap + calm * strain.change);
         if whole <= 0.0 {
             whole = 1.0;
