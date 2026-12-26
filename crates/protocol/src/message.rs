@@ -1,0 +1,237 @@
+//! Конверты: что клиент шлёт ядру и что получает.
+use crate::{
+    Capability, ClientId, Edit, Event, EventNumber, GestureId, Grant, Lease, OperationId, Place,
+    ProjectId, Receipt, Refusal, RequestId, ResourceId, Revision, Topic, VariantId,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Версия языка сообщений. Старшее число меняется, когда прежний клиент перестал бы понимать ответы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Version {
+    pub major: u16,
+    pub minor: u16,
+}
+
+pub const VERSION: Version = Version { major: 0, minor: 1 };
+
+impl Version {
+    /// Поймут ли друг друга две стороны. До первой заморозки язык меняется и в младшем числе.
+    pub const fn speaks_with(self, other: Self) -> bool {
+        self.major == other.major && (self.major > 0 || self.minor == other.minor)
+    }
+}
+
+/// Первое сообщение клиента. Имя нужно, чтобы показать его человеку, прав оно не даёт.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Greeting {
+    pub version: Version,
+    pub name: String,
+    /// Последнее событие, которое клиент видел до обрыва.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_after: Option<EventNumber>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Limits {
+    pub largest_message_bytes: u64,
+    pub commands_in_edit: u32,
+    pub requests_at_once: u32,
+    pub events_waiting: u32,
+    /// Сколько секунд ядро помнит ответ на ключ повтора.
+    pub operations_kept_s: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Welcome {
+    pub version: Version,
+    pub client: ClientId,
+    pub project: ProjectId,
+    pub grants: Vec<Grant>,
+    pub limits: Limits,
+    /// Отпечаток списка возможностей: не изменился — перечитывать список незачем.
+    pub capabilities: String,
+}
+
+/// Какое состояние документа читают.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentState {
+    /// То, что лежит в файле.
+    Saved,
+    #[default]
+    Confirmed,
+    /// Подтверждённое вместе с незаконченным жестом спросившего. Чужих проб здесь не бывает.
+    WithMyPreview,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub most: u32,
+    /// Откуда продолжать: значение `next` прошлого ответа.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+/// Ответ на чтение списка.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PageOf {
+    pub place: Place,
+    pub revision: Revision,
+    /// Событие, после которого подписка ничего не упустит.
+    pub event: EventNumber,
+    pub items: Value,
+    /// `None` — это всё.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Read {
+    pub query: String,
+    #[serde(default)]
+    pub input: Value,
+    pub place: Place,
+    #[serde(default)]
+    pub state: DocumentState,
+    /// Версия, которую надо прочитать. `None` — нынешняя.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Revision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Page>,
+}
+
+/// Действие вне документа.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    pub operation: OperationId,
+    pub action: String,
+    #[serde(default)]
+    pub input: Value,
+}
+
+/// Живая правка: ползунок под рукой, клип в движении. В истории она станет одной записью.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum GestureStep {
+    Begin {
+        gesture: GestureId,
+        place: Place,
+    },
+    /// Новая проба целиком заменяет прошлую. `number` растёт: опоздавшая проба не затрёт свежую.
+    Show {
+        gesture: GestureId,
+        number: u64,
+        commands: Vec<crate::Command>,
+    },
+    /// Подтверждает пробу с этим номером, а не ту, что пришла последней.
+    Commit {
+        gesture: GestureId,
+        number: u64,
+        operation: OperationId,
+    },
+    Cancel {
+        gesture: GestureId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Subscribe {
+    pub topics: Vec<Topic>,
+    /// Последнее известное событие. `None` — только новые.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<EventNumber>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "do", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Request {
+    Capabilities,
+    Read(Read),
+    Edit(Edit),
+    /// Снимает последнюю операцию этого клиента, не трогая чужих.
+    Undo {
+        operation: OperationId,
+        variant: VariantId,
+    },
+    Redo {
+        operation: OperationId,
+        variant: VariantId,
+    },
+    Gesture(GestureStep),
+    Act(Action),
+    Subscribe(Subscribe),
+    Unsubscribe,
+    /// Взять кадр, звук или буфер в аренду.
+    Acquire {
+        resource: String,
+        #[serde(default)]
+        input: Value,
+        place: Place,
+    },
+    Release {
+        resource: ResourceId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMessage {
+    Hello(Greeting),
+    Request {
+        id: RequestId,
+        #[serde(flatten)]
+        request: Box<Request>,
+    },
+}
+
+/// Ядро выбросило события, которых клиент не дождался. Состояние надо перечитать и продолжать с `resume_after`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Gap {
+    pub lost: u64,
+    pub resume_after: EventNumber,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ServerMessage {
+    Welcome(Welcome),
+    Capabilities {
+        id: RequestId,
+        list: Vec<Capability>,
+    },
+    Page {
+        id: RequestId,
+        page: PageOf,
+    },
+    Receipt {
+        id: RequestId,
+        receipt: Receipt,
+    },
+    /// Действие выполнено. Если оно завело долгую работу, её номер лежит в ответе.
+    Done {
+        id: RequestId,
+        #[serde(default)]
+        output: Value,
+    },
+    Lease {
+        id: RequestId,
+        lease: Lease,
+    },
+    Refused {
+        /// `None` — отказ не на вопрос: приветствие не принято или сообщение не разобралось.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<RequestId>,
+        refusal: Refusal,
+    },
+    Event(Event),
+    Gap(Gap),
+}

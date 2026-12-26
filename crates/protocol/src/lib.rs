@@ -1,0 +1,35 @@
+//! Язык, на котором с ядром говорит любой клиент.
+//!
+//! Клиент шлёт [`Request`], ядро отвечает [`ServerMessage`]. Правки идут пакетом ([`Edit`]): он проверяется и
+//! применяется целиком. Что ядро умеет, рассказывает [`Capability`]: список приходит от ядра, а не
+//! переписан сюда. Поэтому новая функция редактора не меняет этот крейт.
+//!
+//! Три разных «готово» не сливаются: правка подтверждена ([`Receipt`]), работа закончена
+//! ([`JobState::Done`]), кадр показан ([`Shown`]).
+mod capability;
+mod edit;
+mod event;
+mod ids;
+mod job;
+mod message;
+mod refusal;
+mod resource;
+mod rights;
+
+pub use capability::{Availability, Capability, CapabilityKind, HistoryEffect};
+pub use edit::{Change, Command, Consequence, Edit, EditMode, Named, Receipt, Touched};
+pub use event::{Event, EventBody, Topic};
+pub use ids::{
+    ClientId, EventNumber, FormatId, GestureId, JobId, LookId, ObjectId, ObjectKind, OperationId,
+    OutOfRange, Place, ProjectId, RequestId, ResourceId, Revision, Sequence, VariantId,
+};
+pub use job::{Job, JobInput, JobState, Priority};
+pub use message::{
+    Action, ClientMessage, DocumentState, Gap, GestureStep, Greeting, Limits, Page, PageOf, Read,
+    Request, ServerMessage, Subscribe, VERSION, Version, Welcome,
+};
+pub use refusal::{Conflict, Refusal, RefusalCode};
+pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown};
+pub use rights::{Decision, Grant, Right, Scope};
+
+pub use serde_json::Value;

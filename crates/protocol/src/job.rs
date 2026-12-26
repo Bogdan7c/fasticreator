@@ -1,0 +1,83 @@
+//! Долгая работа: разбор файла, расчёт физики, экспорт, скачивание.
+use crate::{ClientId, JobId, OperationId, Refusal, Revision, VariantId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    /// Впрок, когда больше нечего делать.
+    Idle,
+    Background,
+    /// Человек ждёт ответа.
+    Interactive,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum JobState {
+    /// Стоит в очереди. `ahead` — сколько работ раньше неё, если это известно.
+    Queued {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ahead: Option<u32>,
+    },
+    Running {
+        /// Доля от нуля до единицы. `None` — работа не знает, сколько осталось.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<f32>,
+    },
+    /// Уступает место показу.
+    Paused,
+    Done {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<Value>,
+    },
+    /// Работа закончилась, но её вход с тех пор изменился: результат не применён.
+    Outdated,
+    Failed {
+        refusal: Refusal,
+    },
+    Cancelled,
+}
+
+impl JobState {
+    pub const fn is_over(&self) -> bool {
+        matches!(
+            self,
+            Self::Done { .. } | Self::Outdated | Self::Failed { .. } | Self::Cancelled
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Job {
+    pub id: JobId,
+    /// Семантическое имя: «media.probe», «physics.solve», «export.video».
+    pub kind: String,
+    /// `None` — завело само ядро.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<ClientId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<OperationId>,
+    /// Версия, для которой работают. `None` — работа не зависит от документа.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<JobInput>,
+    /// Без чего эта работа не начнётся.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<JobId>,
+    pub priority: Priority,
+    pub can_cancel: bool,
+    /// Доделывается ли она, когда заказчик отключился.
+    pub outlives_client: bool,
+    #[serde(flatten)]
+    pub state: JobState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobInput {
+    pub variant: VariantId,
+    pub revision: Revision,
+}
