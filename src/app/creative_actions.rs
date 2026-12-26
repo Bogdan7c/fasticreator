@@ -150,7 +150,12 @@ impl EditorApp {
         }
         if let CreativeEntry::World(piece) = entry {
             let frame = self.controller.document().settings().frame_size();
-            self.insert_text(piece.spec(frame, self.range_over_montage(start), None));
+            // Сила действует на весь монтаж, а вода льётся недолго: её каждую секунду надо посчитать.
+            let range = match piece {
+                WorldPiece::Matter(_) => range,
+                _ => self.range_over_montage(start),
+            };
+            self.insert_text(piece.spec(frame, range, None));
             return;
         }
         if let CreativeEntry::Shape(kind) = entry {

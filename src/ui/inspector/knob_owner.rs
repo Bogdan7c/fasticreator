@@ -297,6 +297,7 @@ impl<'a> KnobOwner<'a> {
                     _ if part == PhysicsPart::Hits => false,
                     Some(
                         PhysicsKnob::Acts
+                        | PhysicsKnob::ComesFrom
                         | PhysicsKnob::Meets
                         | PhysicsKnob::StartHeld
                         | PhysicsKnob::FinishHeld,

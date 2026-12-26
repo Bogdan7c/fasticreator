@@ -6,7 +6,7 @@
 use crate::{
     engine::{
         effect_permits::EffectPermits,
-        plan::{Bare, World},
+        plan::{Bare, Purpose, World},
         shelves::Shelves,
         timeline::silhouette_timeline,
         to_media_time,
@@ -41,6 +41,7 @@ pub(crate) struct Stock {
     pub(crate) offline: HashSet<MediaId>,
     pub(crate) shelves: Shelves,
     pub(crate) permits: EffectPermits,
+    pub(crate) purpose: Purpose,
 }
 
 /// Голый клип, готовый к съёмке силуэта.
@@ -69,6 +70,7 @@ impl PartialEq for Look {
 impl Stock {
     /// Собирает съёмку для всех, кому она нужна. `None` у клипа — форму ему пока дать нечему.
     pub(super) fn dress(&self, world: &mut World) {
+        world.purpose = self.purpose;
         for member in &mut world.members {
             member.look = member.bare.as_ref().and_then(|bare| self.look_of(bare));
         }

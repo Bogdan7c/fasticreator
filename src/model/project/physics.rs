@@ -623,10 +623,17 @@ impl Project {
         })
     }
 
+    /// То же вместе с водой и песком: с ними сталкиваются, а держаться за них нельзя.
+    pub fn met_beside(&self, clip: ClipId) -> Vec<&Clip> {
+        self.neighbours_of(clip, |other| {
+            other.enabled() && (other.body_pieces().is_some() || other.is_matter())
+        })
+    }
+
     /// Участвует ли в открытом монтаже в физике хоть кто-нибудь, кто падает.
     pub fn has_falling_clips(&self) -> bool {
         let mut clips = self.tracks.iter().flat_map(|track| track.clips());
-        clips.any(|clip| clip.enabled() && clip.released_at().is_some())
+        clips.any(|clip| clip.enabled() && (clip.released_at().is_some() || clip.is_matter()))
     }
 }
 

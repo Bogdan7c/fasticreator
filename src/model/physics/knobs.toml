@@ -309,6 +309,20 @@ group = "More"
 show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
 
 [[knob]]
+id = "while_editing"
+name = "While editing"
+about = "Draft computes about eight times faster, but the drops land a little differently. The export is always final"
+type = "enum"
+default = "final"
+animate = "never"
+group = "More"
+options = [
+    { id = "final", name = "Same as export" },
+    { id = "draft", name = "Draft, faster" },
+]
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
 id = "pattern"
 name = "Variant"
 about = "Another number scatters the drops another way"

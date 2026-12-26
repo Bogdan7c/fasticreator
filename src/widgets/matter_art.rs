@@ -1,0 +1,122 @@
+//! Рисунки вещества на плитках библиотеки: вода, песок, снег, мёд, желе и глина. Это картинки, а не расчёт.
+use crate::model::physics::MatterKind;
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, epaint::Mesh, vec2};
+use std::f32::consts::TAU;
+
+const STEPS: u8 = 40;
+/// Насколько бледнее самого рисунка то, что лежит в тени.
+const SHADE: f32 = 0.55;
+
+pub fn paint(painter: &Painter, rect: Rect, kind: MatterKind, ink: Color32) {
+    let room = rect.shrink(rect.height() * 0.16);
+    match kind {
+        MatterKind::Water => water(painter, room, ink),
+        MatterKind::Honey => honey(painter, room, ink),
+        MatterKind::Jelly => jelly(painter, room, ink),
+        MatterKind::Clay => clay(painter, room, ink),
+        MatterKind::Sand => heap(painter, room, ink, |share| {
+            (1.0 - (share * 2.0 - 1.0).abs()) * 0.7
+        }),
+        MatterKind::Snow => heap(painter, room, ink, |share| {
+            let round = (1.0 - (share * 2.0 - 1.0).powi(2)).max(0.0).sqrt();
+            round * 0.5 + (share * TAU * 2.0).sin().abs() * 0.12 * round
+        }),
+    }
+}
+
+/// Точка рисунка: доли от левого верхнего угла.
+fn at(room: Rect, x: f32, y: f32) -> Pos2 {
+    room.left_top() + vec2(room.width() * x, room.height() * y)
+}
+
+/// Заливает всё от кривой до дна. `height` — высота в долях рисунка по доле ширины.
+fn filled(painter: &Painter, room: Rect, ink: Color32, height: impl Fn(f32) -> f32) {
+    let mut mesh = Mesh::default();
+    for step in 0..=u32::from(STEPS) {
+        let share = step as f32 / f32::from(STEPS);
+        mesh.colored_vertex(at(room, share, 1.0 - height(share)), ink);
+        mesh.colored_vertex(at(room, share, 1.0), ink);
+        if step > 0 {
+            let last = step * 2;
+            mesh.add_triangle(last - 2, last - 1, last);
+            mesh.add_triangle(last - 1, last, last + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+fn water(painter: &Painter, room: Rect, ink: Color32) {
+    let wave = |start: f32| move |share: f32| 0.42 + 0.07 * (share * TAU * 1.5 + start).sin();
+    filled(painter, room, ink.gamma_multiply(SHADE), wave(2.2));
+    filled(painter, room, ink, |share| wave(0.0)(share) - 0.1);
+    drop(painter, at(room, 0.5, 0.18), room.height() * 0.13, ink);
+}
+
+/// Капля остриём вверх.
+fn drop(painter: &Painter, middle: Pos2, radius: f32, ink: Color32) {
+    painter.circle_filled(middle, radius, ink);
+    let side = radius * 0.86;
+    let tip = vec2(0.0, -radius * 1.9);
+    let points = vec![
+        middle + vec2(-side, -radius * 0.5),
+        middle + tip,
+        middle + vec2(side, -radius * 0.5),
+    ];
+    painter.add(Shape::convex_polygon(points, ink, Stroke::NONE));
+}
+
+/// Струя тянется сверху и растекается внизу лужей.
+fn honey(painter: &Painter, room: Rect, ink: Color32) {
+    let jet = Rect::from_min_max(at(room, 0.45, 0.0), at(room, 0.55, 0.9));
+    painter.rect_filled(jet, 0.0, ink);
+    filled(painter, room, ink, |share| {
+        let near = (share * 2.0 - 1.0).abs();
+        (1.0 - near * near).max(0.0) * 0.22 + (1.0 - near * 5.0).max(0.0) * 0.18
+    });
+}
+
+fn jelly(painter: &Painter, room: Rect, ink: Color32) {
+    let side = room.height() * 0.8;
+    let block = Rect::from_center_size(at(room, 0.5, 0.6), vec2(side, side));
+    painter.rect_filled(block, side * 0.24, ink.gamma_multiply(SHADE));
+    let glint = Rect::from_min_size(
+        block.min + Vec2::splat(side * 0.16),
+        vec2(side * 0.34, side * 0.1),
+    );
+    painter.rect_filled(glint, side * 0.05, ink);
+    // Дрожит: по дуге с каждой стороны.
+    for way in [-1.0, 1.0] {
+        let points = (0..=STEPS).map(|step| {
+            let share = f32::from(step) / f32::from(STEPS) * 2.0 - 1.0;
+            let bulge = side * (0.66 + 0.08 * (1.0 - share * share));
+            block.center() + vec2(way * bulge, share * side * 0.3)
+        });
+        painter.line(points.collect(), Stroke::new(2.0, ink));
+    }
+}
+
+/// Брусок, на котором остался отпечаток.
+fn clay(painter: &Painter, room: Rect, ink: Color32) {
+    let block = Rect::from_min_max(at(room, 0.18, 0.0), at(room, 0.82, 1.0));
+    filled(painter, block, ink, |share| {
+        let near = (share * 2.0 - 1.0).abs();
+        0.62 - 0.3 * (1.0 - near * near * 2.4).max(0.0)
+    });
+}
+
+/// Куча с крупинками, которые ещё падают.
+fn heap(painter: &Painter, room: Rect, ink: Color32, height: impl Fn(f32) -> f32) {
+    /// Места летящих крупинок: доли рисунка.
+    const FLYING: [[f32; 2]; 5] = [
+        [0.5, 0.02],
+        [0.44, 0.13],
+        [0.56, 0.18],
+        [0.47, 0.3],
+        [0.36, 0.24],
+    ];
+    filled(painter, room, ink, height);
+    let grain = (room.height() * 0.035).max(1.0);
+    for [x, y] in FLYING {
+        painter.circle_filled(at(room, x, y), grain, ink);
+    }
+}

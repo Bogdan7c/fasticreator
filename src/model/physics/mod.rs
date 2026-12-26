@@ -59,6 +59,7 @@ pub enum PhysicsKnob {
     GrainSize,
     Density,
     Detail,
+    WhileEditing,
     Pattern,
     Pieces,
     HeldBy,
@@ -103,7 +104,7 @@ pub enum PhysicsKnob {
 }
 
 impl PhysicsKnob {
-    const ALL: [Self; 64] = [
+    const ALL: [Self; 65] = [
         Self::Acts,
         Self::Strength,
         Self::Direction,
@@ -127,6 +128,7 @@ impl PhysicsKnob {
         Self::GrainSize,
         Self::Density,
         Self::Detail,
+        Self::WhileEditing,
         Self::Pattern,
         Self::Pieces,
         Self::HeldBy,
@@ -271,6 +273,16 @@ pub enum ComesFrom {
 }
 
 impl ComesFrom {
+    /// Источник по имени варианта в `knobs.toml`.
+    pub fn named(id: &str) -> Self {
+        match id {
+            "box" => Self::Box,
+            "object" => Self::Object,
+            "fills" => Self::Fills,
+            _ => Self::Stream,
+        }
+    }
+
     /// Нужен ли источнику чужой предмет.
     pub const fn needs_object(self) -> bool {
         matches!(self, Self::Object | Self::Fills)
@@ -421,12 +433,13 @@ impl Physics {
 
     pub fn comes_from(&self) -> ComesFrom {
         let chosen = self.chosen(PhysicsKnob::ComesFrom);
-        match chosen.as_ref().map(|id| id.as_str()) {
-            Some("box") => ComesFrom::Box,
-            Some("object") => ComesFrom::Object,
-            Some("fills") => ComesFrom::Fills,
-            _ => ComesFrom::Stream,
-        }
+        chosen.map_or(ComesFrom::Stream, |id| ComesFrom::named(id.as_str()))
+    }
+
+    /// Считают ли вещество грубее, пока монтаж правят.
+    pub fn is_draft_while_editing(&self) -> bool {
+        let chosen = self.chosen(PhysicsKnob::WhileEditing);
+        chosen.is_some_and(|id| id.as_str() == "draft")
     }
 
     /// Цвет вещества: красный, зелёный, синий и непрозрачность, как их видно на экране.

@@ -9,7 +9,7 @@ use crate::{
         ids::ClipId,
         mask::{MaskStack, MaskVector},
         media::MediaSource,
-        physics::{Bodies, BodyBoard, Physics, PhysicsRole, Pieces},
+        physics::{Bodies, BodyBoard, ComesFrom, Physics, PhysicsRole, Pieces},
         project::{Clip, ClipContent, LaidArea, MontageView, Project},
         settings::FrameSize,
     },
@@ -34,6 +34,16 @@ pub struct World {
     pub(in crate::engine) joints: Vec<PlaybackClip>,
     /// Вода, песок, снег.
     pub(in crate::engine) matters: Vec<PlaybackClip>,
+    pub(in crate::engine) purpose: Purpose,
+}
+
+/// Для чего считают мир.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// Монтаж правят: веществу, которому это разрешили, хватит черновика.
+    Editing,
+    /// Экспорт и готовые кадры.
+    Final,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,12 +59,14 @@ pub(in crate::engine) struct Member {
 }
 
 /// Зачем клип в мире.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) enum Part {
     /// Он сам участвует в физике.
     Takes,
     /// Он только даёт веществу форму: источник или сосуд. Остальные его не замечают.
     GivesForm,
+    /// То же, но нужно пустое место внутри него: фигуру из одной обводки наполняют, как стакан.
+    GivesInside,
 }
 
 /// Снимок монтажа из одного клипа.
@@ -118,6 +130,7 @@ impl World {
             links: Vec::new(),
             joints: Vec::new(),
             matters: Vec::new(),
+            purpose: Purpose::Final,
         };
         for track in tracks.iter().filter(|track| track.visible()) {
             for clip in track.clips().iter().filter(|clip| clip.enabled()) {
@@ -155,33 +168,54 @@ impl World {
 
     /// Предметы, форму которых берёт вещество. Кто участвует в физике одним твёрдым телом, тот здесь уже есть.
     fn add_forms(&mut self, project: &Project, montage: &MontageView) {
-        let physics = self.matters.iter().filter_map(PlaybackClip::physics);
-        let grips = physics.filter(|own| own.comes_from().needs_object());
-        let grips = grips.filter_map(|own| own.grips()[0].as_ref());
-        let named: BTreeSet<ClipId> = grips.flat_map(|grip| grip.pieces.clone()).collect();
+        let mut wanted: Vec<(ClipId, ComesFrom)> = Vec::new();
+        for physics in self.matters.iter().filter_map(PlaybackClip::physics) {
+            let from = physics.comes_from();
+            let grip = physics.grips()[0].as_ref().filter(|_| from.needs_object());
+            wanted.extend(
+                grip.iter()
+                    .flat_map(|grip| grip.pieces.iter().map(|own| (*own, from))),
+            );
+        }
         let tracks = montage.tracks();
         for track in tracks {
-            for clip in track
-                .clips()
-                .iter()
-                .filter(|clip| named.contains(&clip.id()))
-            {
-                let is_there = self.members.iter().any(|own| own.clip.id() == clip.id());
-                let is_whole = clip.body_pieces() == Some(Pieces::Whole);
-                let role = clip.physics().map(Physics::role);
-                let is_firm = matches!(role, Some(PhysicsRole::Solid | PhysicsRole::Obstacle));
-                if (is_there && is_whole && is_firm) || !clip.has_form() {
-                    continue;
+            for clip in track.clips() {
+                let own = wanted.iter().filter(|(id, _)| *id == clip.id());
+                let own: BTreeSet<Part> = own.map(|(_, from)| Part::of(clip, *from)).collect();
+                for part in own {
+                    if !clip.has_form() || (part == Part::GivesForm && self.has_firm(clip)) {
+                        continue;
+                    }
+                    let area = resting_area(project, clip, clip.start());
+                    self.members.push(Member {
+                        clip: PlaybackClip::alone(project, track, tracks, clip),
+                        area,
+                        bare: area.and_then(|area| Bare::of(project, clip, area)),
+                        look: None,
+                        part,
+                    });
                 }
-                let area = resting_area(project, clip, clip.start());
-                self.members.push(Member {
-                    clip: PlaybackClip::alone(project, track, tracks, clip),
-                    area,
-                    bare: area.and_then(|area| Bare::of(project, clip, area)),
-                    look: None,
-                    part: Part::GivesForm,
-                });
             }
+        }
+    }
+
+    /// Стоит ли уже в мире этот клип одним твёрдым телом.
+    fn has_firm(&self, clip: &Clip) -> bool {
+        let role = clip.physics().map(Physics::role);
+        let is_firm = matches!(role, Some(PhysicsRole::Solid | PhysicsRole::Obstacle));
+        is_firm
+            && clip.body_pieces() == Some(Pieces::Whole)
+            && self.members.iter().any(|own| own.clip.id() == clip.id())
+    }
+}
+
+impl Part {
+    /// Что веществу нужно от предмета.
+    pub(in crate::engine) fn of(clip: &Clip, from: ComesFrom) -> Self {
+        if from == ComesFrom::Fills && clip.is_hollow() {
+            Self::GivesInside
+        } else {
+            Self::GivesForm
         }
     }
 }

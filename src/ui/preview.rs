@@ -45,6 +45,7 @@ mod pins_canvas;
 mod pivot_canvas;
 mod safe_zone;
 mod shape_canvas;
+mod source_canvas;
 mod step_back;
 mod surface_canvas;
 mod title_canvas;

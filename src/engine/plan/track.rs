@@ -1,6 +1,7 @@
 //! Owned экземпляры клипов и порядок дорожек без editing APIs и lazy caches.
 use super::particle::ParticleCard;
 use super::wardrobe::{Dressed, Surroundings, Wardrobe};
+use super::world::Part;
 use crate::engine::copies_guide::{guide_at, particle_guide_at};
 use crate::engine::copy_waves;
 use crate::engine::fit::fitted_area;
@@ -16,7 +17,9 @@ use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Crowd, Edge, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, ShutterAngle};
-use crate::model::physics::{Bodies, LinkKind, Physics, PhysicsKnob, PhysicsRole, Pieces, Strike};
+use crate::model::physics::{
+    Bodies, ComesFrom, LinkKind, Physics, PhysicsKnob, PhysicsRole, Pieces, Strike,
+};
 use crate::model::pins::Pins;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
@@ -489,6 +492,11 @@ impl PlaybackClip {
     /// Где в видеопамяти крупинки вещества. `None` — клип не вещество, или его ещё нет.
     pub(in crate::engine) fn flow_at(&self, at: Time) -> Option<MatterFlow> {
         stage_of(&self.sights.bodies()?)?.flow_at(self.id(), at)
+    }
+
+    /// Что веществу нужно от этого предмета.
+    pub(in crate::engine) fn part_for(&self, from: ComesFrom) -> Part {
+        Part::of(&self.clip, from)
     }
 
     pub(in crate::engine) fn is_matter(&self) -> bool {

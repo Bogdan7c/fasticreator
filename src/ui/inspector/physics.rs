@@ -195,7 +195,7 @@ pub(super) fn show_card(
     ui.add_space(6.0);
 }
 
-fn show_knobs(
+pub(super) fn show_knobs(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
@@ -225,7 +225,7 @@ const RULES: [(MeetingRule, &str); 3] = [
 ];
 
 /// С кем предмет сталкивается. Имена — те же предметы, что обведены на картинке.
-fn meeting_rows(
+pub(super) fn meeting_rows(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
@@ -256,7 +256,7 @@ fn meeting_rows(
     if rule == MeetingRule::Everything {
         return;
     }
-    let others = selection.document().bodies_beside(clip.id());
+    let others = selection.document().met_beside(clip.id());
     if others.is_empty() {
         note(ui, config, "Nothing else here takes part in physics");
         return;

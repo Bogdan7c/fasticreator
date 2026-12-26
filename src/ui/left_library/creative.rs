@@ -495,6 +495,9 @@ const fn hint(entry: CreativeEntry) -> &'static str {
         CreativeEntry::World(piece) if piece.connects() => {
             "Select an object and click to attach it, or drag it onto the picture"
         }
+        CreativeEntry::World(crate::library::WorldPiece::Matter(_)) => {
+            "Click to add it at the playhead, or drag it onto the picture. It pushes everything with physics and is pushed back"
+        }
         CreativeEntry::World(_) => {
             "Click to add it at the playhead, or drag it onto the picture. It acts on everything with physics"
         }

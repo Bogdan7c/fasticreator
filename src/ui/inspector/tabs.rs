@@ -6,6 +6,7 @@ use super::selection_view::InspectorSelection;
 use super::{InspectorPage, anchor};
 use crate::config::AppConfig;
 use crate::model::effects::EffectTarget;
+use crate::model::physics::{MatterKind, Physics};
 use crate::model::project::Clip;
 use crate::widgets::segmented::segmented;
 use egui::{Context, Margin, ScrollArea, Ui};
@@ -87,6 +88,10 @@ fn label_of(tab: InspectorTab, selection: &InspectorSelection<'_>) -> &'static s
         && selection.clips().all(|clip| clip.simulation().is_some())
     {
         "Particles"
+    } else if tab == InspectorTab::Video
+        && let Some(matter) = matter_of(selection)
+    {
+        matter.label()
     } else if tab == InspectorTab::Video && selection.clips().all(Clip::is_force) {
         "Force"
     } else if tab == InspectorTab::Video && selection.clips().all(|clip| clip.is_group()) {
@@ -96,6 +101,15 @@ fn label_of(tab: InspectorTab, selection: &InspectorSelection<'_>) -> &'static s
     } else {
         tab.label()
     }
+}
+
+/// Вещество, если все выделенные клипы — оно.
+fn matter_of(selection: &InspectorSelection<'_>) -> Option<MatterKind> {
+    let mut kinds = selection
+        .clips()
+        .map(|clip| clip.physics().and_then(Physics::matter));
+    let first = kinds.next()??;
+    kinds.all(|kind| kind.is_some()).then_some(first)
 }
 
 /// Вкладка, которая открыта для этого выделения.

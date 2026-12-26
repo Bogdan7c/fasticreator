@@ -527,7 +527,7 @@ fn held_area(document: &Project, clip: &Clip, at: Time) -> LaidArea {
     let frame = document.settings().material_frame();
     let is_graphic = clip.compound().is_some_and(|it| document.is_graphic(it));
     let is_title = clip.text_presentation().is_some();
-    let is_tight = is_title || is_graphic || clip.is_group() || clip.is_force();
+    let is_tight = is_title || is_graphic || clip.is_group() || clip.is_force() || clip.is_matter();
     let inside = is_tight.then(|| untouched_area(document, clip, at));
     inside.flatten().unwrap_or(LaidArea {
         center: MaskVector::ZERO,
@@ -941,6 +941,7 @@ fn editable_target_by_id(
         // Обрезать можно только видео: у титра и облака частиц своих краёв нет.
         crop_supported: clip.has_material()
             && clip.simulation().is_none()
+            && !clip.is_matter()
             && clip.stream() == MediaKind::Video
             && !clip.compound().is_some_and(|it| document.is_graphic(it)),
         clip,

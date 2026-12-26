@@ -4,6 +4,8 @@ use crate::model::{
     ids::ClipId,
     mask::MaskVector,
     physics::{Grip, MatterKind},
+    shape::EndShifts,
+    time::Time,
 };
 
 impl Project {
@@ -64,5 +66,13 @@ impl Clip {
     /// Есть ли у картинки клипа своя форма: у частиц и у самого вещества её нет.
     pub(crate) fn has_form(&self) -> bool {
         self.has_picture() && self.simulation().is_none() && !self.is_matter()
+    }
+
+    /// Нарисована ли фигура одной обводкой: внутри у неё пусто.
+    pub(crate) fn is_hollow(&self) -> bool {
+        self.shape().is_some_and(|shape| {
+            let form = shape.form_at(Time::ZERO, self.style().pivot, &EndShifts::default());
+            form.fill.is_none()
+        })
     }
 }

@@ -174,6 +174,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         offline: offline.clone(),
         shelves: shelves.clone(),
         permits: permits.clone(),
+        purpose: crate::engine::plan::Purpose::Final,
     };
     // Титры и маски едут за выправленным кадром, поэтому снимок монтажа берётся заново.
     let plan = PlaybackPlan::snapshot_with(&project, Some(solids.maker(stock)))

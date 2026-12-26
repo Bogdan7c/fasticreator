@@ -1,8 +1,8 @@
-//! Плитки физики: то, что толкает падающее, то, обо что оно стукается, и то, чем его привязывают.
+//! Плитки физики: вода и песок, то, что толкает падающее, то, обо что оно стукается, и то, чем его привязывают.
 use crate::model::{
     clip_style::ClipStyle,
     mask::MaskVector,
-    physics::{ForceKind, Grip, JointKind, LinkKind, Physics, PhysicsRole},
+    physics::{ForceKind, Grip, JointKind, LinkKind, MatterKind, Physics, PhysicsRole},
     project::ClipSpec,
     settings::FrameSize,
     shape::{LineEnd, Shape, ShapeKind, ShapeKnob},
@@ -12,6 +12,7 @@ use property::KnobValue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorldPiece {
+    Matter(MatterKind),
     Force(ForceKind),
     Ground,
     Wall,
@@ -36,8 +37,19 @@ const WALL_PLACE: f32 = 0.35;
 /// Длина новой верёвки и пружины и провис, доли высоты кадра.
 const LINK_LENGTH: f32 = 0.32;
 const SAG: f32 = 0.18;
+/// Как высоко над серединой стоит новый источник, доля высоты кадра: струю видно сразу и ей есть куда литься.
+const SOURCE_HEIGHT: f32 = 0.38;
 
 impl WorldPiece {
+    pub const MATTER: [Self; 6] = [
+        Self::Matter(MatterKind::Water),
+        Self::Matter(MatterKind::Sand),
+        Self::Matter(MatterKind::Snow),
+        Self::Matter(MatterKind::Honey),
+        Self::Matter(MatterKind::Jelly),
+        Self::Matter(MatterKind::Clay),
+    ];
+
     pub const FORCES: [Self; 7] = [
         Self::Force(ForceKind::Gravity),
         Self::Force(ForceKind::Wind),
@@ -62,6 +74,7 @@ impl WorldPiece {
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Matter(matter) => matter.label(),
             Self::Force(force) => force.label(),
             Self::Link(link) => link.label(),
             Self::Joint(joint) => joint.label(),
@@ -76,6 +89,11 @@ impl WorldPiece {
         let (width, height) = (frame.width() as f32, frame.height() as f32);
         let thick = height * THICKNESS;
         let (sides, place) = match self {
+            Self::Matter(matter) => {
+                let mut style = ClipStyle::default();
+                style.pos_y = -height * SOURCE_HEIGHT;
+                return ClipSpec::matter(matter, frame, range).with_style(style);
+            }
             Self::Force(force) => return ClipSpec::force(force, range),
             Self::Link(link) => return linked(link, (frame, range), tied),
             Self::Joint(joint) => return joined(joint, range, tied),
@@ -154,6 +172,7 @@ mod tests {
         let frame = ProjectSettings::default().frame_size();
         let range = TimeRange::new(Time::ZERO, Time::from_ticks(1_000_000)).unwrap();
         let all = WorldPiece::FORCES.into_iter().chain(WorldPiece::CONNECT);
+        let all = all.chain(WorldPiece::MATTER);
         for piece in all {
             let mut project = Project::new(ProjectSettings::default());
             let track = project.add_track(TrackKind::Text, "T");
@@ -164,6 +183,10 @@ mod tests {
             assert_eq!(clip.name(), piece.label());
             let role = clip.physics().unwrap().role();
             match piece {
+                WorldPiece::Matter(matter) => {
+                    assert!(clip.is_matter());
+                    assert_eq!(role, PhysicsRole::Matter(matter));
+                }
                 WorldPiece::Force(force) => {
                     assert!(clip.is_force());
                     assert_eq!(role, PhysicsRole::Force(force));

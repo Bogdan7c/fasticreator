@@ -8,6 +8,7 @@ use super::{
     met_canvas::{self, Meeting},
     particles_canvas::DASH,
     path_canvas::Stage,
+    source_canvas,
 };
 use crate::{
     editor::{
@@ -64,6 +65,10 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         follow_hand(ui, stage, state, &mut actions);
         return actions;
     }
+    if physics.matter().is_some() {
+        source_canvas::show(ui, stage, state, physics, &mut actions);
+        follow_hand(ui, stage, state, &mut actions);
+    }
     if let Some(joint) = stage.clip.joint() {
         grip_canvas::paint_joint(stage, joint);
         return actions;
@@ -86,7 +91,7 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         ui.interact(stage.area, id, Sense::click());
     }
     // Дорожки идут сверху вниз, а щелчок достаётся тому, кого показали последним.
-    for other in stage.document.bodies_beside(stage.clip.id()).iter().rev() {
+    for other in stage.document.met_beside(stage.clip.id()).iter().rev() {
         if !other.timeline().contains(stage.at) {
             continue;
         }
@@ -126,7 +131,7 @@ fn agree(clip: &Clip, other: &Clip) -> bool {
     }
 }
 
-fn on_screen(stage: &Stage<'_>, MaskVector { x, y }: MaskVector) -> Pos2 {
+pub(super) fn on_screen(stage: &Stage<'_>, MaskVector { x, y }: MaskVector) -> Pos2 {
     stage.viewport.project_to_viewport(ProjectPoint { x, y })
 }
 
@@ -242,7 +247,7 @@ fn paint_way(stage: &Stage<'_>) {
     }
 }
 
-fn number(stage: &Stage<'_>, physics: &Physics, knob: PhysicsKnob) -> f32 {
+pub(super) fn number(stage: &Stage<'_>, physics: &Physics, knob: PhysicsKnob) -> f32 {
     physics.number_at(knob, stage.clip.local_time(stage.at))
 }
 
@@ -292,7 +297,7 @@ fn paint_force(stage: &Stage<'_>, physics: &Physics, force: ForceKind) {
     }
 }
 
-fn arrow(stage: &Stage<'_>, tail: Pos2, tip: Pos2, ink: Color32) {
+pub(super) fn arrow(stage: &Stage<'_>, tail: Pos2, tip: Pos2, ink: Color32) {
     let way = tip - tail;
     if way.length() < 1.0 {
         return;
@@ -316,23 +321,34 @@ fn handle(
     actions: &mut Vec<EditorAction>,
 ) {
     let [_, place] = force_ends(stage, physics, force);
-    let center = on_screen(stage, place);
-    if !center.is_finite() {
-        return;
-    }
     let (hold, name) = if force.is_everywhere() {
         (ForceHold::Tip, format!("{} arrow", force.label()))
     } else {
         (ForceHold::Edge, format!("{} edge", force.label()))
     };
+    knob_at(ui, stage, state, (place, hold, &name), actions);
+}
+
+/// Кружок, за который ведут силу или источник.
+pub(super) fn knob_at(
+    ui: &Ui,
+    stage: &Stage<'_>,
+    state: &mut UiState,
+    (place, hold, name): (MaskVector, ForceHold, &str),
+    actions: &mut Vec<EditorAction>,
+) {
+    let center = on_screen(stage, place);
+    if !center.is_finite() {
+        return;
+    }
     let look = &stage.config.layout.motion_path;
     let reach = Rect::from_center_size(center, Vec2::splat(look.point_reach * 2.0));
     let response = ui.interact(
         reach.intersect(stage.area),
-        ui.make_persistent_id(("force", stage.clip.id().value(), &name)),
+        ui.make_persistent_id(("force", stage.clip.id().value(), name)),
         Sense::click_and_drag(),
     );
-    overlay_name(&response, &name);
+    overlay_name(&response, name);
     let is_active = response.hovered() || response.dragged();
     let theme = &stage.config.theme;
     let ink = if is_active {
@@ -411,6 +427,7 @@ fn led(stage: &Stage<'_>, grip: &ForceGrip, hand: MaskVector) -> Option<EditorCo
             let grown = (shown.scale_y() / 100.0).max(0.01);
             vec![(PhysicsKnob::Reach, (way.length() / grown).round())]
         }
+        ForceHold::Jet | ForceHold::JetSide => source_canvas::led(&shown, grip.hold, way),
     };
     let moment = EditMoment::new(stage.document, stage.at);
     let commands = changes.into_iter().filter_map(|(knob, value)| {

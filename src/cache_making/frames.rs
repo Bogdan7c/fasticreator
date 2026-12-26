@@ -133,6 +133,7 @@ fn timeline_of(gpu: &Gpu, montage: &OpenMontage, cancel: &AtomicBool) -> Result<
         offline: offline.clone(),
         shelves: shelves.clone(),
         permits: permits.clone(),
+        purpose: crate::engine::plan::Purpose::Final,
     };
     let plan = PlaybackPlan::snapshot_with(&project, Some(solids.maker(stock)))
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;

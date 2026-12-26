@@ -29,7 +29,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 48;
+pub const FORMAT_VERSION: u32 = 49;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -562,6 +562,7 @@ pub enum ClipContentFile {
     },
     /// Сила: ветер, тяжесть, вихрь. Ручки лежат в физике клипа.
     Force,
+    /// Вода, песок, снег. Ручки там же.
     Matter,
     /// Фигура, нарисованная самим редактором.
     Shape {
@@ -594,9 +595,7 @@ pub enum ClipContentFile {
         folded: bool,
     },
     /// Составной клип: номер одной из записей `compounds` проекта.
-    Compound {
-        compound: Number,
-    },
+    Compound { compound: Number },
 }
 
 /// Текстовая presentation часть клипа. Она отделена от geometry и transform `StyleFile`.

@@ -9,7 +9,7 @@ use crate::model::{
     ids::ClipId,
     physics::{MatterKind, Physics, PhysicsKnob as Knob, PhysicsRole},
     project::{ClipSpec, LinkPolicy},
-    shape::{Shape, ShapeKind},
+    shape::{Shape, ShapeKind, ShapeKnob},
 };
 use media_engine::test_support::Pixels;
 use property::KnobValue;
@@ -150,6 +150,52 @@ fn an_object_fills_like_a_vessel() {
         [f64::from(radius) + 14.0, 0.0],
     ] {
         assert!(!is_water(&full, at), "снаружи {at:?}");
+    }
+}
+
+/// Фигуру из одной обводки наполняют внутри, а вода из сосуда не выходит за край предмета даже на точку.
+#[test]
+fn a_hollow_shape_fills_inside_and_water_keeps_to_the_edge() {
+    let mut stage = Stage::new();
+    let mut ring = Shape::new(ShapeKind::Ellipse);
+    let ids = [ShapeKnob::Fill, ShapeKnob::Outline, ShapeKnob::OutlineWidth].map(ShapeKnob::id);
+    ring.set_constant(ids[0], &choice("none"));
+    ring.set_constant(ids[1], &KnobValue::Flag(true));
+    ring.set_constant(ids[2], &KnobValue::Number(20.0));
+    let ring = stage.put(ClipSpec::shape(ring, range(0.0, 6.0)), [-400.0, 0.0]);
+    stage.restyle(ring, |style| style.set_scale_axes(200.0, 200.0));
+    let square = stage.put(
+        ClipSpec::shape(Shape::new(ShapeKind::Rectangle), range(0.0, 6.0)),
+        [400.0, 0.0],
+    );
+    stage.restyle(square, |style| style.set_scale_axes(200.0, 200.0));
+    for (object, level) in [(ring, 100.0), (square, 60.0)] {
+        let water = stage.matter(MatterKind::Water, [0.0, 0.0]);
+        stage.set(water, Knob::ComesFrom, choice("fills"));
+        stage.set(water, Knob::FillLevel, level.into());
+        stage.set(water, Knob::FillTime, 1.0.into());
+        stage
+            .project
+            .set_matter_object(water, Some(object))
+            .unwrap();
+    }
+    // Сам прямоугольник закрывал бы воду: она лежит дорожкой ниже.
+    let hidden = [square];
+    let hide = stage
+        .project
+        .set_clips_enabled(&hidden, false, LinkPolicy::IgnoreLinks);
+    hide.unwrap();
+    let after = stage.shoot(4.0);
+    assert!(is_water(&after, [-400.0, 0.0]), "кольцо наполнено");
+    // Прямоугольник 480 на 270 увеличен вдвое.
+    let (right, bottom) = (400.0 + 480.0, 270.0);
+    for step in 0..40 {
+        let y = bottom - 4.0 - f64::from(step) * 6.0;
+        assert!(is_water(&after, [right - 4.0, y]), "у края сухо на {y}");
+        assert!(!is_water(&after, [right + 3.0, y]), "вылезла на {y}");
+        let x = right - 4.0 - f64::from(step) * 10.0;
+        assert!(is_water(&after, [x, bottom - 4.0]), "у дна сухо на {x}");
+        assert!(!is_water(&after, [x, bottom + 3.0]), "протекла на {x}");
     }
 }
 
@@ -320,21 +366,23 @@ fn a_cut_keeps_flowing_and_the_end_dries_up() {
     assert!(stage.look(plate, 5.0).0.y > 355.0);
 }
 
+fn save(path: &std::path::Path, pixels: &Pixels) {
+    let mut bytes = format!("P6 {} {} 255\n", VIEW.width, VIEW.height).into_bytes();
+    for y in 0..VIEW.height {
+        for x in 0..VIEW.width {
+            let place = |at: u32, side: u32| (f64::from(at) + 0.5) / f64::from(side);
+            bytes.extend(pixels.at(place(x, VIEW.width), place(y, VIEW.height)));
+        }
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
 /// Кадры сцен крупно: смотреть глазами. `MATTER_FRAMES=папка cargo test … matter_scenes -- --ignored`
 #[test]
 #[ignore = "рисует картинки, а не проверяет"]
 fn matter_scenes() {
     let folder = std::path::PathBuf::from(std::env::var("MATTER_FRAMES").unwrap());
-    let save = |name: String, pixels: &Pixels| {
-        let mut bytes = format!("P6 {} {} 255\n", VIEW.width, VIEW.height).into_bytes();
-        for y in 0..VIEW.height {
-            for x in 0..VIEW.width {
-                let place = |at: u32, side: u32| (f64::from(at) + 0.5) / f64::from(side);
-                bytes.extend(pixels.at(place(x, VIEW.width), place(y, VIEW.height)));
-            }
-        }
-        std::fs::write(folder.join(name), bytes).unwrap();
-    };
+    let save = |name: String, pixels: &Pixels| save(&folder.join(name), pixels);
     for kind in MatterKind::ALL {
         let mut stage = Stage::new();
         stage.heap(kind, [0.0, 340.0], [300.0, 400.0]);

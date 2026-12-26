@@ -32,6 +32,7 @@ pub mod import_tile;
 pub mod fader;
 pub mod letter_art;
 pub mod level_meter;
+pub mod matter_art;
 pub mod particle_art;
 pub mod physics_art;
 pub mod segmented;

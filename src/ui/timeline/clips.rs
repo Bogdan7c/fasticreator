@@ -836,7 +836,7 @@ pub fn clip_color(kind: TrackKind, clip: &Clip, config: &AppConfig) -> Color32 {
     if clip.is_adjustment() {
         return config.theme.clip_layer;
     }
-    if clip.shape().is_some() || clip.simulation().is_some() {
+    if clip.shape().is_some() || clip.simulation().is_some() || clip.is_matter() {
         return config.theme.clip_shape;
     }
     if clip.is_group() {

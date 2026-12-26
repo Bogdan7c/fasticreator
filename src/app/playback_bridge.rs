@@ -416,6 +416,7 @@ impl PlaybackBridge {
             offline: offline.clone(),
             shelves: self.shelves.clone(),
             permits: self.trials.permits().clone(),
+            purpose: crate::engine::plan::Purpose::Editing,
         };
         let worlds = self.solids.as_ref().map(|solids| solids.maker(stock()));
         let plan = match PlaybackPlan::snapshot_with(project, worlds) {

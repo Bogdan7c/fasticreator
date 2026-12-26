@@ -14,7 +14,7 @@ use crate::{
     model::{
         ids::ClipId,
         mask::MaskVector,
-        physics::{Physics, PhysicsRole, Pieces, Start},
+        physics::{ComesFrom, Physics, PhysicsRole, Pieces, Start},
         project::{ClipContent, PHYSICS_STEPS},
         settings::FrameSize,
         time::{TICKS_PER_SECOND, Time},
@@ -169,7 +169,7 @@ impl Actor {
     }
 
     fn new(member: &Member, frame: FrameSize) -> Option<Self> {
-        if member.part == Part::GivesForm {
+        if member.part != Part::Takes {
             return Some(Self {
                 role: PhysicsRole::Obstacle,
                 split: Pieces::Whole,
@@ -207,11 +207,16 @@ impl Actor {
 
     /// Предмета в физике нет: он только даёт веществу свою форму.
     pub(super) fn is_silent(&self) -> bool {
-        self.pieces[0].part == Part::GivesForm
+        self.pieces[0].part != Part::Takes
     }
 
-    /// Есть ли у предмета одно тело, которое бывает источником или сосудом.
-    pub(super) fn gives_form(&self) -> bool {
+    /// Есть ли у предмета одно тело, которое бывает источником или сосудом, и то ли это, что нужно веществу.
+    pub(super) fn gives_form(&self, from: ComesFrom) -> bool {
+        let own = self.pieces[0].part;
+        let wanted = self.pieces[0].clip.part_for(from);
+        if (own == Part::GivesInside) != (wanted == Part::GivesInside) {
+            return false;
+        }
         self.split == Pieces::Whole
             && matches!(self.role, PhysicsRole::Obstacle | PhysicsRole::Solid)
     }
@@ -355,6 +360,9 @@ impl Actor {
         let filmed = films.get(&piece.clip.id());
         let rings = match piece.clip.content() {
             _ if filmed.is_some() => filmed.and_then(|film| film.frame(film.shots.first).cloned()),
+            ClipContent::Shape(_) if piece.part == Part::GivesInside => {
+                piece.clip.silhouette_at(at).map(holes_of)
+            }
             ClipContent::Shape(_) => piece.clip.silhouette_at(at),
             ClipContent::Text { .. } => self.whole_title(&piece.clip),
             _ => piece.area.map(|area| {
@@ -464,6 +472,24 @@ impl Actor {
         });
         stands.collect()
     }
+}
+
+/// Края пустых мест внутри фигуры: линии, которые лежат внутри нечётного числа других.
+fn holes_of(rings: Rings) -> Rings {
+    let is_inside = |ring: &[[f32; 2]], [x, y]: [f32; 2]| {
+        let ends = ring.iter().zip(ring.iter().cycle().skip(1));
+        let crossed = ends.filter(|([ax, ay], [bx, by])| {
+            (ay > &y) != (by > &y) && x < ax + (y - ay) / (by - ay) * (bx - ax)
+        });
+        crossed.count() % 2 == 1
+    };
+    let holes = rings.iter().enumerate().filter(|(own, ring)| {
+        let others = rings.iter().enumerate().filter(|(other, _)| other != own);
+        let start = ring.first().copied();
+        let around = others.filter(|(_, other)| start.is_some_and(|start| is_inside(other, start)));
+        around.count() % 2 == 1
+    });
+    holes.map(|(_, ring)| ring.clone()).collect()
 }
 
 /// Те же линии, но сдвинутые.

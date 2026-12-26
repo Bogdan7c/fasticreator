@@ -1,6 +1,6 @@
 //! Физика на плашке клипа: докуда посчитано падение и когда клип обо что-то ударился.
 //!
-//! Тонкая полоса снизу тянется от отпускания до конца клипа: светлая часть готова, оранжевая ещё считается. Звёздочка
+//! Тонкая полоса снизу тянется от отпускания (у воды и песка — от начала) до конца клипа: светлая часть готова, оранжевая ещё считается. Звёздочка
 //! стоит на каждом ударе.
 use crate::{
     model::{
@@ -24,7 +24,8 @@ pub(super) fn paint(
     (document, clip): (&Project, &Clip),
     theme: &AppTheme,
 ) {
-    let Some(released) = clip.released_at() else {
+    let flows = clip.is_matter().then(|| clip.start());
+    let Some(released) = clip.released_at().or(flows) else {
         return;
     };
     let Some(bodies) = document.body_board().bodies() else {

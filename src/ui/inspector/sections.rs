@@ -6,6 +6,7 @@
 use super::blend::show_blend_mode;
 use super::copies;
 use super::masks::{MaskPanel, show_clip_masks};
+use super::matter;
 use super::motion_blur;
 use super::particles;
 use super::physics;
@@ -213,6 +214,7 @@ impl ShownTab<'_> {
         graphic::colors(ui, config, &part, document, availability, edits);
         let panel = self.panels.masks;
         particles::show(ui, config, &part, panel, availability, edits);
+        matter::show(ui, config, &part, availability, edits);
         if part.clips().next().is_some() && part.clips().all(Clip::is_force) {
             // Силу не видно: ни движений, ни масок, ни скорости у неё нет. А у ветра и тяжести нет и места.
             physics::show_force(ui, config, &part, availability, edits);

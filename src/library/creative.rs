@@ -151,9 +151,13 @@ impl CreativeEntry {
             };
         }
         if let Self::World(piece) = self {
-            let kind = if piece.connects() { "connect" } else { "force" };
+            let kinds: &[&str] = match piece {
+                WorldPiece::Matter(_) => &["matter", "liquid", "flow", "pour"],
+                _ if piece.connects() => &["connect"],
+                _ => &["force"],
+            };
             return Facts {
-                keywords: vec!["physics", kind],
+                keywords: [&["physics"], kinds].concat(),
                 ..named
             };
         }
@@ -285,6 +289,10 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
                 from_files,
                 group("Shapes", shapes.to_vec()),
                 group("Charts", charts),
+                group(
+                    "Matter",
+                    WorldPiece::MATTER.map(CreativeEntry::World).to_vec(),
+                ),
                 group(
                     "Forces",
                     WorldPiece::FORCES.map(CreativeEntry::World).to_vec(),

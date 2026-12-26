@@ -12,6 +12,7 @@ mod world;
 
 pub use source::{PlaybackSource, SnapshotError};
 pub use track::PlaybackTrack;
+pub(crate) use world::Purpose;
 pub(super) use world::{Bare, Member, Part};
 pub use world::{World, WorldMaker};
 pub mod track;

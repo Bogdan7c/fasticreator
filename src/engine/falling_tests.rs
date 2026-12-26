@@ -25,6 +25,7 @@ fn shoot(montage: &Montage, at: f64) -> Pixels {
         offline: HashSet::new(),
         shelves: shelf(),
         permits: EffectPermits::default(),
+        purpose: crate::engine::plan::Purpose::Final,
     };
     let plan = PlaybackPlan::snapshot_with(&montage.project, Some(solids.maker(stock))).unwrap();
     let timeline = build_timeline(

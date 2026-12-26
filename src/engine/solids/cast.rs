@@ -10,7 +10,7 @@ use super::{
     matter::Pour,
 };
 use crate::{
-    engine::plan::World,
+    engine::plan::{Purpose, World},
     model::{
         ids::ClipId,
         mask::MaskVector,
@@ -184,6 +184,7 @@ pub(super) struct Troupe {
     joints: Vec<Link>,
     matters: Vec<Link>,
     frame: FrameSize,
+    purpose: Purpose,
     /// Первый и последний шаг.
     pub(super) span: (i64, i64),
 }
@@ -212,6 +213,7 @@ impl Troupe {
             joints: Link::gather(&world.joints),
             matters,
             frame: world.frame,
+            purpose: world.purpose,
             links,
             actors,
         })
@@ -295,7 +297,7 @@ impl Troupe {
         cast.forms = forms;
         cast.add_limp(films);
         cast.add_shards();
-        cast.add_matter(self.matters, self.frame, (first, last));
+        cast.add_matter(self.matters, (self.frame, self.purpose), (first, last));
         cast
     }
 }

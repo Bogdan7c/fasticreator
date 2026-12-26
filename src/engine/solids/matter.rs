@@ -8,7 +8,7 @@ use super::{
     limp::{Link, Owner},
 };
 use crate::{
-    engine::plan::track::PlaybackClip,
+    engine::plan::{Purpose, track::PlaybackClip},
     model::{
         ids::ClipId,
         physics::{ComesFrom, HoldingEdges, MatterKind, Physics, PhysicsKnob as Knob},
@@ -33,6 +33,8 @@ const MOST_GRAINS: usize = 400_000;
 const GRAINS_TOGETHER: usize = 16_384;
 /// Мелких шагов в шаге не больше: с густым веществом на мелкой сетке их понадобились бы сотни.
 const MOST_SHARES: u32 = 128;
+/// Во сколько раз крупнее клетка черновика: крупинок становится вчетверо меньше, а мелких шагов — вдвое.
+const DRAFT: f32 = 0.5;
 /// С такой скоростью, единиц в секунду, по веществу идёт толчок. Быстрее — оно меньше сжимается, но считать его дольше.
 const SOUND: f32 = 40.0;
 const STEPS_PER_SECOND: f64 = physics::STEPS_PER_SECOND as f64;
@@ -299,7 +301,12 @@ impl Mix {
 
 impl Cast {
     /// Добавляет вещество, когда все тела уже на местах. `span` — первый и последний шаг мира.
-    pub(super) fn add_matter(&mut self, links: Vec<Link>, frame: FrameSize, span: (i64, i64)) {
+    pub(super) fn add_matter(
+        &mut self,
+        links: Vec<Link>,
+        (frame, purpose): (FrameSize, Purpose),
+        span: (i64, i64),
+    ) {
         let flows = links.into_iter().filter_map(|link| {
             let kind = link.physics()?.matter()?;
             Some((link, kind))
@@ -311,7 +318,11 @@ impl Cast {
             })
             .collect();
         let details = flows.iter().filter_map(|(link, ..)| link.physics());
-        let details = details.map(|own| own.number_at(Knob::Detail, Time::ZERO));
+        let details = details.map(|own| {
+            let is_draft = purpose == Purpose::Editing && own.is_draft_while_editing();
+            let share = if is_draft { DRAFT } else { 1.0 };
+            own.number_at(Knob::Detail, Time::ZERO) * share
+        });
         let Some(detail) = details.reduce(f32::max) else {
             return;
         };
@@ -354,8 +365,10 @@ impl Cast {
         let physics = link.physics()?;
         let grip = physics.grips()[0].as_ref();
         let grip = grip.filter(|_| physics.comes_from().needs_object())?;
-        let is_own =
-            |actor: &Actor| actor.gives_form() && actor.ids().any(|own| grip.pieces.contains(&own));
+        let is_own = |actor: &Actor| {
+            actor.gives_form(physics.comes_from())
+                && actor.ids().any(|own| grip.pieces.contains(&own))
+        };
         let mut bodies = self.bodies.iter();
         bodies.position(|body| is_own(&self.actors[body.actor]))
     }

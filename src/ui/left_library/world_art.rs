@@ -1,7 +1,10 @@
-//! Рисунки плиток разделов Forces и Connect.
+//! Рисунки плиток разделов Matter, Forces и Connect.
 use crate::{
-    config::AppConfig, library::WorldPiece, model::physics::ForceKind, theme::shape::CARD_RADIUS,
-    widgets::physics_art,
+    config::AppConfig,
+    library::WorldPiece,
+    model::physics::ForceKind,
+    theme::shape::CARD_RADIUS,
+    widgets::{matter_art, physics_art},
 };
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, Vec2, emath::Rot2, vec2};
 use std::f32::consts::TAU;
@@ -23,6 +26,7 @@ pub(super) fn paint(painter: &Painter, rect: Rect, piece: WorldPiece, config: &A
     let room = rect.shrink(rect.height() * 0.2);
     let middle = room.center();
     match piece {
+        WorldPiece::Matter(matter) => matter_art::paint(painter, rect, matter, ink),
         WorldPiece::Force(ForceKind::Gravity) => {
             arrow(painter, room.center_top(), room.center_bottom(), ink);
         }

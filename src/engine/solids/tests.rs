@@ -30,6 +30,7 @@ pub(super) fn stock() -> Stock {
         offline: HashSet::new(),
         shelves: Shelves::within("/nonexistent"),
         permits: EffectPermits::default(),
+        purpose: crate::engine::plan::Purpose::Final,
     }
 }
 

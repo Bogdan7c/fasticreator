@@ -5,12 +5,13 @@ use super::{
 };
 use crate::engine::{
     effects, masks, motion,
-    plan::{MontagePlan, PlaybackTrack, particle::CardPicture, track::PlaybackClip},
+    plan::{MontagePlan, Part, PlaybackTrack, particle::CardPicture, track::PlaybackClip},
     shapes::shape_content,
     titles,
 };
 use crate::model::{
-    creative, ids::ClipId, matte, media::MediaKind, project::ClipContent, simulation::Simulation,
+    creative, ids::ClipId, matte, media::MediaKind, physics::ComesFrom, project::ClipContent,
+    simulation::Simulation,
 };
 use media_engine::{
     time::{MediaRange, MediaTime},
@@ -85,6 +86,32 @@ impl<'plan> MontagePicture<'plan> {
         })
     }
 
+    /// Предмет, который наполняет вещество: дальше его края вещества не видно, хотя крупинка и толще края. Самого
+    /// предмета при этом может и не быть на картинке. `None` — вещество никого не наполняет или внутри предмета пусто.
+    fn vessel(&self, clip: &PlaybackClip) -> Option<Arc<LayerMatte>> {
+        let physics = clip.physics().filter(|_| clip.is_matter())?;
+        let is_vessel = physics.comes_from() == ComesFrom::Fills;
+        let grip = physics.grips()[0].as_ref().filter(|_| is_vessel)?;
+        let is_piece = |clip: &&PlaybackClip| {
+            grip.pieces.contains(&clip.id()) && clip.part_for(ComesFrom::Fills) == Part::GivesForm
+        };
+        let tracks = self.tracks_from_below().map(|track| {
+            let clips = track.clips().iter().filter(is_piece);
+            VisualTrack {
+                clips: clips.filter_map(|clip| self.uncut_clip(clip)).collect(),
+                transitions: Vec::new(),
+            }
+        });
+        let tracks: Vec<_> = tracks.filter(|track| !track.clips.is_empty()).collect();
+        (!tracks.is_empty()).then(|| {
+            Arc::new(LayerMatte {
+                tracks,
+                reading: MatteReading::Shape,
+                is_inverted: false,
+            })
+        })
+    }
+
     /// Дорожка из тех её включённых клипов, которые отобрал `is_shown`.
     fn track(
         &self,
@@ -142,7 +169,7 @@ impl<'plan> MontagePicture<'plan> {
     }
 
     pub(super) fn clip(&self, clip: &PlaybackClip) -> Option<VisualClip> {
-        let matte = self.matte(clip);
+        let matte = self.matte(clip).or_else(|| self.vessel(clip));
         let own = self.uncut_clip(clip)?;
         Some(VisualClip { matte, ..own })
     }

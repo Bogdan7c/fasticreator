@@ -34,6 +34,7 @@ pub(super) fn timeline(plan: &PlaybackPlan) -> Timeline {
         offline,
         shelves,
         permits,
+        ..
     } = stock();
     build_timeline(
         plan,
@@ -144,6 +145,7 @@ fn the_window_hears_hits_when_they_are_ready() {
         offline,
         shelves,
         permits,
+        ..
     } = stock();
     let automation = Arc::default();
     let mut build = || {

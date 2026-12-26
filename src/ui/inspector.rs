@@ -30,6 +30,7 @@ mod live_preview;
 mod lut;
 mod masks;
 mod matte;
+mod matter;
 mod motion_blur;
 mod network;
 mod object_fixes;
