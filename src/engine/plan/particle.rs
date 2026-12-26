@@ -1,13 +1,11 @@
 //! Картинка каждой частицы: файл проекта или другой клип, и где она лежит в кадре.
 use super::track::PlaybackClip;
-use crate::{
-    engine::clip_area::place_on_frame,
-    model::{
-        ids::ClipId,
-        mask::MaskVector,
-        project::{Clip, LaidArea, Project, Track},
-        simulation::ParticlePicture,
-    },
+use crate::model::{
+    ids::ClipId,
+    mask::MaskVector,
+    project::{Clip, LaidArea, Project, Track},
+    ruler::place_on_frame,
+    simulation::ParticlePicture,
 };
 
 /// Что понадобится, чтобы нарисовать картинку частицы, когда проекта рядом уже нет.

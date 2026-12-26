@@ -119,10 +119,8 @@ fn particles_leave_the_edge_of_what_has_fallen() {
     stage.set(cord, Knob::FinishHeld, KnobValue::Flag(false));
     stage.project.set_particle_source(embers, cord).unwrap();
     let last = steps(&timeline(&stage.plan()), embers, 120).pop().unwrap();
-    let DustOrigin::Edge(guide) = last.origin else {
-        panic!("летят с верёвки");
-    };
-    assert!(guide.lead().unwrap().line.is_some(), "ход пишет видеокарта");
+    assert!(matches!(last.origin, DustOrigin::Edge(_)), "с верёвки");
+    assert!(last.lead.unwrap().line.is_some(), "ход пишет видеокарта");
     let pixels = stage.shoot(5.0);
     // Верёвка висит под гвоздём, а частицы шире её самой.
     assert!(is_lit_between(&pixels, [270.0, 0.0], [294.0, 0.0]));

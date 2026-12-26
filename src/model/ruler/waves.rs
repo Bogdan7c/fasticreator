@@ -1,14 +1,14 @@
-//! Движения Animate, которые идут по копиям клипа, на языке движка.
+//! Движения Animate, которые идут по копиям клипа.
 use crate::model::{
     mask::MaskVector,
     motion::{Actor, MotionPlace, MoveOrder, Pose, Subject},
     project::{Clip, ClipSights},
     time::Time,
 };
-use media_engine::timeline::{CopyLook, CopyOrder, CopyWave};
+use measure::copies::{CopyLook, CopyOrder, CopyWave};
 
 /// Волны в момент монтажа `at`. `copies` — сколько копий, `wanted` — какие движения нужны.
-pub(super) fn waves_at(
+pub fn waves_at(
     clip: &Clip,
     at: Time,
     sights: &ClipSights,
@@ -54,17 +54,17 @@ pub(super) fn waves_at(
     turns
         .into_iter()
         .map(|turn| CopyWave {
-            order: engine_order(turn.order),
+            order: copy_order(turn.order),
             poses: turn
                 .poses
                 .iter()
-                .map(|pose| engine_pose(pose, across, down))
+                .map(|pose| copy_pose(pose, across, down))
                 .collect(),
         })
         .collect()
 }
 
-fn engine_pose(pose: &Pose, across: MaskVector, down: MaskVector) -> CopyLook {
+fn copy_pose(pose: &Pose, across: MaskVector, down: MaskVector) -> CopyLook {
     let by = across.times(pose.x).plus(down.times(pose.y));
     CopyLook {
         offset: [by.x, by.y].map(f64::from),
@@ -74,7 +74,7 @@ fn engine_pose(pose: &Pose, across: MaskVector, down: MaskVector) -> CopyLook {
     }
 }
 
-const fn engine_order(order: MoveOrder) -> CopyOrder {
+const fn copy_order(order: MoveOrder) -> CopyOrder {
     match order {
         MoveOrder::Forward => CopyOrder::Forward,
         MoveOrder::Backward => CopyOrder::Backward,

@@ -138,7 +138,7 @@ fn an_object_fills_like_a_vessel() {
     let half = stage.shoot(1.0);
     let full = stage.shoot(4.0);
     let level = |pixels: &Pixels, bottom: i32| top_of(pixels, 0.0, bottom, is_water);
-    let area = crate::engine::clip_area::visible_area(
+    let area = crate::engine::visible_area(
         &stage.project,
         stage.project.clip(ball).unwrap(),
         seconds(1.0),

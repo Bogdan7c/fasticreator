@@ -29,6 +29,23 @@ pub struct GuideLead {
     pub pace: f64,
 }
 
+impl GuideLead {
+    /// То же самое глазами того, чьи точки получаются из прежних плоским переводом `[a, b, c, d, e, f]`:
+    /// `(a·x + b·y + e, c·x + d·y + f)`. `None` — он всё сжимает в точку или в линию.
+    pub fn placed(&self, [a, b, c, d, e, f]: [f64; 6]) -> Option<Self> {
+        let onto = [[a, b, e], [c, d, f]].map(|row| row.map(|number| number as f32));
+        let line = self.line.clone().map(|line| BentLine {
+            to_clip: combined(onto, line.to_clip),
+            ..line
+        });
+        Some(Self {
+            line,
+            to_frame: combined(self.to_frame, reversed(onto)?),
+            ..self.clone()
+        })
+    }
+}
+
 /// Облако частиц, которое везёт тело.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DustRide {
@@ -45,7 +62,7 @@ pub enum RideScope {
 }
 
 /// Перевод обратно. `None` — он всё сжимает в точку или в линию.
-pub(crate) fn reversed([[a, b, x], [c, d, y]]: FlatRows) -> Option<FlatRows> {
+fn reversed([[a, b, x], [c, d, y]]: FlatRows) -> Option<FlatRows> {
     let area = a * d - b * c;
     let rows = [
         [d / area, -b / area, (b * y - d * x) / area],
@@ -58,7 +75,7 @@ pub(crate) fn reversed([[a, b, x], [c, d, y]]: FlatRows) -> Option<FlatRows> {
 }
 
 /// Сначала `first`, потом `then`.
-pub(crate) fn combined(then: FlatRows, first: FlatRows) -> FlatRows {
+fn combined(then: FlatRows, first: FlatRows) -> FlatRows {
     let [along, down] = first;
     then.map(|[a, b, shift]| {
         [

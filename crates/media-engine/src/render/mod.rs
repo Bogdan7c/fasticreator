@@ -93,7 +93,7 @@ mod transition_tests;
 
 #[cfg(test)]
 pub(crate) use dust::tests::meeting;
-pub use letters::{LetterPlace, letter_places, text_origin, typeset};
+pub use letters::{LetterPlace, letter_places};
 
 use crate::{
     decode::stream::{DecodePath, Footage},
@@ -715,8 +715,8 @@ impl FrameRenderer {
         if style.opacity <= 0.0 {
             return Ok(canvas);
         }
-        let copies = clip.copies.as_ref();
-        let copies = copies.map(|copies| copies.copies_at(assembly.scene.now()));
+        let wall = clip.copies.as_ref();
+        let copies = wall.map(|wall| wall.copies_at(assembly.scene.now()));
         // Картинку готовят такой крупной, какой её покажет самая большая копия.
         let largest = copies.as_ref().map_or(1.0, CopiesLook::largest);
         if largest <= 0.0 {
@@ -935,6 +935,7 @@ impl FrameRenderer {
                 .as_ref()
                 .map(|pinned| self.rubber(graph, own, extent, &style, pinned))
                 .transpose()?;
+            let lead = wall.and_then(|wall| wall.lead_at(assembly.scene.now()));
             let finished = copies::Finished {
                 picture,
                 mask: own_mask,
@@ -946,6 +947,7 @@ impl FrameRenderer {
                 pinned: pinned.as_ref(),
                 fall: fall.as_ref(),
                 copies: copies.as_ref(),
+                lead: lead.as_ref(),
             };
             let alone = self.on_own_canvas(graph, finished, &style, changes, (project, output))?;
             mask = canvas_mask;

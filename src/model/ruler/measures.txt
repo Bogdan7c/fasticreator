@@ -1,0 +1,1096 @@
+title plain, drawn = untouched = visible = one copy = resting: 0.0 0.0 116.78906 58.078125
+title plain, on frame: -130.0 85.0 104.2517 80.447525
+title plain, inside = text:
+title plain, points, count and middle: 4.0 0.0 0.0
+title plain, points, around: 0.0 0.0 116.78906 58.078125
+title plain, words in 1920: 116.78906 116.78906 1.0 0.0 0.0
+title plain, words in 1080: 116.78906 116.78906 1.0 0.0 0.0
+subtitle plain, drawn = untouched = visible = one copy = resting: 0.0 429.96094 116.78906 58.078125
+subtitle plain, on frame: -269.9047 399.23108 104.25171 80.44751
+subtitle plain, inside = text:
+subtitle plain, points, count and middle: 4.0 0.0 429.96094
+subtitle plain, points, around: 0.0 429.96094 116.78906 58.078125
+subtitle plain, words in 1920: 116.78906 116.78906 1.0 0.0 0.0
+subtitle plain, words in 1080: 116.78906 116.78906 1.0 0.0 0.0
+title tails, drawn = untouched = visible = one copy = resting: 0.0 0.0 177.75 116.15625
+title tails, on frame: -130.0 85.0 167.70215 142.72916
+title tails, inside = text:
+title tails, points, count and middle: 4.0 0.0 0.0
+title tails, points, around: 0.0 0.0 177.75 116.15625
+title tails, words in 1920: 177.75 177.75 1.0 0.0 0.0
+title tails, words in 1080: 177.75 177.75 1.0 0.0 0.0
+subtitle tails, drawn = untouched = visible = one copy = resting: 0.0 400.92188 177.75 116.15625
+subtitle tails, on frame: -260.4557 378.00827 167.70215 142.72919
+subtitle tails, inside = text:
+subtitle tails, points, count and middle: 4.0 0.0 400.92188
+subtitle tails, points, around: 0.0 400.92188 177.75 116.15625
+subtitle tails, words in 1920: 177.75 177.75 1.0 0.0 29.039063
+subtitle tails, words in 1080: 177.75 177.75 1.0 0.0 29.039063
+title empty, drawn = untouched = visible = one copy = resting: 0.0 0.0 13.5 58.078125
+title empty, on frame: -130.0 85.0 28.76429 46.838364
+title empty, inside = text:
+title empty, points, count and middle: 4.0 0.0 0.0
+title empty, points, around: 0.0 0.0 13.5 58.078125
+title empty, words in 1920: -1.0 13.5 1.0 0.0 0.0
+title empty, words in 1080: -1.0 13.5 1.0 0.0 0.0
+subtitle empty, drawn = untouched = visible = one copy = resting: 0.0 429.96094 13.5 58.078125
+subtitle empty, on frame: -269.90472 399.23108 28.764313 46.83838
+subtitle empty, inside = text:
+subtitle empty, points, count and middle: 4.0 0.0 429.96094
+subtitle empty, points, around: 0.0 429.96094 13.5 58.078125
+subtitle empty, words in 1920: -1.0 13.5 1.0 0.0 0.0
+subtitle empty, words in 1080: -1.0 13.5 1.0 0.0 0.0
+title long, drawn = untouched = visible = one copy = resting: 0.0 0.0 1465.5469 58.078125
+title long, on frame: -130.0 85.0 1089.9729 519.3189
+title long, inside = text:
+title long, points, count and middle: 4.0 0.0 0.0
+title long, points, around: 0.0 0.0 1465.5469 58.078125
+title long, words in 1920: 303.53906 1465.5469 1.0 0.0 0.0
+title long, words in 1080: 303.53906 884.15625 1.0 0.0 0.0
+subtitle long, drawn = untouched = visible = one copy = resting: 0.0 429.96094 1465.5469 58.078125
+subtitle long, on frame: -269.9047 399.23108 1089.9729 519.31885
+subtitle long, inside = text:
+subtitle long, points, count and middle: 4.0 0.0 429.96094
+subtitle long, points, around: 0.0 429.96094 1465.5469 58.078125
+subtitle long, words in 1920: 303.53906 1465.5469 1.0 0.0 0.0
+subtitle long, words in 1080: 303.53906 884.15625 1.0 0.0 29.039063
+title left, drawn = untouched = visible = one copy = resting: 523.59375 0.0 1047.1875 116.15625
+title left, on frame: 252.66135 255.37181 803.1187 425.63486
+title left, inside = text:
+title left, points, count and middle: 4.0 523.59375 0.0
+title left, points, around: 523.59375 0.0 1047.1875 116.15625
+title left, words in 1920: 303.53906 1047.1875 1.0 -416.89453 0.0
+title left, words in 1080: 303.53906 567.1172 1.0 -176.85938 0.0
+subtitle left, drawn = untouched = visible = one copy = resting: -340.40625 400.92188 1047.1875 116.15625
+subtitle left, on frame: -509.23697 267.2437 803.1187 425.6349
+subtitle left, inside = text:
+subtitle left, points, count and middle: 4.0 -340.40625 400.92188
+subtitle left, points, around: -340.40625 400.92188 1047.1875 116.15625
+subtitle left, words in 1920: 303.53906 1047.1875 1.0 -416.89453 29.039063
+subtitle left, words in 1080: 303.53906 567.1172 1.0 -176.85938 58.078125
+title right, drawn = untouched = visible = one copy = resting: -523.59375 0.0 1047.1875 116.15625
+title right, on frame: -512.6614 -85.37182 803.1187 425.63483
+title right, inside = text:
+title right, points, count and middle: 4.0 -523.59375 0.0
+title right, points, around: -523.59375 0.0 1047.1875 116.15625
+title right, words in 1920: 303.53906 1047.1875 1.0 416.89453 0.0
+title right, words in 1080: 303.53906 567.1172 1.0 176.85938 0.0
+subtitle right, drawn = untouched = visible = one copy = resting: 340.40625 400.92188 1047.1875 116.15625
+subtitle right, on frame: -11.674408 488.77283 803.1187 425.63486
+subtitle right, inside = text:
+subtitle right, points, count and middle: 4.0 340.40625 400.92188
+subtitle right, points, around: 340.40625 400.92188 1047.1875 116.15625
+subtitle right, words in 1920: 303.53906 1047.1875 1.0 416.89453 29.039063
+subtitle right, words in 1080: 303.53906 567.1172 1.0 176.85938 58.078125
+title held, drawn = untouched = visible = one copy = resting: 348.5039 0.0 697.0078 174.23438
+title held, on frame: 124.69933 198.39946 566.09265 354.1357
+title held, inside = text:
+title held, points, count and middle: 4.0 348.5039 0.0
+title held, points, around: 348.5039 0.0 697.0078 174.23438
+title held, words in 1920: 303.53906 697.0078 1.0 -241.80469 0.0
+title held, words in 1080: 303.53906 387.77344 1.0 -87.1875 0.0
+subtitle held, drawn = untouched = visible = one copy = resting: 0.0 371.8828 697.0078 174.23438
+subtitle held, on frame: -251.0067 356.78546 566.09265 354.1357
+subtitle held, inside = text:
+subtitle held, points, count and middle: 4.0 0.0 371.8828
+subtitle held, points, around: 0.0 371.8828 697.0078 174.23438
+subtitle held, words in 1920: 303.53906 697.0078 1.0 0.0 58.078125
+subtitle held, words in 1080: 303.53906 387.77344 1.0 0.0 116.15625
+title spaced, drawn = untouched = visible = one copy = resting: 0.0 0.0 1588.9749 214.76807
+title spaced, on frame: -130.0 85.0 1231.1637 673.9957
+title spaced, inside = text:
+title spaced, points, count and middle: 4.0 0.0 0.0
+title spaced, points, around: 0.0 0.0 1588.9749 214.76807
+title spaced, words in 1920: 542.70483 1588.9749 1.0 6.1035156e-5 0.0
+title spaced, words in 1080: 542.70483 867.62427 1.0 0.0 0.0
+subtitle spaced, drawn = untouched = visible = one copy = resting: 0.0 330.13916 1588.9749 214.76807
+subtitle spaced, on frame: -237.42375 326.27768 1231.1637 673.99567
+subtitle spaced, inside = text:
+subtitle spaced, points, count and middle: 4.0 0.0 330.13916
+subtitle spaced, points, around: 0.0 330.13916 1588.9749 214.76807
+subtitle spaced, words in 1920: 542.70483 1588.9749 1.0 6.1035156e-5 64.43042
+subtitle spaced, words in 1080: 542.70483 867.62427 1.0 0.0 193.29126
+title shrunk, drawn = untouched = visible = one copy = resting: 0.005004883 2.861023e-5 767.2654 30.405941
+title shrunk, on frame: -129.99637 85.00165 570.6392 271.8817
+title shrunk, inside = text:
+title shrunk, points, count and middle: 4.0 0.005004883 2.861023e-5
+title shrunk, points, around: 0.005004883 2.861023e-5 767.2654 30.405941
+title shrunk, words in 1920: 303.53906 767.2654 0.5235352 0.0 0.0
+title shrunk, words in 1080: 303.53906 407.07416 0.3 0.0 0.0
+subtitle shrunk, drawn = untouched = visible = one copy = resting: 0.005004883 443.79703 767.2654 30.405941
+subtitle shrunk, on frame: -274.40317 409.34464 570.6392 271.88177
+subtitle shrunk, inside = text:
+subtitle shrunk, points, count and middle: 4.0 0.005004883 443.79703
+subtitle shrunk, points, around: 0.005004883 443.79703 767.2654 30.405945
+subtitle shrunk, words in 1920: 303.53906 767.2654 0.5235352 0.0 -13.83606
+subtitle shrunk, words in 1080: 303.53906 407.07416 0.3 0.0 -11.615601
+title shrunk to the limit, drawn = untouched = visible = one copy = resting: 0.0050201416 1.5258789e-5 373.25626 185.85
+title shrunk to the limit, on frame: -129.99634 85.00165 333.26282 257.27954
+title shrunk to the limit, inside = text:
+title shrunk to the limit, points, count and middle: 4.0 0.0050201416 1.5258789e-5
+title shrunk to the limit, points, around: 0.0050201416 1.5258789e-5 373.25626 185.85
+title shrunk to the limit, words in 1920: 303.53906 373.25626 0.8 0.0 0.0
+title shrunk to the limit, words in 1080: 303.53906 215.325 0.8 0.0 0.0
+subtitle shrunk to the limit, drawn = untouched = visible = one copy = resting: 0.0050201416 366.075 373.25626 185.85
+subtitle shrunk to the limit, on frame: -249.11324 352.54254 333.26285 257.2795
+subtitle shrunk to the limit, inside = text:
+subtitle shrunk to the limit, points, count and middle: 4.0 0.0050201416 366.075
+subtitle shrunk to the limit, points, around: 0.0050201416 366.075 373.25626 185.84998
+subtitle shrunk to the limit, words in 1920: 303.53906 373.25626 0.8 0.0 63.885925
+subtitle shrunk to the limit, words in 1080: 303.53906 215.325 0.8 0.0 133.57971
+title free, drawn = untouched = visible = one copy = resting: 0.0 0.0 1465.5469 58.078125
+title free, on frame: -130.0 85.0 1089.9729 519.3189
+title free, inside = text:
+title free, points, count and middle: 4.0 0.0 0.0
+title free, points, around: 0.0 0.0 1465.5469 58.078125
+title free, words in 1920: 303.53906 1465.5469 1.0 0.0 0.0
+title free, words in 1080: 303.53906 1465.5469 1.0 0.0 0.0
+subtitle free, drawn = untouched = visible = one copy = resting: 0.0 429.96094 1465.5469 58.078125
+subtitle free, on frame: -269.9047 399.23108 1089.9729 519.31885
+subtitle free, inside = text:
+subtitle free, points, count and middle: 4.0 0.0 429.96094
+subtitle free, points, around: 0.0 429.96094 1465.5469 58.078125
+subtitle free, words in 1920: 303.53906 1465.5469 1.0 0.0 0.0
+subtitle free, words in 1080: 303.53906 1465.5469 1.0 0.0 0.0
+title parts, drawn = untouched = visible = one copy = resting: 0.0 -7.6293945e-6 488.39996 104.540634
+title parts, on frame: -130.0 84.99999 390.95685 235.32222
+title parts, inside = text:
+title parts, points, count and middle: 4.0 0.0 -7.6293945e-6
+title parts, points, around: 0.0 -7.6293945e-6 488.39996 104.540634
+title parts, words in 1920: 210.2203 488.39996 1.0 0.0 0.0
+title parts, words in 1080: 210.2203 488.40002 1.0 0.0 0.0
+subtitle parts, drawn = untouched = visible = one copy = resting: 0.0 406.72968 488.39996 104.540634
+subtitle parts, on frame: -262.3455 382.2528 390.95685 235.32227
+subtitle parts, inside = text:
+subtitle parts, points, count and middle: 4.0 0.0 406.72968
+subtitle parts, points, around: 0.0 406.72968 488.39996 104.54065
+subtitle parts, words in 1920: 210.2203 488.39996 1.0 0.0 0.0
+subtitle parts, words in 1080: 210.2203 488.40002 1.0 0.0 0.0
+title counted, drawn = untouched = visible = one copy = resting: 0.0 0.0 287.34375 58.078125
+title counted, on frame: -130.0 85.0 228.89926 135.94421
+title counted, inside = text:
+title counted, points, count and middle: 4.0 0.0 0.0
+title counted, points, around: 0.0 0.0 287.34375 58.078125
+title counted, words in 1920: 93.375 287.34375 1.0 0.0 0.0
+title counted, words in 1080: 93.375 287.34375 1.0 0.0 0.0
+subtitle counted, drawn = untouched = visible = one copy = resting: 0.0 429.96094 287.34375 58.078125
+subtitle counted, on frame: -269.9047 399.23108 228.89925 135.94421
+subtitle counted, inside = text:
+subtitle counted, points, count and middle: 4.0 0.0 429.96094
+subtitle counted, points, around: 0.0 429.96094 287.34375 58.078125
+subtitle counted, words in 1920: 93.375 287.34375 1.0 0.0 0.0
+subtitle counted, words in 1080: 93.375 287.34375 1.0 0.0 0.0
+Rectangle middle, drawn = untouched = visible = one copy = resting: 0.0 0.0 480.0 270.0
+Rectangle middle, on frame: -130.0 85.0 438.65656 353.5127
+Rectangle middle, inside = text:
+Rectangle middle, points, count and middle: 24.0 0.0 0.0
+Rectangle middle, points, around: 0.0 0.0 480.0 270.0
+Rectangle outside, drawn = untouched = visible = one copy = resting: 0.0 0.0 480.0 270.0
+Rectangle outside, on frame: -130.0 85.0 483.54614 398.40228
+Rectangle outside, inside = text:
+Rectangle outside, points, count and middle: 24.0 0.0 0.0
+Rectangle outside, points, around: 0.0 0.0 522.5 312.5
+Rectangle cropped, drawn = untouched: 0.0 0.0 480.0 270.0
+Rectangle cropped, visible = one copy = resting = on frame: 71.999985 35.1 336.00003 199.8
+Rectangle cropped, inside = text:
+Rectangle cropped, points, count and middle: 4.0 71.999985 35.1
+Rectangle cropped, points, around: 71.999985 35.1 336.00003 199.8
+Ellipse middle, drawn = untouched = visible = one copy = resting: 0.0 0.0 320.0 320.0
+Ellipse middle, on frame: -130.0 85.0 337.9922 337.99222
+Ellipse middle, inside = text:
+Ellipse middle, points, count and middle: 636.0 2.1976495e-5 2.6579923e-5
+Ellipse middle, points, around: 0.0 0.0 320.0 320.0
+Ellipse outside, drawn = untouched = visible = one copy = resting: 0.0 0.0 320.0 320.0
+Ellipse outside, on frame: -130.0 85.0 382.88177 382.88177
+Ellipse outside, inside = text:
+Ellipse outside, points, count and middle: 660.0 5.317457e-7 1.2079875e-6
+Ellipse outside, points, around: 0.0 0.0 362.5 362.36258
+Ellipse cropped, drawn = untouched: 0.0 0.0 320.0 320.0
+Ellipse cropped, visible = one copy = resting: 31.999989 47.6 256.00003 224.8
+Ellipse cropped, on frame: 31.999985 47.6 256.00003 224.8
+Ellipse cropped, inside = text:
+Ellipse cropped, points, count and middle: 4.0 31.999985 47.6
+Ellipse cropped, points, around: 31.999985 47.6 256.00003 224.8
+Polygon middle, drawn = untouched = visible = one copy = resting: 0.0 0.0 320.0 320.0
+Polygon middle, on frame: -130.0 85.0 337.9922 337.99222
+Polygon middle, inside = text:
+Polygon middle, points, count and middle: 36.0 4.2385525e-7 4.2385525e-7
+Polygon middle, points, around: 0.0 0.0 277.12814 320.0
+Polygon outside, drawn = untouched = visible = one copy = resting: 0.0 0.0 320.0 320.0
+Polygon outside, on frame: -130.0 85.0 382.88177 382.88177
+Polygon outside, inside = text:
+Polygon outside, points, count and middle: 52.0 5.868765e-7 0.0
+Polygon outside, points, around: 0.0 0.0 319.62814 369.07477
+Polygon cropped, drawn = untouched: 0.0 0.0 320.0 320.0
+Polygon cropped, visible = one copy = resting: 31.999989 47.6 256.00003 224.8
+Polygon cropped, on frame: 31.999985 47.6 256.00003 224.8
+Polygon cropped, inside = text:
+Polygon cropped, points, count and middle: 4.0 31.999985 47.6
+Polygon cropped, points, around: 31.999985 47.6 256.00003 224.8
+Star middle, drawn = untouched = visible = one copy = resting: 0.0 0.0 320.0 320.0
+Star middle, on frame: -130.0 85.0 337.9922 337.99222
+Star middle, inside = text:
+Star middle, points, count and middle: 100.0 1.5258789e-7 1.2588501e-6
+Star middle, points, around: 0.0 -15.278641 304.33807 289.44272
+Star outside, drawn = untouched = visible = one copy = resting: 0.0 0.0 320.0 320.0
+Star outside, on frame: -130.0 85.0 382.88177 382.88177
+Star outside, inside = text:
+Star outside, points, count and middle: 100.0 1.5258789e-7 4.577637e-6
+Star outside, points, around: 0.0 -20.562576 409.58984 389.5431
+Star cropped, drawn = untouched: 0.0 0.0 320.0 320.0
+Star cropped, visible = one copy = resting: 31.999989 47.6 256.00003 224.8
+Star cropped, on frame: 31.999985 47.6 256.00003 224.8
+Star cropped, inside = text:
+Star cropped, points, count and middle: 4.0 31.999985 47.6
+Star cropped, points, around: 31.999985 47.6 256.00003 224.8
+Line middle, drawn = untouched = visible = one copy = resting: 0.0 -38.46154 400.0 196.92308
+Line middle, on frame: -117.48502 56.890915 378.85602 296.51907
+Line middle, inside = text:
+Line middle, points, count and middle: 214.0 28.312954 -66.69337
+Line middle, points, around: -0.016311646 -38.467194 421.19684 218.16385
+Line outside, drawn = untouched = visible = one copy = resting: 0.0 -38.46154 400.0 196.92308
+Line outside, on frame: -117.48502 56.890915 378.85602 296.51907
+Line outside, inside = text:
+Line outside, points, count and middle: 214.0 28.312954 -66.69337
+Line outside, points, around: -0.016311646 -38.467194 421.19684 218.16385
+Line cropped, drawn = untouched: 0.0 0.0 400.0 120.0
+Line cropped, visible = one copy = resting: 51.99999 0.0 296.00003 120.0
+Line cropped, on frame: 54.499985 0.099998474 301.00003 129.8
+Line cropped, inside = text:
+Line cropped, points, count and middle: 4.0 51.999985 0.0
+Line cropped, points, around: 51.999985 0.0 296.00003 120.0
+Arrow middle, drawn = untouched = visible = one copy = resting: 0.0 -38.46154 400.0 196.92308
+Arrow middle, on frame: -117.48502 56.890915 378.85602 296.51907
+Arrow middle, inside = text:
+Arrow middle, points, count and middle: 264.0 17.007572 -79.680214
+Arrow middle, points, around: -5.0516663 -45.69069 411.11633 232.60104
+Arrow outside, drawn = untouched = visible = one copy = resting: 0.0 -38.46154 400.0 196.92308
+Arrow outside, on frame: -117.48502 56.890915 378.85602 296.51907
+Arrow outside, inside = text:
+Arrow outside, points, count and middle: 264.0 17.007572 -79.680214
+Arrow outside, points, around: -5.0516663 -45.69069 411.11633 232.60104
+Arrow cropped, drawn = untouched: 0.0 0.0 400.0 120.0
+Arrow cropped, visible = one copy = resting: 51.99999 0.0 296.00003 120.0
+Arrow cropped, on frame: 54.499985 0.099998474 301.00003 129.8
+Arrow cropped, inside = text:
+Arrow cropped, points, count and middle: 4.0 51.999985 0.0
+Arrow cropped, points, around: 51.999985 0.0 296.00003 120.0
+Callout middle, drawn = untouched = visible = one copy = resting: 0.0 0.0 480.0 270.0
+Callout middle, on frame: -130.0 85.0 438.65656 353.5127
+Callout middle, inside = text:
+Callout middle, points, count and middle: 746.0 -4.8793564 5.396704
+Callout middle, points, around: 0.0 47.5 480.0 365.0
+Callout outside, drawn = untouched = visible = one copy = resting: 0.0 0.0 480.0 270.0
+Callout outside, on frame: -130.0 85.0 483.54614 398.40228
+Callout outside, inside = text:
+Callout outside, points, count and middle: 1202.0 -3.0282867 3.1640365
+Callout outside, points, around: 0.0 77.74455 522.5 467.9891
+Callout cropped, drawn = untouched: 0.0 0.0 480.0 270.0
+Callout cropped, visible = one copy = resting = on frame: 71.999985 35.1 336.00003 199.8
+Callout cropped, inside = text:
+Callout cropped, points, count and middle: 4.0 71.999985 35.1
+Callout cropped, points, around: 71.999985 35.1 336.00003 199.8
+Rectangle before text: 0.0 0.0 480.0 270.0
+Rectangle around text: -300.0 7.5 485.33594 205.92188
+Rectangle plate, drawn = untouched = visible = one copy = resting: -300.0 7.5 485.33594 205.92188
+Rectangle plate, on frame: -300.0 7.5 519.33594 239.92188
+Rectangle plate, inside:
+Rectangle plate, text: -300.0 7.5 433.33594 169.92188
+Rectangle plate, points, count and middle: 24.0 -300.0 7.5
+Rectangle plate, points, around: -300.0 7.5 519.33594 239.92188
+Rectangle plate, frame: -300.0 7.5 485.33594 205.92188
+Rectangle plate in a group, drawn:
+Rectangle plate in a group, untouched = visible = one copy = resting: 1.5258789e-5 1.9073486e-5 527.83594 248.42188
+Rectangle plate in a group, on frame: -130.0 85.000015 466.59552 353.3079
+Rectangle plate in a group, inside = text:
+Rectangle plate in a group, points, count and middle: 32.0 -1.9073486e-6 1.2874603e-5
+Rectangle plate in a group, points, around: 1.5258789e-5 2.2888184e-5 519.33594 239.92188
+Rectangle plate in a graphic, drawn:
+Rectangle plate in a graphic, untouched = visible = one copy = resting: -300.0 7.5 519.33594 239.92188
+Rectangle plate in a graphic, on frame = inside: -351.6913 -7.1355133 457.61758 344.33
+Rectangle plate in a graphic, text:
+Rectangle plate in a graphic, points, count and middle: 32.0 -300.0 7.5
+Rectangle plate in a graphic, points, around: -300.0 7.5 519.33594 239.92188
+Ellipse before text: 0.0 0.0 320.0 320.0
+Ellipse around text: -300.0 7.5 664.8295 276.30582
+Ellipse plate, drawn = untouched = visible = one copy = resting: -300.0 7.5 664.8295 276.30582
+Ellipse plate, on frame: -300.0 7.5 698.8296 310.30582
+Ellipse plate, inside:
+Ellipse plate, text: -300.0 7.5 612.8295 240.30582
+Ellipse plate, points, count and middle: 740.0 -300.00012 7.4999986
+Ellipse plate, points, around: -300.0 7.5 698.8296 310.16354
+Ellipse plate, frame: -300.0 7.5 664.8295 276.30582
+Ellipse plate in a group, drawn:
+Ellipse plate in a group, untouched = visible = one copy = resting: -1.5258789e-5 7.6293945e-6 707.32947 318.8058
+Ellipse plate in a group, on frame: -130.00002 85.0 620.6781 463.15234
+Ellipse plate in a group, inside = text:
+Ellipse plate in a group, points, count and middle: 748.0 -7.05821e-6 5.918391e-6
+Ellipse plate in a group, points, around: -4.5776367e-5 0.0 698.8296 310.1635
+Ellipse plate in a graphic, drawn:
+Ellipse plate in a graphic, untouched = visible = one copy = resting: -300.0 7.5 698.8296 310.30582
+Ellipse plate in a graphic, on frame: -351.69135 -7.135521 611.7003 454.17444
+Ellipse plate in a graphic, inside: -351.69135 -7.1355286 611.7003 454.17444
+Ellipse plate in a graphic, text:
+Ellipse plate in a graphic, points, count and middle: 748.0 -300.00012 7.4999948
+Ellipse plate in a graphic, points, around: -300.0 7.5 698.8296 310.16354
+Callout before text: 0.0 0.0 480.0 270.0
+Callout around text: -300.0 7.5 485.33594 205.92188
+Callout plate, drawn = untouched = visible = one copy = resting: -300.0 7.5 485.33594 205.92188
+Callout plate, on frame: -300.0 7.5 519.33594 239.92188
+Callout plate, inside:
+Callout plate, text: -300.0 7.5 433.33594 169.92188
+Callout plate, points, count and middle: 1202.0 -303.02823 11.272212
+Callout plate, points, around: -300.0 102.7794 519.33594 430.48068
+Callout plate, frame: -300.0 7.5 485.33594 205.92188
+Callout plate in a group, drawn:
+Callout plate in a group, untouched = visible = one copy = resting: 1.5258789e-5 1.9073486e-5 527.83594 248.42188
+Callout plate in a group, on frame: -130.0 85.000015 466.59552 353.3079
+Callout plate in a group, inside = text:
+Callout plate in a group, points, count and middle: 1210.0 -3.0083027 3.7472947
+Callout plate in a group, points, around: 0.0 95.279434 519.33594 430.48068
+Callout plate in a graphic, drawn:
+Callout plate in a graphic, untouched = visible = one copy = resting: -300.0 7.5 519.33594 239.92188
+Callout plate in a graphic, on frame = inside: -351.6913 -7.1355133 457.61758 344.33
+Callout plate in a graphic, text:
+Callout plate in a graphic, points, count and middle: 1210.0 -303.00824 11.2472725
+Callout plate in a graphic, points, around: -300.0 102.7794 519.33594 430.48068
+stars grid, drawn = untouched: 0.0 0.0 320.0 320.0
+stars grid, visible: 0.0 0.0 1178.0 686.0
+stars grid, one copy = resting: 0.0 0.0 320.0 320.0
+stars grid, on frame: -130.0 85.0 1084.1423 884.66235
+stars grid, inside = text:
+stars grid, points, count and middle: 3500.0 9.591239e-7 -0.00046446445
+stars grid, points, around: 0.0 -15.278641 1162.3381 655.44275
+stars grid, heart: 0.0 0.0
+stars grid by formula, drawn = untouched: 0.0 0.0 320.0 320.0
+stars grid by formula, visible: 133.42453 185.0 2272.8892 1484.4581
+stars grid by formula, one copy = resting: 0.0 0.0 320.0 320.0
+stars grid by formula, on frame: -92.28543 283.0725 1626.3284 1323.4927
+stars grid by formula, inside = text:
+stars grid by formula, points, count and middle: 3500.0 50.999977 17.999891
+stars grid by formula, points, around: 119.82849 196.7311 1797.1248 1063.8641
+stars grid by formula, heart: 133.42453 185.0
+stars grid in waves at 0.1, drawn = untouched: 0.0 0.0 320.0 320.0
+stars grid in waves at 0.1, visible: 199.53342 184.0 2241.1218 1578.1886
+stars grid in waves at 0.1, one copy = resting: 0.0 0.0 320.0 320.0
+stars grid in waves at 0.1, on frame: -64.344025 310.46362 1868.9651 1507.4563
+stars grid in waves at 0.1, inside = text:
+stars grid in waves at 0.1, points, count and middle: 3500.0 51.0 18.000074
+stars grid in waves at 0.1, points, around: 163.92627 204.8947 1916.3811 1125.171
+stars grid in waves at 0.1, heart: 199.53342 184.0
+stars grid in waves at 1.7, drawn = untouched: 0.0 0.0 320.0 320.0
+stars grid in waves at 1.7, visible: 154.89673 184.0 2254.182 1501.9753
+stars grid in waves at 1.7, one copy = resting: 0.0 0.0 320.0 320.0
+stars grid in waves at 1.7, on frame: -84.6463 290.1613 1703.7992 1342.29
+stars grid in waves at 1.7, inside = text:
+stars grid in waves at 1.7, points, count and middle: 3500.0 50.99997 18.000128
+stars grid in waves at 1.7, points, around: 175.59888 192.59161 1773.5186 1031.854
+stars grid in waves at 1.7, heart: 154.89673 184.0
+titles grid, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles grid, visible: 0.0 0.0 974.78906 424.07813
+titles grid, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles grid, on frame: -130.0 85.0 850.40173 627.1177
+titles grid, inside = text:
+titles grid, points, count and middle: 140.0 0.0 0.0
+titles grid, points, around: 0.0 0.0 974.78906 424.07813
+titles grid, heart: 0.0 0.0
+titles grid by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles grid by formula, visible: 113.18225 94.77689 1286.8949 609.4386
+titles grid by formula, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles grid by formula, on frame: -115.77864 168.21199 955.8374 702.9171
+titles grid by formula, inside = text:
+titles grid by formula, points, count and middle: 140.0 51.000008 18.000004
+titles grid by formula, points, around: 113.18225 94.77689 1286.8949 609.4386
+titles grid by formula, heart: 113.18225 94.77689
+titles grid in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles grid in waves at 0.1, visible: 116.81772 97.58675 1313.2727 613.1499
+titles grid in waves at 0.1, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles grid in waves at 0.1, on frame: -114.46951 199.37135 984.6672 760.8176
+titles grid in waves at 0.1, inside = text:
+titles grid in waves at 0.1, points, count and middle: 140.0 50.999992 18.000006
+titles grid in waves at 0.1, points, around: 116.81772 97.58675 1313.2727 613.1499
+titles grid in waves at 0.1, heart: 116.81772 97.58675
+titles grid in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles grid in waves at 1.7, visible: 111.88628 93.21834 1237.2213 612.4397
+titles grid in waves at 1.7, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles grid in waves at 1.7, on frame: -109.142975 174.24603 962.16327 710.47363
+titles grid in waves at 1.7, inside = text:
+titles grid in waves at 1.7, points, count and middle: 140.0 51.0 17.999994
+titles grid in waves at 1.7, points, around: 111.88628 93.21834 1237.2213 612.4397
+titles grid in waves at 1.7, heart: 111.88628 93.21834
+stars restless grid, drawn = untouched: 0.0 0.0 320.0 320.0
+stars restless grid, visible: 20.381134 -35.483856 1174.9839 643.2229
+stars restless grid, one copy = resting: 0.0 0.0 320.0 320.0
+stars restless grid, on frame: -76.93918 89.01697 889.2985 748.5033
+stars restless grid, inside = text:
+stars restless grid, points, count and middle: 3500.0 59.30261 13.181934
+stars restless grid, points, around: 35.40335 -19.438156 1108.27 585.52905
+stars restless grid, heart: 20.381134 -35.483856
+stars restless grid by formula, drawn = untouched: 0.0 0.0 320.0 320.0
+stars restless grid by formula, visible: 149.10944 110.13275 1529.7523 860.94556
+stars restless grid by formula, one copy = resting: 0.0 0.0 320.0 320.0
+stars restless grid by formula, on frame: -111.34219 220.04219 1182.5303 902.0231
+stars restless grid by formula, inside = text:
+stars restless grid by formula, points, count and middle: 3500.0 97.30267 38.18183
+stars restless grid by formula, points, around: 158.8186 105.974976 1381.1954 745.9296
+stars restless grid by formula, heart: 149.10944 110.13275
+stars restless grid in waves at 0.1, drawn = untouched: 0.0 0.0 320.0 320.0
+stars restless grid in waves at 0.1, visible: 164.41574 125.463455 1641.1907 920.91943
+stars restless grid in waves at 0.1, one copy = resting: 0.0 0.0 320.0 320.0
+stars restless grid in waves at 0.1, on frame: -53.071625 240.61044 1172.2864 967.18365
+stars restless grid in waves at 0.1, inside = text:
+stars restless grid in waves at 0.1, points, count and middle: 3500.0 97.302536 38.18178
+stars restless grid in waves at 0.1, points, around: 170.67456 110.64279 1428.769 737.0246
+stars restless grid in waves at 0.1, heart: 164.41574 125.463455
+stars restless grid in waves at 1.7, drawn = untouched: 0.0 0.0 320.0 320.0
+stars restless grid in waves at 1.7, visible: 170.9288 104.95549 1554.8188 901.20325
+stars restless grid in waves at 1.7, one copy = resting: 0.0 0.0 320.0 320.0
+stars restless grid in waves at 1.7, on frame: -100.1738 219.08769 1153.9482 897.68677
+stars restless grid in waves at 1.7, inside = text:
+stars restless grid in waves at 1.7, points, count and middle: 3500.0 97.302574 38.181957
+stars restless grid in waves at 1.7, points, around: 160.64255 99.138535 1396.8147 718.39856
+stars restless grid in waves at 1.7, heart: 170.9288 104.95549
+titles restless grid, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless grid, visible: 66.0027 1.6137695 995.87854 504.62823
+titles restless grid, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles restless grid, on frame: -90.80934 109.197266 780.70703 640.459
+titles restless grid, inside = text:
+titles restless grid, points, count and middle: 140.0 59.30259 13.181861
+titles restless grid, points, around: 66.0027 1.6137695 995.87854 504.62823
+titles restless grid, heart: 66.0027 1.6137695
+titles restless grid by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless grid by formula, visible: 128.09926 63.245422 1136.4061 529.02026
+titles restless grid by formula, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles restless grid by formula, on frame: -88.46033 178.06944 806.9685 697.44446
+titles restless grid by formula, inside = text:
+titles restless grid by formula, points, count and middle: 140.0 97.3026 38.181858
+titles restless grid by formula, points, around: 128.09926 63.245422 1136.4061 529.02026
+titles restless grid by formula, heart: 128.09926 63.245422
+titles restless grid in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless grid in waves at 0.1, visible: 145.3166 64.91773 1163.9413 530.9815
+titles restless grid in waves at 0.1, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles restless grid in waves at 0.1, on frame: -76.19495 173.70143 840.3751 693.83716
+titles restless grid in waves at 0.1, inside = text:
+titles restless grid in waves at 0.1, points, count and middle: 140.0 97.3026 38.181866
+titles restless grid in waves at 0.1, points, around: 145.3166 64.91773 1163.9413 530.9815
+titles restless grid in waves at 0.1, heart: 145.3166 64.91773
+titles restless grid in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless grid in waves at 1.7, visible: 144.69826 56.872864 1145.7958 530.49646
+titles restless grid in waves at 1.7, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles restless grid in waves at 1.7, on frame: -80.583084 177.15137 796.24854 695.14844
+titles restless grid in waves at 1.7, inside = text:
+titles restless grid in waves at 1.7, points, count and middle: 140.0 97.30259 38.181873
+titles restless grid in waves at 1.7, points, around: 144.69826 56.872864 1145.7958 530.49646
+titles restless grid in waves at 1.7, heart: 144.69826 56.872864
+stars arc, drawn = untouched: 0.0 0.0 320.0 320.0
+stars arc, visible: 38.15088 0.0 820.2346 894.19977
+stars arc, one copy = resting: 0.0 0.0 320.0 320.0
+stars arc, on frame: -45.373276 85.640076 548.7737 715.25085
+stars arc, inside = text:
+stars arc, points, count and middle: 900.0 111.759766 -52.11445
+stars arc, points, around: 58.93068 -3.96521 722.1387 819.3081
+stars arc, heart: -149.12987 -212.97954
+stars arc by formula, drawn = untouched: 0.0 0.0 320.0 320.0
+stars arc by formula, visible: 113.170654 46.410553 682.134 825.2616
+stars arc by formula, one copy = resting: 0.0 0.0 320.0 320.0
+stars arc by formula, on frame: -62.644455 153.25197 563.0189 689.11523
+stars arc by formula, inside = text:
+stars arc by formula, points, count and middle: 900.0 123.75961 -47.114216
+stars arc by formula, points, around: 101.35684 49.74971 607.7253 758.02954
+stars arc by formula, heart: -149.12987 -203.97954
+stars arc in waves at 0.1, drawn = untouched: 0.0 0.0 320.0 320.0
+stars arc in waves at 0.1, visible: 104.39319 80.984116 695.7494 886.0696
+stars arc in waves at 0.1, one copy = resting: 0.0 0.0 320.0 320.0
+stars arc in waves at 0.1, on frame: -61.032745 153.46368 577.29877 699.74817
+stars arc in waves at 0.1, inside = text:
+stars arc in waves at 0.1, points, count and middle: 900.0 123.7597 -47.1143
+stars arc in waves at 0.1, points, around: 91.952934 44.25316 616.31195 747.1937
+stars arc in waves at 0.1, heart: -149.12987 -203.97954
+stars arc in waves at 1.7, drawn = untouched: 0.0 0.0 320.0 320.0
+stars arc in waves at 1.7, visible: 113.179955 60.002518 692.39484 846.7822
+stars arc in waves at 1.7, one copy = resting: 0.0 0.0 320.0 320.0
+stars arc in waves at 1.7, on frame: -27.283203 131.71404 523.6007 647.48364
+stars arc in waves at 1.7, inside = text:
+stars arc in waves at 1.7, points, count and middle: 900.0 123.75967 -47.114475
+stars arc in waves at 1.7, points, around: 104.15295 37.698364 618.5423 737.7314
+stars arc in waves at 1.7, heart: -149.12987 -203.97954
+titles arc, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles arc, visible: 37.709534 -0.24205017 502.65906 589.0919
+titles arc, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles arc, on frame: -58.983498 84.89784 321.9897 471.58902
+titles arc, inside = text:
+titles arc, points, count and middle: 36.0 111.759674 -52.114395
+titles arc, points, around: 37.709534 -0.24205017 502.65906 589.0919
+titles arc, heart: -149.12987 -212.97954
+titles arc by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles arc by formula, visible: 70.09766 8.491043 489.67792 573.5117
+titles arc by formula, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles arc by formula, on frame: -39.33754 107.10186 327.89645 485.1363
+titles arc by formula, inside = text:
+titles arc by formula, points, count and middle: 36.0 123.759674 -47.114395
+titles arc by formula, points, around: 70.09766 8.491043 489.67792 573.5117
+titles arc by formula, heart: -149.12987 -203.97954
+titles arc in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles arc in waves at 0.1, visible: 75.09072 22.676926 504.3603 604.30676
+titles arc in waves at 0.1, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles arc in waves at 0.1, on frame: -34.711227 112.85698 318.99997 497.81717
+titles arc in waves at 0.1, inside = text:
+titles arc in waves at 0.1, points, count and middle: 36.0 123.759674 -47.114395
+titles arc in waves at 0.1, points, around: 75.09072 22.676926 504.3603 604.30676
+titles arc in waves at 0.1, heart: -149.12987 -203.97954
+titles arc in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles arc in waves at 1.7, visible: 71.34438 18.256317 491.10028 579.903
+titles arc in waves at 1.7, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles arc in waves at 1.7, on frame: -37.105667 99.84532 319.20517 464.43027
+titles arc in waves at 1.7, inside = text:
+titles arc in waves at 1.7, points, count and middle: 36.0 123.759674 -47.1144
+titles arc in waves at 1.7, points, around: 71.34438 18.256317 491.10028 579.903
+titles arc in waves at 1.7, heart: -149.12987 -203.97954
+stars restless arc, drawn = untouched: 0.0 0.0 320.0 320.0
+stars restless arc, visible: 60.07611 -29.875717 689.26337 767.1616
+stars restless arc, one copy = resting: 0.0 0.0 320.0 320.0
+stars restless arc, on frame: -33.055862 73.51428 514.00793 648.3485
+stars restless arc, inside = text:
+stars restless arc, points, count and middle: 900.0 140.89282 -55.03715
+stars restless arc, points, around: 73.54461 -32.666824 596.2155 708.374
+stars restless arc, heart: -107.798164 -207.63237
+stars restless arc by formula, drawn = untouched: 0.0 0.0 320.0 320.0
+stars restless arc by formula, visible: 115.48846 36.049423 706.0008 777.3889
+stars restless arc by formula, one copy = resting: 0.0 0.0 320.0 320.0
+stars restless arc by formula, on frame: -3.9421234 123.137314 488.7402 689.62573
+stars restless arc by formula, inside = text:
+stars restless arc by formula, points, count and middle: 900.0 139.89287 -43.037003
+stars restless arc by formula, points, around: 102.9322 13.173691 609.8642 710.7073
+stars restless arc by formula, heart: -120.798164 -191.63237
+stars restless arc in waves at 0.1, drawn = untouched: 0.0 0.0 320.0 320.0
+stars restless arc in waves at 0.1, visible: 129.45584 50.065903 686.26013 806.2053
+stars restless arc in waves at 0.1, one copy = resting: 0.0 0.0 320.0 320.0
+stars restless arc in waves at 0.1, on frame: -1.8381958 118.87463 492.0039 677.2549
+stars restless arc in waves at 0.1, inside = text:
+stars restless arc in waves at 0.1, points, count and middle: 900.0 139.89284 -43.03712
+stars restless arc in waves at 0.1, points, around: 104.879684 26.270203 622.58167 745.4456
+stars restless arc in waves at 0.1, heart: -120.798164 -191.63237
+stars restless arc in waves at 1.7, drawn = untouched: 0.0 0.0 320.0 320.0
+stars restless arc in waves at 1.7, visible: 126.98086 24.065262 714.98334 779.38416
+stars restless arc in waves at 1.7, one copy = resting: 0.0 0.0 320.0 320.0
+stars restless arc in waves at 1.7, on frame: 5.4722977 119.90712 467.35736 630.5311
+stars restless arc in waves at 1.7, inside = text:
+stars restless arc in waves at 1.7, points, count and middle: 900.0 139.89282 -43.037113
+stars restless arc in waves at 1.7, points, around: 112.30523 21.737686 624.8277 726.6885
+stars restless arc in waves at 1.7, heart: -120.798164 -191.63237
+titles restless arc, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless arc, visible: 83.442535 -19.47377 490.15625 611.98083
+titles restless arc, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles restless arc, on frame: -19.510925 81.54158 322.30353 514.66235
+titles restless arc, inside = text:
+titles restless arc, points, count and middle: 36.0 140.8928 -55.03711
+titles restless arc, points, around: 83.442535 -19.47377 490.15625 611.98083
+titles restless arc, heart: -107.798164 -207.63237
+titles restless arc by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless arc by formula, visible: 99.30583 8.647415 504.50375 614.5117
+titles restless arc by formula, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles restless arc by formula, on frame: -16.323334 101.889915 319.7328 528.38275
+titles restless arc by formula, inside = text:
+titles restless arc by formula, points, count and middle: 36.0 139.89278 -43.037117
+titles restless arc by formula, points, around: 99.30583 8.647415 504.50375 614.5117
+titles restless arc by formula, heart: -120.798164 -191.63237
+titles restless arc in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless arc in waves at 0.1, visible: 96.850494 7.9473114 501.5374 613.84033
+titles restless arc in waves at 0.1, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles restless arc in waves at 0.1, on frame: -21.2266 96.62325 327.04413 518.6436
+titles restless arc in waves at 0.1, inside = text:
+titles restless arc in waves at 0.1, points, count and middle: 36.0 139.8928 -43.037094
+titles restless arc in waves at 0.1, points, around: 96.850494 7.9473114 501.5374 613.84033
+titles restless arc in waves at 0.1, heart: -120.798164 -191.63237
+titles restless arc in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless arc in waves at 1.7, visible: 101.32903 7.3957977 499.75116 612.3141
+titles restless arc in waves at 1.7, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles restless arc in waves at 1.7, on frame: -15.937683 103.192764 309.6717 522.4066
+titles restless arc in waves at 1.7, inside = text:
+titles restless arc in waves at 1.7, points, count and middle: 36.0 139.8928 -43.03711
+titles restless arc in waves at 1.7, points, around: 101.32903 7.3957977 499.75116 612.3141
+titles restless arc in waves at 1.7, heart: -120.798164 -191.63237
+stars ring, drawn = untouched: 0.0 0.0 320.0 320.0
+stars ring, visible: 0.0 0.0 920.0 920.0
+stars ring, one copy = resting: 0.0 0.0 320.0 320.0
+stars ring, on frame: -130.00002 85.0 815.3628 815.36273
+stars ring, inside = text:
+stars ring, points, count and middle: 1200.0 2.9754638e-6 7.113139e-5
+stars ring, points, around: 0.0 -15.278641 904.3381 889.44275
+stars ring, heart: 0.0 -300.0
+stars ring by formula, drawn = untouched: 0.0 0.0 320.0 320.0
+stars ring by formula, visible: -39.92363 -23.908142 1001.0469 1083.1953
+stars ring by formula, one copy = resting: 0.0 0.0 320.0 320.0
+stars ring by formula, on frame: -171.22687 66.127304 767.0654 819.61316
+stars ring by formula, inside = text:
+stars ring by formula, points, count and middle: 1200.0 16.500101 6.500046
+stars ring by formula, points, around: -22.658173 4.5598297 875.31024 903.1449
+stars ring by formula, heart: 0.0 -288.0
+stars ring in waves at 0.1, drawn = untouched: 0.0 0.0 320.0 320.0
+stars ring in waves at 0.1, visible: -52.00743 -49.72618 968.74316 1066.4448
+stars ring in waves at 0.1, one copy = resting: 0.0 0.0 320.0 320.0
+stars ring in waves at 0.1, on frame: -169.7042 36.67302 744.93536 894.1609
+stars ring in waves at 0.1, inside = text:
+stars ring in waves at 0.1, points, count and middle: 1200.0 16.500116 6.5000076
+stars ring in waves at 0.1, points, around: -16.307297 -25.690018 836.5095 936.4298
+stars ring in waves at 0.1, heart: 0.0 -288.0
+stars ring in waves at 1.7, drawn = untouched: 0.0 0.0 320.0 320.0
+stars ring in waves at 1.7, visible: -35.667984 7.2207947 980.7814 1044.6572
+stars ring in waves at 1.7, one copy = resting: 0.0 0.0 320.0 320.0
+stars ring in waves at 1.7, on frame: -159.7269 57.58258 751.23395 879.0665
+stars ring in waves at 1.7, inside = text:
+stars ring in waves at 1.7, points, count and middle: 1200.0 16.500013 6.499976
+stars ring in waves at 1.7, points, around: -6.868347 -4.5691376 846.49445 925.8783
+stars ring in waves at 1.7, heart: 0.0 -288.0
+titles ring, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles ring, visible: 0.0 0.0 716.78906 658.0781
+titles ring, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles ring, on frame: -130.0 85.0 581.6222 557.818
+titles ring, inside = text:
+titles ring, points, count and middle: 48.0 0.0 0.0
+titles ring, points, around: 0.0 0.0 716.78906 658.0781
+titles ring, heart: 0.0 -300.0
+titles ring by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles ring by formula, visible: -0.5638733 12.865341 701.7728 698.15405
+titles ring by formula, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles ring by formula, on frame: -133.30304 90.050995 546.42523 546.9691
+titles ring by formula, inside = text:
+titles ring by formula, points, count and middle: 48.0 16.5 6.5000014
+titles ring by formula, points, around: -0.5638733 12.865341 701.7728 698.15405
+titles ring by formula, heart: 0.0 -288.0
+titles ring in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles ring in waves at 0.1, visible: -0.876297 -6.500244 694.099 699.3916
+titles ring in waves at 0.1, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles ring in waves at 0.1, on frame: -129.8647 79.54123 522.2628 583.61694
+titles ring in waves at 0.1, inside = text:
+titles ring in waves at 0.1, points, count and middle: 48.0 16.499998 6.5000005
+titles ring in waves at 0.1, points, around: -0.876297 -6.500244 694.099 699.3916
+titles ring in waves at 0.1, heart: 0.0 -288.0
+titles ring in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles ring in waves at 1.7, visible: 3.817566 28.069244 680.6981 684.2541
+titles ring in waves at 1.7, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles ring in waves at 1.7, on frame: -134.9752 86.575195 544.48096 582.28796
+titles ring in waves at 1.7, inside = text:
+titles ring in waves at 1.7, points, count and middle: 48.0 16.49999 6.4999986
+titles ring in waves at 1.7, points, around: 3.817566 28.069244 680.6981 684.2541
+titles ring in waves at 1.7, heart: 0.0 -288.0
+stars nobody to follow, drawn = untouched = visible = one copy = resting: 0.0 0.0 320.0 320.0
+stars nobody to follow, on frame: -130.0 85.0 337.9922 337.99222
+stars nobody to follow, inside = text:
+stars nobody to follow, points, count and middle: 100.0 1.5258789e-7 1.2588501e-6
+stars nobody to follow, points, around: 0.0 -15.278641 304.33807 289.44272
+stars nobody to follow, heart: 0.0 0.0
+stars nobody to follow by formula, drawn = untouched: 0.0 0.0 320.0 320.0
+stars nobody to follow by formula, visible: 0.0 1.0 180.1895 180.1895
+stars nobody to follow by formula, one copy = resting: 0.0 0.0 320.0 320.0
+stars nobody to follow by formula, on frame: -130.32538 85.730835 126.05556 126.05557
+stars nobody to follow by formula, inside = text:
+stars nobody to follow by formula, points, count and middle: 100.0 -2.3841858e-7 0.9999994
+stars nobody to follow by formula, points, around: -4.9478645 2.2114067 117.863914 121.50664
+stars nobody to follow by formula, heart: 0.0 1.0
+stars nobody to follow in waves at 0.1, drawn = untouched: 0.0 0.0 320.0 320.0
+stars nobody to follow in waves at 0.1, visible: 0.0 1.0 149.6817 149.6817
+stars nobody to follow in waves at 0.1, one copy = resting: 0.0 0.0 320.0 320.0
+stars nobody to follow in waves at 0.1, on frame: -130.3254 85.730835 146.30273 146.30273
+stars nobody to follow in waves at 0.1, inside = text:
+stars nobody to follow in waves at 0.1, points, count and middle: 100.0 -6.4849854e-7 0.99999964
+stars nobody to follow in waves at 0.1, points, around: 2.8003578 -2.6180058 125.11851 124.32138
+stars nobody to follow in waves at 0.1, heart: 0.0 1.0
+stars nobody to follow in waves at 1.7, drawn = untouched: 0.0 0.0 320.0 320.0
+stars nobody to follow in waves at 1.7, visible: 0.0 1.0 185.15242 185.15242
+stars nobody to follow in waves at 1.7, one copy = resting: 0.0 0.0 320.0 320.0
+stars nobody to follow in waves at 1.7, on frame: -130.3254 85.730835 125.07664 125.07663
+stars nobody to follow in waves at 1.7, inside = text:
+stars nobody to follow in waves at 1.7, points, count and middle: 100.0 1.335144e-7 0.99999946
+stars nobody to follow in waves at 1.7, points, around: -6.120287 0.7687378 120.55098 126.292274
+stars nobody to follow in waves at 1.7, heart: 0.0 1.0
+titles nobody to follow, drawn = untouched = visible = one copy = resting: 0.0 0.0 116.78906 58.078125
+titles nobody to follow, on frame: -130.0 85.0 104.2517 80.447525
+titles nobody to follow, inside = text:
+titles nobody to follow, points, count and middle: 4.0 0.0 0.0
+titles nobody to follow, points, around: 0.0 0.0 116.78906 58.078125
+titles nobody to follow, heart: 0.0 0.0
+titles nobody to follow by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles nobody to follow by formula, visible: 0.0 1.0 47.64495 50.821396
+titles nobody to follow by formula, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles nobody to follow by formula, on frame: -130.3254 85.730835 27.902802 40.98153
+titles nobody to follow by formula, inside = text:
+titles nobody to follow by formula, points, count and middle: 4.0 0.0 1.0
+titles nobody to follow by formula, points, around: 0.0 1.0 47.64495 50.821396
+titles nobody to follow by formula, heart: 0.0 1.0
+titles nobody to follow in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles nobody to follow in waves at 0.1, visible: 0.0 1.0 51.303406 30.49165
+titles nobody to follow in waves at 0.1, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles nobody to follow in waves at 0.1, on frame: -130.3254 85.730835 43.111305 36.83728
+titles nobody to follow in waves at 0.1, inside = text:
+titles nobody to follow in waves at 0.1, points, count and middle: 4.0 0.0 1.0
+titles nobody to follow in waves at 0.1, points, around: 0.0 1.0 51.303406 30.49165
+titles nobody to follow in waves at 0.1, heart: 0.0 1.0
+titles nobody to follow in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles nobody to follow in waves at 1.7, visible: 0.0 1.0 47.70241 53.47597
+titles nobody to follow in waves at 1.7, one copy = resting: 0.0 0.0 116.78906 58.078125
+titles nobody to follow in waves at 1.7, on frame: -130.3254 85.730835 26.538155 41.81122
+titles nobody to follow in waves at 1.7, inside = text:
+titles nobody to follow in waves at 1.7, points, count and middle: 4.0 0.0 1.0
+titles nobody to follow in waves at 1.7, points, around: 0.0 1.0 47.70241 53.47597
+titles nobody to follow in waves at 1.7, heart: 0.0 1.0
+stars along a star, drawn = untouched: -0.0 0.0 320.0 320.0
+stars along a star, visible: -126.91994 78.68663 554.5261 528.50464
+stars along a star, one copy: -0.0 0.0 320.0 320.0
+stars along a star, resting: -130.0 85.0 337.9922 337.99222
+stars along a star, on frame: -126.91994 78.68664 554.5261 528.5046
+stars along a star, inside = text:
+stars along a star, points, count and middle: 1100.0 -130.61438 84.35258
+stars along a star, points, around: -139.71375 83.037155 432.0063 452.10318
+stars along a star, heart: -79.572136 34.166588
+stars along a star by formula, drawn = untouched: -0.0 0.0 320.0 320.0
+stars along a star by formula, visible: -130.08679 27.4402 645.08954 598.63574
+stars along a star by formula, one copy: -0.0 0.0 320.0 320.0
+stars along a star by formula, resting: -130.0 85.0 337.9922 337.99222
+stars along a star by formula, on frame: -130.08679 27.4402 645.08954 598.63574
+stars along a star by formula, inside = text:
+stars along a star by formula, points, count and middle: 1100.0 -115.61439 90.352646
+stars along a star by formula, points, around: -120.93175 55.93685 509.712 509.47913
+stars along a star by formula, heart: -79.572136 45.166588
+stars along a star in waves at 0.1, drawn = untouched: -0.0 0.0 320.0 320.0
+stars along a star in waves at 0.1, visible: -112.74946 33.72502 609.14105 609.9315
+stars along a star in waves at 0.1, one copy: -0.0 0.0 320.0 320.0
+stars along a star in waves at 0.1, resting: -130.0 85.0 337.9922 337.99222
+stars along a star in waves at 0.1, on frame: -112.74944 33.725037 609.141 609.9315
+stars along a star in waves at 0.1, inside = text:
+stars along a star in waves at 0.1, points, count and middle: 1100.0 -115.61429 90.35268
+stars along a star in waves at 0.1, points, around: -112.8834 32.446587 501.4948 546.79706
+stars along a star in waves at 0.1, heart: -79.572136 45.166588
+stars along a star in waves at 1.7, drawn = untouched: -0.0 0.0 320.0 320.0
+stars along a star in waves at 1.7, visible: -107.26397 55.49128 536.5814 591.8754
+stars along a star in waves at 1.7, one copy: -0.0 0.0 320.0 320.0
+stars along a star in waves at 1.7, resting: -130.0 85.0 337.9922 337.99222
+stars along a star in waves at 1.7, on frame: -107.26397 55.49128 536.5814 591.8754
+stars along a star in waves at 1.7, inside = text:
+stars along a star in waves at 1.7, points, count and middle: 1100.0 -115.61441 90.35272
+stars along a star in waves at 1.7, points, around: -125.1359 48.831223 479.79004 531.4874
+stars along a star in waves at 1.7, heart: -79.572136 45.166588
+titles along a star, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles along a star, visible: -132.1441 86.306725 299.774 292.08124
+titles along a star, one copy: 0.0 0.0 116.78906 58.078125
+titles along a star, resting: -130.0 85.0 337.9922 337.99222
+titles along a star, on frame: -132.1441 86.306725 299.774 292.08124
+titles along a star, inside = text:
+titles along a star, points, count and middle: 44.0 -130.61435 84.35273
+titles along a star, points, around: -132.1441 86.306725 299.774 292.08124
+titles along a star, heart: -79.572136 34.166588
+titles along a star by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles along a star by formula, visible: -137.67566 56.118324 267.76764 320.02527
+titles along a star by formula, one copy: 0.0 0.0 116.78906 58.078125
+titles along a star by formula, resting: -130.0 85.0 337.9922 337.99222
+titles along a star by formula, on frame: -137.67566 56.11832 267.76764 320.02527
+titles along a star by formula, inside = text:
+titles along a star by formula, points, count and middle: 44.0 -115.61435 90.352715
+titles along a star by formula, points, around: -137.67566 56.118324 267.76764 320.02527
+titles along a star by formula, heart: -79.572136 45.166588
+titles along a star in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles along a star in waves at 0.1, visible: -131.45938 53.153454 252.67628 321.01987
+titles along a star in waves at 0.1, one copy: 0.0 0.0 116.78906 58.078125
+titles along a star in waves at 0.1, resting: -130.0 85.0 337.9922 337.99222
+titles along a star in waves at 0.1, on frame: -131.45938 53.153454 252.67628 321.01987
+titles along a star in waves at 0.1, inside = text:
+titles along a star in waves at 0.1, points, count and middle: 44.0 -115.614334 90.35272
+titles along a star in waves at 0.1, points, around: -131.45938 53.153454 252.67628 321.01987
+titles along a star in waves at 0.1, heart: -79.572136 45.166588
+titles along a star in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles along a star in waves at 1.7, visible: -135.82983 63.87749 270.85797 322.9894
+titles along a star in waves at 1.7, one copy: 0.0 0.0 116.78906 58.078125
+titles along a star in waves at 1.7, resting: -130.0 85.0 337.9922 337.99222
+titles along a star in waves at 1.7, on frame: -135.82983 63.87749 270.85797 322.9894
+titles along a star in waves at 1.7, inside = text:
+titles along a star in waves at 1.7, points, count and middle: 44.0 -115.61435 90.352715
+titles along a star in waves at 1.7, points, around: -135.82983 63.87749 270.85797 322.9894
+titles along a star in waves at 1.7, heart: -79.572136 45.166588
+stars restless along an ellipse, drawn = untouched: -0.0 0.0 320.0 320.0
+stars restless along an ellipse, visible: -77.650375 74.21994 482.09995 430.41156
+stars restless along an ellipse, one copy: -0.0 0.0 320.0 320.0
+stars restless along an ellipse, resting: -130.0 85.0 337.9922 337.99222
+stars restless along an ellipse, on frame: -77.650375 74.21994 482.09995 430.41156
+stars restless along an ellipse, inside = text:
+stars restless along an ellipse, points, count and middle: 1100.0 -100.65112 81.913734
+stars restless along an ellipse, points, around: -84.54236 77.44278 415.633 404.0946
+stars restless along an ellipse, heart: 19.615236 36.48775
+stars restless along an ellipse by formula, drawn = untouched: -0.0 0.0 320.0 320.0
+stars restless along an ellipse by formula, visible: -103.62997 58.630463 585.3316 635.253
+stars restless along an ellipse by formula, one copy: -0.0 0.0 320.0 320.0
+stars restless along an ellipse by formula, resting: -130.0 85.0 337.9922 337.99222
+stars restless along an ellipse by formula, on frame: -103.62997 58.630463 585.3316 635.253
+stars restless along an ellipse by formula, inside = text:
+stars restless along an ellipse by formula, points, count and middle: 1100.0 -96.05111 93.513885
+stars restless along an ellipse by formula, points, around: -85.77321 49.79344 516.74976 532.6017
+stars restless along an ellipse by formula, heart: 9.215237 53.087753
+stars restless along an ellipse in waves at 0.1, drawn = untouched: -0.0 0.0 320.0 320.0
+stars restless along an ellipse in waves at 0.1, visible: -64.88301 31.940811 620.5863 665.15393
+stars restless along an ellipse in waves at 0.1, one copy: -0.0 0.0 320.0 320.0
+stars restless along an ellipse in waves at 0.1, resting: -130.0 85.0 337.9922 337.99222
+stars restless along an ellipse in waves at 0.1, on frame: -64.88302 31.940811 620.58624 665.15393
+stars restless along an ellipse in waves at 0.1, inside = text:
+stars restless along an ellipse in waves at 0.1, points, count and middle: 1100.0 -96.051254 93.51398
+stars restless along an ellipse in waves at 0.1, points, around: -67.7157 60.41124 510.58997 515.69653
+stars restless along an ellipse in waves at 0.1, heart: 9.215237 53.087753
+stars restless along an ellipse in waves at 1.7, drawn = untouched: -0.0 0.0 320.0 320.0
+stars restless along an ellipse in waves at 1.7, visible: -85.009476 45.20369 609.2117 639.8367
+stars restless along an ellipse in waves at 1.7, one copy: -0.0 0.0 320.0 320.0
+stars restless along an ellipse in waves at 1.7, resting: -130.0 85.0 337.9922 337.99222
+stars restless along an ellipse in waves at 1.7, on frame: -85.009476 45.20369 609.2117 639.8367
+stars restless along an ellipse in waves at 1.7, inside = text:
+stars restless along an ellipse in waves at 1.7, points, count and middle: 1100.0 -96.051125 93.51395
+stars restless along an ellipse in waves at 1.7, points, around: -84.93897 80.86624 510.4173 515.46136
+stars restless along an ellipse in waves at 1.7, heart: 9.215237 53.087753
+titles restless along an ellipse, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless along an ellipse, visible: -96.305626 76.59842 317.88367 310.60477
+titles restless along an ellipse, one copy: 0.0 0.0 116.78906 58.078125
+titles restless along an ellipse, resting: -130.0 85.0 337.9922 337.99222
+titles restless along an ellipse, on frame: -96.305626 76.59842 317.88367 310.60477
+titles restless along an ellipse, inside = text:
+titles restless along an ellipse, points, count and middle: 44.0 -100.65117 81.91393
+titles restless along an ellipse, points, around: -96.305626 76.59842 317.88367 310.60477
+titles restless along an ellipse, heart: 19.615236 36.48775
+titles restless along an ellipse by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless along an ellipse by formula, visible: -95.02185 83.218414 346.13043 342.56558
+titles restless along an ellipse by formula, one copy: 0.0 0.0 116.78906 58.078125
+titles restless along an ellipse by formula, resting: -130.0 85.0 337.9922 337.99222
+titles restless along an ellipse by formula, on frame: -95.02185 83.218414 346.13043 342.56558
+titles restless along an ellipse by formula, inside = text:
+titles restless along an ellipse by formula, points, count and middle: 44.0 -96.05119 93.51389
+titles restless along an ellipse by formula, points, around: -95.02185 83.218414 346.13043 342.56558
+titles restless along an ellipse by formula, heart: 9.215237 53.087753
+titles restless along an ellipse in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless along an ellipse in waves at 0.1, visible: -90.01846 71.529526 355.1906 356.58002
+titles restless along an ellipse in waves at 0.1, one copy: 0.0 0.0 116.78906 58.078125
+titles restless along an ellipse in waves at 0.1, resting: -130.0 85.0 337.9922 337.99222
+titles restless along an ellipse in waves at 0.1, on frame: -90.01846 71.529526 355.1906 356.58002
+titles restless along an ellipse in waves at 0.1, inside = text:
+titles restless along an ellipse in waves at 0.1, points, count and middle: 44.0 -96.05118 93.51394
+titles restless along an ellipse in waves at 0.1, points, around: -90.01846 71.529526 355.1906 356.58002
+titles restless along an ellipse in waves at 0.1, heart: 9.215237 53.087753
+titles restless along an ellipse in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless along an ellipse in waves at 1.7, visible: -96.49182 72.46439 353.4333 347.68872
+titles restless along an ellipse in waves at 1.7, one copy: 0.0 0.0 116.78906 58.078125
+titles restless along an ellipse in waves at 1.7, resting: -130.0 85.0 337.9922 337.99222
+titles restless along an ellipse in waves at 1.7, on frame: -96.49182 72.46439 353.4333 347.68872
+titles restless along an ellipse in waves at 1.7, inside = text:
+titles restless along an ellipse in waves at 1.7, points, count and middle: 44.0 -96.05117 93.513916
+titles restless along an ellipse in waves at 1.7, points, around: -96.49182 72.46439 353.4333 347.68872
+titles restless along an ellipse in waves at 1.7, heart: 9.215237 53.087753
+stars along a line, drawn = untouched: -0.0 0.0 320.0 320.0
+stars along a line, visible: -104.17139 39.17575 586.17017 424.36783
+stars along a line, one copy: -0.0 0.0 320.0 320.0
+stars along a line, resting: -117.485016 56.8909 356.4112 274.07428
+stars along a line, on frame: -104.17139 39.17575 586.17017 424.36783
+stars along a line, inside = text:
+stars along a line, points, count and middle: 1100.0 -106.968346 30.124836
+stars along a line, points, around: -115.68762 52.624546 547.7611 342.85187
+stars along a line, heart: -155.059 12.1368065
+stars along a line by formula, drawn = untouched: -0.0 0.0 320.0 320.0
+stars along a line by formula, visible: -110.283264 29.231728 733.9718 553.8338
+stars along a line by formula, one copy: -0.0 0.0 320.0 320.0
+stars along a line by formula, resting: -117.485016 56.8909 356.4112 274.07428
+stars along a line by formula, on frame: -110.283264 29.231735 733.9718 553.83374
+stars along a line by formula, inside = text:
+stars along a line by formula, points, count and middle: 1100.0 -91.96827 36.124805
+stars along a line by formula, points, around: -110.343315 27.018425 586.8578 443.6861
+stars along a line by formula, heart: -155.059 23.136806
+stars along a line in waves at 0.1, drawn = untouched: -0.0 0.0 320.0 320.0
+stars along a line in waves at 0.1, visible: -101.43503 13.13681 686.0936 627.07996
+stars along a line in waves at 0.1, one copy: -0.0 0.0 320.0 320.0
+stars along a line in waves at 0.1, resting: -117.485016 56.8909 356.4112 274.07428
+stars along a line in waves at 0.1, on frame: -101.435036 13.13681 686.0936 627.07996
+stars along a line in waves at 0.1, inside = text:
+stars along a line in waves at 0.1, points, count and middle: 1100.0 -91.968346 36.124786
+stars along a line in waves at 0.1, points, around: -94.59608 14.991028 559.77045 425.15927
+stars along a line in waves at 0.1, heart: -155.059 23.136806
+stars along a line in waves at 1.7, drawn = untouched: -0.0 0.0 320.0 320.0
+stars along a line in waves at 1.7, visible: -84.58174 31.692139 730.09424 596.43835
+stars along a line in waves at 1.7, one copy: -0.0 0.0 320.0 320.0
+stars along a line in waves at 1.7, resting: -117.485016 56.8909 356.4112 274.07428
+stars along a line in waves at 1.7, on frame: -84.581726 31.692139 730.0942 596.43835
+stars along a line in waves at 1.7, inside = text:
+stars along a line in waves at 1.7, points, count and middle: 1100.0 -91.96825 36.124798
+stars along a line in waves at 1.7, points, around: -101.266884 35.23333 589.6993 424.92865
+stars along a line in waves at 1.7, heart: -155.059 23.136806
+titles along a line, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles along a line, visible: -123.69316 53.19514 382.78323 188.22168
+titles along a line, one copy: 0.0 0.0 116.78906 58.078125
+titles along a line, resting: -117.485016 56.8909 356.4112 274.07428
+titles along a line, on frame: -123.69316 53.19514 382.78323 188.22168
+titles along a line, inside = text:
+titles along a line, points, count and middle: 44.0 -106.96826 30.1248
+titles along a line, points, around: -123.69316 53.19514 382.78323 188.22168
+titles along a line, heart: -155.059 12.1368065
+titles along a line by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles along a line by formula, visible: -105.41893 46.067947 416.04807 233.0781
+titles along a line by formula, one copy: 0.0 0.0 116.78906 58.078125
+titles along a line by formula, resting: -117.485016 56.8909 356.4112 274.07428
+titles along a line by formula, on frame: -105.41893 46.067947 416.04807 233.0781
+titles along a line by formula, inside = text:
+titles along a line by formula, points, count and middle: 44.0 -91.96825 36.1248
+titles along a line by formula, points, around: -105.41893 46.067947 416.04807 233.0781
+titles along a line by formula, heart: -155.059 23.136806
+titles along a line in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles along a line in waves at 0.1, visible: -105.72995 41.98662 404.84625 236.57153
+titles along a line in waves at 0.1, one copy: 0.0 0.0 116.78906 58.078125
+titles along a line in waves at 0.1, resting: -117.485016 56.8909 356.4112 274.07428
+titles along a line in waves at 0.1, on frame: -105.72995 41.98662 404.84625 236.57153
+titles along a line in waves at 0.1, inside = text:
+titles along a line in waves at 0.1, points, count and middle: 44.0 -91.968254 36.1248
+titles along a line in waves at 0.1, points, around: -105.72995 41.98662 404.84625 236.57153
+titles along a line in waves at 0.1, heart: -155.059 23.136806
+titles along a line in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles along a line in waves at 1.7, visible: -100.3862 48.582005 428.1897 231.81366
+titles along a line in waves at 1.7, one copy: 0.0 0.0 116.78906 58.078125
+titles along a line in waves at 1.7, resting: -117.485016 56.8909 356.4112 274.07428
+titles along a line in waves at 1.7, on frame: -100.3862 48.582005 428.1897 231.81366
+titles along a line in waves at 1.7, inside = text:
+titles along a line in waves at 1.7, points, count and middle: 44.0 -91.968254 36.1248
+titles along a line in waves at 1.7, points, around: -100.3862 48.582005 428.1897 231.81366
+titles along a line in waves at 1.7, heart: -155.059 23.136806
+stars inside a star, drawn = untouched: -0.0 0.0 320.0 320.0
+stars inside a star, visible: -121.77623 89.134544 488.39224 520.3922
+stars inside a star, one copy: -0.0 0.0 320.0 320.0
+stars inside a star, resting: -130.0 85.0 337.9922 337.99222
+stars inside a star, on frame: -121.77623 89.134544 488.39224 520.3922
+stars inside a star, inside = text:
+stars inside a star, points, count and middle: 1800.0 -123.865105 80.69011
+stars inside a star, points, around: -113.55245 93.26909 388.55005 424.5367
+stars inside a star, heart: -121.77623 89.134544
+stars inside a star by formula, drawn = untouched: -0.0 0.0 320.0 320.0
+stars inside a star by formula, visible: 5.0216675 38.334534 1825.045 1769.4408
+stars inside a star by formula, one copy: -0.0 0.0 320.0 320.0
+stars inside a star by formula, resting: -130.0 85.0 337.9922 337.99222
+stars inside a star by formula, on frame: 5.0216675 38.334534 1825.045 1769.4408
+stars inside a star by formula, inside = text:
+stars inside a star by formula, points, count and middle: 1800.0 -46.198376 103.80124
+stars inside a star by formula, points, around: 66.884094 -31.333374 1401.9548 1376.117
+stars inside a star by formula, heart: 5.0216675 38.334534
+stars inside a star in waves at 0.1, drawn = untouched: -0.0 0.0 320.0 320.0
+stars inside a star in waves at 0.1, visible: 53.82376 0.9345093 2070.9946 2070.9946
+stars inside a star in waves at 0.1, one copy: -0.0 0.0 320.0 320.0
+stars inside a star in waves at 0.1, resting: -130.0 85.0 337.9922 337.99222
+stars inside a star in waves at 0.1, on frame: 53.82376 0.9345093 2070.9946 2070.9946
+stars inside a star in waves at 0.1, inside = text:
+stars inside a star in waves at 0.1, points, count and middle: 1800.0 -46.198483 103.80122
+stars inside a star in waves at 0.1, points, around: 15.799377 33.701294 1373.0309 1378.1566
+stars inside a star in waves at 0.1, heart: 53.82376 0.9345093
+stars inside a star in waves at 1.7, drawn = untouched: -0.0 0.0 320.0 320.0
+stars inside a star in waves at 1.7, visible: 50.0206 0.9345398 1874.4077 1866.8013
+stars inside a star in waves at 1.7, one copy: -0.0 0.0 320.0 320.0
+stars inside a star in waves at 1.7, resting: -130.0 85.0 337.9922 337.99222
+stars inside a star in waves at 1.7, on frame: 50.0206 0.9345398 1874.4077 1866.8013
+stars inside a star in waves at 1.7, inside = text:
+stars inside a star in waves at 1.7, points, count and middle: 1800.0 -46.198555 103.801025
+stars inside a star in waves at 1.7, points, around: 23.223816 48.426147 1318.4337 1255.3352
+stars inside a star in waves at 1.7, heart: 50.0206 0.9345398
+titles inside a star, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles inside a star, visible: -121.77623 89.134544 254.6517 262.84753
+titles inside a star, one copy: 0.0 0.0 116.78906 58.078125
+titles inside a star, resting: -130.0 85.0 337.9922 337.99222
+titles inside a star, on frame: -121.77624 89.134544 254.65172 262.84753
+titles inside a star, inside = text:
+titles inside a star, points, count and middle: 72.0 -123.86513 80.690094
+titles inside a star, points, around: -121.77623 89.134544 254.6517 262.84753
+titles inside a star, heart: -121.77623 89.134544
+titles inside a star by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles inside a star by formula, visible: 6.3516693 40.62169 654.75903 498.33725
+titles inside a star by formula, one copy: 0.0 0.0 116.78906 58.078125
+titles inside a star by formula, resting: -130.0 85.0 337.9922 337.99222
+titles inside a star by formula, on frame: 6.3516693 40.62169 654.75903 498.33725
+titles inside a star by formula, inside = text:
+titles inside a star by formula, points, count and middle: 72.0 -46.198444 103.8012
+titles inside a star by formula, points, around: 6.3516693 40.62169 654.75903 498.33725
+titles inside a star by formula, heart: 6.3516693 40.62169
+titles inside a star in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles inside a star in waves at 0.1, visible: 31.121292 0.93455505 609.02795 568.09265
+titles inside a star in waves at 0.1, one copy: 0.0 0.0 116.78906 58.078125
+titles inside a star in waves at 0.1, resting: -130.0 85.0 337.9922 337.99222
+titles inside a star in waves at 0.1, on frame: 31.121277 0.93455505 609.0279 568.09265
+titles inside a star in waves at 0.1, inside = text:
+titles inside a star in waves at 0.1, points, count and middle: 72.0 -46.198456 103.80118
+titles inside a star in waves at 0.1, points, around: 31.121292 0.93455505 609.02795 568.09265
+titles inside a star in waves at 0.1, heart: 31.121292 0.93455505
+titles inside a star in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles inside a star in waves at 1.7, visible: 20.193604 30.331345 615.92487 530.2612
+titles inside a star in waves at 1.7, one copy: 0.0 0.0 116.78906 58.078125
+titles inside a star in waves at 1.7, resting: -130.0 85.0 337.9922 337.99222
+titles inside a star in waves at 1.7, on frame: 20.193619 30.331352 615.9249 530.2612
+titles inside a star in waves at 1.7, inside = text:
+titles inside a star in waves at 1.7, points, count and middle: 72.0 -46.19845 103.80119
+titles inside a star in waves at 1.7, points, around: 20.193604 30.331345 615.92487 530.2612
+titles inside a star in waves at 1.7, heart: 20.193604 30.331345
+stars restless inside an ellipse, drawn = untouched: -0.0 0.0 320.0 320.0
+stars restless inside an ellipse, visible: -68.34149 153.84451 379.65155 317.12036
+stars restless inside an ellipse, one copy: -0.0 0.0 320.0 320.0
+stars restless inside an ellipse, resting: -130.0 85.0 337.9922 337.99222
+stars restless inside an ellipse, on frame: -68.34149 153.84451 379.65155 317.12036
+stars restless inside an ellipse, inside = text:
+stars restless inside an ellipse, points, count and middle: 4700.0 -54.497463 109.20998
+stars restless inside an ellipse, points, around: -68.98514 145.26796 352.175 284.63327
+stars restless inside an ellipse, heart: -68.34149 153.84451
+stars restless inside an ellipse by formula, drawn = untouched: -0.0 0.0 320.0 320.0
+stars restless inside an ellipse by formula, visible: 6.4674835 155.29874 880.5011 748.3868
+stars restless inside an ellipse by formula, one copy: -0.0 0.0 320.0 320.0
+stars restless inside an ellipse by formula, resting: -130.0 85.0 337.9922 337.99222
+stars restless inside an ellipse by formula, on frame: 6.4674835 155.29874 880.5011 748.3868
+stars restless inside an ellipse by formula, inside = text:
+stars restless inside an ellipse by formula, points, count and middle: 4700.0 28.10252 146.81032
+stars restless inside an ellipse by formula, points, around: 12.995789 141.10873 738.30597 601.8749
+stars restless inside an ellipse by formula, heart: 6.4674835 155.29874
+stars restless inside an ellipse in waves at 0.1, drawn = untouched: -0.0 0.0 320.0 320.0
+stars restless inside an ellipse in waves at 0.1, visible: 15.708893 132.58458 991.3899 785.4724
+stars restless inside an ellipse in waves at 0.1, one copy: -0.0 0.0 320.0 320.0
+stars restless inside an ellipse in waves at 0.1, resting: -130.0 85.0 337.9922 337.99222
+stars restless inside an ellipse in waves at 0.1, on frame: 15.708893 132.58458 991.3899 785.4724
+stars restless inside an ellipse in waves at 0.1, inside = text:
+stars restless inside an ellipse in waves at 0.1, points, count and middle: 4700.0 28.102457 146.80963
+stars restless inside an ellipse in waves at 0.1, points, around: 28.571121 147.55531 772.037 613.5344
+stars restless inside an ellipse in waves at 0.1, heart: 15.708893 132.58458
+stars restless inside an ellipse in waves at 1.7, drawn = untouched: -0.0 0.0 320.0 320.0
+stars restless inside an ellipse in waves at 1.7, visible: 30.183792 144.32324 883.93835 736.8119
+stars restless inside an ellipse in waves at 1.7, one copy: -0.0 0.0 320.0 320.0
+stars restless inside an ellipse in waves at 1.7, resting: -130.0 85.0 337.9922 337.99222
+stars restless inside an ellipse in waves at 1.7, on frame: 30.183807 144.32324 883.9383 736.8119
+stars restless inside an ellipse in waves at 1.7, inside = text:
+stars restless inside an ellipse in waves at 1.7, points, count and middle: 4700.0 28.1025 146.81012
+stars restless inside an ellipse in waves at 1.7, points, around: 33.010345 152.469 702.8874 601.9324
+stars restless inside an ellipse in waves at 1.7, heart: 30.183792 144.32324
+titles restless inside an ellipse, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless inside an ellipse, visible: -64.264786 126.710434 324.22272 231.88351
+titles restless inside an ellipse, one copy: 0.0 0.0 116.78906 58.078125
+titles restless inside an ellipse, resting: -130.0 85.0 337.9922 337.99222
+titles restless inside an ellipse, on frame: -64.2648 126.710434 324.22272 231.88351
+titles restless inside an ellipse, inside = text:
+titles restless inside an ellipse, points, count and middle: 188.0 -54.497517 109.21
+titles restless inside an ellipse, points, around: -64.264786 126.710434 324.22272 231.88351
+titles restless inside an ellipse, heart: -64.264786 126.710434
+titles restless inside an ellipse by formula, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless inside an ellipse by formula, visible: 24.900574 144.19873 485.17352 347.23645
+titles restless inside an ellipse by formula, one copy: 0.0 0.0 116.78906 58.078125
+titles restless inside an ellipse by formula, resting: -130.0 85.0 337.9922 337.99222
+titles restless inside an ellipse by formula, on frame: 24.900574 144.19873 485.17352 347.23645
+titles restless inside an ellipse by formula, inside = text:
+titles restless inside an ellipse by formula, points, count and middle: 188.0 28.102484 146.80995
+titles restless inside an ellipse by formula, points, around: 24.900574 144.19873 485.17352 347.23645
+titles restless inside an ellipse by formula, heart: 24.900574 144.19873
+titles restless inside an ellipse in waves at 0.1, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless inside an ellipse in waves at 0.1, visible: 27.63498 140.95305 508.2923 360.84122
+titles restless inside an ellipse in waves at 0.1, one copy: 0.0 0.0 116.78906 58.078125
+titles restless inside an ellipse in waves at 0.1, resting: -130.0 85.0 337.9922 337.99222
+titles restless inside an ellipse in waves at 0.1, on frame: 27.63498 140.95305 508.2923 360.84122
+titles restless inside an ellipse in waves at 0.1, inside = text:
+titles restless inside an ellipse in waves at 0.1, points, count and middle: 188.0 28.102474 146.81004
+titles restless inside an ellipse in waves at 0.1, points, around: 27.63498 140.95305 508.2923 360.84122
+titles restless inside an ellipse in waves at 0.1, heart: 27.63498 140.95305
+titles restless inside an ellipse in waves at 1.7, drawn = untouched: 0.0 0.0 116.78906 58.078125
+titles restless inside an ellipse in waves at 1.7, visible: 29.95559 139.69827 490.91705 344.93408
+titles restless inside an ellipse in waves at 1.7, one copy: 0.0 0.0 116.78906 58.078125
+titles restless inside an ellipse in waves at 1.7, resting: -130.0 85.0 337.9922 337.99222
+titles restless inside an ellipse in waves at 1.7, on frame: 29.95559 139.69827 490.91705 344.93408
+titles restless inside an ellipse in waves at 1.7, inside = text:
+titles restless inside an ellipse in waves at 1.7, points, count and middle: 188.0 28.102474 146.81001
+titles restless inside an ellipse in waves at 1.7, points, around: 29.95559 139.69827 490.91705 344.93408
+titles restless inside an ellipse in waves at 1.7, heart: 29.95559 139.69827

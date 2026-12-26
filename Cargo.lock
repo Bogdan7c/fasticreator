@@ -1256,6 +1256,7 @@ dependencies = [
  "gpu",
  "image",
  "lettering",
+ "measure",
  "media-engine",
  "model-store",
  "percent-encoding",
@@ -2214,6 +2215,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "measure"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "formula",
+ "lettering",
+]
+
+[[package]]
 name = "media-engine"
 version = "0.1.0"
 dependencies = [
@@ -2227,6 +2237,7 @@ dependencies = [
  "gpu",
  "half",
  "lettering",
+ "measure",
  "neural",
  "projection",
  "property",

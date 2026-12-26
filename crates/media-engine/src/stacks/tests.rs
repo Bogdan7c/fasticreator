@@ -658,13 +658,53 @@ fn the_clock_outside_is_part_of_the_picture() {
     assert_ne!(first, second);
 }
 
+/// Стена и тот, кто везёт фигуру под ней.
 #[derive(Debug)]
-struct Wall(CopiesLook);
+struct Wall(CopiesLook, Option<GuideLead>);
 
 impl CopiesSource for Wall {
     fn copies_at(&self, _: Moment<'_>) -> CopiesLook {
         self.0.clone()
     }
+
+    fn lead_at(&self, _: Moment<'_>) -> Option<GuideLead> {
+        self.1.clone()
+    }
+}
+
+/// Фигуру под копиями увезла физика: стена описана теми же числами, а картинка уже другая.
+#[test]
+fn a_ride_of_the_shape_under_the_copies_is_part_of_the_picture() {
+    let guide = Guide::new(vec![[0.0, 0.0, 50.0, 0.0]]).unwrap();
+    let wall = CopiesLook {
+        count: 6,
+        arrangement: Arrangement::Along {
+            guide: Arc::new(guide),
+            slide: 0.0,
+            turns_along: false,
+        },
+        each: CopyLook::PLAIN,
+        next: CopyLook::PLAIN,
+        scatter: CopyScatter::default(),
+        formulas: CopyFormulas::default(),
+        waves: Vec::new(),
+        zones: Vec::new(),
+    };
+    let print = |shift: Option<f32>| {
+        let lead = shift.map(|shift| GuideLead {
+            line: None,
+            source: None,
+            own: None,
+            to_frame: [[1.0, 0.0, shift], [0.0, 1.0, 0.0]],
+            pace: 0.0,
+        });
+        let mut clip = picture(1, "FF0000", 0.2);
+        clip.copies = Some(Arc::new(Wall(wall.clone(), lead)));
+        prints(&montage(vec![clip], 2.0), 0)
+    };
+    assert_eq!(print(Some(10.0)), print(Some(10.0)));
+    assert_ne!(print(Some(10.0)), print(None));
+    assert_ne!(print(Some(10.0)), print(Some(11.0)));
 }
 
 /// Одна поза волны, один отрезок чужой фигуры, одна запись формулы или зона — это уже другая картинка. А та же
@@ -718,7 +758,7 @@ fn every_number_of_the_copies_is_part_of_the_picture() {
     };
     let print = |look: CopiesLook| {
         let mut clip = picture(1, "FF0000", 0.2);
-        clip.copies = Some(Arc::new(Wall(look)));
+        clip.copies = Some(Arc::new(Wall(look, None)));
         prints(&montage(vec![clip], 2.0), 0)
     };
     let zone = CopyZone {

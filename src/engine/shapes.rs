@@ -1,23 +1,17 @@
 //! Перевод фигур документа в язык движка.
-use super::{
-    fit::shape_area, parts::engine_sketch, plan::track::PlaybackClip, timeline::to_project_time,
-};
+use super::{parts::engine_sketch, plan::track::PlaybackClip, timeline::to_project_time};
 use crate::model::{
-    clip_style::ClipStyle,
     mask::MaskVector,
     motion::Sketch,
-    project::{Clip, ClipSights, LaidArea},
-    shape::{Shape, ShapeFill, ShapeForm, ShapeKind, ShapeLineInk, ShapeOutline},
+    project::LaidArea,
+    ruler::{line_on_screen, plain_sides, size_on_screen},
+    shape::{Shape, ShapeFill, ShapeForm, ShapeKind, ShapeLineInk},
     time::Time,
 };
 use media_engine::timeline::{
-    GradientCourse, LineInk, ShapeContent, ShapeInk, ShapeLine, ShapeLook, ShapeSource, faded,
+    GradientCourse, LineInk, ShapeContent, ShapeInk, ShapeLook, ShapeSource, faded,
 };
 use std::sync::Arc;
-
-/// Мельче этого масштаба линия больше не толстеет навстречу: иначе у исчезающей фигуры она заняла
-/// бы весь кадр.
-const SMALLEST_SCALE: f32 = 1.0;
 
 pub(super) fn shape_content(shape: &Shape, clip: &PlaybackClip) -> ShapeContent {
     // Линия держит толщину на экране, поэтому зависит и от масштаба клипа.
@@ -47,113 +41,6 @@ impl ShapeSource for MovingShape {
             None => look(&Shape::new(ShapeKind::Rectangle), &clip, at),
         }
     }
-}
-
-/// Во сколько раз клип увеличен по обеим осям.
-fn growth(style: &ClipStyle) -> [f64; 2] {
-    [style.scale_x(), style.scale_y()].map(|percent| f64::from(percent.max(SMALLEST_SCALE)) / 100.0)
-}
-
-/// Линия с той толщиной, какой она станет на экране у клипа, увеличенного в `grown` раз.
-fn line_of(outline: &ShapeOutline, grown: [f64; 2]) -> ShapeLine {
-    ShapeLine {
-        stretch: if outline.scales { [1.0; 2] } else { grown },
-        ..outline.line
-    }
-}
-
-fn sides(place: MaskVector) -> [f64; 2] {
-    [f64::from(place.x), f64::from(place.y)]
-}
-
-/// Точки края фигуры вместе с её обводкой, от середины клипа. Рамка `area` бывает просторнее: лучи
-/// звезды до неё не достают. Недорисованная линия и пунктир меряются целиком: место фигуры не
-/// зависит от того, на каком кадре его спросили. Пусто — рисовать нечего.
-pub(super) fn drawn_edge(
-    clip: &Clip,
-    at: Time,
-    sights: &ClipSights,
-    area: LaidArea,
-) -> Vec<MaskVector> {
-    let Some(shape) = clip.shape() else {
-        return Vec::new();
-    };
-    let shifts = clip.held_ends_at(at, sights).shifts;
-    let form = shape.form_at(clip.local_time(at), clip.style().pivot, &shifts);
-    let grown = growth(&clip.evaluated_style_at(at));
-    let line = form.outline.as_ref().map(|outline| ShapeLine {
-        drawn: [0.0, 1.0],
-        dashes: None,
-        ..line_of(outline, grown)
-    });
-    let canvas = figures::Canvas {
-        center: sides(area.center),
-        scale: 1.0,
-    };
-    let traced = figures::trace(&form.figure, sides(area.size), line.as_ref(), canvas);
-    let body = form.fill.is_some().then_some(traced.fill.0);
-    let segments = body.into_iter().flatten().chain(traced.line.0);
-    segments
-        .flat_map(|[x0, y0, x1, y1]| [MaskVector::new(x0, y0), MaskVector::new(x1, y1)])
-        .collect()
-}
-
-/// Край фигуры вместе с её обводкой: кольца от середины клипа. Недорисованная линия и пунктир — целиком. `None` —
-/// клип показывает не фигуру.
-pub(super) fn silhouette_of(
-    clip: &Clip,
-    at: Time,
-    sights: &ClipSights,
-) -> Option<Vec<Vec<[f32; 2]>>> {
-    let area = shape_area(clip, at, sights)?;
-    let shape = clip.shape()?;
-    let shifts = clip.held_ends_at(at, sights).shifts;
-    let form = shape.form_at(clip.local_time(at), clip.style().pivot, &shifts);
-    let grown = growth(&clip.evaluated_style_at(at));
-    let line = form.outline.as_ref().map(|outline| ShapeLine {
-        drawn: [0.0, 1.0],
-        dashes: None,
-        ..line_of(outline, grown)
-    });
-    let canvas = figures::Canvas {
-        center: sides(area.center),
-        scale: 1.0,
-    };
-    let traced = figures::trace(&form.figure, sides(area.size), line.as_ref(), canvas);
-    let fill = if form.fill.is_some() {
-        traced.fill
-    } else {
-        figures::Edges::default()
-    };
-    Some(figures::silhouette(&fill, &traced.line))
-}
-
-/// Сама линия или край фигуры без обводки, отрезками от начала до конца, от середины клипа.
-pub(super) fn plain_course(
-    clip: &Clip,
-    at: Time,
-    sights: &ClipSights,
-    area: LaidArea,
-) -> Vec<[f32; 4]> {
-    let Some(shape) = clip.shape() else {
-        return Vec::new();
-    };
-    let (local, shifts) = (clip.local_time(at), clip.held_ends_at(at, sights).shifts);
-    let line = shape.course_at(local, &shifts);
-    if !line.is_empty() {
-        let pairs = line.windows(2);
-        return pairs
-            .map(|pair| [pair[0].x, pair[0].y, pair[1].x, pair[1].y])
-            .collect();
-    }
-    let form = shape.form_at(local, clip.style().pivot, &shifts);
-    let canvas = figures::Canvas {
-        center: sides(area.center),
-        scale: 1.0,
-    };
-    figures::trace(&form.figure, sides(area.size), None, canvas)
-        .fill
-        .0
 }
 
 /// Весь кадр в точках клипа.
@@ -186,9 +73,9 @@ fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
         Some(_) => frame_in(clip, at).unwrap_or(area),
         None => area,
     };
-    let grown = growth(&clip.evaluated_style_at(at));
+    let grown = size_on_screen(&clip.evaluated_style_at(at));
     let line = outline.map(|outline| {
-        let line = line_of(&outline, grown);
+        let line = line_on_screen(&outline, grown);
         let ink = match outline.ink {
             ShapeLineInk::Color([red, green, blue, alpha]) => {
                 // Предмет скрылся, и линия гаснет вместе с ним.
@@ -205,8 +92,8 @@ fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
     };
     let whole = ShapeLook {
         figure,
-        size: sides(area.size),
-        shift: sides(area.center),
+        size: plain_sides(area.size),
+        shift: plain_sides(area.center),
         fill: fill.map(|fill| match fill {
             ShapeFill::Color(color) => ShapeInk::Flat(color),
             ShapeFill::Linear { colors, angle } => straight(colors, angle),

@@ -53,6 +53,8 @@ fasticut-ui = { path = "crates/fasticut-ui" }
 figures = { path = "crates/figures" }
 # Шрифты и набор текста: титры в кадре, курсор в плеере и список шрифтов.
 lettering = { path = "crates/lettering" }
+# Места букв в кадре и копий клипа: по ним документ ставит клипы, а движок рисует.
+measure = { path = "crates/measure" }
 # Вся работа с видео и звуком: разбор, кадры, воспроизведение и экспорт через FFmpeg.
 media-engine = { path = "crates/media-engine" }
 # Твёрдые тела на видеокарте.
@@ -83,7 +85,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/lettering", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/scripting", "crates/sheets", "crates/svg-picture", "crates/template-file", "crates/trace"]
+members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/scripting", "crates/sheets", "crates/svg-picture", "crates/template-file", "crates/trace"]
 resolver = "2"
 
 [workspace.package]
@@ -115,6 +117,10 @@ opt-level = 3
 
 # Движок обрабатывает миллионы пикселей и звуковых отсчётов на секунду видео.
 [profile.dev.package.media-engine]
+opt-level = 2
+
+# Место каждой копии спрашивает и смаз, и рамка: в отладочной сборке это не должно стать дороже, чем внутри движка.
+[profile.dev.package.measure]
 opt-level = 2
 
 # Веса нейросетей — гигабайты чисел, и каждое переводится в вид для видеокарты: без оптимизации

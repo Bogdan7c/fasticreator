@@ -6,10 +6,12 @@ use crate::{
         keyframe::KeyframeParameter,
         motion::{Edge, MotionKind, MovePreset, Subject},
         project::{ClipEdge, ClipSpec, MotionEdit, Project, TrackKind},
+        settings::FrameSize,
         text::{PartStyle, TextEdit, TextParameter, WordTime, WordTimes},
         time::{Time, TimeRange},
     },
 };
+use media_engine::timeline::Digits;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()

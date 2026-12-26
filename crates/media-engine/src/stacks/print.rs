@@ -15,7 +15,7 @@ use crate::{
     time::{MediaRange, MediaTime},
     timeline::Retouch,
     timeline::{
-        CopiesLook, CopyFormulas, Cutout, DustContent, DustLook, Effects, Level, Mask,
+        CopiesLook, CopyFormulas, Cutout, DustContent, DustLook, Effects, GuideLead, Level, Mask,
         MaskedEffect, Material, MediaSegment, Moment, Plate, TextContent, TextCount, Timeline,
         Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle, VisualTrack,
         cutouts_of,
@@ -159,7 +159,7 @@ impl Printer {
                     note(mark, &fall.fall_at(moment));
                 }
                 if let Some(copies) = copies {
-                    copies_print(mark, copies.copies_at(moment));
+                    copies_print(mark, copies.copies_at(moment), copies.lead_at(moment));
                 }
                 match content {
                     VisualContent::Text(content) => text_print(mark, content, moment),
@@ -225,7 +225,7 @@ impl Printer {
         }
         if let Some(copies) = copies {
             mark.add(b"copies");
-            copies_print(mark, copies.copies_at(now));
+            copies_print(mark, copies.copies_at(now), copies.lead_at(now));
         }
         if let Some(matte) = matte {
             note(mark, &("matte", matte.reading, matte.is_inverted));
@@ -414,7 +414,7 @@ fn during(open: MediaRange) -> impl Iterator<Item = MediaTime> {
 
 /// Позы волны, чужая фигура и записи формул — тысячи чисел на каждый момент каждого кадра. Они идут в отпечаток
 /// как есть, а словами записано только остальное.
-fn copies_print(mark: &mut Fingerprint, mut look: CopiesLook) {
+fn copies_print(mark: &mut Fingerprint, mut look: CopiesLook, lead: Option<GuideLead>) {
     for wave in std::mem::take(&mut look.waves) {
         note(mark, &("wave", wave.order, wave.poses.len()));
         mark.add(bytemuck::cast_slice(&wave.poses));
@@ -437,6 +437,9 @@ fn copies_print(mark: &mut Fingerprint, mut look: CopiesLook) {
         }
     }
     note(mark, &look);
+    if let Some(lead) = lead {
+        note(mark, &("lead", lead));
+    }
 }
 
 fn steady_print(mark: &mut Fingerprint, frame: &SteadyFrame) {

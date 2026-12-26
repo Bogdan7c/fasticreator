@@ -150,7 +150,8 @@ fn a_held_title_turns_around_its_new_middle() {
     badge.copy = title;
     badge.put_pivot(badge.middle());
     let left_edge = |badge: &Badge| {
-        let area = crate::engine::area_on_frame(&badge.project, &[title], Time::ZERO).unwrap();
+        let area =
+            crate::model::ruler::area_on_frame(&badge.project, &[title], Time::ZERO).unwrap();
         area.center.x - area.size.x / 2.0
     };
     let before = (left_edge(&badge), badge.pivot());

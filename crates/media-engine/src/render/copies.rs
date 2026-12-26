@@ -14,8 +14,8 @@ use crate::{
     error::{EngineError, Result},
     timeline::{
         Arrangement, CopiesLook, CopyFormula, CopyFormulas, CopyLane, CopyLook, CopyOrder,
-        CopyZone, FallLook, LEAST_REACH, Pinned, PixelSize, Posture, VisualStyle, WAVE_SEED,
-        ZoneOutline, cells_inside,
+        CopyZone, FallLook, GuideLead, LEAST_REACH, Pinned, PixelSize, Posture, VisualStyle,
+        WAVE_SEED, ZoneOutline, cells_inside,
     },
 };
 use formula::wgsl::OtherMoments;
@@ -65,6 +65,18 @@ pub(super) struct Changes<'a> {
     pub(super) pinned: Option<&'a Pinned>,
     pub(super) fall: Option<&'a FallLook>,
     pub(super) copies: Option<&'a CopiesLook>,
+    /// Кто везёт фигуру, по которой стоят копии.
+    pub(super) lead: Option<&'a GuideLead>,
+}
+
+/// Стена копий и физика, которая её двигает.
+#[derive(Clone, Copy)]
+struct Wall<'a> {
+    copies: &'a CopiesLook,
+    /// Кто везёт чужую фигуру под копиями.
+    lead: Option<&'a GuideLead>,
+    /// Поза тела, которое везёт саму стену, и часть этой позы.
+    ride: Option<(&'a Posture, usize)>,
 }
 
 /// Обрезка уже легла на картинку: второй раз её не режут.
@@ -90,6 +102,7 @@ impl FrameRenderer {
             pinned,
             fall,
             copies,
+            lead,
         } = changes;
         let bending = finished.rubber.zip(pinned);
         // Физика мнёт и бьёт уже согнутую картинку. Копий у такого клипа не бывает.
@@ -106,16 +119,20 @@ impl FrameRenderer {
         };
         let alone = single();
         let is_plain = copies.is_none() && ride.is_none();
-        let copies = (copies.unwrap_or(&alone), ride);
+        let wall = Wall {
+            copies: copies.unwrap_or(&alone),
+            lead,
+            ride,
+        };
         let Some((rubber, pinned)) = bending else {
-            return self.copied(graph, finished, style, copies, sizes);
+            return self.copied(graph, finished, style, wall, sizes);
         };
         if is_plain {
             return self.bent(graph, rubber, style, pinned, sizes);
         }
         // Сначала гнётся одна картинка, потом её повторяют и уносят.
         let bent = self.bent_alone(graph, (rubber, pinned), &finished, style)?;
-        self.copied(graph, bent, &uncropped(style), copies, sizes)
+        self.copied(graph, bent, &uncropped(style), wall, sizes)
     }
 
     fn in_parts(
@@ -165,13 +182,13 @@ impl FrameRenderer {
         graph: &mut Graph,
         finished: Finished<'_>,
         style: &VisualStyle,
-        (copies, ride): (&CopiesLook, Option<(&Posture, usize)>),
+        Wall { copies, lead, ride }: Wall<'_>,
         (project, output): (PixelSize, PixelSize),
     ) -> Result<Image> {
         let target = canvas(graph, output);
         let mut told = Told::by(&copies.formulas)?;
         let mut places = Vec::new();
-        let (guide, live) = told.add_guide(&copies.arrangement);
+        let (guide, live) = told.add_guide(&copies.arrangement, lead);
         if let Some(LiveGuide { lines, leads }) = live {
             let gpu = self.passes.gpu();
             let lines = gpu.create_geometry(&[bytemuck::cast_slice(&lines)])?;
@@ -397,9 +414,14 @@ fn carried(at: vec3f) -> vec3f {{
 
     /// Добавляет чужую фигуру. Отдаёт поле `guide` шейдера: где она лежит. Ту, которую ведёт физика, видеокарта ставит
     /// сама, поэтому у неё свои строки, а не общие числа.
-    fn add_guide(&mut self, arrangement: &Arrangement) -> ([f32; 4], Option<LiveGuide>) {
+    fn add_guide(
+        &mut self,
+        arrangement: &Arrangement,
+        lead: Option<&GuideLead>,
+    ) -> ([f32; 4], Option<LiveGuide>) {
         let guide = arrangement.guide();
-        let lead = guide.and_then(|guide| guide.lead());
+        // Без фигуры везти некого.
+        let lead = lead.filter(|_| guide.is_some());
         if lead.is_some() {
             self.drawing += &format!(
                 "@group(0) @binding({}) var<storage, read> guide_lines: array<vec4f>;

@@ -1,0 +1,20 @@
+# Места нарисованного: где в кадре стоят буквы титра и куда встают копии клипа.
+# Крейт не знает ни про видеокарту, ни про FFmpeg, ни про монтаж. Им одинаково пользуются документ, который ставит клипы
+# друг за другом, и движок, который их рисует, поэтому рамка всегда стоит там же, где картинка.
+[package]
+name = "measure"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Набор текста: переносы и место каждой буквы внутри полосы.
+lettering = { path = "../lettering" }
+# Свои значения ручек у каждой копии и случайный разброс — те же, что считает шейдер.
+formula = { path = "../formula" }
+# Позы копий идут в отпечатки кеша байтами.
+bytemuck = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

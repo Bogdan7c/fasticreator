@@ -1,13 +1,11 @@
 use super::*;
-use crate::{
-    engine::{shape_area, untouched_area},
-    model::{
-        clip_style::ClipStyle,
-        project::{ClipSpec, EditOutcome, GapPolicy, LinkPolicy, TrackKind},
-        shape::{Shape, ShapeEdit, ShapeKnob},
-        text::{Overflow, TextEdit, TextParameter},
-        time::TimeRange,
-    },
+use crate::model::{
+    clip_style::ClipStyle,
+    project::{ClipSpec, EditOutcome, GapPolicy, LinkPolicy, TrackKind},
+    ruler::untouched_area,
+    shape::{Shape, ShapeEdit, ShapeKnob},
+    text::{Overflow, TextEdit, TextParameter},
+    time::TimeRange,
 };
 use effect_catalog::KnobValues;
 use property::KnobValue;

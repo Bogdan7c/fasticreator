@@ -23,32 +23,20 @@ use super::{
 use crate::{
     error::Result,
     time::MediaTime,
-    timeline::{
-        Digits, Moment, PixelSize, TextAlignment, TextContent, TextFall, TextFont, TextLook,
-        TextPlacement, TextRoom, UnitPoses,
-    },
+    timeline::{Moment, PixelSize, TextContent, TextFall, TextLook, TextPlacement, UnitPoses},
 };
 use emoji::Emojis;
 use gpu::{Buffer, Graph, Image, Load, Purpose, Texture};
-use lettering::{Alignment, Fonts, LetterStyle, Outlines, Room, StyledRange, TextBlock, Typeset};
+use lettering::{Fonts, Outlines, TextBlock, Typeset};
 use shapes::{Ground, Ink, Layer, Shape};
 use sheet::{Demand, Needs, Sheet};
 use std::rc::Rc;
 
-/// Поля по краям рамки: вплотную к краю экрана текст плохо читается.
-pub(crate) const SAFE_MARGIN: f64 = 0.05;
-/// Низ субтитра в долях высоты кадра.
-const SUBTITLE_BOTTOM: f64 = 1.0 - SAFE_MARGIN * 1.5;
 /// Сколько наборов помнить: они лежат в обычной памяти.
 const CACHE_LIMIT: usize = 32;
 /// Какой по счёту одинаковый кадр кладёт картинку в запас. У титра, который печатается по
 /// буквам, картинка стоит по нескольку кадров, и запасать её каждый раз дороже, чем рисовать.
 const SEEN_BEFORE_KEEPING: u32 = 6;
-
-/// Набирает титр в кадре проекта размера `frame`.
-pub fn typeset(fonts: &Fonts, content: &TextContent, look: &TextLook, frame: PixelSize) -> Typeset {
-    fonts.typeset(&text_block(content, look, frame))
-}
 
 /// Середина кадра от начала полосы набора.
 fn frame_middle([left, top]: [f64; 2], frame: PixelSize) -> [f32; 2] {
@@ -83,97 +71,13 @@ pub fn letter_places(
 }
 
 /// Левый верхний угол полосы набора в кадре проекта.
-pub fn text_origin(content: &TextContent, set: &Typeset, frame: PixelSize) -> [f64; 2] {
-    let (width, height) = (f64::from(frame.width), f64::from(frame.height));
-    let (column, rows) = (f64::from(set.column()), f64::from(set.height()));
-    match content.placement {
-        TextPlacement::Held([across, down]) => [
-            width / 2.0 - held_at(across, content.alignment, set),
-            height / 2.0 - rows * down,
-        ],
-        TextPlacement::Bottom => {
-            let left = match content.alignment {
-                TextAlignment::Left => width * SAFE_MARGIN,
-                TextAlignment::Center => (width - column) / 2.0,
-                TextAlignment::Right => width * (1.0 - SAFE_MARGIN) - column,
-            };
-            [left, height * SUBTITLE_BOTTOM - rows]
-        }
-    }
-}
-
-/// Где в полосе набора стоит точка строк, за которую держат титр. Держат сами строки, а не полосу:
-/// иначе титр посередине кадра от одного нажатия Left улетал бы к левому краю.
-fn held_at(across: f64, alignment: TextAlignment, set: &Typeset) -> f64 {
-    let column = f64::from(set.column());
-    match (alignment, set.bounds()) {
-        // Середина строк и есть середина полосы. Строку, которая шире полосы, набор начинает от левого
-        // края.
-        (TextAlignment::Center, Some(bounds))
-            if across == 0.5 && f64::from(bounds.width()) <= column =>
-        {
-            column / 2.0
-        }
-        (_, Some(bounds)) => f64::from(bounds.left) + f64::from(bounds.width()) * across,
-        // Букв ещё нет: курсор стоит там, где появится первая.
-        (TextAlignment::Left, None) => 0.0,
-        (TextAlignment::Center, None) => column / 2.0,
-        (TextAlignment::Right, None) => column,
-    }
-}
-
-/// Место для строк в кадре проекта.
-fn room_of(room: TextRoom, frame: PixelSize) -> Room {
-    let across = |share: f64| (f64::from(frame.width) * share).max(1.0) as f32;
-    match room {
-        TextRoom::Wrap { width } => Room::Wrap(across(width)),
-        TextRoom::Shrink {
-            width,
-            least,
-            lines,
-        } => Room::Shrink {
-            width: across(width),
-            least: least as f32,
-            lines,
-        },
-        TextRoom::Free => Room::Free,
-    }
+fn text_origin(content: &TextContent, set: &Typeset, frame: PixelSize) -> [f64; 2] {
+    let placement = content.placement;
+    placement.origin(content.alignment, set, frame.sides())
 }
 
 fn text_block(content: &TextContent, look: &TextLook, frame: PixelSize) -> TextBlock {
-    let style = |font: &TextFont, ratio: f64| {
-        let size = (look.size * ratio).max(1.0);
-        LetterStyle {
-            family: font.family.clone(),
-            weight: font.weight,
-            italic: font.italic,
-            size: size as f32,
-            spacing: (look.letter_spacing * size) as f32,
-        }
-    };
-    TextBlock {
-        text: content.text.clone(),
-        style: style(&content.font, 1.0),
-        parts: content
-            .parts
-            .iter()
-            .map(|part| StyledRange {
-                range: part.range.clone(),
-                style: style(&part.font, part.size_ratio),
-            })
-            .collect(),
-        alignment: match content.alignment {
-            TextAlignment::Left => Alignment::Left,
-            TextAlignment::Center => Alignment::Center,
-            TextAlignment::Right => Alignment::Right,
-        },
-        line_spacing: look.line_spacing.max(0.1) as f32,
-        room: room_of(look.room, frame),
-        digits: match content.digits {
-            Digits::AsDrawn => lettering::Digits::AsDrawn,
-            Digits::Even => lettering::Digits::Even,
-        },
-    }
+    content.wording().block(&look.setting(), frame.sides())
 }
 
 /// Всё, от чего зависит готовая картинка.

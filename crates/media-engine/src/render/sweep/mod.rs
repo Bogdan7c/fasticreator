@@ -124,11 +124,7 @@ fn flight_pace(clip: &VisualClip, at: Moment<'_>) -> Option<f64> {
         let motion = content.motion.as_ref()?;
         Some(motion.fall_at(at, &nothing)?.pace)
     };
-    let of_guide = || {
-        let copies = clip.copies.as_ref()?.copies_at(at);
-        let guide = copies.arrangement.guide()?;
-        Some(guide.lead()?.pace)
-    };
+    let of_guide = || Some(clip.copies.as_ref()?.lead_at(at)?.pace);
     let own = clip.fall_at(at).map(|fall| fall.pace).or_else(of_letters);
     // Копии едут и сами, и вместе с фигурой, по которой стоят.
     [own, of_guide()].into_iter().flatten().reduce(|a, b| a + b)
@@ -297,8 +293,9 @@ impl FrameRenderer {
                 let moment = assembly.scene.near(*at);
                 let style = clip.style.visual_at(moment);
                 let pinned = clip.pins.as_ref().map(|pins| pins.pins_at(moment));
-                let copies = clip.copies.as_ref();
-                let copies = copies.map(|copies| copies.copies_at(moment));
+                let wall = clip.copies.as_ref();
+                let copies = wall.map(|wall| wall.copies_at(moment));
+                let lead = wall.and_then(|wall| wall.lead_at(moment));
                 let picture = match redrawn_content(clip) {
                     // Летящие буквы и растущая фигура на каждой копии такие же, как у самого клипа.
                     Some(content) if (copies.is_some() || is_redrawn) && layer.rubber.is_none() => {
@@ -317,6 +314,7 @@ impl FrameRenderer {
                     pinned: pinned.as_ref(),
                     fall: fall.as_ref(),
                     copies: copies.as_ref(),
+                    lead: lead.as_ref(),
                 };
                 let sizes = (project, output);
                 let alone =

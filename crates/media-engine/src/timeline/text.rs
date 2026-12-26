@@ -1,48 +1,8 @@
 //! Титр: что написано и как это выглядит. Размеры — в пикселях проекта.
-use super::{Moment, Rgba, TextFall};
+use super::{Digits, Moment, Rgba, TextAlignment, TextFall, TextFont, TextPlacement, TextRoom};
 use crate::time::MediaTime;
+use measure::title::{Setting, Wording, WordingPart};
 use std::{borrow::Cow, ops::Range, sync::Arc};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextAlignment {
-    Left,
-    Center,
-    Right,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TextPlacement {
-    /// Посреди кадра стоит эта точка текста, в долях его ширины и высоты. Она неподвижна, а текст растёт
-    /// от неё.
-    Held([f64; 2]),
-    /// Субтитр у нижнего края рамки.
-    Bottom,
-}
-
-impl TextPlacement {
-    /// Заголовок по центру рамки.
-    pub const MIDDLE: Self = Self::Held([0.5, 0.5]);
-}
-
-/// Начертание. Семейства, которого нет на компьютере, не бывает ошибкой: его заменяет
-/// встроенный шрифт.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextFont {
-    pub family: String,
-    /// 400 — обычный, 700 — жирный.
-    pub weight: u16,
-    pub italic: bool,
-}
-
-impl Default for TextFont {
-    fn default() -> Self {
-        Self {
-            family: lettering::DEFAULT_FAMILY.to_owned(),
-            weight: 400,
-            italic: false,
-        }
-    }
-}
 
 /// Часть текста со своим видом.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,16 +34,6 @@ pub struct TextContent {
     pub counting: Option<Arc<dyn TextCountingSource>>,
 }
 
-/// Какой ширины цифры.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Digits {
-    /// Как их нарисовали в шрифте.
-    #[default]
-    AsDrawn,
-    /// Все одинаковые: бегущее число не дрожит.
-    Even,
-}
-
 /// Отвечает, что написано в титре, пока его число бежит.
 pub trait TextCountingSource: Send + Sync + std::fmt::Debug {
     /// Текст и части с его байтами. `None` — в титре то, что написано.
@@ -102,6 +52,23 @@ impl TextContent {
                 ..self.clone()
             })
         })
+    }
+
+    /// Что из этого нужно набору: цвет и движение букв с места не сдвигают.
+    pub(crate) fn wording(&self) -> Wording<'_> {
+        let parts = self.parts.iter().map(|part| WordingPart {
+            range: part.range.clone(),
+            font: Cow::Borrowed(&part.font),
+            size_ratio: part.size_ratio,
+        });
+        Wording {
+            text: &self.text,
+            font: Cow::Borrowed(&self.font),
+            parts: parts.collect(),
+            alignment: self.alignment,
+            placement: self.placement,
+            digits: self.digits,
+        }
     }
 
     /// Номер слова, которое звучит в момент `at`. В паузе звучащим считается последнее сказанное:
@@ -206,28 +173,6 @@ impl TextLooks {
     }
 }
 
-/// Сколько места у строк титра. Ширины — в долях ширины кадра.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TextRoom {
-    /// Длинная строка переносится.
-    Wrap { width: f64 },
-    /// Буквы ужимаются, пока абзац не встанет в `lines` строк, но не меньше `least` от своего размера.
-    Shrink {
-        width: f64,
-        least: f64,
-        lines: usize,
-    },
-    /// Строка идёт, пока её не оборвёт человек.
-    Free,
-}
-
-impl Default for TextRoom {
-    /// Кадр без полей: вплотную к краю экрана текст плохо читается.
-    fn default() -> Self {
-        Self::Wrap { width: 0.9 }
-    }
-}
-
 /// Вид титра в один момент.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextLook {
@@ -266,6 +211,16 @@ impl TextLook {
             shadow: None,
             plate: None,
             spoken: None,
+        }
+    }
+
+    /// Размеры, с которыми титр набирают.
+    pub(crate) const fn setting(&self) -> Setting {
+        Setting {
+            size: self.size,
+            room: self.room,
+            letter_spacing: self.letter_spacing,
+            line_spacing: self.line_spacing,
         }
     }
 
