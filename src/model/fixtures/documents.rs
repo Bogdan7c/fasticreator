@@ -154,7 +154,7 @@ pub(super) fn demo_project() -> Project {
         // Документ набора.
         &mut project,
         // Имя файла повторяет имя исходного ролика.
-        "Charlie Puth & Selena Gomez - We Don't Talk Anymore [Official Live Performance].mp4",
+        "Two singers on a small stage - It's the last song of the night [Live, camera 2].mp4",
         // Видеофайл.
         MediaKind::Video,
         // Полная длительность материала.
@@ -169,7 +169,7 @@ pub(super) fn demo_project() -> Project {
         // Источник ролика.
         video_source,
         // Подпись клипа повторяет имя файла.
-        "Charlie Puth & Selena Gomez - We Don't Talk Anymore [Official Live Performance].mp4",
+        "Two singers on a small stage - It's the last song of the night [Live, camera 2].mp4",
         // Клип начинается с нулевой секунды.
         0.0,
         // Длительность совпадает с эталонным роликом.
@@ -182,7 +182,7 @@ pub(super) fn demo_project() -> Project {
         // Документ набора.
         &mut project,
         // Имя файла повторяет имя исходной музыки.
-        "[Non Copyrighted Music] @JoakimKarud - Great Days [R&B].mp3",
+        "[Music for the opening] Slow evening - Warm keys [R&B].mp3",
         // Звуковой файл.
         MediaKind::Audio,
         // Полная длительность материала.
@@ -197,7 +197,7 @@ pub(super) fn demo_project() -> Project {
         // Источник музыки.
         audio_source,
         // Подпись клипа повторяет имя файла.
-        "[Non Copyrighted Music] @JoakimKarud - Great Days [R&B].mp3",
+        "[Music for the opening] Slow evening - Warm keys [R&B].mp3",
         // Клип начинается с нулевой секунды.
         0.0,
         // Длительность совпадает с видео, чтобы дорожки были ровными.
