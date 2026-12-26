@@ -191,6 +191,29 @@ fn a_window_in_its_frame_is_punched_through() {
     );
 }
 
+/// Обычный мяч, упавший на окно с трети кадра, его разбивает без единой правки ручек; мяч полегче пуха — отскакивает.
+#[test]
+fn a_dropped_ball_breaks_a_window_by_default() {
+    for (weight, breaks) in [(None, true), (Some(0.1), false)] {
+        let mut stage = Stage::new();
+        let pane = stage.pane([0.0, 280.0], [480.0, 270.0]);
+        stage.set(pane, Knob::Stays, KnobValue::Flag(true));
+        let ball = ClipSpec::shape(Shape::new(ShapeKind::Ellipse), range(0.0, 6.0));
+        let ball = ball.with_physics(Physics::new(PhysicsRole::Solid));
+        let ball = stage.put(ball, [50.0, -300.0]);
+        stage.restyle(ball, |style| style.set_scale_axes(30.0, 30.0));
+        if let Some(weight) = weight {
+            stage.set(ball, Knob::Weight, weight.into());
+        }
+        let [left, top, right, bottom] = stage.frame_of(pane, 3.0);
+        let is_whole = (right - left - 480.0).abs() < 1.0 && (bottom - top - 270.0).abs() < 1.0;
+        assert_eq!(
+            !is_whole, breaks,
+            "вес {weight:?}: {left} {top} {right} {bottom}"
+        );
+    }
+}
+
 /// Кадры крупно: смотреть глазами. `LIMP_FRAMES=папка cargo test … shard_frames -- --ignored`
 #[test]
 #[ignore = "рисует картинки, а не проверяет"]
