@@ -158,6 +158,7 @@ impl FrameRenderer {
             inputs: vec![places, picture, mask.unwrap_or(picture)],
             parameters: bytes.to_vec(),
             count: ((grid.width - 1) * (grid.height - 1)) as usize,
+            knots: None,
         };
         self.passes.add_list(graph, request)?;
         Ok(target)

@@ -373,7 +373,7 @@ impl Project {
         // Одним кадром ключи не пересчитать: анимированный конец остаётся при них.
         let is_keyed = clip.moves(KeyframeParameter::Shape(end.knob().id()));
         let released = (!is_same_object && !is_keyed).then(|| {
-            let EndShifts(shifts) = clip.held_ends_at(seen_at, &sights).shifts;
+            let EndShifts { ends: shifts, .. } = clip.held_ends_at(seen_at, &sights).shifts;
             let own = shape.end_at(end, clip.local_time(seen_at));
             own.plus(shifts[end as usize])
         });

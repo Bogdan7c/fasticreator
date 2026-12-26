@@ -3,6 +3,7 @@
 use super::{
     colour,
     fusion::{Contract, Program, Programs, RenderPace, Section, Signature, Step},
+    limp::Knots,
 };
 use crate::{color_range, error::Result, timeline::PixelSize};
 use gpu::{
@@ -47,6 +48,11 @@ const FORMULA: EmbeddedShader = EmbeddedShader {
 const COPIES_SHARED: EmbeddedShader = EmbeddedShader {
     file: "copies_shared.wgsl",
     text: include_str!("shaders/copies_shared.wgsl"),
+};
+
+const LIMP_SHARED: EmbeddedShader = EmbeddedShader {
+    file: "limp_shared.wgsl",
+    text: include_str!("shaders/limp_shared.wgsl"),
 };
 
 const DUST_SHARED: EmbeddedShader = EmbeddedShader {
@@ -150,6 +156,10 @@ pub(super) enum Shader {
     PinsPlaces,
     /// Картинка на этой сетке.
     PinsMesh,
+    /// Картинка на сетке, которую мнёт физика.
+    LimpMesh,
+    LettersBent,
+    LettersBentUnited,
     /// Одна картинка много раз.
     Copies,
     /// Частицы из их состояния в видеопамяти.
@@ -205,6 +215,11 @@ impl Shader {
             | Self::PinsSpread
             | Self::PinsPlaces => ("pins.wgsl", include_str!("shaders/pins.wgsl")),
             Self::PinsMesh => ("pins_mesh.wgsl", include_str!("shaders/pins_mesh.wgsl")),
+            Self::LimpMesh => ("limp_mesh.wgsl", include_str!("shaders/limp_mesh.wgsl")),
+            Self::LettersBent | Self::LettersBentUnited => (
+                "letters_bent.wgsl",
+                include_str!("shaders/letters_bent.wgsl"),
+            ),
             Self::Copies => ("copies.wgsl", include_str!("shaders/copies.wgsl")),
             Self::Dust => ("dust.wgsl", include_str!("shaders/dust.wgsl")),
         };
@@ -252,6 +267,8 @@ impl Shader {
             Self::PinsSpread => ("fullscreen", "spread"),
             Self::PinsPlaces => ("fullscreen", "places"),
             Self::PinsMesh => ("place_node", "paint_mesh"),
+            Self::LimpMesh => ("place_drape", "paint_drape"),
+            Self::LettersBent | Self::LettersBentUnited => ("place_bent_shape", "paint"),
             Self::Copies => ("place_copy", "paint_copy"),
             Self::Dust => ("place_grain", "paint_grain"),
         }
@@ -264,8 +281,13 @@ impl Shader {
 
     fn blend(self) -> Blend {
         match self {
-            Self::Letters | Self::PinsMesh | Self::Copies | Self::Dust => Blend::Over,
-            Self::LettersUnited => Blend::Union,
+            Self::Letters
+            | Self::LettersBent
+            | Self::PinsMesh
+            | Self::LimpMesh
+            | Self::Copies
+            | Self::Dust => Blend::Over,
+            Self::LettersUnited | Self::LettersBentUnited => Blend::Union,
             Self::ShapeCover => Blend::Sum,
             _ if self.lays_over() => Blend::Over,
             _ => Blend::Replace,
@@ -280,9 +302,19 @@ impl Shader {
             | Self::LettersUnited
             | Self::ShapeCover
             | Self::ShapeCourse
-            | Self::PinsMesh => Topology::Triangles,
+            | Self::PinsMesh
+            | Self::LimpMesh
+            | Self::LettersBent
+            | Self::LettersBentUnited => Topology::Triangles,
             _ => Topology::TriangleStrip,
         }
+    }
+
+    /// Все файлы, без которых шейдер не собрать, по порядку. Согнутая буква красится так же, как обычная.
+    fn preludes(self) -> impl Iterator<Item = EmbeddedShader> {
+        let is_bent = matches!(self, Self::LettersBent | Self::LettersBentUnited);
+        let letters = is_bent.then(|| Self::Letters.text());
+        self.prelude().into_iter().chain(letters)
     }
 
     /// Что стоит в шейдере перед его собственным текстом. Маски и буквы описывают входы сами:
@@ -308,6 +340,7 @@ impl Shader {
             | Self::PinsSpread
             | Self::PinsPlaces
             | Self::PinsMesh => None,
+            Self::LimpMesh | Self::LettersBent | Self::LettersBentUnited => Some(LIMP_SHARED),
             Self::Copies => Some(FORMULA),
             Self::Dust => Some(DUST_SHARED),
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
@@ -375,7 +408,10 @@ pub(super) struct ListRequest<'a> {
     pub(super) load: Load,
     pub(super) inputs: Vec<Image>,
     pub(super) parameters: Vec<u8>,
+    /// Сколько четырёхугольников.
     pub(super) count: usize,
+    /// Сетки, по которым гнётся нарисованное.
+    pub(super) knots: Option<Knots>,
 }
 
 /// Столько копий считает одна группа вычисления.
@@ -501,8 +537,7 @@ impl Passes {
             .pipelines
             .keys()
             .filter(|(shader, _)| {
-                let parts = [Some(COMMON), shader.prelude(), Some(shader.text())];
-                let mut parts = parts.into_iter().flatten();
+                let mut parts = [COMMON, shader.text()].into_iter().chain(shader.preludes());
                 parts.any(|part| changes.contains(&part.file))
             })
             .copied()
@@ -581,6 +616,11 @@ impl Passes {
     /// Добавляет проход по списку фигур: вершинная ступень сама расставит их по местам.
     pub(super) fn add_list(&mut self, graph: &mut Graph, request: ListRequest<'_>) -> Result<()> {
         let pipeline = self.pipeline(request.shader, graph.format(request.target))?;
+        let knots = request.knots.map(|knots| {
+            let bytes = bytemuck::cast_slice(&knots.0);
+            self.gpu.create_geometry(&[bytes])
+        });
+        let knots = knots.transpose()?;
         graph.draw(Draw {
             label: request.label.to_owned(),
             pipeline,
@@ -591,7 +631,7 @@ impl Passes {
             parameters: request.parameters,
             vertices: request.count as u32 * QUAD_VERTICES,
             copies: Draw::ONCE,
-            buffers: Vec::new(),
+            buffers: knots.into_iter().collect(),
             bands: Draw::WHOLE,
         });
         Ok(())
@@ -718,8 +758,11 @@ impl Passes {
     /// `extra` — текст, которого в файлах шейдеров нет.
     fn build_with(&mut self, shader: Shader, target: Format, extra: &str) -> Result<Pipeline> {
         let common = common_text(&mut self.texts);
-        let prelude = shader.prelude();
-        let prelude = prelude.map_or_else(String::new, |part| self.texts.text(part).to_owned());
+        let mut prelude = String::new();
+        for part in shader.preludes() {
+            prelude += self.texts.text(part);
+            prelude.push('\n');
+        }
         let wgsl = format!(
             "{common}\n{prelude}\n{extra}\n{}",
             self.texts.text(shader.text())

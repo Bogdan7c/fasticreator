@@ -162,6 +162,14 @@ impl Form {
                 .all(|(one, other)| (one - other).abs() < NEAR)
     }
 
+    /// Лежит ли точка внутри контура. Отсчёт — от центра тяжести.
+    pub fn holds(&self, [x, y]: Point) -> bool {
+        let crossed = self.segments.iter().filter(|[ax, ay, bx, by]| {
+            (*ay > y) != (*by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)
+        });
+        crossed.count() % 2 == 1
+    }
+
     pub const fn area(&self) -> f32 {
         self.area
     }

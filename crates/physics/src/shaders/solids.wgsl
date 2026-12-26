@@ -31,7 +31,7 @@ struct Body {
     clip: u32,
     // Какая запись шага им правит.
     moment: u32,
-    // 1 — узелок, 2 — приколот, 4 — уходит в глубину.
+    // 1 — узелок, 2 — приколот, 4 — уходит в глубину, 8 — ни с кем не сталкивается.
     kind: u32,
     piece: u32,
     // Сколько связей делят тело: обычных и верёвок — в старшей половине.
@@ -115,6 +115,8 @@ struct Draft {
     before: vec4f,
     // Собранный толчок и как быстро тело двигалось в начале шага.
     push: vec4f,
+    // Куда ткань повёрнута в этом узелке. Пока узелки едут, соседей спрашивать поздно.
+    facing: vec4f,
 }
 
 struct Contact {
@@ -235,6 +237,8 @@ fn crossed(a: vec2f, b: vec2f) -> f32 { return a.x * b.y - a.y * b.x; }
 fn at_arm(speed: vec3f, arm: vec2f) -> vec2f { return speed.xy + vec2f(-arm.y, arm.x) * speed.z; }
 
 fn is_edge(body: u32) -> bool { return body >= EDGE; }
+
+fn is_ghost(body: u32) -> bool { return (bodies[body].kind & 8u) != 0u; }
 
 fn is_knot(body: u32) -> bool { return (bodies[body].kind & 1u) == 1u; }
 
@@ -459,11 +463,11 @@ fn begin(step: u32, body: u32) {
     let waits = state.pose.w >= WAITING;
     if !waits && (steps[step].is_stirred > 0u || is_knot(body) || is_tied(step, body)) { state.pose.w = 0.0; }
     var count = 0u;
-    if own.motion > 0u {
+    if own.motion > 0u && !is_ghost(body) {
         for (var other = 0u; other < order.bodies; other++) {
             let its = now(step, other);
             if other == body || its.motion == 0u || (its.motion == 1u && own.motion == 1u) { continue; }
-            if is_stranger(body, other) { continue; }
+            if is_ghost(other) || is_stranger(body, other) { continue; }
             // Чужие места и скорости здесь ещё прошлого шага: этого запаса хватает.
             let speed = length(state.speed.xy) + length(states[other].speed.xy);
             let reach = reach_of(step, body) + reach_of(step, other) + speed * DT * 2.0 + 0.1;
@@ -483,7 +487,7 @@ fn begin(step: u32, body: u32) {
         }
     }
     links[near_place(body)] = min(count, NEAR);
-    drafts[body] = Draft(state.pose, vec4f(state.speed, state.torn), state.hit);
+    drafts[body] = Draft(state.pose, vec4f(state.speed, state.torn), state.hit, vec4f(0.0));
 }
 
 // Все прочли прошлое — теперь его можно заменить.
@@ -556,6 +560,7 @@ fn sink(step: u32, body: u32) {
         }
     }
     links[inside_place(body)] = inside;
+    look_around(body);
 }
 
 // Стоит ли само тело внутри этого соседа.
@@ -573,7 +578,7 @@ fn stands_inside(body: u32, other: u32) -> bool {
 // остаются: на них тело и стоит.
 fn touch(step: u32, body: u32) {
     let form = forms[shape_of(step, body)];
-    if now(step, body).motion == 0u { return; }
+    if now(step, body).motion == 0u || is_ghost(body) { return; }
     let grown = size_of(step, body);
     let state = states[body];
     var kept = 0u;
@@ -648,6 +653,8 @@ fn pushed(step: u32, at: vec2f, speed: vec2f) -> vec2f {
     return pull;
 }
 
+const THICK_AIR = 0.12;
+
 fn move_on(step: u32, share: u32, body: u32) {
     var state = states[body];
     drafts[body].start = state.pose;
@@ -667,7 +674,9 @@ fn move_on(step: u32, share: u32, body: u32) {
     speed += vec3f(weather.gravity + pushed(step, state.pose.xy, speed.xy), 0.0) * H;
     let rate = weather.drag * own.windage * light_of(step, body);
     if (bodies[body].kind & 4u) != 0u {
-        speed = blown(step, body, speed, rate);
+        // Полотнище вязнет и в неподвижном воздухе: иначе оно качалось бы, как маятник.
+        let thick = THICK_AIR * own.windage * light_of(step, body);
+        speed = blown(step, body, speed, rate + thick);
     } else {
         let kept = exp(-rate * H);
         speed = vec3f(weather.wind + (speed.xy - weather.wind) * kept, speed.z * kept);
@@ -906,6 +915,7 @@ fn bounce_back(step: u32, body: u32) {
 fn settle(step: u32, body: u32) {
     states[body].hit = drafts[body].before;
     if now(step, body).motion == 2u && !is_asleep(body) { states[body].speed += drafts[body].push.xyz; }
+    look_around(body);
 }
 
 // Как быстро движется самая дальняя точка тела.

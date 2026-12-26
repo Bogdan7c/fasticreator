@@ -8,9 +8,14 @@ use crate::model::{
     clip_style::ClipStyle,
     ids::{ClipId, MediaId},
     keyframe::{KeyframeError, KeyframeParameter, StyleParameter, TrackRef},
+    mask::MaskVector,
     media::MediaKind,
     motion::{Edge, PosedLook},
-    physics::{Bodies, BodyBoard, ForceKind, Physics, PhysicsRole, Pieces, Ride, Start},
+    physics::{
+        Bodies, BodyBoard, ForceKind, JointKind, Limp, LimpCourse, LinkKind, Physics, PhysicsKnob,
+        PhysicsRole, Pieces, Ride, RoleGround, Start, coiled, roped,
+    },
+    shape::ShapeBuild,
     simulation::{ParticleOrigin, Simulation},
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
@@ -33,8 +38,18 @@ impl ClipSights {
 impl ClipSpec {
     /// Сила: ветер, тяжесть, вихрь.
     pub fn force(kind: ForceKind, timeline: TimeRange) -> Self {
+        Self::unseen(kind.label(), PhysicsRole::Force(kind), timeline)
+    }
+
+    /// Шарнир или мотор. Стоит там, куда его поставили, и скрепляет названные предметы.
+    pub fn joint(kind: JointKind, timeline: TimeRange) -> Self {
+        Self::unseen(kind.label(), PhysicsRole::Joint(kind), timeline)
+    }
+
+    /// Клип, который участвует в физике, а картинки не имеет.
+    fn unseen(name: &str, role: PhysicsRole, timeline: TimeRange) -> Self {
         Self {
-            name: kind.label().to_owned(),
+            name: name.to_owned(),
             content: ClipContent::Force,
             text_presentation: None,
             stream: MediaKind::Video,
@@ -43,7 +58,7 @@ impl ClipSpec {
             speed: Speed::NORMAL,
             motions: Vec::new(),
             style: None,
-            physics: Some(Box::new(Physics::new(PhysicsRole::Force(kind)))),
+            physics: Some(Box::new(Physics::new(role))),
         }
     }
 
@@ -75,16 +90,58 @@ impl Clip {
             .ok_or(KeyframeError::ParameterNotAnimated)
     }
 
-    /// Сила, которая действует только в своём круге: у такой есть место.
+    /// Сила, которая действует только в своём круге, или шарнир: у таких есть место.
     pub fn has_reach(&self) -> bool {
-        let force = self.physics().and_then(Physics::force);
-        self.is_force() && force.is_some_and(|force| !force.is_everywhere())
+        let role = self.physics().map(Physics::role);
+        self.is_force()
+            && match role {
+                Some(PhysicsRole::Force(force)) => !force.is_everywhere(),
+                Some(PhysicsRole::Joint(_)) => true,
+                _ => false,
+            }
+    }
+
+    /// Верёвка, пружина. `None` — линия обычная.
+    pub fn tether(&self) -> Option<LinkKind> {
+        match self.physics()?.role() {
+            PhysicsRole::Link(link) if self.is_open_line() => Some(link),
+            _ => None,
+        }
+    }
+
+    /// Шарнир, мотор.
+    pub fn joint(&self) -> Option<JointKind> {
+        match self.physics()?.role() {
+            PhysicsRole::Joint(joint) if self.is_force() => Some(joint),
+            _ => None,
+        }
+    }
+
+    /// Линия с двумя концами: из неё выходит верёвка.
+    pub fn is_open_line(&self) -> bool {
+        self.shape()
+            .is_some_and(|shape| match shape.kind().build() {
+                ShapeBuild::Line => true,
+                ShapeBuild::Path => !shape.is_closed_path(),
+                ShapeBuild::Box => false,
+            })
+    }
+
+    /// Может ли клип так участвовать в физике.
+    pub fn suits(&self, role: PhysicsRole) -> bool {
+        match role.ground() {
+            RoleGround::Picture => !self.is_force() && self.can_have_body(),
+            RoleGround::Line => self.is_open_line() && self.copies().is_none(),
+            RoleGround::Nothing => self.is_force(),
+        }
     }
 
     /// Нужен ли клипу ответ расчёта: он падает сам или пускает искры от чужих ударов.
     pub(super) fn asks_physics(&self) -> bool {
         let is_from_hits = |own: &Simulation| own.origin_at(Time::ZERO) == ParticleOrigin::Hits;
-        self.released_at().is_some() || self.simulation().is_some_and(is_from_hits)
+        self.released_at().is_some()
+            || self.tether().is_some()
+            || self.simulation().is_some_and(is_from_hits)
     }
 
     pub const fn is_force(&self) -> bool {
@@ -99,7 +156,7 @@ impl Clip {
     /// На что распадается тело клипа. Части есть только у титра.
     pub fn body_pieces(&self) -> Option<Pieces> {
         let physics = self.physics().filter(|_| self.can_have_body())?;
-        if physics.force().is_some() {
+        if physics.role().ground() != RoleGround::Picture {
             return None;
         }
         Some(match self.content {
@@ -118,12 +175,17 @@ impl Clip {
 
     /// Момент монтажа, с которого клип ведёт физика, на границе шага расчёта. `None` — он не падает.
     pub fn released_at(&self) -> Option<Time> {
-        let physics = self.physics().filter(|physics| physics.is_solid())?;
+        let physics = self.physics()?;
         if physics.on_keys().is_some() {
             return None;
         }
-        self.body_pieces()?;
+        let is_rope = self.tether() == Some(LinkKind::Rope);
+        if !is_rope && !(physics.role().falls() && self.body_pieces().is_some()) {
+            return None;
+        }
         let local = match physics.start() {
+            // Верёвка висит с самого начала: появления она не ждёт.
+            _ if is_rope => Time::ZERO,
             Start::At(local) => local,
             // Ждать удара тело начинает, когда встало на своё место.
             Start::AfterIn | Start::WhenHit => self.edge_motion(Edge::In),
@@ -135,17 +197,68 @@ impl Clip {
 
     /// Момент, в который ручки ещё ведут клип: дальше отпускания они ничего не двигают.
     pub(super) fn led_until(&self, at: Time) -> Time {
-        self.released_at().map_or(at, |released| at.min(released))
+        // Ткань приколота к своей рамке, а верёвка — к своим концам: их анимация идёт дальше.
+        let is_let_go = self
+            .physics()
+            .is_some_and(|own| matches!(own.role(), PhysicsRole::Solid | PhysicsRole::Soft));
+        let released = self.released_at().filter(|_| is_let_go);
+        released.map_or(at, |released| at.min(released))
     }
 
     /// Куда физика увела клип целиком. `None` — его ещё не отпустили, он распался на буквы или расчёта нет.
     pub fn ride_of_fall(&self, at: Time, sights: &ClipSights) -> Option<Ride> {
         self.released_at().filter(|released| at > *released)?;
-        if self.falls_apart() {
+        if self.falls_apart() || self.is_limp() {
             return None;
         }
         let bodies = sights.bodies()?;
         bodies.ride_at(self.id(), at)
+    }
+
+    /// Гнётся ли сама картинка клипа: тогда её рисуют по узелкам.
+    pub fn is_limp(&self) -> bool {
+        self.body_pieces().is_some() && self.physics().is_some_and(|own| own.role().is_limp())
+    }
+
+    /// Узелки гибкого клипа или верёвки. `None` — его ещё не отпустили или расчёта нет.
+    pub fn limp_at(&self, at: Time, sights: &ClipSights) -> Option<Limp> {
+        self.released_at().filter(|released| at > *released)?;
+        if !self.is_limp() && self.tether().is_none() {
+            return None;
+        }
+        sights.bodies()?.limp_at(self.id(), at)
+    }
+
+    /// Края гибкого клипа на экране, по одному на кусок. `None` — он лежит ровно.
+    pub fn limp_borders(&self, at: Time, sights: &ClipSights) -> Option<Vec<Vec<MaskVector>>> {
+        let limp = self.limp_at(at, sights).filter(|_| self.is_limp())?;
+        let role = self.physics().map(Physics::role);
+        let inset = usize::from(role == Some(PhysicsRole::Soft));
+        let pieces = limp.pieces.iter();
+        Some(pieces.map(|piece| piece.border(inset)).collect())
+    }
+
+    /// Ход верёвки или пружины в точках клипа, у которого концы линии стоят в `ends`. `None` — линия такая, какой её
+    /// провели.
+    pub(super) fn limp_course(
+        &self,
+        at: Time,
+        style: &ClipStyle,
+        ends: [MaskVector; 2],
+        sights: &ClipSights,
+    ) -> Option<LimpCourse> {
+        match self.tether()? {
+            LinkKind::Rope => {
+                let limp = self.limp_at(at, sights)?;
+                Some(roped(&limp, |place| style.untouched(place)))
+            }
+            LinkKind::Spring => {
+                let physics = self.physics()?;
+                let number = |knob| physics.number_at(knob, self.local_time(at));
+                let coils = number(PhysicsKnob::Coils).max(0.0) as u32;
+                Some(coiled(ends, coils, number(PhysicsKnob::CoilWidth)))
+            }
+        }
     }
 
     /// Клип там, куда его увела физика.
@@ -183,7 +296,8 @@ impl Clip {
     pub fn is_fall_known(&self, sights: &ClipSights) -> bool {
         let known = sights.bodies().and_then(|bodies| bodies.readiness());
         let is_counted = known.is_some_and(|known| known.ready >= known.end.min(self.end()));
-        is_counted && self.released_at().is_some() && !self.falls_apart()
+        let is_whole = self.physics().is_some_and(Physics::is_solid) && !self.falls_apart();
+        is_counted && is_whole && self.released_at().is_some()
     }
 
     /// Падение по кадрам: с какого момента клипа и какими были ручки. `None` — он не падает целиком или расчёт ещё не
@@ -251,14 +365,10 @@ impl Project {
         physics: Option<Physics>,
     ) -> Result<EditOutcome, ClipOpError> {
         let clip = self.editable_clip_mut(clip)?;
-        let asks_for_force = |physics: &Physics| physics.force().is_some();
         let is_fitting = match &physics {
             // Сила без физики — пустой клип: убирают её вместе с ним.
             None => !clip.is_force(),
-            Some(physics) => {
-                asks_for_force(physics) == clip.is_force()
-                    && (clip.is_force() || clip.can_have_body())
-            }
+            Some(physics) => clip.suits(physics.role()),
         };
         if !is_fitting {
             return Err(ClipOpError::PhysicsRejected);
@@ -275,17 +385,15 @@ impl Project {
         values: &KnobValues,
     ) -> Result<EditOutcome, ClipOpError> {
         self.edit_animation(clip, |clip| {
-            let is_force = clip.is_force();
-            let physics = clip.keyed_physics()?;
-            let mut changed = physics.clone();
+            let mut changed = clip.keyed_physics()?.clone();
             for (key, value) in values {
                 changed.set_constant(*key, value);
             }
-            // Титр ветром не становится, и наоборот.
-            if changed.force().is_some() != is_force {
+            // Титр ветром не становится, а фотография — верёвкой.
+            if !clip.suits(changed.role()) {
                 return Err(KeyframeError::ParameterNotAnimated);
             }
-            *physics = changed;
+            *clip.keyed_physics()? = changed;
             Ok(())
         })
     }

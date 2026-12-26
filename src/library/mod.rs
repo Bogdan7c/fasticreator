@@ -47,4 +47,4 @@ pub use import::{ImportId, ImportQueue, ImportStatus};
 pub use query::{CardFilter, CardSort, CardView, LibraryQuery};
 // Отдаём наружу вкладки и подразделы панели.
 pub use tab::{EffectShelf, LibraryTab};
-pub use world_piece::WorldPiece;
+pub use world_piece::{Tied, WorldPiece};

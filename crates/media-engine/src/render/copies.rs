@@ -12,7 +12,7 @@ use crate::{
     error::{EngineError, Result},
     timeline::{
         Arrangement, CopiesLook, CopyFormula, CopyFormulas, CopyLane, CopyLook, CopyOrder,
-        CopyZone, LEAST_REACH, Pinned, PixelSize, VisualStyle, WAVE_SEED, ZoneOutline,
+        CopyZone, LEAST_REACH, LimpLook, Pinned, PixelSize, VisualStyle, WAVE_SEED, ZoneOutline,
         cells_inside,
     },
 };
@@ -57,6 +57,22 @@ pub(super) struct Finished<'a> {
     pub(super) pixels_per_unit: f64,
 }
 
+/// Что меняет картинку прежде, чем она ляжет на холст.
+#[derive(Clone, Copy)]
+pub(super) struct Changes<'a> {
+    pub(super) pinned: Option<&'a Pinned>,
+    pub(super) limp: Option<&'a LimpLook>,
+    pub(super) copies: Option<&'a CopiesLook>,
+}
+
+/// Обрезка уже легла на картинку: второй раз её не режут.
+fn uncropped(style: &VisualStyle) -> VisualStyle {
+    VisualStyle {
+        crop: VisualStyle::default().crop,
+        ..*style
+    }
+}
+
 impl FrameRenderer {
     /// Пустой холст, на котором лежит только этот клип: согнутый булавками, повторённый копиями или и то
     /// и другое. Непрозрачность самого клипа сюда не входит.
@@ -65,10 +81,23 @@ impl FrameRenderer {
         graph: &mut Graph,
         finished: Finished<'_>,
         style: &VisualStyle,
-        (pinned, copies): (Option<&Pinned>, Option<&CopiesLook>),
+        changes: Changes<'_>,
         sizes: (PixelSize, PixelSize),
     ) -> Result<Image> {
+        let Changes {
+            pinned,
+            limp,
+            copies,
+        } = changes;
         let bending = finished.rubber.zip(pinned);
+        if let Some(limp) = limp {
+            // Физика мнёт уже согнутую картинку. Копий у такого клипа не бывает.
+            let Some((rubber, pinned)) = bending else {
+                return self.draped(graph, &finished, style, limp, sizes);
+            };
+            let bent = self.bent_alone(graph, (rubber, pinned), &finished, style)?;
+            return self.draped(graph, &bent, &uncropped(style), limp, sizes);
+        }
         let Some(copies) = copies else {
             return match bending {
                 Some((rubber, pinned)) => self.bent(graph, rubber, style, pinned, sizes),
@@ -78,24 +107,31 @@ impl FrameRenderer {
         let Some((rubber, pinned)) = bending else {
             return self.copied(graph, finished, style, copies, sizes);
         };
-        // Сначала гнётся одна картинка, потом её повторяют. Согнутая выходит за прежний край.
+        // Сначала гнётся одна картинка, потом её повторяют.
+        let bent = self.bent_alone(graph, (rubber, pinned), &finished, style)?;
+        self.copied(graph, bent, &uncropped(style), copies, sizes)
+    }
+
+    /// Согнутая картинка сама по себе, ещё не поставленная на своё место. Она выходит за прежний край.
+    fn bent_alone(
+        &mut self,
+        graph: &mut Graph,
+        (rubber, pinned): (&Rubber, &Pinned),
+        finished: &Finished<'_>,
+        style: &VisualStyle,
+    ) -> Result<Finished<'static>> {
         let (room, size) = finished.room_to_bend();
         let alone = VisualStyle {
             crop: style.crop,
             ..VisualStyle::default()
         };
-        let bent = Finished {
+        Ok(Finished {
             picture: self.bent(graph, rubber, &alone, pinned, (room, size))?,
             mask: None,
             rubber: None,
             extent: Extent::drawn([f64::from(room.width), f64::from(room.height)]),
-            ..finished
-        };
-        let uncropped = VisualStyle {
-            crop: VisualStyle::default().crop,
-            ..*style
-        };
-        self.copied(graph, bent, &uncropped, copies, sizes)
+            pixels_per_unit: finished.pixels_per_unit,
+        })
     }
 
     fn copied(

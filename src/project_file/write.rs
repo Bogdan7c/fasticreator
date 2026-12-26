@@ -8,7 +8,7 @@ use super::drawings::{drawing_file, origin_file};
 use super::numbers::Number;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
-use super::schema::{CopiesFile, PhysicsFile, PinsFile, RepaintFile};
+use super::schema::{CopiesFile, GripFile, PhysicsFile, PinsFile, RepaintFile};
 use super::speed::speed_points_file;
 use super::steadiness::steadiness_file;
 use super::tables::table_file;
@@ -19,6 +19,7 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::copies::ZoneNumber;
 use crate::model::creative::Transition;
 use crate::model::motion_blur::ClipBlur;
+use crate::model::physics::Physics;
 use crate::model::project::ClipMotion;
 use crate::model::project::{ClipEnds, EndMarks};
 use crate::model::settings::KeepEnds;
@@ -384,6 +385,7 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
             sound: physics.sound().map(Into::into),
             on_keys_from_ticks: physics.on_keys().map(|from| from.ticks()),
             named: physics.named().iter().map(|piece| piece.into()).collect(),
+            grips: grips_file(physics),
             values: knob_values_file(physics.values()),
             animation: knob_animation_file(physics.keyframes()),
         }),
@@ -685,4 +687,17 @@ mod tests {
             Some("/media/clip.mp4")
         );
     }
+}
+
+fn grips_file(physics: &Physics) -> std::collections::BTreeMap<usize, GripFile> {
+    let grips = physics.grips().iter().enumerate();
+    let held = grips.filter_map(|(end, grip)| {
+        let grip = grip.as_ref()?;
+        let file = GripFile {
+            pieces: grip.pieces.iter().map(|piece| piece.into()).collect(),
+            spot: [grip.spot.x, grip.spot.y],
+        };
+        Some((end, file))
+    });
+    held.collect()
 }

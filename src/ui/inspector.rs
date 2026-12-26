@@ -69,6 +69,7 @@ mod follow;
 mod formula;
 mod frame_fit;
 mod graphic;
+mod grips;
 mod selection_view;
 mod speed_presets;
 mod tracks;

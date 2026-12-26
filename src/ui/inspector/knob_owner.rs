@@ -295,7 +295,16 @@ impl<'a> KnobOwner<'a> {
                         part == PhysicsPart::Hits
                     }
                     _ if part == PhysicsPart::Hits => false,
-                    Some(PhysicsKnob::Acts | PhysicsKnob::Meets) => false,
+                    Some(
+                        PhysicsKnob::Acts
+                        | PhysicsKnob::Meets
+                        | PhysicsKnob::StartHeld
+                        | PhysicsKnob::FinishHeld,
+                    ) => false,
+                    // Одна верёвка расходиться не может.
+                    Some(PhysicsKnob::Spread) => {
+                        physics.number_at(PhysicsKnob::Strands, Time::ZERO) > 1.0
+                    }
                     Some(PhysicsKnob::Pieces) => is_title,
                     _ => true,
                 };

@@ -61,6 +61,14 @@ impl Bodies for Fallen {
         None
     }
 
+    fn limp_at(&self, _: ClipId, _: Time) -> Option<Limp> {
+        None
+    }
+
+    fn ends_at(&self, _: ClipId, _: Time) -> [Option<MaskVector>; 2] {
+        [None; 2]
+    }
+
     fn unhurried(&self) -> Arc<dyn Bodies> {
         Arc::new(Self)
     }

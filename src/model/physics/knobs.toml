@@ -10,7 +10,13 @@ default = "solid"
 animate = "never"
 options = [
     { id = "solid", name = "Solid" },
+    { id = "soft", name = "Soft" },
+    { id = "cloth", name = "Cloth" },
     { id = "obstacle", name = "Obstacle" },
+    { id = "rope", name = "Rope" },
+    { id = "spring", name = "Spring" },
+    { id = "hinge", name = "Hinge" },
+    { id = "motor", name = "Motor" },
     { id = "gravity", name = "Gravity" },
     { id = "wind", name = "Wind" },
     { id = "vortex", name = "Vortex" },
@@ -78,7 +84,24 @@ options = [
     { id = "words", name = "Words" },
     { id = "letters", name = "Letters" },
 ]
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "soft"] }
+
+[[knob]]
+id = "held_by"
+name = "Held by"
+about = "Where the cloth is pinned. The pinned side follows the object's own animation"
+type = "enum"
+default = "left"
+animate = "never"
+options = [
+    { id = "left", name = "Left side" },
+    { id = "left_corners", name = "Left corners" },
+    { id = "top", name = "Top side" },
+    { id = "top_corners", name = "Top corners" },
+    { id = "right", name = "Right side" },
+    { id = "nothing", name = "Nothing" },
+]
+show_when = { acts = ["cloth"] }
 
 [[knob]]
 id = "weight"
@@ -89,7 +112,7 @@ default = 1
 slider = [0.1, 10]
 limits = [0.01, 1000]
 step = 0.1
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope"] }
 
 [[knob]]
 id = "bounce"
@@ -101,7 +124,7 @@ default = 45
 slider = [0, 100]
 limits = [0, 100]
 step = 1
-show_when = { acts = ["solid", "obstacle"] }
+show_when = { acts = ["solid", "soft", "obstacle"] }
 
 [[knob]]
 id = "grip"
@@ -113,7 +136,187 @@ default = 60
 slider = [0, 100]
 limits = [0, 1000]
 step = 1
-show_when = { acts = ["solid", "obstacle"] }
+show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope"] }
+
+[[knob]]
+id = "firmness"
+name = "Firmness"
+about = "How strongly the object keeps its shape: low is jelly, high is hard rubber"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]
+limits = [0, 200]
+step = 1
+show_when = { acts = ["soft"] }
+
+[[knob]]
+id = "pace"
+name = "Swings a second"
+about = "How fast the spring swings. The weight on it does not matter"
+type = "float"
+default = 2
+slider = [0.2, 10]
+limits = [0.05, 60]
+step = 0.1
+show_when = { acts = ["spring"] }
+
+[[knob]]
+id = "wobble"
+name = "Wobble"
+about = "How long the object keeps swinging after a push"
+type = "float"
+unit = "percent"
+default = 70
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+show_when = { acts = ["soft", "spring"] }
+
+[[knob]]
+id = "puff"
+name = "Puff up"
+about = "How far the object is blown up like a balloon. Put keys on it to inflate"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-50, 200]
+limits = [-90, 1000]
+step = 1
+show_when = { acts = ["soft"] }
+
+[[knob]]
+id = "stiffness"
+name = "Stiffness"
+about = "How hard it is to bend: 0 is silk or string, 100 is a tarp or a cable"
+type = "float"
+unit = "percent"
+default = 10
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+show_when = { acts = ["cloth", "rope"] }
+
+[[knob]]
+id = "shading"
+name = "Fold shading"
+about = "How much light and shadow the folds get"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 100]
+limits = [0, 200]
+step = 1
+show_when = { acts = ["cloth"] }
+
+[[knob]]
+id = "coils"
+name = "Coils"
+about = "How many turns the spring has. 0 draws a straight line"
+type = "integer"
+default = 10
+slider = [0, 40]
+limits = [0, 200]
+animate = "never"
+show_when = { acts = ["spring"] }
+
+[[knob]]
+id = "coil_width"
+name = "Coil width"
+about = "How wide the turns are"
+type = "float"
+unit = "pixels"
+default = 44
+slider = [4, 200]
+limits = [0, 10000]
+step = 1
+show_when = { acts = ["spring"] }
+
+[[knob]]
+id = "speed"
+name = "Turns a second"
+about = "How fast the motor turns. Below zero it turns the other way"
+type = "float"
+default = 0.5
+slider = [-5, 5]
+limits = [-60, 60]
+step = 0.1
+show_when = { acts = ["motor"] }
+
+[[knob]]
+id = "power"
+name = "Power"
+about = "How heavy a load the motor can turn"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 500]
+limits = [0, 100000]
+step = 1
+show_when = { acts = ["motor"] }
+
+[[knob]]
+id = "start_held"
+name = "Hold the start"
+about = "The start of the rope is nailed where it is drawn, or tied to its object. Off: it hangs free"
+type = "boolean"
+default = true
+animate = "never"
+show_when = { acts = ["rope"] }
+
+[[knob]]
+id = "finish_held"
+name = "Hold the end"
+about = "The end of the rope is nailed where it is drawn, or tied to its object. Off: it hangs free"
+type = "boolean"
+default = true
+animate = "never"
+show_when = { acts = ["rope"] }
+
+[[knob]]
+id = "strands"
+name = "Strands"
+about = "How many ropes hang side by side: a fringe, grass, hair"
+type = "integer"
+default = 1
+slider = [1, 40]
+limits = [1, 100]
+animate = "never"
+show_when = { acts = ["rope"] }
+
+[[knob]]
+id = "spread"
+name = "Spread"
+about = "How far the first strand is from the last one"
+type = "float"
+unit = "pixels"
+default = 300
+slider = [0, 2000]
+limits = [0, 100000]
+step = 1
+animate = "never"
+show_when = { acts = ["rope"] }
+
+[[knob]]
+id = "breaks"
+name = "Can break"
+about = "Too strong a pull tears it apart"
+type = "boolean"
+default = false
+animate = "never"
+show_when = { acts = ["cloth", "rope", "spring", "hinge", "motor"] }
+
+[[knob]]
+id = "breaks_at"
+name = "Breaks at"
+about = "How strong a pull it takes. 100 is about the weight of a sign a third of the frame wide"
+type = "float"
+unit = "percent"
+default = 100
+slider = [1, 500]
+limits = [0.1, 100000]
+step = 1
+show_when = { breaks = [true], acts = ["cloth", "rope", "spring", "hinge", "motor"] }
 
 [[knob]]
 id = "starts"
@@ -127,7 +330,7 @@ options = [
     { id = "at_time", name = "At a moment" },
     { id = "when_hit", name = "When something hits it" },
 ]
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "soft", "cloth"] }
 
 [[knob]]
 id = "start_time"
@@ -140,7 +343,7 @@ slider = [0, 10]
 limits = [0, 36000]
 step = 0.1
 animate = "never"
-show_when = { starts = ["at_time"], acts = ["solid"] }
+show_when = { starts = ["at_time"], acts = ["solid", "soft", "cloth"] }
 
 [[knob]]
 id = "keeps_push"
@@ -149,7 +352,7 @@ about = "The object flies on with the speed its own animation gave it"
 type = "boolean"
 default = true
 animate = "never"
-show_when = { starts = ["after_in", "at_time"], acts = ["solid"] }
+show_when = { starts = ["after_in", "at_time"], acts = ["solid", "soft", "cloth"] }
 
 [[knob]]
 id = "edges"
@@ -164,7 +367,7 @@ options = [
     { id = "all", name = "All" },
     { id = "none", name = "None" },
 ]
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope"] }
 
 [[knob]]
 id = "turns"
@@ -187,7 +390,7 @@ default = 100
 slider = [0, 300]
 limits = [0, 10000]
 step = 1
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope"] }
 
 [[knob]]
 id = "throw"
@@ -199,7 +402,7 @@ unit = "pixels"
 default = [0, 0]
 limits = [-100000, 100000]
 animate = "never"
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "soft", "cloth"] }
 
 [[knob]]
 id = "spin"
@@ -213,7 +416,7 @@ slider = [-720, 720]
 limits = [-3600, 3600]
 step = 1
 animate = "never"
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "soft", "cloth"] }
 
 [[knob]]
 id = "meets"
@@ -227,7 +430,7 @@ options = [
     { id = "only", name = "Only…" },
     { id = "except", name = "Everything except…" },
 ]
-show_when = { acts = ["solid", "obstacle"] }
+show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope"] }
 
 [[knob]]
 id = "hit_volume"
@@ -240,7 +443,7 @@ slider = [0, 200]
 limits = [0, 1000]
 step = 1
 animate = "never"
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "soft"] }
 
 [[knob]]
 id = "hit_least"
@@ -253,4 +456,4 @@ slider = [0, 100]
 limits = [0, 1000]
 step = 1
 animate = "never"
-show_when = { acts = ["solid"] }
+show_when = { acts = ["solid", "soft"] }

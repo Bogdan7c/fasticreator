@@ -1,5 +1,5 @@
 //! Титр: что написано и как это выглядит. Размеры — в пикселях проекта.
-use super::{Moment, Rgba};
+use super::{Moment, Rgba, UnitBends};
 use crate::time::MediaTime;
 use std::{borrow::Cow, ops::Range, sync::Arc};
 
@@ -186,6 +186,11 @@ pub struct UnitPoses {
 pub trait TextMotionSource: Send + Sync + std::fmt::Debug {
     /// Позы в момент `at`. Пусто — текст стоит на месте.
     fn poses_at(&self, at: Moment<'_>, count: &TextCount) -> Vec<UnitPoses>;
+
+    /// Части, которые согнула физика: стоят они там, где велят сетки, а не позы. `None` — все твёрдые.
+    fn bends_at(&self, _at: Moment<'_>, _count: &TextCount) -> Option<UnitBends> {
+        None
+    }
 
     /// Самое сильное размытие неужатой буквы за всё движение: запас под него готовится один раз.
     fn most_blur(&self, at: Moment<'_>) -> f64;

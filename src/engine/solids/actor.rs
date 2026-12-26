@@ -3,6 +3,7 @@ use super::{
     Units,
     cast::Films,
     films::{Rings, STEPS_PER_FRAME, Shooting, Shots},
+    lattice::Window,
 };
 use crate::{
     engine::{
@@ -12,7 +13,8 @@ use crate::{
     },
     model::{
         ids::ClipId,
-        physics::{PhysicsRole, Pieces, Start},
+        mask::MaskVector,
+        physics::{Physics, PhysicsRole, Pieces, Start},
         project::{ClipContent, PHYSICS_STEPS},
         settings::FrameSize,
         time::{TICKS_PER_SECOND, Time},
@@ -46,6 +48,8 @@ pub(super) struct Actor {
     pub(super) pieces: Vec<Member>,
     pub(super) role: PhysicsRole,
     pub(super) split: Pieces,
+    /// Каким по счёту клип лежит сверху вниз.
+    pub(super) layer: usize,
     /// Набор титра, который распадается на части.
     letters: Option<Letters>,
     /// Где он стоял, когда его отпустили.
@@ -64,20 +68,69 @@ pub(super) struct Stand {
     rows: LetterPlace,
 }
 
+/// Мягкая часть предмета: край в точках нетронутого клипа и куда её успело увести движение букв.
+pub(super) struct LimpShape {
+    pub(super) rings: Rings,
+    pub(super) shift: Shift,
+}
+
+/// Перевод точек клипа в точки клипа.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Shift(LetterPlace);
+
+impl Shift {
+    const STILL: Self = Self([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+
+    /// Тот же перевод, что у `carried`: он прямые оставляет прямыми, и трёх точек хватает.
+    fn of(carried: impl Fn([f32; 2]) -> Option<MaskVector>) -> Option<Self> {
+        /// Точки далеко друг от друга: иначе разница мест потерялась бы в округлении.
+        const APART: f32 = 256.0;
+        let start = carried([0.0; 2])?;
+        let side = |to: [f32; 2]| Some(carried(to)?.minus(start).times(1.0 / APART));
+        let (across, down) = (side([APART, 0.0])?, side([0.0, APART])?);
+        Some(Self([
+            [across.x, down.x, start.x],
+            [across.y, down.y, start.y],
+        ]))
+    }
+
+    pub(super) fn at(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        self.0.map(|row| row[0] * x + row[1] * y + row[2])
+    }
+}
+
 impl Stand {
+    /// Место клипа целиком.
+    fn of_clip(clip: &PlaybackClip, at: Time) -> Self {
+        let look = clip.posed_look_at(at);
+        let (sin, cos) = look.style.rotation.to_radians().sin_cos();
+        let [wide, tall] = look.scale;
+        Self {
+            rows: [
+                [cos * wide, -sin * tall, look.middle.x],
+                [sin * wide, cos * tall, look.middle.y],
+            ],
+        }
+    }
+
     /// Где в единицах расчёта точка `[x, y]` самого предмета, во сколько раз он больше своей формы и как повёрнут.
     pub(super) fn hold(&self, [x, y]: [f32; 2], units: Units) -> (Hold, f32) {
         let [across, down] = self.rows;
-        let place = [
-            across[0] * x + across[1] * y + across[2],
-            down[0] * x + down[1] * y + down[2],
-        ];
         let hold = Hold {
-            place: place.map(|side| units.length(side)),
+            place: units.point(self.on_frame([x, y])),
             // Направление вниз берём, а не вправо: ширину предмета форма уже учла, высоту — размер.
             turn: (-across[1]).atan2(down[1]),
         };
         (hold, across[1].hypot(down[1]))
+    }
+
+    /// Точка предмета в точках кадра.
+    fn on_frame(&self, [x, y]: [f32; 2]) -> MaskVector {
+        let [across, down] = self.rows;
+        MaskVector::new(
+            across[0] * x + across[1] * y + across[2],
+            down[0] * x + down[1] * y + down[2],
+        )
     }
 
     /// Во сколько раз предмет шире, чем выше.
@@ -107,6 +160,9 @@ impl Actor {
                 None => actors.extend(Self::new(member, frame)),
             }
         }
+        for (layer, actor) in actors.iter_mut().enumerate() {
+            actor.layer = layer;
+        }
         actors
     }
 
@@ -116,6 +172,7 @@ impl Actor {
         Some(Self {
             role: member.clip.physics()?.role(),
             split,
+            layer: 0,
             letters: letters.flatten(),
             let_go: OnceCell::new(),
             pieces: vec![member.clone()],
@@ -160,24 +217,114 @@ impl Actor {
             .clamp(clip.timeline().start(), clip.timeline().end())
     }
 
-    /// Края всех частей в точках самого предмета. `None` — у части нет края: это пробел или пустая картинка.
+    /// Шаг, по которому снимают форму: к нему предмет весь на месте.
+    pub(super) fn posing_step(&self) -> i64 {
+        self.released()
+            .unwrap_or_else(|| step_at(self.posing_moment()).0)
+    }
+
+    pub(super) fn physics(&self) -> Option<&Physics> {
+        self.pieces[0].clip.physics()
+    }
+
+    /// Во сколько раз предмет шире, чем выше: ширину форма учитывает сама, расчёт знает один размер.
+    pub(super) fn stretch(&self) -> f32 {
+        let stands = self.stands_of(&self.pieces[0].clip, self.posing_moment());
+        stands.first().map_or(1.0, Stand::stretch)
+    }
+
+    /// Где на экране точка нетронутого клипа в начале шага.
+    pub(super) fn on_frame(&self, spot: MaskVector, step: i64) -> MaskVector {
+        let at = moment_of(step);
+        let clip = self.shown_at(at).unwrap_or(&self.pieces[0].clip);
+        clip.posed_look_at(at).on_frame(spot)
+    }
+
+    /// Рамка картинки от середины клипа: левый верхний и правый нижний углы.
+    pub(super) fn picture_window(&self) -> Option<Window> {
+        let area = self.pieces[0].area?;
+        let half = area.size.times(0.5);
+        let (low, high) = (area.center.minus(half), area.center.plus(half));
+        Some([[low.x, low.y], [high.x, high.y]])
+    }
+
+    /// Каким отпустили гибкий предмет: во сколько раз он больше нетронутого и во сколько — шире, чем выше.
+    pub(super) fn let_go_size(&self) -> (f32, f32) {
+        let stand = Stand::of_clip(&self.pieces[0].clip, self.posing_moment());
+        (
+            stand.hold([0.0; 2], Units { pixels: 1.0 }).1,
+            stand.stretch(),
+        )
+    }
+
+    /// Где стоит гибкий предмет в начале шага и во сколько раз он сейчас больше, чем когда его отпустили.
+    pub(super) fn limp_hold(&self, step: i64, units: Units) -> (Hold, f32) {
+        let step = self.released().map_or(step, |released| step.min(released));
+        self.frame_hold(step, units)
+    }
+
+    /// То же, но дальше отпускания: приколотое к рамке клипа едет за его анимацией.
+    pub(super) fn frame_hold(&self, step: i64, units: Units) -> (Hold, f32) {
+        let at = moment_of(step);
+        let clip = self.shown_at(at).unwrap_or(&self.pieces[0].clip);
+        let (hold, size) = Stand::of_clip(clip, at).hold([0.0; 2], units);
+        let (usual, _) = self.let_go_size();
+        (hold, if usual > 0.0 { size / usual } else { 1.0 })
+    }
+
+    /// Мягкие части в точках клипа. `None` — у части нет края.
+    pub(super) fn limp_shapes(&self, films: &Films) -> Vec<Option<LimpShape>> {
+        let own = self.own_outlines(films).into_iter().enumerate();
+        let Some(letters) = &self.letters else {
+            let still = Shift::STILL;
+            let shapes = own.map(|(_, rings)| {
+                Some(LimpShape {
+                    rings: rings?,
+                    shift: still,
+                })
+            });
+            return shapes.collect();
+        };
+        let corner = letters.corner();
+        let clip = &self.pieces[0].clip;
+        let at = self.posing_moment();
+        let look = clip.posed_look_at(at);
+        let stands = self.stands_of(clip, at);
+        let shapes = own.map(|(part, rings)| {
+            let stand = stands.get(part)?;
+            let carried =
+                |[x, y]: [f32; 2]| look.untouched(stand.on_frame([x - corner[0], y - corner[1]]));
+            Some(LimpShape {
+                rings: moved(rings?, corner),
+                shift: Shift::of(carried).unwrap_or(Shift::STILL),
+            })
+        });
+        shapes.collect()
+    }
+
+    /// Края всех частей в точках самого предмета, уже растянутые вширь. `None` — у части нет края: это пробел или
+    /// пустая картинка.
     pub(super) fn outlines(&self, films: &Films) -> Vec<Option<Rings>> {
+        let by = self.stretch();
+        let own = self.own_outlines(films).into_iter();
+        own.map(|rings| rings.map(|rings| wider(rings, by)))
+            .collect()
+    }
+
+    fn own_outlines(&self, films: &Films) -> Vec<Option<Rings>> {
         let piece = &self.pieces[0];
         let at = self.posing_moment();
-        let stretch = |stands: Vec<Stand>| stands.first().map_or(1.0, Stand::stretch);
         if let Some(letters) = &self.letters {
-            let by = stretch(self.stands_of(&piece.clip, at));
             let units = letters.units(self.split);
             let rings = units.into_iter().map(|glyphs| {
                 let rings: Vec<_> = glyphs
                     .iter()
                     .flat_map(|glyph| glyph_rings(&letters.set, *glyph))
                     .collect();
-                (!rings.is_empty()).then(|| wider(rings, by))
+                (!rings.is_empty()).then_some(rings)
             });
             return rings.collect();
         }
-        let by = stretch(self.stands_of(&piece.clip, at));
         let filmed = films.get(&piece.clip.id());
         let rings = match piece.clip.content() {
             _ if filmed.is_some() => filmed.and_then(|film| film.frame(film.shots.first).cloned()),
@@ -188,11 +335,7 @@ impl Actor {
                 vec![corners.iter().map(|corner| [corner.x, corner.y]).collect()]
             }),
         };
-        vec![
-            rings
-                .filter(|rings| !rings.is_empty())
-                .map(|rings| wider(rings, by)),
-        ]
+        vec![rings.filter(|rings| !rings.is_empty())]
     }
 
     /// Какие силуэты надо снять, чтобы собрать этот предмет. `span` — первый и последний шаг мира.
@@ -249,19 +392,9 @@ impl Actor {
     /// Все буквы титра одним телом, от середины клипа.
     fn whole_title(&self, clip: &PlaybackClip) -> Option<Vec<Vec<[f32; 2]>>> {
         let letters = Letters::of(clip, clip.project_frame())?;
-        let [left, top] = letters.origin;
-        let middle = [
-            left - f64::from(letters.frame.width) / 2.0,
-            top - f64::from(letters.frame.height) / 2.0,
-        ];
         let glyphs = 0..letters.set.glyphs.len();
         let rings = glyphs.flat_map(|glyph| glyph_rings(&letters.set, glyph));
-        let placed = rings.map(|ring| {
-            let ring = ring.into_iter();
-            ring.map(|[x, y]| [x + middle[0] as f32, y + middle[1] as f32])
-                .collect()
-        });
-        Some(placed.collect())
+        Some(moved(rings.collect(), letters.corner()))
     }
 
     /// Места всех частей в начале шага. После отпускания это место, где предмет отпустили: дальше он едет сам, а
@@ -283,15 +416,7 @@ impl Actor {
 
     fn stands_of(&self, clip: &PlaybackClip, at: Time) -> Vec<Stand> {
         let Some(letters) = &self.letters else {
-            let look = clip.posed_look_at(at);
-            let (sin, cos) = look.style.rotation.to_radians().sin_cos();
-            let [wide, tall] = look.scale;
-            return vec![Stand {
-                rows: [
-                    [cos * wide, -sin * tall, look.middle.x],
-                    [sin * wide, cos * tall, look.middle.y],
-                ],
-            }];
+            return vec![Stand::of_clip(clip, at)];
         };
         let count = TextCount {
             letters: letters.set.letter_count,
@@ -312,6 +437,17 @@ impl Actor {
         });
         stands.collect()
     }
+}
+
+/// Те же линии, но сдвинутые.
+fn moved(rings: Rings, [across, down]: [f32; 2]) -> Rings {
+    let rings = rings.into_iter();
+    rings
+        .map(|ring| {
+            let ring = ring.into_iter();
+            ring.map(|[x, y]| [x + across, y + down]).collect()
+        })
+        .collect()
 }
 
 /// Те же линии, но растянутые вширь.
@@ -338,6 +474,15 @@ impl Letters {
                 height: frame.height(),
             },
         })
+    }
+
+    /// Где начало набора от середины клипа.
+    fn corner(&self) -> [f32; 2] {
+        let [left, top] = self.origin;
+        [
+            (left - f64::from(self.frame.width) / 2.0) as f32,
+            (top - f64::from(self.frame.height) / 2.0) as f32,
+        ]
     }
 
     /// Номера знаков каждой буквы или каждого слова по порядку чтения.

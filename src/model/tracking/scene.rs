@@ -201,7 +201,7 @@ impl Scene {
         let at = seconds(at);
         let own = clip.shape().unwrap().end_at(end, clip.local_time(at));
         let shifts = clip.held_ends_at(at, &sights).shifts;
-        let place = own.plus(shifts.0[end as usize]);
+        let place = own.plus(shifts.ends[end as usize]);
         clip.shown_style_at(at, &sights).on_frame(place)
     }
 

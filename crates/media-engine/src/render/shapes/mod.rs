@@ -98,6 +98,7 @@ pub(super) fn picture(
             load: Load::Clear(TRANSPARENT),
             inputs: Vec::new(),
             count: strokes.count,
+            knots: None,
             parameters: strokes.parameters.clone(),
         };
         passes.add_list(graph, request).map(|()| target)

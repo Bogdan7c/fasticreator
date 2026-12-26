@@ -32,7 +32,7 @@ impl Course {
         };
         let shown = clip.shown_style_at(at, sights);
         let shifts = clip.held_ends_at(at, sights).shifts;
-        let points = shape.course_at(clip.local_time(at), shifts);
+        let points = shape.course_at(clip.local_time(at), &shifts);
         let points = points.into_iter().map(|place| {
             let MaskVector { x, y } = shown.on_frame(place);
             viewport.project_to_viewport(ProjectPoint { x, y })

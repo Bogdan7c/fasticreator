@@ -28,6 +28,9 @@ struct Bond {
     speed: f32,
     torque: f32,
     puff: f32,
+    // Короче и длиннее этих долей своей длины мягкая связь не бывает: дальше она жёсткая.
+    shortest: f32,
+    longest: f32,
 }
 
 // Узелки одного предмета, подряд.
@@ -195,7 +198,11 @@ fn tie_press(step: u32, share: u32, body: u32) {
         // Мягкая связь отвечает не сразу: от веса это не зависит, поэтому пружину не настраивают под каждый груз.
         let slow = bond.give / H;
         let calm = 2.0 * bond.damping * slow;
-        let push = -(strain.gap + calm * strain.change) / (weight * (1.0 + calm + slow * slow));
+        var push = -(strain.gap + calm * strain.change) / (weight * (1.0 + calm + slow * slow));
+        let usual = tie.length * bond.stretch;
+        let far = strain.gap + usual;
+        if far < usual * bond.shortest { push = max(push, (usual * bond.shortest - far) / weight); }
+        if far > usual * bond.longest { push = min(push, (usual * bond.longest - far) / weight); }
         pulls[link >> 1u].way = told_pull(bond, strain.way, push);
     }
 }
@@ -366,6 +373,10 @@ fn facing(body: u32) -> vec3f {
     return way / long;
 }
 
+fn look_around(body: u32) {
+    if (bodies[body].kind & 4u) != 0u { drafts[body].facing = vec4f(facing(body), 0.0); }
+}
+
 // Воздух у ткани: ветер вместе с завихрениями, которые и начинают складки.
 fn swirled(step: u32, at: vec3f) -> vec3f {
     let own = steps[step];
@@ -378,9 +389,9 @@ fn swirled(step: u32, at: vec3f) -> vec3f {
 
 // Скорость узелка ткани после того, как на неё подул ветер: поперёк ткани давит сильно, вдоль почти скользит.
 fn blown(step: u32, body: u32, speed: vec3f, rate: f32) -> vec3f {
-    const SLIPS = 0.1;
+    const SLIPS = 0.25;
     let air = swirled(step, states[body].pose.xyz) - speed;
-    let way = facing(body);
+    let way = drafts[body].facing.xyz;
     let straight = way * dot(air, way);
     let part = 1.0 - exp(-rate * H);
     return speed + (straight + (air - straight) * SLIPS) * part;

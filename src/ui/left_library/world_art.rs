@@ -1,6 +1,7 @@
-//! Рисунки плиток раздела Forces.
+//! Рисунки плиток разделов Forces и Connect.
 use crate::{
     config::AppConfig, library::WorldPiece, model::physics::ForceKind, theme::shape::CARD_RADIUS,
+    widgets::physics_art,
 };
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, Vec2, emath::Rot2, vec2};
 use std::f32::consts::TAU;
@@ -39,6 +40,11 @@ pub(super) fn paint(painter: &Painter, rect: Rect, piece: WorldPiece, config: &A
         WorldPiece::Force(ForceKind::Pull) => {
             rays(painter, middle, room.height() / 2.0, ink, Way::In)
         }
+        WorldPiece::Link(link) => {
+            let own = room.shrink2(vec2(room.width() * 0.18, 0.0));
+            physics_art::link(painter, own, link, 0.0, ink);
+        }
+        WorldPiece::Joint(joint) => physics_art::joint(painter, room, joint, 0.0, ink),
         WorldPiece::Ground => {
             let ground = Rect::from_min_max(
                 rect.left_bottom() - vec2(0.0, rect.height() * 0.22),

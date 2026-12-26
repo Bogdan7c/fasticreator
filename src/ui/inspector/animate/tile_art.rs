@@ -1,6 +1,7 @@
 //! Картинка плитки движения: маленький клип или пять букв движутся так же, как двигались бы
 //! настоящие.
 use super::audition;
+use crate::widgets::physics_art;
 use crate::{
     config::AppConfig,
     model::{
@@ -103,6 +104,15 @@ pub(super) fn paint_fall(
     const BOUNCE: f64 = 0.5;
     let theme = &config.theme;
     painter.rect_filled(place, CONTROL_RADIUS, theme.field_bg);
+    let seconds = playing.unwrap_or_default() as f32;
+    let room = place.shrink2(place.size() * Vec2::new(0.24, 0.2));
+    match role {
+        PhysicsRole::Cloth => return physics_art::flag(painter, room, seconds, theme.text_primary),
+        PhysicsRole::Link(link) => {
+            return physics_art::link(painter, room, link, seconds, theme.text_primary);
+        }
+        _ => {}
+    }
     let side = place.height() * 0.24;
     let floor = place.bottom() - place.height() * 0.16;
     let ink = theme.text_primary;
@@ -122,7 +132,7 @@ pub(super) fn paint_fall(
             break 0.0;
         }
     };
-    let is_solid = role == PhysicsRole::Solid;
+    let is_solid = role != PhysicsRole::Obstacle;
     let ground = Rect::from_min_max(Pos2::new(place.left(), floor), place.right_bottom());
     // Главное на плитке — тот, о ком она: второй нарисован бледнее.
     let shade = |is_main: bool| {
@@ -144,7 +154,11 @@ pub(super) fn paint_fall(
         Pos2::new(place.center().x - side / 2.0, bottom - side),
         Vec2::splat(side),
     );
-    painter.rect_filled(body, 1.0, shade(is_solid));
+    if role == PhysicsRole::Soft {
+        physics_art::squashed(painter, body, height as f32, ink);
+    } else {
+        painter.rect_filled(body, 1.0, shade(is_solid));
+    }
 }
 
 /// Стрелка, от которой нарисована доля `share`.

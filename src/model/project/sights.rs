@@ -74,7 +74,7 @@ impl PiecesView {
 }
 
 /// Концы линии, уехавшие за своими предметами.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HeldEnds {
     pub shifts: EndShifts,
     /// Насколько видно линию: предмет одного из концов мог скрыться.
@@ -110,6 +110,8 @@ pub struct ClipSights {
     pub(super) source: Option<Arc<PiecesView>>,
     /// За чем едут концы линии: начало и конец.
     ends: [Option<Arc<ObjectView>>; 2],
+    /// Клипы, за которые держатся концы верёвки или пружины.
+    grips: [Option<Arc<PiecesView>>; 2],
     /// Куда стабилизация сдвигает картинку самого клипа.
     steady: Option<SteadyPicture>,
     /// Кадр проекта: движения клипа меряются его долями.
@@ -130,6 +132,7 @@ impl Default for ClipSights {
             guide: None,
             source: None,
             ends: [None, None],
+            grips: [None, None],
             steady: None,
             frame: ProjectSettings::default().frame_size(),
             bodies: None,
@@ -454,11 +457,40 @@ impl Clip {
             let place = style.untouched(shown);
             // Клип, сжатый в точку, места в себе не различает.
             if place.is_finite() {
-                held.shifts.0[end as usize] = place.minus(own);
+                held.shifts.ends[end as usize] = place.minus(own);
             }
             held.presence = held.presence.min(carry.presence());
         }
+        if self.tether().is_some() {
+            let style = self.shown_style_at(at, sights);
+            for end in LineEnd::BOTH {
+                let shown = self.gripped_at(end as usize, at, sights);
+                let place = shown.map(|shown| style.untouched(shown));
+                if let Some(place) = place.filter(|place| place.is_finite()) {
+                    let own = shape.end_at(end, self.local_time(at));
+                    held.shifts.ends[end as usize] = place.minus(own);
+                }
+            }
+            let ends = LineEnd::BOTH.map(|end| {
+                let own = shape.end_at(end, self.local_time(at));
+                own.plus(held.shifts.ends[end as usize])
+            });
+            held.shifts.course = self.limp_course(at, &style, ends, sights);
+        }
         held
+    }
+
+    /// Где в кадре то, за что держится конец верёвки или пружины. `None` — он держится не за клип.
+    fn gripped_at(&self, end: usize, at: Time, sights: &ClipSights) -> Option<MaskVector> {
+        let grip = self.physics()?.grips()[end].as_ref()?;
+        // Физика знает место точнее: клип мог распасться на буквы, и держатся за одну из них.
+        let bodies = sights.bodies();
+        if let Some(place) = bodies.and_then(|bodies| bodies.ends_at(self.id(), at)[end]) {
+            return Some(place);
+        }
+        let held = sights.grips[end].as_ref()?.piece_at(at)?;
+        let look = held.clip.posed_look_at(at, &held.sights);
+        Some(look.on_frame(grip.spot))
     }
 
     /// Где в клипе должен стоять конец линии, чтобы в момент `at` его видели в кадре в `shown`.
@@ -692,6 +724,12 @@ impl Project {
             let view =
                 tie.and_then(|follow| self.view_of_others(tracks, clip, follow.object, ancestors));
             sights.ends[end as usize] = view.map(Arc::new);
+        }
+        let grips = clip.physics().filter(|_| clip.tether().is_some());
+        for (end, grip) in grips.into_iter().flat_map(|own| own.grips()).enumerate() {
+            let pieces = grip.as_ref().map(|grip| grip.pieces.as_slice());
+            sights.grips[end] =
+                pieces.and_then(|pieces| self.view_of_pieces(tracks, pieces, ancestors));
         }
         if let Some(own) = clip.belonging() {
             sights.parent = self.view_of_pieces(tracks, &own.pieces, ancestors);

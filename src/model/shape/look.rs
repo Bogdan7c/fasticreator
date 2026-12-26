@@ -1,7 +1,7 @@
 //! Фигура в один момент времени.
 use super::{PenPath, Shape, ShapeBuild, ShapeKind};
 use crate::model::repaint::Shade;
-use crate::model::{mask::MaskVector, project::LaidArea, time::Time};
+use crate::model::{mask::MaskVector, physics::LimpCourse, project::LaidArea, time::Time};
 use figures::{Between, Cap, Dashes, Figure, Join, Knot, Line, Side, Tip, Track};
 use property::{Form, Gradient, Id, KnobValue};
 use std::sync::LazyLock;
@@ -166,9 +166,14 @@ impl LineEnd {
     }
 }
 
-/// Насколько концы линии уехали за своими предметами, в точках клипа: начало и конец.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct EndShifts(pub [MaskVector; 2]);
+/// Куда линию увели предметы и физика, в точках клипа.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EndShifts {
+    /// Насколько уехали начало и конец.
+    pub ends: [MaskVector; 2],
+    /// Ход верёвки или пружины вместо нарисованного. `None` — линия такая, какой её провели.
+    pub course: Option<LimpCourse>,
+}
 
 /// Что рисовать.
 #[derive(Debug, Clone, PartialEq)]
@@ -254,7 +259,10 @@ impl Reader<'_> {
     }
 
     /// Фигура, точки которой отсчитаны от `center`. `None` — файл испорчен: рисовать нечего.
-    fn figure(&self, center: MaskVector, shifts: EndShifts) -> Option<Figure> {
+    fn figure(&self, center: MaskVector, shifts: &EndShifts) -> Option<Figure> {
+        if let Some(course) = &shifts.course {
+            return Some(Figure::Track(counted_from(&smooth(course), center)));
+        }
         match self.shape.kind() {
             // У рисунка и линии ключей формы не бывает.
             ShapeKind::Drawing => Some(Figure::Outlines(self.shape.outlines()?.clone())),
@@ -313,9 +321,9 @@ impl Reader<'_> {
     }
 
     /// Линия в точках клипа.
-    fn arc(&self, shifts: EndShifts) -> Track {
+    fn arc(&self, shifts: &EndShifts) -> Track {
         let [start, finish] = LineEnd::BOTH.map(|end| self.vector(end.knob()));
-        let EndShifts([start_shift, finish_shift]) = shifts;
+        let [start_shift, finish_shift] = shifts.ends;
         Track::arc(
             point_of(start.plus(start_shift)),
             point_of(finish.plus(finish_shift)),
@@ -324,7 +332,7 @@ impl Reader<'_> {
     }
 
     /// Линия или путь в точках клипа. `None` — у фигуры ширина и высота.
-    fn course(&self, shifts: EndShifts) -> Option<Figure> {
+    fn course(&self, shifts: &EndShifts) -> Option<Figure> {
         let is_box = self.shape.kind().build() == ShapeBuild::Box;
         let figure = (!is_box).then(|| self.figure(MaskVector::ZERO, shifts));
         figure.flatten()
@@ -453,6 +461,28 @@ fn area_around(course: &Figure) -> LaidArea {
     }
 }
 
+/// Гладкая кривая через точки каждого куска.
+fn smooth(course: &LimpCourse) -> Track {
+    let knots = course.iter().flat_map(|run| {
+        run.iter().enumerate().map(|(number, at)| {
+            let before = run[number.saturating_sub(1)];
+            let after = run[(number + 1).min(run.len() - 1)];
+            // Ус вдоль соседей: треть пути до следующей точки.
+            let whisker = point_of(after.minus(before).times(1.0 / 6.0));
+            Knot {
+                at: point_of(*at),
+                before: whisker.map(|side| -side),
+                after: whisker,
+                lifts: number == 0,
+            }
+        })
+    });
+    Track {
+        knots: knots.collect(),
+        is_closed: false,
+    }
+}
+
 /// Тот же путь, отсчитанный от `center`.
 fn counted_from(track: &Track, center: MaskVector) -> Track {
     let center = point_of(center);
@@ -488,7 +518,7 @@ impl LineReach {
 impl Shape {
     /// Фигура в момент `at` от начала клипа, у которого точка вращения — `pivot`. Концы линии уже
     /// уехали на `shifts`.
-    pub fn form_at(&self, at: Time, pivot: MaskVector, shifts: EndShifts) -> ShapeForm {
+    pub fn form_at(&self, at: Time, pivot: MaskVector, shifts: &EndShifts) -> ShapeForm {
         let reader = Reader {
             shape: self,
             moment: Moment::At(at),
@@ -507,7 +537,7 @@ impl Shape {
     /// Рамка фигуры от середины клипа. Меняя размер по ключам или под музыку, фигура с шириной и
     /// высотой растёт от точки вращения `pivot`: столбик с точкой внизу стоит на месте и тянется
     /// вверх. Линия стоит там, где её точки.
-    pub fn area_at(&self, at: Time, pivot: MaskVector, shifts: EndShifts) -> LaidArea {
+    pub fn area_at(&self, at: Time, pivot: MaskVector, shifts: &EndShifts) -> LaidArea {
         self.area_of(Moment::At(at), pivot, shifts)
     }
 
@@ -551,10 +581,10 @@ impl Shape {
 
     /// То же по одним постоянным значениям, без ключей и связей.
     pub(crate) fn own_area(&self) -> LaidArea {
-        self.area_of(Moment::Constant, MaskVector::ZERO, EndShifts::default())
+        self.area_of(Moment::Constant, MaskVector::ZERO, &EndShifts::default())
     }
 
-    fn area_of(&self, moment: Moment, pivot: MaskVector, shifts: EndShifts) -> LaidArea {
+    fn area_of(&self, moment: Moment, pivot: MaskVector, shifts: &EndShifts) -> LaidArea {
         let size_in = |moment| {
             let reader = Reader {
                 shape: self,
@@ -586,7 +616,7 @@ impl Shape {
 
     /// Сама линия ломаной, в точках клипа: по ней узнают, попала ли в неё рука. У фигуры с шириной и
     /// высотой линии нет.
-    pub fn course_at(&self, at: Time, shifts: EndShifts) -> Vec<MaskVector> {
+    pub fn course_at(&self, at: Time, shifts: &EndShifts) -> Vec<MaskVector> {
         /// Полточки проекта глаз на экране не различит.
         const FLATNESS: f64 = 0.5;
         let reader = Reader {

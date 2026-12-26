@@ -3,18 +3,21 @@
 use super::EditorApp;
 use super::file_dialogs::FilePurpose;
 use super::lut_file::read_lut;
-use crate::editor::{EditorAction, EditorCommand};
+use crate::editor::{EditorAction, EditorCommand, PhysicsEdit};
 use crate::effect_library::LutKey;
+use crate::engine::visible_area;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
-use crate::library::{LibraryTab, WorldPiece};
+use crate::library::{LibraryTab, Tied, WorldPiece};
 use crate::model::creative::EffectPlacement;
 use crate::model::creative::{EffectKind, Joint, Transition};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::lut::{LutSettings, fitting_input};
+use crate::model::mask::MaskVector;
 use crate::model::motion::{Edge, MotionKind};
-use crate::model::project::{ClipOpError, ClipSpec, Project, stream_of};
+use crate::model::physics::{Physics, PhysicsKnob, PhysicsRole, Pieces};
+use crate::model::project::{Clip, ClipOpError, ClipSpec, Project, stream_of};
 use crate::model::project::{LinkPolicy, Material, MotionEdit};
 use crate::model::shape::{Shape, ShapeBuild, ShapeKind};
 use crate::model::simulation::ParticlePreset;
@@ -73,6 +76,9 @@ impl EditorApp {
     /// Сила действует на то, что рядом с ней на дорожках, поэтому тоже ложится внутрь графики.
     pub(super) fn create_world_piece(&mut self, piece: WorldPiece) {
         self.enter_selected_graphic();
+        if piece.connects() && self.tie_to_selected(piece) {
+            return;
+        }
         // С середины падения сила или земля появились бы посреди действия: они нужны всё время.
         let frame = self.controller.document().settings().frame_size();
         let content = self.controller.document().content_duration();
@@ -81,7 +87,40 @@ impl EditorApp {
         } else {
             DEFAULT_TEXT_DURATION
         };
-        self.insert_text(piece.spec(frame, TimeRange::assume(Time::ZERO, end)));
+        self.insert_text(piece.spec(frame, TimeRange::assume(Time::ZERO, end), None));
+    }
+
+    /// Привязывает связь к выделенному предмету. Предмет без физики её получает: привязывать неподвижное незачем.
+    fn tie_to_selected(&mut self, piece: WorldPiece) -> bool {
+        let document = self.controller.document();
+        let selected = document.sole_subject(self.state.selection().clips());
+        let Some(object) = selected.filter(|clip| clip.can_have_body() && !clip.is_open_line())
+        else {
+            return false;
+        };
+        let Some(tied) = tied_to(document, object) else {
+            return false;
+        };
+        let frame = document.settings().frame_size();
+        let spec = piece.spec(frame, object.timeline(), Some(tied));
+        let mut commands = Vec::new();
+        if object.physics().is_none() {
+            let mut physics = Physics::new(PhysicsRole::Solid);
+            // Вывеска висит целой, а не рассыпается на буквы, как падающий титр.
+            physics.set_constant(PhysicsKnob::Pieces.id(), &Pieces::Whole.value());
+            commands.push(EditorCommand::EditPhysics {
+                clip: object.id(),
+                edit: PhysicsEdit::Add(Box::new(physics)),
+            });
+        }
+        let spec = document.fitted_inside(spec);
+        commands.push(EditorCommand::ConnectClip { spec });
+        let command = match commands.len() {
+            1 => commands.remove(0),
+            _ => EditorCommand::Group(commands),
+        };
+        self.apply_actions(vec![EditorAction::Command(command)]);
+        true
     }
 
     pub(super) fn create_text(&mut self, entry: CreativeEntry, at: Time) {
@@ -111,7 +150,7 @@ impl EditorApp {
         }
         if let CreativeEntry::World(piece) = entry {
             let frame = self.controller.document().settings().frame_size();
-            self.insert_text(piece.spec(frame, self.range_over_montage(start)));
+            self.insert_text(piece.spec(frame, self.range_over_montage(start), None));
             return;
         }
         if let CreativeEntry::Shape(kind) = entry {
@@ -526,4 +565,21 @@ fn transition_command(document: &Project, joint: Joint, effect: &Arc<Effect>) ->
         }),
         kind: EffectKind::from(effect),
     }
+}
+
+/// За какое место предмета взяться сверху: там, где он стоит, когда его отпускают.
+fn tied_to(document: &Project, object: &Clip) -> Option<Tied> {
+    let start = object.start();
+    let at = object
+        .released_at()
+        .map_or(start, |released| released.max(start));
+    let area = visible_area(document, object, at)?;
+    let look = object.posed_look_at(at, &document.sights_of(object.id()));
+    let above = MaskVector::new(0.0, area.size.y / 2.0);
+    let top = look.on_frame(area.center.minus(above));
+    Some(Tied {
+        grip: document.grip_at(object.id(), top, at).ok()?,
+        top,
+        middle: look.on_frame(area.center),
+    })
 }

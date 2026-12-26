@@ -2,19 +2,23 @@
 use super::{
     Units,
     actor::{Actor, step_at},
+    fasten::{AnchorSource, Ending},
     films::{Film, Rings, STEPS_PER_FRAME, Shooting},
+    limp::{BondSource, Bonds, Bundle, BundleKind, Link, Owner, limbs_of, strands_of},
 };
 use crate::{
     engine::plan::World,
     model::{
         ids::ClipId,
-        physics::{MeetingRule, PhysicsRole},
+        mask::MaskVector,
+        physics::{MeetingRule, Physics, PhysicsRole},
     },
 };
-use physics::{Body, Form, Living, Outline};
+use physics::{Body, End, Form, Knot, Living, Outline, Piece, PieceKind, Tie};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
+    ops::Range,
     sync::Arc,
 };
 
@@ -23,7 +27,95 @@ pub(super) struct Cast {
     /// Препятствия — первыми: сосед у тела бывает не один десяток, и пол среди них важнее прочих.
     pub(super) actors: Vec<Actor>,
     pub(super) forms: Vec<Form>,
+    /// Твёрдые тела. Они в мире первые, за ними — узелки.
     pub(super) bodies: Vec<CastBody>,
+    pub(super) strips: Vec<Strip>,
+    pub(super) ties: Vec<Tie>,
+    /// Сколько связей у каждого тела своих.
+    own_ties: HashMap<usize, usize>,
+    pub(super) anchors: Vec<AnchorSource>,
+    pub(super) bonds: Bonds,
+    pub(super) links: Arc<[Link]>,
+    pub(super) joints: Vec<Link>,
+    /// Концы пружин по номерам связей: узелков у пружины нет.
+    pub(super) spring_ends: Vec<(usize, [Ending; 2])>,
+    /// Во сколько раз вырастает надутый до конца мягкий клип.
+    pub(super) growths: HashMap<usize, f32>,
+    /// Кто скреплён и поэтому друг с другом не сталкивается.
+    pub(super) apart: Vec<(usize, usize)>,
+    /// Группы, которые проходят друг сквозь друга целиком. Первые — по одной на участника, дальше — куски из узелков.
+    groups: Vec<Owner>,
+}
+
+/// Кусок из узелков среди тел мира.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Strip {
+    pub(super) owner: Owner,
+    pub(super) part: usize,
+    pub(super) group: usize,
+    /// Номер первого узелка среди всех тел.
+    pub(super) first: usize,
+    pub(super) kind: BundleKind,
+    /// Соседи у этих узелков — уже среди всех тел.
+    pub(super) knots: Vec<Knot>,
+    /// Номер формы каждого.
+    forms: Vec<usize>,
+    /// Связи самой верёвки, подряд.
+    pub(super) chain: Range<usize>,
+    pub(super) columns: usize,
+    pub(super) window: [MaskVector; 2],
+    pub(super) tears: Vec<Tear>,
+    pub(super) ends: [Ending; 2],
+    pub(super) aside: MaskVector,
+}
+
+/// Какая порванная связь какого тела делает разрыв и где он.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Tear {
+    pub(super) body: usize,
+    /// Какая по счёту связь среди своих у этого тела.
+    pub(super) place: usize,
+    pub(super) gap: usize,
+}
+
+impl Strip {
+    pub(super) fn of(bundle: &Bundle, group: usize, first: usize) -> Self {
+        let knots = bundle.knots.iter().map(|knot| Knot {
+            around: knot.around.map(|beside| Some(first + beside?)),
+            ..*knot
+        });
+        Self {
+            owner: bundle.owner,
+            part: bundle.part,
+            group,
+            first,
+            kind: bundle.kind,
+            knots: knots.collect(),
+            forms: Vec::new(),
+            chain: 0..0,
+            columns: bundle.columns,
+            window: bundle.window,
+            tears: Vec::new(),
+            ends: [Ending::Loose; 2],
+            aside: MaskVector::ZERO,
+        }
+    }
+
+    /// Та же связь, но с номерами узелков среди всех тел.
+    pub(super) fn moved(&self, tie: Tie) -> Tie {
+        let other = match tie.other {
+            End::Body { body, arm } => End::Body {
+                body: self.first + body,
+                arm,
+            },
+            anchor @ End::Anchor(_) => anchor,
+        };
+        Tie {
+            body: self.first + tie.body,
+            other,
+            ..tie
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +165,8 @@ impl LivingForms {
 pub(super) struct Troupe {
     units: Units,
     actors: Vec<Actor>,
+    links: Vec<Link>,
+    joints: Vec<Link>,
     /// Первый и последний шаг.
     pub(super) span: (i64, i64),
 }
@@ -82,16 +176,22 @@ impl Troupe {
     pub(super) fn of(world: &World) -> Option<Self> {
         let mut actors = Actor::gather(&world.members, world.frame);
         actors.sort_by_key(|actor| actor.role != PhysicsRole::Obstacle);
+        let links = Link::gather(&world.links);
         let falling = || {
             let actors = actors.iter();
-            actors.filter_map(|actor| Some((actor.released()?, actor.end()?)))
+            let actors =
+                actors.filter_map(|actor| Some((actor.released()?, step_at(actor.end()?).0)));
+            let ropes = links.iter().filter(|link| link.is_rope());
+            actors.chain(ropes.map(|rope| (rope.steps().start, rope.steps().end)))
         };
         // Лишний шаг перед первым отпусканием: по нему видно, с какой скоростью тело вели.
         let first = falling().map(|(released, _)| released).min()? - 1;
-        let last = falling().map(|(_, end)| step_at(end).0).max()? + 1;
+        let last = falling().map(|(_, end)| end).max()? + 1;
         Some(Self {
             units: Units::of(world.frame),
             span: (first, last.max(first + 1)),
+            joints: Link::gather(&world.joints),
+            links,
             actors,
         })
     }
@@ -111,10 +211,24 @@ impl Troupe {
             actors: self.actors,
             forms: Vec::new(),
             bodies: Vec::new(),
+            strips: Vec::new(),
+            ties: Vec::new(),
+            own_ties: HashMap::new(),
+            anchors: Vec::new(),
+            bonds: Bonds::default(),
+            links: self.links.into(),
+            joints: self.joints,
+            spring_ends: Vec::new(),
+            growths: HashMap::new(),
+            apart: Vec::new(),
+            groups: Vec::new(),
         };
+        cast.groups = (0..cast.actors.len()).map(Owner::Actor).collect();
         let frames = first.div_euclid(STEPS_PER_FRAME)..last.div_euclid(STEPS_PER_FRAME) + 2;
         let mut forms = Vec::new();
-        for (number, actor) in cast.actors.iter().enumerate() {
+        let solids = cast.actors.iter().enumerate();
+        for (number, actor) in solids.filter(|(_, actor)| !actor.role.is_limp()) {
+            let stretch = actor.stretch();
             if let Some(rings) = actor.living(films, frames.clone()) {
                 let living = LivingForms {
                     first: frames.start,
@@ -148,12 +262,14 @@ impl Troupe {
                     actor: number,
                     part,
                     form,
-                    middle: [middle.x, middle.y],
+                    // Форма уже растянута вширь, а место предмета считается по нерастянутым точкам.
+                    middle: [middle.x / stretch, middle.y],
                     living: None,
                 });
             }
         }
         cast.forms = forms;
+        cast.add_limp(films);
         cast
     }
 }
@@ -178,27 +294,164 @@ fn living_forms(
 }
 
 impl Cast {
+    /// Добавляет всё, что гнётся, и связи. Верёвки — последними: им надо знать, за что цепляться.
+    fn add_limp(&mut self, films: &Films) {
+        for number in 0..self.actors.len() {
+            if !self.actors[number].role.is_limp() {
+                continue;
+            }
+            let mut bonds = std::mem::take(&mut self.bonds);
+            let limbs = limbs_of(
+                (number, &self.actors[number]),
+                films,
+                self.units,
+                &mut bonds,
+            );
+            self.bonds = bonds;
+            self.growths.insert(number, limbs.growth);
+            for bundle in limbs.bundles {
+                // Мягкие буквы стукаются друг о друга, а узелки одной буквы — нет.
+                let group = self.new_group(bundle.owner);
+                let mut strip = Strip::of(&bundle, group, self.next_body());
+                for thread in &bundle.ties {
+                    self.add_tie(strip.moved(thread.tie), thread.gap, &mut strip);
+                }
+                self.lay(bundle, strip);
+            }
+        }
+        for (number, link) in self.links.clone().iter().enumerate() {
+            if link.is_rope() {
+                let strands = strands_of((number, link), self.units, &mut self.bonds);
+                self.tie_rope(number, link, strands);
+            } else {
+                self.tie_spring(number, link);
+            }
+        }
+        for (number, joint) in self.joints.clone().iter().enumerate() {
+            self.tie_joint(number, joint);
+        }
+    }
+
+    pub(super) fn new_group(&mut self, owner: Owner) -> usize {
+        self.groups.push(owner);
+        self.groups.len() - 1
+    }
+
+    /// Номер, который получит следующий узелок.
+    pub(super) fn next_body(&self) -> usize {
+        let last = self.strips.last();
+        last.map_or(self.bodies.len(), |strip| strip.first + strip.knots.len())
+    }
+
+    /// Сколько всего тел: твёрдых и узелков.
+    pub(super) fn count(&self) -> usize {
+        self.next_body()
+    }
+
+    /// Записывает связь, а если от её разрыва картинка расходится — и место разрыва.
+    pub(super) fn add_tie(&mut self, tie: Tie, gap: Option<usize>, strip: &mut Strip) {
+        let body = tie.body;
+        // Место связи среди своих у тела: по нему расчёт помнит, что порвано.
+        let place = self.push_tie(tie);
+        if let Some(gap) = gap {
+            strip.tears.push(Tear { body, place, gap });
+        }
+    }
+
+    /// Отдаёт, какая эта связь по счёту у своего тела.
+    pub(super) fn push_tie(&mut self, tie: Tie) -> usize {
+        let count = self.own_ties.entry(tie.body).or_default();
+        *count += 1;
+        self.ties.push(tie);
+        *count - 1
+    }
+
+    pub(super) fn lay(&mut self, bundle: Bundle, mut strip: Strip) {
+        let mut known: HashMap<[u32; 2], usize> = HashMap::new();
+        for form in bundle.forms {
+            let key = [form.radius(), form.area()].map(f32::to_bits);
+            let number = *known.entry(key).or_insert_with(|| {
+                self.forms.push(form);
+                self.forms.len() - 1
+            });
+            strip.forms.push(number);
+        }
+        self.strips.push(strip);
+    }
+
     pub(super) fn for_solver(&self) -> Vec<Body> {
-        let bodies = self.bodies.iter();
-        bodies
-            .map(|body| Body {
-                form: body.form,
-                clip: body.actor,
+        let solids = self.bodies.iter().enumerate();
+        let solids = solids.map(|(number, body)| Body::solid(body.form, body.actor, number));
+        let strips = self.strips.iter().enumerate();
+        let knots = strips.flat_map(|(number, strip)| {
+            let knots = strip.knots.iter().zip(&strip.forms);
+            knots.map(move |(knot, form)| Body {
+                form: *form,
+                clip: strip.group,
+                // Запись шага у куска одна на все узелки и стоит после записей твёрдых тел.
+                moment: self.bodies.len() + number,
+                knot: Some(*knot),
             })
-            .collect()
+        });
+        solids.chain(knots).collect()
+    }
+
+    pub(super) fn pieces(&self) -> Vec<Piece> {
+        let strips = self.strips.iter().map(|strip| Piece {
+            knots: strip.first..strip.first + strip.knots.len(),
+            kind: match strip.kind {
+                BundleKind::Rope { .. } => PieceKind::Cord {
+                    ties: strip.chain.clone(),
+                },
+                BundleKind::Cloth => PieceKind::Cloth,
+                BundleKind::Jelly { bond } => PieceKind::Jelly { bond },
+            },
+        });
+        strips.collect()
     }
 
     /// Кто сквозь кого проходит. Связь обоюдная: хватает слова одного из двоих.
     pub(super) fn strangers(&self) -> Vec<(usize, usize)> {
-        let mut pairs = Vec::new();
-        for (one, actor) in self.actors.iter().enumerate() {
-            for (other, met) in self.actors.iter().enumerate().skip(one + 1) {
-                if !actor.agrees_to_meet(met) || !met.agrees_to_meet(actor) {
+        let mut pairs = self.apart.clone();
+        for (one, own) in self.groups.iter().enumerate() {
+            // Узелки одного куска держат связи, а не столкновения.
+            if one >= self.actors.len() {
+                pairs.push((one, one));
+            }
+            for (other, met) in self.groups.iter().enumerate().skip(one + 1) {
+                if own != met && !(self.agrees(*own, *met) && self.agrees(*met, *own)) {
                     pairs.push((one, other));
                 }
             }
         }
         pairs
+    }
+
+    fn agrees(&self, own: Owner, other: Owner) -> bool {
+        let Some(physics) = self.physics_of(own) else {
+            return true;
+        };
+        let names = || {
+            let mut named = physics.named().iter();
+            match other {
+                Owner::Actor(actor) => {
+                    named.any(|id| self.actors[actor].ids().any(|own| own == *id))
+                }
+                Owner::Rope(rope) => named.any(|id| self.links[rope].ids().any(|own| own == *id)),
+            }
+        };
+        match physics.meeting_rule() {
+            MeetingRule::Everything => true,
+            MeetingRule::Only => names(),
+            MeetingRule::Except => !names(),
+        }
+    }
+
+    fn physics_of(&self, owner: Owner) -> Option<&Physics> {
+        match owner {
+            Owner::Actor(actor) => self.actors[actor].physics(),
+            Owner::Rope(rope) => self.links[rope].physics(),
+        }
     }
 
     /// Отпечаток самих тел. Миры с разными отпечатками считают порознь с первого шага.
@@ -210,23 +463,38 @@ impl Cast {
         for form in &self.forms {
             form.print().hash(&mut hasher);
         }
+        for strip in &self.strips {
+            (strip.owner, strip.first, &strip.forms, &strip.chain).hash(&mut hasher);
+            for knot in &strip.knots {
+                let numbers = knot.spot.iter().chain(&knot.puff);
+                numbers.for_each(|number| number.to_bits().hash(&mut hasher));
+                (knot.is_pinned == physics::Pinned::Yes).hash(&mut hasher);
+            }
+        }
+        for tie in &self.ties {
+            (tie.body, tie.bond, tie.length.to_bits()).hash(&mut hasher);
+            (tie.kind == physics::TieKind::Turns).hash(&mut hasher);
+            tie.arm.map(f32::to_bits).hash(&mut hasher);
+            match tie.other {
+                End::Body { body, arm } => (0, body, arm.map(f32::to_bits)).hash(&mut hasher),
+                End::Anchor(anchor) => (1, anchor).hash(&mut hasher),
+            }
+        }
+        self.bonds.0.hash(&mut hasher);
         self.strangers().hash(&mut hasher);
         self.units.pixels.to_bits().hash(&mut hasher);
         hasher.finish()
     }
-}
 
-impl Actor {
-    fn agrees_to_meet(&self, other: &Self) -> bool {
-        let Some(physics) = self.pieces[0].clip.physics() else {
-            return true;
-        };
-        let names = other.ids().any(|id| physics.named().contains(&id));
-        match physics.meeting_rule() {
-            MeetingRule::Everything => true,
-            MeetingRule::Only => names,
-            MeetingRule::Except => !names,
-        }
+    /// Вес одного узелка куска: все они весят поровну.
+    pub(super) fn mass_of(&self, strip: &Strip) -> f32 {
+        let form = strip.forms.first().and_then(|form| self.forms.get(*form));
+        form.map_or(0.0, Form::area)
+    }
+
+    /// Чем правит каждая запись связей, по порядку.
+    pub(super) fn bond_sources(&self) -> &[BondSource] {
+        &self.bonds.0
     }
 }
 

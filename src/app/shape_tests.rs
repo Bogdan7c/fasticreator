@@ -582,7 +582,7 @@ fn a_circle_becomes_a_star_by_two_clicks() {
     assert_eq!(kind_at(&window, 0.0), ShapeKind::Ellipse);
     assert_eq!(kind_at(&window, 2.0), ShapeKind::Star);
     let own = shape(&window, clip).shape().unwrap();
-    let (still, middle) = (Default::default(), super::editing_tests::seconds(1.0));
+    let (still, middle) = (&Default::default(), super::editing_tests::seconds(1.0));
     let form = own.form_at(middle, MaskVector::ZERO, still);
     assert!(matches!(form.figure, figures::Figure::Between(_)));
 }

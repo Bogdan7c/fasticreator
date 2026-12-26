@@ -12,6 +12,7 @@ mod fusion;
 mod geometry;
 mod layers;
 mod letters;
+mod limp;
 mod lut;
 mod mask;
 mod matte;
@@ -874,7 +875,8 @@ impl FrameRenderer {
         let mut mask;
         let mut layer;
         let pinned = pinned.filter(|pinned| !pinned.is_at_rest());
-        if pinned.is_some() || copies.is_some() {
+        let limp = clip.limp_at(assembly.scene.now());
+        if pinned.is_some() || copies.is_some() || limp.is_some() {
             // Маска, которая едет с клипом, гнётся и повторяется вместе с ним.
             let masks = self.swept_masks(assembly, clip, &style, &ground, &placement)?;
             let [own_mask, canvas_mask] = masks;
@@ -891,7 +893,11 @@ impl FrameRenderer {
                 extent,
                 pixels_per_unit: placement.pixels_per_unit,
             };
-            let changes = (pinned.as_ref(), copies.as_ref());
+            let changes = copies::Changes {
+                pinned: pinned.as_ref(),
+                limp: limp.as_ref(),
+                copies: copies.as_ref(),
+            };
             let alone = self.on_own_canvas(graph, finished, &style, changes, (project, output))?;
             mask = canvas_mask;
             layer = Layer::whole(alone, output).with_opacity(style.opacity);

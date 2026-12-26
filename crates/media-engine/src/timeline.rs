@@ -8,6 +8,7 @@ mod copies;
 mod cutout;
 mod dust;
 mod gain_curve;
+mod limp;
 mod look;
 mod matte;
 mod moment;
@@ -38,6 +39,7 @@ pub use dust::{
 };
 pub(crate) use dust::{DustClock, History, Sight, ToldStep};
 pub use gain_curve::{GainCurve, GainPoint};
+pub use limp::{KnotMesh, LimpLook, LimpSource, UnitBends};
 pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
 };
@@ -173,6 +175,8 @@ pub struct VisualClip {
     pub veil: Option<Arc<Veil>>,
     /// Булавки, за которыми картинка гнётся.
     pub pins: Option<Arc<dyn PinsSource>>,
+    /// Физика, от которой картинка мнётся и летит складками.
+    pub limp: Option<Arc<dyn LimpSource>>,
     /// Клип, повторённый много раз.
     pub copies: Option<Arc<dyn CopiesSource>>,
     /// Картинка другого клипа, которой этот вырезан. Сама собой она не вырезана ни прямо, ни через другие:

@@ -84,4 +84,19 @@ impl PosedLook {
             style,
         }
     }
+
+    /// Где на экране точка нетронутого клипа.
+    pub fn on_frame(&self, spot: MaskVector) -> MaskVector {
+        let [wide, tall] = self.scale;
+        let grown = MaskVector::new(spot.x * wide, spot.y * tall);
+        self.middle.plus(grown.turned(self.style.rotation))
+    }
+
+    /// Обратно: какая точка клипа стоит на экране в `place`. У клипа, сжатого в точку, ответа нет.
+    pub fn untouched(&self, place: MaskVector) -> Option<MaskVector> {
+        let own = place.minus(self.middle).turned(-self.style.rotation);
+        let [wide, tall] = self.scale;
+        let spot = MaskVector::new(own.x / wide, own.y / tall);
+        spot.is_finite().then_some(spot)
+    }
 }

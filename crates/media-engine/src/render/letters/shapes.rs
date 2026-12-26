@@ -157,6 +157,8 @@ pub(super) struct Moment<'a> {
     /// Номер слова, которое сейчас звучит и выделено.
     pub(super) spoken: Option<usize>,
     pub(super) poses: &'a [UnitPoses],
+    /// Где начинается сетка каждого знака; пусто — все твёрдые.
+    pub(super) heads: &'a [Option<usize>],
     /// Середина кадра в отсчёте набора.
     pub(super) frame_middle: [f32; 2],
 }
@@ -176,6 +178,7 @@ pub(super) fn layers(
         look,
         spoken,
         poses,
+        heads,
         frame_middle,
     } = *moment;
     let motion = Motion::new(set, poses, bounds, frame_middle);
@@ -206,6 +209,7 @@ pub(super) fn layers(
         set,
         ink,
         motion: &motion,
+        heads,
         ground,
     };
     let outline_width = look
@@ -325,6 +329,7 @@ struct Letters<'a> {
     set: &'a Typeset,
     ink: &'a Ink<'a>,
     motion: &'a Motion<'a>,
+    heads: &'a [Option<usize>],
     ground: &'a Ground,
 }
 
@@ -345,7 +350,13 @@ impl Letters<'_> {
             blur: stroke.blur * self.ground.pixels_per_unit,
         };
         for (index, glyph) in self.set.glyphs.iter().enumerate() {
-            let moved = self.motion.letter(glyph);
+            let head = self.heads.get(index).copied().flatten();
+            let mut moved = self.motion.letter(glyph);
+            if head.is_some() {
+                // Место согнутой буквы целиком знает её сетка.
+                (moved.rows, moved.scale) = (Moved::REST.rows, Moved::REST.scale);
+            }
+            let head = head.map_or(0.0, |head| (head + 1) as f32);
             if moved.opacity <= 0.0 || moved.scale <= 0.0 {
                 continue;
             }
@@ -358,7 +369,7 @@ impl Letters<'_> {
                     (stroke.grow + swell) * transform.scale,
                     moved.blur * transform.scale,
                     moved.opacity,
-                    0.0,
+                    head,
                 ];
                 let mut shape = shape.painted(&paint);
                 let fill = around.map_or([1.0; 2], |fill| {
@@ -375,7 +386,7 @@ impl Letters<'_> {
                 let mut shape = picture_shape(glyph, &place, &transform, silhouette, moved.blur);
                 // Рисунок прозрачнеет вместе с заливкой, но цвета сохраняет.
                 let own = if silhouette { 1.0 } else { paint.from[3] };
-                shape.edge = [0.0, moved.blur * transform.scale, own * moved.opacity, 0.0];
+                shape.edge = [0.0, moved.blur * transform.scale, own * moved.opacity, head];
                 layer.pictures.push((picture, shape.painted(&paint)));
             }
         }

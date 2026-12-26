@@ -5,10 +5,16 @@
 //!
 //! | Модуль | За что отвечает |
 //! | --- | --- |
+//! | `limp_line` | Ход верёвки и витки пружины |
 //! | `path` | Куда физика увела тело: вопрос клипа к расчёту |
+//! | `role` | Кем клип бывает: телом, верёвкой, шарниром, силой |
+mod limp_line;
 mod path;
+mod role;
 
-pub use path::{Bodies, BodyBoard, Readiness, Ride, Strike};
+pub use limp_line::{LimpCourse, coiled, roped};
+pub use path::{Bodies, BodyBoard, Limp, LimpPiece, Readiness, Ride, Strike};
+pub use role::{ForceKind, JointKind, LinkKind, PhysicsRole, RoleGround};
 
 use super::{
     ids::{ClipId, MediaId},
@@ -36,9 +42,26 @@ pub enum PhysicsKnob {
     Reach,
     Gusts,
     Pieces,
+    HeldBy,
     Weight,
     Bounce,
     Grip,
+    Firmness,
+    Pace,
+    Wobble,
+    Puff,
+    Stiffness,
+    Shading,
+    Coils,
+    CoilWidth,
+    Speed,
+    Power,
+    StartHeld,
+    FinishHeld,
+    Strands,
+    Spread,
+    Breaks,
+    BreaksAt,
     Starts,
     StartTime,
     KeepsPush,
@@ -53,16 +76,33 @@ pub enum PhysicsKnob {
 }
 
 impl PhysicsKnob {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 37] = [
         Self::Acts,
         Self::Strength,
         Self::Direction,
         Self::Reach,
         Self::Gusts,
         Self::Pieces,
+        Self::HeldBy,
         Self::Weight,
         Self::Bounce,
         Self::Grip,
+        Self::Firmness,
+        Self::Pace,
+        Self::Wobble,
+        Self::Puff,
+        Self::Stiffness,
+        Self::Shading,
+        Self::Coils,
+        Self::CoilWidth,
+        Self::Speed,
+        Self::Power,
+        Self::StartHeld,
+        Self::FinishHeld,
+        Self::Strands,
+        Self::Spread,
+        Self::Breaks,
+        Self::BreaksAt,
         Self::Starts,
         Self::StartTime,
         Self::KeepsPush,
@@ -104,84 +144,6 @@ impl PhysicsKnob {
     }
 }
 
-/// Что клип делает с миром вокруг.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PhysicsRole {
-    /// Падает, катится и сталкивается.
-    Solid,
-    /// Сам не падает, но сквозь него не пройти. Едет он — толкает.
-    Obstacle,
-    Force(ForceKind),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ForceKind {
-    Gravity,
-    Wind,
-    Vortex,
-    Push,
-    Pull,
-}
-
-impl ForceKind {
-    pub const ALL: [Self; 5] = [
-        Self::Gravity,
-        Self::Wind,
-        Self::Vortex,
-        Self::Push,
-        Self::Pull,
-    ];
-
-    /// Имя значения ручки «Acts as».
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Gravity => "gravity",
-            Self::Wind => "wind",
-            Self::Vortex => "vortex",
-            Self::Push => "push",
-            Self::Pull => "pull",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Gravity => "Gravity",
-            Self::Wind => "Wind",
-            Self::Vortex => "Vortex",
-            Self::Push => "Push away",
-            Self::Pull => "Pull in",
-        }
-    }
-
-    /// Действует ли сила во всём кадре. Остальные живут в круге.
-    pub const fn is_everywhere(self) -> bool {
-        matches!(self, Self::Gravity | Self::Wind)
-    }
-}
-
-impl PhysicsRole {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Solid => "solid",
-            Self::Obstacle => "obstacle",
-            Self::Force(force) => force.name(),
-        }
-    }
-
-    pub fn value(self) -> KnobValue {
-        choice(self.name())
-    }
-
-    fn named(name: &str) -> Self {
-        let mut forces = ForceKind::ALL.into_iter();
-        match forces.find(|force| force.name() == name) {
-            Some(force) => Self::Force(force),
-            None if name == Self::Obstacle.name() => Self::Obstacle,
-            None => Self::Solid,
-        }
-    }
-}
-
 fn choice(name: &str) -> KnobValue {
     let id = Id::new(name).unwrap_or_else(|| panic!("негодное имя {name}"));
     KnobValue::Choice(id)
@@ -193,6 +155,16 @@ pub enum Pieces {
     Whole,
     Words,
     Letters,
+}
+
+impl Pieces {
+    pub fn value(self) -> KnobValue {
+        choice(match self {
+            Self::Whole => "whole",
+            Self::Words => "words",
+            Self::Letters => "letters",
+        })
+    }
 }
 
 /// Когда тело отпускают.
@@ -213,6 +185,17 @@ pub enum HoldingEdges {
     None,
 }
 
+/// За что приколота ткань.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldBy {
+    Left,
+    LeftCorners,
+    Top,
+    TopCorners,
+    Right,
+    Nothing,
+}
+
 /// С кем тело сталкивается.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MeetingRule {
@@ -231,6 +214,14 @@ impl MeetingRule {
     }
 }
 
+/// За что держится конец верёвки или шарнир: клип со всеми его кусками и точка на нём.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grip {
+    pub pieces: Vec<ClipId>,
+    /// Точка нетронутого клипа, от его середины.
+    pub spot: MaskVector,
+}
+
 /// Физика клипа вместе с ключами.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Physics {
@@ -238,6 +229,8 @@ pub struct Physics {
     keyframes: KnobKeyframes,
     /// Кого назвали в «Collides with»; разрезанный клип — всеми кусками.
     named: Vec<ClipId>,
+    /// За кого держатся начало и конец линии, а у шарнира — кого он скрепляет. `None` — за саму картинку.
+    grips: [Option<Grip>; 2],
     /// Что звучит при ударе.
     sound: Option<MediaId>,
     /// Падение превращено в ключи: с этого момента от начала клипа его ведут они. Сам клип больше не падает, но другим
@@ -251,6 +244,7 @@ impl Inherit for Physics {
             values: pick_each(&self.values, &then.values, &now.values),
             keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
             named: pick(&self.named, &then.named, &now.named),
+            grips: pick(&self.grips, &then.grips, &now.grips),
             sound: pick(&self.sound, &then.sound, &now.sound),
             on_keys: pick(&self.on_keys, &then.on_keys, &now.on_keys),
         }
@@ -272,9 +266,7 @@ impl Physics {
         let mut fresh = Self::default();
         match role {
             PhysicsRole::Force(force) => fresh.become_force(force),
-            PhysicsRole::Solid | PhysicsRole::Obstacle => {
-                fresh.set_constant(PhysicsKnob::Acts.id(), &role.value());
-            }
+            _ => fresh.set_constant(PhysicsKnob::Acts.id(), &role.value()),
         }
         fresh
     }
@@ -321,7 +313,7 @@ impl Physics {
     pub fn force(&self) -> Option<ForceKind> {
         match self.role() {
             PhysicsRole::Force(force) => Some(force),
-            PhysicsRole::Solid | PhysicsRole::Obstacle => None,
+            _ => None,
         }
     }
 
@@ -364,6 +356,21 @@ impl Physics {
         }
     }
 
+    pub fn held_by(&self) -> HeldBy {
+        match self
+            .chosen(PhysicsKnob::HeldBy)
+            .as_ref()
+            .map(|id| id.as_str())
+        {
+            Some("left_corners") => HeldBy::LeftCorners,
+            Some("top") => HeldBy::Top,
+            Some("top_corners") => HeldBy::TopCorners,
+            Some("right") => HeldBy::Right,
+            Some("nothing") => HeldBy::Nothing,
+            _ => HeldBy::Left,
+        }
+    }
+
     pub fn meeting_rule(&self) -> MeetingRule {
         match self
             .chosen(PhysicsKnob::Meets)
@@ -400,6 +407,34 @@ impl Physics {
 
     pub(crate) const fn named_mut(&mut self) -> &mut Vec<ClipId> {
         &mut self.named
+    }
+
+    pub const fn grips(&self) -> &[Option<Grip>; 2] {
+        &self.grips
+    }
+
+    pub(crate) fn set_grip(&mut self, end: usize, grip: Option<Grip>) {
+        if let Some(own) = self.grips.get_mut(end) {
+            *own = grip;
+        }
+    }
+
+    /// Смотрит ли физика на другие клипы.
+    pub fn leans_on_others(&self) -> bool {
+        !self.named.is_empty() || self.grips.iter().any(Option::is_some)
+    }
+
+    /// Меняет ссылки на другие клипы. Зацепка, которой держаться больше не за что, пропадает.
+    pub(crate) fn change_clips(&mut self, change: impl Fn(&mut Vec<ClipId>)) {
+        change(&mut self.named);
+        for own in &mut self.grips {
+            if let Some(grip) = own {
+                change(&mut grip.pieces);
+                if grip.pieces.is_empty() {
+                    *own = None;
+                }
+            }
+        }
     }
 
     pub const fn values(&self) -> &KnobValues {

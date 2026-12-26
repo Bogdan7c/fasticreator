@@ -217,6 +217,11 @@ impl Shape {
         self.change_paths(|path| path.placed(|place| place.plus(by), still));
     }
 
+    /// Замкнут ли путь пера.
+    pub fn is_closed_path(&self) -> bool {
+        self.constant(ShapeKnob::Closed.id()) == Some(&KnobValue::Flag(true))
+    }
+
     /// Ставит середину линии в ноль. Отдаёт, где она была.
     pub fn centered(mut self) -> (Self, MaskVector) {
         let middle = self.own_area().center;

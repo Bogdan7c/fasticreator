@@ -63,7 +63,7 @@ fn a_line_keeps_its_look() {
     );
     let form = drawing.parts[0]
         .shape
-        .form_at(Time::ZERO, Default::default(), Default::default());
+        .form_at(Time::ZERO, Default::default(), &Default::default());
     assert!(form.fill.is_none());
     let outline = form.outline.unwrap();
     assert_eq!(outline.ink, ShapeLineInk::Color([0.0, 0.0, 1.0, 1.0]));
@@ -84,7 +84,7 @@ fn a_short_gradient_keeps_its_place() {
     );
     let form = drawing.parts[0]
         .shape
-        .form_at(Time::ZERO, Default::default(), Default::default());
+        .form_at(Time::ZERO, Default::default(), &Default::default());
     let Some(ShapeFill::Linear { colors, angle }) = form.fill else {
         panic!("{:?}", form.fill);
     };

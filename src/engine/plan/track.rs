@@ -15,7 +15,9 @@ use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Crowd, Edge, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, ShutterAngle};
-use crate::model::physics::{Physics, PhysicsKnob, Pieces, Ride, Strike};
+use crate::model::physics::{
+    Limp, LinkKind, Physics, PhysicsKnob, PhysicsRole, Pieces, Ride, Strike,
+};
 use crate::model::pins::Pins;
 use crate::model::project::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipSights, HeldEnds, LaidArea, Project,
@@ -443,6 +445,26 @@ impl PlaybackClip {
     /// Физика клипа. `None` — он в ней не участвует.
     pub fn physics(&self) -> Option<&Physics> {
         self.clip.physics()
+    }
+
+    /// Верёвка, пружина. `None` — клип не держит других.
+    pub fn tether(&self) -> Option<LinkKind> {
+        self.clip.tether()
+    }
+
+    /// Гнётся ли сама картинка клипа.
+    pub(in crate::engine) fn is_limp(&self) -> bool {
+        self.clip.is_limp()
+    }
+
+    pub(in crate::engine) fn is_cloth(&self) -> bool {
+        let role = self.clip.physics().map(Physics::role);
+        role == Some(PhysicsRole::Cloth)
+    }
+
+    /// Узелки гибкого клипа. `None` — он ещё цел или расчёта нет.
+    pub(in crate::engine) fn limp_at(&self, at: Time) -> Option<Limp> {
+        self.clip.limp_at(at, &self.sights)
     }
 
     /// Распадается ли титр на тела.

@@ -24,7 +24,9 @@ pub(super) fn shape_content(shape: &Shape, clip: &PlaybackClip) -> ShapeContent 
     // А плашка по тексту — от титров.
     let is_tied = shape.ties().iter().any(Option::is_some) || !shape.wraps().is_empty();
     let moves = shape.changes_over_time() || clip.scale_moves() || clip.changes_from_outside();
-    if moves || is_tied || clip.motions().draws() {
+    // А верёвку и пружину гнёт физика.
+    let is_limp = clip.tether().is_some();
+    if moves || is_tied || is_limp || clip.motions().draws() {
         return ShapeContent::Animated(Arc::new(MovingShape(clip.clone())));
     }
     let start = clip.timeline().start();
@@ -77,7 +79,7 @@ pub(super) fn drawn_edge(
         return Vec::new();
     };
     let shifts = clip.held_ends_at(at, sights).shifts;
-    let form = shape.form_at(clip.local_time(at), clip.style().pivot, shifts);
+    let form = shape.form_at(clip.local_time(at), clip.style().pivot, &shifts);
     let grown = growth(&clip.evaluated_style_at(at));
     let line = form.outline.as_ref().map(|outline| ShapeLine {
         drawn: [0.0, 1.0],
@@ -106,7 +108,7 @@ pub(super) fn silhouette_of(
     let area = shape_area(clip, at, sights)?;
     let shape = clip.shape()?;
     let shifts = clip.held_ends_at(at, sights).shifts;
-    let form = shape.form_at(clip.local_time(at), clip.style().pivot, shifts);
+    let form = shape.form_at(clip.local_time(at), clip.style().pivot, &shifts);
     let grown = growth(&clip.evaluated_style_at(at));
     let line = form.outline.as_ref().map(|outline| ShapeLine {
         drawn: [0.0, 1.0],
@@ -137,14 +139,14 @@ pub(super) fn plain_course(
         return Vec::new();
     };
     let (local, shifts) = (clip.local_time(at), clip.held_ends_at(at, sights).shifts);
-    let line = shape.course_at(local, shifts);
+    let line = shape.course_at(local, &shifts);
     if !line.is_empty() {
         let pairs = line.windows(2);
         return pairs
             .map(|pair| [pair[0].x, pair[0].y, pair[1].x, pair[1].y])
             .collect();
     }
-    let form = shape.form_at(local, clip.style().pivot, shifts);
+    let form = shape.form_at(local, clip.style().pivot, &shifts);
     let canvas = figures::Canvas {
         center: sides(area.center),
         scale: 1.0,
@@ -162,7 +164,7 @@ fn look(shape: &Shape, clip: &PlaybackClip, at: Time) -> ShapeLook {
         area,
         fill,
         outline,
-    } = shape.form_at(local, clip.style().pivot, held.shifts);
+    } = shape.form_at(local, clip.style().pivot, &held.shifts);
     let area = clip.fitted_area_at(at).unwrap_or(area);
     let grown = growth(&clip.evaluated_style_at(at));
     let line = outline.map(|outline| {

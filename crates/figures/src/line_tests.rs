@@ -174,3 +174,24 @@ fn silly_numbers_draw_nothing() {
     });
     assert_eq!(drawn(&nowhere, thick()).bounds(), None);
 }
+
+/// Порванная верёвка: перо подняли, и между кусками ничего нет.
+#[test]
+fn a_lifted_pen_leaves_a_gap() {
+    let knot = |x: f64, lifts: bool| Knot {
+        at: [x, 0.0],
+        lifts,
+        ..Knot::default()
+    };
+    let knots = [
+        knot(-100.0, false),
+        knot(-50.0, false),
+        knot(50.0, true),
+        knot(100.0, false),
+    ];
+    let broken = Figure::Track(Track {
+        knots: knots.into(),
+        is_closed: false,
+    });
+    close(area(&drawn(&broken, thick()).line), 2.0 * 50.0 * 10.0);
+}

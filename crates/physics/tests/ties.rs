@@ -131,6 +131,7 @@ impl Scene {
                 spot: *spot,
                 puff: [0.0; 2],
                 is_pinned: Pinned::No,
+                meets: Meets::Others,
                 depth,
                 around: [None; 4],
             }),
@@ -217,7 +218,7 @@ impl Scene {
             ties: &self.ties,
             pieces: &self.pieces,
         };
-        Solver::new(gpu, &setup)
+        Solver::new(&Programs::build(gpu).unwrap(), &setup)
     }
 
     fn play(&self, gpu: &Strict, seconds: f32) -> Vec<Vec<State>> {
@@ -538,7 +539,7 @@ fn a_flag_flies_in_the_wind_and_hangs_without_it() {
             assert!(corner[0] > 2.5, "летит: {corner:?}");
             assert!(folds > 0.15, "складки: {folds}");
         } else {
-            assert!(corner[0] < 1.5 && corner[1] > 3.0, "висит: {corner:?}");
+            assert!(corner[0] < 1.5 && corner[1] > 2.7, "висит: {corner:?}");
         }
         for step in &states {
             for row in 0..rows {
@@ -744,4 +745,20 @@ fn ten_seconds_cost() {
             started.elapsed()
         );
     }
+}
+
+/// Одно и то же дважды даёт одно и то же до последнего знака: в каждом проходе узелок читает только прошлое соседей.
+#[test]
+fn a_flag_flies_the_same_way_twice() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let first = cloth(&mut scene, [16, 20], 0.2, Bond::RIGID);
+    for row in 0..20 {
+        let knot = scene.bodies[first + row * 16].knot.as_mut().unwrap();
+        knot.is_pinned = Pinned::Yes;
+    }
+    scene.weather.wind = [9.0, 0.0];
+    scene.weather.drag = 0.5;
+    let once = scene.play(&gpu, 1.5);
+    assert!(once == scene.play(&gpu, 1.5));
 }

@@ -27,6 +27,7 @@ pub struct Knot {
     /// Куда уходит, когда предмет надут.
     pub puff: [f32; 2],
     pub is_pinned: Pinned,
+    pub meets: Meets,
     pub depth: Depth,
     /// Соседи по ткани: слева, справа, сверху, снизу. По ним узнают, куда она повёрнута к ветру.
     pub around: [Option<usize>; 4],
@@ -37,6 +38,14 @@ pub struct Knot {
 pub enum Pinned {
     Yes,
     No,
+}
+
+/// Сталкивается ли узелок с другими.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Meets {
+    Others,
+    /// Только несёт край картинки: ни пол, ни тела его не замечают.
+    Nobody,
 }
 
 /// Может ли узелок уйти из плоскости кадра.
@@ -229,6 +238,11 @@ impl State {
     /// Порвалась ли связь, которая у этого тела по счёту `place` среди своих.
     pub const fn is_torn(&self, place: usize) -> bool {
         (self.torn as u32 >> place) & 1 == 1
+    }
+
+    /// Все порванные связи тела сразу: по биту на каждую свою.
+    pub const fn torn(&self) -> u32 {
+        self.torn as u32
     }
 
     /// Радианов в секунду.

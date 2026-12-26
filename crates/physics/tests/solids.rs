@@ -129,7 +129,7 @@ impl Scene {
             strangers: &self.strangers,
             ..Default::default()
         };
-        Solver::new(gpu, &setup).unwrap()
+        Solver::new(&Programs::build(gpu).unwrap(), &setup).unwrap()
     }
 
     /// Все состояния за столько секунд.
@@ -686,7 +686,7 @@ fn a_wrong_record_is_refused() {
         bodies: &[Body::solid(7, 0, 0)],
         ..Default::default()
     };
-    assert!(Solver::new(&gpu, &setup).is_err());
+    assert!(Solver::new(&Programs::build(&gpu).unwrap(), &setup).is_err());
 }
 
 /// Сколько стоят десять секунд физики. Запускать с `--release -- --ignored --nocapture`.

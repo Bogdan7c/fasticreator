@@ -10,7 +10,7 @@ use crate::{
     model::{ids::ClipId, physics::Bodies},
 };
 use media_engine::{Gpu, playback::Wake};
-use physics::{PhysicsError, Solver, State, Step};
+use physics::{PhysicsError, Programs, Setup, Solver, State, Step};
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -151,6 +151,7 @@ impl Shared {
         let _closing = Closing(self);
         let mut running: Vec<Running> = Vec::new();
         let mut studio = Studio::default();
+        let mut programs = None;
         loop {
             let next = {
                 let mut desk = self.desk();
@@ -176,7 +177,7 @@ impl Shared {
                 continue;
             };
             let job = &mut running[next];
-            match job.advance(gpu, &mut studio) {
+            match job.advance(gpu, (&mut studio, &mut programs)) {
                 Ok(Pace::Goes) => {}
                 Ok(Pace::Done) => {
                     job.course.finish();
@@ -265,7 +266,11 @@ impl Running {
         }
     }
 
-    fn advance(&mut self, gpu: &Gpu, studio: &mut Studio) -> Result<Pace, PhysicsError> {
+    fn advance(
+        &mut self,
+        gpu: &Gpu,
+        (studio, programs): (&mut Studio, &mut Option<Programs>),
+    ) -> Result<Pace, PhysicsError> {
         match &mut self.stage {
             Stage::New => {
                 let Some(troupe) = Troupe::of(&self.course.world) else {
@@ -301,7 +306,8 @@ impl Running {
                     return Ok(Pace::Done);
                 };
                 let span = troupe.span;
-                let Some(ready) = self.assemble(gpu, troupe.into_cast(&films), span)? else {
+                let Some(ready) = self.assemble((gpu, programs), troupe.into_cast(&films), span)?
+                else {
                     return Ok(Pace::Done);
                 };
                 self.stage = Stage::Counting(Box::new(ready));
@@ -342,16 +348,16 @@ impl Running {
     /// Собирает тела и берёт готовое начало из прежнего мира. `None` — считать нечего.
     fn assemble(
         &mut self,
-        gpu: &Gpu,
+        (gpu, programs): (&Gpu, &mut Option<Programs>),
         cast: Cast,
         span: (i64, i64),
     ) -> Result<Option<Ready>, PhysicsError> {
         let script = Script::of(&self.course.world, &cast, span);
-        if cast.bodies.is_empty() {
+        if cast.count() == 0 {
             return Ok(None);
         }
         let (first, last) = (script.first, script.last);
-        let start: Arc<[State]> = vec![State::default(); cast.bodies.len()].into();
+        let start: Arc<[State]> = vec![State::default(); cast.count()].into();
         let layout = Layout::of(&cast, first, last);
         let ready = self
             .before
@@ -370,7 +376,20 @@ impl Running {
         if done == (last - first) as usize {
             return Ok(None);
         }
-        let solver = Solver::new(gpu, &cast.forms, &cast.for_solver(), &cast.strangers())?;
+        let programs = match programs {
+            Some(ready) => ready,
+            None => programs.insert(Programs::build(gpu)?),
+        };
+        let solver = Solver::new(
+            programs,
+            &Setup {
+                forms: &cast.forms,
+                bodies: &cast.for_solver(),
+                strangers: &cast.strangers(),
+                ties: &cast.ties,
+                pieces: &cast.pieces(),
+            },
+        )?;
         Ok(Some(Ready {
             span,
             cast,

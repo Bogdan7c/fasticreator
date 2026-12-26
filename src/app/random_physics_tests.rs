@@ -22,7 +22,7 @@ pub(super) fn edit_physics(window: &mut Window, dice: &mut Dice) -> String {
         .collect();
     let frame = document.settings().frame_size();
     if dice.roll(6) == 0 {
-        let piece = dice.pick(&WorldPiece::ALL);
+        let piece = dice.pick(&[WorldPiece::FORCES.as_slice(), &WorldPiece::CONNECT].concat());
         window.app().create_world_piece(piece);
         window.settle();
         return format!("world {piece:?}");

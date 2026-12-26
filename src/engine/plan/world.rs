@@ -27,6 +27,10 @@ pub struct World {
     /// Тела: по дорожкам, а на дорожке — по времени.
     pub(in crate::engine) members: Vec<Member>,
     pub(in crate::engine) forces: Vec<PlaybackClip>,
+    /// Верёвки и пружины.
+    pub(in crate::engine) links: Vec<PlaybackClip>,
+    /// Шарниры и моторы.
+    pub(in crate::engine) joints: Vec<PlaybackClip>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +84,11 @@ impl Bare {
 }
 
 impl World {
+    /// Участники, которых не рисуют: силы и шарниры. Без них правка силы осталась бы незамеченной.
+    pub(super) fn unseen(&self) -> Vec<PlaybackClip> {
+        self.forces.iter().chain(&self.joints).cloned().collect()
+    }
+
     /// `None` — в этом монтаже никто не падает, и считать нечего.
     pub(super) fn of(project: &Project, montage: &MontageView) -> Option<Self> {
         let mut clips = montage.clips();
@@ -93,6 +102,8 @@ impl World {
             frame: project.frame_of(tracks),
             members: Vec::new(),
             forces: Vec::new(),
+            links: Vec::new(),
+            joints: Vec::new(),
         };
         for track in tracks.iter().filter(|track| track.visible()) {
             for clip in track.clips().iter().filter(|clip| clip.enabled()) {
@@ -102,9 +113,15 @@ impl World {
                 let own = PlaybackClip::alone(&project, track, tracks, clip);
                 match physics.role() {
                     PhysicsRole::Force(_) => world.forces.push(own),
-                    PhysicsRole::Solid | PhysicsRole::Obstacle if own.body_pieces().is_some() => {
+                    PhysicsRole::Joint(_) => world.joints.push(own),
+                    PhysicsRole::Link(_) if own.tether().is_some() => world.links.push(own),
+                    PhysicsRole::Link(_) => {}
+                    _ if own.body_pieces().is_some() => {
                         let area = resting_area(&project, clip, clip.start());
-                        let bare = area.and_then(|area| Bare::of(&project, clip, area));
+                        // Ткань — вся картинка целиком: силуэт ей ни к чему.
+                        let has_form = physics.role() != PhysicsRole::Cloth;
+                        let bare = area.filter(|_| has_form);
+                        let bare = bare.and_then(|area| Bare::of(&project, clip, area));
                         world.members.push(Member {
                             clip: own,
                             area,
@@ -112,7 +129,7 @@ impl World {
                             look: None,
                         });
                     }
-                    PhysicsRole::Solid | PhysicsRole::Obstacle => {}
+                    _ => {}
                 }
             }
         }

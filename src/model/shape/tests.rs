@@ -48,7 +48,7 @@ fn another_kind_keeps_what_both_have() {
     assert_eq!(shape.constant(corners), None, "у звезды такой ручки нет");
     assert!(matches!(
         shape
-            .form_at(Time::ZERO, MaskVector::ZERO, EndShifts::default())
+            .form_at(Time::ZERO, MaskVector::ZERO, &EndShifts::default())
             .figure,
         figures::Figure::Star { tips: 5, .. }
     ));
@@ -107,7 +107,7 @@ fn a_shape_grows_away_from_its_pivot() {
     let bottom = MaskVector::new(0.0, 50.0);
     for at in [0.0, 0.5, 1.0] {
         let at = secs(at);
-        let area = |pivot| bar.area_at(at, pivot, EndShifts::default());
+        let area = |pivot| bar.area_at(at, pivot, &EndShifts::default());
         let edge = area(bottom).center.y + area(bottom).size.y / 2.0;
         assert!((edge - 50.0).abs() < 1e-3, "низ стоит: {edge}");
         assert_eq!(area(MaskVector::ZERO).center, MaskVector::ZERO);
@@ -234,7 +234,7 @@ fn a_kind_takes_keys() {
     );
     let figure = |at| {
         let still = EndShifts::default();
-        shape.form_at(secs(at), MaskVector::ZERO, still).figure
+        shape.form_at(secs(at), MaskVector::ZERO, &still).figure
     };
     assert!(matches!(figure(0.0), figures::Figure::Ellipse { .. }));
     assert!(matches!(figure(1.0), figures::Figure::Between(_)));
@@ -248,7 +248,7 @@ fn a_kind_takes_keys() {
     assert!(!shape.changes_over_time());
     assert!(matches!(
         shape
-            .form_at(Time::ZERO, MaskVector::ZERO, EndShifts::default())
+            .form_at(Time::ZERO, MaskVector::ZERO, &EndShifts::default())
             .figure,
         figures::Figure::Between(_)
     ));
@@ -291,7 +291,7 @@ fn a_path_takes_keys() {
     };
     assert_eq!(last(1.0), Some(MaskVector::new(100.0, 40.0)));
     assert_eq!(last(3.0), None);
-    let area = |shape: &Shape, at| shape.area_at(secs(at), MaskVector::ZERO, EndShifts::default());
+    let area = |shape: &Shape, at| shape.area_at(secs(at), MaskVector::ZERO, &EndShifts::default());
     assert_eq!(area(&shape, 3.0).size.y, 40.0);
     // Растягивая путь, растягивают все его ключи.
     let grown = MaskVector::new(2.0, 2.0);

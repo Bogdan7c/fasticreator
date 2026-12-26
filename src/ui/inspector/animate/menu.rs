@@ -13,7 +13,7 @@ use crate::{
             Cycle, CycleKind, Edge, Edges, FOLLOW_SOUND, MotionKind, MotionPlace, MoveOrder,
             MovePreset, Subject, TextUnit, TravelPreset,
         },
-        physics::PhysicsRole,
+        physics::{LinkKind, PhysicsRole},
         project::{Clip, MotionEdit},
         time::{TICKS_PER_SECOND, Time},
     },
@@ -168,8 +168,16 @@ pub(super) fn show(button: &Response, rows: &mut MotionRows<'_, '_>, subject: Su
 /// Плитки физики.
 fn physics_offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>) {
     ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+    /// Плиток в ряду столько же, сколько на соседних вкладках.
+    const COLUMNS: usize = 3;
+    for row in physics::offered(rows.selection).chunks(COLUMNS) {
+        physics_row(ui, rows, row);
+    }
+}
+
+fn physics_row(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, roles: &[(PhysicsRole, &str)]) {
     ui.horizontal(|ui| {
-        for (role, name) in physics::ROLES {
+        for (role, name) in roles.iter().copied() {
             let size = TILE + Vec2::new(0.0, LABEL_HEIGHT);
             let (place, response) = ui.allocate_exact_size(size, Sense::click());
             let label = format!("Physics: {name}");
@@ -184,6 +192,10 @@ fn physics_offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>) {
             }
             let hint = match role {
                 PhysicsRole::Obstacle => "Stays where it is, and others hit it",
+                PhysicsRole::Soft => "Falls, squashes and springs back",
+                PhysicsRole::Cloth => "Hangs, flies in the wind and folds",
+                PhysicsRole::Link(LinkKind::Rope) => "Hangs, swings and holds what you tie to it",
+                PhysicsRole::Link(LinkKind::Spring) => "Pulls and pushes what you tie to it",
                 _ => "Falls, rolls and hits others",
             };
             if response.on_hover_text(hint).clicked() {

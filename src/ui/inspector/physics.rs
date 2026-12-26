@@ -4,6 +4,7 @@
 //! остальное лежит в свёрнутой группе.
 use super::{
     creative::small_button,
+    grips,
     knob_owner::{KnobOwner, PhysicsPart},
     knobs::{self, KnobPanel},
     masks::MaskPanel,
@@ -17,7 +18,7 @@ use crate::{
     editor::{EditorCommand, PhysicsEdit},
     model::{
         media::{MediaKind, MediaSource},
-        physics::{ForceKind, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
+        physics::{ForceKind, LinkKind, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
         project::{Clip, ClipSpec},
         simulation::ParticlePreset,
         time::TimeRange,
@@ -34,11 +35,36 @@ use crate::{
 use effect_catalog::KnobValues;
 use egui::{Align, Id, Layout, Ui, Vec2};
 
-/// Чем может быть обычный предмет.
-pub(super) const ROLES: [(PhysicsRole, &str); 2] = [
+/// Чем может быть обычный предмет и чем — линия.
+const BODY_ROLES: [(PhysicsRole, &str); 4] = [
+    (PhysicsRole::Solid, "Solid"),
+    (PhysicsRole::Soft, "Soft"),
+    (PhysicsRole::Cloth, "Cloth"),
+    (PhysicsRole::Obstacle, "Obstacle"),
+];
+const LINE_ROLES: [(PhysicsRole, &str); 4] = [
+    (PhysicsRole::Link(LinkKind::Rope), "Rope"),
+    (PhysicsRole::Link(LinkKind::Spring), "Spring"),
     (PhysicsRole::Solid, "Solid"),
     (PhysicsRole::Obstacle, "Obstacle"),
 ];
+
+fn roles_of(clip: &Clip) -> &'static [(PhysicsRole, &'static str)] {
+    if clip.suits(PhysicsRole::Link(LinkKind::Rope)) {
+        &LINE_ROLES
+    } else {
+        &BODY_ROLES
+    }
+}
+
+/// Роли, которые предлагают выделенному. По первому, кому физика подходит.
+pub(super) fn offered(
+    selection: &InspectorSelection<'_>,
+) -> &'static [(PhysicsRole, &'static str)] {
+    let mut clips = selection.clips();
+    let first = clips.find(|clip| clip.can_have_body());
+    first.map_or(&BODY_ROLES, roles_of)
+}
 
 /// Есть ли среди выделенного то, чему физика подходит.
 pub(super) fn fits(selection: &InspectorSelection<'_>) -> bool {
@@ -47,7 +73,7 @@ pub(super) fn fits(selection: &InspectorSelection<'_>) -> bool {
 
 /// Включает физику всем, кому она подходит.
 pub(super) fn turn_on(selection: &InspectorSelection<'_>, role: PhysicsRole, edits: &mut Edits) {
-    let clips = selection.clips().filter(|clip| clip.can_have_body());
+    let clips = selection.clips().filter(|clip| clip.suits(role));
     let commands = clips.map(|clip| {
         let edit = match clip.physics() {
             Some(_) => PhysicsEdit::Values(role_values(role)),
@@ -59,8 +85,11 @@ pub(super) fn turn_on(selection: &InspectorSelection<'_>, role: PhysicsRole, edi
         }
     });
     edits.commands.extend(pack_commands(commands.collect()));
-    // Снятому клипу сразу предлагают показать предмет: сам по себе он — прямоугольник во весь кадр.
-    if let Some(clip) = selection.single_clip() {
+    // Снятому клипу сразу предлагают показать предмет: сам по себе он — прямоугольник во весь кадр. Ткани хватает
+    // и прямоугольника: она и есть вся картинка.
+    if role != PhysicsRole::Cloth
+        && let Some(clip) = selection.single_clip()
+    {
         ask_for_silhouette(selection.document(), clip, edits);
     }
 }
@@ -89,7 +118,8 @@ pub(super) fn show_card(
     let open = Id::new("animate-physics-open");
     let mut is_open = ui.data(|kept| kept.get_temp(open)).unwrap_or(true);
     let role = physics.role();
-    let name = ROLES.iter().find(|(known, _)| *known == role);
+    let roles = roles_of(clip);
+    let name = roles.iter().find(|(known, _)| *known == role);
     let name = name.map_or("Solid", |(_, name)| name);
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
@@ -123,19 +153,24 @@ pub(super) fn show_card(
     }
     let mut chosen = role;
     ui.add_enabled_ui(availability.is_enabled(), |ui| {
-        segmented(ui, &ROLES, &mut chosen, config);
+        segmented(ui, roles, &mut chosen, config);
     });
     if chosen != role {
         turn_on(selection, chosen, edits);
     }
-    particle_meeting::silhouettes(
-        ui,
-        config,
-        (selection.document(), clip),
-        masks,
-        availability,
-        edits,
-    );
+    if let PhysicsRole::Link(link) = role {
+        let own = (clip, physics, link);
+        grips::show_ends(ui, config, selection, own, availability, edits);
+    } else if role != PhysicsRole::Cloth {
+        particle_meeting::silhouettes(
+            ui,
+            config,
+            (selection.document(), clip),
+            masks,
+            availability,
+            edits,
+        );
+    }
     let body = PhysicsPart::Body;
     show_knobs(
         ui,
@@ -148,6 +183,9 @@ pub(super) fn show_card(
     meeting_rows(ui, config, selection, (clip, physics), availability, edits);
     if role == PhysicsRole::Solid && selection.single_clip().is_some() {
         keys_button(ui, config, selection, clip, availability, edits);
+    }
+    let hits = matches!(role, PhysicsRole::Solid | PhysicsRole::Soft);
+    if hits && selection.single_clip().is_some() {
         hit_rows(ui, config, selection, (clip, physics), availability, edits);
     }
     ui.add_space(6.0);
@@ -419,7 +457,7 @@ fn hit_rows(
     }
 }
 
-/// Раздел силы. Обычному клипу он не нужен.
+/// Раздел силы или шарнира. Обычному клипу он не нужен.
 pub(super) fn show_force(
     ui: &mut Ui,
     config: &AppConfig,
@@ -431,21 +469,15 @@ pub(super) fn show_force(
     let Some((clip, physics)) = clips.find_map(|clip| Some((clip, clip.physics()?))) else {
         return;
     };
-    let Some(force) = physics.force() else {
-        return;
-    };
-    let _ = section_header(ui, config, "Force", None, availability);
-    combo_row(ui, config, "Kind", force.label(), availability, |menu| {
-        for offered in ForceKind::ALL {
-            let row = menu_marked_row(menu, offered.label(), offered == force, config);
-            if row.clicked() && offered != force {
-                edits.commands.push(EditorCommand::EditPhysics {
-                    clip: clip.id(),
-                    edit: PhysicsEdit::Force(offered),
-                });
-            }
-        }
-    });
+    if let Some(joint) = clip.joint() {
+        let _ = section_header(ui, config, "Connection", None, availability);
+        let own = (clip, physics, joint);
+        grips::show_joint(ui, config, selection, own, availability, edits);
+    }
+    if let Some(force) = physics.force() {
+        let _ = section_header(ui, config, "Force", None, availability);
+        force_kind_row(ui, config, (clip, force), availability, edits);
+    }
     let body = PhysicsPart::Body;
     show_knobs(
         ui,
@@ -463,4 +495,24 @@ pub(super) fn show_force(
             "Nothing falls here yet. Select a title or a shape and add Physics in Animate",
         );
     }
+}
+
+fn force_kind_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    (clip, force): (&Clip, ForceKind),
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    combo_row(ui, config, "Kind", force.label(), availability, |menu| {
+        for offered in ForceKind::ALL {
+            let row = menu_marked_row(menu, offered.label(), offered == force, config);
+            if row.clicked() && offered != force {
+                edits.commands.push(EditorCommand::EditPhysics {
+                    clip: clip.id(),
+                    edit: PhysicsEdit::Force(offered),
+                });
+            }
+        }
+    });
 }

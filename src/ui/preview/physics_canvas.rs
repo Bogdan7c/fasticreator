@@ -4,6 +4,7 @@
 //! проходит. Во время показа линий нет: они закрывали бы картинку.
 use super::{
     canvas::overlay_name,
+    grip_canvas,
     met_canvas::{self, Meeting},
     particles_canvas::DASH,
     path_canvas::Stage,
@@ -16,7 +17,7 @@ use crate::{
     engine::visible_area,
     model::{
         mask::MaskVector,
-        physics::{ForceKind, MeetingRule, Physics, PhysicsKnob},
+        physics::{ForceKind, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
         project::{Clip, PHYSICS_STEPS},
         time::{TICKS_PER_SECOND, Time},
     },
@@ -65,7 +66,14 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         follow_hand(ui, stage, state, &mut actions);
         return actions;
     }
-    paint_way(stage);
+    if let Some(joint) = stage.clip.joint() {
+        grip_canvas::paint_joint(stage, joint);
+        return actions;
+    }
+    // Верёвка держит других, а своего пути у неё нет.
+    if physics.role().falls() {
+        paint_way(stage);
+    }
     let picks = ui.data(|kept| kept.get_temp(picking_id())) == Some(stage.clip.id().value())
         && physics.meeting_rule() != MeetingRule::Everything;
     let silhouettes = &state.particles.silhouettes;
@@ -124,11 +132,36 @@ fn on_screen(stage: &Stage<'_>, MaskVector { x, y }: MaskVector) -> Pos2 {
     stage.viewport.project_to_viewport(ProjectPoint { x, y })
 }
 
-/// Углы предмета там, где он сейчас лежит.
+/// Углы рамки вокруг точек.
+fn around(places: &[Pos2]) -> Option<Vec<Pos2>> {
+    let around = Rect::from_points(places);
+    let corners = [
+        around.left_top(),
+        around.right_top(),
+        around.right_bottom(),
+        around.left_bottom(),
+    ];
+    around.is_positive().then(|| corners.to_vec())
+}
+
+/// Край предмета там, где он сейчас лежит.
 pub(super) fn corners_of(stage: &Stage<'_>, clip: &Clip) -> Option<Vec<Pos2>> {
     let area = visible_area(stage.document, clip, stage.at)?;
     let sights = stage.document.sights_of(clip.id());
     let shown = clip.shown_style_at(stage.at, &sights);
+    if let Some(mut borders) = clip.limp_borders(stage.at, &sights) {
+        let screen = |border: Vec<MaskVector>| -> Vec<Pos2> {
+            border
+                .into_iter()
+                .map(|place| on_screen(stage, place))
+                .collect()
+        };
+        if borders.len() == 1 {
+            return borders.pop().map(screen);
+        }
+        let all: Vec<Pos2> = borders.into_iter().flat_map(screen).collect();
+        return around(&all);
+    }
     if let Some(pieces) = clip.fallen_pieces_at(stage.at, &sights) {
         // Распавшийся титр обведён одной рамкой вокруг всех букв.
         let size = clip
@@ -139,14 +172,7 @@ pub(super) fn corners_of(stage: &Stage<'_>, clip: &Clip) -> Option<Vec<Pos2>> {
         let places = pieces.into_iter().flatten().flat_map(|ride| {
             [ride.place.minus(edge), ride.place.plus(edge)].map(|place| on_screen(stage, place))
         });
-        let around = Rect::from_points(&places.collect::<Vec<_>>());
-        let corners = [
-            around.left_top(),
-            around.right_top(),
-            around.right_bottom(),
-            around.left_bottom(),
-        ];
-        return around.is_positive().then(|| corners.to_vec());
+        return around(&places.collect::<Vec<_>>());
     }
     let ride = clip.ride_of_fall(stage.at, &sights);
     let corners = area.corners().into_iter().map(|corner| {
@@ -189,6 +215,13 @@ fn paint_way(stage: &Stage<'_>) {
     let whole = (end - released.ticks()).max(0) / step;
     let every = DOT_EVERY.max(whole / MOST_DOTS);
     let mut last: Vec<Option<Pos2>> = Vec::new();
+    // Приколотая ткань никуда не летит: точки её середины легли бы клубком.
+    let role = stage.clip.physics().map(Physics::role);
+    let whole = if role == Some(PhysicsRole::Cloth) {
+        0
+    } else {
+        whole
+    };
     let theme = &stage.config.theme;
     let shade = theme.overlay_bg.gamma_multiply(FAINT);
     for number in 1..=whole / every {
@@ -219,6 +252,15 @@ fn paint_way(stage: &Stage<'_>) {
 
 /// Где в этот момент середины тел клипа.
 fn places_at(stage: &Stage<'_>, at: Time) -> Vec<Pos2> {
+    if let Some(borders) = stage.clip.limp_borders(at, stage.sights) {
+        let middles = borders.into_iter().filter(|border| !border.is_empty());
+        let middles = middles.map(|border| {
+            let sum = border.iter().copied().reduce(MaskVector::plus);
+            sum.unwrap_or(MaskVector::ZERO)
+                .times(1.0 / border.len() as f32)
+        });
+        return middles.map(|place| on_screen(stage, place)).collect();
+    }
     if let Some(pieces) = stage.clip.fallen_pieces_at(at, stage.sights) {
         let rides = pieces.into_iter().flatten();
         return rides.map(|ride| on_screen(stage, ride.place)).collect();

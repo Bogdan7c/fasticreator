@@ -24,8 +24,8 @@ use crate::{
     error::Result,
     time::MediaTime,
     timeline::{
-        CopiesLook, LayerShutter, Mask, MaskAnchor, PinsSource, ShapeContent, TextContent,
-        VisualClip, VisualContent, VisualStyle,
+        CopiesLook, LayerShutter, LimpLook, Mask, MaskAnchor, PinsSource, ShapeContent,
+        TextContent, VisualClip, VisualContent, VisualStyle,
     },
 };
 use gpu::Image;
@@ -108,6 +108,11 @@ fn ride(masks: &[Mask]) -> MaskRide {
     }
 }
 
+fn knot_points(limp: &LimpLook) -> Vec<[f64; 2]> {
+    let places = limp.pieces.iter().flat_map(|piece| &piece.places);
+    places.map(|[x, y, _]| [*x, *y].map(f64::from)).collect()
+}
+
 impl FrameRenderer {
     /// `None` — слой стоит, прыгнул или смаз ему не нужен: рисовать его обычным путём.
     pub(super) fn exposure(
@@ -138,6 +143,11 @@ impl FrameRenderer {
                 let outposts = copies.copies_at(scene.near(scene.at)).outposts();
                 copied_points(&copies.copies_at(scene.near(at)), &outposts, extent)
             }),
+            _ if clip.limp.is_some() => match clip.limp_at(scene.near(at)) {
+                Some(limp) => Some(knot_points(&limp)),
+                // Физика ещё не началась: клип едет целым.
+                None => clip.pins.as_ref().map(|pins| bent_points(pins, at)),
+            },
             _ if clip.pins.is_some() => clip.pins.as_ref().map(|pins| bent_points(pins, at)),
             ClipPicture::Text(content, _) => {
                 let letters = self
@@ -160,11 +170,19 @@ impl FrameRenderer {
                 return stand.corners().map(Vec::from);
             };
             // От титра видны одни буквы, а от фигуры она сама: по пустым углам картинки судить нельзя.
+            let is_limp = clip.limp_at(scene.near(at)).is_some();
+            // Узелки физики стоят уже в кадре: вид клипа их не двигает.
+            let style = if is_limp {
+                VisualStyle::default()
+            } else {
+                style
+            };
             let onto = geometry::onto_canvas(&style, project, output);
             places.into_iter().map(|place| onto.apply(place)).collect()
         })?;
         // Согнутую и повторённую картинку на каждое место кладут заново, даже если сама она стоит.
         let redrawn = clip.pins.is_some()
+            || clip.limp_at(scene.near(scene.at)).is_some()
             || clip.copies.is_some()
             || travel(found.open, scene.at, own_points).is_some();
         let (step, most) = if redrawn {
@@ -224,7 +242,8 @@ impl FrameRenderer {
         blending: Blending,
     ) -> Result<Image> {
         let (project, output) = (assembly.scene.timeline.canvas, assembly.scene.output);
-        if layer.rubber.is_some() || clip.copies.is_some() {
+        let is_limp = clip.limp_at(assembly.scene.now()).is_some();
+        if layer.rubber.is_some() || clip.copies.is_some() || is_limp {
             let look = SweptLook {
                 opacity: layer.style.opacity,
                 backdrop: assembly.scene.backdrop,
@@ -239,6 +258,7 @@ impl FrameRenderer {
                 let moment = assembly.scene.near(*at);
                 let style = clip.style.visual_at(moment);
                 let pinned = clip.pins.as_ref().map(|pins| pins.pins_at(moment));
+                let limp = clip.limp_at(moment);
                 let copies = clip.copies.as_ref();
                 let copies = copies.map(|copies| copies.copies_at(moment));
                 let picture = match redrawn_content(clip) {
@@ -255,7 +275,11 @@ impl FrameRenderer {
                     extent: layer.extent,
                     pixels_per_unit: layer.pixels_per_unit,
                 };
-                let changes = (pinned.as_ref(), copies.as_ref());
+                let changes = copies::Changes {
+                    pinned: pinned.as_ref(),
+                    limp: limp.as_ref(),
+                    copies: copies.as_ref(),
+                };
                 let sizes = (project, output);
                 let alone =
                     self.on_own_canvas(&mut assembly.graph, finished, &style, changes, sizes)?;

@@ -153,6 +153,7 @@ fn grown(track: &Track, scale: f64) -> Track {
         at: larger(knot.at),
         before: larger(knot.before),
         after: larger(knot.after),
+        lifts: knot.lifts,
     });
     Track {
         knots: knots.collect(),

@@ -162,7 +162,7 @@ fn followers_stay_with_their_object_in_another_frame() {
         };
         let line = project.clip(arrow).unwrap();
         let (style, sights) = shown(arrow);
-        let held = line.held_ends_at(at, &sights).shifts.0[1];
+        let held = line.held_ends_at(at, &sights).shifts.ends[1];
         let end = line
             .shape()
             .unwrap()

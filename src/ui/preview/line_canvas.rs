@@ -3,6 +3,7 @@
 //! Конец, который едет за предметом, тоже можно взять рукой: он останется при своём предмете, но
 //! встанет к нему иначе.
 use super::{
+    grip_canvas,
     path_canvas::Stage,
     shape_canvas::{Spot, show_handle, snap_point},
 };
@@ -43,6 +44,7 @@ pub(super) fn show(
     for (end, at) in LineEnd::BOTH.into_iter().zip([start, finish]) {
         draw_tie(stage, end, at);
     }
+    grip_canvas::paint_drawn_line(stage);
     let mut actions = Vec::new();
     let mut handles = vec![
         (start, ShapeHold::End(LineEnd::Start)),
@@ -68,7 +70,7 @@ struct Line {
 impl Line {
     fn of(clip: &Clip, shape: &Shape, stage: &Stage<'_>) -> Self {
         let local = clip.local_time(stage.at);
-        let shifts = clip.held_ends_at(stage.at, stage.sights).shifts.0;
+        let shifts = clip.held_ends_at(stage.at, stage.sights).shifts.ends;
         let bend = shape.value_at(ShapeKnob::Bend.id(), local);
         Self {
             ends: LineEnd::BOTH.map(|end| shape.end_at(end, local).plus(shifts[end as usize])),
@@ -123,6 +125,10 @@ fn drag(ui: &Ui, stage: &Stage<'_>, state: &UiState, actions: &mut Vec<EditorAct
             } else {
                 hand.plus(snap_point(ui, stage, state, hand, [true, true]))
             };
+            if clip.tether().is_some() {
+                actions.push(tied(ui, stage, (clip, *end), &shown, hand));
+                return;
+            }
             let place = clip.end_for_shown(*end, hand, stage.at, stage.sights);
             (end.knob(), place)
         }
@@ -137,6 +143,39 @@ fn drag(ui: &Ui, stage: &Stage<'_>, state: &UiState, actions: &mut Vec<EditorAct
         0 => EditorAction::PreviewNothing,
         _ => EditorAction::Preview(EditorCommand::Group(commands)),
     });
+}
+
+/// Конец верёвки под рукой: над предметом он цепляется за него, мимо — остаётся на картинке. Alt отпускает и над
+/// предметом.
+fn tied(
+    ui: &Ui,
+    stage: &Stage<'_>,
+    (clip, end): (&Clip, LineEnd),
+    shown: &ClipStyle,
+    hand: MaskVector,
+) -> EditorAction {
+    let is_free = ui.input(|input| input.modifiers.alt);
+    if let Some(holder) = grip_canvas::holder_at(stage, hand).filter(|_| !is_free) {
+        grip_canvas::paint_holder(stage, holder);
+        let command = grip_canvas::grip(stage, clip, end, Some((holder, hand)));
+        return EditorAction::Preview(command);
+    }
+    let place = shown.untouched(hand);
+    let place = MaskVector::new(place.x.round(), place.y.round());
+    let mut commands = Vec::new();
+    let was_held = clip
+        .physics()
+        .is_some_and(|own| own.grips()[end as usize].is_some());
+    if was_held {
+        commands.push(grip_canvas::grip(stage, clip, end, None));
+    }
+    let moment = EditMoment::new(stage.document, stage.at);
+    let values = [(end.knob().id(), place.into())];
+    commands.extend(commands_for_shape_knobs(clip, &values, moment));
+    if commands.is_empty() {
+        return EditorAction::PreviewNothing;
+    }
+    EditorAction::Preview(EditorCommand::Group(commands))
 }
 
 /// Изгиб, при котором середина линии окажется под рукой.

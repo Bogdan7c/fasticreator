@@ -108,6 +108,7 @@ mod bare;
 mod belongs;
 mod beside;
 mod copying;
+mod grips;
 mod lay;
 mod outside;
 mod paints;

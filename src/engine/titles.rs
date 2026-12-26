@@ -2,7 +2,7 @@
 use super::{
     letter_measures::{Letters, letters_of},
     plan::track::PlaybackClip,
-    timeline::{to_media_time, to_project_time},
+    timeline::{mesh_of, to_media_time, to_project_time},
 };
 use crate::model::mask::MaskVector;
 use crate::model::motion::{self, MotionKind};
@@ -21,7 +21,7 @@ use media_engine::{
         Digits, Moment, PixelSize, PlateShape, Rgba, TextAlignment, TextContent, TextCount,
         TextCountingSource, TextFill, TextFont, TextGlow, TextGradient, TextLook, TextLookSource,
         TextLooks, TextMotionSource, TextOutline, TextPart, TextPlacement, TextPlate, TextPose,
-        TextRoom, TextShadow, TextSpoken, TextUnit, UnitPoses,
+        TextRoom, TextShadow, TextSpoken, TextUnit, UnitBends, UnitPoses,
     },
 };
 use std::sync::Arc;
@@ -284,6 +284,22 @@ impl TextMotionSource for TitleSource {
         poses
     }
 
+    fn bends_at(&self, at: Moment<'_>, count: &TextCount) -> Option<UnitBends> {
+        let clip = self.0.worn_at(at);
+        if !clip.is_limp() || !clip.falls_apart() {
+            return None;
+        }
+        let unit = fallen_unit(&clip)?;
+        let limp = clip.limp_at(to_project_time(at.at))?;
+        let mut meshes = vec![None; count.of(unit)];
+        for piece in limp.pieces {
+            if let Some(slot) = meshes.get_mut(piece.part) {
+                *slot = Some(Arc::new(mesh_of(piece)));
+            }
+        }
+        Some(UnitBends { unit, meshes })
+    }
+
     fn most_blur(&self, at: Moment<'_>) -> f64 {
         let clip = self.0.worn_at(at);
         // Размытия нескольких движений складываются: запас нужен под худший случай.
@@ -322,13 +338,18 @@ pub(super) fn standing_poses(
     poses
 }
 
+/// На какие части физика делит титр. `None` — он цел.
+fn fallen_unit(clip: &PlaybackClip) -> Option<TextUnit> {
+    match clip.body_pieces()? {
+        Pieces::Whole => None,
+        Pieces::Words => Some(TextUnit::Word),
+        Pieces::Letters => Some(TextUnit::Letter),
+    }
+}
+
 /// Куда физика увела каждую букву или слово. `None` — титр ещё не отпустили или расчёта нет.
 fn fallen_poses(clip: &PlaybackClip, at: Time) -> Option<UnitPoses> {
-    let unit = match clip.body_pieces()? {
-        Pieces::Whole => return None,
-        Pieces::Words => TextUnit::Word,
-        Pieces::Letters => TextUnit::Letter,
-    };
+    let unit = fallen_unit(clip)?;
     let still = TextPose {
         offset: [0.0; 2],
         scale: 1.0,

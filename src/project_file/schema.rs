@@ -263,10 +263,20 @@ pub struct PhysicsFile {
     /// Клипы, названные в «Collides with».
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named: Vec<Number>,
+    /// За что держатся концы верёвки и шарнир: номер конца — запись.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub grips: BTreeMap<usize, GripFile>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
+}
+
+/// Клип, за который держатся, и точка на нём.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GripFile {
+    pub pieces: Vec<Number>,
+    pub spot: [f32; 2],
 }
 
 /// Копии клипа. Запись есть, даже если все ручки заводские: сами копии включены.

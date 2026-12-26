@@ -29,7 +29,7 @@ use crate::model::copies::{Copies, ZoneNumber};
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
 use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle};
-use crate::model::physics::Physics;
+use crate::model::physics::{Grip, Physics};
 use crate::model::pins::{PinNumber, Pins};
 use crate::model::project::{ClipEnds, EndLengths, EndMarks};
 use crate::model::project::{ClipFades, ClipMotion};
@@ -582,6 +582,14 @@ fn physics_of(file: &PhysicsFile) -> Result<Physics, LoadError> {
         knob_animation_of(&file.animation)?,
         file.named.iter().copied().map(ClipId::from).collect(),
     );
+    for (end, grip) in &file.grips {
+        let [x, y] = grip.spot;
+        let grip = Grip {
+            pieces: grip.pieces.iter().copied().map(ClipId::from).collect(),
+            spot: MaskVector::new(x, y),
+        };
+        physics.set_grip(*end, Some(grip));
+    }
     physics.set_sound(file.sound.map(MediaId::from));
     let on_keys = file.on_keys_from_ticks.filter(|from| *from >= 0);
     physics.set_on_keys(on_keys.map(Time::from_ticks));

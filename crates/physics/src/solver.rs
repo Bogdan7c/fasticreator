@@ -12,6 +12,7 @@ use gpu::{
     Buffer, Computation, ComputePipeline, ComputeSpec, Dispatch, Download, Gpu, Purpose, Slice,
     Submission,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 const SOLIDS: &str = concat!(
@@ -33,7 +34,7 @@ const LINK_WORDS: u64 = 165;
 /// Своих касаний у тела: `OWN`, и байтов на каждое.
 const OWN: u64 = 14;
 const CONTACT_BYTES: u64 = 56;
-const DRAFT_BYTES: u64 = 48;
+const DRAFT_BYTES: u64 = 64;
 const PULL_BYTES: u64 = 32;
 const LEAD_BYTES: u64 = 32;
 
@@ -55,7 +56,7 @@ pub struct Setup<'a> {
 /// Собранный мир: формы и тела уже в видеопамяти.
 pub struct Solver {
     gpu: Gpu,
-    pipelines: Pipelines,
+    pipelines: Arc<Pipelines>,
     world: World,
     bodies: usize,
     forms: usize,
@@ -66,6 +67,22 @@ pub struct Solver {
     bonds: usize,
     anchors: usize,
     pieces: usize,
+}
+
+/// Собранные шейдеры. Они одни на все миры: собирать их заново на каждый мир дольше, чем считать его.
+#[derive(Clone)]
+pub struct Programs {
+    gpu: Gpu,
+    pipelines: Arc<Pipelines>,
+}
+
+impl Programs {
+    pub fn build(gpu: &Gpu) -> Result<Self> {
+        Ok(Self {
+            gpu: gpu.clone(),
+            pipelines: Arc::new(Pipelines::build(gpu)?),
+        })
+    }
 }
 
 struct Pipelines {
@@ -145,7 +162,8 @@ pub struct Batch {
 }
 
 impl Solver {
-    pub fn new(gpu: &Gpu, setup: &Setup<'_>) -> Result<Self> {
+    pub fn new(programs: &Programs, setup: &Setup<'_>) -> Result<Self> {
+        let gpu = &programs.gpu;
         let Setup { forms, bodies, .. } = *setup;
         if bodies.iter().any(|body| body.form >= forms.len()) || bodies.is_empty() {
             return Err(mismatch("телу не досталось формы"));
@@ -174,7 +192,7 @@ impl Solver {
         };
         Ok(Self {
             gpu: gpu.clone(),
-            pipelines: Pipelines::build(gpu)?,
+            pipelines: programs.pipelines.clone(),
             world,
             bodies: bodies.len(),
             forms: forms.len(),

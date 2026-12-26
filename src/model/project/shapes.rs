@@ -54,7 +54,7 @@ impl Clip {
 
     fn shape_area_with(&self, at: Time, shifts: EndShifts) -> Option<LaidArea> {
         let (shape, local) = (self.shape()?, self.local_time(at));
-        Some(shape.area_at(local, self.style.pivot, shifts))
+        Some(shape.area_at(local, self.style.pivot, &shifts))
     }
 
     /// Меняет фигуру так, что её точка вращения не прыгает.
@@ -119,7 +119,7 @@ impl Clip {
         if shape.kind().build() == ShapeBuild::Path {
             // Тянут то, что видно сейчас, а растёт весь путь: и остальные его ключи.
             let (local, still) = (self.local_time(at), EndShifts::default());
-            let from = shape.area_at(local, self.style.pivot, still);
+            let from = shape.area_at(local, self.style.pivot, &still);
             self.change_shape(|shape| shape.change_paths(|path| stretched(path, from, area)));
             return;
         }
@@ -130,7 +130,7 @@ impl Clip {
         let local = self.local_time(at);
         let own = shape.own_area().size;
         let now = shape
-            .area_at(local, self.style.pivot, EndShifts::default())
+            .area_at(local, self.style.pivot, &EndShifts::default())
             .center;
         let is_free = ShapeKnob::SIZE.map(|knob| !self.moves(KeyframeParameter::Shape(knob.id())));
         let pick = |is_free, wanted: f32, kept: f32| if is_free { wanted } else { kept };

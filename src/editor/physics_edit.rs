@@ -4,8 +4,10 @@ use super::{CommandError, DocumentChange, EditorCommand, style_edit::EditMoment}
 use crate::model::{
     ids::{ClipId, MediaId},
     keyframe::KeyframeParameter,
-    physics::{ForceKind, Physics},
+    mask::MaskVector,
+    physics::{ForceKind, JointKind, Physics},
     project::{Clip, ClipSpec, EditOutcome, KnobTake, Project},
+    shape::LineEnd,
     time::Time,
 };
 use effect_catalog::KnobValues;
@@ -19,6 +21,19 @@ pub enum PhysicsEdit {
     Values(KnobValues),
     /// Другая сила.
     Force(ForceKind),
+    /// Другой вид связи: шарнир становится мотором.
+    Joint(JointKind),
+    /// Зацепить конец линии за клип там, где его видно в этой точке кадра. `None` — отпустить.
+    Grip {
+        end: LineEnd,
+        held: Option<(ClipId, MaskVector)>,
+        seen_at: Time,
+    },
+    /// Что скрепляет шарнир. Пусто — то, что под ним.
+    Fasten {
+        held: [Option<ClipId>; 2],
+        seen_at: Time,
+    },
     /// Назвать этот клип в «Collides with» или вычеркнуть его.
     ToggleName(ClipId),
     /// Что звучит при ударе. `None` — ничего.
@@ -44,6 +59,9 @@ pub(super) fn run(
         PhysicsEdit::Remove => document.set_clip_physics(clip, None),
         PhysicsEdit::Values(values) => document.set_physics_values(clip, &values),
         PhysicsEdit::Force(force) => document.set_force_kind(clip, force),
+        PhysicsEdit::Joint(joint) => document.set_joint_kind(clip, joint),
+        PhysicsEdit::Grip { end, held, seen_at } => document.set_grip(clip, end, held, seen_at),
+        PhysicsEdit::Fasten { held, seen_at } => document.fasten_joint(clip, held, seen_at),
         PhysicsEdit::ToggleName(other) => document.toggle_physics_name(clip, other),
         PhysicsEdit::TurnIntoKeys { from, takes } => {
             document.turn_fall_into_keys(clip, from, &takes)

@@ -175,6 +175,7 @@ fn draw_plan(passes: &mut Passes, graph: &mut Graph, plan: &Plan) -> Result<Text
             load: Load::Clear([FAR; 4]),
             inputs: Vec::new(),
             count: plan.cells.len(),
+            knots: None,
             parameters: bytemuck::cast_slice(&plan.parameters).to_vec(),
         },
     )?;

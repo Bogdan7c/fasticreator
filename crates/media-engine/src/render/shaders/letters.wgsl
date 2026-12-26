@@ -16,7 +16,8 @@ struct Shape {
     // внутри обводки.
     // У подложки: запас вокруг неё, радиус углов. У рисунка последнее число — силуэт ли это.
     source: vec4f,
-    // На сколько раздвинуть край, ширина мягкого края, непрозрачность.
+    // На сколько раздвинуть край, ширина мягкого края, непрозрачность. Последнее число — где начинается сетка, которая
+    // фигуру гнёт, считая с единицы.
     edge: vec4f,
     // Начало и конец градиента; у ровной заливки они равны.
     color: vec4f,
@@ -117,7 +118,13 @@ fn letter_cover(shape: Shape, place: vec2f) -> f32 {
 
 @fragment
 fn paint(input: ShapeFragment) -> @location(0) vec4f {
-    let shape = shapes.list[input.index];
+    var shape = shapes.list[input.index];
+    if shape.edge.w > 0.5 {
+        // Согнутая фигура местами растянута: пикселей холста на единицу текста везде по-своему.
+        let laid = length(vec2f(shape.row_x.x, shape.row_y.x));
+        let here = 2.0 / max(length(dpdx(input.place)) + length(dpdy(input.place)), 1e-6);
+        shape.row_y.w *= here / max(laid, 1e-6);
+    }
     let across = dpdx(input.place) / 4.0;
     let down = dpdy(input.place) / 4.0;
     var cover = 0.0;

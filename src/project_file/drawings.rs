@@ -131,7 +131,12 @@ fn track_of(file: &TrackFile) -> Track {
             at,
             ..Knot::default()
         },
-        KnotFile::Bent([at, before, after]) => Knot { at, before, after },
+        KnotFile::Bent([at, before, after]) => Knot {
+            at,
+            before,
+            after,
+            ..Knot::default()
+        },
     });
     Track {
         knots: knots.collect(),

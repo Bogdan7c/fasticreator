@@ -62,6 +62,7 @@ impl PenPath {
             at: point_of(point.position),
             before: point_of(point.handle_in),
             after: point_of(point.handle_out),
+            lifts: false,
         });
         Track {
             knots: knots.collect(),

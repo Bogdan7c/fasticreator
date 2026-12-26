@@ -84,6 +84,7 @@ fn moved_knots(from: &Track, to: &Track, share: f64) -> Option<Track> {
     is_same.then(|| Track {
         knots: knots
             .map(|(from, to)| Knot {
+                lifts: from.lifts,
                 at: blend(from.at, to.at),
                 before: blend(from.before, to.before),
                 after: blend(from.after, to.after),

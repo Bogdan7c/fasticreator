@@ -8,6 +8,8 @@ pub struct Knot {
     pub at: [f64; 2],
     pub before: [f64; 2],
     pub after: [f64; 2],
+    /// Перо подняли: к этой точке линию от прошлой не ведут.
+    pub lifts: bool,
 }
 
 /// Путь от середины фигуры.
@@ -69,6 +71,10 @@ impl Track {
             }
         };
         for pair in self.knots.windows(2) {
+            if pair[1].lifts {
+                path.move_to(point(pair[1].at));
+                continue;
+            }
             side(&mut path, &pair[0], &pair[1]);
         }
         if let (true, Some(last)) = (self.is_closed && self.knots.len() > 1, self.knots.last()) {

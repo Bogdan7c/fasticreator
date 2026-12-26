@@ -150,9 +150,10 @@ impl CreativeEntry {
                 ..named
             };
         }
-        if matches!(self, Self::World(_)) {
+        if let Self::World(piece) = self {
+            let kind = if piece.connects() { "connect" } else { "force" };
             return Facts {
-                keywords: vec!["physics", "force"],
+                keywords: vec!["physics", kind],
                 ..named
             };
         }
@@ -284,7 +285,14 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
                 from_files,
                 group("Shapes", shapes.to_vec()),
                 group("Charts", charts),
-                group("Forces", WorldPiece::ALL.map(CreativeEntry::World).to_vec()),
+                group(
+                    "Forces",
+                    WorldPiece::FORCES.map(CreativeEntry::World).to_vec(),
+                ),
+                group(
+                    "Connect",
+                    WorldPiece::CONNECT.map(CreativeEntry::World).to_vec(),
+                ),
                 group("Particles", particles.collect()),
             ];
             // Пока своих шаблонов нет, слова о них не отодвигают то, чем уже можно рисовать.

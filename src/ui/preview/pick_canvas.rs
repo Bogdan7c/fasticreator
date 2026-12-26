@@ -10,6 +10,7 @@ use super::{
     canvas::{HANDLE_SIZE, ViewportTransform, clip_in_sight},
     course::Course,
     mask_canvas::paint_accent_line,
+    met_canvas,
 };
 use crate::{
     config::AppConfig,
@@ -239,6 +240,19 @@ fn under_hand(stage: &PickStage<'_>, clip: &Clip, at: Pos2) -> Option<bool> {
         return None;
     }
     let viewport = stage.viewport.on_plane(clip.laid_at(stage.at, &sights));
+    if let Some(borders) = clip.limp_borders(stage.at, &sights) {
+        let ring = |border: Vec<MaskVector>| -> Vec<Pos2> {
+            let places = border.into_iter();
+            places
+                .map(|MaskVector { x, y }| viewport.project_to_viewport(ProjectPoint { x, y }))
+                .collect()
+        };
+        let mut rings = borders.into_iter().map(ring);
+        // Куски мягкого титра накладываются друг на друга: каждый сам по себе.
+        return rings
+            .any(|ring| met_canvas::is_inside(&[ring], at))
+            .then_some(false);
+    }
     if let Some(pieces) = clip.fallen_pieces_at(stage.at, &sights) {
         // Упавшую букву берут за неё саму: рамка титра осталась там, где он стоял.
         let ProjectPoint { x, y } = viewport.viewport_to_project(at);

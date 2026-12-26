@@ -1,6 +1,6 @@
 //! Видимая часть одного монтажа: дорожки снизу вверх и картинки, которыми вырезаны их клипы.
 use super::{
-    ClipLook, Materials, TrailLook, Transitions, copies, pins, to_media_range, to_media_time,
+    ClipLook, Materials, TrailLook, Transitions, copies, limp, pins, to_media_range, to_media_time,
 };
 use crate::engine::{
     effects, masks, motion,
@@ -189,6 +189,7 @@ impl<'plan> MontagePicture<'plan> {
             veil: veil_of(clip, materials),
             matte: None,
             pins: clip.pins().is_some().then(|| pins::source_of(clip)),
+            limp: limp::source_of(clip),
             copies: clip.copies().is_some().then(|| copies::source_of(clip)),
             steady: clip
                 .steady_order()

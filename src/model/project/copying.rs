@@ -146,7 +146,7 @@ impl Clip {
             simulation.change_clips(&change);
         }
         if let Some(physics) = self.physics_mut() {
-            change(physics.named_mut());
+            physics.change_clips(&change);
         }
     }
 }

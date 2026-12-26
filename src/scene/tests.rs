@@ -46,7 +46,7 @@ fn a_built_scene_is_an_ordinary_project() {
     assert_eq!(plate.style().middle(), MaskVector::new(100.0, -200.0));
     assert_eq!(plate.style().rotation, 10.0);
     assert_eq!((plate.start(), plate.end()), (Time::ZERO, seconds(4.0)));
-    let fill = shape.form_at(Time::ZERO, MaskVector::default(), Default::default());
+    let fill = shape.form_at(Time::ZERO, MaskVector::default(), &Default::default());
     let Some(ShapeFill::Color(color)) = fill.fill else {
         panic!("заливка не цветом");
     };

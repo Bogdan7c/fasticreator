@@ -2,14 +2,17 @@
 use super::{
     Units,
     actor::{moment_of, step_at},
-    cast::Cast,
+    cast::{Cast, Strip, Tear},
+    fasten::{Ending, turned},
+    limp::{Link, Owner as Holder},
     works::Office,
 };
 use crate::{
     engine::plan::World,
     model::{
         ids::ClipId,
-        physics::{Bodies, Readiness, Ride, Strike},
+        mask::MaskVector,
+        physics::{Bodies, Limp, LimpPiece, Readiness, Ride, Strike},
         time::{Time, TimeRange},
     },
 };
@@ -60,12 +63,52 @@ pub(super) struct Layout {
     pub(super) first: i64,
     pub(super) last: i64,
     owners: HashMap<ClipId, Owner>,
+    links: Arc<[Link]>,
+    /// Концы верёвок и пружин.
+    ends: HashMap<ClipId, LinkEnds>,
 }
 
 struct Owner {
     released: Option<i64>,
     /// Тело каждой части. `None` — у части нет края.
     parts: Vec<Option<OwnBody>>,
+    /// Куски из узелков.
+    strips: Vec<OwnStrip>,
+}
+
+/// Кусок из узелков глазами клипа.
+#[derive(Clone)]
+struct OwnStrip {
+    part: usize,
+    /// Узелки среди всех тел и где каждый стоял, когда его отпустили.
+    first: usize,
+    let_go: Arc<[Pose]>,
+    columns: usize,
+    window: [MaskVector; 2],
+    tears: Arc<[Tear]>,
+    ends: LinkEnds,
+}
+
+/// Концы линии: за что держатся.
+#[derive(Clone, Copy)]
+struct LinkEnds {
+    /// Чья это линия. `None` — кусок вырезан не из линии.
+    link: Option<usize>,
+    ends: [Hung; 2],
+    /// Насколько прядь в стороне от самой линии.
+    aside: MaskVector,
+}
+
+#[derive(Clone, Copy)]
+enum Hung {
+    Loose,
+    Picture,
+    /// Точка тела, отпущенного на шаге `released`. До него место знает сам клип.
+    Body {
+        number: usize,
+        arm: [f32; 2],
+        released: Option<i64>,
+    },
 }
 
 /// Тело среди всех тел мира и место, где его отпустили.
@@ -82,6 +125,8 @@ pub(super) struct Counted {
     pub(super) print: u64,
     /// Где тела стоят в конце шага.
     poses: Arc<[Pose]>,
+    /// Тела, у которых порваны связи: по биту на связь.
+    torn: Vec<(usize, u32)>,
     pub(super) hits: Vec<BodyHit>,
 }
 
@@ -110,10 +155,42 @@ impl Layout {
                     let_go: [hold.place[0], hold.place[1], hold.turn],
                 });
             }
+            let strips = cast.strips.iter();
+            let strips = strips.filter(|strip| strip.owner == Holder::Actor(number));
+            let strips: Vec<_> = strips.map(|strip| OwnStrip::of(strip, cast)).collect();
             for id in actor.ids() {
                 let owner = Owner {
                     released: actor.released(),
                     parts: parts.clone(),
+                    strips: strips.clone(),
+                };
+                owners.insert(id, owner);
+            }
+        }
+        let mut ends = HashMap::new();
+        for (number, link) in cast.links.iter().enumerate() {
+            let strips = cast.strips.iter();
+            let strips = strips.filter(|strip| strip.owner == Holder::Rope(number));
+            let strips: Vec<_> = strips.map(|strip| OwnStrip::of(strip, cast)).collect();
+            let of_spring = cast
+                .spring_ends
+                .iter()
+                .find(|(spring, _)| *spring == number);
+            let of_spring = of_spring.map(|(_, ends)| LinkEnds {
+                link: Some(number),
+                ends: hung(*ends, cast),
+                aside: MaskVector::ZERO,
+            });
+            // У пучка прядей концы самой линии — посередине.
+            let of_rope = strips.get(strips.len() / 2).map(|strip| strip.ends);
+            for id in link.ids() {
+                if let Some(own) = of_rope.or(of_spring) {
+                    ends.insert(id, own);
+                }
+                let owner = Owner {
+                    released: link.is_rope().then(|| link.steps().start),
+                    parts: Vec::new(),
+                    strips: strips.clone(),
                 };
                 owners.insert(id, owner);
             }
@@ -124,6 +201,61 @@ impl Layout {
             first,
             last,
             owners,
+            links: cast.links.clone(),
+            ends,
+        }
+    }
+}
+
+fn hung(ends: [Ending; 2], cast: &Cast) -> [Hung; 2] {
+    ends.map(|ending| match ending {
+        Ending::Loose => Hung::Loose,
+        Ending::Picture => Hung::Picture,
+        Ending::Body(grasp) => {
+            let actor = &cast.actors[grasp.actor()];
+            // После отпускания размер у тела один и тот же: точку считают сразу с ним.
+            let size = actor.released().map_or(1.0, |released| {
+                let stands = actor.stands_before(released);
+                let body = cast.bodies.get(grasp.body);
+                let stand = body.and_then(|body| stands.get(body.part));
+                stand.map_or(1.0, |stand| stand.hold([0.0; 2], cast.units).1)
+            });
+            Hung::Body {
+                number: grasp.body,
+                arm: grasp.arm.map(|side| side * size),
+                released: actor.released(),
+            }
+        }
+    })
+}
+
+impl OwnStrip {
+    fn of(strip: &Strip, cast: &Cast) -> Self {
+        let (hold, size, link) = match strip.owner {
+            Holder::Actor(actor) => {
+                let actor = &cast.actors[actor];
+                let released = actor.released().unwrap_or_default();
+                let (hold, size) = actor.limp_hold(released, cast.units);
+                (hold, size, None)
+            }
+            Holder::Rope(rope) => (Default::default(), 1.0, Some(rope)),
+        };
+        let let_go = strip.knots.iter().map(|knot| {
+            let [x, y] = turned(knot.spot.map(|side| side * size), hold.turn);
+            [x + hold.place[0], y + hold.place[1], 0.0]
+        });
+        Self {
+            part: strip.part,
+            first: strip.first,
+            let_go: let_go.collect(),
+            columns: strip.columns,
+            window: strip.window,
+            tears: strip.tears.as_slice().into(),
+            ends: LinkEnds {
+                link,
+                ends: hung(strip.ends, cast),
+                aside: strip.aside,
+            },
         }
     }
 }
@@ -175,8 +307,11 @@ impl Counted {
                 place: hit.place,
             })
         });
+        let torn = states.iter().enumerate();
+        let torn = torn.filter(|(_, state)| state.torn() != 0);
         Self {
             print,
+            torn: torn.map(|(body, state)| (body, state.torn())).collect(),
             poses: poses.collect(),
             hits: hits.collect(),
         }
@@ -218,34 +353,121 @@ impl Progress {
         }
     }
 
-    /// Место тел в конце шага `number`; за краями посчитанного — ближайшее. `None` — ни одного шага ещё нет.
-    fn poses_after(&self, number: i64) -> Option<&[Pose]> {
+    /// Конец шага `number`; за краями посчитанного — ближайший. `None` — ни одного шага ещё нет.
+    fn after(&self, number: i64) -> Option<&Counted> {
         let last = self.steps.len().checked_sub(1)?;
         let first = self.layout()?.first;
         let place = usize::try_from(number - first).unwrap_or(0).min(last);
-        Some(&self.steps[place].poses)
+        Some(&self.steps[place])
+    }
+
+    /// Место тела `number` в момент `at`, если на шаге `released` его отпустили из `start`.
+    fn pose_at(&self, (number, start): (usize, Pose), released: i64, at: Time) -> Option<Pose> {
+        let (step, part) = step_at(at);
+        // Шаг `n` кончается в начале шага `n + 1`. До отпускания место известно и без расчёта.
+        let place_after = |step: i64| {
+            if step < released {
+                return Some(start);
+            }
+            self.after(step)?.poses.get(number).copied()
+        };
+        let (before, after) = (place_after(step - 1)?, place_after(step)?);
+        Some(std::array::from_fn(|side| {
+            before[side] + (after[side] - before[side]) * part
+        }))
     }
 
     fn ride(&self, owner: &Owner, body: OwnBody, at: Time) -> Option<Ride> {
         let units = self.layout()?.units;
-        let released = owner.released?;
-        let (step, part) = step_at(at);
         let start = body.let_go;
-        // Шаг `n` кончается в начале шага `n + 1`. До отпускания место известно и без расчёта.
-        let place_after = |number: i64| {
-            if number < released {
-                return Some(start);
-            }
-            self.poses_after(number)?.get(body.number).copied()
-        };
-        let (before, after) = (place_after(step - 1)?, place_after(step)?);
-        let [x, y, turn]: Pose =
-            std::array::from_fn(|side| before[side] + (after[side] - before[side]) * part);
+        let [x, y, turn] = self.pose_at((body.number, start), owner.released?, at)?;
         Some(Ride {
             start: units.on_frame([start[0], start[1]]),
             place: units.on_frame([x, y]),
             turn: (turn - start[2]).to_degrees(),
         })
+    }
+
+    fn limp_piece(&self, owner: &Owner, strip: &OwnStrip, at: Time) -> Option<LimpPiece> {
+        let layout = self.layout()?;
+        let units = layout.units;
+        let released = owner.released?;
+        let knots = strip.let_go.iter().enumerate();
+        let knots: Option<Vec<[f32; 3]>> = knots
+            .map(|(place, start)| {
+                let pose = self.pose_at((strip.first + place, *start), released, at)?;
+                let on_frame = units.on_frame([pose[0], pose[1]]);
+                Some([on_frame.x, on_frame.y, pose[2] * units.pixels])
+            })
+            .collect();
+        let mut places = knots?;
+        // Там, где верёвка держится, узелка нет: её кончает само место.
+        let [start, finish] = [0, 1].map(|end| self.end_place(&strip.ends, end, at));
+        if let Some(start) = start {
+            places.insert(0, [start.x, start.y, 0.0]);
+        }
+        places.extend(finish.map(|finish| [finish.x, finish.y, 0.0]));
+        let (step, _) = step_at(at);
+        let torn = self.after(step - 1).filter(|_| step > released);
+        let torn = torn.map_or(&[][..], |counted| counted.torn.as_slice());
+        let gaps = torn.iter().flat_map(|(body, bits)| {
+            let own = strip.tears.iter().filter(move |tear| tear.body == *body);
+            own.filter(move |tear| bits >> tear.place & 1 == 1)
+                .map(|tear| tear.gap)
+        });
+        let mut torn: Vec<usize> = gaps.collect();
+        torn.sort_unstable();
+        torn.dedup();
+        Some(LimpPiece {
+            part: strip.part,
+            columns: if strip.ends.link.is_some() {
+                places.len()
+            } else {
+                strip.columns
+            },
+            window: strip.window,
+            places,
+            torn,
+        })
+    }
+
+    /// Где в кадре то, за что держится конец линии. `None` — он ни за что не держится.
+    fn end_place(&self, line: &LinkEnds, end: usize, at: Time) -> Option<MaskVector> {
+        let known = || {
+            let link = line.link.and_then(|link| self.layout()?.links.get(link))?;
+            Some(link.end_at(end, at, line.aside))
+        };
+        match line.ends[end] {
+            Hung::Loose => None,
+            Hung::Picture => known(),
+            Hung::Body {
+                number,
+                arm,
+                released,
+            } => match released.filter(|released| moment_of(*released) < at) {
+                Some(released) => self.body_point(number, arm, released, at),
+                None => known(),
+            },
+        }
+    }
+
+    fn body_point(
+        &self,
+        number: usize,
+        arm: [f32; 2],
+        released: i64,
+        at: Time,
+    ) -> Option<MaskVector> {
+        let first = self.after(released)?.poses.get(number).copied()?;
+        // На самом шаге отпускания разница меньше точки: своего места до него тело не помнит.
+        let [x, y, turn] = self.pose_at((number, first), released, at)?;
+        // У узелка руки нет, а третье число — глубина, а не поворот.
+        let [across, down] = if arm == [0.0; 2] {
+            arm
+        } else {
+            turned(arm, turn)
+        };
+        Some(self.layout()?.units.on_frame([x + across, y + down]))
     }
 }
 
@@ -389,6 +611,27 @@ impl Bodies for Fallen {
         Some(rides.collect())
     }
 
+    fn limp_at(&self, clip: ClipId, at: Time) -> Option<Limp> {
+        let progress = self.progress(at);
+        let owner = progress.layout()?.owners.get(&clip)?;
+        let pieces: Option<Vec<LimpPiece>> = owner
+            .strips
+            .iter()
+            .map(|strip| progress.limp_piece(owner, strip, at))
+            .collect();
+        let pieces = pieces.filter(|pieces| !pieces.is_empty())?;
+        Some(Limp { pieces })
+    }
+
+    fn ends_at(&self, link: ClipId, at: Time) -> [Option<MaskVector>; 2] {
+        let progress = self.progress(at);
+        let ends = progress.layout().and_then(|layout| layout.ends.get(&link));
+        [0, 1].map(|end| {
+            let ends = ends.filter(|own| matches!(own.ends[end], Hung::Body { .. }))?;
+            progress.end_place(ends, end, at)
+        })
+    }
+
     fn unhurried(&self) -> Arc<dyn Bodies> {
         Arc::new(Self {
             course: self.course.clone(),
@@ -410,8 +653,15 @@ impl Bodies for Fallen {
         };
         // Тело, которое упало с высоты всего кадра, ударяется так.
         let full = (2.0 * super::script::full::GRAVITY * Units::FRAME_HEIGHT).sqrt();
-        let own = owner.parts.iter().flatten();
-        let mut last: HashMap<usize, i64> = own.map(|body| (body.number, i64::MIN)).collect();
+        // Узелки одного куска бьются почти разом: это один удар. Молчат они поэтому тоже вместе.
+        let solids = owner
+            .parts
+            .iter()
+            .flatten()
+            .map(|body| body.number..body.number + 1);
+        let strips = owner.strips.iter();
+        let strips = strips.map(|strip| strip.first..strip.first + strip.let_go.len());
+        let mut last: Vec<_> = solids.chain(strips).map(|own| (own, i64::MIN)).collect();
         // Недавний удар до начала отрезка тоже заставляет молчать.
         let first = (step_at(within.start()).0 - QUIET).max(layout.first);
         let end = step_at(within.end()).0 + 1;
@@ -423,7 +673,8 @@ impl Bodies for Fallen {
             };
             let at = moment_of(number);
             for hit in &step.hits {
-                let Some(before) = last.get_mut(&hit.body) else {
+                let own = last.iter_mut().find(|(own, _)| own.contains(&hit.body));
+                let Some((_, before)) = own else {
                     continue;
                 };
                 let is_new = number.saturating_sub(*before) > QUIET;

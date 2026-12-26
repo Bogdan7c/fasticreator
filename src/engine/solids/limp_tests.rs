@@ -1,0 +1,339 @@
+//! Верёвка, ткань, мягкое, пружина и шарнир: от документа до мест на экране.
+#![allow(clippy::unwrap_used)]
+use super::tests::{Stage, choice, found, near, range, seconds};
+use crate::model::{
+    ids::ClipId,
+    mask::MaskVector,
+    physics::{ForceKind, JointKind, Limp, LinkKind, Physics, PhysicsKnob as Knob, PhysicsRole},
+    project::ClipSpec,
+    shape::{LineEnd, Shape, ShapeKind},
+};
+use property::KnobValue;
+
+fn at(x: f32, y: f32) -> MaskVector {
+    MaskVector::new(x, y)
+}
+
+impl Stage {
+    /// Верёвка или пружина по прямой, от нулевой до шестой секунды.
+    fn link(&mut self, kind: LinkKind, from: MaskVector, to: MaskVector) -> ClipId {
+        let frame = self.project.settings().frame_size();
+        let line = Shape::between(ShapeKind::Line, frame, from, to);
+        let spec = ClipSpec::shape(line, range(0.0, 6.0));
+        let physics = Physics::new(PhysicsRole::Link(kind));
+        self.put(spec.with_physics(physics), [0.0; 2])
+    }
+
+    fn grip(&mut self, link: ClipId, end: LineEnd, held: ClipId, place: MaskVector) {
+        let held = Some((held, place));
+        let project = &mut self.project;
+        project.set_grip(link, end, held, seconds(0.0)).unwrap();
+    }
+
+    fn limp(&self, clip: ClipId, time: f64) -> Limp {
+        let plan = self.plan();
+        let bodies = plan.bodies().unwrap();
+        bodies.limp_at(clip, seconds(time)).unwrap()
+    }
+
+    fn places(&self, clip: ClipId, time: f64) -> Vec<MaskVector> {
+        let limp = self.limp(clip, time);
+        let places = limp.pieces.iter().flat_map(|piece| &piece.places);
+        places.map(|[x, y, _]| at(*x, *y)).collect()
+    }
+
+    /// Ход линии, который увидит рисование: в кадре, потому что сам клип стоит в его середине.
+    fn course(&self, link: ClipId, time: f64) -> Vec<Vec<MaskVector>> {
+        let plan = self.plan();
+        let shifts = found(&plan, link).held_ends_at(seconds(time)).shifts;
+        shifts.course.unwrap().to_vec()
+    }
+}
+
+fn length(places: &[MaskVector]) -> f32 {
+    let pairs = places.windows(2);
+    pairs.map(|pair| pair[1].minus(pair[0]).length()).sum()
+}
+
+fn lowest(places: &[MaskVector]) -> f32 {
+    places.iter().map(|place| place.y).fold(f32::MIN, f32::max)
+}
+
+fn highest(places: &[MaskVector]) -> f32 {
+    places.iter().map(|place| place.y).fold(f32::MAX, f32::min)
+}
+
+/// Вывеска висит на двух верёвках: не падает, а верёвки не растягиваются и доходят до неё.
+#[test]
+fn a_sign_hangs_on_two_ropes() {
+    let mut stage = Stage::new();
+    let sign = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+    let ropes = [-40.0, 40.0].map(|x| {
+        let (nail, corner) = (at(x, -300.0), at(x, -40.0));
+        let rope = stage.link(LinkKind::Rope, nail, corner);
+        stage.grip(rope, LineEnd::Finish, sign, corner);
+        (rope, nail)
+    });
+    near(stage.look(sign, 5.0).0.y, 0.0, 6.0);
+    for (rope, nail) in ropes {
+        let places = stage.places(rope, 5.0);
+        near(length(&places), 260.0, 4.0);
+        assert_eq!(places[0], nail);
+        let course = stage.course(rope, 5.0);
+        assert_eq!(course.len(), 1);
+        near(
+            course[0].last().unwrap().y,
+            stage.look(sign, 5.0).0.y - 40.0,
+            0.5,
+        );
+    }
+    // Одну верёвку отпустили от гвоздя: вывеска повисает на другой боком.
+    stage.set(ropes[0].0, Knob::StartHeld, KnobValue::Flag(false));
+    let (middle, turn) = stage.look(sign, 5.0);
+    assert!(middle.x > 10.0 && turn.abs() > 20.0, "{middle:?} {turn}");
+}
+
+/// Свободный конец верёвки падает, а на полке она лежит и сквозь неё не проходит.
+#[test]
+fn a_loose_rope_drapes_over_a_shelf() {
+    let mut stage = Stage::new();
+    let shelf = stage.square(PhysicsRole::Obstacle, [0.0, 100.0]);
+    let rope = stage.link(LinkKind::Rope, at(-150.0, 0.0), at(150.0, 0.0));
+    for knob in [Knob::StartHeld, Knob::FinishHeld] {
+        stage.set(rope, knob, KnobValue::Flag(false));
+    }
+    let places = stage.places(rope, 4.0);
+    let middle = &places[places.len() / 2];
+    near(middle.y, 50.0, 8.0);
+    assert!(places[0].y > 90.0, "края свисают: {places:?}");
+    near(length(&places), 300.0, 8.0);
+    let _ = shelf;
+}
+
+/// Разорванная верёвка рисуется двумя кусками, и груз летит вниз.
+#[test]
+fn an_overloaded_rope_breaks_in_two() {
+    let mut stage = Stage::new();
+    let load = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+    let rope = stage.link(LinkKind::Rope, at(0.0, -300.0), at(0.0, -50.0));
+    stage.grip(rope, LineEnd::Finish, load, at(0.0, -50.0));
+    stage.set(rope, Knob::Breaks, KnobValue::Flag(true));
+    stage.set(rope, Knob::BreaksAt, 1.0.into());
+    near(stage.look(load, 5.0).0.y, 490.0, 5.0);
+    let limp = stage.limp(rope, 5.0);
+    assert!(!limp.pieces[0].torn.is_empty());
+    stage.set(rope, Knob::BreaksAt, 500.0.into());
+    near(stage.look(load, 5.0).0.y, 0.0, 6.0);
+    assert!(stage.limp(rope, 5.0).pieces[0].torn.is_empty());
+}
+
+/// Пряди висят рядом, каждая сама по себе.
+#[test]
+fn strands_hang_side_by_side() {
+    let mut stage = Stage::new();
+    let rope = stage.link(LinkKind::Rope, at(0.0, -300.0), at(0.0, 0.0));
+    stage.set(rope, Knob::FinishHeld, KnobValue::Flag(false));
+    stage.set(rope, Knob::Strands, 5.0.into());
+    stage.set(rope, Knob::Spread, 400.0.into());
+    let limp = stage.limp(rope, 3.0);
+    let tops: Vec<f32> = limp.pieces.iter().map(|piece| piece.places[0][0]).collect();
+    assert_eq!(tops.len(), 5);
+    near((tops[4] - tops[0]).abs(), 400.0, 0.5);
+    assert_eq!(stage.course(rope, 3.0).len(), 5);
+}
+
+/// Груз качается на пружине столько раз в секунду, сколько велели, каким бы тяжёлым он ни был.
+#[test]
+fn a_spring_swings_at_its_own_pace() {
+    for weight in [1.0, 5.0] {
+        let mut stage = Stage::new();
+        let load = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+        let weight_of = stage.project.clip(load).unwrap().physics().unwrap();
+        let usual = weight_of.number_at(Knob::Weight, seconds(0.0));
+        stage.set(load, Knob::Weight, (usual * weight).into());
+        let spring = stage.link(LinkKind::Spring, at(0.0, -300.0), at(0.0, -50.0));
+        stage.grip(spring, LineEnd::Finish, load, at(0.0, -50.0));
+        stage.set(spring, Knob::Pace, 1.0.into());
+        stage.set(spring, Knob::Wobble, 100.0.into());
+        // Тяжесть растягивает её до середины размаха, а через полпериода груз в самом низу.
+        let low = stage.look(load, 0.5).0.y;
+        let high = stage.look(load, 1.0).0.y;
+        assert!(low > 35.0 && high < 0.4 * low, "{weight}: {low} {high}");
+        let coils = &stage.course(spring, 0.5)[0];
+        assert!(coils.len() > 40, "нарисованы витки");
+        near(coils.last().unwrap().y, low - 50.0, 1.0);
+    }
+}
+
+/// Шарнир держит точку, а мотор крутит предмет вокруг неё.
+#[test]
+fn a_motor_turns_what_a_hinge_only_holds() {
+    for (kind, turns) in [(JointKind::Hinge, false), (JointKind::Motor, true)] {
+        let mut stage = Stage::new();
+        let wheel = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+        let joint = stage.put(ClipSpec::joint(kind, range(0.0, 6.0)), [0.0; 2]);
+        let project = &mut stage.project;
+        project
+            .fasten_joint(joint, [Some(wheel), None], seconds(0.0))
+            .unwrap();
+        let (middle, turn) = stage.look(wheel, 2.0);
+        near(middle.length(), 0.0, 1.5);
+        assert_eq!(turn.abs() > 200.0, turns, "{kind:?}: {turn}");
+    }
+}
+
+/// Шарнир без имён держит то, что под ним: одно тело — за картинку, а два — друг за друга. Мимо предмета — никого.
+#[test]
+fn a_hinge_finds_what_is_under_it() {
+    let mut stage = Stage::new();
+    let wheel = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+    let joint = ClipSpec::joint(JointKind::Hinge, range(0.0, 6.0));
+    let joint = stage.put(joint, [0.0; 2]);
+    near(stage.look(wheel, 3.0).0.length(), 0.0, 1.5);
+    stage.restyle(joint, |style| style.pos_x = 300.0);
+    near(stage.look(wheel, 3.0).0.y, 490.0, 2.0);
+    stage.restyle(joint, |style| style.pos_x = 0.0);
+    let plank = stage.square(PhysicsRole::Solid, [40.0, 0.0]);
+    let (one, other) = (stage.look(wheel, 1.0).0, stage.look(plank, 1.0).0);
+    assert!(one.y > 300.0, "оба падают: {one:?}");
+    near(one.minus(other).length(), 40.0, 2.0);
+}
+
+/// Два предмета на одном шарнире: второй качается под первым, приколотым к картинке.
+#[test]
+fn a_hinge_joins_two_bodies() {
+    let mut stage = Stage::new();
+    let beam = stage.square(PhysicsRole::Obstacle, [0.0, -200.0]);
+    let arm = stage.square(PhysicsRole::Solid, [80.0, -200.0]);
+    let joint = ClipSpec::joint(JointKind::Hinge, range(0.0, 6.0));
+    let joint = stage.put(joint, [40.0, -200.0]);
+    let project = &mut stage.project;
+    project
+        .fasten_joint(joint, [Some(arm), Some(beam)], seconds(0.0))
+        .unwrap();
+    // Плечо — сорок точек: дальше от шарнира середина не уйдёт.
+    for time in [1.0, 3.0, 5.5] {
+        let far = stage.look(arm, time).0.minus(at(40.0, -200.0)).length();
+        near(far, 40.0, 2.0);
+    }
+}
+
+/// Флаг: без ветра висит у древка, на ветру летит, а приколотый край остаётся на месте.
+#[test]
+fn a_flag_hangs_and_flies() {
+    let mut stage = Stage::new();
+    let flag = stage.square(PhysicsRole::Cloth, [0.0, 0.0]);
+    let right_edge = |stage: &Stage| {
+        let limp = stage.limp(flag, 4.0);
+        let piece = &limp.pieces[0];
+        let rows: Vec<_> = piece.places.chunks(piece.columns).collect();
+        for row in &rows {
+            near(row[0][0], -50.0, 1.0);
+        }
+        rows.iter()
+            .map(|row| row[piece.columns - 1][0])
+            .sum::<f32>()
+            / rows.len() as f32
+    };
+    assert!(right_edge(&stage) < 25.0, "висит: {}", right_edge(&stage));
+    let wind = ClipSpec::force(ForceKind::Wind, range(0.0, 6.0));
+    let wind = stage.put(wind, [0.0; 2]);
+    stage.set(wind, Knob::Strength, 200.0.into());
+    assert!(right_edge(&stage) > 30.0, "летит: {}", right_edge(&stage));
+}
+
+/// Ткань без булавок падает на предмет и накрывает его.
+#[test]
+fn a_loose_cloth_covers_what_it_falls_on() {
+    let mut stage = Stage::new();
+    let ball = stage.square(PhysicsRole::Obstacle, [0.0, 200.0]);
+    let cloth = stage.square(PhysicsRole::Cloth, [0.0, -100.0]);
+    stage.restyle(cloth, |style| {
+        style.set_uniform_scale(false);
+        style.set_scale_axes(400.0, 60.0);
+    });
+    stage.set(cloth, Knob::HeldBy, choice("nothing"));
+    let places = stage.places(cloth, 4.0);
+    for place in &places {
+        let inside = place.minus(at(0.0, 200.0));
+        let is_inside = inside.x.abs() < 45.0 && inside.y.abs() < 45.0;
+        assert!(!is_inside, "провалилась: {place:?}");
+    }
+    near(highest(&places), 150.0, 25.0);
+    assert!(lowest(&places) > 200.0, "края свисают: {}", lowest(&places));
+    let _ = ball;
+}
+
+/// Мягкий квадрат от удара сплющивается, а потом возвращается; надутый становится больше.
+#[test]
+fn a_soft_square_squashes_and_puffs_up() {
+    let mut stage = Stage::new();
+    let soft = stage.square(PhysicsRole::Soft, [0.0, -100.0]);
+    stage.set(soft, Knob::Firmness, 20.0.into());
+    let tall = |stage: &Stage, time: f64| {
+        let places = stage.places(soft, time);
+        lowest(&places) - highest(&places)
+    };
+    let usual = tall(&stage, 0.1);
+    let flattest = (10..30).map(|step| tall(&stage, f64::from(step) * 0.05));
+    let flattest = flattest.fold(f32::MAX, f32::min);
+    assert!(flattest < usual * 0.92, "{flattest} из {usual}");
+    let rested = tall(&stage, 5.5);
+    assert!(rested > usual * 0.85, "{rested} из {usual}");
+    stage.set(soft, Knob::Puff, 100.0.into());
+    assert!(tall(&stage, 5.5) > rested * 1.15);
+}
+
+/// Мягкий титр падает по буквам, а сетка каждой лежит на своей букве.
+#[test]
+fn a_soft_title_falls_letter_by_letter() {
+    let mut stage = Stage::new();
+    let title = stage.title("SOFT", [0.0, -200.0]);
+    stage.set(title, Knob::Acts, choice("soft"));
+    let limp = stage.limp(title, 4.0);
+    assert_eq!(limp.pieces.len(), 4);
+    for pair in limp.pieces.windows(2) {
+        assert!(pair[0].window[0].x < pair[1].window[0].x);
+    }
+    for piece in &limp.pieces {
+        assert!(piece.places.iter().all(|place| place[1] < 640.0));
+        let own = piece.places.iter().map(|place| place[1]);
+        assert!(own.fold(f32::MIN, f32::max) > 380.0, "лежит внизу");
+    }
+}
+
+/// Верёвка за букву рассыпавшегося титра держит именно её.
+#[test]
+fn a_rope_holds_one_letter_of_a_falling_title() {
+    let mut stage = Stage::new();
+    let title = stage.title("AB", [0.0, 0.0]);
+    let still = stage.plan();
+    let letters = found(&still, title).letters_area(seconds(0.0)).unwrap();
+    let spot = letters
+        .center
+        .minus(at(letters.size.x / 4.0, letters.size.y / 4.0));
+    let rope = stage.link(LinkKind::Rope, spot.minus(at(0.0, 250.0)), spot);
+    stage.grip(rope, LineEnd::Finish, title, spot);
+    let moved = stage.letters(title, 5.0);
+    assert!(moved[0].y < 60.0, "висит: {moved:?}");
+    assert!(moved[1].y > 300.0, "упала: {moved:?}");
+}
+
+/// Разрез не прерывает ни верёвки, ни ткани, а повторный расчёт даёт то же самое до последнего знака.
+#[test]
+fn cuts_and_repeats_change_nothing() {
+    let mut stage = Stage::new();
+    let rope = stage.link(LinkKind::Rope, at(-300.0, -200.0), at(0.0, -200.0));
+    stage.set(rope, Knob::FinishHeld, KnobValue::Flag(false));
+    let flag = stage.square(PhysicsRole::Cloth, [200.0, 0.0]);
+    let whole = [rope, flag].map(|clip| stage.places(clip, 3.0));
+    let mut again = Stage::new();
+    again.project = stage.project.clone();
+    assert_eq!([rope, flag].map(|clip| again.places(clip, 3.0)), whole);
+    for (clip, whole) in [rope, flag].into_iter().zip(whole) {
+        let right = again.project.split_clip(clip, seconds(1.0)).unwrap();
+        for (now, before) in again.places(right, 3.0).iter().zip(&whole) {
+            near(now.minus(*before).length(), 0.0, 1.0);
+        }
+    }
+}

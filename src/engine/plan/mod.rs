@@ -180,7 +180,7 @@ impl MontagePlan {
     fn snapshot(project: &Project, montage: &MontageView, around: &Surroundings) -> Self {
         let maker = around.worlds.as_ref();
         let world = maker.and_then(|_| World::of(project, montage));
-        let forces = world.as_ref().map(|world| world.forces.clone());
+        let forces = world.as_ref().map(World::unseen);
         let bodies = maker
             .zip(world)
             .map(|(maker, world)| maker.bodies_of(world));

@@ -74,6 +74,8 @@ pub struct Bond {
     pub torque: f32,
     /// Насколько надуто мягкое тело: единица — до [`Knot::puff`].
     pub puff: f32,
+    /// Короче и длиннее этих долей своей длины мягкая связь не бывает: сильный удар не сложит предмет пополам.
+    pub room: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +95,7 @@ impl Bond {
         speed: 0.0,
         torque: 0.0,
         puff: 0.0,
+        room: [0.0, f32::INFINITY],
     };
 
     pub(crate) fn record(&self) -> BondRecord {
@@ -113,6 +116,7 @@ impl Bond {
             speed: self.speed,
             torque: self.torque.max(0.0),
             puff: self.puff,
+            room: self.room.map(|share| share.clamp(0.0, 1e6)),
         }
     }
 }
@@ -129,6 +133,7 @@ pub(crate) struct BondRecord {
     speed: f32,
     torque: f32,
     puff: f32,
+    room: [f32; 2],
 }
 
 #[repr(C)]
@@ -228,9 +233,10 @@ impl KnotRecord {
     const KNOT: u32 = 1;
     const PINNED: u32 = 2;
     const DEEP: u32 = 4;
+    const GHOST: u32 = 8;
 
     pub(crate) fn new(knot: Option<&Knot>) -> Self {
-        use crate::world::{Depth, Pinned};
+        use crate::world::{Depth, Meets, Pinned};
         let Some(knot) = knot else {
             return Self {
                 kind: 0,
@@ -244,13 +250,18 @@ impl KnotRecord {
         } else {
             0
         };
+        let ghost = if knot.meets == Meets::Nobody {
+            Self::GHOST
+        } else {
+            0
+        };
         let deep = if knot.depth == Depth::Deep {
             Self::DEEP
         } else {
             0
         };
         Self {
-            kind: Self::KNOT | pinned | deep,
+            kind: Self::KNOT | pinned | deep | ghost,
             spot: knot.spot,
             puff: knot.puff,
             around: knot

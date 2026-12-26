@@ -20,10 +20,11 @@ mod compare;
 mod course;
 mod draw_canvas;
 mod formats_bar;
+/// Ручки маски и рисование контура.
+mod grip_canvas;
 mod guides;
 mod header_plan;
 mod hint;
-/// Ручки маски и рисование контура.
 mod line_canvas;
 mod looks_bar;
 mod mask_canvas;

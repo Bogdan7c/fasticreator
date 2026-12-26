@@ -11,7 +11,7 @@ use crate::{
     model::time::Time,
 };
 use physics::{
-    Edges, Force, Hold, Living, MOST_FORCES, Moment, Motion, Push, Release, Step, Turns,
+    Bond, Edges, Force, Hold, Living, MOST_FORCES, Moment, Motion, Push, Release, Step, Turns,
 };
 use std::{
     borrow::Cow,
@@ -36,7 +36,7 @@ const MOVING_AIR: f32 = 0.06;
 
 pub(super) struct Script<'a> {
     world: &'a World,
-    cast: &'a Cast,
+    pub(super) cast: &'a Cast,
     /// Первый шаг мира и шаг, на котором он кончается.
     pub(super) first: i64,
     pub(super) last: i64,
@@ -67,7 +67,7 @@ impl<'a> Script<'a> {
             .map(|side| self.cast.units.length(side as f32 / 2.0));
         let (now, next) = (self.stands(number), self.stands(number + 1));
         let bodies = self.cast.bodies.iter();
-        let moments: Vec<Moment> = bodies
+        let mut moments: Vec<Moment> = bodies
             .map(|body| {
                 let actor = &self.cast.actors[body.actor];
                 let holds = [&now, &next].map(|stands| {
@@ -81,6 +81,13 @@ impl<'a> Script<'a> {
                 }
             })
             .collect();
+        moments.extend(
+            self.cast
+                .strips
+                .iter()
+                .map(|strip| self.strip_moment(strip, number)),
+        );
+        let bonds = self.bonds(number);
         Step {
             gravity: weather.gravity,
             wind: weather.wind,
@@ -91,9 +98,12 @@ impl<'a> Script<'a> {
                 left: -half[0],
                 right: half[0],
             },
-            is_stirred: self.is_stirred(number, &weather, &moments),
+            swirl: swirl_at(moment_of(number)),
+            is_stirred: self.is_stirred(number, &weather, &moments, &bonds),
             forces: weather.forces,
             moments,
+            bonds,
+            anchors: self.anchors(number),
         }
     }
 
@@ -103,7 +113,13 @@ impl<'a> Script<'a> {
     }
 
     /// Изменилось ли вокруг спящих то, чего они сами не заметят: опору убрали, ветер подул, полка поехала.
-    fn is_stirred(&self, number: i64, weather: &Weather, moments: &[Moment]) -> bool {
+    fn is_stirred(
+        &self,
+        number: i64,
+        weather: &Weather,
+        moments: &[Moment],
+        bonds: &[Bond],
+    ) -> bool {
         let moves = |moment: &Moment| match moment.motion {
             Motion::Held { from, to } => from != to || moment.sizes[0] != moment.sizes[1],
             _ => false,
@@ -116,6 +132,7 @@ impl<'a> Script<'a> {
                 let living = body.living.as_ref();
                 living.is_some_and(|own| own.at(number).is_some() != own.at(number - 1).is_some())
             })
+            || *bonds != self.bonds(number - 1)
             || *weather != self.weather(number - 1)
     }
 
@@ -186,6 +203,13 @@ impl<'a> Script<'a> {
     }
 }
 
+/// Завихрения воздуха: три волны, которые бегут сквозь кадр и начинают складки ткани.
+fn swirl_at(at: Time) -> [f32; 3] {
+    /// Радианов в секунду. Не кратны друг другу, поэтому узор не повторяется.
+    const RATES: [f64; 3] = [5.0, -7.3, 6.1];
+    RATES.map(|rate| (at.as_secs_f64() * rate).rem_euclid(std::f64::consts::TAU) as f32)
+}
+
 /// Порывы ветра от минус единицы до единицы. Волны не кратны друг другу, поэтому узор не повторяется на глаз, а
 /// в один и тот же момент ответ всегда один.
 fn gust_at(local: Time) -> f32 {
@@ -195,7 +219,12 @@ fn gust_at(local: Time) -> f32 {
     sum as f32
 }
 
-fn moment(actor: &Actor, number: i64, holds: [Option<(Hold, f32)>; 2], cast: &Cast) -> Moment {
+pub(super) fn moment(
+    actor: &Actor,
+    number: i64,
+    holds: [Option<(Hold, f32)>; 2],
+    cast: &Cast,
+) -> Moment {
     let clip = actor.shown_at(moment_of(number));
     let (Some(clip), [Some((stands, size)), next]) = (clip, holds) else {
         return Moment {
@@ -207,6 +236,7 @@ fn moment(actor: &Actor, number: i64, holds: [Option<(Hold, f32)>; 2], cast: &Ca
             bounce: 0.0,
             weight: 1.0,
             windage: 0.0,
+            frame: [Hold::default(); 2],
             living: None,
         };
     };
@@ -256,6 +286,7 @@ fn moment(actor: &Actor, number: i64, holds: [Option<(Hold, f32)>; 2], cast: &Ca
         bounce: share(Knob::Bounce),
         weight: physics.number_at(Knob::Weight, local),
         windage: share(Knob::Air),
+        frame: [Hold::default(); 2],
         living: None,
     }
 }
