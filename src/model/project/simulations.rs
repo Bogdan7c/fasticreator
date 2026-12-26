@@ -196,6 +196,17 @@ impl Project {
 
     /// Клипы, которые видны вместе с этим, от ближней дорожки к дальней.
     pub(super) fn neighbours_of(&self, clip: ClipId, suits: impl Fn(&Clip) -> bool) -> Vec<&Clip> {
+        self.nearest_to(clip, |own, other| {
+            suits(other) && other.start() < own.end() && own.start() < other.end()
+        })
+    }
+
+    /// Чужие клипы, которые подходят этому, от ближней дорожки к дальней.
+    pub(super) fn nearest_to(
+        &self,
+        clip: ClipId,
+        suits: impl Fn(&Clip, &Clip) -> bool,
+    ) -> Vec<&Clip> {
         let tracks = || self.tracks.iter().enumerate();
         let own = tracks().find_map(|(height, track)| Some((height, track.clip(clip)?)));
         let Some((height, own)) = own else {
@@ -203,8 +214,7 @@ impl Project {
         };
         let mut found: Vec<(usize, &Clip)> = tracks()
             .flat_map(|(track, clips)| clips.clips().iter().map(move |clip| (track, clip)))
-            .filter(|(_, other)| other.id() != clip && suits(other))
-            .filter(|(_, other)| other.start() < own.end() && own.start() < other.end())
+            .filter(|(_, other)| other.id() != clip && suits(own, other))
             .collect();
         found.sort_by_key(|(track, _)| track.abs_diff(height));
         found.into_iter().map(|(_, clip)| clip).collect()

@@ -8,6 +8,8 @@ use super::{
 use crate::engine::plan::{PlaybackPlan, Purpose};
 use crate::model::{
     ids::ClipId,
+    keyframe::KeyframeParameter,
+    mask::MaskVector,
     physics::{MatterKind, Physics, PhysicsKnob as Knob, PhysicsRole},
     project::{ClipSpec, LinkPolicy},
     shape::{Shape, ShapeKind, ShapeKnob},
@@ -368,6 +370,29 @@ fn ready_matter_is_there_in_the_very_first_frame() {
             assert!(seen(&stage.shoot(start - 0.02), [-400.0, 0.0])[0] < 30);
         }
     }
+}
+
+/// Предмет, который кончился там, где начался песок, рассыпается с того места, до которого доехал.
+#[test]
+fn an_object_crumbles_from_where_it_stopped() {
+    let mut stage = Stage::new();
+    let star = ClipSpec::shape(Shape::new(ShapeKind::Star), range(0.0, 1.0));
+    let star = stage.put(star, [-500.0, 0.0]);
+    for (at, x) in [(0.0, -500.0), (1.0, 300.0)] {
+        let place = KeyframeParameter::Position;
+        let spot = MaskVector::new(x, 0.0);
+        let own = &mut stage.project;
+        own.set_clip_keyframe(star, place, seconds(at), spot)
+            .unwrap();
+    }
+    let frame = stage.project.settings().frame_size();
+    let sand = ClipSpec::matter(MatterKind::Sand, frame, range(1.0, 4.0));
+    let sand = stage.put(sand, [0.0, 0.0]);
+    stage.set(sand, Knob::ComesFrom, choice("object"));
+    stage.project.set_matter_object(sand, Some(star)).unwrap();
+    let born = stage.shoot(1.0);
+    let [there, left_behind] = [300.0, -500.0].map(|x| seen(&born, [x, 0.0])[0] > 90);
+    assert!(there && !left_behind, "{there} {left_behind}");
 }
 
 /// Черновик виден только на монтаже: он считает меньше крупинок, а экспорт остаётся чистовым.

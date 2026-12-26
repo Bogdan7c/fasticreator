@@ -167,3 +167,33 @@ fn the_stream_is_aimed_by_hand_as_one_undo_step() {
         assert_eq!(read(&window), step);
     }
 }
+
+/// Титр, который до песка стоял сам, стоит и дальше, а кончается там, где начал рассыпаться. Песок его при этом помнит.
+#[test]
+fn an_object_seen_before_ends_where_the_sand_begins() {
+    let mut window = window();
+    let entry = CreativeEntry::Shape(ShapeKind::Star);
+    window.app().create_text(entry, Time::ZERO);
+    window.settle();
+    let star = window.app().state.selection().clips()[0];
+    window.seek(1.0);
+    let sand = pour(&mut window, MatterKind::Sand);
+    choose(&mut window, "Comes from", "An object's shape");
+    window.click("Hide the object itself");
+    let left = clip(&window, star);
+    assert!(left.enabled());
+    assert_eq!((left.start(), left.end()), (Time::ZERO, seconds(1.0)));
+    // Прятать больше нечего, а выбор предмета на месте.
+    assert!(!has(&window, "Hide the object itself") && !has(&window, "Show the object itself"));
+    assert_eq!(
+        physics(&window, sand).grips()[0].clone().unwrap().pieces,
+        [star]
+    );
+    let document = window.app().document();
+    assert!(
+        document
+            .forms_beside(sand)
+            .iter()
+            .any(|own| own.id() == star)
+    );
+}

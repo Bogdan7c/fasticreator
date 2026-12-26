@@ -12,7 +12,7 @@ use crate::{
     model::{
         ids::ClipId,
         physics::{ComesFrom, MatterKind, Physics, PhysicsKnob},
-        project::{Clip, LinkPolicy},
+        project::{Clip, ClipEdge, LinkPolicy},
     },
     widgets::{
         button::{ButtonLook, labelled_button},
@@ -130,7 +130,7 @@ fn source_rows(
     if !physics.comes_from().needs_object() {
         return;
     }
-    if forms.is_empty() {
+    if forms.is_empty() && held.is_none() {
         note(
             ui,
             config,
@@ -156,6 +156,10 @@ fn source_rows(
         return;
     };
     // Рассыпаться должен сам предмет: пока он виден, песок сыплется из-за него.
+    let is_seen_together = object.start() < clip.end() && clip.start() < object.end();
+    if !is_seen_together {
+        return;
+    }
     let label = if object.enabled() {
         "Hide the object itself"
     } else {
@@ -163,10 +167,23 @@ fn source_rows(
     };
     let look = ButtonLook::Raised;
     if labelled_button(ui, None, label, look, availability, config).clicked() {
-        edits.commands.push(EditorCommand::SetClipsEnabled {
-            clips: vec![object.id()],
-            enabled: !object.enabled(),
-            links: LinkPolicy::IgnoreLinks,
-        });
+        edits.commands.push(give_way(object, clip));
+    }
+}
+
+/// Правка, после которой предмет не виден вместе с веществом `matter`, а спрятанный виден снова.
+fn give_way(object: &Clip, matter: &Clip) -> EditorCommand {
+    // Предмет, который до того стоял сам, стоит дальше: он кончается там, где начал рассыпаться.
+    if object.enabled() && object.start() < matter.start() {
+        return EditorCommand::TrimClip {
+            clip: object.id(),
+            edge: ClipEdge::End,
+            at: matter.start(),
+        };
+    }
+    EditorCommand::SetClipsEnabled {
+        clips: vec![object.id()],
+        enabled: !object.enabled(),
+        links: LinkPolicy::IgnoreLinks,
     }
 }

@@ -56,9 +56,12 @@ impl Project {
     }
 
     /// Чью форму это вещество может взять: ближние по дорожкам — первыми. Выключенный клип тоже годится: предмет, который
-    /// рассыпался, самому показываться незачем.
+    /// рассыпался, самому показываться незачем. По той же причине годится и тот, который кончился ровно там, где вещество
+    /// началось.
     pub fn forms_beside(&self, clip: ClipId) -> Vec<&Clip> {
-        self.neighbours_of(clip, Clip::has_form)
+        self.nearest_to(clip, |own, other| {
+            other.has_form() && other.start() < own.end() && own.start() <= other.end()
+        })
     }
 }
 
