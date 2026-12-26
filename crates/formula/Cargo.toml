@@ -7,8 +7,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-[dev-dependencies]
-# Тесты сверяют ответы процессора и видеокарты.
+# Тесты сверяют ответы процессора и видеокарты. Крейт gpu пока собирается только на Linux, а тесты самой
+# библиотеки обязаны идти и на других системах: там `cargo xtask` запускает только `--lib`.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 gpu = { path = "../gpu" }
 
 [lints]

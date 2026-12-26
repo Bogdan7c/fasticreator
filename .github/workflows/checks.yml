@@ -1,0 +1,114 @@
+# Проверки репозитория. Что здесь проверяется и чего без настоящей видеокарты не проверить никогда —
+# docs/core/checks.md. Тот же набор локально: `cargo xtask check`.
+#
+# Секретов нет, права только на чтение, своих (self-hosted) машин нет: репозиторий открытый, и чужой
+# pull request не должен ни на чём выполняться, кроме одноразовой машины GitHub.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Отладочная информация и инкрементальные файлы не влезают в диск машины CI.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  fast:
+    name: fast (формат, правила архитектуры, проверка проверок)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Установить Rust из rust-toolchain.toml
+        run: rustup toolchain install
+      - run: cargo xtask check --fast
+      - run: cargo xtask selftest
+
+  linux:
+    name: linux (всё на программной видеокарте)
+    runs-on: ubuntu-latest
+    # Нужен FFmpeg 9: в репозиториях Ubuntu его нет.
+    container: archlinux:latest
+    timeout-minutes: 180
+    env:
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # До checkout: без git действие скачало бы архив без `.git`, и проверка чистоты дерева не работала бы.
+      - name: Пакеты
+        run: >-
+          pacman -Syu --noconfirm --needed
+          base-devel clang cmake pkgconf git rustup
+          ffmpeg alsa-lib fontconfig wayland libxkbcommon
+          vulkan-icd-loader vulkan-swrast vulkan-validation-layers
+          ttf-dejavu noto-fonts noto-fonts-emoji
+      - uses: actions/checkout@v7
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Программная видеокарта на месте
+        run: test -f "$VK_DRIVER_FILES"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: linux-cargo-${{ hashFiles('Cargo.lock') }}
+      - run: rustup toolchain install
+      - run: cargo xtask check --profile ci-linux
+
+  portable:
+    name: portable (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      # Шейдеры и эталоны вшиваются в программу как есть: переводы строк менять нельзя.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: cargo xtask check --profile portable
+
+  mobile-deps:
+    name: mobile-deps (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: aarch64-linux-android
+          - os: macos-latest
+            target: aarch64-apple-ios
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo xtask check --profile mobile --target ${{ matrix.target }}
+
+  required:
+    name: required
+    # Единственный обязательный статус: пропущенное или отменённое задание тоже красное.
+    needs: [fast, linux, portable, mobile-deps]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Все задания зелёные
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1

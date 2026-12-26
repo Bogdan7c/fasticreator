@@ -1,0 +1,16 @@
+# Задачи репозитория: `cargo xtask check` и `cargo xtask selftest`. Крейт не тянет ничего тяжёлого,
+# поэтому быстрая проверка идёт там, где приложение не собирается.
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true
