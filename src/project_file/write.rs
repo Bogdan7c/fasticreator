@@ -16,6 +16,7 @@ use super::text::text_presentation_file;
 use super::tracking::{follow_file, object_file};
 use crate::model::blend::BlendMode;
 use crate::model::clip_style::ClipStyle;
+use crate::model::copies::ZoneNumber;
 use crate::model::creative::Transition;
 use crate::model::motion_blur::ClipBlur;
 use crate::model::project::ClipMotion;
@@ -369,6 +370,7 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
             }),
         copies: clip.copies().map(|copies| CopiesFile {
             guide: copies.guide().iter().map(|piece| piece.into()).collect(),
+            zones: copies.zones().map(ZoneNumber::value).collect(),
             values: knob_values_file(copies.values()),
             animation: knob_animation_file(copies.keyframes()),
         }),

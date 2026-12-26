@@ -142,6 +142,11 @@ mod tests {
         model::fixtures::{Fixture, FixtureId},
         model::project::Project,
     };
+    use media_engine::{
+        render::{FrameRenderer, RenderPace},
+        time::MediaTime,
+    };
+    use std::time::{Duration, Instant};
 
     fn survey(project: &Project) -> Survey {
         let plan = PlaybackPlan::snapshot(project).unwrap();
@@ -170,5 +175,51 @@ mod tests {
                 .unwrap();
             assert_eq!(survey(&handed), known, "{id:?}");
         }
+    }
+
+    /// Самые долгие кадры проекта, если рисовать их подряд: средняя цена куска прячет одиночную заминку.
+    /// Проект — в `FASTICUT_COST_PROJECT`, запускать с `--release -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "замер, а не проверка"]
+    fn frame_by_frame_cost() {
+        let path = std::env::var("FASTICUT_COST_PROJECT").unwrap();
+        let project = crate::project_file::decode(&std::fs::read(path).unwrap()).unwrap();
+        let montage = OpenMontage::of(&project, &Shelves::of_system()).unwrap();
+        let gpu = media_engine::test_support::gpu();
+        let timeline = timeline_of(&gpu, &montage, &AtomicBool::new(false));
+        let Ok(timeline) = timeline else {
+            panic!("монтаж не собрался");
+        };
+        let started = Instant::now();
+        let parts = Survey::of(&timeline).parts.len();
+        eprintln!("разбор {parts} кусков для кеша: {:?}", started.elapsed());
+        let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+        let mut costs = Vec::new();
+        for at in timeline_moments(&timeline) {
+            let started = Instant::now();
+            let frame = renderer.render(&timeline, at, timeline.canvas).unwrap();
+            let prepared = started.elapsed();
+            if let Some(submission) = frame.submission {
+                gpu.wait(submission, Duration::from_secs(5)).unwrap();
+            }
+            costs.push((started.elapsed(), prepared, at));
+        }
+        let mean = costs.iter().map(|(whole, ..)| *whole).sum::<Duration>() / costs.len() as u32;
+        eprintln!("в среднем {mean:?}, кадров {}", costs.len());
+        costs.sort_by_key(|(whole, ..)| std::cmp::Reverse(*whole));
+        for (whole, prepared, at) in costs.iter().take(16) {
+            eprintln!(
+                "{:.3} c: {whole:?}, из них процессор {prepared:?}",
+                at.as_secs_f64()
+            );
+        }
+    }
+
+    fn timeline_moments(timeline: &Timeline) -> Vec<MediaTime> {
+        let count = timeline.frame_rate.frame_index(timeline.duration);
+        let frames = 0..count;
+        frames
+            .map(|frame| timeline.frame_rate.frame_start(frame))
+            .collect()
     }
 }

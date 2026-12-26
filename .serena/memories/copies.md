@@ -1,4 +1,4 @@
-# Copies of a clip (stage 4, step 1)
+# Copies of a clip (stage 4, steps 1-2)
 
 One clip, its finished picture drawn N times. The CPU never touches N.
 
@@ -21,5 +21,16 @@ One clip, its finished picture drawn N times. The CPU never touches N.
 - Answers are counted once per copy in the compute pass `count_copies` and read by the vertices: measured in `crates/formula/examples/copy_formulas.rs` (100 operations — the same cost as inside vertices, 1000 — 4 to 17 times cheaper).
 
 - Shader arithmetic is not exact on the Radeon (3.0/3.0 < 1), lavapipe is: divide in whole numbers, and always run `media-engine copies::` on the real card too.
+
+## Queue: Animate motions by copies
+- `TextUnit::Copy` + `Actor.crowd` (`Crowd::{Alone, Copied}`, from `Clip::crowd()`): with copies such motions leave `pose_at`/`poses_at` and are answered by `ClipMotions::turns_at` as tables of 129 poses along the queue; without copies they move the clip as a whole. `MotionKind::go_by_copies` switches. `Cycle` has `order` and `crossing`. Drawing, Travel and Join never go by copies.
+- Bridge `src/engine/copy_waves.rs` (screen offsets -> the clip's own points), engine `timeline/copies/queue.rs` (`CopyWave`, `Stand`), shader `moved_by_waves`. The selection frame knows only During motions.
+- Loudness for many moments: `Ear::levels_along` -> `SoundMontage.known` (levels on a 1/100 s grid, counted once per second of montage). Never call `level_at` in a loop over poses: that dropped frames.
+
+## Zones
+- `src/model/copies/zones.rs` (`ZoneNumber`, `ZoneKnob`, ids `zone-N-…`, `zones.toml`), `Copies.zones`, `copies::described(id)` covers both; commands `CopiesEdit::{AddZone, RemoveZone}`. Places are in the clip's points; `move_zones` keeps them on the screen when the wall changes its guide.
+- Engine `timeline/copies/zones.rs` (`CopyZone`, `strength`), shader `changed_by_zones` (from the resting place, before waves). Not part of the selection frame.
+- UI `ui/inspector/zones.rs` (`KnobOwner::Zone`), `ui/preview/zones_canvas.rs`, `state/zone_desk.rs`. Recording by hand starts from a held zone or pin too (`record_desk.rs`).
+- The render-cache fingerprint writes poses, guide segments and course samples as raw bytes (`stacks/print.rs::copies_print`): new long lists in `CopiesLook` must go there, words are too slow.
 
 Tests: `model/project/copying_tests.rs`, `render/copies_tests.rs` (`copies_cost` is an ignored measurement), `app/copies_tests.rs`, `model/copies/tests.rs`, `gpu/tests/copies.rs`, file round trip in `project_file/tests/compounds.rs`.

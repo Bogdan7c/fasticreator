@@ -4,7 +4,7 @@
 //! [`KeyframeParameter`].
 use super::{Clip, ClipOpError, EditOutcome, Project};
 use crate::model::{
-    copies::CopiesKnob,
+    copies::{self, CopiesKnob},
     creative::EffectInstance,
     ids::ClipId,
     keyframe::{
@@ -226,9 +226,7 @@ impl Clip {
             | KeyframeParameter::Text(_)
             | KeyframeParameter::Paint(_)
             | KeyframeParameter::Pin(_) => true,
-            KeyframeParameter::Copies(key) => {
-                CopiesKnob::described(key).is_some_and(changes_smoothly)
-            }
+            KeyframeParameter::Copies(key) => copies::described(key).is_some_and(changes_smoothly),
         }
     }
 

@@ -34,7 +34,7 @@ mod settled;
 mod spring;
 mod track;
 
-use super::copies::CopiesKnob;
+use super::copies::{self, CopiesKnob};
 use super::pins::PinKnob;
 use super::repaint::Repaint;
 pub(crate) use any::TrackEdit;
@@ -275,7 +275,7 @@ impl KeyframeParameter {
             Self::Position => Some(&knobs::POSITION),
             Self::Paint(key) => Repaint::knob(key),
             Self::Pin(key) => PinKnob::from_id(key).map(PinKnob::knob),
-            Self::Copies(key) => CopiesKnob::described(key),
+            Self::Copies(key) => copies::described(key),
             Self::Effect { .. } | Self::Shape(_) | Self::Outside(_) => None,
         }
     }

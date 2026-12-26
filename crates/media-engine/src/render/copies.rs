@@ -11,8 +11,9 @@ use super::{
 use crate::{
     error::{EngineError, Result},
     timeline::{
-        Arrangement, CopiesLook, CopyFormula, CopyFormulas, CopyLane, CopyLook, CopyOrder, Pinned,
-        PixelSize, VisualStyle, WAVE_SEED, cells_inside,
+        Arrangement, CopiesLook, CopyFormula, CopyFormulas, CopyLane, CopyLook, CopyOrder,
+        CopyZone, LEAST_REACH, Pinned, PixelSize, VisualStyle, WAVE_SEED, ZoneOutline,
+        cells_inside,
     },
 };
 use formula::wgsl::OtherMoments;
@@ -41,6 +42,7 @@ struct Parameters {
     stand: [f32; 4],
     stand_box: [f32; 4],
     waves: [f32; 4],
+    zones: [f32; 4],
 }
 
 /// Картинка клипа, которой осталось занять свои места на холсте.
@@ -107,8 +109,12 @@ impl FrameRenderer {
         let target = canvas(graph, output);
         let mut told = Told::by(&copies.formulas)?;
         let guide = told.add_guide(&copies.arrangement);
-        let waves = told.add_waves(copies);
-        let parameters = Parameters::of(&finished, style, copies, project, (guide, waves));
+        let lists = Lists {
+            guide,
+            waves: told.add_waves(copies),
+            zones: told.add_zones(&copies.zones),
+        };
+        let parameters = Parameters::of(&finished, style, copies, project, lists);
         let numbers = bytemuck::cast_slice(&told.numbers);
         let request = CopiesRequest {
             target,
@@ -319,6 +325,44 @@ impl Told {
     }
 }
 
+impl Told {
+    /// Добавляет к числам зоны, по четыре строки на каждую. Отдаёт поле `zones`.
+    fn add_zones(&mut self, zones: &[CopyZone]) -> [f32; 4] {
+        let first = self.numbers.len();
+        for zone in zones {
+            let outline = match zone.outline {
+                ZoneOutline::Ellipse => 0.0,
+                ZoneOutline::Box => 1.0,
+            };
+            let ([x, y], [across, down]) = (zone.place, zone.reach);
+            let reach = [across, down].map(|reach| reach.abs().max(LEAST_REACH));
+            let outside = f64::from(u8::from(zone.is_outside));
+            let look = &zone.look;
+            let lines = [
+                [x, y, reach[0], reach[1]],
+                [
+                    outline,
+                    zone.soft.clamp(0.0, 1.0),
+                    outside,
+                    look.turn_degrees,
+                ],
+                [look.offset[0], look.offset[1], look.size, look.opacity],
+            ];
+            let lines = lines.map(|line| line.map(|number| number as f32));
+            self.numbers.extend(lines);
+            self.numbers.push(zone.paint);
+        }
+        [zones.len() as f32, first as f32, 0.0, 0.0]
+    }
+}
+
+/// Где среди чисел лежат списки: поля шейдера с теми же именами.
+struct Lists {
+    guide: [f32; 4],
+    waves: [f32; 4],
+    zones: [f32; 4],
+}
+
 /// Числа по четыре: так они лежат в буфере.
 fn packed(numbers: impl Iterator<Item = f32>) -> Vec<[f32; 4]> {
     let numbers: Vec<f32> = numbers.collect();
@@ -343,6 +387,7 @@ fn single() -> CopiesLook {
         scatter: Default::default(),
         formulas: Default::default(),
         waves: Vec::new(),
+        zones: Vec::new(),
     }
 }
 
@@ -389,7 +434,11 @@ impl Parameters {
         style: &VisualStyle,
         copies: &CopiesLook,
         project: PixelSize,
-        (guide, waves): ([f32; 4], [f32; 4]),
+        Lists {
+            guide,
+            waves,
+            zones,
+        }: Lists,
     ) -> Self {
         let (width, height) = finished.extent.laid();
         let has_mask = f32::from(finished.mask.is_some());
@@ -457,6 +506,7 @@ impl Parameters {
             stand: [middle_x, middle_y, stand.farthest, chain].map(|number| number as f32),
             stand_box: [left, top, stand.sides[0], stand.sides[1]].map(|number| number as f32),
             waves,
+            zones,
         }
     }
 }

@@ -8,16 +8,29 @@ use crate::model::{
     ids::{ClipId, MotionId},
     keyframe::KeyframeParameter,
     media::{MediaContentKey, MediaKind},
-    time::{Time, TimeSpan},
+    time::{TICKS_PER_SECOND, Time, TimeSpan},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 /// Так часто отклик ищет самый сильный из недавних ударов.
-const LOOK_BACK: Time = Time::from_ticks(crate::model::time::TICKS_PER_SECOND / 100);
+const LOOK_BACK: Time = Time::from_ticks(TICKS_PER_SECOND / 100);
 
 /// Звук одного монтажа, как он стоит на дорожках.
-#[derive(Debug, Default, PartialEq)]
-struct SoundMontage(Vec<SoundPiece>);
+#[derive(Debug, Default)]
+struct SoundMontage {
+    pieces: Vec<SoundPiece>,
+    known: KnownLevels,
+}
+
+/// Посчитанное заранее на равенство не влияет: его всегда можно посчитать снова.
+impl PartialEq for SoundMontage {
+    fn eq(&self, other: &Self) -> bool {
+        self.pieces == other.pieces
+    }
+}
 
 #[derive(Debug, PartialEq)]
 struct SoundPiece {
@@ -51,7 +64,7 @@ pub struct TiedSound {
 
 impl SoundMontage {
     fn level(&self, at: Time) -> f32 {
-        self.level_among(&self.0.iter().collect::<Vec<_>>(), at)
+        self.level_among(&self.pieces.iter().collect::<Vec<_>>(), at)
     }
 
     /// Самый громкий из клипов, звучащих в этот момент.
@@ -62,16 +75,54 @@ impl SoundMontage {
 
     /// Клипы, которые звучат хоть где-то на отрезке.
     fn within(&self, start: Time, end: Time) -> Vec<&SoundPiece> {
-        let pieces = self.0.iter();
+        let pieces = self.pieces.iter();
         pieces
             .filter(|piece| piece.clip.start() <= end && piece.clip.end() > start)
             .collect()
     }
 
     fn files(&self, found: &mut Vec<(MediaContentKey, bool)>) {
-        for piece in &self.0 {
+        for piece in &self.pieces {
             piece.files(found);
         }
+    }
+}
+
+/// Громкость монтажа через каждый [`LOOK_BACK`], по секундам. Секунду считают, когда её впервые спросят:
+/// стена копий спрашивает громкость тысячи раз за кадр, и почти всё время одну и ту же.
+#[derive(Debug, Default)]
+struct KnownLevels(OnceLock<Box<[OnceLock<Second>]>>);
+
+/// Шагов [`LOOK_BACK`] в секунде.
+const IN_A_SECOND: usize = (TICKS_PER_SECOND / LOOK_BACK.ticks()) as usize;
+
+type Second = Box<[f32; IN_A_SECOND]>;
+
+impl SoundMontage {
+    /// Громкость на шаге `step` от начала монтажа. За его краями тихо.
+    fn level_on_step(&self, step: i64) -> f32 {
+        let Ok(step) = usize::try_from(step) else {
+            return 0.0;
+        };
+        let seconds = self.known.0.get_or_init(|| {
+            let end = self.pieces.iter().map(|piece| piece.clip.end()).max();
+            let count = end.map_or(0, |end| end.ticks() / TICKS_PER_SECOND + 1);
+            (0..count).map(|_| OnceLock::new()).collect()
+        });
+        let Some(second) = seconds.get(step / IN_A_SECOND) else {
+            return 0.0;
+        };
+        second.get_or_init(|| self.listen_to(step / IN_A_SECOND))[step % IN_A_SECOND]
+    }
+
+    fn listen_to(&self, second: usize) -> Second {
+        let start = second as i64 * TICKS_PER_SECOND;
+        let end = start.saturating_add(TICKS_PER_SECOND);
+        let pieces = self.within(Time::from_ticks(start), Time::from_ticks(end));
+        Box::new(std::array::from_fn(|step| {
+            let at = Time::from_ticks(start + step as i64 * LOOK_BACK.ticks());
+            self.level_among(&pieces, at)
+        }))
     }
 }
 
@@ -120,6 +171,37 @@ impl TiedSound {
             loud(self.montage.level_among(&pieces, at)) * left * left
         });
         echoes.fold(0.0, f32::max)
+    }
+
+    /// То же, что [`Self::strongest`], сразу для многих моментов клипа.
+    pub fn strongest_along(
+        &self,
+        moments: impl Iterator<Item = Time>,
+        fade: Time,
+        loud: impl Fn(f32) -> f32,
+    ) -> Vec<f32> {
+        let looks = fade.ticks() / LOOK_BACK.ticks();
+        let calm = |look: i64| {
+            let ago = (look * LOOK_BACK.ticks()) as f32;
+            let left = 1.0 - ago / fade.ticks().max(1) as f32;
+            left * left
+        };
+        let calms: Vec<f32> = (0..=looks).map(calm).collect();
+        let strongest = |local: Time| {
+            let now = self.heard_time(local).ticks();
+            let step = now.div_euclid(LOOK_BACK.ticks());
+            let part = now.rem_euclid(LOOK_BACK.ticks()) as f32 / LOOK_BACK.ticks() as f32;
+            // Соседние взгляды смотрят на соседние шаги: каждый шаг читается один раз.
+            let mut later = self.montage.level_on_step(step.saturating_add(1));
+            let echoes = calms.iter().zip(0_i64..).map(|(calm, look)| {
+                let earlier = self.montage.level_on_step(step.saturating_sub(look));
+                let level = earlier + (later - earlier) * part;
+                later = earlier;
+                loud(level) * calm
+            });
+            echoes.fold(0.0, f32::max)
+        };
+        moments.map(strongest).collect()
     }
 
     /// Момент клипа на часах того монтажа, где звучит музыка.
@@ -429,7 +511,10 @@ impl Project {
         }
         inside.pop();
         weigh(&mut pieces);
-        SoundMontage(pieces)
+        SoundMontage {
+            pieces,
+            known: KnownLevels::default(),
+        }
     }
 }
 

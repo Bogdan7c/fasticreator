@@ -1,5 +1,5 @@
 //! Составные клипы в файле: полный круг, версия и отказ от невозможных ссылок.
-use crate::model::copies::{Copies, CopiesKnob};
+use crate::model::copies::{Copies, CopiesKnob, ZoneKnob};
 use crate::model::keyframe::KeyframeParameter;
 use crate::model::mask::MaskVector;
 use crate::model::matte::{Matte, MatteReading};
@@ -303,6 +303,19 @@ fn copies_come_back() {
         )
         .unwrap();
     project.set_copies_guide(clip, line).unwrap();
+    for x in [-100.0, 100.0] {
+        project
+            .add_copies_zone(clip, MaskVector::new(x, 20.0), 90.0)
+            .unwrap();
+    }
+    let zones = project.clip(clip).unwrap().copies().unwrap().zones();
+    let (first, second_zone) = zones.fold((None, None), |(_, last), zone| (last, Some(zone)));
+    project.remove_copies_zone(clip, first.unwrap()).unwrap();
+    let place = KeyframeParameter::Copies(ZoneKnob::Place.id(second_zone.unwrap()));
+    let there = property::KnobValue::Vector2([300.0, 0.0]);
+    project
+        .set_clip_keyframe(clip, place, second(1.0), there)
+        .unwrap();
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);
     let copies = restored.clip(clip).unwrap().copies().unwrap();

@@ -143,6 +143,7 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::ShapeExpected => "Only a shape has these settings.",
         ClipOpError::PinRejected => "This clip cannot take another pin.",
         ClipOpError::CopiesRejected => "This clip has no picture to copy.",
+        ClipOpError::TooManyZones => "These copies already have as many zones as they can.",
         ClipOpError::GuideRejected => "Copies can follow only a shape or a line.",
         ClipOpError::MatteRejected => "That clip cannot be the mask here.",
         ClipOpError::ParentRejected => "This clip cannot belong to that one.",

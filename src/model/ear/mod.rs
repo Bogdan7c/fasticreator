@@ -173,11 +173,25 @@ impl Ear {
         let Some(tied) = &self.tied else {
             return 0.0;
         };
-        let quiet = (self.quiet / 100.0).clamp(0.0, 0.99);
-        let loud = |level: f32| ((level - quiet) / (1.0 - quiet)).max(0.0);
         let later = self.spread.ticks().saturating_mul(part as i64);
         let local = Time::from_ticks(local.ticks().saturating_sub(later));
+        let loud = |level| self.loud(level);
         tied.strongest(self.delay.back_from(local), self.fade, loud)
+    }
+
+    /// То же сразу для многих моментов: так движение идёт по копиям.
+    pub fn levels_along(&self, moments: impl Iterator<Item = Time>) -> Vec<f32> {
+        let Some(tied) = &self.tied else {
+            return moments.map(|_| 0.0).collect();
+        };
+        let moments = moments.map(|local| self.delay.back_from(local));
+        tied.strongest_along(moments, self.fade, |level| self.loud(level))
+    }
+
+    /// Уровень над порогом тишины, снова от нуля до единицы.
+    fn loud(&self, level: f32) -> f32 {
+        let quiet = (self.quiet / 100.0).clamp(0.0, 0.99);
+        ((level - quiet) / (1.0 - quiet)).max(0.0)
     }
 
     pub const fn tied(&self) -> Option<&Arc<TiedSound>> {

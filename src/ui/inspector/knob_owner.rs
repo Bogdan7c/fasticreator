@@ -86,6 +86,12 @@ pub(super) enum KnobOwner<'a> {
         copies: &'a Copies,
         part: CopiesPart,
     },
+    /// Ручки одной зоны копий под её собственными именами.
+    Zone {
+        selection: &'a InspectorSelection<'a>,
+        clip: &'a Clip,
+        knobs: &'a [Knob],
+    },
 }
 
 impl<'a> KnobOwner<'a> {
@@ -100,7 +106,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Paint { .. }
             | Self::Outside { .. }
             | Self::Pins { .. }
-            | Self::Copies { .. } => None,
+            | Self::Copies { .. }
+            | Self::Zone { .. } => None,
         }
     }
 
@@ -109,9 +116,10 @@ impl<'a> KnobOwner<'a> {
         match self {
             Self::Shape { shape, .. } => shape.kind().knobs(),
             Self::Copies { .. } => CopiesKnob::all(),
-            Self::Paint { knobs, .. } | Self::Outside { knobs, .. } | Self::Pins { knobs, .. } => {
-                knobs
-            }
+            Self::Paint { knobs, .. }
+            | Self::Outside { knobs, .. }
+            | Self::Pins { knobs, .. }
+            | Self::Zone { knobs, .. } => knobs,
             _ => self.effect().map_or(&[], EffectKind::knobs),
         }
     }
@@ -124,6 +132,7 @@ impl<'a> KnobOwner<'a> {
             Self::Outside { .. } => Some("graphic-controls"),
             Self::Pins { .. } => Some("pins"),
             Self::Copies { .. } => Some("copies"),
+            Self::Zone { .. } => Some("copies-zone"),
             _ => {
                 let settings = self.effect()?.settings()?;
                 Some(settings.effect().id().as_str())
@@ -139,7 +148,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Paint { selection, .. }
             | Self::Outside { selection, .. }
             | Self::Pins { selection, .. }
-            | Self::Copies { selection, .. } => Some(selection),
+            | Self::Copies { selection, .. }
+            | Self::Zone { selection, .. } => Some(selection),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
@@ -155,7 +165,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Paint { .. }
             | Self::Outside { .. }
             | Self::Pins { .. }
-            | Self::Copies { .. } => None,
+            | Self::Copies { .. }
+            | Self::Zone { .. } => None,
         }
     }
 
@@ -175,9 +186,10 @@ impl<'a> KnobOwner<'a> {
                 clip,
                 shape,
             } => shape.shown_knobs(clip.local_time(selection.playhead())),
-            Self::Paint { knobs, .. } | Self::Outside { knobs, .. } | Self::Pins { knobs, .. } => {
-                knobs.iter().collect()
-            }
+            Self::Paint { knobs, .. }
+            | Self::Outside { knobs, .. }
+            | Self::Pins { knobs, .. }
+            | Self::Zone { knobs, .. } => knobs.iter().collect(),
             Self::Copies {
                 selection,
                 clip,
@@ -205,7 +217,7 @@ impl<'a> KnobOwner<'a> {
             Self::Paint { .. } => Some(KeyframeParameter::Paint(key)),
             Self::Outside { .. } => Some(KeyframeParameter::Outside(key)),
             Self::Pins { .. } => Some(KeyframeParameter::Pin(key)),
-            Self::Copies { .. } => Some(KeyframeParameter::Copies(key)),
+            Self::Copies { .. } | Self::Zone { .. } => Some(KeyframeParameter::Copies(key)),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
@@ -236,6 +248,9 @@ impl<'a> KnobOwner<'a> {
                 selection, clip, ..
             } => clip.parameter_at(KeyframeParameter::Pin(key), selection.playhead()),
             Self::Copies {
+                selection, clip, ..
+            }
+            | Self::Zone {
                 selection, clip, ..
             } => clip.parameter_at(KeyframeParameter::Copies(key), selection.playhead()),
         }
@@ -269,7 +284,7 @@ impl<'a> KnobOwner<'a> {
                 same.value_at(id, Time::ZERO)
             }
             Self::Pins { .. } => base.pins()?.constant(id),
-            Self::Copies { .. } => base.copies()?.constant(id),
+            Self::Copies { .. } | Self::Zone { .. } => base.copies()?.constant(id),
             _ => None,
         }
     }
@@ -352,6 +367,9 @@ impl<'a> KnobOwner<'a> {
             } => command_for_pin(clip, key, &value, selection.moment()),
             Self::Copies {
                 selection, clip, ..
+            }
+            | Self::Zone {
+                selection, clip, ..
             } => command_for_copies(clip, key, &value, selection.moment()),
         }
     }
@@ -377,7 +395,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Paint { .. }
             | Self::Outside { .. }
             | Self::Pins { .. }
-            | Self::Copies { .. } => None,
+            | Self::Copies { .. }
+            | Self::Zone { .. } => None,
         }
     }
 
@@ -397,7 +416,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Paint { .. }
             | Self::Outside { .. }
             | Self::Pins { .. }
-            | Self::Copies { .. } => None,
+            | Self::Copies { .. }
+            | Self::Zone { .. } => None,
         }
     }
 
@@ -416,7 +436,8 @@ impl<'a> KnobOwner<'a> {
             | Self::Paint { .. }
             | Self::Outside { .. }
             | Self::Pins { .. }
-            | Self::Copies { .. } => None,
+            | Self::Copies { .. }
+            | Self::Zone { .. } => None,
         }
     }
 

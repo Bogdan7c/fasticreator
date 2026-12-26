@@ -3,9 +3,12 @@ use super::{
     editing_tests::{Window, seconds},
     sound_tests::undo,
 };
+use crate::editor::{CopiesEdit, EditorAction, EditorCommand};
 use crate::model::{
+    copies::ZoneKnob,
     ids::ClipId,
     keyframe::{KeyframeParameter, StyleParameter},
+    mask::MaskVector,
     project::Clip,
     sound_mix::Volume,
 };
@@ -290,4 +293,80 @@ fn recording_waits_for_the_playhead() {
     );
     scene.window.seek(4.0);
     assert!(scene.window.harness.query_by_label(ARM).is_some());
+}
+
+/// Зону копий ведут за середину прямо на кадре: пишется её место, сам клип стоит, а прежние ключи руке не
+/// мешают. Кончился клип — кончился и дубль, хотя рука ещё держит зону.
+#[test]
+fn a_zone_led_by_hand_is_recorded() {
+    let mut scene = scene();
+    let clip = scene.clip;
+    let edits = [
+        CopiesEdit::Add(Box::default()),
+        CopiesEdit::AddZone {
+            place: MaskVector::ZERO,
+            radius: 200.0,
+        },
+    ];
+    let commands =
+        edits.map(|edit| EditorAction::Command(EditorCommand::EditCopies { clip, edit }));
+    scene.window.app().apply_actions(commands.into());
+    scene.window.settle();
+    let zone = scene.clip().copies().unwrap().zones().next().unwrap();
+    let place = KeyframeParameter::Copies(ZoneKnob::Place.id(zone));
+    let key = |at: f64| EditorCommand::SetClipKeyframe {
+        clip,
+        parameter: place,
+        at: seconds(at),
+        value: MaskVector::ZERO.into(),
+    };
+    for at in [1.0, 6.0] {
+        let command = EditorAction::Command(key(at));
+        scene.window.app().apply_actions(vec![command]);
+    }
+    scene.window.settle();
+    let x = |scene: &Scene, at: f64| {
+        let clip = scene.clip();
+        let zones = clip
+            .copies()
+            .unwrap()
+            .zones_at(clip.local_time(seconds(at)));
+        zones[0].place.x
+    };
+    let middle = |scene: &Scene| {
+        let label = "Zone 1 on the picture";
+        scene.window.harness.get_by_label(label).rect().center()
+    };
+    scene.arm();
+    let from = middle(&scene);
+    let end = scene.glide(from, [Vec2::new(12.0, 0.0); 8]);
+    assert!(scene.is_playing(), "показ начался сам");
+    scene.button(end, false);
+    scene.window.settle();
+    assert!(scene.keys(place) >= 2);
+    assert_eq!(scene.keys(POSITION), 0);
+    let way = [1.0, 2.0, 2.8].map(|at| x(&scene, at));
+    assert!(
+        way[0] < way[1] && way[1] < way[2] && way[2] > 80.0,
+        "{way:?}"
+    );
+
+    let last = scene.clip().end().as_secs_f64();
+    scene.window.seek(last - 0.6);
+    scene.arm();
+    let from = middle(&scene);
+    let end = scene.glide(from, [Vec2::new(0.0, 5.0); 8]);
+    assert!(!scene.is_playing(), "клип кончился");
+    assert!(scene.window.app().state.zones.grip().is_none());
+    let done = scene.window.app().document().clone();
+    let further = end + Vec2::new(0.0, 15.0);
+    scene.window.harness.event(Event::PointerMoved(further));
+    scene.window.harness.step();
+    scene.button(further, false);
+    scene.window.settle();
+    assert_eq!(
+        *scene.window.app().document(),
+        done,
+        "после дубля рука ничего не ведёт"
+    );
 }

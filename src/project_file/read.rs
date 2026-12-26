@@ -24,7 +24,7 @@ use super::tables::table_of;
 use super::text::text_presentation_of;
 use super::tracking::{FollowFile, follow_of, object_of};
 use crate::model::blend::BlendMode;
-use crate::model::copies::Copies;
+use crate::model::copies::{Copies, ZoneNumber};
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
 use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle};
@@ -568,6 +568,7 @@ fn repeats_of(file: &CopiesFile) -> Result<Copies, LoadError> {
         &knob_values_of(&file.values)?,
         knob_animation_of(&file.animation)?,
         file.guide.iter().copied().map(ClipId::from).collect(),
+        file.zones.iter().copied().filter_map(ZoneNumber::new),
     ))
 }
 

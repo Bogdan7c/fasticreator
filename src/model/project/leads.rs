@@ -9,7 +9,7 @@ use super::{
     recording::{Rest, Shot},
 };
 use crate::model::{
-    copies::CopiesKnob,
+    copies::Copies,
     ids::{ClipId, MaskId},
     keyframe::{KeyframeError, KeyframeParameter, StyleParameter, TimeShift},
     lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay, kind_of, part_of},
@@ -941,8 +941,8 @@ impl Clip {
         let shape = shape.map(|knob| KeyframeParameter::Shape(knob.id()));
         let all = place.chain(style).chain(text).chain(shape);
         let copies = self.copies().into_iter();
-        let copies = copies.flat_map(|_| CopiesKnob::all());
-        let copies = copies.map(|knob| KeyframeParameter::Copies(knob.id()));
+        let copies = copies.flat_map(Copies::knob_ids);
+        let copies = copies.map(KeyframeParameter::Copies);
         let all = all.chain(effects).chain(masks).chain(copies);
         all.filter(|knob| self.takes_lead(*knob)).collect()
     }

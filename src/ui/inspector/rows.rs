@@ -10,6 +10,7 @@ use super::titles::TitleRequest;
 use super::{HandRequest, PinRequest, PivotRequest, TrackRequest};
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::copies::ZoneNumber;
 use crate::model::ids::ClipId;
 use crate::model::knobs::Number;
 use crate::model::time::{Time, TimeRange};
@@ -28,6 +29,7 @@ use crate::widgets::segmented::{self, segmented};
 use crate::workspace::scopes::ScopeKind;
 use egui::{
     Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Sense, Ui, UiBuilder, Vec2,
+    WidgetInfo, WidgetType,
 };
 use property::{Knob, NumberKnob};
 use std::ops::RangeInclusive;
@@ -131,6 +133,8 @@ pub(super) struct Edits {
     pub(super) hand: Option<HandRequest>,
     pub(super) pivot: Option<PivotRequest>,
     pub(super) pins: Option<PinRequest>,
+    /// Открыть эту зону копий.
+    pub(super) zone: Option<(ClipId, ZoneNumber)>,
     pub(super) recording: Option<RecordRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub(super) effect: Option<(EffectSubject, EffectAction)>,
@@ -565,6 +569,38 @@ pub(super) fn choice_row<T: Copy + PartialEq>(
             chosen.filter(|_| chosen != current)
         })
         .inner
+    })
+    .inner
+}
+
+/// Одна из пронумерованных вещей клипа: булавка или зона.
+pub(super) struct NumberChip {
+    pub(super) number: u32,
+    /// Имя для читалки экрана.
+    pub(super) name: String,
+    pub(super) is_chosen: bool,
+}
+
+/// Номера в ряд. Отдаёт место того, на который нажали.
+pub(super) fn number_chips(ui: &mut Ui, chips: impl Iterator<Item = NumberChip>) -> Option<usize> {
+    ui.horizontal_wrapped(|row| {
+        let mut clicked = None;
+        for (place, chip) in chips.enumerate() {
+            let response = row.selectable_label(chip.is_chosen, chip.number.to_string());
+            let response = response.on_hover_text("Show it on the picture");
+            response.widget_info(|| {
+                WidgetInfo::selected(
+                    WidgetType::SelectableLabel,
+                    true,
+                    chip.is_chosen,
+                    &chip.name,
+                )
+            });
+            if response.clicked() {
+                clicked = Some(place);
+            }
+        }
+        clicked
     })
     .inner
 }

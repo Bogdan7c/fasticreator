@@ -600,3 +600,87 @@ fn the_clock_outside_is_part_of_the_picture() {
     let [first, second] = of(Arc::new(Fading));
     assert_ne!(first, second);
 }
+
+#[derive(Debug)]
+struct Wall(CopiesLook);
+
+impl CopiesSource for Wall {
+    fn copies_at(&self, _: Moment<'_>) -> CopiesLook {
+        self.0.clone()
+    }
+}
+
+/// Одна поза волны, один отрезок чужой фигуры, одна запись формулы или зона — это уже другая картинка. А та же
+/// стена из новых списков — прежняя.
+#[test]
+fn every_number_of_the_copies_is_part_of_the_picture() {
+    let pose = |size| CopyLook {
+        size,
+        ..CopyLook::PLAIN
+    };
+    let wall = |last: f64, end: f32, sample: f32, zones: Vec<CopyZone>| {
+        let guide = Guide::new(vec![[0.0, 0.0, 50.0, 0.0], [50.0, 0.0, 50.0, end]]).unwrap();
+        let words = formula::Words {
+            own: formula::Kind::Number,
+            references: &[],
+            repeats: formula::Repeats::PerCopy,
+        };
+        let formula = Arc::new(
+            formula::Formula::new("index * 2", &words, formula::Version::CURRENT).unwrap(),
+        );
+        CopiesLook {
+            count: 6,
+            arrangement: Arrangement::Along {
+                guide: Arc::new(guide),
+                slide: 0.0,
+                turns_along: false,
+            },
+            each: CopyLook::PLAIN,
+            next: CopyLook::PLAIN,
+            scatter: CopyScatter::default(),
+            formulas: CopyFormulas {
+                turn: Some(CopyFormula {
+                    formula,
+                    lanes: vec![CopyLane::Index],
+                    courses: vec![CopyCourse {
+                        from: 0.0,
+                        step: 0.1,
+                        samples: [1.0, sample].into(),
+                    }],
+                    limits: [-360.0, 360.0],
+                    unit: 1.0,
+                }),
+                ..CopyFormulas::default()
+            },
+            waves: vec![CopyWave {
+                order: CopyOrder::Forward,
+                poses: [pose(0.5), pose(last)].into(),
+            }],
+            zones,
+        }
+    };
+    let print = |look: CopiesLook| {
+        let mut clip = picture(1, "FF0000", 0.2);
+        clip.copies = Some(Arc::new(Wall(look)));
+        prints(&montage(vec![clip], 2.0), 0)
+    };
+    let zone = CopyZone {
+        outline: ZoneOutline::Box,
+        place: [0.0; 2],
+        reach: [10.0; 2],
+        soft: 0.5,
+        is_outside: false,
+        look: pose(2.0),
+        paint: [0.0; 4],
+    };
+    let known = print(wall(1.0, 40.0, 3.0, Vec::new()));
+    assert_eq!(print(wall(1.0, 40.0, 3.0, Vec::new())), known);
+    for changed in [
+        wall(1.1, 40.0, 3.0, Vec::new()),
+        wall(1.0, 41.0, 3.0, Vec::new()),
+        wall(1.0, 40.0, 3.5, Vec::new()),
+        wall(1.0, 40.0, 3.0, vec![zone]),
+    ] {
+        assert_ne!(print(changed.clone()), known, "{changed:?}");
+    }
+}

@@ -77,6 +77,8 @@ pub struct UiState {
     pub mask_tool: MaskTool,
     /// Булавки, которые ставят и тянут на кадре.
     pub pin_tool: super::pin_tool::PinTool,
+    /// Зоны копий, которые тянут на кадре.
+    pub zones: super::zone_desk::ZoneDesk,
     /// Сети для вырезания предметов и ход счёта у масок выделенного клипа.
     pub cutouts: super::object_search::CutoutsView,
     /// Правка цвета прямо на кадре.

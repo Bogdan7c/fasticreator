@@ -6,8 +6,8 @@ use crate::{
         keyframe::{Easing, KeyframeParameter, RepeatWay, Spring, StyleParameter},
         mask::MaskVector,
         motion::{
-            Cycle, CycleKind, Edge, MotionKind, MotionParameter, MoveOrder, MovePreset, Subject,
-            TextUnit, TravelPreset,
+            CopiesMove, Cycle, CycleKind, Edge, MotionKind, MotionParameter, MoveOrder, MovePreset,
+            Subject, TextUnit, TravelPreset,
         },
         motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle},
         project::{
@@ -114,6 +114,29 @@ fn every_motion_survives_the_file() {
         .unwrap();
     let added = opened.clip(clip).unwrap().motions().as_slice().last();
     assert!(known.get(added.unwrap().id()).is_none());
+}
+
+/// Движение по копиям помнит порядок и время волны.
+#[test]
+fn a_wave_over_copies_survives_the_file() {
+    let (mut project, clip) = moving();
+    let mut cycle = MotionKind::Cycle(Cycle::new(CycleKind::Swing, Subject::Letters));
+    let mut leaving = MotionKind::Move {
+        edge: Edge::Out,
+        movement: MovePreset::Pop.movement(Subject::Letters),
+    };
+    for kind in [&mut cycle, &mut leaving] {
+        kind.go_by_copies(CopiesMove::InTurn);
+    }
+    if let MotionKind::Cycle(cycle) = &mut cycle {
+        (cycle.order, cycle.crossing) = (MoveOrder::TopToBottom, seconds(2.5));
+    }
+    let edit = MotionEdit::Replace(vec![cycle.clone(), leaving.clone()]);
+    project.edit_clip_motion(clip, edit).unwrap();
+    let opened = decode(&encode(&project).unwrap()).unwrap();
+    let motions = opened.clip(clip).unwrap().motions().as_slice();
+    let kinds: Vec<_> = motions.iter().map(|motion| motion.kind().clone()).collect();
+    assert_eq!(kinds, [cycle, leaving]);
 }
 
 /// Как клип держит края, хранит и он сам, и проект.

@@ -12,7 +12,7 @@ use crate::model::{
     mask::MaskVector,
     time::Time,
 };
-use property::{Knob, KnobKind, KnobValue};
+use property::{Knob, KnobKind, KnobValue, Unit};
 
 /// Разница, которой не видно, в долях хода ползунка.
 const INVISIBLE_SHARE: f32 = 0.001;
@@ -70,10 +70,19 @@ impl Clip {
 
     /// Разница, которой у этой ручки не видно.
     pub(super) fn invisible(&self, parameter: KeyframeParameter) -> f32 {
-        if parameter == KeyframeParameter::Position {
+        if self.is_in_pixels(parameter) {
             return INVISIBLE_PIXELS;
         }
         self.slider_way(parameter) * INVISIBLE_SHARE
+    }
+
+    /// Место, размер или сдвиг в пикселях проекта: место клипа, зоны копий, хвоста выноски.
+    fn is_in_pixels(&self, parameter: KeyframeParameter) -> bool {
+        let is_pair = || match self.knob_of(parameter).map(Knob::kind) {
+            Some(KnobKind::Vector(vector)) => vector.unit() == Unit::Pixels,
+            _ => false,
+        };
+        parameter == KeyframeParameter::Position || is_pair()
     }
 
     /// Длина хода ползунка. У цвета и точки каждая часть идёт от нуля до единицы.
@@ -259,7 +268,7 @@ impl Project {
                 let Some(values) = own else {
                     continue;
                 };
-                let way = if parameter == KeyframeParameter::Position {
+                let way = if clip.is_in_pixels(parameter) {
                     height
                 } else {
                     clip.slider_way(parameter)

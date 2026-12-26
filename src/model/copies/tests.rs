@@ -66,8 +66,77 @@ fn silly_values_from_a_file_are_clamped_or_dropped() {
         (CopiesKnob::Rows.id(), KnobValue::Number(f32::NAN)),
         (Id::new("stranger").unwrap(), KnobValue::Number(1.0)),
     ]);
-    let copies = Copies::restored(&saved, KnobKeyframes::default(), Vec::new());
+    let copies = Copies::restored(&saved, KnobKeyframes::default(), Vec::new(), []);
     assert_eq!(number(&copies, CopiesKnob::Columns), 1000.0);
     assert_eq!(number(&copies, CopiesKnob::Rows), 3.0);
     assert_eq!(copies.values().len(), 1);
+}
+
+/// Описание зоны читается в том же порядке, а у имён ручек один вид: чужая запись номера не проходит.
+#[test]
+fn a_zone_knob_is_known_by_its_name() {
+    let zone = ZoneNumber::new(12).unwrap();
+    assert_eq!(ZoneKnob::Soft.id(zone).as_str(), "zone-12-soft");
+    for knob in ZoneKnob::ALL {
+        assert_eq!(ZoneKnob::from_id(knob.id(zone)), Some((zone, knob)));
+    }
+    assert_eq!(ZoneKnob::Color.knob().id().as_str(), "color");
+    for stranger in ["zone-012-soft", "zone-0-soft", "zone-1-nothing", "columns"] {
+        assert_eq!(
+            ZoneKnob::from_id(Id::new(stranger).unwrap()),
+            None,
+            "{stranger}"
+        );
+    }
+    let label = CopiesKnob::label(ZoneKnob::Size.id(zone));
+    assert_eq!(label.as_deref(), Some("Zone 12: Size"));
+}
+
+/// Зона появляется со своим местом, уходит вместе с ключами, а номера соседних не меняются.
+#[test]
+fn a_zone_leaves_with_its_keys() {
+    let mut copies = Copies::default();
+    let first = copies.add_zone(MaskVector::new(10.4, 20.0), 99.7).unwrap();
+    let second = copies.add_zone(MaskVector::ZERO, 50.0).unwrap();
+    let place = copies.zones_at(Time::ZERO)[0];
+    assert_eq!(place.place, MaskVector::new(10.0, 20.0));
+    assert_eq!(place.shape, ZoneShape::Circle { radius: 100.0 });
+    let size = |zone| ZoneKnob::Size.id(zone);
+    for zone in [first, second] {
+        copies
+            .upsert_key(size(zone), Time::ZERO, &KnobValue::Number(250.0))
+            .unwrap();
+    }
+    assert!(copies.remove_zone(first));
+    assert!(!copies.remove_zone(first), "второй раз убирать нечего");
+    assert_eq!(copies.constant(size(first)), None);
+    assert!(copies.keyframes().track(size(first)).is_none());
+    assert_eq!(copies.zones().collect::<Vec<_>>(), [second]);
+    assert_eq!(copies.zones_at(Time::ZERO)[0].size, 2.5);
+    assert_eq!(copies.next_zone().value(), 3);
+}
+
+/// Ширина нужна прямоугольнику, радиус — кругу, цвет — только тому, кто красит. Больше предела зон не бывает.
+#[test]
+fn a_zone_shows_only_what_it_uses() {
+    let mut copies = Copies::default();
+    let zone = copies.add_zone(MaskVector::ZERO, 100.0).unwrap();
+    let shows = |copies: &Copies, knob: ZoneKnob| {
+        let shown = copies.zone_knobs(zone, Time::ZERO);
+        shown.iter().any(|shown| shown.id() == knob.id(zone))
+    };
+    assert!(shows(&copies, ZoneKnob::Radius) && !shows(&copies, ZoneKnob::Sides));
+    assert!(!shows(&copies, ZoneKnob::Color));
+    let as_box = KnobValue::Choice(Id::new("box").unwrap());
+    copies.set_constant(ZoneKnob::Shape.id(zone), &as_box);
+    copies.set_constant(ZoneKnob::Recolor.id(zone), &KnobValue::Flag(true));
+    assert!(!shows(&copies, ZoneKnob::Radius) && shows(&copies, ZoneKnob::Sides));
+    assert!(shows(&copies, ZoneKnob::Color));
+    let square = copies.zones_at(Time::ZERO)[0];
+    assert_eq!(square.reach(), MaskVector::new(100.0, 100.0));
+    assert!(square.color.is_some());
+    while copies.add_zone(MaskVector::ZERO, 1.0).is_some() {}
+    assert_eq!(copies.zones().count(), MOST_ZONES);
+    let endless = MaskVector::new(f32::NAN, 0.0);
+    assert_eq!(Copies::default().add_zone(endless, 1.0), None);
 }

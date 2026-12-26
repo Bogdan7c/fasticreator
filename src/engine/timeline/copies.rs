@@ -2,7 +2,7 @@
 use crate::{
     engine::{plan::track::PlaybackClip, to_project_time},
     model::{
-        copies::{Copies, CopiesArrange, CopiesKnob as Knob},
+        copies::{Copies, CopiesArrange, CopiesKnob as Knob, Zone, ZoneShape},
         lead as model_lead,
         mask::MaskVector,
         time::Time,
@@ -10,7 +10,7 @@ use crate::{
 };
 use media_engine::timeline::{
     Arrangement, CopiesLook, CopiesSource, CopyCourse, CopyFormula, CopyFormulas, CopyLane,
-    CopyLook, CopyScatter, Guide, Moment,
+    CopyLook, CopyScatter, CopyZone, Guide, Moment, ZoneOutline,
 };
 use property::{KnobKind, Unit};
 use std::sync::Arc;
@@ -38,6 +38,10 @@ impl CopiesSource for ClipCopies {
             |copies| look_at(copies, moment.clone()),
         );
         look.waves = clip.copy_waves_at(at, look.count);
+        let zones = clip
+            .copies()
+            .map(|copies| copies.zones_at(clip.local_time(at)));
+        look.zones = zones.iter().flatten().map(engine_zone).collect();
         look
     }
 }
@@ -53,7 +57,7 @@ pub(in crate::engine) struct CopiesMoment {
     pub(in crate::engine) guide: Option<Arc<Guide>>,
 }
 
-/// Вид копий в такой момент, пока движения их не тронули.
+/// Вид копий в такой момент, пока движения и зоны их не тронули.
 pub(in crate::engine) fn look_at(copies: &Copies, moment: CopiesMoment) -> CopiesLook {
     let CopiesMoment { at, length, guide } = moment;
     let number = |knob| f64::from(copies.number_at(knob, at));
@@ -133,6 +137,28 @@ pub(in crate::engine) fn look_at(copies: &Copies, moment: CopiesMoment) -> Copie
             opacity: formula_at(copies, Knob::EachOpacity, (at, length)),
         },
         waves: Vec::new(),
+        zones: Vec::new(),
+    }
+}
+
+fn engine_zone(zone: &Zone) -> CopyZone {
+    let pair = |place: MaskVector| [place.x, place.y].map(f64::from);
+    CopyZone {
+        outline: match zone.shape {
+            ZoneShape::Circle { .. } => ZoneOutline::Ellipse,
+            ZoneShape::Box { .. } => ZoneOutline::Box,
+        },
+        place: pair(zone.place),
+        reach: pair(zone.reach()),
+        soft: f64::from(zone.soft),
+        is_outside: zone.is_outside,
+        look: CopyLook {
+            offset: pair(zone.shift),
+            turn_degrees: f64::from(zone.turn_degrees),
+            size: f64::from(zone.size),
+            opacity: f64::from(zone.opacity),
+        },
+        paint: zone.color.unwrap_or([0.0; 4]),
     }
 }
 

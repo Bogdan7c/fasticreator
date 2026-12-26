@@ -57,6 +57,7 @@ mod tool_pages;
 mod transitions;
 mod voice;
 mod wheels;
+mod zones;
 // Титры, эффекты и переходы.
 mod creative;
 mod family;
@@ -77,6 +78,8 @@ pub(super) use open_correction::{OpenCorrection, with_open_correction};
 pub use titles::{FontTarget, TitleRequest};
 
 use egui::Ui;
+
+use crate::model::copies::ZoneNumber;
 
 /// Что инспектор просит сделать за кадр.
 #[derive(Debug, Default)]
@@ -104,6 +107,8 @@ pub struct InspectorOutcome {
     pub hand: Option<HandRequest>,
     pub pivot: Option<PivotRequest>,
     pub pins: Option<PinRequest>,
+    /// Открыть эту зону копий.
+    pub zone: Option<(ClipId, ZoneNumber)>,
     /// Взвести запись движения рукой или настроить её.
     pub recording: Option<RecordRequest>,
     pub track: Option<TrackRequest>,
@@ -245,6 +250,7 @@ pub fn show(
     let masks = masks::MaskPanel {
         tool: &state.mask_tool,
         pins: &state.pin_tool,
+        zones: &state.zones,
         cutouts: &state.cutouts,
         frame: project.settings().frame_size(),
         tracks: tracks::TrackPanel {

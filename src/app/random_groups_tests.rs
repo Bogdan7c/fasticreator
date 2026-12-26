@@ -6,7 +6,7 @@ use crate::{
     engine::{area_on_frame, frames_when_wrapped},
     model::{
         beside::{Beside, Side},
-        copies::{Copies, CopiesKnob},
+        copies::{Copies, CopiesKnob, ZoneKnob},
         ids::ClipId,
         keyframe::KeyframeParameter,
         mask::MaskVector,
@@ -141,8 +141,32 @@ fn apply(window: &mut Window, command: EditorCommand) -> String {
 /// Повторяет клип, крутит ручки копий, ставит им ключи и снова оставляет один клип.
 fn edit_copies(window: &mut Window, dice: &mut Dice, clip: ClipId, at: Time) -> String {
     let known = window.app().document().clip(clip).and_then(Clip::copies);
-    let edit = match (dice.roll(6), known) {
+    let place = MaskVector::new(dice.between(-400.0, 400.0), dice.between(-300.0, 300.0));
+    let edit = match (dice.roll(8), known) {
         (0, Some(_)) => CopiesEdit::Remove,
+        (6, Some(_)) => CopiesEdit::AddZone {
+            place,
+            radius: dice.between(0.0, 500.0),
+        },
+        (7, Some(copies)) => {
+            let zones: Vec<_> = copies.zones().collect();
+            let Some(zone) = zones.get(dice.roll(zones.len().max(1))).copied() else {
+                return "copies: no zones".to_owned();
+            };
+            if dice.roll(3) == 0 {
+                CopiesEdit::RemoveZone(zone)
+            } else {
+                let value = place.into();
+                let parameter = KeyframeParameter::Copies(ZoneKnob::Place.id(zone));
+                let command = EditorCommand::SetClipKeyframe {
+                    clip,
+                    parameter,
+                    at,
+                    value,
+                };
+                return apply(window, command);
+            }
+        }
         (5, Some(_)) => {
             let shapes = window.app().document().guides_for(clip);
             let shapes: Vec<ClipId> = shapes.iter().map(|shape| shape.id()).collect();

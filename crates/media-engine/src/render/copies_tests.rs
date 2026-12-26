@@ -37,6 +37,7 @@ fn grid(count: u32, columns: u32, spacing: [f64; 2]) -> CopiesLook {
         scatter: CopyScatter::default(),
         formulas: CopyFormulas::default(),
         waves: Vec::new(),
+        zones: Vec::new(),
     }
 }
 
@@ -205,6 +206,7 @@ fn card_and_processor_place_copies_alike() {
         .chain([led_by_formulas()])
         .chain(led_by_shapes())
         .chain(in_turn())
+        .chain(in_zones())
     {
         let pixels = shoot(copied(plate([12.0, 6.0], RED), look.clone()));
         let mut area = 0.0;
@@ -310,6 +312,109 @@ fn the_wave_starts_from_the_real_middle() {
     );
     assert_eq!(turn(6), turn(8));
     assert!(turn(6) < turn(5) && turn(5) < turn(0));
+}
+
+fn round_zone(place: [f64; 2], reach: f64) -> CopyZone {
+    CopyZone {
+        outline: ZoneOutline::Ellipse,
+        place,
+        reach: [reach; 2],
+        soft: 0.6,
+        is_outside: false,
+        look: CopyLook::PLAIN,
+        paint: [0.0; 4],
+    }
+}
+
+/// Круг, прямоугольник снаружи и обе зоны сразу; рядом с ними идёт волна и стоит разброс.
+fn in_zones() -> Vec<CopiesLook> {
+    let round = CopyZone {
+        look: CopyLook {
+            offset: [5.0, -4.0],
+            turn_degrees: 35.0,
+            size: 1.3,
+            opacity: 1.0,
+        },
+        ..round_zone([30.0, -20.0], 70.0)
+    };
+    let around = CopyZone {
+        outline: ZoneOutline::Box,
+        reach: [60.0, 40.0],
+        soft: 0.0,
+        is_outside: true,
+        look: CopyLook {
+            size: 0.7,
+            ..CopyLook::PLAIN
+        },
+        ..round
+    };
+    let wall = || grid(15, 5, [40.0, 38.0]);
+    let mut scattered = CopiesLook {
+        zones: vec![round, around],
+        ..wall()
+    };
+    scattered.scatter.offset = [6.0, 6.0];
+    scattered.waves.clone_from(&in_turn()[2].waves);
+    vec![
+        CopiesLook {
+            zones: vec![round],
+            ..wall()
+        },
+        CopiesLook {
+            zones: vec![around],
+            ..wall()
+        },
+        scattered,
+    ]
+}
+
+/// Мягкий край затухает от своей границы до края зоны, резкий обрывается, а перевёрнутая зона действует там,
+/// где обычная нет.
+#[test]
+fn a_zone_fades_towards_its_edge() {
+    let soft = round_zone([100.0, 0.0], 50.0);
+    let strength = |zone: &CopyZone, away: f64| zone.strength([100.0 + away, 0.0]);
+    assert_eq!(strength(&soft, 19.0), 1.0);
+    assert!((strength(&soft, 35.0) - 0.5).abs() < 1e-9);
+    assert_eq!(strength(&soft, 50.0), 0.0);
+    let sharp = CopyZone { soft: 0.0, ..soft };
+    assert_eq!([49.0, 51.0].map(|away| strength(&sharp, away)), [1.0, 0.0]);
+    let outside = CopyZone {
+        is_outside: true,
+        ..soft
+    };
+    assert_eq!([0.0, 90.0].map(|away| strength(&outside, away)), [0.0, 1.0]);
+    // Зона нулевого размера — опечатка или начало анимации, а не деление на ноль.
+    let point = CopyZone {
+        reach: [0.0; 2],
+        ..soft
+    };
+    assert_eq!([0.0, 1.0].map(|away| strength(&point, away)), [1.0, 0.0]);
+}
+
+/// Краска зоны на экране ровно такая, как заливка фигуры тем же цветом, а копии вне зоны прежние.
+#[test]
+fn a_zone_paints_its_copies() {
+    let paint = [0.1, 0.55, 0.9, 1.0];
+    let wall = |zones| CopiesLook {
+        zones,
+        ..grid(3, 3, [60.0, 0.0])
+    };
+    let plain = shoot(copied(plate([30.0, 30.0], paint), wall(Vec::new())));
+    let zone = CopyZone {
+        paint,
+        ..round_zone([0.0; 2], 40.0)
+    };
+    let painted = shoot(copied(plate([30.0, 30.0], RED), wall(vec![zone])));
+    let wanted = point(&plain, [0.0; 2]);
+    let found = point(&painted, [0.0; 2]);
+    let near = wanted
+        .iter()
+        .zip(found)
+        .all(|(one, other)| one.abs_diff(other) <= 1);
+    assert!(near, "{found:?} вместо {wanted:?}");
+    assert_eq!(point(&painted, [60.0, 0.0]), SEEN_RED);
+    assert_eq!(point(&painted, [30.0, 0.0]), BLACK, "между копиями пусто");
 }
 
 /// Копии вдоль ломаной, вокруг квадрата и внутри треугольника с дыркой.

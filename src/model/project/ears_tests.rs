@@ -229,3 +229,62 @@ fn hearing_is_not_an_edit() {
     assert!(!ear(&scene.project).hears_like(&ear(&before)));
     assert_eq!(ear(&before).hears, Hears::Beats);
 }
+
+/// Волна по копиям спрашивает громкость сразу для многих моментов. Ответ тот же, что по одному, а каждая
+/// секунда песни читается один раз, сколько бы кадров её ни спросили.
+#[test]
+fn many_moments_are_heard_as_one_by_one() {
+    let mut scene = scene();
+    scene.hear_song();
+    let clip = scene.project.clip(scene.title).unwrap();
+    let motion = &clip.motions().as_slice()[0];
+    let ear = motion.kind().ear().unwrap();
+    // Начало раньше самой песни: там тихо.
+    let moments: Vec<Time> = (0..400)
+        .map(|step| seconds(f64::from(step) * 0.0137))
+        .collect();
+    let together = ear.levels_along(moments.iter().copied());
+    for (moment, level) in moments.iter().zip(&together) {
+        let alone = ear.level_at(*moment, 0);
+        assert!(
+            (alone - level).abs() < 0.02,
+            "{moment:?}: {level} вместо {alone}"
+        );
+    }
+    assert!(together.iter().any(|level| *level > 0.9), "удары слышны");
+    let known = || {
+        let seconds = ear.tied().unwrap().montage.known.0.get().unwrap();
+        seconds
+            .iter()
+            .filter(|second| second.get().is_some())
+            .count()
+    };
+    // Титр стоит на 4–10 секундах, моменты кончаются на десятой.
+    let read = known();
+    assert!((6..=8).contains(&read), "{read}");
+    ear.levels_along(moments.iter().copied());
+    assert_eq!(known(), read);
+}
+
+/// Во что обходится одна волна под звук: столько раз за кадр её спрашивает смаз.
+#[test]
+#[ignore = "замер, а не проверка"]
+fn a_wave_under_sound_costs() {
+    let mut scene = scene();
+    scene.hear_song();
+    let clip = scene.project.clip(scene.title).unwrap();
+    let mut kind = clip.motions().as_slice()[0].kind().clone();
+    kind.go_by_copies(crate::model::motion::CopiesMove::InTurn);
+    let motions =
+        crate::model::motion::ClipMotions::new(vec![Motion::new(MotionId::from_value(1), kind)]);
+    let actor = crate::model::motion::Actor::new(
+        Subject::Drawing,
+        crate::model::settings::FrameSize::new(1920, 1080).unwrap(),
+    );
+    let started = std::time::Instant::now();
+    for step in 0..1_000 {
+        let at = seconds(f64::from(step) * 0.005);
+        std::hint::black_box(motions.turns_at((at, seconds(6.0)), actor, 200, |_| true));
+    }
+    eprintln!("одна волна: {:?}", started.elapsed() / 1_000);
+}

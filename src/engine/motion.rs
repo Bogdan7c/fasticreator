@@ -10,7 +10,7 @@ use super::{
 use crate::model::{
     creative::EffectKind,
     effects::BuiltInEffect,
-    motion::{Edge, MotionKind, Pose},
+    motion::{Crowd, Edge, MotionKind, Pose},
 };
 use media_engine::{
     time::{MediaRange, MediaTime},
@@ -58,7 +58,12 @@ pub(super) fn with_blur(
     clip: &PlaybackClip,
     permits: &EffectPermits,
 ) -> Effects<MaskedEffect> {
-    let blurs = clip.motions().active().any(
+    // Копии по очереди не размываются: картинка у них одна на всех.
+    let mut whole = clip
+        .motions()
+        .active()
+        .filter(|motion| clip.crowd() == Crowd::Alone || !motion.kind().goes_by_copies());
+    let blurs = whole.any(
         |motion| matches!(motion.kind(), MotionKind::Move { movement, .. } if movement.pose.blur > 0.0),
     );
     // Титр размывает буквы сам.

@@ -2,9 +2,10 @@
 //! на курсоре, у остальных — постоянное значение.
 use super::{CommandError, DocumentChange, EditorCommand, style_edit::EditMoment};
 use crate::model::{
-    copies::{Copies, CopiesKnob},
+    copies::{Copies, ZoneNumber},
     ids::ClipId,
     keyframe::KeyframeParameter,
+    mask::MaskVector,
     project::{Clip, EditOutcome, Project},
 };
 use effect_catalog::KnobValues;
@@ -18,6 +19,12 @@ pub enum CopiesEdit {
     Remove,
     /// Поставить копии по фигуре этого клипа.
     Guide(ClipId),
+    /// Зона с такой серединой и радиусом, в точках клипа.
+    AddZone {
+        place: MaskVector,
+        radius: f32,
+    },
+    RemoveZone(ZoneNumber),
     /// Новые постоянные значения ручек.
     Values(KnobValues),
 }
@@ -31,6 +38,8 @@ pub(super) fn run(
         CopiesEdit::Add(copies) => document.set_clip_copies(clip, Some(*copies)),
         CopiesEdit::Remove => document.set_clip_copies(clip, None),
         CopiesEdit::Guide(guide) => document.set_copies_guide(clip, guide),
+        CopiesEdit::AddZone { place, radius } => document.add_copies_zone(clip, place, radius),
+        CopiesEdit::RemoveZone(zone) => document.remove_copies_zone(clip, zone),
         CopiesEdit::Values(values) => document.set_copies_values(clip, &values),
     };
     match outcome.map_err(CommandError::Clip)? {
@@ -48,7 +57,7 @@ pub fn command_for_copies(
 ) -> Option<EditorCommand> {
     let copies = clip.copies()?;
     let parameter = KeyframeParameter::Copies(key);
-    let accepted = CopiesKnob::described(key)?.accepted(wanted)?;
+    let accepted = copies.knob(key)?.accepted(wanted)?;
     let own = clip.own_for_shown(parameter, accepted, moment.at())?;
     if clip.keyframe_track(parameter).is_some() {
         return Some(moment.key(clip, parameter, own));

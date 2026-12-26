@@ -99,6 +99,9 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
         Some(PivotRequest::Hide) => app.state.canvas.show_pivot_of(None),
         None => {}
     }
+    if let Some((clip, zone)) = outcome.zone {
+        app.state.zones.choose(clip, zone);
+    }
     if let Some(request) = outcome.pins {
         app.follow_pin_request(request);
     }

@@ -1,5 +1,7 @@
 //! Движение, пока клип на экране: повтор и медленный ход.
-use super::{Actor, MIN_SECONDS, MoveOrder, Pose, Subject, TextUnit, scramble, seconds_of};
+use super::{
+    Actor, MIN_SECONDS, MotionParameter, MoveOrder, Pose, Subject, TextUnit, scramble, seconds_of,
+};
 use crate::model::{ear::Ear, time::Time};
 
 /// Движение, которое повторяется.
@@ -67,12 +69,16 @@ pub(super) struct Clock {
 
 /// Во сколько раз размах у картинки меньше, чем у буквы: он считается от кадра, а не от кегля.
 const PICTURE_SWEEP: f32 = 0.2;
-/// За столько секунд волна проходит по копиям, пока человек не поставил своё: описание — `knobs/motion.toml`.
-const CROSSING: f64 = 1.0;
 /// На сколько процентов меняется размер и на сколько градусов качается клип при силе в сто
 /// процентов. Человек правит саму силу.
 const PULSE: f32 = 15.0;
 const SWING: f32 = 12.0;
+
+/// За сколько волна проходит по копиям, пока человек не поставил своё.
+fn usual_crossing() -> Time {
+    let usual = MotionParameter::Crossing.described().knob().default();
+    seconds_of(f64::from(usual.number().unwrap_or_default()))
+}
 
 impl Cycle {
     pub fn new(kind: CycleKind, subject: Subject) -> Self {
@@ -97,7 +103,7 @@ impl Cycle {
             },
             ear: None,
             order: MoveOrder::FromCenter,
-            crossing: seconds_of(CROSSING),
+            crossing: usual_crossing(),
         }
     }
 
@@ -140,9 +146,14 @@ impl Cycle {
                 furthest: 1.0,
             };
         };
+        self.pushed(ear.level_at(clock.local, index))
+    }
+
+    /// Куда клип отклонил звук такой силы.
+    fn pushed(&self, level: f32) -> Drive {
         // Тишина — это покой, а размах тот же, что и у движения по времени: там клип ходит в обе
         // стороны, здесь — весь путь в одну.
-        let push = 2.0 * ear.level_at(clock.local, index);
+        let push = 2.0 * level;
         Drive {
             sway: match self.kind {
                 // В тишине клип приглушён, на удар вспыхивает.
@@ -168,20 +179,27 @@ impl Cycle {
             let lag = self.crossing.ticks() / last * step as i64;
             Time::from_ticks(time.ticks().saturating_sub(lag))
         };
-        (0..steps)
-            .map(|step| {
-                let clock = Clock {
-                    passed: later(clock.passed, step),
-                    local: later(clock.local, step),
-                };
-                alone.pose(0, clock, actor)
-            })
+        let clocks = (0..steps).map(|step| Clock {
+            passed: later(clock.passed, step),
+            local: later(clock.local, step),
+        });
+        let Some(ear) = &self.ear else {
+            return clocks.map(|clock| alone.pose(0, clock, actor)).collect();
+        };
+        let levels = ear.levels_along(clocks.clone().map(|clock| clock.local));
+        clocks
+            .zip(levels)
+            .map(|(clock, level)| alone.driven(self.pushed(level), 0, clock, actor))
             .collect()
     }
 
     /// Поза части `index` в этот момент.
     pub(super) fn pose(&self, index: usize, clock: Clock, actor: Actor) -> Pose {
-        let drive = self.drive(index, clock);
+        self.driven(self.drive(index, clock), index, clock, actor)
+    }
+
+    /// Поза, если движение отклонено именно так.
+    fn driven(&self, drive: Drive, index: usize, clock: Clock, actor: Actor) -> Pose {
         let strength = self.strength / 100.0;
         let sweep = self.sweep(actor.subject);
         let mut pose = Pose::REST;

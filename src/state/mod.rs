@@ -51,6 +51,7 @@ pub mod surface_search;
 /// Выделенные буквы титра и набор прямо в просмотре.
 pub mod title_tool;
 pub mod track_tool;
+pub mod zone_desk;
 // Подмодуль выделения клипов: набор по идентификаторам и главный клип.
 pub mod scopes;
 pub mod selection;

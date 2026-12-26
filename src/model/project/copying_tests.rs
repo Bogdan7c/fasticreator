@@ -158,3 +158,41 @@ fn a_single_shape_is_offered_before_a_wall() {
     let offered: Vec<ClipId> = offered.iter().map(|shape| shape.id()).collect();
     assert_eq!(offered, [guide, star]);
 }
+
+/// Стена меняет свои точки, когда встаёт на фигуру и уходит с неё, а зона на экране остаётся там же.
+#[test]
+fn zones_stay_on_the_screen_when_the_wall_changes_its_guide() {
+    let (mut project, star, guide) = scene();
+    restyled(&mut project, star, |style| {
+        style.set_scale_axes(50.0, 50.0);
+        style.rotation = 30.0;
+    });
+    project
+        .add_copies_zone(star, MaskVector::new(120.0, -60.0), 80.0)
+        .unwrap();
+    let on_screen = |project: &Project| {
+        let clip = project.clip(star).unwrap();
+        let zone = clip.copies().unwrap().zones_at(Time::ZERO)[0];
+        let middle = clip.style().on_frame(zone.place);
+        let edge = zone.place.plus(MaskVector::new(zone.reach().x, 0.0));
+        (middle, clip.style().on_frame(edge).minus(middle).length())
+    };
+    let before = on_screen(&project);
+    follow(&mut project, star, guide);
+    let on_shape = on_screen(&project);
+    assert_near(on_shape.0, before.0);
+    assert!(
+        (on_shape.1 - before.1).abs() < 0.5,
+        "{on_shape:?} {before:?}"
+    );
+    arrange(&mut project, star, "grid");
+    assert_near(on_screen(&project).0, before.0);
+}
+
+/// Зона бывает только у копий.
+#[test]
+fn a_zone_needs_copies() {
+    let (mut project, _, guide) = scene();
+    let added = project.add_copies_zone(guide, MaskVector::ZERO, 10.0);
+    assert_eq!(added, Err(ClipOpError::CopiesRejected));
+}

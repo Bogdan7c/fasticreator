@@ -1,0 +1,117 @@
+# Ручки одной зоны. Порядок тот же, что у `ZoneKnob`; в проекте имя ручки начинается с номера зоны.
+
+[[knob]]
+id = "shape"
+name = "Shape"
+about = "The outline of the zone"
+type = "enum"
+default = "circle"
+options = [{ id = "circle", name = "Circle" }, { id = "box", name = "Box" }]
+
+[[knob]]
+id = "place"
+name = "Place"
+about = "The middle of the zone. Drag it on the picture or put it on keys"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [-100000, 100000]
+
+[[knob]]
+id = "radius"
+name = "Radius"
+about = "How far the zone reaches"
+type = "float"
+unit = "pixels"
+default = 300
+slider = [0, 1000]
+limits = [0, 100000]
+step = 1
+show_when = { shape = ["circle"] }
+
+[[knob]]
+id = "sides"
+name = "Width, height"
+about = "How far the zone reaches"
+type = "vector2"
+unit = "pixels"
+default = [600, 400]
+limits = [0, 200000]
+show_when = { shape = ["box"] }
+
+[[knob]]
+id = "soft"
+name = "Soft edge"
+about = "Which part of the zone fades out towards its edge: 0 cuts sharply, 100 fades from the very middle"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "outside"
+name = "Invert"
+about = "Changes the copies outside the zone instead of the ones inside"
+type = "boolean"
+default = false
+
+[[knob]]
+id = "size"
+name = "Size"
+about = "How large the copies in the middle of the zone are"
+type = "float"
+unit = "percent"
+default = 170
+slider = [0, 300]
+limits = [0, 10000]
+step = 1
+
+[[knob]]
+id = "turn"
+name = "Turn"
+about = "How far the copies in the middle of the zone are turned"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-36000, 36000]
+step = 1
+
+[[knob]]
+id = "shift"
+name = "Move"
+about = "How far the copies in the middle of the zone are moved aside"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [-20000, 20000]
+
+[[knob]]
+id = "opacity"
+name = "Opacity"
+about = "The opacity of the copies in the middle of the zone"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "recolor"
+name = "Recolor"
+about = "Paints the copies in the zone"
+type = "boolean"
+default = false
+
+[[knob]]
+id = "color"
+name = "Color"
+about = "The color of the copies in the middle of the zone. Its opacity is the strength of the paint"
+type = "color"
+space = "screen"
+opacity = true
+default = "#3da5ff"
+show_when = { recolor = [true] }

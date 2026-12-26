@@ -112,6 +112,8 @@ impl EditorApp {
             // Клип кончился, а рука ещё держит: дубль готов, дальше вести нечего.
             context.stop_dragging();
             self.state.canvas.finish_pointer_gesture();
+            self.state.zones.release();
+            self.state.pin_tool.release();
             self.finish_take();
         }
         context.request_repaint();
@@ -120,6 +122,8 @@ impl EditorApp {
     /// Начинает дубль с первого движения. `false` — рука ещё ничего не сдвинула.
     fn start_take(&mut self) -> bool {
         let is_held = self.state.recording.holds_knob()
+            || self.state.zones.grip().is_some()
+            || self.state.pin_tool.grip().is_some()
             || (self.state.canvas.gesture().is_some()
                 && self.state.canvas.mode() == CanvasMode::Transform);
         let Hand::Holding(before) = &self.hand else {

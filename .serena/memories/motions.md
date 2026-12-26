@@ -9,6 +9,7 @@
 - During motions are defined by speed plus `begun`, so split/freeze continue without a jump (`divide`, `middle_from`, `flow_into`, `end_like`).
 - One `Join` per edge; refused (`TransitionPlaceTaken`) where a cut transition stands, removed when a cut transition is added. `Transition` in the project is only `Joint::Cut`; `Entrance/Exit` joints are just drop addresses.
 - `Edges::Covered` enlarges the picture for the largest shift AND turn (`during.rs::spare`).
+- By copies (`TextUnit::Copy`, `turns_at`): see `copies.md`.
 - Knobs: `MotionParameter` described in `model/knobs/motion.toml`.
 - Edits: `Project::edit_clip_motion(MotionEdit)` in `project/animate.rs`; `Stretch` is the timeline handle (empty edge gets Fade, zero-length Fade disappears, tuned motions never vanish).
 - Order: keys -> motions -> following. `Clip::posed_look_at` is what the engine draws; `shown_style_at` (frame, handles, masks) includes only During.

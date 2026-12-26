@@ -121,14 +121,42 @@ fn moved_by_waves(index: f32, place: vec2f) -> Waved {
     return waved;
 }
 
+// Краска умножена на свою силу.
+struct Zoned { offset: vec2f, degrees: f32, size: f32, opacity: f32, paint: vec4f }
+
+// Что все зоны вместе делают с копией, которая стоит в `place`.
+fn changed_by_zones(place: vec2f) -> Zoned {
+    var zoned = Zoned(vec2f(0.0), 0.0, 1.0, 1.0, vec4f(0.0));
+    for (var number = 0u; number < u32(copies.zones.x); number++) {
+        let line = u32(copies.zones.y) + number * 4u;
+        let around = copies.numbers[line];
+        let kind = copies.numbers[line + 1u];
+        let look = copies.numbers[line + 2u];
+        let paint = copies.numbers[line + 3u];
+        let aside = abs((place - around.xy) / around.zw);
+        let away = select(length(aside), max(aside.x, aside.y), kind.x > 0.5);
+        var strength = select(0.0, 1.0, away <= 1.0);
+        if kind.y > 0.0 { strength = smoothstep(0.0, 1.0, (1.0 - away) / kind.y); }
+        if kind.z > 0.5 { strength = 1.0 - strength; }
+        zoned.offset += look.xy * strength;
+        zoned.degrees += kind.w * strength;
+        zoned.size *= mix(1.0, look.z, strength);
+        zoned.opacity *= mix(1.0, look.w, strength);
+        let cover = paint.a * strength;
+        zoned.paint = zoned.paint * (1.0 - cover) + vec4f(paint.rgb, 1.0) * cover;
+    }
+    return zoned;
+}
+
 struct Placed {
     @builtin(position) position: vec4f,
     @location(0) uv: vec2f,
     @location(1) @interpolate(flat) opacity: f32,
+    @location(2) @interpolate(flat) paint: vec4f,
 }
 
 // Копия, которой не видно, видеокарта отбрасывает до закраски.
-const NOWHERE = Placed(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), 0.0);
+const NOWHERE = Placed(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), 0.0, vec4f(0.0));
 
 @vertex
 fn place_copy(@builtin(vertex_index) corner: u32, @builtin(instance_index) number: u32) -> Placed {
@@ -141,13 +169,16 @@ fn place_copy(@builtin(vertex_index) corner: u32, @builtin(instance_index) numbe
         random[lane] = formula_rand(index * RANDOM_LANES + f32(lane), copies.sides.w) * 2.0 - 1.0;
     }
     let waved = moved_by_waves(index, spot.place);
-    let size = waved.size * each_size(index) * grown(copies.next.y, index) * (1.0 + copies.scatter.y * random[3]);
-    let faded = 1.0 - copies.scatter.z * (random[4] + 1.0) / 2.0;
-    let opacity = clamp(waved.opacity * each_opacity(index) * grown(copies.next.z, index) * faded, 0.0, 1.0);
-    if size <= 0.0 || opacity <= 0.0 { return NOWHERE; }
-    let degrees = spot.degrees + waved.degrees + each_turn(index) + copies.next.x * index + copies.scatter.x * random[2];
-    let offset = spot.place + waved.offset + each_offset(index) + copies.offsets.zw * index
+    let rest = spot.place + each_offset(index) + copies.offsets.zw * index
         + copies.scatter_offset.xy * vec2f(random[0], random[1]);
+    let zoned = changed_by_zones(rest);
+    let size = waved.size * zoned.size * each_size(index) * grown(copies.next.y, index) * (1.0 + copies.scatter.y * random[3]);
+    let faded = 1.0 - copies.scatter.z * (random[4] + 1.0) / 2.0;
+    let opacity = clamp(waved.opacity * zoned.opacity * each_opacity(index) * grown(copies.next.z, index) * faded, 0.0, 1.0);
+    if size <= 0.0 || opacity <= 0.0 { return NOWHERE; }
+    let degrees = spot.degrees + waved.degrees + zoned.degrees + each_turn(index) + copies.next.x * index
+        + copies.scatter.x * random[2];
+    let offset = rest + waved.offset + zoned.offset;
 
     let uv = mix(copies.visible.xy, copies.visible.zw, vec2f(f32(corner & 1u), f32(corner >> 1u)));
     let own = (uv - 0.5) * copies.sides.xy * min(size, LARGEST_SIZE);
@@ -156,7 +187,7 @@ fn place_copy(@builtin(vertex_index) corner: u32, @builtin(instance_index) numbe
     let point = vec3f(turned + offset, 1.0);
     let x = dot(copies.onto[0].xyz, point);
     let y = dot(copies.onto[1].xyz, point);
-    return Placed(vec4f(x, y, 0.0, dot(copies.onto[2].xyz, point)), uv, opacity);
+    return Placed(vec4f(x, y, 0.0, dot(copies.onto[2].xyz, point)), uv, opacity, zoned.paint);
 }
 
 fn picture_at(uv: vec2f) -> vec4f {
@@ -185,5 +216,8 @@ fn paint_copy(input: Placed) -> @location(0) vec4f {
             color += picture_at(clamp(uv, copies.visible.xy, copies.visible.zw));
         }
     }
-    return color / (looks * looks) * input.opacity;
+    color /= looks * looks;
+    // Краска ложится только туда, где у картинки что-то есть.
+    let painted = color.rgb * (1.0 - input.paint.a) + input.paint.rgb * color.a;
+    return vec4f(painted, color.a) * input.opacity;
 }

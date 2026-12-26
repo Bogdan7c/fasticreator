@@ -23,9 +23,9 @@ mod veil;
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
 pub use copies::{
     Arrangement, CopiesLook, CopiesSource, CopyCourse, CopyFormula, CopyFormulas, CopyLane,
-    CopyLook, CopyOrder, CopyScatter, CopyWave, Guide, MOST_COPIES,
+    CopyLook, CopyOrder, CopyScatter, CopyWave, CopyZone, Guide, MOST_COPIES, ZoneOutline,
 };
-pub(crate) use copies::{WAVE_SEED, cells_inside};
+pub(crate) use copies::{LEAST_REACH, WAVE_SEED, cells_inside};
 pub(crate) use cutout::cutouts_of;
 pub use cutout::{
     Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, Start, Takes,

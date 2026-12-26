@@ -20,6 +20,7 @@ use crate::model::{
     shape::Shape,
     time::Time,
 };
+use media_engine::timeline::{Arrangement, CopiesLook};
 use std::borrow::Cow;
 
 /// `None` — у клипа нет картинки: это звук или пустой титр.
@@ -291,6 +292,33 @@ pub(crate) fn one_copy_area(document: &Project, clip: &Clip, at: Time) -> Option
     cropped(document, clip, at, untouched_area(document, clip, at))
 }
 
+/// Копии там, куда они придут: появление и уход рамку не двигают. `None` — клип один.
+fn standing_wall(clip: &Clip, at: Time, sights: &ClipSights) -> Option<CopiesLook> {
+    let mut look = look_at(
+        clip.copies()?,
+        CopiesMoment {
+            at: clip.local_time(at),
+            length: clip.duration(),
+            guide: guide_at(clip, at, sights),
+        },
+    );
+    let is_steady = |place| place == MotionPlace::During;
+    look.waves = waves_at(clip, at, sights, look.count, is_steady);
+    Some(look)
+}
+
+/// Где в стене точно есть копия: посередине, а у кольца и линии, пустых внутри, — на первой. `None` — копий нет
+/// или картинки у клипа не видно.
+pub(crate) fn heart_of_wall(document: &Project, clip: &Clip, at: Time) -> Option<MaskVector> {
+    let look = standing_wall(clip, at, &Scene::open(document).sights_of(clip))?;
+    if let Arrangement::Circle { .. } | Arrangement::Along { .. } = look.arrangement {
+        let middle = one_copy_area(document, clip, at)?.center;
+        let [x, y] = look.copy(0).place([middle.x, middle.y].map(f64::from));
+        return Some(MaskVector::new(x as f32, y as f32));
+    }
+    Some(visible_area(document, clip, at)?.center)
+}
+
 /// Точки картинки на каждой из крайних копий клипа; у клипа без копий — они же.
 fn repeated(
     clip: &Clip,
@@ -298,20 +326,9 @@ fn repeated(
     sights: &ClipSights,
     points: Vec<MaskVector>,
 ) -> Vec<MaskVector> {
-    let Some(copies) = clip.copies() else {
+    let Some(look) = standing_wall(clip, at, sights) else {
         return points;
     };
-    let mut look = look_at(
-        copies,
-        CopiesMoment {
-            at: clip.local_time(at),
-            length: clip.duration(),
-            guide: guide_at(clip, at, sights),
-        },
-    );
-    // Рамка стоит там, куда копии придут: появление и уход её не двигают.
-    let is_steady = |place| place == MotionPlace::During;
-    look.waves = waves_at(clip, at, sights, look.count, is_steady);
     let outposts = look.outposts().into_iter();
     outposts
         .map(|index| look.copy(index))

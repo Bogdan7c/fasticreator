@@ -156,11 +156,18 @@ impl CopiesLook {
         })
     }
 
-    /// Во сколько раз волны увеличивают копии. Число округлено вверх крупными ступенями: иначе картинку пришлось
+    /// Во сколько раз волны и зоны вместе увеличивают копии. Число округлено вверх крупными ступенями: иначе картинку пришлось
     /// бы готовить заново в каждом кадре.
-    pub(super) fn growth_of_waves(&self) -> f64 {
+    pub(super) fn growth_on_the_way(&self) -> f64 {
         const STEP: f64 = std::f64::consts::SQRT_2;
-        let growth: f64 = self.waves.iter().map(CopyWave::largest).product();
+        let waves: f64 = self.waves.iter().map(CopyWave::largest).product();
+        // Копия вне зоны остаётся прежней, поэтому меньше единицы зона не даёт.
+        let zones: f64 = self
+            .zones
+            .iter()
+            .map(|zone| zone.look.size.max(1.0))
+            .product();
+        let growth = waves * zones;
         STEP.powf(growth.max(1.0).log(STEP).ceil())
     }
 }

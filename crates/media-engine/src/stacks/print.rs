@@ -15,9 +15,9 @@ use crate::{
     time::{MediaRange, MediaTime},
     timeline::Retouch,
     timeline::{
-        Cutout, Effects, Level, Mask, MaskedEffect, Material, MediaSegment, Moment, TextContent,
-        TextCount, Timeline, Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle,
-        VisualTrack, cutouts_of,
+        Arrangement, CopiesLook, CopyFormulas, Cutout, Effects, Level, Mask, MaskedEffect,
+        Material, MediaSegment, Moment, TextContent, TextCount, Timeline, Transition, Veil,
+        VideoEffect, VisualClip, VisualContent, VisualStyle, VisualTrack, cutouts_of,
     },
     veils,
 };
@@ -154,7 +154,7 @@ impl Printer {
                     note(mark, &pins.pins_at(moment));
                 }
                 if let Some(copies) = copies {
-                    note(mark, &copies.copies_at(moment));
+                    copies_print(mark, copies.copies_at(moment));
                 }
                 match content {
                     VisualContent::Text(content) => text_print(mark, content, moment),
@@ -198,7 +198,8 @@ impl Printer {
             note(mark, &("pins", pins.pins_at(now)));
         }
         if let Some(copies) = copies {
-            note(mark, &("copies", copies.copies_at(now)));
+            mark.add(b"copies");
+            copies_print(mark, copies.copies_at(now));
         }
         if let Some(matte) = matte {
             note(mark, &("matte", matte.reading, matte.is_inverted));
@@ -357,6 +358,34 @@ fn during(open: MediaRange) -> impl Iterator<Item = MediaTime> {
         let since = MediaTime::from_ticks(length * part / PARTS);
         open.start.saturating_add(since)
     })
+}
+
+/// Позы волны, чужая фигура и записи формул — тысячи чисел на каждый момент каждого кадра. Они идут в отпечаток
+/// как есть, а словами записано только остальное.
+fn copies_print(mark: &mut Fingerprint, mut look: CopiesLook) {
+    for wave in std::mem::take(&mut look.waves) {
+        note(mark, &("wave", wave.order, wave.poses.len()));
+        mark.add(bytemuck::cast_slice(&wave.poses));
+    }
+    if let Arrangement::Along { guide, .. } | Arrangement::Inside { guide, .. } = &look.arrangement
+    {
+        note(mark, &("guide", guide.segments().len()));
+        mark.add(bytemuck::cast_slice(guide.segments()));
+    }
+    let CopyFormulas {
+        offset,
+        turn,
+        size,
+        opacity,
+    } = &mut look.formulas;
+    for formula in [offset, turn, size, opacity].into_iter().flatten() {
+        for course in &mut formula.courses {
+            note(mark, &("course", course.samples.len()));
+            mark.add(bytemuck::cast_slice(&course.samples));
+            course.samples = [].into();
+        }
+    }
+    note(mark, &look);
 }
 
 fn steady_print(mark: &mut Fingerprint, frame: &SteadyFrame) {

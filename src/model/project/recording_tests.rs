@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{
+    copies::ZoneKnob,
     keyframe::Bend,
     lead::{KnobAddress, LeadScale, LeadWay},
     project::{ClipSpec, TrackKind},
@@ -212,4 +213,32 @@ fn a_second_take_joins_the_first() {
     });
     project.record_clip_knobs(clip, &[hand], CALM).unwrap();
     assert_eq!(keys(&project, clip, position), [0.0, 3.0, 5.0, 8.0]);
+}
+
+/// Место зоны копий мерят пикселями, как и место клипа: круг рукой — горсть ключей, а не ключ на кадр.
+#[test]
+fn a_zone_led_around_becomes_a_few_keys() {
+    let (mut project, clip) = scene();
+    project
+        .set_clip_copies(clip, Some(Default::default()))
+        .unwrap();
+    project
+        .add_copies_zone(clip, MaskVector::ZERO, 100.0)
+        .unwrap();
+    let zone = project.clip(clip).unwrap().copies().unwrap().zones().next();
+    let place = KeyframeParameter::Copies(ZoneKnob::Place.id(zone.unwrap()));
+    let hand = |at: f64| {
+        let (sin, cos) = (at / 4.0 * std::f64::consts::TAU).sin_cos();
+        MaskVector::new((300.0 * cos) as f32, (300.0 * sin) as f32)
+    };
+    let takes = [take(place, [1.0, 5.0], |at| hand(at).into())];
+    project.record_clip_knobs(clip, &takes, CALM).unwrap();
+    let count = keys(&project, clip, place).len();
+    assert!((4..=40).contains(&count), "{count}");
+    for at in [1.0, 1.7, 2.6, 3.3, 4.9] {
+        let clip = project.clip(clip).unwrap();
+        let shown = clip.copies().unwrap().zones_at(seconds(at))[0].place;
+        let away = shown.minus(hand(at)).length();
+        assert!(away < 10.0, "{at}: {away}");
+    }
 }

@@ -4,9 +4,12 @@
 //! для процессора: рамке выделения и смазу хватает нескольких копий, а не всех. Менять их можно только
 //! вместе, за совпадением следит тест `card_and_processor_place_copies_alike`.
 mod queue;
+mod zones;
 
 pub(crate) use queue::WAVE_SEED;
 pub use queue::{CopyOrder, CopyWave};
+pub(crate) use zones::LEAST_REACH;
+pub use zones::{CopyZone, ZoneOutline};
 
 use super::Moment;
 use formula::{Formula, Input, Surroundings};
@@ -67,12 +70,24 @@ impl Arrangement {
 }
 
 /// Чужая фигура или линия отрезками, в точках клипа с копиями.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Guide {
     segments: Vec<[f32; 4]>,
     /// Длина линии от начала до конца каждого отрезка.
     reached: Vec<f32>,
     is_closed: bool,
+}
+
+/// Отрезков бывают тысячи: словами о фигуре сказано только то, что можно прочесть.
+impl std::fmt::Debug for Guide {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Guide")
+            .field("segments", &self.segments.len())
+            .field("length", &self.length())
+            .field("is_closed", &self.is_closed)
+            .finish()
+    }
 }
 
 impl Guide {
@@ -233,7 +248,8 @@ pub(crate) fn cells_inside(guide: &Guide, spacing: [f64; 2]) -> ([u32; 2], [f64;
 const LEAST_SPACING: f64 = 0.5;
 
 /// Сдвиг, поворот, размер и видимость одной копии.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CopyLook {
     /// В пикселях проекта.
     pub offset: [f64; 2],
@@ -384,6 +400,7 @@ pub struct CopiesLook {
     pub formulas: CopyFormulas,
     /// Движения, которые идут по копиям одно за другим.
     pub waves: Vec<CopyWave>,
+    pub zones: Vec<CopyZone>,
 }
 
 /// Дорожки случайных чисел одной копии: сдвиг не должен повторять поворот.
@@ -421,19 +438,27 @@ impl CopiesLook {
         });
         let faded = 1.0 - self.scatter.opacity * (random(4) + 1.0) / 2.0;
         let waved = self.waved(index, place);
+        // Зона смотрит, где копия стоит, пока движения её не тронули: летящая копия не должна в ней мигать.
+        let zoned = self.zoned(offset);
         CopyLook {
-            offset: [0, 1].map(|axis| offset[axis] + waved.offset[axis]),
+            offset: [0, 1].map(|axis| offset[axis] + waved.offset[axis] + zoned.offset[axis]),
             turn_degrees: turn
                 + waved.turn_degrees
+                + zoned.turn_degrees
                 + each.turn_degrees
                 + self.next.turn_degrees * step
                 + self.scatter.turn_degrees * random(2),
             size: (each.size
                 * waved.size
+                * zoned.size
                 * grown(self.next.size, step)
                 * (1.0 + self.scatter.size * random(3)))
             .clamp(0.0, LARGEST_SIZE),
-            opacity: (each.opacity * waved.opacity * grown(self.next.opacity, step) * faded)
+            opacity: (each.opacity
+                * waved.opacity
+                * zoned.opacity
+                * grown(self.next.opacity, step)
+                * faded)
                 .clamp(0.0, 1.0),
         }
     }
@@ -528,7 +553,7 @@ impl CopiesLook {
         } else {
             self.each.size
         };
-        (own * furthest * self.growth_of_waves() * (1.0 + self.scatter.size.abs()))
+        (own * furthest * self.growth_on_the_way() * (1.0 + self.scatter.size.abs()))
             .clamp(0.0, LARGEST_SIZE)
     }
 

@@ -4,7 +4,7 @@ use super::{
     creative::small_button,
     knob_owner::KnobOwner,
     knobs::{self, KnobPanel, RARE},
-    rows::{Edits, HeaderButton, TALL_ROW_HEIGHT, section_header_with},
+    rows::{Edits, HeaderButton, NumberChip, TALL_ROW_HEIGHT, number_chips, section_header_with},
     selection_view::InspectorSelection,
 };
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
     state::pin_tool::PinTool,
     widgets::{control::Availability, icons::IconKind},
 };
-use egui::{Align, Button, Layout, RichText, Ui, Vec2, WidgetInfo, WidgetType};
+use egui::{Align, Button, Layout, RichText, Ui, Vec2};
 use property::Knob;
 
 pub(super) fn show(
@@ -113,24 +113,19 @@ fn rows(
 
 /// Булавки номерами в ряд: на фигуру их уходит десяток, и список занял бы всю панель.
 fn numbers(ui: &mut Ui, clip: &Clip, pins: &Pins, chosen: Option<PinNumber>, edits: &mut Edits) {
-    ui.horizontal_wrapped(|row| {
-        for pin in pins.numbers() {
-            let is_chosen = chosen == Some(pin);
-            let label = pin.value().to_string();
-            let response = row.selectable_label(is_chosen, label);
-            let response = response.on_hover_text("Show it on the picture");
-            let name = pin_name(pin);
-            response.widget_info(|| {
-                WidgetInfo::selected(WidgetType::SelectableLabel, true, is_chosen, &name)
-            });
-            if response.clicked() {
-                edits.pins = Some(PinRequest::Choose {
-                    clip: clip.id(),
-                    pin: (!is_chosen).then_some(pin),
-                });
-            }
-        }
+    let known: Vec<PinNumber> = pins.numbers().collect();
+    let chips = known.iter().map(|pin| NumberChip {
+        number: pin.value(),
+        name: pin_name(*pin),
+        is_chosen: chosen == Some(*pin),
     });
+    if let Some(place) = number_chips(ui, chips) {
+        let pin = known[place];
+        edits.pins = Some(PinRequest::Choose {
+            clip: clip.id(),
+            pin: (chosen != Some(pin)).then_some(pin),
+        });
+    }
 }
 
 fn pin_name(pin: PinNumber) -> String {

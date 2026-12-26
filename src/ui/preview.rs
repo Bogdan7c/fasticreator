@@ -48,6 +48,7 @@ mod title_keys;
 mod title_sides;
 mod track_canvas;
 mod track_fix_canvas;
+mod zones_canvas;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
 use egui::{

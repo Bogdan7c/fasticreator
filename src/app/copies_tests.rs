@@ -1,10 +1,11 @@
 //! Копии глазами человека: кнопка, ручки, кадр, рамка, ключи и отмена.
 use super::{
-    editing_tests::Window,
+    editing_tests::{Window, seconds},
+    mask_tests::drag,
     matte_tests::{color_at, color_at_moment},
 };
 use crate::{
-    editor::{EditorAction, EditorCommand},
+    editor::{CopiesEdit, EditorAction, EditorCommand},
     engine::visible_area,
     library::LibraryTab,
     model::{
@@ -20,6 +21,7 @@ use crate::{
 };
 use egui::{Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
+use property::{Id, KnobValue};
 
 /// Прямоугольник посередине кадра.
 fn with_rectangle() -> (Window, ClipId) {
@@ -335,4 +337,106 @@ fn copies_appear_in_turn_from_the_middle() {
     window.press(Modifiers::CTRL, Key::Z);
     let motion = clip(&window, id).motions().as_slice()[0].kind().clone();
     assert!(!motion.goes_by_copies());
+}
+
+/// Экранное место ручки зоны по её имени.
+fn grip(window: &Window, name: &str) -> egui::Pos2 {
+    window.harness.get_by_label(name).rect().center()
+}
+
+/// Кнопка кладёт зону на середину стены, и копии там сразу крупнее. Зону ведут за середину, размер меняют за
+/// край, мягкость — за внутреннюю линию; каждая протяжка — одна запись в истории.
+#[test]
+fn a_zone_is_led_by_hand_on_the_picture() {
+    let (mut window, id) = with_rectangle();
+    press(&mut window, "Add copies");
+    let frame = width(&window, id);
+    let step = copies(&window, id).vector_at(CopiesKnob::Spacing, Time::ZERO);
+    let gap = MaskVector::new(step.x * 0.5, 0.0);
+    let bare = [0, 0, 0];
+    assert_eq!(color_at(&mut window, gap), bare, "между копиями пусто");
+    press(&mut window, "Add zone");
+    let zone = |window: &Window| copies(window, id).zones_at(Time::ZERO)[0];
+    let fresh = zone(&window);
+    assert_ne!(
+        color_at(&mut window, gap),
+        bare,
+        "копия в зоне доросла до соседки"
+    );
+    assert_eq!(width(&window, id), frame, "рамка стены от зоны не скачет");
+
+    let middle = grip(&window, "Zone 1 on the picture");
+    drag(&mut window, middle, Vec2::new(60.0, 30.0));
+    let moved = zone(&window);
+    assert!(moved.place.x > fresh.place.x + 30.0 && moved.place.y > fresh.place.y + 15.0);
+    assert_eq!(moved.reach(), fresh.reach());
+    let edge = grip(&window, "Zone 1 edge");
+    drag(&mut window, edge, Vec2::new(40.0, 0.0));
+    let grown = zone(&window);
+    assert!(grown.reach().x > moved.reach().x + 20.0, "{grown:?}");
+    assert_eq!(grown.place, moved.place);
+    let soft = grip(&window, "Zone 1 soft edge");
+    drag(&mut window, soft, Vec2::new(-15.0, 0.0));
+    assert!(zone(&window).soft < grown.soft);
+
+    for expected in [grown, moved, fresh] {
+        window.press(Modifiers::CTRL, Key::Z);
+        assert_eq!(zone(&window), expected);
+    }
+    press(&mut window, "Remove zone");
+    assert_eq!(copies(&window, id).zones().count(), 0);
+}
+
+/// Ромбик у места зоны и протяжка в другое время — зона едет сама. Вторая зона открывается своим номером.
+#[test]
+fn a_zone_moves_by_keys() {
+    let (mut window, id) = with_rectangle();
+    press(&mut window, "Add copies");
+    press(&mut window, "Add zone");
+    press(&mut window, "Add Zone 1: Place keyframe at the playhead");
+    window.seek(1.0);
+    let middle = grip(&window, "Zone 1 on the picture");
+    drag(&mut window, middle, Vec2::new(80.0, 0.0));
+    let at = |moment: f64| {
+        let copies = copies(&window, id);
+        copies.zones_at(seconds(moment))[0].place.x
+    };
+    let way = [0.0, 0.5, 1.0].map(at);
+    assert!(way[0] < way[1] && way[1] < way[2], "{way:?}");
+
+    press(&mut window, "Add zone");
+    let opened = window
+        .harness
+        .state()
+        .state
+        .zones
+        .open_of(clip(&window, id));
+    assert_eq!(opened.map(|zone| zone.value()), Some(2));
+    press(&mut window, "Zone 1");
+    let opened = window
+        .harness
+        .state()
+        .state
+        .zones
+        .open_of(clip(&window, id));
+    assert_eq!(opened.map(|zone| zone.value()), Some(1));
+}
+
+/// Кольцо внутри пустое, поэтому зона ложится на первую копию, а не в середину: видно, что она делает.
+#[test]
+fn the_first_zone_of_a_ring_lies_on_a_copy() {
+    let (mut window, id) = with_rectangle();
+    press(&mut window, "Add copies");
+    let circle = KnobValue::Choice(Id::new("circle").unwrap());
+    let edit = CopiesEdit::Values([(CopiesKnob::Arrange.id(), circle)].into());
+    let command = EditorCommand::EditCopies { clip: id, edit };
+    window
+        .app()
+        .apply_actions(vec![EditorAction::Command(command)]);
+    window.settle();
+    press(&mut window, "Add zone");
+    let zone = copies(&window, id).zones_at(Time::ZERO)[0];
+    let radius = number(&window, id, CopiesKnob::Radius);
+    let away = zone.place.minus(MaskVector::new(0.0, -radius)).length();
+    assert!(away < 1.0, "{:?} вместо верха кольца {radius}", zone.place);
 }

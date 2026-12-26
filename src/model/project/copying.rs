@@ -2,7 +2,7 @@
 use super::{Clip, ClipOpError, ClipSights, EditOutcome, Project};
 use crate::model::{
     clip_style::ClipStyle,
-    copies::{Copies, CopiesKnob},
+    copies::{Copies, CopiesKnob, ZoneNumber},
     ids::ClipId,
     keyframe::{KeyframeError, KeyframeParameter, StyleParameter},
     mask::MaskVector,
@@ -72,6 +72,7 @@ impl Clip {
             && !moves(Scale.into())
             && CopiesKnob::LENGTHS.into_iter().all(is_plain);
         let gives_turn = !moves(Rotation.into()) && is_plain(CopiesKnob::EachTurn);
+        let old = self.style.clone();
         if stands {
             self.style.pivot = center;
             self.style.put_pivot(center);
@@ -83,9 +84,12 @@ impl Clip {
         if gives_turn {
             self.style.rotation = 0.0;
         }
+        let now = self.style.clone();
         let Some(copies) = self.copies_mut() else {
             return;
         };
+        // На экране зоны остаются там же.
+        copies.move_zones(|place| now.untouched(old.on_frame(place)));
         if gives_size {
             copies.grow(size / 100.0);
         }
@@ -101,9 +105,13 @@ impl Clip {
         if self.moves(KeyframeParameter::Position) {
             return;
         }
-        let place = self.style.pivot_place();
+        let old = self.style.clone();
         self.style.pivot = center;
-        self.style.put_pivot(place);
+        self.style.put_pivot(old.pivot_place());
+        let now = self.style.clone();
+        if let Some(copies) = self.copies_mut() {
+            copies.move_zones(|place| now.untouched(old.on_frame(place)));
+        }
     }
 
     /// Клип скопировали вместе с фигурой: копия стоит по копии.
@@ -205,6 +213,28 @@ impl Project {
         let is_new = clip.copies != copies;
         clip.copies = copies;
         Ok(EditOutcome::of(is_new))
+    }
+
+    pub fn add_copies_zone(
+        &mut self,
+        clip: ClipId,
+        place: MaskVector,
+        radius: f32,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let clip = self.editable_clip_mut(clip)?;
+        let copies = clip.copies_mut().ok_or(ClipOpError::CopiesRejected)?;
+        let added = copies.add_zone(place, radius);
+        added.map_or(Err(ClipOpError::TooManyZones), |_| Ok(EditOutcome::Changed))
+    }
+
+    pub fn remove_copies_zone(
+        &mut self,
+        clip: ClipId,
+        zone: ZoneNumber,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let clip = self.editable_clip_mut(clip)?;
+        let copies = clip.copies_mut().ok_or(ClipOpError::CopiesRejected)?;
+        Ok(EditOutcome::of(copies.remove_zone(zone)))
     }
 
     /// Новые постоянные значения ручек копий.

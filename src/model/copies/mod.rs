@@ -2,6 +2,11 @@
 //!
 //! Документ хранит только ручки. Где стоит каждая копия, считает видеокарта, а процессору достаются
 //! несколько крайних для рамки выделения.
+mod zones;
+
+use zones::MOST_ZONES;
+pub use zones::{Zone, ZoneKnob, ZoneNumber, ZoneShape};
+
 use super::{
     ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, settled},
@@ -12,7 +17,7 @@ use super::{
 use crate::model::inherit::{Inherit, pick, pick_each};
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description, holds};
-use std::sync::LazyLock;
+use std::{collections::BTreeSet, sync::LazyLock};
 
 /// Описания в том же порядке, что в `knobs.toml`.
 static KNOBS: LazyLock<Vec<Knob>> = LazyLock::new(|| {
@@ -84,18 +89,28 @@ impl CopiesKnob {
         Self::EACH.iter().any(|knob| knob.id() == id)
     }
 
-    pub fn described(id: Id) -> Option<&'static Knob> {
+    /// Описание ручки самих копий, без зон.
+    fn described(id: Id) -> Option<&'static Knob> {
         KNOBS.iter().find(|knob| knob.id() == id)
     }
 
     /// Название для списка ключей: там не видно, чья это ручка, а «Turn» у копий не один.
     pub fn label(id: Id) -> Option<String> {
+        if let Some((zone, knob)) = ZoneKnob::from_id(id) {
+            return Some(format!("{}: {}", zone.label(), knob.knob().name()));
+        }
         let knob = Self::described(id)?;
         Some(match knob.group() {
             Some(group) => format!("Copies: {}, {}", knob.name(), group.to_lowercase()),
             None => format!("Copies: {}", knob.name()),
         })
     }
+}
+
+/// Описание ручки копий или любой их зоны.
+pub fn described(id: Id) -> Option<&'static Knob> {
+    let zone = || ZoneKnob::from_id(id).map(|(_, knob)| knob.knob());
+    CopiesKnob::described(id).or_else(zone)
 }
 
 /// Как копии стоят.
@@ -134,6 +149,7 @@ pub struct Copies {
     /// Клип с фигурой, вдоль которой или внутри которой стоят копии; разрезанный — всеми кусками. Пусто —
     /// фигуру не выбрали.
     guide: Vec<ClipId>,
+    zones: BTreeSet<ZoneNumber>,
 }
 
 impl Inherit for Copies {
@@ -142,6 +158,7 @@ impl Inherit for Copies {
             values: pick_each(&self.values, &then.values, &now.values),
             keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
             guide: pick(&self.guide, &then.guide, &now.guide),
+            zones: pick(&self.zones, &then.zones, &now.zones),
         }
     }
 }
@@ -204,17 +221,39 @@ impl Copies {
     }
 
     /// Копии из файла. Чужие и негодные значения не остаются.
-    pub fn restored(saved: &KnobValues, mut keyframes: KnobKeyframes, guide: Vec<ClipId>) -> Self {
+    pub fn restored(
+        saved: &KnobValues,
+        mut keyframes: KnobKeyframes,
+        guide: Vec<ClipId>,
+        zones: impl IntoIterator<Item = ZoneNumber>,
+    ) -> Self {
         let mut fresh = Self {
             guide,
+            zones: zones.into_iter().take(MOST_ZONES).collect(),
             ..Self::default()
         };
         for (key, value) in saved {
             fresh.set_constant(*key, value);
         }
-        keyframes.retain(|key| CopiesKnob::described(key).is_some());
+        keyframes.retain(|key| fresh.knob(key).is_some());
         fresh.keyframes = keyframes;
         fresh
+    }
+
+    /// Описание ручки копий или их зоны. `None` — такой здесь нет.
+    pub fn knob(&self, key: Id) -> Option<&'static Knob> {
+        CopiesKnob::described(key).or_else(|| {
+            let (zone, knob) = ZoneKnob::from_id(key)?;
+            self.zones.contains(&zone).then(|| knob.knob())
+        })
+    }
+
+    /// Имена всех ручек, видны они сейчас или нет.
+    pub fn knob_ids(&self) -> Vec<Id> {
+        let own = CopiesKnob::all().iter().map(Knob::id);
+        let zones = self.zones();
+        let zones = zones.flat_map(|zone| ZoneKnob::ALL.map(|knob| knob.id(zone)));
+        own.chain(zones).collect()
     }
 
     pub fn guide(&self) -> &[ClipId] {
@@ -238,13 +277,13 @@ impl Copies {
     }
 
     pub fn constant(&self, key: Id) -> Option<KnobValue> {
-        let knob = CopiesKnob::described(key)?;
+        let knob = self.knob(key)?;
         let own = self.values.get(&key).cloned();
         Some(own.unwrap_or_else(|| knob.default()))
     }
 
     pub fn value_at(&self, key: Id, at: Time) -> Option<KnobValue> {
-        let (knob, own) = (CopiesKnob::described(key)?, self.constant(key)?);
+        let (knob, own) = (self.knob(key)?, self.constant(key)?);
         Some(self.keyframes.settle(key, knob, &own, at))
     }
 
@@ -310,10 +349,23 @@ impl Copies {
             };
             self.set_constant(knob.id(), &grown);
         }
+        for zone in self.zones().collect::<Vec<_>>() {
+            for knob in [ZoneKnob::Radius, ZoneKnob::Sides, ZoneKnob::Shift] {
+                let key = knob.id(zone);
+                let grown = match self.constant(key) {
+                    Some(KnobValue::Number(own)) => KnobValue::Number(own * share),
+                    Some(KnobValue::Vector2(own)) => {
+                        KnobValue::Vector2(own.map(|side| side * share))
+                    }
+                    _ => continue,
+                };
+                self.set_constant(key, &grown);
+            }
+        }
     }
 
     pub(crate) fn set_constant(&mut self, key: Id, value: &KnobValue) {
-        let Some(knob) = CopiesKnob::described(key) else {
+        let Some(knob) = self.knob(key) else {
             return;
         };
         let Some(value) = knob.accepted(value) else {
@@ -332,13 +384,15 @@ impl Copies {
         at: Time,
         value: &KnobValue,
     ) -> Result<(), KeyframeError> {
-        let knob = CopiesKnob::described(key).ok_or(KeyframeError::ParameterNotAnimated)?;
-        self.keyframes.upsert_knob(knob, at, value)
+        let knob = self.knob(key).ok_or(KeyframeError::ParameterNotAnimated)?;
+        // Описание у всех зон одно, а ключи у каждой свои: дорожку называет имя ручки.
+        let own = knob.clone().called(key, knob.name());
+        self.keyframes.upsert_knob(&own, at, value)
     }
 
     pub(crate) fn change_track(&mut self, key: Id, edit: TrackEdit) -> Result<(), KeyframeError> {
-        self.keyframes
-            .change_knob(key, CopiesKnob::described(key), edit)
+        let knob = self.knob(key);
+        self.keyframes.change_knob(key, knob, edit)
     }
 
     /// Останавливает анимацию на том, что видно в момент `at`.
