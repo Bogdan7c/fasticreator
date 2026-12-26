@@ -11,7 +11,7 @@ use crate::model::effects::EffectTarget;
 use crate::state::UiState;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::template_shelf::ShelvedTemplate;
-use crate::theme::shape::CARD_RADIUS;
+use crate::theme::shape::{CARD_RADIUS, icon_in};
 use crate::ui::effect_menu;
 use crate::widgets::chrome::report_button_accessibility;
 use crate::widgets::control::{Availability, allocate_control};
@@ -349,7 +349,8 @@ fn favorite_star(ui: &mut Ui, tile: &Response, is_favorite: bool, config: &AppCo
     };
     let painter = ui.painter_at(tile.rect);
     painter.rect_filled(place, CARD_RADIUS, config.theme.overlay_bg);
-    draw_icon(&painter, place.shrink(3.0), icon, color);
+    let sign = Rect::from_center_size(place.center(), Vec2::splat(icon_in(STAR)));
+    draw_icon(&painter, sign, icon, color);
     report_button_accessibility(&star, Availability::enabled(), hint);
     star.on_hover_text(hint).clicked()
 }

@@ -9,6 +9,7 @@ use crate::model::keyframe::{
 };
 use crate::model::project::{Clip, PathEdit, PlaceAxes};
 use crate::model::time::Time;
+use crate::theme::shape::icon_in;
 use crate::ui::name_field;
 use crate::widgets::curve_editor::curve_editor;
 use crate::widgets::menu::{MENU_WIDTH, menu_header, menu_marked_row, menu_row, menu_separator};
@@ -348,7 +349,8 @@ fn saved_rows(
                 } else {
                     config.theme.text_secondary
                 };
-                draw_icon(menu.painter(), place.shrink(3.0), IconKind::Trash, color);
+                let sign = Rect::from_center_size(center, Vec2::splat(icon_in(DELETE_BUTTON)));
+                draw_icon(menu.painter(), sign, IconKind::Trash, color);
             }
             if button.clicked() {
                 let name = curve.name.clone();

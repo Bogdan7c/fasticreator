@@ -6,7 +6,7 @@ use egui::{
 };
 
 use crate::config::{AppConfig, AppTheme};
-use crate::theme::shape::{BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_RADIUS};
+use crate::theme::shape::{BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_RADIUS, TOOL_ICON};
 use crate::widgets::chrome::{draw_focus_ring, report_button_accessibility};
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, allocate_control,
@@ -14,8 +14,7 @@ use crate::widgets::control::{
 use crate::widgets::icons::{IconKind, draw_icon};
 
 const SIDE_INSET: f32 = 12.0;
-const ICON_SIZE: f32 = 14.0;
-const ICON_GAP: f32 = 7.0;
+const ICON_GAP: f32 = 5.0;
 const LABEL_SIZE: f32 = 12.5;
 const TOGGLE_HEIGHT: f32 = 24.0;
 const TOGGLE_INSET: f32 = 9.0;
@@ -60,7 +59,7 @@ pub fn labelled_button(
     let measured = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), theme.text_primary);
-    let lead = icon.map_or(0.0, |_| ICON_SIZE + ICON_GAP);
+    let lead = icon.map_or(0.0, |_| TOOL_ICON + ICON_GAP);
     let width = (SIDE_INSET * 2.0 + lead + measured.size().x).ceil();
     let response = allocate_control(
         ui,
@@ -84,10 +83,10 @@ pub fn labelled_button(
     let ink = style.text(state);
     let left = rect.left() + SIDE_INSET;
     if let Some(icon) = icon {
-        let center = Pos2::new(left + ICON_SIZE / 2.0, rect.center().y);
+        let center = Pos2::new(left + TOOL_ICON / 2.0, rect.center().y);
         draw_icon(
             &painter,
-            Rect::from_center_size(center, Vec2::splat(ICON_SIZE)),
+            Rect::from_center_size(center, Vec2::splat(TOOL_ICON)),
             icon,
             ink,
         );

@@ -1,169 +1,105 @@
-//! Значки, описанные таблицами штрихов: форма задаётся данными, рисует один общий код.
+//! Какой значок набора у какой кнопки. Сами линии лежат в [`lucide`].
 
-pub mod controls;
-pub mod library_bar;
-pub mod library_tabs;
-pub mod timeline_toolbar;
-pub mod track_header;
-pub mod window_chrome;
+// Таблица сгенерирована: строка на каждую из тысяч точек никому не нужна.
+#[rustfmt::skip]
+pub mod lucide;
 
-use crate::glyph::Glyph;
-use crate::icons::{IconKind, IconState};
+use crate::glyph::Icon;
+use crate::icons::IconKind;
 use crate::timeline_icons::TimelineIconKind;
 
-/// Значок для вида кнопки или заголовка таймлайна, если он описан таблицей штрихов.
-pub fn for_timeline_icon(kind: TimelineIconKind) -> Option<&'static Glyph> {
-    timeline_toolbar::for_kind(kind).or_else(|| track_header::for_kind(kind))
+pub const fn for_icon(kind: IconKind) -> Icon {
+    let glyph = match kind {
+        IconKind::Play => return Icon::filled(&lucide::PLAY),
+        IconKind::Pause => return Icon::filled(&lucide::PAUSE),
+        IconKind::StarFilled => return Icon::filled(&lucide::STAR),
+        IconKind::Star => &lucide::STAR,
+        IconKind::Media => &lucide::CLAPPERBOARD,
+        IconKind::Audio => &lucide::MUSIC,
+        IconKind::Text => &lucide::TYPE,
+        IconKind::Graphics => &lucide::SHAPES,
+        IconKind::Effects => &lucide::SPARKLES,
+        IconKind::Captions => &lucide::CAPTIONS,
+        IconKind::Filters => &lucide::PALETTE,
+        IconKind::Search => &lucide::SEARCH,
+        IconKind::Plus => &lucide::PLUS,
+        IconKind::Grid => &lucide::LAYOUT_GRID,
+        IconKind::List => &lucide::LIST,
+        IconKind::Sort => &lucide::ARROW_DOWN_UP,
+        IconKind::Filter => &lucide::LIST_FILTER,
+        IconKind::Layout => &lucide::PANELS_TOP_LEFT,
+        IconKind::Keyboard => &lucide::KEYBOARD,
+        IconKind::Export => &lucide::UPLOAD,
+        IconKind::Close => &lucide::X,
+        IconKind::Minimize => &lucide::MINUS,
+        IconKind::Maximize => &lucide::SQUARE,
+        IconKind::JumpStart => &lucide::SKIP_BACK,
+        IconKind::JumpEnd => &lucide::SKIP_FORWARD,
+        IconKind::StepBack => &lucide::STEP_BACK,
+        IconKind::StepForward => &lucide::STEP_FORWARD,
+        IconKind::MoveUp => &lucide::CHEVRON_UP,
+        IconKind::MoveDown => &lucide::CHEVRON_DOWN,
+        IconKind::Volume => &lucide::VOLUME_2,
+        IconKind::FitFrame => &lucide::MAXIMIZE,
+        IconKind::Aspect => &lucide::PROPORTIONS,
+        IconKind::Menu => &lucide::MENU,
+        IconKind::Reset => &lucide::ROTATE_CCW,
+        IconKind::Dice => &lucide::DICES,
+        IconKind::Mask => &lucide::CIRCLE_DASHED,
+        IconKind::Link => &lucide::LINK,
+        IconKind::Target => &lucide::CROSSHAIR,
+        IconKind::Dropper => &lucide::PIPETTE,
+        IconKind::Trash => &lucide::TRASH_2,
+        IconKind::Folder => &lucide::FOLDER,
+        IconKind::Warning => &lucide::TRIANGLE_ALERT,
+        // В наборе «vertical» — направление линии, к которой прижимают, а не движения.
+        IconKind::AlignLeft => &lucide::ALIGN_START_VERTICAL,
+        IconKind::AlignCenter => &lucide::ALIGN_CENTER_VERTICAL,
+        IconKind::AlignRight => &lucide::ALIGN_END_VERTICAL,
+        IconKind::AlignTop => &lucide::ALIGN_START_HORIZONTAL,
+        IconKind::AlignMiddle => &lucide::ALIGN_CENTER_HORIZONTAL,
+        IconKind::AlignBottom => &lucide::ALIGN_END_HORIZONTAL,
+    };
+    Icon::outline(glyph)
 }
 
-/// Значок для вида `IconKind` в заданном состоянии, если он описан таблицей штрихов.
-pub fn for_icon(kind: IconKind, state: IconState) -> Option<&'static Glyph> {
-    library_tabs::for_kind(kind, state)
-        .or_else(|| window_chrome::for_kind(kind))
-        .or_else(|| library_bar::for_kind(kind))
-        .or_else(|| controls::for_kind(kind))
+pub const fn for_timeline_icon(kind: TimelineIconKind) -> Icon {
+    let glyph = match kind {
+        TimelineIconKind::Cursor => &lucide::MOUSE_POINTER_2,
+        TimelineIconKind::Split => &lucide::SCISSORS,
+        TimelineIconKind::Trim => &lucide::UNFOLD_HORIZONTAL,
+        TimelineIconKind::Undo => &lucide::UNDO_2,
+        TimelineIconKind::Redo => &lucide::REDO_2,
+        TimelineIconKind::SplitLeft => &lucide::ARROW_RIGHT_TO_LINE,
+        TimelineIconKind::SplitRight => &lucide::ARROW_LEFT_TO_LINE,
+        TimelineIconKind::Delete => &lucide::TRASH_2,
+        TimelineIconKind::Marker => &lucide::BOOKMARK,
+        TimelineIconKind::Freeze => &lucide::SNOWFLAKE,
+        TimelineIconKind::Reverse => &lucide::REWIND,
+        // Ось здесь вертикальная: картинка отражается слева направо.
+        TimelineIconKind::Mirror => &lucide::FLIP_VERTICAL_2,
+        TimelineIconKind::Rotate => &lucide::ROTATE_CW,
+        TimelineIconKind::Crop => &lucide::CROP,
+        TimelineIconKind::Speed => &lucide::GAUGE,
+        TimelineIconKind::Keyframes => &lucide::DIAMOND,
+        TimelineIconKind::Mixer => &lucide::SLIDERS_VERTICAL,
+        TimelineIconKind::Balance => &lucide::AUDIO_LINES,
+        TimelineIconKind::PauseOnScrub => &lucide::CIRCLE_PAUSE,
+        TimelineIconKind::Magnet => &lucide::MAGNET,
+        TimelineIconKind::Snap => &lucide::FOLD_HORIZONTAL,
+        TimelineIconKind::Link => &lucide::LINK,
+        TimelineIconKind::ZoomIn => &lucide::ZOOM_IN,
+        TimelineIconKind::ZoomOut => &lucide::ZOOM_OUT,
+        TimelineIconKind::Fit => &lucide::MOVE_HORIZONTAL,
+        TimelineIconKind::Eye => &lucide::EYE,
+        TimelineIconKind::Lock => &lucide::LOCK,
+        TimelineIconKind::Volume => &lucide::VOLUME_2,
+        TimelineIconKind::Film => &lucide::FILM,
+        TimelineIconKind::TextTrack => &lucide::TYPE,
+        TimelineIconKind::Mic => &lucide::MIC,
+    };
+    Icon::outline(glyph)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        controls, for_icon, for_timeline_icon, library_bar, library_tabs, timeline_toolbar,
-        track_header, window_chrome,
-    };
-    use crate::icons::{IconKind, IconState};
-    use crate::timeline_icons::TimelineIconKind as Kind;
-    use std::collections::HashSet;
-
-    /// Виды кнопок, чей рисунок целиком задан таблицами: старого кода рисования для них нет.
-    const TABLE_KINDS: [Kind; 23] = [
-        Kind::Cursor,
-        Kind::Split,
-        Kind::Delete,
-        Kind::Marker,
-        Kind::Magnet,
-        Kind::Link,
-        Kind::Fit,
-        Kind::Undo,
-        Kind::Redo,
-        Kind::SplitLeft,
-        Kind::SplitRight,
-        Kind::Crop,
-        Kind::Mic,
-        Kind::Snap,
-        Kind::PreviewAxis,
-        Kind::ZoomIn,
-        Kind::ZoomOut,
-        Kind::Film,
-        Kind::Lock,
-        Kind::Eye,
-        Kind::Volume,
-        Kind::More,
-        Kind::TextTrack,
-    ];
-
-    /// Каждый такой вид обязан иметь таблицу: иначе кнопка упала бы в `unreachable!`.
-    #[test]
-    fn every_table_kind_resolves_to_a_glyph() {
-        for kind in TABLE_KINDS {
-            assert!(
-                for_timeline_icon(kind).is_some(),
-                "для {kind:?} нет таблицы штрихов"
-            );
-        }
-    }
-
-    /// Виды значков с таблицами: старого кода рисования для них нет.
-    const ICON_TABLE_KINDS: [IconKind; 21] = [
-        IconKind::Media,
-        IconKind::Audio,
-        IconKind::Text,
-        IconKind::Stickers,
-        IconKind::Graphics,
-        IconKind::Effects,
-        IconKind::Transitions,
-        IconKind::Captions,
-        IconKind::Layout,
-        IconKind::Keyboard,
-        IconKind::Minimize,
-        IconKind::Maximize,
-        IconKind::Close,
-        IconKind::Menu,
-        IconKind::Play,
-        IconKind::FitFrame,
-        IconKind::Search,
-        IconKind::Sort,
-        IconKind::Filter,
-        IconKind::Pause,
-        IconKind::Reset,
-    ];
-
-    /// Каждый такой вид обязан иметь таблицу, иначе значок упал бы в `unreachable!`.
-    #[test]
-    fn every_icon_table_kind_resolves_to_a_glyph() {
-        for kind in ICON_TABLE_KINDS {
-            assert!(
-                for_icon(kind, IconState::Rest).is_some(),
-                "для {kind:?} нет таблицы штрихов"
-            );
-        }
-    }
-
-    /// Выбранная вкладка берёт залитый значок, если он измерен, а иначе остаётся прежней.
-    #[test]
-    fn selected_tabs_use_filled_glyphs_when_measured() {
-        for kind in [
-            IconKind::Media,
-            IconKind::Text,
-            IconKind::Graphics,
-            IconKind::Effects,
-            IconKind::Transitions,
-            IconKind::Captions,
-        ] {
-            let rest = for_icon(kind, IconState::Rest).unwrap();
-            let active = for_icon(kind, IconState::Active).unwrap();
-            assert_ne!(rest.name, active.name, "у {kind:?} нет залитого варианта");
-        }
-        // У Audio и Stickers выбранное состояние в эталоне не снято: значок остаётся прежним.
-        for kind in [IconKind::Audio, IconKind::Stickers] {
-            let rest = for_icon(kind, IconState::Rest).unwrap();
-            let active = for_icon(kind, IconState::Active).unwrap();
-            assert_eq!(rest.name, active.name);
-        }
-    }
-
-    /// Все значки всех модулей одним списком.
-    fn all_glyphs() -> Vec<(&'static str, &'static crate::glyph::Glyph)> {
-        timeline_toolbar::ALL
-            .iter()
-            .chain(controls::ALL)
-            .chain(library_bar::ALL)
-            .chain(library_tabs::ALL)
-            .chain(track_header::ALL)
-            .chain(window_chrome::ALL)
-            .copied()
-            .collect()
-    }
-
-    /// Имена значков уникальны: по имени кэшируется маска, одинаковые имена перепутали бы значки.
-    #[test]
-    fn glyph_names_are_unique() {
-        let mut seen = HashSet::new();
-        for (name, glyph) in all_glyphs() {
-            assert_eq!(name, glyph.name, "ключ списка не совпал с именем значка");
-            assert!(
-                seen.insert(glyph.name),
-                "имя {} встречается дважды",
-                glyph.name
-            );
-        }
-    }
-
-    /// Значки непустые и не выходят за свои рамки.
-    #[test]
-    fn glyphs_are_non_empty_and_inside_their_frames() {
-        for (name, glyph) in all_glyphs() {
-            assert!(!glyph.points().is_empty(), "значок {name} пуст");
-            assert!(glyph.is_within_frame(), "значок {name} выходит за рамку");
-        }
-    }
-}
+mod tests;

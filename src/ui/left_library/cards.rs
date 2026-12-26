@@ -24,7 +24,7 @@ use egui::{
 use crate::config::AppConfig;
 use crate::model::project::Material;
 use crate::theme::UNTINTED;
-use crate::theme::shape::CARD_RADIUS;
+use crate::theme::shape::{CARD_RADIUS, icon_in};
 use crate::ui::source_path::SourcePath;
 // Импортируем peaks формы волны.
 use crate::media::payload::Waveform;
@@ -339,7 +339,7 @@ fn paint_card(
     let response = ui.interact(whole_card, id, Sense::click_and_drag());
     // Живописец миниатюры: фигуры не выходят за её пределы.
     let painter = ui.painter_at(rect);
-    // Фон миниатюры: почти чёрный, как в оригинале.
+    // Фон миниатюры: почти чёрный.
     painter.rect_filled(rect, CARD_CORNER, config.theme.media_bg);
     // Результат media service рисуется как texture или waveform; силуэт не выдаётся за данные файла.
     draw_media_visual(&painter, rect, row, config);
@@ -646,7 +646,10 @@ fn icon_button_with(
     // Значок внутри кнопки.
     draw_icon(
         &painter,
-        Rect::from_center_size(response.rect.center(), Vec2::splat(CARD_BUTTON_SIZE * 0.58)),
+        Rect::from_center_size(
+            response.rect.center(),
+            Vec2::splat(icon_in(CARD_BUTTON_SIZE)),
+        ),
         kind,
         style.text(state),
     );

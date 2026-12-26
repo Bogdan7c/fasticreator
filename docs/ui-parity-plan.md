@@ -165,7 +165,7 @@ reset/show/hide/zoom и повторное открытие работают; д
 - [ ] Исправить sidebar width, вкладки, toolbar, Import tile и empty-state hierarchy.
 - [ ] Сохранить разные empty/no-results/loading/error/offline/unavailable состояния.
 - [ ] Согласовать list/grid cards, filmstrip area, label truncation и selection marks.
-- [~] Довести palette, typography, outline/filled icons, borders и control sizes по tokens. Значки: 49 измерены и подключены (среднее RMSE 0.043), статус и пробелы — [icon-parity.md](icon-parity.md); palette, borders и размеры кнопок остаются.
+- [~] Довести palette, typography, outline/filled icons, borders и control sizes по tokens. Значки — открытый набор [Lucide](../crates/fasticut-ui/icons/lucide/README.md); palette, borders и размеры кнопок остаются.
 - [ ] Вынести новые painter shapes в fasticut-ui, input оставить в соответствующем widget.
 - [ ] Проверить hover/pressed/selected/disabled/focus, tooltip и pointer/keyboard hitbox.
 

@@ -1,306 +1,232 @@
-//! Значки как таблицы штрихов: форма задаётся данными, а не кодом рисования.
+//! Значок как данные: ломаные на поле 24×24, один код рисования на весь набор.
 //!
-//! Зачем таблицы. Значки сверяются с эталоном по пикселям, поэтому их форма — это набор
-//! измеренных чисел. Данные легко править, проверять тестами без окна (значок непустой и не
-//! выходит за свою рамку) и сравнивать с эталоном автоматически. Код рисования один на все
-//! значки и не знает, что именно он рисует.
-//!
-//! Координаты — в точках внутри рамки значка, начало в левом верхнем углу рамки. Точка `(0, 0)`
-//! — левый верхний угол левого верхнего пикселя, центр пикселя лежит в `(0.5, 0.5)`.
-//!
-//! Рисование. Значок растеризуется один раз на каждую плотность пикселей в маску покрытия
-//! ([`crate::glyph_raster`]) и выводится готовой картинкой, привязанной к физическим пикселям.
-//! Так сглаживание не зависит от токенизатора линий egui, а форма остаётся векторной и
-//! чёткой при любом масштабе интерфейса.
+//! Маска строится один раз на каждый размер и плотность пикселей ([`crate::glyph_raster`]) и
+//! выводится картинкой, привязанной к физическим пикселям. Поэтому один значок одинаков во всех
+//! кнопках и остаётся чётким при любом масштабе интерфейса.
 
 use egui::emath::GuiRounding;
-use egui::{
-    Color32, ColorImage, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions, Vec2,
-};
+use egui::{Color32, ColorImage, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions};
 
-use crate::glyph_raster::{arc_points, pad_pixels};
+use crate::glyph_raster::PAD_PIXELS;
 
-/// Точка в координатах рамки значка.
+/// Точка поля значка: начало слева сверху, ось Y вниз.
 pub type Pt = (f32, f32);
 
-/// Один штрих или заливка значка.
+/// Сторона поля, на котором нарисован набор.
+pub const FIELD: f32 = 24.0;
+
+/// Одна линия значка.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Part {
-    /// Отрезок между двумя точками.
-    Line(Pt, Pt),
-    /// Ломаная без замыкания.
-    Path(&'static [Pt]),
-    /// Замкнутая обводка многоугольника.
-    Outline(&'static [Pt]),
-    /// Дуга окружности; углы в градусах от оси X, растут по часовой стрелке (ось Y вниз).
-    Arc {
-        /// Центр окружности.
-        center: Pt,
-        /// Радиус окружности.
-        radius: f32,
-        /// Начальный угол дуги.
-        from_deg: f32,
-        /// Конечный угол дуги.
-        to_deg: f32,
-    },
-    /// Обводка окружности.
-    Ring {
-        /// Центр окружности.
-        center: Pt,
-        /// Радиус окружности.
-        radius: f32,
-    },
-    /// Закрашенный круг.
-    Disc {
-        /// Центр круга.
-        center: Pt,
-        /// Радиус круга.
-        radius: f32,
-    },
-    /// Обводка прямоугольника со скруглением углов.
-    Frame {
-        /// Левый верхний угол.
-        min: Pt,
-        /// Правый нижний угол.
-        max: Pt,
-        /// Радиус скругления.
-        radius: f32,
-    },
-    /// Закрашенный прямоугольник со скруглением углов.
-    Block {
-        /// Левый верхний угол.
-        min: Pt,
-        /// Правый нижний угол.
-        max: Pt,
-        /// Радиус скругления.
-        radius: f32,
-    },
-    /// Закрашенный многоугольник; может быть вогнутым (правило чётности).
-    Fill(&'static [Pt]),
-    /// Штрих с собственной толщиной вместо общей толщины значка.
-    Thick {
-        /// Толщина штриха в точках.
-        width: f32,
-        /// Штрих, который рисуется этой толщиной.
-        part: &'static Part,
-    },
-    /// Вырез: стирает то, что нарисовано раньше в этой же области (паз, щель, «окно»).
-    Cut(&'static Part),
-    /// Часть значка, нарисованная приглушённым цветом (пунктир «вырезаемой» стороны и т. п.).
-    Faded {
-        /// Во сколько раз цвет слабее основного, от 0 до 1.
-        alpha: f32,
-        /// Приглушаемая часть.
-        part: &'static Part,
-    },
+pub enum Contour {
+    /// Ломаная с двумя концами.
+    Open(&'static [Pt]),
+    /// Ломаная, где последняя точка соединена с первой.
+    Closed(&'static [Pt]),
 }
 
-/// Значок: имя, размер рамки, толщина штриха и список штрихов.
-#[derive(Debug, Clone, Copy, PartialEq)]
+impl Contour {
+    pub const fn points(&self) -> &'static [Pt] {
+        match self {
+            Self::Open(points) | Self::Closed(points) => points,
+        }
+    }
+
+    /// Отрезки ломаной. Одна точка даёт отрезок нулевой длины: обводка превращает его в кружок.
+    pub fn segments(&self) -> impl Iterator<Item = (Pt, Pt)> + '_ {
+        let points = self.points();
+        let count = match self {
+            Self::Open(_) if points.len() > 1 => points.len() - 1,
+            Self::Open(_) | Self::Closed(_) => points.len(),
+        };
+        (0..count).map(move |index| (points[index], points[(index + 1) % points.len()]))
+    }
+}
+
+/// Линии значка из набора.
+#[derive(Debug, PartialEq)]
 pub struct Glyph {
-    /// Уникальное имя: по нему кэшируется готовая маска.
+    /// Имя файла в наборе.
     pub name: &'static str,
-    /// Ширина рамки значка в точках.
-    pub width: f32,
-    /// Высота рамки значка в точках.
-    pub height: f32,
-    /// Толщина линий значка в точках.
-    pub stroke: f32,
-    /// Штрихи значка в порядке рисования.
-    pub parts: &'static [Part],
+    pub contours: &'static [Contour],
 }
 
-/// Готовая к выводу маска значка в памяти контекста egui.
+/// Как значок закрашен.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Finish {
+    /// Только линии.
+    Outline,
+    /// Линии и всё, что внутри них.
+    Filled,
+}
+
+/// Значок кнопки: линии набора и то, как они закрашены.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Icon {
+    pub glyph: &'static Glyph,
+    pub finish: Finish,
+}
+
 #[derive(Clone)]
 struct CachedMask {
-    /// Текстура маски: белый цвет, покрытие в альфа-канале.
     texture: TextureHandle,
-    /// Размер текстуры в физических пикселях.
-    size: [usize; 2],
+    side: usize,
 }
 
-impl Glyph {
-    /// Рамка значка как вектор.
-    pub fn size(&self) -> Vec2 {
-        Vec2::new(self.width, self.height)
+impl Icon {
+    pub const fn outline(glyph: &'static Glyph) -> Self {
+        Self {
+            glyph,
+            finish: Finish::Outline,
+        }
     }
 
-    /// Размер выводимой картинки значка в точках: рамка плюс запас под сглаживание.
-    ///
-    /// Нужен тестам, которые ищут нарисованный значок среди фигур кадра по размеру.
-    pub fn mask_size_points(&self, pixels_per_point: f32) -> Vec2 {
-        let pad = 2 * pad_pixels(pixels_per_point);
-        Vec2::new(
-            ((self.width * pixels_per_point).ceil() as usize + pad) as f32,
-            ((self.height * pixels_per_point).ceil() as usize + pad) as f32,
-        ) / pixels_per_point
+    pub const fn filled(glyph: &'static Glyph) -> Self {
+        Self {
+            glyph,
+            finish: Finish::Filled,
+        }
     }
 
-    /// Левый верхний угол рамки, привязанный к целому физическому пикселю.
-    ///
-    /// Центр кнопки бывает дробным, а линии эталона лежат на пиксельной сетке: без привязки
-    /// один и тот же значок выглядел бы по-разному в разных кнопках.
-    pub fn origin_for(&self, center: Pos2, pixels_per_point: f32) -> Pos2 {
-        (center - self.size() / 2.0).round_to_pixels(pixels_per_point)
+    /// Имя текстуры значка: по нему тесты узнают значок среди фигур кадра.
+    pub fn texture_name(&self) -> String {
+        let finish = match self.finish {
+            Finish::Outline => "outline",
+            Finish::Filled => "filled",
+        };
+        format!("icon-{}-{finish}", self.glyph.name)
     }
 
-    /// Рисует значок: центр рамки совпадает с `center` с точностью до целого пикселя.
-    pub fn paint(&self, painter: &Painter, center: Pos2, color: Color32) {
+    /// Рисует значок во всю короткую сторону `area`, по её середине.
+    pub fn paint(&self, painter: &Painter, area: Rect, color: Color32) {
         let pixels_per_point = painter.pixels_per_point();
-        let origin = self.origin_for(center, pixels_per_point);
-        let mask = self.mask(painter.ctx(), pixels_per_point);
-        // Маска шире рамки на целое число пикселей с каждой стороны: сдвигаем её обратно.
-        let pad = pad_pixels(pixels_per_point) as f32 / pixels_per_point;
-        let size = Vec2::new(mask.size[0] as f32, mask.size[1] as f32) / pixels_per_point;
+        let size = area.width().min(area.height());
+        if size <= 0.0 {
+            return;
+        }
+        let mask = self.mask(painter.ctx(), size, pixels_per_point);
         painter.image(
             mask.texture.id(),
-            Rect::from_min_size(origin - Vec2::splat(pad), size),
+            mask_rect(area.center(), mask.side, pixels_per_point),
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
             color,
         );
     }
 
-    /// Достаёт маску значка из памяти контекста или строит её при первом обращении.
-    fn mask(&self, context: &Context, pixels_per_point: f32) -> CachedMask {
-        let id = Id::new(("fasticut-glyph", self.name, pixels_per_point.to_bits()));
-        if let Some(cached) = context.data_mut(|data| data.get_temp::<CachedMask>(id)) {
+    fn mask(&self, context: &Context, size: f32, pixels_per_point: f32) -> CachedMask {
+        let key = (self.glyph.name, self.finish);
+        let scale = (size.to_bits(), pixels_per_point.to_bits());
+        let id = Id::new(("fasticut-icon", key, scale));
+        if let Some(cached) = context.data_mut(|memory| memory.get_temp::<CachedMask>(id)) {
             return cached;
         }
-        let raster = self.rasterize(pixels_per_point);
-        // Белый цвет с покрытием в альфе: итоговый цвет даёт тинт при выводе картинки.
+        let raster = self.rasterize(size, pixels_per_point);
+        // Белый цвет с покрытием в альфе: цвет темы накладывается при выводе.
         let bytes: Vec<u8> = raster
             .alpha
             .iter()
             .flat_map(|&coverage| [coverage; 4])
             .collect();
-        let size = [raster.width, raster.height];
-        let image = ColorImage::from_rgba_premultiplied(size, &bytes);
-        // Ближайший сосед: маска выводится один к одному, без размытия между пикселями.
-        let texture = context.load_texture(self.name, image, TextureOptions::NEAREST);
-        let cached = CachedMask { texture, size };
-        context.data_mut(|data| data.insert_temp(id, cached.clone()));
+        let image = ColorImage::from_rgba_premultiplied([raster.side; 2], &bytes);
+        // Маска выводится пиксель в пиксель, сглаживать её второй раз нельзя.
+        let texture = context.load_texture(self.texture_name(), image, TextureOptions::NEAREST);
+        let cached = CachedMask {
+            texture,
+            side: raster.side,
+        };
+        context.data_mut(|memory| memory.insert_temp(id, cached.clone()));
         cached
-    }
-
-    /// Лежат ли все точки значка внутри рамки с допуском на толщину линии.
-    pub fn is_within_frame(&self) -> bool {
-        let slack = self.stroke.max(1.0);
-        self.points().into_iter().all(|(x, y)| {
-            (-slack..=self.width + slack).contains(&x)
-                && (-slack..=self.height + slack).contains(&y)
-        })
-    }
-
-    /// Все точки значка в координатах рамки: нужны проверкам границ.
-    pub fn points(&self) -> Vec<Pt> {
-        let mut all = Vec::new();
-        for part in self.parts {
-            collect_points(part, &mut all);
-        }
-        all
     }
 }
 
-/// Добавляет характерные точки штриха к общему списку.
-fn collect_points(part: &Part, all: &mut Vec<Pt>) {
-    match *part {
-        Part::Line(a, b) => all.extend([a, b]),
-        Part::Path(points) | Part::Outline(points) | Part::Fill(points) => {
-            all.extend(points.iter().copied());
-        }
-        Part::Arc {
-            center,
-            radius,
-            from_deg,
-            to_deg,
-        } => all.extend(arc_points(center, radius, from_deg, to_deg)),
-        Part::Ring { center, radius } | Part::Disc { center, radius } => all.extend([
-            (center.0 - radius, center.1 - radius),
-            (center.0 + radius, center.1 + radius),
-        ]),
-        Part::Frame { min, max, .. } | Part::Block { min, max, .. } => all.extend([min, max]),
-        Part::Faded { part, .. } | Part::Thick { part, .. } | Part::Cut(part) => {
-            collect_points(part, all);
-        }
-    }
+/// Место маски со стороной `side` физических пикселей: середина в `center`, края на сетке пикселей.
+fn mask_rect(center: Pos2, side: usize, pixels_per_point: f32) -> Rect {
+    let size = egui::Vec2::splat(side as f32 / pixels_per_point);
+    Rect::from_min_size(
+        (center - size / 2.0).round_to_pixels(pixels_per_point),
+        size,
+    )
+}
+
+/// Сторона поля значка в физических пикселях, без запаса маски.
+pub(crate) fn field_pixels(size: f32, pixels_per_point: f32) -> usize {
+    ((size * pixels_per_point).round() as usize).max(1)
+}
+
+/// Сторона всей маски.
+pub(crate) fn mask_pixels(size: f32, pixels_per_point: f32) -> usize {
+    field_pixels(size, pixels_per_point) + 2 * PAD_PIXELS
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const SAMPLE: Glyph = Glyph {
-        name: "sample",
-        width: 12.0,
-        height: 12.0,
-        stroke: 1.5,
-        parts: &[
-            Part::Line((1.0, 1.0), (11.0, 1.0)),
-            Part::Arc {
-                center: (6.0, 6.0),
-                radius: 4.0,
-                from_deg: 0.0,
-                to_deg: 180.0,
-            },
+    static CROSS: Glyph = Glyph {
+        name: "test-cross",
+        contours: &[
+            Contour::Open(&[(5.0, 12.0), (19.0, 12.0)]),
+            Contour::Open(&[(12.0, 5.0), (12.0, 19.0)]),
         ],
     };
 
-    /// Все точки примера лежат внутри рамки с допуском на толщину линии.
     #[test]
-    fn sample_points_stay_inside_the_frame() {
-        assert!(SAMPLE.is_within_frame());
-    }
-
-    /// Значок с точкой далеко за рамкой отвергается проверкой границ.
-    #[test]
-    fn point_far_outside_the_frame_is_reported() {
-        let glyph = Glyph {
-            parts: &[Part::Line((0.0, 0.0), (40.0, 0.0))],
-            ..SAMPLE
-        };
-        assert!(!glyph.is_within_frame());
-    }
-
-    /// Рамка привязывается к целому физическому пикселю при любом масштабе.
-    #[test]
-    fn origin_snaps_to_physical_pixels() {
-        for ppp in [1.0, 1.25, 1.5] {
-            let origin = SAMPLE.origin_for(Pos2::new(33.3, 47.7), ppp);
-            for coordinate in [origin.x, origin.y] {
-                let physical = coordinate * ppp;
-                assert!(
-                    (physical - physical.round()).abs() < 1e-3,
-                    "{coordinate} не на пикселе при ppp {ppp}"
-                );
+    fn icon_sits_on_the_pixel_grid_and_in_the_middle_of_its_place() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for size in [12.0, 14.0, 16.0, 20.0] {
+                // Кнопка со стороной 28 на любой строке экрана.
+                let center = Pos2::new(314.0, 47.0).round_to_pixels(scale);
+                let rect = mask_rect(center, mask_pixels(size, scale), scale);
+                for edge in [rect.left(), rect.top(), rect.right(), rect.bottom()] {
+                    let physical = edge * scale;
+                    assert!((physical - physical.round()).abs() < 1e-3, "{size} {scale}");
+                }
+                let shift = (rect.center() - center) * scale;
+                assert!(shift.abs().max_elem() <= 0.501, "{size} {scale}: {shift}");
             }
         }
+        // Чётный размер в чётной кнопке стоит ровно посередине.
+        let rect = mask_rect(Pos2::new(14.0, 14.0), mask_pixels(16.0, 1.0), 1.0);
+        assert_eq!(rect.center(), Pos2::new(14.0, 14.0));
     }
 
-    /// Точки faded-штриха учитываются проверкой границ так же, как обычного.
     #[test]
-    fn faded_part_points_are_collected() {
-        const FADED: Glyph = Glyph {
-            name: "faded",
-            width: 4.0,
-            height: 4.0,
-            stroke: 1.0,
-            parts: &[Part::Faded {
-                alpha: 0.5,
-                part: &Part::Line((0.0, 0.0), (90.0, 0.0)),
-            }],
-        };
-        assert!(!FADED.is_within_frame());
-    }
-
-    /// Маска строится один раз на плотность: повторный запрос берёт её из кэша контекста.
-    #[test]
-    fn mask_is_cached_per_pixels_per_point() {
+    fn mask_is_built_once_per_size_scale_and_finish() {
         let context = Context::default();
-        let first = SAMPLE.mask(&context, 1.0);
-        let second = SAMPLE.mask(&context, 1.0);
-        assert_eq!(first.texture.id(), second.texture.id());
-        let zoomed = SAMPLE.mask(&context, 1.5);
-        assert_ne!(first.texture.id(), zoomed.texture.id());
-        assert!(zoomed.size[0] > first.size[0]);
+        let texture = |icon: Icon, size, scale| icon.mask(&context, size, scale).texture.id();
+        let icon = Icon::outline(&CROSS);
+        assert_eq!(texture(icon, 16.0, 1.0), texture(icon, 16.0, 1.0));
+        assert_ne!(texture(icon, 16.0, 1.0), texture(icon, 20.0, 1.0));
+        assert_ne!(texture(icon, 16.0, 1.0), texture(icon, 16.0, 1.5));
+        let filled = Icon::filled(&CROSS);
+        assert_ne!(texture(icon, 16.0, 1.0), texture(filled, 16.0, 1.0));
+    }
+
+    #[test]
+    fn painted_icon_reaches_the_frame_in_the_asked_color() {
+        let context = Context::default();
+        let icon = Icon::outline(&CROSS);
+        let area = Rect::from_min_size(Pos2::new(10.0, 20.0), egui::Vec2::splat(28.0));
+        let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+            icon.paint(
+                &ui.painter().with_clip_rect(area),
+                area.shrink(6.0),
+                Color32::RED,
+            );
+            // Пустому месту рисовать нечего.
+            icon.paint(ui.painter(), Rect::NOTHING, Color32::GREEN);
+        });
+        // Видеокарты в проверке нет: принимать текстуры некому.
+        output.textures_delta.clear();
+        let icons: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) => Some(mesh),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(icons.len(), 1);
+        assert!(icons[0].vertices.iter().all(|v| v.color == Color32::RED));
+        assert_eq!(icons[0].calc_bounds().center(), area.center());
     }
 }

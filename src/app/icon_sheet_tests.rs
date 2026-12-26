@@ -1,106 +1,118 @@
-//! Лист значков: рисует таблицы штрихов реальным рендером egui и сохраняет PNG для сверки с эталоном.
-//!
-//! Подгонка штрихов идёт моей симуляцией растеризатора, а на экране значки рисует egui со своим
-//! сглаживанием. Этот лист — мост между ними: он показывает, как значок выглядит на самом деле,
-//! и по нему `tools/icon-fit/compare.py` считает ошибку относительно эталона.
+//! Лист значков: весь набор во всех размерах, нарисованный так же, как в окне. Смотрят его глазами,
+//! когда добавляют значок или меняют рисование.
 
-// Импортируем harness для рендера без окна: он тот же, что у растровых регрессий.
+use crate::config::AppConfig;
+use crate::theme::shape::{LARGE_ICON, SMALL_ICON, TINY_ICON, TOOL_ICON};
+use crate::widgets::icons::IconKind;
+use crate::widgets::timeline_icons::TimelineIconKind;
+use egui::{Align2, FontId, Pos2, Rect, Vec2};
 use egui_kittest::Harness;
-// Импортируем геометрию и цвета egui.
-use egui::{Color32, Pos2, Vec2};
-// Импортируем таблицы значков.
-use fasticut_ui::glyph::Glyph;
+use fasticut_ui::glyph::Icon;
 use fasticut_ui::glyphs;
-use std::path::Path;
+use std::path::PathBuf;
 
-// Куда пишется лист: отдельная папка, принятые эталоны проекта он не трогает.
-const SHEET_DIR: &str = "/tmp/fasticut-icon-sheet";
-// Размер клетки листа в пикселях: вмещает самый большой значок с запасом на сглаживание.
-const CELL: u32 = 48;
-// Отступ значка от левого верхнего угла клетки: совпадает с отступом области сравнения.
-const GLYPH_MARGIN: u32 = 16;
-// Число клеток в строке листа.
-const COLUMNS: u32 = 8;
-// Фон листа совпадает с фоном панелей эталона, иначе сглаживание краёв не сравнить.
-const SHEET_BACKGROUND: Color32 = Color32::from_rgb(38, 38, 38);
-// Цвет значков эталона (`#C8C8C8`) измерен по полностью закрашенным пикселям.
-const ICON_COLOR: Color32 = Color32::from_rgb(200, 200, 200);
+const SIZES: [f32; 4] = [TINY_ICON, SMALL_ICON, TOOL_ICON, LARGE_ICON];
+const CELL: Vec2 = Vec2::new(148.0, 48.0);
+/// Место одного размера в клетке.
+const SLOT: f32 = 30.0;
+const COLUMNS: usize = 7;
+/// Плотности экрана: обычная, 125, 150 и 200 процентов.
+const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 
-// Все значки всех таблиц по именам: единственное место, где они собираются в лист.
-fn registry() -> Vec<(&'static str, &'static Glyph)> {
-    let mut all = Vec::new();
-    all.extend_from_slice(glyphs::timeline_toolbar::ALL);
-    all.extend_from_slice(glyphs::controls::ALL);
-    all.extend_from_slice(glyphs::library_bar::ALL);
-    all.extend_from_slice(glyphs::library_tabs::ALL);
-    all.extend_from_slice(glyphs::track_header::ALL);
-    all.extend_from_slice(glyphs::window_chrome::ALL);
-    all
+/// Каждый вид кнопки со своим значком.
+fn entries() -> Vec<(String, Icon)> {
+    let buttons = IconKind::ALL.iter();
+    let timeline = TimelineIconKind::ALL.iter();
+    buttons
+        .map(|&kind| (format!("{kind:?}"), glyphs::for_icon(kind)))
+        .chain(timeline.map(|&kind| (format!("{kind:?} ·"), glyphs::for_timeline_icon(kind))))
+        .collect()
 }
 
-// Пишет лист значков и список клеток; ручной генератор, как и кандидаты golden.
+fn sheet_folder() -> PathBuf {
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"),
+        PathBuf::from,
+    );
+    target.join("icon-sheet")
+}
+
 #[test]
-#[ignore = "Ручной генератор листа значков для сверки с эталоном"]
+#[ignore = "Рисует лист значков в target/icon-sheet: его смотрит человек"]
 fn capture_icon_sheet() {
-    let entries = registry();
-    let rows = (entries.len() as u32).div_ceil(COLUMNS);
-    let size = Vec2::new((COLUMNS * CELL) as f32, (rows * CELL) as f32);
-    let drawn = entries.clone();
+    let folder = sheet_folder();
+    std::fs::create_dir_all(&folder).unwrap();
+    for scale in SCALES {
+        let entries = entries();
+        let rows = entries.len().div_ceil(COLUMNS);
+        let theme = AppConfig::default().theme;
+        let mut harness = Harness::builder()
+            .renderer(crate::painter::snapshots::renderer())
+            .with_size(Vec2::new(COLUMNS as f32, rows as f32) * CELL)
+            .with_pixels_per_point(scale)
+            .build_ui(move |ui| {
+                let painter = ui.painter();
+                painter.rect_filled(ui.ctx().content_rect(), 0.0, theme.panel_bg);
+                for (index, (name, icon)) in entries.iter().enumerate() {
+                    let place = Vec2::new((index % COLUMNS) as f32, (index / COLUMNS) as f32);
+                    let corner = (place * CELL).to_pos2();
+                    for (slot, size) in SIZES.into_iter().enumerate() {
+                        let shift = Vec2::new((slot as f32 + 0.5) * SLOT + 8.0, 16.0);
+                        let area = Rect::from_center_size(corner + shift, Vec2::splat(size));
+                        icon.paint(painter, area, theme.text_primary);
+                    }
+                    painter.text(
+                        corner + Vec2::new(10.0, 32.0),
+                        Align2::LEFT_TOP,
+                        name,
+                        FontId::proportional(9.0),
+                        theme.text_secondary,
+                    );
+                }
+            });
+        harness.run();
+        let image = harness.render().expect("лист значков рендерится");
+        let percent = (scale * 100.0).round();
+        image
+            .save(folder.join(format!("sheet-{percent}.png")))
+            .unwrap();
+    }
+}
+
+/// Значок на экране — это пиксели в цвете темы посреди своего места, а не только фигура в списке.
+#[test]
+fn every_icon_reaches_the_screen_in_the_middle_of_its_place() {
+    let entries = entries();
+    let count = entries.len();
+    let side = 28.0;
+    let theme = AppConfig::default().theme;
+    let (back, ink) = (theme.panel_bg, theme.text_primary);
     let mut harness = Harness::builder()
         .renderer(crate::painter::snapshots::renderer())
-        .with_size(size)
-        // Плотность 1: значок сравнивается с эталоном пиксель в пиксель.
+        .with_size(Vec2::new(side * count as f32, side))
         .with_pixels_per_point(1.0)
         .build_ui(move |ui| {
             let painter = ui.painter();
-            painter.rect_filled(ui.max_rect(), 0.0, SHEET_BACKGROUND);
-            for (index, (_, glyph)) in drawn.iter().enumerate() {
-                let (x, y) = cell_origin(index as u32);
-                let center = Pos2::new(x as f32, y as f32) + glyph.size() / 2.0;
-                glyph.paint(painter, center, ICON_COLOR);
+            painter.rect_filled(ui.ctx().content_rect(), 0.0, back);
+            for (index, (_, icon)) in entries.iter().enumerate() {
+                let center = Pos2::new((index as f32 + 0.5) * side, side / 2.0);
+                let area = Rect::from_center_size(center, Vec2::splat(TOOL_ICON));
+                icon.paint(painter, area, ink);
             }
         });
     harness.run();
-    let image = harness.render().expect("лист значков должен рендериться");
-    std::fs::create_dir_all(SHEET_DIR).unwrap();
-    image.save(Path::new(SHEET_DIR).join("sheet.png")).unwrap();
-    let cells: Vec<String> = entries
-        .iter()
-        .enumerate()
-        .map(|(index, (name, glyph))| {
-            let (x, y) = cell_origin(index as u32);
-            format!(
-                "{{\"name\":\"{name}\",\"x\":{x},\"y\":{y},\"w\":{},\"h\":{}}}",
-                glyph.width, glyph.height
-            )
-        })
-        .collect();
-    std::fs::write(
-        Path::new(SHEET_DIR).join("cells.json"),
-        format!("[{}]", cells.join(",")),
-    )
-    .unwrap();
-}
-
-// Левый верхний угол рамки значка в листе для клетки с номером `index`.
-fn cell_origin(index: u32) -> (u32, u32) {
-    (
-        (index % COLUMNS) * CELL + GLYPH_MARGIN,
-        (index / COLUMNS) * CELL + GLYPH_MARGIN,
-    )
-}
-
-// Каждый значок непустой и не выходит за свою рамку: иначе кнопка обрезала бы его.
-#[test]
-fn every_glyph_is_non_empty_and_stays_inside_its_frame() {
-    for (name, glyph) in registry() {
-        let points = glyph.points();
-        assert!(!points.is_empty(), "значок {name} пуст");
-        assert!(
-            glyph.is_within_frame(),
-            "значок {name} выходит за рамку {}×{}",
-            glyph.width,
-            glyph.height
-        );
+    let image = harness.render().expect("значки рендерятся");
+    let is_painted = |x: u32, y: u32| image.get_pixel(x, y).0[..3] != back.to_array()[..3];
+    for index in 0..count as u32 {
+        let left = index * side as u32;
+        let painted: Vec<(u32, u32)> = (0..side as u32)
+            .flat_map(|y| (0..side as u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| is_painted(left + x, y))
+            .collect();
+        assert!(painted.len() > 12, "значок {index} не виден");
+        // Вокруг поля 16 точек в кнопке 28 остаётся по 6 пустых, край линии берёт ещё одну.
+        let field = 5..23;
+        let is_inside = |&(x, y): &(u32, u32)| field.contains(&x) && field.contains(&y);
+        assert!(painted.iter().all(is_inside), "значок {index} вылез");
     }
 }

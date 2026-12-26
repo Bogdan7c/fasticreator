@@ -16,7 +16,7 @@ use crate::model::{
 };
 use crate::state::{UiState, sound_drag::FaderTarget};
 use crate::theme::fonts;
-use crate::theme::shape::SMALL_RADIUS;
+use crate::theme::shape::{SMALL_RADIUS, TOOL_ICON};
 use crate::widgets::control::{Availability, ControlState, Selection, focus_stroke};
 use crate::widgets::fader::FaderAxis;
 use crate::widgets::level_meter::{MeterAxis, MeterReading, follow_level, paint_beside_fader};
@@ -32,7 +32,7 @@ const MASTER_WIDTH: f32 = 82.0;
 const LARGEST_SHARE: f32 = 0.45;
 const PADDING: f32 = 6.0;
 const NAME_HEIGHT: f32 = 16.0;
-const ROLE_SIZE: f32 = 16.0;
+const ROLE_SIZE: f32 = TOOL_ICON;
 const BALANCE_HEIGHT: f32 = 16.0;
 const VALUE_HEIGHT: f32 = 22.0;
 const BUTTONS_HEIGHT: f32 = 20.0;

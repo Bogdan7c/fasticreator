@@ -3,7 +3,7 @@ use super::{EffectPlace, LibraryAction};
 use crate::{
     config::AppConfig,
     effect_library::{EffectLibrary, OwnEffect},
-    theme::shape::CARD_RADIUS,
+    theme::shape::{CARD_RADIUS, LARGE_ICON, SMALL_ICON},
     widgets::{
         chrome::{icon_button, report_button_accessibility},
         control::{Availability, Selection, allocate_control},
@@ -66,7 +66,7 @@ pub(super) fn broken_tile(
     let painter = ui.painter_at(response.rect);
     let edge = Stroke::new(1.0, theme.conflict);
     painter.rect(art, CARD_RADIUS, theme.field_bg, edge, StrokeKind::Inside);
-    let sign = Rect::from_center_size(art.center(), Vec2::splat(18.0));
+    let sign = Rect::from_center_size(art.center(), Vec2::splat(LARGE_ICON));
     draw_icon(&painter, sign, IconKind::Warning, theme.conflict);
     painter.text(
         pos2(art.center().x, art.bottom() + 4.0),
@@ -81,12 +81,11 @@ pub(super) fn broken_tile(
 
 /// Знак на плитке: в библиотеке прежняя версия, а с новой что-то не так.
 pub(super) fn paint_problem_mark(painter: &egui::Painter, art: Rect, config: &AppConfig) {
-    const SIGN: f32 = 14.0;
     const INSET: f32 = 5.0;
-    let center = art.right_top() + egui::vec2(-INSET - SIGN / 2.0, INSET + SIGN / 2.0);
-    let backing = Rect::from_center_size(center, Vec2::splat(SIGN + 6.0));
+    let center = art.right_top() + egui::vec2(-INSET - SMALL_ICON / 2.0, INSET + SMALL_ICON / 2.0);
+    let backing = Rect::from_center_size(center, Vec2::splat(SMALL_ICON + 6.0));
     painter.rect_filled(backing, CARD_RADIUS, config.theme.overlay_bg);
-    let sign = Rect::from_center_size(center, Vec2::splat(SIGN));
+    let sign = Rect::from_center_size(center, Vec2::splat(SMALL_ICON));
     draw_icon(painter, sign, IconKind::Warning, config.theme.conflict);
 }
 

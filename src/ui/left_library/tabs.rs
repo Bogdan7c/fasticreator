@@ -2,16 +2,15 @@
 
 use crate::config::AppConfig;
 use crate::library::LibraryTab;
-use crate::theme::shape::CONTROL_RADIUS;
+use crate::theme::shape::{CONTROL_RADIUS, LARGE_ICON};
 use crate::widgets::chrome::draw_focus_ring;
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
-use crate::widgets::icons::{IconState, draw_icon_state, for_tab};
+use crate::widgets::icons::{draw_icon, for_tab};
 use egui::{FontId, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 
 pub(super) const HEIGHT: f32 = 54.0;
 /// Подложка не касается соседних вкладок.
 const PLATE_INSET: Vec2 = Vec2::new(2.0, 3.0);
-const ICON_SIZE: f32 = 18.0;
 const ICON_CENTER: f32 = 19.0;
 const LABEL_SIZE: f32 = 10.0;
 const LABEL_MIN_SIZE: f32 = 8.0;
@@ -32,16 +31,11 @@ pub(super) fn tab_button(
     let plate = rect.shrink2(PLATE_INSET);
     painter.rect_filled(plate, CONTROL_RADIUS, style.fill(state));
     let ink = style.text(state);
-    // Выбранная вкладка рисуется залитым значком, остальные — контурным.
-    let icon_state = match selection {
-        Selection::Selected => IconState::Active,
-        Selection::Normal => IconState::Rest,
-    };
     let square = Rect::from_center_size(
         Pos2::new(rect.center().x, rect.top() + ICON_CENTER),
-        Vec2::splat(ICON_SIZE),
+        Vec2::splat(LARGE_ICON),
     );
-    draw_icon_state(&painter, square, for_tab(tab), icon_state, ink);
+    draw_icon(&painter, square, for_tab(tab), ink);
     let label =
         |size: f32| painter.layout_no_wrap(tab.label().to_owned(), FontId::proportional(size), ink);
     let mut text = label(LABEL_SIZE);

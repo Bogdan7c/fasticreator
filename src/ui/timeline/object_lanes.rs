@@ -13,7 +13,7 @@ use crate::{
         tracking::{TrackedObject, Trust},
     },
     state::{UiState, player::TransportAction, track_tool::Search},
-    theme::fonts,
+    theme::{fonts, shape::TINY_ICON},
     ui::inspector::TrackRequest,
     widgets::icons::{IconKind, draw_icon},
 };
@@ -23,7 +23,7 @@ use egui::{
 };
 
 const LANE_HEIGHT: f32 = 24.0;
-const ICON: f32 = 12.0;
+const ICON: f32 = TINY_ICON;
 const TITLE_MARGIN: f32 = 8.0;
 const STRIP_HEIGHT: f32 = 6.0;
 const STRIP_INSET: f32 = 4.0;

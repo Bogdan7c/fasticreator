@@ -34,7 +34,7 @@ use crate::model::media::PictureKey;
 use crate::model::project::Project;
 use crate::state::UiState;
 // Импортируем надписи и общие контролы панели.
-use crate::theme::shape::{ICON_BUTTON, SMALL_RADIUS};
+use crate::theme::shape::{ICON_BUTTON, SMALL_ICON, SMALL_RADIUS};
 use crate::ui::notices;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::chrome::{draw_focus_ring, icon_button, search_field};
@@ -411,15 +411,14 @@ fn labelled_icon_button(
     label: &str,
     config: &AppConfig,
 ) -> egui::Response {
-    const ICON: f32 = 13.0;
     const INSET: f32 = 6.0;
-    const GAP: f32 = 5.0;
+    const GAP: f32 = 4.0;
     let theme = &config.theme;
     let font = egui::FontId::proportional(11.5);
     let text = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, theme.text_secondary);
-    let width = (INSET * 2.0 + ICON + GAP + text.size().x).ceil();
+    let width = (INSET * 2.0 + SMALL_ICON + GAP + text.size().x).ceil();
     let response = crate::widgets::control::allocate_control(
         ui,
         Vec2::new(width, ICON_BUTTON),
@@ -432,8 +431,8 @@ fn labelled_icon_button(
     let style = ControlStyle::tool(theme);
     painter.rect_filled(rect, SMALL_RADIUS, style.fill(state));
     let icon = egui::Rect::from_center_size(
-        egui::Pos2::new(rect.left() + INSET + ICON / 2.0, rect.center().y),
-        Vec2::splat(ICON),
+        egui::Pos2::new(rect.left() + INSET + SMALL_ICON / 2.0, rect.center().y),
+        Vec2::splat(SMALL_ICON),
     );
     let ink = style.text(state);
     draw_icon(&painter, icon, kind, ink);

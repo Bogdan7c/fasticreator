@@ -16,8 +16,8 @@ use crate::workspace::{PanelId, WorkspaceAction, panel_axis_size};
 // Импортируем типы кадра без окна и события ввода.
 use egui::{Context, Event, Modifiers, PanelState, PointerButton, Pos2, RawInput, Rect, Vec2};
 
-// Размер окна эталонного снимка: на нём измерена геометрия CapCut.
-const REFERENCE_WINDOW: Vec2 = Vec2::new(1360.0, 780.0);
+// Обычный размер окна: для него ниже записаны границы панелей.
+const USUAL_WINDOW: Vec2 = Vec2::new(1360.0, 780.0);
 
 // Допуск сравнения точек: границы панелей — целые пиксели, дрожание округления не считается.
 const EDGE_TOLERANCE: f32 = 0.51;
@@ -81,14 +81,13 @@ fn assert_close(actual: f32, expected: f32, what: &str) {
     );
 }
 
-// Панели стоят там же, где у эталона при окне 1360×780: замеры эталона лежат в
-// docs/ui-parity-measurements.md. Ширины и доли — эталонные, шапка у нас выше на 8 точек.
+// Доли и отступы из конфига дают в окне 1360×780 именно эти границы.
 #[test]
-fn panels_sit_at_reference_positions_in_the_reference_window() {
+fn panels_sit_at_their_places_in_the_usual_window() {
     let config = AppConfig::default();
     let mut app = EditorApp::for_tests(config.clone());
     let context = Context::default();
-    frame(&context, &mut app, REFERENCE_WINDOW, Vec::new(), 0.0);
+    frame(&context, &mut app, USUAL_WINDOW, Vec::new(), 0.0);
 
     // Библиотека: x 9..407 (398), верхняя зона y 44..435 (391).
     let library = surface(&context, &config, PanelId::Library);
@@ -110,10 +109,10 @@ fn panels_sit_at_reference_positions_in_the_reference_window() {
     // Инспектор стоит рядом с таймлайном во всю высоту.
     assert_close(inspector.top(), 44.0, "инспектор, верх");
     assert_close(inspector.bottom(), timeline.bottom(), "инспектор, низ");
-    // Служебной полосы в эталоне нет: это намеренное отличие, платит за неё только таймлайн.
+    // Место под служебную полосу отдаёт только таймлайн.
     assert_close(
         timeline.bottom(),
-        REFERENCE_WINDOW.y - config.layout.status_bar_height,
+        USUAL_WINDOW.y - config.layout.status_bar_height,
         "таймлайн, низ над служебной полосой",
     );
 }
@@ -150,7 +149,7 @@ fn auto_panels_follow_the_window_and_stay_auto() {
     let config = AppConfig::default();
     let mut app = EditorApp::for_tests(config.clone());
     let context = Context::default();
-    frame(&context, &mut app, REFERENCE_WINDOW, Vec::new(), 0.0);
+    frame(&context, &mut app, USUAL_WINDOW, Vec::new(), 0.0);
     // Окно вырастает до 1920×1080: размеры должны пересчитаться по долям.
     let large = Vec2::new(1920.0, 1080.0);
     frame(&context, &mut app, large, Vec::new(), 0.1);
@@ -158,7 +157,6 @@ fn auto_panels_follow_the_window_and_stay_auto() {
     frame(&context, &mut app, large, Vec::new(), 0.2);
 
     let library = surface(&context, &config, PanelId::Library);
-    // Замеры эталона в 1920×1080: библиотека 565, инспектор 525.
     assert_close(library.width(), 565.0, "ширина библиотеки в 1920×1080");
     let inspector = surface(&context, &config, PanelId::Inspector);
     assert_close(inspector.width(), 525.0, "ширина инспектора в 1920×1080");
@@ -179,7 +177,7 @@ fn dragging_the_library_edge_is_remembered_and_reset_returns_auto_mode() {
     let config = AppConfig::default();
     let mut app = EditorApp::for_tests(config.clone());
     let context = Context::default();
-    frame(&context, &mut app, REFERENCE_WINDOW, Vec::new(), 0.0);
+    frame(&context, &mut app, USUAL_WINDOW, Vec::new(), 0.0);
 
     // Пользователь хватает кромку в зазоре между библиотекой и превью: это видимая полоска фона,
     // а ручка egui лежит на её внешнем крае и перекрывается превью, которое рисуется позже.
@@ -189,7 +187,7 @@ fn dragging_the_library_edge_is_remembered_and_reset_returns_auto_mode() {
     frame(
         &context,
         &mut app,
-        REFERENCE_WINDOW,
+        USUAL_WINDOW,
         primary_button(grab, true),
         0.1,
     );
@@ -197,18 +195,18 @@ fn dragging_the_library_edge_is_remembered_and_reset_returns_auto_mode() {
     frame(
         &context,
         &mut app,
-        REFERENCE_WINDOW,
+        USUAL_WINDOW,
         vec![Event::PointerMoved(moved)],
         0.2,
     );
     frame(
         &context,
         &mut app,
-        REFERENCE_WINDOW,
+        USUAL_WINDOW,
         primary_button(moved, false),
         0.3,
     );
-    frame(&context, &mut app, REFERENCE_WINDOW, Vec::new(), 0.4);
+    frame(&context, &mut app, USUAL_WINDOW, Vec::new(), 0.4);
 
     // Панель стала шире, и это запомнено как явный размер пользователя.
     let dragged = app

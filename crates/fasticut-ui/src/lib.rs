@@ -8,4 +8,5 @@ pub mod glyphs;
 pub mod icons;
 pub mod import_tile;
 pub mod panel_surface;
+mod pixel_fit;
 pub mod timeline_icons;

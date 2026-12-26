@@ -2,23 +2,17 @@
 //! UI-крейт не знает о каталогах, источниках или документе редактора.
 
 use crate::library::LibraryTab;
-pub use fasticut_ui::icons::{IconKind, IconState, draw_icon, draw_icon_state};
+pub use fasticut_ui::icons::{IconKind, draw_icon};
 
-// Возвращаем значок для вкладки библиотеки.
+/// Значок вкладки библиотеки.
 pub fn for_tab(tab: LibraryTab) -> IconKind {
-    // Выбираем вариант по вкладке.
     match tab {
-        // Медиа рисуем папкой.
         LibraryTab::Media => IconKind::Media,
-        // Аудио рисуем волной.
         LibraryTab::Audio => IconKind::Audio,
-        // Текст рисуем буквой.
         LibraryTab::Text => IconKind::Text,
         LibraryTab::Graphics => IconKind::Graphics,
-        // Эффекты рисуем искрой.
         LibraryTab::Effects => IconKind::Effects,
         LibraryTab::Subtitles => IconKind::Captions,
         LibraryTab::Color => IconKind::Filters,
-        // Настройку рисуем ползунками.
     }
 }

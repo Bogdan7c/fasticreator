@@ -1,6 +1,6 @@
 //! Как выглядит строка списка: подложка, точка включения и имя.
 use super::EffectList;
-use crate::theme::shape::SMALL_RADIUS;
+use crate::theme::shape::{SMALL_ICON, SMALL_RADIUS};
 use egui::{
     Align2, Color32, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextWrapMode, Ui,
     WidgetInfo, WidgetText, WidgetType, vec2,
@@ -11,7 +11,7 @@ pub(super) const ROW_GAP: f32 = 3.0;
 pub(super) const DOT_RADIUS: f32 = 4.0;
 /// Место точки. Попадать в неё легче, чем кажется на вид.
 pub(super) const DOT_WIDTH: f32 = 26.0;
-pub(super) const MARK_SIZE: f32 = 14.0;
+pub(super) const MARK_SIZE: f32 = SMALL_ICON;
 pub(super) const NAME_SIZE: f32 = 12.5;
 const NOTE_SIZE: f32 = 11.0;
 /// Сдвиг правок, которые лежат в папке.

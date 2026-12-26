@@ -4,6 +4,7 @@ use crate::{
     config::AppConfig,
     effect_presets::EffectPresets,
     model::creative::EffectKind,
+    theme::shape::icon_in,
     ui::name_field,
     widgets::{
         chrome::report_button_accessibility,
@@ -111,7 +112,8 @@ fn delete_button(ui: &Ui, row: &Response, name: &str, config: &AppConfig) -> boo
     } else {
         config.theme.text_secondary
     };
-    draw_icon(ui.painter(), place.shrink(3.0), IconKind::Trash, color);
+    let sign = Rect::from_center_size(center, Vec2::splat(icon_in(DELETE_BUTTON)));
+    draw_icon(ui.painter(), sign, IconKind::Trash, color);
     let label = format!("Delete preset {name}");
     report_button_accessibility(&button, Availability::enabled(), &label);
     button.clicked()

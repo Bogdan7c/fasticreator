@@ -2,7 +2,7 @@
 use crate::config::AppConfig;
 use crate::state::voice::{MicrophoneSound, VoiceStage, VoiceView};
 use crate::theme::fonts;
-use crate::theme::shape::{ICON_BUTTON, SMALL_RADIUS};
+use crate::theme::shape::{ICON_BUTTON, SMALL_RADIUS, icon_in};
 use crate::widgets::chrome::{draw_focus_ring, report_button_accessibility};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
@@ -35,7 +35,8 @@ pub(super) fn record_button(ui: &mut Ui, voice: Option<&VoiceView>, config: &App
         let painter = ui.painter();
         painter.rect_filled(rect, SMALL_RADIUS, style.fill(state));
         let ink = config.theme.text_secondary;
-        draw_timeline_icon(painter, rect, TimelineIconKind::Mic, ink);
+        let square = Rect::from_center_size(rect.center(), Vec2::splat(icon_in(ICON_BUTTON)));
+        draw_timeline_icon(painter, square, TimelineIconKind::Mic, ink);
         "Record voice"
     };
     draw_focus_ring(ui, rect, radius, state, config);

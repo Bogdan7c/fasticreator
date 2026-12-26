@@ -1,5 +1,5 @@
 //! Raster-регрессии настоящего compose и interaction изменённых controls.
-//! Golden-файлы — эталон Fasticut; они не доказывают паритет неизвестного CapCut build/DPI.
+//! Golden-файлы — принятый вид самого Fasticut.
 
 mod compounds;
 mod grading;

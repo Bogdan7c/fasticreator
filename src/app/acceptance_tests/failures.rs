@@ -1,6 +1,7 @@
 //! Ошибки и поздние ответы проверяются после пользовательского ввода, до нарисованного результата.
 
 use super::*;
+use crate::widgets::icons::IconKind;
 
 #[test]
 fn corrupt_open_and_real_save_failure_keep_document_and_draw_errors() {
@@ -94,25 +95,18 @@ fn offline_source_open_draws_offline_preview_without_dropping_clips() {
     assert!(texts.iter().any(|text| text == "Media file is missing"));
 }
 
-/// Координаты берутся из реально нарисованного значка Play и его clip rect.
-///
-/// Значок выводится картинкой размера маски таблицы штрихов, поэтому он ищется по этому размеру:
-/// так тест не зависит от того, как именно значок рисуется.
-fn visible_play(output: &FullOutput) -> Option<Pos2> {
-    let expected =
-        fasticut_ui::glyphs::window_chrome::PLAY.mask_size_points(output.pixels_per_point);
+/// Середина значка Play, если он нарисован и виден целиком. Значок узнаётся по имени текстуры.
+fn visible_play(context: &Context, output: &FullOutput) -> Option<Pos2> {
+    let play = fasticut_ui::glyphs::for_icon(IconKind::Play).texture_name();
+    let textures = context.tex_manager();
+    let textures = textures.read();
     output.shapes.iter().find_map(|clipped| {
         let egui::Shape::Mesh(mesh) = &clipped.shape else {
             return None;
         };
-        // Шрифтовой атлас — управляемая текстура с номером 0: это текст, а не значок.
-        if mesh.texture_id == egui::TextureId::default() {
-            return None;
-        }
-        let points: Vec<Pos2> = mesh.vertices.iter().map(|vertex| vertex.pos).collect();
-        let rect = egui::Rect::from_points(&points);
-        let matches_size = (rect.size() - expected).abs().max_elem() < 0.1;
-        (matches_size && clipped.clip_rect.contains_rect(rect)).then(|| rect.center())
+        let is_play = textures.meta(mesh.texture_id)?.name == play;
+        let rect = mesh.calc_bounds();
+        (is_play && clipped.clip_rect.contains_rect(rect)).then(|| rect.center())
     })
 }
 
@@ -134,7 +128,7 @@ fn narrow_high_scale_transport_scrolls_to_play_and_presents_playback() {
         .into_iter()
         .min_by(|a, b| a.y.total_cmp(&b.y))
         .expect("transport timecode is painted");
-    let mut play = visible_play(&output);
+    let mut play = visible_play(&input.context, &output);
     for _ in 0..8 {
         if play.is_some() {
             break;
@@ -152,7 +146,7 @@ fn narrow_high_scale_transport_scrolls_to_play_and_presents_playback() {
         for _ in 0..4 {
             output = frame(Vec::new());
         }
-        play = visible_play(&output);
+        play = visible_play(&input.context, &output);
     }
     let play = play.expect("horizontal overflow must let the user reach Play");
     frame(pointer_events(play, true));

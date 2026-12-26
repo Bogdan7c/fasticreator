@@ -140,7 +140,7 @@ impl PanelPlan {
         requested: PanelRequests,
         visible: PanelVisibility,
     ) -> Self {
-        // Авто-режим считается до пределов: правило эталона отдельно от защиты центра.
+        // Авто-режим считается до пределов: деление окна отдельно от защиты центра.
         let requested = requested.resolve(auto_panel_sizes(window, layout));
         // Считаем, сколько места центр получает по горизонтали.
         let center_width = center_width_for(window.x, layout);

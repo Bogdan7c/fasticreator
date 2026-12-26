@@ -9,7 +9,7 @@ use crate::model::shape::ShapeKind;
 use crate::model::simulation::ParticlePreset;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::theme::UNTINTED;
-use crate::theme::shape::CARD_RADIUS;
+use crate::theme::shape::{CARD_RADIUS, LARGE_ICON};
 use crate::theme::{SampleArt, SceneColors};
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::{letter_art, particle_art, shape_art};
@@ -225,7 +225,7 @@ fn paint_tile(
 fn paint_unknown(painter: &Painter, rect: Rect, config: &AppConfig) {
     let art = &config.theme.sample;
     scene(painter, rect, art.day);
-    let sign = Rect::from_center_size(rect.center(), Vec2::splat(20.0));
+    let sign = Rect::from_center_size(rect.center(), Vec2::splat(LARGE_ICON));
     draw_icon(painter, sign, IconKind::Effects, art.ink);
 }
 

@@ -11,7 +11,7 @@ use crate::model::time::Time;
 use crate::state::player::{PlayerState, TransportAction};
 use crate::state::{UiState, format_timecode};
 use crate::theme::fonts;
-use crate::theme::shape::ICON_BUTTON;
+use crate::theme::shape::{ICON_BUTTON, icon_in};
 use crate::widgets::chrome::{draw_focus_ring, icon_button, report_button_accessibility};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
 use crate::widgets::icons::{IconKind, draw_icon};
@@ -182,7 +182,7 @@ fn play_button(ui: &mut Ui, playing: bool, config: &AppConfig) -> bool {
     } else {
         IconKind::Play
     };
-    let square = Rect::from_center_size(rect.center(), Vec2::splat(PLAY_SIZE * 0.5));
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(icon_in(PLAY_SIZE)));
     draw_icon(painter, square, kind, style.text(state));
     draw_focus_ring(ui, rect, PLAY_SIZE / 2.0, state, config);
     report_button_accessibility(&response, Availability::enabled(), "Play / pause");

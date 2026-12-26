@@ -1282,6 +1282,7 @@ name = "fasticut-ui"
 version = "0.1.0"
 dependencies = [
  "egui",
+ "usvg",
 ]
 
 [[package]]

@@ -9,7 +9,7 @@
 // Импортируем прямоугольник, отступ, цвет и интерфейс egui.
 use egui::{Color32, Margin, Rect, Stroke, StrokeKind, Ui};
 
-// Импортируем токены оправы: числа эталона живут в конфиге, а не здесь.
+// Импортируем токены оправы: числа живут в конфиге, а не здесь.
 use crate::config::PanelChrome;
 use crate::workspace::PanelId;
 // Импортируем painter углов: он общий для всех панелей.
@@ -119,8 +119,7 @@ pub fn paint_surface_corners(
     }
 }
 
-/// Переводим токен в целые единицы `Margin`: egui хранит отступы целыми, а эталон задаёт границы
-/// целыми пикселями. Отрицательные и слишком большие значения не имеют смысла для отступа.
+/// Переводим токен в целые единицы `Margin`: egui хранит отступы целыми. Отрицательные и слишком большие значения не имеют смысла для отступа.
 fn margin_units(points: f32) -> i8 {
     points.round().clamp(0.0, f32::from(i8::MAX)) as i8
 }
@@ -130,9 +129,9 @@ mod tests {
     use super::*;
     use egui::{pos2, vec2};
 
-    /// Отступы повторяют измеренные зазоры эталона и не выдают лишних.
+    /// Отступы равны токенам оправы, лишних нет.
     #[test]
-    fn margins_follow_reference_tokens() {
+    fn margins_follow_the_chrome_tokens() {
         let margins = PanelMargins::from_chrome(&PanelChrome::default());
         // Библиотека: отступ окна слева, зазор до превью справа.
         assert_eq!((margins.library.left, margins.library.right), (9, 7));

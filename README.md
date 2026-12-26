@@ -53,3 +53,5 @@ cargo build --workspace
 Поэтому модели нейросетей, включённые сразу, обязаны разрешать коммерческое использование. Модель с запретом
 может быть только на выбор, с предупреждением рядом с ней. Лицензия каждой записана в
 `crates/model-store/src/catalogue.toml`.
+
+Значки — набор [Lucide](https://lucide.dev), лицензия ISC: [текст](crates/fasticut-ui/icons/lucide/LICENSE).

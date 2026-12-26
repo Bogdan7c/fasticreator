@@ -13,7 +13,7 @@ use egui::{
 
 use crate::config::AppConfig;
 use crate::model::volume_scale;
-use crate::theme::shape::{BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_RADIUS};
+use crate::theme::shape::{BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_ICON, SMALL_RADIUS, icon_in};
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
     allocate_control_with_id, focus_stroke,
@@ -141,7 +141,7 @@ pub fn icon_button_with(
         SMALL_RADIUS,
         ControlStyle::ghost(&config.theme).fill(state),
     );
-    let square = Rect::from_center_size(rect.center(), Vec2::splat(spec.size * 0.58));
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(icon_in(spec.size)));
     draw_icon(&painter, square, spec.kind, spec.color);
     // Кольцо фокуса говорит, куда уйдёт ввод с клавиатуры.
     draw_focus_ring(ui, rect, 4.0, state, config);
@@ -431,7 +431,7 @@ pub fn search_box(
         );
         let lens = Rect::from_center_size(
             Pos2::new(rect.left() + 14.0, rect.center().y),
-            Vec2::splat(12.0),
+            Vec2::splat(SMALL_ICON),
         );
         draw_icon(
             &painter,

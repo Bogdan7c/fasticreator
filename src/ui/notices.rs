@@ -211,8 +211,6 @@ fn media_error_text(error: MediaOpError) -> &'static str {
         // Источник уже убран из документа или никогда не существовал.
         MediaOpError::SourceNotFound => "The media source is no longer in this project.",
         // Материал стоит на таймлайне: сначала убирают его клипы, а не сам источник.
-        // Оригинал в этом случае предупреждает, что материал используется; разрушительное
-        // поведение по догадке не выбрано, поэтому отказ объясняется прямо.
         MediaOpError::SourceInUse => "This media is used on the timeline. Remove its clips first.",
         // Пустой путь не может быть новой привязкой: источник остался без изменения.
         MediaOpError::EmptyAssetPath => "Choose a non-empty file path before relinking media.",

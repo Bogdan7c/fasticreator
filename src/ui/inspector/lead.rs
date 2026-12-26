@@ -22,6 +22,7 @@ use crate::{
         project::Clip,
         time::Time,
     },
+    theme::shape::TINY_ICON,
     widgets::{
         chrome::{SliderScale, report_button_accessibility, toggle_switch_with},
         control::{Availability, Selection},
@@ -39,7 +40,7 @@ use std::cmp::Reverse;
 const INDENT: f32 = 10.0;
 /// Ширина поля в паре «от — до».
 const PAIR_FIELD: f32 = 62.0;
-const CHAIN_SIZE: f32 = 12.0;
+const CHAIN_SIZE: f32 = TINY_ICON;
 /// От начала подписей до середины цепочки: она стоит на поле панели.
 const CHAIN_GAP: f32 = 5.0;
 /// Какую часть хода ползунка ручка проходит под звук сначала.

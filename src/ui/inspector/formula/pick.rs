@@ -3,6 +3,7 @@ use super::draft::Draft;
 use crate::{
     config::AppConfig,
     model::{ids::ClipId, keyframe::KeyframeParameter, lead::KnobAddress, project::Project},
+    theme::shape::TINY_ICON,
     ui::inspector::{
         rows::{Edits, ROW_HEIGHT},
         selection_view::InspectorSelection,
@@ -16,7 +17,7 @@ use crate::{
 };
 use egui::{Align, Id, Key, Layout, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
-const MARK_SIZE: f32 = 12.0;
+const MARK_SIZE: f32 = TINY_ICON;
 /// Насколько рамка строки шире самой строки.
 const FRAME_GAP: f32 = 3.0;
 

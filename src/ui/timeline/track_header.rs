@@ -12,7 +12,7 @@ use crate::model::project::{Track, TrackKind, TrackState};
 use crate::model::volume_scale::volume_text;
 use crate::state::{UiState, sound_drag::FaderTarget};
 use crate::theme::fonts;
-use crate::theme::shape::SMALL_RADIUS;
+use crate::theme::shape::{SMALL_ICON, SMALL_RADIUS};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection, focus_stroke};
 use crate::widgets::fader::FaderAxis;
 use crate::widgets::icons::{IconKind, draw_icon};
@@ -21,9 +21,9 @@ use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
 use egui::{Align, Align2, Id, Label, Layout, Rect, RichText, Sense, Ui, UiBuilder, Vec2};
 
 const BUTTON_SIZE: Vec2 = Vec2::new(22.0, 24.0);
-const ICON_SIZE: f32 = 13.0;
 const SIDE_INSET: f32 = 10.0;
 const NAME_SIZE: f32 = 11.5;
+const NAME_GAP: f32 = 7.0;
 
 /// Во второй строке звуковой дорожки: соло, ползунок с уровнем внутри него и число.
 const SOUND_ROW: f32 = 24.0;
@@ -153,7 +153,7 @@ fn show_name_row(
     } else {
         config.theme.text_secondary
     };
-    let (mark, _) = row.allocate_exact_size(Vec2::splat(ICON_SIZE), Sense::hover());
+    let (mark, _) = row.allocate_exact_size(Vec2::splat(SMALL_ICON), Sense::hover());
     let painter = row.painter();
     match track.kind() {
         TrackKind::Video => draw_timeline_icon(painter, mark, TimelineIconKind::Film, ink),
@@ -172,7 +172,7 @@ fn show_name_row(
             );
         }
     }
-    row.add_space(8.0);
+    row.add_space(NAME_GAP);
     row.with_layout(Layout::right_to_left(Align::Center), |end| {
         end.spacing_mut().item_spacing.x = 0.0;
         end.add_space(4.0);
@@ -236,7 +236,7 @@ fn header_button(
         focus_stroke(theme, state, 1.5),
         egui::StrokeKind::Inside,
     );
-    let square = Rect::from_center_size(rect.center(), Vec2::splat(ICON_SIZE));
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(SMALL_ICON));
     draw_timeline_icon(&painter, square, kind, ink);
     report_control_accessibility(&response, Availability::enabled(), tooltip);
     response.on_hover_text(tooltip).clicked()
