@@ -90,6 +90,7 @@ impl Project {
             ClipContent::Compound(compound) => self.compound(*compound)?.streams(),
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
+            | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. } => {
                 return None;

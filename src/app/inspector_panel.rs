@@ -5,6 +5,7 @@
 //! в документе, и ручки показывают свежие значения.
 
 use super::EditorApp;
+use super::file_dialogs::FilePurpose;
 use super::panel_chrome::PanelMargins;
 use crate::editor::EditorAction;
 use crate::state::player::TransportAction;
@@ -101,6 +102,12 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
     }
     if let Some((clip, zone)) = outcome.zone {
         app.state.zones.choose(clip, zone);
+    }
+    if let Some((clip, force)) = outcome.force {
+        app.state.particles.choose(clip, force);
+    }
+    if let Some(clip) = outcome.particle_file {
+        app.ask_for_file(FilePurpose::ParticlePicture(clip));
     }
     if let Some(request) = outcome.pins {
         app.follow_pin_request(request);

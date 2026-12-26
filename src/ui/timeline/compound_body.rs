@@ -145,6 +145,7 @@ impl<'a> CompoundBody<'a> {
                 }
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
+                | ClipContent::Simulation(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. } => None,
             })
@@ -206,6 +207,7 @@ impl<'a> CompoundBody<'a> {
                 }
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
+                | ClipContent::Simulation(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. } => {}
             }

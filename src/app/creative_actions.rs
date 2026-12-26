@@ -17,6 +17,7 @@ use crate::model::motion::{Edge, MotionKind};
 use crate::model::project::{ClipOpError, ClipSpec, Project, stream_of};
 use crate::model::project::{LinkPolicy, Material, MotionEdit};
 use crate::model::shape::{Shape, ShapeBuild, ShapeKind};
+use crate::model::simulation::ParticlePreset;
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::title_styles::StylePlace;
@@ -63,6 +64,12 @@ impl EditorApp {
         self.create_text(CreativeEntry::Shape(kind), self.edit_point());
     }
 
+    /// Частицы, как и фигура, ложатся внутрь выделенной графики.
+    pub(super) fn create_particles(&mut self, preset: Id) {
+        self.enter_selected_graphic();
+        self.create_text(CreativeEntry::Particles(preset), self.edit_point());
+    }
+
     pub(super) fn create_text(&mut self, entry: CreativeEntry, at: Time) {
         match entry {
             CreativeEntry::Chart(kind) => return self.create_chart(kind, at),
@@ -73,6 +80,21 @@ impl EditorApp {
         let start = at.max(Time::ZERO);
         let end = start.ticks().saturating_add(DEFAULT_TEXT_DURATION.ticks());
         let range = TimeRange::assume(start, Time::from_ticks(end));
+        if let CreativeEntry::Particles(preset) = entry {
+            let Some(preset) = ParticlePreset::find(preset) else {
+                return;
+            };
+            let document = self.controller.document();
+            let simulation = preset.simulation(document.settings().frame_size());
+            // Снег идёт над всем, что под ним, а искры — вспышка в одном месте.
+            let range = if preset.is_aimed() {
+                range
+            } else {
+                self.range_over_montage(start)
+            };
+            self.insert_text(ClipSpec::simulation(preset.name(), simulation, range));
+            return;
+        }
         if let CreativeEntry::Shape(kind) = entry {
             let frame = self.controller.document().settings().frame_size();
             self.insert_text(ClipSpec::shape(Shape::fitting(kind, frame), range));
@@ -128,6 +150,7 @@ impl EditorApp {
                 | CreativeEntry::Subtitle
                 | CreativeEntry::TitleStyle(_)
                 | CreativeEntry::Shape(_)
+                | CreativeEntry::Particles(_)
                 | CreativeEntry::Chart(_)
                 | CreativeEntry::Counter
                 | CreativeEntry::Drawing(_)
@@ -190,16 +213,22 @@ impl EditorApp {
     }
 
     fn layer_at_playhead(&self) -> EffectDestination {
-        let document = self.controller.document();
-        let project = TimeSpan::of_project(document.content_duration());
-        let view = self
-            .state
-            .timeline
-            .view(project, self.state.timeline.body_width());
         EffectDestination::Layer {
-            range: layer_range(document, view, self.edit_point()),
+            range: self.range_over_montage(self.edit_point()),
             pointed: None,
         }
+    }
+
+    /// Время того, что ложится поверх всего монтажа, начиная со `start`.
+    fn range_over_montage(&self, start: Time) -> TimeRange {
+        let document = self.controller.document();
+        let project = TimeSpan::of_project(document.content_duration());
+        let timeline = &self.state.timeline;
+        layer_range(
+            document,
+            timeline.view(project, timeline.body_width()),
+            start,
+        )
     }
 
     fn put_effect(&mut self, entry: CreativeEntry, destination: EffectDestination) {
@@ -213,6 +242,7 @@ impl EditorApp {
             | CreativeEntry::Chart(_)
             | CreativeEntry::Counter
             | CreativeEntry::Shape(_)
+            | CreativeEntry::Particles(_)
             | CreativeEntry::Drawing(_)
             | CreativeEntry::Template(_)
             | CreativeEntry::Transition(_) => {}

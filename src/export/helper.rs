@@ -445,6 +445,10 @@ fn collect_lost(
                     collect_lost(plan, inner, whole, visit);
                 }
             }
+            // Картинку частицы держит сам клип: больше её взять негде.
+            ClipContent::Simulation(simulation) => {
+                simulation.media().into_iter().for_each(&mut *visit)
+            }
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment

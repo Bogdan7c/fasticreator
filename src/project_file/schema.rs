@@ -29,7 +29,7 @@ pub const FORMAT_NAME: &str = "fasticut-project";
 pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 43;
+pub const FORMAT_VERSION: u32 = 44;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcut";
 // Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
@@ -204,6 +204,45 @@ pub struct PinsFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
+}
+
+/// Частицы клипа.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ParticlesFile {
+    /// Набор, из которого они взяты.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// Клипы, с которых они летят.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source: Vec<Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<ParticlePictureFile>,
+    /// Номера сил; сами силы лежат среди ручек.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forces: Vec<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: KnobValuesFile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
+    /// Ключи частей, которые отрезали слева.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past: Vec<PastSpanFile>,
+}
+
+/// Чем нарисована каждая частица, когда картинка у неё своя.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ParticlePictureFile {
+    Media(Number),
+    Clips(Vec<Number>),
+}
+
+/// Ключи клипа до одного из разрезов.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PastSpanFile {
+    /// На сколько тогдашнее начало клипа раньше нынешнего.
+    pub before_ticks: i64,
     pub animation: Vec<AnimatedParameterFile<KnobValueFile>>,
 }
 
@@ -476,6 +515,11 @@ pub enum ClipContentFile {
     Text {
         // Текст клипа.
         text: String,
+    },
+    /// Частицы: снег, искры, конфетти.
+    Particles {
+        #[serde(flatten)]
+        particles: Box<ParticlesFile>,
     },
     /// Фигура, нарисованная самим редактором.
     Shape {

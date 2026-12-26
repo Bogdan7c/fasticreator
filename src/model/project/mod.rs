@@ -15,6 +15,7 @@ use crate::model::clip_style::ClipStyle;
 use crate::model::ear::HeardSounds;
 use crate::model::motion_blur::ClipBlur;
 use crate::model::shape::Shape;
+use crate::model::simulation::Simulation;
 use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::speech_fixes::SpeechFixes;
@@ -116,6 +117,7 @@ mod seating;
 mod shapes;
 mod shared_effects;
 mod sights;
+mod simulations;
 mod smear;
 mod speech_edit;
 mod speech_fix;
@@ -354,6 +356,8 @@ pub enum ClipContent {
     },
     /// Фигура, нарисованная самим редактором.
     Shape(Box<Shape>),
+    /// Частицы: каждая помнит свой путь, и кадр зависит от всего, что было до него.
+    Simulation(Box<Simulation>),
     /// Своего материала нет: эффекты клипа меняют всё, что лежит под ним.
     Adjustment,
     /// Другой монтаж проекта, показанный одним клипом.
@@ -496,6 +500,21 @@ impl ClipSpec {
             stream: MediaKind::Video,
             timeline,
             source_start: Time::ZERO,
+            speed: Speed::NORMAL,
+            motions: Vec::new(),
+            style: None,
+        }
+    }
+
+    /// Описывает клип с частицами. Точка входа у них есть: это часы расчёта.
+    pub fn simulation(name: &str, simulation: Simulation, timeline: TimeRange) -> Self {
+        Self {
+            name: name.to_owned(),
+            content: ClipContent::Simulation(Box::new(simulation)),
+            text_presentation: None,
+            stream: MediaKind::Video,
+            timeline,
+            source_start: Simulation::ORIGIN,
             speed: Speed::NORMAL,
             motions: Vec::new(),
             style: None,
@@ -761,6 +780,7 @@ impl Clip {
             ClipContent::Compound(_) => self.outside().and_then(OutsideChoices::own_words),
             ClipContent::Media(_)
             | ClipContent::Shape(_)
+            | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. } => None,
         };
@@ -801,6 +821,7 @@ impl Clip {
             // Текстовый клип источника не имеет.
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
+            | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Compound(_) => None,
@@ -985,6 +1006,11 @@ pub enum ClipOpError {
     GuideRejected,
     /// Зон у копий уже столько, сколько видеокарта успевает спросить.
     TooManyZones,
+    /// У клипа нет частиц.
+    NoParticles,
+    /// Из этого клипа частицам лететь неоткуда, или он не годится им в картинки.
+    ParticleClipRejected,
+    TooManyForces,
     /// Среди выбранного нет ничего, что видно в кадре.
     NothingToGroup,
     /// Действие относится к группе, а выбран другой клип.

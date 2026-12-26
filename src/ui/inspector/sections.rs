@@ -7,6 +7,7 @@ use super::blend::show_blend_mode;
 use super::copies;
 use super::masks::{MaskPanel, show_clip_masks};
 use super::motion_blur;
+use super::particles;
 use super::pins;
 use super::place::{axis_rows, pivot_row, position_row};
 use super::template;
@@ -209,6 +210,8 @@ impl ShownTab<'_> {
         outside::show(ui, config, &part, availability, edits);
         outside::offer_picture(ui, config, &part, availability, edits);
         graphic::colors(ui, config, &part, document, availability, edits);
+        let particles = self.panels.masks.particles;
+        particles::show(ui, config, &part, particles, availability, edits);
         follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);
         let animate = |ui: &mut Ui, edits: &mut Edits| {
             let panel = animate::AnimatePanel {
@@ -352,6 +355,8 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         pivot,
         pins,
         zone,
+        force,
+        particle_file,
         recording,
         track,
         effect,
@@ -386,6 +391,8 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         pivot,
         pins,
         zone,
+        force,
+        particle_file,
         recording,
         track,
         effect,

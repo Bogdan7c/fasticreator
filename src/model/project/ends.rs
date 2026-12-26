@@ -176,7 +176,8 @@ impl Clip {
             ClipContent::Media(_) => {
                 self.stream == MediaKind::Video && self.motion == ClipMotion::Hold
             }
-            ClipContent::Compound(_) => false,
+            // У частиц ключ стоит на своей секунде расчёта: уехал бы он, сменился бы и кадр после него.
+            ClipContent::Compound(_) | ClipContent::Simulation(_) => false,
         }
     }
 

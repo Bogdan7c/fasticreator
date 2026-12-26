@@ -79,6 +79,8 @@ pub struct UiState {
     pub pin_tool: super::pin_tool::PinTool,
     /// Зоны копий, которые тянут на кадре.
     pub zones: super::zone_desk::ZoneDesk,
+    /// Силы частиц: какая открыта и что тянут на картинке.
+    pub particles: super::particle_desk::ParticleDesk,
     /// Сети для вырезания предметов и ход счёта у масок выделенного клипа.
     pub cutouts: super::object_search::CutoutsView,
     /// Правка цвета прямо на кадре.

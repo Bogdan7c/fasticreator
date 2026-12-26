@@ -30,12 +30,14 @@ pub enum Purpose {
     Model,
     /// Рабочие буферы нейросетей и их состояние между кусками.
     Tensor,
+    /// Состояние частиц и других расчётов: оно переживает кадр.
+    Simulation,
     /// Поверхности декодеров. Их выделяет не Vulkan, поэтому размер сообщает владелец.
     Decoder,
 }
 
 impl Purpose {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Canvas,
         Self::Picture,
         Self::Source,
@@ -44,6 +46,7 @@ impl Purpose {
         Self::Transfer,
         Self::Model,
         Self::Tensor,
+        Self::Simulation,
         Self::Decoder,
     ];
 
@@ -57,6 +60,7 @@ impl Purpose {
             Self::Transfer => "Transfers",
             Self::Model => "Neural models",
             Self::Tensor => "Neural workspace",
+            Self::Simulation => "Simulations",
             Self::Decoder => "Decoders",
         }
     }

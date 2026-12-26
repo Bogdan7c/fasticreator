@@ -16,6 +16,7 @@ use super::masks::masks_of;
 use super::motions::motions_of;
 use super::numbers::Renumbering;
 use super::outside::choices_of;
+use super::particles::particles_of;
 use super::schema::ClipMotionFile;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile, MotionBlurFile};
 use super::speed::speed_curve_of;
@@ -656,6 +657,9 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
                     .with_origin(origin);
             }
             ClipContent::Shape(Box::new(shape))
+        }
+        ClipContentFile::Particles { particles } => {
+            ClipContent::Simulation(Box::new(particles_of(particles)?))
         }
         ClipContentFile::Adjustment => ClipContent::Adjustment,
         ClipContentFile::Group { folded } => ClipContent::Group { is_folded: *folded },

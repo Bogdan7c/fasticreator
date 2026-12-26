@@ -155,6 +155,18 @@ impl Recorder {
         self.tape.clear(buffer);
     }
 
+    /// Копирует буфер целиком в другой такого же размера: так расчёт запоминает своё состояние.
+    pub fn copy_buffer(&mut self, from: &Buffer, to: &Buffer) -> Result<()> {
+        if from.size() != to.size() {
+            return Err(GpuError::failed(
+                "копия буфера",
+                format!("размеры разные: {} и {}", from.size(), to.size()),
+            ));
+        }
+        let whole = |buffer| Slice { buffer, offset: 0 };
+        self.tape.copy(whole(from), whole(to), from.size())
+    }
+
     /// Заказывает копию нескольких чисел для процессора. Кадры так не читаем.
     pub fn download(&mut self, from: Slice<'_>, bytes: u64) -> Result<Download> {
         Download::order(&mut self.tape, from, bytes)

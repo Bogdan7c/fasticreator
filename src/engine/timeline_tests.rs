@@ -20,6 +20,8 @@ mod follow;
 mod mix;
 #[path = "motion_tests.rs"]
 mod motion;
+#[path = "particles_tests.rs"]
+mod particles;
 #[path = "seam_tests.rs"]
 mod seam;
 #[path = "source_color_tests.rs"]

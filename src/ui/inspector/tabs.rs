@@ -83,6 +83,10 @@ fn label_of(tab: InspectorTab, selection: &InspectorSelection<'_>) -> &'static s
     let is_graphic = |clip: &Clip| clip.compound().is_some_and(|id| document.is_graphic(id));
     if tab == InspectorTab::Video && selection.clips().all(|clip| clip.shape().is_some()) {
         "Shape"
+    } else if tab == InspectorTab::Video
+        && selection.clips().all(|clip| clip.simulation().is_some())
+    {
+        "Particles"
     } else if tab == InspectorTab::Video && selection.clips().all(|clip| clip.is_group()) {
         "Group"
     } else if tab == InspectorTab::Video && selection.clips().all(is_graphic) {

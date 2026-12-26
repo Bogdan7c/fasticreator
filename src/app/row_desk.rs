@@ -305,7 +305,7 @@ fn found_at(document: &Project, file: &Path) -> FoundPicture {
     }
 }
 
-fn media_at(document: &Project, file: &Path) -> Option<MediaId> {
+pub(super) fn media_at(document: &Project, file: &Path) -> Option<MediaId> {
     let mut sources = document.media_sources().iter();
     let known = sources.find(|source| {
         source

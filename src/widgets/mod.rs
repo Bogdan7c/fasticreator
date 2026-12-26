@@ -32,6 +32,7 @@ pub mod import_tile;
 pub mod fader;
 pub mod letter_art;
 pub mod level_meter;
+pub mod particle_art;
 pub mod segmented;
 pub mod shape_art;
 pub mod swatches;

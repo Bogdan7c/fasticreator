@@ -13,6 +13,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::copies::ZoneNumber;
 use crate::model::ids::ClipId;
 use crate::model::knobs::Number;
+use crate::model::simulation::ForceNumber;
 use crate::model::time::{Time, TimeRange};
 use crate::state::effect_note::{EffectAction, EffectSubject};
 use crate::state::recording::RecordRequest;
@@ -135,6 +136,10 @@ pub(super) struct Edits {
     pub(super) pins: Option<PinRequest>,
     /// Открыть эту зону копий.
     pub(super) zone: Option<(ClipId, ZoneNumber)>,
+    /// Какую силу частиц открыть.
+    pub(super) force: Option<(ClipId, ForceNumber)>,
+    /// Выбрать на диске картинку для частиц этого клипа.
+    pub(super) particle_file: Option<ClipId>,
     pub(super) recording: Option<RecordRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub(super) effect: Option<(EffectSubject, EffectAction)>,

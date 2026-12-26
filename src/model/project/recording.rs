@@ -161,6 +161,12 @@ impl Clip {
                     shot.lay(copies.keyframes_mut(), key, taken, rest);
                 }
             }
+            KeyframeParameter::Simulation(key) => {
+                if let Some(simulation) = self.simulation_mut() {
+                    let taken = recorded::knob_track(shot.moments, shot.values, shot.tolerance);
+                    shot.lay(simulation.keyframes_mut(), key, taken, rest);
+                }
+            }
             KeyframeParameter::Outside(key) => {
                 let taken = recorded::knob_track(shot.moments, shot.values, shot.tolerance);
                 shot.lay(self.outside.keyframes_mut(), key, taken, rest);

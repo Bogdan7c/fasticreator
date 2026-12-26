@@ -137,6 +137,8 @@ impl Step {
 pub struct Graph {
     images: Vec<Source>,
     steps: Vec<Step>,
+    /// Буферы, которые прочтут следующие кадры.
+    held: Vec<Buffer>,
     resources: Vec<Box<dyn Any + Send>>,
 }
 
@@ -197,6 +199,11 @@ impl Graph {
         self.steps.push(Step::Compute(compute));
     }
 
+    /// Буфер переживёт этот граф: его заполняют, даже если здесь из него никто не рисует.
+    pub fn hold(&mut self, buffer: &Buffer) {
+        self.held.push(buffer.clone());
+    }
+
     pub fn clear(&mut self, target: Image, color: [f32; 4]) {
         self.steps.push(Step::Clear { target, color });
     }
@@ -214,7 +221,7 @@ impl Graph {
             .iter()
             .map(|source| matches!(source, Source::External(_)))
             .collect();
-        let mut wanted_buffers: Vec<&Buffer> = Vec::new();
+        let mut wanted_buffers: Vec<&Buffer> = self.held.iter().collect();
         let mut needed = vec![false; self.steps.len()];
         for (step, needed) in self.steps.iter().zip(&mut needed).rev() {
             *needed = match step {

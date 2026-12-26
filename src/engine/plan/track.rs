@@ -1,6 +1,7 @@
 //! Owned экземпляры клипов и порядок дорожек без editing APIs и lazy caches.
+use super::particle::ParticleCard;
 use super::wardrobe::{Dressed, Surroundings, Wardrobe};
-use crate::engine::copies_guide::guide_at;
+use crate::engine::copies_guide::{guide_at, particle_guide_at};
 use crate::engine::copy_waves;
 use crate::engine::fit::fitted_area;
 use crate::model::clip_style::ClipStyle;
@@ -20,6 +21,7 @@ use crate::model::project::{
 };
 use crate::model::settings::FrameSize;
 use crate::model::shape::Shape;
+use crate::model::simulation::Simulation;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
@@ -39,6 +41,8 @@ pub enum SelectedStream {
     GeneratedText,
     /// Фигура: её рисует сам редактор.
     GeneratedShape,
+    /// Частицы: каждый их кадр считает видеокарта.
+    Simulated,
     /// Группа: своей картинки у неё нет.
     Nothing,
     /// Слой эффектов: материала нет, есть только то, что он меняет.
@@ -52,9 +56,11 @@ impl SelectedStream {
     pub fn of_material(self) -> Option<MediaKind> {
         match self {
             Self::Media(kind) | Self::Compound(kind) => Some(kind),
-            Self::GeneratedText | Self::GeneratedShape | Self::Nothing | Self::Adjustment(_) => {
-                None
-            }
+            Self::GeneratedText
+            | Self::GeneratedShape
+            | Self::Simulated
+            | Self::Nothing
+            | Self::Adjustment(_) => None,
         }
     }
 }
@@ -74,6 +80,8 @@ pub struct PlaybackClip {
     pub(super) inside: Option<Arc<Dressed>>,
     /// Откуда брать значения, которые движутся снаружи графики, внутри которой клип лежит.
     pub(super) wardrobe: Option<Arc<Wardrobe>>,
+    /// Картинка каждой частицы.
+    card: Option<Arc<ParticleCard>>,
 }
 
 /// Затвор клипа вместе с тем, из скольких мест складывать смаз.
@@ -182,7 +190,12 @@ fn shutter_of(clip: &Clip, project: &Project) -> Option<Shutter> {
 
 impl PlaybackClip {
     /// Клип сам по себе: без того, что он или его монтаж берут снаружи.
-    fn alone(project: &Project, track: &Track, neighbours: &[Track], clip: &Clip) -> Self {
+    pub(super) fn alone(
+        project: &Project,
+        track: &Track,
+        neighbours: &[Track],
+        clip: &Clip,
+    ) -> Self {
         let shutter = shutter_of(clip, project).filter(|_| clip.moves_on_screen());
         Self {
             clip: clip.clone(),
@@ -191,6 +204,7 @@ impl PlaybackClip {
             shutter,
             inside: None,
             wardrobe: None,
+            card: ParticleCard::of(project, track, neighbours, clip).map(Arc::new),
         }
     }
 
@@ -221,6 +235,7 @@ impl PlaybackClip {
             ClipContent::Media(_) => SelectedStream::Media(self.clip.stream()),
             ClipContent::Text { .. } => SelectedStream::GeneratedText,
             ClipContent::Shape(_) => SelectedStream::GeneratedShape,
+            ClipContent::Simulation(_) => SelectedStream::Simulated,
             ClipContent::Group { .. } => SelectedStream::Nothing,
             ClipContent::Adjustment => SelectedStream::Adjustment(self.clip.stream()),
             ClipContent::Compound(_) => SelectedStream::Compound(self.clip.stream()),
@@ -301,6 +316,22 @@ impl PlaybackClip {
     pub fn shape(&self) -> Option<&Shape> {
         self.clip.shape()
     }
+    /// Частицы клипа. `None` — он показывает не их.
+    pub fn simulation(&self) -> Option<&Simulation> {
+        self.clip.simulation()
+    }
+    /// Картинка каждой частицы. `None` — она у них готовая или её не выбрали.
+    pub fn particle_card(&self) -> Option<&ParticleCard> {
+        self.card.as_deref()
+    }
+    /// См. [`Clip::local_time_of_source`].
+    pub fn local_time_of_source(&self, source: Time) -> Time {
+        self.clip.local_time_of_source(source)
+    }
+    /// Край клипа, с которого летят частицы.
+    pub(in crate::engine) fn particle_guide_at(&self, project_time: Time) -> Option<Arc<Guide>> {
+        particle_guide_at(&self.clip, project_time, &self.sights)
+    }
     /// Движет ли масштаб клипа что-нибудь: ключи или другая ручка.
     pub fn scale_moves(&self) -> bool {
         [StyleParameter::Scale, StyleParameter::ScaleY]
@@ -324,6 +355,7 @@ impl PlaybackClip {
         self.clip.follow() == other.clip.follow()
             && self.clip.belonging() == other.clip.belonging()
             && self.sights == other.sights
+            && self.card == other.card
             && self.clip.is_led_like(&other.clip)
     }
 

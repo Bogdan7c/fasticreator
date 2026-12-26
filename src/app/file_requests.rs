@@ -36,6 +36,7 @@ impl EditorApp {
             FilePurpose::ExportVideo { .. } => self.export_ui.set_output(first),
             FilePurpose::ExportFolder => self.export_ui.set_folder(first),
             FilePurpose::RowPicture { cell } => self.locate_row_picture(cell, first.clone()),
+            FilePurpose::ParticlePicture(clip) => self.import_particle_picture(clip, first),
             FilePurpose::ExportEffect { id, files } => self.export_effect(id, &files, first),
             FilePurpose::CacheFolder => self.choose_cache_folder(first),
             FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first),

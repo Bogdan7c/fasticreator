@@ -1,0 +1,58 @@
+//! Картинка каждой частицы: файл проекта или другой клип, и где она лежит в кадре.
+use super::track::PlaybackClip;
+use crate::{
+    engine::clip_area::place_on_frame,
+    model::{
+        ids::ClipId,
+        mask::MaskVector,
+        project::{Clip, LaidArea, Project, Track},
+        simulation::ParticlePicture,
+    },
+};
+
+/// Что понадобится, чтобы нарисовать картинку частицы, когда проекта рядом уже нет.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParticleCard {
+    pub picture: CardPicture,
+    pub place: LaidArea,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CardPicture {
+    /// Файл, как если бы он лежал клипом во весь срок частиц.
+    File(Box<PlaybackClip>),
+    /// Куски другого клипа. Они едут с тем же монтажом, и искать их надо в нём.
+    Clips(Vec<ClipId>),
+}
+
+impl ParticleCard {
+    /// `None` — картинку не выбрали или её больше нет.
+    pub(super) fn of(
+        project: &Project,
+        track: &Track,
+        neighbours: &[Track],
+        clip: &Clip,
+    ) -> Option<Self> {
+        match clip.simulation()?.picture()? {
+            ParticlePicture::Media(_) => {
+                let own = clip.particle_file_clip()?;
+                let place = project.area_of_file(&own)?;
+                let own = PlaybackClip::alone(project, track, neighbours, &own);
+                Some(Self {
+                    picture: CardPicture::File(Box::new(own)),
+                    place,
+                })
+            }
+            ParticlePicture::Clips(pieces) => {
+                let clips = neighbours.iter().flat_map(|track| track.clips());
+                let clips = clips.filter(|clip| pieces.contains(&clip.id()));
+                let places = clips.filter_map(|clip| place_on_frame(project, neighbours, clip));
+                let corners: Vec<MaskVector> = places.flat_map(LaidArea::corners).collect();
+                Some(Self {
+                    picture: CardPicture::Clips(pieces.clone()),
+                    place: LaidArea::around(corners)?,
+                })
+            }
+        }
+    }
+}

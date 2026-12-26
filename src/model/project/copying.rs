@@ -137,9 +137,13 @@ impl Clip {
         self.change_guide(|pieces| pieces.retain(&is_known));
     }
 
-    fn change_guide(&mut self, change: impl FnOnce(&mut Vec<ClipId>)) {
+    /// Чужие клипы, на которые смотрят копии и частицы.
+    fn change_guide(&mut self, change: impl Fn(&mut Vec<ClipId>)) {
         if let Some(copies) = self.copies_mut() {
             change(copies.guide_mut());
+        }
+        if let Some(simulation) = self.simulation_mut() {
+            simulation.change_clips(change);
         }
     }
 }

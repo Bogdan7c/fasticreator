@@ -42,6 +42,7 @@ impl Clip {
                 .map_or_else(Vec::new, |text| text.shades()),
             ClipContent::Media(_)
             | ClipContent::Compound(_)
+            | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. } => Vec::new(),
         }

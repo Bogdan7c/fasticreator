@@ -359,6 +359,7 @@ fn cover(document: &Project, compound: CompoundId) -> Option<PictureKey> {
         ClipContent::Compound(inner) => cover(document, *inner),
         ClipContent::Text { .. }
         | ClipContent::Shape(_)
+        | ClipContent::Simulation(_)
         | ClipContent::Adjustment
         | ClipContent::Group { .. } => None,
     })

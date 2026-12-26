@@ -1,0 +1,56 @@
+# Ручки одной силы. Порядок тот же, что у `ForceKnob`; в проекте имя ручки начинается с номера силы.
+
+[[knob]]
+id = "push"
+name = "Force"
+about = "What it does to the particles around it"
+type = "enum"
+default = "attract"
+options = [
+    { id = "attract", name = "Attract" },
+    { id = "vortex", name = "Vortex" },
+    { id = "blow", name = "Fan" },
+]
+
+[[knob]]
+id = "strength"
+name = "Strength"
+about = "How strong it is. Below 0 it pushes away or turns the other way"
+type = "float"
+unit = "percent"
+default = 100
+slider = [-300, 300]
+limits = [-10000, 10000]
+step = 1
+
+[[knob]]
+id = "radius"
+name = "Radius"
+about = "How far the force reaches. It fades out towards the edge"
+type = "float"
+unit = "pixels"
+default = 300
+slider = [1, 1000]
+limits = [1, 100000]
+step = 1
+
+[[knob]]
+id = "turn"
+name = "Direction"
+about = "Where the fan blows: 0 is to the right, 90 is down"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-3600, 3600]
+step = 1
+show_when = { push = ["blow"] }
+
+[[knob]]
+id = "place"
+name = "Place"
+about = "The middle of the force. Drag it on the picture or put it on keys"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [-100000, 100000]

@@ -4,6 +4,7 @@
 //! отдельный поток, а окно каждый кадр спрашивает `take_answer`. Одновременно открыт один
 //! диалог: второй вопрос, заданный поверх первого, не задаётся.
 
+use crate::model::ids::ClipId;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -49,6 +50,8 @@ pub enum FilePurpose {
     RowPicture {
         cell: String,
     },
+    /// Картинка для частиц этого клипа.
+    ParticlePicture(ClipId),
     /// Папка, в которую выгрузить эффект.
     ExportEffect {
         id: Id,
@@ -151,7 +154,9 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
         FilePurpose::ExportVideo { suggested } => {
             picker.pick_video_to_save(suggested).into_iter().collect()
         }
-        FilePurpose::RowPicture { .. } => picker.pick_media_files(),
+        FilePurpose::RowPicture { .. } | FilePurpose::ParticlePicture(_) => {
+            picker.pick_media_files()
+        }
         FilePurpose::CacheFolder | FilePurpose::ExportFolder | FilePurpose::ExportEffect { .. } => {
             picker.pick_folder().into_iter().collect()
         }

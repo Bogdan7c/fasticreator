@@ -39,6 +39,7 @@ mod open_correction;
 /// Ручки графики снаружи: значения копии и список внутри.
 mod outside;
 mod own_look;
+mod particles;
 mod pins;
 mod place;
 mod record;
@@ -80,6 +81,7 @@ pub use titles::{FontTarget, TitleRequest};
 use egui::Ui;
 
 use crate::model::copies::ZoneNumber;
+use crate::model::simulation::ForceNumber;
 
 /// Что инспектор просит сделать за кадр.
 #[derive(Debug, Default)]
@@ -109,6 +111,10 @@ pub struct InspectorOutcome {
     pub pins: Option<PinRequest>,
     /// Открыть эту зону копий.
     pub zone: Option<(ClipId, ZoneNumber)>,
+    /// Какую силу частиц открыть.
+    pub force: Option<(ClipId, ForceNumber)>,
+    /// Выбрать на диске картинку для частиц этого клипа.
+    pub particle_file: Option<ClipId>,
     /// Взвести запись движения рукой или настроить её.
     pub recording: Option<RecordRequest>,
     pub track: Option<TrackRequest>,
@@ -199,6 +205,7 @@ enum InspectorPage {
     Media,
     Text,
     Shape,
+    Particles,
     Group,
     Layer,
 }
@@ -216,6 +223,7 @@ fn page(state: &UiState, project: &Project) -> InspectorPage {
         Some(ClipContent::Media(_) | ClipContent::Compound(_)) => InspectorPage::Media,
         Some(ClipContent::Text { .. }) => InspectorPage::Text,
         Some(ClipContent::Shape(_)) => InspectorPage::Shape,
+        Some(ClipContent::Simulation(_)) => InspectorPage::Particles,
         Some(ClipContent::Group { .. }) => InspectorPage::Group,
         Some(ClipContent::Adjustment) => InspectorPage::Layer,
     }
@@ -251,6 +259,7 @@ pub fn show(
         tool: &state.mask_tool,
         pins: &state.pin_tool,
         zones: &state.zones,
+        particles: &state.particles,
         cutouts: &state.cutouts,
         frame: project.settings().frame_size(),
         tracks: tracks::TrackPanel {

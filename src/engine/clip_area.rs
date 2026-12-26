@@ -55,6 +55,7 @@ pub(crate) fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<L
         ClipContent::Shape(_) => shape_area(clip, at, sights),
         ClipContent::Media(_)
         | ClipContent::Compound(_)
+        | ClipContent::Simulation(_)
         | ClipContent::Adjustment
         | ClipContent::Group { .. } => None,
     }
@@ -64,6 +65,23 @@ pub(crate) fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<L
 /// ([`visible_area`]) бывает просторнее: лучи повёрнутой звезды до её углов не достают.
 pub(crate) fn drawn_points(document: &Project, clip: &Clip, at: Time) -> Vec<MaskVector> {
     Scene::open(document).drawn_points(clip, at)
+}
+
+/// Прямоугольник, в котором клип лежит в кадре всё своё время: повёрнутая звезда то выше, то шире.
+pub(crate) fn place_on_frame(
+    document: &Project,
+    tracks: &[Track],
+    clip: &Clip,
+) -> Option<LaidArea> {
+    /// Во сколько моментов смотрят на клип.
+    const LOOKS: i64 = 8;
+    let scene = Scene { document, tracks };
+    let length = clip.duration().ticks() - 1;
+    let points = (0..=LOOKS).flat_map(|look| {
+        let at = Time::from_ticks(clip.start().ticks() + length * look / LOOKS);
+        scene.seen_points([clip].into_iter(), at, Measure::Drawn)
+    });
+    LaidArea::around(points)
 }
 
 /// Чем меряют клип.
@@ -118,6 +136,11 @@ impl<'a> Scene<'a> {
                 Some(inside.flatten().unwrap_or(self.whole_inside(*compound)))
             }
             ClipContent::Group { .. } => self.group_area(clip, at),
+            // У снега нет края: рамкой ему служит весь кадр.
+            ClipContent::Simulation(_) => Some(LaidArea {
+                center: MaskVector::ZERO,
+                size: MaskVector::new(frame.width() as f32, frame.height() as f32),
+            }),
             ClipContent::Media(_) | ClipContent::Adjustment => self.document.area_of_file(clip),
         }
     }

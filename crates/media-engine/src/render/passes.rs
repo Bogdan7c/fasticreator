@@ -49,6 +49,16 @@ const COPIES_SHARED: EmbeddedShader = EmbeddedShader {
     text: include_str!("shaders/copies_shared.wgsl"),
 };
 
+const DUST_SHARED: EmbeddedShader = EmbeddedShader {
+    file: "dust_shared.wgsl",
+    text: include_str!("shaders/dust_shared.wgsl"),
+};
+
+const DUST_STEP: EmbeddedShader = EmbeddedShader {
+    file: "dust_step.wgsl",
+    text: include_str!("shaders/dust_step.wgsl"),
+};
+
 const COLOR_RANGE: EmbeddedShader = EmbeddedShader {
     file: "color_range.wgsl",
     text: color_range::WGSL,
@@ -137,6 +147,8 @@ pub(super) enum Shader {
     PinsMesh,
     /// Одна картинка много раз.
     Copies,
+    /// Частицы из их состояния в видеопамяти.
+    Dust,
 }
 
 impl Shader {
@@ -189,6 +201,7 @@ impl Shader {
             | Self::PinsPlaces => ("pins.wgsl", include_str!("shaders/pins.wgsl")),
             Self::PinsMesh => ("pins_mesh.wgsl", include_str!("shaders/pins_mesh.wgsl")),
             Self::Copies => ("copies.wgsl", include_str!("shaders/copies.wgsl")),
+            Self::Dust => ("dust.wgsl", include_str!("shaders/dust.wgsl")),
         };
         EmbeddedShader { file, text }
     }
@@ -235,6 +248,7 @@ impl Shader {
             Self::PinsPlaces => ("fullscreen", "places"),
             Self::PinsMesh => ("place_node", "paint_mesh"),
             Self::Copies => ("place_copy", "paint_copy"),
+            Self::Dust => ("place_grain", "paint_grain"),
         }
     }
 
@@ -245,7 +259,7 @@ impl Shader {
 
     fn blend(self) -> Blend {
         match self {
-            Self::Letters | Self::PinsMesh | Self::Copies => Blend::Over,
+            Self::Letters | Self::PinsMesh | Self::Copies | Self::Dust => Blend::Over,
             Self::LettersUnited => Blend::Union,
             Self::ShapeCover => Blend::Sum,
             _ if self.lays_over() => Blend::Over,
@@ -290,6 +304,7 @@ impl Shader {
             | Self::PinsPlaces
             | Self::PinsMesh => None,
             Self::Copies => Some(FORMULA),
+            Self::Dust => Some(DUST_SHARED),
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
             Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),
             Self::Composite
@@ -401,6 +416,8 @@ pub(super) struct Passes {
     copies: HashMap<(String, Format), Pipeline>,
     /// Формулы копий, по тексту.
     counting: HashMap<String, ComputePipeline>,
+    /// Шаги частиц: ручки приходят числами, поэтому шейдер один.
+    dust_steps: Option<ComputePipeline>,
     /// Шейдеры цепочек эффектов.
     programs: Programs,
 }
@@ -414,6 +431,7 @@ impl Passes {
             pipelines: HashMap::new(),
             copies: HashMap::new(),
             counting: HashMap::new(),
+            dust_steps: None,
         }
     }
 
@@ -463,6 +481,12 @@ impl Passes {
         if has_copies {
             self.copies.clear();
             self.counting.clear();
+        }
+        if [DUST_SHARED, DUST_STEP]
+            .iter()
+            .any(|part| changes.contains(&part.file))
+        {
+            self.dust_steps = None;
         }
         let affected: Vec<_> = self
             .pipelines
@@ -606,7 +630,7 @@ impl Passes {
         Ok(())
     }
 
-    fn pipeline(&mut self, shader: Shader, target: Format) -> Result<Pipeline> {
+    pub(super) fn pipeline(&mut self, shader: Shader, target: Format) -> Result<Pipeline> {
         if let Some(pipeline) = self.pipelines.get(&(shader, target)) {
             return Ok(pipeline.clone());
         }
@@ -646,6 +670,21 @@ impl Passes {
             self.counting.clear();
         }
         self.counting.insert(text.to_owned(), pipeline.clone());
+        Ok(pipeline)
+    }
+
+    /// Проход, который двигает частицы.
+    pub(super) fn dust_steps(&mut self) -> Result<ComputePipeline> {
+        if let Some(pipeline) = &self.dust_steps {
+            return Ok(pipeline.clone());
+        }
+        let parts = [DUST_SHARED, DUST_STEP].map(|part| self.texts.text(part).to_owned());
+        let pipeline = self.gpu.create_compute_pipeline(&ComputeSpec {
+            label: DUST_STEP.file,
+            wgsl: &parts.concat(),
+            entry: "advance",
+        })?;
+        self.dust_steps = Some(pipeline.clone());
         Ok(pipeline)
     }
 

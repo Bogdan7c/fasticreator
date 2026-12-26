@@ -194,11 +194,12 @@ fn offer(
 
 /// Клипы под точкой экрана, верхний первым.
 fn hits(stage: &PickStage<'_>, at: Pos2) -> Vec<Hit> {
-    let hidden = stage.document.hidden_mattes();
+    let mut hidden = stage.document.hidden_mattes();
+    hidden.extend(stage.document.particle_clips());
     let tracks = stage.document.tracks().iter();
     // На одной дорожке слоёв позже начавшийся клип лежит выше.
     let clips = tracks.flat_map(|track| track.clips().iter().rev());
-    clips
+    let mut found: Vec<Hit> = clips
         .filter(|clip| clip.enabled() && !clip.is_group() && clip.has_place())
         .filter(|clip| !hidden.contains(&clip.id()))
         .filter_map(|clip| clip_in_sight(stage.document, clip.id(), stage.at))
@@ -209,7 +210,14 @@ fn hits(stage: &PickStage<'_>, at: Pos2) -> Vec<Hit> {
                 is_background,
             })
         })
-        .collect()
+        .collect();
+    // Снег лежит поверх всего кадра, но щёлкают сквозь него: взять его можно с Alt или на таймлайне.
+    let is_cloud = |hit: &Hit| {
+        let clip = stage.document.clip(hit.clip);
+        clip.is_some_and(|clip| clip.simulation().is_some())
+    };
+    found.sort_by_key(is_cloud);
+    found
 }
 
 /// Лежит ли клип под точкой экрана и закрывает ли он при этом весь кадр. `None` — точка мимо него.

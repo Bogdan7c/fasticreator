@@ -412,6 +412,7 @@ impl Project {
                 // Текстовому клипу поток не нужен: значение несущественно.
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
+                | ClipContent::Simulation(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
                 | ClipContent::Compound(_) => MediaKind::Video,
@@ -424,6 +425,7 @@ impl Project {
             )),
             ClipContent::Media(_)
             | ClipContent::Shape(_)
+            | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Compound(_) => None,

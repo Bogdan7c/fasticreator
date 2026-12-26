@@ -90,6 +90,7 @@ fn kind_of(selection: &InspectorSelection<'_>, clip: &Clip) -> &'static str {
     match clip.content() {
         ClipContent::Text { .. } => "Title",
         ClipContent::Shape(shape) => shape.kind().label(),
+        ClipContent::Simulation(_) => "Particles",
         ClipContent::Adjustment => "Effect layer",
         ClipContent::Group { .. } => "Group",
         ClipContent::Compound(_) => "Compound clip",

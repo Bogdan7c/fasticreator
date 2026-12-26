@@ -78,6 +78,10 @@ impl ImportJob {
         self.path.file_name()
     }
 
+    pub const fn path(&self) -> &MediaPath {
+        &self.path
+    }
+
     // Отдаём состояние строки.
     pub const fn status(&self) -> ImportStatus {
         // Состояние определяет, что нарисовано на карточке.

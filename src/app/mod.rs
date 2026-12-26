@@ -77,6 +77,7 @@ mod file_dialogs;
 mod file_requests;
 mod originals;
 mod own_effects;
+mod particle_picture;
 mod picker;
 mod proxy_desk;
 mod record_desk;
@@ -240,6 +241,8 @@ pub struct EditorApp {
     controller: EditorController,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
+    /// Картинка с диска, которую ждут частицы.
+    awaited_picture: Option<particle_picture::AwaitedPicture>,
     // Медиасервисы: очередь запросов, их актуальность и ограничение очереди.
     media: MediaService,
     // Экспорт: снимки монтажа, ход задач и порядок запуска.
@@ -495,6 +498,7 @@ impl EditorApp {
             controller: EditorController::new(document),
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
+            awaited_picture: None,
             // Файлы разбирает и рисует медиадвижок.
             media: MediaService::new(services.media),
             exports: ExportQueue::new(services.exports),
@@ -602,6 +606,7 @@ impl EditorApp {
         // Иначе ожидающие файлы встали бы в источники нового проекта, а строки в разборе
         // держали бы запросы отменённой сессии и вечно просили перерисовку.
         self.imports.clear();
+        self.awaited_picture = None;
         // Выделение библиотеки проверяется: прежних адресов в новом проекте нет.
         self.state.library.clear_card();
         // Показанный кадр относился к прежнему проекту и переживать его не должен.
@@ -759,6 +764,7 @@ impl EditorApp {
         self.follow_tables(ui.ctx());
         self.follow_templates();
         self.follow_rows(ui.ctx());
+        self.follow_particle_picture();
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();
         self.remember_key_panel();
@@ -1627,6 +1633,7 @@ impl EditorApp {
                 }
                 LibraryAction::CreateTitle => self.create_title(),
                 LibraryAction::CreateShape(kind) => self.create_shape(kind),
+                LibraryAction::CreateParticles(preset) => self.create_particles(preset),
                 LibraryAction::CreateStyledTitle(style) => self.create_styled_title(style),
                 LibraryAction::CreateSubtitle => self.create_subtitle(),
                 LibraryAction::Transcript(action) => self.apply_transcript_action(action),

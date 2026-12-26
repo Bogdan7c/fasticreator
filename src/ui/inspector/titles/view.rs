@@ -17,6 +17,7 @@ impl InspectorSelection<'_> {
             ClipContent::Text { text } => Some(text.clone()),
             ClipContent::Media(_)
             | ClipContent::Shape(_)
+            | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Compound(_) => None,

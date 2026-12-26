@@ -18,6 +18,7 @@ use crate::model::{
     pins::PinKnob,
     repaint::Shade,
     shape::Shape,
+    simulation::ParticleKnob,
     text::{TextKeyframes, TextPresentation},
     time::Time,
 };
@@ -72,6 +73,10 @@ impl Clip {
             KeyframeParameter::Copies(key) => {
                 self.copies()?.keyframes().track(key).map(TrackRef::Knob)
             }
+            KeyframeParameter::Simulation(key) => {
+                let keyframes = self.simulation()?.keyframes();
+                keyframes.track(key).map(TrackRef::Knob)
+            }
             KeyframeParameter::Outside(key) => {
                 self.outside()?.keyframes().track(key).map(TrackRef::Knob)
             }
@@ -87,6 +92,9 @@ impl Clip {
             || self
                 .copies()
                 .is_some_and(|copies| copies.keyframes().is_animated())
+            || self
+                .simulation()
+                .is_some_and(|simulation| simulation.keyframes().is_animated())
             || effects.any(|effect| effect.keyframes().is_animated())
             || masks.any(|(_, mask)| mask.keyframes().is_animated())
             || self
@@ -141,6 +149,10 @@ impl Clip {
         let copies = copies
             .flat_map(|copies| copies.keyframes().iter())
             .map(|(key, _)| KeyframeParameter::Copies(key));
+        let simulation = self.simulation().into_iter();
+        let simulation = simulation
+            .flat_map(|simulation| simulation.keyframes().iter())
+            .map(|(key, _)| KeyframeParameter::Simulation(key));
         let outside = self.outside().into_iter().flat_map(|outside| {
             let keys = outside.keyframes().iter().map(|(key, _)| key);
             keys.filter(|key| outside.knob(*key).is_some())
@@ -150,6 +162,7 @@ impl Clip {
             .chain(outside)
             .chain(text)
             .chain(shape)
+            .chain(simulation)
             .chain(paint)
             .chain(copies)
             .chain(pins)
@@ -199,6 +212,9 @@ impl Clip {
             KeyframeParameter::Copies(key) => {
                 return self.copies()?.value_at(key, self.local_time(at));
             }
+            KeyframeParameter::Simulation(key) => {
+                return self.simulation()?.value_at(key, self.local_time(at));
+            }
             KeyframeParameter::Outside(key) => {
                 return self.outside()?.value_at(key, self.local_time(at));
             }
@@ -227,6 +243,9 @@ impl Clip {
             | KeyframeParameter::Paint(_)
             | KeyframeParameter::Pin(_) => true,
             KeyframeParameter::Copies(key) => copies::described(key).is_some_and(changes_smoothly),
+            KeyframeParameter::Simulation(key) => {
+                ParticleKnob::any(key).is_some_and(changes_smoothly)
+            }
         }
     }
 
@@ -255,6 +274,7 @@ impl Clip {
             KeyframeParameter::Paint(key) => Some(Shade::from_id(key)?.label()),
             KeyframeParameter::Pin(key) => Some(PinKnob::from_id(key)?.label()),
             KeyframeParameter::Copies(key) => CopiesKnob::label(key),
+            KeyframeParameter::Simulation(key) => ParticleKnob::label(key),
             KeyframeParameter::Outside(key) => Some(self.outside()?.find(key)?.name.clone()),
         }
     }
@@ -271,6 +291,7 @@ impl Clip {
             | KeyframeParameter::Paint(_)
             | KeyframeParameter::Pin(_)
             | KeyframeParameter::Copies(_)
+            | KeyframeParameter::Simulation(_)
             | KeyframeParameter::Outside(_) => {
                 return match self.knob_of(parameter).map(Knob::kind) {
                     Some(KnobKind::Number(number)) => number.unit().suffix(),
@@ -283,6 +304,10 @@ impl Clip {
 
     /// Оставляет анимацию отрезка `[start, end]` шкалы клипа; его начало станет нулём.
     pub(super) fn keep_animation(&mut self, start: Time, end: Time) {
+        if let Some(simulation) = self.simulation_mut() {
+            // Частицам в кадре важно и то, что было до него.
+            simulation.remember(start);
+        }
         self.keyframes = self.keyframes.window(start, end);
         self.frames
             .change_keyframes(|keys| *keys = keys.window(start, end));
@@ -309,6 +334,15 @@ impl Clip {
                 .clamp(Time::ZERO, duration)
         };
         self.retime_animation(&Retime::all(&moved));
+        // Прошлое лежит за краем клипа, и там клип идёт с той же скоростью, что и на краю.
+        let moved_past = |local: Time| {
+            let at = Time::from_ticks(before.start().ticks().saturating_add(local.ticks()));
+            let shown = after.timeline_time_of(before.source_time_at(at));
+            Time::from_ticks(shown.ticks().saturating_sub(after.start().ticks()))
+        };
+        if let Some(simulation) = self.simulation_mut() {
+            simulation.retime_past(&moved_past);
+        }
     }
 
     /// Ставит каждый ключ клипа на новое время.
@@ -330,6 +364,9 @@ impl Clip {
         self.change_mask_animation(|mask| mask.shift_animation(amount));
         self.change_text_animation(|keys| keys.shift_right(amount));
         self.change_knob_animation(|keys| keys.shift_right(amount));
+        if let Some(simulation) = self.simulation_mut() {
+            simulation.recall(amount);
+        }
         self.shift_words(amount);
     }
 
@@ -350,6 +387,9 @@ impl Clip {
         self.pins.freeze_at(local);
         if let Some(copies) = &mut self.copies {
             copies.freeze_at(local);
+        }
+        if let Some(simulation) = self.simulation_mut() {
+            simulation.freeze_at(local);
         }
         self.outside.freeze_at(local);
     }
@@ -376,6 +416,8 @@ impl Clip {
         change(self.outside.keyframes_mut());
         if let Some(shape) = self.shape_mut() {
             change(shape.keyframes_mut());
+        } else if let Some(simulation) = self.simulation_mut() {
+            change(simulation.keyframes_mut());
         } else if let Some(repaint) = self.repaint_mut() {
             change(repaint.keyframes_mut());
         }
@@ -394,6 +436,9 @@ impl Clip {
         }
         if let Some(repaint) = self.repaint() {
             repaint.keyframes().validate_duration(duration)?;
+        }
+        if let Some(simulation) = self.simulation() {
+            simulation.keyframes().validate_duration(duration)?;
         }
         self.pins.keyframes().validate_duration(duration)?;
         if let Some(copies) = &self.copies {
@@ -433,6 +478,9 @@ impl Clip {
         if let KeyframeParameter::Copies(key) = parameter {
             return self.keyed_copies()?.upsert_key(key, at, value);
         }
+        if let KeyframeParameter::Simulation(key) = parameter {
+            return self.keyed_simulation()?.upsert_key(key, at, value);
+        }
         if let KeyframeParameter::Outside(key) = parameter {
             return self.keyed_outside()?.upsert_key(key, at, value);
         }
@@ -449,6 +497,7 @@ impl Clip {
             | KeyframeParameter::Paint(_)
             | KeyframeParameter::Pin(_)
             | KeyframeParameter::Copies(_)
+            | KeyframeParameter::Simulation(_)
             | KeyframeParameter::Outside(_) => Err(KeyframeError::ParameterNotAnimated),
             KeyframeParameter::Style(parameter) => {
                 if StyleParameter::PLACE.contains(&parameter) {
@@ -498,6 +547,7 @@ impl Clip {
             KeyframeParameter::Paint(key) => self.keyed_repaint()?.change_track(key, edit),
             KeyframeParameter::Pin(key) => self.keyed_pins()?.change_track(key, edit),
             KeyframeParameter::Copies(key) => self.keyed_copies()?.change_track(key, edit),
+            KeyframeParameter::Simulation(key) => self.keyed_simulation()?.change_track(key, edit),
             KeyframeParameter::Outside(key) => self.keyed_outside()?.change_track(key, edit),
         }
     }
@@ -536,6 +586,12 @@ impl Clip {
             }
             return;
         }
+        if let KeyframeParameter::Simulation(key) = parameter {
+            if let Some(simulation) = self.simulation_mut() {
+                simulation.set_constant(key, value);
+            }
+            return;
+        }
         if let KeyframeParameter::Outside(key) = parameter {
             self.outside.put(key, OutsideValue::Knob(value.clone()));
             return;
@@ -557,6 +613,7 @@ impl Clip {
             | KeyframeParameter::Paint(_)
             | KeyframeParameter::Pin(_)
             | KeyframeParameter::Copies(_)
+            | KeyframeParameter::Simulation(_)
             | KeyframeParameter::Outside(_) => {}
             KeyframeParameter::Style(parameter) => parameter.write(&mut self.style, value),
             KeyframeParameter::Mask { mask, parameter } => {
@@ -635,6 +692,7 @@ impl Project {
             | KeyframeParameter::Paint(_)
             | KeyframeParameter::Pin(_)
             | KeyframeParameter::Copies(_)
+            | KeyframeParameter::Simulation(_)
             | KeyframeParameter::Outside(_) => None,
         };
         match effect {

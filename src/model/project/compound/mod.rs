@@ -381,9 +381,10 @@ impl Project {
         let mut seen = clips.filter(|clip| clip.has_place()).peekable();
         seen.peek().is_some()
             && seen.all(|clip| match clip.content() {
-                ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Group { .. } => {
-                    true
-                }
+                ClipContent::Text { .. }
+                | ClipContent::Shape(_)
+                | ClipContent::Simulation(_)
+                | ClipContent::Group { .. } => true,
                 // Составной клип сам себя не содержит, поэтому спуск кончается.
                 ClipContent::Compound(inner) => self.is_graphic(*inner),
                 ClipContent::Media(_) | ClipContent::Adjustment => false,
@@ -566,16 +567,17 @@ impl Clip {
             ClipContent::Media(_)
             | ClipContent::Text { .. }
             | ClipContent::Shape(_)
+            | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. } => None,
         }
     }
 
-    /// Есть ли у клипа материал со своим временем: файл или составной клип. Титр и слой его
+    /// Есть ли у клипа материал со своим временем: файл, составной клип или расчёт. Титр и слой его
     /// не имеют и тянутся на любую длину.
     pub const fn has_material(&self) -> bool {
         match self.content {
-            ClipContent::Media(_) | ClipContent::Compound(_) => true,
+            ClipContent::Media(_) | ClipContent::Compound(_) | ClipContent::Simulation(_) => true,
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
@@ -592,7 +594,9 @@ impl Project {
             ClipContent::Media(media) => self.media_source(*media).map(|source| source.duration()),
             ClipContent::Compound(compound) if self.is_graphic(*compound) => None,
             ClipContent::Compound(compound) => self.compound(*compound).map(Compound::length),
-            ClipContent::Text { .. }
+            // Снег идёт, пока на него смотрят.
+            ClipContent::Simulation(_)
+            | ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. } => None,

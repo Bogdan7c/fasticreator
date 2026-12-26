@@ -214,6 +214,13 @@ pub struct Pixels {
     stride: usize,
 }
 
+/// Байты за концом строки картинке не принадлежат.
+impl PartialEq for Pixels {
+    fn eq(&self, other: &Self) -> bool {
+        self.size == other.size && self.tight() == other.tight()
+    }
+}
+
 impl Pixels {
     /// Цвет в точке, заданной долями ширины и высоты.
     pub fn at(&self, x: f64, y: f64) -> [u8; 3] {

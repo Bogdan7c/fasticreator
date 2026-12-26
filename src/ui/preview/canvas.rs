@@ -37,7 +37,8 @@ use super::{
     course::{self, Course},
     draw_canvas,
     guides::{self, GuideLine, Guides},
-    mask_canvas, path_canvas, pick_canvas, pins_canvas, pivot_canvas, shape_canvas,
+    mask_canvas, particles_canvas, path_canvas, pick_canvas, pins_canvas, pivot_canvas,
+    shape_canvas,
     title_canvas::{self, TypingPlace},
     title_sides, track_canvas, zones_canvas,
 };
@@ -444,6 +445,7 @@ pub(super) fn show(
         }
         actions.extend(pivot_canvas::show(ui, &stage, state));
         actions.extend(zones_canvas::show(ui, &stage, state));
+        actions.extend(particles_canvas::show(ui, &stage, state));
     }
     // Этот интерактивный rect держит pointer capture на всё время drag, даже когда курсор вышел за handle.
     // Показать курсор только для допустимого действия; клик мимо handles и тела не создаёт transform.
@@ -930,8 +932,9 @@ fn editable_target_by_id(
     // У слоя нет ни места, ни размера: двигать в кадре нечего.
     let clip = clip_in_sight(document, clip, playhead).filter(|clip| !clip.is_adjustment())?;
     Some(EditableTarget {
-        // Обрезать можно только видео: у титра своих краёв нет.
+        // Обрезать можно только видео: у титра и облака частиц своих краёв нет.
         crop_supported: clip.has_material()
+            && clip.simulation().is_none()
             && clip.stream() == MediaKind::Video
             && !clip.compound().is_some_and(|it| document.is_graphic(it)),
         clip,

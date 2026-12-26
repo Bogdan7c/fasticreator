@@ -268,7 +268,7 @@ impl MovePreset {
     pub fn for_subject(subject: Subject) -> impl Iterator<Item = Self> {
         Self::ALL.into_iter().filter(move |preset| match subject {
             Subject::Letters => *preset != Self::Draw,
-            Subject::Picture => !matches!(preset, Self::Typewriter | Self::Draw),
+            Subject::Picture | Subject::Cloud => !matches!(preset, Self::Typewriter | Self::Draw),
             Subject::Drawing | Subject::Graphic => *preset != Self::Typewriter,
             Subject::Group => !matches!(preset, Self::Typewriter | Self::Draw | Self::Blur),
             Subject::Layer => *preset == Self::Fade,
@@ -303,6 +303,7 @@ impl MovePreset {
             Subject::Picture
             | Subject::Drawing
             | Subject::Graphic
+            | Subject::Cloud
             | Subject::Group
             | Subject::Layer => self.of_picture(),
         }

@@ -105,6 +105,8 @@ pub struct ClipSights {
     pub(super) wrapped: Vec<Arc<PiecesView>>,
     /// Фигура, по которой стоят копии клипа.
     pub(super) guide: Option<Arc<PiecesView>>,
+    /// Клип, с которого летят частицы этого.
+    pub(super) source: Option<Arc<PiecesView>>,
     /// За чем едут концы линии: начало и конец.
     ends: [Option<Arc<ObjectView>>; 2],
     /// Куда стабилизация сдвигает картинку самого клипа.
@@ -123,6 +125,7 @@ impl Default for ClipSights {
             neighbour: None,
             wrapped: Vec::new(),
             guide: None,
+            source: None,
             ends: [None, None],
             steady: None,
             frame: ProjectSettings::default().frame_size(),
@@ -690,6 +693,9 @@ impl Project {
         }
         if let Some(copies) = clip.copies() {
             sights.guide = self.view_of_pieces(tracks, copies.guide(), ancestors);
+        }
+        if let Some(simulation) = clip.simulation() {
+            sights.source = self.view_of_pieces(tracks, simulation.source(), ancestors);
         }
         let mut wanted: Vec<ObjectId> = Vec::new();
         for (_, mask) in clip.all_masks() {

@@ -439,6 +439,7 @@ fn show_menu(
         | CreativeEntry::Subtitle
         | CreativeEntry::TitleStyle(_)
         | CreativeEntry::Shape(_)
+        | CreativeEntry::Particles(_)
         | CreativeEntry::Chart(_)
         | CreativeEntry::Counter
         | CreativeEntry::Drawing(_)
@@ -490,6 +491,9 @@ const fn hint(entry: CreativeEntry) -> &'static str {
         CreativeEntry::Shape(_) => {
             "Click to put it in the middle, or drag it onto the picture or the timeline"
         }
+        CreativeEntry::Particles(_) => {
+            "Click to add it at the playhead, or drag it onto the picture or the timeline"
+        }
         CreativeEntry::Effect { .. } | CreativeEntry::LutFile | CreativeEntry::Lut(_) => {
             "Drag onto a clip, or past it to make a layer over everything beneath.\nClick: selected clip, or a layer if nothing is selected"
         }
@@ -505,6 +509,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::Subtitle => LibraryAction::CreateSubtitle,
         CreativeEntry::TitleStyle(style) => LibraryAction::CreateStyledTitle(style),
         CreativeEntry::Shape(kind) => LibraryAction::CreateShape(kind),
+        CreativeEntry::Particles(preset) => LibraryAction::CreateParticles(preset),
         CreativeEntry::Chart(kind) => LibraryAction::CreateChart { kind, table: None },
         CreativeEntry::Counter => LibraryAction::CreateCounter,
         CreativeEntry::Drawing(compound) => LibraryAction::PlaceDrawing(compound),

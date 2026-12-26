@@ -31,6 +31,7 @@ mod mask_figure;
 mod object_canvas;
 mod object_fix_canvas;
 mod originals;
+mod particles_canvas;
 mod path_canvas;
 mod pen_canvas;
 mod pen_draft;

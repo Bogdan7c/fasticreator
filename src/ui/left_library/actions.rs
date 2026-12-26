@@ -158,6 +158,8 @@ pub enum LibraryAction {
     CreateTitle,
     /// Поставить фигуру в середину кадра.
     CreateShape(ShapeKind),
+    /// Частицы из готового набора.
+    CreateParticles(property::Id),
     /// Диаграмма под курсором. Таблицу, которой не назвали, выбирает приложение.
     CreateChart {
         kind: ChartKind,

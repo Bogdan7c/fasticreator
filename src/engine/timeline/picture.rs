@@ -1,17 +1,26 @@
 //! Видимая часть одного монтажа: дорожки снизу вверх и картинки, которыми вырезаны их клипы.
-use super::{ClipLook, Materials, Transitions, copies, pins, to_media_range, to_media_time};
+use super::{
+    ClipLook, Materials, Transitions, copies, pins, simulations::ClipDust, to_media_range,
+    to_media_time,
+};
 use crate::engine::{
     effects, masks, motion,
-    plan::{MontagePlan, PlaybackTrack, track::PlaybackClip},
+    plan::{MontagePlan, PlaybackTrack, particle::CardPicture, track::PlaybackClip},
     shapes::shape_content,
     titles,
 };
-use crate::model::{creative, ids::ClipId, matte, media::MediaKind, project::ClipContent};
+use crate::model::{
+    creative,
+    ids::ClipId,
+    matte,
+    media::MediaKind,
+    project::{ClipContent, LaidArea},
+};
 use media_engine::{
     time::{MediaRange, MediaTime},
     timeline::{
-        LayerMatte, LayerShutter, MatteReading, Sides, Transition, Veil, VeilFrame, VisualClip,
-        VisualContent, VisualTrack,
+        DustContent, DustPicture, LayerMatte, LayerShutter, MatteReading, Sides, Transition, Veil,
+        VeilFrame, VisualClip, VisualContent, VisualTrack,
     },
 };
 use std::{collections::HashSet, sync::Arc};
@@ -36,7 +45,7 @@ impl<'plan> MontagePicture<'plan> {
             montage,
             materials,
             transitions,
-            hidden: matte::Matte::hidden_sources(clips.filter_map(PlaybackClip::matte)),
+            hidden: hidden_sources(clips),
         }
     }
 
@@ -74,6 +83,48 @@ impl<'plan> MontagePicture<'plan> {
                 is_inverted: own.is_inverted,
             })
         })
+    }
+
+    /// Частицы клипа вместе с картинкой, если она у них своя.
+    fn dust(&self, clip: &PlaybackClip) -> DustContent {
+        let card = clip.particle_card();
+        let place = card.map(|card| {
+            let LaidArea { center, size } = card.place;
+            [center.x, center.y, size.x, size.y].map(f64::from)
+        });
+        let range = to_media_range(clip.timeline());
+        let tracks = match card.map(|card| &card.picture) {
+            None => Vec::new(),
+            Some(CardPicture::File(file)) => vec![VisualTrack {
+                clips: self.clip(file).into_iter().collect(),
+                transitions: Vec::new(),
+            }],
+            Some(CardPicture::Clips(pieces)) => {
+                let shown = |clip: &&PlaybackClip| clip.enabled() && pieces.contains(&clip.id());
+                let tracks = self.tracks_from_below().map(|track| VisualTrack {
+                    // Без чужой маски: ею могли бы оказаться сами эти частицы.
+                    clips: track
+                        .clips()
+                        .iter()
+                        .filter(shown)
+                        .filter_map(|clip| self.uncut_clip(clip))
+                        .collect(),
+                    transitions: Vec::new(),
+                });
+                let mut tracks: Vec<_> = tracks.filter(|track| !track.clips.is_empty()).collect();
+                // Частицы летят и до, и после самой картинки: на краях она стоит.
+                for track in &mut tracks {
+                    if let Some(first) = track.clips.first_mut() {
+                        first.range.start = first.range.start.min(range.start);
+                    }
+                    if let Some(last) = track.clips.last_mut() {
+                        last.range.end = last.range.end.max(range.end);
+                    }
+                }
+                tracks
+            }
+        };
+        DustContent::new(ClipDust::new(clip, place), DustPicture { tracks })
     }
 
     /// Дорожка из тех её включённых клипов, которые отобрал `is_shown`.
@@ -133,12 +184,20 @@ impl<'plan> MontagePicture<'plan> {
     }
 
     fn clip(&self, clip: &PlaybackClip) -> Option<VisualClip> {
+        let matte = self.matte(clip);
+        let own = self.uncut_clip(clip)?;
+        Some(VisualClip { matte, ..own })
+    }
+
+    /// Клип без маски из другого клипа.
+    fn uncut_clip(&self, clip: &PlaybackClip) -> Option<VisualClip> {
         let materials = self.materials;
         let content = match clip.content() {
             ClipContent::Text { text } => {
                 VisualContent::Text(Box::new(titles::text_content(text, clip)))
             }
             ClipContent::Shape(shape) => VisualContent::Shape(shape_content(shape, clip)),
+            ClipContent::Simulation(_) => VisualContent::Dust(self.dust(clip)),
             ClipContent::Adjustment => VisualContent::Adjustment,
             // Снимок монтажа групп не берёт: рисовать у них нечего.
             ClipContent::Group { .. } => return None,
@@ -167,7 +226,7 @@ impl<'plan> MontagePicture<'plan> {
             ),
             masks: masks::clip_masks(clip, footage),
             veil: veil_of(clip, materials),
-            matte: self.matte(clip),
+            matte: None,
             pins: clip.pins().is_some().then(|| pins::source_of(clip)),
             copies: clip.copies().is_some().then(|| copies::source_of(clip)),
             steady: clip
@@ -180,6 +239,19 @@ impl<'plan> MontagePicture<'plan> {
             }),
         })
     }
+}
+
+/// Клипы, которые сами не видны: ими вырезаны другие, или они стали картинками частиц.
+fn hidden_sources<'a>(clips: impl Iterator<Item = &'a PlaybackClip>) -> HashSet<ClipId> {
+    let clips: Vec<_> = clips.collect();
+    let mattes = clips.iter().filter_map(|clip| clip.matte());
+    let mut hidden = matte::Matte::hidden_sources(mattes);
+    let cards = clips.iter().filter_map(|clip| clip.particle_card());
+    hidden.extend(cards.flat_map(|card| match &card.picture {
+        CardPicture::Clips(pieces) => pieces.as_slice(),
+        CardPicture::File(_) => &[],
+    }));
+    hidden
 }
 
 /// Что проходит перед поверхностью, на которой клип лежит. Файл с ней мог пропасть: тогда закрывать

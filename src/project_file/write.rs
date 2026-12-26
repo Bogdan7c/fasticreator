@@ -48,6 +48,7 @@ use super::luts::lut_files;
 use super::masks::masks_file;
 use super::motions::motions_file;
 use super::outside::choices_file;
+use super::particles::particles_file;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FrameRateFile,
@@ -317,7 +318,10 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
                 Some(media_kind_file(clip.stream()))
             }
             // Текстовый клип поток не записывает.
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Group { .. } => None,
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Simulation(_)
+            | ClipContent::Group { .. } => None,
         },
         // Диапазон клипа на таймлайне.
         timeline: range_file(clip.timeline()),
@@ -422,6 +426,9 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
             start_follow: shape.ties()[0].as_ref().map(follow_file).map(Box::new),
             end_follow: shape.ties()[1].as_ref().map(follow_file).map(Box::new),
             fits: numbers_file(shape.wraps()),
+        },
+        ClipContent::Simulation(simulation) => ClipContentFile::Particles {
+            particles: Box::new(particles_file(simulation)),
         },
         ClipContent::Adjustment => ClipContentFile::Adjustment,
         ClipContent::Group { is_folded } => ClipContentFile::Group { folded: *is_folded },

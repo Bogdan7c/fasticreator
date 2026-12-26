@@ -25,6 +25,7 @@ use crate::model::ids::{ClipId, MediaId, TrackId};
 use crate::model::media::{
     MediaOpError, MediaRemovalPlan, MediaRemovalPolicy, MediaSource, MediaSourceSpec,
 };
+use crate::model::simulation::Simulation;
 // Импортируем вид дорожки: он решает, какой вид дорожки нужен новому клипу.
 // Импортируем типы владельца документа из родительского модуля.
 use super::{ClipOpError, ClipSpec, EditOutcome, NewTrackPlace, Project, Track, TrackKind};
@@ -114,7 +115,9 @@ impl Project {
                 // Копия графики держит и картинку, которую поставила у себя.
                 let outside = clip.outside().into_iter();
                 let mut pictures = outside.flat_map(|outside| outside.pictures().values());
-                clip.media_source() == Some(media) || pictures.any(|own| *own == media)
+                let particle = clip.simulation().and_then(Simulation::media);
+                [clip.media_source(), particle].contains(&Some(media))
+                    || pictures.any(|own| *own == media)
             })
             .map(|clip| clip.id())
             .collect()

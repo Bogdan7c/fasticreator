@@ -5,6 +5,7 @@
 //! только shared references, команд редактирования и interval-cache здесь нет.
 
 mod equivalence;
+pub mod particle;
 mod source;
 mod wardrobe;
 
@@ -137,6 +138,9 @@ impl PlaybackPlan {
                 ClipContent::Compound(_) => self
                     .inside_of(clip)
                     .is_some_and(|inner| self.montage_shows(inner, media, clip.source_time_at(at))),
+                ClipContent::Simulation(simulation) => {
+                    simulation.media().is_some_and(|id| media.contains(&id))
+                }
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment

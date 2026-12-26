@@ -14,6 +14,7 @@ use crate::model::{
     keyframe::StyleParameter,
     mask::MaskVector,
     media::MediaKind,
+    simulation::Simulation,
     time::{Time, TimeRange},
 };
 
@@ -43,6 +44,7 @@ impl Clip {
             || self
                 .copies()
                 .is_some_and(|copies| !copies.guide().is_empty())
+            || self.simulation().is_some_and(Simulation::leans_on_others)
     }
 
     /// Есть ли у клипа место в кадре. Слой эффектов накрывает кадр целиком, а звук не виден.

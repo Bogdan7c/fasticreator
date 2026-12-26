@@ -53,6 +53,7 @@ impl Clip {
             ClipContent::Compound(_) => Subject::Graphic,
             ClipContent::Group { .. } => Subject::Group,
             ClipContent::Shape(_) => Subject::Drawing,
+            ClipContent::Simulation(_) => Subject::Cloud,
             ClipContent::Adjustment => Subject::Layer,
         })
     }

@@ -5,6 +5,7 @@ mod clean_color;
 mod color_mask;
 mod colour;
 mod copies;
+mod dust;
 mod effects;
 mod exposure;
 mod fusion;
@@ -87,9 +88,9 @@ use crate::{
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
     timeline::{
-        BlendMode, CopiesLook, Level, Material, MediaSegment, Moment, PartsLook, PixelSize,
-        ShapeContent, ShapeLook, TextContent, Timeline, VisualClip, VisualContent, VisualStyle,
-        VisualTrack,
+        BlendMode, CopiesLook, DustContent, Level, Material, MediaSegment, Moment, PartsLook,
+        PixelSize, ShapeContent, ShapeLook, TextContent, Timeline, VisualClip, VisualContent,
+        VisualStyle, VisualTrack,
     },
 };
 use colour::Picture;
@@ -158,6 +159,8 @@ enum ClipPicture<'timeline> {
     Text(&'timeline crate::timeline::TextContent, geometry::Room),
     /// Фигура и холст, в который она помещается.
     Shape(&'timeline ShapeContent, geometry::Room),
+    /// Частицы и холст, на котором их видно.
+    Dust(&'timeline DustContent, geometry::Room),
     /// Несколько кадров файла, которые смешаются в один.
     Exposed(exposure::Exposed),
     /// Другой монтаж: его ещё предстоит нарисовать.
@@ -167,7 +170,7 @@ enum ClipPicture<'timeline> {
 impl ClipPicture<'_> {
     /// Место картинки в кадре `project`, пока клип не двигали. Снятое вписано в `material_frame`.
     fn extent(&self, project: PixelSize, material_frame: PixelSize) -> geometry::Extent {
-        if let Self::Shape(_, room) | Self::Text(_, room) = self {
+        if let Self::Shape(_, room) | Self::Text(_, room) | Self::Dust(_, room) = self {
             return room.extent;
         }
         geometry::Extent::fitted(self.display_size(project), material_frame)
@@ -180,7 +183,7 @@ impl ClipPicture<'_> {
             Self::Exposed(pictures) => pictures
                 .first()
                 .map_or((0.0, 0.0), |(picture, _)| picture.display_size()),
-            Self::Text(..) | Self::Shape(..) => {
+            Self::Text(..) | Self::Shape(..) | Self::Dust(..) => {
                 (f64::from(project.width), f64::from(project.height))
             }
             Self::Montage(_, montage) => (
@@ -198,7 +201,7 @@ impl ClipPicture<'_> {
                 .iter()
                 .map(|(picture, _)| picture.sharpness())
                 .fold(1.0, f64::max),
-            Self::Text(..) | Self::Shape(..) | Self::Montage(..) => 1.0,
+            Self::Text(..) | Self::Shape(..) | Self::Dust(..) | Self::Montage(..) => 1.0,
         }
     }
 
@@ -210,7 +213,7 @@ impl ClipPicture<'_> {
                 .iter()
                 .map(|(picture, share)| (picture.from(), *share))
                 .collect(),
-            Self::Text(..) | Self::Shape(..) | Self::Montage(..) => Vec::new(),
+            Self::Text(..) | Self::Shape(..) | Self::Dust(..) | Self::Montage(..) => Vec::new(),
         }
     }
 }
@@ -224,6 +227,7 @@ pub struct FrameRenderer {
     veils: veil::VeilCache,
     texts: letters::TextCache,
     outlines: shapes::OutlineCache,
+    dust: dust::DustStore,
     readers: HashMap<ClipPath, OpenReader>,
     /// Холсты прошлых кадров служат следующим.
     canvases: CanvasPool,
@@ -335,6 +339,7 @@ impl FrameRenderer {
             veils: veil::VeilCache::default(),
             texts: letters::TextCache::default(),
             outlines: shapes::OutlineCache::default(),
+            dust: dust::DustStore::default(),
             readers: HashMap::new(),
             canvases: CanvasPool::default(),
             frame_number: 0,
@@ -511,6 +516,7 @@ impl FrameRenderer {
         self.objects.clear();
         self.veils.clear();
         self.texts.clear();
+        self.dust.clear();
         self.canvases.clear();
     }
 
@@ -540,6 +546,7 @@ impl FrameRenderer {
         self.objects.begin_frame();
         self.texts.begin_frame();
         self.outlines.begin_frame();
+        self.dust.begin_frame(self.frame_number);
         Assembly {
             scene: Scene {
                 timeline,
@@ -764,6 +771,13 @@ impl FrameRenderer {
                 let look = scene.parts.shape(clip.id, content.at(scene.now()));
                 let picture = self.shape_picture(assembly, &look, &room)?;
                 (Chain::over(picture, room.size), room.pixels_per_unit)
+            }
+            ClipPicture::Dust(content, room) => {
+                let picture = self.dust_picture(assembly, clip, content, &room)?;
+                (
+                    Chain::over(Picture::on_screen(picture), room.size),
+                    room.pixels_per_unit,
+                )
             }
             ClipPicture::Montage(segment, montage) => {
                 let size = geometry::montage_raster(&drawn, montage.canvas, project, output);
@@ -1040,6 +1054,11 @@ impl FrameRenderer {
                     content,
                     shape_room(scene, clip, content, style),
                 )))
+            }
+            VisualContent::Dust(content) => {
+                let scene = &assembly.scene;
+                let room = dust::room(scene, clip, style);
+                Ok(Some(ClipPicture::Dust(content, room)))
             }
             VisualContent::Media(segment) => {
                 let file = match &segment.material {

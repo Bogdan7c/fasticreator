@@ -21,7 +21,7 @@ pub struct LayerMatte {
 }
 
 impl Timeline {
-    /// Дорожки монтажа вместе с картинками-масками. Составные клипы сюда не раскрыты.
+    /// Дорожки монтажа вместе с картинками-масками и картинками частиц. Составные клипы сюда не раскрыты.
     pub(crate) fn drawn_tracks(&self) -> Vec<&VisualTrack> {
         self.drawn_tracks_from(0)
     }
@@ -32,8 +32,12 @@ impl Timeline {
         let mut next = 0;
         while let Some(track) = found.get(next).copied() {
             next += 1;
-            let mattes = track.clips.iter().filter_map(|clip| clip.matte.as_ref());
-            found.extend(mattes.flat_map(|matte| &matte.tracks));
+            for clip in &track.clips {
+                found.extend(clip.matte.iter().flat_map(|matte| &matte.tracks));
+                if let VisualContent::Dust(dust) = &clip.content {
+                    found.extend(dust.picture_tracks());
+                }
+            }
         }
         found
     }
@@ -63,7 +67,10 @@ impl VisualTrack {
                     inner.loses_clips(MediaRange::new(MediaTime::ZERO, inner.duration))
                 }
             },
-            VisualContent::Text(_) | VisualContent::Shape(_) | VisualContent::Adjustment => false,
+            VisualContent::Text(_)
+            | VisualContent::Shape(_)
+            | VisualContent::Dust(_)
+            | VisualContent::Adjustment => false,
         })
     }
 }

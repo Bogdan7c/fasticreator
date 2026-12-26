@@ -28,7 +28,7 @@ use crate::model::time::Time;
 use crate::state::format_timecode_short;
 use crate::widgets::chrome::draw_focus_ring_in;
 use crate::widgets::control::{Availability, ControlState, Selection, selection_stroke};
-use crate::widgets::shape_art;
+use crate::widgets::{particle_art, shape_art};
 
 /// Высота строки с названием и длительностью.
 const CLIP_TITLE_HEIGHT: f32 = 18.0;
@@ -196,6 +196,16 @@ fn paint_running_motions(painter: &Painter, params: ClipChipParams<'_>, place: R
     }
 }
 
+/// Чем клип служит в кадре.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShownAs {
+    Itself,
+    /// Только своей формой: им вырезан другой клип.
+    Mask,
+    /// Картинкой каждой частицы.
+    Particle,
+}
+
 // Пакет параметров плашки клипа вместо восьми отдельных аргументов.
 #[derive(Debug, Clone, Copy)]
 // Объявляем публичную структуру параметров.
@@ -211,7 +221,7 @@ pub struct ClipChipParams<'a> {
     /// Сколько клипов внутри группы. `None` — клип не группа.
     pub inside: Option<usize>,
     /// Клип нужен только своей формой: на экране его самого нет.
-    pub is_only_mask: bool,
+    pub shown_as: ShownAs,
 }
 
 /// Видно ли и слышно ли то, что лежит на дорожке.
@@ -248,7 +258,7 @@ pub fn clip_chip(
     paint_body(painter, body);
     paint_edges(painter, body, params.clip, &params.config.theme);
     // Маску на экране не видно, но она работает: её имя остаётся ярким.
-    if params.is_only_mask {
+    if params.shown_as != ShownAs::Itself {
         painter.rect_filled(rect, CARD_RADIUS, params.config.theme.clip_veil);
     }
     paint_title(painter, rect, params);
@@ -302,6 +312,12 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
         shape_art::paint(&painter, place, shape.kind(), theme.clip_meta);
         left = place.right() + TITLE_INSET;
     }
+    if params.clip.simulation().is_some() {
+        let corner = Pos2::new(left, middle - SHAPE_MARK.y / 2.0);
+        let place = Rect::from_min_size(corner, SHAPE_MARK);
+        particle_art::mark(&painter, place, theme.clip_meta);
+        left = place.right() + TITLE_INSET;
+    }
     let mut title = params.clip.title().to_owned();
     if let Some(inside) = params.inside {
         let arrow = group_arrow(shown);
@@ -309,8 +325,10 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
         left = arrow.right() + TITLE_INSET / 2.0;
         title = format!("{title} · {inside} inside");
     }
-    if params.is_only_mask {
-        title = format!("{title} · mask");
+    match params.shown_as {
+        ShownAs::Itself => {}
+        ShownAs::Mask => title = format!("{title} · mask"),
+        ShownAs::Particle => title = format!("{title} · particle"),
     }
     let mut name =
         LayoutJob::simple_singleline(title, FontId::proportional(11.0), theme.clip_label);

@@ -48,7 +48,7 @@ use crate::ui::timeline::gesture::{self, DragEnd, DragStep, EditModes};
 use crate::ui::timeline::rows::TrackRows;
 // Импортируем доступность контрола и его признаки.
 use crate::widgets::clip::{
-    ClipChipParams, TrackPresence, announce_clip_chip, clip_chip, clip_chip_state,
+    ClipChipParams, ShownAs, TrackPresence, announce_clip_chip, clip_chip, clip_chip_state,
 };
 // Импортируем отметку выбора: она приходит от модели состояния интерфейса.
 use crate::widgets::control::Selection;
@@ -130,6 +130,7 @@ pub fn show_clips(
     // Клипы дорожки: соседей берём прямо из списка документа, без промежуточного набора.
     let clips = track.clips();
     let only_masks = ctx.document.hidden_mattes();
+    let only_particles = ctx.document.particle_clips();
     // Идентификатор клипа, за который тянет пользователь: он ведёт жест, даже уехав из вида.
     let speed_dragged = state.timeline.speed_line.drag().map(|drag| drag.clip);
     let volume_dragged = state.timeline.sound_hand.line().map(|drag| drag.clip);
@@ -189,7 +190,13 @@ pub fn show_clips(
                 inside: clip
                     .is_group()
                     .then(|| ctx.document.members_of(clip.id()).len()),
-                is_only_mask: only_masks.contains(&clip.id()),
+                shown_as: if only_masks.contains(&clip.id()) {
+                    ShownAs::Mask
+                } else if only_particles.contains(&clip.id()) {
+                    ShownAs::Particle
+                } else {
+                    ShownAs::Itself
+                },
             },
             clip_chip_state(&response, selection),
             |painter, body| {
@@ -822,7 +829,7 @@ pub fn clip_color(kind: TrackKind, clip: &Clip, config: &AppConfig) -> Color32 {
     if clip.is_adjustment() {
         return config.theme.clip_layer;
     }
-    if clip.shape().is_some() {
+    if clip.shape().is_some() || clip.simulation().is_some() {
         return config.theme.clip_shape;
     }
     if clip.is_group() {

@@ -15,9 +15,9 @@ use crate::{
     time::{MediaRange, MediaTime},
     timeline::Retouch,
     timeline::{
-        Arrangement, CopiesLook, CopyFormulas, Cutout, Effects, Level, Mask, MaskedEffect,
-        Material, MediaSegment, Moment, TextContent, TextCount, Timeline, Transition, Veil,
-        VideoEffect, VisualClip, VisualContent, VisualStyle, VisualTrack, cutouts_of,
+        Arrangement, CopiesLook, CopyFormulas, Cutout, DustContent, DustLook, Effects, Level, Mask,
+        MaskedEffect, Material, MediaSegment, Moment, TextContent, TextCount, Timeline, Transition,
+        Veil, VideoEffect, VisualClip, VisualContent, VisualStyle, VisualTrack, cutouts_of,
     },
     veils,
 };
@@ -159,6 +159,7 @@ impl Printer {
                 match content {
                     VisualContent::Text(content) => text_print(mark, content, moment),
                     VisualContent::Shape(shape) if shape.changes() => note(mark, &shape.at(moment)),
+                    VisualContent::Dust(dust) => note(mark, &dust.clock(moment)),
                     _ => {}
                 }
             }
@@ -179,6 +180,13 @@ impl Printer {
             }
             VisualContent::Text(content) => text_print(mark, content, now),
             VisualContent::Shape(shape) => note(mark, &("shape", shape.at(now))),
+            VisualContent::Dust(dust) => {
+                dust_print(mark, dust, now);
+                for track in dust.picture_tracks() {
+                    self.track(mark, track, at, 0);
+                }
+                mark.add(b"particle picture end");
+            }
             VisualContent::Adjustment => mark.add(b"adjustment"),
             VisualContent::Missing => mark.add(b"missing"),
         }
@@ -445,6 +453,40 @@ fn masks_print(mark: &mut Fingerprint, masks: &Effects<Mask>, at: Moment<'_>) {
     if !masks.is_empty() {
         note(mark, &masks);
     }
+}
+
+/// Частицы помнят прошлое, поэтому в отпечатке — все шаги до этого кадра.
+fn dust_print(mark: &mut Fingerprint, content: &DustContent, at: Moment<'_>) {
+    let clock = content.clock(at);
+    let history = content.read(clock.step, at, |history| history.print(clock.step));
+    let look = content.look_at(at);
+    mark.add(bytemuck::cast_slice(look.colors.as_slice()));
+    let DustLook {
+        shape,
+        size,
+        size_random,
+        size_end,
+        fade_in,
+        fade_out,
+        stretch,
+        spin,
+        tumble,
+        softness,
+        depth_blur,
+        depth,
+        camera,
+        coloring,
+        colors: _,
+        opacity,
+    } = look;
+    note(mark, &("dust", content.plan(at), clock, history));
+    note(
+        mark,
+        &(shape, size, size_random, size_end, fade_in, fade_out),
+    );
+    note(mark, &(stretch, spin, tumble, softness, depth_blur));
+    note(mark, &(depth, camera, coloring, opacity));
+    note(mark, &content.picture_place(at));
 }
 
 fn text_print(mark: &mut Fingerprint, content: &TextContent, at: Moment<'_>) {

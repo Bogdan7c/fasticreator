@@ -128,6 +128,7 @@ impl Cycle {
             Subject::Picture
             | Subject::Drawing
             | Subject::Graphic
+            | Subject::Cloud
             | Subject::Group
             | Subject::Layer => PICTURE_SWEEP,
         };

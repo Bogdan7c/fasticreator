@@ -92,6 +92,7 @@ fn cargo(context: &Context, document: &Project) -> Option<Cargo> {
             | CreativeEntry::Chart(_)
             | CreativeEntry::Counter
             | CreativeEntry::Shape(_)
+            | CreativeEntry::Particles(_)
             | CreativeEntry::Template(_) => Some(Cargo::Text(*entry)),
             CreativeEntry::Lut(_)
             | CreativeEntry::Effect {

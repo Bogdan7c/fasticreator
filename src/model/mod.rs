@@ -58,6 +58,8 @@ pub mod outside;
 /// Перекраска графики снаружи.
 pub mod repaint;
 pub mod shape;
+/// Частицы и другие расчёты, которые помнят своё прошлое.
+pub mod simulation;
 pub mod sound_care;
 pub mod sound_mix;
 pub mod source_color;

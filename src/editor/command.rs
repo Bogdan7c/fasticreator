@@ -398,6 +398,11 @@ pub enum EditorCommand {
         clip: ClipId,
         edit: super::CopiesEdit,
     },
+    /// Правит частицы: ручки, силы и клипы, на которые они смотрят.
+    EditParticles {
+        clip: ClipId,
+        edit: super::ParticlesEdit,
+    },
     /// Меняет постоянные цвета графики снаружи: ключ — цвет, каким он лежит внутри.
     RepaintClip {
         clip: ClipId,

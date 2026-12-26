@@ -61,6 +61,7 @@ pub enum KnobFile {
     Paint { knob: String },
     Pin { knob: String },
     Copies { knob: String },
+    Particles { knob: String },
     Outside { knob: String },
 }
 
@@ -157,6 +158,9 @@ pub(super) fn address_file(address: &KnobAddress) -> KnobAddressFile {
             KeyframeParameter::Copies(key) => KnobFile::Copies {
                 knob: key.as_str().to_owned(),
             },
+            KeyframeParameter::Simulation(key) => KnobFile::Particles {
+                knob: key.as_str().to_owned(),
+            },
             KeyframeParameter::Pin(key) => KnobFile::Pin {
                 knob: key.as_str().to_owned(),
             },
@@ -187,6 +191,7 @@ pub(super) fn address_of(file: &KnobAddressFile) -> Option<KnobAddress> {
         KnobFile::Paint { knob } => KeyframeParameter::Paint(knob_id_of(knob).ok()?),
         KnobFile::Pin { knob } => KeyframeParameter::Pin(knob_id_of(knob).ok()?),
         KnobFile::Copies { knob } => KeyframeParameter::Copies(knob_id_of(knob).ok()?),
+        KnobFile::Particles { knob } => KeyframeParameter::Simulation(knob_id_of(knob).ok()?),
         KnobFile::Outside { knob } => KeyframeParameter::Outside(knob_id_of(knob).ok()?),
     };
     Some(KnobAddress {

@@ -498,6 +498,7 @@ impl Project {
                     PieceSound::Montage(Arc::new(montage))
                 }
                 ClipContent::Text { .. }
+                | ClipContent::Simulation(_)
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. } => {

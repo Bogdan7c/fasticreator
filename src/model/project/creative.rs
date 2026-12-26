@@ -25,11 +25,11 @@ pub(super) fn missing_place(missing: MissingPlace) -> ClipOpError {
 }
 
 impl Clip {
-    /// Рисует ли картинку сам редактор: титр или фигура. Своего потока у таких клипов нет.
+    /// Рисует ли картинку сам редактор: титр, фигура или частицы. Своего потока у таких клипов нет.
     fn is_drawn(&self) -> bool {
         matches!(
             self.content(),
-            ClipContent::Text { .. } | ClipContent::Shape(_)
+            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Simulation(_)
         )
     }
 

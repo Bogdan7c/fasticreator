@@ -50,6 +50,10 @@ impl Clip {
     /// Движется ли клип по кадру сам: ключами, связью, движением или вслед за предметом. То, что
     /// движется внутри видео, сюда не входит: его смазала камера.
     pub fn moves_on_screen(&self) -> bool {
+        if self.simulation().is_some() {
+            // Снежинки летят и тогда, когда клип стоит.
+            return true;
+        }
         if !matches!(
             self.motion_subject(),
             Some(Subject::Picture | Subject::Drawing | Subject::Graphic | Subject::Letters)

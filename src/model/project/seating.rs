@@ -77,9 +77,10 @@ impl Project {
             // Слой живёт на дорожке того, что он меняет.
             ClipContent::Adjustment => Ok(Seating::of_stream(stream)),
             ClipContent::Compound(compound) => Ok(self.seating_of_compound(*compound, stream)),
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Group { .. } => {
-                Ok(Seating::TITLES)
-            }
+            ClipContent::Text { .. }
+            | ClipContent::Shape(_)
+            | ClipContent::Simulation(_)
+            | ClipContent::Group { .. } => Ok(Seating::TITLES),
         }
     }
 

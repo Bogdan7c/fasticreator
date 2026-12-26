@@ -113,6 +113,7 @@ impl EditorApp {
             context.stop_dragging();
             self.state.canvas.finish_pointer_gesture();
             self.state.zones.release();
+            self.state.particles.release();
             self.state.pin_tool.release();
             self.finish_take();
         }
@@ -123,6 +124,7 @@ impl EditorApp {
     fn start_take(&mut self) -> bool {
         let is_held = self.state.recording.holds_knob()
             || self.state.zones.grip().is_some()
+            || self.state.particles.grip().is_some()
             || self.state.pin_tool.grip().is_some()
             || (self.state.canvas.gesture().is_some()
                 && self.state.canvas.mode() == CanvasMode::Transform);

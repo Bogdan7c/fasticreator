@@ -10,6 +10,7 @@ use crate::{
     editor::{
         EditorCommand,
         copies_edit::command_for_copies,
+        particles_edit::command_for_particles,
         pin_edit::command_for_pin,
         shape_edit::{command_for_outside, command_for_paint, commands_for_shape_knobs},
         style_edit::{command_for_knob, commands_for_effect_reset, commands_for_knobs},
@@ -22,6 +23,7 @@ use crate::{
         motion::{Motion, MotionKind},
         project::{Clip, MotionEdit, OutsideEdit},
         shape::Shape,
+        simulation::{ParticleKnob, Simulation},
         time::Time,
     },
     state::effect_note::EffectSubject,
@@ -34,6 +36,13 @@ use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CopiesPart {
     Arrange,
+    Rest,
+}
+
+/// Между ручками на виду и свёрнутыми группами стоят строки с чужими клипами.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ParticlesPart {
+    First,
     Rest,
 }
 
@@ -92,6 +101,19 @@ pub(super) enum KnobOwner<'a> {
         clip: &'a Clip,
         knobs: &'a [Knob],
     },
+    /// Частицы клипа.
+    Particles {
+        selection: &'a InspectorSelection<'a>,
+        clip: &'a Clip,
+        simulation: &'a Simulation,
+        part: ParticlesPart,
+    },
+    /// Ручки одной силы под её собственными именами.
+    Force {
+        selection: &'a InspectorSelection<'a>,
+        clip: &'a Clip,
+        knobs: &'a [Knob],
+    },
 }
 
 impl<'a> KnobOwner<'a> {
@@ -107,7 +129,9 @@ impl<'a> KnobOwner<'a> {
             | Self::Outside { .. }
             | Self::Pins { .. }
             | Self::Copies { .. }
-            | Self::Zone { .. } => None,
+            | Self::Zone { .. }
+            | Self::Particles { .. }
+            | Self::Force { .. } => None,
         }
     }
 
@@ -116,10 +140,12 @@ impl<'a> KnobOwner<'a> {
         match self {
             Self::Shape { shape, .. } => shape.kind().knobs(),
             Self::Copies { .. } => CopiesKnob::all(),
+            Self::Particles { .. } => ParticleKnob::all(),
             Self::Paint { knobs, .. }
             | Self::Outside { knobs, .. }
             | Self::Pins { knobs, .. }
-            | Self::Zone { knobs, .. } => knobs,
+            | Self::Zone { knobs, .. }
+            | Self::Force { knobs, .. } => knobs,
             _ => self.effect().map_or(&[], EffectKind::knobs),
         }
     }
@@ -133,6 +159,8 @@ impl<'a> KnobOwner<'a> {
             Self::Pins { .. } => Some("pins"),
             Self::Copies { .. } => Some("copies"),
             Self::Zone { .. } => Some("copies-zone"),
+            Self::Particles { .. } => Some("particles"),
+            Self::Force { .. } => Some("particles-force"),
             _ => {
                 let settings = self.effect()?.settings()?;
                 Some(settings.effect().id().as_str())
@@ -149,7 +177,9 @@ impl<'a> KnobOwner<'a> {
             | Self::Outside { selection, .. }
             | Self::Pins { selection, .. }
             | Self::Copies { selection, .. }
-            | Self::Zone { selection, .. } => Some(selection),
+            | Self::Zone { selection, .. }
+            | Self::Particles { selection, .. }
+            | Self::Force { selection, .. } => Some(selection),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
@@ -166,7 +196,9 @@ impl<'a> KnobOwner<'a> {
             | Self::Outside { .. }
             | Self::Pins { .. }
             | Self::Copies { .. }
-            | Self::Zone { .. } => None,
+            | Self::Zone { .. }
+            | Self::Particles { .. }
+            | Self::Force { .. } => None,
         }
     }
 
@@ -189,7 +221,21 @@ impl<'a> KnobOwner<'a> {
             Self::Paint { knobs, .. }
             | Self::Outside { knobs, .. }
             | Self::Pins { knobs, .. }
-            | Self::Zone { knobs, .. } => knobs.iter().collect(),
+            | Self::Zone { knobs, .. }
+            | Self::Force { knobs, .. } => knobs.iter().collect(),
+            Self::Particles {
+                selection,
+                clip,
+                simulation,
+                part,
+            } => {
+                let shown = simulation.shown_knobs(clip.local_time(selection.playhead()));
+                let is_first = |knob: &&Knob| knob.group().is_none();
+                shown
+                    .into_iter()
+                    .filter(|knob| is_first(knob) == (part == ParticlesPart::First))
+                    .collect()
+            }
             Self::Copies {
                 selection,
                 clip,
@@ -218,6 +264,7 @@ impl<'a> KnobOwner<'a> {
             Self::Outside { .. } => Some(KeyframeParameter::Outside(key)),
             Self::Pins { .. } => Some(KeyframeParameter::Pin(key)),
             Self::Copies { .. } | Self::Zone { .. } => Some(KeyframeParameter::Copies(key)),
+            Self::Particles { .. } | Self::Force { .. } => Some(KeyframeParameter::Simulation(key)),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
     }
@@ -253,6 +300,12 @@ impl<'a> KnobOwner<'a> {
             | Self::Zone {
                 selection, clip, ..
             } => clip.parameter_at(KeyframeParameter::Copies(key), selection.playhead()),
+            Self::Particles {
+                selection, clip, ..
+            }
+            | Self::Force {
+                selection, clip, ..
+            } => clip.parameter_at(KeyframeParameter::Simulation(key), selection.playhead()),
         }
     }
 
@@ -264,6 +317,22 @@ impl<'a> KnobOwner<'a> {
         }
         if let Some(base) = self.beneath(knob.id()) {
             return base;
+        }
+        let particles = match self {
+            Self::Particles {
+                selection,
+                simulation,
+                ..
+            } => Some((selection, simulation)),
+            Self::Force {
+                selection, clip, ..
+            } => clip.simulation().map(|simulation| (selection, simulation)),
+            _ => None,
+        };
+        if let Some((selection, simulation)) = particles {
+            // Снег возвращается к снегу, а не к частицам вообще.
+            let frame = selection.document().settings().frame_size();
+            return simulation.factory(knob, frame);
         }
         let origin = match self {
             Self::Shape { shape, .. } => shape.origin(),
@@ -285,6 +354,7 @@ impl<'a> KnobOwner<'a> {
             }
             Self::Pins { .. } => base.pins()?.constant(id),
             Self::Copies { .. } | Self::Zone { .. } => base.copies()?.constant(id),
+            Self::Particles { .. } | Self::Force { .. } => base.simulation()?.constant(id),
             _ => None,
         }
     }
@@ -315,7 +385,7 @@ impl<'a> KnobOwner<'a> {
 
     /// Группы этих ручек сначала свёрнуты: на первом уровне хватает того, что стоит без группы.
     pub(super) const fn folds_groups(self) -> bool {
-        matches!(self, Self::Copies { .. })
+        matches!(self, Self::Copies { .. } | Self::Particles { .. })
     }
 
     /// Принадлежат ли ручки одной копии графики: её отличия от остальных помечают точкой.
@@ -371,6 +441,12 @@ impl<'a> KnobOwner<'a> {
             | Self::Zone {
                 selection, clip, ..
             } => command_for_copies(clip, key, &value, selection.moment()),
+            Self::Particles {
+                selection, clip, ..
+            }
+            | Self::Force {
+                selection, clip, ..
+            } => command_for_particles(clip, key, &value, selection.moment()),
         }
     }
 
@@ -396,7 +472,9 @@ impl<'a> KnobOwner<'a> {
             | Self::Outside { .. }
             | Self::Pins { .. }
             | Self::Copies { .. }
-            | Self::Zone { .. } => None,
+            | Self::Zone { .. }
+            | Self::Particles { .. }
+            | Self::Force { .. } => None,
         }
     }
 
@@ -417,7 +495,9 @@ impl<'a> KnobOwner<'a> {
             | Self::Outside { .. }
             | Self::Pins { .. }
             | Self::Copies { .. }
-            | Self::Zone { .. } => None,
+            | Self::Zone { .. }
+            | Self::Particles { .. }
+            | Self::Force { .. } => None,
         }
     }
 
@@ -437,7 +517,9 @@ impl<'a> KnobOwner<'a> {
             | Self::Outside { .. }
             | Self::Pins { .. }
             | Self::Copies { .. }
-            | Self::Zone { .. } => None,
+            | Self::Zone { .. }
+            | Self::Particles { .. }
+            | Self::Force { .. } => None,
         }
     }
 

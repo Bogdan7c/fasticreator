@@ -241,3 +241,39 @@ fn shader_tells_parameters_from_plain_buffers() {
     let gap = DRAWING.replace("@binding(2)", "@binding(4)");
     assert!(build(&gap).is_err(), "номера буферов не подряд");
 }
+
+/// Состояние расчёта живёт дольше кадра: первый граф только заполняет буфер, запись запоминает его копию, а
+/// рисует из неё уже другой кадр, когда сам буфер занят новым.
+#[test]
+fn a_state_outlives_its_frame_and_has_a_copy() {
+    let mut lab = Lab::open();
+    let (places, remembered) = (lab.places(), lab.places());
+    let mut graph = Graph::default();
+    graph.compute(lab.placing(&places));
+    graph.hold(&places);
+    let mut copied = Ok(());
+    let gpu = lab.gpu.clone();
+    let report = graph
+        .run(&gpu, &mut lab.pool, |recorder| {
+            copied = recorder.copy_buffer(&places, &remembered);
+        })
+        .unwrap();
+    copied.unwrap();
+    assert_eq!((report.executed, report.skipped), (1, 0));
+
+    let mut graph = Graph::default();
+    let draw = lab.drawing(&mut graph, vec![remembered]);
+    graph.draw(draw);
+    lab.run(graph).unwrap();
+    lab.assert_every_copy_is_in_its_place();
+
+    let small = gpu.create_storage(Purpose::Simulation, 8).unwrap();
+    let mut refused = Ok(());
+    Graph::default()
+        .run(&gpu, &mut lab.pool, |recorder| {
+            refused = recorder.copy_buffer(&places, &small);
+        })
+        .unwrap();
+    assert!(refused.is_err(), "буферы разного размера");
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+}

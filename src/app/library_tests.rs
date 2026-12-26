@@ -852,3 +852,26 @@ fn a_located_file_replaces_the_missing_one_after_analysis() {
     let notice = app.state.last_notice.clone().unwrap();
     assert!(notice.contains("voice.wav cannot replace"), "{notice}");
 }
+
+/// Картинку для частиц берут прямо с диска: файл ввозится, и как только его разобрали, им летит каждая частица.
+#[test]
+fn a_file_from_the_disk_becomes_every_particle() {
+    let mut app = app_with_media_files(Project::new(Default::default()), &["/pictures/leaf.mp4"]);
+    let context = Context::default();
+    app.create_particles(property::Id::new("picture").unwrap());
+    let clip = app.state.selection().clips()[0];
+    app.ask_for_file(crate::app::file_dialogs::FilePurpose::ParticlePicture(clip));
+    let picture = |app: &EditorApp| {
+        let simulation = app.document().clip(clip).unwrap().simulation().unwrap();
+        simulation.picture().cloned()
+    };
+    assert_eq!(picture(&app), None, "файл ещё не разобран");
+    advance(&context, &mut app, PROBE_FRAMES, 0.0);
+    let media = app.document().media_sources()[0].id();
+    let expected = crate::model::simulation::ParticlePicture::Media(media);
+    assert_eq!(picture(&app), Some(expected.clone()));
+    // Тот же файл второй раз не ввозится.
+    app.ask_for_file(crate::app::file_dialogs::FilePurpose::ParticlePicture(clip));
+    assert_eq!(app.document().media_sources().len(), 1);
+    assert_eq!(picture(&app), Some(expected));
+}

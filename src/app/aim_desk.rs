@@ -8,6 +8,7 @@ use super::{
     surface_desk::surfaces_here,
     tracking_desk::{NO_FILE, NewObject, Purpose, order_in},
 };
+use crate::model::simulation::ParticlePreset;
 use crate::{
     editor::{DocumentRevision, EditorAction, EditorCommand},
     engine::{face_finding::FaceFinding, to_media_time},
@@ -372,6 +373,12 @@ impl EditorApp {
         if !has_picture && matches!(hand.cargo, Cargo::Picture(_)) {
             return;
         }
+        if let Cargo::Text(CreativeEntry::Particles(preset)) = hand.cargo
+            && !ParticlePreset::find(preset).is_some_and(ParticlePreset::is_aimed)
+        {
+            // Снег идёт по всему кадру, где бы его ни отпустили.
+            return;
+        }
         let share = self.workspace.settings().tracking.dropped_size();
         let since = self.stand(clip, since, moment, |area| Stand {
             middle: hand.at,
@@ -536,7 +543,10 @@ impl EditorApp {
     fn follow_goal(&mut self, clip: ClipId, pending: &Pending, spot: &PictureSpot, goal: Goal) {
         let mut since = pending.since;
         // Фигура остаётся там, куда её бросили: ею обводят и закрывают. Титр у лица встаёт рядом.
-        let keeps_place = matches!(pending.hand.cargo, Cargo::Text(CreativeEntry::Shape(_)));
+        let keeps_place = matches!(
+            pending.hand.cargo,
+            Cargo::Text(CreativeEntry::Shape(_) | CreativeEntry::Particles(_))
+        );
         if let Some(beside) = goal.beside.filter(|_| !keeps_place) {
             let frame = self.controller.document().settings().frame_size();
             since = self.stand(clip, since, pending.moment, |area| {

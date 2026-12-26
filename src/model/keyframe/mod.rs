@@ -37,6 +37,7 @@ mod track;
 use super::copies::{self, CopiesKnob};
 use super::pins::PinKnob;
 use super::repaint::Repaint;
+use super::simulation::ParticleKnob;
 pub(crate) use any::TrackEdit;
 pub use any::{ShownKey, TrackRef};
 pub use clip_keys::ClipKeyframes;
@@ -232,6 +233,8 @@ pub enum KeyframeParameter {
     Pin(Id),
     /// Ручка копий клипа.
     Copies(Id),
+    /// Ручка частиц или их силы.
+    Simulation(Id),
     /// Ручка графики, вынесенная наружу: у каждой копии она стоит по-своему.
     Outside(Id),
 }
@@ -276,6 +279,7 @@ impl KeyframeParameter {
             Self::Paint(key) => Repaint::knob(key),
             Self::Pin(key) => PinKnob::from_id(key).map(PinKnob::knob),
             Self::Copies(key) => copies::described(key),
+            Self::Simulation(key) => ParticleKnob::any(key),
             Self::Effect { .. } | Self::Shape(_) | Self::Outside(_) => None,
         }
     }

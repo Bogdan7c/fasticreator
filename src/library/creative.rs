@@ -9,6 +9,7 @@ use crate::model::chart::ChartKind;
 use crate::model::effects::EffectCategory;
 use crate::model::ids::CompoundId;
 use crate::model::shape::ShapeKind;
+use crate::model::simulation::ParticlePreset;
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::template_shelf::{ShelvedTemplate, TemplateKey};
@@ -67,6 +68,8 @@ pub enum CreativeEntry {
     /// [`TitleStyles`]: crate::title_styles::TitleStyles
     TitleStyle(StylePlace),
     Shape(ShapeKind),
+    /// Частицы из готового набора.
+    Particles(Id),
     /// Диаграмма по таблице проекта.
     Chart(ChartKind),
     /// Титр с бегущим числом.
@@ -107,6 +110,7 @@ impl CreativeEntry {
             | Self::Subtitle
             | Self::TitleStyle(_)
             | Self::Shape(_)
+            | Self::Particles(_)
             | Self::Chart(_)
             | Self::Counter
             | Self::Drawing(_)
@@ -135,6 +139,13 @@ impl CreativeEntry {
                 ..named
             };
         }
+        if let Self::Particles(id) = self {
+            let words = ParticlePreset::find(id).map_or("", ParticlePreset::words);
+            return Facts {
+                keywords: words.split(' ').chain(["particles"]).collect(),
+                ..named
+            };
+        }
         let Some(id) = self.effect_id() else {
             return named;
         };
@@ -155,6 +166,7 @@ impl CreativeEntry {
             Self::Subtitle => "Subtitle",
             Self::TitleStyle(place) => shelves.styles.get(place).map_or("", |style| &style.name),
             Self::Shape(kind) => kind.label(),
+            Self::Particles(id) => ParticlePreset::find(id).map_or("", ParticlePreset::name),
             // Рядом лежит фигура «Line»: в поиске их было бы не различить.
             Self::Chart(ChartKind::Line) => "Line chart",
             Self::Chart(kind) => kind.label(),
@@ -236,6 +248,8 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
         }
         LibraryTab::Graphics => {
             let shapes = ShapeKind::ALL.map(CreativeEntry::Shape);
+            let particles = ParticlePreset::all().iter();
+            let particles = particles.map(|preset| CreativeEntry::Particles(preset.id()));
             let drawings = shelves.drawings.iter();
             let drawings = drawings.map(|drawing| CreativeEntry::Drawing(drawing.compound));
             let from_files = CreativeGroup {
@@ -259,6 +273,7 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
                 from_files,
                 group("Shapes", shapes.to_vec()),
                 group("Charts", charts),
+                group("Particles", particles.collect()),
             ];
             // Пока своих шаблонов нет, слова о них не отодвигают то, чем уже можно рисовать.
             if templates.entries.is_empty() {

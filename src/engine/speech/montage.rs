@@ -98,6 +98,7 @@ impl<'a> SpokenMontage<'a> {
                 }
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
+                | ClipContent::Simulation(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. } => {}
             }
@@ -160,6 +161,7 @@ impl<'a> SpokenMontage<'a> {
                     }
                     ClipContent::Text { .. }
                     | ClipContent::Shape(_)
+                    | ClipContent::Simulation(_)
                     | ClipContent::Adjustment
                     | ClipContent::Group { .. } => {}
                 }

@@ -144,6 +144,9 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::PinRejected => "This clip cannot take another pin.",
         ClipOpError::CopiesRejected => "This clip has no picture to copy.",
         ClipOpError::TooManyZones => "These copies already have as many zones as they can.",
+        ClipOpError::NoParticles => "This clip has no particles.",
+        ClipOpError::ParticleClipRejected => "Particles cannot use this clip.",
+        ClipOpError::TooManyForces => "These particles already have as many forces as they can.",
         ClipOpError::GuideRejected => "Copies can follow only a shape or a line.",
         ClipOpError::MatteRejected => "That clip cannot be the mask here.",
         ClipOpError::ParentRejected => "This clip cannot belong to that one.",
@@ -1044,6 +1047,10 @@ pub const EXPORT_CLOSE_QUESTION: &str =
     "If you close the window now, the video file will not be finished.";
 pub const EXPORT_CLOSE_KEEP: &str = "Keep Exporting";
 pub const EXPORT_CLOSE_STOP: &str = "Stop and Close";
+
+/// Для частиц выбрали рисунок, а он ввозится графикой.
+pub const DRAWING_FOR_PARTICLES: &str =
+    "The drawing is in Graphics now. Put it on the timeline, then choose it here.";
 
 /// Над окном держат файлы из файлового менеджера.
 pub const DROP_HINT: &str = "Drop files to import them";

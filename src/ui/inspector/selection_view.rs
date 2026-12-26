@@ -616,7 +616,7 @@ fn all_items(items: &[SelectionItem<'_>], predicate: impl Fn(&Clip) -> bool) -> 
 
 /// Видеопоток — визуальный объект; отдельного ImageKind в модели пока нет.
 fn is_video(clip: &Clip) -> bool {
-    clip.has_material() && clip.stream() == MediaKind::Video
+    clip.has_material() && clip.simulation().is_none() && clip.stream() == MediaKind::Video
 }
 
 /// Аудиопоток не получает видеосекции.
@@ -631,7 +631,8 @@ fn is_text(clip: &Clip) -> bool {
 
 /// Визуальные свойства применимы к видеоматериалу, тексту и фигурам.
 fn is_visual(clip: &Clip) -> bool {
-    is_video(clip) || is_text(clip) || clip.shape().is_some() || clip.is_group()
+    let is_drawn = clip.shape().is_some() || clip.simulation().is_some();
+    is_video(clip) || is_text(clip) || is_drawn || clip.is_group()
 }
 
 /// Свести набор по равенству, не подменяя mixed первым значением.

@@ -413,6 +413,26 @@ pub(super) fn drawn_room(
     }
 }
 
+/// Холст того, у чего нет края: снег идёт везде, куда смотрит кадр, даже если его середину сдвинули в угол.
+pub(super) fn boundless_room(style: &VisualStyle, project: PixelSize, output: PixelSize) -> Room {
+    /// Во столько раз поле бывает больше кадра. Дальше у сильно уменьшенного слоя видны края.
+    const MOST_FRAMES: f64 = 4.0;
+    let frame = [f64::from(project.width), f64::from(project.height)];
+    let back = onto_canvas(style, project, output).back();
+    let (width, height) = (f64::from(output.width), f64::from(output.height));
+    let corners = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
+    // Угол кадра бывает за горизонтом наклонённого слоя: места там нет, и меру задаёт предел.
+    let seen = corners.map(|corner| back.as_ref().and_then(|back| back.apply(corner)));
+    let wanted = [0, 1].map(|axis| {
+        let most = frame[axis] * MOST_FRAMES;
+        let reach = seen
+            .iter()
+            .map(|corner| corner.map_or(most, |at| at[axis].abs() * 2.0));
+        reach.fold(0.0, f64::max).min(most)
+    });
+    drawn_room(wanted, style, project, output)
+}
+
 /// То же для картинки со своим местом в кадре.
 fn drawn_raster(
     extent: Extent,

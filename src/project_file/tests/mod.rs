@@ -21,6 +21,7 @@ mod luts;
 mod mix;
 mod motions;
 mod outside;
+mod particles;
 mod shapes;
 mod source_color;
 mod speech;

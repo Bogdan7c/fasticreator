@@ -66,7 +66,7 @@ pub(super) fn edit_shape(window: &mut Window, dice: &mut Dice) -> String {
     told
 }
 
-fn random_value(knob: &Knob, dice: &mut Dice) -> KnobValue {
+pub(super) fn random_value(knob: &Knob, dice: &mut Dice) -> KnobValue {
     match knob.kind() {
         KnobKind::Choice(choice) => {
             let options = choice.options();

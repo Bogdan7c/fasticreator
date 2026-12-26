@@ -1,0 +1,62 @@
+//! Картинка частиц прямо с диска: файл ввозится в проект и сразу становится частицей.
+//!
+//! Разбор файла идёт в фоне, поэтому выбранное ждёт, пока он не станет источником проекта.
+use super::{EditorApp, row_desk::media_at};
+use crate::{
+    drawings::is_drawing,
+    editor::{EditorAction, EditorCommand, ParticlesEdit},
+    library::ImportStatus,
+    model::ids::ClipId,
+    ui::notices,
+};
+use std::path::{Path, PathBuf};
+
+/// Файл, который разбирают ради частиц этого клипа.
+#[derive(Debug)]
+pub(super) struct AwaitedPicture {
+    clip: ClipId,
+    file: PathBuf,
+}
+
+impl EditorApp {
+    /// Человек выбрал файл для частиц клипа `clip`.
+    pub(super) fn import_particle_picture(&mut self, clip: ClipId, file: &Path) {
+        // Рисунок становится графикой, а графику частицы берут с таймлайна.
+        if is_drawing(file) {
+            self.import_files(&[file.to_owned()]);
+            self.state.notify(notices::DRAWING_FOR_PARTICLES);
+            return;
+        }
+        if media_at(self.controller.document(), file).is_none() {
+            self.import_files(&[file.to_owned()]);
+        }
+        self.awaited_picture = Some(AwaitedPicture {
+            clip,
+            file: file.to_owned(),
+        });
+        self.follow_particle_picture();
+    }
+
+    /// Раз в кадр: файл разобрали — он становится картинкой частиц. Отказ объяснил сам ввоз.
+    pub(super) fn follow_particle_picture(&mut self) {
+        let Some(AwaitedPicture { clip, file }) = &self.awaited_picture else {
+            return;
+        };
+        let clip = *clip;
+        if let Some(media) = media_at(self.controller.document(), file) {
+            self.awaited_picture = None;
+            let edit = ParticlesEdit::Media(media);
+            let command = EditorCommand::EditParticles { clip, edit };
+            self.apply_actions(vec![EditorAction::Command(command)]);
+            return;
+        }
+        let mut jobs = self.imports.jobs().iter();
+        let is_on_its_way = jobs.any(|job| {
+            Path::new(job.path().as_str()) == file
+                && !matches!(job.status(), ImportStatus::Failed { .. })
+        });
+        if !is_on_its_way {
+            self.awaited_picture = None;
+        }
+    }
+}

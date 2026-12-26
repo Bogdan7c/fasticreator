@@ -6,6 +6,7 @@
 mod cleaning;
 mod copies;
 mod cutout;
+mod dust;
 mod gain_curve;
 mod look;
 mod matte;
@@ -30,6 +31,11 @@ pub(crate) use cutout::cutouts_of;
 pub use cutout::{
     Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, Start, Takes,
 };
+pub use dust::{
+    DUST_COLORS, DustColoring, DustContent, DustForce, DustLook, DustOrigin, DustPicture, DustPlan,
+    DustPush, DustShape, DustSource, DustStep, MOST_FORCES, MOST_GRAINS, STEPS_PER_SECOND,
+};
+pub(crate) use dust::{DustClock, History, ToldStep};
 pub use gain_curve::{GainCurve, GainPoint};
 pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
@@ -180,6 +186,8 @@ pub enum VisualContent {
     Media(MediaSegment),
     Text(Box<TextContent>),
     Shape(ShapeContent),
+    /// Частицы.
+    Dust(DustContent),
     /// Своей картинки нет: эффекты клипа меняют всё, что нарисовано под ним.
     Adjustment,
     /// Файл недоступен: слой пропускается, остальной монтаж продолжает работать.

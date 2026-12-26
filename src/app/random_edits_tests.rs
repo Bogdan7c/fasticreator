@@ -15,6 +15,8 @@ mod groups;
 mod motions;
 #[path = "random_outside_tests.rs"]
 mod outside;
+#[path = "random_particles_tests.rs"]
+mod particles;
 #[path = "random_shapes_tests.rs"]
 mod shapes;
 #[path = "random_speech_tests.rs"]
@@ -359,7 +361,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         return format!("occupied {clip:?}");
     }
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(54), chosen) {
+    let command = match (dice.roll(60), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -417,6 +419,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         },
         (35 | 36, Some(clip)) => motions::record_hand(window.app(), dice, clip),
         (31..=34, Some(clip)) => motions::edit_lead(window.app(), dice, clip),
+        (54.., _) => return particles::edit_particles(window, dice),
         (48.., _) => return drawings::edit_drawing(window, dice),
         (42.., _) => return groups::edit_family(window, dice),
         (38.., _) => return shapes::edit_shape(window, dice),

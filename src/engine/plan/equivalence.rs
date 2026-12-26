@@ -52,6 +52,7 @@ impl PlaybackPlan {
             .flat_map(MontagePlan::clips)
             .filter_map(|clip| match clip.content() {
                 ClipContent::Media(media) => Some(*media),
+                ClipContent::Simulation(simulation) => simulation.media(),
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment

@@ -2,6 +2,7 @@
 pub(in crate::engine) mod copies;
 mod picture;
 mod pins;
+mod simulations;
 
 use super::parts::parts_of;
 use super::plan::{
@@ -437,6 +438,7 @@ impl<'plan> Materials<'plan> {
             },
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
+            | ClipContent::Simulation(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. } => None,
         }

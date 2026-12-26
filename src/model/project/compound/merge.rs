@@ -46,6 +46,11 @@ impl Clip {
             (ClipContent::Shape(own), ClipContent::Shape(then), ClipContent::Shape(now)) => {
                 ClipContent::Shape(Box::new(own.inherited(then, now)))
             }
+            (
+                ClipContent::Simulation(own),
+                ClipContent::Simulation(then),
+                ClipContent::Simulation(now),
+            ) => ClipContent::Simulation(Box::new(own.inherited(then, now))),
             (own, then, now) => pick(own, then, now),
         };
         let presentations = [self, then, now].map(|clip| clip.text_presentation.as_deref());

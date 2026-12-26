@@ -32,6 +32,7 @@ mod masks;
 pub(crate) mod motions;
 mod numbers;
 mod outside;
+mod particles;
 // Подмодуль разбора файла в документ.
 mod read;
 // Подмодуль схемы файла: имена полей и версия формата.

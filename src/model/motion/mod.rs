@@ -53,6 +53,8 @@ pub enum Subject {
     Drawing,
     /// Составной клип: та же картинка, но фигуры внутри умеют рисоваться сами.
     Graphic,
+    /// Частицы: движутся сами, а клип двигает всё облако. Рисовать линию или обрезать у них нечего.
+    Cloud,
     /// Слой эффектов: своей картинки нет, меняется только сила.
     Layer,
     /// Группа: ведёт свои клипы, но размыть или сменить переходом ей нечего.
@@ -64,7 +66,7 @@ impl Subject {
     pub const fn is_picture(self) -> bool {
         matches!(
             self,
-            Self::Picture | Self::Drawing | Self::Graphic | Self::Group
+            Self::Picture | Self::Drawing | Self::Graphic | Self::Cloud | Self::Group
         )
     }
 }
@@ -316,10 +318,10 @@ impl MotionKind {
         match (subject, self) {
             (Subject::Drawing | Subject::Graphic, _) => true,
             // Рисовать сами себя буквы и видео не умеют.
-            (Subject::Letters | Subject::Picture, Self::Move { movement, .. }) => {
+            (Subject::Letters | Subject::Picture | Subject::Cloud, Self::Move { movement, .. }) => {
                 movement.pose.drawn == Pose::REST.drawn
             }
-            (Subject::Letters | Subject::Picture, _) => true,
+            (Subject::Letters | Subject::Picture | Subject::Cloud, _) => true,
             (Subject::Group, Self::Move { movement, .. }) => {
                 movement.pose.drawn == Pose::REST.drawn && movement.pose.blur == Pose::REST.blur
             }

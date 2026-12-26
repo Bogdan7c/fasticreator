@@ -136,7 +136,9 @@ impl OpenCorrection<'_> {
             | KnobOwner::Outside { .. }
             | KnobOwner::Pins { .. }
             | KnobOwner::Copies { .. }
-            | KnobOwner::Zone { .. } => None,
+            | KnobOwner::Zone { .. }
+            | KnobOwner::Particles { .. }
+            | KnobOwner::Force { .. } => None,
         };
         let waiting = Unapplied::Knobs(self.tool.not_yet_applied(effect));
         Some(ToolInput::new(self.document, self.clip, instance, waiting))

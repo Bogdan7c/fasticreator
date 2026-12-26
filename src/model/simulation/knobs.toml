@@ -1,0 +1,484 @@
+# Ручки частиц. Имена (`id`) стоят в файлах проектов. На виду только то, что крутят у любых частиц; остальное
+# разложено по свёрнутым группам. Порядок тот же, что у `ParticleKnob`.
+
+[[knob]]
+id = "amount"
+name = "Amount"
+about = "How many particles there are, next to how many this kind has on its own"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 400]
+limits = [0, 100000]
+step = 1
+
+[[knob]]
+id = "size"
+name = "Size"
+about = "How large every particle is, next to its own size"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 400]
+limits = [0, 100000]
+step = 1
+
+[[knob]]
+id = "speed"
+name = "Speed"
+about = "How fast the particles set off, next to their own speed"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 400]
+limits = [0, 100000]
+step = 1
+
+[[knob]]
+id = "wind"
+name = "Wind"
+about = "How fast the air moves. Drag the arrow on the picture"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [0, 1000]
+limits = [0, 100000]
+step = 1
+
+[[knob]]
+id = "wind_turn"
+name = "Wind direction"
+about = "Where the wind blows: 0 is to the right, 90 is down"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-3600, 3600]
+step = 1
+
+[[knob]]
+id = "flutter"
+name = "Flutter"
+about = "How much the air swirls and carries the particles about"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 1000]
+step = 1
+
+[[knob]]
+id = "kind"
+name = "Particle"
+about = "What every particle looks like"
+group = "Look"
+type = "enum"
+default = "soft"
+options = [
+    { id = "soft", name = "Soft dot" },
+    { id = "disc", name = "Dot" },
+    { id = "square", name = "Paper" },
+    { id = "flake", name = "Snowflake" },
+    { id = "ring", name = "Bubble" },
+    { id = "spark", name = "Spark" },
+    { id = "picture", name = "My picture" },
+]
+
+[[knob]]
+id = "own_size"
+name = "Particle size"
+about = "How large a particle is when Size is at 100"
+group = "Look"
+type = "float"
+unit = "pixels"
+default = 14
+slider = [1, 200]
+limits = [0, 10000]
+step = 0.5
+
+[[knob]]
+id = "size_random"
+name = "Uneven size"
+about = "How much larger or smaller than the others a particle may be"
+group = "Look"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "size_end"
+name = "Size at the end"
+about = "What is left of the size by the end of its life: 0 shrinks to nothing, 200 grows twice as large"
+group = "Look"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [0, 10000]
+step = 1
+
+[[knob]]
+id = "coloring"
+name = "Colors"
+about = "Whether a particle goes through the colors while it lives or gets one of them"
+group = "Look"
+type = "enum"
+default = "life"
+options = [{ id = "life", name = "Over life" }, { id = "mixed", name = "Mixed" }]
+
+[[knob]]
+id = "colors"
+name = "Colors"
+about = "The colors of the particles, from birth to the end"
+group = "Look"
+type = "gradient"
+space = "screen"
+opacity = true
+default = [{ at = 0, color = "#ffffff" }, { at = 1, color = "#ffffff" }]
+
+[[knob]]
+id = "softness"
+name = "Soft edge"
+about = "How blurred the edge of every particle is"
+group = "Look"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 300]
+step = 1
+
+[[knob]]
+id = "stretch"
+name = "Stretch"
+about = "Draws a particle out along its way: at 100 it is as long as the way it covers in a tenth of a second"
+group = "Look"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 1000]
+step = 1
+
+[[knob]]
+id = "spin"
+name = "Spin"
+about = "How fast a particle may turn, either way, in a second"
+group = "Look"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [0, 720]
+limits = [0, 36000]
+step = 1
+
+[[knob]]
+id = "tumble"
+name = "Tumble"
+about = "How much a particle turns over in the air, like a piece of paper"
+group = "Look"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "origin"
+name = "Comes from"
+about = "Where the particles appear"
+group = "Source"
+type = "enum"
+default = "line"
+options = [
+    { id = "point", name = "A point" },
+    { id = "line", name = "A line" },
+    { id = "ellipse", name = "An oval" },
+    { id = "box", name = "A box" },
+    { id = "edge", name = "Edge of an object" },
+    { id = "inside", name = "Inside an object" },
+]
+
+[[knob]]
+id = "place"
+name = "Place"
+about = "The middle of the source. Drag it on the picture or put it on keys"
+group = "Source"
+type = "vector2"
+unit = "pixels"
+default = [0, 0]
+limits = [-100000, 100000]
+show_when = { origin = ["point", "line", "ellipse", "box"] }
+
+[[knob]]
+id = "sides"
+name = "Width, height"
+about = "How large the source is"
+group = "Source"
+type = "vector2"
+unit = "pixels"
+default = [400, 200]
+limits = [0, 200000]
+show_when = { origin = ["line", "ellipse", "box"] }
+
+[[knob]]
+id = "turn"
+name = "Turn"
+about = "Turns the source around its middle"
+group = "Source"
+type = "float"
+unit = "degrees"
+default = 0
+slider = [-180, 180]
+limits = [-3600, 3600]
+step = 1
+show_when = { origin = ["line", "ellipse", "box"] }
+
+[[knob]]
+id = "wraps"
+name = "Keep it full"
+about = "What the wind carries past one end of the source comes back at the other, so no corner is left empty"
+group = "Source"
+type = "boolean"
+default = false
+show_when = { origin = ["line", "box"] }
+
+[[knob]]
+id = "rate"
+name = "Per second"
+about = "How many particles appear in a second when Amount is at 100"
+group = "Source"
+type = "float"
+default = 100
+slider = [0, 2000]
+limits = [0, 1000000]
+step = 1
+
+[[knob]]
+id = "burst"
+name = "At once"
+about = "How many more particles appear together in one shot"
+group = "Source"
+type = "integer"
+default = 0
+slider = [0, 2000]
+limits = [0, 1000000]
+step = 1
+
+[[knob]]
+id = "burst_every"
+name = "Shot every"
+about = "How often the shot repeats. At 0 there is one shot, at the very start"
+group = "Source"
+type = "float"
+unit = "seconds"
+default = 0
+slider = [0, 10]
+limits = [0, 3600]
+step = 0.1
+
+[[knob]]
+id = "earlier"
+name = "Started earlier"
+about = "How long the particles have been going before the clip begins, so that the first frame is not empty"
+group = "Source"
+type = "float"
+unit = "seconds"
+default = 0
+slider = [0, 20]
+limits = [0, 600]
+step = 0.1
+animate = "never"
+
+[[knob]]
+id = "course"
+name = "Direction"
+about = "Where the particles set off: 0 is to the right, 90 is down"
+group = "Motion"
+type = "float"
+unit = "degrees"
+default = 90
+slider = [-180, 180]
+limits = [-3600, 3600]
+step = 1
+
+[[knob]]
+id = "spread"
+name = "Spread"
+about = "How wide they scatter around the direction: 360 sends them everywhere"
+group = "Motion"
+type = "float"
+unit = "degrees"
+default = 20
+slider = [0, 360]
+limits = [0, 360]
+step = 1
+
+[[knob]]
+id = "own_speed"
+name = "Start speed"
+about = "How far a particle flies in a second when Speed is at 100"
+group = "Motion"
+type = "float"
+unit = "pixels"
+default = 100
+slider = [0, 2000]
+limits = [0, 100000]
+step = 1
+
+[[knob]]
+id = "speed_random"
+name = "Uneven speed"
+about = "How much faster or slower than the others a particle may be"
+group = "Motion"
+type = "float"
+unit = "percent"
+default = 30
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "gravity"
+name = "Weight"
+about = "How hard the particles are pulled down. Below 0 they rise"
+group = "Motion"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [-2000, 2000]
+limits = [-100000, 100000]
+step = 1
+
+[[knob]]
+id = "drag"
+name = "Air drag"
+about = "How soon the air slows a particle down and carries it along"
+group = "Motion"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 500]
+limits = [0, 10000]
+step = 1
+
+[[knob]]
+id = "flutter_size"
+name = "Swirl size"
+about = "How large the swirls of the air are"
+group = "Motion"
+type = "float"
+unit = "pixels"
+default = 300
+slider = [10, 1500]
+limits = [1, 100000]
+step = 1
+
+[[knob]]
+id = "flutter_pace"
+name = "Swirl speed"
+about = "How fast the swirls change"
+group = "Motion"
+type = "float"
+unit = "percent"
+default = 30
+slider = [0, 200]
+limits = [0, 10000]
+step = 1
+
+[[knob]]
+id = "life"
+name = "Life"
+about = "How long a particle lives"
+group = "Life"
+type = "float"
+unit = "seconds"
+default = 5
+slider = [0.1, 20]
+limits = [0, 120]
+step = 0.1
+
+[[knob]]
+id = "life_random"
+name = "Uneven life"
+about = "How much longer or shorter than the others a particle may live"
+group = "Life"
+type = "float"
+unit = "percent"
+default = 20
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "fade_in"
+name = "Appears over"
+about = "Which part of its life a particle takes to show up"
+group = "Life"
+type = "float"
+unit = "percent"
+default = 5
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "fade_out"
+name = "Vanishes over"
+about = "Which part of its life a particle takes to fade away"
+group = "Life"
+type = "float"
+unit = "percent"
+default = 15
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+
+[[knob]]
+id = "depth"
+name = "Depth"
+about = "How far the cloud reaches towards the viewer and away. Near particles are larger and faster"
+group = "Depth"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [0, 3000]
+limits = [0, 100000]
+step = 1
+
+[[knob]]
+id = "depth_blur"
+name = "Blur with depth"
+about = "How blurred the nearest and the farthest particles are"
+group = "Depth"
+type = "float"
+unit = "pixels"
+default = 0
+slider = [0, 60]
+limits = [0, 1000]
+step = 0.5
+
+[[knob]]
+id = "camera"
+name = "Viewer"
+about = "How far away the viewer stands: the closer, the stronger the depth"
+group = "Depth"
+type = "float"
+unit = "pixels"
+default = 2000
+slider = [500, 6000]
+limits = [1, 1000000]
+step = 1
+
+[[knob]]
+id = "seed"
+name = "Variant"
+about = "Another number scatters the particles in another way. The same number always gives the same picture"
+group = "Source"
+type = "seed"
+default = 1
+animate = "never"

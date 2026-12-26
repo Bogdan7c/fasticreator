@@ -51,6 +51,7 @@ pub(super) fn keyframe_controls(
             | KeyframeParameter::Paint(_)
             | KeyframeParameter::Pin(_)
             | KeyframeParameter::Copies(_)
+            | KeyframeParameter::Simulation(_)
     );
     if let Some(knob) = parameter.knob().filter(|_| !explains_itself) {
         let left = ui.max_rect().left();

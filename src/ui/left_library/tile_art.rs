@@ -6,12 +6,13 @@ use crate::config::AppConfig;
 use crate::library::{CreativeEntry, Shelves};
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::shape::ShapeKind;
+use crate::model::simulation::ParticlePreset;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::theme::UNTINTED;
 use crate::theme::shape::CARD_RADIUS;
 use crate::theme::{SampleArt, SceneColors};
 use crate::widgets::icons::{IconKind, draw_icon};
-use crate::widgets::{letter_art, shape_art};
+use crate::widgets::{letter_art, particle_art, shape_art};
 use egui::epaint::RectShape;
 use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, pos2, vec2,
@@ -42,6 +43,12 @@ pub(super) fn paint(
             painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
             let room = rect.shrink(rect.height() * SHAPE_MARGIN);
             shape_art::paint(&painter, room, kind, config.theme.text_primary);
+        }
+        CreativeEntry::Particles(id) => {
+            painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
+            if let Some(preset) = ParticlePreset::find(id) {
+                particle_art::paint(&painter, rect, preset, config.theme.text_primary);
+            }
         }
         CreativeEntry::Chart(kind) => {
             painter.rect_filled(rect, CARD_RADIUS, config.theme.field_bg);
