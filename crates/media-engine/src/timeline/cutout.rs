@@ -1,7 +1,8 @@
 //! Вырезанный предмет в описании монтажа: что показал человек и как смотреть на край. Сами вычисления — в
 //! [`crate::cutouts`].
 use super::{
-    Mask, MaskShape, Material, MediaSegment, Timeline, VisualClip, VisualContent, VisualTrack,
+    Mask, MaskShape, Material, MediaSegment, Plate, Timeline, VisualClip, VisualContent,
+    VisualTrack,
 };
 use crate::time::{MediaRange, MediaTime};
 use color::Profile;
@@ -278,14 +279,17 @@ impl Timeline {
         needs
     }
 
-    fn collect_cutouts(&self, seen: &mut HashSet<u64>, needs: &mut Vec<CutoutNeed>) {
+    fn collect_cutouts(&self, seen: &mut HashSet<(u64, bool)>, needs: &mut Vec<CutoutNeed>) {
         for track in self.drawn_tracks() {
             for clip in &track.clips {
-                // Один составной клип бывает показан много раз.
-                if !seen.insert(clip.id) {
+                // Один составной клип бывает показан много раз. Его силуэт для частиц — отдельный показ.
+                let is_plate = matches!(clip.content, VisualContent::Plate(_));
+                if !seen.insert((clip.id, is_plate)) {
                     continue;
                 }
-                let VisualContent::Media(segment) = &clip.content else {
+                let (VisualContent::Media(segment) | VisualContent::Plate(Plate { segment, .. })) =
+                    &clip.content
+                else {
                     continue;
                 };
                 if let Material::Montage(inner) = &segment.material {

@@ -16,8 +16,9 @@ use crate::{
     timeline::Retouch,
     timeline::{
         Arrangement, CopiesLook, CopyFormulas, Cutout, DustContent, DustLook, Effects, Level, Mask,
-        MaskedEffect, Material, MediaSegment, Moment, TextContent, TextCount, Timeline, Transition,
-        Veil, VideoEffect, VisualClip, VisualContent, VisualStyle, VisualTrack, cutouts_of,
+        MaskedEffect, Material, MediaSegment, Moment, Plate, TextContent, TextCount, Timeline,
+        Transition, Veil, VideoEffect, VisualClip, VisualContent, VisualStyle, VisualTrack,
+        cutouts_of,
     },
     veils,
 };
@@ -182,10 +183,17 @@ impl Printer {
             VisualContent::Shape(shape) => note(mark, &("shape", shape.at(now))),
             VisualContent::Dust(dust) => {
                 dust_print(mark, dust, now);
-                for track in dust.picture_tracks() {
-                    self.track(mark, track, at, 0);
+                // На кого садятся и с кого летят, записано в самих шагах.
+                for tracks in [&dust.neighbours().picture, &dust.neighbours().hides] {
+                    for track in tracks {
+                        self.track(mark, track, at, 0);
+                    }
+                    mark.add(b"particle neighbours end");
                 }
-                mark.add(b"particle picture end");
+            }
+            VisualContent::Plate(plate) => {
+                note(mark, &("plate", plate.sides));
+                self.plate(mark, clip, plate, passed);
             }
             VisualContent::Adjustment => mark.add(b"adjustment"),
             VisualContent::Missing => mark.add(b"missing"),
@@ -199,7 +207,8 @@ impl Printer {
             effect_print(mark, effect);
         }
         masks_print(mark, masks, now);
-        if let VisualContent::Media(segment) = content {
+        if let VisualContent::Media(segment) | VisualContent::Plate(Plate { segment, .. }) = content
+        {
             self.cutouts(mark, clip, segment, at);
         }
         if let Some(pins) = pins {
@@ -221,6 +230,32 @@ impl Printer {
         {
             let name = self.veil(veil);
             note(mark, &name);
+        }
+    }
+
+    /// Силуэты этих дорожек в один момент.
+    pub(crate) fn sight(&mut self, mark: &mut Fingerprint, tracks: &[VisualTrack], at: MediaTime) {
+        for track in tracks {
+            self.track(mark, track, at, 0);
+        }
+    }
+
+    /// Какой кадр файла вырезан из места под него. Без предмета форма одна на все кадры.
+    fn plate(
+        &mut self,
+        mark: &mut Fingerprint,
+        clip: &VisualClip,
+        plate: &Plate,
+        passed: MediaTime,
+    ) {
+        let takes = cutouts_of(clip);
+        if takes.is_empty() {
+            return;
+        }
+        let moment = plate.segment.source_time(passed);
+        note(mark, &(moment, &plate.segment.material));
+        for takes in &takes {
+            note(mark, &takes.at(moment).collect::<Vec<_>>());
         }
     }
 
@@ -478,6 +513,8 @@ fn dust_print(mark: &mut Fingerprint, content: &DustContent, at: Moment<'_>) {
         coloring,
         colors: _,
         opacity,
+        stands_at,
+        hides_from,
     } = look;
     note(mark, &("dust", content.plan(at), clock, history));
     note(
@@ -486,6 +523,7 @@ fn dust_print(mark: &mut Fingerprint, content: &DustContent, at: Moment<'_>) {
     );
     note(mark, &(stretch, spin, tumble, softness, depth_blur));
     note(mark, &(depth, camera, coloring, opacity));
+    note(mark, &(stands_at, hides_from));
     note(mark, &content.picture_place(at));
 }
 

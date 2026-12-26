@@ -15,13 +15,18 @@ struct Look {
     edge: vec4f,
     // Картинка частицы на своём холсте: середина и половины сторон, в долях.
     picture: vec4f,
+    // Есть ли кому закрывать дальних, где в толще он стоит, как далеко от него уже дальние.
+    hidden: vec4f,
+    // Точка облака → место в картинке того, кто закрывает.
+    to_hider: array<vec4f, 3>,
     colors: array<vec4f, 32>,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
-@group(0) @binding(1) var linear_sampler: sampler;
-@group(0) @binding(2) var<storage, read> shown_as: Look;
-@group(0) @binding(3) var<storage, read> grains: array<Grain>;
+@group(0) @binding(1) var hider: texture_2d<f32>;
+@group(0) @binding(2) var linear_sampler: sampler;
+@group(0) @binding(3) var<storage, read> shown_as: Look;
+@group(0) @binding(4) var<storage, read> grains: array<Grain>;
 
 const LAST_COLOR = 31.0;
 const PICTURE = 6u;
@@ -48,9 +53,11 @@ struct Placed {
     @location(2) @interpolate(flat) soft: vec2f,
     // Уже умножен на прозрачность.
     @location(3) @interpolate(flat) color: vec4f,
+    // Точка облака, а для ближних к зрителю — пустое третье число.
+    @location(4) point: vec3f,
 }
 
-const NOWHERE = Placed(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), vec2f(0.0), vec2f(0.0), vec4f(0.0));
+const NOWHERE = Placed(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), vec2f(0.0), vec2f(0.0), vec4f(0.0), vec3f(0.0));
 
 @vertex
 fn place_grain(@builtin(vertex_index) corner: u32, @builtin(instance_index) slot: u32) -> Placed {
@@ -77,21 +84,24 @@ fn place_grain(@builtin(vertex_index) corner: u32, @builtin(instance_index) slot
     let radius = own_size * mix(1.0, shown_as.size.z, share) * near / 2.0;
     if radius <= 0.0 { return NOWHERE; }
 
-    let speed = grain.speed.xy * near;
+    let is_landed = grain.landed.x > 0.0;
+    // Севшая больше не вертится, а с краем предмета едет без следа за собой.
+    let spun = select(age, grain.landed.x - grain.born, is_landed);
+    let speed = select(grain.speed.xy * near, vec2f(0.0), is_landed);
     let pace = length(speed);
     // Вытянутость — это вид частицы, а выдержка размазывает её по-настоящему: на то же место приходится меньше света.
     // Картинку не вытягивают: её повернуло бы вдоль пути.
     let is_drawn = shown_as.count.w != PICTURE;
     let trail = select(0.0, pace * shown_as.size.w / 2.0, is_drawn);
     let smear = select(0.0, pace * shown_as.clock.y / 2.0, is_drawn);
-    let spin = shown_as.life.z * (random.z * 2.0 - 1.0) * age + random.y * TAU * step(0.001, abs(shown_as.life.z));
+    let spin = shown_as.life.z * (random.z * 2.0 - 1.0) * spun + random.y * TAU * step(0.001, abs(shown_as.life.z));
     let is_long = trail + smear > radius * 0.05;
     let angle = select(spin, atan2(speed.y, speed.x), is_long && pace > 0.0);
     var dark = 1.0;
     var width = 1.0;
     if shown_as.life.w > 0.0 {
         // Бумажка поворачивается к глазу то лицом, то ребром, и ребром она темнее.
-        let turn = cos(age * (4.0 + more.x * 6.0) + more.y * TAU);
+        let turn = cos(spun * (4.0 + more.x * 6.0) + more.y * TAU);
         width = mix(1.0, abs(turn), shown_as.life.w);
         dark = mix(1.0, 0.65 + 0.35 * turn, shown_as.life.w);
     }
@@ -118,7 +128,9 @@ fn place_grain(@builtin(vertex_index) corner: u32, @builtin(instance_index) slot
     let alpha = paint.a * shown * light * shown_as.edge.z;
     if alpha <= 0.0 { return NOWHERE; }
     let color = vec4f(paint.rgb * dark * alpha, alpha);
-    return Placed(vec4f(at.x, -at.y, 0.0, 1.0), uv * half / radius, vec2f(reach, 0.0), vec2f(soft / radius, radius * pixels), color);
+    let is_far = !is_landed && place.z - shown_as.hidden.y >= shown_as.hidden.z;
+    let is_behind = shown_as.hidden.x * f32(is_far);
+    return Placed(vec4f(at.x, -at.y, 0.0, 1.0), uv * half / radius, vec2f(reach, 0.0), vec2f(soft / radius, radius * pixels), color, vec3f(middle + turned, is_behind));
 }
 
 const SOFT = 0u;
@@ -143,11 +155,22 @@ fn flake(point: vec2f) -> f32 {
     return near - 0.07;
 }
 
+// Насколько частица здесь видна из-за того, кто стоит перед ней.
+fn seen_past(point: vec3f) -> f32 {
+    if point.z < 0.5 { return 1.0; }
+    let rows = shown_as.to_hider;
+    let start = vec3f(point.xy, 1.0);
+    let place = vec3f(dot(rows[0].xyz, start), dot(rows[1].xyz, start), dot(rows[2].xyz, start));
+    let uv = place.xy / place.z;
+    if place.z <= 0.0 || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) { return 1.0; }
+    return 1.0 - textureSampleLevel(hider, linear_sampler, uv, 0.0).a;
+}
+
 @fragment
 fn paint_grain(input: Placed) -> @location(0) vec4f {
     if shown_as.count.w == PICTURE {
         let uv = shown_as.picture.xy + input.own / picture_sides() * shown_as.picture.zw;
-        return textureSampleLevel(picture, linear_sampler, uv, 0.0) * input.color;
+        return textureSampleLevel(picture, linear_sampler, uv, 0.0) * input.color * seen_past(input.point);
     }
     // Вытянутая частица — это круг, который протащили вдоль пути.
     let along = max(abs(input.own.x) - input.reach.x, 0.0) * sign(input.own.x);
@@ -184,5 +207,5 @@ fn paint_grain(input: Placed) -> @location(0) vec4f {
             cover = max(core, glow);
         }
     }
-    return input.color * cover;
+    return input.color * cover * seen_past(input.point);
 }

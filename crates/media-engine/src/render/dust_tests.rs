@@ -7,10 +7,10 @@ const SECOND: f64 = 1.0;
 
 /// Снег на маленьком холсте. Ветер переключается на шаге `gust`.
 #[derive(Clone, Debug)]
-struct Snow {
-    step: DustStep,
-    look: DustLook,
-    plan: DustPlan,
+pub(crate) struct Snow {
+    pub(crate) step: DustStep,
+    pub(crate) look: DustLook,
+    pub(crate) plan: DustPlan,
     gust: u32,
     /// Насколько расчёт старше клипа, секунды.
     earlier: f64,
@@ -73,6 +73,7 @@ fn snow() -> Snow {
             swirl_size: 80.0,
             swirl_pace: 0.4,
             forces: Vec::new(),
+            meeting: None,
         },
         look: DustLook {
             shape: DustShape::Disc,
@@ -91,6 +92,8 @@ fn snow() -> Snow {
             coloring: DustColoring::OverLife,
             colors: Arc::new([[1.0; 4]; DUST_COLORS]),
             opacity: 1.0,
+            stands_at: 0.0,
+            hides_from: 0.0,
         },
         plan: DustPlan {
             crowd: 240,
@@ -105,7 +108,7 @@ fn snow() -> Snow {
 
 /// Клип в этом монтаже длиннее всех проверок.
 fn montage(snow: &Snow) -> Timeline {
-    let content = VisualContent::Dust(DustContent::new(snow.clone(), DustPicture::default()));
+    let content = VisualContent::Dust(DustContent::new(snow.clone(), DustNeighbours::default()));
     let mut clip = clip(1, content, VisualStyle::default());
     clip.range.end = seconds(20.0);
     let mut timeline = timeline(vec![vec![clip]]);
@@ -255,7 +258,7 @@ fn an_older_cloud_is_the_same_cloud_later() {
 #[test]
 fn neighbours_do_not_share_their_state() {
     let cloud = |id: u64, earlier: f64| {
-        let content = DustContent::new(Snow { earlier, ..snow() }, DustPicture::default());
+        let content = DustContent::new(Snow { earlier, ..snow() }, DustNeighbours::default());
         let mut clip = clip(id, VisualContent::Dust(content), VisualStyle::default());
         clip.range.end = seconds(20.0);
         clip
@@ -380,7 +383,7 @@ fn a_moved_cloud_has_no_edge_inside_the_frame() {
         offset_x: 100.0,
         ..VisualStyle::default()
     };
-    let content = VisualContent::Dust(DustContent::new(wide, DustPicture::default()));
+    let content = VisualContent::Dust(DustContent::new(wide, DustNeighbours::default()));
     let mut moved = clip(1, content, style);
     moved.range.end = seconds(20.0);
     let timeline = timeline(vec![vec![moved]]);
@@ -433,7 +436,11 @@ fn a_particle_can_be_any_picture() {
         transitions: Vec::new(),
     };
     let shown = |tracks| {
-        let content = VisualContent::Dust(DustContent::new(one.clone(), DustPicture { tracks }));
+        let neighbours = DustNeighbours {
+            picture: tracks,
+            ..DustNeighbours::default()
+        };
+        let content = VisualContent::Dust(DustContent::new(one.clone(), neighbours));
         let timeline = timeline(vec![vec![clip(1, content, VisualStyle::default())]]);
         shoot(&mut renderer(), &timeline, 0.5)
     };
@@ -497,3 +504,6 @@ fn dust_lab() {
         std::fs::write(format!("{folder}/{name}.ppm"), ppm).unwrap();
     }
 }
+
+#[path = "dust_meeting_tests.rs"]
+pub(crate) mod meeting;

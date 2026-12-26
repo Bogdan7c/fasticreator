@@ -32,10 +32,11 @@ pub use cutout::{
     Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, Start, Takes,
 };
 pub use dust::{
-    DUST_COLORS, DustColoring, DustContent, DustForce, DustLook, DustOrigin, DustPicture, DustPlan,
-    DustPush, DustShape, DustSource, DustStep, MOST_FORCES, MOST_GRAINS, STEPS_PER_SECOND,
+    DUST_COLORS, DustColoring, DustContent, DustForce, DustLanding, DustLook, DustMeeting,
+    DustNeighbours, DustOrigin, DustPlan, DustPush, DustShape, DustSource, DustStep, LandingKind,
+    MOST_FORCES, MOST_GRAINS, STEPS_PER_SECOND,
 };
-pub(crate) use dust::{DustClock, History, ToldStep};
+pub(crate) use dust::{DustClock, History, Sight, ToldStep};
 pub use gain_curve::{GainCurve, GainPoint};
 pub use look::{
     BlendMode, ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, MaskedEffect, ObjectMask,
@@ -184,6 +185,8 @@ pub struct VisualClip {
 #[derive(Clone, Debug)]
 pub enum VisualContent {
     Media(MediaSegment),
+    /// Сплошной белый прямоугольник на месте снятого кадра: от него нужен только силуэт, и сам кадр не читают.
+    Plate(Plate),
     Text(Box<TextContent>),
     Shape(ShapeContent),
     /// Частицы.
@@ -192,6 +195,15 @@ pub enum VisualContent {
     Adjustment,
     /// Файл недоступен: слой пропускается, остальной монтаж продолжает работать.
     Missing,
+}
+
+/// Место снятого кадра без самого кадра. Маски ложатся на него так же, как на снятое.
+#[derive(Clone, Debug)]
+pub struct Plate {
+    /// По нему видно, какой кадр файла показан: у маски предмета на каждом кадре своя форма.
+    pub segment: MediaSegment,
+    /// Стороны кадра файла так, как его показывают.
+    pub sides: [f64; 2],
 }
 
 /// Откуда клип берёт картинку или звук.

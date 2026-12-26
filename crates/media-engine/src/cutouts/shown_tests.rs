@@ -836,3 +836,6 @@ fn the_shape_flows_from_one_fix_to_the_next() {
     let half = [0.25, 0.75].map(|x| level(0.45, x));
     assert!(half.iter().all(|half| (90..200).contains(half)), "{half:?}");
 }
+
+#[path = "shown_dust_tests.rs"]
+mod dust;

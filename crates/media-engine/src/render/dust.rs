@@ -2,11 +2,12 @@
 //!
 //! Состояние считается отдельной отправкой до сборки кадра, поэтому запись о нём никогда не обгоняет дело. Годится
 //! ли готовое, решает отпечаток истории ([`History`]): правка в прошлом сама сдвигает место, откуда считать.
+mod deck;
 mod store;
 
 use super::{
     Assembly, Backdrop, FrameRenderer, Scene,
-    geometry::{self, Room},
+    geometry::{self, MaskSpace, Room},
     passes::{Shader, TRANSPARENT, canvas},
 };
 use crate::{
@@ -33,6 +34,10 @@ struct Parameters {
     edge: [f32; 4],
     /// Где на своём холсте картинка частицы.
     picture: [f32; 4],
+    /// Есть ли кому закрывать дальних, где в толще он стоит, с какого расстояния от него уже закрывает.
+    hidden: [f32; 4],
+    /// Точка облака → uv картинки того, кто закрывает.
+    to_hider: [[f32; 4]; 3],
     colors: [[f32; 4]; DUST_COLORS],
 }
 
@@ -46,16 +51,17 @@ impl FrameRenderer {
         assembly: &mut Assembly<'timeline>,
         clip: &VisualClip,
         content: &'timeline DustContent,
-        room: &Room,
+        (room, style): (&Room, &VisualStyle),
     ) -> Result<Image> {
         let target = canvas(&mut assembly.graph, room.size);
         let path = assembly.path_to(clip.id);
+        // Силуэты соседей рисует этот же рендерер, поэтому на время расчёта облака у него забирают.
+        let mut dust = std::mem::take(&mut self.dust);
+        let place = (&path, content);
+        let standing = dust.standing(self, &assembly.scene, place, &mut assembly.issues);
+        self.dust = dust;
+        let standing = standing?;
         let scene = &assembly.scene;
-        let standing = self.dust.standing(
-            &mut self.passes,
-            (&path, content, scene.now()),
-            self.frame_number,
-        )?;
         let graph = &mut assembly.graph;
         let (Some(copies), Some(grains)) = (NonZeroU32::new(standing.plan.crowd), &standing.grains)
         else {
@@ -76,6 +82,14 @@ impl FrameRenderer {
         if let Some((_, place)) = &picture {
             parameters.picture = *place;
         }
+        let hider = self.hider(assembly, content)?;
+        let project = assembly.scene.timeline.canvas;
+        if hider.is_some() {
+            let hidden = [1.0, look.stands_at, look.hides_from, 0.0];
+            parameters.hidden = hidden.map(|number| number as f32);
+            let into_uv = MaskSpace::clip_to_canvas(style, project);
+            parameters.to_hider = geometry::shader_rows(&into_uv);
+        }
         let graph = &mut assembly.graph;
         // Без своей картинки шейдер на неё не смотрит, но место под неё в нём есть всегда.
         let picture = picture.map(|(image, _)| image).unwrap_or_else(|| {
@@ -83,12 +97,13 @@ impl FrameRenderer {
             graph.clear(nothing, TRANSPARENT);
             nothing
         });
+        let hider = hider.unwrap_or(picture);
         graph.draw(Draw {
             label: "Particles".to_owned(),
             pipeline: self.passes.pipeline(Shader::Dust, graph.format(target))?,
             target,
             load: Load::Clear(TRANSPARENT),
-            inputs: vec![picture],
+            inputs: vec![picture, hider],
             sampler: Sampler::LINEAR,
             parameters: bytemuck::bytes_of(&parameters).to_vec(),
             vertices: 4,
@@ -97,6 +112,27 @@ impl FrameRenderer {
             bands: bands(&look, &standing.plan, room),
         });
         Ok(target)
+    }
+
+    /// Те, кто закрывает собой дальние частицы, на пустом холсте размером с кадр.
+    fn hider<'timeline>(
+        &mut self,
+        assembly: &mut Assembly<'timeline>,
+        content: &'timeline DustContent,
+    ) -> Result<Option<Image>> {
+        let tracks = &content.neighbours().hides;
+        if tracks.is_empty() {
+            return Ok(None);
+        }
+        let mut picture = canvas(&mut assembly.graph, assembly.scene.output);
+        assembly.graph.clear(picture, TRANSPARENT);
+        let backdrop = std::mem::replace(&mut assembly.scene.backdrop, Backdrop::Unknown);
+        for track in tracks {
+            // Клип, который не нарисовался, холста не меняет, а о сбое скажет сам.
+            picture = self.draw_track(assembly, picture, track)?;
+        }
+        assembly.scene.backdrop = backdrop;
+        Ok(Some(picture))
     }
 
     /// Картинка каждой частицы и её место на этом холсте: середина и половины сторон, в долях. `None` —
@@ -113,7 +149,7 @@ impl FrameRenderer {
             return Ok(None);
         };
         let longest = width.max(height);
-        if longest <= 0.0 || content.picture_tracks().is_empty() {
+        if longest <= 0.0 || content.neighbours().picture.is_empty() {
             return Ok(None);
         }
         let project = assembly.scene.timeline.canvas;
@@ -132,7 +168,7 @@ impl FrameRenderer {
         (assembly.scene.output, assembly.scene.backdrop) = (output, Backdrop::Unknown);
         let empty = canvas(&mut assembly.graph, output);
         assembly.graph.clear(empty, TRANSPARENT);
-        let mut tracks = content.picture_tracks().iter();
+        let mut tracks = content.neighbours().picture.iter();
         let drawn = tracks.try_fold(empty, |under, track| {
             self.draw_track(assembly, under, track)
         });
@@ -227,6 +263,8 @@ impl Parameters {
             ]),
             edge: short([look.softness, look.depth_blur, look.opacity, coloring]),
             picture: [0.0; 4],
+            hidden: [0.0; 4],
+            to_hider: [[0.0; 4]; 3],
             colors: *look.colors,
         }
     }
@@ -234,4 +272,4 @@ impl Parameters {
 
 #[cfg(test)]
 #[path = "dust_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -98,6 +98,14 @@ impl MaskSpace {
         }
     }
 
+    /// Точка клипа → uv всего кадра.
+    pub(super) fn clip_to_canvas(style: &VisualStyle, project: PixelSize) -> Projection {
+        let into_uv = from_uv(sides(project)).back();
+        into_uv.map_or(Projection::STILL, |into_uv| {
+            clip_to_frame(style).then(&into_uv)
+        })
+    }
+
     /// Слой эффектов: его картинка — весь кадр, и своего положения у него нет.
     pub(super) fn whole_frame(project: PixelSize) -> Self {
         let frame = from_uv(sides(project));

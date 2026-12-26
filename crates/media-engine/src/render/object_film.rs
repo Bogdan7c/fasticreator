@@ -4,7 +4,7 @@ use super::{
     passes::{Inputs, Passes, Shader},
 };
 use crate::{
-    cutouts::{Films, LONGEST_MOVE, OpenFilm, moves_table},
+    cutouts::{Cover, Films, LONGEST_MOVE, OpenFilm, moves_table},
     error::Result,
     time::{MediaRange, MediaTime},
     timeline::Cutout,
@@ -23,6 +23,8 @@ pub(super) struct Known {
     moves: Option<OpenFilm>,
     frames: Vec<Frame>,
     tables: Vec<Table>,
+    /// Кадры лучшей плёнки, распакованные заранее.
+    unpacked: Vec<(MediaRange, Cover)>,
     used_at: u64,
 }
 
@@ -55,6 +57,7 @@ impl Known {
             moves: None,
             frames: Vec::new(),
             tables: Vec::new(),
+            unpacked: Vec::new(),
             used_at: 0,
         }
     }
@@ -117,6 +120,42 @@ impl Known {
         Ok(Some((target, size)))
     }
 
+    /// Распаковывает кадры этих моментов все сразу: распаковка стоит дороже всего остального, а кадры друг от друга
+    /// не зависят. Чего ещё нет, того не ждёт. Длинная сторона маски — около `side`: крупнее силуэту не нужно, а
+    /// возить мегабайты в видеопамять дольше, чем считать.
+    pub(super) fn read_ahead(&mut self, moments: &[MediaTime], side: u32) {
+        self.unpacked.clear();
+        let path = self.films.fine.as_deref().unwrap_or(&self.films.rough);
+        let place = if self.films.fine.is_some() {
+            &mut self.fine
+        } else {
+            &mut self.rough
+        };
+        let mut wanted: Vec<(MediaRange, MediaTime)> = Vec::new();
+        for moment in moments {
+            let is_known = wanted.iter().any(|(seen, _)| seen.contains(*moment))
+                || self.frames.iter().any(|frame| frame.seen.contains(*moment));
+            let film = (!is_known).then(|| opened(place, path, *moment)).flatten();
+            if let Some(seen) = film.and_then(|film| film.seen_at(*moment)) {
+                wanted.push((seen, *moment));
+            }
+        }
+        let Some(film) = place else {
+            return;
+        };
+        let film = &*film;
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = wanted
+                .into_iter()
+                .map(|(seen, moment)| {
+                    scope.spawn(move || Some((seen, film.cover_at(moment)?.shrunk(side))))
+                })
+                .collect();
+            let read = threads.into_iter().filter_map(|thread| thread.join().ok()?);
+            self.unpacked.extend(read);
+        });
+    }
+
     /// Кадр плёнки в видеопамяти: готовый с мягким краем или хотя бы форма.
     fn frame(&mut self, gpu: &Gpu, moment: MediaTime) -> Result<Option<Frame>> {
         let show = self.used_at;
@@ -137,7 +176,13 @@ impl Known {
         let Some((film, is_final)) = found else {
             return Ok(None);
         };
-        let Some((seen, cover)) = film.seen_at(moment).zip(film.cover_at(moment)) else {
+        let ready = self.unpacked.iter();
+        let ready = ready.clone().position(|(seen, _)| seen.contains(moment));
+        let found = match ready.filter(|_| is_final) {
+            Some(place) => Some(self.unpacked.swap_remove(place)),
+            None => film.seen_at(moment).zip(film.cover_at(moment)),
+        };
+        let Some((seen, cover)) = found else {
             return Ok(None);
         };
         let size = Size::new(cover.width, cover.height);

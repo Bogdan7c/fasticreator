@@ -11,6 +11,19 @@ struct Step {
     air: vec4f,
     swirl: vec4f,
     guide: vec4u,
+    // Куда в кадре попадает точка облака: четыре числа поворота и роста, а в `shift` — сдвиг.
+    laid: vec4f,
+    // Сдвиг; где в толще облака стоит предмет; расстояние до глаза.
+    shift: vec4f,
+    // Что бывает при касании; отскок; цепкость; доля толчка.
+    landing: vec4f,
+    // Сколько секунд тают, сколько лежат, на сколько пикселей рассыпаны по краю, как далеко в глубину от предмета его
+    // ещё касаются.
+    staying: vec4f,
+    // Поля силуэта до и после этого момента, доля пути между ними.
+    sights: vec4u,
+    // Поле картинки, с которой летят частицы.
+    born_on: vec4u,
     forces: array<vec4f, 16>,
 }
 
@@ -22,11 +35,17 @@ struct Order {
     seed: u32,
     // Прежнее состояние ничего не значит: начинаем с пустого места.
     is_fresh: u32,
+    // Стороны поля в ячейках, слов в одном поле.
+    field: vec2u,
+    words: u32,
+    // Сторона ячейки в пикселях проекта.
+    cell: f32,
 }
 
 @group(0) @binding(0) var<storage, read> steps: array<Step>;
 @group(0) @binding(1) var<storage, read> numbers: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> grains: array<Grain>;
+@group(0) @binding(3) var<storage, read> fields: array<u32>;
 var<immediate> order: Order;
 
 const STEP = 1.0 / 60.0;
@@ -36,6 +55,8 @@ const ELLIPSE = 2.0;
 const BOX = 3.0;
 const EDGE = 4.0;
 const INSIDE = 5.0;
+const PICTURE_EDGE = 6.0;
+const PICTURE_INSIDE = 7.0;
 
 fn chance(number: u32, lane: u32) -> vec3f { return chance_of(number, lane, order.seed); }
 
@@ -80,6 +101,80 @@ fn widened(now: Step, depth: f32) -> f32 {
 
 struct Spot { place: vec2f, is_found: bool }
 
+// Поле силуэта готовит `dust_field.wgsl`. То же число — там.
+const HEADER = 8u;
+
+fn header(field: u32, place: u32) -> f32 { return bitcast<f32>(fields[field * order.words + place]); }
+
+fn cell_at(field: u32, at: vec2i) -> f32 {
+    let inside = vec2u(clamp(at, vec2i(0), vec2i(order.field) - 1));
+    let place = inside.y * order.field.x + inside.x;
+    return unpack2x16float(fields[field * order.words + HEADER + place / 2u])[place % 2u];
+}
+
+// Точка кадра, отсчитанная от его середины, в ячейках поля. Целое число — середина ячейки.
+fn into_cells(point: vec2f) -> vec2f { return point / order.cell + vec2f(order.field) / 2.0 - 0.5; }
+
+fn from_cells(cells: vec2f) -> vec2f { return (cells + 0.5 - vec2f(order.field) / 2.0) * order.cell; }
+
+fn distance_in(field: u32, cells: vec2f) -> f32 {
+    let low = floor(cells);
+    let share = cells - low;
+    let at = vec2i(low);
+    let top = mix(cell_at(field, at), cell_at(field, at + vec2i(1, 0)), share.x);
+    let bottom = mix(cell_at(field, at + vec2i(0, 1)), cell_at(field, at + vec2i(1, 1)), share.x);
+    return mix(top, bottom, share.y);
+}
+
+// Куда от предмета прочь. Глубоко внутри и далеко снаружи направления нет.
+fn outward(field: u32, cells: vec2f) -> vec2f {
+    let across = distance_in(field, cells + vec2f(1.0, 0.0)) - distance_in(field, cells - vec2f(1.0, 0.0));
+    let down = distance_in(field, cells + vec2f(0.0, 1.0)) - distance_in(field, cells - vec2f(0.0, 1.0));
+    let way = vec2f(across, down);
+    let long = length(way);
+    if long < order.cell * 0.05 { return vec2f(0.0); }
+    return way / long;
+}
+
+fn to_frame(now: Step, point: vec2f) -> vec2f {
+    return vec2f(dot(now.laid.xy, point), dot(now.laid.zw, point)) + now.shift.xy;
+}
+
+// Обратный поворот и рост, без сдвига.
+fn way_from_frame(now: Step, way: vec2f) -> vec2f {
+    let size = now.laid.x * now.laid.w - now.laid.y * now.laid.z;
+    if abs(size) < 1e-6 { return vec2f(0.0); }
+    return vec2f(now.laid.w * way.x - now.laid.y * way.y, now.laid.x * way.y - now.laid.z * way.x) / size;
+}
+
+// Столько раз ищут точку на картинке: буквы занимают малую долю своей рамки.
+const PICTURE_TRIES = 48u;
+// Край картинки — полоса такой ширины, в ячейках.
+const RIM = 2.5;
+
+fn on_picture(now: Step, number: u32) -> Spot {
+    let field = now.born_on.x;
+    if field == NO_FIELD || header(field, 2u) <= 0.0 { return Spot(vec2f(0.0), false); }
+    let low = vec2f(header(field, 4u), header(field, 5u)) - RIM;
+    let high = vec2f(header(field, 6u), header(field, 7u)) + RIM;
+    for (var turn = 0u; turn < PICTURE_TRIES; turn++) {
+        let cells = mix(low, high, chance(number, 64u + turn).xy);
+        let away = distance_in(field, cells) / order.cell;
+        var place = cells;
+        if now.origin.w == PICTURE_EDGE {
+            if abs(away) > RIM { continue; }
+            place -= outward(field, cells) * away;
+        } else if away > 0.0 {
+            continue;
+        }
+        return Spot(way_from_frame(now, from_cells(place) - now.shift.xy), true);
+    }
+    return Spot(vec2f(0.0), false);
+}
+
+// Поля у этого момента нет: предмета не видно.
+const NO_FIELD = 0xffffffffu;
+
 fn birthplace(now: Step, number: u32) -> Spot {
     let kind = now.origin.w;
     let random = chance(number, 0u);
@@ -98,6 +193,8 @@ fn birthplace(now: Step, number: u32) -> Spot {
             if is_inside(now.guide, point) { return Spot(point, true); }
         }
         return Spot(own, false);
+    } else if kind == PICTURE_EDGE || kind == PICTURE_INSIDE {
+        return on_picture(now, number);
     }
     let angle = now.origin.z;
     let turned = vec2f(cos(angle) * own.x - sin(angle) * own.y, sin(angle) * own.x + cos(angle) * own.y);
@@ -119,7 +216,7 @@ fn newborn(now: Step, number: u32) -> Grain {
     let passed = (1.0 - share) * STEP;
     let way = vec3f(cos(angle), sin(angle), 0.0) * speed;
     let end = f32(now.births.z + 1u) * STEP;
-    return Grain(vec3f(place, depth) + way * passed, end - passed, way, select(0.0, life, spot.is_found));
+    return Grain(vec3f(place, depth) + way * passed, end - passed, way, select(0.0, life, spot.is_found), vec4f(0.0));
 }
 
 // От -1 до 1 в узлах решётки.
@@ -198,7 +295,7 @@ fn kept_over_source(now: Step, place: vec3f) -> vec2f {
     return place.xy - back;
 }
 
-fn moved(now: Step, before: Grain) -> Grain {
+fn flown(now: Step, before: Grain) -> Grain {
     var grain = before;
     let air = now.air.xy + swirl(now, grain.place);
     let kept = exp(-now.air.z * STEP);
@@ -209,6 +306,127 @@ fn moved(now: Step, before: Grain) -> Grain {
     grain.place = vec3f(kept_over_source(now, grain.place), grain.place.z);
     return grain;
 }
+
+const MELTS = 1.0;
+const STAYS = 2.0;
+
+// Предмет там, где его коснулась частица, в этот момент.
+struct Touched {
+    // Расстояние до края в пикселях кадра, внутри — с минусом.
+    away: f32,
+    outward: vec2f,
+    // С какой скоростью движется сам край.
+    speed: vec2f,
+}
+
+// Между двумя силуэтами столько секунд.
+const APART = 2.0 * STEP;
+
+fn away_at(now: Step, share: f32, cells: vec2f) -> f32 {
+    return mix(distance_in(now.sights.x, cells), distance_in(now.sights.y, cells), share);
+}
+
+fn touched(now: Step, share: f32, point: vec2f) -> Touched {
+    let cells = into_cells(point);
+    let before = distance_in(now.sights.x, cells);
+    let after = distance_in(now.sights.y, cells);
+    let way = mix(outward(now.sights.x, cells), outward(now.sights.y, cells), share);
+    let long = length(way);
+    var out = Touched(mix(before, after, share), vec2f(0.0), vec2f(0.0));
+    if long < 0.1 { return out; }
+    out.outward = way / long;
+    // Предмет едет целиком: это видно по его середине. Когда он входит в кадр, середина врёт.
+    let areas = vec2f(header(now.sights.x, 2u), header(now.sights.y, 2u));
+    if abs(areas.x - areas.y) < 0.04 * max(areas.x, areas.y) {
+        let from_middle = vec2f(header(now.sights.x, 0u), header(now.sights.x, 1u));
+        let to_middle = vec2f(header(now.sights.y, 0u), header(now.sights.y, 1u));
+        out.speed = (to_middle - from_middle) * order.cell / APART;
+    }
+    // А поперёк края скорость известна точно: насколько изменилось расстояние.
+    out.speed += out.outward * ((before - after) / APART - dot(out.speed, out.outward));
+    return out;
+}
+
+// Кадр кончается: дальше предмета не видно, и держаться не за что.
+fn is_seen(point: vec2f) -> bool {
+    return all(abs(point) <= vec2f(order.field) * order.cell / 2.0);
+}
+
+// Насколько крупнее точка облака на такой глубине.
+fn nearness(now: Step, depth: f32) -> f32 {
+    let eye = max(now.shift.w, 1.0);
+    return eye / max(eye + depth, eye * 0.05);
+}
+
+// Лежит ли частица на таком склоне. При полной цепкости держится и снизу, при нулевой — только на ровном верху.
+fn holds(now: Step, outward: vec2f) -> bool { return -outward.y >= 0.98 - 1.98 * now.landing.z; }
+
+fn met(now: Step, before: Grain, flying: Grain, slot: u32) -> Grain {
+    if now.landing.x == 0.0 || now.sights.x == NO_FIELD || now.sights.y == NO_FIELD { return flying; }
+    var grain = flying;
+    // Ближние частицы летят перед предметом, дальние — за ним, а касаются его те, что рядом.
+    if abs(grain.place.z - now.shift.z) > now.staying.w { return grain; }
+    let near = nearness(now, grain.place.z);
+    let share = bitcast<f32>(now.sights.z);
+    let end = f32(now.births.z + 1u) * STEP;
+    // Севшие рассыпаны по краю неровно: одинаковая линия была бы видна как обводка.
+    let rest = chance(slot, 5u).x * now.staying.z;
+    if before.landed.x > 0.0 {
+        let began_at = to_frame(now, before.place.xy * near);
+        let first = touched(now, share, began_at);
+        let carried = began_at + first.speed * STEP;
+        let last = touched(now, share, carried);
+        let is_lost = last.outward.x == 0.0 && last.outward.y == 0.0;
+        if is_lost || !is_seen(carried) || abs(last.away - rest) > order.cell * 3.0 || !holds(now, last.outward) {
+            // Опоры больше нет: дальше летит сама, с той скоростью, какая была у края.
+            grain = before;
+            grain.landed.x = 0.0;
+            grain.speed = vec3f(way_from_frame(now, first.speed) / near, 0.0);
+            return grain;
+        }
+        let place = carried - last.outward * (last.away - rest);
+        grain = before;
+        grain.place = vec3f(way_from_frame(now, place - now.shift.xy) / near, before.place.z);
+        grain.speed = vec3f(way_from_frame(now, first.speed) / near, 0.0);
+        return grain;
+    }
+    let began_at = to_frame(now, before.place.xy * near);
+    let to = to_frame(now, grain.place.xy * near);
+    if !is_seen(to) { return grain; }
+    let ended = away_at(now, share, into_cells(to));
+    if ended >= 0.0 { return grain; }
+    // Глубоко внутри предмета частица лететь начала не снаружи: она за ним, и трогать её незачем.
+    let began = away_at(now, max(share - 0.5, 0.0), into_cells(began_at));
+    if began < -order.cell * 2.0 { return grain; }
+    // Быстрая капля за шаг пролетает далеко внутрь: возвращаем её к месту, где она пересекла край.
+    let passed = clamp(began / max(began - ended, 1e-3), 0.0, 1.0);
+    let hit = touched(now, share, mix(began_at, to, passed));
+    if hit.outward.x == 0.0 && hit.outward.y == 0.0 { return grain; }
+    let place = mix(began_at, to, passed) - hit.outward * hit.away;
+    let linear = vec2f(dot(now.laid.xy, grain.speed.xy), dot(now.laid.zw, grain.speed.xy)) * near;
+    let edge = hit.speed * now.landing.w;
+    var speed = linear - edge;
+    let into = dot(speed, hit.outward);
+    if into < 0.0 {
+        speed -= (1.0 + now.landing.y) * into * hit.outward;
+        // Вдоль края частицу тормозит цепкость.
+        speed -= (speed - dot(speed, hit.outward) * hit.outward) * now.landing.z;
+    }
+    speed += edge;
+    grain.place = vec3f(way_from_frame(now, place - now.shift.xy) / near, grain.place.z);
+    grain.speed = vec3f(way_from_frame(now, speed) / near, grain.speed.z);
+    let age = end - grain.born;
+    if now.landing.x == MELTS {
+        grain.life = min(grain.life, age + now.staying.x);
+        grain.landed.x = end;
+    } else if now.landing.x == STAYS && holds(now, hit.outward) {
+        grain.life = max(grain.life, age + now.staying.y);
+        grain.landed.x = end;
+    }
+    return grain;
+}
+
+fn moved(now: Step, before: Grain, slot: u32) -> Grain { return met(now, before, flown(now, before), slot); }
 
 @compute @workgroup_size(256)
 fn advance(@builtin(global_invocation_id) id: vec3u) {
@@ -226,7 +444,7 @@ fn advance(@builtin(global_invocation_id) id: vec3u) {
         }
         let now = f32(steps[number].births.z) * STEP;
         if grain.life <= 0.0 || now - grain.born >= grain.life { continue; }
-        grain = moved(steps[number], grain);
+        grain = moved(steps[number], grain, slot);
     }
     grains[slot] = grain;
 }

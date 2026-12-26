@@ -79,6 +79,8 @@ mod tests;
 #[cfg(test)]
 mod transition_tests;
 
+#[cfg(test)]
+pub(crate) use dust::tests::meeting;
 pub use letters::{text_origin, typeset};
 
 use crate::{
@@ -161,6 +163,8 @@ enum ClipPicture<'timeline> {
     Shape(&'timeline ShapeContent, geometry::Room),
     /// Частицы и холст, на котором их видно.
     Dust(&'timeline DustContent, geometry::Room),
+    /// Место снятого кадра без самого кадра: какой кадр файла это был и какого он размера.
+    Plate(MediaTime, (f64, f64)),
     /// Несколько кадров файла, которые смешаются в один.
     Exposed(exposure::Exposed),
     /// Другой монтаж: его ещё предстоит нарисовать.
@@ -180,6 +184,7 @@ impl ClipPicture<'_> {
     fn display_size(&self, project: PixelSize) -> (f64, f64) {
         match self {
             Self::Decoded(picture) => picture.display_size(),
+            Self::Plate(_, sides) => *sides,
             Self::Exposed(pictures) => pictures
                 .first()
                 .map_or((0.0, 0.0), |(picture, _)| picture.display_size()),
@@ -201,7 +206,11 @@ impl ClipPicture<'_> {
                 .iter()
                 .map(|(picture, _)| picture.sharpness())
                 .fold(1.0, f64::max),
-            Self::Text(..) | Self::Shape(..) | Self::Dust(..) | Self::Montage(..) => 1.0,
+            Self::Plate(..)
+            | Self::Text(..)
+            | Self::Shape(..)
+            | Self::Dust(..)
+            | Self::Montage(..) => 1.0,
         }
     }
 
@@ -209,6 +218,7 @@ impl ClipPicture<'_> {
     fn moments(&self) -> object_mask::Moments {
         match self {
             Self::Decoded(picture) => vec![(picture.from(), 1.0)],
+            Self::Plate(moment, _) => vec![(*moment, 1.0)],
             Self::Exposed(pictures) => pictures
                 .iter()
                 .map(|(picture, share)| (picture.from(), *share))
@@ -729,6 +739,15 @@ impl FrameRenderer {
                 };
                 (chain, placement.pixels_per_unit)
             }
+            ClipPicture::Plate(..) => {
+                let size = placement.picture_size;
+                let white = passes::canvas(&mut assembly.graph, size);
+                assembly.graph.clear(white, [1.0; 4]);
+                (
+                    Chain::over(Picture::on_screen(white), size),
+                    placement.pixels_per_unit,
+                )
+            }
             ClipPicture::Exposed(pictures) => {
                 let size = placement.picture_size;
                 let moments = pictures.iter().map(|(picture, _)| picture.from());
@@ -773,7 +792,7 @@ impl FrameRenderer {
                 (Chain::over(picture, room.size), room.pixels_per_unit)
             }
             ClipPicture::Dust(content, room) => {
-                let picture = self.dust_picture(assembly, clip, content, &room)?;
+                let picture = self.dust_picture(assembly, clip, content, (&room, &style))?;
                 (
                     Chain::over(Picture::on_screen(picture), room.size),
                     room.pixels_per_unit,
@@ -798,6 +817,11 @@ impl FrameRenderer {
             clip.steady.as_deref(),
             (extent.laid(), placement.picture_size),
         )?;
+        let is_plate = matches!(clip.content, VisualContent::Plate(_));
+        if is_plate && objects.awaits(&clip.masks.at(assembly.scene.now())) {
+            // Снятый клип без готовой маски виден целиком, а силуэтом весь кадр быть не может.
+            return Ok(canvas);
+        }
         // До эффектов: цветокоррекция должна лечь на чистый край, а не на остатки фона.
         for cleaning in objects.cleanings(&clip.masks.at(assembly.scene.now())) {
             let picture = chain.settle(&mut self.passes, &mut assembly.graph)?;
@@ -1059,6 +1083,12 @@ impl FrameRenderer {
                 let scene = &assembly.scene;
                 let room = dust::room(scene, clip, style);
                 Ok(Some(ClipPicture::Dust(content, room)))
+            }
+            VisualContent::Plate(plate) => {
+                let offset = assembly.scene.at.saturating_sub(clip.range.start);
+                let [width, height] = plate.sides;
+                let moment = plate.segment.source_time(offset);
+                Ok(Some(ClipPicture::Plate(moment, (width, height))))
             }
             VisualContent::Media(segment) => {
                 let file = match &segment.material {

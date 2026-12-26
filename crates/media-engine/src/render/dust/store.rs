@@ -1,14 +1,22 @@
 //! Состояния частиц в видеопамяти: то, из которого сейчас рисуют, и снимки, чтобы не считать с начала.
-use super::super::{ClipPath, passes::Passes};
+use super::{
+    super::{ClipPath, FrameRenderer, LayerIssue, Scene, passes::Passes},
+    deck::{Deck, Easel, Shown},
+};
 use crate::{
     error::Result,
-    timeline::{DustClock, DustContent, DustPlan, History, Moment, STEPS_PER_SECOND, ToldStep},
+    timeline::{
+        DustClock, DustContent, DustPlan, History, PixelSize, STEPS_PER_SECOND, Sight, ToldStep,
+    },
 };
 use gpu::{Buffer, CanvasPool, Compute, Graph, Purpose, Submission};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 /// Байтов на частицу: столько занимает `Grain` в шейдере.
-const GRAIN_BYTES: u64 = 32;
+const GRAIN_BYTES: u64 = 48;
 
 /// Столько шагов частиц видеокарта проходит за одну отправку: это десятки миллисекунд. Занять её надолго — значит
 /// остановить весь экран.
@@ -56,6 +64,8 @@ struct Cloud {
     states: Vec<State>,
     snapshots: Vec<State>,
     spare: Vec<Buffer>,
+    /// Силуэты тех, с кем облако встречается.
+    deck: Deck,
     /// Последний показанный шаг: по нему видно, что идут назад.
     shown: u32,
     /// Последний кадр, где клип был виден.
@@ -73,6 +83,9 @@ pub(in crate::render) struct DustStore {
     /// Сколько частиц прошли через шаги: по этому числу тесты видят, что лишнего не считали.
     #[cfg(test)]
     pub(super) worked: u64,
+    /// Сколько нарисовано силуэтов.
+    #[cfg(test)]
+    pub(super) sights: u64,
 }
 
 impl Default for DustStore {
@@ -85,6 +98,8 @@ impl Default for DustStore {
             room: ROOM,
             #[cfg(test)]
             worked: 0,
+            #[cfg(test)]
+            sights: 0,
         }
     }
 }
@@ -100,13 +115,15 @@ impl DustStore {
             .retain(|_, cloud| cloud.used + IDLE_FRAMES > frame);
     }
 
-    /// Доводит расчёт клипа до показанного момента.
-    pub(super) fn standing(
+    /// Доводит расчёт клипа до показанного момента. `issues` — чего у соседей не вышло нарисовать.
+    pub(super) fn standing<'timeline>(
         &mut self,
-        passes: &mut Passes,
-        (path, content, shown): (&ClipPath, &DustContent, Moment<'_>),
-        frame: u64,
+        renderer: &mut FrameRenderer,
+        scene: &Scene<'timeline>,
+        (path, content): (&ClipPath, &'timeline DustContent),
+        issues: &mut Vec<LayerIssue>,
     ) -> Result<Standing> {
+        let (shown, frame) = (scene.now(), renderer.frame_number);
         let (plan, clock) = (content.plan(shown), content.clock(shown));
         let mut standing = Standing {
             grains: None,
@@ -131,11 +148,20 @@ impl DustStore {
         let (path, born) = content.read(wanted, shown, |history| {
             (cloud.path(history, wanted, frame), history.born_by(wanted))
         });
-        let place = cloud.follow(passes, &mut self.pool, path, frame, self.room)?;
+        let mut easel = Easel {
+            renderer,
+            pool: &mut self.pool,
+            scene,
+            content,
+            issues: Vec::new(),
+        };
+        let place = cloud.follow(&mut easel, path, frame, self.room)?;
+        issues.append(&mut easel.issues);
         cloud.shown = wanted;
         #[cfg(test)]
         {
             self.worked = self.clouds.values().map(|cloud| cloud.worked).sum();
+            self.sights = self.clouds.values().map(|cloud| cloud.deck.drawn).sum();
         }
         standing.born = born;
         standing.grains = Some(place);
@@ -162,6 +188,8 @@ struct Leg {
     print: u64,
     steps: Vec<ToldStep>,
     numbers: Vec<[f32; 4]>,
+    /// Чьи силуэты им нужны, по отпечаткам.
+    sights: HashMap<u64, Sight>,
     /// После них состояние стоит запомнить.
     is_landmark: bool,
 }
@@ -178,6 +206,7 @@ impl Cloud {
             states: Vec::new(),
             snapshots: Vec::new(),
             spare: Vec::new(),
+            deck: Deck::default(),
             shown: 0,
             used: 0,
             #[cfg(test)]
@@ -255,8 +284,11 @@ impl Cloud {
             let landmark = (from / every + 1).saturating_mul(every);
             let to = wanted.min(landmark).min(from.saturating_add(at_once));
             let (steps, numbers) = history.told(from, to);
+            let sights = steps.iter().flat_map(ToldStep::sights);
+            let sights = sights.filter_map(|print| Some((print, history.sight(print)?)));
             legs.push(Leg {
                 to,
+                sights: sights.collect(),
                 print: history.print(to),
                 steps,
                 numbers,
@@ -270,13 +302,13 @@ impl Cloud {
     /// Проходит путь и отдаёт состояние, из которого можно рисовать этот кадр.
     fn follow(
         &mut self,
-        passes: &mut Passes,
-        pool: &mut CanvasPool,
+        easel: &mut Easel<'_, '_>,
         path: Path,
         frame: u64,
         room: u64,
     ) -> Result<Buffer> {
         let mut is_fresh = false;
+        let passes = &mut easel.renderer.passes;
         let place = match path.start {
             Start::Going(place) => place,
             Start::Snapshot(saved) => {
@@ -292,7 +324,7 @@ impl Cloud {
                 state.print = LOST;
                 run(
                     passes,
-                    pool,
+                    easel.pool,
                     Graph::default(),
                     Some((grains, &state.grains)),
                 )?;
@@ -309,20 +341,33 @@ impl Cloud {
         };
         if is_fresh && path.legs.is_empty() {
             // Ни одного шага ещё не было: буфер очищает пустая отправка.
-            let graph = self.steps(passes, place, None, is_fresh)?;
-            run(passes, pool, graph, None)?;
+            let grains = &self.states[place].grains;
+            let graph = steps(passes, (&self.plan, grains), None, None, is_fresh)?;
+            run(passes, easel.pool, graph, None)?;
         }
+        let every = path.legs.iter().flat_map(|leg| leg.sights.keys());
+        self.deck
+            .expect(easel, every.collect::<HashSet<_>>().len())?;
         let mut last: Option<Submission> = None;
-        for leg in path.legs {
+        for mut leg in path.legs {
             // По одной отправке за раз: между ними видеокарта успевает показать окно.
             if let Some(last) = last {
-                passes.gpu().wait(last, PATIENCE)?;
+                easel.renderer.passes.gpu().wait(last, PATIENCE)?;
             }
-            let graph = self.steps(passes, place, Some(&leg), is_fresh)?;
+            let sights = std::mem::take(&mut leg.sights);
+            let find = |print| sights.get(&print).copied();
+            let fields = self.deck.settle(easel, &mut leg.steps, find)?;
+            let grains = &self.states[place].grains;
+            #[cfg(test)]
+            {
+                self.worked += leg.steps.len() as u64 * u64::from(self.plan.crowd);
+            }
+            let passes = &mut easel.renderer.passes;
+            let graph = steps(passes, (&self.plan, grains), Some(&leg), fields, is_fresh)?;
             is_fresh = false;
             let since = self.states[place].since;
             let snapshot = if leg.is_landmark {
-                self.room_for_snapshot(passes, &leg, since, room)
+                self.room_for_snapshot(&easel.renderer.passes, &leg, since, room)
             } else {
                 None
             };
@@ -330,7 +375,8 @@ impl Cloud {
             // Пока отправка не удалась, состояние неизвестно: прежний отпечаток к нему не подходит.
             state.print = LOST;
             let copy = snapshot.as_ref().map(|to| (&state.grains, to));
-            last = Some(run(passes, pool, graph, copy)?);
+            let passes = &easel.renderer.passes;
+            last = Some(run(passes, easel.pool, graph, copy)?);
             (state.step, state.print) = (leg.to, leg.print);
             if let Some(grains) = snapshot {
                 self.snapshots.push(State {
@@ -345,44 +391,6 @@ impl Cloud {
         let state = &mut self.states[place];
         state.drawn = frame;
         Ok(state.grains.clone())
-    }
-
-    /// Отправка с шагами `leg`. Без них она только очищает место.
-    fn steps(
-        &mut self,
-        passes: &mut Passes,
-        place: usize,
-        leg: Option<&Leg>,
-        is_fresh: bool,
-    ) -> Result<Graph> {
-        let pipeline = passes.dust_steps()?;
-        let grains = &self.states[place].grains;
-        // Пустых буферов не бывает: без шагов шейдер в них не заглянет.
-        let nothing = (vec![ToldStep::default()], vec![[0.0_f32; 4]]);
-        let (steps, numbers) =
-            leg.map_or((&nothing.0, &nothing.1), |leg| (&leg.steps, &leg.numbers));
-        let count = leg.map_or(0, |leg| leg.steps.len() as u32);
-        #[cfg(test)]
-        {
-            self.worked += u64::from(count) * u64::from(self.plan.crowd);
-        }
-        let order = [self.plan.crowd, count, self.plan.seed, u32::from(is_fresh)];
-        let gpu = passes.gpu();
-        let mut graph = Graph::default();
-        graph.compute(Compute {
-            label: "Particle steps".to_owned(),
-            pipeline,
-            inputs: Vec::new(),
-            buffers: vec![
-                gpu.create_geometry(&[bytemuck::cast_slice(steps)])?,
-                gpu.create_geometry(&[bytemuck::cast_slice(numbers)])?,
-                grains.clone(),
-            ],
-            parameters: bytemuck::bytes_of(&order).to_vec(),
-            groups: [self.plan.crowd.div_ceil(GROUP), 1, 1],
-        });
-        graph.hold(grains);
-        Ok(graph)
     }
 
     /// Состояние, которое можно занять: ни один слой этого кадра из него не рисует.
@@ -450,6 +458,61 @@ impl Cloud {
             }
         }
     }
+}
+
+/// Отправка с шагами `leg` для частиц `grains`. Без шагов она только очищает место.
+fn steps(
+    passes: &mut Passes,
+    (plan, grains): (&DustPlan, &Buffer),
+    leg: Option<&Leg>,
+    fields: Option<Shown<'_>>,
+    is_fresh: bool,
+) -> Result<Graph> {
+    let pipeline = passes.dust_steps()?;
+    // Пустых буферов не бывает: без шагов шейдер в них не заглянет.
+    let nothing = (vec![ToldStep::default()], vec![[0.0_f32; 4]]);
+    let (steps, numbers) = leg.map_or((&nothing.0, &nothing.1), |leg| (&leg.steps, &leg.numbers));
+    let count = leg.map_or(0, |leg| leg.steps.len() as u32);
+    let mut order = [
+        plan.crowd,
+        count,
+        plan.seed,
+        u32::from(is_fresh),
+        0,
+        0,
+        0,
+        0,
+    ];
+    let gpu = passes.gpu();
+    let fields = match fields {
+        Some(Shown { buffer, grid }) => {
+            let PixelSize { width, height } = grid.size;
+            order[4..].copy_from_slice(&[
+                width,
+                height,
+                grid.words(),
+                (grid.cell as f32).to_bits(),
+            ]);
+            buffer.clone()
+        }
+        None => gpu.create_geometry(&[&[0; 16]])?,
+    };
+    let mut graph = Graph::default();
+    graph.compute(Compute {
+        label: "Particle steps".to_owned(),
+        pipeline,
+        inputs: Vec::new(),
+        buffers: vec![
+            gpu.create_geometry(&[bytemuck::cast_slice(steps)])?,
+            gpu.create_geometry(&[bytemuck::cast_slice(numbers)])?,
+            grains.clone(),
+            fields,
+        ],
+        parameters: bytemuck::cast_slice(&order).to_vec(),
+        groups: [plan.crowd.div_ceil(GROUP), 1, 1],
+    });
+    graph.hold(grains);
+    Ok(graph)
 }
 
 /// Отправляет шаги видеокарте, а следом — копию состояния.

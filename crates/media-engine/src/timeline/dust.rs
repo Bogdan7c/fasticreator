@@ -6,12 +6,19 @@
 //! Частицы не знают друг о друге, поэтому кадр зависит только от шагов за одну самую долгую жизнь: прыжок в
 //! любое место стоит одинаково мало.
 mod history;
+mod neighbours;
 
 pub(crate) use history::{History, ToldStep};
+use neighbours::Prints;
+pub use neighbours::{DustLanding, DustMeeting, DustNeighbours, LandingKind};
+pub(crate) use neighbours::{Sight, SightRole};
 
-use super::{Guide, Moment, VisualTrack};
-use crate::time::{MediaTime, TICKS_PER_SECOND};
-use std::sync::{Arc, Mutex, PoisonError};
+use super::{Guide, Moment};
+use crate::{
+    stacks::Printer,
+    time::{MediaTime, TICKS_PER_SECOND},
+};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Шагов расчёта в секунде. Это не настройка: от частоты кадров проекта картинка зависеть не должна, а при
 /// другом шаге те же ручки дали бы другое движение.
@@ -38,6 +45,10 @@ pub enum DustOrigin {
     Edge(Arc<Guide>),
     /// Всё, что внутри чужой фигуры.
     Inside(Arc<Guide>),
+    /// Край картинки из [`DustNeighbours::born_on`].
+    PictureEdge,
+    /// Любая точка на ней.
+    PictureInside,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +107,8 @@ pub struct DustStep {
     pub swirl_size: f64,
     pub swirl_pace: f64,
     pub forces: Vec<DustForce>,
+    /// Что вокруг облака на этом шаге. `None` — облако ни с кем не встречается.
+    pub meeting: Option<DustMeeting>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +119,7 @@ pub enum DustShape {
     Flake,
     Ring,
     Spark,
-    /// Картинка из [`DustPicture`].
+    /// Картинка из [`DustNeighbours::picture`].
     Picture,
 }
 
@@ -147,6 +160,9 @@ pub struct DustLook {
     pub coloring: DustColoring,
     pub colors: Arc<[[f32; 4]; DUST_COLORS]>,
     pub opacity: f64,
+    /// Где в толще облака стоят те, кто закрывает собой дальние частицы, и с какого расстояния от них — уже дальние.
+    pub stands_at: f64,
+    pub hides_from: f64,
 }
 
 /// То, что известно о расчёте заранее. Сменилось — всё считается заново.
@@ -187,25 +203,20 @@ pub(crate) struct DustClock {
 #[derive(Clone, Debug)]
 pub struct DustContent(Arc<Told>);
 
-/// Картинка каждой частицы: клипы, которых на своих дорожках может и не быть.
-#[derive(Clone, Debug, Default)]
-pub struct DustPicture {
-    /// Снизу вверх, как дорожки монтажа. Пусто — картинку не выбрали.
-    pub tracks: Vec<VisualTrack>,
-}
-
 #[derive(Debug)]
 struct Told {
     source: Box<dyn DustSource>,
-    picture: DustPicture,
+    neighbours: DustNeighbours,
+    prints: Mutex<Prints>,
     history: Mutex<History>,
 }
 
 impl DustContent {
-    pub fn new(source: impl DustSource + 'static, picture: DustPicture) -> Self {
+    pub fn new(source: impl DustSource + 'static, neighbours: DustNeighbours) -> Self {
         Self(Arc::new(Told {
             source: Box::new(source),
-            picture,
+            neighbours,
+            prints: Mutex::default(),
             history: Mutex::default(),
         }))
     }
@@ -223,9 +234,9 @@ impl DustContent {
         self.0.source.look_at(at)
     }
 
-    /// Дорожки с картинкой частицы.
-    pub(crate) fn picture_tracks(&self) -> &[VisualTrack] {
-        &self.0.picture.tracks
+    /// Клипы, на которые частицы смотрят. На своих дорожках их может и не быть.
+    pub(crate) fn neighbours(&self) -> &DustNeighbours {
+        &self.0.neighbours
     }
 
     pub(crate) fn picture_place(&self, at: Moment<'_>) -> Option<[f64; 4]> {
@@ -255,21 +266,30 @@ impl DustContent {
         read: impl FnOnce(&History) -> R,
     ) -> R {
         let source = self.0.source.as_ref();
+        let neighbours = &self.0.neighbours;
+        let mut printer = Printer::default();
+        // Паника соседа записи не портит: шаг попадает в них целиком.
+        let mut prints = held(&self.0.prints);
+        let is_changed = prints.ask_again(neighbours, &mut printer);
+        let mut print = |role, at| prints.print((neighbours, &mut printer), role, at);
         if source.listens_outside() {
             // Ручки снаружи отвечают по-своему в каждый показанный момент: запоминать нечего.
             let mut history = History::default();
-            history.reach(source, count, shown);
+            history.reach(source, &mut print, count, shown);
             return read(&history);
         }
-        // Паника соседа записи не портит: шаг попадает в них целиком.
-        let mut history = self
-            .0
-            .history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        history.reach(source, count, shown);
+        let mut history = held(&self.0.history);
+        if is_changed {
+            // Маску досчитали: шаги, которые её ждали, пройдут иначе.
+            *history = History::default();
+        }
+        history.reach(source, &mut print, count, shown);
         read(&history)
     }
+}
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

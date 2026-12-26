@@ -35,7 +35,7 @@ impl Timeline {
             for clip in &track.clips {
                 found.extend(clip.matte.iter().flat_map(|matte| &matte.tracks));
                 if let VisualContent::Dust(dust) = &clip.content {
-                    found.extend(dust.picture_tracks());
+                    found.extend(dust.neighbours().all());
                 }
             }
         }
@@ -68,6 +68,7 @@ impl VisualTrack {
                 }
             },
             VisualContent::Text(_)
+            | VisualContent::Plate(_)
             | VisualContent::Shape(_)
             | VisualContent::Dust(_)
             | VisualContent::Adjustment => false,

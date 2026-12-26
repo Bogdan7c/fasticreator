@@ -2,9 +2,13 @@
 //!
 //! По отпечатку видно, годится ли готовое состояние: поправили ключ на пятой секунде — всё, что посчитано до неё,
 //! остаётся, а дальше отпечатки другие. Следить за правками отдельно не нужно.
-use super::{DustForce, DustOrigin, DustPush, DustSource, DustStep, Guide, MOST_FORCES, Moment};
+use super::{
+    DustForce, DustMeeting, DustOrigin, DustPush, DustSource, DustStep, Guide, LandingKind,
+    MOST_FORCES, Moment, Sight, SightRole,
+};
+use crate::time::MediaTime;
 use crate::timeline::dust::STEPS_PER_SECOND;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// Все силы шага, парами строк: место, радиус, сила; вид и направление.
 type Forces = [[f32; 4]; MOST_FORCES * 2];
@@ -29,6 +33,18 @@ struct Record {
     swirl: [f32; 4],
     /// Чужая фигура. Здесь — её отпечаток и номер в списке, а при отправке — места её чисел.
     guide: [u32; 4],
+    /// Точка облака → точка кадра: поворот и рост.
+    laid: [f32; 4],
+    /// Сдвиг, где в толще стоит предмет, расстояние до глаза.
+    shift: [f32; 4],
+    /// Вид касания, отскок, цепкость, доля толчка.
+    landing: [f32; 4],
+    /// Сколько тают, сколько лежат, как рассыпаны, насколько в глубину касаются.
+    staying: [f32; 4],
+    /// Силуэты до и после шага: здесь отпечатки, а при отправке — места полей и доля пути между ними.
+    sights: [u32; 4],
+    /// Картинка, с которой летят: отпечаток, а при отправке — место поля.
+    born_on: [u32; 4],
 }
 
 /// Запись шага целиком, как её читает видеокарта.
@@ -47,6 +63,42 @@ impl ToldStep {
     }
 }
 
+/// Такого поля нет: предмета в этот момент не видно. То же число — в шейдере.
+const NO_FIELD: u32 = u32::MAX;
+
+impl ToldStep {
+    /// Отпечатки силуэтов, которые нужны шагу.
+    pub(crate) fn sights(&self) -> impl Iterator<Item = u64> {
+        let pair = |[low, high]: [u32; 2]| u64::from(low) | u64::from(high) << 32;
+        let [a, b, c, d] = self.record.sights;
+        let [low, high, ..] = self.record.born_on;
+        [pair([a, b]), pair([c, d]), pair([low, high])]
+            .into_iter()
+            .filter(|print| *print != 0)
+    }
+
+    /// Ставит вместо отпечатков места полей в видеопамяти.
+    pub(crate) fn settle(&mut self, place: impl Fn(u64) -> Option<u32>) {
+        let find = |low: u32, high: u32| {
+            let print = u64::from(low) | u64::from(high) << 32;
+            (print != 0)
+                .then(|| place(print))
+                .flatten()
+                .unwrap_or(NO_FIELD)
+        };
+        let [a, b, c, d] = self.record.sights;
+        // Силуэты стоят на чётных шагах, а частица приходит к концу своего.
+        let share = if self.record.births[2].is_multiple_of(2) {
+            0.5_f32
+        } else {
+            1.0
+        };
+        self.record.sights = [find(a, b), find(c, d), share.to_bits(), 0];
+        let [low, high, ..] = self.record.born_on;
+        self.record.born_on = [find(low, high), 0, 0, 0];
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct History {
     steps: Vec<Record>,
@@ -54,30 +106,60 @@ pub(crate) struct History {
     forces: Vec<(u32, Forces)>,
     prints: Vec<u64>,
     guides: Vec<(Arc<Guide>, u64)>,
+    /// Силуэты, которые встречались: по отпечатку — кто это и когда его таким видно.
+    sights: HashMap<u64, Sight>,
     /// Сколько частиц родилось бы к этому шагу, если бы они бывали дробными.
     poured: f64,
 }
 
 impl History {
     /// Достраивает записи до шага `count`, не включая его.
-    pub(crate) fn reach(&mut self, source: &dyn DustSource, count: u32, shown: Moment<'_>) {
+    /// `print` отвечает, каким видно соседа в этот момент; ноль — его там нет.
+    pub(crate) fn reach(
+        &mut self,
+        source: &dyn DustSource,
+        print: &mut dyn FnMut(SightRole, MediaTime) -> u64,
+        count: u32,
+        shown: Moment<'_>,
+    ) {
         while (self.steps.len() as u32) < count {
             let number = self.steps.len() as u32;
             let step = source.step(number, shown);
-            self.push(number, &step);
+            self.push(number, &step, print);
         }
     }
 
-    fn push(&mut self, number: u32, step: &DustStep) {
+    fn push(
+        &mut self,
+        number: u32,
+        step: &DustStep,
+        print: &mut dyn FnMut(SightRole, MediaTime) -> u64,
+    ) {
         let first = self.born();
         self.poured += (step.rate / STEPS_PER_SECOND as f64).max(0.0) + f64::from(step.burst);
         let count = (self.poured.floor() as u32).wrapping_sub(first);
         let acting = step.forces.len().min(MOST_FORCES);
-        let record = Record {
+        let mut record = Record {
             births: [first, count, number, acting as u32],
             guide: self.guide(&step.origin),
             ..record(number, step)
         };
+        if let Some(meeting) = &step.meeting {
+            let mut seen = |role, at| {
+                let print = print(role, at);
+                self.sights.insert(print, Sight { print, role, at });
+                [print as u32, (print >> 32) as u32]
+            };
+            let [from, to] = [meeting.from, meeting.to].map(|at| seen(SightRole::Obstacle, at));
+            record.sights = [from[0], from[1], to[0], to[1]];
+            if matches!(
+                step.origin,
+                DustOrigin::PictureEdge | DustOrigin::PictureInside
+            ) {
+                let [low, high] = seen(SightRole::Birthplace, meeting.from);
+                record.born_on = [low, high, 0, 0];
+            }
+        }
         let forces = told_forces(&step.forces);
         if self.forces.last().is_none_or(|(_, last)| *last != forces) {
             self.forces.push((number, forces));
@@ -126,6 +208,11 @@ impl History {
         last.and_then(|last| self.prints.get(last))
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Кто это и когда его таким видно.
+    pub(crate) fn sight(&self, print: u64) -> Option<Sight> {
+        self.sights.get(&print).copied()
     }
 
     /// Шаги `from..to` для видеокарты и числа чужих фигур, которые им нужны.
@@ -192,6 +279,8 @@ fn record(number: u32, step: &DustStep) -> Record {
         DustOrigin::Ellipse => 2.0,
         DustOrigin::Box => 3.0,
         DustOrigin::Edge(_) => 4.0,
+        DustOrigin::PictureEdge => 6.0,
+        DustOrigin::PictureInside => 7.0,
         DustOrigin::Inside(guide) => {
             // Точки ищут наугад в прямоугольнике вокруг фигуры.
             let [left, top, right, bottom] = guide.bounds();
@@ -248,6 +337,31 @@ fn without_origin(number: u32, step: &DustStep) -> Record {
             0.0,
         ]),
         guide: [0; 4],
+        sights: [0; 4],
+        born_on: [0; 4],
+        ..step
+            .meeting
+            .as_ref()
+            .map_or_else(Record::default, |meeting| met(meeting, step.camera))
+    }
+}
+
+/// Часть записи о встрече с соседями.
+fn met(meeting: &DustMeeting, camera: f64) -> Record {
+    let short = |numbers: [f64; 4]| numbers.map(|number| number as f32);
+    let [a, b, c, d, x, y] = meeting.laid;
+    let landing = &meeting.landing;
+    let kind = match landing.kind {
+        LandingKind::Melts => 1.0,
+        LandingKind::Stays => 2.0,
+        LandingKind::Bounces => 3.0,
+    };
+    Record {
+        laid: short([a, b, c, d]),
+        shift: short([x, y, landing.stands_at, camera]),
+        landing: short([kind, landing.bounce, landing.grip, landing.push]),
+        staying: short([landing.melts, landing.stays, landing.heap, landing.reach]),
+        ..Record::default()
     }
 }
 

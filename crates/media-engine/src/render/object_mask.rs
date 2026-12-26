@@ -208,6 +208,27 @@ impl ObjectCache {
         Ok(objects)
     }
 
+    /// Готовит сразу много масок: их сейчас попросят одну за другой.
+    pub(super) fn read_ahead(
+        &mut self,
+        wanted: &[(Arc<Cutout>, MediaTime)],
+        side: u32,
+    ) -> Result<()> {
+        let mut rest: Vec<_> = wanted.iter().collect();
+        while let Some((cutout, _)) = rest.first() {
+            let (own, others): (Vec<_>, Vec<_>) = rest
+                .iter()
+                .copied()
+                .partition(|(other, _)| is_same(other, cutout));
+            let moments: Vec<_> = own.iter().map(|(_, moment)| *moment).collect();
+            if let Some(known) = self.known(cutout)? {
+                known.read_ahead(&moments, side);
+            }
+            rest = others;
+        }
+        Ok(())
+    }
+
     /// Маска показанной картинки. На замедлении в ней бывает несколько кадров файла, а между двумя правками — ещё и
     /// два показа одного предмета. `None` — предмет здесь ещё не вырезан.
     fn picture(

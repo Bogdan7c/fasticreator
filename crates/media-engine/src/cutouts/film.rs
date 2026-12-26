@@ -36,6 +36,35 @@ pub(crate) struct Cover {
 }
 
 impl Cover {
+    /// Та же форма мельче: длинная сторона — не меньше `longest`. Точка — среднее по своему квадрату.
+    pub(crate) fn shrunk(self, longest: u32) -> Self {
+        let factor = self.width.max(self.height) / longest.max(1);
+        if factor < 2 {
+            return self;
+        }
+        let (width, height) = (self.width.div_ceil(factor), self.height.div_ceil(factor));
+        let (step, own) = (factor as usize, self.width as usize);
+        let mut points = Vec::with_capacity((width * height) as usize);
+        for rows in self.points.chunks(own * step) {
+            let mut sums = vec![[0_u32; 2]; width as usize];
+            for row in rows.chunks(own) {
+                for (sum, part) in sums.iter_mut().zip(row.chunks(step)) {
+                    sum[0] += part.iter().map(|point| u32::from(*point)).sum::<u32>();
+                    sum[1] += part.len() as u32;
+                }
+            }
+            points.extend(
+                sums.iter()
+                    .map(|[sum, count]| (sum / (*count).max(1)) as u8),
+            );
+        }
+        Self {
+            width,
+            height,
+            points,
+        }
+    }
+
     /// Квадрат, в котором предмета нет.
     pub(crate) fn empty(side: u32) -> Self {
         Self {

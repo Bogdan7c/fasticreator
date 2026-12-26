@@ -59,6 +59,11 @@ const DUST_STEP: EmbeddedShader = EmbeddedShader {
     text: include_str!("shaders/dust_step.wgsl"),
 };
 
+const DUST_FIELD: EmbeddedShader = EmbeddedShader {
+    file: "dust_field.wgsl",
+    text: include_str!("shaders/dust_field.wgsl"),
+};
+
 const COLOR_RANGE: EmbeddedShader = EmbeddedShader {
     file: "color_range.wgsl",
     text: color_range::WGSL,
@@ -418,6 +423,8 @@ pub(super) struct Passes {
     counting: HashMap<String, ComputePipeline>,
     /// Шаги частиц: ручки приходят числами, поэтому шейдер один.
     dust_steps: Option<ComputePipeline>,
+    /// Проходы поля расстояний, по имени входа.
+    dust_fields: HashMap<&'static str, ComputePipeline>,
     /// Шейдеры цепочек эффектов.
     programs: Programs,
 }
@@ -432,6 +439,7 @@ impl Passes {
             copies: HashMap::new(),
             counting: HashMap::new(),
             dust_steps: None,
+            dust_fields: HashMap::new(),
         }
     }
 
@@ -482,11 +490,12 @@ impl Passes {
             self.copies.clear();
             self.counting.clear();
         }
-        if [DUST_SHARED, DUST_STEP]
+        if [DUST_SHARED, DUST_STEP, DUST_FIELD]
             .iter()
             .any(|part| changes.contains(&part.file))
         {
             self.dust_steps = None;
+            self.dust_fields.clear();
         }
         let affected: Vec<_> = self
             .pipelines
@@ -685,6 +694,20 @@ impl Passes {
             entry: "advance",
         })?;
         self.dust_steps = Some(pipeline.clone());
+        Ok(pipeline)
+    }
+
+    /// Проход, который превращает силуэт соседа частиц в поле расстояний.
+    pub(super) fn dust_field(&mut self, entry: &'static str) -> Result<ComputePipeline> {
+        if let Some(pipeline) = self.dust_fields.get(entry) {
+            return Ok(pipeline.clone());
+        }
+        let pipeline = self.gpu.create_compute_pipeline(&ComputeSpec {
+            label: DUST_FIELD.file,
+            wgsl: self.texts.text(DUST_FIELD),
+            entry,
+        })?;
+        self.dust_fields.insert(entry, pipeline.clone());
         Ok(pipeline)
     }
 

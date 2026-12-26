@@ -35,6 +35,7 @@ fn calm() -> DustStep {
         swirl_size: 100.0,
         swirl_pace: 0.0,
         forces: Vec::new(),
+        meeting: None,
     }
 }
 
@@ -83,7 +84,7 @@ impl DustSource for Changing {
 
 fn told(source: Changing, count: u32) -> History {
     let mut history = History::default();
-    history.reach(&source, count, MediaTime::ZERO.into());
+    history.reach(&source, &mut |_, _| 0, count, MediaTime::ZERO.into());
     history
 }
 
@@ -116,7 +117,7 @@ fn a_change_moves_only_the_prints_after_it() {
         forces: 0,
     };
     for count in [3, 90, 130, 200] {
-        slow.reach(&source, count, MediaTime::ZERO.into());
+        slow.reach(&source, &mut |_, _| 0, count, MediaTime::ZERO.into());
     }
     assert_eq!(slow.print(200), busier.print(200));
 }
@@ -162,7 +163,7 @@ fn clock_counts_whole_steps_and_the_rest() {
         turn: 0,
         forces: 0,
     };
-    let content = DustContent::new(steady, DustPicture::default());
+    let content = DustContent::new(steady, DustNeighbours::default());
     let clock = content.clock(MediaTime::from_secs_f64(1.0 + 1.0 / 120.0).into());
     assert_eq!(clock.step, 60);
     assert!((clock.ahead - 1.0 / 120.0).abs() < 1e-9);

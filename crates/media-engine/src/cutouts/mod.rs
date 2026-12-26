@@ -33,7 +33,7 @@ mod tidy;
 mod walk;
 mod worker;
 
-pub(crate) use film::OpenFilm;
+pub(crate) use film::{Cover, OpenFilm};
 pub use making::MakingOrder;
 pub(crate) use moves::{MOST as LONGEST_MOVE, table as moves_table};
 pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};
