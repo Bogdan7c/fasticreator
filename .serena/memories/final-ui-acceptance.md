@@ -14,7 +14,6 @@ Root fixes:
 
 Проверки: 587 cargo tests pass (581 baseline + 6 interaction), check/fmt/build/diff clean. Нативные PNG в `docs/acceptance/`: empty1360×780100%, demo1200×640150%, vertical1366×768125%, demo1920×1080100%. Масштабы — UI zoom на текущем KDE/Wayland мониторе, не смена системного DPI. Нет native automated clicks/OS dialog validation или automated golden pixel regression.
 
-Интернет-референсы: `docs/references/capcut-9.2.0/` содержит исходные blank-editor.webp и about.webp с SHA256/provenance README. Independent capcutguide.com source заявляет English macOS Desktop9.2.0,2026-08-14; About показывает v9.2.0. Empty editor screenshot cropped893×423, window/DPI неизвестны. Качественное сравнение зафиксировало отличия; визуальный паритет не заявлять. Нужен ручной проход фиксированного build со всеми состояниями.
 
 Связанные memories: `mem:core`, `mem:preview-transport`, `mem:media-services`, `mem:export-background-tasks`, `mem:suggested_commands`.
 
