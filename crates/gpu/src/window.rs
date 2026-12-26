@@ -32,7 +32,7 @@ pub enum NoFrame {
 #[must_use = "непринятый кадр человек не увидит"]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presented {
-    /// Очередь показа приняла кадр. Дошёл ли он до экрана, говорит [`WindowOutput::fate`].
+    /// Очередь показа приняла кадр. Что с ним стало дальше, говорит [`WindowOutput::fate`].
     Accepted(PresentTicket),
     /// Окно изменилось, пока кадр рисовался: на экран он не попадёт.
     Outdated,
@@ -47,13 +47,15 @@ pub struct PresentTicket {
     number: u64,
 }
 
-/// Что известно о кадре, который приняла очередь показа.
+/// Что известно о кадре, который приняла очередь показа. Ответа «показан» здесь нет: ожидание показа в Vulkan
+/// (`VK_KHR_present_wait`) этого не доказывает.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameFate {
     /// Ещё ждёт своей очереди.
     Queued,
-    /// Был на экране: это подтвердила система показа.
-    Shown,
+    /// Система показа с ним закончила. Обычно он был на экране, но кадр перекрытого окна она выбрасывает с тем же
+    /// ответом, поэтому считать его увиденным нельзя.
+    Completed,
     /// До экрана не дошёл: окно изменилось раньше.
     Dropped,
     /// Драйвер о показе не сообщает, или вывод с тех пор настроен заново.
@@ -88,6 +90,8 @@ pub struct WindowOutput {
     chains: u64,
     /// Сколько кадров отдано на показ.
     presented: u64,
+    /// Очередь показа отвергла кадр: нынешняя настройка больше не годится, и брать у неё картинки незачем.
+    is_outdated: bool,
     swapchain: khr::swapchain::Device,
     surface: SurfaceParts,
     gpu: Gpu,
@@ -170,6 +174,7 @@ impl WindowOutput {
             next_slot: 0,
             chains: 0,
             presented: 0,
+            is_outdated: false,
             swapchain: khr::swapchain::Device::new(&device.instance, &device.raw),
             surface,
             gpu,
@@ -254,6 +259,7 @@ impl WindowOutput {
             )
         };
         let old = self.chain.take();
+        self.is_outdated = false;
         if old.is_some() {
             // Показ мог ещё не отпустить прежние картинки: ждём всю очередь.
             let idle = self
@@ -346,7 +352,7 @@ impl WindowOutput {
     /// Берёт следующую картинку окна. Устаревший вывод настраивает заново один раз.
     pub fn acquire(&mut self) -> Result<std::result::Result<WindowFrame, NoFrame>> {
         for attempt in 0..2 {
-            if self.chain.is_none() {
+            if self.chain.is_none() || self.is_outdated {
                 self.rebuild()?;
             }
             let Some(chain) = &self.chain else {
@@ -428,20 +434,30 @@ impl WindowOutput {
             .wait_semaphores(&waits)
             .swapchains(&chains)
             .image_indices(&images);
-        if self.gpu.device().shown_reports.is_some() {
+        if self.gpu.device().present_reports.is_some() {
             info = info.push_next(&mut numbered);
         }
         let answer = self
             .gpu
             // SAFETY: очередь под замком; картинка получена от этого же вывода.
             .with_queue(|queue| unsafe { self.swapchain.queue_present(queue, &info) });
-        accepted(answer, ticket).inspect_err(|error| self.gpu.note_loss(error))
+        self.note_answer(answer, ticket)
+    }
+
+    fn note_answer(
+        &mut self,
+        answer: std::result::Result<bool, vk::Result>,
+        ticket: PresentTicket,
+    ) -> Result<Presented> {
+        let presented = accepted(answer, ticket).inspect_err(|error| self.gpu.note_loss(error))?;
+        self.is_outdated = presented == Presented::Outdated;
+        Ok(presented)
     }
 
     /// Что стало с кадром после очереди показа. Не ждёт.
     pub fn fate(&self, ticket: PresentTicket) -> Result<FrameFate> {
         let device = self.gpu.device();
-        let (Some(reports), Some(chain)) = (&device.shown_reports, &self.chain) else {
+        let (Some(reports), Some(chain)) = (&device.present_reports, &self.chain) else {
             return Ok(FrameFate::Unknown);
         };
         // Спрашивать прежнюю настройку вывода уже нельзя: она уничтожена.
@@ -511,7 +527,9 @@ fn accepted(
 
 fn fate(answer: std::result::Result<(), vk::Result>) -> Result<FrameFate> {
     match answer {
-        Ok(()) | Err(vk::Result::SUBOPTIMAL_KHR) => Ok(FrameFate::Shown),
+        // Согласие здесь значит лишь, что номер кадра пройден. Mesa на Wayland поднимает его одинаково и для
+        // показанного кадра (`presented`), и для выброшенного (`discarded`).
+        Ok(()) | Err(vk::Result::SUBOPTIMAL_KHR) => Ok(FrameFate::Completed),
         Err(vk::Result::TIMEOUT) => Ok(FrameFate::Queued),
         Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::ERROR_SURFACE_LOST_KHR) => {
             Ok(FrameFate::Dropped)
@@ -531,6 +549,7 @@ fn create_signal(gpu: &Gpu) -> Result<vk::Semaphore> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -558,9 +577,38 @@ mod tests {
         ));
     }
 
+    /// Отвергнутый кадр означает новую настройку вывода, даже если прежняя ещё согласна раздавать картинки.
     #[test]
-    fn only_a_confirmed_frame_is_shown() {
-        assert_eq!(fate(Ok(())), Ok(FrameFate::Shown));
+    fn a_refused_frame_renews_the_output() {
+        let (gpu, mut output) =
+            Gpu::with_headless_output(Size::new(16, 16), Validation::Strict).unwrap();
+        let show = |output: &mut WindowOutput| {
+            let frame = output.acquire().unwrap().unwrap();
+            let mut recorder = gpu.recorder().unwrap();
+            recorder.clear(frame.texture(), [0.0; 4]);
+            output.present(recorder, frame, || {}).unwrap()
+        };
+        let Presented::Accepted(before) = show(&mut output) else {
+            panic!("вывод не менялся");
+        };
+        let refused = output.note_answer(Err(vk::Result::ERROR_OUT_OF_DATE_KHR), before);
+        assert_eq!(refused, Ok(Presented::Outdated));
+        let Presented::Accepted(after) = show(&mut output) else {
+            panic!("новая настройка годится");
+        };
+        assert_eq!((before.chain, after.chain), (1, 2));
+        // Дальше вывод служит как обычно.
+        let Presented::Accepted(next) = show(&mut output) else {
+            panic!("настройка та же");
+        };
+        assert_eq!(next.chain, after.chain);
+        drop(output);
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_completed_frame_is_not_called_shown() {
+        assert_eq!(fate(Ok(())), Ok(FrameFate::Completed));
         assert_eq!(fate(Err(vk::Result::TIMEOUT)), Ok(FrameFate::Queued));
         assert_eq!(
             fate(Err(vk::Result::ERROR_OUT_OF_DATE_KHR)),

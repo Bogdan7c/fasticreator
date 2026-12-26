@@ -300,6 +300,44 @@ fn sound_and_the_rest_clean_only_after_themselves() {
     assert!(gone(&own));
 }
 
+/// За последним блоком следующей отправки не будет. Его замеры и память отдаёт отдельная уборка звука: она никого не
+/// ждёт и чужого не трогает.
+#[test]
+fn the_last_block_of_sound_is_not_forgotten() {
+    let gpu = open();
+    let toil = Toil::new(&gpu);
+    let feed = gpu.watch_timings(TimingFeed::USUAL_DEPTH);
+    let send = |mut work: Computation, rounds: u32| {
+        let span = work.begin_span("блок");
+        toil.record(rounds, |pass| work.dispatch(pass));
+        work.end_span(span);
+        let is_gone = Arc::new(AtomicBool::new(false));
+        work.keep(Remains(is_gone.clone()));
+        (work.submit().unwrap(), is_gone)
+    };
+    let gone = |remains: &AtomicBool| remains.load(Ordering::SeqCst);
+
+    let (last, own) = send(gpu.sound_computation().unwrap(), 8_000_000);
+    gpu.tidy_sound();
+    assert!(!gpu.is_finished(last).unwrap(), "уборка звука не ждёт");
+    assert!(!gone(&own), "незаконченное не освобождают");
+    assert_eq!(gpu.wait_for(last, WAIT).unwrap(), Readiness::Ready);
+    gpu.tidy();
+    gpu.collect().unwrap();
+    assert!(feed.take().timings.is_empty() && !gone(&own));
+
+    let (neighbour, foreign) = send(gpu.computation().unwrap(), 1_000_000);
+    assert_eq!(gpu.wait_for(neighbour, WAIT).unwrap(), Readiness::Ready);
+    gpu.tidy_sound();
+    assert!(gone(&own) && !gone(&foreign));
+    let news = feed.take();
+    let [timing] = &news.timings[..] else {
+        panic!("один замер последнего блока: {news:?}");
+    };
+    assert_eq!((timing.submission, news.lost), (last, 0));
+    assert_eq!(timing.spans.len() + timing.unmeasured as usize, 1);
+}
+
 /// Место полосы видно вместе с причиной, если оно не лучшее, и вычисления идут при любом исходе.
 #[test]
 fn the_seat_of_sound_is_known() {

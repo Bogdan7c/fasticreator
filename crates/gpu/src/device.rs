@@ -36,8 +36,8 @@ const SHARED_MEMORY: [&CStr; 3] = [
     ext::image_drm_format_modifier::NAME,
 ];
 
-/// Видеокарта сообщает, когда кадр действительно оказался на экране.
-const SHOWN_REPORTS: [&CStr; 2] = [khr::present_id::NAME, khr::present_wait::NAME];
+/// Система показа сообщает, что закончила с кадром.
+const PRESENT_REPORTS: [&CStr; 2] = [khr::present_id::NAME, khr::present_wait::NAME];
 
 /// Куда выводить.
 pub(crate) enum SurfaceSource {
@@ -101,8 +101,8 @@ pub(crate) struct Device {
     pub(crate) push_descriptor: khr::push_descriptor::Device,
     /// `None`: видеокарта не умеет принимать кадры декодера.
     pub(crate) shared_memory: Option<khr::external_memory_fd::Device>,
-    /// `None`: дошёл ли кадр до экрана, видеокарта не скажет.
-    pub(crate) shown_reports: Option<khr::present_wait::Device>,
+    /// `None`: что стало с кадром после очереди показа, драйвер не скажет.
+    pub(crate) present_reports: Option<khr::present_wait::Device>,
     /// `None`: связать часы видеокарты с часами процессора нечем.
     pub(crate) calibrator: Option<Calibrator>,
     pub(crate) physical: vk::PhysicalDevice,
@@ -135,7 +135,7 @@ struct Candidate {
     properties: vk::PhysicalDeviceProperties,
     extensions: Vec<&'static CStr>,
     shares_memory: bool,
-    reports_shown: bool,
+    reports_presents: bool,
     reports_budget: bool,
     ranks_queues: bool,
     calibration: Option<Calibration>,
@@ -201,8 +201,8 @@ impl Device {
             shared_memory: candidate
                 .shares_memory
                 .then(|| khr::external_memory_fd::Device::new(&instance, &raw)),
-            shown_reports: candidate
-                .reports_shown
+            present_reports: candidate
+                .reports_presents
                 .then(|| khr::present_wait::Device::new(&instance, &raw)),
             calibrator: candidate
                 .calibration
@@ -473,11 +473,11 @@ fn examine(
     if ranks_queues {
         extensions.push(khr::global_priority::NAME);
     }
-    let reports_shown = surface.is_some()
-        && SHOWN_REPORTS.iter().all(|wanted| has(wanted))
-        && reports_shown(instance, physical);
-    if reports_shown {
-        extensions.extend(SHOWN_REPORTS);
+    let reports_presents = surface.is_some()
+        && PRESENT_REPORTS.iter().all(|wanted| has(wanted))
+        && reports_presents(instance, physical);
+    if reports_presents {
+        extensions.extend(PRESENT_REPORTS);
     }
     let calibration = Calibration::offered(entry, instance, physical, has);
     extensions.extend(calibration.map(Calibration::name));
@@ -510,7 +510,7 @@ fn examine(
         properties,
         extensions,
         shares_memory,
-        reports_shown,
+        reports_presents,
         reports_budget,
         ranks_queues,
         calibration,
@@ -522,7 +522,7 @@ fn examine(
 }
 
 /// Расширение бывает, а сама возможность выключена: её спрашивают отдельно.
-fn reports_shown(instance: &ash::Instance, physical: vk::PhysicalDevice) -> bool {
+fn reports_presents(instance: &ash::Instance, physical: vk::PhysicalDevice) -> bool {
     let mut numbers = vk::PhysicalDevicePresentIdFeaturesKHR::default();
     let mut waits = vk::PhysicalDevicePresentWaitFeaturesKHR::default();
     let mut features = vk::PhysicalDeviceFeatures2::default()
@@ -603,7 +603,7 @@ fn open_with_queues(
         .enabled_extension_names(&extensions)
         .push_next(&mut vulkan12)
         .push_next(&mut vulkan13);
-    if candidate.reports_shown {
+    if candidate.reports_presents {
         info = info.push_next(&mut numbers).push_next(&mut waits);
     }
     // SAFETY: расширения и возможности проверены в `examine`, остальное обязательно для Vulkan 1.3.

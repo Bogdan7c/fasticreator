@@ -621,7 +621,9 @@ impl Pass<'_> {
         Ok(())
     }
 
-    fn push_buffer(&self, number: u32, buffer: &Buffer) -> Result<()> {
+    fn push_buffer(&mut self, number: u32, buffer: &Buffer) -> Result<()> {
+        // Готовят память целиком, а читает шейдер только подключённое место: занято именно оно.
+        self.recorder.tape.occupy(buffer);
         let place = [vk::DescriptorBufferInfo::default()
             .buffer(buffer.raw())
             .offset(buffer.offset())
@@ -684,6 +686,7 @@ impl Pass<'_> {
                 vk::IndexType::UINT32,
             );
         }
+        self.recorder.tape.occupy(buffer);
         self.recorder.keep(buffer.clone());
     }
 

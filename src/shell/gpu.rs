@@ -22,7 +22,7 @@ pub(super) enum FrameDropReason {
     /// Система показа не отдала картинку вовремя.
     SurfaceTimeout,
     SurfaceLost,
-    /// Окно изменилось: вывод не настроился заново или готовый кадр к нему уже не подошёл.
+    /// Окно изменилось, и вывод настроить заново не вышло: свободной картинки нет или окно снова не приняло кадр.
     SurfaceOutdatedRecoveryFailed,
 }
 
@@ -48,19 +48,35 @@ pub(super) struct UiFrame {
 /// Чем закончилась попытка показать кадр. Поломка приходит ошибкой.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DrawOutcome {
-    /// Кадр принят очередью показа. Дошёл ли он до экрана, знает только [`WindowOutput::fate`].
+    /// Кадр принят очередью показа. Что он был на экране, это не значит: см. [`WindowOutput::fate`].
     Shown,
     Dropped(FrameDropReason),
 }
 
-impl From<Presented> for DrawOutcome {
-    fn from(presented: Presented) -> Self {
-        match presented {
-            Presented::Accepted(_) => Self::Shown,
-            Presented::Outdated => Self::Dropped(FrameDropReason::SurfaceOutdatedRecoveryFailed),
-            Presented::SurfaceLost => Self::Dropped(FrameDropReason::SurfaceLost),
+/// Сколько раз подряд рисовать один кадр, если окно меняется, пока он готовится. Второй раз идёт уже в заново
+/// настроенный вывод; отказ и там значит, что настройка не помогла.
+const TRIES_PER_FRAME: usize = 2;
+
+/// Рисует, пока окно не примет кадр. `draw` делает одну попытку; внутренняя ошибка — рисовать сейчас некуда.
+///
+/// Отказ от готового кадра наверх не уходит: это не пропуск до отправки и не поломка вывода, а повод сразу
+/// нарисовать его заново.
+fn draw_until_accepted(
+    mut draw: impl FnMut() -> Result<std::result::Result<Presented, NoFrame>>,
+) -> Result<DrawOutcome> {
+    for _ in 0..TRIES_PER_FRAME {
+        match draw()? {
+            Ok(Presented::Accepted(_)) => return Ok(DrawOutcome::Shown),
+            Ok(Presented::Outdated) => {}
+            Ok(Presented::SurfaceLost) => {
+                return Ok(DrawOutcome::Dropped(FrameDropReason::SurfaceLost));
+            }
+            Err(reason) => return Ok(DrawOutcome::Dropped(reason.into())),
         }
     }
+    Ok(DrawOutcome::Dropped(
+        FrameDropReason::SurfaceOutdatedRecoveryFailed,
+    ))
 }
 
 /// Владелец видеокарты и вывода в окно.
@@ -167,50 +183,109 @@ impl Renderer {
         // Размер окна может измениться раньше события Resized, особенно в XWayland.
         self.resize(screen.pixels.width, screen.pixels.height)?;
         let geometry = self.textures.painter().prepare(jobs)?;
-        let mut recorder = self.gpu.recorder()?;
-        let target = match self.output.acquire()? {
-            Ok(target) => target,
-            Err(reason) => return Ok(DrawOutcome::Dropped(reason.into())),
-        };
-        let span = recorder.begin_span("Interface");
-        self.textures.painter().paint(
-            &mut recorder,
-            target.texture(),
-            BACKGROUND,
-            jobs,
-            &geometry,
-            screen,
-        )?;
-        recorder.end_span(span);
-        let presented = self
-            .output
-            .present(recorder, target, || window.pre_present_notify())?;
+        let outcome = draw_until_accepted(|| {
+            let mut recorder = self.gpu.recorder()?;
+            let target = match self.output.acquire()? {
+                Ok(target) => target,
+                Err(reason) => return Ok(Err(reason)),
+            };
+            let span = recorder.begin_span("Interface");
+            self.textures.painter().paint(
+                &mut recorder,
+                target.texture(),
+                BACKGROUND,
+                jobs,
+                &geometry,
+                screen,
+            )?;
+            recorder.end_span(span);
+            let presented = self
+                .output
+                .present(recorder, target, || window.pre_present_notify())?;
+            Ok(Ok(presented))
+        })?;
         self.textures.release_retired();
         // Иначе память показанных кадров копилась бы до следующего ожидания. Соседа, который уже убирает, поток
         // окна не ждёт.
         self.gpu.tidy();
-        Ok(presented.into())
+        Ok(outcome)
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::shell::frame_policy::{DropAction, DroppedFramePolicy};
 
-    /// Кадр, который окно не приняло, рисуют ещё раз, а не считают показанным.
+    /// Рисует кадр по-настоящему, но ответы окна на первые попытки подменяет `refusals`. Возвращает исход и число
+    /// нарисованных кадров.
+    fn draw_against(refusals: &[Presented]) -> (DrawOutcome, usize) {
+        let (gpu, mut output) =
+            Gpu::with_headless_output(Size::new(16, 16), Validation::Strict).unwrap();
+        let mut drawn = 0;
+        let outcome = draw_until_accepted(|| {
+            let mut recorder = gpu.recorder()?;
+            let target = output.acquire()?.unwrap();
+            recorder.clear(target.texture(), BACKGROUND);
+            let presented = output.present(recorder, target, || {})?;
+            let answer = refusals.get(drawn).copied().unwrap_or(presented);
+            drawn += 1;
+            Ok(Ok(answer))
+        })
+        .unwrap();
+        drop(output);
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+        (outcome, drawn)
+    }
+
+    /// Окно изменилось, пока кадр рисовался: человек видит тот же кадр со второй попытки, а журнал и счётчик
+    /// отказов об этом не слышат.
     #[test]
-    fn a_refused_frame_is_drawn_again() {
+    fn a_frame_the_window_outgrew_is_drawn_again_at_once() {
+        assert_eq!(draw_against(&[]), (DrawOutcome::Shown, 1));
+        assert_eq!(
+            draw_against(&[Presented::Outdated]),
+            (DrawOutcome::Shown, 2)
+        );
+    }
+
+    /// Непринятый кадр показанным не называют: его рисуют в следующий раз.
+    #[test]
+    fn a_frame_refused_for_good_is_not_shown() {
         let delay = Duration::from_millis(16);
-        for refused in [Presented::Outdated, Presented::SurfaceLost] {
-            let DrawOutcome::Dropped(reason) = refused.into() else {
-                panic!("{refused:?} назван показанным");
-            };
+        let refusals = [
+            (
+                &[Presented::Outdated; 2][..],
+                FrameDropReason::SurfaceOutdatedRecoveryFailed,
+                2,
+            ),
+            (&[Presented::SurfaceLost], FrameDropReason::SurfaceLost, 1),
+        ];
+        for (refusals, reason, tries) in refusals {
+            assert_eq!(
+                draw_against(refusals),
+                (DrawOutcome::Dropped(reason), tries)
+            );
             let mut policy = DroppedFramePolicy::new(delay, 3);
             assert_eq!(
                 policy.on_dropped(reason).action,
                 DropAction::RetryAfter(delay)
             );
         }
+    }
+
+    /// Рисовать некуда: повтор тут же ничего не изменит, поэтому решает хозяин окна.
+    #[test]
+    fn without_a_target_the_frame_waits() {
+        let mut tries = 0;
+        let outcome = draw_until_accepted(|| {
+            tries += 1;
+            Ok(Err(NoFrame::Timeout))
+        });
+        assert_eq!(
+            (outcome.unwrap(), tries),
+            (DrawOutcome::Dropped(FrameDropReason::SurfaceTimeout), 1)
+        );
     }
 }

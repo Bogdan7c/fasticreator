@@ -237,6 +237,13 @@ impl Tape {
         });
     }
 
+    /// Помнит место, которое процессор трогает сам: от отправки до конца записи оно занято.
+    pub(crate) fn occupy(&mut self, buffer: &Buffer) {
+        if buffer.card_uses().is_some() && !self.exchanged.contains(buffer) {
+            self.exchanged.push(buffer.clone());
+        }
+    }
+
     /// Ставит работу с буферами после прежней работы с ними же.
     fn prepare(&mut self, wanted: &[(&Buffer, Access)]) {
         let can_draw = self
@@ -251,9 +258,7 @@ impl Tape {
         // Барьер ставится на всю память: порядок между её местами по отдельности не ведётся.
         let mut memories: Vec<(&Buffer, Access)> = Vec::with_capacity(wanted.len());
         for (buffer, next) in wanted {
-            if buffer.card_uses().is_some() && !self.exchanged.contains(buffer) {
-                self.exchanged.push((*buffer).clone());
-            }
+            self.occupy(buffer);
             let same = |(known, _): &&mut (&Buffer, Access)| known.raw() == buffer.raw();
             match memories.iter_mut().find(same) {
                 Some((_, access)) => *access = access.joined(*next),
@@ -320,7 +325,8 @@ impl Tape {
         self.prepare(&wanted);
     }
 
-    /// Готов ли буфер к чтению из рисования.
+    /// Готова ли память буфера к чтению из рисования. Барьер ставится на всю память, поэтому годится любое место
+    /// в ней, а не только то, которое готовили.
     pub(crate) fn is_ready_to_draw(&self, buffer: &Buffer) -> bool {
         self.buffers
             .get(&buffer.raw())
