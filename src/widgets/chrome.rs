@@ -13,7 +13,9 @@ use egui::{
 
 use crate::config::AppConfig;
 use crate::model::volume_scale;
-use crate::theme::shape::{BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_ICON, SMALL_RADIUS, icon_in};
+use crate::theme::shape::{
+    BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_ICON, SMALL_RADIUS, TINY_ICON, icon_in,
+};
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
     allocate_control_with_id, focus_stroke,
@@ -141,7 +143,7 @@ pub fn icon_button_with(
         SMALL_RADIUS,
         ControlStyle::ghost(&config.theme).fill(state),
     );
-    let square = Rect::from_center_size(rect.center(), Vec2::splat(icon_in(spec.size)));
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(icon_side(&spec)));
     draw_icon(&painter, square, spec.kind, spec.color);
     // Кольцо фокуса говорит, куда уйдёт ввод с клавиатуры.
     draw_focus_ring(ui, rect, 4.0, state, config);
@@ -150,6 +152,15 @@ pub fn icon_button_with(
     match availability.reason() {
         Some(reason) => response.on_disabled_hover_text(reason),
         None => response.on_hover_text(spec.tooltip),
+    }
+}
+
+/// Квадрат набора занимает почти всё поле, а крестик и чёрточка — только его середину. В меньшем
+/// поле квадрат выходит с ними одной величины, и кнопки окна смотрятся ровным рядом.
+const fn icon_side(spec: &IconButtonSpec<'_>) -> f32 {
+    match spec.kind {
+        IconKind::Maximize => TINY_ICON,
+        _ => icon_in(spec.size),
     }
 }
 

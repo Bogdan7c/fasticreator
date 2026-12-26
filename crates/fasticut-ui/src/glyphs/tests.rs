@@ -24,30 +24,32 @@ fn every_icon() -> impl Iterator<Item = Icon> {
     buttons.chain(timeline.map(|&kind| for_timeline_icon(kind)))
 }
 
-/// Плотные точки линий SVG: файл разбирает usvg, а не наш генератор.
-fn drawn_points(source: &Path) -> Vec<Pt> {
+type Segment = (Pt, Pt);
+
+/// Линии SVG короткими отрезками: файл разбирает usvg, а не наш генератор.
+fn drawn_segments(source: &Path) -> Vec<Segment> {
     let text = std::fs::read_to_string(source).unwrap();
     let (options, resolvers) = (usvg::Options::default(), usvg::Resolvers::default());
     let tree = usvg::Tree::from_str(&text, &options, &resolvers).unwrap();
-    let mut points = Vec::new();
-    collect(tree.root(), &mut points);
-    points
+    let mut segments = Vec::new();
+    collect(tree.root(), &mut segments);
+    segments
 }
 
-fn collect(group: &usvg::Group, points: &mut Vec<Pt>) {
+fn collect(group: &usvg::Group, segments: &mut Vec<Segment>) {
     for node in group.children() {
         match node {
-            usvg::Node::Group(inner) => collect(inner, points),
-            usvg::Node::Path(path) => sample(path.data(), points),
+            usvg::Node::Group(inner) => collect(inner, segments),
+            usvg::Node::Path(path) => split(path.data(), segments),
             usvg::Node::Image(_) | usvg::Node::Text(_) => panic!("в значке только линии"),
         }
     }
 }
 
-/// Точек на одну команду: на дуге в четверть круга радиусом 10 это шаг 0,25 клетки.
+/// Отрезков на одну команду: от дуги в четверть круга радиусом 10 они отходят на 0,001 клетки.
 const STEPS: u8 = 64;
 
-fn sample(path: &usvg::tiny_skia_path::Path, points: &mut Vec<Pt>) {
+fn split(path: &usvg::tiny_skia_path::Path, segments: &mut Vec<Segment>) {
     let mut pen = Point::zero();
     let mut start = Point::zero();
     for segment in path.segments() {
@@ -55,7 +57,6 @@ fn sample(path: &usvg::tiny_skia_path::Path, points: &mut Vec<Pt>) {
             PathSegment::MoveTo(to) => {
                 start = to;
                 pen = to;
-                points.push((to.x, to.y));
                 continue;
             }
             PathSegment::LineTo(to) => ([pen, to], to),
@@ -67,6 +68,7 @@ fn sample(path: &usvg::tiny_skia_path::Path, points: &mut Vec<Pt>) {
             !matches!(segment, PathSegment::QuadTo(..)),
             "квадратичных кривых в наборе не было: проверке нужна их формула"
         );
+        let mut last = (pen.x, pen.y);
         for step in 1..=STEPS {
             let t = f32::from(step) / f32::from(STEPS);
             let near = 1.0 - t;
@@ -83,21 +85,21 @@ fn sample(path: &usvg::tiny_skia_path::Path, points: &mut Vec<Pt>) {
                     .map(|(weight, knot)| weight * knot)
                     .sum()
             };
-            points.push((
+            let next = (
                 mix([pen.x, bends[0].x, bends[1].x, end.x]),
                 mix([pen.y, bends[0].y, bends[1].y, end.y]),
-            ));
+            );
+            segments.push((last, next));
+            last = next;
         }
         pen = end;
     }
 }
 
-fn distance_to_glyph(glyph: &Glyph, (x, y): Pt) -> f32 {
-    glyph
-        .contours
+fn distance(segments: &[Segment], (x, y): Pt) -> f32 {
+    segments
         .iter()
-        .flat_map(Contour::segments)
-        .map(|((ax, ay), (bx, by))| {
+        .map(|&((ax, ay), (bx, by))| {
             let (dx, dy) = (bx - ax, by - ay);
             let length = dx * dx + dy * dy;
             let along = if length > 0.0 {
@@ -108,6 +110,30 @@ fn distance_to_glyph(glyph: &Glyph, (x, y): Pt) -> f32 {
             (x - ax - along * dx).hypot(y - ay - along * dy)
         })
         .fold(f32::INFINITY, f32::min)
+}
+
+/// Шаг проверки вдоль отрезка, в клетках.
+const PROBE_STEP: f32 = 0.1;
+
+/// Самая далёкая от `others` точка на отрезках `segments` и расстояние до неё. Проверяется вся
+/// длина, а не концы: у лишней хорды оба конца лежат на верной линии.
+fn farthest(segments: &[Segment], others: &[Segment]) -> (Pt, f32) {
+    segments
+        .iter()
+        .flat_map(|&((ax, ay), (bx, by))| {
+            let count = ((bx - ax).hypot(by - ay) / PROBE_STEP).ceil().max(1.0) as u16;
+            (0..=count).map(move |index| {
+                let along = f32::from(index) / f32::from(count);
+                (ax + (bx - ax) * along, ay + (by - ay) * along)
+            })
+        })
+        .map(|point| (point, distance(others, point)))
+        .max_by(|(_, one), (_, other)| one.total_cmp(other))
+        .expect("в значке есть линии")
+}
+
+fn table_segments(glyph: &Glyph) -> Vec<Segment> {
+    glyph.contours.iter().flat_map(Contour::segments).collect()
 }
 
 #[test]
@@ -121,25 +147,34 @@ fn table_matches_the_svg_files() {
     let table: BTreeSet<String> = lucide::ALL.iter().map(|g| g.name.to_owned()).collect();
     assert_eq!(files, table, "запустите python3 tools/icons/generate.py");
     for glyph in lucide::ALL {
-        let drawn = drawn_points(&folder.join(format!("{}.svg", glyph.name)));
-        // Весь рисунок есть в таблице…
-        for &point in &drawn {
-            let away = distance_to_glyph(glyph, point);
-            assert!(
-                away <= TOLERANCE,
-                "{}: {point:?} мимо на {away}",
-                glyph.name
-            );
-        }
-        // …и ничего лишнего: каждая её вершина лежит на линии файла.
-        for &(x, y) in glyph.contours.iter().flat_map(|contour| contour.points()) {
-            let away = drawn
-                .iter()
-                .map(|&(px, py)| (px - x).hypot(py - y))
-                .fold(f32::INFINITY, f32::min);
-            assert!(away <= 0.2, "{}: лишняя точка ({x}, {y})", glyph.name);
-        }
+        let drawn = drawn_segments(&folder.join(format!("{}.svg", glyph.name)));
+        let table = table_segments(glyph);
+        let (point, away) = farthest(&drawn, &table);
+        assert!(
+            away <= TOLERANCE,
+            "{}: в таблице нет линии у {point:?}, до ближайшей {away}",
+            glyph.name
+        );
+        let (point, away) = farthest(&table, &drawn);
+        assert!(
+            away <= TOLERANCE,
+            "{}: лишняя линия у {point:?}, до ближайшей {away}",
+            glyph.name
+        );
     }
+}
+
+/// Сама сверка замечает хорду, которая зря замкнула дугу: её концы лежат на верной линии.
+#[test]
+fn comparison_notices_a_needless_chord() {
+    static ARC: [Pt; 3] = [(4.0, 12.0), (12.0, 4.0), (20.0, 12.0)];
+    let segments = |contour: Contour| contour.segments().collect::<Vec<_>>();
+    let (open, closed) = (
+        segments(Contour::Open(&ARC)),
+        segments(Contour::Closed(&ARC)),
+    );
+    assert!(farthest(&open, &closed).1 <= TOLERANCE);
+    assert!(farthest(&closed, &open).1 > 5.0);
 }
 
 #[test]

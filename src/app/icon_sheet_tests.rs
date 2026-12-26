@@ -2,10 +2,12 @@
 //! когда добавляют значок или меняют рисование.
 
 use crate::config::AppConfig;
-use crate::theme::shape::{LARGE_ICON, SMALL_ICON, TINY_ICON, TOOL_ICON};
+use crate::theme::shape::{BUTTON_HEIGHT, LARGE_ICON, SMALL_ICON, TINY_ICON, TOOL_ICON};
+use crate::widgets::chrome::icon_button;
+use crate::widgets::control::Selection;
 use crate::widgets::icons::IconKind;
 use crate::widgets::timeline_icons::TimelineIconKind;
-use egui::{Align2, FontId, Pos2, Rect, Vec2};
+use egui::{Align2, FontId, Pos2, Rect, UiBuilder, Vec2};
 use egui_kittest::Harness;
 use fasticut_ui::glyph::Icon;
 use fasticut_ui::glyphs;
@@ -115,4 +117,39 @@ fn every_icon_reaches_the_screen_in_the_middle_of_its_place() {
         let is_inside = |&(x, y): &(u32, u32)| field.contains(&x) && field.contains(&y);
         assert!(painted.iter().all(is_inside), "значок {index} вылез");
     }
+}
+
+/// Свернуть, развернуть и закрыть стоят рядом: ни один рисунок не крупнее соседа на глаз.
+#[test]
+fn window_buttons_are_drawn_at_one_size() {
+    const KINDS: [IconKind; 3] = [IconKind::Minimize, IconKind::Maximize, IconKind::Close];
+    let side = BUTTON_HEIGHT;
+    let config = AppConfig::default();
+    let back = config.theme.panel_bg;
+    let mut harness = Harness::builder()
+        .renderer(crate::painter::snapshots::renderer())
+        .with_size(Vec2::new(side * KINDS.len() as f32, side))
+        .with_pixels_per_point(1.0)
+        .build_ui(move |ui| {
+            ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, back);
+            for (index, kind) in KINDS.into_iter().enumerate() {
+                let corner = Pos2::new(index as f32 * side, 0.0);
+                let place = Rect::from_min_size(corner, Vec2::splat(side));
+                let ink = config.theme.text_primary;
+                ui.scope_builder(UiBuilder::new().max_rect(place), |button| {
+                    icon_button(button, side, kind, ink, Selection::Normal, "", &config);
+                });
+            }
+        });
+    harness.run();
+    let image = harness.render().expect("кнопки рендерятся");
+    let is_painted = |x: u32, y: u32| image.get_pixel(x, y).0[..3] != back.to_array()[..3];
+    let widths = [0, 1, 2].map(|index| {
+        let left = index * side as u32;
+        let columns = left..left + side as u32;
+        let painted = columns.filter(|&x| (0..side as u32).any(|y| is_painted(x, y)));
+        painted.count()
+    });
+    let (narrow, wide) = (widths.iter().min().unwrap(), widths.iter().max().unwrap());
+    assert!(*narrow >= 9 && wide - narrow <= 2, "{widths:?}");
 }

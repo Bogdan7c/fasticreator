@@ -133,3 +133,47 @@ fn every_slider_changes_something() {
     }
     assert!(checked > 12, "ползунков на экране: {checked}");
 }
+
+/// Значки, нарисованные внутри `place`, по именам текстур.
+fn icons_in(window: &Window, place: Rect) -> Vec<String> {
+    let textures = window.harness.ctx.tex_manager();
+    let textures = textures.read();
+    let shapes = &window.harness.output().shapes;
+    let meshes = shapes.iter().filter_map(|clipped| match &clipped.shape {
+        egui::Shape::Mesh(mesh) => Some(mesh),
+        _ => None,
+    });
+    meshes
+        .filter(|mesh| place.contains_rect(mesh.calc_bounds()))
+        .filter_map(|mesh| Some(textures.meta(mesh.texture_id)?.name.clone()))
+        .collect()
+}
+
+/// Замок показывает, заперта ли дорожка: по одной яркости открытую от запертой не отличить.
+#[test]
+fn track_lock_shows_whether_the_track_is_locked() {
+    const OPEN: &str = "icon-lock-open-outline";
+    const LOCKED: &str = "icon-lock-outline";
+    let mut window = Window::new();
+    let locks = |window: &Window| -> Vec<Rect> {
+        let nodes = window.harness.get_all_by_label("Lock / unlock track");
+        nodes.map(|node| node.rect()).collect()
+    };
+    let shown = |window: &Window| -> Vec<String> {
+        let places = locks(window).into_iter();
+        places.flat_map(|place| icons_in(window, place)).collect()
+    };
+    let before = shown(&window);
+    assert!(before.len() > 1 && before.iter().all(|name| name == OPEN));
+
+    let first = locks(&window)[0].center();
+    window.click_at(first, PRIMARY, Modifiers::NONE);
+    let tracks = window.app().document().tracks();
+    assert_eq!(tracks.iter().filter(|track| track.locked()).count(), 1);
+    let after = shown(&window);
+    assert_eq!(after[0], LOCKED);
+    assert!(after[1..].iter().all(|name| name == OPEN));
+
+    window.click_at(first, PRIMARY, Modifiers::NONE);
+    assert_eq!(shown(&window), before);
+}

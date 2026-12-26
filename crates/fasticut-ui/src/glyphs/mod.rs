@@ -93,6 +93,7 @@ pub const fn for_timeline_icon(kind: TimelineIconKind) -> Icon {
         TimelineIconKind::Fit => &lucide::MOVE_HORIZONTAL,
         TimelineIconKind::Eye => &lucide::EYE,
         TimelineIconKind::Lock => &lucide::LOCK,
+        TimelineIconKind::Unlock => &lucide::LOCK_OPEN,
         TimelineIconKind::Volume => &lucide::VOLUME_2,
         TimelineIconKind::Film => &lucide::FILM,
         TimelineIconKind::TextTrack => &lucide::TYPE,

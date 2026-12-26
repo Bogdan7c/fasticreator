@@ -204,7 +204,11 @@ fn show_buttons(ui: &mut Ui, config: &AppConfig, track: &Track, actions: &mut Ve
         }
     }
     let locked = Selection::of(track.locked());
-    let icon = TimelineIconKind::Lock;
+    let icon = if track.locked() {
+        TimelineIconKind::Lock
+    } else {
+        TimelineIconKind::Unlock
+    };
     if header_button(ui, icon, locked, "Lock / unlock track", config) {
         request(TrackState::Lock(!track.locked()));
     }
