@@ -1,29 +1,17 @@
 //! Общий звук таймлайна. Один микшер работает и для динамиков, и для экспорта.
 use crate::{
-    cleaning::{Entrance, OpenVoice},
-    decode::{
-        audio::{AudioReader, AudioShape},
-        stretch::StretchedSound,
-    },
     error::{EngineError, Result},
     render::LayerIssue,
     time::{MediaRange, MediaTime},
-    timeline::{
-        AudioClip, AudioFormat, AudioTrack, Material, MediaSegment, Pace, Pitch, PlaybackSpeed,
-        StyleSource, Timeline,
-    },
+    timeline::{AudioClip, AudioFormat, AudioTrack, Timeline},
 };
 use effects::{EffectRun, Request};
-use handover::{Entry, Heard, Reach, Tail};
+use handover::{Entry, Reach, Tail};
 use layers::{Ceiling, OpenLayer};
 use master::Master;
-use nested::Desk;
+use open_clip::OpenClip;
 use ramp::RAMP;
-use std::{
-    collections::{BTreeSet, HashMap},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::collections::{BTreeSet, HashMap};
 use strip::Strip;
 
 mod card_report;
@@ -37,6 +25,7 @@ mod limiter;
 mod loudness;
 mod master;
 mod nested;
+mod open_clip;
 mod ramp;
 mod soft_edge;
 mod strip;
@@ -54,199 +43,6 @@ const GAIN_STEP: usize = 64;
 /// звук кусками по полсекунды: дальше этого клип в ближайшем куске не понадобится. Настройкой не
 /// делаем: от числа зависит только, сколько раз откроют один и тот же файл.
 const KEPT_AHEAD: MediaTime = MediaTime::from_ticks(crate::time::TICKS_PER_SECOND / 2);
-
-/// Что именно читает открытый клип.
-enum OpenMaterial {
-    File(PathBuf),
-    /// Файл, голос которого очищают от шума.
-    Voice(OpenVoice),
-    Montage(Desk),
-}
-
-impl OpenMaterial {
-    /// `before` — чем этот клип читался до сих пор.
-    fn new(clip: &AudioClip, before: Option<&Self>) -> Self {
-        match (&clip.segment.material, &clip.cleaning) {
-            (Material::File(path), None) => Self::File(path.clone()),
-            (Material::File(path), Some(cleaning)) => {
-                let is_heard = matches!(before, Some(Self::File(open)) if open == path);
-                let entrance = if is_heard {
-                    Entrance::OverOriginal
-                } else {
-                    Entrance::Settled
-                };
-                Self::Voice(OpenVoice::new(cleaning, entrance))
-            }
-            (Material::Montage(timeline), _) => Self::Montage(Desk::new(timeline.clone())),
-        }
-    }
-
-    /// Годится ли читатель для материала этого клипа.
-    fn accepts(&self, clip: &AudioClip) -> bool {
-        match (self, &clip.segment.material) {
-            (Self::File(open), Material::File(path)) => open == path && clip.cleaning.is_none(),
-            // Выключенную очистку читатель доводит до нуля сам: открывать файл заново незачем.
-            (Self::Voice(open), Material::File(path)) => match &clip.cleaning {
-                Some(cleaning) => open.accepts(&cleaning.voice),
-                None => open.source() == path.as_path(),
-            },
-            // Содержимое составного клипа обновляется на ходу, см. [`Self::refresh`].
-            (Self::Montage(_), Material::Montage(_)) => true,
-            _ => false,
-        }
-    }
-
-    /// Отдаёт читателю свежие настройки и содержимое. Отвечает, надо ли читать место заново.
-    fn refresh(&self, clip: &AudioClip) -> bool {
-        match (self, &clip.segment.material) {
-            (Self::Voice(open), _) => {
-                open.follow(clip.cleaning.as_ref());
-                false
-            }
-            (Self::Montage(desk), Material::Montage(timeline)) => desk.show(timeline),
-            _ => false,
-        }
-    }
-
-    fn reader(&self, shape: AudioShape) -> Result<AudioReader> {
-        match self {
-            Self::File(path) => AudioReader::open(path, shape),
-            Self::Voice(open) => Ok(AudioReader::over(open.sound()?, shape)),
-            Self::Montage(desk) => {
-                let sound = desk.sound(shape.format);
-                Ok(AudioReader::over(sound, shape))
-            }
-        }
-    }
-}
-
-/// Чем читается ход клипа по материалу.
-enum Voice {
-    /// Одна скорость на весь клип, высота прежняя: темп меняет FFmpeg.
-    Steady(AudioReader),
-    /// Скорость меняется по ходу или ведёт за собой высоту.
-    Stretched(StretchedSound),
-}
-
-/// По чему видно, что открытый читатель годится: остальное он узнаёт при каждом чтении.
-#[derive(Clone, PartialEq)]
-struct VoiceKind {
-    /// С какой скоростью читается сам материал.
-    shape: AudioShape,
-    stretched: bool,
-}
-
-impl VoiceKind {
-    fn of(segment: &MediaSegment, format: AudioFormat) -> Self {
-        let (speed, stretched) = match &segment.pace {
-            Pace::Steady(speed) if segment.pitch == Pitch::Keep => (*speed, false),
-            // Обычной скорости менять нечего, как высоту ни держи.
-            Pace::Steady(speed) if speed.as_f64().abs() == 1.0 => (*speed, false),
-            pace => {
-                let numerator = if pace.is_backward() { -1 } else { 1 };
-                let plain = PlaybackSpeed {
-                    numerator,
-                    denominator: 1,
-                };
-                (plain, true)
-            }
-        };
-        Self {
-            shape: AudioShape { format, speed },
-            stretched,
-        }
-    }
-}
-
-struct OpenClip {
-    material: OpenMaterial,
-    kind: VoiceKind,
-    /// Место и ход, для которых читатель стоит там, где стоит.
-    source_start: MediaTime,
-    pace: Pace,
-    pitch: Pitch,
-    voice: Voice,
-    /// Отсчёт клипа, который читатель отдаст следующим.
-    next_sample: i64,
-    effects: EffectRun,
-    /// Каким клип слышали в прошлый раз.
-    heard: Option<Heard>,
-    /// Отсчёт монтажа, на котором клип зазвучал посреди волны; пока он нарастает.
-    arrived: Option<i64>,
-}
-
-impl OpenClip {
-    /// Запоминает кусок до отсчёта монтажа `end` и отвечает прежней громкостью, если её сменили
-    /// прямо во время звучания: от неё нужно перейти плавно. После прыжка переходить не от чего.
-    fn replaced_style(
-        &mut self,
-        clip: &AudioClip,
-        start: i64,
-        end: i64,
-    ) -> Option<Arc<dyn StyleSource>> {
-        let now = Heard {
-            clip: clip.clone(),
-            until: end,
-        };
-        let before = self.heard.replace(now)?;
-        let (old, new) = (before.clip.style, &clip.style);
-        let is_same = std::ptr::addr_eq(Arc::as_ptr(&old), Arc::as_ptr(new));
-        (before.until == start && !is_same).then_some(old)
-    }
-
-    /// Дозвучал ли клип до одного из этих отсчётов.
-    fn is_heard_within(&self, places: std::ops::Range<i64>) -> bool {
-        let heard = self.heard.as_ref();
-        heard.is_some_and(|heard| places.contains(&heard.until))
-    }
-
-    /// Читает исходный звук клипа с отсчёта `at`; за концом файла — тишина.
-    fn read_source(
-        voice: &mut Voice,
-        format: AudioFormat,
-        next_sample: &mut i64,
-        clip: &AudioClip,
-        at: i64,
-        target: &mut [f32],
-    ) -> Result<()> {
-        let jumped = *next_sample != at;
-        match voice {
-            Voice::Steady(reader) => {
-                if jumped {
-                    let position = MediaTime::from_samples(at, format.sample_rate);
-                    let position = clip.segment.source_time(position);
-                    reader.seek(position.max(MediaTime::ZERO))?;
-                }
-                reader.read(target)?;
-            }
-            Voice::Stretched(sound) => {
-                if jumped {
-                    sound.seek(&clip.segment, at)?;
-                }
-                sound.read(&clip.segment, target)?;
-            }
-        }
-        *next_sample = at + (target.len() / usize::from(format.channels.max(1))) as i64;
-        Ok(())
-    }
-
-    /// Звук клипа после его эффектов.
-    fn read(&mut self, clip: &AudioClip, start: i64, length: usize) -> Result<Vec<f32>> {
-        let format = self.kind.shape.format;
-        let request = Request {
-            format,
-            effects: &clip.effects,
-            origin: clip.range.start,
-            start,
-            length,
-        };
-        let (voice, next_sample) = (&mut self.voice, &mut self.next_sample);
-        let heard = self.effects.read(&request, |at, portion| {
-            Self::read_source(voice, format, next_sample, clip, at, portion)
-        })?;
-        Ok(heard.processed)
-    }
-}
 
 /// Что нужно знать о монтаже, чтобы сложить любой его кусок.
 #[derive(Clone, Copy)]
@@ -569,12 +365,9 @@ impl Stack {
             if let Err(error) = self.add_clip(scene, clip, first, entry, block) {
                 faults.record(clip.id, error);
             }
-            if let Some(OpenMaterial::Montage(desk)) =
-                self.clips.get(&clip.id).map(|open| &open.material)
-            {
-                for error in desk.take_errors() {
-                    faults.mention(clip.id, error);
-                }
+            let open = self.clips.get(&clip.id);
+            for error in open.map(OpenClip::take_inner_errors).unwrap_or_default() {
+                faults.mention(clip.id, error);
             }
         }
         self.reach.read_track(height, end);
@@ -620,12 +413,7 @@ impl Stack {
         let format = scene.format;
         let clip_sample = at - scene.samples(clip.range).0;
         let open = self.open_clip(format, clip)?;
-        match entry {
-            Entry::Continues => {}
-            Entry::Plain => open.arrived = None,
-            Entry::MidWave => open.arrived = Some(at),
-        }
-        let arrived = open.arrived;
+        let arrived = open.enter(entry, at);
         let samples = open.read(clip, clip_sample, block.len())?;
         let channels = scene.channels();
         let frames = block.len() / channels;
@@ -676,51 +464,15 @@ impl Stack {
 
     /// Открытый файл клипа. Место чтения выбирает сам [`OpenClip`].
     fn open_clip(&mut self, format: AudioFormat, clip: &AudioClip) -> Result<&mut OpenClip> {
-        let segment = &clip.segment;
-        let kind = VoiceKind::of(segment, format);
-        let reusable = self
-            .clips
-            .get(&clip.id)
-            .is_some_and(|open| open.kind == kind && open.material.accepts(clip));
-        if !reusable {
-            let before = self.clips.get(&clip.id).map(|open| &open.material);
-            let material = OpenMaterial::new(clip, before);
-            let reader = material.reader(kind.shape.clone())?;
-            let voice = if kind.stretched {
-                Voice::Stretched(StretchedSound::new(reader))
-            } else {
-                Voice::Steady(reader)
-            };
-            self.clips.insert(
-                clip.id,
-                OpenClip {
-                    material,
-                    kind,
-                    source_start: segment.source_start,
-                    pace: segment.pace.clone(),
-                    pitch: segment.pitch,
-                    voice,
-                    next_sample: i64::MIN,
-                    effects: EffectRun::default(),
-                    heard: None,
-                    arrived: None,
-                },
-            );
+        let before = self.clips.get(&clip.id);
+        if !before.is_some_and(|open| open.accepts(clip, format)) {
+            let opened = OpenClip::open(clip, format, before)?;
+            self.clips.insert(clip.id, opened);
         }
         let Some(open) = self.clips.get_mut(&clip.id) else {
             return Err(EngineError::InvalidRequest("клип не открыт".into()));
         };
-        // Клипу могли сменить место в исходнике или ход: номер отсчёта тот же, а звук другой.
-        let moved = open.source_start != segment.source_start
-            || open.pace != segment.pace
-            || open.pitch != segment.pitch;
-        if open.material.refresh(clip) || moved {
-            open.source_start = segment.source_start;
-            open.pace = segment.pace.clone();
-            open.pitch = segment.pitch;
-            open.next_sample = i64::MIN;
-            open.effects.forget();
-        }
+        open.follow(clip);
         Ok(open)
     }
 }
