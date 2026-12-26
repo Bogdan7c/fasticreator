@@ -49,7 +49,7 @@ pub(super) struct UiFrame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DrawOutcome {
     /// Кадр принят очередью показа. Что он был на экране, это не значит: см. [`WindowOutput::fate`].
-    Shown,
+    Queued,
     Dropped(FrameDropReason),
 }
 
@@ -66,7 +66,7 @@ fn draw_until_accepted(
 ) -> Result<DrawOutcome> {
     for _ in 0..TRIES_PER_FRAME {
         match draw()? {
-            Ok(Presented::Accepted(_)) => return Ok(DrawOutcome::Shown),
+            Ok(Presented::Accepted(_)) => return Ok(DrawOutcome::Queued),
             Ok(Presented::Outdated) => {}
             Ok(Presented::SurfaceLost) => {
                 return Ok(DrawOutcome::Dropped(FrameDropReason::SurfaceLost));
@@ -243,10 +243,10 @@ mod tests {
     /// отказов об этом не слышат.
     #[test]
     fn a_frame_the_window_outgrew_is_drawn_again_at_once() {
-        assert_eq!(draw_against(&[]), (DrawOutcome::Shown, 1));
+        assert_eq!(draw_against(&[]), (DrawOutcome::Queued, 1));
         assert_eq!(
             draw_against(&[Presented::Outdated]),
-            (DrawOutcome::Shown, 2)
+            (DrawOutcome::Queued, 2)
         );
     }
 

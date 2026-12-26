@@ -113,6 +113,8 @@ const RULES: &[Rule] = &[
     pure("lettering", Reach::Desktop),
     // `rustix::fs` и C-сборка TLS.
     pure("model-store", Reach::Unix),
+    // Тянет `lettering` и `formula`: дальше них не собирается.
+    pure("measure", Reach::DesktopLibraryOutsideLinux),
     pure("projection", Reach::Mobile),
     pure("property", Reach::Mobile),
     // QuickJS не несёт готовых привязок для Android и iOS.

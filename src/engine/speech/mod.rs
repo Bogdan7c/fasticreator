@@ -52,7 +52,7 @@ impl GpuSpeech {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, EngineError> {
         let transcriber = Transcriber::start(neural, wake)
-            .map_err(|error| EngineError::Neural(error.to_string()))?;
+            .map_err(|error| EngineError::Neural(error.to_string().into()))?;
         Ok(Self { shelf, transcriber })
     }
 }

@@ -4,35 +4,12 @@
 # правило | файл | цель | сколько раз | шаг, который уберёт | причина
 
 # Направления: модуль называет то, что стоит выше него в ORDER (layers.rs).
-direction | src/cache_making/helper.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
-direction | src/captions/cut.rs | state | 1 | CORE-02 | типы для полок и библиотеки лежат в состоянии окна: переносятся вниз
-direction | src/captions/mod.rs | state | 1 | CORE-02 | типы для полок и библиотеки лежат в состоянии окна: переносятся вниз
-direction | src/effect_library/offers.rs | state | 1 | CORE-02 | типы для полок и библиотеки лежат в состоянии окна: переносятся вниз
-direction | src/engine/shelves.rs | workspace | 3 | CORE-02 | движок берёт умолчания из настроек окна: получать параметром
-direction | src/engine/speech/montage.rs | state | 6 | CORE-02 | типы расшифровки лежат в состоянии окна: переносятся вниз
 direction | src/export/helper.rs | cache_making | 5 | CORE-02 | экспорт и работа впрок зовут друг друга: общий сборщик монтажа в engine
-direction | src/export/helper.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
-direction | src/library/creative.rs | state | 2 | CORE-02 | типы для полок и библиотеки лежат в состоянии окна: переносятся вниз
-direction | src/model/ruler.rs | engine | 7 | CORE-02 | замер букв и фигур спускается в document (контракты, раздел 1)
-direction | src/scene/build.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
-direction | src/scene/build.rs | workspace | 1 | CORE-02 | сценарий берёт настройки окна: получать параметром
-direction | src/scene/materials.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
-direction | src/scene/mod.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
-direction | src/template_shelf/opening.rs | ui | 1 | CORE-03 | тексты отказов берутся из ui::notices: ядру нужны коды отказов
-direction | src/ui/notices.rs | app | 5 | CORE-03 | тексты отказов знают типы ошибок окна: ошибки переезжают к владельцам
-direction | src/widgets/import_tile.rs | ui | 4 | CORE-02 | виджет берёт части панелей и тексты из ui: общее переезжает вниз
-direction | src/workspace/mod.rs | state | 1 | CORE-02 | правило пауз лежит в состоянии окна, ему место в ядре
-direction | src/workspace/settings.rs | state | 1 | CORE-02 | правило пауз лежит в состоянии окна, ему место в ядре
 
 # Будущие крейты документа, ядра и движка называют окно или движок.
 extern | src/drawings/mod.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
-extern | src/editor/color_grip.rs | media_engine | 2 | CORE-02 | чистая математика цвета лежит в движке: переносится в crates/color
-extern | src/editor/color_match.rs | media_engine | 3 | CORE-02 | чистая математика цвета лежит в движке: переносится в crates/color
-extern | src/editor/color_pick.rs | media_engine | 3 | CORE-02 | чистая математика цвета лежит в движке: переносится в crates/color
 extern | src/effect_library/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 extern | src/file_watch.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
-extern | src/model/fixtures/mod.rs | egui | 1 | CORE-02 | размер окна в ключах запуска: разбор ключей уходит в оболочку
-extern | src/project_file/masks.rs | media_engine | 2 | CORE-02 | упаковка маски — чистая функция, ей место вне движка
 extern | src/scene/materials.rs | media_engine | 5 | CORE-02 | разбор материалов сценария идёт через порт ядра, а не движок
 extern | src/template_shelf/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 

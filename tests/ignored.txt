@@ -61,7 +61,8 @@ crates/physics/tests/ripples.rs::frames | рисует картинки, а не
 crates/physics/tests/shatter.rs::shards_cost | замер, а не проверка
 crates/physics/tests/solids.rs::ten_seconds_cost | замер, а не проверка
 crates/physics/tests/ties.rs::ten_seconds_cost | замер, а не проверка
-src/app/icon_sheet_tests.rs::capture_icon_sheet | Ручной генератор листа значков для сверки с эталоном
+crates/trace/tests/cost.rs::cost_of_one_record | замер, а не проверка
+src/app/icon_sheet_tests.rs::capture_icon_sheet | Рисует лист значков в target/icon-sheet: его смотрит человек
 src/app/load_tests.rs::long_project_frame_cost | замер, а не проверка
 src/app/playback_tests.rs::write_live_project | готовит файл для ручного запуска
 src/app/title_tests.rs::title_inspector_picture | пишет картинку в FASTICUT_GALLERY
@@ -79,6 +80,7 @@ src/engine/solids/waves_tests.rs::wave_scenes | рисует картинки, �
 src/engine/tool_tests.rs::waiting_for_the_first_frame | замер, а не проверка
 src/model/project/compound/center_tests.rs::a_hundred_copies_are_measured | замер, а не проверка
 src/model/project/ears_tests.rs::a_wave_under_sound_costs | замер, а не проверка
+src/model/ruler/tests.rs::write_measures | пишет файл
 src/shell/gpu_tests.rs::native_empty_demo_refuse_and_submit | Requires Linux desktop and Vulkan/NV12 GPU; run explicitly for S19 acceptance
 src/shell/gpu_tests.rs::native_input_platform_editor_submit | Requires X11/XWayland desktop and Vulkan/NV12 GPU; synthetic WindowEvent IME is not OS candidates
 tests/export_helper.rs::av1_full_hd_has_no_black_edge | нужен кодер видеокарты; запускать отдельно от остальных

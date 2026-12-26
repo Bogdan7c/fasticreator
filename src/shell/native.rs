@@ -293,7 +293,7 @@ impl WindowRuntime {
             },
         )?;
         let frame_outcome = match outcome {
-            DrawOutcome::Shown => {
+            DrawOutcome::Queued => {
                 self.drop_policy.on_submitted();
                 NativeFrameOutcome::Submitted
             }
@@ -301,7 +301,7 @@ impl WindowRuntime {
                 let decision = self.drop_policy.on_dropped(reason);
                 // Причину сообщаем один раз за серию: повтор каждые 16 мс засорял бы stderr.
                 if decision.should_report {
-                    eprintln!("Native frame skipped before submit: {reason:?}");
+                    eprintln!("Native frame was not accepted: {reason:?}");
                 }
                 match decision.action {
                     // Окно скрыто/свёрнуто: таймер не нужен, redraw придёт от события окна.

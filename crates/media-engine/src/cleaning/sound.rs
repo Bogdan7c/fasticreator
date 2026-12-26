@@ -234,7 +234,9 @@ impl Pieces {
         };
         let mut samples = vec![0.0; length];
         open.read(inside, self.channels, &mut samples)
-            .map_err(|error| EngineError::Neural(format!("чистый звук не читается: {error}")))?;
+            .map_err(|error| {
+                EngineError::Neural(format!("чистый звук не читается: {error}").into())
+            })?;
         Ok(Some(samples))
     }
 }

@@ -73,7 +73,7 @@ mod tests {
                 "No sound in день рождения.mov",
             ),
             (
-                EngineError::Gpu(reason()),
+                EngineError::Gpu(reason().into()),
                 "The graphics card could not draw this frame.",
             ),
             (EngineError::Encode(reason()), "Export failed."),

@@ -38,6 +38,34 @@ impl From<&str> for CardFailure {
     }
 }
 
+/// Отказ нейросети. `fault` известен, если виновата видеокарта, а не веса или устройство самой сети.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeuralFailure {
+    pub fault: Option<GpuFault>,
+    pub reason: String,
+}
+
+impl std::fmt::Display for NeuralFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.reason)
+    }
+}
+
+impl From<String> for NeuralFailure {
+    fn from(reason: String) -> Self {
+        Self {
+            fault: None,
+            reason,
+        }
+    }
+}
+
+impl From<&str> for NeuralFailure {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum EngineError {
     #[error("файл не найден: {0}")]
@@ -63,7 +91,7 @@ pub enum EngineError {
         fault: gpu::ShaderFault,
     },
     #[error("нейросеть: {0}")]
-    Neural(String),
+    Neural(NeuralFailure),
     #[error("звуковое устройство: {0}")]
     AudioDevice(String),
     #[error("микрофон: {0}")]
@@ -90,11 +118,11 @@ impl EngineError {
         })
     }
 
-    /// Вид отказа видеокарты. `None`: виновата не она либо отказ пришёл от нейросети. Та вид знает
-    /// (`NeuralError::Gpu`), но [`Self::Neural`] хранит одни слова, и он теряется при переводе.
+    /// Вид отказа видеокарты, чьей бы работой она ни была занята. `None`: виновата не она.
     pub fn gpu_fault(&self) -> Option<GpuFault> {
         match self {
             Self::Gpu(failure) => Some(failure.fault),
+            Self::Neural(failure) => failure.fault,
             Self::Shader { .. } => Some(GpuFault::Shader),
             _ => None,
         }
@@ -140,7 +168,14 @@ impl From<gpu::GpuError> for EngineError {
 
 impl From<neural::NeuralError> for EngineError {
     fn from(error: neural::NeuralError) -> Self {
-        Self::Neural(error.to_string())
+        let fault = match &error {
+            neural::NeuralError::Gpu(failure) => Some(failure.fault()),
+            _ => None,
+        };
+        Self::Neural(NeuralFailure {
+            fault,
+            reason: error.to_string(),
+        })
     }
 }
 
@@ -176,6 +211,16 @@ mod tests {
             assert_eq!(error.gpu_fault(), Some(fault));
             assert_eq!(error.to_string(), words);
         }
+        // Нейросети занимают больше всех видеопамяти: их отказ говорит о виде то же, а словами — о нейросети.
+        let hungry = neural::NeuralError::Gpu(GpuError::OutOfMemory("Tensors: занято".into()));
+        let hungry = EngineError::from(hungry);
+        assert_eq!(hungry.gpu_fault(), Some(GpuFault::OutOfMemory));
+        assert_eq!(
+            hungry.to_string(),
+            "нейросеть: не хватило видеопамяти: Tensors: занято"
+        );
+        let spoiled = neural::NeuralError::Weights("файл короче".into());
+        assert_eq!(EngineError::from(spoiled).gpu_fault(), None);
         let plain = EngineError::Gpu("расчёт физики прервался".into());
         assert_eq!(plain.gpu_fault(), Some(GpuFault::Other));
         assert_eq!(plain.to_string(), "видеокарта: расчёт физики прервался");

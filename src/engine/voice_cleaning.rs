@@ -28,7 +28,7 @@ impl GpuVoiceCleaning {
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, EngineError> {
         let cleaner = VoiceCleaner::start(neural, shelf_limit, wake)
-            .map_err(|error| EngineError::Neural(error.to_string()))?;
+            .map_err(|error| EngineError::Neural(error.to_string().into()))?;
         Ok(Self { cleaner })
     }
 }

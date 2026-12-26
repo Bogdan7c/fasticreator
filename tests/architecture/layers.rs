@@ -9,18 +9,26 @@ use std::collections::BTreeSet;
 const ORDER: &[&str] = &[
     // Будущий крейт `document`.
     "atomic_file",
+    "lut_file",
     "model",
+    "spoken",
     "project_file",
     "editor",
+    "saving",
     // Будущий крейт `engine`.
     "media",
     "engine",
+    "sound_balance",
+    // Умолчания владельца для движка; окно их только хранит.
+    "preferences",
+    "helper_channel",
     "effect_trial",
     "export",
     "cache_making",
     // Будущий крейт `core`: полки, библиотека, сценарии.
     "personal_file",
     "file_watch",
+    "refusal_words",
     "desktop",
     "font_shelf",
     "curve_shelf",
@@ -67,11 +75,28 @@ const CARD_AND_MEDIA: &[&str] = &[
 /// Что запрещено называть модулям будущих крейтов: `(модули, крейты)`.
 const EXTERN_BANS: &[(&[&str], &[&[&str]])] = &[
     (
-        &["atomic_file", "model", "project_file", "editor"],
+        &[
+            "atomic_file",
+            "lut_file",
+            "saving",
+            "model",
+            "spoken",
+            "project_file",
+            "editor",
+        ],
         &[WINDOW, CARD_AND_MEDIA],
     ),
     (
-        &["media", "engine", "effect_trial", "export", "cache_making"],
+        &[
+            "media",
+            "engine",
+            "sound_balance",
+            "preferences",
+            "helper_channel",
+            "effect_trial",
+            "export",
+            "cache_making",
+        ],
         &[WINDOW],
     ),
     (
