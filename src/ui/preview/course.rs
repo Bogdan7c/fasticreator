@@ -12,7 +12,7 @@ use crate::{
 };
 use egui::Pos2;
 
-/// Линия клипа на экране. У всего, кроме линий и путей, она пуста.
+/// За что берут клип мимо рамки: линия на экране, а у шарнира — его точка. У всего остального она пуста.
 #[derive(Default)]
 pub(super) struct Course {
     points: Vec<Pos2>,
@@ -27,10 +27,19 @@ impl Course {
         sights: &ClipSights,
         viewport: ViewportTransform,
     ) -> Self {
+        let shown = clip.shown_style_at(at, sights);
+        if clip.joint().is_some() {
+            // У шарнира ни рамки, ни линии: берут его за саму точку.
+            let MaskVector { x, y } = shown.middle();
+            let point = viewport.project_to_viewport(ProjectPoint { x, y });
+            return Self {
+                points: vec![point; 2],
+                reach: HANDLE_SIZE,
+            };
+        }
         let Some(shape) = clip.shape() else {
             return Self::default();
         };
-        let shown = clip.shown_style_at(at, sights);
         let shifts = clip.held_ends_at(at, sights).shifts;
         let points = shape.course_at(clip.local_time(at), &shifts);
         let points = points.into_iter().map(|place| {

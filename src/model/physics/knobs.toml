@@ -152,10 +152,10 @@ show_when = { acts = ["soft"] }
 
 [[knob]]
 id = "pace"
-name = "Swings a second"
+name = "Swings/sec"
 about = "How fast the spring swings. The weight on it does not matter"
 type = "float"
-default = 2
+default = 1.2
 slider = [0.2, 10]
 limits = [0.05, 60]
 step = 0.1
@@ -234,7 +234,7 @@ show_when = { acts = ["spring"] }
 
 [[knob]]
 id = "speed"
-name = "Turns a second"
+name = "Turns/sec"
 about = "How fast the motor turns. Below zero it turns the other way"
 type = "float"
 default = 0.5
