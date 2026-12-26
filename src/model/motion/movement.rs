@@ -17,6 +17,8 @@ pub enum TextUnit {
     Whole,
     /// Деталь графики. У титра таких частей нет.
     Part,
+    /// Копия клипа. Клип без копий движется целиком.
+    Copy,
 }
 
 impl TextUnit {
@@ -30,6 +32,7 @@ impl TextUnit {
             Self::Line => "Lines",
             Self::Whole => "Whole text",
             Self::Part => "Parts",
+            Self::Copy => "Copies",
         }
     }
 }
@@ -42,14 +45,28 @@ pub enum MoveOrder {
     FromCenter,
     ToCenter,
     Random,
+    /// Эти два — только для копий: у букв место в строке и так идёт слева направо.
+    LeftToRight,
+    TopToBottom,
 }
 
 impl MoveOrder {
-    pub const ALL: [Self; 5] = [
+    /// Порядки букв, слов, строк и деталей.
+    pub const OF_PARTS: [Self; 5] = [
         Self::Forward,
         Self::Backward,
         Self::FromCenter,
         Self::ToCenter,
+        Self::Random,
+    ];
+
+    pub const OF_COPIES: [Self; 7] = [
+        Self::FromCenter,
+        Self::ToCenter,
+        Self::Forward,
+        Self::Backward,
+        Self::LeftToRight,
+        Self::TopToBottom,
         Self::Random,
     ];
 
@@ -60,6 +77,8 @@ impl MoveOrder {
             Self::FromCenter => "From center",
             Self::ToCenter => "To center",
             Self::Random => "Random",
+            Self::LeftToRight => "Left to right",
+            Self::TopToBottom => "Top to bottom",
         }
     }
 
@@ -68,7 +87,7 @@ impl MoveOrder {
         let last = count.saturating_sub(1) as f64;
         let forward = (0..count).map(|index| index as f64);
         match self {
-            Self::Forward => forward.collect(),
+            Self::Forward | Self::LeftToRight | Self::TopToBottom => forward.collect(),
             Self::Backward => forward.map(|index| last - index).collect(),
             Self::FromCenter => forward.map(|index| (index - last / 2.0).abs()).collect(),
             Self::ToCenter => forward
@@ -121,21 +140,49 @@ impl Movement {
         let own = 1.0 / (1.0 + longest * gap);
         ranks
             .into_iter()
-            .map(|rank| {
-                let share = ((progress - rank * gap * own) / own).clamp(0.0, 1.0);
-                // Кривая считается приближённо, а края обязаны быть точными: спрятанная буква
-                // не должна просвечивать.
-                let moved = if share <= 0.0 || share >= 1.0 {
-                    share
-                } else {
-                    self.easing.progress(share)
-                };
-                self.pose.towards_rest(match heading {
-                    Heading::ToRest => moved,
-                    Heading::Away => 1.0 - moved,
-                })
+            .map(|rank| self.pose_at((progress - rank * gap * own) / own, heading))
+            .collect()
+    }
+
+    /// Движется ли каждая копия клипа отдельно. Линии рисуют все копии сразу: картинка у них одна.
+    pub fn goes_by_copies(&self) -> bool {
+        self.unit == TextUnit::Copy && !self.draws()
+    }
+
+    /// Позы от первой копии в очереди до последней: `steps` штук через равные доли.
+    pub(super) fn copy_poses(
+        &self,
+        copies: u32,
+        progress: f64,
+        heading: Heading,
+        steps: usize,
+    ) -> Vec<Pose> {
+        // У копий перекрытие — прямая доля общего времени на одну: при ста тысячах копий «строго по одной»,
+        // как у букв, не увидеть.
+        let alone = 1.0 / f64::from(copies.max(1));
+        let own = alone + (1.0 - alone) * f64::from(self.overlap).clamp(0.0, 100.0) / 100.0;
+        let last = steps.saturating_sub(1).max(1) as f64;
+        (0..steps)
+            .map(|step| {
+                let begins = step as f64 / last * (1.0 - own);
+                self.pose_at((progress - begins) / own, heading)
             })
             .collect()
+    }
+
+    /// Поза одной части, которая прошла долю `share` своего пути.
+    fn pose_at(&self, share: f64, heading: Heading) -> Pose {
+        let share = share.clamp(0.0, 1.0);
+        // Кривая считается приближённо, а края обязаны быть точными: спрятанная буква не должна просвечивать.
+        let moved = if share <= 0.0 || share >= 1.0 {
+            share
+        } else {
+            self.easing.progress(share)
+        };
+        self.pose.towards_rest(match heading {
+            Heading::ToRest => moved,
+            Heading::Away => 1.0 - moved,
+        })
     }
 
     /// Меняется ли одна только видимость. У слоя эффектов двигать нечего: у него есть лишь сила.

@@ -101,7 +101,7 @@ impl Scene {
 fn growth_of(clip: &Clip, at: Time) -> f32 {
     let poses = clip
         .motions()
-        .poses_at(clip.local_time(at), clip.duration(), |_| 1);
+        .poses_at(clip.local_time(at), clip.duration(), clip.crowd(), |_| 1);
     poses[0].poses[0].scale - 100.0
 }
 

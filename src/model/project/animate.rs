@@ -5,7 +5,9 @@ use crate::model::{
     effects::EffectTarget,
     ids::{ClipId, MotionId},
     keyframe::StyleParameter,
-    motion::{Actor, ClipMotions, Edge, Motion, MotionKind, MotionPlace, MovePreset, Subject},
+    motion::{
+        Actor, ClipMotions, Crowd, Edge, Motion, MotionKind, MotionPlace, MovePreset, Subject,
+    },
     settings::FrameSize,
     time::Time,
 };
@@ -55,6 +57,15 @@ impl Clip {
         })
     }
 
+    /// Повторён ли клип: движения «по копиям» тогда ведут каждую из них.
+    pub const fn crowd(&self) -> Crowd {
+        if self.copies().is_some() {
+            Crowd::Copied
+        } else {
+            Crowd::Alone
+        }
+    }
+
     /// Значение ручки вида вместе с движениями клипа. `own` — то, что задали ключи в момент `local`.
     /// `None` — движения эту ручку не трогают.
     pub fn moved_value(
@@ -66,10 +77,10 @@ impl Clip {
     ) -> Option<f32> {
         // Титр движется по буквам: одного числа у него нет.
         let subject = self.motion_subject()?;
-        if subject == Subject::Letters || !self.motions.poses_something() {
+        if subject == Subject::Letters || !self.motions.poses_something(self.crowd()) {
             return None;
         }
-        let actor = Actor::new(subject, frame);
+        let actor = Actor::new(subject, frame).among(self.crowd());
         let pose = self.motions.pose_at(local, self.duration(), actor);
         Some(match parameter {
             StyleParameter::PositionX => own + pose.x / 100.0 * frame.width() as f32,

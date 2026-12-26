@@ -1,5 +1,8 @@
 //! Копии глазами человека: кнопка, ручки, кадр, рамка, ключи и отмена.
-use super::{editing_tests::Window, matte_tests::color_at};
+use super::{
+    editing_tests::Window,
+    matte_tests::{color_at, color_at_moment},
+};
 use crate::{
     editor::{EditorAction, EditorCommand},
     engine::visible_area,
@@ -9,6 +12,7 @@ use crate::{
         ids::ClipId,
         keyframe::KeyframeParameter,
         mask::MaskVector,
+        motion::MotionPlace,
         project::Clip,
         shape::ShapeKind,
         time::Time,
@@ -298,4 +302,37 @@ fn a_folded_group_shows_that_something_inside_is_changed() {
     assert!(window.harness.query_by_label(DOT).is_some());
     press(&mut window, "Show Each copy settings");
     assert!(window.harness.query_by_label(DOT).is_none());
+}
+
+/// «In turn» у появления: середина стены уже стоит, углы ещё не появились. Рамка при этом ждёт всю стену на
+/// месте, а порядок меняется одним выбором.
+#[test]
+fn copies_appear_in_turn_from_the_middle() {
+    let (mut window, id) = with_rectangle();
+    press(&mut window, "Add copies");
+    super::motion_tests::add(&mut window, MotionPlace::In, "Fade");
+    let frame = width(&window, id);
+    let places = {
+        let own = clip(&window, id);
+        let columns = number(&window, id, CopiesKnob::Columns);
+        let step = copies(&window, id).vector_at(CopiesKnob::Spacing, Time::ZERO);
+        let corner = MaskVector::new(step.x * (columns - 1.0) / 2.0, 0.0);
+        let near = step.x * ((columns + 1.0) % 2.0) / 2.0;
+        [MaskVector::new(near, 0.0), corner].map(|place| own.style().on_frame(place))
+    };
+    let rows = number(&window, id, CopiesKnob::Rows);
+    assert_eq!(rows % 2.0, 1.0, "средний ряд нужен для проверки");
+    let red = |window: &mut Window, place| i32::from(color_at_moment(window, place, 0.35)[0]);
+    let together = places.map(|place| red(&mut window, place));
+    assert!((together[0] - together[1]).abs() < 4, "{together:?}");
+
+    press(&mut window, "In turn");
+    let motion = clip(&window, id).motions().as_slice()[0].kind().clone();
+    assert!(motion.goes_by_copies());
+    let in_turn = places.map(|place| red(&mut window, place));
+    assert!(in_turn[0] > in_turn[1] + 40, "{in_turn:?}");
+    assert_eq!(width(&window, id), frame);
+    window.press(Modifiers::CTRL, Key::Z);
+    let motion = clip(&window, id).motions().as_slice()[0].kind().clone();
+    assert!(!motion.goes_by_copies());
 }

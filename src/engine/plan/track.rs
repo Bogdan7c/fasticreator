@@ -1,6 +1,7 @@
 //! Owned экземпляры клипов и порядок дорожек без editing APIs и lazy caches.
 use super::wardrobe::{Dressed, Surroundings, Wardrobe};
 use crate::engine::copies_guide::guide_at;
+use crate::engine::copy_waves;
 use crate::engine::fit::fitted_area;
 use crate::model::clip_style::ClipStyle;
 use crate::model::copies::Copies;
@@ -10,7 +11,7 @@ use crate::model::keyframe::{ClipKeyframes, StyleParameter};
 use crate::model::mask::{Mask, MaskLook, MaskStack};
 use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
-use crate::model::motion::{Actor, ClipMotions, Pose, PosedLook, Subject};
+use crate::model::motion::{Actor, ClipMotions, Crowd, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, ShutterAngle};
 use crate::model::pins::Pins;
 use crate::model::project::{
@@ -27,7 +28,7 @@ use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
 use crate::model::{motion::Sketch, repaint::Repaint};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
-use media_engine::timeline::Guide;
+use media_engine::timeline::{CopyWave, Guide};
 use projection::Projection;
 use std::sync::Arc;
 
@@ -336,6 +337,19 @@ impl PlaybackClip {
         guide_at(&self.clip, project_time, &self.sights)
     }
 
+    pub const fn crowd(&self) -> Crowd {
+        self.clip.crowd()
+    }
+
+    /// Движения, которые идут по копиям клипа.
+    pub(in crate::engine) fn copy_waves_at(
+        &self,
+        project_time: Time,
+        copies: u32,
+    ) -> Vec<CopyWave> {
+        copy_waves::waves_at(&self.clip, project_time, &self.sights, copies, |_| true)
+    }
+
     /// Рамка фигуры, которая облегает текст. `None` — у неё свой размер.
     pub fn fitted_area_at(&self, project_time: Time) -> Option<LaidArea> {
         fitted_area(&self.clip, project_time, &self.sights)
@@ -361,7 +375,7 @@ impl PlaybackClip {
         let subject = self.clip.motion_subject().unwrap_or(Subject::Picture);
         let local = self.local_time(project_time);
         let length = self.clip.duration();
-        let actor = Actor::new(subject, self.project_frame());
+        let actor = Actor::new(subject, self.project_frame()).among(self.clip.crowd());
         self.motions().pose_at(local, length, actor)
     }
 

@@ -1,5 +1,5 @@
 //! Числовые ручки движений. Описания — `knobs/motion.toml`.
-use super::{MotionKind, seconds_of};
+use super::{MotionKind, TextUnit, seconds_of};
 use crate::model::knobs::{self, Number};
 
 /// Порядок — порядок показа.
@@ -19,6 +19,7 @@ pub enum MotionParameter {
     Pen,
     Strength,
     Period,
+    Crossing,
     SpeedX,
     SpeedY,
     Zoom,
@@ -26,7 +27,7 @@ pub enum MotionParameter {
 }
 
 impl MotionParameter {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Length,
         Self::Bounce,
         Self::Overlap,
@@ -41,6 +42,7 @@ impl MotionParameter {
         Self::Pen,
         Self::Strength,
         Self::Period,
+        Self::Crossing,
         Self::SpeedX,
         Self::SpeedY,
         Self::Zoom,
@@ -74,6 +76,9 @@ impl MotionParameter {
             MotionKind::Cycle(cycle) => match self {
                 Self::Strength => Some(cycle.strength),
                 Self::Period => Some(cycle.period.as_secs_f64() as f32),
+                Self::Crossing => {
+                    (cycle.unit == TextUnit::Copy).then(|| cycle.crossing.as_secs_f64() as f32)
+                }
                 _ => None,
             },
             MotionKind::Travel(travel) => match self {
@@ -117,6 +122,10 @@ impl MotionParameter {
                 Self::Strength => &mut cycle.strength,
                 Self::Period => {
                     cycle.period = time;
+                    return;
+                }
+                Self::Crossing => {
+                    cycle.crossing = time;
                     return;
                 }
                 _ => return,

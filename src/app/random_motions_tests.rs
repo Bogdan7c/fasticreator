@@ -26,7 +26,7 @@ fn random_kind(dice: &mut Dice, subject: Subject) -> MotionKind {
         0 | 1 => {
             let mut movement = dice.pick(&MovePreset::ALL).movement(subject);
             movement.unit = dice.pick(&TextUnit::ALL);
-            movement.order = dice.pick(&MoveOrder::ALL);
+            movement.order = dice.pick(&MoveOrder::OF_COPIES);
             MotionKind::Move { edge, movement }
         }
         2 => MotionKind::Join {

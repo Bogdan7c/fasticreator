@@ -11,8 +11,8 @@ use super::{
 use crate::{
     error::{EngineError, Result},
     timeline::{
-        Arrangement, CopiesLook, CopyFormula, CopyFormulas, CopyLane, CopyLook, Pinned, PixelSize,
-        VisualStyle, cells_inside,
+        Arrangement, CopiesLook, CopyFormula, CopyFormulas, CopyLane, CopyLook, CopyOrder, Pinned,
+        PixelSize, VisualStyle, WAVE_SEED, cells_inside,
     },
 };
 use formula::wgsl::OtherMoments;
@@ -38,6 +38,9 @@ struct Parameters {
     next: [f32; 4],
     scatter: [f32; 4],
     scatter_offset: [f32; 4],
+    stand: [f32; 4],
+    stand_box: [f32; 4],
+    waves: [f32; 4],
 }
 
 /// Картинка клипа, которой осталось занять свои места на холсте.
@@ -104,7 +107,8 @@ impl FrameRenderer {
         let target = canvas(graph, output);
         let mut told = Told::by(&copies.formulas)?;
         let guide = told.add_guide(&copies.arrangement);
-        let parameters = Parameters::of(&finished, style, copies, project, guide);
+        let waves = told.add_waves(copies);
+        let parameters = Parameters::of(&finished, style, copies, project, (guide, waves));
         let numbers = bytemuck::cast_slice(&told.numbers);
         let request = CopiesRequest {
             target,
@@ -286,6 +290,35 @@ impl Told {
     }
 }
 
+impl Told {
+    /// Добавляет к числам волны: сначала описание каждой, потом её позы по две строки. Отдаёт поле `waves`.
+    fn add_waves(&mut self, copies: &CopiesLook) -> [f32; 4] {
+        let first = self.numbers.len();
+        let count = copies.waves.len();
+        self.numbers.resize(first + count, [0.0; 4]);
+        for (number, wave) in copies.waves.iter().enumerate() {
+            let order = match wave.order {
+                CopyOrder::Forward => 0.0,
+                CopyOrder::Backward => 1.0,
+                CopyOrder::FromCenter => 2.0,
+                CopyOrder::ToCenter => 3.0,
+                CopyOrder::Random => 4.0,
+                CopyOrder::LeftToRight => 5.0,
+                CopyOrder::TopToBottom => 6.0,
+            };
+            let last = wave.poses.len().saturating_sub(1);
+            let seed = copies.scatter.seed + WAVE_SEED + number as f32;
+            self.numbers[first + number] = [order, self.numbers.len() as f32, last as f32, seed];
+            self.numbers.extend(wave.poses.iter().flat_map(|pose| {
+                let [x, y] = pose.offset;
+                let place = [x, y, pose.turn_degrees, pose.size].map(|number| number as f32);
+                [place, [pose.opacity as f32, 0.0, 0.0, 0.0]]
+            }));
+        }
+        [count as f32, first as f32, 0.0, 0.0]
+    }
+}
+
 /// Числа по четыре: так они лежат в буфере.
 fn packed(numbers: impl Iterator<Item = f32>) -> Vec<[f32; 4]> {
     let numbers: Vec<f32> = numbers.collect();
@@ -309,6 +342,7 @@ fn single() -> CopiesLook {
         next: CopyLook::PLAIN,
         scatter: Default::default(),
         formulas: Default::default(),
+        waves: Vec::new(),
     }
 }
 
@@ -355,7 +389,7 @@ impl Parameters {
         style: &VisualStyle,
         copies: &CopiesLook,
         project: PixelSize,
-        guide: [f32; 4],
+        (guide, waves): ([f32; 4], [f32; 4]),
     ) -> Self {
         let (width, height) = finished.extent.laid();
         let has_mask = f32::from(finished.mask.is_some());
@@ -401,6 +435,9 @@ impl Parameters {
             [look.turn_degrees, look.size, look.opacity, 0.0].map(|number| number as f32)
         };
         let scatter = &copies.scatter;
+        let stand = copies.stand();
+        let ([middle_x, middle_y], [left, top]) = (stand.middle, stand.corner);
+        let chain = f64::from(u8::from(stand.is_chain));
         let [each_x, each_y] = copies.each.offset;
         let [next_x, next_y] = copies.next.offset;
         Self {
@@ -417,6 +454,9 @@ impl Parameters {
                 .map(|number| number as f32),
             scatter_offset: [scatter.offset[0], scatter.offset[1], 0.0, 0.0]
                 .map(|number| number as f32),
+            stand: [middle_x, middle_y, stand.farthest, chain].map(|number| number as f32),
+            stand_box: [left, top, stand.sides[0], stand.sides[1]].map(|number| number as f32),
+            waves,
         }
     }
 }

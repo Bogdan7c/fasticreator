@@ -80,6 +80,47 @@ fn grown(factor: f32, steps: f32) -> f32 {
     return pow(max(factor, 0.0), steps);
 }
 
+// Место копии в очереди: ноль — первая, единица — последняя.
+fn turn_in_queue(order: f32, index: f32, place: vec2f, seed: f32) -> f32 {
+    let last = max(copies.arranged.y - 1.0, 1.0);
+    let away = select(
+        length(place - copies.stand.xy) / copies.stand.z,
+        abs(index - last / 2.0) / (last / 2.0),
+        copies.stand.w > 0.5,
+    );
+    let along = (place - copies.stand_box.xy) / copies.stand_box.zw;
+    var turn = index / last;
+    switch u32(order) {
+        case 1u: { turn = 1.0 - index / last; }
+        case 2u: { turn = away; }
+        case 3u: { turn = 1.0 - away; }
+        case 4u: { turn = formula_rand(index, seed); }
+        case 5u: { turn = along.x; }
+        case 6u: { turn = along.y; }
+        default: {}
+    }
+    return clamp(turn, 0.0, 1.0);
+}
+
+struct Waved { offset: vec2f, degrees: f32, size: f32, opacity: f32 }
+
+// Что все волны вместе делают с копией, которая без них стоит в `place`.
+fn moved_by_waves(index: f32, place: vec2f) -> Waved {
+    var waved = Waved(vec2f(0.0), 0.0, 1.0, 1.0);
+    for (var number = 0u; number < u32(copies.waves.x); number++) {
+        let wave = copies.numbers[u32(copies.waves.y) + number];
+        let turn = turn_in_queue(wave.x, index, place, wave.w) * wave.z;
+        let first = u32(wave.y) + u32(floor(turn)) * 2u;
+        let second = u32(wave.y) + u32(ceil(turn)) * 2u;
+        let pose = mix(copies.numbers[first], copies.numbers[second], fract(turn));
+        waved.offset += pose.xy;
+        waved.degrees += pose.z;
+        waved.size *= pose.w;
+        waved.opacity *= mix(copies.numbers[first + 1u].x, copies.numbers[second + 1u].x, fract(turn));
+    }
+    return waved;
+}
+
 struct Placed {
     @builtin(position) position: vec4f,
     @location(0) uv: vec2f,
@@ -99,12 +140,13 @@ fn place_copy(@builtin(vertex_index) corner: u32, @builtin(instance_index) numbe
     for (var lane = 0u; lane < 5u; lane++) {
         random[lane] = formula_rand(index * RANDOM_LANES + f32(lane), copies.sides.w) * 2.0 - 1.0;
     }
-    let size = each_size(index) * grown(copies.next.y, index) * (1.0 + copies.scatter.y * random[3]);
+    let waved = moved_by_waves(index, spot.place);
+    let size = waved.size * each_size(index) * grown(copies.next.y, index) * (1.0 + copies.scatter.y * random[3]);
     let faded = 1.0 - copies.scatter.z * (random[4] + 1.0) / 2.0;
-    let opacity = clamp(each_opacity(index) * grown(copies.next.z, index) * faded, 0.0, 1.0);
+    let opacity = clamp(waved.opacity * each_opacity(index) * grown(copies.next.z, index) * faded, 0.0, 1.0);
     if size <= 0.0 || opacity <= 0.0 { return NOWHERE; }
-    let degrees = spot.degrees + each_turn(index) + copies.next.x * index + copies.scatter.x * random[2];
-    let offset = spot.place + each_offset(index) + copies.offsets.zw * index
+    let degrees = spot.degrees + waved.degrees + each_turn(index) + copies.next.x * index + copies.scatter.x * random[2];
+    let offset = spot.place + waved.offset + each_offset(index) + copies.offsets.zw * index
         + copies.scatter_offset.xy * vec2f(random[0], random[1]);
 
     let uv = mix(copies.visible.xy, copies.visible.zw, vec2f(f32(corner & 1u), f32(corner >> 1u)));

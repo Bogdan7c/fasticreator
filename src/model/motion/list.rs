@@ -1,7 +1,7 @@
 //! Все движения клипа и то, как они складываются в один момент.
 use super::{
-    Actor, Edge, MIN_SECONDS, Motion, MotionKind, MotionPlace, Movement, Pose, Subject, TextUnit,
-    during::Clock, movement::Heading, seconds_of,
+    Actor, Crowd, Edge, MIN_SECONDS, Motion, MotionKind, MotionPlace, MoveOrder, Movement, Pose,
+    Subject, TextUnit, during::Clock, movement::Heading, seconds_of,
 };
 use crate::model::inherit::{Inherit, pick, pick_listed};
 use crate::model::{
@@ -23,6 +23,14 @@ pub struct ClipMotions {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnitPoses {
     pub unit: TextUnit,
+    pub poses: Vec<Pose>,
+}
+
+/// Одно движение, которое идёт по копиям клипа.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyTurns {
+    pub order: MoveOrder,
+    /// От первой копии в очереди до последней, через равные доли.
     pub poses: Vec<Pose>,
 }
 
@@ -81,10 +89,12 @@ impl ClipMotions {
         self.list.iter().filter(|motion| motion.is_on)
     }
 
-    /// Сдвинется ли картинка или буква хоть раз. Переход из каталога рисуется отдельно.
-    pub fn poses_something(&self) -> bool {
+    /// Сдвинется ли сама картинка или буква хоть раз. Переход из каталога рисуется отдельно, а у повторённого
+    /// клипа движения «по копиям» двигают копии, но не картинку.
+    pub fn poses_something(&self, crowd: Crowd) -> bool {
         self.active()
-            .any(|motion| !matches!(motion.kind, MotionKind::Join { .. }))
+            .filter(|motion| !matches!(motion.kind, MotionKind::Join { .. }))
+            .any(|motion| crowd == Crowd::Alone || !motion.kind.goes_by_copies())
     }
 
     /// Включённые виды без номеров: их уносят с собой готовые виды титров.
@@ -170,9 +180,46 @@ impl ClipMotions {
         &self,
         local: Time,
         clip: Time,
+        crowd: Crowd,
         count: impl Fn(TextUnit) -> usize,
     ) -> Vec<UnitPoses> {
-        self.poses(local, clip, Actor::LETTERS, &count, |_| true)
+        self.poses(local, clip, Actor::LETTERS.among(crowd), &count, |_| true)
+    }
+
+    /// Движения, которые идут по копиям клипа одно за другим. `copies` — сколько копий, `wanted` — какие
+    /// движения нужны: рамку, например, ведут только те, что идут всё время.
+    pub fn turns_at(
+        &self,
+        (local, clip): (Time, Time),
+        actor: Actor,
+        copies: u32,
+        wanted: impl Fn(MotionPlace) -> bool,
+    ) -> Vec<CopyTurns> {
+        /// Поз в таблице. Между ними поза плавная, а нечётное число кладёт одну ровно посередине.
+        const STEPS: usize = 129;
+        let local = self.moved_on(local);
+        self.active()
+            .filter(|motion| wanted(motion.place()) && motion.kind.goes_by_copies())
+            .filter_map(|motion| match &motion.kind {
+                MotionKind::Move { edge, movement } => {
+                    let (progress, heading) = self.passed(*edge, movement, (local, clip))?;
+                    Some(CopyTurns {
+                        order: movement.order,
+                        poses: movement.copy_poses(copies, progress, heading, STEPS),
+                    })
+                }
+                MotionKind::Cycle(cycle) => {
+                    let passed =
+                        Time::from_ticks(local.ticks().saturating_add(motion.begun.ticks()));
+                    let clock = Clock { passed, local };
+                    Some(CopyTurns {
+                        order: cycle.order,
+                        poses: cycle.copy_poses(clock, actor, STEPS),
+                    })
+                }
+                MotionKind::Travel(_) | MotionKind::Join { .. } => None,
+            })
+            .collect()
     }
 
     /// Поза всей картинки в момент `local`.
@@ -206,6 +253,8 @@ impl ClipMotions {
         };
         self.active()
             .filter(|motion| wanted(motion.place()))
+            // Такие движения ведут каждую копию отдельно, а не всю картинку.
+            .filter(|motion| actor.crowd == Crowd::Alone || !motion.kind.goes_by_copies())
             .filter_map(|motion| {
                 let passed = Time::from_ticks(local.ticks().saturating_add(motion.begun.ticks()));
                 let (unit, poses) = match &motion.kind {
@@ -256,13 +305,23 @@ impl ClipMotions {
         (local, clip): (Time, Time),
         count: usize,
     ) -> Option<Vec<Pose>> {
+        let (progress, heading) = self.passed(edge, movement, (local, clip))?;
+        Some(movement.poses(count, progress, heading))
+    }
+
+    /// Какая доля движения у края прошла и куда оно ведёт. `None` — оно уже кончилось или ещё не началось.
+    fn passed(
+        &self,
+        edge: Edge,
+        movement: &Movement,
+        (local, clip): (Time, Time),
+    ) -> Option<(f64, Heading)> {
         let moment = Moment {
             now: local.as_secs_f64(),
             length: clip.as_secs_f64(),
         };
         let length = movement.duration.as_secs_f64() * self.share(clip);
-        let (progress, heading) = moment.passed(edge, length)?;
-        Some(movement.poses(count, progress, heading))
+        moment.passed(edge, length)
     }
 
     // Правки.

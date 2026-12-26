@@ -26,9 +26,7 @@ impl<'a> Panel<'_, 'a, '_, '_> {
         self.movement_of_beat(ui, cycle);
         self.number(ui, MotionParameter::Strength);
         self.ear_number(ui, &rows, ear, EarParameter::Fade);
-        if self.subject == Subject::Letters {
-            self.unit(ui, cycle.unit);
-        }
+        self.parts_of_cycle(ui, cycle);
         if !details_open(ui, "animate", self.rows.config) {
             return;
         }
@@ -42,13 +40,14 @@ impl<'a> Panel<'_, 'a, '_, '_> {
         ] {
             self.ear_number(ui, &rows, ear, parameter);
         }
-        if self.subject == Subject::Letters && cycle.unit != TextUnit::Whole {
+        let is_spelled = !matches!(cycle.unit, TextUnit::Whole | TextUnit::Copy);
+        if self.subject == Subject::Letters && is_spelled {
             self.ear_number(ui, &rows, ear, EarParameter::Spread);
         }
         if cycle.kind == CycleKind::Shake {
             self.number(ui, MotionParameter::Period);
         }
-        if self.subject.is_picture() && self.kind.may_bare_edges() {
+        if self.subject.is_picture() && !self.goes_by_copies() && self.kind.may_bare_edges() {
             self.edges(ui, cycle.edges);
         }
     }

@@ -4,6 +4,7 @@
 //! набор, что рисует кадр, поэтому ответ живёт в движке.
 use super::{
     copies_guide::{guide_area, guide_at},
+    copy_waves::waves_at,
     fit::shape_area,
     shapes::drawn_edge,
     timeline::copies::{CopiesMoment, look_at},
@@ -14,6 +15,7 @@ use crate::model::{
     copies::Copies,
     ids::{ClipId, CompoundId},
     mask::MaskVector,
+    motion::MotionPlace,
     project::{Clip, ClipContent, ClipSights, LaidArea, Project, SequenceId, Track},
     shape::Shape,
     time::Time,
@@ -299,7 +301,7 @@ fn repeated(
     let Some(copies) = clip.copies() else {
         return points;
     };
-    let look = look_at(
+    let mut look = look_at(
         copies,
         CopiesMoment {
             at: clip.local_time(at),
@@ -307,6 +309,9 @@ fn repeated(
             guide: guide_at(clip, at, sights),
         },
     );
+    // Рамка стоит там, куда копии придут: появление и уход её не двигают.
+    let is_steady = |place| place == MotionPlace::During;
+    look.waves = waves_at(clip, at, sights, look.count, is_steady);
     let outposts = look.outposts().into_iter();
     outposts
         .map(|index| look.copy(index))

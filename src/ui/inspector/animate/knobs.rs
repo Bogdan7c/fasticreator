@@ -6,8 +6,8 @@ use crate::{
         ear::{Ear, PitchBorders, PitchRange},
         keyframe::{Easing, EasingPreset, Spring},
         motion::{
-            Cycle, Edges, Leaves, Motion, MotionKind, MotionParameter, MoveOrder, MovePreset,
-            Movement, Subject, TextUnit, TravelPreset,
+            CopiesMove, Crowd, Cycle, Edges, Leaves, Motion, MotionKind, MotionParameter,
+            MoveOrder, MovePreset, Movement, Subject, TextUnit, TravelPreset,
         },
     },
     ui::inspector::{
@@ -114,6 +114,12 @@ impl Panel<'_, '_, '_, '_> {
         self.number(ui, MotionParameter::Bounce);
         if self.subject == Subject::Letters {
             self.unit(ui, movement.unit);
+        } else if !movement.draws() {
+            self.copies_move(ui);
+        }
+        if self.goes_by_copies() {
+            self.order_of_copies(ui, movement.order);
+            self.number(ui, MotionParameter::Overlap);
         }
         if movement.draws() {
             self.drawing(ui, movement);
@@ -122,19 +128,21 @@ impl Panel<'_, '_, '_, '_> {
             return;
         }
         let is_drawn_in_turn = movement.draws() && movement.unit == TextUnit::Part;
-        let is_spelled = self.subject == Subject::Letters && movement.unit != TextUnit::Whole;
+        let is_spelled = self.subject == Subject::Letters
+            && !matches!(movement.unit, TextUnit::Whole | TextUnit::Copy);
         if is_spelled || is_drawn_in_turn {
-            let orders = MoveOrder::ALL.map(|order| (order, order.label()));
+            let orders = MoveOrder::OF_PARTS.map(|order| (order, order.label()));
             if let Some(order) = self.choice(ui, "Order", &orders, Some(movement.order)) {
                 self.change_movement(|movement| movement.order = order);
             }
             self.number(ui, MotionParameter::Overlap);
         }
         if self.subject != Subject::Layer {
-            // Группе размывать нечего: картинки у неё нет.
-            let is_shown = |parameter: &MotionParameter| {
-                self.subject != Subject::Group || *parameter != MotionParameter::FromBlur
-            };
+            // Группе размывать нечего: картинки у неё нет. А картинка копий одна на всех, и размыть её можно
+            // только у всех сразу.
+            let blurs = self.subject != Subject::Group && !self.goes_by_copies();
+            let is_shown =
+                |parameter: &MotionParameter| blurs || *parameter != MotionParameter::FromBlur;
             for parameter in POSE.into_iter().filter(is_shown).collect::<Vec<_>>() {
                 self.number(ui, parameter);
             }
@@ -203,11 +211,66 @@ impl Panel<'_, '_, '_, '_> {
         }
         self.number(ui, MotionParameter::Strength);
         self.number(ui, MotionParameter::Period);
-        if self.subject == Subject::Letters {
-            self.unit(ui, cycle.unit);
-        } else if self.kind.may_bare_edges() {
+        self.parts_of_cycle(ui, cycle);
+        if self.subject != Subject::Letters && !self.goes_by_copies() && self.kind.may_bare_edges()
+        {
             self.edges(ui, cycle.edges);
         }
+    }
+
+    /// Чем клип повторяет движение: буквами, копиями или весь разом.
+    pub(super) fn parts_of_cycle(&mut self, ui: &mut Ui, cycle: &Cycle) {
+        if self.subject == Subject::Letters {
+            self.unit(ui, cycle.unit);
+        } else {
+            self.copies_move(ui);
+        }
+        if self.goes_by_copies() {
+            self.order_of_copies(ui, cycle.order);
+            self.number(ui, MotionParameter::Crossing);
+        }
+    }
+
+    /// Все выделенные клипы повторены: движению есть по чему идти.
+    fn has_copies(&self) -> bool {
+        let mut clips = self.rows.selection.clips();
+        clips.all(|clip| clip.crowd() == Crowd::Copied)
+    }
+
+    pub(super) fn goes_by_copies(&self) -> bool {
+        self.has_copies() && self.kind.goes_by_copies()
+    }
+
+    /// Копии движутся все вместе или одна за другой.
+    fn copies_move(&mut self, ui: &mut Ui) {
+        if !self.has_copies() {
+            return;
+        }
+        let current = if self.kind.goes_by_copies() {
+            CopiesMove::InTurn
+        } else {
+            CopiesMove::Together
+        };
+        let choices = [
+            (CopiesMove::Together, "Together"),
+            (CopiesMove::InTurn, "In turn"),
+        ];
+        if let Some(turns) = self.switch(ui, "Copies", &choices, current) {
+            self.rows
+                .change(self.index, |kind| kind.go_by_copies(turns));
+        }
+    }
+
+    fn order_of_copies(&mut self, ui: &mut Ui, order: MoveOrder) {
+        let orders = MoveOrder::OF_COPIES.map(|order| (order, order.label()));
+        let Some(wanted) = self.choice(ui, "Order", &orders, Some(order)) else {
+            return;
+        };
+        self.rows.change(self.index, |kind| match kind {
+            MotionKind::Move { movement, .. } => movement.order = wanted,
+            MotionKind::Cycle(cycle) => cycle.order = wanted,
+            MotionKind::Join { .. } | MotionKind::Travel(_) => {}
+        });
     }
 
     /// Переход из каталога: те же ручки, что у перехода на склейке.
@@ -270,9 +333,16 @@ impl Panel<'_, '_, '_, '_> {
     }
 
     pub(super) fn unit(&mut self, ui: &mut Ui, unit: TextUnit) {
-        let units = TextUnit::ALL.map(|unit| (unit, unit.label()));
+        let own = if self.has_copies() {
+            &[TextUnit::Copy][..]
+        } else {
+            &[]
+        };
+        let units = TextUnit::ALL.iter().chain(own);
+        let units: Vec<_> = units.map(|unit| (*unit, unit.label())).collect();
         if let Some(unit) = self.choice(ui, "Animate by", &units, Some(unit)) {
             self.rows.change(self.index, |kind| match kind {
+                kind if unit == TextUnit::Copy => kind.go_by_copies(CopiesMove::InTurn),
                 MotionKind::Move { movement, .. } => movement.unit = unit,
                 MotionKind::Cycle(cycle) => cycle.unit = unit,
                 MotionKind::Join { .. } | MotionKind::Travel(_) => {}

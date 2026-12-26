@@ -35,7 +35,7 @@ fn of_letters(edge: Edge, preset: MovePreset) -> ClipMotions {
 
 /// Позы пяти букв титра длиной десять секунд.
 fn poses(motions: &ClipMotions, now: f64) -> Vec<Pose> {
-    let units = motions.poses_at(at(now), at(10.0), |_| 5);
+    let units = motions.poses_at(at(now), at(10.0), Crowd::Alone, |_| 5);
     units.into_iter().flat_map(|unit| unit.poses).collect()
 }
 
@@ -58,7 +58,7 @@ fn a_typewriter_shows_letters_one_after_another_and_ends_in_time() {
 fn every_move_starts_at_its_pose_and_ends_at_rest() {
     for subject in [Subject::Letters, Subject::Picture] {
         for preset in MovePreset::for_subject(subject) {
-            for order in MoveOrder::ALL {
+            for order in MoveOrder::OF_PARTS {
                 let mut movement = preset.movement(subject);
                 movement.order = order;
                 let length = movement.duration.as_secs_f64();
@@ -253,6 +253,10 @@ fn every_knob_reads_back_what_was_written() {
             effect: transition("cross_dissolve"),
         },
         MotionKind::Cycle(Cycle::new(CycleKind::Pulse, Subject::Picture)),
+        MotionKind::Cycle(Cycle {
+            unit: TextUnit::Copy,
+            ..Cycle::new(CycleKind::Pulse, Subject::Picture)
+        }),
         MotionKind::Travel(TravelPreset::Drift.travel(Subject::Picture)),
     ];
     for parameter in MotionParameter::ALL {
@@ -286,4 +290,55 @@ fn a_layer_only_fades() {
     let pulses = MotionKind::Cycle(Cycle::new(CycleKind::Pulse, Subject::Picture));
     assert!(fades.suits(Subject::Layer));
     assert!(!slides.suits(Subject::Layer) && !pulses.suits(Subject::Layer));
+}
+
+/// По копиям появление идёт от первой в очереди к последней: первая уже на месте, когда последняя только
+/// собирается. С полным перекрытием все движутся разом.
+#[test]
+fn an_entrance_runs_along_the_queue_of_copies() {
+    let mut kind = MotionKind::Move {
+        edge: Edge::In,
+        movement: MovePreset::Pop.movement(Subject::Drawing),
+    };
+    kind.go_by_copies(CopiesMove::InTurn);
+    let turns = |overlap: f32, seconds: f64| {
+        let mut kind = kind.clone();
+        MotionParameter::Overlap.write(&mut kind, overlap);
+        MotionParameter::Length.write(&mut kind, 1.0);
+        let motions = ClipMotions::new(vec![Motion::new(MotionId::from_value(1), kind)]);
+        let actor = Actor::new(Subject::Drawing, FrameSize::new(1920, 1080).unwrap());
+        let turns = motions.turns_at((at(seconds), at(10.0)), actor, 50, |_| true);
+        turns.into_iter().next().map(|turn| turn.poses)
+    };
+    let middle = turns(30.0, 0.5).unwrap();
+    let size = |poses: &[Pose], place: usize| poses[place].scale;
+    assert_eq!(size(&middle, 0), 100.0);
+    assert_eq!(
+        size(&middle, middle.len() - 1),
+        size(&turns(30.0, 0.0).unwrap(), 0)
+    );
+    let together = turns(100.0, 0.5).unwrap();
+    assert_eq!(together.first(), together.last());
+    assert!(turns(30.0, 2.0).is_none(), "появление кончилось");
+}
+
+/// Повторяющееся движение доходит до последней копии ровно за своё время. Повторённый клип целиком при этом
+/// стоит, а без копий то же движение ведёт его самого.
+#[test]
+fn a_cycle_crosses_the_copies_in_its_time() {
+    let mut kind = MotionKind::Cycle(Cycle::new(CycleKind::Pulse, Subject::Drawing));
+    kind.go_by_copies(CopiesMove::InTurn);
+    MotionParameter::Crossing.write(&mut kind, 0.4);
+    let motions = ClipMotions::new(vec![Motion::new(MotionId::from_value(1), kind)]);
+    let actor = Actor::new(Subject::Drawing, FrameSize::new(1920, 1080).unwrap());
+    let poses = |seconds: f64| {
+        let mut turns = motions.turns_at((at(seconds), at(10.0)), actor, 9, |_| true);
+        turns.remove(0).poses
+    };
+    let near = |one: f32, other: f32| (one - other).abs() < 0.01;
+    assert!(near(poses(2.4).last().unwrap().scale, poses(2.0)[0].scale));
+    assert!(!near(poses(2.4)[0].scale, poses(2.0)[0].scale));
+    let whole = |crowd| motions.pose_at(at(2.2), at(10.0), actor.among(crowd));
+    assert_eq!(whole(Crowd::Copied), Pose::REST);
+    assert_ne!(whole(Crowd::Alone), Pose::REST);
 }

@@ -101,7 +101,9 @@ mod tests {
         hear_for_motions(&mut project, &AtomicBool::new(false)).unwrap();
         let clip = project.clip(title).unwrap();
         let size = |at| {
-            let poses = clip.motions().poses_at(seconds(at), clip.duration(), |_| 1);
+            let poses = clip
+                .motions()
+                .poses_at(seconds(at), clip.duration(), clip.crowd(), |_| 1);
             poses[0].poses[0].scale
         };
         assert!(size(2.02) > 110.0 && size(2.6) == 100.0);

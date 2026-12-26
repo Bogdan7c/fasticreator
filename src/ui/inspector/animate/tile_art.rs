@@ -50,14 +50,16 @@ pub(super) fn paint(
         let units = kind.letter_poses_at(moment, CLIP, |unit| match unit {
             TextUnit::Letter => WORDS.len(),
             TextUnit::Word => 2,
-            TextUnit::Line | TextUnit::Whole | TextUnit::Part => 1,
+            TextUnit::Line | TextUnit::Whole | TextUnit::Part | TextUnit::Copy => 1,
         });
         for (index, letter) in letters(place).into_iter().enumerate() {
             let pose = units.first().map(|unit| {
                 let (at, center) = match unit.unit {
                     TextUnit::Letter => (index, letter.center),
                     TextUnit::Word => (WORDS[index], word_center(place, WORDS[index])),
-                    TextUnit::Line | TextUnit::Whole | TextUnit::Part => (0, place.center()),
+                    TextUnit::Line | TextUnit::Whole | TextUnit::Part | TextUnit::Copy => {
+                        (0, place.center())
+                    }
                 };
                 (unit.poses.get(at).copied().unwrap_or(Pose::REST), center)
             });

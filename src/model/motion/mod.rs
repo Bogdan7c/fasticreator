@@ -76,6 +76,22 @@ pub struct Actor {
     /// Ширина кадра, делённая на высоту: от неё зависит, насколько повёрнутая картинка открывает
     /// край.
     aspect: f32,
+    /// Повторён ли клип: тогда движения «по копиям» ведёт [`ClipMotions::turns_at`], а не картинка целиком.
+    crowd: Crowd,
+}
+
+/// Как движутся копии одного клипа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopiesMove {
+    Together,
+    InTurn,
+}
+
+/// Один ли клип на картинке.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crowd {
+    Alone,
+    Copied,
 }
 
 impl Actor {
@@ -83,13 +99,20 @@ impl Actor {
         Self {
             subject,
             aspect: frame.aspect_ratio(),
+            crowd: Crowd::Alone,
         }
+    }
+
+    #[must_use]
+    pub const fn among(self, crowd: Crowd) -> Self {
+        Self { crowd, ..self }
     }
 
     /// Буквы края кадра не закрывают, поэтому его форма им не важна.
     const LETTERS: Self = Self {
         subject: Subject::Letters,
         aspect: 1.0,
+        crowd: Crowd::Alone,
     };
 }
 
@@ -169,6 +192,39 @@ impl MotionKind {
         }
     }
 
+    /// Ведёт ли движение каждую копию клипа отдельно, когда они есть.
+    pub fn goes_by_copies(&self) -> bool {
+        match self {
+            Self::Move { movement, .. } => movement.goes_by_copies(),
+            Self::Cycle(cycle) => cycle.unit == TextUnit::Copy,
+            Self::Join { .. } | Self::Travel(_) => false,
+        }
+    }
+
+    /// Пускает движение по копиям одну за другой или снова двигает их все разом.
+    pub fn go_by_copies(&mut self, turns: CopiesMove) {
+        /// С таким перекрытием волну видно, а копии ещё движутся вместе с соседями. Человек правит его сам.
+        const OVERLAP: f32 = 40.0;
+        let (unit, order) = match self {
+            Self::Move { movement, .. } => {
+                if turns == CopiesMove::InTurn && movement.unit != TextUnit::Copy {
+                    movement.overlap = OVERLAP;
+                }
+                (&mut movement.unit, &mut movement.order)
+            }
+            Self::Cycle(cycle) => (&mut cycle.unit, &mut cycle.order),
+            Self::Join { .. } | Self::Travel(_) => return,
+        };
+        match turns {
+            CopiesMove::InTurn if *unit != TextUnit::Copy => {
+                *unit = TextUnit::Copy;
+                *order = MoveOrder::FromCenter;
+            }
+            CopiesMove::InTurn => {}
+            CopiesMove::Together => *unit = TextUnit::Whole,
+        }
+    }
+
     /// Имя для человека.
     pub fn label(&self, subject: Subject) -> &str {
         match self {
@@ -228,7 +284,7 @@ impl MotionKind {
         clip: Time,
         count: impl Fn(TextUnit) -> usize,
     ) -> Vec<UnitPoses> {
-        self.alone().poses_at(local, clip, count)
+        self.alone().poses_at(local, clip, Crowd::Alone, count)
     }
 
     fn alone(&self) -> ClipMotions {

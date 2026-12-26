@@ -36,6 +36,7 @@ fn grid(count: u32, columns: u32, spacing: [f64; 2]) -> CopiesLook {
         next: CopyLook::PLAIN,
         scatter: CopyScatter::default(),
         formulas: CopyFormulas::default(),
+        waves: Vec::new(),
     }
 }
 
@@ -203,6 +204,7 @@ fn card_and_processor_place_copies_alike() {
         .into_iter()
         .chain([led_by_formulas()])
         .chain(led_by_shapes())
+        .chain(in_turn())
     {
         let pixels = shoot(copied(plate([12.0, 6.0], RED), look.clone()));
         let mut area = 0.0;
@@ -232,6 +234,82 @@ fn card_and_processor_place_copies_alike() {
             "{dots} вместо {area}: {look:?}"
         );
     }
+}
+
+/// Все порядки очереди: копии подпрыгивают, поворачиваются и уменьшаются одна за другой.
+fn in_turn() -> Vec<CopiesLook> {
+    let poses: Vec<CopyLook> = (0..33)
+        .map(|step| {
+            let share = f64::from(step) / 32.0;
+            CopyLook {
+                offset: [6.0 * share, 8.0 * (share * 6.0).sin()],
+                turn_degrees: 40.0 * share,
+                size: 1.0 - 0.25 * share,
+                opacity: 1.0,
+            }
+        })
+        .collect();
+    let wave = |order| CopyWave {
+        order,
+        poses: poses.clone().into(),
+    };
+    let orders = [
+        CopyOrder::Forward,
+        CopyOrder::Backward,
+        CopyOrder::FromCenter,
+        CopyOrder::ToCenter,
+        CopyOrder::Random,
+        CopyOrder::LeftToRight,
+        CopyOrder::TopToBottom,
+    ];
+    let wall = || grid(15, 5, [40.0, 38.0]);
+    let mut looks: Vec<CopiesLook> = orders
+        .into_iter()
+        .map(|order| CopiesLook {
+            waves: vec![wave(order)],
+            ..wall()
+        })
+        .collect();
+    // Цепочка расходится от среднего номера, а две волны складываются.
+    looks.push(CopiesLook {
+        arrangement: Arrangement::Circle {
+            radius: 60.0,
+            start_degrees: 0.0,
+            arc_degrees: 360.0,
+            turns_along: false,
+        },
+        waves: vec![wave(CopyOrder::FromCenter), wave(CopyOrder::Random)],
+        ..grid(9, 1, [0.0; 2])
+    });
+    looks
+}
+
+/// «От центра» — по расстоянию на картинке: у сетки углы идут последними, соседи середины — раньше них, а
+/// равноудалённые копии движутся вместе.
+#[test]
+fn the_wave_starts_from_the_real_middle() {
+    let poses: Vec<CopyLook> = [0.0, 1.0]
+        .map(|opacity| CopyLook {
+            opacity,
+            ..CopyLook::PLAIN
+        })
+        .into();
+    let wall = CopiesLook {
+        waves: vec![CopyWave {
+            order: CopyOrder::FromCenter,
+            poses: poses.into(),
+        }],
+        ..grid(15, 5, [30.0, 30.0])
+    };
+    let turn = |index: u32| wall.copy(index).opacity;
+    assert_eq!(turn(7), 0.0, "середина");
+    let corners = [0, 4, 10, 14].map(turn);
+    assert!(
+        corners.iter().all(|turn| (turn - 1.0).abs() < 1e-9),
+        "{corners:?}"
+    );
+    assert_eq!(turn(6), turn(8));
+    assert!(turn(6) < turn(5) && turn(5) < turn(0));
 }
 
 /// Копии вдоль ломаной, вокруг квадрата и внутри треугольника с дыркой.

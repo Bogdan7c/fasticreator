@@ -1,5 +1,5 @@
 //! Движение, пока клип на экране: повтор и медленный ход.
-use super::{Actor, MIN_SECONDS, Pose, Subject, TextUnit, scramble, seconds_of};
+use super::{Actor, MIN_SECONDS, MoveOrder, Pose, Subject, TextUnit, scramble, seconds_of};
 use crate::model::{ear::Ear, time::Time};
 
 /// Движение, которое повторяется.
@@ -51,6 +51,9 @@ pub struct Cycle {
     pub edges: Edges,
     /// Чем движение слушает звук. `None` — повторяется само.
     pub ear: Option<Ear>,
+    /// Кто из копий клипа начинает и за сколько волна доходит до последней. Буквы идут по порядку.
+    pub order: MoveOrder,
+    pub crossing: Time,
 }
 
 /// Два счёта времени одного мгновения.
@@ -64,6 +67,8 @@ pub(super) struct Clock {
 
 /// Во сколько раз размах у картинки меньше, чем у буквы: он считается от кадра, а не от кегля.
 const PICTURE_SWEEP: f32 = 0.2;
+/// За столько секунд волна проходит по копиям, пока человек не поставил своё: описание — `knobs/motion.toml`.
+const CROSSING: f64 = 1.0;
 /// На сколько процентов меняется размер и на сколько градусов качается клип при силе в сто
 /// процентов. Человек правит саму силу.
 const PULSE: f32 = 15.0;
@@ -91,6 +96,8 @@ impl Cycle {
                 Edges::Covered
             },
             ear: None,
+            order: MoveOrder::FromCenter,
+            crossing: seconds_of(CROSSING),
         }
     }
 
@@ -147,6 +154,29 @@ impl Cycle {
             tremble: push,
             furthest: 2.0,
         }
+    }
+
+    /// Позы от первой копии в очереди до последней: каждая следующая живёт чуть в прошлом.
+    pub(super) fn copy_poses(&self, clock: Clock, actor: Actor, steps: usize) -> Vec<Pose> {
+        let alone = Self {
+            // Край кадра закрывает вся стена, а не каждая копия.
+            edges: Edges::Bare,
+            ..self.clone()
+        };
+        let last = steps.saturating_sub(1).max(1) as i64;
+        let later = |time: Time, step: usize| {
+            let lag = self.crossing.ticks() / last * step as i64;
+            Time::from_ticks(time.ticks().saturating_sub(lag))
+        };
+        (0..steps)
+            .map(|step| {
+                let clock = Clock {
+                    passed: later(clock.passed, step),
+                    local: later(clock.local, step),
+                };
+                alone.pose(0, clock, actor)
+            })
+            .collect()
     }
 
     /// Поза части `index` в этот момент.

@@ -12,7 +12,7 @@ use crate::model::{
     ids::{MotionId, TrackId},
     motion::{
         ClipMotions, Cycle, CycleKind, DrawStyle, Edge, Edges, Leaves, Motion, MotionKind,
-        MoveOrder, Movement, Pose, TextUnit, Travel,
+        MoveOrder, Movement, Pose, Subject, TextUnit, Travel,
     },
     time::Time,
 };
@@ -64,6 +64,9 @@ pub enum MotionKindFile {
         /// Движение идёт под звук.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sound: Option<EarFile>,
+        /// Как волна идёт по копиям. Нет — как обычно.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wave: Option<WaveFile>,
     },
     /// Медленный ход: проценты и градусы в секунду.
     Travel {
@@ -74,6 +77,22 @@ pub enum MotionKindFile {
         #[serde(default, skip_serializing_if = "is_default")]
         covers_edges: bool,
     },
+}
+
+/// Как движение идёт по копиям клипа.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WaveFile {
+    pub order: MoveOrderFile,
+    pub crossing_ticks: i64,
+}
+
+fn wave_file(cycle: &Cycle) -> Option<WaveFile> {
+    let usual = Cycle::new(cycle.kind, Subject::Picture);
+    let is_usual = (cycle.order, cycle.crossing) == (usual.order, usual.crossing);
+    (!is_usual).then(|| WaveFile {
+        order: cycle.order.into(),
+        crossing_ticks: cycle.crossing.ticks(),
+    })
 }
 
 /// Что движение слушает.
@@ -123,9 +142,9 @@ fn is_whole_line(drawn: &f32) -> bool {
 }
 
 named_in_file!(EdgeFile, Edge: In, Out);
-named_in_file!(TextUnitFile, TextUnit: Letter, Word, Line, Whole, Part);
+named_in_file!(TextUnitFile, TextUnit: Letter, Word, Line, Whole, Part, Copy);
 named_in_file!(LeavesFile, Leaves: Fill, Lines);
-named_in_file!(MoveOrderFile, MoveOrder: Forward, Backward, FromCenter, ToCenter, Random);
+named_in_file!(MoveOrderFile, MoveOrder: Forward, Backward, FromCenter, ToCenter, Random, LeftToRight, TopToBottom);
 named_in_file!(HearsFile, Hears: Beats, Loudness);
 named_in_file!(CycleKindFile, CycleKind: Pulse, Wave, Swing, Shake, Blink);
 
@@ -216,6 +235,7 @@ fn motion_kind_file(kind: &MotionKind) -> MotionKindFile {
             period_ticks: cycle.period.ticks(),
             covers_edges: cycle.edges == Edges::Covered,
             sound: cycle.ear.as_ref().map(ear_file),
+            wave: wave_file(cycle),
         },
         MotionKind::Travel(travel) => MotionKindFile::Travel {
             x: travel.x,
@@ -321,14 +341,24 @@ fn motion_kind_of(file: &MotionKindFile, shelf: &Shelf) -> Result<MotionKind, Lo
             period_ticks,
             covers_edges,
             sound,
-        } => MotionKind::Cycle(Cycle {
-            kind: (*cycle).into(),
-            unit: (*unit).into(),
-            strength: finite(*strength)?,
-            period: length(*period_ticks),
-            edges: edges(*covers_edges),
-            ear: sound.as_ref().map(ear_of).transpose()?,
-        }),
+            wave,
+        } => {
+            let usual = Cycle::new((*cycle).into(), Subject::Picture);
+            let crossing = match wave {
+                Some(wave) if wave.crossing_ticks >= 0 => Time::from_ticks(wave.crossing_ticks),
+                _ => usual.crossing,
+            };
+            MotionKind::Cycle(Cycle {
+                order: wave.map_or(usual.order, |wave| wave.order.into()),
+                crossing,
+                kind: (*cycle).into(),
+                unit: (*unit).into(),
+                strength: finite(*strength)?,
+                period: length(*period_ticks),
+                edges: edges(*covers_edges),
+                ear: sound.as_ref().map(ear_of).transpose()?,
+            })
+        }
         MotionKindFile::Travel {
             x,
             y,

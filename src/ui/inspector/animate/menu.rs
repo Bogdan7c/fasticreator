@@ -9,8 +9,8 @@ use crate::{
         ear::{Ear, EarSource, PitchRange},
         ids::ClipId,
         motion::{
-            Cycle, CycleKind, Edge, Edges, FOLLOW_SOUND, MotionKind, MotionPlace, MovePreset,
-            Subject, TextUnit, TravelPreset,
+            Cycle, CycleKind, Edge, Edges, FOLLOW_SOUND, MotionKind, MotionPlace, MoveOrder,
+            MovePreset, Subject, TextUnit, TravelPreset,
         },
         project::{Clip, MotionEdit},
         time::{TICKS_PER_SECOND, Time},
@@ -44,6 +44,8 @@ const BEAT: Cycle = Cycle {
     period: Time::from_ticks(TICKS_PER_SECOND / 2),
     edges: Edges::Bare,
     ear: None,
+    order: MoveOrder::Forward,
+    crossing: Time::ZERO,
 };
 
 /// Движение на плитке. У титра и у картинки ручки разные, поэтому каждому клипу его собирают

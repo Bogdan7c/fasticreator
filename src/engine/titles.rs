@@ -38,7 +38,7 @@ pub(crate) fn text_content(text: &str, clip: &PlaybackClip) -> TextContent {
         },
         motion: clip
             .motions()
-            .poses_something()
+            .poses_something(clip.crowd())
             .then(|| source() as Arc<dyn TextMotionSource>),
         word_starts: word_starts(text, presentation, clip.timeline()),
         counting: presentation
@@ -265,7 +265,7 @@ impl TextMotionSource for TitleSource {
         let size = size * count.scale;
         let count = |unit| count.of(engine_unit(unit));
         let length = clip.timeline().duration();
-        let moves = clip.motions().poses_at(local, length, count);
+        let moves = clip.motions().poses_at(local, length, clip.crowd(), count);
         moves
             .into_iter()
             .map(|part| UnitPoses {
@@ -275,7 +275,12 @@ impl TextMotionSource for TitleSource {
                     .iter()
                     .map(|pose| {
                         let mut placed = engine_pose(pose, size);
-                        if matches!(part.unit, motion::TextUnit::Whole | motion::TextUnit::Part) {
+                        if matches!(
+                            part.unit,
+                            motion::TextUnit::Whole
+                                | motion::TextUnit::Part
+                                | motion::TextUnit::Copy
+                        ) {
                             lean_on_pivot(&clip, &mut placed, at.at);
                         }
                         placed
@@ -306,8 +311,10 @@ const fn engine_unit(unit: motion::TextUnit) -> TextUnit {
         motion::TextUnit::Letter => TextUnit::Letter,
         motion::TextUnit::Word => TextUnit::Word,
         motion::TextUnit::Line => TextUnit::Line,
-        // Деталей у титра нет: он движется целиком.
-        motion::TextUnit::Whole | motion::TextUnit::Part => TextUnit::Whole,
+        // Деталей у титра нет, а без копий он один: движется целиком.
+        motion::TextUnit::Whole | motion::TextUnit::Part | motion::TextUnit::Copy => {
+            TextUnit::Whole
+        }
     }
 }
 

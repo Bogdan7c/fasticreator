@@ -3,6 +3,11 @@
 //! Где стоит каждая копия, считает видеокарта прямо при рисовании (`copies.wgsl`). Здесь та же формула
 //! для процессора: рамке выделения и смазу хватает нескольких копий, а не всех. Менять их можно только
 //! вместе, за совпадением следит тест `card_and_processor_place_copies_alike`.
+mod queue;
+
+pub(crate) use queue::WAVE_SEED;
+pub use queue::{CopyOrder, CopyWave};
+
 use super::Moment;
 use formula::{Formula, Input, Surroundings};
 use std::sync::Arc;
@@ -120,6 +125,13 @@ impl Guide {
                 known[3].max(y0).max(y1),
             ]
         })
+    }
+
+    fn farthest_from(&self, [x, y]: [f64; 2]) -> f64 {
+        let corners = self.segments.iter();
+        let away =
+            corners.map(|[at_x, at_y, ..]| (f64::from(*at_x) - x).hypot(f64::from(*at_y) - y));
+        away.fold(0.0, f64::max)
     }
 
     /// Место на доле `share` длины и направление линии там. То же, что `along_guide` в `copies.wgsl`.
@@ -370,6 +382,8 @@ pub struct CopiesLook {
     pub next: CopyLook,
     pub scatter: CopyScatter,
     pub formulas: CopyFormulas,
+    /// Движения, которые идут по копиям одно за другим.
+    pub waves: Vec<CopyWave>,
 }
 
 /// Дорожки случайных чисел одной копии: сдвиг не должен повторять поворот.
@@ -406,15 +420,21 @@ impl CopiesLook {
                 + self.scatter.offset[axis] * random(axis as u32)
         });
         let faded = 1.0 - self.scatter.opacity * (random(4) + 1.0) / 2.0;
+        let waved = self.waved(index, place);
         CopyLook {
-            offset,
+            offset: [0, 1].map(|axis| offset[axis] + waved.offset[axis]),
             turn_degrees: turn
+                + waved.turn_degrees
                 + each.turn_degrees
                 + self.next.turn_degrees * step
                 + self.scatter.turn_degrees * random(2),
-            size: (each.size * grown(self.next.size, step) * (1.0 + self.scatter.size * random(3)))
-                .clamp(0.0, LARGEST_SIZE),
-            opacity: (each.opacity * grown(self.next.opacity, step) * faded).clamp(0.0, 1.0),
+            size: (each.size
+                * waved.size
+                * grown(self.next.size, step)
+                * (1.0 + self.scatter.size * random(3)))
+            .clamp(0.0, LARGEST_SIZE),
+            opacity: (each.opacity * waved.opacity * grown(self.next.opacity, step) * faded)
+                .clamp(0.0, 1.0),
         }
     }
 
@@ -508,7 +528,8 @@ impl CopiesLook {
         } else {
             self.each.size
         };
-        (own * furthest * (1.0 + self.scatter.size.abs())).clamp(0.0, LARGEST_SIZE)
+        (own * furthest * self.growth_of_waves() * (1.0 + self.scatter.size.abs()))
+            .clamp(0.0, LARGEST_SIZE)
     }
 
     /// Номера копий, по которым видно, где лежат все: края сетки и ровный ряд между ними. Их всегда

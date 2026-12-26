@@ -33,10 +33,12 @@ impl CopiesSource for ClipCopies {
             guide: clip.copies_guide_at(at),
         };
         // Источник есть только у клипа с копиями, а связи их не выключают.
-        clip.copies().map_or_else(
+        let mut look = clip.copies().map_or_else(
             || look_at(&Copies::default(), moment.clone()),
             |copies| look_at(copies, moment.clone()),
-        )
+        );
+        look.waves = clip.copy_waves_at(at, look.count);
+        look
     }
 }
 
@@ -51,7 +53,7 @@ pub(in crate::engine) struct CopiesMoment {
     pub(in crate::engine) guide: Option<Arc<Guide>>,
 }
 
-/// Вид копий в такой момент.
+/// Вид копий в такой момент, пока движения их не тронули.
 pub(in crate::engine) fn look_at(copies: &Copies, moment: CopiesMoment) -> CopiesLook {
     let CopiesMoment { at, length, guide } = moment;
     let number = |knob| f64::from(copies.number_at(knob, at));
@@ -130,6 +132,7 @@ pub(in crate::engine) fn look_at(copies: &Copies, moment: CopiesMoment) -> Copie
             size: formula_at(copies, Knob::EachSize, (at, length)),
             opacity: formula_at(copies, Knob::EachOpacity, (at, length)),
         },
+        waves: Vec::new(),
     }
 }
 

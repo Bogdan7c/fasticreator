@@ -47,7 +47,7 @@ pub(super) fn movement(
         movement.unit = unit(&by)?;
     }
     if let Some(order) = options.word("order")? {
-        movement.order = named(&MoveOrder::ALL, MoveOrder::label, &order, "order")?;
+        movement.order = named(&MoveOrder::OF_COPIES, MoveOrder::label, &order, "order")?;
     }
     if let Some(overlap) = options.number("overlap")? {
         movement.overlap = overlap.clamp(0.0, 100.0);
@@ -124,7 +124,7 @@ pub(super) fn handbook() -> String {
             .map(MovePreset::label)
             .collect()
     };
-    let orders = MoveOrder::ALL.map(MoveOrder::label).to_vec();
+    let orders = MoveOrder::OF_COPIES.map(MoveOrder::label).to_vec();
     let mut text = String::from("\n## Motions\n");
     for (name, about) in [
         ("enter, leave of text", names(presets(Subject::Letters))),

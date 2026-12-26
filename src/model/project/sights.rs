@@ -525,8 +525,11 @@ impl Clip {
         let subject = subject.filter(|subject| subject.is_picture());
         let pose = subject.map_or(motion::Pose::REST, |subject| {
             let local = self.local_time(at);
-            self.motions()
-                .steady_pose_at(local, self.duration(), Actor::new(subject, sights.frame))
+            self.motions().steady_pose_at(
+                local,
+                self.duration(),
+                Actor::new(subject, sights.frame).among(self.crowd()),
+            )
         });
         Shift::new(pose, sights.frame)
     }
@@ -538,8 +541,11 @@ impl Clip {
         let subject = subject.filter(|subject| *subject != Subject::Letters);
         let pose = subject.map_or(motion::Pose::REST, |subject| {
             let local = self.local_time(at);
-            self.motions()
-                .pose_at(local, self.duration(), Actor::new(subject, sights.frame))
+            self.motions().pose_at(
+                local,
+                self.duration(),
+                Actor::new(subject, sights.frame).among(self.crowd()),
+            )
         });
         let own = Shift::new(pose, sights.frame).place(self.lined_up(
             self.evaluated_style_at(at),
