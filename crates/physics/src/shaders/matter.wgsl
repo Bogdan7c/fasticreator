@@ -171,6 +171,8 @@ const MOST_VOLUME = 1.03;
 // Медленнее этого, в единицах за секунду, вещество почти стоит, и такая доля скорости у него за секунду пропадает.
 const SLOW = 0.8;
 const SETTLES = 4.0;
+// Во сколько раз слабее вода тянет, чем толкает.
+const COHESION = 0.03;
 // Сильнее этого вода не сжимается: дальше давление только росло бы.
 const LEAST_VOLUME = 0.5;
 const EMPTY = 0xffffffffu;
@@ -453,8 +455,9 @@ fn stress_of(stuff: Stuff, grain: Grain) -> vec3f {
     let spin = grain.spin;
     var pull = vec3f(2.0 * spin.x, spin.y + spin.z, 2.0 * spin.w) * stuff.thick;
     if stuff.build == LIQUID {
-        // Разлетевшиеся капли друг друга не тянут.
-        let press = stuff.bulk * max(1.0 - grain.strain.w, 0.0);
+        // Разлетаясь, капли немного тянут друг друга: так держится струя.
+        let over = 1.0 - grain.strain.w;
+        let press = stuff.bulk * select(over * COHESION, over, over > 0.0);
         return pull - vec3f(press, 0.0, press);
     }
     let axes = axes_of(grain.strain.xyz);

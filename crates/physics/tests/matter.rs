@@ -484,7 +484,8 @@ fn light_things_float_and_heavy_ones_sink() {
     let half = sunk(2, 0.8);
     assert!((0.35..0.65).contains(&half), "плашка погружена на {half}");
     let light = sunk(4, 0.8);
-    assert!((0.0..0.3).contains(&light), "лёгкая погружена на {light}");
+    // Полклетки — это 0,07 высоты плашки: точнее сетка уровня не знает.
+    assert!((-0.05..0.3).contains(&light), "лёгкая погружена на {light}");
     let [_, bottom] = places[3].hold().place;
     assert!(bottom + 0.35 > 5.2, "кубик на дне: {bottom}");
     let before = &played.states[played.states.len() - 2];

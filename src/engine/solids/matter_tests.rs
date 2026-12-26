@@ -385,6 +385,14 @@ fn matter_scenes() {
     let save = |name: String, pixels: &Pixels| save(&folder.join(name), pixels);
     for kind in MatterKind::ALL {
         let mut stage = Stage::new();
+        stage.matter(kind, [0.0, -410.0]);
+        for at in [60, 100, 160, 300] {
+            save(
+                format!("jet-{}-{at}.ppm", kind.label()),
+                &stage.shoot(f64::from(at) / 100.0),
+            );
+        }
+        let mut stage = Stage::new();
         stage.heap(kind, [0.0, 340.0], [300.0, 400.0]);
         for at in [30, 60, 100, 400] {
             save(

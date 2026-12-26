@@ -111,7 +111,8 @@ pub(super) fn show_card(
     let mut owners = selection
         .clips()
         .filter_map(|clip| Some((clip, clip.physics()?)));
-    let Some((clip, physics)) = owners.find(|(clip, _)| !clip.is_force()) else {
+    // У силы и вещества свои разделы.
+    let Some((clip, physics)) = owners.find(|(clip, _)| clip.can_have_body()) else {
         return;
     };
     ui.add_space(2.0);
@@ -136,7 +137,7 @@ pub(super) fn show_card(
             if small_button(end, IconKind::Trash, hint, availability, config) {
                 let clips = selection
                     .clips()
-                    .filter(|clip| clip.physics().is_some() && !clip.is_force());
+                    .filter(|clip| clip.physics().is_some() && clip.can_have_body());
                 let commands = clips.map(|clip| EditorCommand::EditPhysics {
                     clip: clip.id(),
                     edit: PhysicsEdit::Remove,
