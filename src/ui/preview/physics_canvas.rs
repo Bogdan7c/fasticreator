@@ -2,7 +2,7 @@
 //!
 //! Обведено всё, обо что предмет стукнется, а то, что он пролетит насквозь, приглушено: молча никто сквозь никого не
 //! проходит. Во время показа линий нет: они закрывали бы картинку.
-use super::{canvas::overlay_name, particles_canvas::DASH, path_canvas::Stage};
+use super::{canvas::overlay_name, met_canvas, particles_canvas::DASH, path_canvas::Stage};
 use crate::{
     editor::{
         EditorAction, EditorCommand, PhysicsEdit, physics_edit::command_for_physics,
@@ -61,9 +61,19 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         return actions;
     }
     paint_way(stage);
+    met_canvas::show(stage, &state.particles.silhouettes);
     let picks = ui.data(|kept| kept.get_temp(picking_id())) == Some(stage.clip.id().value());
+    let around = stage.document.forms_around(stage.clip);
     for other in stage.document.bodies_beside(stage.clip.id()) {
         if !other.timeline().contains(stage.at) {
+            continue;
+        }
+        let is_cut_out = || {
+            let mut masks = other.form_masks().masks().iter();
+            masks.any(|mask| mask.settings().enabled)
+        };
+        if around.iter().any(|own| own.id() == other.id()) && is_cut_out() {
+            // Вырезанный предмет уже обведён по своему краю.
             continue;
         }
         let Some(corners) = corners_of(stage, other) else {
@@ -96,7 +106,7 @@ fn on_screen(stage: &Stage<'_>, MaskVector { x, y }: MaskVector) -> Pos2 {
 }
 
 /// Углы предмета там, где он сейчас лежит.
-fn corners_of(stage: &Stage<'_>, clip: &Clip) -> Option<Vec<Pos2>> {
+pub(super) fn corners_of(stage: &Stage<'_>, clip: &Clip) -> Option<Vec<Pos2>> {
     let area = visible_area(stage.document, clip, stage.at)?;
     let sights = stage.document.sights_of(clip.id());
     let shown = clip.shown_style_at(stage.at, &sights);

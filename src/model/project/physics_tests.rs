@@ -8,6 +8,7 @@ use crate::model::{
     physics::{Bodies, PhysicsKnob, Readiness, Ride, Strike},
     project::{GapPolicy, LinkPolicy, TrackKind},
     shape::{Shape, ShapeKind},
+    simulation::ParticlePreset,
 };
 use property::KnobValue;
 use std::sync::Arc;
@@ -228,4 +229,49 @@ fn physics_knobs_take_keys() {
         own.parameter_label(bounce).as_deref(),
         Some("Physics: Bounce")
     );
+}
+
+/// Вид силы меняют в инспекторе: имя и направление едут за ним, пока их не тронули.
+#[test]
+fn a_force_changes_its_kind_name_and_usual_direction() {
+    let mut project = Project::new(Default::default());
+    let force = put(
+        &mut project,
+        ClipSpec::force(ForceKind::Vortex, range(0.0, 5.0)),
+    );
+    let turn = |project: &Project| {
+        let physics = project.clip(force).unwrap().physics().unwrap();
+        physics.number_at(PhysicsKnob::Direction, Time::ZERO)
+    };
+    project.set_force_kind(force, ForceKind::Wind).unwrap();
+    assert_eq!(project.clip(force).unwrap().name(), "Wind");
+    assert_eq!(turn(&project), 0.0);
+    project.set_force_kind(force, ForceKind::Gravity).unwrap();
+    assert_eq!(turn(&project), 90.0);
+    set(&mut project, force, PhysicsKnob::Direction, 45.0.into());
+    project.set_force_kind(force, ForceKind::Wind).unwrap();
+    assert_eq!(turn(&project), 45.0);
+    let body = boxed(&mut project);
+    assert!(project.set_force_kind(body, ForceKind::Wind).is_err());
+}
+
+/// Частицы от ударов ложатся своим клипом, меняются на другие и уходят, а сам предмет остаётся как был.
+#[test]
+fn hits_release_one_kind_of_particles_at_a_time() {
+    let mut project = Project::new(Default::default());
+    let body = boxed(&mut project);
+    let frame = project.settings().frame_size();
+    let spec = |name: &str| {
+        let preset = ParticlePreset::find(property::Id::new(name).unwrap()).unwrap();
+        ClipSpec::simulation(name, preset.at_hits_of(body, frame), range(1.0, 5.0))
+    };
+    for name in ["sparks", "dust"] {
+        project.release_at_hits(body, Some(spec(name))).unwrap();
+        let released = project.hit_particles_of(body);
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0].name(), name);
+    }
+    project.release_at_hits(body, None).unwrap();
+    assert!(project.hit_particles_of(body).is_empty());
+    assert!(project.clip(body).unwrap().physics().is_some());
 }

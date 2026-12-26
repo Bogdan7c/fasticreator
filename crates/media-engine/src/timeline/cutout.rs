@@ -280,7 +280,7 @@ impl Timeline {
     }
 
     fn collect_cutouts(&self, seen: &mut HashSet<(u64, bool)>, needs: &mut Vec<CutoutNeed>) {
-        for track in self.drawn_tracks() {
+        for track in self.drawn_tracks().into_iter().chain(&self.felt_tracks) {
             for clip in &track.clips {
                 // Один составной клип бывает показан много раз. Его силуэт для частиц — отдельный показ.
                 let is_plate = matches!(clip.content, VisualContent::Plate(_));

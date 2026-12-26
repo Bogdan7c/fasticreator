@@ -68,6 +68,7 @@ const EMPTY_FRAME: PixelSize = PixelSize {
 pub(crate) fn empty_timeline() -> Timeline {
     Timeline {
         after_end: AfterEnd::Empty,
+        felt_tracks: Vec::new(),
         canvas: EMPTY_FRAME,
         material_frame: EMPTY_FRAME,
         frame_rate: media_engine::time::FrameRate {

@@ -44,6 +44,10 @@ impl<'plan> MontagePicture<'plan> {
         }
     }
 
+    pub(super) const fn montage(&self) -> &'plan MontagePlan {
+        self.montage
+    }
+
     /// Дорожки, которые видно.
     pub fn tracks(&self) -> Vec<VisualTrack> {
         let shown = |clip: &PlaybackClip| !self.hidden.contains(&clip.id());

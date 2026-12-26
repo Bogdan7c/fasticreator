@@ -1,8 +1,8 @@
 //! Физика клипов: включить, выключить, поставить ручки, назвать тех, с кем тело сталкивается, и показать клип там,
 //! куда его увёл расчёт.
 use super::{
-    Clip, ClipContent, ClipOpError, ClipSights, ClipSpec, EditOutcome, HandCare, KnobTake, Project,
-    Speed,
+    Clip, ClipContent, ClipOpError, ClipSights, ClipSpec, EditOutcome, GapPolicy, HandCare,
+    KnobTake, LinkPolicy, Project, Speed,
 };
 use crate::model::{
     clip_style::ClipStyle,
@@ -43,7 +43,7 @@ impl ClipSpec {
             speed: Speed::NORMAL,
             motions: Vec::new(),
             style: None,
-            physics: Some(Physics::new(PhysicsRole::Force(kind))),
+            physics: Some(Box::new(Physics::new(PhysicsRole::Force(kind)))),
         }
     }
 
@@ -55,7 +55,7 @@ impl ClipSpec {
 
     /// Клип сразу участвует в физике.
     pub fn with_physics(mut self, physics: Physics) -> Self {
-        self.physics = Some(physics);
+        self.physics = Some(Box::new(physics));
         self
     }
 }
@@ -220,7 +220,7 @@ impl Clip {
 
     /// Куда физика увела каждую часть титра. `None` — его ещё не отпустили или расчёта нет.
     pub fn fallen_pieces_at(&self, at: Time, sights: &ClipSights) -> Option<Vec<Option<Ride>>> {
-        let released = self.released_at()?;
+        let released = self.released_at().filter(|_| self.falls_apart())?;
         if at <= released {
             return None;
         }
@@ -288,6 +288,25 @@ impl Project {
             *physics = changed;
             Ok(())
         })
+    }
+
+    /// Меняет вид силы. Имя, которое клип получил от прежнего вида, меняется тоже.
+    pub fn set_force_kind(
+        &mut self,
+        clip: ClipId,
+        force: ForceKind,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let own = self.editable_clip_mut(clip)?;
+        let physics = own.physics_mut().ok_or(ClipOpError::PhysicsRejected)?;
+        let before = physics.force().ok_or(ClipOpError::PhysicsRejected)?;
+        if before == force {
+            return Ok(EditOutcome::Unchanged);
+        }
+        physics.become_force(force);
+        if own.name == before.label() {
+            force.label().clone_into(&mut own.name);
+        }
+        Ok(EditOutcome::Changed)
     }
 
     /// Называет клип `other` в «Collides with» или вычёркивает его. Разрезанный предмет — один предмет.
@@ -377,6 +396,32 @@ impl Project {
             return Ok(EditOutcome::Unchanged);
         }
         physics.set_sound(sound);
+        Ok(EditOutcome::Changed)
+    }
+
+    /// Меняет частицы, которые вылетают от ударов клипа. Новые ложатся своим клипом над ним.
+    pub fn release_at_hits(
+        &mut self,
+        clip: ClipId,
+        particles: Option<ClipSpec>,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let known: Vec<ClipId> = self
+            .hit_particles_of(clip)
+            .iter()
+            .map(|own| own.id())
+            .collect();
+        if known.is_empty() && particles.is_none() {
+            return Ok(EditOutcome::Unchanged);
+        }
+        // Старые исчезнут, только если новым нашлось место.
+        let mut changed = self.clone();
+        if !known.is_empty() {
+            changed.delete_clips(&known, GapPolicy::Keep, LinkPolicy::PreserveLinks)?;
+        }
+        if let Some(spec) = particles {
+            changed.connect_clip(spec)?;
+        }
+        *self = changed;
         Ok(EditOutcome::Changed)
     }
 

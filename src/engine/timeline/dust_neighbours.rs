@@ -60,6 +60,29 @@ impl MontagePicture<'_> {
         DustContent::new(dust, neighbours)
     }
 
+    /// Снятые клипы, о чьи вырезанные предметы стукаются падающие. Пока никто не падает, вырезать их незачем.
+    pub(super) fn felt_tracks(&self) -> Vec<VisualTrack> {
+        if !self.montage().clips().any(PlaybackClip::is_falling) {
+            return Vec::new();
+        }
+        let is_felt = |clip: &&PlaybackClip| {
+            let is_shot = matches!(clip.content(), ClipContent::Media(_));
+            clip.enabled() && is_shot && clip.body_pieces().is_some()
+        };
+        let tracks = self.tracks_from_below();
+        let tracks = tracks.filter(|track| track.contributes_to_output());
+        let tracks = tracks.map(|track| VisualTrack {
+            clips: track
+                .clips()
+                .iter()
+                .filter(is_felt)
+                .filter_map(|clip| self.form(clip))
+                .collect(),
+            transitions: Vec::new(),
+        });
+        tracks.filter(|track| !track.clips.is_empty()).collect()
+    }
+
     /// Чем нарисована каждая частица, если картинка у неё своя.
     fn card_tracks(&self, clip: &PlaybackClip) -> Vec<VisualTrack> {
         let range = to_media_range(clip.timeline());

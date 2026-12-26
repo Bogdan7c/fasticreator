@@ -1,10 +1,13 @@
 //! Предметы, с которыми встречаются частицы: каждый обведён, и ни одна снежинка не останавливается о невидимое.
-use super::{mask_figure::MaskFigure, particles_canvas::DASH, path_canvas::Stage};
+use super::{
+    mask_figure::MaskFigure, particles_canvas::DASH, path_canvas::Stage, physics_canvas::corners_of,
+};
 use crate::{
-    engine::visible_area,
     model::{
         mask::{MaskAnchor, MaskPlane, MaskVector},
         project::Clip,
+        simulation::ParticleOrigin,
+        time::Time,
     },
     state::{canvas::ProjectPoint, particle_desk::Silhouettes},
 };
@@ -14,6 +17,11 @@ pub(super) fn show(stage: &Stage<'_>, silhouettes: &Silhouettes) {
     for line in &silhouettes.lines {
         let points: Vec<_> = line.iter().map(|place| on_screen(stage, *place)).collect();
         paint(stage, points);
+    }
+    let simulation = stage.clip.simulation();
+    if simulation.is_some_and(|own| own.origin_at(Time::ZERO) == ParticleOrigin::Hits) {
+        // Искры летят от ударов, а не от самого предмета: обводить его незачем.
+        return;
     }
     for object in stage.document.forms_around(stage.clip) {
         if !object.timeline().contains(stage.at) {
@@ -27,10 +35,7 @@ pub(super) fn show(stage: &Stage<'_>, silhouettes: &Silhouettes) {
         if has_form {
             paint_shapes(stage, object);
         } else if !stage.document.needs_silhouette(object) {
-            let area = visible_area(stage.document, object, stage.at);
-            let corners = area.into_iter().flat_map(|area| area.corners());
-            let corners = corners.map(|place| on_screen(stage, place));
-            paint(stage, corners.collect());
+            paint(stage, corners_of(stage, object).unwrap_or_default());
         }
     }
 }

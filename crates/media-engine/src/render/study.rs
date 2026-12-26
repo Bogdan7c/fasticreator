@@ -187,6 +187,7 @@ fn only_clip(segment: MediaSegment, size: PixelSize) -> Timeline {
     let endless = MediaTime::from_ticks(i64::MAX / 4);
     Timeline {
         after_end: AfterEnd::Empty,
+        felt_tracks: Vec::new(),
         canvas: size,
         material_frame: size,
         duration: endless,

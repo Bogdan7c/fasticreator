@@ -336,6 +336,7 @@ fn single_frame(id: u64, segment: MediaSegment, size: PixelSize) -> Timeline {
     let duration = MediaTime::from_secs_f64(1.0);
     Timeline {
         after_end: AfterEnd::Empty,
+        felt_tracks: Vec::new(),
         canvas: size,
         material_frame: size,
         duration,

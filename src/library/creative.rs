@@ -284,8 +284,8 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
                 from_files,
                 group("Shapes", shapes.to_vec()),
                 group("Charts", charts),
-                group("Particles", particles.collect()),
                 group("Forces", WorldPiece::ALL.map(CreativeEntry::World).to_vec()),
+                group("Particles", particles.collect()),
             ];
             // Пока своих шаблонов нет, слова о них не отодвигают то, чем уже можно рисовать.
             if templates.entries.is_empty() {

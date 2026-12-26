@@ -183,6 +183,7 @@ pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
         },
         after_end: AfterEnd::Empty,
         duration: seconds(6.0),
+        felt_tracks: Vec::new(),
         visual_tracks: tracks
             .into_iter()
             .map(|clips| VisualTrack {

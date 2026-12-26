@@ -17,6 +17,7 @@ mod tile_art;
 
 use super::{
     creative::{EffectTools, small_button},
+    masks::MaskPanel,
     physics,
     rows::{Edits, HeaderButton, TALL_ROW_HEIGHT, section_header_with},
     selection_view::{InspectorSelection, pack_commands},
@@ -45,6 +46,8 @@ use std::collections::HashMap;
 /// Что разделу нужно, кроме самих клипов.
 #[derive(Clone, Copy)]
 pub(super) struct AnimatePanel<'a> {
+    /// Чем показывают предмет на съёмке: без него у препятствия нет края.
+    pub(super) masks: MaskPanel<'a>,
     pub(super) tools: EffectTools<'a>,
     pub(super) tiles: &'a HashMap<TileKey, EffectTile>,
     /// Длина новых появлений и уходов. `None` — у каждого своя.
@@ -110,7 +113,8 @@ pub(super) fn show(
             });
         }
     }
-    physics::show_card(ui, config, selection, availability, rows.edits);
+    let masks = rows.panel.masks;
+    physics::show_card(ui, config, selection, masks, availability, rows.edits);
 }
 
 /// Открытое движение помнит само окно: в проекте ему делать нечего.

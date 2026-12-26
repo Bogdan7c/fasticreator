@@ -187,9 +187,7 @@ fn physics_offers(ui: &mut Ui, rows: &mut MotionRows<'_, '_>) {
                 _ => "Falls, rolls and hits others",
             };
             if response.on_hover_text(hint).clicked() {
-                rows.edits
-                    .commands
-                    .extend(physics::turn_on(rows.selection, role));
+                physics::turn_on(rows.selection, role, rows.edits);
                 ui.close();
             }
         }

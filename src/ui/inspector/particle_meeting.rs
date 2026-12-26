@@ -98,7 +98,7 @@ pub(super) fn ask_for_silhouette(document: &Project, object: &Clip, edits: &mut 
 }
 
 /// Что с силуэтами снятых клипов: не показан, вырезается, готов.
-fn silhouettes(
+pub(super) fn silhouettes(
     ui: &mut Ui,
     config: &AppConfig,
     (document, clip): (&Project, &Clip),
@@ -146,7 +146,7 @@ fn missing_row(
     note(
         ui,
         config,
-        &format!("Show what the particles touch in {}", object.title()),
+        &format!("Show which object in {} counts", object.title()),
     );
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {

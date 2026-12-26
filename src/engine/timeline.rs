@@ -230,6 +230,7 @@ fn montage_timeline(
         duration: to_media_time(montage.duration()),
         after_end: montage.after_end(),
         visual_tracks: picture.tracks(),
+        felt_tracks: picture.felt_tracks(),
         audio_tracks: audio_tracks(montage, materials.automation).collect(),
         master: MasterOutput::default(),
         // Клипы молчащей дорожки остаются: выключить звук посреди волны без щелчка движок может,

@@ -492,6 +492,11 @@ impl PlaybackClip {
         bodies.map_or_else(Vec::new, |own| own.strikes_of(self.id(), self.timeline()))
     }
 
+    /// Падает ли клип сам, пусть и не с самого начала.
+    pub(in crate::engine) fn is_falling(&self) -> bool {
+        self.clip.released_at().is_some()
+    }
+
     /// Досчитано ли падение клипа не до конца.
     pub(in crate::engine) fn is_still_falling(&self) -> bool {
         let bodies = self.sights.bodies();

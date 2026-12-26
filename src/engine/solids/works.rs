@@ -224,12 +224,12 @@ enum Stage {
     New,
     /// Снимают силуэты тех, чью форму видно только на картинке.
     Filming {
-        troupe: Troupe,
+        troupe: Box<Troupe>,
         /// Последний снимают сейчас.
         left: Vec<(ClipId, Shooting)>,
         films: Films,
     },
-    Counting(Ready),
+    Counting(Box<Ready>),
 }
 
 /// Собранные тела и то, на чём остановились.
@@ -260,7 +260,7 @@ impl Running {
                 self.stage = Stage::Filming {
                     left: troupe.shootings(),
                     films: Films::new(),
-                    troupe,
+                    troupe: Box::new(troupe),
                 };
                 Ok(Pace::Goes)
             }
@@ -290,7 +290,7 @@ impl Running {
                 let Some(ready) = self.assemble(gpu, troupe.into_cast(&films), span)? else {
                     return Ok(Pace::Done);
                 };
-                self.stage = Stage::Counting(ready);
+                self.stage = Stage::Counting(Box::new(ready));
                 Ok(Pace::Goes)
             }
             Stage::Counting(_) => self.count(gpu),

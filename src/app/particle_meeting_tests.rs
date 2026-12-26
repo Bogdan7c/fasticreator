@@ -4,10 +4,11 @@ use super::{
     object_desk::tests::{click, hover, is_shown, middle, objects, ready, wait},
 };
 use crate::{
-    editor::EditorCommand,
+    editor::{EditorCommand, PhysicsEdit},
     model::{
         ids::ClipId,
         mask::MaskOwner,
+        physics::{Physics, PhysicsRole},
         project::{Clip, MaskEdit},
         simulation::MeetingKind,
     },
@@ -106,7 +107,7 @@ fn the_silhouette_is_seen_on_the_clip_itself() {
     window.app().follow_mask_request(MaskRequest::Close);
     window.app().state.select_clip(person);
     window.settle();
-    assert!(is_shown(&window, "Silhouette for particles"));
+    assert!(is_shown(&window, "Silhouette"));
     window.app().state.select_clip(snow);
     wait(&mut window);
     assert!(!is_shown(&window, "Show the object"));
@@ -117,4 +118,42 @@ fn the_silhouette_is_seen_on_the_clip_itself() {
     });
     window.settle();
     assert!(is_shown(&window, "Show the object"));
+}
+
+/// Человек на видео стал препятствием. Рисовать его силуэт незачем, но вырезать надо: иначе падающим не обо что
+/// стукаться. А пока никто не падает, видеокарту зря не занимают.
+#[test]
+fn an_obstacle_in_the_footage_is_cut_out_once_something_falls() {
+    let (mut window, person) = ready();
+    window.harness.set_size(Vec2::new(1700.0, 1400.0));
+    let become_body = |window: &mut Window, clip, role| {
+        let edit = PhysicsEdit::Add(Box::new(Physics::new(role)));
+        window
+            .app()
+            .apply_command(EditorCommand::EditPhysics { clip, edit });
+        window.settle();
+    };
+    become_body(&mut window, person, PhysicsRole::Obstacle);
+    let owner = MaskOwner::Silhouette;
+    window.app().follow_mask_request(MaskRequest::ShowObject {
+        clip: person,
+        owner,
+    });
+    window.settle();
+    let at = middle(&window);
+    hover(&mut window, at);
+    click(&mut window, at, Modifiers::NONE);
+    window.app().follow_mask_request(MaskRequest::Close);
+    window.settle();
+    assert_eq!(clip(&window, person).silhouette().masks().len(), 1);
+    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 0);
+
+    window.app().create_title();
+    window.settle();
+    let title = window.app().state.selection().clips()[0];
+    assert_ne!(title, person);
+    become_body(&mut window, title, PhysicsRole::Solid);
+    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 1);
+    become_body(&mut window, title, PhysicsRole::Obstacle);
+    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 0);
 }

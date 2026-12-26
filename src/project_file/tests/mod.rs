@@ -22,6 +22,7 @@ mod mix;
 mod motions;
 mod outside;
 mod particles;
+mod physics;
 mod shapes;
 mod source_color;
 mod speech;

@@ -397,7 +397,7 @@ pub struct ClipSpec {
     /// Место и размер нового клипа. `None` — посередине кадра.
     style: Option<Box<ClipStyle>>,
     /// Физика нового клипа. Без неё нет только сил.
-    physics: Option<Physics>,
+    physics: Option<Box<Physics>>,
 }
 
 // Реализация описаний для двух видов содержимого.
@@ -768,7 +768,7 @@ impl Clip {
             matte: None,
             pins: Pins::default(),
             copies: None,
-            physics: spec.physics,
+            physics: spec.physics.map(|physics| *physics),
             repaint: Repaint::default(),
             outside: OutsideChoices::default(),
             content_length: None,

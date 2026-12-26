@@ -131,10 +131,20 @@ impl Project {
             })
     }
 
-    /// Клипы, с формой которых работают частицы этого: их силуэты правят, не снимая выделения с частиц.
+    /// Клипы, с формой которых работают частицы этого или его физика: их силуэты правят, не снимая выделения.
     pub fn forms_around(&self, clip: &Clip) -> Vec<&Clip> {
         let Some(simulation) = clip.simulation() else {
-            return Vec::new();
+            if clip.body_pieces().is_none() {
+                return Vec::new();
+            }
+            // Своего края нет только у снятого: остальным показывать нечего.
+            let is_shot = |own: &&Clip| {
+                let media = own.media_source().and_then(|id| self.media_source(id));
+                media.is_some_and(|media| !media.is_still())
+            };
+            let own = self.clip(clip.id()).into_iter();
+            let own = own.chain(self.bodies_beside(clip.id()));
+            return own.filter(is_shot).collect();
         };
         let met = MeetingKind::BOTH
             .into_iter()

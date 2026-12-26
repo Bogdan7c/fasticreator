@@ -47,7 +47,7 @@ fn lit_rows(pixels: &Pixels) -> Option<(usize, usize)> {
     let mut rows = dots.chunks(4 * 640).enumerate();
     let is_lit = |row: &[u8]| row.chunks(4).any(|dot| dot[0] > 60);
     let first = rows.find(|(_, row)| is_lit(row))?.0;
-    let last = rows.filter(|(_, row)| is_lit(row)).last();
+    let last = rows.rfind(|(_, row)| is_lit(row));
     Some((first, last.map_or(first, |(number, _)| number)))
 }
 

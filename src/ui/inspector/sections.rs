@@ -226,6 +226,7 @@ impl ShownTab<'_> {
         follow::show_clip_follow(ui, config, &part, self.panels.tracks, availability, edits);
         let animate = |ui: &mut Ui, edits: &mut Edits| {
             let panel = animate::AnimatePanel {
+                masks: self.panels.masks,
                 tools: self.panels.effect_tools(),
                 tiles: self.panels.tiles,
                 usual_length: self.panels.motion_length,

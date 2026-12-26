@@ -17,6 +17,8 @@ mod motions;
 mod outside;
 #[path = "random_particles_tests.rs"]
 mod particles;
+#[path = "random_physics_tests.rs"]
+mod physics;
 #[path = "random_shapes_tests.rs"]
 mod shapes;
 #[path = "random_speech_tests.rs"]
@@ -361,7 +363,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         return format!("occupied {clip:?}");
     }
     let chosen = window.app().state.selection().clips().first().copied();
-    let command = match (dice.roll(60), chosen) {
+    let command = match (dice.roll(66), chosen) {
         (0, _) => {
             window.app().state.timeline.toggle_linked_tracks();
             return "links".to_owned();
@@ -419,6 +421,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         },
         (35 | 36, Some(clip)) => motions::record_hand(window.app(), dice, clip),
         (31..=34, Some(clip)) => motions::edit_lead(window.app(), dice, clip),
+        (60.., _) => return physics::edit_physics(window, dice),
         (54.., _) => return particles::edit_particles(window, dice),
         (48.., _) => return drawings::edit_drawing(window, dice),
         (42.., _) => return groups::edit_family(window, dice),
@@ -637,7 +640,15 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
             let before = window.app().document().clone();
             drag(window, from, &[to], modifiers);
             let app = window.app();
-            let hidden = newly_covered(&before, app.document(), app.state.selection().clips());
+            let mut hidden = newly_covered(&before, app.document(), app.state.selection().clips());
+            if app.state.timeline.tool == TimelineTool::Trim {
+                // Точная подрезка двигает клип между соседями. Лежал внахлёст до неё — так и едет: запертый на
+                // месте, он уже не выбрался бы.
+                hidden.retain(|(first, second)| {
+                    let spans = [first, second].map(|clip| before.clip(*clip).map(Clip::timeline));
+                    !matches!(spans, [Some(first), Some(second)] if first.intersects(second))
+                });
+            }
             assert!(
                 hidden.is_empty(),
                 "перенос спрятал клипы {hidden:?}: {from:?} -> {to:?} {modifiers:?}\n{}\nдо: {:#?}\nрежимы {:?} {:?}",

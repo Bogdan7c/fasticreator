@@ -148,7 +148,7 @@ fn show_silhouette(
         icon: IconKind::Plus,
         label: "Add to the silhouette",
     };
-    let title = "Silhouette for particles";
+    let title = "Silhouette";
     if let Some(button) = section_header_with(ui, config, title, Some(button), availability) {
         add_mask_menu(&button, config, clip, owner, panel, edits);
     }

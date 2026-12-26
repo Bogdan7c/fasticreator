@@ -270,12 +270,28 @@ impl Inherit for Option<Physics> {
 impl Physics {
     pub fn new(role: PhysicsRole) -> Self {
         let mut fresh = Self::default();
-        fresh.set_constant(PhysicsKnob::Acts.id(), &role.value());
-        if role == PhysicsRole::Force(ForceKind::Wind) {
-            // Заводское направление — вниз, как у тяжести, а ветер чаще дует сбоку.
-            fresh.set_constant(PhysicsKnob::Direction.id(), &KnobValue::Number(0.0));
+        match role {
+            PhysicsRole::Force(force) => fresh.become_force(force),
+            PhysicsRole::Solid | PhysicsRole::Obstacle => {
+                fresh.set_constant(PhysicsKnob::Acts.id(), &role.value());
+            }
         }
         fresh
+    }
+
+    /// Становится другой силой. Направление, которого человек не трогал, меняется вместе с видом: ветер чаще дует
+    /// сбоку, а тяжесть тянет вниз.
+    pub(crate) fn become_force(&mut self, force: ForceKind) {
+        let usual = |force| match force {
+            Some(ForceKind::Wind) => KnobValue::Number(0.0),
+            _ => PhysicsKnob::Direction.knob().default(),
+        };
+        let direction = PhysicsKnob::Direction.id();
+        let is_untouched = self.constant(direction) == Some(usual(self.force()));
+        self.set_constant(PhysicsKnob::Acts.id(), &PhysicsRole::Force(force).value());
+        if is_untouched {
+            self.set_constant(direction, &usual(Some(force)));
+        }
     }
 
     /// Физика из файла. Чужие и негодные значения не остаются.

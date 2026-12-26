@@ -114,6 +114,9 @@ pub struct Timeline {
     pub after_end: AfterEnd,
     /// Видимые дорожки снизу вверх: следующая рисуется поверх предыдущей.
     pub visual_tracks: Vec<VisualTrack>,
+    /// Клипы, у которых нужна только форма, и нужна она не кадру: о них стукаются падающие. Рисовать их не надо, но
+    /// вырезать предметы их масок — надо.
+    pub felt_tracks: Vec<VisualTrack>,
     /// Громкость и баланс звуковых дорожек. Дорожка, которой здесь нет, звучит как есть.
     pub audio_tracks: Vec<AudioTrack>,
     pub master: MasterOutput,

@@ -6,6 +6,8 @@ use super::{
     creative::small_button,
     knob_owner::{KnobOwner, PhysicsPart},
     knobs::{self, KnobPanel},
+    masks::MaskPanel,
+    particle_meeting::{self, ask_for_silhouette},
     particles::note,
     rows::{Edits, TALL_ROW_HEIGHT, combo_row, section_header},
     selection_view::{InspectorSelection, pack_commands},
@@ -16,8 +18,9 @@ use crate::{
     model::{
         media::{MediaKind, MediaSource},
         physics::{ForceKind, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
-        project::{Clip, ClipSpec, GapPolicy, LinkPolicy},
+        project::{Clip, ClipSpec},
         simulation::ParticlePreset,
+        time::TimeRange,
     },
     ui::preview::physics_canvas::picking_id,
     widgets::{
@@ -42,11 +45,8 @@ pub(super) fn fits(selection: &InspectorSelection<'_>) -> bool {
     selection.clips().any(Clip::can_have_body)
 }
 
-/// Команда, которая включает физику всем, кому она подходит.
-pub(super) fn turn_on(
-    selection: &InspectorSelection<'_>,
-    role: PhysicsRole,
-) -> Option<EditorCommand> {
+/// Включает физику всем, кому она подходит.
+pub(super) fn turn_on(selection: &InspectorSelection<'_>, role: PhysicsRole, edits: &mut Edits) {
     let clips = selection.clips().filter(|clip| clip.can_have_body());
     let commands = clips.map(|clip| {
         let edit = match clip.physics() {
@@ -58,7 +58,11 @@ pub(super) fn turn_on(
             edit,
         }
     });
-    pack_commands(commands.collect())
+    edits.commands.extend(pack_commands(commands.collect()));
+    // Снятому клипу сразу предлагают показать предмет: сам по себе он — прямоугольник во весь кадр.
+    if let Some(clip) = selection.single_clip() {
+        ask_for_silhouette(selection.document(), clip, edits);
+    }
 }
 
 fn role_values(role: PhysicsRole) -> KnobValues {
@@ -70,6 +74,7 @@ pub(super) fn show_card(
     ui: &mut Ui,
     config: &AppConfig,
     selection: &InspectorSelection<'_>,
+    masks: MaskPanel<'_>,
     availability: Availability,
     edits: &mut Edits,
 ) {
@@ -121,8 +126,16 @@ pub(super) fn show_card(
         segmented(ui, &ROLES, &mut chosen, config);
     });
     if chosen != role {
-        edits.commands.extend(turn_on(selection, chosen));
+        turn_on(selection, chosen, edits);
     }
+    particle_meeting::silhouettes(
+        ui,
+        config,
+        (selection.document(), clip),
+        masks,
+        availability,
+        edits,
+    );
     let body = PhysicsPart::Body;
     show_knobs(
         ui,
@@ -335,31 +348,28 @@ fn hit_rows(
     let released = document.hit_particles_of(clip.id());
     let shown = released.first().map_or(NOTHING, |own| own.title());
     combo_row(ui, config, "Release", shown, availability, |menu| {
-        let remove = || {
-            let clips = released.iter().map(|own| own.id()).collect();
-            EditorCommand::DeleteClips {
-                clips,
-                gap: GapPolicy::Keep,
-                links: LinkPolicy::PreserveLinks,
-            }
+        let mut release = |particles: Option<Box<ClipSpec>>| {
+            edits.commands.push(EditorCommand::EditPhysics {
+                clip: clip.id(),
+                edit: PhysicsEdit::Release(particles),
+            });
         };
         if menu_marked_row(menu, NOTHING, released.is_empty(), config).clicked()
             && !released.is_empty()
         {
-            edits.commands.push(remove());
+            release(None);
         }
         for preset in ParticlePreset::for_hits() {
             let mut known = released.iter().filter_map(|own| own.simulation());
             let is_own = known.any(|own| own.preset() == Some(preset.id()));
             if menu_marked_row(menu, preset.name(), is_own, config).clicked() && !is_own {
                 let frame = document.settings().frame_size();
-                let simulation = preset.at_hits_of(clip.id(), frame);
-                let spec = ClipSpec::simulation(preset.name(), simulation, clip.timeline());
-                let add = EditorCommand::ConnectClip { spec };
-                let old = (!released.is_empty()).then(remove);
-                edits
-                    .commands
-                    .extend(pack_commands(old.into_iter().chain([add]).collect()));
+                let own = preset.at_hits_of(clip.id(), frame);
+                // До конца монтажа, а не клипа: клип удлинят, и новые удары тоже дадут искры.
+                let end = document.content_duration().max(clip.end());
+                let range = TimeRange::assume(clip.start(), end);
+                let spec = ClipSpec::simulation(preset.name(), own, range);
+                release(Some(Box::new(spec)));
             }
         }
     });
@@ -431,7 +441,7 @@ pub(super) fn show_force(
             if row.clicked() && offered != force {
                 edits.commands.push(EditorCommand::EditPhysics {
                     clip: clip.id(),
-                    edit: PhysicsEdit::Values(role_values(PhysicsRole::Force(offered))),
+                    edit: PhysicsEdit::Force(offered),
                 });
             }
         }

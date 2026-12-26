@@ -47,7 +47,7 @@ impl EditorApp {
     fn masks_in_meeting(&self) -> Vec<(MaskId, PictureSpot, Takes)> {
         let document = self.controller.document();
         let selected = document.sole_subject(self.state.selection().clips());
-        let Some(selected) = selected.filter(|clip| clip.simulation().is_some()) else {
+        let Some(selected) = selected else {
             return Vec::new();
         };
         let at = self.shown_moment();
