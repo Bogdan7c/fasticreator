@@ -1,8 +1,12 @@
 //! Физика от документа до мест клипов на экране.
 #![allow(clippy::unwrap_used)]
-use super::SolidsWorks;
+use super::{SolidsWorks, Stock};
 use crate::{
-    engine::plan::{PlaybackPlan, track::PlaybackClip},
+    engine::{
+        effect_permits::EffectPermits,
+        plan::{PlaybackPlan, track::PlaybackClip},
+        shelves::Shelves,
+    },
     model::{
         ids::ClipId,
         mask::MaskVector,
@@ -15,27 +19,35 @@ use crate::{
 };
 use media_engine::test_support::gpu;
 use property::{Id, KnobValue};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
-fn seconds(count: f64) -> Time {
+pub(super) fn seconds(count: f64) -> Time {
     Time::try_from_secs_f64(count).unwrap()
 }
 
+pub(super) fn stock() -> Stock {
+    Stock {
+        offline: HashSet::new(),
+        shelves: Shelves::within("/nonexistent"),
+        permits: EffectPermits::default(),
+    }
+}
+
 /// Кадр 1920 на 1080: низ кадра на 540 ниже середины.
-struct Stage {
-    project: Project,
-    works: SolidsWorks,
+pub(super) struct Stage {
+    pub(super) project: Project,
+    pub(super) works: SolidsWorks,
 }
 
 impl Stage {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             project: Project::new(Default::default()),
             works: SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap(),
         }
     }
 
-    fn put(&mut self, spec: ClipSpec, place: [f32; 2]) -> ClipId {
+    pub(super) fn put(&mut self, spec: ClipSpec, place: [f32; 2]) -> ClipId {
         let track = self.project.add_track(TrackKind::Text, "T");
         let clip = self.project.add_clip(track, spec).unwrap();
         self.restyle(clip, |style| {
@@ -44,7 +56,7 @@ impl Stage {
         clip
     }
 
-    fn restyle(
+    pub(super) fn restyle(
         &mut self,
         clip: ClipId,
         change: impl FnOnce(&mut crate::model::clip_style::ClipStyle),
@@ -55,39 +67,39 @@ impl Stage {
     }
 
     /// Квадрат сто на сто от нулевой до шестой секунды.
-    fn square(&mut self, role: PhysicsRole, place: [f32; 2]) -> ClipId {
+    pub(super) fn square(&mut self, role: PhysicsRole, place: [f32; 2]) -> ClipId {
         let clip = self.put(square(role), place);
         self.set(clip, PhysicsKnob::Bounce, 0.0.into());
         clip
     }
 
-    fn title(&mut self, text: &str, place: [f32; 2]) -> ClipId {
+    pub(super) fn title(&mut self, text: &str, place: [f32; 2]) -> ClipId {
         let spec = ClipSpec::text("T", text, range(0.0, 6.0));
         let clip = self.put(spec.with_physics(Physics::new(PhysicsRole::Solid)), place);
         self.set(clip, PhysicsKnob::Bounce, 0.0.into());
         clip
     }
 
-    fn set(&mut self, clip: ClipId, knob: PhysicsKnob, value: KnobValue) {
+    pub(super) fn set(&mut self, clip: ClipId, knob: PhysicsKnob, value: KnobValue) {
         let values = [(knob.id(), value)];
         self.project
             .set_physics_values(clip, &values.into())
             .unwrap();
     }
 
-    fn plan(&self) -> PlaybackPlan {
-        PlaybackPlan::snapshot_with(&self.project, Some(self.works.maker())).unwrap()
+    pub(super) fn plan(&self) -> PlaybackPlan {
+        PlaybackPlan::snapshot_with(&self.project, Some(self.works.maker(stock()))).unwrap()
     }
 
     /// Где середина клипа и как он повёрнут.
-    fn look(&self, clip: ClipId, at: f64) -> (MaskVector, f32) {
+    pub(super) fn look(&self, clip: ClipId, at: f64) -> (MaskVector, f32) {
         let plan = self.plan();
         let look = found(&plan, clip).posed_look_at(seconds(at));
         (look.middle, look.style.rotation)
     }
 
     /// На сколько точек кадра уехала каждая буква.
-    fn letters(&self, clip: ClipId, at: f64) -> Vec<MaskVector> {
+    pub(super) fn letters(&self, clip: ClipId, at: f64) -> Vec<MaskVector> {
         let plan = self.plan();
         let rides = found(&plan, clip).fallen_pieces_at(seconds(at)).unwrap();
         let rides = rides.into_iter().flatten();
@@ -103,21 +115,21 @@ fn square(role: PhysicsRole) -> ClipSpec {
     ClipSpec::shape(shape, range(0.0, 6.0)).with_physics(Physics::new(role))
 }
 
-fn range(start: f64, end: f64) -> TimeRange {
+pub(super) fn range(start: f64, end: f64) -> TimeRange {
     TimeRange::new(seconds(start), seconds(end)).unwrap()
 }
 
-fn choice(name: &str) -> KnobValue {
+pub(super) fn choice(name: &str) -> KnobValue {
     KnobValue::Choice(Id::new(name).unwrap())
 }
 
-fn found(plan: &PlaybackPlan, clip: ClipId) -> &PlaybackClip {
+pub(super) fn found(plan: &PlaybackPlan, clip: ClipId) -> &PlaybackClip {
     let mut clips = plan.montage().clips();
     clips.find(|own| own.id() == clip).unwrap()
 }
 
 #[track_caller]
-fn near(value: f32, expected: f32, tolerance: f32) {
+pub(super) fn near(value: f32, expected: f32, tolerance: f32) {
     assert!(
         (value - expected).abs() < tolerance,
         "{value} вместо {expected}"

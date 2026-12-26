@@ -2,7 +2,7 @@
 //!
 //! Запись любого шага зависит только от своего номера: пересчёт с середины берёт те же числа.
 use super::{
-    actor::{Actor, Stand, moment_of, step_at},
+    actor::{Actor, Stand, moment_of},
     cast::Cast,
 };
 use crate::{
@@ -10,7 +10,9 @@ use crate::{
     model::physics::{ForceKind, HoldingEdges, Physics, PhysicsKnob as Knob},
     model::time::Time,
 };
-use physics::{Edges, Force, Hold, MOST_FORCES, Moment, Motion, Push, Release, Step, Turns};
+use physics::{
+    Edges, Force, Hold, Living, MOST_FORCES, Moment, Motion, Push, Release, Step, Turns,
+};
 use std::{
     borrow::Cow,
     f32::consts::{PI, TAU},
@@ -49,21 +51,13 @@ struct Weather {
 }
 
 impl<'a> Script<'a> {
-    /// `None` — падать некому.
-    pub(super) fn of(world: &'a World, cast: &'a Cast) -> Option<Self> {
-        let falling = || {
-            let actors = cast.actors.iter();
-            actors.filter_map(|actor| Some((actor.released()?, actor.end()?)))
-        };
-        // Лишний шаг перед первым отпусканием: по нему видно, с какой скоростью тело вели.
-        let first = falling().map(|(released, _)| released).min()? - 1;
-        let last = falling().map(|(_, end)| step_at(end).0).max()? + 1;
-        Some(Self {
+    pub(super) const fn of(world: &'a World, cast: &'a Cast, (first, last): (i64, i64)) -> Self {
+        Self {
             world,
             cast,
             first,
-            last: last.max(first + 1),
-        })
+            last,
+        }
     }
 
     pub(super) fn step(&self, number: i64) -> Step {
@@ -80,7 +74,11 @@ impl<'a> Script<'a> {
                     let stand = stands[body.actor].get(body.part);
                     stand.map(|stand| stand.hold(body.middle, self.cast.units))
                 });
-                moment(actor, number, holds, self.cast)
+                let moment = moment(actor, number, holds, self.cast);
+                match &body.living {
+                    None => moment,
+                    Some(living) => as_silhouette(moment, living.at(number)),
+                }
             })
             .collect();
         Step {
@@ -114,6 +112,10 @@ impl<'a> Script<'a> {
         let mut actors = self.cast.actors.iter();
         moments.iter().any(moves)
             || actors.any(|actor| is_there(actor, number) != is_there(actor, number - 1))
+            || self.cast.bodies.iter().any(|body| {
+                let living = body.living.as_ref();
+                living.is_some_and(|own| own.at(number).is_some() != own.at(number - 1).is_some())
+            })
             || *weather != self.weather(number - 1)
     }
 
@@ -205,6 +207,7 @@ fn moment(actor: &Actor, number: i64, holds: [Option<(Hold, f32)>; 2], cast: &Ca
             bounce: 0.0,
             weight: 1.0,
             windage: 0.0,
+            living: None,
         };
     };
     let (mut then, next_size) = next.unwrap_or((stands, size));
@@ -253,6 +256,20 @@ fn moment(actor: &Actor, number: i64, holds: [Option<(Hold, f32)>; 2], cast: &Ca
         bounce: share(Knob::Bounce),
         weight: physics.number_at(Knob::Weight, local),
         windage: share(Knob::Air),
+        living: None,
+    }
+}
+
+/// Пока силуэта не видно, тела нет.
+fn as_silhouette(moment: Moment, living: Option<Living>) -> Moment {
+    Moment {
+        motion: if living.is_some() {
+            moment.motion
+        } else {
+            Motion::Absent
+        },
+        living,
+        ..moment
     }
 }
 

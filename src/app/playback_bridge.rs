@@ -23,7 +23,7 @@ use crate::{
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         shelves::Shelves,
         smooth_frames::SmoothRecipe,
-        solids::SolidsWorks,
+        solids::{SolidsWorks, Stock},
         steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of},
         to_media_time, to_project_time,
         veil_making::VeilMaking,
@@ -410,7 +410,12 @@ impl PlaybackBridge {
         let project = trial.as_ref().map_or(project, |trial| trial.project());
         let previewed = preview.map(|preview| preview.applied_to(project));
         let project = previewed.as_ref().unwrap_or(project);
-        let worlds = self.solids.as_ref().map(SolidsWorks::maker);
+        let stock = || Stock {
+            offline: offline.clone(),
+            shelves: self.shelves.clone(),
+            permits: self.trials.permits().clone(),
+        };
+        let worlds = self.solids.as_ref().map(|solids| solids.maker(stock()));
         let plan = match PlaybackPlan::snapshot_with(project, worlds) {
             Ok(plan) => Arc::new(plan),
             Err(error) => {

@@ -15,7 +15,9 @@
 //! | `seen` | Что маска показывает на одном кадре: с этого начинают правку |
 //! | `scout` | Что лежит под мышью на одном кадре |
 //! | `outline` | Гладкая линия вокруг клеток |
+//! | `coverage` | Нарисованный силуэт: какая доля каждой точки занята |
 //! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
+mod coverage;
 mod drift;
 mod film;
 mod making;
@@ -33,11 +35,12 @@ mod tidy;
 mod walk;
 mod worker;
 
+pub use coverage::CoverageReader;
 pub(crate) use film::{Cover, OpenFilm};
 pub use making::MakingOrder;
 pub(crate) use moves::{MOST as LONGEST_MOVE, table as moves_table};
 pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};
-pub use outline::{Loops, outline_of};
+pub use outline::{Coverage, Loops, outline_of, outline_of_coverage};
 pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder};
 pub use seen::{SeenShape, edge_at, is_cut_out, pack_shape, shape_at, unpack_shape};
 pub use tidy::tidied;

@@ -37,6 +37,88 @@ pub fn outline_of(silhouette: &Silhouette) -> Loops {
         .collect()
 }
 
+/// Картинка, в которой каждая точка говорит, какая её доля занята предметом.
+pub struct Coverage {
+    pub width: usize,
+    /// По строкам сверху вниз.
+    pub shares: Vec<f32>,
+}
+
+/// Линии вокруг того, что занято больше чем наполовину, в точках картинки: ноль — её левый верхний угол. Соринки
+/// мельче нескольких точек пропущены, а лишние точки на прямых убраны.
+pub fn outline_of_coverage(coverage: &Coverage) -> Loops {
+    /// Настолько точек линия вправе отойти от найденного края.
+    const TOLERANCE: f32 = 0.35;
+    /// Площадь самой мелкой линии, в точках картинки.
+    const SPECK: f32 = 6.0;
+    if coverage.width == 0 {
+        return Loops::new();
+    }
+    // Поле шире на точку с каждой стороны: предмет, который лежит у края, тоже обведён целиком.
+    let width = coverage.width + 2;
+    let mut field = vec![0.0; width];
+    for row in coverage.shares.chunks(coverage.width) {
+        field.push(0.0);
+        field.extend_from_slice(row);
+        field.resize(field.len().next_multiple_of(width), 0.0);
+    }
+    field.extend(std::iter::repeat_n(0.0, width));
+    let found = loops(&field, width).into_iter();
+    let found = found.filter(|ring| enclosed(ring).abs() >= SPECK);
+    found
+        .map(|ring| straightened(&ring, TOLERANCE))
+        .filter(|ring| ring.len() >= 3)
+        // Значения стоят посередине точек, а поле сдвинуто на одну.
+        .map(|ring| {
+            ring.into_iter()
+                .map(|at| at.map(|side| side - 0.5))
+                .collect()
+        })
+        .collect()
+}
+
+/// Площадь внутри линии; знак говорит, в какую сторону её обошли.
+fn enclosed(ring: &[[f32; 2]]) -> f32 {
+    let pairs = ring.iter().zip(ring.iter().cycle().skip(1));
+    pairs.map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f32>() / 2.0
+}
+
+/// Та же замкнутая линия без точек, которые от неё почти не отходят.
+fn straightened(ring: &[[f32; 2]], tolerance: f32) -> Vec<[f32; 2]> {
+    // Линию делят надвое в самой дальней от начала точке: концы обеих половин остаются на месте.
+    let away = |at: &[f32; 2]| (at[0] - ring[0][0]).hypot(at[1] - ring[0][1]);
+    let far = (0..ring.len()).max_by(|a, b| away(&ring[*a]).total_cmp(&away(&ring[*b])));
+    let far = far.unwrap_or(0);
+    let mut closed = ring.to_vec();
+    closed.push(ring[0]);
+    let mut kept = vec![false; closed.len()];
+    (kept[0], kept[far]) = (true, true);
+    let mut spans = vec![(0, far), (far, closed.len() - 1)];
+    while let Some((from, to)) = spans.pop() {
+        let [a, b] = [closed[from], closed[to]];
+        let way = [b[0] - a[0], b[1] - a[1]];
+        let long = way[0].hypot(way[1]);
+        let off = |at: [f32; 2]| {
+            let own = [at[0] - a[0], at[1] - a[1]];
+            if long > 0.0 {
+                (own[0] * way[1] - own[1] * way[0]).abs() / long
+            } else {
+                own[0].hypot(own[1])
+            }
+        };
+        let most = (from + 1..to).max_by(|x, y| off(closed[*x]).total_cmp(&off(closed[*y])));
+        if let Some(most) = most.filter(|most| off(closed[*most]) > tolerance) {
+            kept[most] = true;
+            spans.extend([(from, most), (most, to)]);
+        }
+    }
+    let points = ring.iter().zip(kept);
+    points
+        .filter(|(_, kept)| *kept)
+        .map(|(at, _)| *at)
+        .collect()
+}
+
 /// Сторона квадратика между четырьмя соседними значениями: номер значения и направление от него.
 type Side = (usize, bool);
 
@@ -45,7 +127,7 @@ fn loops(field: &[f32], width: usize) -> Vec<Vec<[f32; 2]>> {
     const HALF: f32 = 0.5;
     let is_in = |place: usize| field[place] > HALF;
     let mut next: HashMap<Side, Vec<Side>> = HashMap::new();
-    for place in (0..width * (width - 1)).filter(|place| place % width + 1 < width) {
+    for place in (0..field.len().saturating_sub(width)).filter(|place| place % width + 1 < width) {
         let corners = [place, place + 1, place + width + 1, place + width];
         let [a, b, c, d] = corners.map(is_in);
         // Стороны квадратика: верх, право, низ, лево. `true` — сторона идёт вправо, `false` — вниз.

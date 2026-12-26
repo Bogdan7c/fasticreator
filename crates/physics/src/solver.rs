@@ -26,7 +26,7 @@ const GROUP: u32 = 64;
 const LINK_WORDS: u64 = 164;
 /// Своих касаний у тела: `OWN`, и байтов на каждое.
 const OWN: u64 = 14;
-const CONTACT_BYTES: u64 = 48;
+const CONTACT_BYTES: u64 = 56;
 const DRAFT_BYTES: u64 = 48;
 
 /// Дольше одна отправка не длится и на самой слабой видеокарте.
@@ -38,6 +38,7 @@ pub struct Solver {
     pipelines: Pipelines,
     world: World,
     bodies: usize,
+    forms: usize,
     /// Слов в строке таблицы «кто с кем не сталкивается».
     words: u32,
 }
@@ -152,6 +153,7 @@ impl Solver {
             pipelines: Pipelines::build(gpu)?,
             world,
             bodies: bodies.len(),
+            forms: forms.len(),
             words: words as u32,
         })
     }
@@ -163,6 +165,13 @@ impl Solver {
         }
         if steps.iter().any(|step| step.moments.len() != self.bodies) {
             return Err(mismatch("в шаге не столько записей, сколько тел"));
+        }
+        let mut living = steps
+            .iter()
+            .flat_map(|step| &step.moments)
+            .filter_map(|moment| moment.living);
+        if living.any(|living| living.between.iter().any(|form| *form >= self.forms)) {
+            return Err(mismatch("силуэту не досталось формы"));
         }
         let weather: Vec<StepRecord> = steps.iter().map(Step::record).collect();
         let moments = steps.iter().flat_map(|step| &step.moments);
@@ -361,17 +370,21 @@ impl Shapes {
             wgsl: FIELD,
             entry: "main",
         })?;
-        let mut work = gpu.computation()?;
-        for field in &self.fields {
-            work.dispatch(&Dispatch {
-                pipeline: &pipeline,
-                textures: &[],
-                buffers: &[&segments, &fields],
-                parameters: bytes_of(field),
-                groups: [field.width.div_ceil(8), field.height.div_ceil(8), 1],
-            })?;
+        // У силуэта форм бывают тысячи, а одну отправку видеокарта должна закончить за доли секунды.
+        const AT_ONCE: usize = 64;
+        for some in self.fields.chunks(AT_ONCE) {
+            let mut work = gpu.computation()?;
+            for field in some {
+                work.dispatch(&Dispatch {
+                    pipeline: &pipeline,
+                    textures: &[],
+                    buffers: &[&segments, &fields],
+                    parameters: bytes_of(field),
+                    groups: [field.width.div_ceil(8), field.height.div_ceil(8), 1],
+                })?;
+            }
+            work.submit()?;
         }
-        work.submit()?;
         Ok(fields)
     }
 }

@@ -3,6 +3,7 @@ pub(in crate::engine) mod copies;
 mod dust_neighbours;
 mod picture;
 mod pins;
+mod silhouette;
 mod simulations;
 
 use super::parts::parts_of;
@@ -34,6 +35,7 @@ use media_engine::{
     timeline::*,
 };
 use picture::MontagePicture;
+pub(in crate::engine) use silhouette::silhouette_timeline;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},

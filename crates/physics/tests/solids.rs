@@ -55,6 +55,7 @@ const CALM: Moment = Moment {
     bounce: 0.0,
     weight: 1.0,
     windage: 1.0,
+    living: None,
 };
 
 impl Scene {
@@ -698,4 +699,79 @@ fn ten_seconds_cost() {
             fastest(states.last().unwrap())
         );
     }
+}
+
+/// Силуэт высотой три, правый край которого уходит за кадр на `pace`.
+fn silhouettes(scene: &mut Scene, count: usize, left: f32, pace: f32) -> Vec<usize> {
+    let mut forms = Vec::new();
+    for frame in 0..count {
+        let x = left + frame as f32 * pace;
+        let ring = vec![[left, -3.0], [x + 1.0, -3.0], [x + 1.0, 0.5], [left, 0.5]];
+        scene.forms.push(Form::of_silhouette(&[ring]).unwrap());
+        forms.push(scene.forms.len() - 1);
+    }
+    forms
+}
+
+/// Кадров силуэта вдвое меньше, чем шагов: на каждый приходится по два.
+fn between(forms: &[usize], step: usize) -> Option<Living> {
+    let frame = (step / 2).min(forms.len() - 1);
+    let next = (frame + 1).min(forms.len() - 1);
+    let half = (step % 2) as f32 / 2.0;
+    Some(Living {
+        between: [forms[frame], forms[next]],
+        parts: [half, half + 0.5],
+    })
+}
+
+/// Силуэт сам места не меняет, меняется только его форма: край всё равно толкает то, на что наступает, и отдаёт
+/// свою скорость, а то, что лежит сверху, держит.
+#[test]
+fn a_changing_silhouette_pushes_and_holds() {
+    const SECONDS: f32 = 1.0;
+    // Кадр силуэта — два шага: край идёт со скоростью три единицы в секунду.
+    let pace = 3.0 * 2.0 * DT;
+    let gpu = open();
+    let mut scene = Scene::new();
+    let forms = silhouettes(&mut scene, 40, -6.0, pace);
+    let crate_form = scene.form(&boxes([0.8, 0.8]));
+    let hand = scene.put(forms[0], [0.0, 0.0], 0.0);
+    let ahead = scene.put(crate_form, [-4.0, -0.4], 0.0);
+    let above = scene.put(crate_form, [-5.5, -3.4], 0.0);
+    scene.script = Box::new(move |number, step| {
+        let still = Hold::default();
+        step.moments[hand].motion = Motion::Held {
+            from: still,
+            to: still,
+        };
+        step.moments[hand].living = between(&forms, number);
+    });
+    let states = scene.play(&gpu, SECONDS);
+    let last = states.last().unwrap();
+    let edge = -5.0 + 3.0 * SECONDS;
+    let left = last[ahead].hold().place[0] - 0.4;
+    assert!(left > edge - 0.1, "край на {edge}, ящик на {left}");
+    let fastest = states.iter().map(|now| now[ahead].speed()[0]);
+    let fastest = fastest.fold(0.0, f32::max);
+    assert!((2.6..4.5).contains(&fastest), "{fastest}");
+    let low = last[above].hold().place[1];
+    assert!((-3.6..-3.2).contains(&low), "верхний ящик на {low}");
+    let first = states.iter().position(|now| now[ahead].hit().is_some());
+    assert!(first.is_some(), "удар силуэта не замечен");
+}
+
+#[test]
+fn a_silhouette_without_forms_is_refused() {
+    let gpu = open();
+    let mut scene = Scene::new();
+    let form = scene.form(&boxes([1.0, 1.0]));
+    let body = scene.put(form, [0.0, -2.0], 0.0);
+    scene.script = Box::new(move |_, step| {
+        step.moments[body].living = Some(Living {
+            between: [0, 7],
+            parts: [0.0, 1.0],
+        });
+    });
+    let steps = scene.steps(0..1);
+    assert!(scene.solver(&gpu).run(&[State::default()], &steps).is_err());
 }

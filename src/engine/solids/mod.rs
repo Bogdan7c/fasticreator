@@ -6,16 +6,20 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `actor` | Кто падает: клип вместе со своими кусками, его части и их место в любой момент |
+//! | `films` | Силуэты картинок, графики и вырезанных людей: снимок клипа, обведённый контуром |
 //! | `cast` | Все тела мира с их формами |
 //! | `script` | Запись каждого шага: кого ведут, кого отпустили, какая погода |
 //! | `track` | Посчитанное: места, удары и то, как ими пользуются клипы |
 //! | `works` | Поток расчёта и память готовых миров |
 mod actor;
 mod cast;
+mod films;
 mod script;
 mod track;
 mod works;
 
+pub(super) use films::Look;
+pub(crate) use films::Stock;
 pub(crate) use works::SolidsWorks;
 
 use crate::model::{mask::MaskVector, settings::FrameSize};
@@ -52,5 +56,7 @@ impl Units {
     }
 }
 
+#[cfg(test)]
+mod form_tests;
 #[cfg(test)]
 mod tests;

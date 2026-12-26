@@ -1,5 +1,9 @@
 //! Один участник мира: предмет, который на таймлайне может быть разрезан на куски, и его части.
-use super::Units;
+use super::{
+    Units,
+    cast::Films,
+    films::{Rings, STEPS_PER_FRAME, Shooting, Shots},
+};
 use crate::{
     engine::{
         plan::{Member, track::PlaybackClip},
@@ -20,7 +24,7 @@ use media_engine::{
     timeline::{PixelSize, TextCount},
 };
 use physics::Hold;
-use std::{borrow::Cow, cell::OnceCell};
+use std::{borrow::Cow, cell::OnceCell, ops::Range};
 
 /// Тиков в одном шаге расчёта.
 const STEP: i64 = TICKS_PER_SECOND / PHYSICS_STEPS;
@@ -157,16 +161,10 @@ impl Actor {
     }
 
     /// Края всех частей в точках самого предмета. `None` — у части нет края: это пробел или пустая картинка.
-    pub(super) fn outlines(&self) -> Vec<Option<Vec<Vec<[f32; 2]>>>> {
+    pub(super) fn outlines(&self, films: &Films) -> Vec<Option<Rings>> {
         let piece = &self.pieces[0];
         let at = self.posing_moment();
         let stretch = |stands: Vec<Stand>| stands.first().map_or(1.0, Stand::stretch);
-        let wider = |rings: Vec<Vec<[f32; 2]>>, by: f32| -> Vec<Vec<[f32; 2]>> {
-            let rings = rings.into_iter();
-            rings
-                .map(|ring| ring.into_iter().map(|[x, y]| [x * by, y]).collect())
-                .collect()
-        };
         if let Some(letters) = &self.letters {
             let by = stretch(self.stands_of(&piece.clip, at));
             let units = letters.units(self.split);
@@ -180,7 +178,9 @@ impl Actor {
             return rings.collect();
         }
         let by = stretch(self.stands_of(&piece.clip, at));
+        let filmed = films.get(&piece.clip.id());
         let rings = match piece.clip.content() {
+            _ if filmed.is_some() => filmed.and_then(|film| film.frame(film.shots.first).cloned()),
             ClipContent::Shape(_) => piece.clip.silhouette_at(at),
             ClipContent::Text { .. } => self.whole_title(&piece.clip),
             _ => piece.area.map(|area| {
@@ -193,6 +193,57 @@ impl Actor {
                 .filter(|rings| !rings.is_empty())
                 .map(|rings| wider(rings, by)),
         ]
+    }
+
+    /// Какие силуэты надо снять, чтобы собрать этот предмет. `span` — первый и последний шаг мира.
+    pub(super) fn shootings(&self, (first, last): (i64, i64)) -> Vec<(ClipId, Shooting)> {
+        let pieces = self.pieces.iter().enumerate();
+        let shootings = pieces.filter_map(|(number, piece)| {
+            let look = piece.look.clone()?;
+            let is_alive = piece.bare.as_ref().is_some_and(|bare| bare.is_alive);
+            if !is_alive {
+                // Форма одна на все куски: та, с которой предмет отпустили.
+                let shots = Shots { first: 0, count: 1 };
+                let shooting = || Shooting::new(look, shots, vec![self.posing_moment()]);
+                return (number == 0).then(|| (piece.clip.id(), shooting()));
+            }
+            let range = piece.clip.timeline();
+            let from = step_at(range.start())
+                .0
+                .max(first)
+                .div_euclid(STEPS_PER_FRAME);
+            let to = step_at(range.end()).0.min(last).div_euclid(STEPS_PER_FRAME) + 1;
+            let last_tick = Time::from_ticks(range.end().ticks() - 1);
+            let moments: Vec<Time> = (from..=to)
+                .map(|frame| moment_of(frame * STEPS_PER_FRAME).clamp(range.start(), last_tick))
+                .collect();
+            let shots = Shots {
+                first: from,
+                count: moments.len(),
+            };
+            Some((piece.clip.id(), Shooting::new(look, shots, moments)))
+        });
+        shootings.collect()
+    }
+
+    /// Силуэт по кадрам мира от `frames.start`, если форма предмета меняется. Точки — самого предмета.
+    pub(super) fn living(&self, films: &Films, frames: Range<i64>) -> Option<Vec<Option<Rings>>> {
+        let is_alive = |piece: &&Member| piece.bare.as_ref().is_some_and(|bare| bare.is_alive);
+        let mut pieces = self.pieces.iter().filter(is_alive).peekable();
+        pieces.peek()?;
+        let stand = self.stands_of(&self.pieces[0].clip, self.posing_moment());
+        let by = stand.first().map_or(1.0, Stand::stretch);
+        let pieces: Vec<_> = pieces.collect();
+        let rings_at = |frame: i64| {
+            let at = moment_of(frame * STEPS_PER_FRAME);
+            let shown = pieces.iter().find(|piece| {
+                let range = piece.clip.timeline();
+                range.contains(at)
+            })?;
+            let film = films.get(&shown.clip.id())?;
+            film.frame(frame).map(|rings| wider(rings.clone(), by))
+        };
+        Some(frames.map(rings_at).collect())
     }
 
     /// Все буквы титра одним телом, от середины клипа.
@@ -261,6 +312,14 @@ impl Actor {
         });
         stands.collect()
     }
+}
+
+/// Те же линии, но растянутые вширь.
+fn wider(rings: Rings, by: f32) -> Rings {
+    let rings = rings.into_iter();
+    rings
+        .map(|ring| ring.into_iter().map(|[x, y]| [x * by, y]).collect())
+        .collect()
 }
 
 impl Letters {

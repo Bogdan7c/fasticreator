@@ -104,6 +104,7 @@ mod retime;
 mod ripple;
 mod ripple_start;
 // Разрез нескольких клипов в одной точке.
+mod bare;
 mod belongs;
 mod beside;
 mod copying;

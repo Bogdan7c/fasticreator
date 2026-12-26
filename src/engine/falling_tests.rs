@@ -1,7 +1,7 @@
 //! Падающие клипы в готовом кадре.
 use super::*;
 use crate::{
-    engine::solids::SolidsWorks,
+    engine::solids::{SolidsWorks, Stock},
     model::{
         ids::ClipId,
         physics::{Physics, PhysicsKnob, PhysicsRole},
@@ -21,7 +21,12 @@ const FRAME: PixelSize = PixelSize {
 
 fn shoot(montage: &Montage, at: f64) -> Pixels {
     let solids = SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap();
-    let plan = PlaybackPlan::snapshot_with(&montage.project, Some(solids.maker())).unwrap();
+    let stock = Stock {
+        offline: HashSet::new(),
+        shelves: shelf(),
+        permits: EffectPermits::default(),
+    };
+    let plan = PlaybackPlan::snapshot_with(&montage.project, Some(solids.maker(stock))).unwrap();
     let timeline = build_timeline(
         &plan,
         &HashSet::new(),

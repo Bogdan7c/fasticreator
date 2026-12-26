@@ -9,7 +9,7 @@ use crate::engine::{
     ears::hear_for_motions,
     plan::{MontagePlan, PlaybackPlan},
     shelves::{Shelves, clean_shelf, detail_shelf, steady_shelf},
-    solids::SolidsWorks,
+    solids::{SolidsWorks, Stock},
     steady_making::{ReadyPaths, needs_of},
 };
 use crate::model::ids::MediaId;
@@ -168,11 +168,16 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
     let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
         .map_err(|error| format!("The physics cannot start: {error}"))?;
-    // Титры и маски едут за выправленным кадром, поэтому снимок монтажа берётся заново.
-    let plan = PlaybackPlan::snapshot_with(&project, Some(solids.maker()))
-        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
     let permits = permits_now(&HelperJudge::new(&gpu), &project);
+    let stock = Stock {
+        offline: offline.clone(),
+        shelves: shelves.clone(),
+        permits: permits.clone(),
+    };
+    // Титры и маски едут за выправленным кадром, поэтому снимок монтажа берётся заново.
+    let plan = PlaybackPlan::snapshot_with(&project, Some(solids.maker(stock)))
+        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     let mut timeline = build_timeline(&plan, &offline, &automation, &shelves, &permits);
     let settings = settings(task);
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.

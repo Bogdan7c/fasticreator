@@ -66,6 +66,10 @@ struct Now {
     bounce: f32,
     weight: f32,
     windage: f32,
+    // Формы силуэта, между которыми он сейчас: `NOBODY` — форма у тела всегда одна.
+    living: vec2u,
+    // Какая доля пути между ними пройдена в начале и в конце шага.
+    parts: vec2f,
 }
 
 struct State {
@@ -98,6 +102,9 @@ struct Contact {
     share: f32,
     // Каким по счёту в списке соседей стоит другое тело.
     place: u32,
+    // С какой скоростью края сами идут навстречу друг другу, пока силуэт меняет форму.
+    swell: f32,
+    unused: f32,
 }
 
 struct Order {
@@ -150,6 +157,8 @@ const PLACE_SHIFT = 26u;
 const SLOTS = (1u << PLACE_SHIFT) - 1u;
 
 const NOBODY = 0xffffffffu;
+// Расстояние там, где направления наружу нет.
+const NOWHERE = 1e6;
 // Номера краёв кадра среди тел.
 const EDGE = 0xfffffff0u;
 
@@ -194,19 +203,52 @@ fn size_of(step: u32, body: u32) -> f32 { return now(step, body).held_to.w; }
 struct Grown {
     own: Form,
     grown: f32,
+    // Во что форма сейчас переходит и насколько уже перешла. `NOBODY` — она не меняется.
+    next: u32,
+    part: f32,
 }
 
-fn form_of(step: u32, body: u32) -> Grown {
-    let grown = size_of(step, body);
-    var own = forms[bodies[body].form];
+// Какая доля шага уже прошла: край силуэта идёт вместе с мелкими шагами, а не прыгает раз в шаг.
+var<private> going: f32 = 1.0;
+
+// Номер формы тела на этом шаге: у силуэта она на каждом кадре своя.
+fn shape_of(step: u32, body: u32) -> u32 {
+    let living = now(step, body).living.x;
+    return select(living, bodies[body].form, living == NOBODY);
+}
+
+fn sized(number: u32, grown: f32) -> Form {
+    var own = forms[number];
     own.half *= grown;
     own.radius *= grown;
     own.cell *= grown;
     own.corner *= grown;
-    return Grown(own, grown);
+    return own;
 }
 
-fn reach_of(step: u32, body: u32) -> f32 { return forms[bodies[body].form].radius * size_of(step, body); }
+fn form_of(step: u32, body: u32) -> Grown {
+    let grown = size_of(step, body);
+    let own = now(step, body);
+    let is_living = own.living.x != NOBODY && own.living.y != own.living.x;
+    return Grown(sized(shape_of(step, body), grown), grown, select(NOBODY, own.living.y, is_living), mix(own.parts.x, own.parts.y, going));
+}
+
+fn reach_of(step: u32, body: u32) -> f32 {
+    var radius = forms[shape_of(step, body)].radius;
+    let own = now(step, body);
+    if own.living.x != NOBODY { radius = max(radius, forms[own.living.y].radius); }
+    return radius * size_of(step, body);
+}
+
+// Насколько край силуэта за мелкий шаг сам вышел наружу у точки `at`: за шаг он переходит из одной формы в другую.
+fn swelling(step: u32, body: u32, at: vec2f) -> f32 {
+    let shape = form_of(step, body);
+    if shape.next == NOBODY { return 0.0; }
+    let parts = now(step, body).parts;
+    let was = away_one(shape.own, shape.grown, at);
+    let will = away_one(sized(shape.next, shape.grown), shape.grown, at);
+    return (was - will) * (parts.y - parts.x) / f32(SHARES);
+}
 
 // Поле в этой точке: наклон и само расстояние. Все три числа выходят из одних и тех же четырёх клеток.
 fn sampled(form: Form, at: vec2f) -> vec3f {
@@ -225,7 +267,18 @@ fn sampled(form: Form, at: vec2f) -> vec3f {
 
 // Направление наружу и расстояние до края в точках самого тела; внутри расстояние с минусом.
 fn outside(shape: Grown, at: vec2f) -> vec3f {
-    let form = shape.own;
+    let one = outside_one(shape.own, shape.grown, at);
+    if shape.next == NOBODY { return one; }
+    let two = outside_one(sized(shape.next, shape.grown), shape.grown, at);
+    if one.z >= NOWHERE { return two; }
+    if two.z >= NOWHERE { return one; }
+    let way = mix(one.xy, two.xy, shape.part);
+    let long = length(way);
+    if long < 1e-6 { return one; }
+    return vec3f(way / long, mix(one.z, two.z, shape.part));
+}
+
+fn outside_one(form: Form, grown: f32, at: vec2f) -> vec3f {
     switch form.kind {
         case 1u: {
             let away = abs(at) - form.half;
@@ -249,15 +302,20 @@ fn outside(shape: Grown, at: vec2f) -> vec3f {
             let found = sampled(form, near);
             let long = length(found.xy);
             // На гребне, равно далёком от краёв, наружу — в любую сторону: пусть решают соседние точки.
-            if long < 1e-6 { return vec3f(0.0, 0.0, 1e6); }
-            return vec3f(found.xy / long, found.z * shape.grown + length(at - near));
+            if long < 1e-6 { return vec3f(0.0, 0.0, NOWHERE); }
+            return vec3f(found.xy / long, found.z * grown + length(at - near));
         }
     }
 }
 
 // Только расстояние: направление поля стоит впятеро дороже, а нужно оно редко.
 fn away(shape: Grown, at: vec2f) -> f32 {
-    let form = shape.own;
+    let one = away_one(shape.own, shape.grown, at);
+    if shape.next == NOBODY { return one; }
+    return mix(one, away_one(sized(shape.next, shape.grown), shape.grown, at), shape.part);
+}
+
+fn away_one(form: Form, grown: f32, at: vec2f) -> f32 {
     switch form.kind {
         case 1u: {
             let gap = abs(at) - form.half;
@@ -266,7 +324,7 @@ fn away(shape: Grown, at: vec2f) -> f32 {
         case 2u: { return length(at) - form.radius; }
         default: {
             let near = clamp(at, form.corner, form.corner + vec2f(form.size - 1u) * form.cell);
-            return sampled(form, near).z * shape.grown + length(at - near);
+            return sampled(form, near).z * grown + length(at - near);
         }
     }
 }
@@ -340,7 +398,9 @@ fn begin(step: u32, body: u32) {
             let stands = select(states[other].pose.xy, its.held_from.xy, its.motion == 1u);
             if distance(state.pose.xy, stands) > reach { continue; }
             let its_speed = select(length(states[other].speed.xy), distance(its.held_from.xy, its.held_to.xy) / DT, its.motion == 1u);
-            if !waits && its_speed + abs(states[other].speed.z) * reach_of(step, other) > WAKE { state.pose.w = 0.0; }
+            // Рядом с силуэтом, который меняется, никто не спит.
+            let is_changing = its.living.x != its.living.y;
+            if !waits && f32(is_changing) + its_speed + abs(states[other].speed.z) * reach_of(step, other) > WAKE { state.pose.w = 0.0; }
             if count < NEAR { links[near_place(body) + 1u + count] = other; }
             count++;
         }
@@ -393,7 +453,7 @@ fn closest(step: u32, body: u32, at: vec2f, speed: vec2f) -> Closest {
 // Внутри каких соседей тело стоит.
 fn sink(step: u32, body: u32) {
     var inside = 0u;
-    let form = forms[bodies[body].form];
+    let form = forms[shape_of(step, body)];
     let grown = size_of(step, body);
     let pose = states[body].pose;
     let count = links[near_place(body)];
@@ -427,7 +487,7 @@ fn stands_inside(body: u32, other: u32) -> bool {
 // Свои касания: точки своего края против чужих тел. Лишние точки длинного края пропускают через одну, но крайние
 // остаются: на них тело и стоит.
 fn touch(step: u32, body: u32) {
-    let form = forms[bodies[body].form];
+    let form = forms[shape_of(step, body)];
     if now(step, body).motion == 0u { return; }
     let grown = size_of(step, body);
     let state = states[body];
@@ -445,7 +505,7 @@ fn touch(step: u32, body: u32) {
             // С первого раза берут всё подряд, и почти всегда этого хватает.
             let wanted = select(seen, kept * (total - 1u) / (OWN - 1u), turn == 1u);
             if kept < OWN && seen == wanted {
-                contacts[body * OWN + kept] = Contact(local, found.other, 1.0, found.arm, found.normal, 0.0, 0.0, 0.0, found.place);
+                contacts[body * OWN + kept] = Contact(local, found.other, 1.0, found.arm, found.normal, 0.0, 0.0, 0.0, found.place, 0.0, 0.0);
                 kept++;
             }
             seen++;
@@ -525,6 +585,7 @@ struct Press {
     // Насколько развести вдоль края и поперёк, и чья это доля.
     apart: f32,
     along: f32,
+    swell: f32,
 }
 
 fn pressed(step: u32, owner: u32, contact: Contact) -> Press {
@@ -538,6 +599,7 @@ fn pressed(step: u32, owner: u32, contact: Contact) -> Press {
     var other_give = vec2f(0.0);
     var other_grip = now(step, owner).friction;
     var slid = at - was_at;
+    var swell = swelling(step, owner, contact.arm);
     if is_edge(contact.other) {
         side = beyond_edge(step, contact.other, at);
     } else {
@@ -558,10 +620,13 @@ fn pressed(step: u32, owner: u32, contact: Contact) -> Press {
         let sizes = now(step, contact.other);
         let grew = 1.0 - (1.0 - sizes.held_from.w / sizes.held_to.w) / f32(SHARES);
         slid -= at - its_start.xy - turned(its_start.z, local * grew);
+        swell += swelling(step, contact.other, local);
         other_give = give(step, contact.other);
         other_grip = now(step, contact.other).friction;
     }
-    var press = Press(side.z < 0.0, side.xy, arm, other_arm, 0.0, 0.0);
+    // Наступающий край — то же, что точка, которая идёт к нему навстречу.
+    slid -= side.xy * swell;
+    var press = Press(side.z < 0.0, side.xy, arm, other_arm, 0.0, 0.0, swell / H);
     if !press.is_on { return press; }
     let own_give = give(step, owner);
     let deep = min(-side.z, max(-dot(slid, side.xy), 0.0) + PUSH_APART * H);
@@ -597,7 +662,8 @@ fn shoved(own: vec2f, arm: vec2f, way: vec2f, push: f32) -> vec3f {
 }
 
 // Считает толчки своих касаний: каждое — один раз, а возьмут его оба тела.
-fn press_own(step: u32, body: u32) {
+fn press_own(step: u32, share: u32, body: u32) {
+    going = f32(share + 1u) / f32(SHARES);
     let mine = links[own_place(body)];
     for (var slot = body * OWN; slot < body * OWN + mine; slot++) {
         let press = pressed(step, body, contacts[slot]);
@@ -609,10 +675,11 @@ fn press_own(step: u32, body: u32) {
             its_speed = at_arm(drafts[other].before, press.other_arm);
             contacts[slot].other_arm = turned(-states[other].pose.z, press.other_arm);
         }
-        contacts[slot].closing = min(dot(at_arm(drafts[body].before, press.arm) - its_speed, press.normal), 0.0);
+        contacts[slot].closing = min(dot(at_arm(drafts[body].before, press.arm) - its_speed, press.normal) - press.swell, 0.0);
         contacts[slot].normal = press.normal;
         contacts[slot].apart = press.apart;
         contacts[slot].along = press.along;
+        contacts[slot].swell = press.swell;
     }
 }
 
@@ -697,7 +764,7 @@ fn rebound(step: u32, owner: u32, contact: Contact, side: f32) -> vec3f {
     }
     let back = select(0.0, -bounce * contact.closing, contact.closing < -LIVELY);
     let own = give(step, owner);
-    let push = (back - dot(speed, contact.normal)) / resisted(own, its, arm, other_arm, contact.normal);
+    let push = (back + contact.swell - dot(speed, contact.normal)) / resisted(own, its, arm, other_arm, contact.normal);
     if side > 0.0 { return shoved(own, arm, contact.normal, push); }
     return -shoved(its, other_arm, contact.normal, push);
 }
@@ -762,6 +829,7 @@ fn together(@builtin(local_invocation_id) id: vec3u) {
     let body = id.x;
     let is_on = body < order.bodies;
     for (var step = order.first; step < order.first + order.steps; step++) {
+        going = 1.0;
         if is_on { begin(step, body); }
         storageBarrier();
         if is_on { enter(step, body); }
@@ -770,6 +838,7 @@ fn together(@builtin(local_invocation_id) id: vec3u) {
         storageBarrier();
         for (var share = 0u; share < SHARES; share++) {
             if share % SEARCH_EVERY == 0u {
+                going = 1.0;
                 if is_on { touch(step, body); }
                 storageBarrier();
                 if is_on { gather(body); }
@@ -777,7 +846,7 @@ fn together(@builtin(local_invocation_id) id: vec3u) {
             }
             if is_on { move_on(step, share, body); }
             storageBarrier();
-            if is_on { press_own(step, body); }
+            if is_on { press_own(step, share, body); }
             storageBarrier();
             if is_on { weigh(body); }
             storageBarrier();
@@ -808,7 +877,7 @@ fn pass_gather(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodie
 @compute @workgroup_size(64)
 fn pass_move(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { move_on(order.pass_step, order.pass_share, id.x); } }
 @compute @workgroup_size(64)
-fn pass_press(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { press_own(order.pass_step, id.x); } }
+fn pass_press(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { press_own(order.pass_step, order.pass_share, id.x); } }
 @compute @workgroup_size(64)
 fn pass_weigh(@builtin(global_invocation_id) id: vec3u) { if id.x < order.bodies { weigh(id.x); } }
 @compute @workgroup_size(64)

@@ -1,12 +1,13 @@
 //! Поток расчёта: берёт миры, считает их порциями и помнит недавние, чтобы правка не начинала всё с начала.
 use super::{
-    cast::Cast,
+    cast::{Cast, Films, Troupe},
+    films::{Shooting, Stock, Studio},
     script::Script,
     track::{Counted, Course, Fallen, Layout},
 };
 use crate::{
     engine::plan::{World, WorldMaker},
-    model::physics::Bodies,
+    model::{ids::ClipId, physics::Bodies},
 };
 use media_engine::{Gpu, playback::Wake};
 use physics::{PhysicsError, Solver, State, Step};
@@ -72,8 +73,11 @@ impl SolidsWorks {
     }
 
     /// Тот же расчёт для снимка монтажа.
-    pub(crate) fn maker(&self) -> Arc<dyn WorldMaker> {
-        Arc::new(Maker(self.0.clone()))
+    pub(crate) fn maker(&self, stock: Stock) -> Arc<dyn WorldMaker> {
+        Arc::new(Maker {
+            office: self.0.clone(),
+            stock,
+        })
     }
 }
 
@@ -90,11 +94,15 @@ impl Drop for Office {
     }
 }
 
-struct Maker(Arc<Office>);
+struct Maker {
+    office: Arc<Office>,
+    stock: Stock,
+}
 
 impl WorldMaker for Maker {
-    fn bodies_of(&self, world: World) -> Arc<dyn Bodies> {
-        let shared = &self.0.shared;
+    fn bodies_of(&self, mut world: World) -> Arc<dyn Bodies> {
+        self.stock.dress(&mut world);
+        let shared = &self.office.shared;
         let mut desk = shared.desk();
         let same = desk.known.iter().position(|known| known.world == world);
         let course = match same.and_then(|place| desk.known.remove(place)) {
@@ -119,7 +127,7 @@ impl WorldMaker for Maker {
             desk.known.pop_front();
         }
         desk.known.push_back(course.clone());
-        Arc::new(Fallen::waiting(course, self.0.clone()))
+        Arc::new(Fallen::waiting(course, self.office.clone()))
     }
 }
 
@@ -140,6 +148,7 @@ impl Shared {
     fn work(&self, gpu: &Gpu, wake: &Wake) {
         let _closing = Closing(self);
         let mut running: Vec<Running> = Vec::new();
+        let mut studio = Studio::default();
         loop {
             {
                 let mut desk = self.desk();
@@ -162,7 +171,7 @@ impl Shared {
             let Some(job) = running.last_mut() else {
                 continue;
             };
-            match job.advance(gpu) {
+            match job.advance(gpu, &mut studio) {
                 Ok(Pace::Goes) => {}
                 Ok(Pace::Done) => {
                     job.course.finish();
@@ -174,6 +183,9 @@ impl Shared {
                     job.course.finish();
                     running.pop();
                 }
+            }
+            if running.is_empty() {
+                studio.rest();
             }
             wake();
         }
@@ -202,13 +214,27 @@ enum Pace {
 struct Running {
     course: Arc<Course>,
     before: Option<Arc<Course>>,
-    ready: Option<Ready>,
+    stage: Stage,
     /// Сколько шагов отправлять за раз: зависит от того, сколько заняли прошлые.
     batch: usize,
 }
 
+/// До чего дошла работа.
+enum Stage {
+    New,
+    /// Снимают силуэты тех, чью форму видно только на картинке.
+    Filming {
+        troupe: Troupe,
+        /// Последний снимают сейчас.
+        left: Vec<(ClipId, Shooting)>,
+        films: Films,
+    },
+    Counting(Ready),
+}
+
 /// Собранные тела и то, на чём остановились.
 struct Ready {
+    span: (i64, i64),
     cast: Cast,
     solver: Solver,
     state: Arc<[State]>,
@@ -220,23 +246,63 @@ impl Running {
         Self {
             course: order.course,
             before: order.before,
-            ready: None,
+            stage: Stage::New,
             batch: 4,
         }
     }
 
-    fn advance(&mut self, gpu: &Gpu) -> Result<Pace, PhysicsError> {
-        let Some(ready) = &mut self.ready else {
-            self.ready = self.assemble(gpu)?;
-            return Ok(if self.ready.is_some() {
-                Pace::Goes
-            } else {
-                Pace::Done
-            });
-        };
-        let Some(script) = Script::of(&self.course.world, &ready.cast) else {
+    fn advance(&mut self, gpu: &Gpu, studio: &mut Studio) -> Result<Pace, PhysicsError> {
+        match &mut self.stage {
+            Stage::New => {
+                let Some(troupe) = Troupe::of(&self.course.world) else {
+                    return Ok(Pace::Done);
+                };
+                self.stage = Stage::Filming {
+                    left: troupe.shootings(),
+                    films: Films::new(),
+                    troupe,
+                };
+                Ok(Pace::Goes)
+            }
+            Stage::Filming { left, films, .. } => {
+                let started = Instant::now();
+                while let Some((clip, shooting)) = left.last_mut() {
+                    let film = studio
+                        .known(shooting)
+                        .or_else(|| studio.shoot(gpu, shooting));
+                    if let Some(film) = film {
+                        films.insert(*clip, film);
+                        left.pop();
+                    }
+                    if started.elapsed() > TARGET {
+                        break;
+                    }
+                }
+                if !left.is_empty() {
+                    return Ok(Pace::Goes);
+                }
+                let Stage::Filming { troupe, films, .. } =
+                    std::mem::replace(&mut self.stage, Stage::New)
+                else {
+                    return Ok(Pace::Done);
+                };
+                let span = troupe.span;
+                let Some(ready) = self.assemble(gpu, troupe.into_cast(&films), span)? else {
+                    return Ok(Pace::Done);
+                };
+                self.stage = Stage::Counting(ready);
+                Ok(Pace::Goes)
+            }
+            Stage::Counting(_) => self.count(gpu),
+        }
+    }
+
+    /// Проходит ещё несколько шагов.
+    fn count(&mut self, gpu: &Gpu) -> Result<Pace, PhysicsError> {
+        let Stage::Counting(ready) = &mut self.stage else {
             return Ok(Pace::Done);
         };
+        let script = Script::of(&self.course.world, &ready.cast, ready.span);
         let left = (script.last - script.first) as usize - ready.done;
         if left == 0 {
             return Ok(Pace::Done);
@@ -260,11 +326,13 @@ impl Running {
     }
 
     /// Собирает тела и берёт готовое начало из прежнего мира. `None` — считать нечего.
-    fn assemble(&mut self, gpu: &Gpu) -> Result<Option<Ready>, PhysicsError> {
-        let cast = Cast::of(&self.course.world);
-        let Some(script) = Script::of(&self.course.world, &cast) else {
-            return Ok(None);
-        };
+    fn assemble(
+        &mut self,
+        gpu: &Gpu,
+        cast: Cast,
+        span: (i64, i64),
+    ) -> Result<Option<Ready>, PhysicsError> {
+        let script = Script::of(&self.course.world, &cast, span);
         if cast.bodies.is_empty() {
             return Ok(None);
         }
@@ -290,6 +358,7 @@ impl Running {
         }
         let solver = Solver::new(gpu, &cast.forms, &cast.for_solver(), &cast.strangers())?;
         Ok(Some(Ready {
+            span,
             cast,
             solver,
             state: state.unwrap_or(start),

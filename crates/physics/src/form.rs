@@ -94,6 +94,24 @@ impl Form {
         }
     }
 
+    /// Один кадр силуэта. Отсчитан не от центра тяжести, а от начала координат контура: у всех кадров оно общее, и
+    /// край между ними переходит сам в себя.
+    pub fn of_silhouette(rings: &[Vec<Point>]) -> Option<Self> {
+        let mut form = Self::of_rings(rings, None)?;
+        let [x, y] = std::mem::take(&mut form.middle);
+        let points = form.points.iter_mut();
+        points.for_each(|point| *point = [point[0] + x, point[1] + y]);
+        let far = form.points.iter().map(|[x, y]| x.hypot(*y));
+        form.radius = far.fold(0.0, f32::max);
+        for [ax, ay, bx, by] in &mut form.segments {
+            (*ax, *ay, *bx, *by) = (*ax + x, *ay + y, *bx + x, *by + y);
+        }
+        if let FormKind::Field(grid) = &mut form.kind {
+            grid.corner = [grid.corner[0] + x, grid.corner[1] + y];
+        }
+        Some(form)
+    }
+
     /// Где в точках исходного контура лежит центр тяжести: вокруг него тело и вертится.
     pub const fn middle(&self) -> Point {
         self.middle

@@ -116,6 +116,18 @@ pub struct Moment {
     pub weight: f32,
     /// Насколько его слушается ветер.
     pub windage: f32,
+    /// Форма, которая меняется на глазах. `None` — всё время та, что у тела.
+    pub living: Option<Living>,
+}
+
+/// Силуэт между двумя своими кадрами. Обе формы отсчитаны от одной и той же точки: край переходит из одной в другую
+/// и толкает то, на что наступает.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Living {
+    /// Номера форм.
+    pub between: [usize; 2],
+    /// Какая доля пути между ними пройдена в начале и в конце шага.
+    pub parts: [f32; 2],
 }
 
 /// Состояние тела после шага: с него можно считать дальше.
@@ -210,6 +222,8 @@ pub(crate) struct MomentRecord {
     bounce: f32,
     weight: f32,
     windage: f32,
+    living: [u32; 2],
+    parts: [f32; 2],
 }
 
 impl Step {
@@ -262,6 +276,8 @@ impl Moment {
     pub(crate) fn record(&self) -> MomentRecord {
         /// Меньше не бывает: у точки нет ни края, ни веса.
         const LEAST_SIZE: f32 = 0.01;
+        /// Так шейдер узнаёт, что форма не меняется: `NOBODY`.
+        const UNCHANGING: u32 = u32::MAX;
         let [was, is] = self.sizes.map(|size| size.max(LEAST_SIZE));
         let held = |hold: Hold, size: f32| [hold.place[0], hold.place[1], hold.turn, size];
         let nowhere = Hold::default();
@@ -291,6 +307,10 @@ impl Moment {
             bounce: self.bounce.clamp(0.0, 1.0),
             weight: self.weight,
             windage: self.windage.max(0.0),
+            living: self.living.map_or([UNCHANGING; 2], |living| {
+                living.between.map(|form| form as u32)
+            }),
+            parts: self.living.map_or([0.0; 2], |living| living.parts),
         }
     }
 }

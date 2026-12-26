@@ -14,9 +14,10 @@ use crate::{
         frame_costs::{Footage, FrameCosts, SeenAs},
         plan::PlaybackPlan,
         shelves::{Shelves, clean_shelf, detail_shelf, proxy_shelf, steady_shelf},
-        solids::SolidsWorks,
+        solids::{SolidsWorks, Stock},
         steady_making::{ReadyPaths, needs_of},
     },
+    model::ids::MediaId,
     project_file::unresolved_sources,
 };
 use media_engine::{
@@ -26,6 +27,7 @@ use media_engine::{
     timeline::{PixelSize, Timeline},
 };
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
@@ -115,11 +117,7 @@ fn timeline_of(gpu: &Gpu, montage: &OpenMontage, cancel: &AtomicBool) -> Result<
     project.show_steady_pictures(steadied.pictures());
     hear_for_motions(&mut project, cancel)
         .map_err(|error| format!("The sound cannot be heard: {error}"))?;
-    let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
-        .map_err(|error| format!("The physics cannot start: {error}"))?;
-    let plan = PlaybackPlan::snapshot_with(&project, Some(solids.maker()))
-        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
-    let offline = unresolved_sources(&project).into_iter().collect();
+    let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
     let shelves = Shelves {
         steadied,
         recipe: montage.recipe(),
@@ -129,6 +127,15 @@ fn timeline_of(gpu: &Gpu, montage: &OpenMontage, cancel: &AtomicBool) -> Result<
         ..Shelves::of_system()
     };
     let permits = permits_now(&HelperJudge::new(gpu), &project);
+    let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
+        .map_err(|error| format!("The physics cannot start: {error}"))?;
+    let stock = Stock {
+        offline: offline.clone(),
+        shelves: shelves.clone(),
+        permits: permits.clone(),
+    };
+    let plan = PlaybackPlan::snapshot_with(&project, Some(solids.maker(stock)))
+        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     // Звука в этих роликах нет.
     let automation = SoundAutomation::default();
     Ok(build_timeline(

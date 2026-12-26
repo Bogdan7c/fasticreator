@@ -118,7 +118,7 @@ impl MontagePicture<'_> {
     }
 
     /// Клип одной своей формой. Снятое не читают: форму ему дают маски, и без них её нет.
-    fn form(&self, clip: &PlaybackClip) -> Option<VisualClip> {
+    pub(super) fn form(&self, clip: &PlaybackClip) -> Option<VisualClip> {
         let own = self.uncut_clip(clip)?;
         let effects = Effects::default();
         let ClipContent::Media(media) = clip.content() else {

@@ -2,12 +2,14 @@
 //!
 //! Снимок монтажа только собирает участников. Считает их тот, кому [`WorldMaker`] отдал этот список, а клипы потом
 //! спрашивают у него своё место.
-use super::track::PlaybackClip;
+use super::{PlaybackPlan, track::PlaybackClip};
 use crate::{
-    engine::clip_area::resting_area,
+    engine::{clip_area::resting_area, solids::Look},
     model::{
-        physics::{Bodies, BodyBoard, PhysicsRole},
-        project::{LaidArea, MontageView, Project},
+        mask::{MaskStack, MaskVector},
+        media::MediaSource,
+        physics::{Bodies, BodyBoard, Physics, PhysicsRole},
+        project::{Clip, ClipContent, LaidArea, MontageView, Project},
         settings::FrameSize,
     },
 };
@@ -32,6 +34,49 @@ pub(in crate::engine) struct Member {
     pub(in crate::engine) clip: PlaybackClip,
     /// Рамка картинки от середины клипа: ею сталкивается то, у чего нет собственного края.
     pub(in crate::engine) area: Option<LaidArea>,
+    /// Клип отдельно от всего: по его картинке узнают форму. `None` — форма известна и без неё.
+    pub(in crate::engine) bare: Option<Bare>,
+    /// Из чего её снимать. Знает это тот, кто считает мир: ему видны файлы и готовые маски.
+    pub(in crate::engine) look: Option<Look>,
+}
+
+/// Снимок монтажа из одного клипа.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::engine) struct Bare {
+    pub(in crate::engine) plan: Arc<PlaybackPlan>,
+    pub(in crate::engine) zoom: f32,
+    /// Точка клипа, которая там стоит посреди кадра.
+    pub(in crate::engine) middle: MaskVector,
+    /// Меняется ли форма со временем: у того, кто падает, она остаётся такой, какой была.
+    pub(in crate::engine) is_alive: bool,
+}
+
+impl Bare {
+    fn of(project: &Project, clip: &Clip, area: LaidArea) -> Option<Self> {
+        let is_used = |stack: &MaskStack| stack.masks().iter().any(|mask| mask.settings().enabled);
+        let is_cut = is_used(clip.form_masks());
+        let has_own_form = match clip.content() {
+            ClipContent::Media(media) => project
+                .media_source(*media)
+                .is_some_and(MediaSource::is_still),
+            ClipContent::Compound(compound) => project.is_graphic(*compound),
+            ClipContent::Text { .. } if clip.falls_apart() => return None,
+            _ => false,
+        };
+        if !is_cut && !has_own_form {
+            return None;
+        }
+        let bare = project.bare(clip, area)?;
+        let is_led = clip.physics().map(Physics::role) == Some(PhysicsRole::Obstacle);
+        let moves = is_cut || matches!(clip.content(), ClipContent::Compound(_));
+        Some(Self {
+            // Голый клип не падает, поэтому и мира у него нет.
+            plan: Arc::new(PlaybackPlan::snapshot(&bare.project).ok()?),
+            zoom: bare.zoom,
+            middle: area.center,
+            is_alive: is_led && moves,
+        })
+    }
 }
 
 impl World {
@@ -59,7 +104,13 @@ impl World {
                     PhysicsRole::Force(_) => world.forces.push(own),
                     PhysicsRole::Solid | PhysicsRole::Obstacle if own.body_pieces().is_some() => {
                         let area = resting_area(&project, clip, clip.start());
-                        world.members.push(Member { clip: own, area });
+                        let bare = area.and_then(|area| Bare::of(&project, clip, area));
+                        world.members.push(Member {
+                            clip: own,
+                            area,
+                            bare,
+                            look: None,
+                        });
                     }
                     PhysicsRole::Solid | PhysicsRole::Obstacle => {}
                 }
