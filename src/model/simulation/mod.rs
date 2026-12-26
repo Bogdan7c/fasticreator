@@ -401,7 +401,7 @@ impl Simulation {
 }
 
 /// Во сколько раз размеры в этом кадре больше заводских.
-fn frame_ratio(frame: FrameSize) -> f32 {
+pub fn frame_ratio(frame: FrameSize) -> f32 {
     frame.width().min(frame.height()) as f32 / USUAL_FRAME
 }
 

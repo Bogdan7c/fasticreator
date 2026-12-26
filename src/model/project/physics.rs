@@ -12,11 +12,12 @@ use crate::model::{
     media::MediaKind,
     motion::{Edge, PosedLook},
     physics::{
-        Bodies, BodyBoard, ForceKind, JointKind, LimpCourse, LinkKind, Physics, PhysicsKnob,
-        PhysicsRole, Pieces, Ride, Rings, RoleGround, Start, coiled,
+        Bodies, BodyBoard, ForceKind, JointKind, LimpCourse, LinkKind, MatterKind, Physics,
+        PhysicsKnob, PhysicsRole, Pieces, Ride, Rings, RoleGround, Start, coiled,
     },
+    settings::FrameSize,
     shape::ShapeBuild,
-    simulation::{ParticleOrigin, Simulation},
+    simulation::{ParticleOrigin, Simulation, frame_ratio},
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
 use effect_catalog::KnobValues;
@@ -44,6 +45,25 @@ impl ClipSpec {
     /// Шарнир или мотор. Стоит там, куда его поставили, и скрепляет названные предметы.
     pub fn joint(kind: JointKind, timeline: TimeRange) -> Self {
         Self::unseen(kind.label(), PhysicsRole::Joint(kind), timeline)
+    }
+
+    /// Вода, песок, снег. Льётся оттуда, где стоит клип, а размеры подогнаны под кадр.
+    pub fn matter(kind: MatterKind, frame: FrameSize, timeline: TimeRange) -> Self {
+        let mut physics = Physics::new(PhysicsRole::Matter(kind));
+        let ratio = frame_ratio(frame);
+        for knob in [
+            PhysicsKnob::JetWidth,
+            PhysicsKnob::JetSpeed,
+            PhysicsKnob::BoxSides,
+        ] {
+            let own = knob.knob().default();
+            physics.set_constant(knob.id(), &own.map(|side| (side * ratio).round()));
+        }
+        Self {
+            content: ClipContent::Matter,
+            physics: Some(Box::new(physics)),
+            ..Self::unseen(kind.label(), PhysicsRole::Matter(kind), timeline)
+        }
     }
 
     /// Клип, который участвует в физике, а картинки не имеет.
@@ -133,6 +153,7 @@ impl Clip {
             RoleGround::Picture => !self.is_force() && self.can_have_body(),
             RoleGround::Line => self.is_open_line() && self.copies().is_none(),
             RoleGround::Nothing => self.is_force(),
+            RoleGround::Matter => self.is_matter(),
         }
     }
 
@@ -140,8 +161,14 @@ impl Clip {
     pub(super) fn asks_physics(&self) -> bool {
         let is_from_hits = |own: &Simulation| own.origin_at(Time::ZERO) == ParticleOrigin::Hits;
         self.released_at().is_some()
+            || self.is_matter()
             || self.tether().is_some()
             || self.simulation().is_some_and(is_from_hits)
+    }
+
+    /// Вода, песок, снег.
+    pub const fn is_matter(&self) -> bool {
+        matches!(self.content, ClipContent::Matter)
     }
 
     pub const fn is_force(&self) -> bool {
@@ -150,7 +177,10 @@ impl Clip {
 
     /// Есть ли у клипа край, которым можно удариться. Облако частиц и размноженная картинка — не одно тело.
     pub fn can_have_body(&self) -> bool {
-        self.has_picture() && self.simulation().is_none() && self.copies().is_none()
+        self.has_picture()
+            && self.simulation().is_none()
+            && !self.is_matter()
+            && self.copies().is_none()
     }
 
     /// На что распадается тело клипа. Части есть только у титра.
@@ -407,8 +437,8 @@ impl Project {
     ) -> Result<EditOutcome, ClipOpError> {
         let clip = self.editable_clip_mut(clip)?;
         let is_fitting = match &physics {
-            // Сила без физики — пустой клип: убирают её вместе с ним.
-            None => !clip.is_force(),
+            // Сила и вещество без физики — пустой клип: убирают её вместе с ним.
+            None => !clip.is_force() && !clip.is_matter(),
             Some(physics) => clip.suits(physics.role()),
         };
         if !is_fitting {

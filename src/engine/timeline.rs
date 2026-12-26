@@ -4,6 +4,7 @@ mod dust_neighbours;
 pub(super) mod fall;
 mod falls;
 mod knocks;
+mod matter;
 mod picture;
 mod pins;
 mod silhouette;
@@ -478,6 +479,7 @@ impl<'plan> Materials<'plan> {
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Force => None,

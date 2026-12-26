@@ -10,7 +10,7 @@ use super::{
     timeline::copies::{CopiesMoment, look_at},
     titles::letters_area,
 };
-use crate::model::physics::PhysicsKnob;
+use crate::model::physics::{ComesFrom, PhysicsKnob};
 use crate::model::{
     clip_style::CropInsets,
     copies::Copies,
@@ -57,6 +57,7 @@ pub(crate) fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<L
         ClipContent::Media(_)
         | ClipContent::Compound(_)
         | ClipContent::Simulation(_)
+        | ClipContent::Matter
         | ClipContent::Adjustment
         | ClipContent::Group { .. }
         | ClipContent::Force => None,
@@ -75,6 +76,25 @@ fn force_area(clip: &Clip, at: Time) -> LaidArea {
     LaidArea {
         center: MaskVector::ZERO,
         size: MaskVector::new(side, side),
+    }
+}
+
+/// Место источника вещества: само оно разливается по всему кадру, и рамкой его не обвести.
+fn source_area(clip: &Clip, at: Time) -> LaidArea {
+    /// Меньше рамку не схватить мышью, в точках кадра.
+    const LEAST: f32 = 60.0;
+    let physics = clip.physics();
+    let sides = physics.map(|own| match own.comes_from() {
+        ComesFrom::Box => own.vector_at(PhysicsKnob::BoxSides, Time::ZERO),
+        _ => {
+            let width = own.number_at(PhysicsKnob::JetWidth, clip.local_time(at));
+            MaskVector::new(width, width)
+        }
+    });
+    let sides = sides.unwrap_or(MaskVector::ZERO);
+    LaidArea {
+        center: MaskVector::ZERO,
+        size: MaskVector::new(sides.x.max(LEAST), sides.y.max(LEAST)),
     }
 }
 
@@ -159,6 +179,7 @@ impl<'a> Scene<'a> {
                 size: MaskVector::new(frame.width() as f32, frame.height() as f32),
             }),
             ClipContent::Force => Some(force_area(clip, at)),
+            ClipContent::Matter => Some(source_area(clip, at)),
             ClipContent::Media(_) | ClipContent::Adjustment => self.document.area_of_file(clip),
         }
     }

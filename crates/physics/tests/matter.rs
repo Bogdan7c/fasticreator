@@ -81,6 +81,8 @@ fn water() -> Stuff {
         stands: [Hold::default(); 2],
         sizes: [1.0; 2],
         seed: 1,
+        vessel: None,
+        is_gone: false,
     }
 }
 
@@ -885,6 +887,186 @@ fn matter_cost() {
                 basin.shares,
                 times[times.len() / 2]
             );
+        }
+    }
+}
+
+/// Круг наливают изнутри снизу вверх, качают из стороны в сторону, а потом клип вещества кончается.
+#[test]
+fn a_vessel_fills_from_the_bottom_holds_and_empties() {
+    const RADIUS: f32 = 2.0;
+    const FILLS: usize = 60;
+    const STEPS: usize = 240;
+    let gpu = open();
+    let pitch = CELL * 0.5;
+    let row = (2.0 * RADIUS / pitch) as usize;
+    let whole = row * row / 2;
+    let ball = Thing {
+        outline: Outline::Disc { radius: RADIUS },
+        at: [0.0; 2],
+        weight: 1.0,
+        is_held: true,
+    };
+    let filled = Stuff {
+        source: Source::Form {
+            form: 0,
+            corner: [-RADIUS; 2],
+            sides: [RADIUS * 2.0; 2],
+            laid: Laid::Rising {
+                row: row as u32,
+                born: 0,
+            },
+        },
+        vessel: Some(0),
+        lively: 0.2,
+        grains: 0..whole,
+        ..water()
+    };
+    let mut scene = Scene::of(vec![ball], vec![(filled, Amount::AtOnce)]);
+    let at = |step: usize| {
+        let swing = if step < 90 {
+            0.0
+        } else {
+            (step - 90) as f32 * 0.07
+        };
+        Hold {
+            place: [swing.sin() * 1.5, 0.0],
+            turn: swing.sin() * 0.5,
+        }
+    };
+    let steps: Vec<Step> = (0..STEPS)
+        .map(|number| {
+            let mut step = scene.step(number);
+            let stands = [at(number), at(number + 1)];
+            step.moments[0].motion = Motion::Held {
+                from: stands[0],
+                to: stands[1],
+            };
+            let poured = |step: usize| whole * step.min(FILLS) / FILLS;
+            step.stuffs[0].grains = poured(number)..poured(number + 1);
+            step.stuffs[0].stands = stands;
+            step.stuffs[0].is_gone = number + 1 == STEPS;
+            step
+        })
+        .collect();
+    let mut solver = scene.solver(&gpu.0);
+    let reel = scene.reel(&gpu.0, STEPS);
+    for (number, portion) in steps.chunks(30).enumerate() {
+        let batch = solver.run(portion, &reel, number * 30).unwrap();
+        batch.wait(&gpu.0).unwrap();
+    }
+    let told = scene.places(&gpu.0, &reel, STEPS);
+    let alive = |step: usize| told[step].iter().flatten().count();
+    // Налито полкруга: снаружи круга крупинок не появилось.
+    let half = std::f32::consts::PI * RADIUS * RADIUS / 2.0 / (pitch * pitch);
+    let share = alive(FILLS) as f32 / half;
+    assert!((0.95..1.05).contains(&share), "налито {share}");
+    // Поверхность стоит посередине, на полпути — ниже, а на дно вода не ссыпается с высоты.
+    let level = surface(&told[FILLS + 25], -1.0..1.0);
+    assert!(level.abs() < 0.25, "уровень {level}");
+    assert!(surface(&told[FILLS / 2], -0.5..0.5) > 0.5);
+    // Сколько ни качай, всё внутри.
+    for step in [100, 140, 180, 220, STEPS - 2] {
+        assert_eq!(alive(step), alive(FILLS), "шаг {step}");
+        let middle = at(step + 1).place;
+        let far = told[step].iter().flatten();
+        let far = far.map(|[x, y]| (x - middle[0]).hypot(y - middle[1]));
+        let farthest = far.fold(0.0, f32::max);
+        assert!(farthest < RADIUS + 0.02, "шаг {step}: {farthest}");
+    }
+    assert_eq!(alive(STEPS - 1), 0, "клип кончился, а вода осталась");
+    // Отпечатки шагов различают вещество: иначе правка потока осталась бы незамеченной.
+    let print = scene.step(1).print();
+    scene.stuffs[0].0.weight = 3.0;
+    assert_ne!(print, scene.step(1).print());
+}
+
+/// Отпущенный сосуд падает вместе с тем, что в нём налито, и тяжелее от этого не проваливается.
+#[test]
+fn a_falling_vessel_carries_what_is_inside() {
+    let gpu = open();
+    let pitch = CELL * 0.5;
+    let row = (3.0 / pitch) as usize;
+    let whole = row * row / 2;
+    let filled = Stuff {
+        source: Source::Form {
+            form: 0,
+            corner: [-1.5; 2],
+            sides: [3.0; 2],
+            laid: Laid::Rising {
+                row: row as u32,
+                born: 0,
+            },
+        },
+        vessel: Some(0),
+        grains: 0..whole,
+        ..water()
+    };
+    let glass = Thing {
+        outline: Outline::Rectangle { sides: [3.0; 2] },
+        at: [0.0, 0.0],
+        weight: 1.0,
+        is_held: false,
+    };
+    let scene = Scene::of(vec![glass], vec![(filled, Amount::AtOnce)]);
+    let played = scene.play(&gpu.0, 3.0, 30);
+    let last = played.states.last().unwrap()[0].hold();
+    assert!((last.place[1] - 3.9).abs() < 0.1, "стоит на {:?}", last);
+    let grains = played.grains.last().unwrap();
+    let inside = grains
+        .iter()
+        .flatten()
+        .filter(|[x, y]| (x - last.place[0]).abs() < 1.52 && (y - last.place[1]).abs() < 1.52);
+    assert_eq!(inside.count(), whole);
+}
+
+/// Миру из одного вещества тела не нужны.
+#[test]
+fn matter_flows_without_any_body() {
+    let gpu = open();
+    let box_ = block(water(), CELL, [2.0, 2.0], [0.0, 0.0]);
+    let count = box_.grains.len();
+    let scene = Scene::of(Vec::new(), vec![(box_, Amount::AtOnce)]);
+    let played = scene.play(&gpu.0, 1.0, 20);
+    let last = played.grains.last().unwrap();
+    assert_eq!(last.iter().flatten().count(), count);
+    assert!(last.iter().flatten().all(|[_, y]| *y > 2.0));
+}
+
+/// Плашка легла на сухое дно плоско, и только потом пришла вода: лёгкая всплывает, тяжёлая остаётся.
+#[test]
+fn a_light_plate_rises_from_a_dry_bottom() {
+    let gpu = open();
+    for (weight, floats) in [(1.0, true), (3.0, false)] {
+        let plate = Thing {
+            outline: Outline::Rectangle { sides: [1.4, 0.6] },
+            at: [0.0, 4.6],
+            weight,
+            is_held: false,
+        };
+        let mut things = glass();
+        things.push(plate);
+        let hold = Hold {
+            place: [-1.5, 0.0],
+            turn: FRAC_PI_2,
+        };
+        let stream = Stuff {
+            stands: [hold; 2],
+            lively: 0.05,
+            source: Source::Spout {
+                width: 0.5,
+                speed: 3.0,
+            },
+            ..water()
+        };
+        let scene = Scene::of(things, vec![(stream, Amount::PerStep(8, 240))]);
+        let played = scene.play(&gpu.0, 8.0, 60);
+        let place = played.states.last().unwrap()[3].hold().place;
+        let level = surface(played.grains.last().unwrap(), -1.8..1.8);
+        if floats {
+            assert!((place[1] - level).abs() < 0.3, "{place:?}, вода на {level}");
+        } else {
+            assert!((place[1] - 4.6).abs() < 0.05, "{place:?}");
         }
     }
 }

@@ -26,6 +26,8 @@ const TILE: u32 = 4;
 const NEAR_WORDS: u64 = 16;
 const GRAIN_BYTES: u64 = 64;
 const GROUP: u32 = 64;
+/// Так шейдер узнаёт, что тела или числа нет: `NOBODY` и `EMPTY`.
+const NOBODY: u32 = u32::MAX;
 /// Гуще этого вещество за мелкий шаг не считается: ответ бы раскачало.
 const THICKEST: f32 = 0.45;
 
@@ -73,6 +75,10 @@ pub struct Stuff {
     pub sizes: [f32; 2],
     /// Другое число — другой узор.
     pub seed: u32,
+    /// Тело, внутрь которого вещество налито: оно держит его изнутри, как стакан.
+    pub vessel: Option<usize>,
+    /// Вещества больше нет: все его крупинки пропадают.
+    pub is_gone: bool,
 }
 
 /// Чем вещество отвечает на сжатие и сдвиг. Сдвиг — в долях сопротивления сжатию.
@@ -116,6 +122,8 @@ pub enum Source {
 pub enum Laid {
     /// Рядами по столько штук: источник сразу полон.
     Rows(u32),
+    /// Так же, но снизу вверх и понемногу. Ряды считают от крупинки `born`: каждое место занимают один раз.
+    Rising { row: u32, born: usize },
     /// Наугад, не выше этой доли его высоты.
     Loose { level: f32 },
 }
@@ -150,7 +158,10 @@ pub(crate) struct StuffRecord {
     bounds: [[f32; 2]; 2],
     level: f32,
     row: u32,
-    unused: [f32; 2],
+    vessel: u32,
+    is_gone: u32,
+    born: u32,
+    unused: [u32; 3],
 }
 
 #[repr(C)]
@@ -180,6 +191,12 @@ impl Basin {
         (sound * DT / (REACH * cell)).ceil().max(1.0) as u32
     }
 
+    /// То же для густого: вязкость за мелкий шаг не должна разойтись дальше соседней клетки.
+    pub fn shares_for_thickness(cell: f32, thickness: f32) -> u32 {
+        let whole = GRAINS_IN_CELL * DT * thickness.max(0.0) / (cell * cell);
+        (whole / THICKEST).ceil().max(1.0) as u32
+    }
+
     /// Площадь одной крупинки, в квадратных единицах.
     pub fn grain_area(cell: f32) -> f32 {
         cell * cell / GRAINS_IN_CELL
@@ -194,14 +211,15 @@ impl Basin {
     }
 
     /// Проверяет, что записи шагов подходят этому миру.
-    fn check(&self, stuffs: &[Stuff], forms: usize) -> Result<()> {
+    fn check(&self, stuffs: &[Stuff], (forms, bodies): (usize, usize)) -> Result<()> {
         let is_sound = stuffs.len() == self.clips.len()
             && stuffs.iter().all(|stuff| {
                 let has_form = match stuff.source {
                     Source::Form { form, .. } => form < forms,
                     _ => true,
                 };
-                has_form && stuff.grains.end <= self.grains
+                let has_vessel = stuff.vessel.is_none_or(|body| body < bodies);
+                has_form && has_vessel && stuff.grains.end <= self.grains
             });
         if is_sound {
             Ok(())
@@ -233,6 +251,9 @@ impl Basin {
             windage: stuff.windage.max(0.0),
             sticky: 1.0 - (1.0 - stuff.sticky.clamp(0.0, 1.0)).powf(share),
             level: 1.0,
+            vessel: stuff.vessel.map_or(NOBODY, |body| body as u32),
+            is_gone: u32::from(stuff.is_gone),
+            born: NOBODY,
             ..StuffRecord::zeroed()
         };
         // Сдвиг берёт свою часть от общей упругости: скорость толчка от этого не растёт.
@@ -297,6 +318,9 @@ impl Basin {
         };
         match laid {
             Some(Laid::Rows(row)) => record.row = row.max(1),
+            Some(Laid::Rising { row, born }) => {
+                (record.row, record.born) = (row.max(1), born as u32);
+            }
             Some(Laid::Loose { level }) => record.level = level.clamp(0.0, 1.0),
             None => {}
         }
@@ -414,7 +438,7 @@ impl Pool {
     }
 
     pub(crate) fn check(&self, stuffs: &[Stuff], forms: usize) -> Result<()> {
-        self.basin.check(stuffs, forms)
+        self.basin.check(stuffs, (forms, self.bodies))
     }
 
     pub(crate) fn keep(&self, gpu: &Gpu, work: &mut Computation) -> Result<Buffer> {

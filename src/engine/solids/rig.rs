@@ -5,6 +5,7 @@ use super::{
     cast::{Cast, Strip},
     fasten::{Ending, turned},
     limp::{Asides, Link, Owner as Holder},
+    matter::PourView,
 };
 use crate::model::{ids::ClipId, mask::MaskVector, physics::PhysicsRole, time::Time};
 use media_engine::{
@@ -12,6 +13,7 @@ use media_engine::{
     error::EngineError,
     timeline::{Bearer, Breakable, Mesh, MeshPlace, SHARD_RECORDS, Skeleton, SkeletonPlan, Tear},
 };
+use physics::Basin;
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 /// Чьи тела под какими номерами.
@@ -23,6 +25,9 @@ pub(super) struct Layout {
     pub(super) last: i64,
     pub(super) owners: HashMap<ClipId, Arc<Owner>>,
     pub(super) links: Arc<[Link]>,
+    /// Вещество клипов и сетка, в долях которой лежат его крупинки.
+    pub(super) pours: HashMap<ClipId, Arc<PourView>>,
+    pub(super) basin: Option<Basin>,
 }
 
 /// Клип глазами расчёта.
@@ -123,6 +128,11 @@ impl Layout {
             });
             owners.extend(link.ids().map(|id| (id, owner.clone())));
         }
+        let pours = cast.pours.iter().flat_map(|pour| {
+            let view = Arc::new(pour.view());
+            pour.ids().map(move |id| (id, view.clone()))
+        });
+        let pours = pours.collect();
         Ok(Self {
             units: cast.units,
             print: cast.print(),
@@ -130,6 +140,8 @@ impl Layout {
             last,
             owners,
             links: cast.links.clone(),
+            pours,
+            basin: cast.basin.clone(),
         })
     }
 
@@ -248,6 +260,8 @@ fn knots_at_rest(strip: &Strip, cast: &Cast, first: i64) -> Vec<Bearer> {
             (hold, size, released)
         }
         Holder::Rope(rope) => (Default::default(), 1.0, cast.links[rope].steps().start),
+        // Узелков у вещества не бывает.
+        Holder::Matter(_) => (Default::default(), 1.0, first),
     };
     let knots = strip.knots.iter().enumerate();
     let knots = knots.map(|(number, knot)| {

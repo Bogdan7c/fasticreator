@@ -1,6 +1,7 @@
 //! Видимая часть одного монтажа: дорожки снизу вверх и картинки, которыми вырезаны их клипы.
 use super::{
-    ClipLook, Materials, TrailLook, Transitions, copies, fall, pins, to_media_range, to_media_time,
+    ClipLook, Materials, TrailLook, Transitions, copies, fall, matter, pins, to_media_range,
+    to_media_time,
 };
 use crate::engine::{
     effects, masks, motion,
@@ -155,6 +156,7 @@ impl<'plan> MontagePicture<'plan> {
             }
             ClipContent::Shape(shape) => VisualContent::Shape(shape_content(shape, clip)),
             ClipContent::Simulation(_) => VisualContent::Dust(self.dust(clip)),
+            ClipContent::Matter => VisualContent::Matter(matter::content_of(clip)),
             ClipContent::Adjustment => VisualContent::Adjustment,
             // Снимок монтажа групп и сил не берёт: рисовать у них нечего.
             ClipContent::Group { .. } | ClipContent::Force => return None,
@@ -173,7 +175,8 @@ impl<'plan> MontagePicture<'plan> {
             id: clip.id().value(),
             range: to_media_range(clip.timeline()),
             content,
-            style: if clip.simulation().is_some_and(Simulation::leaves_trail) {
+            // Вещество разливается по всему кадру: клип двигает источник, а не картинку.
+            style: if clip.simulation().is_some_and(Simulation::leaves_trail) || clip.is_matter() {
                 Arc::new(TrailLook(clip.clone()))
             } else {
                 Arc::new(ClipLook(clip.clone()))

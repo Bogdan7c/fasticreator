@@ -29,7 +29,10 @@ impl Clip {
     fn is_drawn(&self) -> bool {
         matches!(
             self.content(),
-            ClipContent::Text { .. } | ClipContent::Shape(_) | ClipContent::Simulation(_)
+            ClipContent::Text { .. }
+                | ClipContent::Shape(_)
+                | ClipContent::Simulation(_)
+                | ClipContent::Matter
         )
     }
 

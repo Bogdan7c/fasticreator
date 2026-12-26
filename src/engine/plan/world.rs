@@ -6,14 +6,15 @@ use super::{PlaybackPlan, track::PlaybackClip};
 use crate::{
     engine::{clip_area::resting_area, solids::Look},
     model::{
+        ids::ClipId,
         mask::{MaskStack, MaskVector},
         media::MediaSource,
-        physics::{Bodies, BodyBoard, Physics, PhysicsRole},
+        physics::{Bodies, BodyBoard, Physics, PhysicsRole, Pieces},
         project::{Clip, ClipContent, LaidArea, MontageView, Project},
         settings::FrameSize,
     },
 };
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Считает миры. Отвечает сразу: сам расчёт идёт отдельно.
 pub trait WorldMaker: Send + Sync {
@@ -31,6 +32,8 @@ pub struct World {
     pub(in crate::engine) links: Vec<PlaybackClip>,
     /// Шарниры и моторы.
     pub(in crate::engine) joints: Vec<PlaybackClip>,
+    /// Вода, песок, снег.
+    pub(in crate::engine) matters: Vec<PlaybackClip>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +45,16 @@ pub(in crate::engine) struct Member {
     pub(in crate::engine) bare: Option<Bare>,
     /// Из чего её снимать. Знает это тот, кто считает мир: ему видны файлы и готовые маски.
     pub(in crate::engine) look: Option<Look>,
+    pub(in crate::engine) part: Part,
+}
+
+/// Зачем клип в мире.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) enum Part {
+    /// Он сам участвует в физике.
+    Takes,
+    /// Он только даёт веществу форму: источник или сосуд. Остальные его не замечают.
+    GivesForm,
 }
 
 /// Снимок монтажа из одного клипа.
@@ -89,10 +102,10 @@ impl World {
         self.forces.iter().chain(&self.joints).cloned().collect()
     }
 
-    /// `None` — в этом монтаже никто не падает, и считать нечего.
+    /// `None` — в этом монтаже никто не падает и ничего не льётся: считать нечего.
     pub(super) fn of(project: &Project, montage: &MontageView) -> Option<Self> {
         let mut clips = montage.clips();
-        if !clips.any(|clip| clip.enabled() && clip.released_at().is_some()) {
+        if !clips.any(|clip| clip.enabled() && (clip.released_at().is_some() || clip.is_matter())) {
             return None;
         }
         // Место участников считается без физики: её ответ от него и зависит.
@@ -104,6 +117,7 @@ impl World {
             forces: Vec::new(),
             links: Vec::new(),
             joints: Vec::new(),
+            matters: Vec::new(),
         };
         for track in tracks.iter().filter(|track| track.visible()) {
             for clip in track.clips().iter().filter(|clip| clip.enabled()) {
@@ -114,6 +128,7 @@ impl World {
                 match physics.role() {
                     PhysicsRole::Force(_) => world.forces.push(own),
                     PhysicsRole::Joint(_) => world.joints.push(own),
+                    PhysicsRole::Matter(_) => world.matters.push(own),
                     PhysicsRole::Link(_) if own.tether().is_some() => world.links.push(own),
                     PhysicsRole::Link(_) => {}
                     _ if own.body_pieces().is_some() => {
@@ -127,12 +142,46 @@ impl World {
                             area,
                             bare,
                             look: None,
+                            part: Part::Takes,
                         });
                     }
                     _ => {}
                 }
             }
         }
+        world.add_forms(&project, montage);
         Some(world)
+    }
+
+    /// Предметы, форму которых берёт вещество. Кто участвует в физике одним твёрдым телом, тот здесь уже есть.
+    fn add_forms(&mut self, project: &Project, montage: &MontageView) {
+        let physics = self.matters.iter().filter_map(PlaybackClip::physics);
+        let grips = physics.filter(|own| own.comes_from().needs_object());
+        let grips = grips.filter_map(|own| own.grips()[0].as_ref());
+        let named: BTreeSet<ClipId> = grips.flat_map(|grip| grip.pieces.clone()).collect();
+        let tracks = montage.tracks();
+        for track in tracks {
+            for clip in track
+                .clips()
+                .iter()
+                .filter(|clip| named.contains(&clip.id()))
+            {
+                let is_there = self.members.iter().any(|own| own.clip.id() == clip.id());
+                let is_whole = clip.body_pieces() == Some(Pieces::Whole);
+                let role = clip.physics().map(Physics::role);
+                let is_firm = matches!(role, Some(PhysicsRole::Solid | PhysicsRole::Obstacle));
+                if (is_there && is_whole && is_firm) || !clip.has_form() {
+                    continue;
+                }
+                let area = resting_area(project, clip, clip.start());
+                self.members.push(Member {
+                    clip: PlaybackClip::alone(project, track, tracks, clip),
+                    area,
+                    bare: area.and_then(|area| Bare::of(project, clip, area)),
+                    look: None,
+                    part: Part::GivesForm,
+                });
+            }
+        }
     }
 }

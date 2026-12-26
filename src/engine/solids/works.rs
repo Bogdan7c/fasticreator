@@ -9,13 +9,13 @@ use super::{
     track::{Course, REEL_STEPS},
 };
 use crate::{
-    engine::plan::{World, WorldMaker},
+    engine::plan::{World, WorldMaker, track::PlaybackClip},
     model::{ids::ClipId, physics::Bodies},
 };
 use media_engine::{Gpu, error::EngineError, playback::Wake, render::Glance};
 use physics::{PhysicsError, Programs, Reel, Setup, Solver, Step};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -178,9 +178,12 @@ impl WorldMaker for Maker {
 impl World {
     /// Сколько тел у двух миров одни и те же: у правленого мира их больше всего с ним самим до правки.
     fn shared_with(&self, other: &Self) -> usize {
-        let own = self.members.iter().map(|member| member.clip.id());
-        own.filter(|id| other.members.iter().any(|member| member.clip.id() == *id))
-            .count()
+        let ids = |world: &Self| -> HashSet<ClipId> {
+            let bodies = world.members.iter().map(|member| member.clip.id());
+            let matters = world.matters.iter().map(PlaybackClip::id);
+            bodies.chain(matters).collect()
+        };
+        ids(self).intersection(&ids(other)).count()
     }
 }
 
@@ -459,8 +462,7 @@ impl Running {
         let reel = match ready.reel.take().filter(|_| place > 0) {
             Some(reel) => reel,
             None => {
-                let (bodies, shards) = (ready.cast.count(), ready.cast.shards());
-                let reel = Reel::new(gpu, bodies, left.min(REEL_STEPS), shards)?;
+                let reel = reel_for(gpu, &ready.cast, left.min(REEL_STEPS))?;
                 self.course.add_reel(reel.clone());
                 reel
             }
@@ -495,8 +497,7 @@ impl Running {
         while let Some(number) = self.course.next_wanted() {
             let first = number * REEL_STEPS;
             let length = (whole - first).min(REEL_STEPS);
-            let (bodies, shards) = (ready.cast.count(), ready.cast.shards());
-            let reel = Reel::new(gpu, bodies, length, shards)?;
+            let reel = reel_for(gpu, &ready.cast, length)?;
             let start = self.course.progress().start_of(number);
             ready.solver.rewind(start);
             let mut place = 0;
@@ -526,7 +527,7 @@ impl Running {
         span: (i64, i64),
     ) -> Result<Option<Ready>, WorkError> {
         let script = Script::of(&self.course.world, &cast, span);
-        if cast.count() == 0 {
+        if cast.count() == 0 && cast.basin.is_none() {
             return Ok(None);
         }
         let (first, last) = (script.first, script.last);
@@ -555,6 +556,7 @@ impl Running {
                 ties: &cast.ties,
                 pieces: &cast.pieces(),
                 brittle: &cast.brittle,
+                basin: cast.basin.clone(),
             },
         )?;
         solver.rewind(start);
@@ -565,6 +567,15 @@ impl Running {
             reel: None,
             done,
         }))
+    }
+}
+
+/// Чистый кусок ленты под все тела мира и его вещество.
+fn reel_for(gpu: &Gpu, cast: &Cast, steps: usize) -> Result<Reel, PhysicsError> {
+    let reel = Reel::new(gpu, cast.count(), steps, cast.shards())?;
+    match cast.grains() {
+        0 => Ok(reel),
+        grains => reel.with_grains(gpu, grains),
     }
 }
 

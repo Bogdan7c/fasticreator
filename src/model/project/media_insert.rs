@@ -91,6 +91,7 @@ impl Project {
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Force => {

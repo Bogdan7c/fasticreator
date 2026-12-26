@@ -18,7 +18,7 @@ struct Falling(PlaybackClip);
 /// `None` — физики в монтаже нет или она клипа не касается.
 pub(super) fn source_of(clip: &PlaybackClip) -> Option<Arc<dyn FallSource>> {
     // За облаком, которое оставляет след, едет только источник: его уводит сам расчёт частиц, а картинка стоит в кадре.
-    let stays = clip.simulation().is_some_and(Simulation::leaves_trail);
+    let stays = clip.is_matter() || clip.simulation().is_some_and(Simulation::leaves_trail);
     let may_fall = !stays && (clip.bodies().is_some() || clip.belongs_to_another());
     may_fall.then(|| Arc::new(Falling(clip.clone())) as Arc<dyn FallSource>)
 }

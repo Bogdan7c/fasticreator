@@ -43,6 +43,7 @@ impl Clip {
             ClipContent::Media(_)
             | ClipContent::Compound(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Force => Vec::new(),

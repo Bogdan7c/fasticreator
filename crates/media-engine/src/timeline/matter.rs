@@ -41,7 +41,7 @@ pub struct MatterFlow {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MatterLook {
     pub texture: MatterTexture,
-    /// Цвет без умножения на прозрачность, в линейном свете.
+    /// Цвет без умножения на прозрачность, каким он виден на экране.
     pub color: [f32; 4],
     /// Сила блика на краю, доля.
     pub shine: f32,

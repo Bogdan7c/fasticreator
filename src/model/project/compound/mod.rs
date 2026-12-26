@@ -384,6 +384,7 @@ impl Project {
                 ClipContent::Text { .. }
                 | ClipContent::Shape(_)
                 | ClipContent::Simulation(_)
+                | ClipContent::Matter
                 | ClipContent::Group { .. }
                 | ClipContent::Force => true,
                 // Составной клип сам себя не содержит, поэтому спуск кончается.
@@ -569,6 +570,7 @@ impl Clip {
             | ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Force => None,
@@ -579,7 +581,10 @@ impl Clip {
     /// не имеют и тянутся на любую длину.
     pub const fn has_material(&self) -> bool {
         match self.content {
-            ClipContent::Media(_) | ClipContent::Compound(_) | ClipContent::Simulation(_) => true,
+            ClipContent::Media(_)
+            | ClipContent::Compound(_)
+            | ClipContent::Simulation(_)
+            | ClipContent::Matter => true,
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
@@ -599,6 +604,7 @@ impl Project {
             ClipContent::Compound(compound) => self.compound(*compound).map(Compound::length),
             // Снег идёт, пока на него смотрят.
             ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment

@@ -9,7 +9,7 @@ const FULL = 4.0;
 // С такой скоростью, в клетках за секунду, вода уже белеет.
 const FOAMS = 60.0;
 // Радиус пятна одинокой капли, в клетках.
-const DROP = 0.55;
+const DROP = 0.5;
 
 struct Spot {
     @builtin(position) position: vec4f,

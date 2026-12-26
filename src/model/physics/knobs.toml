@@ -23,6 +23,12 @@ options = [
     { id = "vortex", name = "Vortex" },
     { id = "push", name = "Push away" },
     { id = "pull", name = "Pull in" },
+    { id = "water", name = "Water" },
+    { id = "honey", name = "Honey" },
+    { id = "jelly", name = "Jelly" },
+    { id = "clay", name = "Clay" },
+    { id = "sand", name = "Sand" },
+    { id = "snow", name = "Wet snow" },
 ]
 
 [[knob]]
@@ -72,6 +78,248 @@ slider = [0, 100]
 limits = [0, 100]
 step = 1
 show_when = { acts = ["wind"] }
+
+[[knob]]
+id = "comes_from"
+name = "Comes from"
+about = "A running stream, a box that is full at once, the shape of an object, or an object that fills up like a glass"
+type = "enum"
+default = "stream"
+animate = "never"
+options = [
+    { id = "stream", name = "A stream" },
+    { id = "box", name = "A box" },
+    { id = "object", name = "An object's shape" },
+    { id = "fills", name = "Fills an object" },
+]
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "flow"
+name = "Flow"
+about = "How wide the stream opens. 0 closes it; put keys on it to pour and to stop"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [0, 1000]
+step = 1
+show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "fill_level"
+name = "Level"
+about = "How full the object gets"
+type = "float"
+unit = "percent"
+default = 80
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+animate = "never"
+show_when = { comes_from = ["fills"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "fill_time"
+name = "Full after"
+about = "How many seconds it takes to reach the level"
+type = "float"
+unit = "seconds"
+default = 2
+slider = [0, 10]
+limits = [0, 3600]
+step = 0.1
+animate = "never"
+show_when = { comes_from = ["fills"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "thickness"
+name = "Thickness"
+about = "How slowly it flows, next to its kind: more makes water syrup and syrup glue"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 500]
+limits = [0, 10000]
+step = 1
+show_when = { acts = ["water", "honey"] }
+
+[[knob]]
+id = "splash"
+name = "Splash"
+about = "How lively it is: 0 calms down at once, 100 keeps swirling"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+show_when = { acts = ["water"] }
+
+[[knob]]
+id = "slope"
+name = "Slope"
+about = "How steep a pile it makes. 0 runs like water"
+type = "float"
+unit = "degrees"
+default = 35
+slider = [0, 60]
+limits = [0, 80]
+step = 1
+show_when = { acts = ["sand"] }
+
+[[knob]]
+id = "tint"
+name = "Color"
+about = "The color of it. It changes the look only, nothing is computed again"
+type = "color"
+space = "screen"
+opacity = true
+default = "#2f8fe8"
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "jet_width"
+name = "Width"
+about = "How wide the stream is"
+type = "float"
+unit = "pixels"
+default = 70
+slider = [10, 600]
+limits = [0, 100000]
+step = 1
+group = "Source"
+show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "jet_speed"
+name = "Speed"
+about = "How fast it leaves the source, in pixels a second"
+type = "float"
+unit = "pixels"
+default = 500
+slider = [0, 3000]
+limits = [0, 100000]
+step = 1
+group = "Source"
+show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "aim"
+name = "Direction"
+about = "Where the stream points: 0 is to the right, 90 is down. Drag the arrow on the picture"
+type = "float"
+unit = "degrees"
+default = 90
+slider = [-180, 180]
+limits = [-3600, 3600]
+step = 1
+group = "Source"
+show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "box_sides"
+name = "Size"
+about = "The width and the height of the box"
+type = "vector2"
+unit = "pixels"
+default = [600, 400]
+limits = [1, 100000]
+animate = "never"
+group = "Source"
+show_when = { comes_from = ["box"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "shine"
+name = "Shine"
+about = "How bright the edge glints"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+group = "Look"
+show_when = { acts = ["water", "honey", "jelly", "clay"] }
+
+[[knob]]
+id = "foam"
+name = "Foam"
+about = "How white the fast water gets"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+group = "Look"
+show_when = { acts = ["water"] }
+
+[[knob]]
+id = "mottled"
+name = "Variety"
+about = "How much the shades of the grains differ"
+type = "float"
+unit = "percent"
+default = 35
+slider = [0, 100]
+limits = [0, 100]
+step = 1
+group = "Look"
+show_when = { acts = ["sand", "snow"] }
+
+[[knob]]
+id = "grain_size"
+name = "Grain size"
+about = "How large the drawn grains are, next to the room they take"
+type = "float"
+unit = "percent"
+default = 100
+slider = [50, 200]
+limits = [10, 1000]
+step = 1
+group = "Look"
+show_when = { acts = ["sand", "snow"] }
+
+[[knob]]
+id = "density"
+name = "Weight"
+about = "How heavy it is for its size. Lighter objects float, heavier ones sink. An ordinary object weighs half as much as water"
+type = "float"
+unit = "percent"
+default = 100
+slider = [10, 400]
+limits = [5, 2000]
+step = 1
+group = "Material and collisions"
+animate = "never"
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "detail"
+name = "Detail"
+about = "How fine it is: how many cells fit into the height of the frame. Twice as much takes about eight times longer to compute. The finest one here sets it for all"
+type = "integer"
+default = 96
+slider = [32, 200]
+limits = [24, 400]
+step = 1
+animate = "never"
+group = "More"
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "pattern"
+name = "Variant"
+about = "Another number scatters the drops another way"
+type = "integer"
+default = 1
+slider = [1, 100]
+limits = [0, 1000000]
+step = 1
+animate = "never"
+group = "More"
+show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
 
 [[knob]]
 id = "pieces"
@@ -226,7 +474,7 @@ default = 60
 slider = [0, 100]
 limits = [0, 1000]
 step = 1
-show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope", "brittle"] }
+show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope", "brittle", "jelly", "clay", "sand", "snow"] }
 
 [[knob]]
 id = "firmness"
@@ -238,7 +486,7 @@ default = 40
 slider = [0, 100]
 limits = [0, 200]
 step = 1
-show_when = { acts = ["soft"] }
+show_when = { acts = ["soft", "jelly", "clay", "snow"] }
 
 [[knob]]
 id = "pace"
@@ -466,7 +714,7 @@ options = [
     { id = "all", name = "All" },
     { id = "none", name = "None" },
 ]
-show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow"] }
 
 [[knob]]
 id = "turns"
@@ -489,7 +737,7 @@ default = 100
 slider = [0, 300]
 limits = [0, 10000]
 step = 1
-show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle"] }
+show_when = { acts = ["solid", "soft", "cloth", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow"] }
 
 [[knob]]
 id = "throw"
@@ -529,7 +777,7 @@ options = [
     { id = "only", name = "Only…" },
     { id = "except", name = "Everything except…" },
 ]
-show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope", "brittle"] }
+show_when = { acts = ["solid", "soft", "cloth", "obstacle", "rope", "brittle", "water", "honey", "jelly", "clay", "sand", "snow"] }
 
 [[knob]]
 id = "hit_volume"

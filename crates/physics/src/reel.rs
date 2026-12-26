@@ -77,6 +77,8 @@ impl Reel {
     pub fn new(gpu: &Gpu, bodies: usize, steps: usize, shards: usize) -> Result<Self> {
         let storage = |bytes: usize| gpu.create_storage(Purpose::Simulation, bytes as u64);
         let cells = (shards > 0).then(|| storage(shards * CELL_BYTES));
+        // В мире из одного вещества место стоит за телом, которого нет.
+        let bodies = bodies.max(1);
         Ok(Self {
             records: storage(bodies * steps * Self::RECORD)?,
             bodies,
@@ -124,5 +126,10 @@ impl Reel {
 impl Snapshot {
     pub const fn states(&self) -> &Buffer {
         &self.states
+    }
+
+    /// Сколько видеопамяти занимает вещество снимка: у остального счёт идёт на килобайты.
+    pub fn grains_bytes(&self) -> u64 {
+        self.grains.as_ref().map_or(0, Buffer::size)
     }
 }

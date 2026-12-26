@@ -71,7 +71,15 @@ struct Stuff {
     level: f32,
     // Сколько крупинок в ряду раскладки. Ноль — раскладывают наугад.
     row: u32,
-    unused: vec2f,
+    // Тело, внутри которого вещество налито: стенка у него с другой стороны. `NOBODY` — такого нет.
+    vessel: u32,
+    // Клип вещества кончился: крупинок больше нет.
+    is_gone: u32,
+    // С какой крупинки считают ряды, когда сосуд заливают снизу вверх. `EMPTY` — раскладывают сверху и сразу всё.
+    born: u32,
+    unused0: u32,
+    unused1: u32,
+    unused2: u32,
 }
 
 struct Order {
@@ -252,9 +260,19 @@ fn pour(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= order.grains { return; }
     for (var matter = 0u; matter < order.matters; matter++) {
         let stuff = stuffs[order.step * order.matters + matter];
+        if stuff.is_gone == 1u && grains[id.x].kin == matter + 1u { grains[id.x].kin = 0u; }
         if id.x < stuff.first || id.x >= stuff.until { continue; }
         grains[id.x] = fresh(stuff, id.x - stuff.first, matter + 1u, id.x);
     }
+}
+
+// Где источник в конце шага и в начале. Отпущенный сосуд едет сам, и где он, знает только расчёт.
+fn stands_of(stuff: Stuff) -> array<vec4f, 2> {
+    if stuff.vessel != NOBODY && now(order.step, stuff.vessel).motion == 2u {
+        let size = size_of(order.step, stuff.vessel);
+        return array(vec4f(ride_of(stuff.vessel, 0.0).place, size), vec4f(ride_of(stuff.vessel, 1.0).place, size));
+    }
+    return array(stuff.from_, stuff.to);
 }
 
 fn fresh(stuff: Stuff, number: u32, kin: u32, slot: u32) -> Grain {
@@ -275,19 +293,24 @@ fn fresh(stuff: Stuff, number: u32, kin: u32, slot: u32) -> Grain {
         grain.speed = paced(way * stuff.spout.y + own);
         grain.at = on_grid(place.xy + local);
     } else {
+        let stands = stands_of(stuff);
+        let to = stands[1];
         var share: vec2f;
         if stuff.row > 0u {
-            let place = vec2u(number % stuff.row, number / stuff.row);
-            share = (vec2f(place) + 0.5 + (luck - 0.5) * 0.6) * (order.cell * 0.5) / stuff.to.w / stuff.bounds.zw;
+            let is_rising = stuff.born != EMPTY;
+            let own = select(number, slot - stuff.born, is_rising);
+            let place = vec2u(own % stuff.row, own / stuff.row);
+            share = (vec2f(place) + 0.5 + (luck - 0.5) * 0.6) * (order.cell * 0.5) / to.w / stuff.bounds.zw;
+            if is_rising { share.y = 1.0 - share.y; }
         } else {
             share = vec2f(luck.x, 1.0 - luck.y * stuff.level);
         }
         local = stuff.bounds.xy + share * stuff.bounds.zw;
-        let is_out = any(share > vec2f(1.0)) || (stuff.origin != BOX && away_one(forms[stuff.form], 1.0, local) > 0.0);
+        let is_out = any(share > vec2f(1.0)) || any(share < vec2f(0.0)) || (stuff.origin != BOX && away_one(forms[stuff.form], 1.0, local) > 0.0);
         if is_out { return grain; }
-        grain.at = on_grid(stuff.to.xy + turned(stuff.to.z, local * stuff.to.w));
-        let arm = turned(stuff.to.z, local * stuff.to.w);
-        let own = (stuff.to.xyz - stuff.from_.xyz) / DT;
+        let arm = turned(to.z, local * to.w);
+        grain.at = on_grid(to.xy + arm);
+        let own = (to.xyz - stands[0].xyz) / DT;
         grain.speed = paced(at_arm(own, arm));
     }
     grain.kin = kin;
@@ -309,13 +332,16 @@ struct Wall {
     grip: f32,
 }
 
-fn wall_of(body: u32, part: f32, at: vec2f) -> Wall {
+// С какой стороны края вещество: единица — снаружи, минус единица — налито внутрь.
+fn side_of(stuff: Stuff, body: u32) -> f32 { return select(1.0, -1.0, body == stuff.vessel); }
+
+fn wall_of(body: u32, part: f32, at: vec2f, facing: f32) -> Wall {
     let ride = ride_of(body, part);
     let arm = on_world(at) - ride.place.xy;
     let local = turned(-ride.place.z, arm);
-    let side = outside(form_of(order.step, body), local);
+    let side = outside(form_of(order.step, body), local) * facing;
     let normal = turned(ride.place.z, side.xy);
-    let speed = at_arm(ride.speed, arm) + normal * swelling(order.step, body, local) * f32(SHARES) / DT;
+    let speed = at_arm(ride.speed, arm) + normal * facing * swelling(order.step, body, local) * f32(SHARES) / DT;
     return Wall(body, normal, side.z / order.cell, paced(speed), arm - normal * side.z, now(order.step, body).friction);
 }
 
@@ -325,7 +351,7 @@ fn edge_of(edge: u32, at: vec2f) -> Wall {
 }
 
 // Стоит ли тело между двумя точками. Идёт от одной к другой шагами длиной до ближайшего края: тоньше шага стенок не бывает.
-fn blocks(body: u32, part: f32, from_: vec2f, to: vec2f) -> bool {
+fn blocks(body: u32, part: f32, from_: vec2f, to: vec2f, facing: f32) -> bool {
     let ride = ride_of(body, part);
     let form = form_of(order.step, body);
     let start = turned(-ride.place.z, on_world(from_) - ride.place.xy);
@@ -334,14 +360,14 @@ fn blocks(body: u32, part: f32, from_: vec2f, to: vec2f) -> bool {
     let way = (end - start) / max(far, 1e-9);
     let least = order.cell * 0.02;
     var gone = 0.0;
-    var gap = away(form, start);
+    var gap = away(form, start) * facing;
     // Кто уже внутри, того вытолкнут, а пока сетка ему не помеха: иначе его бы заперло.
     if gap <= BEHIND * order.cell { return false; }
-    if away(form, end) <= BEHIND * order.cell { return true; }
+    if away(form, end) * facing <= BEHIND * order.cell { return true; }
     for (var look = 0u; look < 12u; look++) {
         gone += max(gap, least);
         if gone >= far { return false; }
-        gap = away(form, start + way * gone);
+        gap = away(form, start + way * gone) * facing;
         if gap <= 0.0 { return true; }
     }
     // Точка едет вдоль самого края и за него не зашла.
@@ -357,6 +383,14 @@ fn held(stuff: Stuff, wall: Wall, speed: vec2f) -> vec2f {
     let slides = length(along);
     let kept = max(slides + stuff.grip * wall.grip * toward, 0.0) * (1.0 - stuff.sticky);
     return wall.speed + along / max(slides, 1e-9) * kept;
+}
+
+// Какую скорость вдоль стенки съедает трение, когда вещество прижато к ней с такой силой.
+fn rubbing(stuff: Stuff, wall: Wall, speed: vec2f, presses: f32) -> vec2f {
+    let own = speed - wall.speed;
+    let along = own - wall.normal * dot(own, wall.normal);
+    let slides = length(along);
+    return along / max(slides, 1e-9) * min(stuff.grip * wall.grip * presses / stuff.weight, slides);
 }
 
 fn whole_of(number: f32) -> i32 { return i32(round(number * WHOLE)); }
@@ -479,7 +513,7 @@ fn is_hidden(stuff: Stuff, list: u32, count: u32, part: f32, from_: vec2f, node:
     for (var number = 0u; number < count; number++) {
         let body = near[list + 1u + number];
         if misses(stuff.clip, body) { continue; }
-        if blocks(body, part, from_, node) { return true; }
+        if blocks(body, part, from_, node, side_of(stuff, body)) { return true; }
     }
     return false;
 }
@@ -550,7 +584,14 @@ fn take(@builtin(global_invocation_id) id: vec3u) {
         spin += 4.0 * share * vec4f(its * gap.x, its * gap.y);
     }
     // Движение, которое не досталось узлам за стенкой и не вернулось к крупинке, забирает стенка.
-    if wall.who < EDGE { nudge(wall, grain.lost - ghost * hidden * stuff.weight, hidden * stuff.weight); }
+    var push = grain.lost - ghost * hidden * stuff.weight;
+    if wall.who != NOBODY {
+        // Стенку прижимает весь столб над крупинкой, а не только она сама: от этого давления и трение.
+        let rubbed = rubbing(stuff, wall, speed, max(-dot(push, wall.normal), 0.0));
+        speed -= rubbed;
+        push += rubbed * stuff.weight;
+    }
+    if wall.who < EDGE { nudge(wall, push, hidden * stuff.weight); }
 
     speed = blown(stuff, speed, mass);
     let fast = length(speed);
@@ -575,7 +616,7 @@ fn nth_wall(stuff: Stuff, list: u32, number: u32, part: f32, at: vec2f) -> Wall 
     let count = near[list];
     if number < count {
         let body = near[list + 1u + number];
-        if !misses(stuff.clip, body) { return wall_of(body, part, at); }
+        if !misses(stuff.clip, body) { return wall_of(body, part, at, side_of(stuff, body)); }
     } else if (stuff.edges >> (number - count) & 1u) == 1u {
         return edge_of(number - count, at);
     }
@@ -675,7 +716,7 @@ fn moved(stuff: Stuff, list: u32, count: u32, from_: vec2f, speed: vec2f) -> vec
         if wall.away > 3.0 { continue; }
         var is_through = false;
         if wall.who < EDGE && wall.away > -1.0 {
-            is_through = blocks(wall.who, part, from_, at);
+            is_through = blocks(wall.who, part, from_, at, side_of(stuff, wall.who));
             // Тонкую стенку проскочить нельзя: крупинка останется с той стороны, откуда пришла.
             if is_through {
                 wall = nth_wall(stuff, list, number, part, from_);
@@ -693,6 +734,91 @@ fn moved(stuff: Stuff, list: u32, count: u32, from_: vec2f, speed: vec2f) -> vec
 }
 
 // ---- Тела забирают толчки ----
+
+// Мокро ли в этом месте и какой плотности там жидкость. Ноль — сухо.
+fn wet_at(at: vec2f) -> f32 {
+    let node = vec2i(round(on_grid(at)));
+    if any(node < vec2i(0)) || any(node >= vec2i(vec2u(order.width, order.height))) { return 0.0; }
+    let mass = flow[u32(node.y) * order.width + u32(node.x)].z / FULL;
+    return select(0.0, mass, mass > 0.4);
+}
+
+// Упирается ли тело в этой точке своего края в другое тело или в край кадра.
+fn is_propped(body: u32, at: vec2f) -> bool {
+    let close = order.cell * 0.6;
+    let own = now(order.step, body);
+    for (var edge = 0u; edge < 4u; edge++) {
+        if (own.edges >> edge & 1u) == 1u && beyond_edge(order.step, EDGE + edge, at).z < close { return true; }
+    }
+    let list = tile_at(on_grid(at));
+    for (var number = 0u; number < near[list]; number++) {
+        let other = near[list + 1u + number];
+        if other == body || is_stranger(body, other) { continue; }
+        let ride = ride_of(other, 1.0);
+        if away(form_of(order.step, other), turned(-ride.place.z, at - ride.place.xy)) < close { return true; }
+    }
+    return false;
+}
+
+// Между предметом и тем, к чему он прижался, вода натекает, а на сетке для неё там места нет: без этого лёгкая плашка
+// лежала бы на дне или висела на стенке вечно. Прижавшийся предмет выталкивает не слабее, чем велит закон Архимеда, а с боков
+// вода его просто не прижимает. `change` — что вещество уже сделало со скоростью тела за шаг.
+fn seeping(body: u32, change: vec2f) -> vec2f {
+    let pull = steps[order.step].gravity;
+    let heavy = length(pull);
+    var is_liquid = false;
+    for (var matter = 0u; matter < order.matters; matter++) {
+        is_liquid |= stuffs[order.step * order.matters + matter].build == LIQUID;
+    }
+    if heavy == 0.0 || !is_liquid { return vec2f(0.0); }
+    let down = pull / heavy;
+    let side = vec2f(-down.y, down.x);
+    let middle = ride_of(body, 1.0).place.xy;
+    let far = reach_of(order.step, body) + order.cell;
+    let gap = order.cell * 1.2;
+    let low = far - gap_before(body, middle + down * far, -down, far);
+    let high = far - gap_before(body, middle - down * far, down, far);
+    // Какая доля высоты стоит в воде с каждой стороны и сколько мест там подпёрто.
+    const LOOKS = 5u;
+    var wet = vec2f(0.0);
+    var propped = vec2f(0.0);
+    for (var look = 0u; look < LOOKS; look++) {
+        let level = middle + down * mix(low, -high, (f32(look) + 0.5) / f32(LOOKS));
+        for (var end = 0u; end < 2u; end++) {
+            let way = side * select(-1.0, 1.0, end == 1u);
+            let edge = far - gap_before(body, level + way * far, -way, far);
+            wet[end] += wet_at(level + way * (edge + gap)) / f32(LOOKS);
+            propped[end] += f32(is_propped(body, level + way * edge)) / f32(LOOKS);
+        }
+    }
+    var seeps = vec2f(0.0);
+    for (var end = 0u; end < 2u; end++) {
+        let way = side * select(-1.0, 1.0, end == 1u);
+        if propped[end] > 0.0 && wet[1u - end] > wet[end] { seeps -= way * max(dot(change, way), 0.0); }
+    }
+    var is_held = any(propped > vec2f(0.0));
+    for (var place = -1; place <= 1; place++) {
+        is_held |= is_propped(body, middle + down * low + side * f32(place) * far * 0.5);
+    }
+    if is_held {
+        let lift = max(wet.x, wet.y) / max(now(order.step, body).weight, 1e-3) * heavy * DT;
+        seeps -= down * max(lift + dot(change, down), 0.0) * f32(lift > 0.0);
+    }
+    return seeps;
+}
+
+// Сколько пройти от точки до края тела в эту сторону, но не дальше `most`.
+fn gap_before(body: u32, from_: vec2f, way: vec2f, most: f32) -> f32 {
+    let ride = ride_of(body, 1.0);
+    let form = form_of(order.step, body);
+    var gone = 0.0;
+    for (var look = 0u; look < 12u && gone < most; look++) {
+        let gap = away(form, turned(-ride.place.z, from_ + way * gone - ride.place.xy));
+        if gap < order.cell * 0.05 { break; }
+        gone += gap;
+    }
+    return min(gone, most);
+}
 
 @compute @workgroup_size(64)
 fn heed(@builtin(global_invocation_id) id: vec3u) {
@@ -717,11 +843,17 @@ fn heed(@builtin(global_invocation_id) id: vec3u) {
         if own.is_upright == 0u && !is_knot(id.x) {
             turns = push.z * bodies[id.x].nimble / pow(grown, 4.0) / max(own.weight, 1e-3);
         }
-        swept[id.x] += vec4f(vec3f(push.xy / heavy, turns) * brisk, push.w);
+        // Тяжесть шага телу уже дали целиком, а разгоняет она и воду вместе с ним: лишнее возвращают. Иначе лёгкое почти не
+        // всплывало бы.
+        let eased = steps[order.step].gravity * (shared_ - 1.0) * DT / f32(order.shares);
+        swept[id.x] += vec4f(vec3f(push.xy / heavy, turns) * brisk + vec3f(eased, 0.0), push.w);
     }
     if order.share + 1u < order.shares { return; }
-    let change = swept[id.x].xyz;
     if own.motion != 2u { return; }
+    if swept[id.x].w > 0.0 && !is_knot(id.x) {
+        swept[id.x] += vec4f(seeping(id.x, swept[id.x].xy), 0.0, 0.0);
+    }
+    let change = swept[id.x].xyz;
     // Лёжа на дне, тело под ровным давлением не просыпается.
     const WAKES = 0.12;
     if states[id.x].pose.w > 0.0 && length(change.xy) + abs(change.z) * reach_of(order.step, id.x) > WAKES { states[id.x].pose.w = 0.0; }

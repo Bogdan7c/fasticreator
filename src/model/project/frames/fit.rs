@@ -373,7 +373,10 @@ fn seen_in(area: LaidArea, frame: LaidArea) -> LaidArea {
 /// другой.
 fn fills(project: &Project, clip: &Clip, seen: LaidArea, frame: LaidArea) -> bool {
     let is_picture = match clip.content() {
-        ClipContent::Media(_) | ClipContent::Shape(_) | ClipContent::Simulation(_) => true,
+        ClipContent::Media(_)
+        | ClipContent::Shape(_)
+        | ClipContent::Simulation(_)
+        | ClipContent::Matter => true,
         ClipContent::Compound(compound) => !project.is_graphic(*compound),
         ClipContent::Text { .. }
         | ClipContent::Adjustment

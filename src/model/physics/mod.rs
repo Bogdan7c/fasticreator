@@ -14,7 +14,7 @@ mod role;
 
 pub use limp_line::{LimpCourse, coiled};
 pub use path::{Bodies, BodyBoard, Readiness, Ride, Rings, Strike};
-pub use role::{ForceKind, JointKind, LinkKind, PhysicsRole, RoleGround};
+pub use role::{ForceKind, JointKind, LinkKind, MatterKind, PhysicsRole, RoleGround};
 
 use super::{
     ids::{ClipId, MediaId},
@@ -41,6 +41,25 @@ pub enum PhysicsKnob {
     Direction,
     Reach,
     Gusts,
+    ComesFrom,
+    Flow,
+    FillLevel,
+    FillTime,
+    Thickness,
+    Splash,
+    Slope,
+    Tint,
+    JetWidth,
+    JetSpeed,
+    Aim,
+    BoxSides,
+    Shine,
+    Foam,
+    Mottled,
+    GrainSize,
+    Density,
+    Detail,
+    Pattern,
     Pieces,
     HeldBy,
     LooksLike,
@@ -84,12 +103,31 @@ pub enum PhysicsKnob {
 }
 
 impl PhysicsKnob {
-    const ALL: [Self; 45] = [
+    const ALL: [Self; 64] = [
         Self::Acts,
         Self::Strength,
         Self::Direction,
         Self::Reach,
         Self::Gusts,
+        Self::ComesFrom,
+        Self::Flow,
+        Self::FillLevel,
+        Self::FillTime,
+        Self::Thickness,
+        Self::Splash,
+        Self::Slope,
+        Self::Tint,
+        Self::JetWidth,
+        Self::JetSpeed,
+        Self::Aim,
+        Self::BoxSides,
+        Self::Shine,
+        Self::Foam,
+        Self::Mottled,
+        Self::GrainSize,
+        Self::Density,
+        Self::Detail,
+        Self::Pattern,
         Self::Pieces,
         Self::HeldBy,
         Self::LooksLike,
@@ -220,6 +258,25 @@ pub enum LooksLike {
     Wood,
 }
 
+/// Откуда берётся вещество.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ComesFrom {
+    Stream,
+    /// Прямоугольник, полный с самого начала.
+    Box,
+    /// Внутренность названного предмета, полная с самого начала.
+    Object,
+    /// То же, но прибывает понемногу, а предмет держит вещество в себе, как стакан.
+    Fills,
+}
+
+impl ComesFrom {
+    /// Нужен ли источнику чужой предмет.
+    pub const fn needs_object(self) -> bool {
+        matches!(self, Self::Object | Self::Fills)
+    }
+}
+
 /// С кем тело сталкивается.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MeetingRule {
@@ -290,6 +347,7 @@ impl Physics {
         let mut fresh = Self::default();
         match role {
             PhysicsRole::Force(force) => fresh.become_force(force),
+            PhysicsRole::Matter(matter) => fresh.become_matter(matter),
             _ => fresh.set_constant(PhysicsKnob::Acts.id(), &role.value()),
         }
         fresh
@@ -307,6 +365,18 @@ impl Physics {
         self.set_constant(PhysicsKnob::Acts.id(), &PhysicsRole::Force(force).value());
         if is_untouched {
             self.set_constant(direction, &usual(Some(force)));
+        }
+    }
+
+    /// Становится другим веществом. Цвет, которого человек не трогал, меняется вместе с видом: песок редко бывает синим.
+    pub(crate) fn become_matter(&mut self, matter: MatterKind) {
+        let tint = PhysicsKnob::Tint.id();
+        let usual = self.matter().map(MatterKind::usual_tint);
+        let is_untouched = usual.is_none() || self.constant(tint) == usual;
+        let role = PhysicsRole::Matter(matter);
+        self.set_constant(PhysicsKnob::Acts.id(), &role.value());
+        if is_untouched {
+            self.set_constant(tint, &matter.usual_tint());
         }
     }
 
@@ -338,6 +408,32 @@ impl Physics {
         match self.role() {
             PhysicsRole::Force(force) => Some(force),
             _ => None,
+        }
+    }
+
+    /// `None` — клип не вещество.
+    pub fn matter(&self) -> Option<MatterKind> {
+        match self.role() {
+            PhysicsRole::Matter(matter) => Some(matter),
+            _ => None,
+        }
+    }
+
+    pub fn comes_from(&self) -> ComesFrom {
+        let chosen = self.chosen(PhysicsKnob::ComesFrom);
+        match chosen.as_ref().map(|id| id.as_str()) {
+            Some("box") => ComesFrom::Box,
+            Some("object") => ComesFrom::Object,
+            Some("fills") => ComesFrom::Fills,
+            _ => ComesFrom::Stream,
+        }
+    }
+
+    /// Цвет вещества: красный, зелёный, синий и непрозрачность, как их видно на экране.
+    pub fn tint_at(&self, at: Time) -> [f32; 4] {
+        match self.settled(PhysicsKnob::Tint, at) {
+            KnobValue::Color(color) => color,
+            _ => [1.0; 4],
         }
     }
 

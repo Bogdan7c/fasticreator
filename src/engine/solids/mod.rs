@@ -13,6 +13,7 @@
 //! | `cast` | Все тела мира с их формами |
 //! | `lattice` | Сетка узелков под гибкой картинкой |
 //! | `limp` | Мягкое, ткань и верёвки, разобранные на узелки и связи |
+//! | `matter` | Вода, песок, снег: сетка, сколько крупинок и откуда |
 //! | `fasten` | За что держатся верёвки, пружины и шарниры |
 //! | `pull` | Каждый шаг гибкого: кого ведут, как упруги связи и где точки, за которые они держатся |
 //! | `script` | Запись каждого шага: кого ведут, кого отпустили, какая погода |
@@ -29,6 +30,7 @@ mod fasten;
 mod films;
 mod lattice;
 mod limp;
+mod matter;
 mod pull;
 mod rig;
 mod script;
@@ -83,6 +85,8 @@ mod hit_tests;
 mod lead_tests;
 #[cfg(test)]
 mod limp_tests;
+#[cfg(test)]
+mod matter_tests;
 #[cfg(test)]
 mod picture_tests;
 #[cfg(test)]

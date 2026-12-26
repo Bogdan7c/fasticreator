@@ -682,6 +682,7 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
             ClipContent::Shape(Box::new(shape))
         }
         ClipContentFile::Force => ClipContent::Force,
+        ClipContentFile::Matter => ClipContent::Matter,
         ClipContentFile::Particles { particles } => {
             ClipContent::Simulation(Box::new(particles_of(particles)?))
         }

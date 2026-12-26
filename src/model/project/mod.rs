@@ -84,6 +84,7 @@ mod frames;
 mod keyframes;
 pub(in crate::model) mod leads;
 mod leaning;
+mod matter;
 mod mattes;
 mod media_insert;
 mod motion;
@@ -363,6 +364,8 @@ pub enum ClipContent {
     Shape(Box<Shape>),
     /// Частицы: каждая помнит свой путь, и кадр зависит от всего, что было до него.
     Simulation(Box<Simulation>),
+    /// Вещество: вода, песок, снег. Ручки лежат в физике клипа, а картинку даёт общий расчёт мира.
+    Matter,
     /// Сила: ветер, тяжесть, вихрь. Картинки у неё нет, а ручки лежат в физике клипа.
     Force,
     /// Своего материала нет: эффекты клипа меняют всё, что лежит под ним.
@@ -801,6 +804,7 @@ impl Clip {
             ClipContent::Media(_)
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Force => None,
@@ -843,6 +847,7 @@ impl Clip {
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Force

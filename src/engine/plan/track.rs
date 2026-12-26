@@ -33,7 +33,7 @@ use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
 use crate::model::{motion::Sketch, repaint::Repaint};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
-use media_engine::timeline::{CopyWave, Guide};
+use media_engine::timeline::{CopyWave, Guide, MatterFlow};
 use projection::Projection;
 use std::sync::Arc;
 
@@ -238,7 +238,7 @@ impl PlaybackClip {
             ClipContent::Media(_) => SelectedStream::Media(self.clip.stream()),
             ClipContent::Text { .. } => SelectedStream::GeneratedText,
             ClipContent::Shape(_) => SelectedStream::GeneratedShape,
-            ClipContent::Simulation(_) => SelectedStream::Simulated,
+            ClipContent::Simulation(_) | ClipContent::Matter => SelectedStream::Simulated,
             ClipContent::Group { .. } | ClipContent::Force => SelectedStream::Nothing,
             ClipContent::Adjustment => SelectedStream::Adjustment(self.clip.stream()),
             ClipContent::Compound(_) => SelectedStream::Compound(self.clip.stream()),
@@ -486,6 +486,15 @@ impl PlaybackClip {
         stage_of(&self.sights.bodies()?)?.posture_at(self.id(), at, None)
     }
 
+    /// Где в видеопамяти крупинки вещества. `None` — клип не вещество, или его ещё нет.
+    pub(in crate::engine) fn flow_at(&self, at: Time) -> Option<MatterFlow> {
+        stage_of(&self.sights.bodies()?)?.flow_at(self.id(), at)
+    }
+
+    pub(in crate::engine) fn is_matter(&self) -> bool {
+        self.clip.is_matter()
+    }
+
     /// См. [`line_posture_at`].
     pub(in crate::engine) fn line_posture_at(&self, at: Time) -> Option<Posed> {
         line_posture_at(&self.clip, at, &self.sights)
@@ -538,9 +547,9 @@ impl PlaybackClip {
         bodies.map_or_else(Vec::new, |own| own.strikes_of(self.id(), self.timeline()))
     }
 
-    /// Падает ли клип сам, пусть и не с самого начала.
+    /// Падает ли клип сам, пусть и не с самого начала, или льётся.
     pub(in crate::engine) fn is_falling(&self) -> bool {
-        self.clip.released_at().is_some()
+        self.clip.released_at().is_some() || self.clip.is_matter()
     }
 
     /// Досчитано ли падение клипа не до конца.

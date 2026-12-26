@@ -7,6 +7,7 @@ use super::{
     limp::{
         Asides, BondSource, Bonds, Bundle, BundleKind, Laid, Link, Owner, limbs_of, strands_of,
     },
+    matter::Pour,
 };
 use crate::{
     engine::plan::World,
@@ -14,11 +15,13 @@ use crate::{
         ids::ClipId,
         mask::MaskVector,
         physics::{LooksLike, MeetingRule, Physics, PhysicsKnob, PhysicsRole},
+        settings::FrameSize,
         time::Time,
     },
 };
 use physics::{
-    Body, Brittle, End, Form, Grain, Knot, Living, MOST_SHARDS, Outline, Piece, PieceKind, Tie,
+    Basin, Body, Brittle, End, Form, Grain, Knot, Living, MOST_SHARDS, Outline, Piece, PieceKind,
+    Tie,
 };
 use std::{
     collections::HashMap,
@@ -50,6 +53,9 @@ pub(super) struct Cast {
     pub(super) apart: Vec<(usize, usize)>,
     /// Кто бьётся. Его осколки стоят в конце всех тел.
     pub(super) brittle: Vec<Brittle>,
+    pub(super) pours: Vec<Pour>,
+    /// Сетка вещества. `None` — его в мире нет.
+    pub(super) basin: Option<Basin>,
     /// Группы, которые проходят друг сквозь друга целиком. Первые — по одной на участника, дальше — куски из узелков.
     groups: Vec<Owner>,
 }
@@ -176,22 +182,26 @@ pub(super) struct Troupe {
     actors: Vec<Actor>,
     links: Vec<Link>,
     joints: Vec<Link>,
+    matters: Vec<Link>,
+    frame: FrameSize,
     /// Первый и последний шаг.
     pub(super) span: (i64, i64),
 }
 
 impl Troupe {
-    /// `None` — падать некому.
+    /// `None` — падать некому и лить нечего.
     pub(super) fn of(world: &World) -> Option<Self> {
         let mut actors = Actor::gather(&world.members, world.frame);
         actors.sort_by_key(|actor| actor.role != PhysicsRole::Obstacle);
         let links = Link::gather(&world.links);
+        let matters = Link::gather(&world.matters);
         let falling = || {
             let actors = actors.iter();
             let actors =
                 actors.filter_map(|actor| Some((actor.released()?, step_at(actor.end()?).0)));
             let ropes = links.iter().filter(|link| link.is_rope());
-            actors.chain(ropes.map(|rope| (rope.steps().start, rope.steps().end)))
+            let flows = ropes.chain(&matters);
+            actors.chain(flows.map(|own| (own.steps().start, own.steps().end)))
         };
         // Лишний шаг перед первым отпусканием: по нему видно, с какой скоростью тело вели.
         let first = falling().map(|(released, _)| released).min()? - 1;
@@ -200,6 +210,8 @@ impl Troupe {
             units: Units::of(world.frame),
             span: (first, last.max(first + 1)),
             joints: Link::gather(&world.joints),
+            matters,
+            frame: world.frame,
             links,
             actors,
         })
@@ -231,6 +243,8 @@ impl Troupe {
             growths: HashMap::new(),
             apart: Vec::new(),
             brittle: Vec::new(),
+            pours: Vec::new(),
+            basin: None,
             groups: Vec::new(),
         };
         cast.groups = (0..cast.actors.len()).map(Owner::Actor).collect();
@@ -281,6 +295,7 @@ impl Troupe {
         cast.forms = forms;
         cast.add_limp(films);
         cast.add_shards();
+        cast.add_matter(self.matters, self.frame, (first, last));
         cast
     }
 }
@@ -466,7 +481,7 @@ impl Cast {
         let mut pairs = self.apart.clone();
         for (one, own) in self.groups.iter().enumerate() {
             // Узелки одного куска держат связи, а не столкновения.
-            if one >= self.actors.len() {
+            if one >= self.actors.len() && !matches!(own, Owner::Matter(_)) {
                 pairs.push((one, one));
             }
             for (other, met) in self.groups.iter().enumerate().skip(one + 1) {
@@ -479,6 +494,9 @@ impl Cast {
     }
 
     fn agrees(&self, own: Owner, other: Owner) -> bool {
+        if let Some(is_met) = self.by_form(own, other) {
+            return is_met;
+        }
         let Some(physics) = self.physics_of(own) else {
             return true;
         };
@@ -489,6 +507,7 @@ impl Cast {
                     named.any(|id| self.actors[actor].ids().any(|own| own == *id))
                 }
                 Owner::Rope(rope) => named.any(|id| self.links[rope].ids().any(|own| own == *id)),
+                Owner::Matter(own) => named.any(|id| self.pours[own].ids().any(|own| own == *id)),
             }
         };
         match physics.meeting_rule() {
@@ -498,10 +517,32 @@ impl Cast {
         }
     }
 
+    /// Встречается ли предмет, который дал веществу форму, с этим веществом и с остальными. `None` — решает обычное
+    /// правило.
+    fn by_form(&self, own: Owner, other: Owner) -> Option<bool> {
+        let Owner::Actor(actor) = own else {
+            return None;
+        };
+        let is_own = |body: usize| {
+            self.bodies
+                .get(body)
+                .is_some_and(|body| body.actor == actor)
+        };
+        if let Owner::Matter(matter) = other {
+            let pour = &self.pours[matter];
+            if let Some(body) = pour.object().filter(|body| is_own(*body)) {
+                // Сосуд держит вещество всегда, а то, что рассыпалось, само себе не помеха.
+                return Some(pour.is_held_in(body));
+            }
+        }
+        self.actors[actor].is_silent().then_some(false)
+    }
+
     fn physics_of(&self, owner: Owner) -> Option<&Physics> {
         match owner {
             Owner::Actor(actor) => self.actors[actor].physics(),
             Owner::Rope(rope) => self.links[rope].physics(),
+            Owner::Matter(own) => self.pours[own].physics(),
         }
     }
 
@@ -535,6 +576,7 @@ impl Cast {
             let grain = own.grain as u32;
             (own.whole, &own.shards, grain, own.seed).hash(&mut hasher);
         }
+        self.note_matter(&mut hasher);
         self.bonds.0.hash(&mut hasher);
         self.strangers().hash(&mut hasher);
         self.units.pixels.to_bits().hash(&mut hasher);

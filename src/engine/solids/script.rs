@@ -109,6 +109,7 @@ impl<'a> Script<'a> {
             moments,
             bonds,
             anchors: self.anchors(number),
+            stuffs: self.cast.stuffs(number, self.first),
         }
     }
 
@@ -232,20 +233,7 @@ pub(super) fn moment(
 ) -> Moment {
     let clip = actor.shown_at(moment_of(number));
     let (Some(clip), [Some((stands, size)), next]) = (clip, holds) else {
-        return Moment {
-            motion: Motion::Absent,
-            edges: [false; 4],
-            sizes: [1.0; 2],
-            turns: Turns::Freely,
-            friction: 0.0,
-            bounce: 0.0,
-            weight: 1.0,
-            windage: 0.0,
-            thickness: 0.0,
-            frame: [Hold::default(); 2],
-            living: None,
-            fragile: None,
-        };
+        return Moment::ABSENT;
     };
     let (mut then, next_size) = next.unwrap_or((stands, size));
     then.turn = unwound(stands.turn, then.turn);

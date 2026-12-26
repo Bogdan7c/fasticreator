@@ -562,6 +562,7 @@ pub enum ClipContentFile {
     },
     /// Сила: ветер, тяжесть, вихрь. Ручки лежат в физике клипа.
     Force,
+    Matter,
     /// Фигура, нарисованная самим редактором.
     Shape {
         /// Её вид: `rectangle`, `ellipse`…
@@ -593,7 +594,9 @@ pub enum ClipContentFile {
         folded: bool,
     },
     /// Составной клип: номер одной из записей `compounds` проекта.
-    Compound { compound: Number },
+    Compound {
+        compound: Number,
+    },
 }
 
 /// Текстовая presentation часть клипа. Она отделена от geometry и transform `StyleFile`.

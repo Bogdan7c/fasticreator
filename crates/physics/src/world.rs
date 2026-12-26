@@ -330,6 +330,10 @@ impl Step {
             bytemuck::bytes_of(&bond.record()).hash(&mut hasher);
         }
         bytemuck::cast_slice::<_, u8>(&self.anchors).hash(&mut hasher);
+        for stuff in &self.stuffs {
+            // Клетки сетки шагу неизвестны, а запись словами различает любые два числа.
+            format!("{stuff:?}").hash(&mut hasher);
+        }
         hasher.finish()
     }
 
@@ -370,6 +374,25 @@ impl Step {
 }
 
 impl Moment {
+    /// Тела на этом шаге нет.
+    pub const ABSENT: Self = Self {
+        motion: Motion::Absent,
+        edges: [false; 4],
+        sizes: [1.0; 2],
+        turns: Turns::Freely,
+        friction: 0.0,
+        bounce: 0.0,
+        weight: 1.0,
+        windage: 0.0,
+        thickness: 0.0,
+        frame: [Hold {
+            place: [0.0; 2],
+            turn: 0.0,
+        }; 2],
+        living: None,
+        fragile: None,
+    };
+
     pub(crate) fn record(&self) -> MomentRecord {
         /// Меньше не бывает: у точки нет ни края, ни веса.
         const LEAST_SIZE: f32 = 0.01;

@@ -216,6 +216,18 @@ pub struct Knock {
 
 impl Solver {
     pub fn new(programs: &Programs, setup: &Setup<'_>) -> Result<Self> {
+        // Миру из одного вещества тела не нужны, а расчёту нужна хоть одна запись: ею станет тело, которого нет на месте.
+        let nobody = (vec![Form::knot(1.0, 1.0)], [Body::solid(0, 0, 0)]);
+        let is_empty = setup.bodies.is_empty() && setup.basin.is_some();
+        let setup = &Setup {
+            forms: if is_empty && setup.forms.is_empty() {
+                &nobody.0
+            } else {
+                setup.forms
+            },
+            bodies: if is_empty { &nobody.1 } else { setup.bodies },
+            ..setup.clone()
+        };
         let gpu = &programs.gpu;
         let Setup { forms, bodies, .. } = *setup;
         if bodies.iter().any(|body| body.form >= forms.len()) || bodies.is_empty() {
@@ -266,7 +278,12 @@ impl Solver {
             bodies: bodies.len(),
             forms: forms.len(),
             words,
-            moments: bodies.iter().map(|body| body.moment + 1).max().unwrap_or(1),
+            // Общая для всех шагов запись «тела нет»: приносить её не нужно.
+            moments: if is_empty {
+                0
+            } else {
+                bodies.iter().map(|body| body.moment + 1).max().unwrap_or(1)
+            },
             bonds: fasteners.bonds,
             anchors: fasteners.anchors,
             pieces: setup.pieces.len(),
@@ -369,7 +386,8 @@ impl Solver {
         let moments = steps.iter().flat_map(|step| &step.moments);
         let moments: Vec<MomentRecord> = moments.map(crate::world::Moment::record).collect();
         let weather = self.gpu.create_geometry(&[cast_slice(&weather)])?;
-        let moments = self.gpu.create_geometry(&[cast_slice(&moments)])?;
+        let absent = crate::Moment::ABSENT.record();
+        let moments = self.gpu.create_geometry(&[some(&moments, &absent)])?;
         let bonds = steps.iter().flat_map(|step| &step.bonds);
         let bonds: Vec<BondRecord> = bonds.map(crate::tie::Bond::record).collect();
         let bonds = self
@@ -485,6 +503,7 @@ impl Solver {
         let mut records: Vec<StuffRecord> = Vec::new();
         for step in steps {
             pool.check(&step.stuffs, self.forms)?;
+
             let stuffs = step.stuffs.iter().enumerate();
             records.extend(stuffs.map(|(number, stuff)| basin.record(stuff, number)));
         }

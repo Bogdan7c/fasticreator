@@ -18,6 +18,7 @@ impl InspectorSelection<'_> {
             ClipContent::Media(_)
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Force

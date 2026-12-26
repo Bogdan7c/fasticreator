@@ -80,6 +80,7 @@ impl Project {
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Group { .. }
             | ClipContent::Force => Ok(Seating::TITLES),
         }

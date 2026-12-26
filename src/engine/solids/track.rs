@@ -3,10 +3,11 @@
 use super::{
     actor::{moment_of, step_at},
     answers::Answers,
+    matter::PourView,
     rig::{Layout, Owner},
 };
 use crate::{engine::plan::World, model::time::Time};
-use media_engine::timeline::{BodyRecords, BodyUnits, Posture};
+use media_engine::timeline::{BodyRecords, BodyUnits, MatterFlow, Posture};
 use physics::{Knock, News, Reel, Snapshot};
 use std::{
     collections::BTreeSet,
@@ -74,7 +75,7 @@ pub(super) struct Counted {
 
 impl Counted {
     fn is_still(&self) -> bool {
-        self.news.fastest == 0.0 && self.news.spin == 0.0
+        self.news.fastest == 0.0 && self.news.spin == 0.0 && self.news.flowing == 0.0
     }
 }
 
@@ -197,8 +198,9 @@ impl Progress {
 
     /// Сколько байтов ленты лежит в видеопамяти.
     pub(super) fn bytes(&self) -> u64 {
-        let reels = self.tape.reels.iter().flatten();
-        reels.map(Reel::bytes).sum()
+        let reels = self.tape.reels.iter().flatten().map(Reel::bytes);
+        let starts = self.tape.starts.iter().flatten();
+        reels.chain(starts.map(Snapshot::grains_bytes)).sum()
     }
 
     #[cfg(test)]
@@ -250,11 +252,7 @@ impl Progress {
         });
         let [shown, next] = sides.map(|number| Some(&self.steps[self.nearest(number)?]));
         let (shown, next) = (shown?, next?);
-        let print = if shown.shown == next.shown {
-            shown.shown
-        } else {
-            mixed((shown.shown, next.shown), part.to_bits())
-        };
+        let print = self.print_between(sides, part)?;
         let pixels = layout.units.pixels;
         let speed = |step: &Counted| match reach {
             None => step.news.swiftest * pixels,
@@ -275,6 +273,44 @@ impl Progress {
             print,
         };
         Some((posture, pace))
+    }
+
+    /// Где в видеопамяти крупинки вещества в момент `at`. `None` — их ещё нет.
+    pub(super) fn flow(&self, pour: &PourView, at: Time) -> Option<MatterFlow> {
+        let layout = self.layout()?;
+        let basin = layout.basin.as_ref()?;
+        let (step, part) = step_at(at);
+        let sides = [step - 1, step];
+        let [before, after] = sides.map(|number| {
+            let (reel, place) = self.place_after(number)?;
+            let grains = reel.grains()?.clone();
+            Some((grains, place * basin.grains + pour.grains.start))
+        });
+        let poured = pour.poured.get(self.nearest(step)?)?;
+        let units = layout.units;
+        let pixels = |sides: [f32; 2]| sides.map(|side| side * units.pixels);
+        Some(MatterFlow {
+            before: before?,
+            after: after?,
+            part,
+            grains: *poured as usize,
+            apart: 1.0 / physics::STEPS_PER_SECOND as f32,
+            corner: pixels(basin.corner),
+            sides: pixels(basin.size.map(|nodes| nodes as f32 * basin.cell)),
+            cell: basin.cell * units.pixels,
+            print: mixed(self.print_between(sides, part)?, pour.grains.start),
+        })
+    }
+
+    /// Отпечаток мест между концами двух соседних шагов.
+    fn print_between(&self, sides: [i64; 2], part: f32) -> Option<u64> {
+        let [shown, next] = sides.map(|number| Some(self.steps[self.nearest(number)?].shown));
+        let (shown, next) = (shown?, next?);
+        Some(if shown == next {
+            shown
+        } else {
+            mixed((shown, next), part.to_bits())
+        })
     }
 
     /// Все ли шаги до момента `at` посчитаны.

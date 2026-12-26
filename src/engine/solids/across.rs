@@ -41,6 +41,7 @@ impl Cast {
     fn drawn_at(&self, strip: &Strip) -> Option<(i64, Vec<Point>)> {
         let spots = strip.knots.iter().map(|knot| knot.spot);
         match strip.owner {
+            Owner::Matter(_) => None,
             Owner::Rope(rope) => Some((self.links[rope].steps().start, spots.collect())),
             Owner::Actor(actor) => {
                 let actor = &self.actors[actor];

@@ -91,15 +91,20 @@ fn a_drop_is_seen_on_its_way() {
     assert_eq!(point(&pixels, [40.0, 0.0]), [0, 0, 0]);
 }
 
-/// Быстрая вода белеет, спокойная — нет.
+/// Быстрые брызги белеют, а спокойная вода и ровная струя — нет.
 #[test]
 fn fast_water_foams() {
-    let from_ = heap([-10.0, 0.0], [40.0, 40.0]);
-    let to = heap([10.0, 0.0], [40.0, 40.0]);
+    let spray = |x: f32| -> Vec<[f32; 2]> {
+        let whole = heap([x, 0.0], [40.0, 40.0]);
+        whole.into_iter().step_by(2).collect()
+    };
+    let (from_, to) = (spray(-10.0), spray(10.0));
+    let jet = [-10.0, 10.0].map(|x| heap([x, 0.0], [40.0, 40.0]));
     let red = |places, foam| point(&shoot(places, 0.5, smooth(foam)), [0.0, 0.0])[0];
     assert!(red([&from_, &to], 1.0) > 100);
     assert_eq!(red([&from_, &to], 0.0), 0);
     assert_eq!(red([&from_, &from_], 1.0), 0);
+    assert_eq!(red([&jet[0], &jet[1]], 1.0), 0);
 }
 
 /// У песка видны зёрна разных оттенков, но сквозь кучу ничего не просвечивает.

@@ -210,6 +210,8 @@ pub(super) enum Shader {
     Dust,
     /// Поле вещества: пятна крупинок складываются.
     MatterHeap,
+    /// То же поле без ряби от крупинок.
+    MatterSmooth,
     /// Поверхность, проведённая по этому полю.
     MatterFace,
     /// Зёрна песка и снега.
@@ -285,6 +287,10 @@ impl Shader {
             Self::Copies => ("copies.wgsl", include_str!("shaders/copies.wgsl")),
             Self::Dust => ("dust.wgsl", include_str!("shaders/dust.wgsl")),
             Self::MatterHeap => ("matter_heap.wgsl", include_str!("shaders/matter_heap.wgsl")),
+            Self::MatterSmooth => (
+                "matter_smooth.wgsl",
+                include_str!("shaders/matter_smooth.wgsl"),
+            ),
             Self::MatterFace => ("matter_face.wgsl", include_str!("shaders/matter_face.wgsl")),
             Self::MatterGrit => ("matter_grit.wgsl", include_str!("shaders/matter_grit.wgsl")),
         };
@@ -342,6 +348,7 @@ impl Shader {
             Self::Copies => ("place_copy", "paint_copy"),
             Self::Dust => ("place_grain", "paint_grain"),
             Self::MatterHeap => ("place_spot", "heap_spot"),
+            Self::MatterSmooth => ("fullscreen", "smooth_heap"),
             Self::MatterFace => ("fullscreen", "face"),
             Self::MatterGrit => ("place_grit", "paint_grit"),
         }
@@ -443,7 +450,9 @@ impl Shader {
             Self::LimpMesh | Self::LettersBent | Self::LettersBentUnited => Some(LIMP_SHARED),
             Self::Copies => Some(FORMULA),
             Self::Dust => Some(DUST_SHARED),
-            Self::MatterHeap | Self::MatterFace | Self::MatterGrit => Some(MATTER_SHARED),
+            Self::MatterHeap | Self::MatterSmooth | Self::MatterFace | Self::MatterGrit => {
+                Some(MATTER_SHARED)
+            }
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
             Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),
             Self::Composite

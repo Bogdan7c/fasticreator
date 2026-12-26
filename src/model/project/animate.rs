@@ -54,7 +54,7 @@ impl Clip {
             // Силу, как и группу, движение только возит.
             ClipContent::Group { .. } | ClipContent::Force => Subject::Group,
             ClipContent::Shape(_) => Subject::Drawing,
-            ClipContent::Simulation(_) => Subject::Cloud,
+            ClipContent::Simulation(_) | ClipContent::Matter => Subject::Cloud,
             ClipContent::Adjustment => Subject::Layer,
         })
     }

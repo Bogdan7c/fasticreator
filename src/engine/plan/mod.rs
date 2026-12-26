@@ -12,7 +12,7 @@ mod world;
 
 pub use source::{PlaybackSource, SnapshotError};
 pub use track::PlaybackTrack;
-pub(super) use world::{Bare, Member};
+pub(super) use world::{Bare, Member, Part};
 pub use world::{World, WorldMaker};
 pub mod track;
 
@@ -170,6 +170,7 @@ impl PlaybackPlan {
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
+                | ClipContent::Matter
                 | ClipContent::Force => false,
             })
     }

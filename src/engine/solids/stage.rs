@@ -14,7 +14,7 @@ use crate::model::{
     project::{Clip, ClipSights},
     time::{Time, TimeRange},
 };
-use media_engine::timeline::Posture;
+use media_engine::timeline::{MatterFlow, Posture};
 use std::{
     any::Any,
     sync::{Arc, MutexGuard},
@@ -127,6 +127,13 @@ impl Fallen {
         let owner: &Owner = layout.owners.get(&clip)?;
         let (posture, pace) = progress.posture(owner, at, reach)?;
         Some(Posed { posture, pace })
+    }
+
+    /// Где в видеопамяти крупинки вещества этого клипа. `None` — их ещё нет.
+    pub(in crate::engine) fn flow_at(&self, clip: ClipId, at: Time) -> Option<MatterFlow> {
+        let progress = self.tape(at);
+        let pour = progress.layout()?.pours.get(&clip)?.clone();
+        progress.flow(&pour, at)
     }
 
     /// Последний ответ на вопрос. Ждать его нельзя: окно перерисуют, когда он придёт.

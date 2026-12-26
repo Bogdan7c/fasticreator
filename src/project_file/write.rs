@@ -322,6 +322,7 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)
+            | ClipContent::Matter
             | ClipContent::Force
             | ClipContent::Group { .. } => None,
         },
@@ -419,6 +420,7 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
     // Сопоставляем содержимое варианту файла.
     match content {
         ClipContent::Force => ClipContentFile::Force,
+        ClipContent::Matter => ClipContentFile::Matter,
         // Медиаклип ссылается на источник по идентификатору.
         ClipContent::Media(source) => ClipContentFile::Media {
             // Идентификатор источника.

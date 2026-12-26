@@ -4,6 +4,7 @@ use super::rows::{label_column, section_header};
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::model::media::MediaSource;
+use crate::model::physics::{MatterKind, Physics};
 use crate::model::project::{Clip, ClipContent};
 use crate::model::time::Time;
 use crate::state::format_timecode;
@@ -94,6 +95,10 @@ fn kind_of(selection: &InspectorSelection<'_>, clip: &Clip) -> &'static str {
         ClipContent::Adjustment => "Effect layer",
         ClipContent::Group { .. } => "Group",
         ClipContent::Force => "Force",
+        ClipContent::Matter => clip
+            .physics()
+            .and_then(Physics::matter)
+            .map_or("Matter", MatterKind::label),
         ClipContent::Compound(_) => "Compound clip",
         ClipContent::Media(_) if !is_picture(clip) => "Sound",
         ClipContent::Media(_) if source.is_some_and(MediaSource::is_still) => "Image",

@@ -57,6 +57,7 @@ impl PlaybackPlan {
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
+                | ClipContent::Matter
                 | ClipContent::Force
                 | ClipContent::Compound(_) => None,
             })

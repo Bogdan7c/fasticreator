@@ -499,6 +499,7 @@ impl Project {
                 }
                 ClipContent::Text { .. }
                 | ClipContent::Simulation(_)
+                | ClipContent::Matter
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }

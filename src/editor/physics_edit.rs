@@ -5,7 +5,7 @@ use crate::model::{
     ids::{ClipId, MediaId},
     keyframe::KeyframeParameter,
     mask::MaskVector,
-    physics::{ForceKind, JointKind, Physics},
+    physics::{ForceKind, JointKind, MatterKind, Physics},
     project::{Clip, ClipSpec, EditOutcome, KnobTake, Project},
     shape::LineEnd,
     time::Time,
@@ -21,6 +21,10 @@ pub enum PhysicsEdit {
     Values(KnobValues),
     /// Другая сила.
     Force(ForceKind),
+    /// Другое вещество: вода становится песком.
+    Matter(MatterKind),
+    /// Чью форму берёт вещество или кого наполняет. `None` — ничью.
+    MatterObject(Option<ClipId>),
     /// Другой вид связи: шарнир становится мотором.
     Joint(JointKind),
     /// Зацепить конец линии за клип там, где его видно в этой точке кадра. `None` — отпустить.
@@ -59,6 +63,8 @@ pub(super) fn run(
         PhysicsEdit::Remove => document.set_clip_physics(clip, None),
         PhysicsEdit::Values(values) => document.set_physics_values(clip, &values),
         PhysicsEdit::Force(force) => document.set_force_kind(clip, force),
+        PhysicsEdit::Matter(kind) => document.set_matter_kind(clip, kind),
+        PhysicsEdit::MatterObject(object) => document.set_matter_object(clip, object),
         PhysicsEdit::Joint(joint) => document.set_joint_kind(clip, joint),
         PhysicsEdit::Grip { end, held, seen_at } => document.set_grip(clip, end, held, seen_at),
         PhysicsEdit::Fasten { held, seen_at } => document.fasten_joint(clip, held, seen_at),

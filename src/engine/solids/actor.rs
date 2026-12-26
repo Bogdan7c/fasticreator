@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     engine::{
-        plan::{Member, track::PlaybackClip},
+        plan::{Member, Part, track::PlaybackClip},
         titles::{glyph_rings, letters_on_frame, standing_poses},
         to_media_time,
     },
@@ -101,7 +101,7 @@ impl Shift {
 
 impl Stand {
     /// Место клипа целиком.
-    fn of_clip(clip: &PlaybackClip, at: Time) -> Self {
+    pub(super) fn of_clip(clip: &PlaybackClip, at: Time) -> Self {
         let look = clip.posed_look_at(at);
         let (sin, cos) = look.style.rotation.to_radians().sin_cos();
         let [wide, tall] = look.scale;
@@ -153,7 +153,9 @@ impl Actor {
             let before = actors.last_mut();
             let before = before.filter(|actor| {
                 let last = actor.pieces.last();
-                last.is_some_and(|last| last.clip.goes_on_in(&member.clip))
+                last.is_some_and(|last| {
+                    last.part == member.part && last.clip.goes_on_in(&member.clip)
+                })
             });
             match before {
                 Some(actor) => actor.pieces.push(member.clone()),
@@ -167,6 +169,16 @@ impl Actor {
     }
 
     fn new(member: &Member, frame: FrameSize) -> Option<Self> {
+        if member.part == Part::GivesForm {
+            return Some(Self {
+                role: PhysicsRole::Obstacle,
+                split: Pieces::Whole,
+                layer: 0,
+                letters: None,
+                let_go: OnceCell::new(),
+                pieces: vec![member.clone()],
+            });
+        }
         let split = member.clip.body_pieces()?;
         let letters = (split != Pieces::Whole).then(|| Letters::of(&member.clip, frame));
         Some(Self {
@@ -193,8 +205,22 @@ impl Actor {
         self.pieces.last().map(|piece| piece.clip.timeline().end())
     }
 
+    /// Предмета в физике нет: он только даёт веществу свою форму.
+    pub(super) fn is_silent(&self) -> bool {
+        self.pieces[0].part == Part::GivesForm
+    }
+
+    /// Есть ли у предмета одно тело, которое бывает источником или сосудом.
+    pub(super) fn gives_form(&self) -> bool {
+        self.split == Pieces::Whole
+            && matches!(self.role, PhysicsRole::Obstacle | PhysicsRole::Solid)
+    }
+
     /// Шаг, с которого предмет падает. `None` — он только мешает другим.
     pub(super) fn released(&self) -> Option<i64> {
+        if self.is_silent() {
+            return None;
+        }
         let mut clips = self.pieces.iter().map(|piece| &piece.clip);
         // Разрезать могли и до отпускания: тогда отпускает его следующий кусок.
         let released = clips.find_map(|clip| {
@@ -224,7 +250,8 @@ impl Actor {
     }
 
     pub(super) fn physics(&self) -> Option<&Physics> {
-        self.pieces[0].clip.physics()
+        let own = self.pieces[0].clip.physics();
+        own.filter(|_| !self.is_silent())
     }
 
     /// Во сколько раз предмет шире, чем выше: ширину форма учитывает сама, расчёт знает один размер.

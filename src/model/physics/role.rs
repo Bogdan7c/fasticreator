@@ -20,6 +20,8 @@ pub enum PhysicsRole {
     /// Точка на картинке, которая скрепляет предметы под собой.
     Joint(JointKind),
     Force(ForceKind),
+    /// Вода, песок, снег: льётся из источника и толкается со всеми.
+    Matter(MatterKind),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,6 +46,16 @@ pub enum ForceKind {
     Pull,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MatterKind {
+    Water,
+    Honey,
+    Jelly,
+    Clay,
+    Sand,
+    Snow,
+}
+
 /// На чём может стоять роль.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoleGround {
@@ -53,6 +65,8 @@ pub enum RoleGround {
     Line,
     /// Клип без картинки: сила, шарнир.
     Nothing,
+    /// Клип, вся картинка которого — это вещество.
+    Matter,
 }
 
 impl LinkKind {
@@ -102,6 +116,47 @@ impl ForceKind {
     }
 }
 
+impl MatterKind {
+    pub const ALL: [Self; 6] = [
+        Self::Water,
+        Self::Honey,
+        Self::Jelly,
+        Self::Clay,
+        Self::Sand,
+        Self::Snow,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Water => "Water",
+            Self::Honey => "Honey",
+            Self::Jelly => "Jelly",
+            Self::Clay => "Clay",
+            Self::Sand => "Sand",
+            Self::Snow => "Wet snow",
+        }
+    }
+
+    /// Видно ли в нём каждую крупинку. Остальное сливается в одну поверхность.
+    pub const fn is_grainy(self) -> bool {
+        matches!(self, Self::Sand | Self::Snow)
+    }
+
+    /// Цвет, с которого оно начинает.
+    pub fn usual_tint(self) -> KnobValue {
+        let [red, green, blue] = match self {
+            Self::Water => [0x2f, 0x8f, 0xe8],
+            Self::Honey => [0xf0, 0xa0, 0x1e],
+            Self::Jelly => [0xe8, 0x3e, 0x6d],
+            Self::Clay => [0xb8, 0x6b, 0x4b],
+            Self::Sand => [0xe0, 0xb4, 0x6e],
+            Self::Snow => [0xf4, 0xf8, 0xff],
+        }
+        .map(|part: u8| f32::from(part) / 255.0);
+        KnobValue::Color([red, green, blue, 1.0])
+    }
+}
+
 impl PhysicsRole {
     /// Все роли, силы — в конце.
     fn all() -> impl Iterator<Item = Self> {
@@ -117,6 +172,7 @@ impl PhysicsRole {
             .chain(LinkKind::ALL.map(Self::Link))
             .chain(JointKind::ALL.map(Self::Joint))
             .chain(ForceKind::ALL.map(Self::Force))
+            .chain(MatterKind::ALL.map(Self::Matter))
     }
 
     /// Имя значения ручки «Acts as».
@@ -136,6 +192,12 @@ impl PhysicsRole {
             Self::Force(ForceKind::Vortex) => "vortex",
             Self::Force(ForceKind::Push) => "push",
             Self::Force(ForceKind::Pull) => "pull",
+            Self::Matter(MatterKind::Water) => "water",
+            Self::Matter(MatterKind::Honey) => "honey",
+            Self::Matter(MatterKind::Jelly) => "jelly",
+            Self::Matter(MatterKind::Clay) => "clay",
+            Self::Matter(MatterKind::Sand) => "sand",
+            Self::Matter(MatterKind::Snow) => "snow",
         }
     }
 
@@ -155,6 +217,7 @@ impl PhysicsRole {
             }
             Self::Link(_) => RoleGround::Line,
             Self::Joint(_) | Self::Force(_) => RoleGround::Nothing,
+            Self::Matter(_) => RoleGround::Matter,
         }
     }
 

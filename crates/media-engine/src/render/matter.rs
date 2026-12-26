@@ -23,7 +23,7 @@ struct Parameters {
 }
 
 /// Радиус пятна в клетках: меньше — край рябит от крупинок, больше — тонкие струи пропадают.
-const SPOT: f64 = 1.2;
+const SPOT: f64 = 1.25;
 /// Точек поля в клетке: край потом сглаживают, и подробнее не нужно.
 const FIELD_POINTS: f64 = 5.0;
 /// Между крупинками в покое — полклетки.
@@ -83,13 +83,32 @@ impl FrameRenderer {
             heap,
         );
         self.passes.add_list(graph, request)?;
+        let mut smoothed = heap;
+        for along in [0.0, 1.0] {
+            let mut way = parameters;
+            way.canvas[3] = along;
+            let next = canvas(graph, size);
+            self.passes.add_inputs(
+                graph,
+                Inputs {
+                    label: "Matter field without ripples",
+                    shader: Shader::MatterSmooth,
+                    target: next,
+                    images: vec![smoothed],
+                    parameters: bytemuck::bytes_of(&way),
+                    places: Vec::new(),
+                    bands: Draw::WHOLE,
+                },
+            )?;
+            smoothed = next;
+        }
         self.passes.add_inputs(
             graph,
             Inputs {
                 label: "Matter surface",
                 shader: Shader::MatterFace,
                 target,
-                images: vec![heap],
+                images: vec![heap, smoothed],
                 parameters: bytemuck::bytes_of(whole),
                 places: Vec::new(),
                 bands: Draw::WHOLE,
