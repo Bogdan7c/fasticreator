@@ -3,13 +3,16 @@ use crate::{
     engine::{plan::track::PlaybackClip, to_project_time},
     model::{
         copies::{Copies, CopiesArrange, CopiesKnob as Knob},
+        lead as model_lead,
         mask::MaskVector,
         time::Time,
     },
 };
 use media_engine::timeline::{
-    Arrangement, CopiesLook, CopiesSource, CopyLook, CopyScatter, Moment,
+    Arrangement, CopiesLook, CopiesSource, CopyCourse, CopyFormula, CopyFormulas, CopyLane,
+    CopyLook, CopyScatter, Moment,
 };
+use property::{KnobKind, Unit};
 use std::sync::Arc;
 
 /// Клип, у которого есть копии.
@@ -26,14 +29,14 @@ impl CopiesSource for ClipCopies {
         let local = clip.local_time(to_project_time(at.at));
         // Источник есть только у клипа с копиями, а связи их не выключают.
         clip.copies().map_or_else(
-            || look_at(&Copies::default(), local),
-            |copies| look_at(copies, local),
+            || look_at(&Copies::default(), local, clip.timeline().duration()),
+            |copies| look_at(copies, local, clip.timeline().duration()),
         )
     }
 }
 
-/// Вид копий в момент `at` от начала клипа.
-pub(in crate::engine) fn look_at(copies: &Copies, at: Time) -> CopiesLook {
+/// Вид копий в момент `at` от начала клипа длиной `length`.
+pub(in crate::engine) fn look_at(copies: &Copies, at: Time, length: Time) -> CopiesLook {
     let number = |knob| f64::from(copies.number_at(knob, at));
     let vector = |knob| {
         let MaskVector { x, y } = copies.vector_at(knob, at);
@@ -80,5 +83,45 @@ pub(in crate::engine) fn look_at(copies: &Copies, at: Time) -> CopiesLook {
             opacity: share(Knob::RandomOpacity),
             seed: copies.number_at(Knob::Seed, at),
         },
+        formulas: CopyFormulas {
+            offset: formula_at(copies, Knob::EachShift, (at, length)),
+            turn: formula_at(copies, Knob::EachTurn, (at, length)),
+            size: formula_at(copies, Knob::EachSize, (at, length)),
+            opacity: formula_at(copies, Knob::EachOpacity, (at, length)),
+        },
     }
+}
+
+/// Формула ручки, у которой каждая копия получает своё значение. `None` — оно у всех одно.
+fn formula_at(copies: &Copies, knob: Knob, (at, length): (Time, Time)) -> Option<CopyFormula> {
+    let told = copies.per_copy_at(knob, at, length)?;
+    let (limits, unit) = match knob.knob().kind() {
+        KnobKind::Number(number) => {
+            let share = if number.unit() == Unit::Percent {
+                0.01
+            } else {
+                1.0
+            };
+            (number.limits(), share)
+        }
+        KnobKind::Vector(vector) => (vector.limits(), 1.0),
+        _ => return None,
+    };
+    let lanes = told.lanes.into_iter().map(|lane| match lane {
+        model_lead::CopyLane::Index => CopyLane::Index,
+        model_lead::CopyLane::Count => CopyLane::Count,
+        model_lead::CopyLane::Same(number) => CopyLane::Same(number),
+    });
+    let courses = told.courses.into_iter().map(|course| CopyCourse {
+        from: course.from,
+        step: course.step,
+        samples: course.samples,
+    });
+    Some(CopyFormula {
+        formula: told.formula,
+        lanes: lanes.collect(),
+        courses: courses.collect(),
+        limits: [limits.least, limits.most],
+        unit,
+    })
 }

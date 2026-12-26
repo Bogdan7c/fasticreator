@@ -53,6 +53,7 @@ pub use spring::Spring;
 pub use track::{KeyValue, Keyframe, KeyframeTrack, TimeShift};
 pub(crate) use track::{RepeatedKeys, Retime};
 
+use formula::Repeats;
 use property::{Id, Knob};
 
 use crate::model::{
@@ -251,6 +252,14 @@ impl KeyframeParameter {
 }
 
 impl KeyframeParameter {
+    /// Своё ли значение у каждой копии клипа, если ручку ведёт формула.
+    pub fn repeats(self) -> Repeats {
+        match self {
+            Self::Copies(key) if CopiesKnob::is_each(key) => Repeats::PerCopy,
+            _ => Repeats::Once,
+        }
+    }
+
     /// Может ли эту ручку вести другая. Громкость правят своей линией, а формы контура никто, кроме него,
     /// не знает.
     pub fn can_be_led(self) -> bool {

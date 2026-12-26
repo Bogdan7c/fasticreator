@@ -8,7 +8,7 @@ use crate::{
     widgets::menu::{menu_choice_row, menu_header},
 };
 use egui::{Popup, PopupCloseBehavior, Response, ScrollArea, Ui};
-use formula::{FUNCTIONS, Kind};
+use formula::{FUNCTIONS, Kind, Repeats};
 
 const WIDTH: f32 = 330.0;
 const MOST_HEIGHT: f32 = 420.0;
@@ -48,6 +48,32 @@ const EXAMPLES: [Example; 6] = [
     },
 ];
 
+/// То же для ручек, где у каждой копии клипа своё значение.
+const COPY_EXAMPLES: [Example; 4] = [
+    Example {
+        text: "value + index * 10",
+        about: "Every next copy gets 10 more",
+    },
+    Example {
+        text: "value + sin(time * 3 + index * 0.5) * 20",
+        about: "A wave runs through the copies",
+    },
+    Example {
+        text: "value * smoothstep(index * 0.1, index * 0.1 + 0.5, time)",
+        about: "The copies grow one after another",
+    },
+    Example {
+        text: "value + rand(index) * 50",
+        about: "Every copy differs by chance",
+    },
+];
+
+/// Имена, которые понятны там же.
+const COPY_NAMES: [(&str, &str); 2] = [
+    ("index", "The number of the copy, the first one is 0"),
+    ("count", "How many copies there are"),
+];
+
 /// Имена, которые понятны в любой формуле.
 const NAMES: [(&str, &str); 4] = [
     ("value", "This control’s own value or keyframes"),
@@ -57,7 +83,12 @@ const NAMES: [(&str, &str); 4] = [
 ];
 
 /// Список под кнопкой. Щелчок ставит написанное туда, где стоит курсор.
-pub(super) fn menu(button: &Response, config: &AppConfig, gives: Kind, draft: &mut Draft) {
+pub(super) fn menu(
+    button: &Response,
+    config: &AppConfig,
+    place: (Kind, Repeats),
+    draft: &mut Draft,
+) {
     Popup::menu(button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|menu| {
@@ -65,16 +96,19 @@ pub(super) fn menu(button: &Response, config: &AppConfig, gives: Kind, draft: &m
             menu.spacing_mut().item_spacing.y = 2.0;
             ScrollArea::vertical()
                 .max_height(MOST_HEIGHT)
-                .show(menu, |list| rows(list, config, gives, draft));
+                .show(menu, |list| rows(list, config, place, draft));
         });
 }
 
-fn rows(list: &mut Ui, config: &AppConfig, gives: Kind, draft: &mut Draft) {
+fn rows(list: &mut Ui, config: &AppConfig, (gives, repeats): (Kind, Repeats), draft: &mut Draft) {
     menu_header(list, "Ready to use", config);
     let suits = |example: &&Example| {
-        LeadFormula::new(example.text.to_owned(), 0, gives, Vec::new()).is_right()
+        let formula = LeadFormula::new(example.text.to_owned(), 0, gives, Vec::new());
+        formula.standing(repeats).is_right()
     };
-    for example in EXAMPLES.iter().filter(suits) {
+    // Обычной ручке слова копий непонятны, и такие примеры ей не подходят сами.
+    let examples = COPY_EXAMPLES.iter().chain(&EXAMPLES);
+    for example in examples.filter(suits) {
         if row(list, config, example.text, example.about) {
             draft.selected = 0..draft.text.len();
             let end = example.text.len();
@@ -82,7 +116,9 @@ fn rows(list: &mut Ui, config: &AppConfig, gives: Kind, draft: &mut Draft) {
         }
     }
     menu_header(list, "Names", config);
-    for (name, about) in NAMES {
+    let copies = COPY_NAMES.into_iter();
+    let copies = copies.filter(|_| repeats == Repeats::PerCopy);
+    for (name, about) in copies.chain(NAMES) {
         if row(list, config, name, about) {
             draft.insert(name, name.len()..name.len());
         }

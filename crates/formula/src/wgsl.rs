@@ -11,10 +11,19 @@ use std::fmt::Write as _;
 /// менять можно только вместе. Вставляется в шейдер один раз, сколько бы формул в нём ни было.
 pub const LIBRARY: &str = include_str!("library.wgsl");
 
-/// Формула, которую видеокарта пока посчитать не может.
+/// Откуда шейдер берёт чужую ручку в другой момент.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OtherMoments<'a> {
+    /// Движение ручек в видеопамять не положили.
+    Unknown,
+    /// `fn имя(place: u32, seconds: f32) -> f32`, где `place` — место в [`Formula::other_moments`].
+    ReadBy(&'a str),
+}
+
+/// Формула, которую видеокарта посчитать не может.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotOnCard {
-    /// Читает другую ручку в другой момент: для этого её движение должно лежать в видеопамяти.
+    /// Читает другую ручку в другой момент, а её движения в видеопамяти нет.
     ReadsAnotherMoment,
 }
 
@@ -22,7 +31,7 @@ impl std::fmt::Display for NotOnCard {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ReadsAnotherMoment => {
-                formatter.write_str("a knob at another moment cannot be read on the video card yet")
+                formatter.write_str("the movement of the other knob is not in the video memory")
             }
         }
     }
@@ -32,7 +41,8 @@ impl std::error::Error for NotOnCard {}
 
 impl Formula {
     /// `fn имя(i0: f32, i1: f32, …) -> array<f32, части ответа>`. Входы идут в порядке [`Formula::inputs`].
-    pub fn wgsl(&self, name: &str) -> Result<String, NotOnCard> {
+    pub fn wgsl(&self, name: &str, others: OtherMoments<'_>) -> Result<String, NotOnCard> {
+        let moments = self.other_moments();
         let inputs = 0..self.inputs.len();
         let inputs: Vec<String> = inputs.map(|place| format!("i{place}: f32")).collect();
         let parts = self.graph.answers.len();
@@ -42,7 +52,11 @@ impl Formula {
         );
         for (place, op) in self.graph.ops.iter().enumerate() {
             // Запись в строку не бывает неудачной.
-            let _ = writeln!(text, "    let v{place}: f32 = {};", spelled(*op)?);
+            let _ = writeln!(
+                text,
+                "    let v{place}: f32 = {};",
+                spelled(*op, &moments, others)?
+            );
         }
         let answers: Vec<String> = self.graph.answers.iter().map(value).collect();
         let _ = write!(
@@ -58,12 +72,29 @@ fn value(id: &Id) -> String {
     format!("v{id}")
 }
 
-fn spelled(op: Op) -> Result<String, NotOnCard> {
+fn spelled(
+    op: Op,
+    moments: &[(usize, usize)],
+    others: OtherMoments<'_>,
+) -> Result<String, NotOnCard> {
     Ok(match op {
         // Число битами: запись десятичными знаками у разных компиляторов округлилась бы по-разному.
         Op::Constant(bits) => format!("bitcast<f32>({bits}u)"),
         Op::Input(place) => format!("i{place}"),
-        Op::Read { .. } => return Err(NotOnCard::ReadsAnotherMoment),
+        Op::Read {
+            reference,
+            part,
+            moment,
+        } => {
+            let read = (usize::from(reference), usize::from(part));
+            let place = moments.iter().position(|known| *known == read);
+            match (others, place) {
+                (OtherMoments::ReadBy(function), Some(place)) => {
+                    format!("{function}({place}u, v{moment})")
+                }
+                _ => return Err(NotOnCard::ReadsAnotherMoment),
+            }
+        }
         Op::Negate(one) => format!("-v{one}"),
         Op::Abs(one) => format!("abs(v{one})"),
         Op::Floor(one) => format!("floor(v{one})"),

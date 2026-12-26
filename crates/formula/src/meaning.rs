@@ -1,6 +1,6 @@
 //! Смысл: дерево проверяется на типы и становится программой операций.
 use crate::{
-    Input, Kind, Words,
+    Input, Kind, Repeats, Words,
     functions::FUNCTIONS,
     graph::{Draft, Graph, Id, Op},
     mistake::{Mistake, MistakeKind, similar},
@@ -177,6 +177,12 @@ impl Builder<'_> {
             }
             "time" => Value::number(self.input(Input::Time)),
             "seed" => Value::number(self.input(Input::Seed)),
+            "index" | "count" if self.words.repeats == Repeats::Once => {
+                let text = format!("“{name}” is known only where copies differ: Copies, Each copy");
+                return Err(Mistake::new(at.clone(), text));
+            }
+            "index" => Value::number(self.input(Input::Index)),
+            "count" => Value::number(self.input(Input::Count)),
             "pi" => Value::number(self.draft.number(std::f32::consts::PI)),
             "true" => Value::flag(self.draft.number(1.0)),
             "false" => Value::flag(self.draft.number(0.0)),
@@ -192,7 +198,10 @@ impl Builder<'_> {
         let own = self.names.iter().map(|(name, _)| name.as_str());
         let references = self.words.references.iter().map(|it| it.name);
         let ready = ["value", "time", "seed", "pi", "true", "false"];
-        let advice = similar(name, own.chain(references).chain(ready));
+        let numbered = ["index", "count"].into_iter();
+        let numbered = numbered.filter(|_| self.words.repeats == Repeats::PerCopy);
+        let known = own.chain(references).chain(ready).chain(numbered);
+        let advice = similar(name, known);
         let kind = if advice.is_some() {
             MistakeKind::Other
         } else {

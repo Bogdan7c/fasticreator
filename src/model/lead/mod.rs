@@ -16,7 +16,8 @@ use super::{
 use property::KnobValue;
 use std::sync::Arc;
 
-pub use formula::{FormulaLink, KeptKeys, KeptMotion, LeadFormula, kind_of};
+pub(in crate::model) use formula::part_of;
+pub use formula::{CopyLane, FormulaLink, KeptKeys, KeptMotion, LeadFormula, PerCopy, kind_of};
 
 /// Ручка любого клипа.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -195,6 +196,21 @@ impl Lead {
             (Led::Place { place, .. }, LeadWay::Instead) => Some(place.into()),
             (Led::Place { added, .. }, LeadWay::OnTop) => Some(pair(base)?.plus(added).into()),
         }
+    }
+
+    /// Свой ли ответ у каждой копии клипа.
+    pub fn differs_per_copy(&self) -> bool {
+        self.formula().is_some_and(LeadFormula::differs_per_copy)
+    }
+
+    /// Формула, у которой каждая копия клипа получает свой ответ. `None` — у всех он один.
+    pub(in crate::model) fn per_copy(
+        &self,
+        base: &KnobValue,
+        moment: (Time, Time),
+    ) -> Option<PerCopy> {
+        let formula = self.formula().filter(|_| self.is_on && self.can_answer())?;
+        formula.per_copy(base, moment, &self.tied)
     }
 
     /// Каким должно стать своё значение, чтобы на экране получилось `shown`. `None` — своё ничего

@@ -117,3 +117,49 @@ fn copies_are_animated_by_keys() {
     let label = clip(&window, id).parameter_label(parameter);
     assert_eq!(label.as_deref(), Some("Copies: Across"));
 }
+
+/// Формула с `index` набрана руками, и каждая копия повёрнута по-своему: первая стоит прямо, вторая уже
+/// нет. Обычная ручка того же клипа этого слова не понимает.
+#[test]
+fn a_formula_gives_every_copy_its_own_value() {
+    let (mut window, id) = with_rectangle();
+    press(&mut window, "Add copies");
+    press(&mut window, "Show Each copy settings");
+    let diamond = "Add Copies: Turn, each copy keyframe at the playhead";
+    window.harness.get_by_label(diamond).click_secondary();
+    window.settle();
+    press(&mut window, "Formula\u{2026}");
+    for letter in "index * 45".chars() {
+        window.harness.event(egui::Event::Text(letter.to_string()));
+        window.settle();
+    }
+    let parameter = KeyframeParameter::Copies(CopiesKnob::EachTurn.id());
+    let lead = clip(&window, id).lead(parameter).unwrap();
+    assert_eq!(lead.formula().unwrap().text(), "index * 45");
+    let mut baked = window.harness.state().document().clone();
+    assert!(
+        baked.bake_clip_lead(id, parameter).is_err(),
+        "у копий ключи общие, волну ими не записать"
+    );
+
+    let step = copies(&window, id).vector_at(CopiesKnob::Spacing, Time::ZERO);
+    let columns = number(&window, id, CopiesKnob::Columns);
+    let rows = number(&window, id, CopiesKnob::Rows);
+    let middle = |index: f32| {
+        MaskVector::new(
+            step.x * (index - (columns - 1.0) / 2.0),
+            step.y * -(rows - 1.0) / 2.0,
+        )
+    };
+    let area = crate::engine::one_copy_area(
+        window.harness.state().document(),
+        clip(&window, id),
+        Time::ZERO,
+    );
+    // Почти у самого угла прямой фигуры: у повёрнутой на 45° там уже пусто.
+    let corner = area.unwrap().size.times(0.46);
+    let bare = [0, 0, 0];
+    let mut seen = |index| color_at(&mut window, middle(index).plus(corner));
+    assert_ne!(seen(0.0), bare, "первая стоит прямо");
+    assert_eq!(seen(1.0), bare, "вторая повёрнута");
+}

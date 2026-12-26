@@ -1,4 +1,5 @@
-// Много копий одной картинки. Место каждой считается прямо здесь по её номеру, поэтому работа процессора
+// Много копий одной картинки. Функции `each_…` перед этим текстом ставит `render/copies.rs`: в них либо одно
+// число на всех, либо формула человека. Место каждой считается прямо здесь по её номеру, поэтому работа процессора
 // не растёт с их числом. Та же формула записана в `timeline/copies.rs`: менять можно только вместе.
 struct Copies {
     // Точка клипа → холст, вместе с глубиной.
@@ -18,6 +19,8 @@ struct Copies {
     next: vec4f,
     scatter: vec4f,
     scatter_offset: vec4f,
+    // Числа формул: сначала описания записанных движений и входы, потом сами записи.
+    numbers: array<vec4f>,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
@@ -28,6 +31,17 @@ struct Copies {
 const CIRCLE = 1.0;
 const RANDOM_LANES = 5.0;
 const LARGEST_SIZE = 100.0;
+
+fn number_at(place: u32) -> f32 { return copies.numbers[place / 4u][place % 4u]; }
+
+// Чужая ручка в другой момент. В описании — секунда первой записи, шаг, номер последней и место первой.
+fn course_at(described: u32, seconds: f32) -> f32 {
+    let course = copies.numbers[described / 4u];
+    let place = clamp((seconds - course.x) / course.y, 0.0, course.z);
+    let first = u32(course.w);
+    let one = number_at(first + u32(floor(place)));
+    return mix(one, number_at(first + u32(ceil(place))), fract(place));
+}
 
 struct Spot { place: vec2f, degrees: f32 }
 
@@ -70,12 +84,12 @@ fn place_copy(@builtin(vertex_index) corner: u32, @builtin(instance_index) numbe
     for (var lane = 0u; lane < 5u; lane++) {
         random[lane] = formula_rand(index * RANDOM_LANES + f32(lane), copies.sides.w) * 2.0 - 1.0;
     }
-    let size = copies.each.y * grown(copies.next.y, index) * (1.0 + copies.scatter.y * random[3]);
+    let size = each_size(index) * grown(copies.next.y, index) * (1.0 + copies.scatter.y * random[3]);
     let faded = 1.0 - copies.scatter.z * (random[4] + 1.0) / 2.0;
-    let opacity = clamp(copies.each.z * grown(copies.next.z, index) * faded, 0.0, 1.0);
+    let opacity = clamp(each_opacity(index) * grown(copies.next.z, index) * faded, 0.0, 1.0);
     if size <= 0.0 || opacity <= 0.0 { return NOWHERE; }
-    let degrees = spot.degrees + copies.each.x + copies.next.x * index + copies.scatter.x * random[2];
-    let offset = spot.place + copies.offsets.xy + copies.offsets.zw * index
+    let degrees = spot.degrees + each_turn(index) + copies.next.x * index + copies.scatter.x * random[2];
+    let offset = spot.place + each_offset(index) + copies.offsets.zw * index
         + copies.scatter_offset.xy * vec2f(random[0], random[1]);
 
     let uv = mix(copies.visible.xy, copies.visible.zw, vec2f(f32(corner & 1u), f32(corner >> 1u)));

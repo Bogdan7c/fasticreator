@@ -4,6 +4,8 @@
 //! для процессора: рамке выделения и смазу хватает нескольких копий, а не всех. Менять их можно только
 //! вместе, за совпадением следит тест `card_and_processor_place_copies_alike`.
 use super::Moment;
+use formula::{Formula, Input, Surroundings};
+use std::sync::Arc;
 
 /// Больше копий за раз не рисуем. Это защита видеокарты от опечатки, а не вкус: миллион точек она
 /// расставляет за пять миллисекунд.
@@ -72,6 +74,102 @@ pub struct CopyScatter {
     pub seed: f32,
 }
 
+/// Одно из чисел, которые спрашивает формула копии.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CopyLane {
+    /// Номер копии с нуля.
+    Index,
+    Count,
+    /// Одинаковое у всех копий.
+    Same(f32),
+}
+
+/// Движение чужой ручки, записанное через равные промежутки. За краями оно стоит.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CopyCourse {
+    /// Секунда первой записи от начала клипа и сколько секунд между соседними.
+    pub from: f32,
+    pub step: f32,
+    pub samples: Arc<[f32]>,
+}
+
+impl CopyCourse {
+    /// То же, что `course_at` в `copies.wgsl`.
+    fn at(&self, seconds: f32) -> f32 {
+        let last = self.samples.len().saturating_sub(1) as f32;
+        let place = ((seconds - self.from) / self.step).clamp(0.0, last);
+        let read = |place: f32| self.samples.get(place as usize).copied().unwrap_or(0.0);
+        let (one, other) = (read(place.floor()), read(place.ceil()));
+        one + (other - one) * place.fract()
+    }
+}
+
+/// Формула ручки, у которой каждая копия получает своё значение.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CopyFormula {
+    pub formula: Arc<Formula>,
+    /// По порядку [`Formula::inputs`].
+    pub lanes: Vec<CopyLane>,
+    /// По порядку [`Formula::other_moments`].
+    pub courses: Vec<CopyCourse>,
+    /// Пределы ручки в её единицах и на что умножить ответ, чтобы вышли единицы движка.
+    pub limits: [f32; 2],
+    pub unit: f32,
+}
+
+impl CopyFormula {
+    /// Ответ для одной копии.
+    fn answer(&self, index: u32, count: u32) -> [f64; 2] {
+        let around = CopyAround {
+            formula: self,
+            index: index as f32,
+            count: count as f32,
+        };
+        let answer = self.formula.now(&around);
+        let [least, most] = self.limits;
+        let part = |place: usize| {
+            let part = answer.parts().get(place).copied().unwrap_or(0.0);
+            f64::from(part.clamp(least, most) * self.unit)
+        };
+        [part(0), part(1)]
+    }
+}
+
+struct CopyAround<'a> {
+    formula: &'a CopyFormula,
+    index: f32,
+    count: f32,
+}
+
+impl Surroundings for CopyAround<'_> {
+    fn input(&self, input: Input) -> f32 {
+        let mut inputs = self.formula.formula.inputs().iter();
+        let place = inputs.position(|known| *known == input);
+        match place.and_then(|place| self.formula.lanes.get(place)) {
+            Some(CopyLane::Index) => self.index,
+            Some(CopyLane::Count) => self.count,
+            Some(CopyLane::Same(number)) => *number,
+            None => 0.0,
+        }
+    }
+
+    fn read(&self, number: usize, part: usize, seconds: f32) -> f32 {
+        let moments = self.formula.formula.other_moments();
+        let place = moments.iter().position(|known| *known == (number, part));
+        let course = place.and_then(|place| self.formula.courses.get(place));
+        course.map_or(0.0, |course| course.at(seconds))
+    }
+}
+
+/// Формулы ручек «у каждой копии». `None` — значение у всех одно, оно лежит в [`CopiesLook::each`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CopyFormulas {
+    pub offset: Option<CopyFormula>,
+    pub turn: Option<CopyFormula>,
+    pub size: Option<CopyFormula>,
+    pub opacity: Option<CopyFormula>,
+}
+
 /// Вид всех копий в один момент.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CopiesLook {
@@ -82,6 +180,7 @@ pub struct CopiesLook {
     /// На сколько каждая следующая отличается от предыдущей.
     pub next: CopyLook,
     pub scatter: CopyScatter,
+    pub formulas: CopyFormulas,
 }
 
 /// Дорожки случайных чисел одной копии: сдвиг не должен повторять поворот.
@@ -96,6 +195,7 @@ impl CopiesLook {
     pub fn copy(&self, index: u32) -> CopyLook {
         let step = f64::from(index);
         let (place, turn) = self.arranged(index);
+        let each = self.each_of(index);
         // От -1 до 1.
         let random = |lane: u32| {
             let place = (index * RANDOM_LANES + lane) as f32;
@@ -103,7 +203,7 @@ impl CopiesLook {
         };
         let offset = [0, 1].map(|axis| {
             place[axis]
-                + self.each.offset[axis]
+                + each.offset[axis]
                 + self.next.offset[axis] * step
                 + self.scatter.offset[axis] * random(axis as u32)
         });
@@ -111,14 +211,33 @@ impl CopiesLook {
         CopyLook {
             offset,
             turn_degrees: turn
-                + self.each.turn_degrees
+                + each.turn_degrees
                 + self.next.turn_degrees * step
                 + self.scatter.turn_degrees * random(2),
-            size: (self.each.size
-                * grown(self.next.size, step)
-                * (1.0 + self.scatter.size * random(3)))
-            .clamp(0.0, LARGEST_SIZE),
-            opacity: (self.each.opacity * grown(self.next.opacity, step) * faded).clamp(0.0, 1.0),
+            size: (each.size * grown(self.next.size, step) * (1.0 + self.scatter.size * random(3)))
+                .clamp(0.0, LARGEST_SIZE),
+            opacity: (each.opacity * grown(self.next.opacity, step) * faded).clamp(0.0, 1.0),
+        }
+    }
+
+    /// Что ручки «у каждой копии» велят этой.
+    fn each_of(&self, index: u32) -> CopyLook {
+        let CopyFormulas {
+            offset,
+            turn,
+            size,
+            opacity,
+        } = &self.formulas;
+        let answer = |formula: &Option<CopyFormula>| {
+            let formula = formula.as_ref()?;
+            Some(formula.answer(index, self.count()))
+        };
+        let number = |formula, own| answer(formula).map_or(own, |[number, _]| number);
+        CopyLook {
+            offset: answer(offset).unwrap_or(self.each.offset),
+            turn_degrees: number(turn, self.each.turn_degrees),
+            size: number(size, self.each.size),
+            opacity: number(opacity, self.each.opacity),
         }
     }
 
@@ -158,7 +277,16 @@ impl CopiesLook {
     pub(crate) fn largest(&self) -> f64 {
         let last = f64::from(self.count().saturating_sub(1));
         let furthest = grown(self.next.size, last).max(1.0);
-        (self.each.size * furthest * (1.0 + self.scatter.size.abs())).clamp(0.0, LARGEST_SIZE)
+        let own = if self.formulas.size.is_some() {
+            // Формула бывает любой: смотрим на неё в нескольких десятках мест.
+            let outposts = self.outposts().into_iter();
+            outposts.fold(0.0, |largest: f64, index| {
+                largest.max(self.each_of(index).size)
+            })
+        } else {
+            self.each.size
+        };
+        (own * furthest * (1.0 + self.scatter.size.abs())).clamp(0.0, LARGEST_SIZE)
     }
 
     /// Номера копий, по которым видно, где лежат все: края сетки и ровный ряд между ними. Их всегда

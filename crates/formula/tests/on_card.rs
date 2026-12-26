@@ -1,7 +1,10 @@
 //! Процессор и видеокарта считают одну формулу одинаково. Пока этот тест цел, в язык не попадёт ничего, что
 //! видеокарта не умеет.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use formula::{Batch, Formula, Input, Kind, Room, Surroundings, Version, Words, wgsl::LIBRARY};
+use formula::{
+    Batch, Formula, Input, Kind, Repeats, Room, Surroundings, Version, Words,
+    wgsl::{LIBRARY, OtherMoments},
+};
 use gpu::{ComputeSpec, Dispatch, Gpu, Purpose, Slice, Validation};
 use std::time::Duration;
 
@@ -26,6 +29,7 @@ fn formula(text: &str) -> Formula {
     let words = Words {
         own: Kind::Number,
         references: &[],
+        repeats: Repeats::Once,
     };
     Formula::new(text, &words, Version::CURRENT).expect(text)
 }
@@ -34,7 +38,10 @@ fn formula(text: &str) -> Formula {
 fn on_card(gpu: &Gpu, formulas: &[Formula], values: &[f32]) -> Vec<f32> {
     let functions: String = (0..)
         .zip(formulas)
-        .map(|(number, formula)| formula.wgsl(&format!("f{number}")).unwrap())
+        .map(|(number, formula)| {
+            let name = format!("f{number}");
+            formula.wgsl(&name, OtherMoments::Unknown).unwrap()
+        })
         .collect();
     let calls: String = (0u32..)
         .zip(formulas)

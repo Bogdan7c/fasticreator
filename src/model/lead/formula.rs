@@ -4,7 +4,7 @@ use crate::model::{
     keyframe::{KeyframeTrack, PathPoint},
     time::{TICKS_PER_SECOND, Time},
 };
-use formula::{Formula, Input, Kind, Mistake, Reference, Surroundings, Version, Words};
+use formula::{Formula, Input, Kind, Mistake, Reference, Repeats, Surroundings, Version, Words};
 use property::KnobValue;
 use std::sync::Arc;
 
@@ -32,6 +32,35 @@ pub enum KeptKeys {
     Path(KeyframeTrack<PathPoint>),
 }
 
+/// Одно из чисел, которые спрашивает формула копии.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CopyLane {
+    Index,
+    Count,
+    /// Одинаковое у всех копий.
+    Same(f32),
+}
+
+/// Движение чужой ручки, записанное через равные промежутки: по нему формула узнаёт её значение в другой
+/// момент, не спрашивая процессор.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnobCourse {
+    /// Секунда первой записи от начала клипа и сколько секунд между соседними.
+    pub from: f32,
+    pub step: f32,
+    pub samples: Arc<[f32]>,
+}
+
+/// Формула, у которой каждая копия клипа получает свой ответ, со всеми числами на один момент.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PerCopy {
+    pub formula: Arc<Formula>,
+    /// По порядку [`Formula::inputs`].
+    pub lanes: Vec<CopyLane>,
+    /// По порядку [`Formula::other_moments`].
+    pub courses: Vec<KnobCourse>,
+}
+
 #[derive(Debug, Clone)]
 pub struct LeadFormula {
     text: String,
@@ -41,6 +70,8 @@ pub struct LeadFormula {
     seed: u32,
     /// Что нужно самой ручке.
     gives: Kind,
+    /// Свой ли ответ у каждой копии клипа.
+    repeats: Repeats,
     links: Vec<FormulaLink>,
     /// Формулу превратили в ключи, а это — то, что под ней было. `None` — не превращали.
     before: Option<Arc<KeptMotion>>,
@@ -54,6 +85,7 @@ impl PartialEq for LeadFormula {
             && self.version == other.version
             && self.seed == other.seed
             && self.gives == other.gives
+            && self.repeats == other.repeats
             && self.links == other.links
             && self.before == other.before
     }
@@ -73,22 +105,36 @@ impl LeadFormula {
         gives: Kind,
         links: Vec<FormulaLink>,
     ) -> Self {
-        let made = make(&text, version, gives, &links);
+        let made = make(&text, version, (gives, Repeats::Once), &links);
         Self {
             text,
             version,
             seed,
             gives,
+            repeats: Repeats::Once,
             links,
             before: None,
             made,
         }
     }
 
+    /// Та же формула у ручки, где каждая копия клипа получает своё значение, или у обычной.
+    #[must_use]
+    pub fn standing(mut self, repeats: Repeats) -> Self {
+        self.repeats = repeats;
+        self.make_again();
+        self
+    }
+
+    fn make_again(&mut self) {
+        let answers = (self.gives, self.repeats);
+        self.made = make(&self.text, self.version, answers, &self.links);
+    }
+
     /// Та же формула с другим текстом. Ссылки, которых в новом тексте нет, забыты; версия становится нынешней:
     /// человек правит то, что видит сейчас.
     pub fn rewritten(&self, text: String, links: Vec<FormulaLink>) -> Self {
-        let changed = Self::new(text, self.seed, self.gives, links);
+        let changed = Self::new(text, self.seed, self.gives, links).standing(self.repeats);
         let mut changed = changed.with_before(self.before.clone());
         changed.forget_unused();
         changed
@@ -105,7 +151,7 @@ impl LeadFormula {
         let kept = links.into_iter().enumerate();
         let kept = kept.filter(|(place, _)| used.contains(place));
         self.links = kept.map(|(_, link)| link).collect();
-        self.made = make(&self.text, self.version, self.gives, &self.links);
+        self.make_again();
     }
 
     pub fn text(&self) -> &str {
@@ -122,6 +168,15 @@ impl LeadFormula {
 
     pub const fn gives(&self) -> Kind {
         self.gives
+    }
+
+    pub fn differs_per_copy(&self) -> bool {
+        let made = self.made.as_ref().ok();
+        made.is_some_and(|made| made.differs_per_copy())
+    }
+
+    pub const fn repeats(&self) -> Repeats {
+        self.repeats
     }
 
     pub fn links(&self) -> &[FormulaLink] {
@@ -181,6 +236,46 @@ impl LeadFormula {
         with_parts(base, answer.parts())
     }
 
+    /// Всё, что нужно посчитать формулу для любой копии в момент `local`. `None` — у копий ответ один или
+    /// текст непонятен.
+    ///
+    /// `length` — длина клипа: движение чужих ручек запоминается с запасом в такую длину с обеих сторон.
+    pub(super) fn per_copy(
+        &self,
+        base: &KnobValue,
+        (local, length): (Time, Time),
+        tied: &[Arc<TiedKnob>],
+    ) -> Option<PerCopy> {
+        let made = self.made.as_ref().ok()?;
+        if !made.differs_per_copy() || kind_of(base) != Some(self.gives) {
+            return None;
+        }
+        let around = Around {
+            base,
+            local,
+            seed: self.seed,
+            tied,
+        };
+        let lanes = made.inputs().iter().map(|input| match input {
+            Input::Index => CopyLane::Index,
+            Input::Count => CopyLane::Count,
+            same => CopyLane::Same(around.input(*same)),
+        });
+        let courses = made.other_moments().into_iter().map(|(link, part)| {
+            let course = tied.get(link)?.course(length);
+            course.parts.get(part).map(|samples| KnobCourse {
+                from: course.from,
+                step: course.step,
+                samples: Arc::clone(samples),
+            })
+        });
+        Some(PerCopy {
+            formula: Arc::clone(made),
+            lanes: lanes.collect(),
+            courses: courses.collect::<Option<_>>()?,
+        })
+    }
+
     /// Каким должно стать своё значение, чтобы на экране получилось `shown`.
     ///
     /// Почти всегда своё входит в формулу слагаемым или множителем. Поэтому хватает двух проб и прямой через
@@ -223,7 +318,7 @@ impl LeadFormula {
 fn make(
     text: &str,
     version: u32,
-    gives: Kind,
+    (gives, repeats): (Kind, Repeats),
     links: &[FormulaLink],
 ) -> Result<Arc<Formula>, Mistake> {
     let Some(version) = Version::known(version) else {
@@ -240,6 +335,7 @@ fn make(
     let words = Words {
         own: gives,
         references: &references.collect::<Vec<_>>(),
+        repeats,
     };
     Formula::new(text, &words, version).map(Arc::new)
 }
@@ -263,7 +359,7 @@ fn with_parts(sample: &KnobValue, parts: &[f32]) -> Option<KnobValue> {
     }
 }
 
-fn part_of(value: &KnobValue, part: usize) -> f32 {
+pub(in crate::model) fn part_of(value: &KnobValue, part: usize) -> f32 {
     match value {
         KnobValue::Flag(flag) => f32::from(u8::from(*flag)),
         other => other.numbers().get(part).copied().unwrap_or(0.0),
@@ -291,6 +387,9 @@ impl Surroundings for Around<'_> {
             Input::Own { part } => part_of(self.base, part),
             Input::Time => self.local.as_secs_f64() as f32,
             Input::Seed => self.seed as f32,
+            // Без копий спрашивают о первой и единственной.
+            Input::Index => 0.0,
+            Input::Count => 1.0,
             Input::Reference { number, part } => self.reference(number, part, self.local),
         }
     }

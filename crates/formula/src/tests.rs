@@ -1,4 +1,4 @@
-use super::*;
+use super::{wgsl::OtherMoments, *};
 use std::collections::HashMap;
 
 /// Студия теста: `Width` = 400, `place` = (30, 40), время 2 с; `Width` в другой момент — сам момент × 100.
@@ -25,6 +25,8 @@ impl Surroundings for Studio {
             Input::Own { part } => 10.0 + part as f32,
             Input::Time => 2.0,
             Input::Seed => 5.0,
+            Input::Index => 7.0,
+            Input::Count => 12.0,
             Input::Reference { number: 0, .. } => 400.0,
             Input::Reference { number: 1, part } => [30.0, 40.0][part],
             Input::Reference { .. } => 1.0,
@@ -41,6 +43,7 @@ fn words(own: Kind) -> Words<'static> {
     Words {
         own,
         references: &REFERENCES,
+        repeats: Repeats::Once,
     }
 }
 
@@ -488,9 +491,32 @@ fn wrong_lanes_are_refused_and_answers_stay() {
 
 #[test]
 fn a_knob_at_another_moment_stays_off_the_card() {
-    let refused = formula("Width.at(time - 1)", Kind::Number).wgsl("f");
+    let late = formula("Width.at(time - 1)", Kind::Number);
+    let refused = late.wgsl("f", OtherMoments::Unknown);
     assert_eq!(refused, Err(wgsl::NotOnCard::ReadsAnotherMoment));
-    assert!(formula("Width - 1", Kind::Number).wgsl("f").is_ok());
+    let plain = formula("Width - 1", Kind::Number);
+    assert!(plain.wgsl("f", OtherMoments::Unknown).is_ok());
+    // Когда движение в видеопамяти есть, его читают по месту в списке.
+    assert_eq!(late.other_moments(), [(0, 0)]);
+    let text = late.wgsl("f", OtherMoments::ReadBy("moved")).unwrap();
+    assert!(text.contains("moved(0u, v"), "{text}");
+}
+
+#[test]
+fn copies_have_a_number_and_ordinary_controls_do_not() {
+    let per_copy = Words {
+        repeats: Repeats::PerCopy,
+        ..words(Kind::Number)
+    };
+    let made = |text| Formula::new(text, &per_copy, Version::CURRENT);
+    let wave = made("index * 10 + count").unwrap();
+    assert!(wave.differs_per_copy());
+    assert_eq!(wave.now(&Studio).parts(), [82.0]);
+    assert!(!made("count * 2").unwrap().differs_per_copy());
+    let (_, text) = mistake("index * 10");
+    assert!(text.contains("where copies differ"), "{text}");
+    let nearly = made("indx * 10").unwrap_err().to_string();
+    assert!(nearly.contains("index"), "{nearly}");
 }
 
 #[test]

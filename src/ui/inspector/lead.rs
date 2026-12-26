@@ -400,7 +400,8 @@ impl LeadRows<'_> {
         };
         ui.horizontal(|row| {
             // Спящую формулу в ключи уже превратили.
-            let can_bake = lead.is_on || !is_formula;
+            // Ключи у всех копий клипа общие: свой ответ для каждой ими не записать.
+            let can_bake = (lead.is_on || !is_formula) && !lead.differs_per_copy();
             if can_bake
                 && row
                     .link("Turn into keyframes")

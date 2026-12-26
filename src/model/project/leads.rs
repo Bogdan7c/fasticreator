@@ -12,14 +12,15 @@ use crate::model::{
     copies::CopiesKnob,
     ids::{ClipId, MaskId},
     keyframe::{KeyframeError, KeyframeParameter, StyleParameter, TimeShift},
-    lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay},
+    lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay, kind_of, part_of},
     mask::MaskParameter,
     motion::{ClipMotions, Subject},
     text::TextParameter,
-    time::Time,
+    time::{TICKS_PER_SECOND, Time},
 };
+use formula::Kind;
 use property::{Interpolation, Knob, KnobKind, KnobValue, Links};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Какую часть пути до дальнего края ползунка проходит ручка, которую только что связали: движение
 /// видно, а кадр не разваливается. Числа стоят тут же в строке, поэтому настройки у доли нет.
@@ -34,7 +35,24 @@ pub struct TiedKnob {
     start: Time,
     /// Клипы с ведущей ручкой по порядку времени. Оставлено только то, что нужно её значению.
     pieces: Vec<(Clip, KeyframeParameter)>,
+    /// Записанное движение: считается один раз на документ, а нужно в каждом кадре.
+    course: OnceLock<TiedCourse>,
 }
+
+/// Движение ведущей ручки, записанное через равные промежутки.
+#[derive(Debug)]
+pub struct TiedCourse {
+    /// Секунда первой записи от начала ведомого клипа и шаг.
+    pub from: f32,
+    pub step: f32,
+    /// Записи каждой части значения отдельно.
+    pub parts: Vec<Arc<[f32]>>,
+}
+
+/// Чаще движение не записывают: за такое время экран не успеет обновиться дважды.
+const FINEST_COURSE_STEP: f64 = 1.0 / 120.0;
+/// Больше записей видеопамяти не отдают: у часового клипа промежутки станут длиннее.
+const MOST_COURSE_SAMPLES: f64 = 16_384.0;
 
 /// Связи внутри клипов при обычном сравнении не раскрываются, а здесь важны и они: ведущую могла
 /// сдвинуть её собственная ведущая.
@@ -59,6 +77,34 @@ impl TiedKnob {
         let current = self.pieces.iter().rev().find(started);
         let (clip, knob) = current.or(self.pieces.first())?;
         clip.parameter_at(*knob, at)
+    }
+
+    /// Движение ведущей вокруг ведомого клипа длиной `length`: с запасом в такую же длину до и после него.
+    pub(in crate::model) fn course(&self, length: Time) -> &TiedCourse {
+        self.course.get_or_init(|| {
+            let length = length.as_secs_f64().max(FINEST_COURSE_STEP);
+            let whole = length * 3.0;
+            let step = FINEST_COURSE_STEP.max(whole / (MOST_COURSE_SAMPLES - 1.0));
+            let count = (whole / step).ceil() as i64 + 1;
+            let looks: Vec<Option<KnobValue>> = (0..count)
+                .map(|number| {
+                    let seconds = number as f64 * step - length;
+                    self.value_at(Time::from_ticks((seconds * TICKS_PER_SECOND as f64) as i64))
+                })
+                .collect();
+            let first = looks.iter().flatten().next();
+            let parts = first.and_then(kind_of).map_or(0, Kind::parts);
+            let recorded = |part| {
+                let looks = looks.iter();
+                let numbers = looks.map(|look| look.as_ref().map_or(0.0, |it| part_of(it, part)));
+                numbers.collect()
+            };
+            TiedCourse {
+                from: -length as f32,
+                step: step as f32,
+                parts: (0..parts).map(recorded).collect(),
+            }
+        })
     }
 
     /// Откуда ведущая начинала.
@@ -498,6 +544,11 @@ impl Project {
         parameter: KeyframeParameter,
     ) -> Result<EditOutcome, ClipOpError> {
         let frame = self.settings().frame_rate().frame_duration();
+        let lead = self.clip(clip).and_then(|clip| clip.lead(parameter));
+        if lead.is_some_and(Lead::differs_per_copy) {
+            // Ключи у копий общие: вместо волны вышло бы движение одной первой.
+            return Err(ClipOpError::FormulaRejected);
+        }
         self.edit_animation(clip, |clip| {
             clip.lead(parameter).ok_or(KeyframeError::KeyNotFound)?;
             clip.bake_lead(parameter, frame);
@@ -744,6 +795,7 @@ impl Project {
             TiedKnob {
                 start: clip.start(),
                 pieces,
+                course: OnceLock::new(),
             }
         });
         let tied: Vec<TiedKnob> = tied.collect();

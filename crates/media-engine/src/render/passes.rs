@@ -354,12 +354,14 @@ pub(super) struct ListRequest<'a> {
 }
 
 /// Много копий одной картинки на пустом холсте.
-pub(super) struct CopiesRequest<'a> {
+pub(super) struct CopiesRequest {
     pub(super) target: Image,
     pub(super) picture: Image,
     /// Маска самой картинки: повторяется вместе с ней.
     pub(super) mask: Option<Image>,
-    pub(super) parameters: &'a [u8],
+    pub(super) parameters: Vec<u8>,
+    /// Функции `each_…`: числа на всех или формулы человека.
+    pub(super) each: String,
     pub(super) count: u32,
     /// На сколько полос разрезать холст, если точек слишком много.
     pub(super) bands: NonZeroU32,
@@ -373,6 +375,8 @@ pub(super) struct Passes {
     gpu: Gpu,
     texts: ShaderTexts,
     pipelines: HashMap<(Shader, Format), Pipeline>,
+    /// Копии с разными формулами: в каждом шейдере своя.
+    copies: HashMap<(String, Format), Pipeline>,
     /// Шейдеры цепочек эффектов.
     programs: Programs,
 }
@@ -384,6 +388,7 @@ impl Passes {
             gpu,
             texts: ShaderTexts::new(shaders),
             pipelines: HashMap::new(),
+            copies: HashMap::new(),
         }
     }
 
@@ -422,6 +427,12 @@ impl Passes {
         if changes.is_empty() {
             return false;
         }
+        let copied = [COMMON.file, FORMULA.file, Shader::Copies.text().file];
+        let has_copies =
+            !self.copies.is_empty() && changes.iter().any(|file| copied.contains(file));
+        if has_copies {
+            self.copies.clear();
+        }
         let affected: Vec<_> = self
             .pipelines
             .keys()
@@ -432,7 +443,7 @@ impl Passes {
             })
             .copied()
             .collect();
-        let mut replaced = self.programs.reload(&mut self.texts, &changes);
+        let mut replaced = self.programs.reload(&mut self.texts, &changes) || has_copies;
         for (shader, format) in affected {
             match self.build(shader, format) {
                 Ok(pipeline) => {
@@ -523,16 +534,12 @@ impl Passes {
     }
 
     /// Добавляет копии. Ноль копий — пустой холст.
-    pub(super) fn add_copies(
-        &mut self,
-        graph: &mut Graph,
-        request: CopiesRequest<'_>,
-    ) -> Result<()> {
+    pub(super) fn add_copies(&mut self, graph: &mut Graph, request: CopiesRequest) -> Result<()> {
         let Some(copies) = NonZeroU32::new(request.count) else {
             graph.clear(request.target, TRANSPARENT);
             return Ok(());
         };
-        let pipeline = self.pipeline(Shader::Copies, graph.format(request.target))?;
+        let pipeline = self.copies_pipeline(&request.each, graph.format(request.target))?;
         graph.draw(Draw {
             label: "Copies".to_owned(),
             pipeline,
@@ -541,7 +548,7 @@ impl Passes {
             // Без своей маски её место занимает картинка, и шейдер туда не смотрит.
             inputs: vec![request.picture, request.mask.unwrap_or(request.picture)],
             sampler: Sampler::LINEAR,
-            parameters: request.parameters.to_vec(),
+            parameters: request.parameters,
             // Четырёхугольник полосой.
             vertices: 4,
             copies,
@@ -560,11 +567,36 @@ impl Passes {
         Ok(pipeline)
     }
 
+    /// Шейдер копий с такими функциями `each_…`.
+    fn copies_pipeline(&mut self, each: &str, target: Format) -> Result<Pipeline> {
+        /// Каждая правка формулы оставляет прежний шейдер в запасе: отмена возвращает его сразу. Больше
+        /// стольких не держим, чтобы память не росла.
+        const MOST: usize = 64;
+        let key = (each.to_owned(), target);
+        if let Some(pipeline) = self.copies.get(&key) {
+            return Ok(pipeline.clone());
+        }
+        let pipeline = self.build_with(Shader::Copies, target, each)?;
+        if self.copies.len() >= MOST {
+            self.copies.clear();
+        }
+        self.copies.insert(key, pipeline.clone());
+        Ok(pipeline)
+    }
+
     fn build(&mut self, shader: Shader, target: Format) -> Result<Pipeline> {
+        self.build_with(shader, target, "")
+    }
+
+    /// `extra` — текст, которого в файлах шейдеров нет.
+    fn build_with(&mut self, shader: Shader, target: Format, extra: &str) -> Result<Pipeline> {
         let common = common_text(&mut self.texts);
         let prelude = shader.prelude();
         let prelude = prelude.map_or_else(String::new, |part| self.texts.text(part).to_owned());
-        let wgsl = format!("{common}\n{prelude}\n{}", self.texts.text(shader.text()));
+        let wgsl = format!(
+            "{common}\n{prelude}\n{extra}\n{}",
+            self.texts.text(shader.text())
+        );
         let (vertex_entry, fragment_entry) = shader.entry_points();
         let pipeline = self.gpu.create_pipeline(&PipelineSpec {
             label: shader.text().file,

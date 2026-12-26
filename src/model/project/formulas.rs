@@ -126,7 +126,8 @@ impl Project {
         let gives = self
             .clip(clip)
             .and_then(|clip| clip.parameter_at(parameter, clip.start()));
-        let fits = gives.as_ref().and_then(kind_of) == Some(formula.gives());
+        let fits = gives.as_ref().and_then(kind_of) == Some(formula.gives())
+            && parameter.repeats() == formula.repeats();
         let is_linked = match self.unusable_link(reader, formula) {
             None => true,
             Some(link) => !lead.is_on && link.pieces.is_empty(),
@@ -223,12 +224,10 @@ impl Project {
     pub fn usual_formula(&self, reader: KnobAddress) -> Option<LeadFormula> {
         let gives = self.kind_for_formula(reader)?;
         let seed = seed_of(reader);
-        Some(LeadFormula::new(
-            "value".to_owned(),
-            seed,
-            gives,
-            Vec::new(),
-        ))
+        Some(
+            LeadFormula::new("value".to_owned(), seed, gives, Vec::new())
+                .standing(reader.knob.repeats()),
+        )
     }
 
     /// Ссылка на ручку `source` под именем, которого в формуле ещё нет.

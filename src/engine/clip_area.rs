@@ -286,7 +286,7 @@ fn repeated(clip: &Clip, at: Time, points: Vec<MaskVector>) -> Vec<MaskVector> {
     let Some(copies) = clip.copies() else {
         return points;
     };
-    let look = look_at(copies, clip.local_time(at));
+    let look = look_at(copies, clip.local_time(at), clip.duration());
     let outposts = look.outposts().into_iter();
     outposts
         .map(|index| look.copy(index))

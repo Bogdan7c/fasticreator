@@ -94,12 +94,22 @@ pub struct Reference<'a> {
     pub kind: Kind,
 }
 
+/// Одна ли ручка на весь клип или у каждой копии картинки своё значение.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Repeats {
+    #[default]
+    Once,
+    /// Формуле понятны `index` — номер копии с нуля — и `count` — сколько их.
+    PerCopy,
+}
+
 /// Слова, которые формула вправе употреблять, кроме функций, `time`, `seed` и `value`.
 #[derive(Debug, Clone, Copy)]
 pub struct Words<'a> {
     /// Что нужно самой ручке. Того же вида и `value` — её значение без формулы.
     pub own: Kind,
     pub references: &'a [Reference<'a>],
+    pub repeats: Repeats,
 }
 
 /// Число, которое формула спрашивает снаружи.
@@ -111,6 +121,10 @@ pub enum Input {
     Time,
     /// Число, своё у каждой ручки: с ним одинаковые формулы дрожат по-разному.
     Seed,
+    /// Номер копии, считая с нуля.
+    Index,
+    /// Сколько всего копий.
+    Count,
     /// Часть ссылки `number` из [`Words::references`].
     Reference { number: usize, part: usize },
 }
@@ -172,6 +186,23 @@ impl Formula {
     /// Что формула спрашивает. Лишнего здесь нет: по этому списку видно, от чего зависит ответ.
     pub fn inputs(&self) -> &[Input] {
         &self.inputs
+    }
+
+    /// Свой ли ответ у каждой копии картинки.
+    pub fn differs_per_copy(&self) -> bool {
+        self.inputs.contains(&Input::Index)
+    }
+
+    /// Какие части каких ссылок формула читает в другой момент, без повторов.
+    pub fn other_moments(&self) -> Vec<(usize, usize)> {
+        let reads = self.graph.ops.iter().filter_map(|op| match op {
+            Op::Read {
+                reference, part, ..
+            } => Some((usize::from(*reference), usize::from(*part))),
+            _ => None,
+        });
+        let all: std::collections::BTreeSet<_> = reads.collect();
+        all.into_iter().collect()
     }
 
     /// Номера ссылок, которые формуле действительно нужны, без повторов.

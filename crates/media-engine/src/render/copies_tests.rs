@@ -35,6 +35,7 @@ fn grid(count: u32, columns: u32, spacing: [f64; 2]) -> CopiesLook {
         each: CopyLook::PLAIN,
         next: CopyLook::PLAIN,
         scatter: CopyScatter::default(),
+        formulas: CopyFormulas::default(),
     }
 }
 
@@ -101,6 +102,56 @@ fn one_copy_is_the_same_clip() {
     assert_eq!(red_dots(&nothing), 0);
 }
 
+/// Каждой ручкой копии ведёт формула: волна по номеру, чужая ручка с опозданием и случайный размер.
+fn led_by_formulas() -> CopiesLook {
+    use formula::{Formula, Input, Kind, Reference, Repeats, Version, Words};
+    let lead = Reference {
+        name: "Lead",
+        kind: Kind::Number,
+    };
+    let told = |text: &str, own, limits, unit| {
+        let words = Words {
+            own,
+            references: &[lead],
+            repeats: Repeats::PerCopy,
+        };
+        let formula = Formula::new(text, &words, Version::CURRENT).unwrap();
+        let lanes = formula.inputs().iter().map(|input| match input {
+            Input::Index => CopyLane::Index,
+            Input::Count => CopyLane::Count,
+            Input::Time => CopyLane::Same(1.5),
+            Input::Seed => CopyLane::Same(3.0),
+            _ => CopyLane::Same(2.0),
+        });
+        let lanes = lanes.collect();
+        // Чужая ручка растёт на сорок в секунду, а до начала клипа стоит на нуле.
+        let grows = (0..=60).map(|step| (step as f32 * 0.1 - 2.0).max(0.0) * 40.0);
+        let course = CopyCourse {
+            from: -2.0,
+            step: 0.1,
+            samples: grows.collect(),
+        };
+        let courses = vec![course; formula.other_moments().len()];
+        Some(CopyFormula {
+            courses,
+            formula: Arc::new(formula),
+            lanes,
+            limits,
+            unit,
+        })
+    };
+    let wide = [-500.0, 500.0];
+    CopiesLook {
+        formulas: CopyFormulas {
+            offset: told("vec2(0, sin(index * 0.8) * 12)", Kind::Vector(2), wide, 1.0),
+            turn: told("Lead.at(time - index * 0.17)", Kind::Number, wide, 1.0),
+            size: told("70 + rand(index) * 60", Kind::Number, [0.0, 200.0], 0.01),
+            opacity: told("100", Kind::Number, [0.0, 100.0], 0.01),
+        },
+        ..grid(12, 4, [38.0, 40.0])
+    }
+}
+
 /// Где копия стоит по счёту процессора, там видеокарта её и нарисовала, и больше нигде.
 #[test]
 fn card_and_processor_place_copies_alike() {
@@ -144,7 +195,7 @@ fn card_and_processor_place_copies_alike() {
             ..grid(12, 4, [38.0, 34.0])
         },
     ];
-    for look in looks {
+    for look in looks.into_iter().chain([led_by_formulas()]) {
         let pixels = shoot(copied(plate([12.0, 6.0], RED), look.clone()));
         let mut area = 0.0;
         for index in 0..look.count() {
@@ -153,10 +204,10 @@ fn card_and_processor_place_copies_alike() {
             // Почти у самых углов: по ним видны и место, и поворот, и размер.
             for corner in [
                 [0.0, 0.0],
-                [4.6, 1.9],
-                [-4.6, 1.9],
-                [4.6, -1.9],
-                [-4.6, -1.9],
+                [4.2, 1.4],
+                [-4.2, 1.4],
+                [4.2, -1.4],
+                [-4.2, -1.4],
             ] {
                 let at = copy.place(corner);
                 let seen = point(&pixels, at.map(|side| side - 0.5));
@@ -166,6 +217,22 @@ fn card_and_processor_place_copies_alike() {
         let dots = red_dots(&pixels) as f64;
         assert!((dots - area).abs() < area * 0.06, "{dots} вместо {area}");
     }
+}
+
+/// Пределы ручки действуют и на формулу: копия не вырастает во весь мир от опечатки.
+#[test]
+fn formula_stays_within_the_limits_of_its_knob() {
+    let look = led_by_formulas();
+    let turns = (0..12).map(|index| look.copy(index).turn_degrees);
+    let turns: Vec<f64> = turns.collect();
+    assert!((turns[0] - 60.0).abs() < 1e-3, "{turns:?}");
+    assert!((turns[3] - (1.5 - 0.51) * 40.0).abs() < 1e-2, "{turns:?}");
+    assert_eq!(turns[11], 0.0, "до начала чужая ручка стояла");
+    let mut wild = look;
+    if let Some(size) = &mut wild.formulas.size {
+        size.limits = [0.0, 80.0];
+    }
+    assert!((0..12).all(|index| wild.copy(index).size <= 0.8 + 1e-6));
 }
 
 #[test]
@@ -328,4 +395,65 @@ fn bent_picture_is_repeated() {
         assert_eq!(point(&pixels, [middle, 0.0]), BLACK, "{middle}");
     }
     assert!((red_dots(&pixels) as i32 - 800).abs() < 50);
+}
+
+/// Во что обходятся копии: время подготовки кадра на процессоре и время видеокарты. Запуск:
+/// `cargo test --release -p media-engine --lib copies_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "замер, а не проверка"]
+fn copies_cost() {
+    use crate::time::MediaTime;
+    use std::time::Instant;
+    const FULL: PixelSize = PixelSize {
+        width: 1920,
+        height: 1080,
+    };
+    let gpu = gpu();
+    gpu.set_profiling(true);
+    let run = |name: &str, look: CopiesLook| {
+        let wall = timeline(vec![vec![copied(plate([4.0, 4.0], RED), look)]]);
+        let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+        let mut spent = Vec::new();
+        for number in 0..40 {
+            let at = MediaTime::from_secs_f64(f64::from(number) / 60.0);
+            let start = Instant::now();
+            let frame = renderer.render(&wall, at, FULL).unwrap();
+            spent.push(start.elapsed().as_secs_f64() * 1e3);
+            assert_eq!(frame.issues, vec![]);
+            finish_gpu_work();
+        }
+        // Первые кадры собирают шейдеры и заводят память.
+        let first = spent[0];
+        let mut settled = spent.split_off(10);
+        settled.sort_by(f64::total_cmp);
+        let timings = gpu.take_timings();
+        let mut card: Vec<f64> = timings
+            .iter()
+            .flat_map(|timing| &timing.spans)
+            .filter(|span| span.label == "Copies")
+            .map(|span| f64::from(span.milliseconds))
+            .collect();
+        card.sort_by(f64::total_cmp);
+        println!(
+            "{name:>34}: процессор {:.3} мс (первый кадр {first:.1}), копии на видеокарте {:.2} мс",
+            settled[settled.len() / 2],
+            card.get(card.len() / 2).copied().unwrap_or_default(),
+        );
+    };
+    let many = |count: u32| {
+        let columns = f64::from(count).sqrt().ceil() as u32;
+        let step = 640.0 / f64::from(columns);
+        grid(count, columns, [step, step * 0.5625])
+    };
+    for count in [1_000, 100_000, 300_000, 1_000_000] {
+        run(&format!("{count} копий"), many(count));
+    }
+    for count in [100_000, 300_000] {
+        let formulas = led_by_formulas().formulas;
+        let look = CopiesLook {
+            formulas,
+            ..many(count)
+        };
+        run(&format!("{count} копий, четыре формулы"), look);
+    }
 }

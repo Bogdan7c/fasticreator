@@ -3,7 +3,8 @@
 //! Документ хранит только ручки. Где стоит каждая копия, считает видеокарта, а процессору достаются
 //! несколько крайних для рамки выделения.
 use super::{
-    keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
+    keyframe::{KeyframeError, KnobKeyframes, TrackEdit, settled},
+    lead::PerCopy,
     mask::MaskVector,
     time::Time,
 };
@@ -57,6 +58,18 @@ impl CopiesKnob {
     /// Все ручки, видны они сейчас или нет.
     pub fn all() -> &'static [Knob] {
         &KNOBS
+    }
+
+    /// Ручки, у которых формула вправе дать каждой копии своё значение.
+    pub const EACH: [Self; 4] = [
+        Self::EachShift,
+        Self::EachTurn,
+        Self::EachSize,
+        Self::EachOpacity,
+    ];
+
+    pub fn is_each(id: Id) -> bool {
+        Self::EACH.iter().any(|knob| knob.id() == id)
     }
 
     pub fn described(id: Id) -> Option<&'static Knob> {
@@ -185,6 +198,18 @@ impl Copies {
     pub fn value_at(&self, key: Id, at: Time) -> Option<KnobValue> {
         let (knob, own) = (CopiesKnob::described(key)?, self.constant(key)?);
         Some(self.keyframes.settle(key, knob, &own, at))
+    }
+
+    /// Формула, у которой каждая копия получает свой ответ, с числами на момент `at` клипа длиной `length`.
+    /// `None` — ответ у всех один.
+    pub fn per_copy_at(&self, knob: CopiesKnob, at: Time, length: Time) -> Option<PerCopy> {
+        let id = knob.id();
+        let lead = self.keyframes.lead(id)?;
+        // Своё значение формулы — то, что было бы без неё.
+        let own = self.constant(id)?;
+        let track = self.keyframes.track(id);
+        let base = settled(knob.knob(), &own, track, None, at);
+        lead.per_copy(&base, (at, length))
     }
 
     fn settled(&self, knob: CopiesKnob, at: Time) -> KnobValue {

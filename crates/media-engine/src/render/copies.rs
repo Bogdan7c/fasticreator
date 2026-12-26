@@ -9,11 +9,15 @@ use super::{
     pins::Rubber,
 };
 use crate::{
-    error::Result,
-    timeline::{Arrangement, CopiesLook, CopyLook, Pinned, PixelSize, VisualStyle},
+    error::{EngineError, Result},
+    timeline::{
+        Arrangement, CopiesLook, CopyFormula, CopyFormulas, CopyLane, CopyLook, Pinned, PixelSize,
+        VisualStyle,
+    },
 };
+use formula::wgsl::OtherMoments;
 use gpu::{Graph, Image};
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, sync::Arc};
 
 /// Столько точек холста видеокарта закрашивает копиями за одну отправку. Это доли её предела: занять её
 /// надолго — значит остановить весь экран.
@@ -98,17 +102,141 @@ impl FrameRenderer {
     ) -> Result<Image> {
         let target = canvas(graph, output);
         let parameters = Parameters::of(&finished, style, copies, project);
+        let told = Told::by(&copies.formulas)?;
+        let numbers = bytemuck::cast_slice(&told.numbers);
         let request = CopiesRequest {
             target,
             picture: finished.picture,
             mask: finished.mask,
-            parameters: bytemuck::bytes_of(&parameters),
+            parameters: [bytemuck::bytes_of(&parameters), numbers].concat(),
+            each: told.functions,
             count: copies.count(),
             bands: bands(&finished, style, copies, (project, output)),
         };
         self.passes.add_copies(graph, request)?;
         Ok(target)
     }
+}
+
+/// Ручки «у каждой копии» на языке шейдера и числа, которые им нужны.
+struct Told {
+    functions: String,
+    /// Описания движений и входы стоят раньше самих записей: их места не зависят от длины клипа, и текст
+    /// шейдера от кадра к кадру не меняется.
+    numbers: Vec<[f32; 4]>,
+}
+
+/// Одна из таких ручек: имя, вид ответа, часть ответа формулы и число, если формулы нет.
+struct EachKnob<'a> {
+    name: &'static str,
+    kind: &'static str,
+    answer: &'static str,
+    plain: &'static str,
+    formula: &'a Option<CopyFormula>,
+}
+
+impl Told {
+    fn by(formulas: &CopyFormulas) -> Result<Self> {
+        let number = |name, plain, formula| EachKnob {
+            name,
+            kind: "f32",
+            answer: "answer[0]",
+            plain,
+            formula,
+        };
+        let knobs = [
+            EachKnob {
+                name: "offset",
+                kind: "vec2f",
+                answer: "vec2f(answer[0], answer[1])",
+                plain: "copies.offsets.xy",
+                formula: &formulas.offset,
+            },
+            number("turn", "copies.each.x", &formulas.turn),
+            number("size", "copies.each.y", &formulas.size),
+            number("opacity", "copies.each.z", &formulas.opacity),
+        ];
+        let mut functions = String::new();
+        let mut heads: Vec<[f32; 4]> = Vec::new();
+        let mut records = Vec::new();
+        for knob in &knobs {
+            let EachKnob {
+                name,
+                kind,
+                answer,
+                plain,
+                ..
+            } = knob;
+            let Some(told) = knob.formula else {
+                functions +=
+                    &format!("fn each_{name}(index: f32) -> {kind} {{ return {plain}; }}\n");
+                continue;
+            };
+            let courses_at = heads.len() * 4;
+            for course in &told.courses {
+                // Место записей станет известно, когда опишут все движения.
+                records.push((heads.len(), Arc::clone(&course.samples)));
+                let last = course.samples.len().saturating_sub(1);
+                heads.push([course.from, course.step, last as f32, 0.0]);
+            }
+            let lanes_at = heads.len() * 4;
+            let same = told.lanes.iter().map(|lane| match lane {
+                CopyLane::Same(number) => *number,
+                CopyLane::Index | CopyLane::Count => 0.0,
+            });
+            heads.extend(packed(same));
+            let inputs = told
+                .lanes
+                .iter()
+                .enumerate()
+                .map(|(place, lane)| match lane {
+                    CopyLane::Index => "index".to_owned(),
+                    CopyLane::Count => "copies.arranged.y".to_owned(),
+                    CopyLane::Same(_) => format!("number_at({}u)", lanes_at + place),
+                });
+            let inputs: Vec<String> = inputs.collect();
+            let moved = format!("{name}_moved");
+            let formula = told
+                .formula
+                .wgsl(&format!("{name}_formula"), OtherMoments::ReadBy(&moved))
+                .map_err(|error| EngineError::InvalidRequest(format!("формула копий: {error}")))?;
+            let [least, most] = told.limits;
+            functions += &format!(
+                "fn {moved}(place: u32, seconds: f32) -> f32 {{
+    return course_at({courses_at}u + place * 4u, seconds);
+}}
+{formula}
+fn each_{name}(index: f32) -> {kind} {{
+    let answer = {name}_formula({});
+    return clamp({answer}, {kind}({least:?}), {kind}({most:?})) * {:?};
+}}
+",
+                inputs.join(", "),
+                told.unit,
+            );
+        }
+        let mut numbers = heads;
+        for (head, samples) in records {
+            numbers[head][3] = (numbers.len() * 4) as f32;
+            numbers.extend(packed(samples.iter().copied()));
+        }
+        if numbers.is_empty() {
+            // Список в буфере не бывает пустым.
+            numbers.push([0.0; 4]);
+        }
+        Ok(Self { functions, numbers })
+    }
+}
+
+/// Числа по четыре: так они лежат в буфере.
+fn packed(numbers: impl Iterator<Item = f32>) -> Vec<[f32; 4]> {
+    let numbers: Vec<f32> = numbers.collect();
+    let fours = numbers.chunks(4).map(|part| {
+        let mut four = [0.0; 4];
+        four[..part.len()].copy_from_slice(part);
+        four
+    });
+    fours.collect()
 }
 
 /// Одна копия на своём месте: просто картинка клипа.
@@ -122,6 +250,7 @@ fn single() -> CopiesLook {
         each: CopyLook::PLAIN,
         next: CopyLook::PLAIN,
         scatter: Default::default(),
+        formulas: Default::default(),
     }
 }
 

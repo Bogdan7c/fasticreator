@@ -9,7 +9,7 @@ use super::{
     leads::{KnobAddressFile, address_file, address_of},
 };
 use crate::model::lead::{FormulaLink, KeptKeys, KeptMotion, LeadFormula};
-use formula::Kind;
+use formula::{Kind, Repeats};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -21,6 +21,9 @@ pub struct FormulaFile {
     /// От него зависит всё случайное.
     pub seed: u32,
     pub gives: KindFile,
+    /// У каждой копии клипа свой ответ.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_copy: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<FormulaLinkFile>,
     /// Движение, которое было у ручки до того, как формулу превратили в ключи.
@@ -95,6 +98,7 @@ pub(super) fn formula_file(formula: &LeadFormula) -> FormulaFile {
         language: formula.version(),
         seed: formula.seed(),
         gives: formula.gives().into(),
+        per_copy: formula.repeats() == Repeats::PerCopy,
         links: links.collect(),
         before: formula.before().map(|before| kept_file(before)),
     }
@@ -115,6 +119,11 @@ pub(super) fn formula_of(file: &FormulaFile) -> Result<LeadFormula, LoadError> {
         file.gives.into(),
         links.collect(),
     );
+    let formula = formula.standing(if file.per_copy {
+        Repeats::PerCopy
+    } else {
+        Repeats::Once
+    });
     let before = file.before.as_ref().map(kept_of).transpose()?;
     Ok(formula.with_before(before.map(Arc::new)))
 }

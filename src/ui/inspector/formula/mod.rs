@@ -327,7 +327,8 @@ impl FormulaRows<'_> {
                 row.with_layout(Layout::right_to_left(Align::Center), |end| {
                     end.add_space(RIGHT_GAP);
                     let button = end.link("Examples and functions");
-                    words::menu(&button, self.config, formula.gives(), draft);
+                    let place = (formula.gives(), formula.repeats());
+                    words::menu(&button, self.config, place, draft);
                 });
             });
         });
