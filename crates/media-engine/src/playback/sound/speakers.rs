@@ -1,77 +1,7 @@
-//! Общее у проигрывателя, потока звука и вызова карты: выключатель человека и счётчики.
-use super::callback::CardControl;
+//! Колонки глазами проигрывателя и потока звука: ручки, счётчики и запуск, который играет карта.
+use super::{callback::CardControl, dial::Dial};
 use crate::audio::{CardReport, PlayedRun, SoftEdge};
-use std::{
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-    time::Duration,
-};
-
-/// Всё, что трогает вызов карты. Только атомики: ждать ему нельзя.
-#[derive(Debug)]
-pub(super) struct Dial {
-    /// Не слышно, но индикатор и часы продолжают работать.
-    muted: AtomicBool,
-    /// Длина [`SoftEdge`] в наносекундах.
-    soft_edge: AtomicU64,
-    shortages: AtomicU64,
-    missing_frames: AtomicU64,
-    xruns: AtomicU64,
-    reroutes: AtomicU64,
-    returns: AtomicU64,
-    is_realtime_denied: AtomicBool,
-}
-
-impl Default for Dial {
-    fn default() -> Self {
-        Self {
-            muted: AtomicBool::default(),
-            soft_edge: AtomicU64::new(nanoseconds(SoftEdge::default())),
-            shortages: AtomicU64::default(),
-            missing_frames: AtomicU64::default(),
-            xruns: AtomicU64::default(),
-            reroutes: AtomicU64::default(),
-            returns: AtomicU64::default(),
-            is_realtime_denied: AtomicBool::default(),
-        }
-    }
-}
-
-fn nanoseconds(edge: SoftEdge) -> u64 {
-    // Длина края ограничена, поэтому помещается всегда.
-    edge.length().as_nanos() as u64
-}
-
-impl Dial {
-    pub(super) fn is_muted(&self) -> bool {
-        self.muted.load(Ordering::Relaxed)
-    }
-
-    pub(super) fn soft_edge(&self) -> SoftEdge {
-        SoftEdge::new(Duration::from_nanos(self.soft_edge.load(Ordering::Relaxed)))
-    }
-
-    /// Карта попросила больше, чем было: `missing` отсчётов прозвучат тишиной.
-    pub(super) fn count_shortage(&self, missing: usize) {
-        self.shortages.fetch_add(1, Ordering::Relaxed);
-        self.missing_frames
-            .fetch_add(missing as u64, Ordering::Relaxed);
-    }
-
-    pub(super) fn count_xrun(&self) {
-        self.xruns.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(super) fn count_reroute(&self) {
-        self.reroutes.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(super) fn note_realtime_denied(&self) {
-        self.is_realtime_denied.store(true, Ordering::Relaxed);
-    }
-}
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Запуск, который карта играет, и откуда узнать, сколько она забрала.
 struct Run {
@@ -84,7 +14,6 @@ struct Run {
     generation: u64,
 }
 
-/// Колонки глазами проигрывателя.
 #[derive(Default)]
 pub(in crate::playback) struct Speakers {
     dial: Arc<Dial>,
@@ -94,13 +23,11 @@ pub(in crate::playback) struct Speakers {
 
 impl Speakers {
     pub(in crate::playback) fn set_muted(&self, muted: bool) {
-        self.dial.muted.store(muted, Ordering::Relaxed);
+        self.dial.set_muted(muted);
     }
 
     pub(super) fn set_soft_edge(&self, edge: SoftEdge) {
-        self.dial
-            .soft_edge
-            .store(nanoseconds(edge), Ordering::Relaxed);
+        self.dial.set_soft_edge(edge);
     }
 
     pub(super) fn soft_edge(&self) -> SoftEdge {
@@ -125,7 +52,7 @@ impl Speakers {
 
     /// Пропавшая карта вернулась посреди игры.
     pub(super) fn count_return(&self) {
-        self.dial.returns.fetch_add(1, Ordering::Relaxed);
+        self.dial.count_return();
     }
 
     /// Карты больше нет, и играть ей нечего.
@@ -134,14 +61,7 @@ impl Speakers {
     }
 
     pub(super) fn report(&self) -> CardReport {
-        let count = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
         CardReport {
-            shortages: count(&self.dial.shortages),
-            missing_frames: count(&self.dial.missing_frames),
-            xruns: count(&self.dial.xruns),
-            reroutes: count(&self.dial.reroutes),
-            returns: count(&self.dial.returns),
-            is_realtime_denied: self.dial.is_realtime_denied.load(Ordering::Relaxed),
             run: self.lock_run().as_ref().and_then(|run| {
                 Some(PlayedRun {
                     start: run.start,
@@ -151,6 +71,7 @@ impl Speakers {
                     frames: run.control.frames_of(run.generation)?,
                 })
             }),
+            ..self.dial.counted()
         }
     }
 

@@ -1,4 +1,5 @@
-//! Сторож вызова карты: он не выделяет и не освобождает память и не ждёт чужих замков.
+//! Сторож памяти: вызов карты её не выделяет и не освобождает. И не ждёт занятых замков самого
+//! проигрывателя; любой другой замок ловит `lock_free`.
 use super::*;
 use crate::playback::{Session, Shared};
 use crate::test_support::{CANVAS, timeline};
@@ -101,9 +102,9 @@ fn live_through_everything(producer: &mut Producer<f32>, callback: &mut Callback
     fill(callback);
 }
 
-/// Замки проигрывателя держит кто-то другой, а карта всё равно получает звук вовремя.
+/// Оба замка проигрывателя держит кто-то другой, а карта всё равно получает звук вовремя.
 #[test]
-fn the_card_never_touches_memory_and_never_waits_for_a_lock() {
+fn the_card_never_touches_memory_and_never_waits_for_the_player() {
     let shared = Shared {
         session: Mutex::new(Session::new(Arc::new(timeline(Vec::new())), CANVAS)),
         changed: Condvar::new(),

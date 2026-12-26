@@ -18,6 +18,7 @@ use std::{
 
 mod callback;
 mod card;
+mod dial;
 mod speakers;
 #[cfg(test)]
 mod tests;

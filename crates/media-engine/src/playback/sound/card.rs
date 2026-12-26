@@ -2,7 +2,8 @@
 use super::{
     BUFFER_SECONDS, CHANNELS, FLUSH_TIMEOUT,
     callback::{Callback, CardControl},
-    speakers::{Dial, Speakers},
+    dial::Dial,
+    speakers::Speakers,
 };
 use crate::{
     error::{EngineError, Result},

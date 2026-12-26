@@ -1,6 +1,6 @@
 //! То, что карта вызывает из своего потока. Опоздать здесь нельзя: ни ждать, ни выделять память,
 //! ни освобождать её. За этим следит сторож в тестах.
-use super::{CHANNELS, speakers::Dial};
+use super::{CHANNELS, dial::Dial};
 use crate::playback::clock::AudioClock;
 use rtrb::Consumer;
 use std::{
