@@ -278,7 +278,7 @@ def scenario(inputs, folder):
             # отдельного temporary project; Enter подтверждает обычный системный Save.
             inputs.chord('Control_L', 'a')
             inputs.text(str(project))
-            capture('native-save-picker')
+            # Сам диалог не снимаем: в нём личные папки и подключённые устройства.
             inputs.chord('Return')
             process.wait(timeout=10)
             if process.returncode != 0:
