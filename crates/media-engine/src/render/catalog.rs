@@ -4,8 +4,9 @@
 //! самом шейдере, поэтому встроенный эффект рисуется тем же путём, что и написанный вчера.
 use super::{
     colour::Picture,
-    fusion::{Chain, Contract, Input, Parameters, Step, Value},
-    passes::Passes,
+    fusion::{Chain, Contract, Input, Parameters, Shape, Step, Value, converted},
+    machine::{MachineStore, Standing},
+    passes::{Passes, TRANSPARENT, canvas as canvas_of},
     tables,
 };
 use crate::{
@@ -13,10 +14,10 @@ use crate::{
     error::{EngineError, Result},
     timeline::PixelSize,
 };
-use effect_catalog::{Canvas, Pass, PassPicture, Settings, built_in};
-use gpu::{EmbeddedShader, GpuError, Graph};
+use effect_catalog::{Canvas, Effect, Pass, PassPicture, Settings, Stage, built_in};
+use gpu::{Draw, EmbeddedShader, GpuError, Graph, Load, Sampler};
 use property::{ColorKnob, Id, Knob, KnobKind, KnobValue, Opacity, Unit};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, num::NonZeroU32, sync::Arc};
 
 const SHRINK: EmbeddedShader = EmbeddedShader {
     file: "effects/shrink.wgsl",
@@ -37,6 +38,12 @@ pub(super) struct Subject {
     pub(super) pixels_per_unit: f64,
 }
 
+/// Расчёт эффекта с памятью. У остальных его нет.
+pub(super) struct Recall<'a> {
+    pub(super) store: &'a mut MachineStore,
+    pub(super) standing: Arc<Standing>,
+}
+
 /// Нужна ли какому-нибудь проходу картинка до эффекта.
 pub(super) fn needs_original(settings: &Settings) -> bool {
     let mut passes = running(settings);
@@ -55,10 +62,16 @@ pub(super) fn push(
     chain: &mut Chain,
     passes: &mut Passes,
     graph: &mut Graph,
-    settings: &Settings,
-    cost: EffectCost,
+    (settings, cost): (&Settings, EffectCost),
     subject: Subject,
+    mut recall: Option<Recall<'_>>,
 ) -> Result<()> {
+    if settings.effect().machine().is_some() && recall.is_none() {
+        chain.fail(EngineError::Gpu(
+            "эффекту с памятью не подали расчёт".into(),
+        ));
+        return Ok(());
+    }
     let planned: Result<Vec<_>> = running(settings)
         .map(|pass| {
             plan(
@@ -92,6 +105,33 @@ pub(super) fn push(
         if let Some(over) = pass.over() {
             chain.start_over(graph, picture_of(over, &named)?);
         }
+        if let (Stage::Quads { over }, Some(recall)) = (pass.stage(), &mut recall) {
+            let Some(id) = pass.id() else { continue };
+            let plan = planned.iter().find(|plan| std::ptr::eq(plan.pass, pass));
+            // Пропущенный проход прямоугольников не ставит: его картинка пуста.
+            let Some(plan) = plan else {
+                let empty = canvas_of(graph, chain.size());
+                graph.clear(empty, TRANSPARENT);
+                named.insert(id, Picture::on_screen(empty));
+                continue;
+            };
+            let mut pictures = Vec::new();
+            for picture in pass.pictures() {
+                pictures.push(picture_of(*picture, &named)?);
+            }
+            let target = (&mut *passes, &mut *graph);
+            match quads(target, recall, (settings, cost, over), plan, &pictures) {
+                Ok(picture) => {
+                    let tone = chain.tone();
+                    named.insert(id, Picture { tone, ..picture });
+                }
+                Err(error) => {
+                    chain.fail(error);
+                    return Ok(());
+                }
+            }
+            continue;
+        }
         if let Some(plan) = planned.iter().find(|plan| std::ptr::eq(plan.pass, pass)) {
             shrink_to(chain, passes, graph, plan.size)?;
             let mut step = Step::new(
@@ -101,6 +141,9 @@ pub(super) fn push(
             )
             .sized(plan.size)
             .costing(cost);
+            if let Some(recall) = &recall {
+                step = step.recalling(Arc::clone(&recall.standing));
+            }
             for picture in pass.pictures() {
                 step = step.with_picture(picture_of(*picture, &named)?);
             }
@@ -139,18 +182,98 @@ fn plan<'a>(
     full: PixelSize,
     pixels_per_unit: f64,
 ) -> Result<Plan<'a>> {
-    let contract = passes.contract(pass.shader())?;
+    let (size, pixels_per_unit) = canvas(settings, pass, full, pixels_per_unit);
+    if matches!(pass.stage(), Stage::Quads { .. }) {
+        // Свои ручки прямоугольники разбирают сами: у них другие главные функции.
+        return Ok(Plan {
+            pass,
+            size,
+            parameters: Parameters::new(),
+        });
+    }
+    let effect = settings.effect();
+    let contract = passes.contract(pass.shader(), effect.machine().map(|_| effect))?;
     let refusal = |reason: String| GpuError::Shader {
         label: pass.shader().label().to_owned(),
         fault: reason.into(),
     };
     check_pictures(&contract, pass).map_err(refusal)?;
-    let (size, pixels_per_unit) = canvas(settings, pass, full, pixels_per_unit);
-    let parameters: std::result::Result<Parameters, String> = contract
-        .fields
+    let fixed = |field: &str| pass.value(field).cloned();
+    let parameters = parameters(settings, fixed, &contract.fields, pixels_per_unit);
+    Ok(Plan {
+        pass,
+        size,
+        parameters: parameters.map_err(refusal)?,
+    })
+}
+
+/// Рисует по прямоугольнику на каждое место памяти: сами по себе, на прозрачном холсте.
+fn quads(
+    (passes, graph): (&mut Passes, &mut Graph),
+    recall: &mut Recall<'_>,
+    (settings, cost, over): (&Settings, EffectCost, Id),
+    plan: &Plan<'_>,
+    pictures: &[Picture],
+) -> Result<Picture> {
+    let effect: &Effect = settings.effect();
+    let shader = plan.pass.shader();
+    let place = effect.machine().and_then(|own| own.place_of(over));
+    let place = place.ok_or_else(|| EngineError::Gpu("прямоугольникам не из чего расти".into()))?;
+    let program = recall.store.quads(passes, effect, (shader, place))?;
+    let refusal = |reason: String| GpuError::Shader {
+        label: shader.label().to_owned(),
+        fault: reason.into(),
+    };
+    if program.pictures.len() != pictures.len() {
+        return Err(refusal(format!(
+            "the shader takes {} pictures, but `with` lists {}",
+            program.pictures.len(),
+            pictures.len()
+        ))
+        .into());
+    }
+    let mut inputs = Vec::new();
+    for (picture, space) in pictures.iter().zip(&program.pictures) {
+        inputs.push(converted(passes, graph, *picture, *space)?.image);
+    }
+    let fixed = |field: &str| plan.pass.value(field).cloned();
+    let per_pixel = recall.standing.height().max(1.0).recip();
+    let values = parameters(settings, fixed, program.form.fields(), per_pixel).map_err(refusal)?;
+    let (rows, buffers, count) = recall.standing.quads(&program, place, &values);
+    let target = canvas_of(graph, plan.size);
+    graph.draw(Draw {
+        label: effect.id().as_str().to_owned(),
+        pipeline: program.pipeline.clone(),
+        target,
+        load: Load::Clear(TRANSPARENT),
+        inputs,
+        sampler: Sampler::LINEAR,
+        parameters: rows,
+        // Прямоугольник из двух треугольников.
+        vertices: 6,
+        copies: NonZeroU32::new(count).unwrap_or(NonZeroU32::MIN),
+        buffers,
+        bands: cost.bands(plan.size),
+    });
+    Ok(Picture {
+        image: target,
+        space: program.gives,
+        ..Picture::on_screen(target)
+    })
+}
+
+/// Значения полей `fields` в единицах шейдера. `fixed` — те, что заданы в описании, а не ручкой.
+pub(super) fn parameters(
+    settings: &Settings,
+    fixed: impl Fn(&str) -> Option<KnobValue>,
+    fields: &[(impl AsRef<str>, Shape)],
+    pixels_per_unit: f64,
+) -> std::result::Result<Parameters, String> {
+    fields
         .iter()
         .map(|(field, wanted)| {
-            let value = field_value(settings, pass, field, pixels_per_unit)?;
+            let field = field.as_ref();
+            let value = field_value(settings, fixed(field).as_ref(), field, pixels_per_unit)?;
             if value.shape() != *wanted {
                 return Err(format!(
                     "`Params` field `{field}` is {wanted}, but its knob gives {}",
@@ -162,12 +285,7 @@ fn plan<'a>(
                 Id::new(field).ok_or_else(|| format!("`{field}` is not a valid field name"))?;
             Ok((name.as_str(), value))
         })
-        .collect();
-    Ok(Plan {
-        pass,
-        size,
-        parameters: parameters.map_err(refusal)?,
-    })
+        .collect()
 }
 
 /// Картинки, которых ждёт шейдер, должны совпасть с теми, что обещает описание.
@@ -250,11 +368,11 @@ fn shrink_to(
 /// Число или вектор для поля `field` структуры `Params`.
 fn field_value(
     settings: &Settings,
-    pass: &Pass,
+    fixed: Option<&KnobValue>,
     field: &str,
     pixels_per_unit: f64,
 ) -> std::result::Result<Value, String> {
-    if let Some(value) = pass.value(field) {
+    if let Some(value) = fixed {
         return plain(value).ok_or_else(|| format!("the fixed value `{field}` is not a number"));
     }
     let unknown = || format!("`Params` has the field `{field}`, but the effect has no such knob");
@@ -352,8 +470,8 @@ pub(super) fn blur(
         chain,
         passes,
         graph,
-        &settings,
-        EffectCost::BUILT_IN,
+        (&settings, EffectCost::BUILT_IN),
         subject,
+        None,
     )
 }

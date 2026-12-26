@@ -367,6 +367,7 @@ pub fn effect(name: &str, knobs: &[(&str, f32)]) -> VideoEffect {
         settings: tuned(name, knobs),
         cost: EffectCost::BUILT_IN,
         head_start: MediaTime::ZERO,
+        past: None,
     }
 }
 

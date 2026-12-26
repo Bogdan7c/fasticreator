@@ -324,6 +324,12 @@ impl EffectInstance {
         &self.kind
     }
 
+    /// Есть ли у эффекта свой расчёт: от него зависит, спрашивать ли у монтажа ветер.
+    pub fn remembers(&self) -> bool {
+        let settings = self.kind.settings();
+        settings.is_some_and(|own| own.effect().machine().is_some())
+    }
+
     pub const fn enabled(&self) -> bool {
         self.enabled
     }

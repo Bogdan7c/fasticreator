@@ -52,6 +52,8 @@ pub(in crate::render) struct Signature {
     pub(super) gives: Option<Space>,
     /// Меняется ли картинка сама, без ключей: шейдер спрашивает время.
     pub(super) moves: bool,
+    /// Просит ли эффект момент своего расчёта; стоит он сразу за местом точки.
+    pub(super) takes_now: bool,
 }
 
 impl Signature {
@@ -75,9 +77,11 @@ pub(super) struct Token<'a> {
 }
 
 /// Структура с ручками эффекта называется только так.
-const PARAMETERS: &str = "Params";
+pub(in crate::render) const PARAMETERS: &str = "Params";
 /// Тип аргумента с местом точки.
 const PLACE: &str = "Place";
+/// Тип аргумента с моментом расчёта: он есть только у инструментов с памятью.
+pub(in crate::render) const NOW: &str = "Now";
 /// Таблица, маска или плоскость декодера.
 const TEXTURE: &str = "texture_2d";
 /// Картинка, вид цвета которой эффекту не важен.
@@ -85,7 +89,8 @@ const ANY_PICTURE: &str = "AnyPicture";
 /// Результат функции, которая не меняет цвет, а только переставляет точки.
 const UNCHANGED: &str = "AsStored";
 
-pub(super) struct EffectSource<'a> {
+/// Разобранный файл, какой бы ни была его главная функция.
+pub(in crate::render) struct SourceText<'a> {
     tokens: Vec<Token<'a>>,
     /// Имена, заведённые на верхнем уровне файла.
     names: HashSet<&'a str>,
@@ -93,29 +98,27 @@ pub(super) struct EffectSource<'a> {
     fields: HashSet<usize>,
     /// Скобки, открывающие тела циклов.
     loops: Vec<usize>,
+}
+
+/// Файл эффекта, который рисует картинку: в нём `pixel` или `area`.
+pub(super) struct EffectSource<'a> {
+    text: SourceText<'a>,
     signature: Signature,
 }
 
 impl<'a> EffectSource<'a> {
     /// В ошибке — что в файле нарушает договор с рендером.
     pub(super) fn parse(text: &'a str) -> Result<Self, String> {
-        let tokens = split(text)?;
-        let (names, fields) = declarations(&tokens)?;
-        let reads = match (names.contains("pixel"), names.contains("area")) {
+        let text = SourceText::parse(text)?;
+        let reads = match (text.has("pixel"), text.has("area")) {
             (true, false) => Reads::Pixel,
             (false, true) => Reads::Area,
             (true, true) => return Err("keep one main function: either `pixel` or `area`".into()),
             (false, false) => return Err("there is no main function `pixel` or `area`".into()),
         };
-        let signature = signature(&tokens, reads)?;
-        guard::check_expansion(&tokens)?;
-        let loops = guard::loop_bodies(&tokens)?;
         Ok(Self {
-            tokens,
-            names,
-            fields,
-            loops,
-            signature,
+            signature: signature(&text, reads)?,
+            text,
         })
     }
 
@@ -123,17 +126,95 @@ impl<'a> EffectSource<'a> {
         &self.signature
     }
 
-    pub(super) fn has_parameters(&self) -> bool {
-        self.names.contains(PARAMETERS)
+    pub(super) const fn text(&self) -> &SourceText<'a> {
+        &self.text
     }
 
-    /// Тот же текст, где все свои имена начинаются с `prefix`, а циклы не бесконечны.
-    pub(super) fn with_prefix(&self, prefix: &str) -> String {
+    pub(super) fn has_parameters(&self) -> bool {
+        self.text.has(PARAMETERS)
+    }
+}
+
+impl<'a> SourceText<'a> {
+    pub(in crate::render) fn parse(text: &'a str) -> Result<Self, String> {
+        let tokens = split(text)?;
+        let (names, fields) = declarations(&tokens)?;
+        guard::check_expansion(&tokens)?;
+        let loops = guard::loop_bodies(&tokens)?;
+        Ok(Self {
+            tokens,
+            names,
+            fields,
+            loops,
+        })
+    }
+
+    /// Объявлено ли это имя в самом файле.
+    pub(in crate::render) fn has(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    /// Встречается ли имя в тексте хоть раз.
+    pub(in crate::render) fn mentions(&self, name: &str) -> bool {
+        let mut tokens = self.tokens.iter();
+        tokens.any(|token| token.kind == Kind::Name && token.text == name)
+    }
+
+    /// Слова без пробелов и комментариев.
+    fn words(&self) -> impl Iterator<Item = &'a str> {
+        let meaningful = self.tokens.iter().filter(|token| token.kind != Kind::Rest);
+        meaningful.map(|token| token.text)
+    }
+
+    /// Типы аргументов функции и всё, что написано после них. Для неизвестной функции — пусто.
+    pub(in crate::render) fn arguments(&self, function: &str) -> (Vec<&'a str>, Vec<&'a str>) {
+        let words: Vec<_> = self.words().collect();
+        let header = words
+            .windows(2)
+            .position(|pair| pair == ["fn", function])
+            .map_or(&[][..], |start| &words[start..]);
+        let end = header.iter().position(|word| *word == ")");
+        let (arguments, rest) = header.split_at(end.unwrap_or(header.len()));
+        // Двоеточие в списке аргументов стоит только между именем и типом.
+        let types = arguments.windows(2).filter(|pair| pair[0] == ":");
+        (types.map(|pair| pair[1]).collect(), rest.to_vec())
+    }
+
+    /// Поля структуры `Params` по порядку вместе с их типами.
+    pub(in crate::render) fn parameters(&self) -> Result<Vec<(&'a str, String)>, String> {
+        let mut words = self.words().peekable();
+        let mut fields = Vec::new();
+        while let Some(word) = words.next() {
+            if word == "struct" && words.peek() == Some(&PARAMETERS) {
+                break;
+            }
+        }
+        words.next();
+        if words.next() != Some("{") {
+            return Ok(fields);
+        }
+        while let Some(name) = words.next().filter(|word| *word != "}") {
+            if words.next() != Some(":") {
+                return Err(format!("write the `Params` field `{name}` as `name: type`"));
+            }
+            let mut kind = String::new();
+            while let Some(word) = words.next_if(|word| !matches!(*word, "," | "}")) {
+                kind.push_str(word);
+            }
+            words.next_if_eq(&",");
+            fields.push((name, kind));
+        }
+        Ok(fields)
+    }
+
+    /// Тот же текст, где все свои имена начинаются с `prefix`, а циклы не бесконечны. `given` — имена, которые этому файлу
+    /// даёт сборка: приставка нужна и им.
+    pub(in crate::render) fn with_prefix(&self, prefix: &str, given: &[String]) -> String {
         let mut text = String::new();
         let mut previous = "";
         for (index, token) in self.tokens.iter().enumerate() {
             let own = token.kind == Kind::Name
-                && self.names.contains(token.text)
+                && (self.names.contains(token.text) || given.iter().any(|name| name == token.text))
                 && !matches!(previous, "." | "@")
                 && !self.fields.contains(&index);
             if own {
@@ -152,27 +233,14 @@ impl<'a> EffectSource<'a> {
 }
 
 /// Типы аргументов и результата главной функции.
-fn signature(tokens: &[Token<'_>], reads: Reads) -> Result<Signature, String> {
+fn signature(text: &SourceText<'_>, reads: Reads) -> Result<Signature, String> {
     let function = match reads {
         Reads::Pixel => "pixel",
         Reads::Area => "area",
     };
-    let words: Vec<_> = tokens
-        .iter()
-        .filter(|token| token.kind != Kind::Rest)
-        .map(|token| token.text)
-        .collect();
-    let header = words
-        .windows(2)
-        .position(|pair| pair == ["fn", function])
-        .map_or(&[][..], |start| &words[start..]);
-    let end = header.iter().position(|word| *word == ")");
-    let (arguments, result) = header.split_at(end.unwrap_or(header.len()));
-    // Двоеточие в списке аргументов стоит только между именем и типом.
-    let mut types = arguments
-        .windows(2)
-        .filter(|pair| pair[0] == ":")
-        .map(|pair| pair[1]);
+    let (types, result) = text.arguments(function);
+    let takes_now = types.contains(&NOW);
+    let mut types = types.into_iter();
     let first = types.next().unwrap_or("nothing");
     let takes = match reads {
         Reads::Pixel => Some(Space::declared_by(first).ok_or_else(|| {
@@ -197,7 +265,7 @@ fn signature(tokens: &[Token<'_>], reads: Reads) -> Result<Signature, String> {
             input.ok_or_else(|| format!("`{function}` cannot take {name}"))
         })
         .collect::<Result<_, _>>()?;
-    let gives = match result {
+    let gives = match result.as_slice() {
         [")", "-", ">", name, ..] => match Space::declared_by(name) {
             Some(space) => Some(space),
             None if *name == UNCHANGED && reads == Reads::Area => None,
@@ -214,9 +282,8 @@ fn signature(tokens: &[Token<'_>], reads: Reads) -> Result<Signature, String> {
         takes,
         inputs,
         gives,
-        moves: tokens
-            .iter()
-            .any(|token| token.kind == Kind::Name && token.text == CLOCK),
+        moves: text.mentions(CLOCK),
+        takes_now,
     })
 }
 
@@ -345,11 +412,12 @@ fn pixel(color: Grade, at: Place, p: Params) -> Grade { return color * curve(p.g
             inputs: Vec::new(),
             gives: Some(Space::Grade),
             moves: false,
+            takes_now: false,
         };
         assert_eq!(source.signature(), &expected);
         assert!(source.has_parameters());
         assert_eq!(
-            source.with_prefix("a_"),
+            source.text().with_prefix("a_", &[]),
             "/* gain /* внутри */ */ struct a_Params { gain: f32, size: vec2f }
 const a_gain = 2.0e1; // gain
 fn a_curve(x: f32) -> f32 { return x * a_gain; }
@@ -367,6 +435,7 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
             inputs: vec![Input::Colour(Space::Screen), Input::Data],
             gives: Some(Space::Light),
             moves: false,
+            takes_now: false,
         };
         assert_eq!(read(masked), expected);
         let flip = "fn area(picture: AnyPicture, at: Place) -> AsStored {}";
@@ -376,10 +445,31 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
             inputs: Vec::new(),
             gives: None,
             moves: false,
+            takes_now: false,
         };
         assert_eq!(read(flip), expected);
         let blur = read("fn area(picture: LightPicture, at: Place) -> Light {}");
         assert_eq!(blur.takes, Some(Space::Light));
+    }
+
+    #[test]
+    fn knobs_are_read_in_the_order_they_are_written() {
+        let text = "struct Params { size: vec2<f32>, /* : */ look: Curve,\n    gain: f32 }
+fn advance(i: u32, now: Now, p: Params) { grid[i] = p.gain; }";
+        let source = SourceText::parse(text).unwrap();
+        let expected = [("size", "vec2<f32>"), ("look", "Curve"), ("gain", "f32")];
+        let expected = expected.map(|(name, kind)| (name, kind.to_owned()));
+        assert_eq!(source.parameters().unwrap(), expected);
+        assert_eq!(source.arguments("advance").0, ["u32", "Now", "Params"]);
+        assert!(source.mentions("grid") && !source.has("grid"));
+        let given = ["grid".to_owned()];
+        assert!(
+            source
+                .with_prefix("a_", &given)
+                .contains("a_grid[i] = p.gain")
+        );
+        let empty = SourceText::parse("fn advance(i: u32) {}").unwrap();
+        assert!(empty.parameters().unwrap().is_empty());
     }
 
     #[test]
@@ -416,7 +506,10 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
     loop { continuing { break if x > 1; } }
     return look(picture, at.uv); // for { }
 }";
-        let source = EffectSource::parse(text).unwrap().with_prefix("a_");
+        let source = EffectSource::parse(text)
+            .unwrap()
+            .text()
+            .with_prefix("a_", &[]);
         assert_eq!(source.matches("{ if out_of_loops() { break; }").count(), 3);
         assert!(source.contains("x++) { if out"), "{source}");
         let reason = |text| EffectSource::parse(text).err().unwrap();
@@ -438,6 +531,10 @@ fn a_pixel(color: Grade, at: Place, p: a_Params) -> Grade { return color * a_cur
         assert!(EffectSource::parse(&chain(8)).is_ok());
         let reason = EffectSource::parse(&chain(20)).err().unwrap();
         assert!(reason.contains("too long"), "{reason}");
+        // Переменная с именем функции — не вызов.
+        let twin = "fn curve(x: f32) -> f32 { return x; }
+fn pixel(color: Light, at: Place) -> Light { let curve = curve(1.0); return color * curve; }";
+        assert!(EffectSource::parse(twin).is_ok());
         let circle = "fn a() { b(); } fn b() { a(); }
 fn pixel(color: Light, at: Place) -> Light { return color; }";
         let reason = EffectSource::parse(circle).err().unwrap();

@@ -6,6 +6,7 @@ use super::{PlaybackPlan, track::PlaybackClip};
 use crate::{
     engine::{clip_area::resting_area, solids::Look},
     model::{
+        creative::EffectInstance,
         ids::ClipId,
         mask::{MaskStack, MaskVector},
         media::MediaSource,
@@ -140,13 +141,21 @@ impl World {
         self.forces.iter().chain(&self.joints).cloned().collect()
     }
 
-    /// Силы монтажа, в котором считать нечего, но летят частицы: ветер дует и на них.
-    pub(super) fn forces_on_particles(
+    /// Силы монтажа, в котором считать нечего, но летят частицы или работает инструмент со своим расчётом: ветер дует и на
+    /// них.
+    pub(super) fn forces_on_the_rest(
         project: &Project,
         montage: &MontageView,
     ) -> Vec<PlaybackClip> {
-        let is_cloud = |clip: &Clip| matches!(clip.content(), ClipContent::Simulation(_));
-        if !montage.clips().any(is_cloud) {
+        let feels = |clip: &Clip| {
+            matches!(clip.content(), ClipContent::Simulation(_))
+                || clip
+                    .effects()
+                    .instances()
+                    .iter()
+                    .any(EffectInstance::remembers)
+        };
+        if !montage.clips().any(feels) {
             return Vec::new();
         }
         let tracks = montage.tracks();

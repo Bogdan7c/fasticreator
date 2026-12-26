@@ -144,7 +144,7 @@ fn is_read_only(space: AddressSpace) -> bool {
 }
 
 /// Размер элемента списка без заданной длины: он бывает самим буфером или последним полем.
-fn list_item_bytes(module: &Module, kind: &TypeInner) -> u32 {
+pub(crate) fn list_item_bytes(module: &Module, kind: &TypeInner) -> u32 {
     match kind {
         TypeInner::Array {
             size: ArraySize::Dynamic,

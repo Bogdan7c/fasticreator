@@ -193,7 +193,7 @@ impl MontagePlan {
             Some(world) => world.unseen(),
             None => {
                 joined.clear();
-                World::forces_on_particles(project, montage)
+                World::forces_on_the_rest(project, montage)
             }
         };
         let everyone = world.as_ref().filter(|_| !joined.is_empty());

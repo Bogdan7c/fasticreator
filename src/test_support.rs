@@ -422,6 +422,32 @@ pub(crate) fn sample_files() -> effect_catalog::EffectFiles {
     effect_catalog::EffectFiles::new(file!("effect.toml"), shaders)
 }
 
+/// Эффект из папки образцов `samples`: читается с диска так же, как папка пользователя.
+pub(crate) fn folder_files(name: &str) -> effect_catalog::EffectFiles {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/effect-catalog/samples");
+    let folder = samples.join(name);
+    let shaders: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == "wgsl"))
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read_to_string(&path).unwrap())
+        })
+        .collect();
+    let description = fs::read_to_string(folder.join("effect.toml")).unwrap();
+    let shaders = shaders
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()));
+    effect_catalog::EffectFiles::new(&description, shaders)
+}
+
+pub(crate) fn folder_effect(name: &str) -> crate::model::creative::EffectKind {
+    let effect = effect_catalog::Effect::from_files(folder_files(name)).unwrap();
+    let settings = effect_catalog::Settings::new(std::sync::Arc::new(effect));
+    crate::model::creative::EffectKind::Catalog(settings)
+}
+
 /// Кладёт файлы эффекта в папку `folder`, как это сделал бы автор.
 pub(crate) fn write_effect(folder: &Path, files: &effect_catalog::EffectFiles) {
     fs::create_dir_all(folder).unwrap();

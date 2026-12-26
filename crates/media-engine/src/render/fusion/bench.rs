@@ -8,6 +8,7 @@ use crate::{
         effects,
         geometry::MaskSpace,
         lut::LutCache,
+        machine::MachineStore,
         mask::MaskCache,
         object_mask::Objects,
         passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT},
@@ -142,11 +143,14 @@ pub(super) fn apply(
     let mut tools = effects::Tools {
         passes,
         luts: &mut LutCache::default(),
+        machines: &mut MachineStore::default(),
+        frame: 1,
         masks: &mut MaskCache::default(),
         graph,
     };
     let ground = effects::Ground {
         pixels_per_unit: 1.0,
+        sides: [SIZE.width, SIZE.height].map(f64::from),
         space: MaskSpace::whole_frame(SIZE),
         objects: Objects::default(),
     };

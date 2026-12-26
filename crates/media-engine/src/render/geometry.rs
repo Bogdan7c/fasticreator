@@ -159,6 +159,11 @@ impl Extent {
         }
     }
 
+    /// Стороны в кадре проекта.
+    pub(super) const fn sides(&self) -> [f64; 2] {
+        [self.laid.0, self.laid.1]
+    }
+
     /// Нарисованное занимает столько места, сколько ему нужно, пусть и больше кадра. Обрезки у него
     /// нет.
     pub(super) const fn drawn(sides: [f64; 2]) -> Self {

@@ -1,0 +1,126 @@
+# Флаг из папки: ткань из узлов, на которой едет картинка клипа. Образец инструмента с памятью.
+format_version = 1
+id = "flying-flag"
+name = "Flying Flag"
+about = "Turns the clip into a cloth flag that waves in the wind"
+category = "Simulation"
+tags = ["cloth", "banner", "fabric", "wind", "wave"]
+author = "Fasticut"
+shared = "knot.wgsl"
+steps_per_second = 120
+warm_up = "already"
+
+[[knob]]
+id = "wind"
+name = "Wind"
+about = "How hard the wind blows. A Wind clip on the timeline adds to it"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [-500, 500]
+
+[[knob]]
+id = "gusts"
+name = "Gusts"
+about = "How uneven the wind is"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 200]
+limits = [0, 500]
+
+[[knob]]
+id = "weight"
+name = "Weight"
+about = "The higher the value, the more the flag hangs down"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 300]
+limits = [0, 1000]
+
+[[knob]]
+id = "folds"
+name = "Folds"
+about = "Light and shade on the folds"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 400]
+
+[[knob]]
+id = "size"
+name = "Size"
+about = "Size of the flag inside the frame"
+type = "float"
+unit = "percent"
+default = 72
+slider = [20, 100]
+limits = [5, 300]
+
+[[knob]]
+id = "detail"
+name = "Detail"
+about = "Rows of knots in the cloth: more make finer folds and take longer"
+group = "More"
+type = "integer"
+default = 32
+slider = [16, 64]
+limits = [8, 128]
+animate = "never"
+
+[[knob]]
+id = "tightness"
+name = "Tightness"
+about = "How many times a step the threads are pulled together: more makes the cloth stiffer"
+group = "More"
+type = "integer"
+default = 16
+slider = [4, 40]
+limits = [1, 64]
+
+[[knob]]
+id = "already"
+name = "Already Flying"
+about = "How long the flag has been flying when the clip starts"
+group = "More"
+type = "float"
+unit = "seconds"
+default = 3
+slider = [0, 10]
+limits = [0, 60]
+animate = "never"
+
+[[memory]]
+id = "cloth"
+of = "Knot"
+rows = { knob = "detail", most = 128 }
+turns = true
+
+[[step]]
+shader = "blow.wgsl"
+over = "cloth"
+turn = ["cloth"]
+
+[[step]]
+shader = "pull.wgsl"
+over = "cloth"
+repeat = { knob = "tightness", most = 64 }
+turn = ["cloth"]
+
+[[step]]
+shader = "rest.wgsl"
+over = "cloth"
+
+[[pass]]
+id = "flag"
+stage = "quads"
+over = "cloth"
+shader = "sew.wgsl"
+with = ["original"]
+
+[[pass]]
+over = "flag"
+shader = "show.wgsl"

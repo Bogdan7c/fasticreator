@@ -1,16 +1,22 @@
 //! Видимая часть одного монтажа: дорожки снизу вверх и картинки, которыми вырезаны их клипы.
 use super::{
-    ClipLook, Materials, TrailLook, Transitions, copies, fall, matter, pins, to_media_range,
+    Air, ClipLook, Materials, TrailLook, Transitions, copies, fall, matter, pins, to_media_range,
     to_media_time,
 };
 use crate::engine::{
-    effects, masks, motion,
+    effects::{self, Around},
+    masks, motion,
     plan::{MontagePlan, Part, PlaybackTrack, particle::CardPicture, track::PlaybackClip},
     shapes::shape_content,
     titles,
 };
 use crate::model::{
-    creative, ids::ClipId, matte, media::MediaKind, physics::ComesFrom, project::ClipContent,
+    creative::{self, EffectInstance},
+    ids::ClipId,
+    matte,
+    media::MediaKind,
+    physics::ComesFrom,
+    project::ClipContent,
     simulation::Simulation,
 };
 use media_engine::{
@@ -198,6 +204,19 @@ impl<'plan> MontagePicture<'plan> {
             }
         };
         let footage = materials.footage(clip);
+        let around = Around {
+            permits: materials.permits.clone(),
+            air: if clip
+                .effects()
+                .instances()
+                .iter()
+                .any(EffectInstance::remembers)
+            {
+                Arc::new(Air::of(self.montage()))
+            } else {
+                Arc::default()
+            },
+        };
         Some(VisualClip {
             id: clip.id().value(),
             range: to_media_range(clip.timeline()),
@@ -209,9 +228,7 @@ impl<'plan> MontagePicture<'plan> {
                 Arc::new(ClipLook(clip.clone()))
             },
             effects: motion::with_blur(
-                materials
-                    .look
-                    .effects(clip, footage.clone(), materials.permits),
+                materials.look.effects(clip, footage.clone(), &around),
                 clip,
                 materials.permits,
             ),

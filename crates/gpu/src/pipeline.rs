@@ -194,24 +194,13 @@ struct CheckedShader {
 
 impl CheckedShader {
     fn new(label: &str, wgsl: &str) -> Result<Self> {
-        let module = wgsl::parse_str(wgsl)
-            .map_err(|error| ShaderFault {
-                summary: error.message().to_owned(),
-                line: error.location(wgsl).map(|place| place.line_number),
-                report: error.emit_to_string(wgsl),
-            })
-            .map_err(|fault| shader_error(label, fault))?;
+        let module = parsed(label, wgsl)?;
         let info = valid::Validator::new(
             valid::ValidationFlags::all(),
             valid::Capabilities::IMMEDIATES,
         )
         .validate(&module)
-        .map_err(|error| ShaderFault {
-            summary: innermost(error.as_inner()),
-            line: error.location(wgsl).map(|place| place.line_number),
-            report: error.emit_to_string(wgsl),
-        })
-        .map_err(|fault| shader_error(label, fault))?;
+        .map_err(|error| invalid(label, wgsl, &error))?;
         let interface =
             Interface::read(&module).map_err(|reason| shader_error(label, reason.into()))?;
         Ok(Self {
@@ -219,6 +208,42 @@ impl CheckedShader {
             info,
             interface,
         })
+    }
+}
+
+/// Разбирает текст. Строку ошибки знает только naga: авторам чужих шейдеров без неё не обойтись.
+pub(crate) fn parsed(label: &str, wgsl: &str) -> Result<naga::Module> {
+    wgsl::parse_str(wgsl).map_err(|error| {
+        let fault = ShaderFault {
+            summary: error.message().to_owned(),
+            line: error.location(wgsl).map(|place| place.line_number),
+            report: error.emit_to_string(wgsl),
+        };
+        shader_error(label, fault)
+    })
+}
+
+/// То, что текст разобран, но нарушает правила языка.
+pub(crate) fn invalid(
+    label: &str,
+    wgsl: &str,
+    error: &naga::WithSpan<valid::ValidationError>,
+) -> GpuError {
+    let fault = ShaderFault {
+        summary: innermost(error.as_inner()),
+        line: error.location(wgsl).map(|place| place.line_number),
+        report: error.emit_to_string(wgsl),
+    };
+    shader_error(label, fault)
+}
+
+/// Чтение и запись за краем буфера упираются в последний элемент. Номера, известные заранее, naga проверила сама, и
+/// лишней работы у них нет.
+pub(crate) fn kept_inside() -> BoundsCheckPolicies {
+    BoundsCheckPolicies {
+        index: BoundsCheckPolicy::Restrict,
+        buffer: BoundsCheckPolicy::Restrict,
+        ..BoundsCheckPolicies::default()
     }
 }
 
@@ -252,14 +277,9 @@ impl CompiledShader {
             info,
             interface,
         } = CheckedShader::new(spec.label, spec.wgsl)?;
-        // Шейдер бывает чужим: чтение за краем массива или буфера упирается в последний элемент.
-        // Номера, известные заранее, naga проверила сама, и лишней работы у них нет.
         let options = spv::Options {
-            bounds_check_policies: BoundsCheckPolicies {
-                index: BoundsCheckPolicy::Restrict,
-                buffer: BoundsCheckPolicy::Restrict,
-                ..BoundsCheckPolicies::default()
-            },
+            // Шейдер бывает чужим.
+            bounds_check_policies: kept_inside(),
             ..spv::Options::default()
         };
         let stage = |shader_stage, entry_point: &str| {

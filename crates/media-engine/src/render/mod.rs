@@ -17,6 +17,7 @@ mod lead;
 mod letters;
 mod limp;
 mod lut;
+mod machine;
 mod mask;
 mod matte;
 mod matter;
@@ -261,6 +262,7 @@ pub struct FrameRenderer {
     texts: letters::TextCache,
     outlines: shapes::OutlineCache,
     dust: dust::DustStore,
+    machines: machine::MachineStore,
     readers: HashMap<ClipPath, OpenReader>,
     /// Холсты прошлых кадров служат следующим.
     canvases: CanvasPool,
@@ -373,6 +375,7 @@ impl FrameRenderer {
             texts: letters::TextCache::default(),
             outlines: shapes::OutlineCache::default(),
             dust: dust::DustStore::default(),
+            machines: machine::MachineStore::default(),
             readers: HashMap::new(),
             canvases: CanvasPool::default(),
             frame_number: 0,
@@ -550,6 +553,7 @@ impl FrameRenderer {
         self.veils.clear();
         self.texts.clear();
         self.dust.clear();
+        self.machines.clear();
         self.canvases.clear();
     }
 
@@ -580,6 +584,7 @@ impl FrameRenderer {
         self.texts.begin_frame();
         self.outlines.begin_frame();
         self.dust.begin_frame(self.frame_number);
+        self.machines.begin_frame(self.frame_number);
         Assembly {
             scene: Scene {
                 timeline,
@@ -864,6 +869,7 @@ impl FrameRenderer {
         }
         let ground = effects::Ground {
             pixels_per_unit,
+            sides: extent.sides(),
             space: MaskSpace::on_picture(extent, &style),
             objects,
         };
@@ -1001,6 +1007,8 @@ impl FrameRenderer {
             passes: &mut self.passes,
             luts: &mut self.luts,
             masks: &mut self.masks,
+            machines: &mut self.machines,
+            frame: self.frame_number,
             graph: &mut assembly.graph,
         };
         let running = assembly.scene.at.saturating_sub(clip.range.start);
@@ -1058,6 +1066,7 @@ impl FrameRenderer {
             // Размытие задано в пикселях проекта: в превью и в экспорте оно одинаковое.
             pixels_per_unit: f64::from(assembly.scene.output.width)
                 / f64::from(project.width.max(1)),
+            sides: [project.width, project.height].map(f64::from),
             space: MaskSpace::whole_frame(project),
             // Своей картинки у слоя нет, и вырезать не из чего.
             objects: object_mask::Objects::default(),

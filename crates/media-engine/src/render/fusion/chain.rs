@@ -7,12 +7,15 @@ use crate::{
     error::{EngineError, Result},
     render::{
         colour::{Picture, Space},
+        machine::Standing,
         passes::{Passes, TRANSPARENT, canvas},
     },
     timeline::PixelSize,
 };
 use color::Tone;
+use effect_catalog::Effect;
 use gpu::{Draw, Graph, Image, Load, Sampler};
+use std::sync::Arc;
 
 /// Сколько картинок читает один проход. Любой драйвер обязан принять 16; запас оставлен
 /// тому, что добавит сам рендер.
@@ -58,6 +61,8 @@ pub(in crate::render) struct Step {
     cost: EffectCost,
     /// Время эффекта в секундах. `None` — шейдер о нём не спрашивает.
     time: Option<f32>,
+    /// Память инструмента, если проход её читает.
+    standing: Option<Arc<Standing>>,
 }
 
 impl Step {
@@ -74,6 +79,7 @@ impl Step {
             size: None,
             cost: EffectCost::BUILT_IN,
             time: None,
+            standing: None,
         }
     }
 
@@ -99,6 +105,16 @@ impl Step {
     pub(in crate::render) fn with_picture(mut self, picture: Picture) -> Self {
         self.extras.push(Extra::Colour(picture));
         self
+    }
+
+    /// Проход читает память инструмента, поэтому рисуется отдельно от соседей.
+    pub(in crate::render) fn recalling(mut self, standing: Arc<Standing>) -> Self {
+        self.standing = Some(standing);
+        self
+    }
+
+    pub(super) fn recalls(&self) -> Option<&Arc<Effect>> {
+        self.standing.as_ref().map(|standing| standing.effect())
     }
 
     pub(super) fn inputs(&self) -> Vec<Input> {
@@ -166,6 +182,11 @@ impl Chain {
             steps: vec![first],
             failures: Vec::new(),
         }
+    }
+
+    /// Как свет картинки показывают на экране.
+    pub(in crate::render) const fn tone(&self) -> Tone {
+        self.tone
     }
 
     pub(in crate::render) const fn size(&self) -> PixelSize {
@@ -276,6 +297,8 @@ impl Chain {
             // Картинка сразу готовится в нужном виде: переводить каждую выборку вышло бы дороже.
             self.draw(passes, graph, signature.takes)?;
         } else if disagrees
+            || step.standing.is_some()
+            || self.steps.iter().any(|old| old.standing.is_some())
             || taken + step.extras.len() > MAX_TEXTURES
             || self
                 .steps
@@ -402,7 +425,12 @@ impl Chain {
             ),
             vertices: 3,
             copies: Draw::ONCE,
-            buffers: Vec::new(),
+            buffers: steps
+                .first()
+                .and_then(|step| step.standing.as_ref())
+                .zip(program.slots.as_ref())
+                .map(|(standing, slots)| standing.with_moment(slots))
+                .unwrap_or_default(),
             bands: cost.bands(self.size),
         });
         self.picture = Some(Picture {
@@ -415,7 +443,7 @@ impl Chain {
 }
 
 /// Та же картинка в виде `wanted`.
-fn converted(
+pub(in crate::render) fn converted(
     passes: &mut Passes,
     graph: &mut Graph,
     picture: Picture,

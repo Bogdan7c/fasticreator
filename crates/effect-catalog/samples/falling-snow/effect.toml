@@ -1,0 +1,128 @@
+# Снег из папки: частицы со своим расчётом. Образец инструмента с памятью, ядро о нём ничего не знает.
+format_version = 1
+id = "falling-snow"
+name = "Falling Snow"
+about = "Snow falls over the picture, drifts with the wind and piles up at the bottom"
+category = "Simulation"
+tags = ["winter", "blizzard", "particles", "weather"]
+author = "Fasticut"
+shared = "flake.wgsl"
+steps_per_second = 60
+warm_up = "already"
+
+[[knob]]
+id = "amount"
+name = "Flakes"
+about = "How many flakes are in the air"
+type = "integer"
+default = 1500
+slider = [50, 6000]
+limits = [1, 60000]
+animate = "never"
+
+[[knob]]
+id = "size"
+name = "Size"
+about = "Size of the nearest flakes"
+type = "float"
+unit = "pixels"
+default = 14
+slider = [2, 60]
+limits = [1, 200]
+
+[[knob]]
+id = "speed"
+name = "Speed"
+about = "The higher the value, the faster the snow falls"
+type = "float"
+unit = "percent"
+default = 100
+slider = [10, 300]
+limits = [0, 1000]
+
+[[knob]]
+id = "flutter"
+name = "Flutter"
+about = "How much the flakes sway on their way down"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 200]
+limits = [0, 1000]
+
+[[knob]]
+id = "settles"
+name = "Settles"
+about = "How fast a snowdrift grows at the bottom"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 400]
+limits = [0, 5000]
+
+[[knob]]
+id = "color"
+name = "Color"
+about = "Color of the snow"
+type = "color"
+default = "#f4f7ff"
+space = "grade"
+
+[[knob]]
+id = "already"
+name = "Already Falling"
+about = "How long it has been snowing when the clip starts"
+type = "float"
+unit = "seconds"
+default = 6
+slider = [0, 30]
+limits = [0, 120]
+animate = "never"
+
+[[knob]]
+id = "seed"
+name = "Seed"
+about = "Another number gives another snowfall"
+type = "seed"
+animate = "never"
+
+[[memory]]
+id = "flakes"
+of = "Flake"
+count = { knob = "amount", most = 60000 }
+
+# Сколько снега упало на каждый столбик низа, в тысячных долях.
+[[memory]]
+id = "fallen"
+of = "atomic<u32>"
+count = 512
+
+# Сугроб осыпается, поэтому ему нужна прежняя высота соседей.
+[[memory]]
+id = "drift"
+of = "f32"
+count = 512
+turns = true
+
+[[step]]
+shader = "fall.wgsl"
+over = "flakes"
+
+[[step]]
+shader = "settle.wgsl"
+over = "drift"
+turn = ["drift"]
+
+[[pass]]
+id = "snow"
+stage = "quads"
+over = "flakes"
+shader = "paint.wgsl"
+
+[[pass]]
+over = "original"
+shader = "lay.wgsl"
+with = ["snow"]
+
+[tile]
+values = { amount = 260, size = 60, already = 12, settles = 400 }

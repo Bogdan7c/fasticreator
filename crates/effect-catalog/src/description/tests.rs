@@ -534,8 +534,8 @@ fn what_belongs_to_a_transition_is_refused_elsewhere() {
     );
     let limits = cut("course = \"peak\"\nlimits = [-5, 20]", "");
     assert!(limits.is_ok());
-    let compute = problem(cut("", "stage = \"compute\""));
-    assert_eq!(compute, Problem::PlannedStage("compute".to_owned()));
+    let quads = problem(cut("", "id = \"a\"\nstage = \"quads\"\nover = \"dots\""));
+    assert_eq!(quads, Problem::UnknownMemory("dots".to_owned()));
 }
 
 #[test]

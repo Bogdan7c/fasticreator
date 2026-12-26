@@ -3,12 +3,12 @@ use super::{
     error::{DescriptionError, Place, Problem, expected},
     fields::{CanvasField, PassFields},
 };
-use crate::{Canvas, EffectFiles, Pass, PassPicture, Role, Shader};
+use crate::{Canvas, EffectFiles, Machine, Pass, PassPicture, Role, Shader, Stage};
 use property::{
     Id, Knob, KnobKind, KnobValue, Unit,
     description::{Problem as KnobProblem, conditions, id_of, line_of, single},
 };
-use std::fmt::Write as _;
+use std::{collections::BTreeMap, fmt::Write as _};
 use toml::{Spanned, Value};
 
 const MAX_PASSES: usize = 16;
@@ -20,49 +20,109 @@ const SMALLEST_SHARE: f32 = 1.0 / 64.0;
 const ORIGINAL: &str = "original";
 const OUTGOING: &str = "outgoing";
 const INCOMING: &str = "incoming";
-/// Проход, который рисует. Вычислительные ещё впереди.
+/// Проход, который рисует картинку целиком, и проход, который ставит прямоугольники по местам памяти.
 const DRAWS: &str = "draw";
-const COMPUTES: &str = "compute";
+const QUADS: &str = "quads";
+
+/// Шейдеры рядом с описанием.
+pub(super) struct Shaders<'a> {
+    pub(super) files: &'a EffectFiles,
+    pub(super) effect: Id,
+    /// Постоянные с номерами вариантов списков.
+    pub(super) names: String,
+    /// Имя файла, который дописывают к каждому шейдеру.
+    pub(super) shared: Option<String>,
+}
+
+impl<'a> Shaders<'a> {
+    pub(super) fn new(
+        files: &'a EffectFiles,
+        effect: Id,
+        knobs: &[Knob],
+        shared: Option<String>,
+    ) -> Self {
+        Self {
+            files,
+            effect,
+            names: option_names(knobs),
+            shared,
+        }
+    }
+
+    pub(super) fn named(&self, file: &str) -> Result<Shader, Problem> {
+        let text = |file: &str| {
+            let text = self.files.shaders.get(file);
+            let text = text.ok_or_else(|| Problem::NoShader(file.to_owned()))?;
+            if text.len() > MAX_SHADER_BYTES {
+                let most = MAX_SHADER_BYTES;
+                return Err(Problem::from(KnobProblem::TooLong { most }));
+            }
+            Ok(text)
+        };
+        let own = text(file)?;
+        // Имена стоят в первой строке автора, а общий файл — после его текста: номера строк в ошибках остаются верными.
+        let mut whole = format!("{}{own}", self.names);
+        if let Some(shared) = &self.shared {
+            whole.push('\n');
+            whole += text(shared)?;
+        }
+        Ok(Shader::new(&format!("{}/{file}", self.effect), whole))
+    }
+}
 
 pub(super) fn read(
-    files: &EffectFiles,
-    effect: Id,
+    shaders: &Shaders<'_>,
     fields: Vec<Spanned<PassFields>>,
     role: Role,
     knobs: &[Knob],
+    machine: Option<&Machine>,
 ) -> Result<Vec<Pass>, DescriptionError> {
     if fields.len() > MAX_PASSES {
         let problem = KnobProblem::TooMany { most: MAX_PASSES };
         return Err(DescriptionError::new(Place::Field("pass"), problem));
     }
-    let names = option_names(knobs);
     let mut passes: Vec<Pass> = Vec::with_capacity(fields.len());
     for spanned in fields {
-        let line = line_of(&files.description, spanned.span().start);
+        let line = line_of(&shaders.files.description, spanned.span().start);
         let place = Place::Pass {
             number: passes.len() + 1,
             line,
         };
-        let shader = |file: &str| shader(files, effect, file, &names);
-        let pass = pass(spanned.into_inner(), role, &passes, knobs, shader)
-            .map_err(|problem| DescriptionError::new(place, problem))?;
+        let pass = pass(
+            spanned.into_inner(),
+            role,
+            &passes,
+            knobs,
+            (shaders, machine),
+        )
+        .map_err(|problem| DescriptionError::new(place, problem))?;
         passes.push(pass);
     }
     Ok(passes)
 }
 
 fn pass(
-    fields: PassFields,
+    mut fields: PassFields,
     role: Role,
     above: &[Pass],
     knobs: &[Knob],
-    shader: impl Fn(&str) -> Result<Shader, Problem>,
+    (shaders, machine): (&Shaders<'_>, Option<&Machine>),
 ) -> Result<Pass, Problem> {
-    match fields.stage.as_deref() {
-        None | Some(DRAWS) => {}
-        Some(COMPUTES) => return Err(Problem::PlannedStage(COMPUTES.to_owned())),
-        Some(_) => return Err(expected("stage", "\"draw\"")),
-    }
+    let stage = match fields.stage.as_deref() {
+        None | Some(DRAWS) => Stage::Picture,
+        Some(QUADS) => {
+            let name = fields.over.take().unwrap_or_default();
+            let id =
+                Id::new(&name).filter(|id| machine.is_some_and(|own| own.place_of(*id).is_some()));
+            if fields.id.is_none() {
+                return Err(Problem::NamelessQuads);
+            }
+            Stage::Quads {
+                over: id.ok_or(Problem::UnknownMemory(name))?,
+            }
+        }
+        Some(_) => return Err(expected("stage", "\"draw\" or \"quads\"")),
+    };
     let id = fields.id.as_deref().map(id_of).transpose()?;
     if let Some(id) = id {
         let is_taken = above.iter().any(|pass| pass.id == Some(id));
@@ -86,8 +146,29 @@ fn pass(
                 .ok_or(Problem::PictureNotAbove { name, known })
         }
     };
-    let mut values = Vec::with_capacity(fields.values.len());
-    for (name, value) in fields.values {
+    Ok(Pass {
+        id,
+        stage,
+        shader: shaders.named(&fields.shader)?,
+        canvas: canvas(fields.canvas, knobs)?,
+        over: fields.over.map(picture).transpose()?,
+        pictures: fields
+            .with
+            .into_iter()
+            .map(picture)
+            .collect::<Result<_, _>>()?,
+        values: fixed_values(fields.values, knobs)?,
+        runs_when: conditions(fields.when, knobs)?,
+    })
+}
+
+/// Постоянные поля `Params`.
+pub(super) fn fixed_values(
+    fields: BTreeMap<String, Value>,
+    knobs: &[Knob],
+) -> Result<Vec<(&'static str, KnobValue)>, Problem> {
+    let mut values = Vec::with_capacity(fields.len());
+    for (name, value) in fields {
         let field = id_of(&name)?;
         if name.contains('-') {
             return Err(Problem::BadField(name));
@@ -97,35 +178,7 @@ fn pass(
         }
         values.push((field.as_str(), fixed_value(&value)?));
     }
-    Ok(Pass {
-        id,
-        shader: shader(&fields.shader)?,
-        canvas: canvas(fields.canvas, knobs)?,
-        over: fields.over.map(picture).transpose()?,
-        pictures: fields
-            .with
-            .into_iter()
-            .map(picture)
-            .collect::<Result<_, _>>()?,
-        values,
-        runs_when: conditions(fields.when, knobs)?,
-    })
-}
-
-fn shader(files: &EffectFiles, effect: Id, file: &str, names: &str) -> Result<Shader, Problem> {
-    let text = files.shaders.get(file);
-    let text = text.ok_or_else(|| Problem::NoShader(file.to_owned()))?;
-    if text.len() > MAX_SHADER_BYTES {
-        return Err(KnobProblem::TooLong {
-            most: MAX_SHADER_BYTES,
-        }
-        .into());
-    }
-    // Имена стоят в первой строке автора: номера строк в ошибках остаются верными.
-    Ok(Shader::new(
-        &format!("{effect}/{file}"),
-        format!("{names}{text}"),
-    ))
+    Ok(values)
 }
 
 /// Вариант списка приходит в шейдер числом, а сравнивают его с именем: `SHAPE_BLADES`. Новый

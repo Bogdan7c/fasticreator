@@ -23,6 +23,15 @@ pub(super) struct EffectFields {
     pub knobs: Vec<Spanned<KnobFields>>,
     #[serde(default, rename = "pass")]
     pub passes: Vec<Spanned<PassFields>>,
+    /// Файл, который видят все шейдеры эффекта: общие структуры и функции.
+    pub shared: Option<String>,
+    pub steps_per_second: Option<u32>,
+    /// Имя ручки в секундах.
+    pub warm_up: Option<String>,
+    #[serde(default, rename = "memory")]
+    pub memories: Vec<Spanned<MemoryFields>>,
+    #[serde(default, rename = "step")]
+    pub steps: Vec<Spanned<StepFields>>,
     #[serde(default)]
     pub tile: TileFields,
 }
@@ -54,9 +63,10 @@ pub(super) enum SceneField {
 #[serde(deny_unknown_fields)]
 pub(super) struct PassFields {
     pub id: Option<String>,
-    /// Что за работа: `draw` или, в будущем, `compute`.
+    /// Что за работа: `draw` — картинка целиком, `quads` — по прямоугольнику на каждое место памяти.
     pub stage: Option<String>,
     pub shader: String,
+    /// Картинка, с которой проход начинает; у `quads` — память, места которой он рисует.
     pub over: Option<String>,
     pub canvas: Option<CanvasField>,
     #[serde(default)]
@@ -65,6 +75,41 @@ pub(super) struct PassFields {
     pub values: BTreeMap<String, Value>,
     #[serde(default)]
     pub when: BTreeMap<String, Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MemoryFields {
+    pub id: String,
+    /// Тип одного места.
+    pub of: String,
+    /// У списка — сколько мест, у сетки — сколько рядов.
+    pub count: Option<CountField>,
+    pub rows: Option<CountField>,
+    /// Держать рядом прежнюю копию.
+    #[serde(default)]
+    pub turns: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StepFields {
+    pub shader: String,
+    pub over: String,
+    pub repeat: Option<CountField>,
+    #[serde(default)]
+    pub turn: Vec<String>,
+    #[serde(default)]
+    pub values: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub when: BTreeMap<String, Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum CountField {
+    Fixed(u32),
+    Knob { knob: String, most: u32 },
 }
 
 #[derive(Deserialize)]

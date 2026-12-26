@@ -4,10 +4,13 @@
 //! причиной, а не догадка: опечатка в имени поля иначе тихо превратилась бы в заводское значение.
 mod error;
 mod fields;
+mod machine;
 mod naming;
 mod passes;
 mod tile;
 
+#[cfg(test)]
+mod machine_tests;
 #[cfg(test)]
 mod tests;
 
@@ -51,7 +54,7 @@ impl Effect {
         if text.len() > MAX_BYTES {
             return Err(whole(KnobProblem::TooLong { most: MAX_BYTES }.into()));
         }
-        let fields: EffectFields = toml::from_str(text).map_err(|error| {
+        let mut fields: EffectFields = toml::from_str(text).map_err(|error| {
             let line = error.span().map(|span| line_of(text, span.start));
             let place = line.map_or(Place::File, Place::Line);
             DescriptionError::new(place, KnobProblem::Syntax(error.message().to_owned()))
@@ -92,11 +95,13 @@ impl Effect {
             may_follow_cut: role == Role::Cut,
             is_for_shader: true,
         };
-        let mut knobs =
-            property::description::read(text, rules, fields.knobs).map_err(misplaced)?;
-        let tile = tile::read(fields.tile, role, &knobs)?;
+        let mut knobs = property::description::read(text, rules, std::mem::take(&mut fields.knobs))
+            .map_err(misplaced)?;
         let has_passes = !fields.passes.is_empty();
-        let passes = passes::read(&files, id, fields.passes, role, &knobs)?;
+        let shaders = passes::Shaders::new(&files, id, &knobs, fields.shared.take());
+        let machine = machine::read(text, &mut fields, role, &knobs, &shaders)?;
+        let tile = tile::read(fields.tile, role, &knobs)?;
+        let passes = passes::read(&shaders, fields.passes, role, &knobs, machine.as_ref())?;
         match (target, drawing) {
             (EffectTarget::Picture, Drawing::ByPasses) if !has_passes => {
                 return Err(whole(Problem::NoPasses));
@@ -122,6 +127,7 @@ impl Effect {
             license: fields.license,
             knobs,
             passes,
+            machine,
             tile,
             fingerprint: files.fingerprint(),
             files,

@@ -1,9 +1,9 @@
 //! Эффект вместе с положением его ручек.
 use crate::{
-    Effect, Pass,
+    Count, Effect, MachineStep, Pass,
     effect::{MIX, PACE},
 };
-use property::{Id, Knob, KnobKind, KnobValue};
+use property::{Id, Knob, KnobKind, KnobValue, Visibility};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -61,11 +61,32 @@ impl Settings {
 
     /// Рисуется ли проход при нынешних значениях.
     pub fn runs(&self, pass: &Pass) -> bool {
+        self.holds(&pass.runs_when)
+    }
+
+    /// Работает ли шаг расчёта при нынешних значениях.
+    pub fn steps(&self, step: &MachineStep) -> bool {
+        self.holds(step.runs_when())
+    }
+
+    /// Сколько это при нынешних значениях. Нелепое значение ручки прижимается к пределам описания.
+    pub fn count(&self, count: Count) -> u32 {
+        match count {
+            Count::Fixed(count) => count,
+            Count::Knob { knob, most } => {
+                let value = self.value(knob).and_then(KnobValue::number);
+                // Дробь за пределами `u32` приводится к его краю.
+                (value.unwrap_or(1.0).round() as u32).clamp(1, most)
+            }
+        }
+    }
+
+    fn holds(&self, conditions: &[Visibility]) -> bool {
         let value_of = |knob: &Knob| {
             let value = self.values.get(&knob.id()).cloned();
             value.unwrap_or_else(|| knob.default())
         };
-        self.effect.holds(&pass.runs_when, &value_of)
+        self.effect.holds(conditions, &value_of)
     }
 
     /// Где переход находится, когда прошла доля `passed` его времени: у него есть свой темп.

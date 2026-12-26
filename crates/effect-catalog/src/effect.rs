@@ -1,5 +1,5 @@
 //! Эффект: описание, ручки и проходы.
-use crate::{EffectFiles, Fingerprint, Pass, Tile};
+use crate::{EffectFiles, Fingerprint, Machine, Pass, Tile};
 use property::{Id, Knob, KnobValue, Visibility};
 
 /// Имя ручки, которая есть у каждого эффекта картинки.
@@ -23,6 +23,7 @@ pub struct Effect {
     pub(crate) license: Option<String>,
     pub(crate) knobs: Vec<Knob>,
     pub(crate) passes: Vec<Pass>,
+    pub(crate) machine: Option<Machine>,
     pub(crate) tile: Tile,
     pub(crate) fingerprint: Fingerprint,
     pub(crate) files: EffectFiles,
@@ -97,6 +98,11 @@ impl Effect {
     /// Проходы по порядку. У эффектов звука и у таблицы цвета их нет.
     pub fn passes(&self) -> &[Pass] {
         &self.passes
+    }
+
+    /// Свой расчёт и память. `None` — эффект прошлого не помнит.
+    pub const fn machine(&self) -> Option<&Machine> {
+        self.machine.as_ref()
     }
 
     pub const fn fingerprint(&self) -> Fingerprint {

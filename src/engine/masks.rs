@@ -1,6 +1,8 @@
 //! Перевод масок и режимов наложения документа в язык движка.
 use super::{
-    cutouts::Footage, effect_permits::EffectPermits, effects, plan::track::PlaybackClip,
+    cutouts::Footage,
+    effects::{self, Around},
+    plan::track::PlaybackClip,
     timeline::to_project_time,
 };
 use crate::model::{
@@ -55,11 +57,11 @@ impl<'clip> Moment<'clip> {
 pub(super) fn masked_effect(
     instance: &EffectInstance,
     at: &Moment<'_>,
-    permits: &EffectPermits,
+    around: &Around,
 ) -> Option<MaskedEffect> {
     let effect = match instance.ripples() {
         Some(own) => effects::ripples(instance.id(), &own, at),
-        None => effects::video_effect(instance, at.local, permits)?,
+        None => effects::video_effect(instance, at, around)?,
     };
     Some(MaskedEffect {
         effect,

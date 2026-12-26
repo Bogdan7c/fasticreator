@@ -5,10 +5,14 @@ use super::{
     source::{EffectSource, Input, Reads, Signature},
     table::{Table, TableKind},
 };
-use crate::render::colour::Space;
+use crate::render::{
+    colour::Space,
+    machine::memory::{Access, Remembered, Slot, moment},
+};
 use color::Tone;
+use effect_catalog::Effect;
 use gpu::{Blend, Gpu, GpuError, ParameterKind, Pipeline, PipelineSpec, ShaderFault, Topology};
-use std::fmt::Write as _;
+use std::{fmt::Write as _, sync::Arc};
 
 /// Значение ручки: число, несколько сразу (цвет, направление) или таблица.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,7 +33,7 @@ impl Value {
     }
 
     /// У таблицы чисел в самом поле нет: туда встанет место её начала.
-    fn numbers(&self) -> &[f32] {
+    pub(in crate::render) fn numbers(&self) -> &[f32] {
         match self {
             Self::One(number) => std::slice::from_ref(number),
             Self::Two(numbers) => numbers,
@@ -46,6 +50,28 @@ pub(in crate::render) enum Shape {
     /// Столько чисел.
     Numbers(u32),
     Table(TableKind),
+}
+
+impl Shape {
+    /// Вид поля по его типу в шейдере.
+    pub(in crate::render) fn of_type(name: &str) -> Option<Self> {
+        let all = [TableKind::Curve, TableKind::Gradient, TableKind::Grid];
+        Some(match name {
+            "f32" => Self::Numbers(1),
+            "vec2f" | "vec2<f32>" => Self::Numbers(2),
+            "vec3f" | "vec3<f32>" => Self::Numbers(3),
+            "vec4f" | "vec4<f32>" => Self::Numbers(4),
+            _ => Self::Table(all.into_iter().find(|kind| kind.type_name() == name)?),
+        })
+    }
+
+    /// Сколько чисел такое поле занимает: у таблицы это место её начала.
+    pub(in crate::render) const fn numbers(self) -> usize {
+        match self {
+            Self::Numbers(count) => count as usize,
+            Self::Table(_) => 1,
+        }
+    }
 }
 
 impl std::fmt::Display for Shape {
@@ -79,6 +105,8 @@ pub(super) struct Part {
     /// Дополнительные картинки, которые даёт рендер; у цветных — вид, в котором они хранятся.
     pub(super) inputs: Vec<Input>,
     pub(super) parameters: Vec<ParameterShape>,
+    /// Эффект, память которого эта часть читает.
+    pub(super) recalls: Option<Arc<Effect>>,
 }
 
 /// Всё, что нужно для сборки. Собирать можно в любом потоке.
@@ -100,6 +128,8 @@ pub(in crate::render) struct Program {
     pub(super) space: Space,
     /// Номер первого числа каждой ручки в буфере, по эффектам.
     places: Vec<Vec<usize>>,
+    /// Память инструмента, которую проход читает. `None` — он обходится без неё.
+    pub(super) slots: Option<Vec<Slot>>,
 }
 
 /// Чисел в начале буфера, которые нужны любой цепочке: расстояние до соседнего пикселя, показ
@@ -107,6 +137,8 @@ pub(in crate::render) struct Program {
 const COMMON_NUMBERS: usize = 8;
 /// Сколько это полей вместе с таблицами в конце буфера.
 const COMMON_FIELDS: usize = 8;
+/// Буфер с моментом расчёта у прохода, который читает память.
+const MOMENT: &str = "moment_rows";
 /// Чисел в строке таблицы.
 const ROW: usize = 4;
 
@@ -116,6 +148,7 @@ struct Assembled {
     /// Строка, с которой начинаются тексты эффектов.
     modules_at: u32,
     space: Space,
+    slots: Option<Vec<Slot>>,
 }
 
 /// Текст шейдера, который дописывается часть за частью.
@@ -128,6 +161,7 @@ struct Draft {
     textures: usize,
     /// Вид цвета в переменной `color`. `None` — в ней ещё ничего нет.
     space: Option<Space>,
+    recalled: Option<Remembered>,
 }
 
 impl Draft {
@@ -201,6 +235,12 @@ impl Draft {
             });
         }
         arguments.push("at".to_owned());
+        if signature.takes_now {
+            if self.recalled.is_none() {
+                return Err("`Now` is known only to an effect with `[[memory]]`".into());
+            }
+            arguments.push("now".to_owned());
+        }
         // Запись в строку не бывает неудачной.
         if source.has_parameters() {
             let _ = writeln!(self.fields, "    step_{index}: m{index}_Params,");
@@ -211,7 +251,8 @@ impl Draft {
             "    color = m{index}_{function}({});",
             arguments.join(", ")
         );
-        self.modules += &source.with_prefix(&prefix(index));
+        let given = self.recalled.as_ref().map_or(&[][..], |own| &own.names);
+        self.modules += &source.text().with_prefix(&prefix(index), given);
         self.modules.push('\n');
         self.space = signature.gives.or(self.space);
         Ok(())
@@ -230,7 +271,12 @@ pub(in crate::render) struct Contract {
 const MAX_LOCAL_BYTES: u64 = 64 * 1024;
 
 /// Собирает эффект один, как это сделает цепочка, и проверяет получившийся текст целиком.
-pub(super) fn check(shader: EffectShader, text: String, common: String) -> gpu::Result<Contract> {
+pub(super) fn check(
+    shader: EffectShader,
+    text: String,
+    common: String,
+    recalls: Option<Arc<Effect>>,
+) -> gpu::Result<Contract> {
     let label = shader.label().to_owned();
     let refusal = |reason: String| GpuError::Shader {
         label: label.clone(),
@@ -251,6 +297,7 @@ pub(super) fn check(shader: EffectShader, text: String, common: String) -> gpu::
                 .collect(),
             parameters: Vec::new(),
             text,
+            recalls,
         }],
         end: None,
     };
@@ -294,7 +341,7 @@ pub(super) fn check(shader: EffectShader, text: String, common: String) -> gpu::
 }
 
 /// Переводит место ошибки из склеенного текста в файл эффекта и убирает приставки имён.
-fn in_own_lines(fault: ShaderFault, start: u32, length: u32) -> ShaderFault {
+pub(in crate::render) fn in_own_lines(fault: ShaderFault, start: u32, length: u32) -> ShaderFault {
     let own = |line: u32| line.checked_sub(start).filter(|line| *line < length);
     ShaderFault {
         summary: fault.summary.replace(&prefix(0), ""),
@@ -325,7 +372,9 @@ impl Recipe {
     }
 
     pub(super) fn compile(&self, gpu: &Gpu) -> gpu::Result<Program> {
-        let Assembled { wgsl, space, .. } = self.assemble()?;
+        let Assembled {
+            wgsl, space, slots, ..
+        } = self.assemble()?;
         let pipeline = gpu.create_pipeline(&PipelineSpec {
             label: &self.label(),
             wgsl: &wgsl,
@@ -336,11 +385,13 @@ impl Recipe {
             blend: Blend::Replace,
             target: crate::render::passes::WORKING_FORMAT,
         })?;
-        let places = self.places(&pipeline)?;
+        let buffers = slots.as_ref().map_or(0, |slots| slots.len() + 1);
+        let places = self.places(&pipeline, buffers)?;
         Ok(Program {
             pipeline,
             space,
             places,
+            slots,
         })
     }
 
@@ -360,6 +411,7 @@ impl Recipe {
                 draft.calls = format!("    color = look({picture}, at.uv);\n");
             }
         }
+        draft.recalled = self.recalled(draft.textures);
         for (index, part) in self.parts.iter().enumerate() {
             draft
                 .add(index, part)
@@ -383,6 +435,7 @@ impl Recipe {
             fields,
             calls,
             textures,
+            recalled,
             ..
         } = draft;
         let _ = write!(
@@ -400,6 +453,17 @@ struct Program {{
 ",
             textures + 1,
         );
+        let mut prepared = String::new();
+        if let Some(own) = &recalled {
+            let _ = write!(
+                wgsl,
+                "@group(0) @binding({}) var<storage, read> {MOMENT}: array<vec4f>;\n{}{}",
+                textures + 2,
+                moment(MOMENT),
+                own.text
+            );
+            prepared = format!("{}\n    let now = moment_at(0u, 0u);", own.sizes);
+        }
         let modules_at = wgsl.matches('\n').count() as u32 + 1;
         let _ = write!(
             wgsl,
@@ -407,6 +471,7 @@ struct Program {{
 @fragment
 fn chain(input: Fragment) -> @location(0) vec4f {{
     {}
+    {prepared}
     let at = Place(input.uv, program.texel, program.tone, program.time, program.progress);
     var color: vec4f;
 {calls}    return {result};
@@ -418,11 +483,31 @@ fn chain(input: Fragment) -> @location(0) vec4f {{
             wgsl,
             modules_at,
             space,
+            slots: recalled.map(|own| own.slots),
         })
     }
 
+    /// Память, которую читает единственная часть цепочки. `textures` — сколько картинок занято до неё: буферы памяти идут
+    /// после всех картинок, способа чтения, ручек и момента.
+    fn recalled(&self, textures: usize) -> Option<Remembered> {
+        let [part] = self.parts.as_slice() else {
+            return None;
+        };
+        let machine = part.recalls.as_ref()?.machine()?;
+        // Негодный текст откажется собираться и сам назовёт причину.
+        let source = EffectSource::parse(&part.text).ok()?;
+        let first = textures + part.inputs.len() + 3;
+        Some(Remembered::new(
+            machine,
+            source.text(),
+            (&prefix(0), first),
+            (MOMENT, "0u"),
+            Access::Draws,
+        ))
+    }
+
     /// Сверяет ручки, которые передаёт рендер, с теми, что ждёт шейдер.
-    fn places(&self, pipeline: &Pipeline) -> gpu::Result<Vec<Vec<usize>>> {
+    fn places(&self, pipeline: &Pipeline, buffers: usize) -> gpu::Result<Vec<Vec<usize>>> {
         let expected = &pipeline.interface().parameters;
         let given: usize = self.parts.iter().map(|part| part.parameters.len()).sum();
         let mut places = Vec::new();
@@ -453,7 +538,7 @@ fn chain(input: Fragment) -> @location(0) vec4f {{
             );
         }
         // Рисование эффекта таких буферов не даёт: без отказа здесь пропал бы весь кадр, а не один эффект.
-        if pipeline.interface().buffers > 0 {
+        if pipeline.interface().buffers as usize != buffers {
             return Err(self.error("эффект объявил свой буфер, а данные в него никто не положит"));
         }
         // Все переданные ручки нашлись, поэтому расхождение в числе — это лишнее поле шейдера.

@@ -81,9 +81,10 @@ impl FrameRenderer {
             &mut chain,
             &mut self.passes,
             &mut assembly.graph,
-            &transition.settings.on_the_way(progress),
-            transition.cost,
+            (&transition.settings.on_the_way(progress), transition.cost),
             subject,
+            // У перехода прошлого нет: описание такого и не пропустит.
+            None,
         )?;
         let (joined, errors) = chain.finish(&mut self.passes, &mut assembly.graph)?;
         if errors.is_empty() {

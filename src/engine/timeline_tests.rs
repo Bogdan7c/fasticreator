@@ -30,6 +30,8 @@ mod particles;
 mod seam;
 #[path = "source_color_tests.rs"]
 mod source_color;
+#[path = "tool_tests.rs"]
+mod tool;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -93,13 +95,21 @@ impl Montage {
     }
 
     fn build_offline(&self, offline: &HashSet<MediaId>) -> Timeline {
+        self.build_from(offline, &EffectPermits::default())
+    }
+
+    fn build_with(&self, permits: &EffectPermits) -> Timeline {
+        self.build_from(&HashSet::new(), permits)
+    }
+
+    fn build_from(&self, offline: &HashSet<MediaId>, permits: &EffectPermits) -> Timeline {
         let plan = PlaybackPlan::snapshot(&self.project).unwrap();
         build_timeline(
             &plan,
             offline,
             &SoundAutomation::default(),
             &shelf(),
-            &EffectPermits::default(),
+            permits,
         )
     }
 }

@@ -5,11 +5,12 @@ use super::{
     fusion::{Contract, Program, Programs, RenderPace, Section, Signature, Step},
 };
 use crate::{color_range, error::Result, timeline::PixelSize};
+use effect_catalog::Effect;
 use gpu::{
     Blend, Buffer, Compute, ComputePipeline, ComputeSpec, Draw, EmbeddedShader, Format, Gpu, Graph,
     Image, Load, Pipeline, PipelineSpec, Purpose, Sampler, ShaderOrigin, ShaderTexts, Topology,
 };
-use std::{collections::HashMap, num::NonZeroU32, time::Instant};
+use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Instant};
 
 /// Рабочий формат холста: запас точности для цветокоррекции и полупрозрачности.
 pub(super) const WORKING_FORMAT: Format = Format::Rgba16Float;
@@ -646,9 +647,17 @@ impl Passes {
         self.programs.signature(&mut self.texts, step)
     }
 
-    /// Чего ждёт шейдер каталога.
-    pub(super) fn contract(&mut self, shader: &effect_catalog::Shader) -> gpu::Result<Contract> {
-        self.programs.contract(&mut self.texts, shader)
+    /// Чего ждёт шейдер каталога. `recalls` — эффект, память которого он читает.
+    pub(super) fn contract(
+        &mut self,
+        shader: &effect_catalog::Shader,
+        recalls: Option<&Arc<Effect>>,
+    ) -> gpu::Result<Contract> {
+        self.programs.contract(&mut self.texts, shader, recalls)
+    }
+
+    pub(super) const fn texts(&mut self) -> &mut ShaderTexts {
+        &mut self.texts
     }
 
     /// Шейдер одного эффекта.

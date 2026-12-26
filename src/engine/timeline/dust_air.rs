@@ -19,14 +19,14 @@ use media_engine::timeline::{DustForce, DustPush, DustStep};
 const PICKED_UP: f64 = 0.25;
 
 #[derive(Debug, Default)]
-pub(super) struct Air {
+pub(in crate::engine) struct Air {
     /// `None` — сил в монтаже нет.
     units: Option<Units>,
     clips: Vec<PlaybackClip>,
 }
 
 impl Air {
-    pub(super) fn of(montage: &MontagePlan) -> Self {
+    pub(in crate::engine) fn of(montage: &MontagePlan) -> Self {
         let forces = montage.forces().iter();
         let is_force =
             |clip: &&PlaybackClip| clip.physics().is_some_and(|own| own.force().is_some());
@@ -37,12 +37,23 @@ impl Air {
         }
     }
 
-    pub(super) const fn is_still(&self) -> bool {
+    pub(in crate::engine) const fn is_still(&self) -> bool {
         self.units.is_none()
     }
 
     pub(super) fn changes_from_outside(&self) -> bool {
         self.clips.iter().any(PlaybackClip::changes_from_outside)
+    }
+
+    /// Скорость ветра и ускорение тяжести в высотах кадра: так их понимают инструменты из папки, которые о монтаже не
+    /// знают ничего. `begins` — начало самого эффекта.
+    pub(in crate::engine) fn felt_in_frames(&self, at: Time, begins: Time) -> ([f32; 2], [f32; 2]) {
+        let in_frames = |way: [f32; 2]| way.map(|side| side / Units::FRAME_HEIGHT);
+        let Some(units) = self.units else {
+            return ([0.0; 2], in_frames([0.0, GRAVITY]));
+        };
+        let weather = Weather::of(&self.clips, units, |force| self.seen_at(force, at, begins));
+        (in_frames(weather.wind), in_frames(weather.gravity))
     }
 
     /// Тот же шаг частиц `cloud` вместе с силами. `laid` — куда в кадре попадает точка облака: силы стоят в кадре, а расчёт

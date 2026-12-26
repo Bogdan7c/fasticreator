@@ -11,6 +11,8 @@ mod pins;
 mod silhouette;
 mod simulations;
 
+pub(super) use dust_air::Air;
+
 use super::parts::parts_of;
 use super::plan::{
     MontagePlan, PlaybackPlan, PlaybackTrack,
@@ -762,9 +764,10 @@ pub(super) fn clip_effects<E: SideBySide + Debug + Clone + 'static>(
     let start = Moment::start_of(clip, footage.as_ref());
     let is_animated = clip.effects().instances().iter().any(|effect| {
         let animated = effect.changes_over_time() || effect.masks().changes_over_time();
-        // Рябь меняется всегда, пусть ручки её и стоят.
+        // Рябь и всё, у чего есть свой расчёт, меняются всегда, пусть ручки и стоят.
         effect.enabled()
             && (effect.ripples().is_some()
+                || effect.remembers()
                 || (animated || clip.changes_from_outside()) && translate(effect, &start).is_some())
     });
     let at_start = (!is_animated).then(|| translated(clip, &translate, &start));

@@ -113,6 +113,8 @@ impl Blurred {
                 settings,
                 cost,
                 head_start: MediaTime::ZERO,
+                // Движение прошлого не помнит: в любой момент оно видно сразу.
+                past: None,
             },
             masks: Vec::new(),
         })

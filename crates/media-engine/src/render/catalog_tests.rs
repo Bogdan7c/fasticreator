@@ -69,6 +69,7 @@ fn light(settings: Settings) -> VideoEffect {
         settings,
         cost: EffectCost::BUILT_IN,
         head_start: MediaTime::ZERO,
+        past: None,
     }
 }
 
@@ -334,6 +335,7 @@ fn a_tried_effect_knows_its_price_and_long_passes_are_cut() {
         settings: flare,
         cost: EffectCost::new(0.0, 200_000.0),
         head_start: MediaTime::ZERO,
+        past: None,
     };
     let cut = bench.effects(&[costly]);
     assert!(cut.failures.is_empty(), "{:?}", cut.failures);
@@ -433,6 +435,7 @@ fn every_effect_keeps_its_own_clock() {
         settings: settings.clone(),
         cost: EffectCost::BUILT_IN,
         head_start: MediaTime::from_secs_f64(seconds),
+        past: None,
     };
     let [red, green] = ["r", "g"].map(writes);
     let mut bench = offline();

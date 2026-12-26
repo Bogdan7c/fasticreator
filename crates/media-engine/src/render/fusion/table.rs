@@ -28,7 +28,7 @@ impl TableKind {
     }
 
     /// Тип поля `Params`, как его пишет автор эффекта.
-    pub(super) const fn type_name(self) -> &'static str {
+    pub(in crate::render) const fn type_name(self) -> &'static str {
         match self {
             Self::Curve => "Curve",
             Self::Gradient => "Gradient",
@@ -53,5 +53,9 @@ impl Table {
             kind,
             rows: rows.into_iter().collect(),
         }
+    }
+
+    pub(in crate::render) fn rows(&self) -> &[[f32; 4]] {
+        &self.rows
     }
 }

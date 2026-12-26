@@ -12,7 +12,7 @@
 //! таблица цвета, маска, цвет другой картинки. Всё остальное рендер узнаёт из самого файла.
 mod background;
 mod chain;
-mod guard;
+pub(super) mod guard;
 mod program;
 mod shader;
 mod source;
@@ -25,23 +25,24 @@ pub(super) mod bench;
 #[cfg(test)]
 mod tests;
 
-pub(super) use chain::{Chain, Section, Step};
-pub(super) use program::{Contract, Parameters, Program, Value};
-pub(super) use source::{Input, Reads, Signature};
+pub(super) use chain::{Chain, Section, Step, converted};
+pub(super) use program::{Contract, Parameters, Program, Shape, Value, in_own_lines};
+pub(super) use source::{Input, NOW, PARAMETERS, Reads, Signature, SourceText};
 pub(super) use table::{Table, TableKind};
 
 use super::{
     colour::Space,
+    machine,
     passes::{COMMON, common_text},
     tables,
 };
 use background::Background;
-use effect_catalog::Fingerprint;
+use effect_catalog::{Effect, Fingerprint};
 use gpu::{Gpu, GpuError, ShaderTexts};
 use program::{ParameterShape, Part, Recipe, shapes};
 use shader::{EffectShader, ShaderKey};
 use source::EffectSource;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// Что делать, пока склеенный шейдер новой цепочки ещё собирается.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,8 +63,24 @@ fn effect_text(texts: &mut ShaderTexts) -> String {
     )
 }
 
+/// То же для прохода, который читает память инструмента: у него есть ещё случайные числа и шум.
+fn part_text(texts: &mut ShaderTexts, recalls: bool) -> String {
+    let mut common = effect_text(texts);
+    if recalls {
+        common.push('\n');
+        common += texts.text(machine::HELPERS);
+    }
+    common
+}
+
 /// По чему узнаётся один эффект цепочки: файл, входы и форма ручек.
-type PartKey = (ShaderKey, Vec<Input>, Vec<ParameterShape>);
+/// Память описана не в самом файле, поэтому с ней нужен и отпечаток всего эффекта.
+type PartKey = (
+    ShaderKey,
+    Vec<Input>,
+    Vec<ParameterShape>,
+    Option<Fingerprint>,
+);
 
 /// По чему узнаётся цепочка: эффекты и вид цвета на обоих её концах.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -75,7 +92,14 @@ struct Key {
 
 impl Key {
     fn of(section: Section<'_>) -> Self {
-        let part = |step: &Step| (step.shader.key(), step.inputs(), shapes(&step.parameters));
+        let part = |step: &Step| {
+            (
+                step.shader.key(),
+                step.inputs(),
+                shapes(&step.parameters),
+                step.recalls().map(|effect| effect.fingerprint()),
+            )
+        };
         Self {
             start: section.start,
             parts: section.steps.iter().map(part).collect(),
@@ -104,7 +128,7 @@ pub(super) struct Programs {
     /// Главная функция каждого встреченного эффекта.
     signatures: HashMap<ShaderKey, (EffectShader, gpu::Result<Signature>)>,
     /// Проверенные шейдеры каталога.
-    contracts: HashMap<Fingerprint, gpu::Result<Contract>>,
+    contracts: HashMap<(Fingerprint, Option<Fingerprint>), gpu::Result<Contract>>,
     background: Option<Background>,
     /// Растёт при правке шейдеров на ходу: сборка по старому тексту тогда уже не нужна.
     edition: u64,
@@ -141,12 +165,18 @@ impl Programs {
         &mut self,
         texts: &mut ShaderTexts,
         shader: &effect_catalog::Shader,
+        recalls: Option<&Arc<Effect>>,
     ) -> gpu::Result<Contract> {
+        let key = (
+            shader.fingerprint(),
+            recalls.map(|effect| effect.fingerprint()),
+        );
         self.contracts
-            .entry(shader.fingerprint())
+            .entry(key)
             .or_insert_with(|| {
                 let text = shader.text().to_owned();
-                program::check(shader.clone().into(), text, effect_text(texts))
+                let common = part_text(texts, recalls.is_some());
+                program::check(shader.clone().into(), text, common, recalls.cloned())
             })
             .clone()
     }
@@ -268,7 +298,8 @@ impl Programs {
             if !touched {
                 continue;
             }
-            entry.recipe.common = effect_text(texts);
+            let recalls = entry.recipe.parts.iter().any(|part| part.recalls.is_some());
+            entry.recipe.common = part_text(texts, recalls);
             for part in &mut entry.recipe.parts {
                 part.text = part.shader.text(texts).to_owned();
             }
@@ -294,8 +325,9 @@ fn read_signature(texts: &mut ShaderTexts, shader: &EffectShader) -> gpu::Result
 }
 
 fn recipe(texts: &mut ShaderTexts, section: Section<'_>) -> Recipe {
+    let recalls = section.steps.iter().any(|step| step.recalls().is_some());
     Recipe {
-        common: effect_text(texts),
+        common: part_text(texts, recalls),
         start: section.start,
         end: section.end,
         parts: section
@@ -306,6 +338,7 @@ fn recipe(texts: &mut ShaderTexts, section: Section<'_>) -> Recipe {
                 text: step.shader.text(texts).to_owned(),
                 inputs: step.inputs(),
                 parameters: shapes(&step.parameters),
+                recalls: step.recalls().cloned(),
             })
             .collect(),
     }

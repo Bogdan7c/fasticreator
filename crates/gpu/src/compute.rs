@@ -6,14 +6,17 @@ use crate::{
     error::{GpuError, Result, Stage},
     lane::Lane,
     memory::Purpose,
+    pipeline::{invalid, kept_inside, parsed},
     queue::{Gpu, Submission},
+    reflection::list_item_bytes,
     spirv::drop_workgroup_layout,
     tape::{OpenSpan, Slice, Tape},
     texture::Texture,
 };
 use ash::vk;
 use naga::{
-    AddressSpace, Module, ShaderStage, StorageAccess, TypeInner, back::spv, front::wgsl, valid,
+    AddressSpace, Module, ShaderStage, StorageAccess, TypeInner, back::spv,
+    proc::BoundsCheckPolicies, valid,
 };
 use std::{any::Any, ffi::CString, sync::Arc, time::Duration};
 
@@ -36,6 +39,8 @@ pub struct ComputeInterface {
     pub textures: u32,
     /// Буферы идут следом, в порядке номеров.
     pub buffers: Vec<BufferUse>,
+    /// Сколько байтов занимает одно место каждого буфера, если он — список любой длины; иначе ноль.
+    pub item_bytes: Vec<u32>,
     /// Размер `var<immediate>`; ноль — параметров нет.
     pub parameter_bytes: u32,
 }
@@ -66,18 +71,18 @@ impl ComputeInterface {
                     } else {
                         BufferUse::Reads
                     };
-                    buffers.push((binding.binding, usage));
+                    buffers.push((binding.binding, usage, list_item_bytes(module, kind)));
                 }
                 (AddressSpace::Handle, TypeInner::Image { .. }) => textures.push(binding.binding),
                 _ => return Err(format!("{name}: такой вход не поддерживается")),
             }
         }
         textures.sort_unstable();
-        buffers.sort_unstable_by_key(|(number, _)| *number);
+        buffers.sort_unstable_by_key(|(number, ..)| *number);
         let numbers = textures
             .iter()
             .copied()
-            .chain(buffers.iter().map(|(number, _)| *number));
+            .chain(buffers.iter().map(|(number, ..)| *number));
         let total = (textures.len() + buffers.len()) as u32;
         if !numbers.eq(0..total) {
             return Err("номера должны идти подряд: сначала текстуры, потом буферы".into());
@@ -87,7 +92,8 @@ impl ComputeInterface {
         }
         Ok(Self {
             textures: textures.len() as u32,
-            buffers: buffers.into_iter().map(|(_, usage)| usage).collect(),
+            item_bytes: buffers.iter().map(|(.., bytes)| *bytes).collect(),
+            buffers: buffers.into_iter().map(|(_, usage, _)| usage).collect(),
             parameter_bytes,
         })
     }
@@ -99,6 +105,15 @@ pub struct ComputeSpec<'a> {
     pub label: &'a str,
     pub wgsl: &'a str,
     pub entry: &'a str,
+}
+
+/// Чей это код.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Author {
+    /// Наш: номера в нём проверены тестами, и лишних проверок в глубине циклов нет.
+    Us,
+    /// Из папки пользователя: за край буфера ему не попасть, что бы там ни было написано.
+    Stranger,
 }
 
 /// Копия дешёвая.
@@ -115,8 +130,8 @@ struct Inner {
 }
 
 impl ComputePipeline {
-    pub(crate) fn create(device: &Arc<Device>, spec: &ComputeSpec<'_>) -> Result<Self> {
-        let (code, interface) = compile(spec)?;
+    fn create(device: &Arc<Device>, spec: &ComputeSpec<'_>, author: Author) -> Result<Self> {
+        let (code, interface) = compile(spec, author)?;
         // Поля заполняются по одному: `Drop` уберёт и недостроенный конвейер.
         let mut inner = Inner {
             label: spec.label.to_owned(),
@@ -170,9 +185,8 @@ fn shader_error(spec: &ComputeSpec<'_>, reason: impl std::fmt::Display) -> GpuEr
 }
 
 /// Переводит шейдер на язык Vulkan.
-fn compile(spec: &ComputeSpec<'_>) -> Result<(Vec<u32>, ComputeInterface)> {
-    let mut module = wgsl::parse_str(spec.wgsl)
-        .map_err(|error| shader_error(spec, error.emit_to_string(spec.wgsl)))?;
+fn compile(spec: &ComputeSpec<'_>, author: Author) -> Result<(Vec<u32>, ComputeInterface)> {
+    let mut module = parsed(spec.label, spec.wgsl)?;
     keep_storage_coherent(&mut module, spec.entry);
     let info = valid::Validator::new(
         valid::ValidationFlags::all(),
@@ -182,12 +196,16 @@ fn compile(spec: &ComputeSpec<'_>) -> Result<(Vec<u32>, ComputeInterface)> {
             | valid::Capabilities::MEMORY_DECORATION_COHERENT,
     )
     .validate(&module)
-    .map_err(|error| shader_error(spec, error.emit_to_string(spec.wgsl)))?;
+    .map_err(|error| invalid(spec.label, spec.wgsl, &error))?;
     let interface = ComputeInterface::read(&module).map_err(|reason| shader_error(spec, reason))?;
     let options = spv::Options {
         // Счётчик-предохранитель в каждом цикле мешает драйверу разворачивать циклы. Число
-        // повторов у вычислений задано заранее, поэтому предохранять нечего.
+        // повторов у наших вычислений задано заранее, а у чужих счётчик ставит тот, кто собирает их текст.
         force_loop_bounding: false,
+        bounds_check_policies: match author {
+            Author::Us => BoundsCheckPolicies::default(),
+            Author::Stranger => kept_inside(),
+        },
         ..Default::default()
     };
     let entry = spv::PipelineOptions {
@@ -400,7 +418,16 @@ impl Download {
 
 impl Gpu {
     pub fn create_compute_pipeline(&self, spec: &ComputeSpec<'_>) -> Result<ComputePipeline> {
-        ComputePipeline::create(self.device(), spec)
+        ComputePipeline::create(self.device(), spec, Author::Us)
+    }
+
+    /// То же для кода из папки пользователя: выйти за край буфера он не может. Бесконечные циклы ограничивает тот, кто
+    /// собирает текст.
+    pub fn create_guarded_compute_pipeline(
+        &self,
+        spec: &ComputeSpec<'_>,
+    ) -> Result<ComputePipeline> {
+        ComputePipeline::create(self.device(), spec, Author::Stranger)
     }
 
     /// Буфер в видеопамяти. Содержимого в нём нет: сначала его надо записать или очистить.

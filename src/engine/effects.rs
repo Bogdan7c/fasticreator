@@ -1,8 +1,11 @@
 //! Перевод эффектов и переходов документа в язык движка: проценты и градусы — в его единицы.
 
 use super::{
-    effect_permits::EffectPermits, masks::Moment, plan::track::PlaybackClip,
-    timeline::to_media_time,
+    effect_past::past,
+    effect_permits::EffectPermits,
+    masks::Moment,
+    plan::track::PlaybackClip,
+    timeline::{Air, to_media_time},
 };
 use crate::model::{
     creative::{EffectInstance, EffectKind, RippleKnob, Ripples},
@@ -18,6 +21,14 @@ use media_engine::{
 };
 use std::sync::Arc;
 
+/// Что эффектам нужно знать о монтаже вокруг клипа. Копия дешёвая.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Around {
+    pub(super) permits: EffectPermits,
+    /// Ветер и тяжесть: их чувствуют эффекты со своим расчётом.
+    pub(super) air: Arc<Air>,
+}
+
 /// Числовая ручка эффекта в момент `at` от начала клипа.
 fn number(instance: &EffectInstance, name: &str, at: Time) -> f64 {
     let mut knobs = instance.kind().knobs().iter();
@@ -32,31 +43,33 @@ fn built_in(settings: &Settings) -> Option<BuiltInEffect> {
     BuiltInEffect::from_key(settings.effect().id().as_str())
 }
 
+/// Картинку меняют проходы; звуковой эффект описан без них.
+fn draws(settings: &Settings) -> bool {
+    !settings.effect().passes().is_empty()
+}
+
 /// Эффект изображения в момент `at` от начала клипа. `None` — эффект звуковой или неизвестный
 /// этой версии либо ещё не проверен; от момента это не зависит.
 pub(super) fn video_effect(
     instance: &EffectInstance,
-    at: Time,
-    permits: &EffectPermits,
+    at: &Moment<'_>,
+    around: &Around,
 ) -> Option<VideoEffect> {
     match instance.kind() {
-        EffectKind::Catalog(settings) => {
-            // Картинку меняют проходы; звуковой эффект описан без них.
-            let draws = !settings.effect().passes().is_empty();
-            draws.then(|| {
-                let cost = permits.cost(settings.effect())?;
-                let settings = instance.settings_at(at)?;
-                Some(VideoEffect::Catalog {
-                    settings,
-                    cost,
-                    head_start: to_media_time(instance.head_start()),
-                })
-            })?
-        }
+        EffectKind::Catalog(settings) => draws(settings).then(|| {
+            let cost = around.permits.cost(settings.effect())?;
+            let settings = instance.settings_at(at.local)?;
+            Some(VideoEffect::Catalog {
+                settings,
+                cost,
+                head_start: to_media_time(instance.head_start()),
+                past: past(instance, at.clip, at.shown, &around.air),
+            })
+        })?,
         EffectKind::Lut(settings) => Some(VideoEffect::Lut {
             table: settings.table().clone(),
             input: settings.input(),
-            strength: number(instance, "strength", at) / 100.0,
+            strength: number(instance, "strength", at.local) / 100.0,
         }),
         EffectKind::Unknown(_) => None,
     }
@@ -160,7 +173,7 @@ mod tests {
             let kind = EffectKind::from(effect);
             let instance = EffectInstance::new(EffectId::from_value(1), kind);
             assert_ne!(
-                video_effect(&instance, Time::ZERO, &EffectPermits::default()).is_some(),
+                draws(instance.kind().settings().unwrap()),
                 audio_effect(&instance, Time::ZERO).is_some(),
                 "{effect:?}"
             );

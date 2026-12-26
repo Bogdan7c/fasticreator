@@ -61,7 +61,7 @@ pub(super) struct Units {
 }
 
 impl Units {
-    const FRAME_HEIGHT: f32 = 10.8;
+    pub(super) const FRAME_HEIGHT: f32 = 10.8;
 
     pub(super) fn of(frame: FrameSize) -> Self {
         Self {

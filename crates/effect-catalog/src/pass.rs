@@ -8,6 +8,7 @@ use std::sync::Arc;
 pub struct Pass {
     /// Имя, по которому результат прохода берут следующие.
     pub(crate) id: Option<Id>,
+    pub(crate) stage: Stage,
     pub(crate) shader: Shader,
     pub(crate) canvas: Canvas,
     /// Картинка, с которой проход начинает. `None` — та, которую оставил предыдущий.
@@ -21,6 +22,10 @@ pub struct Pass {
 impl Pass {
     pub const fn id(&self) -> Option<Id> {
         self.id
+    }
+
+    pub const fn stage(&self) -> Stage {
+        self.stage
     }
 
     pub const fn shader(&self) -> &Shader {
@@ -47,6 +52,15 @@ impl Pass {
             .find(|(name, _)| *name == field)
             .map(|(_, value)| value)
     }
+}
+
+/// Как проход рисует.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// Каждую точку картинки.
+    Picture,
+    /// По прямоугольнику на каждое место памяти, на прозрачном холсте. Картинку эффекта сам не меняет: её берут по имени.
+    Quads { over: Id },
 }
 
 /// Текст шейдера одного прохода.

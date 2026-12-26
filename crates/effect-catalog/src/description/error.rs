@@ -70,8 +70,18 @@ pub enum Problem {
     NoShader(String),
     #[error("there is no picture `{name}`: use {known} or the id of a pass above")]
     PictureNotAbove { name: String, known: &'static str },
-    #[error("stage `{0}` is planned but not supported yet")]
-    PlannedStage(String),
+    #[error("there is no `[[memory]]` called `{0}`")]
+    UnknownMemory(String),
+    #[error("the memory `{0}` keeps no previous copy: add `turns = true` to it")]
+    DoesNotTurn(String),
+    #[error("the knob `{0}` sets up the whole calculation: add `animate = \"never\"` to it")]
+    KnobMoves(String),
+    #[error("`[[memory]]` and `[[step]]` go together: one is useless without the other")]
+    HalfMachine,
+    #[error("a transition cannot have memory: it has no past")]
+    MemoryOnCut,
+    #[error("a `quads` pass needs an `id`: the passes below take its picture by name")]
+    NamelessQuads,
     #[error("`{0}` cannot be a field of a WGSL structure: use `_` instead of `-`")]
     BadField(String),
     #[error("there is no knob `{0}`")]

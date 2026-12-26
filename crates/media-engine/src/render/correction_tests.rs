@@ -33,6 +33,7 @@ pub(super) fn corrected(file: PathBuf, knobs: &[(&str, KnobValue)]) -> Pixels {
         settings,
         cost: EffectCost::BUILT_IN,
         head_start: MediaTime::ZERO,
+        past: None,
     };
     let content = VisualContent::Media(segment(file, 0.0));
     let mut clip = clip(1, content, VisualStyle::default());

@@ -1,0 +1,166 @@
+# Дым из папки: сетка течения, давления и гущины. Образец инструмента с памятью.
+format_version = 1
+id = "drifting-smoke"
+name = "Drifting Smoke"
+about = "Smoke rises over the picture and bends with the wind"
+category = "Simulation"
+tags = ["fog", "steam", "vapor", "fluid", "fire"]
+author = "Fasticut"
+shared = "source.wgsl"
+steps_per_second = 60
+warm_up = "already"
+
+[[knob]]
+id = "from_x"
+name = "Source X"
+about = "Where the smoke comes from, from the left edge to the right one"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+limits = [-50, 150]
+
+[[knob]]
+id = "from_y"
+name = "Source Y"
+about = "Where the smoke comes from, from the top edge to the bottom one"
+type = "float"
+unit = "percent"
+default = 88
+slider = [0, 100]
+limits = [-50, 150]
+
+[[knob]]
+id = "width"
+name = "Source Size"
+about = "How wide the source is"
+type = "float"
+unit = "pixels"
+default = 150
+slider = [10, 600]
+limits = [4, 2000]
+
+[[knob]]
+id = "density"
+name = "Density"
+about = "How much smoke pours out"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [0, 2000]
+
+[[knob]]
+id = "rise"
+name = "Rise"
+about = "How fast the smoke goes up. Negative values make it sink"
+type = "float"
+unit = "percent"
+default = 100
+slider = [-100, 300]
+limits = [-500, 1000]
+
+[[knob]]
+id = "curls"
+name = "Curls"
+about = "How much the smoke twists on its way"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [0, 1000]
+
+[[knob]]
+id = "fades"
+name = "Fades in"
+about = "How long the smoke stays visible"
+type = "float"
+unit = "seconds"
+default = 3
+slider = [0.5, 12]
+limits = [0.1, 120]
+
+[[knob]]
+id = "color"
+name = "Color"
+about = "Color of the smoke"
+type = "color"
+default = "#c9ced6"
+space = "grade"
+
+[[knob]]
+id = "detail"
+name = "Detail"
+about = "Rows of cells: more make finer curls and take longer"
+group = "More"
+type = "integer"
+default = 200
+slider = [64, 400]
+limits = [16, 800]
+animate = "never"
+
+[[knob]]
+id = "accuracy"
+name = "Accuracy"
+about = "How many times a step the pressure is evened out"
+group = "More"
+type = "integer"
+default = 20
+slider = [4, 50]
+limits = [1, 64]
+
+[[knob]]
+id = "already"
+name = "Already Smoking"
+about = "How long the smoke has been rising when the clip starts"
+group = "More"
+type = "float"
+unit = "seconds"
+default = 2
+slider = [0, 10]
+limits = [0, 60]
+animate = "never"
+
+[[memory]]
+id = "flow"
+of = "vec2f"
+rows = { knob = "detail", most = 800 }
+turns = true
+
+[[memory]]
+id = "push"
+of = "f32"
+rows = { knob = "detail", most = 800 }
+turns = true
+
+[[memory]]
+id = "smoke"
+of = "f32"
+rows = { knob = "detail", most = 800 }
+turns = true
+
+[[step]]
+shader = "drive.wgsl"
+over = "flow"
+turn = ["flow"]
+
+[[step]]
+shader = "even.wgsl"
+over = "push"
+repeat = { knob = "accuracy", most = 64 }
+turn = ["push"]
+
+[[step]]
+shader = "bend.wgsl"
+over = "flow"
+
+[[step]]
+shader = "carry.wgsl"
+over = "smoke"
+turn = ["smoke"]
+
+[[pass]]
+shader = "lay.wgsl"
+
+[tile]
+values = { width = 260, density = 200 }

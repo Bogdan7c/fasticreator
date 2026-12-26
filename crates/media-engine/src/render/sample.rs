@@ -1,25 +1,32 @@
 //! Эффект на готовой картинке, без монтажа: плитка каталога и проба рисуют его одинаково.
 use super::{
     SCREEN_FORMAT,
-    catalog::{self, Subject},
+    catalog::{self, Recall, Subject},
     colour::Picture,
     effects,
     fusion::{Chain, RenderPace},
     lut::LutCache,
+    machine::{MachineStore, Need},
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT},
 };
 use crate::{
     effect_cost::EffectCost,
     error::{EngineError, Result},
-    timeline::PixelSize,
+    timeline::{Past, PastClock, PixelSize, StillPast},
 };
 use color::{Lut, LutInput};
 use effect_catalog::{Role, Settings};
 use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, Purpose, ShaderOrigin, Texture};
-use std::sync::Arc;
+use property::KnobValue;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
 
 /// Момент, в котором показан эффект со своим движением: в самом начале его ещё может не быть.
 const SHOWN_AT: f64 = 1.0;
+/// Дальше образец не считают, каким бы длинным ни был разбег: плитку ждёт весь каталог.
+const MOST_STEPS: u32 = 240;
 
 /// Картинка, на которую кладут один эффект.
 pub(super) struct Sample {
@@ -29,6 +36,8 @@ pub(super) struct Sample {
     /// На какой доле пути показан переход.
     pub(super) progress: f32,
     pub(super) size: PixelSize,
+    /// Стороны того же образца в точках кадра.
+    pub(super) sides: [f64; 2],
     /// Сколько точек этой картинки занимает точка кадра: ручки в пикселях считают по кадру.
     pub(super) pixels_per_unit: f64,
 }
@@ -37,9 +46,9 @@ impl Sample {
     /// Кладёт эффект и отдаёт результат вместе с ошибками шейдеров.
     pub(super) fn with(
         self,
-        settings: &Settings,
-        cost: EffectCost,
+        (settings, cost): (&Settings, EffectCost),
         passes: &mut Passes,
+        machines: &mut MachineStore,
         graph: &mut Graph,
     ) -> Result<(Image, Vec<EngineError>)> {
         let mut chain = Chain::over(self.picture, self.size);
@@ -53,9 +62,48 @@ impl Sample {
             pixels_per_unit: self.pixels_per_unit,
         };
         let settings = settings.on_the_way(self.progress);
-        catalog::push(&mut chain, passes, graph, &settings, cost, subject)?;
+        let past = still(&settings);
+        let need = past.as_ref().map(|past| Need {
+            past,
+            cost,
+            sides: self.sides,
+            frame: 1,
+        });
+        let standing = need.map(|need| machines.standing(passes, settings.effect(), need));
+        let recall = standing.transpose()?.flatten().map(|standing| Recall {
+            store: machines,
+            standing,
+        });
+        let what = (&settings, cost);
+        catalog::push(&mut chain, passes, graph, what, subject, recall)?;
         chain.finish(passes, graph)
     }
+}
+
+/// Прошлое эффекта с памятью, в котором ручки всегда стояли так, как сейчас.
+pub(super) fn still(settings: &Settings) -> Option<Past> {
+    let machine = settings.effect().machine()?;
+    let mut warm_up = 0.0;
+    if let Some(knob) = machine.warm_up() {
+        let value = settings.value(knob).and_then(KnobValue::number);
+        warm_up = f64::from(value.unwrap_or_default().max(0.0));
+    }
+    let done = (SHOWN_AT + warm_up) * f64::from(machine.steps_per_second());
+    let mut mark = DefaultHasher::new();
+    (
+        settings.effect().fingerprint(),
+        format!("{:?}", settings.values()),
+    )
+        .hash(&mut mark);
+    Some(Past(Arc::new(StillPast {
+        settings: settings.clone(),
+        clock: PastClock {
+            done: (done as u32).clamp(1, MOST_STEPS),
+            part: 0.0,
+        },
+        steps_per_second: machine.steps_per_second(),
+        print: mark.finish(),
+    })))
 }
 
 /// Образец и то, как его показать.
@@ -76,6 +124,7 @@ pub struct Exhibit<'a> {
 pub struct SamplePainter {
     passes: Passes,
     luts: LutCache,
+    machines: MachineStore,
     canvases: CanvasPool,
 }
 
@@ -84,6 +133,7 @@ impl SamplePainter {
         Self {
             passes: Passes::new(gpu, ShaderOrigin::Embedded, RenderPace::Offline),
             luts: LutCache::default(),
+            machines: MachineStore::default(),
             canvases: CanvasPool::default(),
         }
     }
@@ -105,14 +155,20 @@ impl SamplePainter {
         let mut graph = Graph::default();
         let size = exhibit.size;
         let mut on_screen = |texture| Picture::on_screen(graph.external(texture));
+        let pixels_per_unit = f64::from(size.width) / f64::from(exhibit.frame_width.max(1));
         let picture = Sample {
+            sides: [size.width, size.height].map(|side| f64::from(side) / pixels_per_unit),
             picture: on_screen(exhibit.picture),
             incoming: exhibit.incoming.map(on_screen),
             progress: exhibit.progress,
             size,
-            pixels_per_unit: f64::from(size.width) / f64::from(exhibit.frame_width.max(1)),
+            pixels_per_unit,
         };
-        let (result, failures) = picture.with(settings, cost, &mut self.passes, &mut graph)?;
+        let what = (settings, cost);
+        let place = (&mut self.passes, &mut self.machines);
+        let (result, failures) = picture.with(what, place.0, place.1, &mut graph)?;
+        // Плитки рисуют редко, и держать их расчёт в видеопамяти незачем.
+        self.machines.clear();
         if let Some(failure) = failures.into_iter().next() {
             return Err(failure);
         }

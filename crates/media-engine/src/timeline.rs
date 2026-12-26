@@ -17,6 +17,7 @@ mod matter;
 mod moment;
 mod pace;
 mod parts;
+mod past;
 mod pins;
 mod posture;
 mod reckoning;
@@ -58,6 +59,7 @@ pub use moment::{Level, Moment};
 pub use neural::matte::{Band, Inside};
 pub use pace::{FrameFill, MediaSegment, Pace, Pitch, Stretch};
 pub use parts::{PartsLook, PartsSource, Repaint, Sketch, faded};
+pub use past::{Past, PastClock, PastSource, PastStep, StillPast};
 pub use pins::{MOST_PINS, Pin, Pinned, PinsSource};
 pub use posture::{
     Bearer, Beyond, BodyRecords, BodyUnits, Breakable, Mesh, MeshPlace, Posture, SHARD_RECORDS,
@@ -374,6 +376,8 @@ pub enum VideoEffect {
         cost: EffectCost,
         /// Сколько эффект шёл бы к началу клипа, если бы начало не отрезали.
         head_start: MediaTime,
+        /// Что было дано эффекту на каждом шаге его расчёта. `None` — он прошлого не помнит.
+        past: Option<Past>,
     },
     /// Таблица цвета: ей нужны числа из файла, поэтому её рисует сам рендер.
     Lut {

@@ -24,7 +24,7 @@ const PROGRAM: &str = "program";
 /// нескольких выходов с известным числом оборотов оставляет один, с наименьшим. Для дробного
 /// счётчика, застрявшего из-за округления, её расчёт неверен: она оставила бы вечный выход, а
 /// нашу проверку выбросила. Проверку с неизвестным ей запасом выбросить нельзя.
-pub(super) fn prologue() -> String {
+pub(in crate::render) fn prologue() -> String {
     format!(
         "var<private> {COUNTER}: i32;
 fn {CHECK}() -> bool {{ {COUNTER} -= 1; return {COUNTER} < 0; }}
@@ -33,7 +33,7 @@ fn {CHECK}() -> bool {{ {COUNTER} -= 1; return {COUNTER} < 0; }}
 }
 
 /// Первая команда прохода: выдаёт точке её запас оборотов из поля `field`.
-pub(super) fn refill(field: &str) -> String {
+pub(in crate::render) fn refill(field: &str) -> String {
     format!("{COUNTER} = i32({field});")
 }
 
@@ -123,8 +123,11 @@ fn expanded<'a>(
         return Err(format!("the function `{name}` calls itself"));
     };
     let mut total = 0u64;
-    for word in functions.get(name).into_iter().flatten() {
-        let words = match functions.get_key_value(word) {
+    let body = functions.get(name).map_or(&[][..], Vec::as_slice);
+    for (place, word) in body.iter().enumerate() {
+        // Первое слово — открывающая скобка аргументов. Имя без скобок — переменная, пусть и названная как функция.
+        let is_call = body.get(place + 1) == Some(&"(");
+        let words = match functions.get_key_value(word).filter(|_| is_call) {
             Some((callee, _)) => expanded(callee, functions, known, left)?,
             None => 1,
         };

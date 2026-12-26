@@ -471,9 +471,12 @@ fn effect_print(mark: &mut Fingerprint, masked: &MaskedEffect) {
             // Цена режет работу на части, а не меняет её итог.
             cost: _,
             head_start,
+            past,
         } => {
             let print = settings.effect().fingerprint();
-            note(mark, &(print, settings.values(), head_start));
+            // Сама память процессору не видна, но одинаковое прошлое всегда приводит к одному и тому же.
+            let past = past.as_ref().map(|past| (past.0.print(), past.0.clock()));
+            note(mark, &(print, settings.values(), head_start, past));
         }
         VideoEffect::Lut {
             table,

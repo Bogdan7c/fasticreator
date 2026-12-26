@@ -3,7 +3,7 @@
 //! Виды нужны приборам и сравнению. Документ о них не знает.
 use super::{
     cutouts::Footage,
-    effect_permits::EffectPermits,
+    effects::Around,
     masks::{Moment, masked_effect, masks_at},
     plan::track::PlaybackClip,
     timeline::{clip_effects, to_media_time, to_project_time},
@@ -71,15 +71,15 @@ impl FrameLook {
         &self,
         clip: &PlaybackClip,
         footage: Option<Footage>,
-        permits: &EffectPermits,
+        around: &Around,
     ) -> Effects<MaskedEffect> {
-        let permits = permits.clone();
+        let around = around.clone();
         match self {
             Self::Finished => clip_effects(
                 clip,
                 footage,
                 Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
-                    masked_effect(effect, at, &permits)
+                    masked_effect(effect, at, &around)
                 }),
             ),
             Self::WithoutEffects(removed) => {
@@ -91,7 +91,7 @@ impl FrameLook {
                     Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                         let is_shown = !removed.contains(&effect.id());
                         is_shown
-                            .then(|| masked_effect(effect, at, &permits))
+                            .then(|| masked_effect(effect, at, &around))
                             .flatten()
                     }),
                 )
@@ -100,14 +100,14 @@ impl FrameLook {
                 Effects::Constant(Vec::new())
             }
             Self::Bare(_) | Self::WithoutLayers(_) => {
-                Self::Finished.effects(clip, footage, &permits)
+                Self::Finished.effects(clip, footage, &around)
             }
-            Self::Reach(places) => reach(clip, footage, places, permits),
+            Self::Reach(places) => reach(clip, footage, places, around),
             Self::ToolInput(tool) if tool.layers_above.contains(&clip.id()) => {
                 Effects::Constant(Vec::new())
             }
-            Self::ToolInput(tool) if tool.clip == clip.id() => tool.effects(clip, footage, permits),
-            Self::ToolInput(_) => Self::Finished.effects(clip, footage, &permits),
+            Self::ToolInput(tool) if tool.clip == clip.id() => tool.effects(clip, footage, around),
+            Self::ToolInput(_) => Self::Finished.effects(clip, footage, &around),
         }
     }
 }
@@ -131,7 +131,7 @@ impl ToolInput {
         &self,
         clip: &PlaybackClip,
         footage: Option<Footage>,
-        permits: EffectPermits,
+        around: Around,
     ) -> Effects<MaskedEffect> {
         let stack = clip.effects();
         let instances = stack.instances();
@@ -147,14 +147,14 @@ impl ToolInput {
             Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                 if let Some(own) = own.as_ref().filter(|own| own.id() == effect.id()) {
                     // Вся картинка, а не только место под маской: взяться можно и рядом с ней.
-                    return masked_effect(own, at, &permits).map(|own| MaskedEffect {
+                    return masked_effect(own, at, &around).map(|own| MaskedEffect {
                         masks: Vec::new(),
                         ..own
                     });
                 }
                 let is_earlier = earlier.contains(&effect.id());
                 is_earlier
-                    .then(|| masked_effect(effect, at, &permits))
+                    .then(|| masked_effect(effect, at, &around))
                     .flatten()
             }),
         )
@@ -206,7 +206,7 @@ fn reach(
     clip: &PlaybackClip,
     footage: Option<Footage>,
     places: &[(ClipId, Option<EffectId>)],
-    permits: EffectPermits,
+    around: Around,
 ) -> Effects<MaskedEffect> {
     let Some((_, effect)) = places.iter().find(|(owner, _)| *owner == clip.id()) else {
         let covers = !matches!(clip.content(), ClipContent::Adjustment);
@@ -243,7 +243,7 @@ fn reach(
             Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
                 let is_earlier = earlier.contains(&effect.id());
                 is_earlier
-                    .then(|| masked_effect(effect, at, &permits))
+                    .then(|| masked_effect(effect, at, &around))
                     .flatten()
             }),
         ),

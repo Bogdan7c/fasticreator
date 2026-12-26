@@ -6,8 +6,9 @@
 use super::{
     colour::Picture,
     fusion::RenderPace,
+    machine::{MachineStore, StepCost},
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT},
-    sample::Sample,
+    sample::{Sample, still},
 };
 use crate::{effect_cost::EffectCost, error::EngineError, timeline::PixelSize};
 use effect_catalog::{Effect, Settings};
@@ -33,6 +34,8 @@ const MAX_VARIANTS: usize = 32;
 const HALFWAY: f32 = 0.5;
 /// Проход, который забирает результат: к цене эффекта он не относится.
 const COPY: &str = "Trial result";
+/// Кадр, под который заводят память инструмента: она не зависит от того, на какой картинке его пробуют.
+const FRAME: [f64; 2] = [1920.0, 1080.0];
 
 /// Почему проба не дала цены.
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +61,18 @@ impl From<gpu::GpuError> for TrialFailure {
 
 type Result<T> = std::result::Result<T, TrialFailure>;
 
+/// Ошибку шейдера исправляет автор, остальное — дело видеокарты.
+fn unfit(failure: EngineError) -> TrialFailure {
+    match failure {
+        EngineError::Shader { file, fault } => TrialFailure::Unfit {
+            file,
+            line: fault.line,
+            reason: fault.summary,
+        },
+        other => TrialFailure::Disrupted(other),
+    }
+}
+
 /// Рисует эффект с обычными и с самыми тяжёлыми значениями ручек. После ошибки показывать его
 /// нельзя.
 ///
@@ -67,15 +82,20 @@ pub fn try_out(gpu: &Gpu, effect: &Arc<Effect>) -> Result<EffectCost> {
     let mut bench = TrialBench {
         gpu,
         passes: Passes::new(gpu.clone(), ShaderOrigin::Embedded, RenderPace::Offline),
+        machines: MachineStore::default(),
+        steps: StepCost::default(),
         canvases: CanvasPool::default(),
     };
     let factory = Settings::new(Arc::clone(effect));
+    bench.count(&factory)?;
+    let moment = bench.steps.moment;
     let usual = bench.point_cost(&factory)?;
     let mut worst = usual;
     for settings in heavy_variants(&factory) {
+        bench.count(&settings)?;
         worst = worst.max(bench.point_cost(&settings)?);
     }
-    Ok(EffectCost::new(usual, worst))
+    Ok(EffectCost::new(usual, worst).counting(bench.steps.item, moment))
 }
 
 /// Крайние значения чисел, а на них — каждый пункт каждого списка: он может включать свой проход.
@@ -125,10 +145,30 @@ fn extreme_value(knob: &Knob, most: bool) -> Option<KnobValue> {
 struct TrialBench<'a> {
     gpu: &'a Gpu,
     passes: Passes,
+    machines: MachineStore,
+    /// Самая высокая цена шагов из измеренных.
+    steps: StepCost,
     canvases: CanvasPool,
 }
 
 impl TrialBench<'_> {
+    /// Меряет шаги расчёта, если они есть: рисовать из памяти можно только после них.
+    fn count(&mut self, settings: &Settings) -> Result<()> {
+        self.machines.clear();
+        let Some(past) = still(settings) else {
+            return Ok(());
+        };
+        let found = self
+            .machines
+            .rehearse(&mut self.passes, settings, &past, FRAME)
+            .map_err(unfit)?;
+        if let Some(found) = found {
+            self.steps.item = self.steps.item.max(found.item);
+            self.steps.moment = self.steps.moment.max(found.moment);
+        }
+        Ok(())
+    }
+
     /// Цена точки в наносекундах по самой большой картинке, до которой дошла проба.
     fn point_cost(&mut self, settings: &Settings) -> Result<f64> {
         let mut cost = 0.0;
@@ -172,19 +212,17 @@ impl TrialBench<'_> {
             incoming: Some(on_screen(&other)),
             progress: HALFWAY,
             size,
+            sides: FRAME,
             pixels_per_unit: 1.0,
         };
-        let cost = EffectCost::BUILT_IN;
-        let (result, failures) = sample.with(settings, cost, &mut self.passes, &mut graph)?;
+        let what = (
+            settings,
+            EffectCost::BUILT_IN.counting(self.steps.item, 0.0),
+        );
+        let drawn = sample.with(what, &mut self.passes, &mut self.machines, &mut graph);
+        let (result, failures) = drawn.map_err(unfit)?;
         if let Some(failure) = failures.into_iter().next() {
-            return Err(match failure {
-                EngineError::Shader { file, fault } => TrialFailure::Unfit {
-                    file,
-                    line: fault.line,
-                    reason: fault.summary,
-                },
-                other => TrialFailure::Disrupted(other),
-            });
+            return Err(unfit(failure));
         }
         let shown = self
             .gpu

@@ -1,22 +1,25 @@
 //! Эффекты клипа по порядку: каждый со своей маской и силой, затем экспозиция самого клипа.
 //! Собственные шаги рендера — файлы `shaders/effects`, остальное рисует `catalog`.
 use super::{
-    catalog::{self, Subject},
+    catalog::{self, Recall, Subject},
     colour::{Picture, Space},
     fusion::{Chain, Parameters, Step, Value},
     geometry::MaskSpace,
     layers::blend_number,
     lut::LutCache,
+    machine::{MachineStore, Need, Standing},
     mask::{self, MaskCache},
     object_mask::Objects,
     passes::Passes,
     waves::rippled,
 };
 use crate::{
+    effect_cost::EffectCost,
     error::Result,
-    timeline::{BlendMode, Mask, MaskedEffect, VideoEffect},
+    timeline::{BlendMode, Mask, MaskedEffect, Past, VideoEffect},
 };
 use ::color::{Curve, Lut, LutInput, Profile, WORKING, conversion};
+use effect_catalog::Settings;
 use gpu::{EmbeddedShader, Graph, Image};
 use std::sync::Arc;
 
@@ -49,6 +52,9 @@ pub(super) struct Tools<'a> {
     pub(super) passes: &'a mut Passes,
     pub(super) luts: &'a mut LutCache,
     pub(super) masks: &'a mut MaskCache,
+    pub(super) machines: &'a mut MachineStore,
+    /// Который это кадр.
+    pub(super) frame: u64,
     pub(super) graph: &'a mut Graph,
 }
 
@@ -56,6 +62,8 @@ pub(super) struct Tools<'a> {
 pub(super) struct Ground {
     /// Сколько её пикселей приходится на пиксель проекта.
     pub(super) pixels_per_unit: f64,
+    /// Её стороны в точках проекта: от того, насколько крупно её показывают, они не зависят.
+    pub(super) sides: [f64; 2],
     pub(super) space: MaskSpace,
     /// Вырезанные предметы клипа.
     pub(super) objects: Objects,
@@ -124,14 +132,32 @@ pub(super) fn apply(
                 settings,
                 cost,
                 head_start,
+                past,
             } => {
                 chain.run_ahead(*head_start);
+                let recall = match past {
+                    Some(past) => recall(tools, settings, (past, *cost), ground),
+                    None => Ok(None),
+                };
+                let recall = match recall {
+                    Ok(recall) => recall,
+                    // Без своего расчёта эффект не нарисовать, но картинка под ним цела.
+                    Err(error) => {
+                        chain.fail(error);
+                        continue;
+                    }
+                };
                 let subject = Subject {
                     original,
                     incoming: None,
                     pixels_per_unit: ground.pixels_per_unit,
                 };
-                catalog::push(chain, tools.passes, tools.graph, settings, *cost, subject)?;
+                let recall = recall.map(|standing| Recall {
+                    store: tools.machines,
+                    standing,
+                });
+                let what = (settings, *cost);
+                catalog::push(chain, tools.passes, tools.graph, what, subject, recall)?;
             }
             VideoEffect::Lut {
                 table,
@@ -168,6 +194,24 @@ pub(super) fn apply(
         }
     }
     Ok(())
+}
+
+/// Доводит расчёт эффекта с памятью до показанного момента.
+fn recall(
+    tools: &mut Tools<'_>,
+    settings: &Settings,
+    (past, cost): (&Past, EffectCost),
+    ground: &Ground,
+) -> Result<Option<Arc<Standing>>> {
+    let need = Need {
+        past,
+        cost,
+        sides: ground.sides,
+        frame: tools.frame,
+    };
+    tools
+        .machines
+        .standing(tools.passes, settings.effect(), need)
 }
 
 /// Складывает изменения, которые каждый эффект вносит в одну и ту же картинку.
