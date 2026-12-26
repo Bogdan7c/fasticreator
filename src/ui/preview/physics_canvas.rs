@@ -2,7 +2,12 @@
 //!
 //! Обведено всё, обо что предмет стукнется, а то, что он пролетит насквозь, приглушено: молча никто сквозь никого не
 //! проходит. Во время показа линий нет: они закрывали бы картинку.
-use super::{canvas::overlay_name, met_canvas, particles_canvas::DASH, path_canvas::Stage};
+use super::{
+    canvas::overlay_name,
+    met_canvas::{self, Meeting},
+    particles_canvas::DASH,
+    path_canvas::Stage,
+};
 use crate::{
     editor::{
         EditorAction, EditorCommand, PhysicsEdit, physics_edit::command_for_physics,
@@ -61,28 +66,42 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
         return actions;
     }
     paint_way(stage);
-    met_canvas::show(stage, &state.particles.silhouettes);
-    let picks = ui.data(|kept| kept.get_temp(picking_id())) == Some(stage.clip.id().value());
-    let around = stage.document.forms_around(stage.clip);
-    for other in stage.document.bodies_beside(stage.clip.id()) {
+    let picks = ui.data(|kept| kept.get_temp(picking_id())) == Some(stage.clip.id().value())
+        && physics.meeting_rule() != MeetingRule::Everything;
+    let silhouettes = &state.particles.silhouettes;
+    if met_canvas::is_cut_out(stage.clip) {
+        for ring in met_canvas::rings_of(stage, silhouettes, stage.clip) {
+            met_canvas::paint(stage, &ring, Meeting::Touches);
+        }
+    }
+    if picks {
+        // Промах мимо предмета не выделяет другой клип: выбирают соседей, а не то, что править.
+        let id = ui.make_persistent_id("physics-pick-miss");
+        ui.interact(stage.area, id, Sense::click());
+    }
+    // Дорожки идут сверху вниз, а щелчок достаётся тому, кого показали последним.
+    for other in stage.document.bodies_beside(stage.clip.id()).iter().rev() {
         if !other.timeline().contains(stage.at) {
             continue;
         }
-        let is_cut_out = || {
-            let mut masks = other.form_masks().masks().iter();
-            masks.any(|mask| mask.settings().enabled)
+        let corners = || Vec::from_iter(corners_of(stage, other));
+        let rings = if met_canvas::is_cut_out(other) {
+            met_canvas::rings_of(stage, silhouettes, other)
+        } else {
+            corners()
         };
-        if around.iter().any(|own| own.id() == other.id()) && is_cut_out() {
-            // Вырезанный предмет уже обведён по своему краю.
-            continue;
+        let meeting = if agree(stage.clip, other) && agree(other, stage.clip) {
+            Meeting::Touches
+        } else {
+            Meeting::PassesThrough
+        };
+        for ring in &rings {
+            met_canvas::paint(stage, ring, meeting);
         }
-        let Some(corners) = corners_of(stage, other) else {
-            continue;
-        };
-        let is_met = agree(stage.clip, other) && agree(other, stage.clip);
-        outline(stage, &corners, is_met);
-        if picks && physics.meeting_rule() != MeetingRule::Everything {
-            actions.extend(pick(ui, stage, other, &corners));
+        if picks {
+            // Пока человека вырезают, края нет, и щёлкают по всей картинке.
+            let place = if rings.is_empty() { corners() } else { rings };
+            actions.extend(pick(ui, stage, other, &place));
         }
     }
     actions
@@ -137,32 +156,19 @@ pub(super) fn corners_of(stage: &Stage<'_>, clip: &Clip) -> Option<Vec<Pos2>> {
     Some(corners.collect())
 }
 
-fn outline(stage: &Stage<'_>, corners: &[Pos2], is_met: bool) {
-    let theme = &stage.config.theme;
-    let mut points = corners.to_vec();
-    points.extend(corners.first());
-    let (ink, shade) = if is_met {
-        (theme.accent, theme.overlay_bg)
-    } else {
-        (
-            theme.overlay_text.gamma_multiply(FAINT),
-            theme.overlay_bg.gamma_multiply(FAINT),
-        )
-    };
-    for (width, ink) in [(3.0, shade), (1.5, ink)] {
-        let stroke = Stroke::new(width, ink);
-        let line = Shape::dashed_line(&points, stroke, DASH, DASH);
-        stage.painter.extend(line);
-    }
-}
-
 /// Щелчок по предмету называет его в «Collides with» или вычёркивает.
-fn pick(ui: &Ui, stage: &Stage<'_>, other: &Clip, corners: &[Pos2]) -> Option<EditorAction> {
-    let place = Rect::from_points(corners).intersect(stage.area);
+fn pick(ui: &Ui, stage: &Stage<'_>, other: &Clip, rings: &[Vec<Pos2>]) -> Option<EditorAction> {
+    let place = Rect::from_points(&rings.concat()).intersect(stage.area);
     let id = ui.make_persistent_id(("physics-pick", other.id().value()));
-    let response = ui.interact(place, id, Sense::click());
+    let pointer = ui.input(|input| input.pointer.latest_pos());
+    // Рядом с человеком лежит чужое: щелчок мимо его края — не по нему.
+    let sense = match pointer {
+        Some(pointer) if met_canvas::is_inside(rings, pointer) => Sense::click(),
+        _ => Sense::hover(),
+    };
+    let response = ui.interact(place, id, sense);
     overlay_name(&response, &format!("Collides: {}", other.title()));
-    if response.hovered() {
+    if response.hovered() && sense.senses_click() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     response.clicked().then(|| {

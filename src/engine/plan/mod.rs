@@ -53,6 +53,7 @@ pub struct MontagePlan {
     visual: PlaybackBranch,
     audio: PlaybackBranch,
     transitions: Vec<Transition>,
+    forces: Vec<PlaybackClip>,
 }
 
 /// Отдельная visual/audio ветвь, включая выключенные и пустые дорожки.
@@ -177,9 +178,12 @@ impl PlaybackPlan {
 impl MontagePlan {
     /// `around` — копия графики, внутри которой этот монтаж лежит.
     fn snapshot(project: &Project, montage: &MontageView, around: &Surroundings) -> Self {
-        let world = || World::of(project, montage);
         let maker = around.worlds.as_ref();
-        let bodies = maker.and_then(|maker| Some(maker.bodies_of(world()?)));
+        let world = maker.and_then(|_| World::of(project, montage));
+        let forces = world.as_ref().map(|world| world.forces.clone());
+        let bodies = maker
+            .zip(world)
+            .map(|(maker, world)| maker.bodies_of(world));
         let is_falling = bodies.is_some();
         around.bodies.show(bodies);
         let fallen = is_falling.then(|| project.with_bodies(around.bodies.clone()));
@@ -212,6 +216,7 @@ impl MontagePlan {
             // Общий ordered список сохраняет также переходы audio-дорожек,
             // разрешённые моделью. Исполнитель маршрутизирует их по clip IDs.
             transitions: montage.transitions().to_vec(),
+            forces: forces.unwrap_or_default(),
         }
     }
 
@@ -229,6 +234,10 @@ impl MontagePlan {
     }
     pub const fn after_end(&self) -> AfterEnd {
         self.after_end
+    }
+    /// Силы, которые толкают тела монтажа. На дорожках снимка их нет: рисовать там нечего.
+    pub(in crate::engine) fn forces(&self) -> &[PlaybackClip] {
+        &self.forces
     }
     pub fn transitions(&self) -> &[Transition] {
         &self.transitions
@@ -268,6 +277,7 @@ impl Default for MontagePlan {
             visual: PlaybackBranch::default(),
             audio: PlaybackBranch::default(),
             transitions: Vec::new(),
+            forces: Vec::new(),
         }
     }
 }

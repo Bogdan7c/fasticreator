@@ -5,10 +5,11 @@ use super::{
 };
 use crate::{
     editor::{EditorCommand, PhysicsEdit},
+    library::WorldPiece,
     model::{
         ids::ClipId,
         mask::MaskOwner,
-        physics::{Physics, PhysicsRole},
+        physics::{Physics, PhysicsKnob, PhysicsRole},
         project::{Clip, MaskEdit},
         simulation::MeetingKind,
     },
@@ -17,7 +18,7 @@ use crate::{
 use egui::{Modifiers, Vec2};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::cutouts::CutoutProgress;
-use property::Id;
+use property::{Id, KnobValue};
 
 /// Над видеоклипом насыпан снег, и он выделен.
 fn snowing() -> (Window, ClipId, ClipId) {
@@ -156,4 +157,53 @@ fn an_obstacle_in_the_footage_is_cut_out_once_something_falls() {
     assert_eq!(window.app().fake_cutouts.state().wanted.len(), 1);
     become_body(&mut window, title, PhysicsRole::Obstacle);
     assert_eq!(window.app().fake_cutouts.state().wanted.len(), 0);
+}
+
+/// Соседей для «Collides with» выбирают щелчком по картинке. Выделение при этом стоит, а щелчок достаётся верхнему.
+#[test]
+fn neighbours_are_picked_by_a_click_on_the_picture() {
+    let (mut window, person) = ready();
+    window.harness.set_size(Vec2::new(1700.0, 1400.0));
+    let edit = |window: &mut Window, clip, edit| {
+        window
+            .app()
+            .apply_command(EditorCommand::EditPhysics { clip, edit });
+        window.settle();
+    };
+    let body = |role| PhysicsEdit::Add(Box::new(Physics::new(role)));
+    edit(&mut window, person, body(PhysicsRole::Obstacle));
+    window.app().create_title();
+    window.settle();
+    let title = window.app().state.selection().clips()[0];
+    edit(&mut window, title, body(PhysicsRole::Solid));
+    let rule = PhysicsKnob::Meets.id();
+    let except = KnobValue::Choice(Id::new("except").unwrap());
+    let values = PhysicsEdit::Values([(rule, except)].into());
+    edit(&mut window, title, values);
+    window.harness.get_by_label("Pick in the viewer").click();
+    wait(&mut window);
+
+    let named = |window: &Window| {
+        let physics = clip(window, title).physics().unwrap();
+        physics.named().to_vec()
+    };
+    let label = format!("Collides: {}", clip(&window, person).title());
+    let at = window.harness.get_by_label(&label).rect().center();
+    hover(&mut window, at);
+    click(&mut window, at, Modifiers::NONE);
+    assert_eq!(named(&window), [person]);
+    assert_eq!(window.app().state.selection().clips(), [title]);
+    click(&mut window, at, Modifiers::NONE);
+    assert_eq!(named(&window), []);
+
+    // Поверх человека встала стена: щелчок по ней его уже не трогает.
+    window.app().create_world_piece(WorldPiece::Wall);
+    window.settle();
+    let wall = window.app().state.selection().clips()[0];
+    window.app().state.select_clip(title);
+    wait(&mut window);
+    let on_wall = window.harness.get_by_label("Collides: Wall").rect();
+    hover(&mut window, on_wall.center());
+    click(&mut window, on_wall.center(), Modifiers::NONE);
+    assert_eq!(named(&window), [wall]);
 }

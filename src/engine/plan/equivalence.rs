@@ -71,6 +71,12 @@ impl MontagePlan {
             && self.frame() == other.frame()
             && self.after_end() == other.after_end()
             && self.transitions() == other.transitions()
+            && self.forces().len() == other.forces().len()
+            && self
+                .forces()
+                .iter()
+                .zip(other.forces())
+                .all(|(own, other)| same_clip(own, other))
             && same_branch(self.visual(), other.visual())
             && same_branch(self.audio(), other.audio())
     }

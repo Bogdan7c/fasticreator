@@ -339,7 +339,8 @@ pub fn show_clips(
             };
             let line = VolumeLineView::new(&ctx, clip, (rect, access));
             line.show_line(ui, state, actions, on_line);
-            if editable {
+            // У силы нет ни картинки, ни звука: проявлять нечего.
+            if editable && !clip.is_force() {
                 fade_handles::show(ui, &ctx, clip, rect, actions);
             }
             // Точки лежат поверх ручек: иначе у края клипа до них было бы не добраться.

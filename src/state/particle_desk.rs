@@ -41,7 +41,8 @@ pub struct ParticleDesk {
 /// Замкнутые линии в точках кадра и то, для чего их посчитали.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Silhouettes {
-    pub lines: Vec<Vec<MaskVector>>,
+    /// Клип и один из краёв его предмета.
+    pub lines: Vec<(ClipId, Vec<MaskVector>)>,
     /// Чьи это маски, где их картинки в кадре и какая по счёту работа их последней меняла.
     pub key: Option<(Vec<(MaskId, PictureSpot)>, u64)>,
 }

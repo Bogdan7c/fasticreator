@@ -349,3 +349,27 @@ fn nobody_falls_without_physics() {
     let look = found(&still, clip).posed_look_at(seconds(3.0));
     assert_eq!(look.middle, MaskVector::ZERO);
 }
+
+/// Силу не рисуют, но её правка меняет картинку: плеер обязан взять новый монтаж, а не решить, что он прежний.
+#[test]
+fn an_edited_force_is_news_for_the_player() {
+    let mut stage = Stage::new();
+    stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+    let wind = stage.put(
+        ClipSpec::force(ForceKind::Vortex, range(0.0, 6.0)),
+        [0.0; 2],
+    );
+    let mut before = stage.plan();
+    assert!(before.has_same_playback_as(&stage.plan()));
+    let mut expect_news = |stage: &Stage, why: &str| {
+        let now = stage.plan();
+        assert!(!before.has_same_playback_as(&now), "{why}");
+        before = now;
+    };
+    stage.set(wind, PhysicsKnob::Strength, 300.0.into());
+    expect_news(&stage, "сильнее");
+    stage.restyle(wind, |style| style.pos_x = 200.0);
+    expect_news(&stage, "в другом месте");
+    stage.project.set_force_kind(wind, ForceKind::Wind).unwrap();
+    expect_news(&stage, "другая сила");
+}

@@ -399,6 +399,11 @@ pub(super) fn show(
             let area = course::frame_around(target.clip, area, &evaluated_style, viewport);
             ObjectGeometry::of_area(&evaluated_style, area)
         }
+        // Силу держат за стрелку или за край круга, а её картинки, которую можно растянуть, нет.
+        None if target.clip.is_force() => ObjectGeometry {
+            grips: Grips::Nothing,
+            ..ObjectGeometry::of_area(&evaluated_style, held)
+        },
         None => ObjectGeometry {
             grips: Grips::RotationAndScale,
             ..ObjectGeometry::of_area(&evaluated_style, held)
