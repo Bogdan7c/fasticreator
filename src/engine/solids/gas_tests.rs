@@ -140,7 +140,7 @@ fn every_gas_knob_reaches_the_frame() {
     let number = |value: f32| KnobValue::Number(value);
     let red = KnobValue::Color([1.0, 0.0, 0.0, 1.0]);
     let both = [
-        (Knob::Flow, number(30.0), false),
+        (Knob::GasFlow, number(30.0), false),
         (Knob::Swirls, number(0.0), false),
         (Knob::Lasts, number(0.3), false),
         (Knob::JetWidth, number(500.0), false),

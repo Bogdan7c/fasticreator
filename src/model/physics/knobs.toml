@@ -99,6 +99,18 @@ show_when = { acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke"
 [[knob]]
 id = "flow"
 name = "Flow"
+about = "How wide the stream opens. 0 closes it; put keys on it to pour and to stop"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 300]
+limits = [0, 1000]
+step = 1
+show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow"] }
+
+[[knob]]
+id = "gas_flow"
+name = "Flow"
 about = "How much comes out. 0 closes the source; put keys on it to start and to stop"
 type = "float"
 unit = "percent"
@@ -106,7 +118,7 @@ default = 100
 slider = [0, 300]
 limits = [0, 1000]
 step = 1
-show_when = { comes_from = ["stream"], acts = ["water", "honey", "jelly", "clay", "sand", "snow", "smoke", "fire"] }
+show_when = { acts = ["smoke", "fire"] }
 
 [[knob]]
 id = "fill_level"
@@ -317,7 +329,7 @@ limits = [0, 60]
 step = 0.1
 animate = "never"
 group = "Source"
-show_when = { acts = ["smoke", "fire"] }
+show_when = { goes_on = ["always"], acts = ["smoke", "fire"] }
 
 [[knob]]
 id = "shine"

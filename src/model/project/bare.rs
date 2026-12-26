@@ -2,13 +2,18 @@
 use super::{Clip, ClipFades, LaidArea, Project, TrackKind};
 use crate::model::{
     clip_style::ClipStyle,
+    creative::{EffectInstance, EffectKind},
     keyframe::{ClipKeyframes, MotionPath, ParameterTracks, StyleParameter},
     mask::MaskStack,
     motion::ClipMotions,
     motion_blur::ClipBlur,
     shape::{Shape, ShapeKind, ShapeKnob},
 };
+use effect_catalog::built_in;
 use property::KnobValue;
+
+/// Раздел встроенных эффектов, которые меняют только цвет.
+const COLOR: &str = "Color";
 
 /// Картинка клипа отдельно от всего, что двигает её по кадру.
 #[derive(Debug, Clone)]
@@ -52,6 +57,7 @@ impl Project {
         let kept = kept.map(|(knob, track)| (knob, track.clone()));
         own.keyframes =
             ClipKeyframes::new(ParameterTracks::from_tracks(kept), MotionPath::default());
+        own.effects.forget(keeps_form);
         own.fades = ClipFades::default();
         own.motions = ClipMotions::default();
         own.blur = ClipBlur::default();
@@ -88,6 +94,20 @@ impl Project {
     }
 }
 
+/// Эффект, от которого силуэт точно не меняется: без него правка цвета не заставляет снимать все кадры заново. Про чужой
+/// эффект этого не узнать, даже если он назвал себя цветным.
+fn keeps_form(effect: &EffectInstance) -> bool {
+    match effect.kind() {
+        EffectKind::Lut(_) => true,
+        EffectKind::Catalog(settings) => {
+            let own = settings.effect();
+            let is_ours = built_in::effect(own.id()).is_some_and(|known| known == own);
+            effect.ripples().is_some() || (is_ours && own.category() == COLOR)
+        }
+        EffectKind::Unknown(_) => false,
+    }
+}
+
 /// Обрезка форму меняет, а место, размер и прозрачность — нет.
 const fn cuts(parameter: StyleParameter) -> bool {
     use StyleParameter as Style;
@@ -95,4 +115,42 @@ const fn cuts(parameter: StyleParameter) -> bool {
         parameter,
         Style::CropLeft | Style::CropRight | Style::CropTop | Style::CropBottom
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::model::{
+        mask::MaskVector,
+        project::ClipSpec,
+        time::{Time, TimeRange},
+    };
+    use effect_catalog::Settings;
+    use property::Id;
+    use std::sync::Arc;
+
+    /// Цвет и рябь силуэта не меняют, и снимать его заново из-за них не нужно, а ключ по цвету вырезает.
+    #[test]
+    fn only_effects_that_may_change_the_form_are_kept() {
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Text, "T");
+        let range = TimeRange::new(Time::ZERO, Time::from_ticks(1_000_000)).unwrap();
+        let star = ClipSpec::shape(Shape::new(ShapeKind::Star), range);
+        let star = project.add_clip(track, star).unwrap();
+        for name in ["correction", "curves", "ripples", "chroma_key", "warp"] {
+            let effect = built_in::effect(Id::new(name).unwrap()).unwrap();
+            let kind = EffectKind::Catalog(Settings::new(Arc::clone(effect)));
+            project.add_clip_effect(star, kind).unwrap();
+        }
+        let area = LaidArea {
+            center: MaskVector::new(0.0, 0.0),
+            size: MaskVector::new(100.0, 100.0),
+        };
+        let bare = project.bare(project.clip(star).unwrap(), area).unwrap();
+        let kept = bare.project.clip(star).unwrap().effects().instances();
+        let kept = kept.iter().filter_map(|effect| effect.kind().catalog_id());
+        let kept: Vec<_> = kept.map(|id| id.as_str().to_owned()).collect();
+        assert_eq!(kept, ["chroma_key", "warp"]);
+    }
 }

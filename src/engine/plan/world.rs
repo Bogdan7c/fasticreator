@@ -34,6 +34,8 @@ pub struct World {
     pub(in crate::engine) joints: Vec<PlaybackClip>,
     /// Вода, песок, снег.
     pub(in crate::engine) matters: Vec<PlaybackClip>,
+    /// Клипы, на которых стоит рябь. Сами они при этом могут ни в чём не участвовать.
+    pub(in crate::engine) rippled: Vec<PlaybackClip>,
     pub(in crate::engine) purpose: Purpose,
 }
 
@@ -114,10 +116,10 @@ impl World {
         self.forces.iter().chain(&self.joints).cloned().collect()
     }
 
-    /// `None` — в этом монтаже никто не падает и ничего не льётся: считать нечего.
+    /// `None` — в этом монтаже никто не падает, ничего не льётся и не рябит: считать нечего.
     pub(super) fn of(project: &Project, montage: &MontageView) -> Option<Self> {
         let mut clips = montage.clips();
-        if !clips.any(|clip| clip.enabled() && (clip.released_at().is_some() || clip.is_matter())) {
+        if !clips.any(|clip| clip.enabled() && clip.runs_physics()) {
             return None;
         }
         // Место участников считается без физики: её ответ от него и зависит.
@@ -130,10 +132,15 @@ impl World {
             links: Vec::new(),
             joints: Vec::new(),
             matters: Vec::new(),
+            rippled: Vec::new(),
             purpose: Purpose::Final,
         };
         for track in tracks.iter().filter(|track| track.visible()) {
             for clip in track.clips().iter().filter(|clip| clip.enabled()) {
+                if clip.has_ripples() {
+                    let own = PlaybackClip::alone(&project, track, tracks, clip);
+                    world.rippled.push(own);
+                }
                 let Some(physics) = clip.physics() else {
                     continue;
                 };

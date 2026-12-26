@@ -181,7 +181,8 @@ impl World {
         let ids = |world: &Self| -> HashSet<ClipId> {
             let bodies = world.members.iter().map(|member| member.clip.id());
             let matters = world.matters.iter().map(PlaybackClip::id);
-            bodies.chain(matters).collect()
+            let rippled = world.rippled.iter().map(PlaybackClip::id);
+            bodies.chain(matters).chain(rippled).collect()
         };
         ids(self).intersection(&ids(other)).count()
     }
@@ -527,7 +528,7 @@ impl Running {
         span: (i64, i64),
     ) -> Result<Option<Ready>, WorkError> {
         let script = Script::of(&self.course.world, &cast, span);
-        if cast.count() == 0 && cast.basin.is_none() && cast.air.is_none() {
+        if cast.count() == 0 && cast.basin.is_none() && cast.air.is_none() && cast.pond.is_none() {
             return Ok(None);
         }
         let (first, last) = (script.first, script.last);
@@ -558,6 +559,7 @@ impl Running {
                 brittle: &cast.brittle,
                 basin: cast.basin.clone(),
                 air: cast.air.clone(),
+                pond: cast.pond.clone(),
             },
         )?;
         solver.rewind(start);
@@ -571,16 +573,20 @@ impl Running {
     }
 }
 
-/// Чистый кусок ленты под все тела мира его вещество и дым.
+/// Чистый кусок ленты под все тела мира его вещество, дым и рябь.
 fn reel_for(gpu: &Gpu, cast: &Cast, steps: usize) -> Result<Reel, PhysicsError> {
     let reel = Reel::new(gpu, cast.count(), steps, cast.shards())?;
     let reel = match cast.grains() {
         0 => reel,
         grains => reel.with_grains(gpu, grains)?,
     };
-    match &cast.air {
+    let reel = match &cast.air {
+        None => reel,
+        Some(air) => reel.with_gas(gpu, air.words())?,
+    };
+    match &cast.pond {
         None => Ok(reel),
-        Some(air) => reel.with_gas(gpu, air.words()),
+        Some(pond) => reel.with_waves(gpu, pond.words()),
     }
 }
 

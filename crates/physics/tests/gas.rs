@@ -200,6 +200,7 @@ impl Scene {
             stuffs: Vec::new(),
             gases: gases.collect(),
             age: number as f32,
+            ripples: Vec::new(),
         }
     }
 

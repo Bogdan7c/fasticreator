@@ -14,6 +14,8 @@ pub struct Reel {
     pub(crate) grains: Option<(Buffer, usize)>,
     /// Дым: по числу на две клетки, слой за слоем.
     pub(crate) gas: Option<(Buffer, usize)>,
+    /// Круги на воде: так же.
+    pub(crate) waves: Option<(Buffer, usize)>,
 }
 
 /// Полное состояние всех тел после какого-то шага. Лежит в видеопамяти: с него расчёт продолжают.
@@ -26,6 +28,8 @@ pub struct Snapshot {
     pub(crate) grains: Option<Buffer>,
     /// Воздух и дым.
     pub(crate) gas: Option<KeptGas>,
+    /// Высота воды и скорость, с которой она меняется.
+    pub(crate) waves: Option<Buffer>,
 }
 
 /// Какая запись нужна: из какой ленты, после какого её шага и какого тела.
@@ -90,6 +94,7 @@ impl Reel {
             cells: cells.transpose()?,
             grains: None,
             gas: None,
+            waves: None,
         })
     }
 
@@ -111,6 +116,22 @@ impl Reel {
             gas: Some((records, words)),
             ..self
         })
+    }
+
+    /// Та же лента с местом под круги на воде: `words` чисел после каждого шага, см. [`crate::Pond::words`].
+    pub fn with_waves(self, gpu: &Gpu, words: usize) -> Result<Self> {
+        let bytes = (words * self.steps * size_of::<u32>()) as u64;
+        let records = gpu.create_storage(Purpose::Simulation, bytes)?;
+        Ok(Self {
+            waves: Some((records, words)),
+            ..self
+        })
+    }
+
+    /// Высоты воды: в каждом числе две соседние клетки, по половине на каждую. Младшие пятнадцать бит — высота со знаком в
+    /// долях от [`crate::Pond::HIGHEST`], старший — стоит ли в клетке тело.
+    pub fn waves(&self) -> Option<&Buffer> {
+        self.waves.as_ref().map(|(records, _)| records)
     }
 
     /// Дым: в каждом числе две соседние клетки, по половине на каждую. Половина — корень из густоты, а у огня её байты делят
@@ -139,7 +160,9 @@ impl Reel {
 
     pub fn bytes(&self) -> u64 {
         let cells = self.cells.as_ref().map_or(0, Buffer::size);
-        let others = [self.grains(), self.gas()].into_iter().flatten();
+        let others = [self.grains(), self.gas(), self.waves()]
+            .into_iter()
+            .flatten();
         let others: u64 = others.map(Buffer::size).sum();
         (self.bodies * self.steps * Self::RECORD) as u64 + cells + others
     }
@@ -150,9 +173,10 @@ impl Snapshot {
         &self.states
     }
 
-    /// Сколько видеопамяти занимают вещество и дым снимка: у остального счёт идёт на килобайты.
+    /// Сколько видеопамяти занимают вещество, дым и волны снимка: у остального счёт идёт на килобайты.
     pub fn flow_bytes(&self) -> u64 {
         let gas = self.gas.as_ref().map_or(0, KeptGas::bytes);
-        self.grains.as_ref().map_or(0, Buffer::size) + gas
+        let others = [&self.grains, &self.waves].into_iter().flatten();
+        others.map(Buffer::size).sum::<u64>() + gas
     }
 }

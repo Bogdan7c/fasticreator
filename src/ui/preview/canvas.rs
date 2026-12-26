@@ -38,7 +38,7 @@ use super::{
     draw_canvas,
     guides::{self, GuideLine, Guides},
     mask_canvas, particles_canvas, path_canvas, physics_canvas, pick_canvas, pins_canvas,
-    pivot_canvas, shape_canvas,
+    pivot_canvas, ripple_canvas, shape_canvas,
     title_canvas::{self, TypingPlace},
     title_sides, track_canvas, zones_canvas,
 };
@@ -373,6 +373,9 @@ pub(super) fn show(
     // Несовместимый, locked, hidden или неактивный в playhead клип не получает ни hit-test, ни capture.
     let Some(target) = target else {
         pick_canvas::show(ui, &response, &picking, None, state);
+        actions.extend(ripple_canvas::show_on_layer(
+            ui, &picking, frame_area, state,
+        ));
         return actions;
     };
     let sights = document.sights_of(target.clip.id());
@@ -450,6 +453,7 @@ pub(super) fn show(
         }
         actions.extend(pivot_canvas::show(ui, &stage, state));
         actions.extend(zones_canvas::show(ui, &stage, state));
+        actions.extend(ripple_canvas::show(ui, &stage, state));
         actions.extend(particles_canvas::show(ui, &stage, state));
         actions.extend(physics_canvas::show(ui, &stage, state));
     }

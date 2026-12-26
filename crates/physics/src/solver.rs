@@ -5,6 +5,7 @@ use crate::{
     gas::{self, Air, Haze},
     matter::{self, Basin, Pool, StuffRecord},
     near::Around,
+    pond::{self, Pond, Waves},
     reel::{Reel, Snapshot},
     shatter::{At, Brittle, Remains, Reserve, Shards, Table, Tools},
     tie::{
@@ -68,6 +69,8 @@ pub struct Setup<'a> {
     pub basin: Option<Basin>,
     /// Сетка дыма и огня. `None` — их в мире нет.
     pub air: Option<Air>,
+    /// Сетка кругов на воде. `None` — их в мире нет.
+    pub pond: Option<Pond>,
 }
 
 /// Собранный мир: формы и тела уже в видеопамяти.
@@ -87,6 +90,7 @@ pub struct Solver {
     shards: Shards,
     pool: Option<Pool>,
     haze: Option<Haze>,
+    waves: Option<Waves>,
     /// С чего начать, прежде чем идти дальше. `None` — с того, на чём остановились.
     start: Option<Start>,
 }
@@ -119,6 +123,7 @@ struct Pipelines {
     tools: Tools,
     matter: matter::Tools,
     gas: gas::Tools,
+    pond: pond::Tools,
 }
 
 /// Буферы, которые не меняются от шага к шагу или живут только внутри расчёта.
@@ -222,9 +227,10 @@ pub struct Knock {
 
 impl Solver {
     pub fn new(programs: &Programs, setup: &Setup<'_>) -> Result<Self> {
-        // Миру из одного вещества или дыма тела не нужны, а расчёту нужна хоть одна запись: ею станет тело, которого нет на месте.
+        // Миру из одного вещества, дыма или волн тела не нужны, а расчёту нужна хоть одна запись: ею станет тело, которого нет на месте.
         let nobody = (vec![Form::knot(1.0, 1.0)], [Body::solid(0, 0, 0)]);
-        let is_empty = setup.bodies.is_empty() && (setup.basin.is_some() || setup.air.is_some());
+        let has_flow = setup.basin.is_some() || setup.air.is_some() || setup.pond.is_some();
+        let is_empty = setup.bodies.is_empty() && has_flow;
         let setup = &Setup {
             forms: if is_empty && setup.forms.is_empty() {
                 &nobody.0
@@ -296,6 +302,7 @@ impl Solver {
             shards: Shards::new(gpu, &reserve)?,
             pool: Pool::new(gpu, setup)?,
             haze: Haze::new(gpu, setup)?,
+            waves: Waves::new(gpu, setup)?,
             start: Some(Start::Nothing),
         })
     }
@@ -319,12 +326,16 @@ impl Solver {
         let haze = self.haze.as_ref();
         let gas = haze.map(|haze| haze.keep(&self.gpu, &mut work));
         let gas = gas.transpose()?;
+        let waves = self.waves.as_ref();
+        let waves = waves.map(|waves| waves.keep(&self.gpu, &mut work));
+        let waves = waves.transpose()?;
         work.submit()?;
         Ok(Snapshot {
             states: kept,
             broken,
             grains,
             gas,
+            waves,
         })
     }
 
@@ -344,12 +355,16 @@ impl Solver {
                 if let Some(haze) = &self.haze {
                     haze.rewind(work, None)?;
                 }
+                if let Some(waves) = &self.waves {
+                    waves.rewind(work, None)?;
+                }
             }
             Start::From(Snapshot {
                 states,
                 broken,
                 grains,
                 gas,
+                waves: water,
             }) => {
                 let bytes = (self.bodies * size_of::<State>()) as u64;
                 work.copy(whole(&states), whole(&world.states), bytes)?;
@@ -359,6 +374,9 @@ impl Solver {
                 }
                 if let Some(haze) = &self.haze {
                     haze.rewind(work, gas.as_ref())?;
+                }
+                if let Some(waves) = &self.waves {
+                    waves.rewind(work, water.as_ref())?;
                 }
             }
         }
@@ -401,6 +419,7 @@ impl Solver {
         }
         let flow = self.flow(steps, reel)?;
         let smoke = self.smoke(steps, reel)?;
+        let swell = self.swell(steps, reel)?;
         let weather: Vec<StepRecord> = steps.iter().map(Step::record).collect();
         let moments = steps.iter().flat_map(|step| &step.moments);
         let moments: Vec<MomentRecord> = moments.map(crate::world::Moment::record).collect();
@@ -463,6 +482,9 @@ impl Solver {
             if let Some(haze) = &self.haze {
                 haze.before(&mut work, &self.world.states)?;
             }
+            if let Some(waves) = &self.waves {
+                waves.before(&mut work, &self.world.states)?;
+            }
             self.record(&mut work, &buffers, (step, told))?;
             let at = At {
                 step,
@@ -508,6 +530,19 @@ impl Solver {
                 };
                 let tools = &self.pipelines.gas;
                 haze.after(&mut work, tools, &around, (records, tape), at)?;
+            }
+            if let (Some(waves), Some((records, tape))) = (&self.waves, &swell) {
+                let own = &steps[step as usize];
+                let at = gas::At {
+                    step,
+                    told,
+                    moments: self.moments as u32,
+                    words: self.words,
+                    age: own.age,
+                };
+                let sways = waves.pond().sways(own);
+                let tools = &self.pipelines.pond;
+                waves.after(&mut work, tools, &around, (records, tape), (at, sways))?;
             }
         }
         if let Some(cells) = &reel.cells {
@@ -569,6 +604,23 @@ impl Solver {
             return Err(mismatch("дыму не хватило ленты"));
         };
         let records = air.records(steps, (self.forms, self.bodies))?;
+        Ok(Some((self.gpu.create_geometry(&[&records])?, tape)))
+    }
+
+    /// Записи кругов на воде на эти шаги и лента для них. `None` — их в мире нет.
+    fn swell<'a>(&self, steps: &[Step], reel: &'a Reel) -> Result<Option<(Buffer, &'a Buffer)>> {
+        let Some(waves) = &self.waves else {
+            let is_empty = steps.iter().all(|step| step.ripples.is_empty());
+            return is_empty
+                .then_some(None)
+                .ok_or_else(|| mismatch("волнам негде поместиться"));
+        };
+        let pond = waves.pond();
+        let tape = reel.waves.as_ref();
+        let Some((tape, _)) = tape.filter(|(_, words)| *words == pond.words()) else {
+            return Err(mismatch("волнам не хватило ленты"));
+        };
+        let records = pond.records(steps)?;
         Ok(Some((self.gpu.create_geometry(&[&records])?, tape)))
     }
 
@@ -719,6 +771,7 @@ impl Pipelines {
             tools: Tools::build(gpu)?,
             matter: matter::Tools::build(gpu)?,
             gas: gas::Tools::build(gpu)?,
+            pond: pond::Tools::build(gpu)?,
             passes: passes
                 .try_into()
                 .map_err(|_| mismatch("проходов не столько, сколько имён"))?,
@@ -740,8 +793,9 @@ fn strangers(setup: &Setup<'_>) -> (Vec<u32>, u32) {
     let clips = setup.bodies.iter().map(|body| body.clip);
     let pools = setup.basin.iter().flat_map(|basin| &basin.clips);
     let smokes = setup.air.iter().flat_map(|air| &air.clips);
+    let waters = setup.pond.iter().flat_map(|pond| &pond.clips);
     let clips = clips
-        .chain(pools.chain(smokes).copied())
+        .chain(pools.chain(smokes).chain(waters).copied())
         .max()
         .map_or(1, |clip| clip + 1);
     let words = clips.div_ceil(32);

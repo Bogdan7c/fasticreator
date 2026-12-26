@@ -8,13 +8,13 @@ use super::{
     works::Office,
 };
 use crate::model::{
-    ids::ClipId,
+    ids::{ClipId, EffectId},
     mask::MaskVector,
     physics::{Bodies, LinkKind, Readiness, Ride, Rings, Strike},
     project::{Clip, ClipSights},
     time::{Time, TimeRange},
 };
-use media_engine::timeline::{GasFlow, MatterFlow, Posture};
+use media_engine::timeline::{GasFlow, MatterFlow, Posture, WaveFlow};
 use std::{
     any::Any,
     sync::{Arc, MutexGuard},
@@ -141,6 +141,17 @@ impl Fallen {
         let progress = self.tape(at);
         let puff = progress.layout()?.puffs.get(&clip)?.clone();
         progress.smoke(&puff, at)
+    }
+
+    /// Вода ряби в этот момент. `None` — её ещё нет.
+    pub(in crate::engine) fn waves_at(
+        &self,
+        owner: (ClipId, EffectId),
+        at: Time,
+    ) -> Option<WaveFlow> {
+        let progress = self.tape(at);
+        let layer = *progress.layout()?.waters.get(&owner)?;
+        progress.waves(layer, at)
     }
 
     /// Последний ответ на вопрос. Ждать его нельзя: окно перерисуют, когда он придёт.

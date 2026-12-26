@@ -47,6 +47,7 @@ mod transition;
 pub mod trial;
 mod upload;
 mod veil;
+mod waves;
 
 #[cfg(test)]
 mod camera_tests;

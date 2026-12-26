@@ -3,8 +3,10 @@
 //! Сами эффекты и переходы описаны в крейте `effect-catalog`; здесь — то, что хранит документ:
 //! какой эффект назначен клипу или склейке, с какими значениями и в каком порядке.
 
+mod ripples;
 mod shared;
 mod stack;
+pub use ripples::{DropsFall, RippleKnob, Ripples};
 pub use shared::{ShareScope, SharedEffect};
 #[cfg(test)]
 mod stack_tests;

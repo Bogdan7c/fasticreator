@@ -1,5 +1,5 @@
 //! Записи, которыми процессор задаёт мир, а видеокарта отвечает.
-use crate::{gas::Gas, matter::Stuff, tie::Bond};
+use crate::{gas::Gas, matter::Stuff, pond::Ripples, tie::Bond};
 use bytemuck::{Pod, Zeroable};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -70,6 +70,8 @@ pub struct Step {
     pub stuffs: Vec<Stuff>,
     /// Дым и огонь мира на этом шаге: по записи на каждый слой.
     pub gases: Vec<Gas>,
+    /// Круги на воде на этом шаге: по записи на каждый слой.
+    pub ripples: Vec<Ripples>,
     /// Номер шага от начала мира: по нему меняется узор завихрений.
     pub age: f32,
 }
@@ -340,6 +342,9 @@ impl Step {
         }
         if !self.gases.is_empty() {
             format!("{:?} {}", self.gases, self.age).hash(&mut hasher);
+        }
+        if !self.ripples.is_empty() {
+            format!("{:?}", self.ripples).hash(&mut hasher);
         }
         hasher.finish()
     }

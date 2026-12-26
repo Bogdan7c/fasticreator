@@ -26,6 +26,7 @@ mod shutter;
 mod sound;
 mod text;
 mod veil;
+mod waves;
 
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
 pub use copies::{
@@ -77,6 +78,7 @@ pub use text::{
     TextUnit, UnitPoses,
 };
 pub use veil::{Veil, VeilFrame, VeilNeed, VeilShelf, VeilSight};
+pub use waves::{WaveFlow, WaveLook, WaveSource, Waves};
 
 use crate::effect_cost::EffectCost;
 use crate::steady::Steadied;
@@ -380,6 +382,8 @@ pub enum VideoEffect {
         /// 0.0 — таблицы не видно, 1.0 — картинка целиком из неё.
         strength: f64,
     },
+    /// Круги на воде: их место знает только расчёт, поэтому рисует их сам рендер.
+    Ripples { waves: Waves, look: WaveLook },
     /// Все получают одну и ту же картинку, а их изменения складываются. Порядок не важен.
     SideBySide(Vec<MaskedEffect>),
     /// Вместо цвета один уровень серого, от 0.0 до 1.0; за пределами масок — чёрное. Так место,
@@ -392,6 +396,7 @@ impl VideoEffect {
     pub(crate) fn mix(&self) -> f64 {
         match self {
             Self::Catalog { settings, .. } => f64::from(settings.mix()),
+            Self::Ripples { look, .. } => look.mix,
             Self::Lut { .. } | Self::SideBySide(_) | Self::Stencil(_) => 1.0,
         }
     }

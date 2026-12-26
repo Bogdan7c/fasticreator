@@ -152,10 +152,20 @@ impl Clip {
     /// Нужен ли клипу ответ расчёта: он падает сам или пускает искры от чужих ударов.
     pub(super) fn asks_physics(&self) -> bool {
         let is_from_hits = |own: &Simulation| own.origin_at(Time::ZERO) == ParticleOrigin::Hits;
-        self.released_at().is_some()
-            || self.is_matter()
+        self.runs_physics()
             || self.tether().is_some()
             || self.simulation().is_some_and(is_from_hits)
+    }
+
+    /// Заставляет ли клип считать мир: он падает, льётся или рябит.
+    pub fn runs_physics(&self) -> bool {
+        self.released_at().is_some() || self.is_matter() || self.has_ripples()
+    }
+
+    /// Есть ли на клипе включённая рябь.
+    pub fn has_ripples(&self) -> bool {
+        let mut effects = self.effects().instances().iter();
+        effects.any(|effect| effect.enabled() && effect.ripples().is_some())
     }
 
     /// Вода, песок, снег.
@@ -622,10 +632,10 @@ impl Project {
         })
     }
 
-    /// Участвует ли в открытом монтаже в физике хоть кто-нибудь, кто падает.
+    /// Есть ли в открытом монтаже хоть кто-нибудь, ради кого считают мир.
     pub fn has_falling_clips(&self) -> bool {
         let mut clips = self.tracks.iter().flat_map(|track| track.clips());
-        clips.any(|clip| clip.enabled() && (clip.released_at().is_some() || clip.is_matter()))
+        clips.any(|clip| clip.enabled() && clip.runs_physics())
     }
 }
 

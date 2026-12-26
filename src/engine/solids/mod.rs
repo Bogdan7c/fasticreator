@@ -37,6 +37,7 @@ mod rig;
 mod script;
 mod stage;
 mod track;
+mod waves;
 mod works;
 
 pub(super) use films::Look;
@@ -98,3 +99,5 @@ mod shard_tests;
 mod tape_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod waves_tests;

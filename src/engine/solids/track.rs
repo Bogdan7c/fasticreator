@@ -8,7 +8,7 @@ use super::{
     rig::{Layout, Owner},
 };
 use crate::{engine::plan::World, model::time::Time};
-use media_engine::timeline::{BodyRecords, BodyUnits, GasFlow, MatterFlow, Posture};
+use media_engine::timeline::{BodyRecords, BodyUnits, GasFlow, MatterFlow, Posture, WaveFlow};
 use physics::{Air, Knock, News, Reel, Snapshot};
 use std::{
     collections::BTreeSet,
@@ -335,6 +335,33 @@ impl Progress {
             sides: count.map(|side| side as f32 * cell * pixels),
             burns: puff.burns,
             print: mixed(self.print_between(sides, part)?, puff.layer),
+        })
+    }
+
+    /// Вода слоя `layer` вокруг момента `at`: две записи ленты и что между ними.
+    pub(super) fn waves(&self, layer: usize, at: Time) -> Option<WaveFlow> {
+        let layout = self.layout()?;
+        let pond = layout.pond.as_ref()?;
+        let (step, part) = step_at(at);
+        let sides = [step - 1, step];
+        let words = pond.words();
+        let own = words / pond.clips.len();
+        let [before, after] = sides.map(|number| {
+            let (reel, place) = self.place_after(number)?;
+            Some((reel.waves()?.clone(), place * words + layer * own))
+        });
+        let [first, count] = pond.shown;
+        let pixels = layout.units.pixels;
+        Some(WaveFlow {
+            before: before?,
+            after: after?,
+            part,
+            size: count,
+            cell: pond.cell,
+            corner: [0, 1]
+                .map(|axis| (pond.corner[axis] + first[axis] as f32 * pond.cell) * pixels),
+            sides: count.map(|side| side as f32 * pond.cell * pixels),
+            print: mixed(self.print_between(sides, part)?, layer),
         })
     }
 

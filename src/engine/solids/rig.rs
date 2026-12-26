@@ -8,13 +8,18 @@ use super::{
     limp::{Asides, Link, Owner as Holder},
     matter::PourView,
 };
-use crate::model::{ids::ClipId, mask::MaskVector, physics::PhysicsRole, time::Time};
+use crate::model::{
+    ids::{ClipId, EffectId},
+    mask::MaskVector,
+    physics::PhysicsRole,
+    time::Time,
+};
 use media_engine::{
     Gpu,
     error::EngineError,
     timeline::{Bearer, Breakable, Mesh, MeshPlace, SHARD_RECORDS, Skeleton, SkeletonPlan, Tear},
 };
-use physics::{Air, Basin};
+use physics::{Air, Basin, Pond};
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 /// Чьи тела под какими номерами.
@@ -32,6 +37,9 @@ pub(super) struct Layout {
     /// Дым клипов и сетка, в которой он лежит.
     pub(super) puffs: HashMap<ClipId, Arc<PuffView>>,
     pub(super) air: Option<Air>,
+    /// Которым слоем ленты лежит рябь каждого эффекта и сетка, на которой она живёт.
+    pub(super) waters: HashMap<(ClipId, EffectId), usize>,
+    pub(super) pond: Option<Pond>,
 }
 
 /// Клип глазами расчёта.
@@ -142,6 +150,10 @@ impl Layout {
             puff.ids().map(move |id| (id, view.clone()))
         });
         let puffs = puffs.collect();
+        let waters = cast.waters.iter().enumerate();
+        let waters = waters
+            .map(|(layer, water)| (water.owner(), layer))
+            .collect();
         Ok(Self {
             units: cast.units,
             print: cast.print(),
@@ -153,6 +165,8 @@ impl Layout {
             basin: cast.basin.clone(),
             puffs,
             air: cast.air.clone(),
+            waters,
+            pond: cast.pond.clone(),
         })
     }
 
@@ -272,7 +286,7 @@ fn knots_at_rest(strip: &Strip, cast: &Cast, first: i64) -> Vec<Bearer> {
         }
         Holder::Rope(rope) => (Default::default(), 1.0, cast.links[rope].steps().start),
         // Узелков у вещества не бывает.
-        Holder::Matter(_) | Holder::Gas(_) => (Default::default(), 1.0, first),
+        Holder::Matter(_) | Holder::Gas(_) | Holder::Waves => (Default::default(), 1.0, first),
     };
     let knots = strip.knots.iter().enumerate();
     let knots = knots.map(|(number, knot)| {

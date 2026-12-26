@@ -480,6 +480,7 @@ fn effect_print(mark: &mut Fingerprint, masked: &MaskedEffect) {
             input,
             strength,
         } => note(mark, &("lut", table.print(), input, strength)),
+        VideoEffect::Ripples { waves, look } => note(mark, &("ripples", waves.0.flow(), look)),
         VideoEffect::SideBySide(effects) => {
             note(mark, &("side by side", effects.len()));
             for effect in effects {

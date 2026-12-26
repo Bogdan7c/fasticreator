@@ -115,6 +115,10 @@ fn check_every_knob(effect: &Effect) {
                 choose(&mut window, knob.name());
             }
             let label = format!("Reset {}", knob.name());
+            // Редкие ручки лежат в свёрнутой группе.
+            if let Some(group) = knob.group().filter(|_| !is_shown(&window, &label)) {
+                window.click(group);
+            }
             assert!(is_shown(&window, &label), "нет сброса: {name}");
             window.click(&label);
             let back = value(&window, clip, knob.id().as_str());

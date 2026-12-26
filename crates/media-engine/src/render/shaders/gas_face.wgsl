@@ -6,7 +6,8 @@
 // Цвет пламени от едва тёплого до самого жаркого: тёмный, свой, почти белый.
 fn flame_of(heat: f32) -> vec3f {
     let base = kind.flame.rgb;
-    let deep = base * base * vec3f(0.85, 0.6, 0.6);
+    // Остывающее уходит в тёмно-оранжевый, а не в красный: на сером фоне красный читался бы розовым.
+    let deep = base * mix(vec3f(1.0), base, 0.5) * vec3f(0.8, 0.62, 0.3);
     let pale = mix(base, vec3f(1.0, 0.95, 0.8), 0.75);
     var color = mix(deep * 0.0, deep, smoothstep(0.06, 0.22, heat));
     color = mix(color, base, smoothstep(0.2, 0.5, heat));

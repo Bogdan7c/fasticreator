@@ -10,7 +10,7 @@ use crate::engine::solids::{Posed, carrier_posture_at, line_posture_at, stage_of
 use crate::model::clip_style::ClipStyle;
 use crate::model::copies::Copies;
 use crate::model::creative::EffectStack;
-use crate::model::ids::{ClipId, TrackId};
+use crate::model::ids::{ClipId, EffectId, TrackId};
 use crate::model::keyframe::{ClipKeyframes, StyleParameter};
 use crate::model::mask::{Mask, MaskLook, MaskStack};
 use crate::model::matte::Matte;
@@ -36,7 +36,7 @@ use crate::model::text::TextPresentation;
 use crate::model::time::{Time, TimeRange};
 use crate::model::{motion::Sketch, repaint::Repaint};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
-use media_engine::timeline::{CopyWave, GasFlow, Guide, MatterFlow};
+use media_engine::timeline::{CopyWave, GasFlow, Guide, MatterFlow, WaveFlow};
 use projection::Projection;
 use std::sync::Arc;
 
@@ -497,6 +497,11 @@ impl PlaybackClip {
     /// Где в видеопамяти дым клипа. `None` — клип не дым, или его ещё нет.
     pub(in crate::engine) fn smoke_at(&self, at: Time) -> Option<GasFlow> {
         stage_of(&self.sights.bodies()?)?.smoke_at(self.id(), at)
+    }
+
+    /// Где в видеопамяти вода ряби `effect`. `None` — её ещё нет.
+    pub(in crate::engine) fn waves_at(&self, effect: EffectId, at: Time) -> Option<WaveFlow> {
+        stage_of(&self.sights.bodies()?)?.waves_at((self.id(), effect), at)
     }
 
     /// Что веществу нужно от этого предмета.

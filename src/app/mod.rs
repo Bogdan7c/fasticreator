@@ -134,6 +134,8 @@ mod object_desk;
 mod object_fix_desk;
 mod pin_actions;
 mod preview;
+#[cfg(test)]
+mod ripple_tests;
 mod settings_desk;
 mod steadiness;
 mod surface_desk;

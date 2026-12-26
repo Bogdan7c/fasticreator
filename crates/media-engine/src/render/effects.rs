@@ -2,7 +2,7 @@
 //! Собственные шаги рендера — файлы `shaders/effects`, остальное рисует `catalog`.
 use super::{
     catalog::{self, Subject},
-    colour::Picture,
+    colour::{Picture, Space},
     fusion::{Chain, Parameters, Step, Value},
     geometry::MaskSpace,
     layers::blend_number,
@@ -10,6 +10,7 @@ use super::{
     mask::{self, MaskCache},
     object_mask::Objects,
     passes::Passes,
+    waves::rippled,
 };
 use crate::{
     error::Result,
@@ -72,6 +73,14 @@ pub(super) fn apply(
         if mix <= 0.0 {
             continue;
         }
+        // Вода, до которой расчёт ещё не дошёл, картинку не меняет.
+        let flow = match effect {
+            VideoEffect::Ripples { waves, .. } => match waves.0.flow() {
+                Some(flow) => Some(flow),
+                None => continue,
+            },
+            _ => None,
+        };
         // Правка, которая должна лечь на один предмет, без него легла бы на весь кадр.
         if ground.objects.awaits(masks) {
             continue;
@@ -137,6 +146,14 @@ pub(super) fn apply(
                 Ok(step) => chain.push(tools.passes, tools.graph, step)?,
                 Err(error) => chain.fail(error),
             },
+            VideoEffect::Ripples { look, .. } => {
+                let Some(flow) = &flow else { continue };
+                // Блик прибавляют в шкале глаза, и яркое в кадре при этом не обрезают.
+                let before = chain.settle_as(tools.passes, tools.graph, Space::Grade)?;
+                let target = (&mut *tools.passes, &mut *tools.graph);
+                let bent = rippled(target, (flow, look), (before, size), &ground.space)?;
+                chain.start_over(tools.graph, bent);
+            }
             VideoEffect::SideBySide(members) => side_by_side(chain, tools, members, ground)?,
             // Уже нарисован выше: смешивать его с нетронутой картинкой не нужно.
             VideoEffect::Stencil(_) => {}
@@ -206,7 +223,10 @@ pub(super) fn strength(
 fn needs_original(effect: &VideoEffect) -> bool {
     match effect {
         VideoEffect::Catalog { settings, .. } => catalog::needs_original(settings),
-        VideoEffect::Lut { .. } | VideoEffect::SideBySide(_) | VideoEffect::Stencil(_) => false,
+        VideoEffect::Lut { .. }
+        | VideoEffect::Ripples { .. }
+        | VideoEffect::SideBySide(_)
+        | VideoEffect::Stencil(_) => false,
     }
 }
 

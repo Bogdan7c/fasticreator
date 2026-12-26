@@ -92,6 +92,7 @@ impl Scene {
                 stuffs: Vec::new(),
                 gases: Vec::new(),
                 age: 0.0,
+                ripples: Vec::new(),
             },
             script: Box::new(|_, _| {}),
         }

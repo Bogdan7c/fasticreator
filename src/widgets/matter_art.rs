@@ -36,10 +36,12 @@ fn smoke(painter: &Painter, room: Rect, ink: Color32) {
         [0.45, 0.66, 0.15],
         [0.5, 0.87, 0.11],
     ];
+    // Клубы непрозрачны: иначе один просвечивал бы сквозь другой.
+    let ground = painter.ctx().global_style().visuals.extreme_bg_color;
     for (number, [x, y, radius]) in PUFFS.into_iter().enumerate() {
         let near = (number + 1) as f32 / PUFFS.len() as f32;
         let middle = at(room, 0.5, y) + vec2((x - 0.5) * room.height(), 0.0);
-        let ink = ink.gamma_multiply(SHADE * 0.5 + near * (1.0 - SHADE * 0.5));
+        let ink = ground.lerp_to_gamma(ink, SHADE * 0.5 + near * (1.0 - SHADE * 0.5));
         painter.circle_filled(middle, radius * room.height(), ink);
     }
 }

@@ -79,6 +79,8 @@ pub struct UiState {
     pub pin_tool: super::pin_tool::PinTool,
     /// Зоны копий, которые тянут на кадре.
     pub zones: super::zone_desk::ZoneDesk,
+    /// Точка капели, которую ведут по кадру.
+    pub ripple: super::ripple_hold::RippleHold,
     /// Силы частиц: какая открыта и что тянут на картинке.
     pub particles: super::particle_desk::ParticleDesk,
     pub physics: super::physics_desk::PhysicsDesk,

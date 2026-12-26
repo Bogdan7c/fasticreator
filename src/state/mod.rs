@@ -49,6 +49,7 @@ pub mod pin_tool;
 pub mod proxies;
 /// Что готово впрок.
 pub mod ready_strip;
+pub mod ripple_hold;
 pub mod surface_search;
 /// Выделенные буквы титра и набор прямо в просмотре.
 pub mod title_tool;

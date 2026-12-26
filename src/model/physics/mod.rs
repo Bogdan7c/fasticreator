@@ -46,6 +46,8 @@ pub enum PhysicsKnob {
     Gusts,
     ComesFrom,
     Flow,
+    /// То же у дыма и огня: у них открыт или закрыт любой источник, а не только струя.
+    GasFlow,
     FillLevel,
     FillTime,
     Thickness,
@@ -118,7 +120,7 @@ pub enum PhysicsKnob {
 }
 
 impl PhysicsKnob {
-    const ALL: [Self; 76] = [
+    const ALL: [Self; 77] = [
         Self::Acts,
         Self::Strength,
         Self::Direction,
@@ -126,6 +128,7 @@ impl PhysicsKnob {
         Self::Gusts,
         Self::ComesFrom,
         Self::Flow,
+        Self::GasFlow,
         Self::FillLevel,
         Self::FillTime,
         Self::Thickness,

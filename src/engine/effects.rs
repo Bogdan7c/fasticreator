@@ -1,16 +1,22 @@
 //! Перевод эффектов и переходов документа в язык движка: проценты и градусы — в его единицы.
 
-use super::{effect_permits::EffectPermits, timeline::to_media_time};
+use super::{
+    effect_permits::EffectPermits, masks::Moment, plan::track::PlaybackClip,
+    timeline::to_media_time,
+};
 use crate::model::{
-    creative::{EffectInstance, EffectKind},
+    creative::{EffectInstance, EffectKind, RippleKnob, Ripples},
     effects::BuiltInEffect,
+    ids::EffectId,
+    simulation::frame_ratio,
     time::Time,
 };
 use effect_catalog::Settings;
 use media_engine::{
     effect_cost::EffectCost,
-    timeline::{AudioEffect, VideoEffect},
+    timeline::{AudioEffect, VideoEffect, WaveFlow, WaveLook, WaveSource, Waves},
 };
+use std::sync::Arc;
 
 /// Числовая ручка эффекта в момент `at` от начала клипа.
 fn number(instance: &EffectInstance, name: &str, at: Time) -> f64 {
@@ -53,6 +59,40 @@ pub(super) fn video_effect(
             strength: number(instance, "strength", at) / 100.0,
         }),
         EffectKind::Unknown(_) => None,
+    }
+}
+
+/// На сколько точек проекта пологая волна сдвигает картинку в кадре обычной высоты, в пересчёте на склон в единицу.
+const BENDS: f32 = 150.0;
+
+/// Вода одного эффекта в один момент: ждать её будет тот, кто рисует.
+#[derive(Debug)]
+struct Water {
+    clip: PlaybackClip,
+    effect: EffectId,
+    shown: Time,
+}
+
+impl WaveSource for Water {
+    fn flow(&self) -> Option<WaveFlow> {
+        self.clip.waves_at(self.effect, self.shown)
+    }
+}
+
+/// Рябь: где её вода и как она выглядит.
+pub(super) fn ripples(effect: EffectId, own: &Ripples<'_>, at: &Moment<'_>) -> VideoEffect {
+    let share = |knob| own.number(knob, at.local) / 100.0;
+    VideoEffect::Ripples {
+        waves: Waves(Arc::new(Water {
+            clip: at.clip.clone(),
+            effect,
+            shown: at.shown,
+        })),
+        look: WaveLook {
+            bends: BENDS * share(RippleKnob::Strength) * frame_ratio(at.clip.project_frame()),
+            shine: share(RippleKnob::Shine),
+            mix: f64::from(share(RippleKnob::Mix)),
+        },
     }
 }
 

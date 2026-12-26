@@ -483,6 +483,11 @@ impl EffectStack {
         is_changed
     }
 
+    /// Убирает все эффекты, для которых `is_idle` отвечает «да».
+    pub(crate) fn forget(&mut self, is_idle: impl Fn(&EffectInstance) -> bool) {
+        self.instances.retain(|effect| !is_idle(effect));
+    }
+
     pub(crate) fn remove(&mut self, id: EffectId) -> Option<EffectInstance> {
         let removed = self.instances.remove(self.position(id)?);
         self.forget_empty_folders();

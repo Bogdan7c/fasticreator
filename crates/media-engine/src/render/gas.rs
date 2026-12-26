@@ -23,7 +23,7 @@ struct Parameters {
 }
 
 /// Густота, при которой обычный дым почти непрозрачен.
-const VEILS: f32 = 1.8;
+const VEILS: f32 = 2.6;
 
 impl FrameRenderer {
     pub(super) fn gas_picture(

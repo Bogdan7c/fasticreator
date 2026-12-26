@@ -99,6 +99,11 @@ const GAS_SHARED: EmbeddedShader = EmbeddedShader {
     text: include_str!("shaders/gas_shared.wgsl"),
 };
 
+const WAVE_SHARED: EmbeddedShader = EmbeddedShader {
+    file: "wave_shared.wgsl",
+    text: include_str!("shaders/wave_shared.wgsl"),
+};
+
 /// Плавная выборка картинки, которая мельче холста.
 const CURVED: EmbeddedShader = EmbeddedShader {
     file: "curved.wgsl",
@@ -231,6 +236,9 @@ pub(super) enum Shader {
     GasField,
     GasLight,
     GasFace,
+    /// Высоты воды с ленты расчёта и картинка сквозь рябь.
+    WaveField,
+    WaveFace,
 }
 
 impl Shader {
@@ -311,6 +319,8 @@ impl Shader {
             Self::GasField => ("gas_field.wgsl", include_str!("shaders/gas_field.wgsl")),
             Self::GasLight => ("gas_light.wgsl", include_str!("shaders/gas_light.wgsl")),
             Self::GasFace => ("gas_face.wgsl", include_str!("shaders/gas_face.wgsl")),
+            Self::WaveField => ("wave_field.wgsl", include_str!("shaders/wave_field.wgsl")),
+            Self::WaveFace => ("wave_face.wgsl", include_str!("shaders/wave_face.wgsl")),
         };
         EmbeddedShader { file, text }
     }
@@ -372,6 +382,8 @@ impl Shader {
             Self::GasField => ("fullscreen", "gas_field"),
             Self::GasLight => ("fullscreen", "gas_light"),
             Self::GasFace => ("fullscreen", "gas_face"),
+            Self::WaveField => ("fullscreen", "wave_field"),
+            Self::WaveFace => ("fullscreen", "wave_face"),
         }
     }
 
@@ -437,7 +449,7 @@ impl Shader {
                 | Self::LettersRiddenUnited
         );
         let letters = is_carried.then(|| Self::Letters.text());
-        let is_stretched = matches!(self, Self::MatterFace | Self::GasFace);
+        let is_stretched = matches!(self, Self::MatterFace | Self::GasFace | Self::WaveFace);
         let own = self.prelude().into_iter().chain(letters);
         own.chain(is_stretched.then_some(CURVED))
     }
@@ -477,6 +489,7 @@ impl Shader {
                 Some(MATTER_SHARED)
             }
             Self::GasField | Self::GasLight | Self::GasFace => Some(GAS_SHARED),
+            Self::WaveField | Self::WaveFace => Some(WAVE_SHARED),
             Self::ColorRange | Self::Soften => Some(COLOR_RANGE),
             Self::CleanGather | Self::CleanFill | Self::CleanColor => Some(CLEAN_SHARED),
             Self::Composite

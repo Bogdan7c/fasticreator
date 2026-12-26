@@ -761,9 +761,10 @@ pub(super) fn clip_effects<E: SideBySide + Debug + Clone + 'static>(
     let start = Moment::start_of(clip, footage.as_ref());
     let is_animated = clip.effects().instances().iter().any(|effect| {
         let animated = effect.changes_over_time() || effect.masks().changes_over_time();
-        (animated || clip.changes_from_outside())
-            && effect.enabled()
-            && translate(effect, &start).is_some()
+        // Рябь меняется всегда, пусть ручки её и стоят.
+        effect.enabled()
+            && (effect.ripples().is_some()
+                || (animated || clip.changes_from_outside()) && translate(effect, &start).is_some())
     });
     let at_start = (!is_animated).then(|| translated(clip, &translate, &start));
     at_start.map_or_else(

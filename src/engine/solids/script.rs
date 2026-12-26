@@ -91,6 +91,7 @@ impl<'a> Script<'a> {
             stuffs: self.cast.stuffs(number, self.first),
             gases: self.cast.gases(number),
             age: (number - self.first) as f32,
+            ripples: self.cast.ripples(number),
         }
     }
 

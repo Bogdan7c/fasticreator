@@ -14,6 +14,7 @@
 //! | `matter` | Вещество: вода, желе, снег, песок — крупинки, которые толкаются с телами |
 //! | `gas` | Дым и огонь: воздух на сетке, который обтекает тела |
 //! | `near` | Какие тела рядом с каждым местом сетки: общее у вещества и газа |
+//! | `pond` | Круги на воде: сетка высот, берега и волна от тел |
 //! | `reel` | Посчитанное в видеопамяти: лента мест и снимки состояния |
 //!
 //! Состояние тел процессор не видит: расчёт продолжает с того, что лежит на карте, а наружу выходят удары и записи
@@ -22,6 +23,7 @@ mod form;
 mod gas;
 mod matter;
 mod near;
+mod pond;
 mod reel;
 mod shatter;
 mod solver;
@@ -31,6 +33,7 @@ mod world;
 pub use form::{Form, Outline};
 pub use gas::{Air, Gas, GasSource};
 pub use matter::{Basin, Build, GRAINS_IN_CELL, Laid, Source, Stuff};
+pub use pond::{Banks, Drops, Pond, Ripples};
 pub use reel::{Pick, Reel, Snapshot, pick};
 pub use shatter::{Brittle, CELL_RECORDS, Grain, MOST_SHARDS};
 pub use solver::{Batch, Knock, News, Programs, Setup, Solver};

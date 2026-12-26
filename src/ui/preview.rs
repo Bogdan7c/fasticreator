@@ -43,6 +43,7 @@ mod pick_canvas;
 mod pick_ring;
 mod pins_canvas;
 mod pivot_canvas;
+mod ripple_canvas;
 mod safe_zone;
 mod shape_canvas;
 mod source_canvas;

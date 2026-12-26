@@ -23,9 +23,9 @@ use std::sync::Arc;
 
 /// Момент, в который спрашивают вид клипа.
 pub(super) struct Moment<'clip> {
-    clip: &'clip PlaybackClip,
+    pub(super) clip: &'clip PlaybackClip,
     /// Время монтажа. В переходе оно бывает и за краями клипа.
-    shown: Time,
+    pub(super) shown: Time,
     /// Время от начала клипа, не дальше его краёв: по нему идут ключи.
     pub(super) local: Time,
     /// Из чего вырезать предметы. `None` — у клипа нет своего файла.
@@ -57,8 +57,12 @@ pub(super) fn masked_effect(
     at: &Moment<'_>,
     permits: &EffectPermits,
 ) -> Option<MaskedEffect> {
+    let effect = match instance.ripples() {
+        Some(own) => effects::ripples(instance.id(), &own, at),
+        None => effects::video_effect(instance, at.local, permits)?,
+    };
     Some(MaskedEffect {
-        effect: effects::video_effect(instance, at.local, permits)?,
+        effect,
         masks: masks_at(instance.masks(), at),
     })
 }

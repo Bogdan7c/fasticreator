@@ -7,6 +7,7 @@ use super::{
     cast::Cast,
     limp::{Link, Owner},
     matter::{Pour, is_draft, stand_of_source},
+    waves::Water,
 };
 use crate::{
     engine::plan::{Purpose, track::PlaybackClip},
@@ -95,7 +96,7 @@ impl Puff {
             number < steps.end && self.has_source(&physics)
         };
         let flow = if is_open {
-            share(Knob::Flow).max(0.0)
+            share(Knob::GasFlow).max(0.0)
         } else {
             0.0
         };
@@ -225,12 +226,13 @@ impl Cast {
             .collect()
     }
 
-    /// Шаг, на котором мир откроется, если пока в нём один дым, да и тот ещё только разгоняется.
+    /// Шаг, на котором мир откроется, если пока в нём одни дым и рябь, да и те ещё только разгоняются.
     pub(super) fn opens_after(&self, number: i64) -> Option<i64> {
         let puffs = self.puffs.iter().map(|puff| &puff.link);
-        let mut warming = puffs
+        let warming = puffs
             .clone()
             .map(|link| warms_from(link)..link.steps().start);
+        let mut warming = warming.chain(self.waters.iter().map(Water::warming));
         if !warming.any(|warming| warming.contains(&number)) {
             return None;
         }
@@ -240,8 +242,11 @@ impl Cast {
         let others = ropes
             .map(Link::steps)
             .chain(self.pours.iter().map(Pour::steps));
+        let flows = puffs
+            .map(Link::steps)
+            .chain(self.waters.iter().map(Water::lives));
         let mut opens = i64::MAX;
-        for lives in bodies.chain(others).chain(puffs.map(Link::steps)) {
+        for lives in bodies.chain(others).chain(flows) {
             if lives.contains(&number) {
                 return None;
             }
@@ -262,20 +267,41 @@ impl Cast {
 }
 
 fn air_of(frame: FrameSize, units: Units, detail: f32, clips: Vec<usize>) -> Air {
-    let cell = Units::FRAME_HEIGHT / detail.max(1.0);
-    let seen = [frame.width(), frame.height()]
-        .map(|side| (units.length(side as f32) / cell).ceil().max(1.0) as u32);
-    let size = seen.map(|side| {
-        // Поровну с обеих сторон: у чётного и нечётного числа клеток середина разная.
-        let whole = ((side as f32 * WIDER) as u32 + 2).next_multiple_of(Air::TOGETHER);
-        whole + (whole - side) % 2 * Air::TOGETHER
-    });
-    let margin = [0, 1].map(|axis| (size[axis] - seen[axis]) / 2);
+    let grid = FrameGrid::around(frame, units, (detail, Air::TOGETHER));
     Air {
-        corner: size.map(|side| -(side as f32) * cell / 2.0),
-        cell,
-        size,
-        shown: [margin, seen].map(|side| side.map(|side| side * Air::FINER)),
+        corner: grid.corner,
+        cell: grid.cell,
+        size: grid.size,
+        shown: grid.shown.map(|side| side.map(|side| side * Air::FINER)),
         clips,
+    }
+}
+
+/// Сетка, посреди которой стоит кадр.
+pub(super) struct FrameGrid {
+    pub(super) corner: [f32; 2],
+    pub(super) cell: f32,
+    pub(super) size: [u32; 2],
+    /// Первая клетка в кадре и сколько их там.
+    pub(super) shown: [[u32; 2]; 2],
+}
+
+impl FrameGrid {
+    /// `detail` — клеток в высоте кадра, а стороны сетки кратны `together`, чётному числу.
+    pub(super) fn around(frame: FrameSize, units: Units, (detail, together): (f32, u32)) -> Self {
+        let cell = Units::FRAME_HEIGHT / detail.max(1.0);
+        // Чётное число клеток в кадре: тогда и поля с обеих сторон одинаковые.
+        let seen = [frame.width(), frame.height()].map(|side| {
+            let cells = (units.length(side as f32) / cell).ceil().max(1.0) as u32;
+            cells.next_multiple_of(2)
+        });
+        let size = seen.map(|side| ((side as f32 * WIDER) as u32 + 2).next_multiple_of(together));
+        let margin = [0, 1].map(|axis| (size[axis] - seen[axis]) / 2);
+        Self {
+            corner: size.map(|side| -(side as f32) * cell / 2.0),
+            cell,
+            size,
+            shown: [margin, seen],
+        }
     }
 }
