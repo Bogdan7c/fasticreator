@@ -2,13 +2,15 @@
 //! у друга, а пишущие о них не знают: забытый или медленный читатель никого не держит.
 use crate::{
     clock::Moment,
-    ids::{EventId, ThreadNumber},
-    label::{Directory, Label},
-    lane::{Rings, Share},
-    record::{Record, decode, written_at},
+    ids::EventId,
+    label::Directory,
+    lane::{Cut, Rings},
+    loss::{Bounds, Loss, LossList},
+    record::{Record, WORDS, decode, written_at},
     recorder::Recorder,
+    ring::Progress,
 };
-use std::ops::Range;
+use std::{mem, ops::Range};
 
 /// С какого места читать.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,75 +23,6 @@ pub enum Start {
     Since(Moment),
 }
 
-/// Сколько записей не дошло до читателя.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lost {
-    Exactly(u64),
-    /// Вытеснены до того, как читатель начал. Сколько из них моложе его начала, уже не узнать.
-    AtMost(u64),
-}
-
-/// Чьи записи потеряны.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Whose {
-    Thread(ThreadNumber),
-    /// Кольцо сменило слишком много владельцев и этого уже не помнит.
-    Forgotten,
-    /// Потоков, которым кольца не досталось: их записи не ложились в журнал вовсе.
-    Ringless,
-}
-
-/// Потери одного пишущего.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Loss {
-    pub whose: Whose,
-    /// Роль потока, если он себя назвал.
-    pub role: Option<&'static Label>,
-    pub records: Lost,
-}
-
-impl Loss {
-    fn ringless(records: Lost) -> Self {
-        Self {
-            whose: Whose::Ringless,
-            role: None,
-            records,
-        }
-    }
-}
-
-/// Складывает доли одного пишущего вместе.
-pub(crate) fn losses(
-    shares: impl IntoIterator<Item = Share>,
-    directory: &mut Directory,
-) -> Vec<Loss> {
-    let mut losses = Vec::new();
-    for share in shares {
-        let loss = Loss {
-            whose: share.thread.map_or(Whose::Forgotten, Whose::Thread),
-            role: directory.label(share.role),
-            records: Lost::Exactly(share.records),
-        };
-        add_loss(&mut losses, loss);
-    }
-    losses
-}
-
-/// Прибавляет к потере того же пишущего и того же рода, а новую ставит отдельно.
-pub(crate) fn add_loss(losses: &mut Vec<Loss>, added: Loss) {
-    for known in losses.iter_mut().filter(|known| known.whose == added.whose) {
-        match (&mut known.records, added.records) {
-            (Lost::Exactly(sum), Lost::Exactly(more)) | (Lost::AtMost(sum), Lost::AtMost(more)) => {
-                *sum += more;
-                known.role = added.role;
-                return;
-            }
-            (Lost::Exactly(_), Lost::AtMost(_)) | (Lost::AtMost(_), Lost::Exactly(_)) => {}
-        }
-    }
-    losses.push(added);
-}
-
 /// Всё новое с прошлого чтения.
 #[derive(Clone, Debug, Default)]
 pub struct Batch {
@@ -99,131 +32,290 @@ pub struct Batch {
     pub losses: Vec<Loss>,
 }
 
+/// Докуда прочитан один источник: кольцо или счёт потерь потока без кольца.
+#[derive(Clone, Copy)]
+struct Cursor {
+    /// Номер следующей записи.
+    position: u64,
+    /// Всё, начиная с неё, положено не раньше этого момента.
+    not_before: Moment,
+    /// Столько записей к последней границе уже начали, но ещё не положили. У кольца — самое большее одна.
+    unsettled: u64,
+}
+
+/// О положенном до читателя не известно ничего.
+const AT_BEGINNING: Cursor = Cursor {
+    position: 0,
+    not_before: Moment::EARLIEST,
+    unsettled: 0,
+};
+
 /// Один читатель. Читает из любого потока и не мешает ни пишущим, ни другим читателям.
 pub struct Reader {
     recorder: Recorder,
-    /// Номер следующей записи в каждом кольце.
-    positions: Vec<u64>,
-    directory: Directory,
-    unplaced: u64,
-    /// Потери, известные ещё до первого чтения.
-    earlier_losses: Vec<Loss>,
+    /// Записи и потери вне этих пределов читателю не нужны.
+    bounds: Bounds,
+    /// По номерам дорожек.
+    lanes: Vec<Cursor>,
+    /// В том же порядке, что [`Cut::refusals`].
+    refusals: Vec<Cursor>,
+    /// Последняя граница, до которой читали.
+    read_until: Moment,
+    /// Потери, которые ждут ближайшего чтения.
+    losses: LossList,
 }
 
 impl Reader {
     pub(crate) fn new(recorder: Recorder, start: Start) -> Self {
-        let mut reader = Self {
-            positions: vec![0; recorder.lanes().count()],
-            directory: Directory::default(),
-            unplaced: match start {
-                Start::Beginning => 0,
-                Start::Now | Start::Since(_) => recorder.unplaced(),
-            },
-            earlier_losses: Vec::new(),
-            recorder,
-        };
-        if matches!(start, Start::Since(_)) && reader.unplaced > 0 {
-            let loss = Loss::ringless(Lost::AtMost(reader.unplaced));
-            reader.earlier_losses.push(loss);
+        match start {
+            Start::Beginning => Self::at_beginning(recorder, Bounds::ALWAYS),
+            Start::Now => {
+                let mut reader = Self::at_beginning(recorder, Bounds::ALWAYS);
+                reader.skip_everything();
+                reader
+            }
+            Start::Since(from) => {
+                let to = Moment::LATEST;
+                Self::within(recorder, Bounds { from, to })
+            }
         }
-        for (lane, rings) in reader.recorder.lanes().used() {
-            reader.positions[usize::from(lane)] = match start {
-                Start::Beginning => 0,
-                Start::Now => rings.records.written(),
-                Start::Since(moment) => {
-                    let (position, doubtful) = position_since(rings, moment);
-                    let shares = rings.shares(doubtful, Some(moment));
-                    for mut loss in losses(shares, &mut reader.directory) {
-                        if let Lost::Exactly(records) = loss.records {
-                            loss.records = Lost::AtMost(records);
-                        }
-                        add_loss(&mut reader.earlier_losses, loss);
-                    }
-                    position
-                }
-            };
-        }
+    }
+
+    /// Читатель, которому нужно только это время.
+    pub(crate) fn within(recorder: Recorder, bounds: Bounds) -> Self {
+        let mut reader = Self::at_beginning(recorder, bounds);
+        reader.skip_older();
         reader
     }
 
-    /// Забирает всё, что появилось с прошлого раза. Для каждого пишущего прочитанное и потерянное вместе
-    /// равны написанному.
-    pub fn read(&mut self) -> Batch {
-        let unplaced = self.recorder.unplaced();
-        let mut batch = Batch {
-            records: Vec::new(),
-            losses: std::mem::take(&mut self.earlier_losses),
-        };
-        if unplaced > self.unplaced {
-            let loss = Loss::ringless(Lost::Exactly(unplaced - self.unplaced));
-            batch.losses.push(loss);
-            self.unplaced = unplaced;
-        }
-        for (lane, rings) in self.recorder.lanes().used() {
-            let position = &mut self.positions[usize::from(lane)];
-            let written = rings.records.written();
-            let available = rings.records.displaced().clamp(*position, written);
-            let mut lost = LostRanges::new(rings, *position..available);
-            for position in available..written {
-                let record = rings.records.read(position).and_then(|words| {
-                    decode(EventId::at(lane, position), &words, &mut self.directory)
-                });
-                match record {
-                    Some(record) => batch.records.push(record),
-                    None => lost.add(position),
-                }
-            }
-            for loss in losses(lost.shares(), &mut self.directory) {
-                add_loss(&mut batch.losses, loss);
-            }
-            *position = written;
-        }
-        batch
-            .records
-            .sort_by_key(|record| (record.written, record.id));
-        batch
-    }
-}
-
-/// Вытесненное одного кольца сплошными кусками: так имена владельцев ищут один раз на кусок.
-struct LostRanges<'rings> {
-    rings: &'rings Rings,
-    ranges: Vec<Range<u64>>,
-}
-
-impl<'rings> LostRanges<'rings> {
-    fn new(rings: &'rings Rings, known: Range<u64>) -> Self {
+    fn at_beginning(recorder: Recorder, bounds: Bounds) -> Self {
+        let lanes = recorder.lanes();
         Self {
-            rings,
-            ranges: vec![known],
+            bounds,
+            lanes: vec![AT_BEGINNING; lanes.count()],
+            refusals: vec![AT_BEGINNING; lanes.refusals().read().count()],
+            read_until: Moment::EARLIEST,
+            losses: LossList::new(bounds),
+            recorder,
         }
     }
 
-    fn add(&mut self, position: u64) {
-        match self.ranges.last_mut() {
-            Some(last) if last.end == position => last.end += 1,
-            _ => self.ranges.push(position..position + 1),
+    fn skip_everything(&mut self) {
+        let cut = self.cut();
+        for (cursor, progress) in self.lanes.iter_mut().zip(cut.lanes) {
+            cursor.position = progress.map_or(0, |progress| progress.written);
+        }
+        for (cursor, refused) in self.refusals.iter_mut().zip(cut.refusals) {
+            cursor.position = refused.records;
         }
     }
 
-    fn shares(self) -> impl Iterator<Item = Share> {
-        let rings = self.rings;
-        self.ranges
-            .into_iter()
-            .flat_map(move |range| rings.shares(range, None))
+    /// Встаёт на первую запись нужного времени. Вытесненные до неё — потеря, о возрасте которой судить уже
+    /// не по чему, если только перед ней не нашлось целой записи.
+    fn skip_older(&mut self) {
+        for (lane, rings) in self.recorder.lanes().used() {
+            let whole = kept(rings, 0, rings.records.written());
+            let end = whole.end;
+            let found = first_since(rings, whole, self.bounds.from);
+            if found.previous.is_none() {
+                let unknown = Moment::EARLIEST..=Moment::LATEST;
+                let displaced = 0..found.position;
+                self.losses.add_displaced(rings, displaced, unknown);
+            }
+            let not_before = if found.position < end {
+                self.bounds.from
+            } else {
+                found.previous.unwrap_or(Moment::EARLIEST)
+            };
+            self.lanes[usize::from(lane)] = Cursor {
+                position: found.position,
+                not_before,
+                unsettled: 0,
+            };
+        }
+    }
+
+    /// Забирает всё, что появилось с прошлого раза. Для каждого пишущего прочитанное и потерянное вместе
+    /// равны написанному. Порция целиком лежит в памяти; кому это дорого, берёт записи по одной:
+    /// [`read_each`](Self::read_each).
+    pub fn read(&mut self) -> Batch {
+        let cut = self.cut();
+        let mut records = Vec::with_capacity(self.most_waiting(&cut));
+        let losses = self.advance(&cut, |record, _| records.push(record));
+        records.sort_unstable_by_key(|record| (record.written, record.id));
+        Batch { records, losses }
+    }
+
+    /// То же, но записи приходят по одной и нигде не копятся: сначала все от одного кольца, потом от
+    /// следующего. По времени они упорядочены только внутри кольца.
+    pub fn read_each(&mut self, mut take: impl FnMut(Record)) -> Vec<Loss> {
+        let cut = self.cut();
+        self.advance(&cut, |record, _| take(record))
+    }
+
+    /// Проводит границу: дальше читают только то, что лежит до неё.
+    pub(crate) fn cut(&self) -> Cut {
+        self.recorder.lanes().cut(self.recorder.now())
+    }
+
+    /// Сколько записей самое большее отдаст [`advance`](Self::advance) до этой границы.
+    pub(crate) fn most_waiting(&self, cut: &Cut) -> usize {
+        let of_lane = |(lane, progress): (u16, &Option<Progress>)| {
+            let rings = self.recorder.lanes().rings(lane)?;
+            let waiting = self.waiting(rings, lane, (*progress)?);
+            Some(waiting.end - waiting.start)
+        };
+        let waiting: u64 = (0..=u16::MAX).zip(&cut.lanes).filter_map(of_lane).sum();
+        // Больше памяти, чем адресов, кольца занять не могли.
+        usize::try_from(waiting).unwrap_or(usize::MAX)
+    }
+
+    /// Отдаёт всё нужное до границы и двигает место читателя.
+    pub(crate) fn advance(
+        &mut self,
+        cut: &Cut,
+        mut take: impl FnMut(Record, &[u64; WORDS]),
+    ) -> Vec<Loss> {
+        for (lane, progress) in (0..=u16::MAX).zip(&cut.lanes) {
+            match progress {
+                Some(progress) => self.read_lane(lane, *progress, cut.at, &mut take),
+                None => self.lanes[usize::from(lane)].not_before = cut.at.next(),
+            }
+        }
+        for (cursor, refused) in self.refusals.iter_mut().zip(&cut.refusals) {
+            self.losses
+                .add_refused(refused, cursor.position, cursor.not_before);
+            cursor.position = refused.records;
+            let is_past_bounds = cursor.not_before > self.bounds.to;
+            cursor.unsettled = if is_past_bounds {
+                0
+            } else {
+                refused.being_counted
+            };
+            if refused.being_counted == 0 {
+                cursor.not_before = cut.at.next();
+            }
+        }
+        self.read_until = cut.at;
+        mem::take(&mut self.losses.found)
+    }
+
+    fn read_lane(
+        &mut self,
+        lane: u16,
+        progress: Progress,
+        cut_at: Moment,
+        take: &mut impl FnMut(Record, &[u64; WORDS]),
+    ) {
+        let Some(rings) = self.recorder.lanes().rings(lane) else {
+            return;
+        };
+        let waiting = self.waiting(rings, lane, progress);
+        let cursor = &mut self.lanes[usize::from(lane)];
+        if cursor.not_before > self.bounds.to {
+            // Здесь уже читали записи моложе нужных: остальные ещё моложе.
+            return;
+        }
+        for position in waiting.clone() {
+            let Some(words) = rings.records.read(position) else {
+                continue;
+            };
+            let label = |number| self.losses.directory.label(number);
+            let Some(record) = decode(EventId::at(lane, position), &words, label) else {
+                continue;
+            };
+            // Всё, что между прошлой прочитанной и этой, вытеснено, и положили его между ними же.
+            let known = cursor.not_before..=record.written;
+            let displaced = cursor.position..position;
+            self.losses.add_displaced(rings, displaced, known);
+            cursor.position = position + 1;
+            cursor.not_before = record.written;
+            if record.written >= self.bounds.from {
+                take(record, &words);
+            }
+        }
+        let unknown_end = cursor.not_before..=Moment::LATEST;
+        let displaced = cursor.position..waiting.end;
+        self.losses.add_displaced(rings, displaced, unknown_end);
+        cursor.position = waiting.end;
+        let is_past_bounds = waiting.end < progress.written;
+        cursor.unsettled = u64::from(progress.is_writing && !is_past_bounds);
+        if is_past_bounds {
+            cursor.not_before = self.bounds.to.next();
+        } else if !progress.is_writing {
+            cursor.not_before = cut_at.next();
+        }
+    }
+
+    /// Непрочитанные записи кольца не моложе нужных. Часть могут вытеснить прямо во время чтения.
+    fn waiting(&self, rings: &Rings, lane: u16, progress: Progress) -> Range<u64> {
+        let position = self.lanes[usize::from(lane)].position;
+        let kept = kept(rings, position, progress.written);
+        let start = kept.start;
+        start..first_since(rings, kept, self.bounds.to.next()).position
+    }
+
+    /// До какого момента журнал прочитан: всё, что положено не позже, отдано, названо потерянным или ещё
+    /// [не положено](Self::is_settled).
+    pub(crate) fn read_until(&self) -> Moment {
+        self.read_until
+    }
+
+    /// Дождался ли читатель каждой записи, начатой до последней границы.
+    pub(crate) fn is_settled(&self) -> bool {
+        let mut cursors = self.lanes.iter().chain(&self.refusals);
+        cursors.all(|cursor| cursor.unsettled == 0)
+    }
+
+    /// Заканчивает чтение. Чего не дождался, то становится потерей.
+    pub(crate) fn finish(mut self) -> (Vec<Loss>, Directory) {
+        let lanes = self.recorder.lanes();
+        for (lane, rings) in lanes.used() {
+            let cursor = self.lanes[usize::from(lane)];
+            if cursor.unsettled > 0 {
+                self.losses.add_being_written(rings, cursor.position);
+            }
+        }
+        for (cursor, refused) in self.refusals.iter().zip(lanes.refusals().read()) {
+            if cursor.unsettled > 0 {
+                self.losses.add_being_counted(&refused, cursor.unsettled);
+            }
+        }
+        (self.losses.found, self.losses.directory)
     }
 }
 
-/// Первая запись не раньше `moment` и вытесненные до неё, о возрасте которых судить уже не по чему.
-/// Записи одного кольца идут по времени, поэтому хватает прохода от новых к старым.
-fn position_since(rings: &Rings, moment: Moment) -> (u64, Range<u64>) {
-    let mut position = rings.records.written();
-    while let Some(previous) = position.checked_sub(1) {
-        match rings.records.read(previous) {
-            Some(words) if written_at(&words) >= moment => position = previous,
-            Some(_) => return (position, 0..0),
-            None => return (position, 0..position),
+/// Записи с `position`, которые кольцо ещё помнит.
+fn kept(rings: &Rings, position: u64, written: u64) -> Range<u64> {
+    let oldest = written.saturating_sub(rings.records.capacity());
+    position.max(oldest).min(written)..written
+}
+
+struct Found {
+    position: u64,
+    /// Время записи прямо перед найденной. `None` — её уже вытеснили или она не из тех, где искали.
+    previous: Option<Moment>,
+}
+
+/// Первая запись не раньше `moment`; нет такой — конец `range`. Записи одного кольца идут по времени, а
+/// вытеснение всегда идёт с начала, поэтому хватает деления пополам.
+fn first_since(rings: &Rings, range: Range<u64>, moment: Moment) -> Found {
+    let mut found = Found {
+        position: range.start,
+        previous: None,
+    };
+    let mut end = range.end;
+    while found.position < end {
+        let middle = found.position + (end - found.position) / 2;
+        let written = rings.records.read(middle).map(|words| written_at(&words));
+        if written.is_some_and(|written| written >= moment) {
+            end = middle;
+        } else {
+            found = Found {
+                position: middle + 1,
+                previous: written,
+            };
         }
     }
-    (position, 0..0)
+    found
 }

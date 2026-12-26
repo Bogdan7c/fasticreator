@@ -5,7 +5,7 @@ mod common;
 use common::{WORKER, open_recorder};
 use std::time::Duration;
 use trace::{
-    FrameId, Id, JobId, Label, Level, OperationId, Phase, PlanId, RevisionId, SubmissionId,
+    FrameId, Id, JobId, Label, Level, OperationId, Phase, PlanId, Record, RevisionId, SubmissionId,
     Subsystem, Value,
 };
 
@@ -111,6 +111,39 @@ fn events_of_a_subject_are_not_passed_off_as_its_causes() {
 }
 
 #[test]
+fn a_frame_and_a_job_may_be_causes_of_each_other() {
+    let frame = FrameId::new(1);
+    let job = JobId::new(2);
+    // Кадр заказал работу, а потом опоздал из-за неё. Порядок записей ответа не меняет.
+    for job_is_first in [true, false] {
+        let recorder = open_recorder(1, 64);
+        let writer = recorder.writer(&WORKER).unwrap();
+        let ordered = || {
+            let mut event = writer.event(&WORK);
+            event.about(job).caused_by(frame).send().unwrap()
+        };
+        let late = || {
+            let mut event = writer.event(&STAGE);
+            event.about(frame).caused_by(job).send().unwrap()
+        };
+        let (ordered, late) = if job_is_first {
+            let ordered = ordered();
+            (ordered, late())
+        } else {
+            let late = late();
+            (ordered(), late)
+        };
+        let graph = recorder.last(Duration::from_secs(5)).causes();
+        assert_eq!(graph.causes(frame), [job.into()]);
+        assert_eq!(graph.causes(job), [frame.into()]);
+        assert!(graph.origins(frame).contains(&job.into()));
+        assert!(graph.consequences(job).contains(&frame.into()));
+        assert_eq!(graph.events(frame), [late]);
+        assert_eq!(graph.events(job), [ordered]);
+    }
+}
+
+#[test]
 fn a_cause_that_left_no_records_is_known_only_by_its_number() {
     let recorder = open_recorder(1, 64);
     let writer = recorder.writer(&WORKER).unwrap();
@@ -164,8 +197,9 @@ fn a_span_closes_even_if_recording_is_switched_off_and_names_its_beginning() {
         id
     };
     let snapshot = recorder.last(Duration::from_secs(5));
-    let [begin, end] = snapshot.records[..] else {
-        panic!("начало и конец: {:?}", snapshot.records);
+    let records: Vec<Record> = snapshot.records().collect();
+    let [begin, end] = records[..] else {
+        panic!("начало и конец: {records:?}");
     };
     assert_eq!((begin.phase, end.phase), (Phase::Begin, Phase::End));
     assert_eq!((begin.id, end.opening()), (waiting, Some(waiting)));
@@ -175,6 +209,43 @@ fn a_span_closes_even_if_recording_is_switched_off_and_names_its_beginning() {
         "конец находится по тому же номеру, что и начало"
     );
     assert_eq!(end.causes().count(), 0, "начало отрезка — не причина");
+}
+
+#[test]
+fn numbers_of_a_span_keep_their_names_from_the_beginning_to_the_end() {
+    static READ: Label = Label::new(Subsystem::Files, Level::Events, "test.read")
+        .with_values(&["packets", "read", "waited"]);
+    let recorder = open_recorder(1, 64);
+    let writer = recorder.writer(&WORKER).unwrap();
+    // Заказано при старте, прочитано к концу.
+    let mut read = writer.event(&READ).value(Value::count(3)).start();
+    read.value(Value::bytes(4096));
+    read.value(Value::duration(Duration::from_millis(2)));
+    read.end();
+    let records: Vec<Record> = recorder.last(Duration::from_secs(5)).records().collect();
+    let named = |record: &Record| ["packets", "read", "waited"].map(|name| record.value(name));
+    assert_eq!(named(&records[0]), [Some(Value::count(3)), None, None]);
+    let waited = Value::duration(Duration::from_millis(2));
+    assert_eq!(
+        named(&records[1]),
+        [None, Some(Value::bytes(4096)), Some(waited)]
+    );
+
+    // Мест четыре на весь отрезок: лишнее число не занимает чужого места, а отмечено.
+    let mut full = writer.event(&READ);
+    let mut full = full.value(Value::count(1)).value(Value::count(2)).start();
+    for number in 3..=5 {
+        full.value(Value::count(number));
+    }
+    full.end();
+    let end = recorder
+        .last(Duration::from_secs(5))
+        .records()
+        .last()
+        .unwrap();
+    assert!(end.is_truncated);
+    let values: Vec<Value> = end.values().collect();
+    assert_eq!(values, [Value::count(3), Value::count(4)]);
 }
 
 #[test]
@@ -198,8 +269,7 @@ fn a_record_that_does_not_fit_everything_says_so() {
         .send();
     let snapshot = recorder.last(Duration::from_secs(5));
     let truncated: Vec<bool> = snapshot
-        .records
-        .iter()
+        .records()
         .map(|record| record.is_truncated)
         .collect();
     assert_eq!(truncated, [false, true, false]);

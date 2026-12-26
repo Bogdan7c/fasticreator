@@ -46,8 +46,7 @@ fn pass_at(recorder: &Recorder, clock: &DeviceClock, card: i64) -> (Snapshot, St
         .unwrap();
     let snapshot = recorder.last(Duration::from_secs(1));
     let times: Vec<(Phase, Stamp)> = snapshot
-        .records
-        .iter()
+        .records()
         .map(|record| (record.phase, record.at))
         .collect();
     assert_eq!(times, [(Phase::Begin, begin), (Phase::End, end)]);
@@ -62,13 +61,9 @@ fn time_of_an_uncompared_clock_stays_unknown() {
     assert_eq!(begin.clock, ClockId::Device(clock.id()));
     assert_eq!(snapshot.on_processor(begin), None);
     // Время самой записи при этом известно: по нему она и попала в окно.
-    let own = snapshot
-        .on_processor(snapshot.records[0].written.into())
-        .unwrap();
-    assert_eq!(
-        (own.moment, own.error),
-        (snapshot.records[0].written, Duration::ZERO)
-    );
+    let written = snapshot.records().next().unwrap().written;
+    let own = snapshot.on_processor(written.into()).unwrap();
+    assert_eq!((own.moment, own.error), (written, Duration::ZERO));
 }
 
 #[test]
@@ -83,8 +78,9 @@ fn between_comparisons_the_real_rate_of_the_clock_is_used() {
     let (snapshot, begin) = pass_at(&recorder, &clock, CARD_AHEAD + SECOND / 2 + 25_000);
     let known = snapshot.on_processor(begin).unwrap();
     assert_eq!(known.moment, Moment::from_nanoseconds(SECOND / 2));
-    // До ближайшей сверки полсекунды: к её погрешности прибавлен возможный уход хода.
-    assert_eq!(known.error, SAMPLE_ERROR + Duration::from_nanos(50_003));
+    // Из ста миллионных пятьдесят уже ушли на средний ход: внутри время могло отойти от него ещё на
+    // пятьдесят, и за полсекунды до ближней сверки это двадцать пять микросекунд.
+    assert_eq!(known.error, SAMPLE_ERROR + Duration::from_nanos(25_008));
 }
 
 #[test]
@@ -155,5 +151,65 @@ fn only_the_latest_comparisons_are_kept() {
     // Старое время переводится и дальше, только грубее.
     let old = book.on_processor(clock.id().stamp(CARD_AHEAD)).unwrap();
     assert_eq!(old.moment, Moment::from_nanoseconds(0));
-    assert_eq!(old.error, SAMPLE_ERROR + Duration::from_micros(4600));
+    // Часы, отстающие на сто миллионных, прошли 46 секунд за 46 / 0,9999 настоящих.
+    assert_eq!(old.error, SAMPLE_ERROR + Duration::from_nanos(4_600_461));
+}
+
+/// Ход часов карты по отрезкам: сколько прошло у процессора и на сколько миллионных карта при этом спешит.
+type Rate = Vec<(i64, i64)>;
+
+fn card_at(rate: &Rate, processor: i64) -> i64 {
+    let mut left = processor;
+    let mut card = CARD_AHEAD;
+    for (length, ahead) in rate {
+        let passed = left.min(*length);
+        card += passed + passed / 1_000_000 * ahead;
+        left -= passed;
+    }
+    card
+}
+
+#[test]
+fn a_changing_rate_never_leaves_the_named_error() {
+    let mut rates: Vec<Rate> = Vec::new();
+    for switch in (1..8).map(|eighth| SECOND / 8 * eighth) {
+        for ahead in [100, -100] {
+            rates.push(vec![(switch, ahead), (SECOND - switch, -ahead)]);
+            rates.push(vec![(switch, ahead), (SECOND - switch, 0)]);
+        }
+    }
+    rates.push(vec![
+        (SECOND / 4, 100),
+        (SECOND / 2, -100),
+        (SECOND / 4, 100),
+    ]);
+    let mut closest_call = 0.0_f64;
+    for rate in &rates {
+        // Сверки и сами неточны, каждая в свою сторону.
+        for [first, second] in [[0, 0], [2000, -2000], [-2000, 2000], [2000, 2000]] {
+            let recorder = open_recorder(1, 8);
+            let mut clock = card_clock(&recorder, 8);
+            clock.compare(sample(card_at(rate, 0), first)).unwrap();
+            let end = card_at(rate, SECOND);
+            clock.compare(sample(end, SECOND + second)).unwrap();
+            let book = recorder.clock_book();
+            for real in (0..=64).map(|part| SECOND / 64 * part) {
+                // Отрезки кратны миллиону наносекунд, поэтому время карты здесь целое и точное.
+                let real = real / 1_000_000 * 1_000_000;
+                let stamp = clock.id().stamp(card_at(rate, real));
+                let known = book.on_processor(stamp).unwrap();
+                let missed = (known.moment.nanoseconds() - real).unsigned_abs();
+                let error = known.error.as_nanos() as f64;
+                assert!(
+                    missed as f64 <= error,
+                    "{rate:?}, {real}: {missed} мимо, {known:?}"
+                );
+                if missed > 1000 {
+                    closest_call = closest_call.max(missed as f64 / error);
+                }
+            }
+        }
+    }
+    // Погрешность — достижимая граница, а не число с запасом, за которым не видно порядка событий.
+    assert!(closest_call > 0.9, "{closest_call}");
 }

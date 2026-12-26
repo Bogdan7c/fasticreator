@@ -34,6 +34,7 @@
 //! // Читающий поток: последние секунды и причины кадра.
 //! let recorder = trace::installed().ok_or("журнала нет")?;
 //! let snapshot = recorder.last(Duration::from_secs(5));
+//! assert!(snapshot.records().any(|record| record.is(&LATE)));
 //! assert!(snapshot.causes().origins(FrameId::new(5)).contains(&JobId::new(7).into()));
 //! # Ok(())
 //! # }
@@ -44,12 +45,16 @@
 //! потоку впервые достаётся нетронутое кольцо; кому нельзя и этого, занимает [`Writer`] заранее.
 //!
 //! **Память.** Колец столько, сколько вмещает предел из [`Limits`]. Кольцо закончившегося потока переходит
-//! следующему вместе с записями. Не хватило кольца — записи потока считаются в [`Status::unplaced`].
+//! следующему вместе с записями. Снимок не больше самих колец, а [`Recorder::capture`] укладывается в отданную
+//! ему память и при нехватке бережёт ближнее к событию. Больше записей занимают только порция
+//! [`Reader::read`] и [`CauseGraph`]: их строят, когда читают.
 //!
-//! **Честность.** Вытесненное считается по каждому пишущему, время устройства переводится только по сверкам
-//! и с погрешностью, а чего журнал не знает, то он так и называет.
+//! **Честность.** Каждая потеря названа: чья, почему и точно ли она пришлась на нужное время ([`Loss`]).
+//! Снимок говорит, что в нём есть всё ([`Snapshot::is_complete`]), только если это доказано: поток, застигнутый
+//! посреди записи, тоже назван. Время устройства переводится только по сверкам и с погрешностью.
 #![forbid(unsafe_code)]
 
+mod boundary;
 mod clock;
 mod codes;
 mod global;
@@ -58,9 +63,12 @@ mod ids;
 mod label;
 mod lane;
 mod levels;
+mod loss;
+mod nearest;
 mod reader;
 mod record;
 mod recorder;
+mod refusals;
 mod ring;
 mod snapshot;
 mod value;
@@ -80,9 +88,10 @@ pub use ids::{
 };
 pub use label::{Label, declare, known_labels};
 pub use levels::{Level, Subsystem};
-pub use reader::{Batch, Loss, Lost, Reader, Start, Whose};
+pub use loss::{Loss, LossReason, Lost, Whose};
+pub use reader::{Batch, Reader, Start};
 pub use record::{Phase, Record};
 pub use recorder::{Limits, MemoryTooSmall, NoFreeRing, Recorder, Status, TooManyClocks};
-pub use snapshot::{Capture, Interval, Snapshot, Window};
+pub use snapshot::{Capture, Interval, NoMemory, Snapshot, Window};
 pub use value::{Number, Unit, Value};
 pub use writer::{Destination, Event, Span, Writer};

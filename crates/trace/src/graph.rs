@@ -23,17 +23,23 @@ pub struct CauseGraph {
     nodes: HashMap<Id, Node>,
     /// Все связи парами «причина, следствие»: повторная не добавляется дважды.
     links: HashSet<(Id, Id)>,
+    /// Какая запись о чём. Отдельно от связей: причина предмета и запись о нём обе стоят со стороны причин,
+    /// и по одной связи их не различить.
+    subjects: HashSet<(EventId, Id)>,
 }
 
 impl CauseGraph {
-    pub fn of(records: &[Record]) -> Self {
+    /// Граф занимает память сверх самих записей, и растёт она с их числом: на бюджет снимка он не
+    /// рассчитан, поэтому его строят, когда читают, а не когда снимают.
+    pub fn of(records: impl IntoIterator<Item = Record, IntoIter: Clone>) -> Self {
+        let records = records.into_iter();
         let mut graph = Self::default();
         // Сначала — кто о чём: без этого не отличить чужую причину от записи о самом предмете.
-        for record in records {
-            graph.add_subjects(record);
+        for record in records.clone() {
+            graph.add_subjects(&record);
         }
         for record in records {
-            graph.add_causes(record);
+            graph.add_causes(&record);
         }
         graph
     }
@@ -67,7 +73,8 @@ impl CauseGraph {
         let event = Id::from(record.id);
         self.node(event).events.push(record.id);
         for subject in record.subjects() {
-            if self.connect(subject, event) {
+            if self.subjects.insert((record.id, subject)) {
+                self.connect(subject, event);
                 self.node(subject).events.push(record.id);
             }
         }
@@ -78,8 +85,7 @@ impl CauseGraph {
         for cause in record.causes() {
             self.connect(cause, event);
             for subject in record.subjects() {
-                let is_about_subject = self.links.contains(&(subject, cause));
-                if subject != cause && !is_about_subject {
+                if subject != cause && !self.is_event_about(cause, subject) {
                     self.connect(cause, subject);
                 }
             }
@@ -89,14 +95,16 @@ impl CauseGraph {
         }
     }
 
-    /// Новая ли это связь.
-    fn connect(&mut self, cause: Id, effect: Id) -> bool {
-        let is_new = self.links.insert((cause, effect));
-        if is_new {
+    /// Причина ли это лишь на вид: предыдущая запись о том же предмете.
+    fn is_event_about(&self, cause: Id, subject: Id) -> bool {
+        matches!(cause, Id::Event(event) if self.subjects.contains(&(event, subject)))
+    }
+
+    fn connect(&mut self, cause: Id, effect: Id) {
+        if self.links.insert((cause, effect)) {
             self.node(effect).causes.push(cause);
             self.node(cause).effects.push(effect);
         }
-        is_new
     }
 
     fn node(&mut self, id: Id) -> &mut Node {

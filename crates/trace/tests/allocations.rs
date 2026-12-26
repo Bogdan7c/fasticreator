@@ -8,7 +8,10 @@ use std::{
     cell::Cell,
     time::{Duration, Instant},
 };
-use trace::{FrameId, JobId, Label, Level, OperationId, Recorder, Subsystem, Value, Whose, Writer};
+use trace::{
+    FrameId, JobId, Label, Level, Loss, LossReason, Lost, OperationId, Recorder, Subsystem, Value,
+    Writer,
+};
 
 static CALLBACK: Label = Label::thread(Subsystem::Sound, "test.sound_callback");
 static UNDERRUN: Label = Label::new(Subsystem::Sound, Level::Events, "test.underrun");
@@ -128,13 +131,17 @@ fn the_shared_journal_allocates_only_the_ring_of_a_new_thread() {
         let refused = scope.spawn(|| allocations_in(|| (0..100).for_each(write_everything_here)));
         assert_eq!(refused.join().unwrap(), 0);
     });
-    // Отрезок без начала не заканчивается, поэтому потеряны только четыре попытки из шести записей.
-    assert_eq!(recorder.status().unplaced, 100 * 4);
+    // У отрезков потеряны и начало, и конец.
+    let refused = 100 * RECORDS_OF_EVERYTHING;
+    assert_eq!(recorder.status().unplaced, refused);
     let losses = recorder.last(Duration::from_secs(5)).losses;
-    assert!(
-        losses.iter().any(|loss| loss.whose == Whose::Ringless),
-        "{losses:?}"
-    );
+    let is_refused = |loss: &&Loss| loss.reason == LossReason::NoRing;
+    let counted: Vec<Lost> = losses
+        .iter()
+        .filter(is_refused)
+        .map(|loss| loss.records)
+        .collect();
+    assert_eq!(counted, [Lost::Exactly(refused)]);
 }
 
 #[test]

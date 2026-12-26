@@ -1,27 +1,26 @@
 //! Журнал: уровни, память и часы, общие для всех, кто пишет и читает.
 use crate::{
     clock::{ClockBook, DeviceClock, DeviceClockId, DeviceClockSpec, Moment, Track},
-    label::{Directory, Label},
+    label::Label,
     lane::{Lanes, Rings},
     levels::{Level, Levels, Subsystem},
-    reader::{Loss, Reader, Start, losses},
-    snapshot::{Capture, Interval, Snapshot},
+    loss::{Bounds, Loss, LossList},
+    reader::{Reader, Start},
+    refusals::RefusedPlace,
+    snapshot::{Capture, Interval, NoMemory, Snapshot},
     writer::Writer,
 };
 use std::{
     fmt,
     num::NonZeroUsize,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
 /// Сколько памяти отдано журналу. Чисел по умолчанию у крейта нет: их называет владелец настроек.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Предел на все кольца вместе. Из него выходит, сколько потоков могут писать одновременно.
+    /// Предел на все кольца вместе со счётом потерь. Из него выходит, сколько потоков могут писать одновременно.
     pub memory_bytes: usize,
     /// Глубина одного кольца: сколько последних записей помнит поток.
     pub records_per_thread: NonZeroUsize,
@@ -30,12 +29,15 @@ pub struct Limits {
 impl Limits {
     /// Сколько памяти нужно, чтобы писать могли столько потоков сразу.
     pub const fn memory_for(threads: usize, records_per_thread: NonZeroUsize) -> usize {
-        Lanes::bytes_per_lane(records_per_thread.get()).saturating_mul(threads)
+        Lanes::bytes_per_lane(records_per_thread.get())
+            .saturating_mul(threads)
+            .saturating_add(Lanes::FIXED_BYTES)
     }
 
     /// Сколько потоков смогут писать одновременно.
     pub const fn threads(self) -> usize {
-        self.memory_bytes / Lanes::bytes_per_lane(self.records_per_thread.get())
+        self.memory_bytes.saturating_sub(Lanes::FIXED_BYTES)
+            / Lanes::bytes_per_lane(self.records_per_thread.get())
     }
 }
 
@@ -50,7 +52,7 @@ impl fmt::Display for MemoryTooSmall {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "журналу отдано {} байт, а одному кольцу нужно {}",
+            "журналу отдано {} байт, а с одним кольцом нужно {}",
             self.given_bytes, self.needed_bytes
         )
     }
@@ -95,7 +97,7 @@ pub struct Status {
     pub written: u64,
     /// Вытеснено новыми записями.
     pub displaced: u64,
-    /// Не записано вовсе: потоку не досталось кольца.
+    /// Не записано вовсе: потоку не досталось кольца. Чьи это записи, говорит [`Recorder::losses`].
     pub unplaced: u64,
 }
 
@@ -103,7 +105,6 @@ struct Shared {
     limits: Limits,
     levels: Levels,
     lanes: Arc<Lanes>,
-    unplaced: AtomicU64,
     /// Замок берут, только заводя новые часы и снимая снимок: запись события его не касается.
     clocks: Mutex<Vec<Arc<Track>>>,
     /// Начало отсчёта всех [`Moment`].
@@ -125,7 +126,6 @@ impl Recorder {
             limits,
             levels: Levels::all_off(),
             lanes: Arc::new(Lanes::new(lanes, limits.records_per_thread)),
-            unplaced: AtomicU64::new(0),
             clocks: Mutex::default(),
             epoch: Instant::now(),
         })))
@@ -168,8 +168,9 @@ impl Recorder {
     /// потоку, которому нельзя ни выделять память, ни ждать, например обработчику звука. Остальным хватает
     /// [`event`](crate::event).
     pub fn writer(&self, role: &'static Label) -> Result<Writer, NoFreeRing> {
-        Writer::take(self, Some(role)).ok_or(NoFreeRing {
-            threads: self.0.lanes.count(),
+        let lanes = &self.0.lanes;
+        Writer::take(self, lanes.number_thread(), Some(role)).ok_or(NoFreeRing {
+            threads: lanes.count(),
         })
     }
 
@@ -178,10 +179,13 @@ impl Recorder {
         Reader::new(self.clone(), start)
     }
 
-    /// Всё, что записано за интервал и ещё не вытеснено. Пишущие при этом не останавливаются.
+    /// Всё, что записано за интервал и ещё не вытеснено. Пишущие при этом не останавливаются. Записи
+    /// занимают не больше самих колец, а предел колец уже задан.
+    ///
+    /// Поток, застигнутый посреди записи, не ждут: чего из-за него может не хватать, сказано в потерях
+    /// [`BeingWritten`](crate::LossReason::BeingWritten).
     pub fn snapshot(&self, interval: Interval) -> Snapshot {
-        // Снимок не больше самих колец, а их предел уже задан.
-        self.capture(interval, usize::MAX).finish()
+        Capture::of_everything(self, interval).finish()
     }
 
     /// Последние `length` времени.
@@ -190,13 +194,16 @@ impl Recorder {
         self.snapshot(Interval {
             from: to - length,
             to,
+            focus: to,
         })
     }
 
     /// Начинает собирать интервал: забирает уже записанное сразу, пока его не вытеснили, а будущее — по
-    /// мере вызовов [`Capture::collect`]. На записи уйдёт не больше `memory_bytes`.
-    pub fn capture(&self, interval: Interval, memory_bytes: usize) -> Capture {
-        Capture::new(self, interval, memory_bytes)
+    /// мере вызовов [`Capture::collect`]. На записи уйдёт не больше `memory_bytes`: они берутся сразу
+    /// целиком, чтобы не просить памяти в разгар инцидента. Не хватит — останутся ближние к
+    /// [`Interval::focus`].
+    pub fn capture(&self, interval: Interval, memory_bytes: usize) -> Result<Capture, NoMemory> {
+        Capture::within(self, interval, memory_bytes)
     }
 
     /// Заводит часы устройства. Их память отдельная: её размер задаёт `samples_kept`.
@@ -225,31 +232,34 @@ impl Recorder {
             threads_writing: lanes.taken(),
             written: sum(|rings| rings.records.written()),
             displaced: sum(|rings| rings.records.displaced()),
-            unplaced: self.unplaced(),
+            unplaced: lanes.refusals().read().map(|refused| refused.records).sum(),
         }
     }
 
-    /// Сколько записей каждого потока уже вытеснено новыми.
-    pub fn displaced(&self) -> Vec<Loss> {
-        let mut directory = Directory::default();
-        let shares = self
-            .0
-            .lanes
-            .used()
-            .flat_map(|(_, rings)| rings.shares(0..rings.records.displaced(), None));
-        losses(shares, &mut directory)
+    /// Что каждый поток уже потерял с начала журнала, прочитал это кто-нибудь до того или нет.
+    pub fn losses(&self) -> Vec<Loss> {
+        let lanes = &self.0.lanes;
+        let mut losses = LossList::new(Bounds::ALWAYS);
+        for (_, rings) in lanes.used() {
+            let displaced = 0..rings.records.displaced();
+            let whenever = Moment::EARLIEST..=Moment::LATEST;
+            losses.add_displaced(rings, displaced, whenever);
+        }
+        for refused in lanes.refusals().read() {
+            losses.add_refused(&refused, 0, Moment::EARLIEST);
+        }
+        losses.found
     }
 
     pub(crate) fn lanes(&self) -> &Arc<Lanes> {
         &self.0.lanes
     }
 
-    pub(crate) fn unplaced(&self) -> u64 {
-        self.0.unplaced.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn count_unplaced(&self) {
-        self.0.unplaced.fetch_add(1, Ordering::Relaxed);
+    pub(crate) fn count_refused(&self, place: RefusedPlace, role: Option<&'static Label>) {
+        let lanes = &self.0.lanes;
+        lanes
+            .refusals()
+            .count(place, role, || lanes.moment(|| self.now()));
     }
 
     /// Под этим замком только читают и дополняют список: упавший поток не мог оставить его испорченным.

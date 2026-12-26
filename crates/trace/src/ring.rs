@@ -6,7 +6,8 @@
 //! доказать, что читатель не примет смесь двух записей. У каждого места есть отметка: `writing(p)` — «сюда
 //! кладут запись p», `ready(p)` — «запись p лежит целиком». Отметки одного места только растут.
 //!
-//! Пишущий: отметка `writing(p)` → барьер Release → слова → отметка `ready(p)` с Release.
+//! Пишущий: отметка `writing(p)` → барьер Release → слова → отметка `ready(p)` с Release. Первая отметка —
+//! SeqCst не ради этого, а ради [`Ring::progress`]: см. [`Boundary`](crate::boundary::Boundary).
 //! Читатель: отметка с Acquire → слова → барьер Acquire → отметка ещё раз. Принимает, если обе — `ready(p)`.
 //!
 //! 1. *Слов старее p быть не может.* Первая отметка `ready(p)` прочитана с Acquire и записана с Release:
@@ -39,6 +40,15 @@ const fn ready(position: u64) -> u64 {
     position * 2 + 2
 }
 
+/// Как далеко зашёл пишущий.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Progress {
+    /// Столько записей уже лежит целиком.
+    pub written: u64,
+    /// Следующую кладут прямо сейчас, и её время неизвестно. За ней ещё ничего не начато.
+    pub is_writing: bool,
+}
+
 pub(crate) struct Ring<const WORDS: usize> {
     slots: Box<[Slot<WORDS>]>,
     /// Сколько записей положено за всё время: столько же и номер следующей.
@@ -68,15 +78,56 @@ impl<const WORDS: usize> Ring<WORDS> {
 
     /// Сколько записей уже вытеснено новыми.
     pub fn displaced(&self) -> u64 {
-        self.written().saturating_sub(self.slots.len() as u64)
+        self.written().saturating_sub(self.capacity())
     }
 
-    /// Кладёт запись и возвращает её номер. Пишет только один владелец: у дорожки это держатель
-    /// [`Tenure`](crate::lane::Tenure), у часов — тот, у кого есть `&mut DeviceClock`.
+    /// Сколько последних записей здесь помещается.
+    pub fn capacity(&self) -> u64 {
+        self.slots.len() as u64
+    }
+
+    /// Как далеко зашёл пишущий. Ответ верен для границы, сдвинутой до этого вызова: положенное позже
+    /// получит время позже неё.
+    pub fn progress(&self) -> Progress {
+        let mut written = self.written();
+        loop {
+            let stamp = self.stamp(written);
+            if stamp < writing(written) {
+                return Progress {
+                    written,
+                    is_writing: false,
+                };
+            }
+            // Пока смотрели, положили ещё: отметка сама говорит, какую запись застали.
+            let position = (stamp - 1) / 2;
+            let is_next_begun = self.stamp(position + 1) >= writing(position + 1);
+            if stamp == writing(position) && !is_next_begun {
+                return Progress {
+                    written: position,
+                    is_writing: true,
+                };
+            }
+            written = position + 1;
+        }
+    }
+
+    fn stamp(&self, position: u64) -> u64 {
+        self.slot(position).stamp.load(Ordering::SeqCst)
+    }
+
     pub fn push(&self, words: &[u64; WORDS]) -> u64 {
+        self.push_with(|| words)
+    }
+
+    /// Кладёт запись и возвращает её номер. `compose` зовётся после отметки «кладу»: время, взятое внутри,
+    /// читатель пропустить не может. Пишет только один владелец: у дорожки это держатель
+    /// [`Tenure`](crate::lane::Tenure), у часов — тот, у кого есть `&mut DeviceClock`.
+    #[inline]
+    pub fn push_with<'words>(&self, compose: impl FnOnce() -> &'words [u64; WORDS]) -> u64 {
         let position = self.written.load(Ordering::Relaxed);
         let slot = self.slot(position);
-        slot.stamp.store(writing(position), Ordering::Relaxed);
+        slot.stamp.store(writing(position), Ordering::SeqCst);
+        let words = compose();
         fence(Ordering::Release);
         for (cell, word) in slot.words.iter().zip(words) {
             cell.store(*word, Ordering::Relaxed);
@@ -98,6 +149,6 @@ impl<const WORDS: usize> Ring<WORDS> {
     }
 
     fn slot(&self, position: u64) -> &Slot<WORDS> {
-        &self.slots[(position % self.slots.len() as u64) as usize]
+        &self.slots[(position % self.capacity()) as usize]
     }
 }

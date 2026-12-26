@@ -30,7 +30,7 @@ fn a_full_ring_keeps_the_newest_and_counts_what_it_displaced() {
     assert_eq!(exactly_lost(&batch.losses, whose), 21);
     assert_eq!(batch.losses[0].role, Some(&WORKER));
     // Счёт самого журнала от читателей не зависит.
-    assert_eq!(exactly_lost(&recorder.displaced(), whose), 21);
+    assert_eq!(exactly_lost(&recorder.losses(), whose), 21);
     assert_eq!(recorder.status().displaced, 21);
 
     // Успевающий читатель дальше ничего не теряет, хотя кольцо продолжает оборачиваться.

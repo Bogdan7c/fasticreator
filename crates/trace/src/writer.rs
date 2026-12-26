@@ -24,9 +24,13 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub(crate) fn take(recorder: &Recorder, role: Option<&'static Label>) -> Option<Self> {
+    pub(crate) fn take(
+        recorder: &Recorder,
+        thread: ThreadNumber,
+        role: Option<&'static Label>,
+    ) -> Option<Self> {
         Some(Self {
-            tenure: recorder.lanes().take(|| recorder.now(), role)?,
+            tenure: recorder.lanes().take(thread, role, || recorder.now())?,
             recorder: recorder.clone(),
             role: Cell::new(role),
         })
@@ -44,13 +48,13 @@ impl Writer {
     pub(crate) fn name(&self, role: Option<&'static Label>) {
         if self.role.get() != role {
             self.role.set(role);
-            self.tenure.rename(role, self.recorder.now());
+            self.tenure.rename(role, || self.recorder.now());
         }
     }
 
     pub(crate) fn write(&self, record: &mut RawRecord) -> EventId {
         self.tenure
-            .push(record, self.role.get(), self.recorder.now())
+            .push(record, self.role.get(), || self.recorder.now())
     }
 }
 
@@ -161,8 +165,8 @@ impl<To: Destination> Event<To> {
     /// Начало отрезка. Конец запишется сам, когда [`Span`] закончится, в том числе в другом потоке.
     #[inline]
     pub fn start(&mut self) -> Span<To> {
-        let opened = self.put(Phase::Begin).zip(self.0.as_ref());
-        Span(opened.map(|(opening, (record, to))| OpenSpan {
+        let opening = self.put(Phase::Begin);
+        Span(self.0.as_ref().map(|(record, to)| OpenSpan {
             opening,
             end: record.closing(opening),
             to: *to,
@@ -176,7 +180,7 @@ impl<To: Destination> Event<To> {
         let mut span = self.at(from).start();
         let open = span.0.as_mut()?;
         open.end.set_time(until.stamp(open.to.recorder()));
-        Some(open.opening)
+        open.opening
     }
 
     #[inline]
@@ -198,7 +202,9 @@ impl<To: Destination> Event<To> {
 }
 
 struct OpenSpan<To> {
-    opening: EventId,
+    /// `None` — начало записать было некуда. Конец всё равно запишется или будет посчитан потерянным: иначе
+    /// о нём не осталось бы и следа.
+    opening: Option<EventId>,
     end: RawRecord,
     to: To,
 }
@@ -211,10 +217,11 @@ pub struct Span<To: Destination>(Option<OpenSpan<To>>);
 impl<To: Destination> Span<To> {
     /// Номер начала: на него ссылаются те, кого отрезок породил.
     pub fn id(&self) -> Option<EventId> {
-        self.0.as_ref().map(|open| open.opening)
+        self.0.as_ref().and_then(|open| open.opening)
     }
 
-    /// Число, известное только к концу: сколько прочитали, сколько ждали.
+    /// Число, известное только к концу: сколько прочитали, сколько ждали. Имя ему даёт следующее место
+    /// после чисел начала: [`Label::with_values`].
     pub fn value(&mut self, value: Value) {
         if let Some(open) = &mut self.0 {
             open.end.value(value);

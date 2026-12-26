@@ -1,5 +1,8 @@
 //! Метка записи: в кольце лежит её номер, а имя, подсистема и смысл чисел — в статической памяти.
-use crate::levels::{Level, Subsystem};
+use crate::{
+    levels::{Level, Subsystem},
+    record::VALUES,
+};
 use std::{
     fmt, ptr,
     sync::{
@@ -55,8 +58,14 @@ impl Label {
         Self::new(subsystem, Level::Events, name)
     }
 
-    /// Имена чисел в том порядке, в каком их кладут в запись.
+    /// Имена чисел в том порядке, в каком их кладут. У отрезка места общие: сначала числа начала, за ними
+    /// числа конца. Число, для которого места нет, отмечено в [`Record::is_truncated`](crate::Record).
     pub const fn with_values(mut self, names: &'static [&'static str]) -> Self {
+        // У статической метки проверка срабатывает при сборке.
+        assert!(
+            names.len() <= VALUES,
+            "имён больше, чем чисел помещается в запись"
+        );
         self.value_names = names;
         self
     }
@@ -134,16 +143,21 @@ pub fn known_labels() -> Vec<&'static Label> {
 }
 
 /// Метка по номеру для читателя: дочитывает общий список, когда встречает новый номер.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Directory(Vec<&'static Label>);
 
 impl Directory {
     pub fn label(&mut self, number: u32) -> Option<&'static Label> {
-        let index = number.checked_sub(UNLISTED + 1)? as usize;
-        if index >= self.0.len() {
+        if number as usize > self.0.len() {
             self.refresh();
         }
-        self.0.get(index).copied()
+        self.known(number)
+    }
+
+    /// То же без дочитывания: для номеров, которые уже встречались.
+    pub fn known(&self, number: u32) -> Option<&'static Label> {
+        let index = number.checked_sub(UNLISTED + 1)?;
+        self.0.get(index as usize).copied()
     }
 
     fn refresh(&mut self) {

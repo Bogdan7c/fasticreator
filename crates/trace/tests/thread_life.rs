@@ -4,7 +4,7 @@ mod common;
 
 use common::{STEP, WORKER, open_recorder, step_index};
 use std::{cell::RefCell, sync::mpsc, thread, time::Duration};
-use trace::{AlreadyInstalled, FrameId, Label, Lost, Start, Subsystem, Value, Whose};
+use trace::{AlreadyInstalled, FrameId, Label, LossReason, Lost, Start, Subsystem, Value, Whose};
 
 static PICTURE: Label = Label::thread(Subsystem::Playback, "life.picture");
 
@@ -55,9 +55,10 @@ fn a_ring_goes_from_thread_to_thread_and_no_record_disappears_silently() {
         panic!("одна потеря: {:?}", batch.losses);
     };
     assert_eq!(
-        (loss.whose, loss.records),
-        (Whose::Ringless, Lost::Exactly(7))
+        (loss.reason, loss.role, loss.records),
+        (LossReason::NoRing, Some(&PICTURE), Lost::Exactly(7))
     );
+    let refused_thread = loss.whose;
     drop(holder);
     freed.send(()).unwrap();
     waiting.join().unwrap();
@@ -71,6 +72,13 @@ fn a_ring_goes_from_thread_to_thread_and_no_record_disappears_silently() {
             .records
             .iter()
             .all(|record| record.role == Some(&PICTURE))
+    );
+    // Дождавшийся кольца — тот же поток под тем же номером.
+    assert!(
+        batch
+            .records
+            .iter()
+            .all(|record| Whose::Thread(record.thread) == refused_thread)
     );
     assert_eq!(batch.losses, []);
 
@@ -110,8 +118,8 @@ fn a_ring_goes_from_thread_to_thread_and_no_record_disappears_silently() {
     trace::event(&STEP).about(FrameId::new(2)).send().unwrap();
     let snapshot = recorder.last(Duration::from_secs(60));
     let role_of = |frame: u64| {
-        let about_frame = |record: &&trace::Record| record.is_about(FrameId::new(frame));
-        snapshot.records.iter().find(about_frame).unwrap().role
+        let about_frame = |record: &trace::Record| record.is_about(FrameId::new(frame));
+        snapshot.records().find(about_frame).unwrap().role
     };
     assert_eq!([role_of(1), role_of(2)], [None, Some(&PICTURE)]);
 }

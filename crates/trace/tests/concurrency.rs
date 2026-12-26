@@ -5,12 +5,12 @@ mod common;
 use common::{Tally, WORKER, open_recorder, step_index, write_steps};
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
     thread,
 };
 use trace::{
-    FrameId, Id, JobId, Label, Level, Number, OperationId, PlanId, Record, RevisionId, Start,
-    SubmissionId, Subsystem, ThreadNumber, Unit, Value, Writer,
+    FrameId, Id, Interval, JobId, Label, Level, LossReason, Lost, Number, OperationId, PlanId,
+    Record, RevisionId, Start, SubmissionId, Subsystem, ThreadNumber, Unit, Value, Whose, Writer,
 };
 
 static FULL: Label = Label::new(Subsystem::Jobs, Level::Trace, "test.full");
@@ -174,5 +174,96 @@ fn readers_do_not_take_records_from_each_other() {
                 .collect::<Vec<_>>(),
             [40]
         );
+    }
+}
+
+#[test]
+fn a_snapshot_names_every_thread_whose_record_it_missed() {
+    const SNAPSHOTS: u64 = 150;
+    const RECORDS_PER_SNAPSHOT: u64 = 30;
+    // Потоков намного больше, чем ядер: их то и дело останавливают посреди записи.
+    let writers = 4 * thread::available_parallelism().unwrap().get();
+    let recorder = open_recorder(writers, (SNAPSHOTS * RECORDS_PER_SNAPSHOT) as usize);
+    let mut snapshots = Vec::new();
+    // Пишущие не убегают вперёд: каждому снимку достаётся своя работа, а кольца вмещают её всю.
+    let allowed = AtomicU64::new(0);
+    thread::scope(|scope| {
+        for _ in 0..writers {
+            scope.spawn(|| {
+                let writer = recorder.writer(&WORKER).unwrap();
+                for index in 0..SNAPSHOTS * RECORDS_PER_SNAPSHOT {
+                    while index >= allowed.load(Ordering::Acquire) {
+                        thread::yield_now();
+                    }
+                    write_steps(&writer, index..index + 1);
+                }
+            });
+        }
+        let mut from = recorder.now();
+        for _ in 0..SNAPSHOTS {
+            let written = recorder.status().written;
+            allowed.fetch_add(RECORDS_PER_SNAPSHOT, Ordering::Release);
+            while recorder.status().written < written + writers as u64 {
+                thread::yield_now();
+            }
+            let to = recorder.now();
+            let focus = to;
+            snapshots.push(recorder.snapshot(Interval { from, to, focus }));
+            from = to;
+        }
+    });
+    let all = recorder.reader(Start::Beginning).read();
+    assert_eq!(all.losses, [], "кольца вмещают всё, сверять есть с чем");
+    let mut checked = 0;
+    let mut complete = 0;
+    for snapshot in &snapshots {
+        assert!(snapshot.is_finished());
+        let begin = all
+            .records
+            .partition_point(|record| record.written < snapshot.interval.from);
+        let mut absent: HashMap<Whose, u64> = HashMap::new();
+        let mut given = snapshot.records().map(|record| record.id).peekable();
+        let inside = |record: &&Record| record.written <= snapshot.interval.to;
+        for record in all.records[begin..].iter().take_while(inside) {
+            checked += 1;
+            if given.next_if_eq(&record.id).is_none() {
+                *absent.entry(Whose::Thread(record.thread)).or_default() += 1;
+            }
+        }
+        assert_eq!(given.next(), None, "лишнего снимок не отдаёт");
+        // Чего нет, то названо: у застигнутого потока не хватает самое большее одной записи.
+        for (whose, records) in &absent {
+            let named = snapshot.losses.iter().find(|loss| loss.whose == *whose);
+            let loss = named.unwrap_or_else(|| panic!("{records} пропали молча"));
+            assert_eq!(
+                (loss.reason, loss.records),
+                (LossReason::BeingWritten, Lost::AtMost(1))
+            );
+            assert_eq!(*records, 1);
+        }
+        complete += usize::from(snapshot.is_complete());
+    }
+    assert!(checked >= SNAPSHOTS * writers as u64, "{checked}");
+    println!("полных снимков {complete} из {SNAPSHOTS}, записей в них {checked}");
+}
+
+#[test]
+fn records_taken_one_by_one_are_the_same_as_in_a_batch() {
+    let recorder = open_recorder(2, 16);
+    let writers = [0, 1].map(|_| recorder.writer(&WORKER).unwrap());
+    let mut by_batch = recorder.reader(Start::Beginning);
+    let mut one_by_one = recorder.reader(Start::Beginning);
+    for part in 0..3 {
+        for writer in &writers {
+            write_steps(writer, part * 40..part * 40 + 40);
+        }
+        let batch = by_batch.read();
+        let mut taken = Vec::new();
+        let losses = one_by_one.read_each(|record| taken.push(record));
+        assert_eq!(losses, batch.losses);
+        taken.sort_by_key(|record| (record.written, record.id));
+        let ids = |records: &[Record]| records.iter().map(|record| record.id).collect::<Vec<_>>();
+        assert_eq!(ids(&taken), ids(&batch.records));
+        assert_eq!(taken.len(), 32);
     }
 }

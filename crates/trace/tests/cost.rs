@@ -114,8 +114,9 @@ fn cost_of_one_record() {
     let whole = trace::Interval {
         from: recorder.now() - Duration::from_secs(600),
         to: recorder.now(),
+        focus: recorder.now(),
     };
-    let records = recorder.snapshot(whole).records.len();
+    let records = recorder.snapshot(whole).records().count();
     let best = |work: &dyn Fn()| {
         let runs = (0..20).map(|_| {
             let start = Instant::now();
@@ -129,6 +130,12 @@ fn cost_of_one_record() {
         best(&|| drop(recorder.snapshot(whole)))
     );
     let snapshot = recorder.snapshot(whole);
+    println!(
+        "разбор всех его записей: {:?}",
+        best(&|| snapshot.records().for_each(|record| {
+            black_box(record);
+        }))
+    );
     println!(
         "граф причин по нему: {:?}",
         best(&|| drop(snapshot.causes()))

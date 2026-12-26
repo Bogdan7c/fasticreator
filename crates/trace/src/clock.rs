@@ -18,6 +18,15 @@ fn nanoseconds_of(duration: Duration) -> i64 {
 }
 
 impl Moment {
+    /// Раньше любой записи и позже любой записи.
+    pub(crate) const EARLIEST: Self = Self(i64::MIN);
+    pub(crate) const LATEST: Self = Self(i64::MAX);
+
+    /// Ближайший более поздний.
+    pub(crate) const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+
     pub const fn from_nanoseconds(nanoseconds: i64) -> Self {
         Self(nanoseconds)
     }
@@ -131,8 +140,8 @@ impl When for Instant {
 #[derive(Clone, Copy, Debug)]
 pub struct DeviceClockSpec {
     pub name: &'static Label,
-    /// Насколько ход этих часов может расходиться с процессорными, в миллионных долях. Из этого растёт
-    /// погрешность вдали от сверок.
+    /// Насколько ход этих часов в любой миг может расходиться с процессорными, в миллионных долях. Отсюда
+    /// растёт погрешность вдали от сверок. Своё подстраивание у процессорных часов тоже входит в это число.
     pub drift_parts_per_million: u32,
     /// Сколько последних сверок помнить: время старше них переводится всё грубее.
     pub samples_kept: NonZeroUsize,
@@ -278,10 +287,26 @@ impl DeviceClockId {
     }
 }
 
-/// На сколько часы могли уйти за такой срок.
-fn drifted(parts_per_million: u32, elapsed: i128) -> i64 {
-    const MILLION: u128 = 1_000_000;
-    let drift = (elapsed.unsigned_abs() * u128::from(parts_per_million)).div_ceil(MILLION);
+const MILLION: u128 = 1_000_000;
+
+/// На сколько часы устройства могли уйти за такой срок на часах процессора.
+fn drifted(parts_per_million: u32, processor_elapsed: i128) -> i64 {
+    let drift =
+        (processor_elapsed.unsigned_abs() * u128::from(parts_per_million)).div_ceil(MILLION);
+    i64::try_from(drift).unwrap_or(i64::MAX)
+}
+
+/// На сколько мог уйти процессор, пока часы устройства прошли столько. Это чуть больше: медленные часы
+/// показывают меньше времени, чем прошло, а доля считается от прошедшего.
+fn drifted_by_device(parts_per_million: u32, device_elapsed: i128) -> i64 {
+    // Часы, которым позволено стоять, о времени не говорят ничего.
+    let Some(slowest) = MILLION
+        .checked_sub(parts_per_million.into())
+        .filter(|rate| *rate > 0)
+    else {
+        return i64::MAX;
+    };
+    let drift = (device_elapsed.unsigned_abs() * u128::from(parts_per_million)).div_ceil(slowest);
     i64::try_from(drift).unwrap_or(i64::MAX)
 }
 
@@ -315,11 +340,13 @@ impl ClockHistory {
         let distance = i128::from(device_nanoseconds) - i128::from(sample.device_nanoseconds);
         Estimate {
             moment: shifted(sample.processor, distance),
-            error: self.error_at(sample.error, distance),
+            error: error_of(self.doubt(sample, distance)),
         }
     }
 
-    /// Между двумя сверками виден настоящий ход часов, поэтому расхождение делится по прямой.
+    /// Между двумя сверками виден средний ход часов, поэтому расхождение делится по прямой. Настоящий ход
+    /// внутри мог меняться, и время могло отойти от прямой, но не дальше, чем позволяет каждая из сверок:
+    /// погрешность — расстояние до края, который допускают обе сразу.
     fn between(
         &self,
         earlier: &ClockSample,
@@ -330,17 +357,30 @@ impl ClockHistory {
         let from_earlier = at - i128::from(earlier.device_nanoseconds);
         let to_later = i128::from(later.device_nanoseconds) - at;
         let processor = i128::from(later.processor.0) - i128::from(earlier.processor.0);
-        let share = processor * from_earlier / (from_earlier + to_later);
+        // Всё ниже отсчитано от ранней сверки на часах процессора.
+        let expected = processor * from_earlier / (from_earlier + to_later);
+        let (by_earlier, by_later) = (from_earlier, processor - to_later);
+        let (earlier_doubt, later_doubt) = (
+            self.doubt(earlier, from_earlier),
+            self.doubt(later, to_later),
+        );
+        let earliest = (by_earlier - earlier_doubt).max(by_later - later_doubt);
+        let latest = (by_earlier + earlier_doubt).min(by_later + later_doubt);
         Estimate {
-            moment: shifted(earlier.processor, share),
-            error: self.error_at(earlier.error.max(later.error), from_earlier.min(to_later)),
+            moment: shifted(earlier.processor, expected),
+            error: error_of((latest - expected).max(expected - earliest)),
         }
     }
 
-    fn error_at(&self, sampled: Duration, distance: i128) -> Duration {
-        let drift = drifted(self.drift_parts_per_million, distance);
-        sampled.saturating_add(Duration::from_nanos(drift.unsigned_abs()))
+    /// На сколько наносекунд время может быть неверно на таком расстоянии от сверки, если знать только её.
+    fn doubt(&self, sample: &ClockSample, distance: i128) -> i128 {
+        let drift = drifted_by_device(self.drift_parts_per_million, distance);
+        i128::from(nanoseconds_of(sample.error)) + i128::from(drift)
     }
+}
+
+fn error_of(nanoseconds: i128) -> Duration {
+    Duration::from_nanos(u64::try_from(nanoseconds.max(0)).unwrap_or(u64::MAX))
 }
 
 fn shifted(moment: Moment, nanoseconds: i128) -> Moment {

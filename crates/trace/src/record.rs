@@ -3,7 +3,7 @@ use crate::{
     clock::{ClockId, Moment, Stamp},
     codes::{by_code, named_codes},
     ids::{EventId, Id, ThreadNumber},
-    label::{Directory, Label},
+    label::Label,
     levels::Subsystem,
     value::{Number, Unit, Value},
 };
@@ -33,8 +33,9 @@ const PHASE_BYTE: usize = LINKS;
 const CLOCK_BYTE: usize = LINKS + 1;
 /// Старший бит вида записи: часть номеров или чисел не поместилась.
 const TRUNCATED: u8 = 0x80;
-/// Старший бит вида номера: это причина, а не предмет.
+/// Старшие биты вида номера: это причина или начало отрезка, а не предмет.
 const CAUSE: u8 = 0x80;
+const OPENING: u8 = 0x40;
 /// Старший бит вида числа: дробное.
 const REAL: u8 = 0x80;
 
@@ -58,6 +59,26 @@ pub(crate) enum Role {
     Subject,
     /// Из-за него она появилась.
     Cause,
+    /// Начало отрезка, который она закрывает.
+    Opening,
+}
+
+impl Role {
+    const fn code(self) -> u8 {
+        match self {
+            Self::Subject => 0,
+            Self::Cause => CAUSE,
+            Self::Opening => OPENING,
+        }
+    }
+
+    const fn from_code(code: u8) -> Self {
+        match code & (CAUSE | OPENING) {
+            0 => Self::Subject,
+            OPENING => Self::Opening,
+            _ => Self::Cause,
+        }
+    }
 }
 
 const fn byte_of(word: u64, byte: usize) -> u8 {
@@ -112,11 +133,7 @@ impl RawRecord {
             return;
         }
         let (kind, number) = id.coded();
-        let code = match role {
-            Role::Subject => kind,
-            Role::Cause => kind | CAUSE,
-        };
-        self.words[KINDS] |= placed(self.links, code);
+        self.words[KINDS] |= placed(self.links, kind | role.code());
         self.words[FIRST_LINK + self.links] = number;
         self.links += 1;
     }
@@ -160,11 +177,16 @@ impl RawRecord {
         &self.words
     }
 
-    /// Конец того же отрезка о тех же предметах. Ссылка на начало стоит первой: место ей есть всегда.
-    pub(crate) fn closing(&self, opening: EventId) -> Self {
+    /// Конец того же отрезка о тех же предметах. `opening` — `None`, если начало записать было некуда.
+    pub(crate) fn closing(&self, opening: Option<EventId>) -> Self {
         let mut end = Self::numbered(self.words[LABEL] as u32);
         end.set_phase(Phase::End);
-        end.link(Role::Cause, opening.into());
+        // Имя числа — его место, и места у отрезка общие: конец продолжает счёт с того, где закончило начало.
+        end.values = self.values;
+        // Ссылка на начало стоит первой: место ей есть всегда.
+        if let Some(opening) = opening {
+            end.link(Role::Opening, opening.into());
+        }
         for (role, id) in links(&self.words) {
             if role == Role::Subject {
                 end.link(role, id);
@@ -177,12 +199,8 @@ impl RawRecord {
 fn links(words: &[u64; WORDS]) -> impl Iterator<Item = (Role, Id)> {
     (0..LINKS).filter_map(|index| {
         let code = byte_of(words[KINDS], index);
-        let role = if code & CAUSE == 0 {
-            Role::Subject
-        } else {
-            Role::Cause
-        };
-        Id::decoded(code & !CAUSE, words[FIRST_LINK + index]).map(|id| (role, id))
+        let id = Id::decoded(code & !(CAUSE | OPENING), words[FIRST_LINK + index])?;
+        Some((Role::from_code(code), id))
     })
 }
 
@@ -200,6 +218,17 @@ fn value(words: &[u64; WORDS], index: usize) -> Option<Value> {
 
 pub(crate) fn written_at(words: &[u64; WORDS]) -> Moment {
     Moment::from_nanoseconds(words[WRITTEN] as i64)
+}
+
+/// Подменяет время укладки. Нужно снимку, пока он выбирает ближние записи.
+pub(crate) fn set_written_at(words: &mut [u64; WORDS], nanoseconds: i64) {
+    words[WRITTEN] = nanoseconds as u64;
+}
+
+/// Кто положил запись и номер метки его роли.
+pub(crate) fn writer_of(words: &[u64; WORDS]) -> (ThreadNumber, u32) {
+    let word = words[WRITER];
+    (ThreadNumber(word as u32), (word >> 32) as u32)
 }
 
 /// Одна прочитанная запись.
@@ -243,14 +272,14 @@ impl Record {
 
     /// Почему она появилась: причин бывает несколько.
     pub fn causes(&self) -> impl Iterator<Item = Id> {
-        let is_opening = |id: &Id| self.opening().is_some_and(|opening| *id == opening.into());
-        self.linked(Role::Cause).filter(move |id| !is_opening(id))
+        self.linked(Role::Cause)
     }
 
-    /// Начало отрезка, который эта запись закрывает.
+    /// Начало отрезка, который эта запись закрывает. `None` у [`Phase::End`] — начало не записано: потоку
+    /// тогда ещё не досталось кольца.
     pub fn opening(&self) -> Option<EventId> {
-        match (self.phase, self.links[0]) {
-            (Phase::End, Some((Role::Cause, Id::Event(opening)))) => Some(opening),
+        match self.linked(Role::Opening).next() {
+            Some(Id::Event(opening)) => Some(opening),
             _ => None,
         }
     }
@@ -259,7 +288,8 @@ impl Record {
         self.values.into_iter().flatten()
     }
 
-    /// Число по имени из [`Label::with_values`].
+    /// Число по имени из [`Label::with_values`]. У отрезка числа делят начало и конец: каждое лежит там, где
+    /// его положили.
     pub fn value(&self, name: &str) -> Option<Value> {
         let index = self
             .label
@@ -279,16 +309,17 @@ impl Record {
 pub(crate) fn decode(
     id: EventId,
     words: &[u64; WORDS],
-    directory: &mut Directory,
+    mut label: impl FnMut(u32) -> Option<&'static Label>,
 ) -> Option<Record> {
     let phase = byte_of(words[KINDS], PHASE_BYTE);
+    let (thread, role) = writer_of(words);
     let mut decoded_links = links(words);
     Some(Record {
         id,
-        label: directory.label(words[LABEL] as u32)?,
+        label: label(words[LABEL] as u32)?,
         phase: by_code(Phase::ALL, phase & !TRUNCATED)?,
-        thread: ThreadNumber(words[WRITER] as u32),
-        role: directory.label((words[WRITER] >> 32) as u32),
+        thread,
+        role: label(role),
         at: Stamp {
             clock: ClockId::from_code(byte_of(words[KINDS], CLOCK_BYTE)),
             nanoseconds: words[AT] as i64,

@@ -5,11 +5,14 @@
 //! вытеснения, которое считается. Поэтому тысячи коротких потоков не теряют записей друг друга и не
 //! занимают новой памяти.
 use crate::{
+    boundary::Boundary,
     clock::Moment,
     ids::{EventId, ThreadNumber},
     label::Label,
+    loss::Whose,
     record::{RawRecord, WORDS},
-    ring::Ring,
+    refusals::{Refusals, Refused},
+    ring::{Progress, Ring},
 };
 use std::{
     num::NonZeroUsize,
@@ -46,6 +49,24 @@ pub(crate) struct Share {
     /// Номер метки роли, ноль — поток себя не назвал.
     pub role: u32,
     pub records: u64,
+    /// Когда этот хозяин пришёл и когда его сменили: всё своё он написал между этими моментами.
+    pub since: Moment,
+    pub until: Moment,
+}
+
+impl Share {
+    pub fn whose(&self) -> Whose {
+        self.thread.map_or(Whose::Forgotten, Whose::Thread)
+    }
+}
+
+/// Что успели положить к одному моменту. Всё, чего здесь нет даже начатым, получит время позже него.
+pub(crate) struct Cut {
+    pub at: Moment,
+    /// По номерам дорожек. `None` — дорожкой ещё не пользовались.
+    pub lanes: Vec<Option<Progress>>,
+    /// Потери потоков без кольца, всегда в одном порядке.
+    pub refusals: Vec<Refused>,
 }
 
 impl Rings {
@@ -89,9 +110,8 @@ impl Rings {
         known
     }
 
-    /// Делит записи `range` между теми, кто их писал. `ended_before` убирает владельцев, ушедших раньше
-    /// этого момента: в окне, которое начинается с него, их записей быть не могло.
-    pub fn shares(&self, range: Range<u64>, ended_before: Option<Moment>) -> Vec<Share> {
+    /// Делит записи `range` между теми, кто их писал.
+    pub fn shares(&self, range: Range<u64>) -> Vec<Share> {
         if range.is_empty() {
             return Vec::new();
         }
@@ -101,11 +121,6 @@ impl Rings {
         let successors = tenancies.iter().map(Some).chain([None]);
         owners
             .zip(successors)
-            .filter(|(_, successor)| {
-                !ended_before
-                    .zip(*successor)
-                    .is_some_and(|(moment, successor)| successor.since <= moment)
-            })
             .filter_map(|(owner, successor)| {
                 let start = owner.map_or(0, |owner| owner.first_position);
                 let end = successor.map_or(u64::MAX, |successor| successor.first_position);
@@ -114,6 +129,8 @@ impl Rings {
                     thread: owner.map(|owner| owner.thread),
                     role: owner.map_or(0, |owner| owner.role),
                     records: part.end - part.start,
+                    since: owner.map_or(Moment::EARLIEST, |owner| owner.since),
+                    until: successor.map_or(Moment::LATEST, |successor| successor.since),
                 })
             })
             .collect()
@@ -134,12 +151,17 @@ pub(crate) struct Lanes {
     records_per_lane: NonZeroUsize,
     releases: AtomicU64,
     threads: AtomicU32,
+    boundary: Boundary,
+    refusals: Refusals,
 }
 
 /// Номер дорожки занимает в номере записи 16 бит.
 const MOST_LANES: usize = u16::MAX as usize + 1;
 
 impl Lanes {
+    /// Память, которая нужна журналу при любом числе дорожек.
+    pub const FIXED_BYTES: usize = Refusals::BYTES;
+
     pub const fn bytes_per_lane(records_per_lane: usize) -> usize {
         size_of::<Lane>().saturating_add(Rings::bytes(records_per_lane))
     }
@@ -157,6 +179,8 @@ impl Lanes {
             records_per_lane,
             releases: AtomicU64::new(0),
             threads: AtomicU32::new(0),
+            boundary: Boundary::new(),
+            refusals: Refusals::new(),
         }
     }
 
@@ -172,6 +196,7 @@ impl Lanes {
     pub fn bytes(&self) -> usize {
         self.used().count() * Rings::bytes(self.records_per_lane.get())
             + self.lanes.len() * size_of::<Lane>()
+            + Self::FIXED_BYTES
     }
 
     /// Дорожки, которыми хоть раз пользовались.
@@ -179,6 +204,38 @@ impl Lanes {
         (0..=u16::MAX)
             .zip(&self.lanes)
             .filter_map(|(number, lane)| Some((number, &**lane.rings.get()?)))
+    }
+
+    pub fn rings(&self, number: u16) -> Option<&Rings> {
+        let rings = self.lanes.get(usize::from(number))?.rings.get()?;
+        Some(&**rings)
+    }
+
+    /// Проводит границу и смотрит, что лежит до неё.
+    pub fn cut(&self, at: Moment) -> Cut {
+        self.boundary.close(at);
+        let progress = |lane: &Lane| Some(lane.rings.get()?.records.progress());
+        Cut {
+            at,
+            lanes: self.lanes.iter().map(progress).collect(),
+            refusals: self.refusals.read().collect(),
+        }
+    }
+
+    /// Счёт потерь тех, кому дорожки не досталось.
+    pub fn refusals(&self) -> &Refusals {
+        &self.refusals
+    }
+
+    /// Время записи или потери. Зовут только после отметки о ней: см. [`Boundary`].
+    #[inline]
+    pub fn moment(&self, now: impl FnOnce() -> Moment) -> Moment {
+        self.boundary.moment(now)
+    }
+
+    /// Номер новому пишущему. Он остаётся за ним, достанется ему кольцо или нет.
+    pub fn number_thread(&self) -> ThreadNumber {
+        ThreadNumber(self.threads.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
     /// Сколько раз дорожки освобождали. Не изменилось — занимать по-прежнему нечего.
@@ -189,8 +246,9 @@ impl Lanes {
     /// Занимает дорожку: сначала нетронутую, потом ту, что свободна дольше всех, — её записи старше.
     pub fn take(
         self: &Arc<Self>,
-        now: impl Fn() -> Moment,
+        thread: ThreadNumber,
         role: Option<&'static Label>,
+        now: impl FnOnce() -> Moment,
     ) -> Option<Tenure> {
         loop {
             let free = |(_, lane): &(u16, &Lane)| !lane.is_taken.load(Ordering::Relaxed);
@@ -206,9 +264,9 @@ impl Lanes {
                 .rings
                 .get_or_init(|| Arc::new(Rings::new(self.records_per_lane)))
                 .clone();
-            let thread = ThreadNumber(self.threads.fetch_add(1, Ordering::Relaxed) + 1);
+            self.boundary.announce();
             // Время берётся уже владельцем: иначе оно могло бы оказаться раньше последней чужой записи.
-            rings.begin_tenancy(thread, role, now());
+            rings.begin_tenancy(thread, role, self.moment(now));
             return Some(Tenure {
                 lanes: self.clone(),
                 number,
@@ -240,19 +298,24 @@ impl Tenure {
         self.thread
     }
 
+    #[inline]
     pub fn push(
         &self,
         record: &mut RawRecord,
         role: Option<&'static Label>,
-        written: Moment,
+        now: impl FnOnce() -> Moment,
     ) -> EventId {
-        let words = record.seal(self.thread, role, written);
-        EventId::at(self.number, self.rings.records.push(words))
+        let position = self
+            .rings
+            .records
+            .push_with(|| record.seal(self.thread, role, self.lanes.moment(now)));
+        EventId::at(self.number, position)
     }
 
     /// Тот же пишущий назвался иначе: дальнейшие потери числятся за новой ролью.
-    pub fn rename(&self, role: Option<&'static Label>, now: Moment) {
-        self.rings.begin_tenancy(self.thread, role, now);
+    pub fn rename(&self, role: Option<&'static Label>, now: impl FnOnce() -> Moment) {
+        self.rings
+            .begin_tenancy(self.thread, role, self.lanes.moment(now));
     }
 }
 

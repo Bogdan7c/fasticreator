@@ -6,7 +6,11 @@
 mod common;
 
 use common::{open_recorder, records};
-use std::{sync::mpsc, thread, time::Duration};
+use std::{
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 use trace::{
     ClockSample, DeviceClockSpec, FrameId, Id, JobId, Label, Level, OperationId, Phase, PlanId,
     Record, RevisionId, Snapshot, Span, SubmissionId, Subsystem, ThisThread, Window,
@@ -51,17 +55,16 @@ fn closed_spans(snapshot: &Snapshot) -> Vec<Closed> {
             .nanoseconds()
     };
     let ends = snapshot
-        .records
-        .iter()
+        .records()
         .filter(|record| record.phase == Phase::End);
     ends.map(|end| {
-        let is_beginning = |record: &&Record| Some(record.id) == end.opening();
-        let begin = snapshot.records.iter().find(is_beginning).unwrap();
+        let is_beginning = |record: &Record| Some(record.id) == end.opening();
+        let begin = snapshot.records().find(is_beginning).unwrap();
         Closed {
             label: end.label,
             subjects: begin.subjects().collect(),
-            from: time(begin),
-            until: time(end),
+            from: time(&begin),
+            until: time(&end),
         }
     })
     .collect()
@@ -80,6 +83,7 @@ fn the_journal_names_the_stage_that_made_the_frame_late() {
         .unwrap();
     // Часы карты идут от своего нуля.
     let card_ahead = 77_000_000_000;
+    let story_begins = Instant::now();
     let started = recorder.now();
     card.compare(ClockSample {
         device_nanoseconds: started.nanoseconds() + card_ahead,
@@ -93,23 +97,29 @@ fn the_journal_names_the_stage_that_made_the_frame_late() {
     let [slow, quick] = [10, 11].map(JobId::new);
     let (order, orders) = mpsc::channel::<DecodeJob>();
     let (ready, frames) = mpsc::channel();
+    let (composing, frame_is_begun) = mpsc::channel();
     let decoder = thread::spawn(move || {
         trace::name_thread(&DECODER);
         for DecodeJob { job, waiting } in orders {
-            let _decode = trace::event(&DECODED)
+            let decode = trace::event(&DECODED)
                 .about(job)
                 .caused_by(waiting.id())
                 .start();
             waiting.end();
             if job == slow {
-                thread::sleep(DELAY);
+                // Дольше всего, что было до неё: на загруженной машине поток и сам ждёт своей очереди, и
+                // тогда виновником честно оказалось бы ожидание.
+                thread::sleep(DELAY + story_begins.elapsed());
             }
+            // Сначала конец, потом готовность: иначе он может лечь уже за краем окна опоздавшего кадра.
+            decode.end();
             ready.send(job).unwrap();
         }
     });
     let picture = thread::spawn(move || {
         trace::name_thread(&PICTURE);
         let compose = trace::event(&COMPOSED).about(frame).caused_by(plan).start();
+        composing.send(()).unwrap();
         let first = frames.recv().unwrap();
         let second = frames.recv().unwrap();
         compose.end();
@@ -136,6 +146,7 @@ fn the_journal_names_the_stage_that_made_the_frame_late() {
         .about(plan)
         .caused_by(revision)
         .send();
+    frame_is_begun.recv().unwrap();
     for job in [quick, slow] {
         let waiting = trace::event(&QUEUED).about(job).caused_by(plan).start();
         order.send(DecodeJob { job, waiting }).unwrap();
@@ -146,7 +157,7 @@ fn the_journal_names_the_stage_that_made_the_frame_late() {
 
     // Дальше — только журнал: опоздавший кадр даёт окно, окно — причины, причины — виновника.
     let all = recorder.last(Duration::from_secs(30));
-    let trigger = all.records.iter().find(|record| record.is(&LATE)).unwrap();
+    let trigger = all.records().find(|record| record.is(&LATE)).unwrap();
     assert_eq!(trigger.id, late);
     let window = Window {
         before: Duration::from_secs(10),
@@ -187,7 +198,7 @@ fn the_journal_names_the_stage_that_made_the_frame_late() {
         "погрешность сверки учтена"
     );
     // Роли потоков дожили до чтения, хотя сами потоки уже закончились.
-    let roles = snapshot.records.iter().filter_map(|record| record.role);
+    let roles = snapshot.records().filter_map(|record| record.role);
     for role in [&WINDOW, &DECODER, &PICTURE] {
         assert!(roles.clone().any(|known| known == role), "{role:?}");
     }

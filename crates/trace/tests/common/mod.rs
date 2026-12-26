@@ -3,7 +3,8 @@
 
 use std::{collections::HashMap, num::NonZeroUsize};
 use trace::{
-    Batch, Label, Level, Limits, Loss, Lost, Recorder, Subsystem, ThreadNumber, Whose, Writer,
+    Batch, Label, Level, Limits, Loss, LossReason, Lost, Recorder, Subsystem, ThreadNumber, Whose,
+    Writer,
 };
 
 pub static WORKER: Label = Label::thread(Subsystem::Jobs, "test.worker");
@@ -47,9 +48,12 @@ pub fn step_index(record: &trace::Record) -> u64 {
     }
 }
 
+/// Точные потери одного пишущего, вытесненные из кольца.
 pub fn exactly_lost(losses: &[Loss], whose: Whose) -> u64 {
-    let of_writer = losses.iter().filter(|loss| loss.whose == whose);
-    of_writer
+    let is_wanted = |loss: &&Loss| loss.whose == whose && loss.reason == LossReason::Displaced;
+    losses
+        .iter()
+        .filter(is_wanted)
         .map(|loss| match loss.records {
             Lost::Exactly(records) => records,
             Lost::AtMost(_) => 0,
@@ -71,13 +75,13 @@ impl Tally {
             *self.read.entry(record.thread).or_default() += 1;
         }
         for loss in &batch.losses {
+            assert_eq!(loss.reason, LossReason::Displaced, "колец хватало всем");
             let Lost::Exactly(records) = loss.records else {
                 panic!("читатель с начала журнала знает потери точно: {loss:?}");
             };
             match loss.whose {
                 Whose::Thread(thread) => *self.lost.entry(thread).or_default() += records,
                 Whose::Forgotten => self.forgotten += records,
-                Whose::Ringless => panic!("колец хватало всем"),
             }
         }
     }
