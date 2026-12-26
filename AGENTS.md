@@ -68,6 +68,20 @@ Owner's rule (26.12.2026). Every design in Fasticut starts from this principle. 
 5. This is not a dogma: one number per frame is cheaper on the processor. Processor work that grows with the count needs a measurement and a written reason. Exceptions the owner has already approved: software decoding of what the card cannot decode, and proxies written by a processor encoder when the person picks one.
 6. Project files never depend on a processor, its instruction set or a video card maker. Shaders are written in WGSL so that other backends (Metal) stay possible.
 
+## One core, many clients
+
+Owner's rule (26.12.2026, block 4.Core). Plan, coverage and evidence: `docs/core/plan.md`. The rules hold from the first step of the block; names of modules and commands are filled in as they appear.
+
+1. Every operation that edits or controls computation has one common programmatic entry. Every meaningful state and result can be read through a structured output, subject to rights. UI, CLI, JS, SDK, services, control panels and the future MCP use the same core.
+2. Adapters never mutate the document directly and never duplicate rules, history or invalidation. Visual layout does not define what an action means. Client-local state is separate from the confirmed project.
+3. When UI or UX changes, programmatic control, reading, errors, events and verified user scenarios survive. A new function brings, in the same work, its description, rights, observability, a line in the coverage matrix and an independent test of its result.
+4. Until the owner decides otherwise, intentional API changes are allowed. Reflect a contract change in every client, test and document. Never hide a regression by refreshing a golden.
+5. Long operations are versioned, observable and have defined cancellation. Reading and diagnostics run alongside editing. A late result never overwrites a newer edit.
+6. Do not put a mandatory network, window, operating system, driver, MCP or heavy serialization into the local path. Isolate platform details. Keep the fast GPU path and the budget of light diagnostics.
+7. Rights are checked in the core. The journal, subscriptions and intermediate resources never go around them. Storage settings and disconnecting a client are obeyed by every adapter.
+8. Before a merge, run the mandatory checks, including live scenarios. A difference between UI and API, a silently skipped check, a new bypass, lost data or an unexplained regression is not accepted. This holds for the future 3D too.
+9. Audio time is counted in samples and does not depend on frames per second. The device callback never waits for the GPU, UI, network or journal. Generators and DSP go through one graph. There are no intermediate copies between compatible GPU passes; for every outer boundary the real path is measured and stated.
+
 ## "Build it yourself": nothing the user could want to choose is hardcoded
 
 Owner's rule (24.12.2026). The editor is a set of parts the user assembles: every behavior a person may reasonably want different is a setting, with a sensible default, so nobody has to open Settings to get a good result.

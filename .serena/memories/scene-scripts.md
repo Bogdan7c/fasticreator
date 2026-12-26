@@ -7,4 +7,4 @@
 - `values.rs` converts by the knob description; `shapes.rs` short words (`fill: "#..."`) and renamed knobs (`kind` = `form`, `arc_start` = `start`); `titles.rs`, `motions.rs`; `materials.rs` files, SVG, synchronous tracking (ordinary tracker only).
 - `handbook.md` + `handbook.rs`: the handbook is generated from knob descriptions; a test checks that every named option is accepted.
 - Places are the pivot of a new clip in project pixels from the middle of the frame. A text with left/right alignment is held by the edge of its letters, because a title block is as wide as the frame.
-- Not done on purpose: MCP, a button in the window, eyes (a frame at any moment and layout checks) — stage 9.
+- Not done on purpose: MCP, a button in the window, eyes (a frame at any moment and layout checks): the common core entry comes in 4.Core (`docs/core/plan.md`), MCP is postponed until after 3D.
