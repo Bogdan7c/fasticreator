@@ -297,6 +297,8 @@ fn look(own: &Simulation, at: Time) -> DustLook {
             ParticleShape::Flake => DustShape::Flake,
             ParticleShape::Ring => DustShape::Ring,
             ParticleShape::Spark => DustShape::Spark,
+            // Картинку ещё не выбрали: вместо пустых квадратов летят кружки того же размера.
+            ParticleShape::Picture if own.picture().is_none() => DustShape::Disc,
             ParticleShape::Picture => DustShape::Picture,
         },
         size: number(Knob::OwnSize) * share(Knob::Size),

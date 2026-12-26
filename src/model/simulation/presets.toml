@@ -62,4 +62,4 @@ id = "picture"
 name = "My picture"
 words = "logo emoji image custom own"
 span = [0, -0.6, 1.2, 0]
-values = { rate = 9, own_size = 110, size_random = 40, origin = "line", own_speed = 150, speed_random = 40, spread = 20, flutter = 30, flutter_size = 380, drag = 60, gravity = 80, life = 9, life_random = 15, fade_in = 2, fade_out = 4, earlier = 9, spin = 90, kind = "picture", depth = 900, depth_blur = 0 }
+values = { wraps = true, rate = 9, own_size = 110, size_random = 40, origin = "line", own_speed = 150, speed_random = 40, spread = 20, flutter = 30, flutter_size = 380, drag = 60, gravity = 80, life = 9, life_random = 15, fade_in = 2, fade_out = 4, earlier = 9, spin = 90, kind = "picture", depth = 900, depth_blur = 0 }

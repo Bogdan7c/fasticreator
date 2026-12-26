@@ -305,3 +305,40 @@ fn a_strong_wind_leaves_no_corner_empty() {
     );
     assert_eq!(emptiest(&montage), 0);
 }
+
+/// Сколько стоит кадр снега из тысячи и из миллиона снежинок. Процессорная часть не должна расти.
+/// Запускать с `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "замер, а не проверка"]
+fn a_crowd_costs() {
+    let gpu = gpu();
+    for alive in [1_000.0, 10_000.0, 100_000.0, 1_000_000.0] {
+        let mut montage = montage();
+        let snow = pour(&mut montage, "snow", range(0.0, 20.0));
+        let life = 15.0;
+        for (own, value) in [
+            (ParticleKnob::Rate, alive / life),
+            (ParticleKnob::OwnSize, 4.0),
+        ] {
+            knob(&mut montage, snow, own, value.into());
+        }
+        let timeline = montage.build();
+        let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+        let mut costs = Vec::new();
+        for frame in 0..90 {
+            let at = to_media_time(seconds(5.0 + f64::from(frame) / 60.0));
+            let started = std::time::Instant::now();
+            let shown = renderer.render(&timeline, at, timeline.canvas).unwrap();
+            let prepared = started.elapsed();
+            if let Some(submission) = shown.submission {
+                let limit = std::time::Duration::from_secs(5);
+                gpu.wait(submission, limit).unwrap();
+            }
+            costs.push((prepared, started.elapsed()));
+        }
+        let first = costs.remove(0);
+        costs.sort();
+        let middle = costs[costs.len() / 2];
+        eprintln!("{alive}: первый кадр {first:?}, обычный: процессор и всё вместе {middle:?}");
+    }
+}
