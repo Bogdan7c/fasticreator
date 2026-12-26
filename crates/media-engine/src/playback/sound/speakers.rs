@@ -15,6 +15,7 @@ pub(super) struct Dial {
     missing_frames: AtomicU64,
     xruns: AtomicU64,
     reroutes: AtomicU64,
+    returns: AtomicU64,
     is_realtime_denied: AtomicBool,
 }
 
@@ -83,6 +84,11 @@ impl Speakers {
         });
     }
 
+    /// Пропавшая карта вернулась посреди игры.
+    pub(super) fn count_return(&self) {
+        self.dial.returns.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Карты больше нет, и играть ей нечего.
     pub(super) fn end_run(&self) {
         *self.lock_run() = None;
@@ -95,6 +101,7 @@ impl Speakers {
             missing_frames: count(&self.dial.missing_frames),
             xruns: count(&self.dial.xruns),
             reroutes: count(&self.dial.reroutes),
+            returns: count(&self.dial.returns),
             is_realtime_denied: self.dial.is_realtime_denied.load(Ordering::Relaxed),
             run: self.lock_run().as_ref().and_then(|run| {
                 Some(PlayedRun {

@@ -23,6 +23,10 @@ struct CardState {
     /// Левый канал всего, что карта сыграла, на всех открытиях подряд.
     played: Mutex<Vec<f32>>,
     opened: AtomicUsize,
+    /// Карту вынули: открыть её нельзя.
+    is_unplugged: AtomicBool,
+    /// Карта открывается, но звука не просит.
+    is_deaf: AtomicBool,
     /// Ошибки, о которых карта сообщит при следующем вызове.
     troubles: Mutex<VecDeque<cpal::ErrorKind>>,
 }
@@ -56,6 +60,26 @@ impl StandCard {
     pub(super) fn complain(&self, kind: cpal::ErrorKind) {
         self.0.troubles.lock().unwrap().push_back(kind);
     }
+
+    /// Карты нет: открыть её нельзя.
+    pub(super) fn take_away(&self) {
+        self.0.is_unplugged.store(true, Ordering::Release);
+    }
+
+    /// Вынимает карту посреди игры.
+    pub(super) fn unplug(&self) {
+        self.take_away();
+        self.complain(cpal::ErrorKind::DeviceNotAvailable);
+    }
+
+    /// Дальше карта открывается, но молчит.
+    pub(super) fn go_deaf(&self) {
+        self.0.is_deaf.store(true, Ordering::Release);
+    }
+
+    pub(super) fn plug_back(&self) {
+        self.0.is_unplugged.store(false, Ordering::Release);
+    }
 }
 
 impl CardHost for StandCard {
@@ -67,6 +91,9 @@ impl CardHost for StandCard {
         wire: impl FnOnce(CardShape) -> CardCalls,
     ) -> Result<StandStream> {
         self.0.opened.fetch_add(1, Ordering::AcqRel);
+        if self.0.is_unplugged.load(Ordering::Acquire) {
+            return Err(EngineError::AudioDevice(NO_CARD.into()));
+        }
         let CardCalls { mut sound, errors } = wire(CardShape {
             sample_rate: RATE,
             channels: 2,
@@ -86,9 +113,11 @@ impl CardHost for StandCard {
                         return;
                     }
                 }
-                sound.fill(&mut output, Duration::from_millis(5));
-                let left = output.iter().step_by(2);
-                state.played.lock().unwrap().extend(left);
+                if !state.is_deaf.load(Ordering::Acquire) {
+                    sound.fill(&mut output, Duration::from_millis(5));
+                    let left = output.iter().step_by(2);
+                    state.played.lock().unwrap().extend(left);
+                }
                 next += period;
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }

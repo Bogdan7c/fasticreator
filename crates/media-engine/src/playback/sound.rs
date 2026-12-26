@@ -37,6 +37,12 @@ const REFILL_INTERVAL: Duration = Duration::from_millis(10);
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(300);
 /// Причина, которую видит человек, когда поток звуковой карты молчит.
 const NO_ANSWER: &str = "карта не отвечает";
+/// Как часто открывать пропавшую карту, пока идёт игра. Настройкой не делаем: человек ждёт звука
+/// как можно скорее, а чаще спрашивать систему незачем, каждая попытка занимает поток звука.
+const REOPEN_INTERVAL: Duration = Duration::from_secs(1);
+/// Сколько карта должна отыграть, чтобы прежняя жалоба снялась. Открыться умеет и карта, которая
+/// тут же отвалится снова, а жалобу за меньшее время могли и не увидеть.
+const CONFIRMATION: Duration = Duration::from_millis(500);
 
 impl Player {
     /// Как звук доходит до карты: пропуски и отсчёт, до которого она дошла. Ничего не забирает:
@@ -74,6 +80,14 @@ impl Order {
     }
 }
 
+/// Отчего запуск остался без звука. Внутри — причина для человека.
+enum Loss {
+    /// Карта сломалась, пропала или молчит: её стоит открыть снова.
+    Card(String),
+    /// Не вышло свести сам звук. Карта ни при чём: до нового запуска пробовать нечего.
+    Mix(String),
+}
+
 /// Всё, чем владеет поток звука.
 struct SoundRoom<'a, H: CardHost> {
     host: &'a H,
@@ -81,6 +95,12 @@ struct SoundRoom<'a, H: CardHost> {
     speakers: &'a Speakers,
     soundtrack: Soundtrack,
     device: Option<Device<H::Stream>>,
+    /// Когда карту открывали в последний раз.
+    opened_at: Option<Instant>,
+    /// Карту потеряли, и её надо вернуть, не дожидаясь человека.
+    is_card_wanted: bool,
+    /// Человеку показана жалоба на карту.
+    has_complained: bool,
     /// Номер запуска, для которого всё готово.
     ready_start: u64,
     content: u64,
@@ -96,6 +116,9 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             speakers,
             soundtrack: Soundtrack::new(timeline),
             device: None,
+            opened_at: None,
+            is_card_wanted: false,
+            has_complained: false,
             ready_start: 0,
             content: 0,
             block: vec![0.0; BLOCK_FRAMES * CHANNELS],
@@ -136,20 +159,20 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             self.soundtrack.retry_broken();
         }
         self.soundtrack.show(&order.timeline);
+        self.notice_broken_card();
         if self.ready_start != order.start {
             self.ready_start = order.start;
             self.prepare(order);
+        } else if order.is_audible() && self.device.is_none() && self.bring_card_back(order) {
+            // Игра пошла с этого же места новым запуском, за ним придёт новый приказ.
+            return;
         }
         if order.is_audible()
             && let Err(error) = self.refill(order.start)
         {
-            // Без звука монтаж играть можно, а вот часы карты без отсчётов встали бы навсегда.
-            self.lose_device(error.to_string());
-            let mut session = self.shared.lock();
-            session.continue_silently(order.start, Instant::now());
-            drop(session);
-            self.shared.notify();
+            self.lose_device(Loss::Mix(error.to_string()));
         }
+        self.withdraw_complaint();
         let session = self.shared.lock();
         if session.start_number() == order.start && !session.shutdown {
             drop(self.shared.wait(session, Some(REFILL_INTERVAL)));
@@ -159,15 +182,17 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
     /// Готовит карту и сведение к новому запуску.
     fn prepare(&mut self, order: &Order) {
         if order.is_audible() {
-            self.take_working_device(order.timeline.audio.sample_rate);
-            if let Err(reason) = self.begin(order) {
-                self.lose_device(reason);
+            if self.device.is_none() {
+                self.open_card(order.timeline.audio.sample_rate);
+            }
+            if let Err(loss) = self.begin(order) {
+                self.lose_device(loss);
             }
         } else if let Some(device) = &mut self.device
             && !device.flush()
         {
             // Иначе карта доиграла бы остаток звука, который был до разгона.
-            self.lose_device(NO_ANSWER.into());
+            self.lose_device(Loss::Card(NO_ANSWER.into()));
         }
         if self.device.is_none() || !order.is_audible() {
             let mut session = self.shared.lock();
@@ -177,30 +202,70 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         }
     }
 
-    /// Прежняя карта годится, пока она не сломалась; иначе открываем заново.
-    fn take_working_device(&mut self, preferred_rate: u32) {
-        let works = |device: &Device<H::Stream>| device.failure().is_none();
-        if self.device.as_ref().is_some_and(works) {
-            return;
-        }
-        // Прежний поток карты закрывается раньше, чем откроется новый.
-        self.device = None;
+    /// Открывает карту. Не вышло — говорит почему и просит вернуться к этому позже.
+    fn open_card(&mut self, preferred_rate: u32) {
+        self.opened_at = Some(Instant::now());
         match Device::open(self.host, preferred_rate, self.speakers) {
             Ok(device) => {
                 self.device = Some(device);
-                self.report_device(None);
+                self.is_card_wanted = false;
             }
-            Err(error) => self.report_device(Some(error.to_string())),
+            Err(error) => {
+                self.is_card_wanted = true;
+                self.complain(error.to_string());
+            }
         }
     }
 
-    /// Ставит карту и сведение на начало запуска. Ошибка — причина для человека.
-    fn begin(&mut self, order: &Order) -> std::result::Result<(), String> {
+    /// Карта сообщила об отказе: говорим об этом сразу, а монтаж идёт дальше без звука.
+    fn notice_broken_card(&mut self) {
+        let failure = self.device.as_ref().and_then(Device::failure);
+        if let Some(reason) = failure.map(str::to_owned) {
+            self.lose_device(Loss::Card(reason));
+        }
+    }
+
+    /// Пробует вернуть пропавшую карту, не останавливая игру. Отвечает, пошёл ли звук заново.
+    fn bring_card_back(&mut self, order: &Order) -> bool {
+        let is_rested = |opened: Instant| opened.elapsed() >= REOPEN_INTERVAL;
+        if !self.is_card_wanted || !self.opened_at.is_none_or(is_rested) {
+            return false;
+        }
+        self.open_card(order.timeline.audio.sample_rate);
+        let Some(device) = &mut self.device else {
+            return false;
+        };
+        // Новый запуск на миг останавливает картинку. Ради карты, которая открылась, но молчит,
+        // она замирала бы раз за разом.
+        if !device.flush() {
+            self.lose_device(Loss::Card(NO_ANSWER.into()));
+            return false;
+        }
+        let mut session = self.shared.lock();
+        // Пока карту открывали, человек мог сам остановить игру или прыгнуть.
+        if session.start_number() == order.start && session.phase() == PlaybackPhase::Playing {
+            // Часам нужна новая карта, а дать их идущей игре нельзя: только новому запуску.
+            session.play(order.rate, Instant::now());
+        }
+        let is_restarted = session.start_number() != order.start;
+        drop(session);
+        if is_restarted {
+            self.speakers.count_return();
+            self.shared.notify();
+        } else {
+            // Играть этой карте нечего: нового запуска ради неё не будет.
+            self.device = None;
+        }
+        is_restarted
+    }
+
+    /// Ставит карту и сведение на начало запуска.
+    fn begin(&mut self, order: &Order) -> std::result::Result<(), Loss> {
         let Some(device) = &mut self.device else {
             return Ok(());
         };
         if !device.flush() {
-            return Err(NO_ANSWER.into());
+            return Err(Loss::Card(NO_ANSWER.into()));
         }
         let sample_rate = device.format.sample_rate;
         let run = PlayedRun {
@@ -213,7 +278,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         self.speakers.begin_run(run, device.control.clone());
         self.soundtrack
             .start(device.format, order.position, order.rate)
-            .map_err(|error| error.to_string())
+            .map_err(|error| Loss::Mix(error.to_string()))
     }
 
     /// Досыпает буфер карты доверху.
@@ -250,13 +315,41 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         Ok(())
     }
 
-    fn lose_device(&mut self, reason: String) {
-        self.report_device(Some(reason));
-        self.speakers.end_run();
+    /// Остаётся без карты. Идущая игра продолжается по системным часам: часы карты без отсчётов
+    /// встали бы навсегда.
+    fn lose_device(&mut self, loss: Loss) {
         self.device = None;
+        self.speakers.end_run();
+        let (reason, is_card_wanted) = match loss {
+            Loss::Card(reason) => (reason, true),
+            Loss::Mix(reason) => (reason, false),
+        };
+        self.is_card_wanted = is_card_wanted;
+        self.complain(reason);
+        let mut session = self.shared.lock();
+        session.continue_silently(self.ready_start, Instant::now());
+        drop(session);
+        self.shared.notify();
     }
 
-    fn report_device(&self, error: Option<String>) {
-        self.shared.lock().device_error = error;
+    fn complain(&mut self, reason: String) {
+        // Первая причина и есть настоящая: дальше карта только не открывается.
+        if !self.has_complained {
+            self.shared.lock().device_error = Some(reason);
+            self.has_complained = true;
+        }
+    }
+
+    /// Снимает жалобу, когда карта и вправду играет.
+    fn withdraw_complaint(&mut self) {
+        if !self.has_complained {
+            return;
+        }
+        let run = self.speakers.report().run;
+        let played = run.map(|run| f64::from(run.sample_rate).recip() * run.frames as f64);
+        if played.is_some_and(|seconds| seconds >= CONFIRMATION.as_secs_f64()) {
+            self.shared.lock().device_error = None;
+            self.has_complained = false;
+        }
     }
 }
