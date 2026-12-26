@@ -288,6 +288,24 @@ pub static CHEVRON_DOWN: Glyph = Glyph {
     ],
 };
 
+pub static CHEVRON_LEFT: Glyph = Glyph {
+    name: "chevron-left",
+    contours: &[
+        Contour::Open(&[
+            (15.0, 18.0), (9.0, 12.0), (15.0, 6.0),
+        ]),
+    ],
+};
+
+pub static CHEVRON_RIGHT: Glyph = Glyph {
+    name: "chevron-right",
+    contours: &[
+        Contour::Open(&[
+            (9.0, 18.0), (15.0, 12.0), (9.0, 6.0),
+        ]),
+    ],
+};
+
 pub static CHEVRON_UP: Glyph = Glyph {
     name: "chevron-up",
     contours: &[
@@ -1425,40 +1443,6 @@ pub static STAR: Glyph = Glyph {
     ],
 };
 
-pub static STEP_BACK: Glyph = Glyph {
-    name: "step-back",
-    contours: &[
-        Contour::Closed(&[
-            (13.971, 4.285), (14.454, 4.076), (14.975, 4.0), (15.497, 4.063), (15.985, 4.26),
-            (16.405, 4.577), (16.728, 4.993), (16.931, 5.478), (17.0, 6.0), (17.0, 18.0),
-            (16.931, 18.522), (16.728, 19.007), (16.405, 19.423), (15.985, 19.74), (15.497, 19.937),
-            (14.975, 20.0), (14.454, 19.924), (13.971, 19.715), (3.974, 13.717), (3.57, 13.399),
-            (3.261, 12.988), (3.066, 12.512), (3.0, 12.002), (3.065, 11.492), (3.259, 11.015),
-            (3.568, 10.604), (3.971, 10.285),
-        ]),
-        Contour::Open(&[
-            (21.0, 20.0), (21.0, 4.0),
-        ]),
-    ],
-};
-
-pub static STEP_FORWARD: Glyph = Glyph {
-    name: "step-forward",
-    contours: &[
-        Contour::Closed(&[
-            (10.029, 4.285), (9.546, 4.076), (9.025, 4.0), (8.503, 4.063), (8.015, 4.26),
-            (7.595, 4.577), (7.272, 4.993), (7.069, 5.478), (7.0, 6.0), (7.0, 18.0),
-            (7.069, 18.522), (7.272, 19.007), (7.595, 19.423), (8.015, 19.74), (8.503, 19.937),
-            (9.025, 20.0), (9.546, 19.924), (10.029, 19.715), (20.026, 13.717), (20.43, 13.399),
-            (20.739, 12.988), (20.934, 12.512), (21.0, 12.002), (20.935, 11.492), (20.741, 11.015),
-            (20.432, 10.604), (20.029, 10.285),
-        ]),
-        Contour::Open(&[
-            (3.0, 4.0), (3.0, 20.0),
-        ]),
-    ],
-};
-
 pub static TRASH_2: Glyph = Glyph {
     name: "trash-2",
     contours: &[
@@ -1684,6 +1668,8 @@ pub static ALL: &[&Glyph] = &[
     &BOOKMARK,
     &CAPTIONS,
     &CHEVRON_DOWN,
+    &CHEVRON_LEFT,
+    &CHEVRON_RIGHT,
     &CHEVRON_UP,
     &CIRCLE_DASHED,
     &CIRCLE_PAUSE,
@@ -1734,8 +1720,6 @@ pub static ALL: &[&Glyph] = &[
     &SPARKLES,
     &SQUARE,
     &STAR,
-    &STEP_BACK,
-    &STEP_FORWARD,
     &TRASH_2,
     &TRIANGLE_ALERT,
     &TYPE,
