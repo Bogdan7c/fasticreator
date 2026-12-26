@@ -1,0 +1,86 @@
+<!doctype html><meta charset="utf-8"><title>4.Core mock-ups</title>
+<style>
+@font-face{font-family:Inter;src:local("Inter"),local("Inter Variable")}
+*{box-sizing:border-box}body{margin:0;background:#0B0B0C;color:#F2F2F4;font:13px/1.35 Inter,"Noto Sans",sans-serif}
+.s{width:1280px;height:720px;position:relative;overflow:hidden;background:#0B0B0C;padding:12px}
+.top{height:32px;display:flex;align-items:center;gap:10px;justify-content:space-between}
+.g{color:#9C9CA3}.d{color:#55555B}.a{color:#FF7A3D}.w{color:#FF5C6C}
+.b{background:#242427;border:1px solid #313136;border-radius:7px;padding:5px 11px;display:inline-block;white-space:nowrap}
+.p{background:#FF7A3D;color:#1A0B04;border-color:#FF7A3D;font-weight:600}
+.box{background:#161618;border:1px solid #26262A;border-radius:10px}
+.dlg{position:absolute;background:#161618;border:1px solid #313136;border-radius:12px;box-shadow:0 10px 32px #000a}
+.r{display:flex;align-items:center;gap:10px}.sp{justify-content:space-between}
+.seg{display:inline-flex;background:#0F0F11;border:1px solid #2B2B2F;border-radius:7px;padding:2px}.seg span{padding:4px 12px;border-radius:5px;color:#9C9CA3}.seg .on{background:#35353A;color:#F2F2F4}
+.sw{width:32px;height:18px;border-radius:9px;background:#3A3A3F;position:relative;display:inline-block;flex:none}.sw:after{content:"";position:absolute;width:12px;height:12px;border-radius:6px;background:#9C9CA3;left:3px;top:3px}.sw.on{background:#EDEDF0}.sw.on:after{left:17px;background:#161618}
+.dot{width:7px;height:7px;border-radius:4px;background:#55555B;display:inline-block;flex:none}.dot.on{background:#F2F2F4}
+h3{margin:0;font-size:14px}.n{font-variant-numeric:tabular-nums}
+.ck{width:15px;height:15px;border-radius:4px;border:1px solid #55555B;display:inline-block;flex:none;text-align:center;line-height:13px;font-size:11px}.ck.on{background:#EDEDF0;color:#161618;border-color:#EDEDF0}
+.lane{height:20px;position:relative;background:#1C1C1F;border-radius:4px;margin:4px 0}.lane i{position:absolute;top:2px;bottom:2px;border-radius:3px;background:#55555B}.lane .hot{background:#FF7A3D}
+</style>
+<div class="s" id="connections">
+ <div class="dlg" style="left:150px;top:50px;width:980px;height:620px;display:flex">
+  <div style="width:170px;border-right:1px solid #26262A;padding:18px 10px" class="g">
+   <div style="padding:7px 10px">General</div><div style="padding:7px 10px">Playback</div><div style="padding:7px 10px">Storage</div><div style="padding:7px 10px">Models</div>
+   <div style="padding:7px 10px;background:#35353A;border-radius:7px;color:#F2F2F4">Connections</div><div style="padding:7px 10px">Recorder</div></div>
+  <div style="flex:1;padding:20px 24px">
+   <h3>Connections</h3><div class="g" style="margin:4px 0 16px">Other programs can read and edit this project together with you. Nothing is open until you turn it on.</div>
+   <div class="box" style="padding:12px 14px;margin-bottom:8px"><div class="r sp"><div><b>Programs on this computer</b><div class="g">Scripts, control panels, local agents</div></div><span class="sw on"></span></div></div>
+   <div class="box" style="padding:12px 14px;margin-bottom:18px"><div class="r sp"><div><b>Browser</b><div class="g">A page in a browser on this computer. Other computers cannot connect.</div></div><span class="sw"></span></div></div>
+   <div class="r sp" style="margin-bottom:8px"><b>Connected</b><span class="b">+ Add a client</span></div>
+   <div class="box" style="padding:0">
+    <div style="padding:14px"><div class="r sp"><div class="r"><span class="dot on"></span><b>Caption helper</b><span class="g">active now</span></div>
+      <div class="r"><div class="seg"><span>Watch</span><span class="on">Suggest</span><span>Edit</span><span>Custom</span></div><span class="b w">Disconnect</span></div></div>
+     <div class="g" style="margin:8px 0 12px 17px">Works in its own variant. You decide what goes into the project.</div>
+     <div class="r" style="margin-left:17px;gap:28px"><div><span class="g">Until</span> &nbsp;<span class="b">End of today ▾</span></div><div><span class="g">Files</span> &nbsp;<span class="b">Project folder ▾</span></div><div><span class="g">Export</span> &nbsp;<span class="b">Ask me ▾</span></div></div></div>
+    <div style="border-top:1px solid #26262A;padding:12px 14px" class="r sp"><div class="r"><span class="dot"></span><b>Control panel</b><span class="g">seen yesterday</span></div><div class="r"><span class="g">Edit</span><span class="g">▸</span></div></div>
+    <div style="border-top:1px solid #26262A;padding:12px 14px" class="r sp"><div class="r"><span class="dot"></span><b>Claude Web</b><span class="a">not tested yet</span></div><div class="r"><span class="g">No access</span><span class="g">▸</span></div></div>
+   </div>
+   <div class="r sp" style="margin-top:16px"><div><b>Caption helper</b> <span class="g">moved 14 captions · 2 min ago</span></div><div class="r"><span class="b">Show</span><span class="b">Undo its changes</span></div></div>
+   <div class="d" style="margin-top:16px">Disconnecting stops access at once. It cannot take back what a client has already read.</div>
+  </div></div></div>
+
+<div class="s" id="recorder">
+ <div class="top"><b>core-check</b><span class="g">Player</span></div>
+ <div class="box" style="height:300px;margin-top:4px;display:flex;align-items:center;justify-content:center" ><span class="d">picture</span></div>
+ <div class="dlg" style="left:250px;top:96px;width:780px;padding:20px 22px">
+  <div class="r sp"><h3>Why did playback stutter?</h3><span class="g">3 late frames in the last minute</span></div>
+  <div class="box" style="padding:14px;margin:14px 0"><b style="font-size:15px">Water was still being calculated</b>
+   <div class="g" style="margin-top:4px">Frame <span class="n">00:00:04:18</span> was ready 41 ms late. The picture waited 38 ms for the physics.</div>
+   <div class="r" style="margin-top:12px"><span class="b">Go to the frame</span><span class="b">Prepare the physics now</span></div></div>
+  <div class="r sp"><b>▾ Details</b><span class="g n">0 &nbsp;&nbsp;&nbsp;&nbsp; 20 &nbsp;&nbsp;&nbsp;&nbsp; 40 &nbsp;&nbsp;&nbsp;&nbsp; 60 ms</span></div>
+  <div style="display:grid;grid-template-columns:110px 1fr;gap:0 12px;margin-top:6px;align-items:center" class="g">
+   <span>Edit</span><div class="lane"><i style="left:0;width:2%"></i></div>
+   <span>Decode</span><div class="lane"><i style="left:3%;width:9%"></i></div>
+   <span>Physics</span><div class="lane"><i class="hot" style="left:4%;width:63%"></i></div>
+   <span>Video card</span><div class="lane"><i style="left:4%;width:58%;opacity:.45"></i><i style="left:67%;width:12%"></i></div>
+   <span>On screen</span><div class="lane"><i style="left:81%;width:2%;background:#F2F2F4"></i></div></div>
+  <div class="d" style="margin-top:6px">Work that overlaps is not added up. Time with no measurement is shown as unknown.</div>
+  <div class="r sp" style="margin-top:18px;border-top:1px solid #26262A;padding-top:14px"><div class="g">Kept in memory only · last 60 s · <span class="n">24 of 32 MB</span></div><div class="r"><span class="b">Recorder settings</span><span class="b p">Save report…</span></div></div>
+ </div>
+ <div class="r sp g" style="position:absolute;left:16px;right:16px;bottom:8px"><span>1280×720 24fps</span><span class="b" style="border-color:#FF7A3D;color:#F2F2F4">3 late frames · Why?</span></div>
+</div>
+
+<div class="s" id="variants">
+ <div class="top"><div class="r"><span class="b">≡ File</span><span class="g">Saved</span></div><div class="r"><b>core-check</b><span class="b">Main ▾</span></div><span class="b p">Export</span></div>
+ <div style="display:flex;gap:10px;margin-top:6px;height:640px">
+  <div style="flex:1;display:flex;flex-direction:column;gap:10px">
+   <div class="box" style="height:300px;position:relative;overflow:hidden"><div style="position:absolute;inset:14px 50% 14px 14px;background:#222225;border-radius:6px 0 0 6px"></div><div style="position:absolute;inset:14px 14px 14px 50%;background:#3A4553;border-radius:0 6px 6px 0"></div><div style="position:absolute;left:50%;top:0;bottom:0;width:2px;background:#F2F2F4"></div><span style="position:absolute;left:26px;top:24px">Main</span><span style="position:absolute;right:26px;top:24px">Caption helper</span></div>
+   <div class="box" style="flex:1;padding:12px 14px"><div class="g n r sp"><span>00:00</span><span>00:02</span><span>00:04</span><span>00:06</span><span>00:08</span></div>
+    <div class="lane" style="height:26px;margin-top:10px"><i style="left:4%;width:18%;background:#55443A"></i><i style="left:26%;width:20%;background:#55443A;outline:2px solid #FF7A3D"></i><i style="left:50%;width:16%;background:#55443A;outline:2px solid #FF7A3D"></i><i style="left:72%;width:14%;background:none;border:1px dashed #9C9CA3"></i></div>
+    <div class="lane" style="height:44px"><i style="left:0;width:46%;background:#3A4553"></i><i style="left:46.4%;width:53%;background:#3A4553;outline:2px solid #FF5C6C"></i></div>
+    <div class="lane" style="height:30px"><i style="left:0;width:99.4%;background:#31443B"></i></div>
+    <div class="g" style="margin-top:14px">Orange: changed in the variant. Dashed: removed. Red: changed in both.</div></div></div>
+  <div class="box" style="width:430px;padding:16px;display:flex;flex-direction:column">
+   <div class="r sp"><h3>Take changes from “Caption helper”</h3><span class="g">✕</span></div><div class="g" style="margin:4px 0 14px">Click a change to see it. The variant stays as it is.</div>
+   <div class="r" style="padding:7px 0"><span class="ck on">✓</span><b>Captions</b><span class="g">14 moved, 1 removed</span></div>
+   <div class="r" style="padding:6px 0 6px 25px"><span class="ck on">✓</span>“Welcome back”<span class="g">0.4 s earlier</span></div>
+   <div class="r" style="padding:6px 0 6px 25px"><span class="ck on">✓</span>“See you soon”<span class="g">removed</span></div>
+   <div class="g" style="padding:6px 0 6px 50px">+ 13 more</div>
+   <div class="r" style="padding:7px 0"><span class="ck"></span><b>Music</b><span class="g">volume −6.0 → −9.0 dB</span></div>
+   <div style="border:1px solid #6A262D;border-radius:8px;padding:12px;margin-top:10px"><div><b>magician.mp4</b> <span class="w">changed in both</span></div>
+    <div class="g" style="margin:3px 0 10px">Brightness was 0 in the common version</div>
+    <div class="r"><span class="b" style="background:#35353A">Keep mine · +12</span><span class="b">Take theirs · +20</span></div></div>
+   <div style="flex:1"></div><div class="r sp"><span class="g">One undo step</span><span class="b p">Take 16 changes</span></div></div>
+ </div>
+ <div class="dlg" style="left:600px;top:46px;width:250px;padding:6px;border-radius:9px"><div class="r sp" style="padding:8px 10px;background:#35353A;border-radius:6px"><b>Main</b><span>✓</span></div><div class="r sp" style="padding:8px 10px"><span>Vertical, shorter</span><span class="g">3 ahead</span></div><div class="r sp" style="padding:8px 10px"><span>Caption helper</span><span class="a">16 new</span></div><div style="border-top:1px solid #26262A;margin:4px 0"></div><div style="padding:8px 10px">New variant from here</div></div>
+</div>
