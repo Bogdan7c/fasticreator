@@ -2,7 +2,7 @@
 use super::{
     actor::{Actor, moment_of},
     cast::{Cast, Strip},
-    limp::{BondSource, Bundle, BundleKind, Link, Owner, Strand},
+    limp::{Asides, BondSource, Bundle, BundleKind, Link, Owner, Strand},
 };
 use crate::model::{ids::ClipId, mask::MaskVector, physics::Grip};
 use physics::{End, Tie, TieKind};
@@ -54,20 +54,61 @@ impl Cast {
             return;
         }
         let group = self.new_group(Owner::Rope(number));
-        for Strand { bundle, aside } in strands {
-            let ends = [0, 1].map(|end| self.ending(rope, (end, aside)));
+        for Strand { bundle, asides } in strands {
+            let ends = [0, 1].map(|end| self.ending(rope, (end, asides[end])));
             for ending in ends {
                 self.keep_apart(group, ending);
             }
-            self.lay_strand(bundle, group, (ends, aside), number);
+            self.lay_strand(bundle, group, (ends, asides), number);
         }
+    }
+
+    /// Где пройдёт каждая прядь. Пучок шире предмета, на котором висит, сужается к месту крепления: ни одна прядь не
+    /// кончается в воздухе.
+    pub(super) fn asides_of(&self, rope: &Link) -> Vec<Asides> {
+        /// Столько раз делят отрезок пополам, когда ищут край предмета: точнее сотой доли пучка глаз не видит.
+        const HALVINGS: usize = 7;
+        let asides = rope.strands();
+        let touches = |end: usize, share: f32| {
+            asides
+                .iter()
+                .all(|aside| match self.ending(rope, (end, aside.times(share))) {
+                    Ending::Body(grasp) => self.is_touching(&grasp),
+                    Ending::Loose | Ending::Picture => true,
+                })
+        };
+        let shares = [0, 1].map(|end| {
+            if touches(end, 1.0) {
+                return 1.0;
+            }
+            let mut sides = [0.0, 1.0];
+            for _ in 0..HALVINGS {
+                let middle = (sides[0] + sides[1]) / 2.0;
+                sides[usize::from(!touches(end, middle))] = middle;
+            }
+            sides[0]
+        });
+        let strands = asides.iter();
+        strands
+            .map(|aside| shares.map(|share| aside.times(share)))
+            .collect()
+    }
+
+    /// То же, что [`Self::is_inside`], но самый край тоже считается: верёвку часто крепят прямо за него.
+    fn is_touching(&self, grasp: &Grasp) -> bool {
+        /// На столько к середине тела сдвигают точку, стоящую на краю.
+        const INWARDS: f32 = 0.95;
+        self.is_inside(&Grasp {
+            arm: grasp.arm.map(|side| side * INWARDS),
+            ..*grasp
+        })
     }
 
     fn lay_strand(
         &mut self,
         bundle: Bundle,
         group: usize,
-        (ends, aside): ([Ending; 2], MaskVector),
+        (ends, asides): ([Ending; 2], Asides),
         link: usize,
     ) {
         let BundleKind::Rope { links, length } = bundle.kind else {
@@ -76,7 +117,7 @@ impl Cast {
         let bond = self.bonds.of(BondSource::Rope(link));
         let first = self.next_body();
         let [start, finish] = [0, 1].map(|end| {
-            let other = self.end_of(ends[end], (link, end, aside))?;
+            let other = self.end_of(ends[end], (link, end, asides[end]))?;
             let knot = if end == 0 {
                 first
             } else {
@@ -93,7 +134,7 @@ impl Cast {
             })
         });
         let mut strip = Strip::of(&bundle, group, first);
-        (strip.ends, strip.aside) = (ends, aside);
+        (strip.ends, strip.asides) = (ends, asides);
         let chain = self.ties.len();
         // Звенья идут подряд от конца к концу: так верёвка решается вся сразу.
         let is_held = usize::from(start.is_some());

@@ -4,7 +4,7 @@ use super::{
     Units,
     cast::{Cast, Strip},
     fasten::{Ending, turned},
-    limp::{Link, Owner as Holder},
+    limp::{Asides, Link, Owner as Holder},
 };
 use crate::model::{ids::ClipId, mask::MaskVector, time::Time};
 use media_engine::{
@@ -35,7 +35,7 @@ pub(super) struct Owner {
     /// Дальше этого от середины тела, в единицах расчёта, у клипа ничего нет.
     pub(super) reach: f32,
     /// Линия и сдвиг каждой её пряди: по ним находят концы, которые ведёт анимация.
-    pub(super) line: Option<(usize, Vec<MaskVector>)>,
+    pub(super) line: Option<(usize, Vec<Asides>)>,
     /// Концы средней пряди: за какое тело и в какой его точке держатся.
     pub(super) ends: [Option<(Bearer, [f32; 2])>; 2],
 }
@@ -123,7 +123,7 @@ impl Layout {
         };
         let ends = asides
             .iter()
-            .flat_map(|aside| [0, 1].map(|end| link.end_at(end, at, *aside)));
+            .flat_map(|asides| [0, 1].map(|end| link.end_at(end, at, asides[end])));
         ends.map(|place| [place.x, place.y]).collect()
     }
 }
@@ -139,11 +139,11 @@ fn knots_of(strips: &[&Strip]) -> impl Iterator<Item = Range<usize>> {
 }
 
 /// Сдвиги прядей; у пружины прядь одна.
-fn asides_of(strips: &[&Strip]) -> Vec<MaskVector> {
+fn asides_of(strips: &[&Strip]) -> Vec<Asides> {
     if strips.is_empty() {
-        return vec![MaskVector::ZERO];
+        return vec![[MaskVector::ZERO; 2]];
     }
-    strips.iter().map(|strip| strip.aside).collect()
+    strips.iter().map(|strip| strip.asides).collect()
 }
 
 /// Раскладывает сетки по номерам частей: у пробела сетки нет.

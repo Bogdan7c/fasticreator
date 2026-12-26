@@ -524,18 +524,20 @@ fn course(clip: &PlaybackClip, at: Time, links: impl Fn(f32) -> usize) -> Vec<Ma
 /// Прядь верёвки без концов: за что они держатся, решает [`super::fasten`]. Там, где конец держится, узелка нет.
 pub(super) struct Strand {
     pub(super) bundle: Bundle,
-    /// Насколько она в стороне от нарисованной линии.
-    pub(super) aside: MaskVector,
+    pub(super) asides: Asides,
 }
+
+/// Насколько прядь в стороне от нарисованной линии у каждого конца; между ними она переходит от одного к другому.
+pub(super) type Asides = [MaskVector; 2];
 
 pub(super) fn strands_of(
     (number, rope): (usize, &Link),
+    asides: Vec<Asides>,
     units: Units,
     bonds: &mut Bonds,
 ) -> Vec<Strand> {
     let clip = rope.first();
     let start = moment_of(rope.steps().start);
-    let asides = rope.strands();
     let most = if asides.len() > 1 {
         MOST_STRAND_LINKS
     } else {
@@ -555,18 +557,22 @@ pub(super) fn strands_of(
     }
     let skipped = usize::from(rope.is_held(0));
     let last = places.len() - usize::from(rope.is_held(1));
-    let bead = |place: &MaskVector, aside: MaskVector| units.point(place.plus(aside));
-    let length = places
-        .windows(2)
-        .map(|pair| pair[1].minus(pair[0]).length());
-    let length = units.length(length.sum::<f32>()) / (places.len() - 1) as f32;
     let bond = bonds.of(BondSource::Rope(number));
     let bend = bonds.of(BondSource::RopeBend(number));
     let radius = (thick / 2.0).max(THINNEST);
-    let mass = length * (radius * 2.0).max(LEAST_ROPE_THICKNESS);
-    let strands = asides.into_iter().enumerate().map(|(part, aside)| {
-        let spots = places[skipped..last].iter();
-        let spots: Vec<[f32; 2]> = spots.map(|place| bead(place, aside)).collect();
+    let whole = (places.len() - 1) as f32;
+    let strands = asides.into_iter().enumerate().map(|(part, asides)| {
+        let own = places.iter().enumerate().map(|(number, place)| {
+            let [from, to] = asides;
+            let share = number as f32 / whole;
+            place.plus(from.plus(to.minus(from).times(share)))
+        });
+        let own: Vec<MaskVector> = own.collect();
+        let length = own.windows(2).map(|pair| pair[1].minus(pair[0]).length());
+        let length = units.length(length.sum::<f32>()) / whole;
+        let mass = length * (radius * 2.0).max(LEAST_ROPE_THICKNESS);
+        let spots = own[skipped..last].iter();
+        let spots: Vec<[f32; 2]> = spots.map(|place| units.point(*place)).collect();
         let count = spots.len();
         let mut ties: Vec<Thread> = (1..count)
             .map(|knot| Thread {
@@ -598,7 +604,7 @@ pub(super) fn strands_of(
                 window: [MaskVector::ZERO; 2],
                 cover: None,
             },
-            aside,
+            asides,
         }
     });
     strands.collect()

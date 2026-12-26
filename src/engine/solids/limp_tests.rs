@@ -430,3 +430,39 @@ fn a_bundle_of_strands_holds_and_breaks_calmly() {
         assert!(last.contains(&torn), "{breaks}: {torn}");
     }
 }
+
+/// Пучок шире предмета сужается к месту крепления, а если помещается — держит свою ширину.
+#[test]
+fn a_bundle_narrows_to_the_object_it_holds() {
+    for (spread, start, width) in [
+        (80.0, 0.0, 78.0..82.0),
+        (400.0, 0.0, 70.0..106.0),
+        (400.0, 300.0, 0.0..30.0),
+    ] {
+        let mut stage = Stage::new();
+        let load = stage.square(PhysicsRole::Solid, [0.0, 0.0]);
+        // Прикреплено к верхнему краю квадрата сто на сто.
+        let rope = stage.link(LinkKind::Rope, at(start, -300.0), at(0.0, -50.0));
+        stage.grip(rope, LineEnd::Finish, load, at(0.0, -50.0));
+        stage.set(rope, Knob::Strands, 5.0.into());
+        stage.set(rope, Knob::Spread, spread.into());
+        let strands: Vec<_> = stage.stood(rope, 0.02).into_iter().flatten().collect();
+        let across = |place: usize| {
+            let [one, other] = [&strands[0], &strands[4]].map(|strand| {
+                let knot = if place == 0 {
+                    strand[0]
+                } else {
+                    *strand.last().unwrap()
+                };
+                at(knot[0], knot[1])
+            });
+            one.minus(other).length()
+        };
+        near(across(0), spread, 1.0);
+        assert!(
+            width.contains(&across(1)),
+            "{spread} от {start}: {}",
+            across(1)
+        );
+    }
+}

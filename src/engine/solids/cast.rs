@@ -4,7 +4,9 @@ use super::{
     actor::{Actor, step_at},
     fasten::{AnchorSource, Ending},
     films::{Film, Rings, STEPS_PER_FRAME, Shooting},
-    limp::{BondSource, Bonds, Bundle, BundleKind, Laid, Link, Owner, limbs_of, strands_of},
+    limp::{
+        Asides, BondSource, Bonds, Bundle, BundleKind, Laid, Link, Owner, limbs_of, strands_of,
+    },
 };
 use crate::{
     engine::plan::World,
@@ -67,7 +69,7 @@ pub(super) struct Strip {
     pub(super) cover: Option<Arc<Laid>>,
     pub(super) tears: Vec<Tear>,
     pub(super) ends: [Ending; 2],
-    pub(super) aside: MaskVector,
+    pub(super) asides: Asides,
 }
 
 /// Какая порванная связь какого тела делает разрыв и где он.
@@ -99,7 +101,7 @@ impl Strip {
             cover: bundle.cover.clone(),
             tears: Vec::new(),
             ends: [Ending::Loose; 2],
-            aside: MaskVector::ZERO,
+            asides: [MaskVector::ZERO; 2],
         }
     }
 
@@ -323,7 +325,8 @@ impl Cast {
         }
         for (number, link) in self.links.clone().iter().enumerate() {
             if link.is_rope() {
-                let strands = strands_of((number, link), self.units, &mut self.bonds);
+                let asides = self.asides_of(link);
+                let strands = strands_of((number, link), asides, self.units, &mut self.bonds);
                 self.tie_rope(number, link, strands);
             } else {
                 self.tie_spring(number, link);
