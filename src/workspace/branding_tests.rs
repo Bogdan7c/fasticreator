@@ -33,7 +33,7 @@ fn old_settings_load_and_save_under_the_new_brand_without_changing_the_original(
         LoadOutcome::Loaded(settings.clone())
     );
     store.save(&settings).unwrap();
-    let current_path = directory.file(&format!("fasticut/{FILE_NAME}"));
+    let current_path = directory.file(&format!("fasticreator/{FILE_NAME}"));
     assert_eq!(
         WorkspaceStore::at(current_path).load(&LayoutConfig::default()),
         LoadOutcome::Loaded(settings)
@@ -61,7 +61,7 @@ fn current_settings_take_priority_over_old_settings() {
 fn broken_current_settings_do_not_silently_fall_back_to_old_settings() {
     let directory = TempDir::new("workspace-brand-broken-current");
     write_old_settings(&directory, &WorkspaceSettings::default());
-    let current_path = directory.file(&format!("fasticut/{FILE_NAME}"));
+    let current_path = directory.file(&format!("fasticreator/{FILE_NAME}"));
     fs::create_dir_all(current_path.parent().unwrap()).unwrap();
     fs::write(current_path, "version = [").unwrap();
     let store = WorkspaceStore::in_config_directory(directory.path().to_owned());
@@ -108,7 +108,7 @@ fn explicit_workspace_path_never_reads_a_neighbouring_old_file() {
         },
     );
     let layout = LayoutConfig::default();
-    let store = WorkspaceStore::at(directory.file(&format!("fasticut/{FILE_NAME}")));
+    let store = WorkspaceStore::at(directory.file(&format!("fasticreator/{FILE_NAME}")));
     assert_eq!(
         store.load(&layout),
         LoadOutcome::Missing(WorkspaceSettings::from_layout(&layout))

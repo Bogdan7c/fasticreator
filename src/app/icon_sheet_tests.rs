@@ -9,8 +9,8 @@ use crate::widgets::icons::IconKind;
 use crate::widgets::timeline_icons::TimelineIconKind;
 use egui::{Align2, FontId, Pos2, Rect, UiBuilder, Vec2};
 use egui_kittest::Harness;
-use fasticut_ui::glyph::Icon;
-use fasticut_ui::glyphs;
+use fasticreator_ui::glyph::Icon;
+use fasticreator_ui::glyphs;
 use std::path::PathBuf;
 
 const SIZES: [f32; 4] = [TINY_ICON, SMALL_ICON, TOOL_ICON, LARGE_ICON];

@@ -21,7 +21,7 @@ pub const CANVAS: PixelSize = PixelSize {
 };
 
 /// Видеокарта проверок. Нарушения правил Vulkan ищет строгая проверка; для замеров скорости
-/// её выключает `FASTICUT_GPU_CHECK=0`.
+/// её выключает `FASTICREATOR_GPU_CHECK=0`.
 pub fn gpu() -> gpu::Gpu {
     static GPU: OnceLock<gpu::Gpu> = OnceLock::new();
     GPU.get_or_init(own_gpu).clone()

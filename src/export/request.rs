@@ -281,7 +281,7 @@ pub(super) mod tests {
     #[test]
     fn source_of_the_project_is_never_overwritten_even_through_a_link() {
         let folder =
-            std::env::temp_dir().join(format!("fasticut-export-source-{}", std::process::id()));
+            std::env::temp_dir().join(format!("fasticreator-export-source-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let (source, link) = (folder.join("talk.mp4"), folder.join("link.mp4"));
         std::fs::write(&source, "исходник").unwrap();

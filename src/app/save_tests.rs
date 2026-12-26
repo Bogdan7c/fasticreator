@@ -158,7 +158,7 @@ fn save_and_open_restore_the_document() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("save-open");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем приложение с настоящей записью: выбор открытия и сохранения указывает на этот файл.
     let mut app = app_with_files(
         // Открытие вернёт тот же путь.
@@ -205,7 +205,7 @@ fn save_and_open_restore_the_document() {
 #[test]
 fn write_failure_marks_save_failed() {
     // Готовим путь, по которому подставная запись «не сможет» писать.
-    let path = PathBuf::from("/fasticut-tests/denied.fcut");
+    let path = PathBuf::from("/fasticreator-tests/denied.fcreator");
     // Собираем приложение с подставным отказом записи.
     let mut app = app_with_files(
         // Открытие в этом тесте не нужно.
@@ -235,7 +235,7 @@ fn second_save_while_saving_is_refused() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("second-save");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем приложение с настоящей записью.
     let mut app = app_with_files(
         Some(path.clone()),
@@ -267,7 +267,7 @@ fn edits_during_write_stay_dirty() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("edits-during-write");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем приложение с настоящей записью.
     let mut app = app_with_files(
         Some(path.clone()),
@@ -297,7 +297,7 @@ fn saved_time_comes_from_the_write() {
     // Задаём заведомо отличимое время успешной записи.
     let written_at = SystemTime::UNIX_EPOCH + Duration::from_secs(4_242);
     // Готовим путь файла проекта.
-    let path = PathBuf::from("/fasticut-tests/stamp.fcut");
+    let path = PathBuf::from("/fasticreator-tests/stamp.fcreator");
     // Собираем приложение с подставной записью, сообщающей своё время.
     let mut app = app_with_files(
         // Открытие в этом тесте не нужно.
@@ -327,7 +327,7 @@ fn corrupted_file_leaves_the_document_untouched() {
     // Готовим временный каталог и повреждённый файл проекта.
     let directory = TempDir::new("corrupted");
     // Путь файла проекта.
-    let path = directory.file("broken.fcut");
+    let path = directory.file("broken.fcreator");
     // Пишем текст, который не является файлом проекта.
     fs::write(&path, b"{ this is not a project").expect("файл должен записываться");
     // Собираем приложение: выбор открытия указывает на повреждённый файл.
@@ -356,7 +356,7 @@ fn unavailable_source_is_reported_on_open() {
     // Собираем документ со ссылкой на этот файл.
     let project = project_with_asset_path(media.to_str().expect("путь теста должен быть строкой"));
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Сохраняем документ в файл.
     crate::project_file::save_document(&project, &path, &AtomicProjectWriter)
         .expect("документ должен сохраняться");
@@ -418,7 +418,7 @@ fn saving_before_new_project_writes_the_file() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("save-before-new");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем приложение с настоящей записью.
     let mut app = app_with_files(
         None,
@@ -450,7 +450,7 @@ fn autosave_really_writes_the_document() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("autosave");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем приложение с настоящей записью.
     let mut app = app_with_files(
         Some(path.clone()),
@@ -575,7 +575,7 @@ fn file_menu_saves_the_project_through_the_ui() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("menu-save");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем приложение с настоящей записью: сохранение выберет этот путь.
     let mut app = app_with_files(
         None,
@@ -643,7 +643,7 @@ fn save_to_known_path_does_not_ask_again() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("known-path");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем приложение с настоящей записью: путь выбирается только один раз.
     let mut app = app_with_files(
         None,
@@ -677,7 +677,7 @@ fn project_name_follows_the_file() {
     // Готовим временный каталог и путь файла проекта с понятным именем.
     let directory = TempDir::new("title");
     // Путь файла проекта.
-    let path = directory.file("My Clip.fcut");
+    let path = directory.file("My Clip.fcreator");
     // Собираем приложение с настоящей записью.
     let mut app = app_with_files(
         None,
@@ -706,7 +706,7 @@ fn autosave_retries_a_failed_save() {
     // Готовим временный каталог и путь файла проекта.
     let directory = TempDir::new("autosave-retry");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем приложение с записью, которая отказывает ровно один раз.
     let mut app = app_with_files(
         None,

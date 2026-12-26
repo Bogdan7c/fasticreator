@@ -1,7 +1,12 @@
 //! Настройки запуска host: CLI не зависит от реализации оконного цикла.
 use super::launch::RunRequest;
 use crate::config::AppConfig;
-use winit::{dpi::LogicalSize, window::WindowAttributes};
+use winit::{
+    dpi::LogicalSize, platform::wayland::WindowAttributesExtWayland, window::WindowAttributes,
+};
+
+/// Не настройка: то же имя носят файлы ярлыка и значка.
+const DESKTOP_NAME: &str = "fasticreator";
 
 /// Старый override не игнорируем: владелец должен увидеть удаление legacy host,
 /// а не получить другой runtime с молчаливо изменённой конфигурацией запуска.
@@ -10,17 +15,17 @@ pub(super) fn validate_host_override(value: Option<&str>) -> anyhow::Result<()> 
         None | Some("native") => Ok(()),
         Some(other) => {
             anyhow::bail!(
-                "Unsupported FASTICUT_HOST={other:?}; only native is available (legacy host removed)"
+                "Unsupported FASTICREATOR_HOST={other:?}; only native is available (legacy host removed)"
             )
         }
     }
 }
 
 pub(crate) fn validate_host_environment() -> anyhow::Result<()> {
-    match std::env::var("FASTICUT_HOST") {
+    match std::env::var("FASTICREATOR_HOST") {
         Ok(value) => validate_host_override(Some(&value)),
         Err(std::env::VarError::NotPresent) => validate_host_override(None),
-        Err(error) => Err(anyhow::anyhow!("Invalid FASTICUT_HOST: {error}")),
+        Err(error) => Err(anyhow::anyhow!("Invalid FASTICREATOR_HOST: {error}")),
     }
 }
 
@@ -56,10 +61,12 @@ impl WindowSettings {
     }
 
     pub(crate) fn attributes(&self) -> WindowAttributes {
-        winit::window::Window::default_attributes()
+        let attributes = winit::window::Window::default_attributes()
             .with_title(&self.title)
             .with_decorations(false)
             .with_inner_size(LogicalSize::new(self.start_size.x, self.start_size.y))
-            .with_min_inner_size(LogicalSize::new(self.minimum_size.x, self.minimum_size.y))
+            .with_min_inner_size(LogicalSize::new(self.minimum_size.x, self.minimum_size.y));
+        // По этому имени рабочий стол находит значок и ярлык программы (`packaging/linux`).
+        WindowAttributesExtWayland::with_name(attributes, DESKTOP_NAME, "")
     }
 }

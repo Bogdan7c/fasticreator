@@ -2,14 +2,13 @@
 //!
 //! Копия файла лежит в папке редактора, поэтому шрифт виден во всех проектах и не пропадёт
 //! вместе с загрузками. В сам проект шрифт не кладётся: проект хранит только имя.
-use crate::atomic_file;
+use crate::{atomic_file, personal_home::Home};
 use lettering::{FontError, Fonts};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
 };
 
-const APP_FOLDER: &str = "fasticut";
 const FONTS_FOLDER: &str = "fonts";
 
 /// Почему шрифт не добавлен.
@@ -29,11 +28,7 @@ pub struct AddedFont {
 
 /// Папка, где программа хранит своё: шрифты и записи несохранённых проектов.
 pub fn data_folder() -> Option<PathBuf> {
-    let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share"));
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(home);
-    Some(base?.join(APP_FOLDER))
+    Home::Own.folder()
 }
 
 /// Папка добавленных шрифтов.

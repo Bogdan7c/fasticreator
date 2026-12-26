@@ -134,7 +134,9 @@ pub(crate) fn store_error_text(error: &StoreError) -> String {
             size_text(*needed),
             size_text(*free)
         ),
-        StoreError::Busy => "Another Fasticut window is already downloading this model.".to_owned(),
+        StoreError::Busy => {
+            "Another Fasticreator window is already downloading this model.".to_owned()
+        }
         StoreError::Disk { source, .. } => format!("The model could not be saved: {source}"),
     }
 }

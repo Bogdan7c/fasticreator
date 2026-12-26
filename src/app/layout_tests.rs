@@ -28,7 +28,7 @@ const ZONE_MARKERS: [&str; 5] = [
     // дорожка с именем видна лишь верхним краем.
     "00:00:00",
     // Версия макета в служебной полосе.
-    "Fasticut 0.1",
+    "Fasticreator 0.1",
 ];
 
 // Собираем ввод кадра для окна заданного размера.
@@ -275,7 +275,7 @@ fn inspector_scrolls_its_long_content() {
         "колесо мыши не сдвинуло содержимое инспектора",
     );
     // Сдвиг коснулся именно инспектора: подписи других зон остались на месте.
-    for marker in ["Untitled", "Player", "Fasticut 0.1"] {
+    for marker in ["Untitled", "Player", "Fasticreator 0.1"] {
         // Ищем подпись до прокрутки.
         let was = before.iter().find(|(text, _)| text == marker);
         // Ищем ту же подпись после прокрутки.
@@ -318,7 +318,7 @@ fn hiding_the_library_frees_its_place() {
         "скрытая библиотека продолжает рисоваться",
     );
     // Остальные зоны остались на месте.
-    for marker in ["Untitled", "Player", "Cover", "Fasticut 0.1"] {
+    for marker in ["Untitled", "Player", "Cover", "Fasticreator 0.1"] {
         // Проверяем каждую подпись.
         assert!(
             has_text(&hidden, marker),

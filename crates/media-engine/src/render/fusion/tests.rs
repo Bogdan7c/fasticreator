@@ -169,7 +169,7 @@ fn a_broken_effect_drops_out_alone() {
 /// Правка файла эффекта видна и в склеенной цепочке; ошибка в нём её не портит.
 #[test]
 fn an_effect_edited_on_disk_changes_the_fused_chain() {
-    let folder = std::env::temp_dir().join(format!("fasticut-fusion-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("fasticreator-fusion-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let write = |shader: EmbeddedShader, text: &str, minute: u64| {
         let path = folder.join(shader.file);

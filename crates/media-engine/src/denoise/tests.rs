@@ -169,11 +169,11 @@ fn the_strength_of_noise_is_measured_by_the_film_itself() {
     }
 }
 
-/// Настоящий ролик: `FASTICUT_NOISE` — «правда шумный кадр_от сколько». Печатает сходство и сколько заняла работа.
+/// Настоящий ролик: `FASTICREATOR_NOISE` — «правда шумный кадр_от сколько». Печатает сходство и сколько заняла работа.
 #[test]
 #[ignore = "нужно видео"]
 fn a_real_film_against_the_truth() {
-    let order = std::env::var("FASTICUT_NOISE").unwrap();
+    let order = std::env::var("FASTICREATOR_NOISE").unwrap();
     let parts: Vec<&str> = order.split(' ').collect();
     let [from, count] = [2, 3].map(|part| parts[part].parse::<usize>().unwrap());
     let gpu = Gpu::headless(gpu::Validation::Off).unwrap();
@@ -234,11 +234,11 @@ fn a_real_film_against_the_truth() {
     }
 }
 
-/// Кадры из папки через чистку: `FASTICUT_CALM` — «откуда куда соседей». Читает и пишет `ppm`.
+/// Кадры из папки через чистку: `FASTICREATOR_CALM` — «откуда куда соседей». Читает и пишет `ppm`.
 #[test]
 #[ignore = "нужны кадры"]
 fn frames_of_a_folder_are_calmed() {
-    let order = std::env::var("FASTICUT_CALM").unwrap();
+    let order = std::env::var("FASTICREATOR_CALM").unwrap();
     let mut words = order.split(' ');
     let (from, to) = (words.next().unwrap(), words.next().unwrap());
     let neighbours = words.next().unwrap().parse().unwrap();

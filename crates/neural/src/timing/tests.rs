@@ -123,7 +123,7 @@ fn every_word_gets_a_place_in_order() {
     assert_eq!(found.hums, []);
 }
 
-/// Слова настоящей записи: `FASTICUT_TIMING_MODEL` — папка модели, `FASTICUT_TIMING_SOUND` —
+/// Слова настоящей записи: `FASTICREATOR_TIMING_MODEL` — папка модели, `FASTICREATOR_TIMING_SOUND` —
 /// папка, где рядом лежат `имя.f32` (16 кГц, один канал) и `имя.txt`. Ответ — в `имя.words` и `имя.hums`.
 #[test]
 #[ignore = "нужна скачанная модель: cargo test -p neural --release -- --ignored --nocapture words_of_real"]
@@ -131,7 +131,7 @@ fn words_of_real_recordings() {
     let folder = |name| PathBuf::from(std::env::var_os(name).expect(name));
     let gpu = Gpu::headless(Validation::Off).unwrap();
     let clock = Instant::now();
-    let model = TimingModel::load(&gpu, &folder("FASTICUT_TIMING_MODEL")).unwrap();
+    let model = TimingModel::load(&gpu, &folder("FASTICREATOR_TIMING_MODEL")).unwrap();
     println!(
         "загрузка {:.2} с, {} МБ",
         clock.elapsed().as_secs_f32(),
@@ -140,7 +140,7 @@ fn words_of_real_recordings() {
     let mut keeper = Timekeeper::new(&gpu, Arc::new(model)).unwrap();
     let clock = Instant::now();
     let mut count = 0;
-    for file in std::fs::read_dir(folder("FASTICUT_TIMING_SOUND")).unwrap() {
+    for file in std::fs::read_dir(folder("FASTICREATOR_TIMING_SOUND")).unwrap() {
         let path = file.unwrap().path();
         if path.extension().is_none_or(|kind| kind != "f32") {
             continue;

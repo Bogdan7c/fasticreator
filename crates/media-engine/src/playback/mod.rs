@@ -118,13 +118,13 @@ impl Player {
         let blank = blank_picture(&gpu).map_err(std::io::Error::other)?;
         player.threads.push(
             std::thread::Builder::new()
-                .name("fasticut-picture".into())
+                .name("fasticreator-picture".into())
                 .spawn(move || run_picture(&picture, gpu, &blank, &wake))?,
         );
         let speakers = player.speakers.clone();
         player.threads.push(
             std::thread::Builder::new()
-                .name("fasticut-sound".into())
+                .name("fasticreator-sound".into())
                 .spawn(move || sound::run(&shared, speakers))?,
         );
         Ok(player)

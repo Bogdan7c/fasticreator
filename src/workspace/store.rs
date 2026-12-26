@@ -17,6 +17,7 @@ use std::path::PathBuf;
 
 // Импортируем безопасную замену файла: её же использует файл проекта.
 use crate::atomic_file;
+use crate::personal_home::{self, Home};
 // Импортируем геометрию окна: значения по умолчанию берутся оттуда.
 use crate::config::LayoutConfig;
 
@@ -25,12 +26,10 @@ use super::settings::{LEGACY_PIXEL_SIZES_VERSION, WORKSPACE_FORMAT_VERSION, Work
 
 // Имя файла настроек рабочего пространства.
 pub const FILE_NAME: &str = "workspace.toml";
-// Имя каталога настроек приложения внутри системного каталога настроек.
-pub const DIRECTORY_NAME: &str = "fasticut";
 
 // Заголовок файла: он объясняет человеку, что это за файл и что с ним можно делать.
 const FILE_HEADER: &str = "\
-# Настройки рабочего пространства Fasticut: размеры и видимость панелей, масштаб интерфейса.
+# Настройки рабочего пространства Fasticreator: размеры и видимость панелей, масштаб интерфейса.
 # Файл не входит в проект: тот же проект можно открыть в другой компоновке.
 # Пункт Reset layout в меню Layout возвращает значения по умолчанию.
 ";
@@ -123,18 +122,8 @@ pub struct WorkspaceStore {
 // Реализация чтения и записи настроек.
 impl WorkspaceStore {
     // Берём путь из системного каталога настроек.
-    // Сначала спрашиваем `XDG_CONFIG_HOME`, затем домашний каталог: так принято в Linux.
     pub fn from_system() -> Self {
-        // Читаем системный каталог настроек, если он задан.
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            // Переменная может отсутствовать: тогда берём домашний каталог.
-            .map(PathBuf::from)
-            .or_else(|| {
-                // Домашний каталог системы.
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
-            });
-        // Собираем путь файла настроек внутри каталога приложения.
-        match base {
+        match Home::Settings.shared() {
             // Каталог известен: файл лежит в подкаталоге приложения.
             Some(base) => Self::in_config_directory(base),
             // Каталога нет: приложение работает без сохранения компоновки и скажет об этом.
@@ -146,7 +135,7 @@ impl WorkspaceStore {
     // Старые настройки доступны до первой записи под новым брендом и остаются нетронутыми.
     pub(super) fn in_config_directory(base: PathBuf) -> Self {
         Self {
-            path: Some(base.join(DIRECTORY_NAME).join(FILE_NAME)),
+            path: Some(personal_home::within(&base).join(FILE_NAME)),
             legacy_path: Some(base.join("opencut").join(FILE_NAME)),
         }
     }

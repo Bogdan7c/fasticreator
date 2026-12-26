@@ -432,7 +432,7 @@ mod running_tests {
 
     fn verdict(name: &str, list: &str, together: Run, alone: Run) -> Result<(), String> {
         let folder =
-            std::env::temp_dir().join(format!("fasticut-suites-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("fasticreator-suites-{name}-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let text = format!(
             "#!/bin/sh\nif [ \"$1\" = --list ]; then printf 'a: test\\nb: test\\n'; exit 0; fi\n\

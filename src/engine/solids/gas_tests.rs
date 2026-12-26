@@ -214,7 +214,7 @@ fn every_gas_knob_reaches_the_frame() {
     }
 }
 
-/// Кадры крупно: `MATTER_FRAMES=папка cargo test --bin fasticut -- gas_scenes --ignored`
+/// Кадры крупно: `MATTER_FRAMES=папка cargo test --bin fasticreator -- gas_scenes --ignored`
 #[test]
 #[ignore = "рисует картинки, а не проверяет"]
 fn gas_scenes() {

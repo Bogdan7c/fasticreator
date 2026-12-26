@@ -464,7 +464,7 @@ mod tests {
     use crate::test_support::range;
 
     fn path(name: &str) -> PathBuf {
-        let own = format!("fasticut-cutout-{name}-{}", std::process::id());
+        let own = format!("fasticreator-cutout-{name}-{}", std::process::id());
         let path = std::env::temp_dir().join(own);
         let _ = std::fs::remove_file(&path);
         path

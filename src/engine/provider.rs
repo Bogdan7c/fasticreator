@@ -78,17 +78,21 @@ impl EngineMediaProvider {
         let (reply, results) = mpsc::channel();
         let replies = Replies { reply, wake };
         Ok(Self {
-            analysis: spawn("fasticut-probe", replies.clone(), move |jobs, replies| {
-                for job in jobs {
-                    replies.answer(&job, analyze(&job, settings));
-                }
-            })?,
+            analysis: spawn(
+                "fasticreator-probe",
+                replies.clone(),
+                move |jobs, replies| {
+                    for job in jobs {
+                        replies.answer(&job, analyze(&job, settings));
+                    }
+                },
+            )?,
             thumbnails: spawn(
-                "fasticut-thumbnails",
+                "fasticreator-thumbnails",
                 replies.clone(),
                 move |jobs, replies| run_thumbnails(&jobs, replies, &gpu),
             )?,
-            waveforms: spawn("fasticut-waveforms", replies, |jobs, replies| {
+            waveforms: spawn("fasticreator-waveforms", replies, |jobs, replies| {
                 for job in jobs {
                     replies.answer(&job, listen(&job));
                 }

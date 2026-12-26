@@ -99,7 +99,7 @@ const fn platform(name: &'static str, banned: &'static [&'static [&'static str]]
     Rule {
         name,
         banned,
-        internal: Internal::AllBut(&["fasticut", "fasticut-ui"]),
+        internal: Internal::AllBut(&["fasticreator", "fasticreator-ui"]),
         reach: Reach::Linux,
     }
 }
@@ -138,13 +138,13 @@ const RULES: &[Rule] = &[
     platform("neural", &[WINDOW]),
     platform("physics", &[WINDOW]),
     Rule {
-        name: "fasticut-ui",
+        name: "fasticreator-ui",
         banned: &[CARD, FFMPEG, SOUND],
         internal: Internal::Only(&[]),
         reach: Reach::Desktop,
     },
     Rule {
-        name: "fasticut",
+        name: "fasticreator",
         banned: &[],
         internal: Internal::AllBut(&[]),
         reach: Reach::Linux,

@@ -14,7 +14,7 @@ use egui::{
 use crate::config::AppConfig;
 use crate::model::volume_scale;
 use crate::theme::shape::{
-    BUTTON_HEIGHT, CONTROL_RADIUS, SMALL_ICON, SMALL_RADIUS, TINY_ICON, icon_in,
+    BUTTON_HEIGHT, CONTROL_RADIUS, LOGO, SMALL_ICON, SMALL_RADIUS, TINY_ICON, icon_in,
 };
 use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
@@ -499,19 +499,8 @@ pub fn search_box(
 }
 
 pub fn logo(ui: &mut Ui, config: &AppConfig) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 5.0, config.theme.contrast);
-    let triangle = vec![
-        Pos2::new(rect.left() + 7.0, rect.top() + 5.5),
-        Pos2::new(rect.right() - 5.5, rect.center().y),
-        Pos2::new(rect.left() + 7.0, rect.bottom() - 5.5),
-    ];
-    painter.add(egui::Shape::convex_polygon(
-        triangle,
-        config.theme.on_contrast,
-        Stroke::NONE,
-    ));
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(LOGO), Sense::hover());
+    fasticreator_ui::logo::paint(&ui.painter_at(rect), rect, config.theme.contrast);
 }
 
 /// Объявить кнопку программе чтения с экрана: роль, доступность и подпись.

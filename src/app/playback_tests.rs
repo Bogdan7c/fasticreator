@@ -333,11 +333,11 @@ fn audio_file_plays_without_a_picture_and_without_errors() {
 }
 
 /// Пишет проект из настоящих файлов для живого запуска приложения:
-/// `cargo test -p fasticut write_live_project -- --ignored`, путь — в `FASTICUT_LIVE_PROJECT`.
+/// `cargo test -p fasticreator write_live_project -- --ignored`, путь — в `FASTICREATOR_LIVE_PROJECT`.
 #[test]
 #[ignore = "готовит файл для ручного запуска"]
 fn write_live_project() {
-    let target = std::env::var("FASTICUT_LIVE_PROJECT").unwrap();
+    let target = std::env::var("FASTICREATOR_LIVE_PROJECT").unwrap();
     let speech = media(
         "live.mp4",
         "-f lavfi -i testsrc2=s=1920x1080:r=30:d=20 -f lavfi -i sine=frequency=220:beep_factor=4:d=20 \
@@ -377,7 +377,7 @@ fn write_live_project() {
         .unwrap();
     let title = ClipSpec::text(
         "Title",
-        "Fasticut",
+        "Fasticreator",
         TimeRange::new(Time::ZERO, seconds(5.0)).unwrap(),
     );
     project.connect_clip(title).unwrap();

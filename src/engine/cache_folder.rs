@@ -1,9 +1,9 @@
 //! Папка программы в кеше. Всё, что в ней лежит, можно удалить: посчитается снова.
+use crate::personal_home::{self, Home};
 use std::{path::PathBuf, process::Command, sync::OnceLock};
 
-const APP_FOLDER: &str = "fasticut";
 /// Так окно говорит своим помощникам, где лежит кеш: настроек они не читают.
-const FOR_HELPERS: &str = "FASTICUT_CACHE";
+const FOR_HELPERS: &str = "FASTICREATOR_CACHE";
 
 /// Папка кеша этого запуска. Меняется только с перезапуском: в ней уже работают потоки движка.
 static HOME: OnceLock<PathBuf> = OnceLock::new();
@@ -31,14 +31,10 @@ pub(crate) fn share_cache_home(helper: &mut Command) -> &mut Command {
 
 /// Место кеша, пока владелец не выбрал другое.
 pub(crate) fn usual_cache_home() -> PathBuf {
-    let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache"));
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|folder| !folder.is_empty())
-        .map(PathBuf::from)
-        .or_else(home)
-        // Домашней папки нет: временная хуже только тем, что её чистит система.
-        .unwrap_or_else(std::env::temp_dir);
-    base.join(APP_FOLDER)
+    // Домашней папки нет: временная хуже только тем, что её чистит система.
+    Home::Cache
+        .folder()
+        .unwrap_or_else(|| personal_home::within(&std::env::temp_dir()))
 }
 
 /// Папка `name` внутри кеша программы. На диске её может ещё не быть.

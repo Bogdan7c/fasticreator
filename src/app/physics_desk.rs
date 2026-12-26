@@ -77,7 +77,7 @@ impl PhysicsDesk {
             let _ = done.send(copy_kept(&from, &to));
             wake();
         };
-        let thread = std::thread::Builder::new().name("fasticut-copy-physics".into());
+        let thread = std::thread::Builder::new().name("fasticreator-copy-physics".into());
         match thread.spawn(copy) {
             Ok(_) => self.copying = Some(copied),
             Err(error) => self.problem = Some(error.to_string()),

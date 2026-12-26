@@ -287,7 +287,10 @@ mod tests {
             (Container::Mp4, 0.564),
         ] {
             let range = range(0.5, end);
-            let name = format!("fasticut-tail-{}-{container:?}-{end}", std::process::id());
+            let name = format!(
+                "fasticreator-tail-{}-{container:?}-{end}",
+                std::process::id()
+            );
             let path = folder.join(name);
             write_file(&path, container, &montage, range);
             let heard = heard_in(&path);

@@ -2,7 +2,7 @@
 //! и пишет файл. Готовый файл читает посторонняя программа `ffmpeg`.
 //!
 //! Проверки с видеокартой запускаются по одной, каждая своим процессом `cargo test`:
-//! `cargo test -p fasticut --test export_helper -- --ignored --exact <имя>`.
+//! `cargo test -p fasticreator --test export_helper -- --ignored --exact <имя>`.
 #![cfg(target_os = "linux")]
 
 use media_engine::{
@@ -23,7 +23,7 @@ const SECOND: i64 = 35_280_000;
 
 fn folder(name: &str) -> PathBuf {
     let folder =
-        std::env::temp_dir().join(format!("fasticut-helper-{name}-{}", std::process::id()));
+        std::env::temp_dir().join(format!("fasticreator-helper-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     folder
 }
@@ -37,7 +37,7 @@ struct Helper {
 
 impl Helper {
     fn start(task: &str) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_fasticut"))
+        let mut process = Command::new(env!("CARGO_BIN_EXE_fasticreator"))
             .arg("--export-helper")
             // Помощнику окно не нужно, и сеанс рабочего стола он не ищет.
             .env_remove("WAYLAND_DISPLAY")
@@ -148,7 +148,7 @@ fn task_with_tracks(output: &Path, video: &Path, movie: Movie, tracks: Value) ->
         })
     };
     let project = json!({
-        "format": "fasticut-project", "version": 2,
+        "format": "fasticreator-project", "version": 2,
         "project": {
             "settings": {
                 "frame_size": {"width": 1280, "height": 720},

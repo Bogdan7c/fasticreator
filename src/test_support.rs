@@ -55,7 +55,7 @@ impl TempDir {
         // Собираем путь в системном каталоге временных файлов.
         let path = std::env::temp_dir().join(format!(
             // Имя включает тему теста, номер процесса и счётчик.
-            "fasticut-test-{}-{}-{}",
+            "fasticreator-test-{}-{}-{}",
             name,
             std::process::id(),
             nonce

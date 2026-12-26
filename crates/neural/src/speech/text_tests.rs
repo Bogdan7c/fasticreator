@@ -257,7 +257,8 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("fasticut-{name}-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("fasticreator-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         for (name, bytes) in super::FILES.iter().zip([REFERENCE, WORDS, RULES]) {
             std::fs::write(folder.join(name), bytes).unwrap();
@@ -385,14 +386,14 @@ fn a_missing_model_is_named_in_the_error() {
     );
 }
 
-/// Настоящая модель на настоящей записи: `FASTICUT_SPEECH_MODEL` — папка модели,
-/// `FASTICUT_SPEECH_SOUND` — отсчёты `f32` на 16 кГц без заголовка.
+/// Настоящая модель на настоящей записи: `FASTICREATOR_SPEECH_MODEL` — папка модели,
+/// `FASTICREATOR_SPEECH_SOUND` — отсчёты `f32` на 16 кГц без заголовка.
 #[test]
 #[ignore = "нужны скачанная модель и запись: cargo test -p neural --release -- --ignored --nocapture real_speech"]
 fn real_speech() {
     let variable = |name| std::env::var_os(name).expect(name);
-    let folder = PathBuf::from(variable("FASTICUT_SPEECH_MODEL"));
-    let bytes = std::fs::read(variable("FASTICUT_SPEECH_SOUND")).unwrap();
+    let folder = PathBuf::from(variable("FASTICREATOR_SPEECH_MODEL"));
+    let bytes = std::fs::read(variable("FASTICREATOR_SPEECH_SOUND")).unwrap();
     let numbers = bytes.as_chunks::<4>().0.iter();
     let sound: Vec<f32> = numbers.map(|number| f32::from_le_bytes(*number)).collect();
     let gpu = Gpu::headless(Validation::Off).unwrap();

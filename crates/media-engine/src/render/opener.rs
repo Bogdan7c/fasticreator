@@ -127,7 +127,7 @@ impl Desk {
             }
         };
         let thread = std::thread::Builder::new()
-            .name("fasticut-opener".into())
+            .name("fasticreator-opener".into())
             .spawn(work)?;
         Ok(Self {
             orders: Some(orders),

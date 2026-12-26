@@ -18,8 +18,8 @@ pub enum Validation {
 }
 
 impl Validation {
-    /// Имя переменной окружения для ручной проверки: `FASTICUT_GPU_CHECK=1`.
-    pub const VARIABLE: &str = "FASTICUT_GPU_CHECK";
+    /// Имя переменной окружения для ручной проверки: `FASTICREATOR_GPU_CHECK=1`.
+    pub const VARIABLE: &str = "FASTICREATOR_GPU_CHECK";
 
     pub fn from_environment() -> Self {
         match std::env::var_os(Self::VARIABLE) {

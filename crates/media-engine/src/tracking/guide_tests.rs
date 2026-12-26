@@ -322,7 +322,7 @@ fn a_network_that_sees_nothing_in_the_box_does_not_interfere() {
 /// Настоящая очередь нейросетей и настоящий файл; модель крошечная.
 #[test]
 fn a_file_is_followed_with_a_network_from_disk() {
-    let folder = std::env::temp_dir().join(format!("fasticut-guide-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("fasticreator-guide-{}", std::process::id()));
     tiny_follow_model(&folder);
     let file = moving("guide-slide.mkv", "", "100+2*n", "100", "");
     let recognition = |model: PathBuf| {

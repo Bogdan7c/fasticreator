@@ -448,7 +448,7 @@ fn plain_effect(effect: VideoEffect) -> MaskedEffect {
     }
 }
 
-/// Сколько стоит смаз в полном кадре. Запускать без проверки Vulkan: `FASTICUT_GPU_CHECK=0`.
+/// Сколько стоит смаз в полном кадре. Запускать без проверки Vulkan: `FASTICREATOR_GPU_CHECK=0`.
 #[test]
 #[ignore = "замер скорости"]
 fn price_of_the_blur() {

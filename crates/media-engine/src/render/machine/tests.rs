@@ -245,9 +245,9 @@ fn point(pixels: &[u8], size: PixelSize, x: u32, y: u32) -> [u8; 4] {
     pixels[at..at + 4].try_into().unwrap()
 }
 
-/// Показать кадр глазам: `FASTICUT_LOOK=<папка>`.
+/// Показать кадр глазам: `FASTICREATOR_LOOK=<папка>`.
 fn look(name: &str, pixels: &[u8], size: PixelSize) {
-    if let Ok(folder) = std::env::var("FASTICUT_LOOK") {
+    if let Ok(folder) = std::env::var("FASTICREATOR_LOOK") {
         let mut file = format!("P6 {} {} 255\n", size.width, size.height).into_bytes();
         file.extend(
             pixels

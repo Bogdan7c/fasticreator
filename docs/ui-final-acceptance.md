@@ -4,7 +4,7 @@
 
 > **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](media-engine.md), [editing.md](editing.md).
 
-2026-09-30, Fasticut 0.1.0, Rust stable 1.97.1, egui/eframe 0.36. Приёмка ограничена
+2026-09-30, Fasticreator 0.1.0, Rust stable 1.97.1, egui/eframe 0.36. Приёмка ограничена
 подготовленным UI и синтетическими данными. Медиадвижок не внедрён.
 
 `ready` — проверено в указанной области; `simulated` — проверен command/response route mock-а;
@@ -29,7 +29,7 @@
 | Thumbnail/waveform/preview/transport | simulated | `app::provider_route_tests`, `app::media_tests`, `app::preview_transport_tests`; origin label виден, playback проходит split boundary | Реального чтения контейнера/декодирования/audio output нет |
 | Export | simulated | Snapshot/revision isolation, progress/cancel/retry/error tests в `export.rs`, кнопка simulation и no-file label в общем маршруте; существующий `app::export_tests` проверяет отсутствие output file | Generic LongTask передаёт только units; production encoder boundary ещё нужен |
 | Настоящее окно при размерах и UI scale | partial | Четыре текущих PNG в `docs/acceptance`; headless wheel → Play → presented playback при 800×426,67 points; resize regression проходит | 125/150% — UI zoom на текущем мониторе, не смена системного DPI; native clicks и разные GPU/мониторы не автоматизированы |
-| Визуальное сравнение CapCut Desktop 9.2.0 | partial | Снимки удалены из репозитория; качественно просмотрены рядом с Fasticut empty | Референс пустого редактора обрезан, DPI/размеры неизвестны, остальные состояния отсутствуют; визуального паритета нет |
+| Визуальное сравнение CapCut Desktop 9.2.0 | partial | Снимки удалены из репозитория; качественно просмотрены рядом с Fasticreator empty | Референс пустого редактора обрезан, DPI/размеры неизвестны, остальные состояния отсутствуют; визуального паритета нет |
 | Строгий визуальный паритет и полный функциональный паритет | blocked | Не получен полный набор одинаковых состояний/размеров фиксированной версии CapCut | Требуется ручной проход; интернет-скриншоты не заменяют воспроизводимый benchmark |
 | Real GPU / zero-copy / decode / полный compositing | blocked | Сегодня CPU RGBA → egui texture; границы и пробелы описаны в `fastiplayer-ui-integration.md` | Нет GPU ownership/sync/release API и проверенного media backend |
 
@@ -57,7 +57,7 @@ Context7 проверен для egui и egui_kittest: `Context::run_ui`/RawInpu
 Стабильные assertions проверяют нарисованные status strings, control shapes, texture meshes и
 конечное состояние документа/файла; это interaction regressions, а не pixel snapshots.
 На момент шага 21 PNG были ручными артефактами. Последующая visual-приёмка добавила
-34 зафиксированных Fasticut raster goldens: [visual-parity/README.md](visual-parity/README.md).
+34 зафиксированных Fasticreator raster goldens: [visual-parity/README.md](visual-parity/README.md).
 `Context::load_texture` подтверждает CPU presentation; реальное окно использует eframe renderer
 по умолчанию (glow в этой сборке), а не fastiplayer GPU import.
 
@@ -66,7 +66,7 @@ Context7 проверен для egui и egui_kittest: `Context::run_ui`/RawInpu
 ## Нативный проход
 
 Linux KDE/Wayland, отдельный workspace TOML в `/tmp`, без изменения пользовательских settings.
-Запуск: `target/debug/fasticut --fixture <fixture> --window WxH --workspace <file>`;
+Запуск: `target/debug/fasticreator --fixture <fixture> --window WxH --workspace <file>`;
 workspace `version = 1`, `scale = "100" | "125" | "150"`. Захват Spectacle active-window,
 последовательно, PNG проверены по размеру и просмотрены.
 
@@ -102,14 +102,14 @@ capabilities. Encoder, полный creative composition и zero-copy требу
 ## Последующая visual-приёмка Desktop 9.2.0
 
 Подтверждённые empty-editor расхождения исправлены: вкладки/порядок/подписи, neutral surfaces,
-Import hierarchy и passive timeline hint. Painter primitives выделены в egui-only `fasticut-ui`,
+Import hierarchy и passive timeline hint. Painter primitives выделены в egui-only `fasticreator-ui`,
 новые widgets не дублируют layout/контроллер. Получены четыре дополнительных реальных
 референса с provenance; filled timeline/selected inspector/keyframes/export settings остаются
 blocked для CapCut parity. Полный паритет не заявлен.
 
-Новая [таблица по состояниям](visual-parity/README.md) содержит reference/Fasticut links,
+Новая [таблица по состояниям](visual-parity/README.md) содержит reference/Fasticreator links,
 остаточные отличия, 24 native before + 24 after, diffs/overlays, 34 принятых raster goldens
-и точный протокол UI zoom отдельно от system DPI. Собственные Fasticut interaction/raster
+и точный протокол UI zoom отдельно от system DPI. Собственные Fasticreator interaction/raster
 проверки verified; это не снимает CapCut blockers. Экспорт и preview остаются simulated.
 
 ## Настоящий reference editor в Wine
@@ -117,5 +117,5 @@ blocked для CapCut parity. Полный паритет не заявлен.
 По уточнению владельца актуальный CapCut Desktop 9.5.0.4050 работает в проектном
 gitignored prefix: настоящий import → timeline → playback → H.264/AAC MP4 export
 проверен повторно в свежем окружении.
-Это отдельный reference setup: медиадвижок/capabilities Fasticut не изменились,
+Это отдельный reference setup: медиадвижок/capabilities Fasticreator не изменились,
 исторические 9.2 blockers и полный визуальный/функциональный паритет не сняты.

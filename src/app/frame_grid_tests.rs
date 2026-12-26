@@ -146,7 +146,7 @@ fn a_project_with_a_retimed_clip_opens_again() {
         assert!(changed.source_range().end() <= length, "скорость {speed}");
 
         let folder = TempDir::new("retimed-clip");
-        let path = folder.file("retimed.fcut");
+        let path = folder.file("retimed.fcreator");
         save_document(app.document(), &path, &AtomicProjectWriter).unwrap();
         load_document(&path).unwrap_or_else(|error| panic!("скорость {speed}: {error:?}"));
     }

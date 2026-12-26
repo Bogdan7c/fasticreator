@@ -263,7 +263,7 @@ impl Folder {
     fn new(from: &str, name: &str) -> Self {
         let models = Path::new(env!("CARGO_MANIFEST_DIR")).join("../neural/models");
         let folder =
-            std::env::temp_dir().join(format!("fasticut-facets-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("fasticreator-facets-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::copy(models.join(from), folder.join(name)).unwrap();
         Self(folder)
@@ -362,22 +362,22 @@ fn a_missing_model_or_file_is_told_and_the_next_order_still_works() {
 }
 
 /// Настоящие сети на настоящем видео: печатает углы, их накладывают на кадр снаружи.
-/// `FASTICUT_FACETS` — файл, секунда, затем точки в долях кадра, всё через пробел;
-/// `FASTICUT_FACETS_ASPECT` — высота кадра, делённая на ширину;
-/// `FASTICUT_RELIEF_FOLDER` и `FASTICUT_FOLLOW_MODEL` — папки моделей.
+/// `FASTICREATOR_FACETS` — файл, секунда, затем точки в долях кадра, всё через пробел;
+/// `FASTICREATOR_FACETS_ASPECT` — высота кадра, делённая на ширину;
+/// `FASTICREATOR_RELIEF_FOLDER` и `FASTICREATOR_FOLLOW_MODEL` — папки моделей.
 #[test]
 #[ignore = "нужны скачанные модели и видео"]
 fn real_networks_find_real_surfaces() {
     let variable = |name: &str| std::env::var(name).unwrap();
-    let request = variable("FASTICUT_FACETS");
+    let request = variable("FASTICREATOR_FACETS");
     let mut words = request.split_whitespace();
     let mut next = || words.next();
     let order = FacetOrder {
         file: next().unwrap().into(),
         profile: None,
         at: MediaTime::from_secs_f64(next().unwrap().parse().unwrap()),
-        relief: variable("FASTICUT_RELIEF_FOLDER").into(),
-        cutout: Some(variable("FASTICUT_FOLLOW_MODEL").into()),
+        relief: variable("FASTICREATOR_RELIEF_FOLDER").into(),
+        cutout: Some(variable("FASTICREATOR_FOLLOW_MODEL").into()),
     };
     let neural = Neural::start(gpu(), || {}).unwrap();
     let scout = FacetScout::start(gpu(), neural, || {}).unwrap();
@@ -387,7 +387,7 @@ fn real_networks_find_real_surfaces() {
     println!("кадр {:?} за {:?}", view.study, clock.elapsed());
     while let Some(point) = next().zip(next()) {
         let share = [point.0, point.1].map(|share| share.parse().unwrap());
-        let aspect = variable("FASTICUT_FACETS_ASPECT").parse().unwrap();
+        let aspect = variable("FASTICREATOR_FACETS_ASPECT").parse().unwrap();
         let at = centered(share, aspect);
         let clock = Instant::now();
         scout.point(at);

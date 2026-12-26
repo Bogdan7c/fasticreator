@@ -111,7 +111,7 @@ fn cancel_close_and_cancel_save_picker_keep_document_and_playback_alive() {
 #[test]
 fn failed_close_save_returns_the_question_and_retry_writes_before_shutdown() {
     let directory = TempDir::new("s20-close-failure");
-    let path = directory.path().join("close.fcut");
+    let path = directory.path().join("close.fcreator");
     let mut app = app_with_files(
         None,
         Some(path.clone()),
@@ -182,7 +182,7 @@ impl ProjectWriter for GatedWriter {
 #[test]
 fn close_save_waits_for_the_latest_document_not_the_first_written_snapshot() {
     let directory = TempDir::new("s20-close-latest");
-    let path = directory.path().join("latest.fcut");
+    let path = directory.path().join("latest.fcreator");
     let (started, writes) = mpsc::channel();
     let (proceed, permission) = mpsc::channel();
     let mut app = app_with_files(

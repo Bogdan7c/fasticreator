@@ -30,7 +30,8 @@ use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings, built_in};
 use property::Id;
 use std::{collections::BTreeMap, sync::Arc};
 
-/// Под этим именем хранится то наше, что здесь не прочиталось.
+/// Под этим именем хранится то наше, что здесь не прочиталось. Осталось от прежнего имени программы:
+/// это слово формата, человек его не видит, а записанные файлы его уже носят.
 pub(super) const CATALOG_PROVIDER: &str = "fasticut";
 
 /// Копия эффекта из проекта.

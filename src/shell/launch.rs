@@ -32,8 +32,8 @@ pub fn usage() -> String {
     // Начинаем с названия приложения и строки запуска.
     let mut text = String::from(
         // Строка запуска перечисляет ключи разработки и справку.
-        "Fasticut\nUsage: fasticut [<project file>] [--fixture <name>] [--window <WxH>] [--workspace <file>]\n\
-         \x20      fasticut --list-fixtures\n\
+        "Fasticreator\nUsage: fasticreator [<project file>] [--fixture <name>] [--window <WxH>] [--workspace <file>]\n\
+         \x20      fasticreator --list-fixtures\n\
          Fixtures:\n",
     );
     // Перечисляем все наборы с ключом и назначением.
@@ -209,23 +209,24 @@ mod tests {
         let parse = |args: &[&str]| {
             parse_args(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
         };
-        let Ok(CliRequest::Run(run)) = parse(&["/tmp/film.fcut", "--workspace", "/tmp/ws.toml"])
+        let Ok(CliRequest::Run(run)) =
+            parse(&["/tmp/film.fcreator", "--workspace", "/tmp/ws.toml"])
         else {
             panic!("project path must be accepted");
         };
         assert_eq!(
             run.start.project_path,
-            Some(PathBuf::from("/tmp/film.fcut"))
+            Some(PathBuf::from("/tmp/film.fcreator"))
         );
         assert_eq!(
             run.start.workspace_path,
             Some(PathBuf::from("/tmp/ws.toml"))
         );
         assert!(
-            parse(&["a.fcut", "b.fcut"]).is_err(),
+            parse(&["a.fcreator", "b.fcreator"]).is_err(),
             "one window — one project"
         );
-        assert!(parse(&["--film.fcut"]).is_err());
+        assert!(parse(&["--film.fcreator"]).is_err());
     }
 
     // Проверяем, что выбор набора в командной строке не угадывается, а проверяется.

@@ -3,7 +3,7 @@ use crate::timeline::VoiceShelf;
 
 /// Своя папка теста, пустая в начале.
 fn empty_folder(name: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("fasticut-{name}-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("fasticreator-{name}-{}", std::process::id()));
     if folder.exists() {
         fs::remove_dir_all(&folder).unwrap();
     }

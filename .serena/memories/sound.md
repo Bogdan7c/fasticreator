@@ -17,7 +17,7 @@ Human-readable: `docs/editing.md` (Громкость и сведение), `doc
 
 ## Automation (stage 2)
 - `media-engine/src/analysis/loudness.rs`: `LoudnessProfile` (20 steps/s) -> `loudness`, `sounds_like_speech` (share of quiet places > 8%: speech ~0.23, music 0.03-0.05), `phrases`, `levelling`. Files are heard in STEREO: FFmpeg stereo->mono keeps power and would be 3 dB off.
-- Check the guess on real files: `FASTICUT_LISTEN=a:b cargo test -p media-engine --lib what_is_heard -- --ignored --nocapture`.
+- Check the guess on real files: `FASTICREATOR_LISTEN=a:b cargo test -p media-engine --lib what_is_heard -- --ignored --nocapture`.
 - `src/engine/automation`: `SoundAutomation::of(plan, &Hearing)` -> `role(track)`, `ducking(track)`, `levelling(clip)`. Levelled voice = `VOICE_LUFS` (-18). Player, export helper (`listen_to`) and timeline waveforms use the same curves.
 - `src/app/sound_keeper.rs` owns `Hearing` and the current automation; files are heard by the same job that draws waveforms.
 - `src/app/sound_balance/`: `SoundBalancer` (thread, progress, stop, restarts when the revision changed) and `work.rs` (even voices, place tracks alone, fit master with verification). Result = one `EditorCommand::Group`. Idempotent. Works on the ROOT montage only. `app/balance_actions.rs` applies it outside gestures, waits while a compound is open, stops on undo (redo must survive). The draft drops solo; unreadable files are skipped.

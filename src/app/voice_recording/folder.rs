@@ -41,8 +41,8 @@ mod tests {
 
     #[test]
     fn takes_are_numbered_and_recognised_later() {
-        let base = std::env::temp_dir().join(format!("fasticut-voice-{}", std::process::id()));
-        let folder = folder_for(Some(&base.join("Trip.fcut")), None).unwrap();
+        let base = std::env::temp_dir().join(format!("fasticreator-voice-{}", std::process::id()));
+        let folder = folder_for(Some(&base.join("Trip.fcreator")), None).unwrap();
         assert_eq!(folder, base.join(FOLDER));
         assert_eq!(folder_for(None, Some(&base)), Some(folder.clone()));
         assert_eq!(folder_for(None, None), None);

@@ -1,6 +1,6 @@
-# Чужие материалы в Fasticut
+# Чужие материалы в Fasticreator
 
-Код Fasticut распространяется по MIT ([LICENSE](LICENSE)). Всё перечисленное ниже принадлежит своим авторам и
+Код Fasticreator распространяется по MIT ([LICENSE](LICENSE)). Всё перечисленное ниже принадлежит своим авторам и
 раздаётся по своим лицензиям: MIT корневого `LICENSE` на это не распространяется.
 
 Репозиторий открыт вместе с историей, поэтому здесь перечислено и то, чего в нынешней версии уже нет.
@@ -43,7 +43,7 @@ Whisper и wav2vec 2.0 из transformers). У Practical-RIFE, SRVGGNetCompact, R
 
 ### Значки
 
-[Lucide](https://lucide.dev) 1.96.0 (`crates/fasticut-ui/icons/lucide/`) — Copyright (c) Lucide Icons and Contributors, лицензия ISC; часть
+[Lucide](https://lucide.dev) 1.96.0 (`crates/fasticreator-ui/icons/lucide/`) — Copyright (c) Lucide Icons and Contributors, лицензия ISC; часть
 значков происходит из Feather, Copyright (c) Cole Bemis, лицензия MIT. Текст обеих лежит рядом со значками.
 
 ## Только в истории
@@ -87,7 +87,7 @@ Whisper и wav2vec 2.0 из transformers). У Practical-RIFE, SRVGGNetCompact, R
 
 ### Прежние значки
 
-До декабря 2026 года часть значков (`crates/fasticut-ui/src/glyphs/`) подгонялась под значки CapCut Desktop: редактор начинался как
+До декабря 2026 года часть значков (`crates/fasticreator-ui/src/glyphs/`) подгонялась под значки CapCut Desktop: редактор начинался как
 повторение его интерфейса. Дизайн тех значков принадлежит ByteDance, лицензия MIT на него не распространяется: не берите их в свои
 проекты. CapCut и ByteDance с этим редактором не связаны.
 

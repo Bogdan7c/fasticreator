@@ -154,11 +154,11 @@ geq=lum=940:cb=512:cr=512:a=if(lt(X\\,320)\\,1023\\,512) \
     assert_color(pixels.at(0.75, 0.5), [128; 3]);
 }
 
-/// Ручной замер: `FASTICUT_BENCH_VIDEO=файл`, кадры подряд на холсте Full HD.
+/// Ручной замер: `FASTICREATOR_BENCH_VIDEO=файл`, кадры подряд на холсте Full HD.
 #[test]
 #[ignore = "замер скорости на своём файле"]
 fn bench_one_camera_file() {
-    let file = PathBuf::from(std::env::var_os("FASTICUT_BENCH_VIDEO").expect("нужен файл"));
+    let file = PathBuf::from(std::env::var_os("FASTICREATOR_BENCH_VIDEO").expect("нужен файл"));
     let mut source = segment(file, 0.0);
     source.profile = Some(Profile::SLog3Cine);
     let mut shown = clip(1, VisualContent::Media(source), VisualStyle::default());
@@ -184,12 +184,12 @@ fn bench_one_camera_file() {
     );
 }
 
-/// Кадры для просмотра глазами: `FASTICUT_GALLERY=папка`, `FASTICUT_CAMERA_FILES=файл=профиль;…`.
+/// Кадры для просмотра глазами: `FASTICREATOR_GALLERY=папка`, `FASTICREATOR_CAMERA_FILES=файл=профиль;…`.
 #[test]
 #[ignore = "картинки для просмотра"]
 fn camera_gallery() {
-    let folder = PathBuf::from(std::env::var("FASTICUT_GALLERY").unwrap());
-    let list = std::env::var("FASTICUT_CAMERA_FILES").unwrap();
+    let folder = PathBuf::from(std::env::var("FASTICREATOR_GALLERY").unwrap());
+    let list = std::env::var("FASTICREATOR_CAMERA_FILES").unwrap();
     for (index, entry) in list.split(';').enumerate() {
         let (file, key) = entry.rsplit_once('=').expect("файл=профиль");
         let profile = Profile::from_key(key);

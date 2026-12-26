@@ -2,7 +2,7 @@
 
 > **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](media-engine.md), [editing.md](editing.md).
 
-Дата: 2026-10-04. Проверены Fasticut `4207c4a41d1ffc6172d770bfb5cc17709d3dffd4`
+Дата: 2026-10-04. Проверены Fasticreator `4207c4a41d1ffc6172d770bfb5cc17709d3dffd4`
 и Fastiplayer `3345d3b17c734d55bb4f3efcd09dc47220cb6439`; исходные рабочие деревья чистые.
 Область: границы подключения движка, непрерывное воспроизведение, время, кадры,
 ресурсы, смена документа и существующие тесты. Исходники Fastiplayer изучены,
@@ -10,12 +10,12 @@
 
 ## Вердикт
 
-**Fasticut имеет основу для адаптера, но пока не готов к подключению полноценного
+**Fasticreator имеет основу для адаптера, но пока не готов к подключению полноценного
 playback заменой одного mock-provider.** Можно начинать ограниченный пилот одного
 источника после согласования времени, lifecycle и пути кадра. Готовность всего
 монтажного таймлайна со звуком, несколькими слоями и переходами не подтверждена.
 
-Корневая причина: контракт Fasticut описывает конечные запросы отдельных кадров,
+Корневая причина: контракт Fasticreator описывает конечные запросы отдельных кадров,
 а Fastiplayer предоставляет живую медиасессию с собственными часами, установкой
 источника и обязательствами освобождения ресурсов. Между ними нужен отдельный
 владелец интеграции. Раскрывать внутренние поля движка для этого не требуется.
@@ -58,7 +58,7 @@ FrameReady закрывает request; второй кадр того же reque
 преобразование времени. Правило общего времени многослойного проекта — отдельное
 решение владельца; его нельзя незаметно спрятать в provider.
 
-### 2. Lifecycle установленной сессии отсутствует на границе Fasticut
+### 2. Lifecycle установленной сессии отсутствует на границе Fasticreator
 
 Доказательства: [begin_session](../src/media/service.rs#L149),
 [TransportReady](../src/media/event.rs#L76),
@@ -72,7 +72,7 @@ begin_session уведомляет provider только через отмену
 старого звука и удержания ресурсов; сегодня mock не воспроизводит звук.
 
 Нужны самостоятельные операции остановки/замены сессии и shutdown, независимо от
-наличия requests. Идентичности Fasticut session/document и engine install/media instance
+наличия requests. Идентичности Fasticreator session/document и engine install/media instance
 должны сопоставляться явно. В Fastiplayer уже есть
 [exact release](../../fastiplayer/crates/player-core/src/worker/handle.rs#L184) и
 [typed shutdown](../../fastiplayer/crates/player-core/src/worker/terminal.rs#L171).
@@ -93,7 +93,7 @@ begin_session уведомляет provider только через отмену
 session, document и media instance остаётся обязательной. Простое ослабление проверки
 равенства без этих смыслов не решает проблему.
 
-`Time` Fasticut — 35 280 000 ticks/s ([time.rs](../src/model/time.rs#L19)).
+`Time` Fasticreator — 35 280 000 ticks/s ([time.rs](../src/model/time.rs#L19)).
 У Fastiplayer playback window использует относительную позицию, а frame/source PTS —
 абсолютное время источника
 ([position_clock.rs](../../fastiplayer/crates/player-core/src/session/position_clock.rs#L234)).
@@ -119,7 +119,7 @@ mapping, volume/keyframes и плана микширования. Audio-only с�
 
 ### 5. Кадр движка не соответствует FrameImage, а GPU требует своего владельца
 
-Доказательства Fasticut: [FrameImage](../src/media/frame.rs#L33),
+Доказательства Fasticreator: [FrameImage](../src/media/frame.rs#L33),
 [present](../src/app/presentation.rs#L88), [startup](../src/main.rs#L125).
 Сегодня это owned RGBA8 → ColorImage → TextureHandle. Приложение создаётся до
 CreationContext и не использует его graphics state.
@@ -178,7 +178,7 @@ Production install: [stage](../../fastiplayer/crates/player-core/src/worker/hand
 
 Concrete backend factories доступны, но production resource builder
 [принадлежит app-egui](../../fastiplayer/crates/app-egui/src/video_pipeline_candidate.rs#L82).
-Нужен reusable assembly или Fasticut-owned assembly через neutral resource contracts.
+Нужен reusable assembly или Fasticreator-owned assembly через neutral resource contracts.
 Audio factories подключаются отдельно: [config defaults](../../fastiplayer/crates/player-core/src/worker.rs#L184)
 оставляют missing decoder/output/tempo factories. Переносить весь shell Fastiplayer
 в EditorApp ради его builder не следует.
@@ -189,7 +189,7 @@ Audio factories подключаются отдельно: [config defaults](../
 Старое расхождение 0.34/0.36 и 29/30 больше не является блокером. Историческая таблица
 [ui-readiness §13](ui-readiness.md#13-совместимость-графического-стека-и-путь-кадров)
 не описывает текущий checkout. В pinned eframe 0.36.2 default features включают wgpu;
-Fasticut оставляет Renderer по умолчанию. Прежнее утверждение о текущем обязательном
+Fasticreator оставляет Renderer по умолчанию. Прежнее утверждение о текущем обязательном
 OpenGL/glow-пути также устарело. Общего device/queue и готового GPU adapter это не создаёт.
 
 Fastiplayer требует Rust **1.99** (workspace rust-version, наследуется player-core),
@@ -205,7 +205,7 @@ Context7 использован для сверки egui/wgpu integration; де�
 | Владелец | Ответственность | Граница |
 | --- | --- | --- |
 | EditorController | Документ, история и ревизия | Read-only snapshot и прежние команды |
-| Fasticut PlaybackAdapter | Worker, install receipts, media identities, lifecycle | Typed play/pause/seek/session replacement и наблюдаемый playback state |
+| Fasticreator PlaybackAdapter | Worker, install receipts, media identities, lifecycle | Typed play/pause/seek/session replacement и наблюдаемый playback state |
 | Timeline planner/orchestrator | Project↔source mapping, активные sources, общий project clock | Owned visual/audio playback plan; для пилота один source |
 | Media opener/backend assembly | Неблокирующая подготовка source, factories, bounded work | PreparedMedia и staged resource contracts |
 | Graphics presentation owner | Shared device, conversion/import, frame leases и render completion | CPU image либо GPU surface с явным release |

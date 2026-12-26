@@ -147,7 +147,7 @@ impl Surveyor {
         let shared = Arc::<Shared>::default();
         let own = shared.clone();
         let thread = std::thread::Builder::new()
-            .name("fasticut-survey".into())
+            .name("fasticreator-survey".into())
             .spawn(move || run(&own, &wake))?;
         Ok(Self {
             shared,

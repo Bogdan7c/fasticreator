@@ -1236,7 +1236,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fasticut"
+name = "fasticreator"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1248,7 +1248,7 @@ dependencies = [
  "egui",
  "egui-winit",
  "egui_kittest",
- "fasticut-ui",
+ "fasticreator-ui",
  "figures",
  "flate2",
  "formula",
@@ -1279,7 +1279,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fasticut-ui"
+name = "fasticreator-ui"
 version = "0.1.0"
 dependencies = [
  "egui",

@@ -3,7 +3,9 @@ use crate::print::Print;
 use serde::{Deserialize, Serialize};
 
 /// По этому имени файл узнают. Не настройка: другое имя — другой формат.
-pub(crate) const FORMAT: &str = "fasticut-template";
+pub(crate) const FORMAT: &str = "fasticreator-template";
+/// Так подписывались шаблоны, пока программа называлась Fasticut.
+pub(crate) const FORMER_FORMAT: &str = "fasticut-template";
 /// Растёт, когда прежняя программа не поняла бы новый файл.
 pub(crate) const VERSION: u32 = 1;
 

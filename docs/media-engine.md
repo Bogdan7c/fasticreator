@@ -137,14 +137,14 @@
 только экспорт, а не монтаж.
 
 Проверки с кодером выключены (`#[ignore]`). Запускать по одной и только с согласия владельца:
-`cargo test -p fasticut --test export_helper -- --ignored --exact <имя>`.
+`cargo test -p fasticreator --test export_helper -- --ignored --exact <имя>`.
 
 ## Проверки
 
 ```sh
 cargo test -p media-engine
-cargo test -p fasticut --bins
-cargo test -p fasticut-ui
+cargo test -p fasticreator --bins
+cargo test -p fasticreator-ui
 ```
 
 Точность записи голоса: `bash docs/voice-loop.sh`. Щелчок из монтажа возвращается в запись через

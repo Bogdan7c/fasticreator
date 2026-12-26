@@ -4,11 +4,11 @@
 use std::process::Command;
 
 fn without_desktop() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fasticut"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fasticreator"));
     command
-        .env("FASTICUT_HOST", "native")
-        .env("WAYLAND_DISPLAY", "fasticut-s19-nonexistent-display")
-        .env("DISPLAY", "invalid-fasticut-display");
+        .env("FASTICREATOR_HOST", "native")
+        .env("WAYLAND_DISPLAY", "fasticreator-s19-nonexistent-display")
+        .env("DISPLAY", "invalid-fasticreator-display");
     command
 }
 
@@ -41,7 +41,7 @@ fn unavailable_display_returns_startup_cause_instead_of_success() {
 #[test]
 fn invalid_host_is_rejected_before_native_startup() {
     let output = without_desktop()
-        .env("FASTICUT_HOST", "unknown-host")
+        .env("FASTICREATOR_HOST", "unknown-host")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -53,7 +53,7 @@ fn invalid_host_is_rejected_before_native_startup() {
 #[test]
 fn removed_legacy_host_returns_a_clear_error_before_native_startup() {
     let output = without_desktop()
-        .env("FASTICUT_HOST", "legacy")
+        .env("FASTICREATOR_HOST", "legacy")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));

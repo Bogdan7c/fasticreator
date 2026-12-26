@@ -1,6 +1,6 @@
 # Stack
 
-- Rust 1.99.0 (pinned in `rust-toolchain.toml`), edition 2024. Workspace: `fasticut`, `crates/fasticut-ui`, `crates/media-engine`, `crates/gpu`, `crates/lettering`.
+- Rust 1.99.0 (pinned in `rust-toolchain.toml`), edition 2024. Workspace: `fasticreator`, `crates/fasticreator-ui`, `crates/media-engine`, `crates/gpu`, `crates/lettering`.
 - Letters: `parley` 0.14 (layout), `skrifa` 0.50 (outlines), `i_overlay` 9.4, `png` 0.18, only inside `crates/lettering`.
 - egui/egui-winit =0.36.2, winit =0.30.13: exact pins, upgrade together. No eframe, no wgpu, no egui-wgpu.
 - GPU: `ash` 0.38 (Vulkan 1.3 core), `gpu-allocator`, `naga` =30.0.1 (WGSL -> SPIR-V and reflection), only inside `crates/gpu`.

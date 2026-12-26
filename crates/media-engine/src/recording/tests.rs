@@ -9,7 +9,10 @@ const RATE: u32 = 48_000;
 fn new_path(name: &str) -> PathBuf {
     static NUMBER: AtomicU32 = AtomicU32::new(0);
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-    let name = format!("fasticut-take-{}-{number}-{name}.wav", std::process::id());
+    let name = format!(
+        "fasticreator-take-{}-{number}-{name}.wav",
+        std::process::id()
+    );
     std::env::temp_dir().join(name)
 }
 

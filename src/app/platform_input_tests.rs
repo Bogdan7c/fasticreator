@@ -44,7 +44,7 @@ fn native_semantic_copy_paste_reaches_timeline_once_and_draws_the_new_clip() {
             _ => None,
         })
         .collect();
-    assert_eq!(copied, ["Fasticut clip selection"]);
+    assert_eq!(copied, ["Fasticreator clip selection"]);
     assert_eq!(
         app.document().clip_count(),
         before,

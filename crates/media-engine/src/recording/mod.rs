@@ -112,7 +112,7 @@ impl Recorder {
             wake();
         };
         let spawned = std::thread::Builder::new()
-            .name("fasticut-recording".into())
+            .name("fasticreator-recording".into())
             .spawn(work);
         let thread = match spawned {
             Ok(thread) => Some(thread),

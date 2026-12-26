@@ -35,7 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Ключ запуска: `--build-scene сценарий.js проект.fcut`; без файлов печатает справку.
+/// Ключ запуска: `--build-scene сценарий.js проект.fcreator`; без файлов печатает справку.
 pub(crate) const HELPER_FLAG: &str = "--build-scene";
 
 const WORDS: &str = include_str!("words.js");

@@ -19,7 +19,7 @@ pub(crate) fn load_error_text(
             format!("the file is damaged at line {line}, column {column}")
         }
         // Файл принадлежит другому приложению.
-        LoadError::NotAProjectFile { .. } => "the file is not an Fasticut project".to_string(),
+        LoadError::NotAProjectFile { .. } => "the file is not an Fasticreator project".to_string(),
         // Версия формата новее: подсказываем, что делать.
         LoadError::UnsupportedVersion { found, supported } => {
             format!("the file uses format version {found}, this build reads version {supported}")

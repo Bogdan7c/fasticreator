@@ -1,5 +1,5 @@
 [package]
-name = "fasticut-ui"
+name = "fasticreator-ui"
 version = "0.1.0"
 edition = "2024"
 rust-version.workspace = true

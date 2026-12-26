@@ -20,7 +20,9 @@ use crate::{
 use std::path::{Path, PathBuf};
 
 /// Папка кеша внутри выбранной: рядом с чужими файлами свои не рассыпаем.
-const FOLDER_NAME: &str = "fasticut-cache";
+const FOLDER_NAME: &str = "fasticreator-cache";
+/// Папка с тем же смыслом от прежнего имени программы: вкладывать в неё ещё одну незачем.
+const FORMER_FOLDER_NAME: &str = "fasticut-cache";
 
 /// Сколько места держать под новую работу: двадцатую часть предела.
 const fn room_within(limit: u64) -> u64 {
@@ -187,7 +189,9 @@ impl EditorApp {
     }
 
     pub(super) fn choose_cache_folder(&mut self, chosen: &Path) {
-        let is_ours = chosen.file_name().is_some_and(|name| name == FOLDER_NAME);
+        let is_ours = chosen
+            .file_name()
+            .is_some_and(|name| name == FOLDER_NAME || name == FORMER_FOLDER_NAME);
         let folder = if is_ours {
             chosen.to_owned()
         } else {

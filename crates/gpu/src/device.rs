@@ -356,7 +356,7 @@ fn create_instance(
     complaints: &Arc<Complaints>,
 ) -> Result<ash::Instance> {
     let application = vk::ApplicationInfo::default()
-        .application_name(c"Fasticut")
+        .application_name(c"Fasticreator")
         .api_version(API_VERSION);
     let mut extensions: Vec<*const c_char> = Vec::new();
     if let Some(source) = window {

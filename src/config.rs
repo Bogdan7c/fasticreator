@@ -96,7 +96,7 @@ pub struct WidgetLayout {
     pub empty_hint_icon_size: f32,
     pub empty_hint_gap: f32,
     pub empty_hint_font_size: f32,
-    pub import_tile: fasticut_ui::import_tile::ImportTileMetrics,
+    pub import_tile: fasticreator_ui::import_tile::ImportTileMetrics,
     pub content_gap: f32,
 }
 
@@ -174,7 +174,7 @@ impl Default for WidgetLayout {
             empty_hint_icon_size: crate::theme::shape::TOOL_ICON,
             empty_hint_gap: 8.0,
             empty_hint_font_size: 12.0,
-            import_tile: fasticut_ui::import_tile::ImportTileMetrics::default(),
+            import_tile: fasticreator_ui::import_tile::ImportTileMetrics::default(),
             content_gap: 8.0,
         }
     }
@@ -272,8 +272,8 @@ impl Default for UiCopy {
     fn default() -> Self {
         // Создаём структуру с безопасными названиями.
         Self {
-            // Используем Fasticut вместо чужого бренда.
-            app_name: String::from("Fasticut"),
+            // Используем Fasticreator вместо чужого бренда.
+            app_name: String::from("Fasticreator"),
             // Проект без названия, пользователь переименует сам.
             project_name: String::from("Untitled"),
         }

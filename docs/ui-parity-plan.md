@@ -1,4 +1,4 @@
-# План достижения визуального паритета Fasticut с CapCut Desktop 1:1
+# План достижения визуального паритета Fasticreator с CapCut Desktop 1:1
 
 > Снимки CapCut удалены из репозитория 26.12.2026 по решению владельца: чужой интерфейс и лица людей. Текст ниже исторический.
 
@@ -6,7 +6,7 @@
 
 ## 1. Цель и эталон
 
-Довести геометрию, иерархию, стиль и состояния работающего интерфейса Fasticut до
+Довести геометрию, иерархию, стиль и состояния работающего интерфейса Fasticreator до
 визуального соответствия настоящему CapCut Desktop в явно зафиксированной области.
 Каждый итоговый статус должен подтверждаться парой снимков и проверкой взаимодействия.
 Одного похожего пустого экрана для приёмки недостаточно.
@@ -25,18 +25,18 @@ Web/Mobile, иллюстрации и сгенерированные изобр�
 размере и масштабе, с отдельно перечисленными намеренными отличиями.** Побитовое
 равенство двух целых окон с разным названием, платформой и предупреждениями не обещается.
 Необъяснённые различия за пределами этих исключений препятствуют приёмке 1:1.
-Полный функциональный паритет, decoder/GPU/zero-copy/encoder Fasticut — отдельные задачи.
+Полный функциональный паритет, decoder/GPU/zero-copy/encoder Fasticreator — отдельные задачи.
 
 ## 2. Исходная база
 
 | Область | Подтверждённое состояние |
 | --- | --- |
-| Fasticut | 594 теста прошли, 1 ignored — явный генератор визуальных кандидатов; check/fmt/diff/build прошли в последнем прогоне |
+| Fasticreator | 594 теста прошли, 1 ignored — явный генератор визуальных кандидатов; check/fmt/diff/build прошли в последнем прогоне |
 | Документ | Единственный mutable owner — EditorController; панели возвращают typed actions; history/savepoint работают |
-| Медиасервисы | Медиадвижка Fasticut нет; preview/analysis/export используют явную simulation/unavailable |
-| Общая отрисовка | `crates/fasticut-ui` содержит независимые egui painters; input/capabilities остаются в widgets приложения |
-| Регрессии | 34 принятых Fasticut golden PNG; native before/after для empty/demo: 4 размера × 3 UI zoom |
-| Настоящий CapCut | В свежем Wine-prefix проверены import → timeline → playback → H.264/AAC MP4 export; это не возможности Fasticut |
+| Медиасервисы | Медиадвижка Fasticreator нет; preview/analysis/export используют явную simulation/unavailable |
+| Общая отрисовка | `crates/fasticreator-ui` содержит независимые egui painters; input/capabilities остаются в widgets приложения |
+| Регрессии | 34 принятых Fasticreator golden PNG; native before/after для empty/demo: 4 размера × 3 UI zoom |
+| Настоящий CapCut | В свежем Wine-prefix проверены import → timeline → playback → H.264/AAC MP4 export; это не возможности Fasticreator |
 | Референсы 9.5 | 20 настоящих PNG, provenance; empty/video/text/keyframe diamond/catalogs/transport/export |
 | Паритет | Partial; совпадение всех состояний 1:1 пока не доказано |
 
@@ -44,7 +44,7 @@ Web/Mobile, иллюстрации и сгенерированные изобр�
 
 - Manifest референсов.
 - Матрица расхождений и существующие наложения 1:1.
-- [Историческая визуальная приёмка 9.2 и Fasticut regressions](visual-parity/README.md).
+- [Историческая визуальная приёмка 9.2 и Fasticreator regressions](visual-parity/README.md).
 - [Сквозная приёмка UI](ui-final-acceptance.md).
 - [Контракт интеграции медиасервисов](fastiplayer-ui-integration.md).
 
@@ -56,20 +56,20 @@ Web/Mobile, иллюстрации и сгенерированные изобр�
 Сохранять исходный PNG, размеры, SHA256, происхождение/URL и последовательность действий.
 Кадр видеозаписи помечать отдельно от прямого screenshot. Референсы не генерировать.
 
-| Размер окна | Fasticut: UI zoom 100/125/150% | CapCut: текущая база | Условие закрытия |
+| Размер окна | Fasticreator: UI zoom 100/125/150% | CapCut: текущая база | Условие закрытия |
 | --- | --- | --- | --- |
 | 1360×780 | Проверять все три | Есть точный native default-scale snapshot | Подтвердить независимый масштаб CapCut и снять одинаковые состояния |
 | 1366×768 | Проверять все три | Есть точный native default-scale snapshot | То же |
-| 1200×640 | Проверять все три, доступность controls обязательна | Окно ограничивается минимумом 1268×650 | Equal-viewport parity blocked; сохранить исходную проверку Fasticut и отдельно добавить общий допустимый размер 1268×650 |
+| 1200×640 | Проверять все три, доступность controls обязательна | Окно ограничивается минимумом 1268×650 | Equal-viewport parity blocked; сохранить исходную проверку Fasticreator и отдельно добавить общий допустимый размер 1268×650 |
 | 1920×1080 | Проверять все три | Есть точный native default-scale snapshot | Подтвердить независимый масштаб CapCut и снять одинаковые состояния |
 
 Wine LogPixels=96 и monitor scale=1 подтверждены в существующем сеансе; CapCut UI zoom
 оставлен default, отдельный control пока не подтверждён. Изменение Wine DPI нельзя
 выдать за UI zoom. Если независимый zoom отсутствует, пары 125/150% остаются blocked,
-а Fasticut проходит собственную usability/regression-проверку этих масштабов.
+а Fasticreator проходит собственную usability/regression-проверку этих масштабов.
 Проверка системного DPI проводится отдельно и не заменяет эту матрицу.
 
-Сейчас Fasticut использует английские подписи, локальный CapCut — русские.
+Сейчас Fasticreator использует английские подписи, локальный CapCut — русские.
 Сначала переключить CapCut на английский через реальные настройки и проверить сохранение
 после перезапуска. Если это невозможно, одинаковый язык и точная типографика blocked;
 геометрию сравнивать отдельно, без маскирования всех текстовых областей.
@@ -85,7 +85,7 @@ Wine LogPixels=96 и monitor scale=1 подтверждены в существ�
 | Цвета, шрифты, общие размеры | `src/config.rs`: AppTheme, LayoutConfig, WidgetLayout | Один источник tokens; panel/widget-specific metrics принадлежат соответствующему widget |
 | Панели, ограничения, zoom, persistence | `src/workspace/`: Workspace, settings, limits/PanelPlan | Размеры и жизненный цикл workspace не переносятся в app или painters |
 | Сборка кадра | `src/app/layout.rs` | Применяет план и связывает панели; не становится вторым layout/state owner |
-| Reusable painter primitives | `crates/fasticut-ui/src/` | Отдельные модули panel surfaces/icons/import/clip/keyframe primitives по необходимости; без Project/controller/media/input |
+| Reusable painter primitives | `crates/fasticreator-ui/src/` | Отдельные модули panel surfaces/icons/import/clip/keyframe primitives по необходимости; без Project/controller/media/input |
 | Hitbox, focus, hover, availability | `src/widgets/`: control, chrome, number_field, menu, overflow | Widget вызывает painter и возвращает typed intent; disabled блокирует мышь и клавиатуру |
 | Library composition | `src/ui/left_library/`, `src/library/` | Панель собирает toolbar/sidebar/cards/empty states; ImportQueue и provider boundaries сохраняются |
 | Timeline geometry | `src/timeline/`: View, ruler, layout; `src/ui/timeline/` | Единственное Frame/Time↔x mapping, viewport/scroll/snap; painter читает рассчитанную геометрию |
@@ -115,7 +115,7 @@ Context7 для используемых egui/eframe 0.36 и egui_kittest 0.36.2
       responsive rule от сохранённых вручную размеров панелей.
 - [ ] Собрать одинаковый набор материалов: короткое видео, audio, image, text; зафиксировать
       duration/fps/размеры, порядок дорожек, playhead, timeline zoom и selection.
-- [ ] Для Fasticut подготовить детерминированный fixture того же документа. Где frame delivery
+- [ ] Для Fasticreator подготовить детерминированный fixture того же документа. Где frame delivery
       simulated, явно исключить сравнение изображения видео, сохранив сравнение controls.
 - [ ] Доснять applied effect, transition на границе двух клипов, keyframe lanes/navigation,
       menus/modals, hover/pressed/selected/disabled/focus; записать реальные действия.
@@ -138,8 +138,8 @@ Context7 для используемых egui/eframe 0.36 и egui_kittest 0.36.2
       из одного screenshot и не лечить неправильный owner случайными отступами.
 
 Текущие наблюдения при 1360×780: CapCut library x9–407, preview x414–976,
-inspector x983–1352, нижняя граница верхних панелей y432; Fasticut границы x520/1040,
-верхняя область до y490. CapCut Import tile 252×295, Fasticut 420×64. Это исходные
+inspector x983–1352, нижняя граница верхних панелей y432; Fasticreator границы x520/1040,
+верхняя область до y490. CapCut Import tile 252×295, Fasticreator 420×64. Это исходные
 пиксельные наблюдения, не готовые значения для всех viewport/масштабов.
 
 Результат: конкретная versioned discrepancy matrix и спецификация tokens.
@@ -163,8 +163,8 @@ reset/show/hide/zoom и повторное открытие работают; д
 - [ ] Исправить sidebar width, вкладки, toolbar, Import tile и empty-state hierarchy.
 - [ ] Сохранить разные empty/no-results/loading/error/offline/unavailable состояния.
 - [ ] Согласовать list/grid cards, filmstrip area, label truncation и selection marks.
-- [~] Довести palette, typography, outline/filled icons, borders и control sizes по tokens. Значки — открытый набор [Lucide](../crates/fasticut-ui/icons/lucide/README.md); palette, borders и размеры кнопок остаются.
-- [ ] Вынести новые painter shapes в fasticut-ui, input оставить в соответствующем widget.
+- [~] Довести palette, typography, outline/filled icons, borders и control sizes по tokens. Значки — открытый набор [Lucide](../crates/fasticreator-ui/icons/lucide/README.md); palette, borders и размеры кнопок остаются.
+- [ ] Вынести новые painter shapes в fasticreator-ui, input оставить в соответствующем widget.
 - [ ] Проверить hover/pressed/selected/disabled/focus, tooltip и pointer/keyboard hitbox.
 
 Приёмка: Import → подтверждённый source → нарисованная карточка; вкладка выбирает свой
@@ -228,7 +228,7 @@ canvas и preview snapshot используют существующий еди�
 ### Этап I. Финальная визуальная и сквозная приёмка
 
 - [ ] Повторить все состояния в native window и regression harness после последней группы.
-- [ ] Снять Fasticut при 4 размерах × UI zoom 100/125/150%; для допустимых CapCut пар
+- [ ] Снять Fasticreator при 4 размерах × UI zoom 100/125/150%; для допустимых CapCut пар
       снять то же состояние, размер и подтверждённый scale.
 - [ ] Проверить повторный launch/reset и persisted user layout отдельно от default layout.
 - [ ] Пройти New → Import → Drop → Move/Trim/Split → Inspector/Keyframes → Save/Open →
@@ -254,7 +254,7 @@ canvas и preview snapshot используют существующий еди�
 `src/app/visual_tests.rs`; новые сценарии выделять в профильные test modules,
 если текущий harness начинает расти. Не вводить второй production compose для screenshots.
 
-Для Fasticut golden-regressions сохранять текущую строгую политику:
+Для Fasticreator golden-regressions сохранять текущую строгую политику:
 threshold=0.6, max_failed_pixels=0, missing golden — failure, автоматический
 UPDATE_SNAPSHOTS запрещён. Это gate собственного raster, не критерий совпадения с CapCut.
 Native и harness снимки не считать взаимозаменяемыми.
@@ -281,7 +281,7 @@ pixel описывать явно. Любую допустимую погреш�
 повторным захватам **до** принятия пары, указать область/причину и не распространять
 на положение, размер или отсутствие controls.
 
-Намеренные отличия сохраняются: Fasticut branding, platform-specific window chrome,
+Намеренные отличия сохраняются: Fasticreator branding, platform-specific window chrome,
 явные simulation/unavailable и requested/shown диагностика. Для каждой пары исключения
 записываются отдельно; ими нельзя оправдывать произвольные расхождения соседних элементов.
 
@@ -308,11 +308,11 @@ cargo build
 
 Rust tests выполнять с доступным, зафиксированным graphics environment. После прохождения
 не повторять полную батарею без новых изменений/ошибок; профильные проверки выбирать по группе.
-Wine compatibility probe повторять при изменении runner/adapter; это не тест медиадвижка Fasticut.
+Wine compatibility probe повторять при изменении runner/adapter; это не тест медиадвижка Fasticreator.
 
 Финальный отчёт должен содержать по строке на состояние/viewport/scale:
 
-| Состояние и параметры | Статус | Reference | Fasticut before/after | Overlay/diff | Отличия и interaction evidence | Условие снятия blocker |
+| Состояние и параметры | Статус | Reference | Fasticreator before/after | Overlay/diff | Отличия и interaction evidence | Условие снятия blocker |
 | --- | --- | --- | --- | --- | --- | --- |
 | Заполняется фактическими результатами | verified / partial / blocked | Исходный PNG + provenance | Native PNG | Только равные размеры | Конкретные измерения + test route | Конкретное недостающее доказательство |
 

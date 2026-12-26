@@ -53,7 +53,7 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
         }
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.add_space(SIDE_INSET);
-            right.label(quiet("Fasticut 0.1".to_owned()));
+            right.label(quiet("Fasticreator 0.1".to_owned()));
         });
     });
     asks_for_settings

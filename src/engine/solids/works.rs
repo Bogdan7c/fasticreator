@@ -87,7 +87,7 @@ impl SolidsWorks {
         });
         let own = shared.clone();
         let worker = std::thread::Builder::new()
-            .name("fasticut-physics".into())
+            .name("fasticreator-physics".into())
             .spawn(move || own.work(&gpu, &wake))?;
         Ok(Self(Arc::new(Office {
             shared,

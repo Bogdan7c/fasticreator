@@ -1,12 +1,12 @@
 # Commands
 
-- Fast check: `cargo check -p fasticut --all-targets`; one area: `cargo test -p fasticut --bins <filter>`.
-- Suites (independent, can run in parallel after one build): `cargo test -p media-engine`, `cargo test -p fasticut --bins`, `cargo test -p fasticut-ui`, native window tests in `tests/`.
+- Fast check: `cargo check -p fasticreator --all-targets`; one area: `cargo test -p fasticreator --bins <filter>`.
+- Suites (independent, can run in parallel after one build): `cargo test -p media-engine`, `cargo test -p fasticreator --bins`, `cargo test -p fasticreator-ui`, native window tests in `tests/`.
 - Lint/format: `cargo clippy --workspace --all-targets`, `cargo fmt --all --check`.
-- NEVER `cargo test -- --ignored` for the whole workspace or `--ignored export`: encoder tests can hang the GPU. With consent: one at a time, `cargo test -p fasticut --test export_helper -- --ignored --exact <name>`.
-- Visual goldens: `cargo test -p fasticut --bins capture_visual_candidates -- --ignored` writes `/tmp/fasticut-golden-candidates`; look at the images, then copy to `docs/visual-parity/goldens` with the manifest. Do not use UPDATE_SNAPSHOTS.
-- Run: `cargo run -- --fixture demo`, `cargo run -- <project.fcut> --window 1600x900 --workspace <file>`, `--list-fixtures`.
-- Project with real generated media: `FASTICUT_LIVE_PROJECT=<path> cargo test -p fasticut --bins write_live_project -- --ignored`.
+- NEVER `cargo test -- --ignored` for the whole workspace or `--ignored export`: encoder tests can hang the GPU. With consent: one at a time, `cargo test -p fasticreator --test export_helper -- --ignored --exact <name>`.
+- Visual goldens: `cargo test -p fasticreator --bins capture_visual_candidates -- --ignored` writes `/tmp/fasticreator-golden-candidates`; look at the images, then copy to `docs/visual-parity/goldens` with the manifest. Do not use UPDATE_SNAPSHOTS.
+- Run: `cargo run -- --fixture demo`, `cargo run -- <project.fcreator> --window 1600x900 --workspace <file>`, `--list-fixtures`.
+- Project with real generated media: `FASTICREATOR_LIVE_PROJECT=<path> cargo test -p fasticreator --bins write_live_project -- --ignored`.
 - Shell is zsh: quote globs such as `--include='*.rs'`.
 
 Older notes: `mem:history/suggested_commands-until-2026-10`.

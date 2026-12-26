@@ -97,11 +97,11 @@ fn a_tiny_model_answers_like_the_original_program() {
     assert_eq!(gpu.complaints(), Vec::<String>::new());
 }
 
-/// Скорость настоящей модели. Папка модели — в `FASTICUT_SPEECH_MODEL`.
+/// Скорость настоящей модели. Папка модели — в `FASTICREATOR_SPEECH_MODEL`.
 #[test]
 #[ignore = "замер скорости, нужна скачанная модель: cargo test -p neural --release -- --ignored --nocapture speed"]
 fn speed_of_a_real_model() {
-    let path = std::env::var_os("FASTICUT_SPEECH_MODEL").expect("папка модели");
+    let path = std::env::var_os("FASTICREATOR_SPEECH_MODEL").expect("папка модели");
     let gpu = Gpu::headless(Validation::Off).unwrap();
     let clock = Instant::now();
     let model = Arc::new(SpeechModel::load(&gpu, &path.into()).unwrap());

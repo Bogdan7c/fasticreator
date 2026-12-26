@@ -239,7 +239,7 @@ impl EditorApp {
                         // Fragment остаётся у editor, а текстовая подпись обеспечивает native
                         // Paste event даже при ранее пустом системном clipboard. Это не формат
                         // межпроцессного обмена монтажом; TextEdit получает обычный текст.
-                        context.copy_text("Fasticut clip selection".to_owned());
+                        context.copy_text("Fasticreator clip selection".to_owned());
                         self.state.notify("Copied selected clips.");
                     }
                     Err(error) => self.state.notify(notices::clip_error_text(error)),

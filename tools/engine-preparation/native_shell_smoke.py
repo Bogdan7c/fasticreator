@@ -2,7 +2,7 @@
 """S19 native smoke на KDE/Wayland: UI, resize одного окна и чистое закрытие.
 
 Запускать после cargo build. Изолированные workspace settings не меняют настройки
-владельца. Новый default host проверяется без FASTICUT_HOST override.
+владельца. Новый default host проверяется без FASTICREATOR_HOST override.
 """
 import json
 import os
@@ -13,7 +13,7 @@ import time
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE_ROOT = PROJECT_ROOT / 'docs/engine-preparation/evidence/S19'
-BINARY = PROJECT_ROOT / 'target/debug/fasticut'
+BINARY = PROJECT_ROOT / 'target/debug/fasticreator'
 CAPTURE_SIZES = [(1360, 780), (1280, 720)]
 STARTUP_WAIT_SECONDS = 2
 RESIZE_WAIT_SECONDS = 1
@@ -29,7 +29,7 @@ def apply_kwin_script(source):
     with tempfile.NamedTemporaryFile(mode='w', suffix='.js') as script:
         script.write(source)
         script.flush()
-        plugin = 'fasticut-s19-smoke'
+        plugin = 'fasticreator-s19-smoke'
         desktop_command('qdbus6', 'org.kde.KWin', '/Scripting', 'loadScript', script.name, plugin)
         try:
             desktop_command('qdbus6', 'org.kde.KWin', '/Scripting', 'start')
@@ -40,7 +40,7 @@ def apply_kwin_script(source):
 
 def capture_resized_window(process, fixture, width, height):
     apply_kwin_script('''for (const window of workspace.windowList()) {
-    if (window.caption === "Fasticut") {
+    if (window.caption === "Fasticreator") {
         workspace.activeWindow = window;
         window.frameGeometry = {x: 0, y: 0, width: WIDTH, height: HEIGHT};
     }
@@ -54,12 +54,12 @@ workspace.cursorPos = {x: 1919, y: 1079};
     if actual_size != f'{width}x{height}' or process.poll() is not None:
         raise RuntimeError(f'{fixture}: resize/capture failed: {actual_size}, exit={process.poll()}')
     return dict(fixture=fixture, file=screenshot.name, pixels=[width, height],
-                same_process_resize=True, host=os.environ.get('FASTICUT_HOST', 'native-default'),
+                same_process_resize=True, host=os.environ.get('FASTICREATOR_HOST', 'native-default'),
                 clean_close=True)
 
 
 def capture_fixture(fixture):
-    with tempfile.TemporaryDirectory(prefix='fasticut-s19-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='fasticreator-s19-') as temporary:
         workspace = Path(temporary) / 'workspace.toml'
         workspace.write_text('version = 2\nscale = "100"\n')
         with (EVIDENCE_ROOT / f'{fixture}-native.log').open('w') as log:
@@ -73,7 +73,7 @@ def capture_fixture(fixture):
                 captures = [capture_resized_window(process, fixture, width, height)
                             for width, height in CAPTURE_SIZES]
                 apply_kwin_script('''for (const window of workspace.windowList()) {
-    if (window.caption === "Fasticut") window.closeWindow();
+    if (window.caption === "Fasticreator") window.closeWindow();
 }''')
                 process.wait(timeout=CLOSE_TIMEOUT_SECONDS)
                 if process.returncode != 0:
@@ -91,7 +91,7 @@ def capture_fixture(fixture):
 
 def main():
     EVIDENCE_ROOT.mkdir(parents=True, exist_ok=True)
-    if os.environ.get('FASTICUT_HOST') not in (None, 'native'):
+    if os.environ.get('FASTICREATOR_HOST') not in (None, 'native'):
         raise RuntimeError('S19 smoke requires native/default host')
     desktop = desktop_command('qdbus6', 'org.kde.KWin', '/KWin', 'supportInformation')
     (EVIDENCE_ROOT / 'desktop.txt').write_text(desktop)

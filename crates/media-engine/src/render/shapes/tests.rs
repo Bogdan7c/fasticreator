@@ -363,7 +363,7 @@ fn a_still_outline_is_traced_once() {
     assert_eq!(draw(two(RED)), 5, "ненужное забыто");
 }
 
-/// Сколько стоят сто фигур в кадре 1080p. Запускать без проверки Vulkan: `FASTICUT_GPU_CHECK=0`.
+/// Сколько стоят сто фигур в кадре 1080p. Запускать без проверки Vulkan: `FASTICREATOR_GPU_CHECK=0`.
 #[test]
 #[ignore = "замер скорости"]
 fn price_of_a_hundred_shapes() {

@@ -143,13 +143,17 @@ fn a_stranger_a_newer_file_and_a_torn_one_are_told_apart() {
     };
     let other = archive(r#"{"format":"other","version":1}"#);
     assert!(matches!(refusal(&other), ReadError::NotATemplate));
-    let newer = archive(r#"{"format":"fasticut-template","version":2,"new":true}"#);
+    let newer = archive(r#"{"format":"fasticreator-template","version":2,"new":true}"#);
     assert!(matches!(refusal(&newer), ReadError::TooNew));
-    let broken = archive(r#"{"format":"fasticut-template","version":1}"#);
+    let broken = archive(r#"{"format":"fasticreator-template","version":1}"#);
     assert!(matches!(refusal(&broken), ReadError::Damaged));
-    let whole = archive(r#"{"format":"fasticut-template","version":1,"key":"1","edition":"1"}"#);
-    let mut empty = open(&whole).unwrap();
-    assert!(matches!(empty.project(), Err(ReadError::Missing(_))));
+    // Подпись прежнего имени программы — тоже наш шаблон.
+    for own in ["fasticreator-template", "fasticut-template"] {
+        let manifest = format!(r#"{{"format":"{own}","version":1,"key":"1","edition":"1"}}"#);
+        let whole = archive(&manifest);
+        let mut empty = open(&whole).unwrap();
+        assert!(matches!(empty.project(), Err(ReadError::Missing(_))));
+    }
 }
 
 /// Испорченный где угодно файл даёт отказ, а не падение и не чужое содержимое.

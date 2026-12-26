@@ -38,7 +38,7 @@ fn saved_bytes(project: &Project) -> Vec<u8> {
         }
     }
     let writer = RecordingWriter(std::cell::RefCell::new(Vec::new()));
-    crate::project_file::save_document(project, std::path::Path::new("snapshot.fcut"), &writer)
+    crate::project_file::save_document(project, std::path::Path::new("snapshot.fcreator"), &writer)
         .unwrap();
     writer.0.into_inner()
 }

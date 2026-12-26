@@ -6,7 +6,7 @@ use crate::widgets::icons::IconKind;
 #[test]
 fn corrupt_open_and_real_save_failure_keep_document_and_draw_errors() {
     let directory = TempDir::new("acceptance-errors");
-    let path = directory.file("broken.fcut");
+    let path = directory.file("broken.fcreator");
     std::fs::write(&path, b"{ broken project").unwrap();
     let mut app = EditorApp::for_tests(AppConfig::default());
     app.attach_save_flow(SaveFlow::new(
@@ -26,7 +26,7 @@ fn corrupt_open_and_real_save_failure_keep_document_and_draw_errors() {
             .any(|text| text.contains("Could not open"))
     );
     // Настоящая запись в каталог вместо файла отказывает на atomic replace, а не в fake writer.
-    let destination = directory.file("destination.fcut");
+    let destination = directory.file("destination.fcreator");
     std::fs::create_dir(&destination).unwrap();
     app.attach_save_flow(SaveFlow::new(
         Box::new(AtomicProjectWriter::new()),
@@ -56,7 +56,7 @@ fn offline_source_open_draws_offline_preview_without_dropping_clips() {
     let directory = TempDir::new("acceptance-offline");
     let missing = directory.file("missing.mp4");
     let project = crate::test_support::project_with_asset_path(missing.to_str().unwrap());
-    let path = directory.file("offline.fcut");
+    let path = directory.file("offline.fcreator");
     crate::project_file::save_document(&project, &path, &AtomicProjectWriter::new()).unwrap();
     let mut app = EditorApp::for_tests(AppConfig::default());
     app.attach_save_flow(SaveFlow::new(
@@ -97,7 +97,7 @@ fn offline_source_open_draws_offline_preview_without_dropping_clips() {
 
 /// Середина значка Play, если он нарисован и виден целиком. Значок узнаётся по имени текстуры.
 fn visible_play(context: &Context, output: &FullOutput) -> Option<Pos2> {
-    let play = fasticut_ui::glyphs::for_icon(IconKind::Play).texture_name();
+    let play = fasticreator_ui::glyphs::for_icon(IconKind::Play).texture_name();
     let textures = context.tex_manager();
     let textures = textures.read();
     output.shapes.iter().find_map(|clipped| {

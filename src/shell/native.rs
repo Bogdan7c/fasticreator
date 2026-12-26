@@ -103,7 +103,7 @@ impl WindowRuntime {
         let window = Arc::new(
             event_loop
                 .create_window(settings.attributes())
-                .context("Не удалось создать native окно Fasticut")?,
+                .context("Не удалось создать native окно Fasticreator")?,
         );
         // Единственное создание device/queue; UI и будущий video используют эту пару.
         let renderer =

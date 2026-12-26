@@ -86,13 +86,13 @@ fn uploaded(gpu: &Gpu, size: gpu::Size, pixels: &[u8]) -> gpu::Texture {
         .unwrap()
 }
 
-/// Настоящие кадры `ppm` из папки `FASTICUT_FACES`: печатает лица в точках кадра и время.
+/// Настоящие кадры `ppm` из папки `FASTICREATOR_FACES`: печатает лица в точках кадра и время.
 #[test]
 #[ignore = "нужны кадры"]
 fn faces_of_a_folder_are_found() {
     let gpu = Gpu::headless(Validation::Off).unwrap();
     let finder = FaceFinder::new(Neural::start(gpu.clone(), || {}).unwrap());
-    let files = std::fs::read_dir(std::env::var("FASTICUT_FACES").unwrap()).unwrap();
+    let files = std::fs::read_dir(std::env::var("FASTICREATOR_FACES").unwrap()).unwrap();
     let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
     files.retain(|file| file.extension().is_some_and(|kind| kind == "ppm"));
     files.sort();

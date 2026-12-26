@@ -72,7 +72,7 @@ fn shell_independent_compose_keeps_legacy_panel_bounds_and_zoom() {
                 }
                 // Название «Player» в самом узком окне уступает место кнопкам, а они есть всегда.
                 assert!(labels.iter().any(|text| text == "Compare"));
-                assert!(labels.iter().any(|text| text.contains("Fasticut")));
+                assert!(labels.iter().any(|text| text.contains("Fasticreator")));
                 assert_eq!(harness.state().document(), legacy.document());
                 assert_eq!(
                     harness.state().workspace.settings().scale,

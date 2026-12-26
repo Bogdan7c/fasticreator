@@ -7,7 +7,7 @@ struct Home(PathBuf);
 impl Home {
     fn new(name: &str) -> Self {
         let folder =
-            std::env::temp_dir().join(format!("fasticut-cache-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("fasticreator-cache-{name}-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         Self(folder)
     }

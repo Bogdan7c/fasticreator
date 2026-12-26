@@ -367,10 +367,10 @@ pub fn show(
     );
     // Подсказка не создаёт дорожку или hitbox: drop receiver и точное время остаются прежними.
     if document.tracks().is_empty() {
-        fasticut_ui::empty_hint::paint(
+        fasticreator_ui::empty_hint::paint(
             ui.painter(),
             frame.clips(),
-            fasticut_ui::empty_hint::EmptyHint {
+            fasticreator_ui::empty_hint::EmptyHint {
                 label: crate::ui::notices::TIMELINE_EMPTY_HINT,
                 color: config.theme.text_secondary,
                 font: egui::FontId::proportional(config.widget_layout.empty_hint_font_size),

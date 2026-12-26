@@ -5,7 +5,7 @@ name = "Anamorphic flare"
 about = "Stretches bright highlights into horizontal streaks"
 category = "Light"
 tags = ["lens", "cinematic"]
-author = "Fasticut"
+author = "Fasticreator"
 
 [[knob]]
 id = "shape"

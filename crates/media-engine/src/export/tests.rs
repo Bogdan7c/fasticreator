@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 fn folder(name: &str) -> PathBuf {
     let folder =
-        std::env::temp_dir().join(format!("fasticut-export-{}-{name}", std::process::id()));
+        std::env::temp_dir().join(format!("fasticreator-export-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     folder
 }

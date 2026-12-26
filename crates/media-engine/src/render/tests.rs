@@ -485,12 +485,12 @@ fn hdr_video_becomes_neutral_and_not_clipped() {
     assert!((200..250).contains(&white), "{white}");
 }
 
-/// Ручной замер: FASTICUT_BENCH_VIDEO=файл cargo test -p media-engine --release -- --ignored bench
+/// Ручной замер: FASTICREATOR_BENCH_VIDEO=файл cargo test -p media-engine --release -- --ignored bench
 #[test]
 #[ignore = "замер скорости на своём файле"]
 fn bench_two_animated_layers() {
     let path =
-        std::path::PathBuf::from(std::env::var_os("FASTICUT_BENCH_VIDEO").expect("нужен файл"));
+        std::path::PathBuf::from(std::env::var_os("FASTICREATOR_BENCH_VIDEO").expect("нужен файл"));
     let style = VisualStyle {
         scale_x: 0.5,
         scale_y: 0.5,
@@ -536,7 +536,7 @@ fn bench_two_animated_layers() {
 /// Правка шейдера видна в следующем кадре, а ошибка в нём не портит работающую картинку.
 #[test]
 fn shader_edited_on_disk_changes_the_picture_and_a_mistake_does_not_break_it() {
-    let folder = std::env::temp_dir().join(format!("fasticut-reload-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("fasticreator-reload-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("output.wgsl");
     let original = include_str!("shaders/output.wgsl");

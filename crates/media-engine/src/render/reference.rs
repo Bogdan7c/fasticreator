@@ -1,6 +1,6 @@
 //! Сверка рендера с сохранённым образцом: нужна, когда меняется путь кадра, а не сама картинка.
 //!
-//! `FASTICUT_REFERENCE=папка cargo test -p media-engine reference -- --ignored --nocapture`
+//! `FASTICREATOR_REFERENCE=папка cargo test -p media-engine reference -- --ignored --nocapture`
 //! в первый раз записывает кадры, затем сравнивает с ними каждый пиксель.
 use super::*;
 use crate::{test_support::*, timeline::*};
@@ -174,7 +174,7 @@ fn scenes(table: Arc<Lut>) -> Vec<(String, Timeline, f64)> {
 #[test]
 #[ignore = "сверка с сохранённым образцом"]
 fn reference_frames_match() {
-    let folder = PathBuf::from(std::env::var_os("FASTICUT_REFERENCE").expect("нужна папка"));
+    let folder = PathBuf::from(std::env::var_os("FASTICREATOR_REFERENCE").expect("нужна папка"));
     std::fs::create_dir_all(&folder).unwrap();
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let mut differences = Vec::new();
@@ -334,7 +334,7 @@ fn rich_title(moves: bool) -> VisualClip {
     title
 }
 
-/// Скорость сборки кадра. Печатает среднее время и худший кадр. `FASTICUT_SPEED=контур`
+/// Скорость сборки кадра. Печатает среднее время и худший кадр. `FASTICREATOR_SPEED=контур`
 /// оставляет только замеры с таким словом в названии.
 #[test]
 #[ignore = "замер скорости"]
@@ -357,7 +357,7 @@ fn reference_speed() {
     ];
     let colour = |count: usize| grade.iter().cycle().take(count).cloned().collect();
     let soft = vec![effect("gaussian_blur", &[("radius", 8.0)])];
-    let only = std::env::var("FASTICUT_SPEED").unwrap_or_default();
+    let only = std::env::var("FASTICREATOR_SPEED").unwrap_or_default();
     const HD: &str = "1920x1080";
     const UHD: &str = "3840x2160";
     let single = |effects| vec![vec![layer(1, UHD, 0.0, 1.0, effects)]];

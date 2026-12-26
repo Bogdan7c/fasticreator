@@ -59,7 +59,7 @@ These rules apply to every part of the project: player-core, render, decoder, wo
 
 ## GPU-first, CPU-orchestrated
 
-Owner's rule (26.12.2026). Every design in Fasticut starts from this principle. The processor decides what to do; the video card does the mass work.
+Owner's rule (26.12.2026). Every design in Fasticreator starts from this principle. The processor decides what to do; the video card does the mass work.
 
 1. Work that grows with the number of pixels, copies, points or particles belongs on the video card, preferably inside the shader that uses the result. The processor owns the document, the order of work and values that are single per layer or per frame.
 2. Results stay in video memory and feed the next computation or drawing directly. This is strict for all physics, old and new (owner, 26.12.2026: rigid bodies and letters, ropes, cloth, soft bodies, fracture, fluids, smoke): the full state, its history and its snapshots live only in video memory, and drawing reads them there. The processor never keeps trajectories and never uploads a simulated state back; it receives compact answers made on the card (hit events, the bounds of a selected object, one picked body), and their size does not grow with the number of bodies, knots or particles. Reading them back is allowed only for a consumer that lives on the processor (selection frames, clicks, files, tests), and only for the part it needs.

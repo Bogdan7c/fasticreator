@@ -1,6 +1,6 @@
 //! Чтение шаблона, который мог прислать кто угодно.
 use crate::{
-    manifest::{AttachedFile, FORMAT, Folder, Manifest, VERSION},
+    manifest::{AttachedFile, FORMAT, FORMER_FORMAT, Folder, Manifest, VERSION},
     print::Hashing,
     write::{MANIFEST, PROJECT},
 };
@@ -71,7 +71,7 @@ impl<R: Read + Seek> TemplateFile<R> {
             version: u32,
         }
         let header: Header = serde_json::from_slice(&bytes).map_err(|_| ReadError::NotATemplate)?;
-        if header.format != FORMAT || header.version == 0 {
+        if ![FORMAT, FORMER_FORMAT].contains(&header.format.as_str()) || header.version == 0 {
             return Err(ReadError::NotATemplate);
         }
         if header.version > VERSION {

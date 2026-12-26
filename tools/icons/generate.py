@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Превращает значки SVG в таблицу ломаных для crates/fasticut-ui.
+"""Превращает значки SVG в таблицу ломаных для crates/fasticreator-ui.
 
     python3 tools/icons/generate.py          записать таблицу
     python3 tools/icons/generate.py --check  только сверить: код 1, если таблица устарела
@@ -15,8 +15,8 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES = ROOT / "crates/fasticut-ui/icons/lucide"
-TABLE = ROOT / "crates/fasticut-ui/src/glyphs/lucide.rs"
+SOURCES = ROOT / "crates/fasticreator-ui/icons/lucide"
+TABLE = ROOT / "crates/fasticreator-ui/src/glyphs/lucide.rs"
 
 FIELD = 24.0
 TOLERANCE = 0.02

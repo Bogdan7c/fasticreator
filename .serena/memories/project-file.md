@@ -45,8 +45,8 @@
 
 
 ## Переименование формата (2026-10-04)
-- Schema owns FORMAT_NAME=`fasticut-project`, FILE_EXTENSION=`fcut`, DEFAULT_FILE_NAME=`Untitled.fcut`; version остаётся 1, содержимое не менялось. LEGACY_FORMAT_NAME=`opencut-project` разрешён только reader; LEGACY_FILE_EXTENSION=`ocut` реэкспортируется в picker для Open filter. Save filter/предлагаемое имя — только новый бренд.
-- Legacy чтение сохраняет прежний порядок header→version→body→model; не ослабляет foreign/version/value/restore проверки. Existing Save обновляет подпись по текущему пути; Save As создаёт `.fcut`, исходный файл остаётся неизменным.
+- Schema owns FORMAT_NAME=`fasticreator-project`, FILE_EXTENSION=`fcut`, DEFAULT_FILE_NAME=`Untitled.fcreator`; version остаётся 1, содержимое не менялось. LEGACY_FORMAT_NAME=`opencut-project` разрешён только reader; LEGACY_FILE_EXTENSION=`ocut` реэкспортируется в picker для Open filter. Save filter/предлагаемое имя — только новый бренд.
+- Legacy чтение сохраняет прежний порядок header→version→body→model; не ослабляет foreign/version/value/restore проверки. Existing Save обновляет подпись по текущему пути; Save As создаёт `.fcreator`, исходный файл остаётся неизменным.
 - Tests: `src/project_file/tests/branding.rs` (все fixtures: старый реальный файл→load→save new→reload, original preserved, future version и foreign format); `src/app/save_tests/branding.rs` (actual File Open→rendered document/status/name→Save As→background AtomicProjectWriter→reload). Кадры UI сценария имеют монотонное время.
 
 

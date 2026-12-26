@@ -279,7 +279,7 @@ fn a_sent_file_lands_on_the_shelf() {
     author.save();
     let file = author.app().state.library.templates.all[0].path.clone();
     let mut reader = Studio::new("app-template-receiver");
-    let wrong: PathBuf = reader.folder.file("wrong.fcuttemplate");
+    let wrong: PathBuf = reader.folder.file("wrong.fcreatortemplate");
     std::fs::write(&wrong, b"plain text").unwrap();
     let before = reader.app().document().clone();
     reader.app().import_files(&[wrong, file]);

@@ -1,4 +1,4 @@
-//! `cargo xtask` — задачи репозитория Fasticut, см. `docs/core/checks.md`.
+//! `cargo xtask` — задачи репозитория Fasticreator, см. `docs/core/checks.md`.
 
 mod check;
 mod selftest;

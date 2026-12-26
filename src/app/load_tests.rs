@@ -274,7 +274,7 @@ fn a_large_document_keeps_selection_and_history() {
 /// Стоимость кадра длинного монтажа: 1200 клипов в окне целиком, под курсором и при игре.
 ///
 /// Числа печатаются, а не утверждаются: они зависят от машины. Запуск:
-/// `cargo test --release -p fasticut --bins long_project_frame_cost -- --ignored --nocapture`.
+/// `cargo test --release -p fasticreator --bins long_project_frame_cost -- --ignored --nocapture`.
 #[test]
 #[ignore = "замер, а не проверка"]
 fn long_project_frame_cost() {

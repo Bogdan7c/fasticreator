@@ -10,4 +10,4 @@ Human-readable: `docs/video-networks.md` (scope decided by the owner: only netwo
 - App: `[smooth_motion]` = `workspace/smooth.rs::SmoothSettings`; `engine/smooth_frames.rs::SmoothRecipe` travels to the helpers (`OpenMontage`, `ExportTask`); `Shelves::smooth`; `CacheKind::SmoothFrames`; `CacheTask::Smooth`; `app/smooth_desk.rs` (needs, progress, next part), run by `cache_desk`. `playback_bridge` refreshes the picture when the shelf `edition` changes. `state/prepared.rs::PreparedView` is shared with stabilisation edges.
 - Export sets `timeline.frame_rate` to the file rate, draws what is missing in separate helper processes; a failure leaves blending and does not break export.
 - UI: "Frames" row in Speed (`ui/inspector/timing.rs`): at unusual speed Repeat/Blend/Smooth, at normal speed Repeat/Smooth only if the file has fewer frames per second than the project.
-- Tests: `neural between::`, `media-engine smooth::`, `app::smooth_desk::tests`; real files through `FASTICUT_BETWEEN`, `FASTICUT_STRIP`.
+- Tests: `neural between::`, `media-engine smooth::`, `app::smooth_desk::tests`; real files through `FASTICREATOR_BETWEEN`, `FASTICREATOR_STRIP`.

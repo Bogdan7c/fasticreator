@@ -363,7 +363,7 @@ fn written_file_is_readable_for_a_human() {
     // Собираем текст файла из стартовых настроек.
     let text = store::encode(&WorkspaceSettings::default()).expect("настройки должны собираться");
     // Заголовок объясняет, что это за файл.
-    assert!(text.starts_with("# Настройки рабочего пространства Fasticut"));
+    assert!(text.starts_with("# Настройки рабочего пространства Fasticreator"));
     // Версия формата записана отдельным ключом.
     assert!(text.contains("version = 2"));
     // Авто-режим ничего не пишет: иначе чужая геометрия снова стала бы «выбором пользователя».

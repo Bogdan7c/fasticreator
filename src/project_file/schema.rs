@@ -24,18 +24,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 // Имя формата в файле: по нему мы отличаем наш файл от чужого.
-pub const FORMAT_NAME: &str = "fasticut-project";
-// Прежняя подпись принимается только при чтении: переименование не теряет проекты владельца.
-pub const LEGACY_FORMAT_NAME: &str = "opencut-project";
+pub const FORMAT_NAME: &str = "fasticreator-project";
+// Прежние подписи принимаются только при чтении: переименование не теряет проекты.
+pub const FORMER_FORMAT_NAMES: [&str; 2] = ["fasticut-project", "opencut-project"];
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
 pub const FORMAT_VERSION: u32 = 50;
 // Расширение файла проекта.
-pub const FILE_EXTENSION: &str = "fcut";
-// Старое расширение остаётся в фильтре открытия, новые файлы предлагаются только как .fcut.
-pub const LEGACY_FILE_EXTENSION: &str = "ocut";
+pub const FILE_EXTENSION: &str = "fcreator";
+// Прежние расширения остаются в фильтре открытия, новые файлы предлагаются только как .fcreator.
+pub const FORMER_FILE_EXTENSIONS: [&str; 2] = ["fcut", "ocut"];
 // Имя файла, которое предлагается для проекта без имени.
-pub const DEFAULT_FILE_NAME: &str = "Untitled.fcut";
+pub const DEFAULT_FILE_NAME: &str = "Untitled.fcreator";
 
 // Шапка файла: читается отдельно от тела, чтобы версия проверялась раньше разбора проекта.
 // Поля шапки читаются с значением по умолчанию: чужой или неполный файл должен получить

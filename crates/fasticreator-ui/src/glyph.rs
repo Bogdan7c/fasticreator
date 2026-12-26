@@ -115,7 +115,7 @@ impl Icon {
     fn mask(&self, context: &Context, size: f32, pixels_per_point: f32) -> CachedMask {
         let key = (self.glyph.name, self.finish);
         let scale = (size.to_bits(), pixels_per_point.to_bits());
-        let id = Id::new(("fasticut-icon", key, scale));
+        let id = Id::new(("fasticreator-icon", key, scale));
         if let Some(cached) = context.data_mut(|memory| memory.get_temp::<CachedMask>(id)) {
             return cached;
         }

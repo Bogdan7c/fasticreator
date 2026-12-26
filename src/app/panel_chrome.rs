@@ -13,7 +13,7 @@ use egui::{Color32, Margin, Rect, Stroke, StrokeKind, Ui};
 use crate::config::PanelChrome;
 use crate::workspace::PanelId;
 // Импортируем painter углов: он общий для всех панелей.
-use fasticut_ui::panel_surface::paint_corner_masks;
+use fasticreator_ui::panel_surface::paint_corner_masks;
 
 /// Внешние отступы рамок трёх панелей, выведенные из токенов оправы.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

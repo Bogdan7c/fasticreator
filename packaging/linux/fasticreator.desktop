@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Fasticreator
+GenericName=Video Editor
+GenericName[ru]=Видеоредактор
+Comment=Edit video, motion graphics and physics in one timeline
+Comment[ru]=Монтаж видео, моушен-графика и физика на одном таймлайне
+Exec=fasticreator %f
+Icon=fasticreator
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+MimeType=application/x-fasticreator-project;
+StartupWMClass=fasticreator

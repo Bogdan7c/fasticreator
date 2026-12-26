@@ -59,7 +59,7 @@ fn check(pixels: &crate::test_support::Pixels, frame: usize, allowed: u8) {
 const JUMPS: [usize; 5] = [4, 0, 8, 7, 1];
 
 fn written(format: FilmFormat) -> std::path::PathBuf {
-    let name = format!("fasticut-film-{}-{}", format.key(), std::process::id());
+    let name = format!("fasticreator-film-{}-{}", format.key(), std::process::id());
     let path = std::env::temp_dir().join(name);
     let style = FilmStyle {
         format,
@@ -131,12 +131,12 @@ fn a_film_plays_in_an_ordinary_montage() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Печатает замер: `FASTICUT_FILM_FORMAT=apv cargo test … trial_of_a_format -- --ignored --nocapture`.
+/// Печатает замер: `FASTICREATOR_FILM_FORMAT=apv cargo test … trial_of_a_format -- --ignored --nocapture`.
 #[test]
 #[ignore = "кодирует на видеокарте: только отдельным процессом"]
 fn trial_of_a_format() {
-    let key = std::env::var("FASTICUT_FILM_FORMAT").unwrap_or_else(|_| "hevc".into());
-    let folder = std::env::temp_dir().join(format!("fasticut-trial-{}", std::process::id()));
+    let key = std::env::var("FASTICREATOR_FILM_FORMAT").unwrap_or_else(|_| "hevc".into());
+    let folder = std::env::temp_dir().join(format!("fasticreator-trial-{}", std::process::id()));
     let style = FilmStyle {
         format: FilmFormat::from_key(&key).unwrap(),
         quality: FilmQuality::Balanced,

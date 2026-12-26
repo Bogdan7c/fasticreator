@@ -30,7 +30,7 @@ fn saved_file_is_read_back_as_the_same_document() {
     // Готовим временный каталог.
     let directory = TempDir::new("save-open");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем документ набора данных.
     let project = fixture_project(FixtureId::Demo);
     // Сохраняем документ настоящей атомарной записью.
@@ -47,7 +47,7 @@ fn saved_file_is_read_back_as_the_same_document() {
     // Время сохранения известно: его взяли у файла.
     assert!(loaded.written_at.is_some());
     // В каталоге остался только файл проекта: временных файлов не осталось.
-    assert_eq!(directory.entries(), vec!["project.fcut".to_string()]);
+    assert_eq!(directory.entries(), vec!["project.fcreator".to_string()]);
 }
 
 // Проверяем, что время успешной записи приходит от записи, а не откуда-то ещё.
@@ -61,7 +61,7 @@ fn successful_write_time_comes_from_the_writer() {
         // Документ набора данных.
         &fixture_project(FixtureId::Demo),
         // Путь, по которому «пишет» подставной исполнитель.
-        &TempDir::new("writer-time").file("project.fcut"),
+        &TempDir::new("writer-time").file("project.fcreator"),
         // Исполнитель сообщает своё время.
         &FakeWriter::reporting(written_at),
     )
@@ -77,7 +77,7 @@ fn failed_write_keeps_previous_file() {
     // Готовим временный каталог.
     let directory = TempDir::new("failed-write");
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Собираем первый документ.
     let first = project_with_asset_path("/media/first.mp4");
     // Сохраняем его: это прежний файл, который должен уцелеть.
@@ -118,7 +118,7 @@ fn missing_directory_reports_write_error() {
     // Готовим временный каталог.
     let directory = TempDir::new("missing-directory");
     // Путь лежит в каталоге, которого нет.
-    let path = directory.file("nested/project.fcut");
+    let path = directory.file("nested/project.fcreator");
     // Запись обязана отказать с причиной «не найдено».
     let error = save_document(
         // Документ набора данных.
@@ -151,7 +151,7 @@ fn target_path_is_a_directory_reports_write_error() {
     // Готовим временный каталог.
     let directory = TempDir::new("target-directory");
     // Занимаем путь файла проекта каталогом.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     fs::create_dir(&path).expect("каталог-заглушка должен создаваться");
     // Запись обязана отказать.
     let error = save_document(
@@ -171,7 +171,7 @@ fn target_path_is_a_directory_reports_write_error() {
     // Каталог-заглушка по-прежнему на месте.
     assert!(path.is_dir());
     // Временный файл убран: в каталоге только сама заглушка.
-    assert_eq!(directory.entries(), vec!["project.fcut".to_string()]);
+    assert_eq!(directory.entries(), vec!["project.fcreator".to_string()]);
 }
 
 // Проверяем, что отсутствие файла проекта сообщается отдельной причиной.
@@ -179,7 +179,7 @@ fn target_path_is_a_directory_reports_write_error() {
 // Тест отсутствующего файла.
 fn missing_file_reports_read_error() {
     // Путь в существующем каталоге, но файла нет.
-    let path = TempDir::new("missing-file").file("project.fcut");
+    let path = TempDir::new("missing-file").file("project.fcreator");
     // Чтение обязано отказать с причиной «не найдено».
     assert_eq!(
         load_document(&path),
@@ -199,7 +199,7 @@ fn unreadable_file_reports_read_error() {
     // Готовим временный каталог.
     let directory = TempDir::new("unreadable");
     // Сохраняем документ, чтобы файл существовал.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     save_document(
         // Документ набора данных.
         &fixture_project(FixtureId::Demo),
@@ -239,7 +239,7 @@ fn unavailable_source_is_kept_and_reported() {
     // Собираем документ, который ссылается на этот файл.
     let project = project_with_asset_path(media.to_str().expect("путь должен быть строкой"));
     // Путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Сохраняем документ, пока файл материала на месте.
     save_document(&project, &path, &AtomicProjectWriter).expect("первая запись должна удаваться");
     // Файл материала исчезает.
@@ -268,7 +268,7 @@ fn source_with_existing_file_is_resolved() {
     let media = directory.file("clip.mp4");
     fs::write(&media, b"synthetic").expect("файл материала должен создаваться");
     // Готовим путь файла проекта.
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     // Сохраняем документ со ссылкой на существующий файл.
     save_document(
         // Документ со ссылкой на файл материала.

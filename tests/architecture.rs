@@ -148,7 +148,8 @@ fn importing_the_program_root_is_reported() {
 
 /// Программа из модуля `model` с такими файлами: разбор идёт тем же кодом, что и по настоящей.
 fn program_of(name: &str, model_files: &[(&str, &str)]) -> Vec<rules::source::SourceFile> {
-    let root = std::env::temp_dir().join(format!("fasticut-arch-{name}-{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("fasticreator-arch-{name}-{}", std::process::id()));
     let model = root.join("src/model");
     fs::create_dir_all(&model).unwrap();
     fs::write(root.join("src/main.rs"), "mod model; mod app; fn main() {}").unwrap();

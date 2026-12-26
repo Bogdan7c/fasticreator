@@ -11,8 +11,8 @@
 #
 # Составлен прогоном без /dev/dri на lavapipe (как получить — docs/core/checks.md).
 
-fasticut::app::playback_bridge::tests::silent_video_plays_from_the_document_to_video_memory | видеоблок | кадры из файла декодируются только через VAAPI
-fasticut::engine::provider::tests::thumbnail_arrives_as_a_texture_of_the_requested_size | видеоблок | кадры из файла декодируются только через VAAPI
+fasticreator::app::playback_bridge::tests::silent_video_plays_from_the_document_to_video_memory | видеоблок | кадры из файла декодируются только через VAAPI
+fasticreator::engine::provider::tests::thumbnail_arrives_as_a_texture_of_the_requested_size | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::cutouts::scout::tests::a_frame_of_a_file_answers_about_any_hint | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::cutouts::shown_tests::a_flash_on_one_frame_is_gone_and_can_be_brought_back | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::cutouts::shown_tests::a_jump_too_long_to_keep_leaves_the_mask_alone | видеоблок | кадры из файла декодируются только через VAAPI
@@ -74,21 +74,21 @@ media-engine::steady::hard_tests::compressed_grain_in_the_dark_is_not_taken_for_
 media-engine::steady::rim_tests::edges_are_shown_around_the_frame_and_may_disappear | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::tracking::tests::frames_from_the_hardware_decoder_are_followed | видеоблок | кадры из файла декодируются только через VAAPI
 
-fasticut::app::visual_tests::control_states_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
-fasticut::app::visual_tests::editing_states_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
-fasticut::app::visual_tests::fixed_size_and_zoom_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
-fasticut::app::visual_tests::light_theme_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
+fasticreator::app::visual_tests::control_states_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
+fasticreator::app::visual_tests::editing_states_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
+fasticreator::app::visual_tests::fixed_size_and_zoom_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
+fasticreator::app::visual_tests::light_theme_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
 
-fasticut::app::playback_bridge::tests::audio_file_plays_without_a_picture_and_without_errors | звук | ждёт, что звук пойдёт, а звуковой карты нет
+fasticreator::app::playback_bridge::tests::audio_file_plays_without_a_picture_and_without_errors | звук | ждёт, что звук пойдёт, а звуковой карты нет
 
 media-engine::playback::tests::playback_shows_frames_in_order_on_time_and_stops_at_the_end | случайность | проверяет кадр из файла, только если тот успел показаться
 
-fasticut::engine::solids::kept_tests::a_fall_too_long_for_the_memory_is_kept_whole | нагрузка | запись падения в файл не укладывается в минуту
-fasticut::engine::solids::kept_tests::a_hostile_file_cannot_hurt | нагрузка | запись падения в файл не укладывается в минуту
-fasticut::engine::solids::kept_tests::a_prepared_fall_waits_in_the_cache | нагрузка | запись падения в файл не укладывается в минуту
-fasticut::engine::solids::kept_tests::abandoned_files_are_swept_away | нагрузка | запись падения в файл не укладывается в минуту
-fasticut::engine::solids::kept_tests::an_outdated_fall_is_never_shown | нагрузка | запись падения в файл не укладывается в минуту
-fasticut::engine::speech::tests::a_real_file_becomes_lines_on_the_timeline | нагрузка | распознавание на программной карте не укладывается в минуту
+fasticreator::engine::solids::kept_tests::a_fall_too_long_for_the_memory_is_kept_whole | нагрузка | запись падения в файл не укладывается в минуту
+fasticreator::engine::solids::kept_tests::a_hostile_file_cannot_hurt | нагрузка | запись падения в файл не укладывается в минуту
+fasticreator::engine::solids::kept_tests::a_prepared_fall_waits_in_the_cache | нагрузка | запись падения в файл не укладывается в минуту
+fasticreator::engine::solids::kept_tests::abandoned_files_are_swept_away | нагрузка | запись падения в файл не укладывается в минуту
+fasticreator::engine::solids::kept_tests::an_outdated_fall_is_never_shown | нагрузка | запись падения в файл не укладывается в минуту
+fasticreator::engine::speech::tests::a_real_file_becomes_lines_on_the_timeline | нагрузка | распознавание на программной карте не укладывается в минуту
 media-engine::denoise::film_tests::a_noisy_file_is_shown_clean_and_the_knob_returns_the_grain | нагрузка | проверка чистки ждёт фоновый счёт и не успевает
 media-engine::denoise::tests::noise_goes_away_from_things_that_stand_and_things_that_move | нагрузка | чистка на занятой машине не добирает обещанного качества
 media-engine::denoise::tests::repeated_frames_do_not_fool_the_cleaner | нагрузка | чистка на занятой машине не добирает обещанного качества

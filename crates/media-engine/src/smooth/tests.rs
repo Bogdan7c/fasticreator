@@ -49,7 +49,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let name = format!("fasticut-smooth-{name}-{}", std::process::id());
+        let name = format!("fasticreator-smooth-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&folder).unwrap();
         Self(folder)
@@ -415,11 +415,11 @@ fn silly_numbers_are_limited() {
     assert_eq!(shelf.shutter(), 0.0);
 }
 
-/// Живые ролики: `FASTICUT_STRIP` — «файл секунд». Печатает, где найдены склейки и повторы.
+/// Живые ролики: `FASTICREATOR_STRIP` — «файл секунд». Печатает, где найдены склейки и повторы.
 #[test]
 #[ignore = "нужно видео"]
 fn cuts_and_repeats_of_a_real_file() {
-    let order = std::env::var("FASTICUT_STRIP").unwrap();
+    let order = std::env::var("FASTICREATOR_STRIP").unwrap();
     let (file, length) = order.rsplit_once(' ').unwrap();
     let file = Path::new(file);
     let end = seconds(length.parse().unwrap());

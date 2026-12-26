@@ -1,4 +1,4 @@
-# Fasticut
+# Fasticreator
 
 Rust/egui desktop video editor (Linux, Wayland, Radeon). Classic multi-track timeline with professional, Final-Cut-like functions. Real playback on FFmpeg 9.1 since December 2026.
 
@@ -47,7 +47,7 @@ Owner decisions (binding):
 - Voice recording (microphone, countdown, takes, sync): `mem:voice-recording`.
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.
 - `src/shell` native window and shared GPU device: `mem:native-shell`, `mem:egui-boundary`.
-- `crates/fasticut-ui` painter primitives and icons: `mem:icon-glyphs`.
+- `crates/fasticreator-ui` painter primitives and icons: `mem:icon-glyphs`.
 - Commands `mem:suggested_commands`, done criteria `mem:task_completion`, versions `mem:tech_stack`.
 
 ## Invariants
@@ -55,7 +55,7 @@ Owner decisions (binding):
 - A clip's stream must exist in its source and match the track kind. Sources without sound, without picture and still images are normal.
 - Document change that does not affect output (markers, selection, names) must not touch playback.
 - One gesture or command = one history entry; no-op creates none.
-- File `.fcut` (current version: `FORMAT_VERSION` in `src/project_file`; the lowest that fits the content is written); new optional fields are written only when non-default, old `.ocut` files stay readable (owner has a real one).
+- File `.fcreator` (current version: `FORMAT_VERSION` in `src/project_file`; the lowest that fits the content is written); new optional fields are written only when non-default, old `.ocut` files stay readable (owner has a real one).
 - UI strings English, no third-party trademarks (test in `config`); code comments Russian for non-obvious logic.
 - No buttons without an action.
 

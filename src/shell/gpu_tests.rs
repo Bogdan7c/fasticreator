@@ -13,7 +13,7 @@ struct Probe {
     repaint: EventLoopProxy<RepaintAt>,
     phase: usize,
     error: Option<anyhow::Error>,
-    /// Нарушения правил Vulkan; собираются при `FASTICUT_GPU_CHECK=1`.
+    /// Нарушения правил Vulkan; собираются при `FASTICREATOR_GPU_CHECK=1`.
     complaints: Vec<String>,
     input_probe: input_probe::InputProbe,
     input_verified: bool,

@@ -28,7 +28,7 @@ pub enum ShaderOrigin {
 
 impl ShaderOrigin {
     /// Имя переменной окружения с папкой шейдеров.
-    pub const VARIABLE: &str = "FASTICUT_SHADERS";
+    pub const VARIABLE: &str = "FASTICREATOR_SHADERS";
 
     pub fn from_environment() -> Self {
         std::env::var_os(Self::VARIABLE)

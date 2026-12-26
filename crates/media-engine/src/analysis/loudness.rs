@@ -271,11 +271,11 @@ mod tests {
     }
 
     /// Сверка догадки «речь или нет» на своих файлах:
-    /// `FASTICUT_LISTEN=файл:файл cargo test -p media-engine --lib what_is_heard -- --ignored --nocapture`.
+    /// `FASTICREATOR_LISTEN=файл:файл cargo test -p media-engine --lib what_is_heard -- --ignored --nocapture`.
     #[test]
     #[ignore = "слушает файлы, которые назовут"]
     fn what_is_heard() {
-        let Ok(files) = std::env::var("FASTICUT_LISTEN") else {
+        let Ok(files) = std::env::var("FASTICREATOR_LISTEN") else {
             return;
         };
         for file in files.split(':') {

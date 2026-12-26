@@ -30,7 +30,7 @@ use std::{
 };
 
 /// Начало каждого такого файла вместе с номером формата. Номер растёт, когда меняется сам файл, а не расчёт: старое падение
-/// обязано играть и в новой программе.
+/// обязано играть и в новой программе. Прежнее имя программы в нём поэтому не меняется.
 const MARK: &[u8; 12] = b"FASTICUT-FL1";
 /// Расширение файла рядом с проектом. В кеше имена без расширения: по ним его и чистят.
 pub(crate) const EXTENSION: &str = "physics";
@@ -247,7 +247,7 @@ impl KeptShelf {
     }
 }
 
-/// Папка для посчитанного рядом с файлом проекта: «Реклама Physics» возле «Реклама.fcut».
+/// Папка для посчитанного рядом с файлом проекта: «Реклама Physics» возле «Реклама.fcreator».
 pub(crate) fn folder_beside(project: &Path) -> PathBuf {
     let stem = project.file_stem().unwrap_or_default().to_string_lossy();
     project.with_file_name(format!("{stem} Physics"))
@@ -476,7 +476,7 @@ impl TapeWriter {
         const WAITING: usize = 2;
         let (reels, queue) = sync_channel::<Vec<u8>>(WAITING);
         std::thread::Builder::new()
-            .name("fasticut-keep-physics".into())
+            .name("fasticreator-keep-physics".into())
             .spawn(move || {
                 let written = write(&order, queue, &report.done);
                 let written = written.and_then(|()| KeptTape::open(&order.path));

@@ -267,7 +267,7 @@ fn an_absent_font_does_not_hide_absent_files() {
     )]);
     let document = Box::new(app.document().clone());
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
-        path: "film.fcut".into(),
+        path: "film.fcreator".into(),
         document,
         written_at: None,
         unresolved: vec![MediaId::from_value(7)],
@@ -315,15 +315,15 @@ fn titles_with_different_fonts_get_one_weight() {
 
 /// Картинка всего инспектора: смотрит человек.
 #[test]
-#[ignore = "пишет картинку в FASTICUT_GALLERY"]
+#[ignore = "пишет картинку в FASTICREATOR_GALLERY"]
 fn title_inspector_picture() {
-    let folder = std::env::var("FASTICUT_GALLERY").expect("папка для картинки");
+    let folder = std::env::var("FASTICREATOR_GALLERY").expect("папка для картинки");
     let mut project = Project::new(Default::default());
     let track = project.add_track(TrackKind::Text, "T1");
     let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
     let frame = project.settings().frame_size();
     let template = &crate::model::text::ready_templates()[12];
-    let spec = ClipSpec::text("title", "Fasticut", range)
+    let spec = ClipSpec::text("title", "Fasticreator", range)
         .with_text_fitted_to(frame)
         .with_text_template(template);
     let clip = project.add_clip(track, spec).unwrap();

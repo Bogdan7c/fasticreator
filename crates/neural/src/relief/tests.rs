@@ -117,7 +117,7 @@ pub(super) struct Folder(pub(super) PathBuf);
 impl Folder {
     pub(super) fn new(name: &str, design: Design, weights: &[u8]) -> Self {
         let folder =
-            std::env::temp_dir().join(format!("fasticut-relief-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("fasticreator-relief-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join(design.file()), weights).unwrap();
         Self(folder)
@@ -199,7 +199,7 @@ fn a_relief_knows_where_its_points_are() {
     assert_eq!(Relief::new(4, 2, vec![Spot::default(); 7]), None);
 }
 
-/// Настоящая модель: `FASTICUT_RELIEF` — `model.pt`, `FASTICUT_RELIEF_ANSWER` — ответ программы.
+/// Настоящая модель: `FASTICREATOR_RELIEF` — `model.pt`, `FASTICREATOR_RELIEF_ANSWER` — ответ программы.
 #[test]
 #[ignore = "нужна скачанная модель: cargo test -p neural --release relief -- --ignored --nocapture"]
 fn a_real_model_answers_like_the_original_program() {
@@ -210,7 +210,8 @@ fn a_real_model_answers_like_the_original_program() {
         across: 80,
         down: 45,
     };
-    let model = ReliefModel::build(&gpu, Design::Relief, &file("FASTICUT_RELIEF"), tiles).unwrap();
+    let model =
+        ReliefModel::build(&gpu, Design::Relief, &file("FASTICREATOR_RELIEF"), tiles).unwrap();
     println!(
         "сборка {:?}, порций {}",
         start.elapsed(),
@@ -221,7 +222,7 @@ fn a_real_model_answers_like_the_original_program() {
     let start = Instant::now();
     let given = count(&gpu, &model, &picture);
     println!("кадр {:?}", start.elapsed());
-    let accuracies = compare(&file("FASTICUT_RELIEF_ANSWER"), &given);
+    let accuracies = compare(&file("FASTICREATOR_RELIEF_ANSWER"), &given);
     println!("наклон, место, видимость: {accuracies:.1?} дБ");
     assert!(
         accuracies.iter().all(|share| *share > 30.0),

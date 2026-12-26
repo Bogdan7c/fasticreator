@@ -36,7 +36,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let own = format!("fasticut-kept-{name}-{}", std::process::id());
+        let own = format!("fasticreator-kept-{name}-{}", std::process::id());
         let path = std::env::temp_dir().join(own);
         // Следы прошлого запуска, если он упал.
         let _ = fs::remove_dir_all(&path);

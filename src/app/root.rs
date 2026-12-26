@@ -9,7 +9,7 @@ use egui::{Context, Id, LayerId, Ui, UiBuilder};
 pub(super) fn show(context: &Context, compose: impl FnOnce(&mut Ui)) {
     let mut root = Ui::new(
         context.clone(),
-        Id::new((context.viewport_id(), "fasticut_editor_root")),
+        Id::new((context.viewport_id(), "fasticreator_editor_root")),
         UiBuilder::new()
             .layer_id(LayerId::background())
             .max_rect(context.viewport_rect()),

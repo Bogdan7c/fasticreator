@@ -1,7 +1,7 @@
 //! Случайный монтаж мышью и клавишами: что бы человек ни делал, проект остаётся целым.
 //!
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
-//! `FASTICUT_RANDOM_EDITS=200 cargo test random_edits`.
+//! `FASTICREATOR_RANDOM_EDITS=200 cargo test random_edits`.
 
 #[path = "random_charts_tests.rs"]
 mod charts;
@@ -1098,7 +1098,7 @@ fn play_run(seed: u64, montage: Montage) {
 
     // Файл хранит ровно то, что на экране.
     let folder = TempDir::new("random-edits");
-    let path = folder.file("random.fcut");
+    let path = folder.file("random.fcreator");
     let finished = window.app().controller.confirmed_document().clone();
     save_document(&finished, &path, &AtomicProjectWriter).unwrap();
     let loaded = load_document(&path).unwrap_or_else(|error| {
@@ -1106,7 +1106,7 @@ fn play_run(seed: u64, montage: Montage) {
     });
     // Сверяются файлы: затухание длиннее клипа хранится в памяти целиком, а в файл идёт
     // видимая часть.
-    let again = folder.file("again.fcut");
+    let again = folder.file("again.fcreator");
     save_document(&loaded.document, &again, &AtomicProjectWriter).unwrap();
     let [saved, opened] = [&path, &again].map(|file| std::fs::read_to_string(file).unwrap());
     assert!(
@@ -1148,7 +1148,7 @@ fn play_run(seed: u64, montage: Montage) {
 }
 
 fn play_runs(montage: Montage) {
-    let runs = std::env::var("FASTICUT_RANDOM_EDITS")
+    let runs = std::env::var("FASTICREATOR_RANDOM_EDITS")
         .ok()
         .map_or(DEFAULT_RUNS, |runs| runs.parse().expect("число прогонов"));
     let workers = std::thread::available_parallelism().map_or(1, |count| count.get().min(6)) as u64;

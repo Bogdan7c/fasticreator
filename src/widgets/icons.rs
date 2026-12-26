@@ -2,7 +2,7 @@
 //! UI-крейт не знает о каталогах, источниках или документе редактора.
 
 use crate::library::LibraryTab;
-pub use fasticut_ui::icons::{IconKind, draw_icon};
+pub use fasticreator_ui::icons::{IconKind, draw_icon};
 
 /// Значок вкладки библиотеки.
 pub fn for_tab(tab: LibraryTab) -> IconKind {

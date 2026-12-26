@@ -166,7 +166,7 @@ fn the_export_button_accepts_the_open_crop_first() {
 #[test]
 fn saving_under_a_moving_hand_writes_what_is_settled() {
     let folder = TempDir::new("save-under-hand");
-    let path = folder.file("project.fcut");
+    let path = folder.file("project.fcreator");
     let mut window = Window::new();
     let clip = window.video(0);
     let settled = window.app().document().clone();

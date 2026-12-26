@@ -79,7 +79,7 @@ cargo test -p neural --release --test voice -- --ignored --nocapture   # ско�
 Включается у звукового клипа: **Clean voice** в инспекторе. Устройство — `media_engine::cleaning`.
 
 - Чистый звук считается один раз и лежит на диске минутными кусками:
-  `~/.cache/fasticut/clean-voices`. Папка файла названа по пути, размеру, времени правки и версии
+  `~/.cache/fasticreator/clean-voices`. Папка файла названа по пути, размеру, времени правки и версии
   сети, поэтому изменённый файл очистится заново. Правка сети требует поднять `voice::VERSION`.
 - Кусок принадлежит файлу, а не клипу: после разреза, переезда или смены скорости считать заново
   не надо. Считаются только минуты, которые есть в монтаже, и первыми — рядом с курсором.
@@ -127,7 +127,7 @@ EdgeTAM, авторы Meta, лицензия Apache-2.0. Файл весов (56
 
 ```sh
 python crates/neural/models/follow/reference.py <папка EdgeTAM> real <эталон>
-FASTICUT_FOLLOW_MODEL=<папка модели> FASTICUT_FOLLOW_REFERENCE=<эталон> \
+FASTICREATOR_FOLLOW_MODEL=<папка модели> FASTICREATOR_FOLLOW_REFERENCE=<эталон> \
   cargo test -p neural --release --lib follow -- --ignored --nocapture
 ```
 
@@ -172,7 +172,7 @@ Radeon 780M. Веса лежат в файле PyTorch: `checkpoint.rs` чита
 | --- | --- |
 | `crates/model-store` | Каталог моделей (`catalogue.toml`), докачка, сверка суммы. Чтобы добавить модель семейства Whisper, достаточно дописать её туда. |
 | `neural::speech` | Сама сеть: звук в текст. |
-| `media-engine::transcript` | Делит файл на участки по две минуты с границами в паузах, кормит сеть от курсора к краям, хранит готовое в `~/.cache/fasticut/transcripts`. |
+| `media-engine::transcript` | Делит файл на участки по две минуты с границами в паузах, кормит сеть от курсора к краям, хранит готовое в `~/.cache/fasticreator/transcripts`. |
 | `src/engine/speech` | Какие места файлов нужны монтажу и куда на нём попадает каждая фраза. |
 | `src/app/transcript.rs` | Когда качать, слушать и молчать. |
 
@@ -208,8 +208,8 @@ Whisper (OpenAI): large-v3 (Apache-2.0) и large-v3-turbo (MIT). Файлы мо
 ряд перечитывал всю таблицу, были медленнее в 20 раз.
 
 ```sh
-FASTICUT_SPEECH_MODEL=<папка> cargo test -p neural --release --lib speed -- --ignored --nocapture
-FASTICUT_SPEECH_MODEL=<папка> FASTICUT_SPEECH_SOUND=<f32, 16 кГц> \
+FASTICREATOR_SPEECH_MODEL=<папка> cargo test -p neural --release --lib speed -- --ignored --nocapture
+FASTICREATOR_SPEECH_MODEL=<папка> FASTICREATOR_SPEECH_SOUND=<f32, 16 кГц> \
   cargo test -p neural --release --lib real_speech -- --ignored --nocapture
 ```
 

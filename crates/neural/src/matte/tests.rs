@@ -118,7 +118,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let own = format!("fasticut-matte-{name}-{}", std::process::id());
+        let own = format!("fasticreator-matte-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(own);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join(FILES[0]), TINY).unwrap();
@@ -328,14 +328,14 @@ fn a_retoucher_without_a_model_is_an_error() {
     assert!(Retoucher::open(gpu, neural, nowhere, FRAME, CELLS).is_err());
 }
 
-/// Настоящая модель: `FASTICUT_MATTE` — `model.safetensors`, `FASTICUT_MATTE_ANSWER` — ответ программы.
+/// Настоящая модель: `FASTICREATOR_MATTE` — `model.safetensors`, `FASTICREATOR_MATTE_ANSWER` — ответ программы.
 #[test]
 #[ignore = "нужна скачанная модель: cargo test -p neural --release matte -- --ignored --nocapture"]
 fn a_real_model_draws_the_same_edge_as_the_original_program() {
     let file = |name: &str| std::fs::read(Path::new(&std::env::var_os(name).unwrap())).unwrap();
     let gpu = device();
     let start = Instant::now();
-    let model = MatteModel::build(&gpu, &file("FASTICUT_MATTE")).unwrap();
+    let model = MatteModel::build(&gpu, &file("FASTICREATOR_MATTE")).unwrap();
     println!(
         "сборка {:?}, порций {}, веса {} МБ",
         start.elapsed(),
@@ -356,7 +356,7 @@ fn a_real_model_draws_the_same_edge_as_the_original_program() {
         "по порциям, мс: {:.1?}",
         portions(&gpu, &model, &mut session, &picture)
     );
-    let [most, mean] = misses(&file("FASTICUT_MATTE_ANSWER"), &given);
+    let [most, mean] = misses(&file("FASTICREATOR_MATTE_ANSWER"), &given);
     println!("промах: самый большой {most:.5}, средний {mean:.6}");
     assert!(most < 0.02 && mean < 0.001, "{most} {mean}");
 }

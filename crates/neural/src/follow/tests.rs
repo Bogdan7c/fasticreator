@@ -353,7 +353,7 @@ fn a_given_shape_is_followed_like_in_the_original_program() {
 fn a_picture_from_video_memory_is_looked_at_through_the_queue() {
     let gpu = Gpu::headless(Validation::Strict).unwrap();
     let neural = Neural::start(gpu.clone(), || {}).unwrap();
-    let folder = std::env::temp_dir().join(format!("fasticut-lookout-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("fasticreator-lookout-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join(FILES[0]), REFERENCE).unwrap();
     let size = Size {
@@ -445,7 +445,7 @@ fn every_reading_of_a_point_matches_the_original_program() {
 fn a_studied_picture_answers_about_any_point_through_the_queue() {
     let gpu = Gpu::headless(Validation::Strict).unwrap();
     let neural = Neural::start(gpu.clone(), || {}).unwrap();
-    let name = format!("fasticut-pick-{}", std::process::id());
+    let name = format!("fasticreator-pick-{}", std::process::id());
     let folder = std::env::temp_dir().join(name);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join(FILES[0]), REFERENCE).unwrap();
@@ -498,12 +498,12 @@ fn a_studied_picture_answers_about_any_point_through_the_queue() {
 }
 
 /// Настоящая модель против официальной программы и её скорость. Папка модели — в
-/// `FASTICUT_FOLLOW_MODEL`, эталон от `reference.py … real` — в `FASTICUT_FOLLOW_REFERENCE`.
+/// `FASTICREATOR_FOLLOW_MODEL`, эталон от `reference.py … real` — в `FASTICREATOR_FOLLOW_REFERENCE`.
 #[test]
 #[ignore = "нужна скачанная модель: cargo test -p neural --release follow -- --ignored --nocapture"]
 fn a_real_model_answers_like_the_original_program() {
-    let folder = std::env::var_os("FASTICUT_FOLLOW_MODEL").expect("папка модели");
-    let reference = std::env::var_os("FASTICUT_FOLLOW_REFERENCE").expect("файл эталона");
+    let folder = std::env::var_os("FASTICREATOR_FOLLOW_MODEL").expect("папка модели");
+    let reference = std::env::var_os("FASTICREATOR_FOLLOW_REFERENCE").expect("файл эталона");
     let reference = std::fs::read(reference).unwrap();
     let gpu = Gpu::headless(Validation::Off).unwrap();
     let clock = Instant::now();

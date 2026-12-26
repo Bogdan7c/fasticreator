@@ -19,7 +19,7 @@ fn save_key() -> Vec<Event> {
 #[test]
 fn save_key_works_while_typing_and_keeps_the_typed_value() {
     let directory = TempDir::new("save-while-typing");
-    let path = directory.path().join("typed.fcut");
+    let path = directory.path().join("typed.fcreator");
     let mut app = app_with_files(
         None,
         Some(path.clone()),

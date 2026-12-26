@@ -89,7 +89,7 @@ mod tests {
     /// Репозиторий с одним закоммиченным файлом и тем же `.gitignore` для картинок, что у нас.
     fn repository(name: &str) -> std::path::PathBuf {
         let root =
-            std::env::temp_dir().join(format!("fasticut-tree-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("fasticreator-tree-{name}-{}", std::process::id()));
         fs::create_dir_all(root.join(GOLDENS)).unwrap();
         fs::write(
             root.join(".gitignore"),

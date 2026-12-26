@@ -121,7 +121,7 @@ bwrap --dev-bind / / --tmpfs /dev/dri --tmpfs /dev/snd --tmpfs /run/user/$UID --
   VAAPI, Wayland).
 - `formula` вне Linux: только `--lib`. Тесты `tests/on_card.rs` и пример `copy_formulas` берут крейт `gpu`.
 - `model-store` на Windows (`rustix::fs`).
-- `lettering`, `scripting`, `model-store`, `fasticut-ui` под Android и iOS.
+- `lettering`, `scripting`, `model-store`, `fasticreator-ui` под Android и iOS.
 - Тест лигатур в `lettering` без шрифта DejaVu тихо проходит, ничего не проверив (Windows и macOS). Так же
   тихо проходят ещё две проверки в `media-engine` (`render/letters/tests.rs`, `render/catalog_tests.rs`).
 

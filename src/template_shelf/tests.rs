@@ -114,7 +114,7 @@ fn a_template_brings_its_picture_and_its_font() {
     let file = author
         .folder
         .file("templates")
-        .join("Lower  third.fcuttemplate");
+        .join("Lower  third.fcreatortemplate");
     std::fs::remove_file(author.folder.file("face.png")).unwrap();
 
     let mut reader = Studio::new("template-reader");
@@ -244,8 +244,8 @@ fn a_broken_file_tells_why() {
     let mut studio = Studio::new("template-broken");
     studio.save("Good", studio.plate()).unwrap();
     let folder = studio.folder.file("templates");
-    std::fs::write(folder.join("Bad.fcuttemplate"), b"plain text").unwrap();
-    std::fs::write(folder.join(".hidden.fcuttemplate"), b"draft").unwrap();
+    std::fs::write(folder.join("Bad.fcreatortemplate"), b"plain text").unwrap();
+    std::fs::write(folder.join(".hidden.fcreatortemplate"), b"draft").unwrap();
     std::fs::write(folder.join("notes.txt"), b"text").unwrap();
     let shelf = studio.shelf();
     let troubles: Vec<_> = shelf.iter().map(ShelvedTemplate::trouble).collect();

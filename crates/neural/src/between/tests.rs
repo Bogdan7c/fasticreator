@@ -254,13 +254,13 @@ fn frames_of_another_size_are_refused() {
     );
 }
 
-/// Настоящее видео: `FASTICUT_BETWEEN` — «файл.rgba ширина высота шаг»: кадры подряд, четыре байта на точку. Из
+/// Настоящее видео: `FASTICREATOR_BETWEEN` — «файл.rgba ширина высота шаг»: кадры подряд, четыре байта на точку. Из
 /// каждых `шаг` кадров остаётся один, остальные рисует сеть, и их сравнивают с настоящими. Рядом ложится
 /// `файл.rgba.drawn` с нарисованными и настоящими кадрами попарно.
 #[test]
 #[ignore = "нужно видео"]
 fn missing_frames_of_a_real_video_come_back() {
-    let order = std::env::var("FASTICUT_BETWEEN").unwrap();
+    let order = std::env::var("FASTICREATOR_BETWEEN").unwrap();
     let parts: Vec<&str> = order.split(' ').collect();
     let [width, height, step] = [1, 2, 3].map(|part| parts[part].parse::<u32>().unwrap());
     let size = Size { width, height };

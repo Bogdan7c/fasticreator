@@ -18,7 +18,7 @@ fn queue(script: &str) -> ExportQueue {
 }
 
 fn folder(name: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("fasticut-{name}-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("fasticreator-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     folder
 }
@@ -154,7 +154,7 @@ fn hung_helper_is_killed_after_cancel_wherever_it_hangs() {
 fn missing_program_is_reported_instead_of_waiting_forever() {
     let folder = folder("export-missing");
     let mut queue = ExportQueue::new(Box::new(HelperProcess {
-        program: "/nonexistent/fasticut".into(),
+        program: "/nonexistent/fasticreator".into(),
         arguments: Vec::new(),
         wake: Arc::new(|| {}),
         cancel_patience: Duration::from_millis(200),

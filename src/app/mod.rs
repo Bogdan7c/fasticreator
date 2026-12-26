@@ -2252,6 +2252,6 @@ mod theme_tests;
 #[cfg(test)]
 mod export_tests;
 
-// Raster эталоны Fasticut и реальные interaction изменённых visual controls.
+// Raster эталоны Fasticreator и реальные interaction изменённых visual controls.
 #[cfg(test)]
 mod visual_tests;

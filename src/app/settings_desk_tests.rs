@@ -127,7 +127,7 @@ fn another_surface_network_is_a_choice_with_a_plain_warning() {
 
 #[test]
 fn the_storage_page_shows_and_clears_what_is_on_disk() {
-    let home = std::env::temp_dir().join(format!("fasticut-settings-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("fasticreator-settings-{}", std::process::id()));
     let covers = home.join(CacheKind::Covers.folder());
     std::fs::create_dir_all(&covers).unwrap();
     let file = covers.join("00000000000000aa");
@@ -160,12 +160,12 @@ fn the_storage_page_shows_and_clears_what_is_on_disk() {
 
 #[test]
 fn a_chosen_folder_gets_its_own_corner_and_waits_for_a_restart() {
-    let home = std::env::temp_dir().join(format!("fasticut-folder-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("fasticreator-folder-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let mut window = opened();
     window.app().state.settings.page = SettingsPage::Storage;
     window.app().choose_cache_folder(&home);
-    let chosen = home.join("fasticut-cache");
+    let chosen = home.join("fasticreator-cache");
     let folder = window.app().workspace().settings().storage.folder.clone();
     assert_eq!(folder.as_deref(), Some(chosen.as_path()));
     assert!(chosen.is_dir());

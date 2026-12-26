@@ -27,7 +27,9 @@ use std::{
 use template_file::ReadError;
 
 /// Расширение файла шаблона. Не настройка: по нему файл узнают при вставке.
-pub(crate) const EXTENSION: &str = "fcuttemplate";
+const EXTENSION: &str = "fcreatortemplate";
+/// Всё, что открывается: последним стоит расширение прежнего имени программы.
+pub(crate) const EXTENSIONS: [&str; 2] = [EXTENSION, "fcuttemplate"];
 
 /// Сюда уходят убранные шаблоны: стереть файл человек может и сам, а вернуть стёртый — нет.
 const REMOVED_FOLDER: &str = "Removed";
@@ -155,5 +157,9 @@ fn free_place(folder: &Path, name: &str) -> PathBuf {
 /// Шаблон ли это, судя по имени файла.
 pub(crate) fn is_template(path: &Path) -> bool {
     let extension = path.extension().and_then(|extension| extension.to_str());
-    extension.is_some_and(|own| own.eq_ignore_ascii_case(EXTENSION))
+    extension.is_some_and(|own| {
+        EXTENSIONS
+            .iter()
+            .any(|known| own.eq_ignore_ascii_case(known))
+    })
 }

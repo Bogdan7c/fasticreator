@@ -242,7 +242,7 @@ fn parameters_are_described_by_the_shader_itself() {
 
 #[test]
 fn shader_file_is_replaced_on_the_fly() {
-    let folder = std::env::temp_dir().join(format!("fasticut-shaders-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("fasticreator-shaders-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join(ADD.file);
     std::fs::write(&file, ADD.text).unwrap();

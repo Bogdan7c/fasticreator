@@ -7,7 +7,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2};
 #[test]
 fn autosave_under_a_moving_hand_writes_only_what_is_settled() {
     let directory = TempDir::new("autosave-mid-gesture");
-    let path = directory.file("project.fcut");
+    let path = directory.file("project.fcreator");
     let mut app = app_with_files(
         None,
         Some(path.clone()),

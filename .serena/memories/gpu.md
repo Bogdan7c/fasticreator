@@ -11,9 +11,9 @@ Human-readable overview: `docs/gpu.md`.
 - Memory budget: `Gpu::add_evictable(Weak<dyn Evictable>)`; a failed allocation asks evictables and retries; background work calls `make_room` first (leaves 1/8 of the budget to the picture). `release_unused` must never wait for a lock.
 - Neural networks on top of it: `mem:neural`.
 - Effects and pass fusion: `mem:effects-fusion`.
-- Hot reload: `FASTICUT_SHADERS=<folder>`; a broken shader keeps the previous pipeline. The player polls the folder on pause (`SHADER_POLL`).
+- Hot reload: `FASTICREATOR_SHADERS=<folder>`; a broken shader keeps the previous pipeline. The player polls the folder on pause (`SHADER_POLL`).
 - `Purpose` names every allocation for `Gpu::memory()`; decoder memory is an estimate (`DECODER_SURFACES` in `render/mod.rs`).
-- Strict validation: `FASTICUT_GPU_CHECK=1`; tests use it by default (`media_engine::test_support::gpu`), `read_texture` fails on any complaint. `FASTICUT_GPU_CHECK=0` for speed measures.
+- Strict validation: `FASTICREATOR_GPU_CHECK=1`; tests use it by default (`media_engine::test_support::gpu`), `read_texture` fails on any complaint. `FASTICREATOR_GPU_CHECK=0` for speed measures.
 - `src/painter`: egui meshes -> one pass. `Finish::Screen` dithers, `Finish::Repeatable` (snapshots) filters textures by hand so goldens do not depend on the driver. Paint callbacks are not supported.
 - New Vulkan code runs first on lavapipe with validation, then on the Radeon with a kernel log check.
 

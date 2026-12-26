@@ -407,23 +407,23 @@ fn the_montage_names_every_object_once_and_with_its_part_of_the_file() {
     );
 }
 
-/// Настоящие сети на настоящем ролике: сколько времени уходит и что выходит. Ролик — `FASTICUT_CUTOUT_FILE`,
-/// точка предмета в долях кадра — `FASTICUT_CUTOUT_POINT` («0.5,0.4»), её момент и длина отрезка в секундах —
-/// `FASTICUT_CUTOUT_AT` и `FASTICUT_CUTOUT_LENGTH`, прочтение (1–3, иначе решает сеть) —
-/// `FASTICUT_CUTOUT_READING`, ширина полосы — `FASTICUT_CUTOUT_BAND`, просветы внутри — `FASTICUT_CUTOUT_GAPS`, сколько кадров сохранить — `FASTICUT_CUTOUT_FRAMES`, папки моделей —
-/// `FASTICUT_FOLLOW_MODEL` и `FASTICUT_MATTE`. Мазки «убрать» на кадре предмета — `FASTICUT_CUTOUT_FIX`: полуширина и
-/// точки, мазки через точку с запятой («0.03 0.2,0.5 0.3,0.6; …»). Кадры на белом (как есть и с чистым спокойным краем) и сами маски ложатся в `FASTICUT_CUTOUT_OUT`.
+/// Настоящие сети на настоящем ролике: сколько времени уходит и что выходит. Ролик — `FASTICREATOR_CUTOUT_FILE`,
+/// точка предмета в долях кадра — `FASTICREATOR_CUTOUT_POINT` («0.5,0.4»), её момент и длина отрезка в секундах —
+/// `FASTICREATOR_CUTOUT_AT` и `FASTICREATOR_CUTOUT_LENGTH`, прочтение (1–3, иначе решает сеть) —
+/// `FASTICREATOR_CUTOUT_READING`, ширина полосы — `FASTICREATOR_CUTOUT_BAND`, просветы внутри — `FASTICREATOR_CUTOUT_GAPS`, сколько кадров сохранить — `FASTICREATOR_CUTOUT_FRAMES`, папки моделей —
+/// `FASTICREATOR_FOLLOW_MODEL` и `FASTICREATOR_MATTE`. Мазки «убрать» на кадре предмета — `FASTICREATOR_CUTOUT_FIX`: полуширина и
+/// точки, мазки через точку с запятой («0.03 0.2,0.5 0.3,0.6; …»). Кадры на белом (как есть и с чистым спокойным краем) и сами маски ложатся в `FASTICREATOR_CUTOUT_OUT`.
 #[test]
 #[ignore = "нужны скачанные модели и ролик"]
 fn a_real_object_is_cut_out_of_real_footage() {
-    let word = |name: &str| std::env::var(format!("FASTICUT_{name}")).unwrap();
+    let word = |name: &str| std::env::var(format!("FASTICREATOR_{name}")).unwrap();
     let number = |name: &str| word(name).parse::<f64>().unwrap();
     let point: Vec<f32> = word("CUTOUT_POINT")
         .split(',')
         .map(|side| side.parse().unwrap())
         .collect();
     let mut hint = Hint::point([point[0], point[1]]);
-    if let Ok(reading) = std::env::var("FASTICUT_CUTOUT_READING") {
+    if let Ok(reading) = std::env::var("FASTICREATOR_CUTOUT_READING") {
         let reading = reading.parse().unwrap();
         hint = hint.read_as(neural::follow::Reading::from_number(reading).unwrap());
     }
@@ -440,7 +440,7 @@ fn a_real_object_is_cut_out_of_real_footage() {
             model: word("MATTE").into(),
             band: Band {
                 reach: number("CUTOUT_BAND") as f32,
-                inside: if std::env::var_os("FASTICUT_CUTOUT_GAPS").is_some() {
+                inside: if std::env::var_os("FASTICREATOR_CUTOUT_GAPS").is_some() {
                     Inside::Gaps
                 } else {
                     Inside::Solid
@@ -459,7 +459,7 @@ fn a_real_object_is_cut_out_of_real_footage() {
     let clock = std::time::Instant::now();
     let never = AtomicBool::new(false);
     super::make_now(&gpu(), &neural, &[need], &never, &|_| {}).unwrap();
-    if let Ok(strokes) = std::env::var("FASTICUT_CUTOUT_FIX") {
+    if let Ok(strokes) = std::env::var("FASTICREATOR_CUTOUT_FIX") {
         let film = super::OpenFilm::open(&Films::of(&cutout).unwrap().rough).unwrap();
         let seen = film.cover_at(cutout.at).unwrap();
         let mark = |stroke: &str| {
@@ -529,7 +529,8 @@ fn a_real_object_is_cut_out_of_real_footage() {
         width: 1920,
         height: 1080,
     };
-    let steps = std::env::var("FASTICUT_CUTOUT_FRAMES").map_or(5, |count| count.parse().unwrap());
+    let steps =
+        std::env::var("FASTICREATOR_CUTOUT_FRAMES").map_or(5, |count| count.parse().unwrap());
     for step in 0..steps {
         let share = (f64::from(step) + 0.5) / f64::from(steps);
         let moment = seconds(span.start.as_secs_f64() + span.duration().as_secs_f64() * share);

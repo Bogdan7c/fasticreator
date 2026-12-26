@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn colors_are_written_only_in_the_palettes() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut folders = vec![root.join("src"), root.join("crates/fasticut-ui/src")];
+        let mut folders = vec![root.join("src"), root.join("crates/fasticreator-ui/src")];
         let mut stray = Vec::new();
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {

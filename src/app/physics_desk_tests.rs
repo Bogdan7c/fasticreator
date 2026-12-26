@@ -6,7 +6,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let own = format!("fasticut-physics-desk-{name}-{}", std::process::id());
+        let own = format!("fasticreator-physics-desk-{name}-{}", std::process::id());
         let path = std::env::temp_dir().join(own);
         // Следы прошлого запуска, если он упал.
         let _ = fs::remove_dir_all(&path);
@@ -33,7 +33,8 @@ impl Drop for Folder {
 #[test]
 fn kept_physics_follows_the_project_file() {
     let folder = Folder::new("follow");
-    let [one, two, three] = ["one.fcut", "two.fcut", "three.fcut"].map(|name| folder.0.join(name));
+    let [one, two, three] =
+        ["one.fcreator", "two.fcreator", "three.fcreator"].map(|name| folder.0.join(name));
     folder.put("one Physics/00000000000000aa.physics");
     let mut desk = PhysicsDesk::default();
     let mut go = |path: &Path, is_same_document: bool| {

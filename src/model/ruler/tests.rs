@@ -509,6 +509,6 @@ fn words_are_tried_on_exactly_as_they_will_stand() {
 #[test]
 #[ignore = "пишет файл"]
 fn write_measures() {
-    let file = std::env::var("FASTICUT_MEASURES").expect("куда писать");
+    let file = std::env::var("FASTICREATOR_MEASURES").expect("куда писать");
     std::fs::write(file, measured_now()).unwrap();
 }

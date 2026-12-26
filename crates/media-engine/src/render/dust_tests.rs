@@ -462,11 +462,11 @@ fn a_particle_can_be_any_picture() {
     assert_eq!(shown(Vec::new()).brightest(), 0);
 }
 
-/// Не проверка, а картинка для глаз: все виды частиц. Папку задаёт `FASTICUT_DUST_LAB`.
+/// Не проверка, а картинка для глаз: все виды частиц. Папку задаёт `FASTICREATOR_DUST_LAB`.
 #[test]
 #[ignore = "рисует картинки, смотрит на них человек"]
 fn dust_lab() {
-    let folder = std::env::var("FASTICUT_DUST_LAB").unwrap();
+    let folder = std::env::var("FASTICREATOR_DUST_LAB").unwrap();
     let size = PixelSize {
         width: 1280,
         height: 720,

@@ -1,6 +1,6 @@
 //! Замер «до и после»: одни и те же числа одной сцены из любой сборки, строкой JSON.
 //!
-//! `FASTICUT_COST_PROJECT=<файл> cargo test --release --bin fasticut scene_cost -- --ignored --nocapture`.
+//! `FASTICREATOR_COST_PROJECT=<файл> cargo test --release --bin fasticreator scene_cost -- --ignored --nocapture`.
 //! Запускать по одному: видеокарта у замеров общая. Сводит их `tools/core_cost.py`.
 #![allow(clippy::unwrap_used)]
 use super::frames::timeline_of;
@@ -57,7 +57,7 @@ fn resident() -> f64 {
 #[ignore = "замер, а не проверка"]
 fn scene_cost() {
     const FRAMES: usize = 240;
-    let path = std::env::var("FASTICUT_COST_PROJECT").unwrap();
+    let path = std::env::var("FASTICREATOR_COST_PROJECT").unwrap();
     let bytes = std::fs::read(&path).unwrap();
     let decode = || crate::project_file::decode(&bytes).unwrap();
     let project: Project = decode();

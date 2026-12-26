@@ -17,7 +17,7 @@ fn run(script: &str, control: &Control, progress: &mut dyn FnMut(f32)) -> Result
 
 #[test]
 fn the_helper_gets_the_whole_task_and_tells_how_it_goes() {
-    let copy = std::env::temp_dir().join(format!("fasticut-cache-task-{}", std::process::id()));
+    let copy = std::env::temp_dir().join(format!("fasticreator-cache-task-{}", std::process::id()));
     let script = format!(
         r#"printf '%s' "$task" > {}
         echo 'слова драйвера'

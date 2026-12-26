@@ -20,7 +20,7 @@ const SETTLING: usize = 2300;
 
 /// Пустая папка для чистого звука, своя у каждой проверки.
 fn shelf(name: &str) -> VoiceShelf {
-    let folder = std::env::temp_dir().join(format!("fasticut-{name}-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("fasticreator-{name}-{}", std::process::id()));
     if folder.exists() {
         std::fs::remove_dir_all(&folder).unwrap();
     }

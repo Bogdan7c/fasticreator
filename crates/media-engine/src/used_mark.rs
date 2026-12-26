@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn only_forgotten_files_get_a_new_time() {
-        let path = std::env::temp_dir().join(format!("fasticut-used-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fasticreator-used-{}", std::process::id()));
         fs::write(&path, "x").unwrap();
         let age = |seconds| {
             let time = SystemTime::now() - Duration::from_secs(seconds);

@@ -34,7 +34,7 @@ pub(super) struct Shelf(pub(super) PathBuf);
 
 impl Shelf {
     pub(super) fn new(name: &str) -> Self {
-        let own = format!("fasticut-cutouts-{name}-{}", std::process::id());
+        let own = format!("fasticreator-cutouts-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(own);
         let _ = std::fs::remove_dir_all(&folder);
         Self(folder)

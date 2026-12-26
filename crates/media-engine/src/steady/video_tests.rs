@@ -275,7 +275,7 @@ fn difference(a: &[u8], b: &[u8]) -> f64 {
 #[test]
 fn the_picture_itself_stands_still_and_has_no_empty_edges() {
     let source = film("steady-shake.mkv", 0.0, NOBODY);
-    let folder = std::env::temp_dir().join(format!("fasticut-steady-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("fasticreator-steady-{}", std::process::id()));
     let shelf = SteadyShelf {
         folder: folder.clone(),
         edges: folder.join("edges"),
@@ -374,7 +374,8 @@ fn an_object_can_be_held_instead_of_the_camera() {
 #[test]
 fn the_window_never_waits_and_sees_the_former_answer_meanwhile() {
     let source = film("steady-shake.mkv", 0.0, NOBODY);
-    let folder = std::env::temp_dir().join(format!("fasticut-steady-desk-{}", std::process::id()));
+    let folder =
+        std::env::temp_dir().join(format!("fasticreator-steady-desk-{}", std::process::id()));
     let (tell, told) = std::sync::mpsc::channel();
     let shelf = SteadyShelf {
         folder: folder.clone(),

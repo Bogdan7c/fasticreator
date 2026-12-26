@@ -234,7 +234,8 @@ fn a_broken_file_does_not_stop_the_balance() {
     let mut project = Project::new(Default::default());
     add_loud_music(&mut project);
     let usual = balanced(&project, LoudnessTarget::WebVideo).unwrap();
-    let broken = std::env::temp_dir().join(format!("fasticut-broken-{}.wav", std::process::id()));
+    let broken =
+        std::env::temp_dir().join(format!("fasticreator-broken-{}.wav", std::process::id()));
     std::fs::write(&broken, b"this is not a sound").unwrap();
     add_file(&mut project, "broken", &broken);
     let answer = balanced(&project, LoudnessTarget::WebVideo);

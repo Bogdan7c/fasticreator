@@ -95,7 +95,7 @@ impl SaveWorker {
         // Запускаем поток записи.
         let thread = std::thread::Builder::new()
             // Имя потока видно в отладчике и профилировщике.
-            .name("fasticut-save".to_string())
+            .name("fasticreator-save".to_string())
             // Поток владеет исполнителем записи и очередями.
             .spawn(move || worker_loop(writer.as_ref(), &incoming, &outgoing))
             // Отказ запуска потока — исключительный случай: без записи приложение бесполезно.

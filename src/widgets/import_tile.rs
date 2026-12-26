@@ -1,4 +1,4 @@
-//! Input/focus адаптер Import tile; общие метрики и painter живут в fasticut-ui.
+//! Input/focus адаптер Import tile; общие метрики и painter живут в fasticreator-ui.
 
 use crate::config::AppConfig;
 use crate::widgets::chrome::draw_focus_ring;
@@ -6,7 +6,7 @@ use crate::widgets::control::{
     Availability, ControlState, ControlStyle, Selection, accessible_label, allocate_control,
 };
 use egui::{Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
-use fasticut_ui::import_tile::{ImportTileAppearance, paint};
+use fasticreator_ui::import_tile::{ImportTileAppearance, paint};
 
 /// Что написано на плитке: слова знает панель, а не виджет.
 #[derive(Debug, Clone, Copy)]

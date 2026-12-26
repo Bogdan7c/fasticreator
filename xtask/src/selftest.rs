@@ -177,7 +177,7 @@ const CASES: &[Case] = &[
 ];
 
 pub fn run(root: &Path) -> Result<()> {
-    let copy = std::env::temp_dir().join(format!("fasticut-selftest-{}", std::process::id()));
+    let copy = std::env::temp_dir().join(format!("fasticreator-selftest-{}", std::process::id()));
     let outcome = copy_repository(root, &copy).and_then(|()| try_cases(&copy));
     // Копия нужна только на время прогона, удаляется и после провала.
     fs::remove_dir_all(&copy).with_context(|| format!("не удалилась {}", copy.display()))?;

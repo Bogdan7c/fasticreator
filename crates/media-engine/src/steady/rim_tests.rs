@@ -219,7 +219,7 @@ fn edges_are_shown_around_the_frame_and_may_disappear() {
          -x265-params log-level=none:keyint=1 -pix_fmt yuv420p10le -tag:v hvc1 \
          -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv",
     );
-    let home = std::env::temp_dir().join(format!("fasticut-rim-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("fasticreator-rim-{}", std::process::id()));
     let shelf = SteadyShelf {
         folder: home.join("motion"),
         edges: home.join("edges"),
@@ -312,7 +312,8 @@ color_trc=smpte2084 -c:v ffv1 -g 1 -pix_fmt yuv420p10le -colorspace bt2020nc \
 /// Ставит на штатив ролик с известной дрожью. Достроенные края стоят так же, как сам кадр.
 fn hold_with_edges(name: &str, source: PathBuf) {
     let filmed = filmed(source);
-    let home = std::env::temp_dir().join(format!("fasticut-edges-{name}-{}", std::process::id()));
+    let home =
+        std::env::temp_dir().join(format!("fasticreator-edges-{name}-{}", std::process::id()));
     let shelf = SteadyShelf {
         folder: home.join("motion"),
         edges: home.join("edges"),

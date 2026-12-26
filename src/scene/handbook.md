@@ -2,7 +2,7 @@
 
 A script is plain JavaScript without network, disk or clock. `Math.random()` gives the same numbers every time.
 
-    fasticut --build-scene scene.js project.fcut
+    fasticreator --build-scene scene.js project.fcreator
 
 Every wrong step is reported at once, with its line. What is made later lies above what was made earlier.
 

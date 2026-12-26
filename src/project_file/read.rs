@@ -86,8 +86,8 @@ use super::keyframes::{legacy_animation_of, style_animation_of};
 use crate::model::project::Formats;
 // Импортируем структуры файла и его константы.
 use super::schema::{
-    ClipContentFile, ClipFile, CopiesFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FileHeader,
-    FrameSizeFile, LEGACY_FORMAT_NAME, MarkerFile, MediaKindFile, MediaStreamsFile, PinsFile,
+    ClipContentFile, ClipFile, CopiesFile, FORMAT_NAME, FORMAT_VERSION, FORMER_FORMAT_NAMES,
+    FileEnvelope, FileHeader, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PinsFile,
     PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
     SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
 };
@@ -154,7 +154,7 @@ pub fn decode(bytes: &[u8]) -> Result<Project, LoadError> {
         .map_err(malformed)?;
     // Чужой файл должен быть узнан, а не разобран наугад.
     // Принимаем прежнюю подпись без изменения версии и проверок содержимого документа.
-    if header.format != FORMAT_NAME && header.format != LEGACY_FORMAT_NAME {
+    if header.format != FORMAT_NAME && !FORMER_FORMAT_NAMES.contains(&header.format.as_str()) {
         return Err(LoadError::NotAProjectFile {
             // В сообщение попадает только начало строки из файла.
             found: shorten_format(&header.format),
@@ -838,6 +838,6 @@ mod tests {
         // Длина ограничена разумным числом знаков.
         assert_eq!(shortened.chars().count(), MAX_REPORTED_FORMAT_LENGTH + 1);
         // Короткое имя остаётся как есть.
-        assert_eq!(shorten_format("fasticut-project"), FORMAT_NAME);
+        assert_eq!(shorten_format("fasticreator-project"), FORMAT_NAME);
     }
 }

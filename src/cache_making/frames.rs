@@ -206,11 +206,11 @@ mod tests {
     }
 
     /// Самые долгие кадры проекта, если рисовать их подряд: средняя цена куска прячет одиночную заминку.
-    /// Проект — в `FASTICUT_COST_PROJECT`, запускать с `--release -- --ignored --nocapture`.
+    /// Проект — в `FASTICREATOR_COST_PROJECT`, запускать с `--release -- --ignored --nocapture`.
     #[test]
     #[ignore = "замер, а не проверка"]
     fn frame_by_frame_cost() {
-        let path = std::env::var("FASTICUT_COST_PROJECT").unwrap();
+        let path = std::env::var("FASTICREATOR_COST_PROJECT").unwrap();
         let project = crate::project_file::decode(&std::fs::read(path).unwrap()).unwrap();
         let montage =
             OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();
@@ -245,11 +245,11 @@ mod tests {
     }
 
     /// Успевает ли показ: кадры рисуются в ритме проигрывания, и опоздавшие видны поимённо. Запускать так же, как замер
-    /// выше; `FASTICUT_COST_FRAMES` — папка с готовыми кадрами, если показывать надо с ними.
+    /// выше; `FASTICREATOR_COST_FRAMES` — папка с готовыми кадрами, если показывать надо с ними.
     #[test]
     #[ignore = "замер, а не проверка"]
     fn frames_late_for_the_show() {
-        let path = std::env::var("FASTICUT_COST_PROJECT").unwrap();
+        let path = std::env::var("FASTICREATOR_COST_PROJECT").unwrap();
         let project = crate::project_file::decode(&std::fs::read(path).unwrap()).unwrap();
         let montage =
             OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();
@@ -264,7 +264,7 @@ mod tests {
         for at in [moments[moments.len() - 1], moments[0]] {
             renderer.render(&timeline, at, timeline.canvas).unwrap();
         }
-        let stacks = std::env::var_os("FASTICUT_COST_FRAMES");
+        let stacks = std::env::var_os("FASTICREATOR_COST_FRAMES");
         let stacks = stacks.map(|folder| StackShelf::open(folder.into()));
         let mut stacked = 0;
         let started = Instant::now();

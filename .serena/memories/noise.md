@@ -11,4 +11,4 @@ Human-readable: `docs/video-networks.md`, step 2. Own temporal method on compute
 - Export (`export/helper.rs::clean_footage`) cleans missing parts in separate helpers, then draws smooth frames; a failure leaves the noise and does not break export.
 - UI: section Enhance (`ui/inspector/enhance.rs`), only for filmed clips; settings page Noise removal.
 - Known limits: fast things in the dark lose texture; stabilisation edges use noisy originals; frames over 3840 are cleaned at 3840.
-- Tests: `media-engine denoise::`, `copies`, `proxies::`, `app::clean_desk::tests`; real footage with known truth through `FASTICUT_NOISE`.
+- Tests: `media-engine denoise::`, `copies`, `proxies::`, `app::clean_desk::tests`; real footage with known truth through `FASTICREATOR_NOISE`.

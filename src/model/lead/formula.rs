@@ -325,7 +325,7 @@ fn make(
         // Чужой счёт угадывать нельзя: картинка молча стала бы другой.
         return Err(Mistake::new(
             0..text.len(),
-            "This formula was made in a newer Fasticut. The control keeps its own value",
+            "This formula was made in a newer Fasticreator. The control keeps its own value",
         ));
     };
     let references = links.iter().map(|link| Reference {

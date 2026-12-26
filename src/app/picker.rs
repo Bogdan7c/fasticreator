@@ -13,7 +13,7 @@ use std::sync::Arc;
 use winit::window::Window;
 
 // Импортируем константы файла проекта: имя файла по умолчанию и его расширение.
-use crate::project_file::{DEFAULT_FILE_NAME, FILE_EXTENSION, LEGACY_FILE_EXTENSION};
+use crate::project_file::{DEFAULT_FILE_NAME, FILE_EXTENSION, FORMER_FILE_EXTENSIONS};
 
 /// Выбор файла пользователем. `None` и пустой список — диалог закрыт без выбора.
 pub trait FilePicker: Send + Sync {
@@ -106,14 +106,15 @@ impl FilePicker for SystemFilePicker {
     }
 
     fn pick_project_to_open(&self) -> Option<PathBuf> {
+        let known = [&[FILE_EXTENSION][..], &FORMER_FILE_EXTENSIONS].concat();
         self.dialog()
-            .add_filter("Fasticut project", &[FILE_EXTENSION, LEGACY_FILE_EXTENSION])
+            .add_filter("Fasticreator project", &known)
             .pick_file()
     }
 
     fn pick_project_to_save(&self, suggested: &Path) -> Option<PathBuf> {
         self.save_dialog(suggested)
-            .add_filter("Fasticut project", &[FILE_EXTENSION])
+            .add_filter("Fasticreator project", &[FILE_EXTENSION])
             .save_file()
             .map(with_project_extension)
     }
@@ -127,7 +128,7 @@ impl FilePicker for SystemFilePicker {
                     &MEDIA_EXTENSIONS[..],
                     &drawings::EXTENSIONS,
                     &table_desk::EXTENSIONS,
-                    &[template_shelf::EXTENSION],
+                    &template_shelf::EXTENSIONS,
                 ]
                 .concat(),
             )
@@ -185,8 +186,10 @@ impl FilePicker for SystemFilePicker {
 /// диалог не спрашивал.
 fn with_project_extension(chosen: PathBuf) -> PathBuf {
     let is_project = chosen.extension().is_some_and(|extension| {
-        extension.eq_ignore_ascii_case(FILE_EXTENSION)
-            || extension.eq_ignore_ascii_case(LEGACY_FILE_EXTENSION)
+        let known = std::iter::once(FILE_EXTENSION).chain(FORMER_FILE_EXTENSIONS);
+        known
+            .into_iter()
+            .any(|own| extension.eq_ignore_ascii_case(own))
     });
     if is_project {
         return chosen;
@@ -250,11 +253,23 @@ mod tests {
     fn project_name_follows_the_file() {
         // Обычный файл даёт своё имя без расширения.
         assert_eq!(
-            project_name_from_path(Path::new("/media/My Clip.fcut")),
+            project_name_from_path(Path::new("/media/My Clip.fcreator")),
             "My Clip"
         );
         // Путь без имени файла даёт имя по умолчанию.
         assert_eq!(project_name_from_path(Path::new("/")), "Untitled");
+    }
+
+    /// Проект с прежним расширением сохраняется на своё место: второго файла рядом не появляется.
+    #[test]
+    fn a_former_extension_is_kept_and_a_missing_one_is_added() {
+        let named = |name: &str| with_project_extension(PathBuf::from(name));
+        for known in ["/x/Trip.fcreator", "/x/Trip.fcut", "/x/Trip.OCUT"] {
+            assert_eq!(named(known), PathBuf::from(known));
+        }
+        for unknown in ["/x/Trip", "/x/Trip v1.2"] {
+            assert_eq!(named(unknown), PathBuf::from(format!("{unknown}.fcreator")));
+        }
     }
 
     // Проверяем, что имя проекта становится именем файла.
@@ -262,10 +277,10 @@ mod tests {
     // Тест имени файла по имени проекта.
     fn project_name_becomes_file_name() {
         // Обычное имя проекта получает расширение проекта.
-        assert_eq!(suggested_file_name("Clip 12"), "Clip 12.fcut");
+        assert_eq!(suggested_file_name("Clip 12"), "Clip 12.fcreator");
         // Пустое имя заменяется именем по умолчанию.
         assert_eq!(suggested_file_name("   "), DEFAULT_FILE_NAME);
-        // Имя по умолчанию не превращается в «Untitled.fcut.fcut».
+        // Имя по умолчанию не превращается в «Untitled.fcreator.fcreator».
         assert_eq!(
             suggested_file_name(DEFAULT_FILE_NAME),
             DEFAULT_FILE_NAME.to_string()

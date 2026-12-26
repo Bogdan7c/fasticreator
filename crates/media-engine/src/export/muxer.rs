@@ -235,7 +235,7 @@ mod tests {
             (Container::Mkv, 0),
         ] {
             let folder = std::env::temp_dir();
-            let file = folder.join(format!("fasticut-header-{}.bin", std::process::id()));
+            let file = folder.join(format!("fasticreator-header-{}.bin", std::process::id()));
             let mut muxer = Muxer::create(&file, container, &file).unwrap();
             let promised = format::input(&promised).unwrap();
             let promised = promised.streams().best(Type::Video).unwrap();
@@ -267,7 +267,7 @@ mod tests {
         let expected = decoded(&wide, &["-vf", "crop=320:240:0:0"]);
         for container in [Container::Mp4, Container::Mkv] {
             let folder = std::env::temp_dir();
-            let file = folder.join(format!("fasticut-edge-{}.bin", std::process::id()));
+            let file = folder.join(format!("fasticreator-edge-{}.bin", std::process::id()));
             let mut muxer = Muxer::create(&file, container, &file).unwrap();
             let mut input = format::input(&wide).unwrap();
             let codec = ffmpeg_next::encoder::find(ffmpeg_next::codec::Id::AV1).unwrap();
@@ -296,7 +296,7 @@ mod tests {
     fn file_without_a_single_picture_is_an_error() {
         crate::ff::ensure_initialized().unwrap();
         let folder = std::env::temp_dir();
-        let file = folder.join(format!("fasticut-empty-{}.bin", std::process::id()));
+        let file = folder.join(format!("fasticreator-empty-{}.bin", std::process::id()));
         let mut muxer = Muxer::create(&file, Container::Mkv, &file).unwrap();
         assert!(matches!(muxer.finish(), Err(EngineError::Encode(_))));
         std::fs::remove_file(file).unwrap();

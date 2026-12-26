@@ -1,5 +1,5 @@
 //! Raster-регрессии настоящего compose и interaction изменённых controls.
-//! Golden-файлы — принятый вид самого Fasticut.
+//! Golden-файлы — принятый вид самого Fasticreator.
 
 mod compounds;
 mod grading;
@@ -77,7 +77,7 @@ fn settle(harness: &mut Harness<'_, EditorApp>) {
 fn evidence(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
     match mode {
         Evidence::CaptureCandidates => {
-            let directory = Path::new("/tmp/fasticut-golden-candidates");
+            let directory = Path::new("/tmp/fasticreator-golden-candidates");
             std::fs::create_dir_all(directory).unwrap();
             let image = harness
                 .render()
@@ -91,7 +91,7 @@ fn evidence(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
             );
             assert!(
                 Path::new(GOLDENS).join(format!("{name}.png")).is_file(),
-                "Missing accepted Fasticut golden: {name}"
+                "Missing accepted Fasticreator golden: {name}"
             );
             harness
                 .try_snapshot_options(

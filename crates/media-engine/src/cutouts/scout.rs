@@ -381,7 +381,8 @@ mod tests {
     /// Весь путь: файл → кадр → сеть → ответ, а новый кадр забывает прежний.
     #[test]
     fn a_frame_of_a_file_answers_about_any_hint() {
-        let folder = std::env::temp_dir().join(format!("fasticut-scout-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("fasticreator-scout-{}", std::process::id()));
         tiny_follow_model(&folder);
         let neural = Neural::start(gpu(), || {}).unwrap();
         let (tell, told) = std::sync::mpsc::channel();

@@ -26,7 +26,7 @@ pub(super) struct Folder(PathBuf);
 
 impl Folder {
     pub(super) fn new(name: &str) -> Self {
-        let name = format!("fasticut-veils-{}-{name}", std::process::id());
+        let name = format!("fasticreator-veils-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&folder).unwrap();
         Self(folder)

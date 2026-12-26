@@ -253,7 +253,7 @@ fn every_knob_name_is_known_to_the_effect() {
     }
 }
 
-/// Кадры крупно: `MATTER_FRAMES=папка cargo test --bin fasticut -- wave_scenes --ignored`
+/// Кадры крупно: `MATTER_FRAMES=папка cargo test --bin fasticreator -- wave_scenes --ignored`
 #[test]
 #[ignore = "рисует картинки, а не проверяет"]
 fn wave_scenes() {

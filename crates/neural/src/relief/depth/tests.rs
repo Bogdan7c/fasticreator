@@ -69,7 +69,7 @@ fn the_folder_tells_which_network_it_is() {
     assert!(relief.spots().iter().filter(is_seen).count() > 0);
 }
 
-/// Настоящая модель: `FASTICUT_DEPTH` — `model.safetensors`, `FASTICUT_DEPTH_ANSWER` — ответ программы.
+/// Настоящая модель: `FASTICREATOR_DEPTH` — `model.safetensors`, `FASTICREATOR_DEPTH_ANSWER` — ответ программы.
 #[test]
 #[ignore = "нужна скачанная модель: cargo test -p neural --release relief::depth -- --ignored --nocapture"]
 fn a_real_model_answers_like_the_original_program() {
@@ -80,7 +80,8 @@ fn a_real_model_answers_like_the_original_program() {
         across: 35,
         down: 20,
     };
-    let model = ReliefModel::build(&gpu, Design::Depth, &file("FASTICUT_DEPTH"), tiles).unwrap();
+    let model =
+        ReliefModel::build(&gpu, Design::Depth, &file("FASTICREATOR_DEPTH"), tiles).unwrap();
     println!(
         "сборка {:?}, порций {}, веса {} МБ",
         start.elapsed(),
@@ -92,7 +93,7 @@ fn a_real_model_answers_like_the_original_program() {
     let start = Instant::now();
     let given = count(&gpu, &model, &picture);
     println!("кадр {:?}", start.elapsed());
-    let accuracies = compare(&file("FASTICUT_DEPTH_ANSWER"), &given);
+    let accuracies = compare(&file("FASTICREATOR_DEPTH_ANSWER"), &given);
     println!("наклон, место, видимость: {accuracies:?}");
     let [normal, place, sure] = accuracies;
     assert!(

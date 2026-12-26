@@ -27,7 +27,7 @@ def kwin(source):
     with tempfile.NamedTemporaryFile(mode='w', suffix='.js') as script:
         script.write(source)
         script.flush()
-        plugin = 'fasticut-s20-input'
+        plugin = 'fasticreator-s20-input'
         command('qdbus6', 'org.kde.KWin', '/Scripting', 'loadScript', script.name, plugin)
         try:
             command('qdbus6', 'org.kde.KWin', '/Scripting', 'start')
@@ -164,7 +164,7 @@ def click_label(inputs, label, name):
     # Это координаты кнопок на проверенном native-unsaved-cancel.png. Проверяем
     # наличие самого modal OCR после удаления alpha screenshot; результат выбора
     # дополнительно доказывается живым окном либо фактически записанным файлом.
-    with tempfile.TemporaryDirectory(prefix='fasticut-s20-ocr-') as directory:
+    with tempfile.TemporaryDirectory(prefix='fasticreator-s20-ocr-') as directory:
         crop = str(Path(directory) / 'modal.png')
         command('magick', str(screenshot), '-alpha', 'off', '-crop', '600x120+380+330',
                 '-resize', '300%', '-negate', crop)
@@ -227,13 +227,13 @@ def titlebar(inputs, process):
 def scenario(inputs, folder):
     workspace = folder / 'workspace.toml'
     workspace.write_text('version = 2\nscale = "100"\n')
-    project = folder / 'native.fcut'
+    project = folder / 'native.fcreator'
     env = os.environ.copy()
     # Winit выбирает X11 лишь при отсутствии Wayland env. Desktop settings не меняем.
     env.pop('WAYLAND_DISPLAY', None)
     env.pop('WAYLAND_SOCKET', None)
     with (EVIDENCE / 'native-input.log').open('w') as log:
-        process = subprocess.Popen([str(ROOT / 'target/debug/fasticut'), '--fixture', 'demo',
+        process = subprocess.Popen([str(ROOT / 'target/debug/fasticreator'), '--fixture', 'demo',
                                     '--window', '1360x780', '--workspace', str(workspace)],
                                    env=env, stdout=log, stderr=log)
         try:
@@ -261,7 +261,7 @@ def scenario(inputs, folder):
             inputs.chord('BackSpace')
             inputs.click(500, 572)
             inputs.chord('Control_L', 'c')
-            if clipboard() != 'Fasticut clip selection':
+            if clipboard() != 'Fasticreator clip selection':
                 raise RuntimeError('native semantic Copy did not reach montage clipboard')
             inputs.chord('Delete')
             inputs.chord('Control_L', 'v')
@@ -287,7 +287,7 @@ def scenario(inputs, folder):
             clips = sum(len(track['clips']) for track in document['project']['tracks'])
             if clips != 2:
                 raise RuntimeError(f'Delete/Paste failed; saved clips={clips}')
-            (EVIDENCE / 'native-saved.fcut').write_text(project.read_text())
+            (EVIDENCE / 'native-saved.fcreator').write_text(project.read_text())
             return dict(backend='X11/XWayland', text_clipboard='pass', timeline_copy_delete_paste='pass',
                         unsaved_cancel='pass', system_save_picker='pass', save_close='pass',
                         actual_file_clips=clips, exit_code=process.returncode, window_actions=window_actions)
@@ -308,7 +308,7 @@ def discard_scenario(inputs, folder):
     env.pop('WAYLAND_DISPLAY', None)
     env.pop('WAYLAND_SOCKET', None)
     with (EVIDENCE / 'native-discard.log').open('w') as log:
-        process = subprocess.Popen([str(ROOT / 'target/debug/fasticut'), '--fixture', 'demo',
+        process = subprocess.Popen([str(ROOT / 'target/debug/fasticreator'), '--fixture', 'demo',
                                     '--workspace', str(workspace)], env=env, stdout=log, stderr=log)
         try:
             time.sleep(2)
@@ -334,7 +334,7 @@ def scale_scenario(inputs, folder, ui_zoom):
     env.pop('WAYLAND_DISPLAY', None)
     env.pop('WAYLAND_SOCKET', None)
     with (EVIDENCE / f'native-zoom-{ui_zoom}.log').open('w') as log:
-        process = subprocess.Popen([str(ROOT / 'target/debug/fasticut'), '--fixture', 'empty',
+        process = subprocess.Popen([str(ROOT / 'target/debug/fasticreator'), '--fixture', 'empty',
                                     '--workspace', str(workspace)], env=env, stdout=log, stderr=log)
         try:
             time.sleep(2)
@@ -361,7 +361,7 @@ def main():
     inputs = Input()
     try:
         command('qdbus6', 'org.kde.keyboard', '/Layouts', 'setLayout', '0')
-        with tempfile.TemporaryDirectory(prefix='fasticut-s20-input-') as directory:
+        with tempfile.TemporaryDirectory(prefix='fasticreator-s20-input-') as directory:
             result = scenario(inputs, Path(directory))
             result.update(discard_scenario(inputs, Path(directory)))
             result['independent_ui_zoom'] = [scale_scenario(inputs, Path(directory), scale)

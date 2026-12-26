@@ -136,7 +136,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     let source = directory.file("acceptance-silent.mp4");
     // Файл существует для проверки offline при Open; mock не выдаётся за разбор этих байтов.
     std::fs::write(&source, b"synthetic source").unwrap();
-    let project_path = directory.file("acceptance.fcut");
+    let project_path = directory.file("acceptance.fcreator");
     let mut app = EditorApp::for_tests(AppConfig::default());
     app.attach_save_flow(SaveFlow::new(
         Box::new(AtomicProjectWriter::new()),

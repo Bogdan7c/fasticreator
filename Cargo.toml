@@ -1,6 +1,6 @@
-# Пакет Fasticut: видеоредактор на egui с медиадвижком на библиотеках FFmpeg.
+# Пакет Fasticreator: видеоредактор на egui с медиадвижком на библиотеках FFmpeg.
 [package]
-name = "fasticut"
+name = "fasticreator"
 version = "0.1.0"
 edition = "2024"
 rust-version.workspace = true
@@ -48,7 +48,7 @@ color = { path = "crates/color" }
 # Описания эффектов, их ручки и значения.
 effect-catalog = { path = "crates/effect-catalog" }
 # Независимые painter-примитивы: без доступа к модели и контроллеру.
-fasticut-ui = { path = "crates/fasticut-ui" }
+fasticreator-ui = { path = "crates/fasticreator-ui" }
 # Геометрия фигур: рамка и ручки на кадре стоят там же, где фигура нарисована.
 figures = { path = "crates/figures" }
 # Шрифты и набор текста: титры в кадре, курсор в плеере и список шрифтов.
@@ -85,7 +85,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/effect-catalog", "crates/fasticut-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/scripting", "crates/sheets", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
+members = ["crates/color", "crates/effect-catalog", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/scripting", "crates/sheets", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
 resolver = "2"
 
 [workspace.package]

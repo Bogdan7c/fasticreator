@@ -103,7 +103,7 @@ fn an_opened_project_names_its_missing_effects_once() {
     let (mut window, clip) = window(None);
     let lost = |name: &str| {
         EffectKind::Unknown(UnknownEffect {
-            provider_id: "fasticut".into(),
+            provider_id: "fasticreator".into(),
             kind_id: name.into(),
             values: Default::default(),
             copy: None,
@@ -115,7 +115,7 @@ fn an_opened_project_names_its_missing_effects_once() {
         document.add_clip_effect(clip, lost(name)).unwrap();
     }
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
-        path: "film.fcut".into(),
+        path: "film.fcreator".into(),
         document: Box::new(document),
         written_at: None,
         unresolved: Vec::new(),

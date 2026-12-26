@@ -29,7 +29,7 @@
 Тексты лежат рядом с кодом и вшиты в программу. Чтобы править их на ходу:
 
 ```sh
-FASTICUT_SHADERS=crates/media-engine/src/render/shaders cargo run
+FASTICREATOR_SHADERS=crates/media-engine/src/render/shaders cargo run
 ```
 
 Так меняются собственные шейдеры рендера. Эффекты каталога лежат отдельно, в
@@ -78,7 +78,7 @@ FASTICUT_SHADERS=crates/media-engine/src/render/shaders cargo run
 
 ## Проверка правил Vulkan
 
-`FASTICUT_GPU_CHECK=1` включает строгую проверку (нужен пакет `vulkan-validation-layers`).
+`FASTICREATOR_GPU_CHECK=1` включает строгую проверку (нужен пакет `vulkan-validation-layers`).
 Нарушения печатаются в терминал. В проверках движка и интерфейса она включена всегда: картинка
 бывает верной и при нарушенных правилах, а на другой видеокарте сломается.
 
@@ -87,7 +87,7 @@ FASTICUT_SHADERS=crates/media-engine/src/render/shaders cargo run
 Когда меняется путь кадра, а не сама картинка:
 
 ```sh
-FASTICUT_REFERENCE=папка cargo test -p media-engine reference_frames -- --ignored
+FASTICREATOR_REFERENCE=папка cargo test -p media-engine reference_frames -- --ignored
 ```
 
 Первый запуск записывает 47 кадров (все эффекты, эффекты слоем, все переходы, титры), следующие

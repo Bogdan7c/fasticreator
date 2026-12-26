@@ -241,11 +241,11 @@ fn uploaded(gpu: &Gpu, size: gpu::Size, pixels: &[u8]) -> gpu::Texture {
         .unwrap()
 }
 
-/// Настоящие веса: `FASTICUT_DETAIL` — «сеть ширина высота во_сколько_раз». Меряет время.
+/// Настоящие веса: `FASTICREATOR_DETAIL` — «сеть ширина высота во_сколько_раз». Меряет время.
 #[test]
 #[ignore = "долго"]
 fn a_real_network_enlarges_a_whole_frame() {
-    let order = std::env::var("FASTICUT_DETAIL").unwrap();
+    let order = std::env::var("FASTICREATOR_DETAIL").unwrap();
     let (name, sides) = order.split_once(' ').unwrap();
     let sides: Vec<u32> = sides.split(' ').map(|side| side.parse().unwrap()).collect();
     let gpu = Gpu::headless(Validation::Off).unwrap();
@@ -279,11 +279,11 @@ fn a_real_network_enlarges_a_whole_frame() {
     }
 }
 
-/// Кадры из папки: `FASTICUT_ENLARGE` — «сеть во_сколько_раз откуда куда». Читает и пишет `ppm`.
+/// Кадры из папки: `FASTICREATOR_ENLARGE` — «сеть во_сколько_раз откуда куда». Читает и пишет `ppm`.
 #[test]
 #[ignore = "нужны кадры"]
 fn frames_of_a_folder_are_enlarged() {
-    let order = std::env::var("FASTICUT_ENLARGE").unwrap();
+    let order = std::env::var("FASTICREATOR_ENLARGE").unwrap();
     let parts: Vec<&str> = order.split(' ').collect();
     let scale: u32 = parts[1].parse().unwrap();
     let gpu = Gpu::headless(Validation::Off).unwrap();

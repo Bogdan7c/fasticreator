@@ -499,12 +499,12 @@ fn an_outline_is_empty_exactly_where_the_letter_is() {
     assert!(at(0.9)[1] < 100, "конец градиента пуст: {:?}", at(0.9));
 }
 
-/// Складывает примеры титров картинками в папку `FASTICUT_GALLERY`: оценить вид можно только
+/// Складывает примеры титров картинками в папку `FASTICREATOR_GALLERY`: оценить вид можно только
 /// глазами.
 #[test]
 #[ignore = "картинки для просмотра"]
 fn title_gallery() {
-    let folder = std::path::PathBuf::from(std::env::var("FASTICUT_GALLERY").unwrap());
+    let folder = std::path::PathBuf::from(std::env::var("FASTICREATOR_GALLERY").unwrap());
     let size = PixelSize {
         width: 960,
         height: 540,
@@ -534,7 +534,7 @@ fn title_gallery() {
         color: Some(orange),
     }];
     let scenes = [
-        ("plain", title("Привет, Fasticut", plain)),
+        ("plain", title("Привет, Fasticreator", plain)),
         (
             "small",
             title(

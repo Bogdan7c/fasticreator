@@ -19,7 +19,7 @@ struct Desk {
 
 impl Desk {
     fn new(name: &str) -> Self {
-        let name = format!("fasticut-trial-{name}-{}", std::process::id());
+        let name = format!("fasticreator-trial-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&folder).unwrap();
         Self {
@@ -153,7 +153,7 @@ fn a_missing_helper_does_not_blame_the_effect() {
         judge.judge(&flare()),
         Outcome::Refused(Refusal::NotStarted(_))
     ));
-    judge.program = "/nonexistent/fasticut".into();
+    judge.program = "/nonexistent/fasticreator".into();
     assert!(matches!(
         judge.judge(&flare()),
         Outcome::Refused(Refusal::NotStarted(_))

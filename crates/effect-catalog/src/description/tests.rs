@@ -47,7 +47,10 @@ fn a_whole_effect_is_read_from_one_description() {
         (flare.name(), flare.category()),
         ("Anamorphic flare", "Light")
     );
-    assert_eq!((flare.author(), flare.version()), (Some("Fasticut"), None));
+    assert_eq!(
+        (flare.author(), flare.version()),
+        (Some("Fasticreator"), None)
+    );
     // Девятая — общая для всех эффектов картинки.
     assert_eq!(flare.knobs().len(), 9);
     assert_eq!(knob(&flare, "mix").default(), 100.0.into());
