@@ -5,7 +5,7 @@ use super::{
     soundtrack::{self, Soundtrack},
 };
 use crate::{
-    audio::{CardReport, PlayedRun},
+    audio::{CardReport, PlayedRun, SoftEdge},
     error::Result,
     time::MediaTime,
     timeline::Timeline,
@@ -49,6 +49,11 @@ impl Player {
     /// спрашивать может сколько угодно слушателей.
     pub fn card_report(&self) -> CardReport {
         self.speakers.report()
+    }
+
+    /// За сколько звук нарастает при пуске и стихает на паузе и перед прыжком. Действует сразу.
+    pub fn set_soft_edge(&self, edge: SoftEdge) {
+        self.speakers.set_soft_edge(edge);
     }
 }
 

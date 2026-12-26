@@ -1,16 +1,21 @@
 //! Общее у проигрывателя, потока звука и вызова карты: выключатель человека и счётчики.
 use super::callback::CardControl;
-use crate::audio::{CardReport, PlayedRun};
-use std::sync::{
-    Arc, Mutex, PoisonError,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+use crate::audio::{CardReport, PlayedRun, SoftEdge};
+use std::{
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
 /// Всё, что трогает вызов карты. Только атомики: ждать ему нельзя.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Dial {
     /// Не слышно, но индикатор и часы продолжают работать.
     muted: AtomicBool,
+    /// Длина [`SoftEdge`] в наносекундах.
+    soft_edge: AtomicU64,
     shortages: AtomicU64,
     missing_frames: AtomicU64,
     xruns: AtomicU64,
@@ -19,9 +24,33 @@ pub(super) struct Dial {
     is_realtime_denied: AtomicBool,
 }
 
+impl Default for Dial {
+    fn default() -> Self {
+        Self {
+            muted: AtomicBool::default(),
+            soft_edge: AtomicU64::new(nanoseconds(SoftEdge::default())),
+            shortages: AtomicU64::default(),
+            missing_frames: AtomicU64::default(),
+            xruns: AtomicU64::default(),
+            reroutes: AtomicU64::default(),
+            returns: AtomicU64::default(),
+            is_realtime_denied: AtomicBool::default(),
+        }
+    }
+}
+
+fn nanoseconds(edge: SoftEdge) -> u64 {
+    // Длина края ограничена, поэтому помещается всегда.
+    edge.length().as_nanos() as u64
+}
+
 impl Dial {
     pub(super) fn is_muted(&self) -> bool {
         self.muted.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn soft_edge(&self) -> SoftEdge {
+        SoftEdge::new(Duration::from_nanos(self.soft_edge.load(Ordering::Relaxed)))
     }
 
     /// Карта попросила больше, чем было: `missing` отсчётов прозвучат тишиной.
@@ -66,6 +95,12 @@ pub(in crate::playback) struct Speakers {
 impl Speakers {
     pub(in crate::playback) fn set_muted(&self, muted: bool) {
         self.dial.muted.store(muted, Ordering::Relaxed);
+    }
+
+    pub(super) fn set_soft_edge(&self, edge: SoftEdge) {
+        self.dial
+            .soft_edge
+            .store(nanoseconds(edge), Ordering::Relaxed);
     }
 
     pub(super) fn dial(&self) -> Arc<Dial> {

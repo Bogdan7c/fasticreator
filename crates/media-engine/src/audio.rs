@@ -36,6 +36,7 @@ mod loudness;
 mod master;
 mod nested;
 mod ramp;
+mod soft_edge;
 mod strip;
 mod true_peak;
 
@@ -43,6 +44,7 @@ pub use card_report::{CardReport, PlayedRun};
 pub use levels::{Loudness, Peaks, SoundLevels, TrackLevel};
 pub(crate) use loudness::KWeighting;
 pub use loudness::LoudnessMeter;
+pub use soft_edge::SoftEdge;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
 const GAIN_STEP: usize = 64;

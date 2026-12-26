@@ -80,6 +80,54 @@ impl Progress {
     }
 }
 
+/// Громкость у края звука: 0 — тишина, 1 — звук как есть.
+struct Envelope {
+    level: f32,
+    /// На сколько громкость меняется за отсчёт.
+    step: f32,
+}
+
+impl Envelope {
+    /// Длина края в отсчётах; без края громкость меняется за один.
+    fn set_length(&mut self, frames: usize) {
+        self.step = 1.0 / frames.max(1) as f32;
+    }
+
+    const fn is_silent(&self) -> bool {
+        self.level == 0.0
+    }
+
+    /// Громкость следующего отсчёта на пути к полной. Звука в запасе осталось `left` отсчётов:
+    /// если запас кончается, звук успевает стихнуть к его концу.
+    fn rise(&mut self, left: usize) -> f32 {
+        let risen = self.level + self.step;
+        // Последний шаг ставит ровно единицу: сумма дробей её бы чуть не достала.
+        let risen = if risen > 1.0 - self.step / 2.0 {
+            1.0
+        } else {
+            risen
+        };
+        self.level = risen.min(left as f32 * self.step);
+        self.level
+    }
+
+    /// Громкость следующего отсчёта на пути к тишине.
+    fn fall(&mut self) -> f32 {
+        let fallen = self.level - self.step;
+        self.level = if fallen < self.step / 2.0 {
+            0.0
+        } else {
+            fallen
+        };
+        self.level
+    }
+
+    /// Сколько ещё отсчётов прозвучит, если стихать с этого места.
+    fn frames_to_silence(&self) -> usize {
+        ((self.level / self.step).round() as usize).saturating_sub(1)
+    }
+}
+
 /// Часть, которая живёт внутри вызова звуковой карты.
 pub(super) struct Callback {
     pub(super) control: Arc<CardControl>,
@@ -89,6 +137,7 @@ pub(super) struct Callback {
     played: u64,
     sample_rate: u32,
     device_channels: usize,
+    envelope: Envelope,
 }
 
 impl Callback {
@@ -107,18 +156,39 @@ impl Callback {
             played: 0,
             sample_rate,
             device_channels: device_channels.max(1),
+            envelope: Envelope {
+                level: 0.0,
+                step: 1.0,
+            },
         }
     }
 
     /// Заполняет буфер карты; звук прозвучит через `latency`.
     pub(super) fn fill(&mut self, output: &mut [f32], latency: Duration) {
         output.fill(0.0);
-        self.follow_generation();
-        if !self.control.playing.load(Ordering::Acquire) {
-            return;
+        let edge = self.dial.soft_edge();
+        self.envelope.set_length(edge.frames(self.sample_rate));
+        let generation = self.control.generation();
+        let is_stale = generation != self.generation;
+        if !is_stale && self.control.playing.load(Ordering::Acquire) {
+            self.play(output, latency);
+        } else {
+            self.fade_away(output);
         }
+        if self.dial.is_muted() {
+            output.fill(0.0);
+        }
+        self.control.progress.store(self.generation, self.played);
+        // Старый звук сначала стихает и только потом выбрасывается, иначе прыжок щёлкал бы.
+        if is_stale && self.envelope.is_silent() {
+            self.start_generation(generation);
+        }
+    }
+
+    fn play(&mut self, output: &mut [f32], latency: Duration) {
         let wanted = output.len() / self.device_channels;
-        let frames = wanted.min(self.consumer.slots() / CHANNELS);
+        let ready = self.ready_frames();
+        let frames = wanted.min(ready);
         if frames < wanted {
             self.dial.count_shortage(wanted - frames);
         }
@@ -127,22 +197,38 @@ impl Callback {
             let played = Duration::from_secs_f64(played);
             self.control.clock.report(played, Instant::now(), latency);
         }
-        for target in output.chunks_exact_mut(self.device_channels).take(frames) {
-            self.give(target);
+        let targets = output.chunks_exact_mut(self.device_channels);
+        for (index, target) in targets.take(frames).enumerate() {
+            let level = self.envelope.rise(ready - index);
+            self.give(target, level);
         }
-        if self.dial.is_muted() {
-            output.fill(0.0);
+        if frames < wanted {
+            self.envelope.level = 0.0;
         }
         self.played += frames as u64;
-        self.control.progress.store(self.generation, self.played);
     }
 
-    /// Выбрасывает старый звук, если велели начать новое поколение.
-    fn follow_generation(&mut self) {
-        let generation = self.control.generation();
-        if generation == self.generation {
-            return;
+    /// Доигрывает волну до тишины: её ещё хватает в буфере.
+    fn fade_away(&mut self, output: &mut [f32]) {
+        let ready = self.ready_frames();
+        let frames = self.envelope.frames_to_silence().min(ready);
+        let given = frames.min(output.len() / self.device_channels);
+        for target in output.chunks_exact_mut(self.device_channels).take(given) {
+            let level = self.envelope.fall();
+            self.give(target, level);
         }
+        if given == frames {
+            self.envelope.level = 0.0;
+        }
+        self.played += given as u64;
+    }
+
+    fn ready_frames(&self) -> usize {
+        self.consumer.slots() / CHANNELS
+    }
+
+    /// Выбрасывает старый звук и отвечает потоку звука, что буфер пуст.
+    fn start_generation(&mut self, generation: u64) {
         let stale = self.consumer.slots();
         if let Ok(chunk) = self.consumer.read_chunk(stale) {
             chunk.commit_all();
@@ -157,9 +243,9 @@ impl Callback {
     }
 
     /// Раздаёт один отсчёт по каналам карты.
-    fn give(&mut self, target: &mut [f32]) {
+    fn give(&mut self, target: &mut [f32], level: f32) {
         for channel in 0..CHANNELS {
-            let sample = self.consumer.pop().unwrap_or(0.0);
+            let sample = self.consumer.pop().unwrap_or(0.0) * level;
             // У моноустройства второй канал идёт в тот же динамик.
             let speaker = channel.min(self.device_channels - 1);
             target[speaker] += if self.device_channels == 1 {

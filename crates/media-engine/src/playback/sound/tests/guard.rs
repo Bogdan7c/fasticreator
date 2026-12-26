@@ -66,7 +66,7 @@ fn the_watch_itself_notices_every_call() {
 }
 
 /// Все состояния, в которых карта застаёт свой вызов: старт, игра, нехватка, выключенный звук,
-/// пауза, новый запуск со старым звуком в буфере.
+/// пауза, новый запуск, пока старый звук ещё стихает.
 fn live_through_everything(producer: &mut Producer<f32>, callback: &mut Callback, mute: &Speakers) {
     let mut output = [0.0; 16];
     let mut fill = |callback: &mut Callback| {
@@ -86,7 +86,14 @@ fn live_through_everything(producer: &mut Producer<f32>, callback: &mut Callback
     mute.set_muted(false);
     callback.control.set_playing(false);
     fill(callback);
+    pour();
+    callback.control.set_playing(true);
+    fill(callback);
+    fill(callback);
     let generation = callback.control.forget_sound();
+    // Старый звук стихает дольше одного вызова.
+    fill(callback);
+    assert!(!callback.control.has_forgotten(generation));
     fill(callback);
     assert!(callback.control.has_forgotten(generation));
     pour();
@@ -102,6 +109,8 @@ fn the_card_never_touches_memory_and_never_waits_for_a_lock() {
         changed: Condvar::new(),
     };
     let (mut producer, mut callback, speakers) = callback(2);
+    // Двенадцать отсчётов: край длиннее вызова на восемь.
+    speakers.set_soft_edge(SoftEdge::new(Duration::from_micros(250)));
     let control = callback.control.clone();
     let run = PlayedRun {
         start: 1,

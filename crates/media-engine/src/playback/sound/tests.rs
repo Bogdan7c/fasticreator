@@ -14,10 +14,11 @@ mod stand;
 /// Ответ подставной карты, которой нет.
 const NO_CARD: &str = "карту вынули";
 
-/// Колбэк, который уже играет, и писатель его буфера.
+/// Вызов карты, который уже играет, и писатель его буфера. Край резкий: видно каждый отсчёт.
 fn callback(device_channels: usize) -> (Producer<f32>, Callback, Speakers) {
     let (producer, consumer) = RingBuffer::new(64);
     let speakers = Speakers::default();
+    speakers.set_soft_edge(SoftEdge::NONE);
     let control = Arc::new(CardControl::new());
     control.set_playing(true);
     let callback = Callback::new(control, consumer, speakers.dial(), 48_000, device_channels);
@@ -294,4 +295,102 @@ fn a_card_that_opens_but_stays_deaf_does_not_stop_the_picture() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(player.card_report().returns, 0);
+}
+
+/// Самый большой скачок между соседними отсчётами; до и после звука — тишина.
+fn steepest(sound: &[f32]) -> f32 {
+    let padded: Vec<f32> = [&[0.0], sound, &[0.0]].concat();
+    let steps = padded.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    steps.fold(0.0, f32::max)
+}
+
+/// Ровный уровень 0,5 при любом повороте событий начинается и кончается прямой заданной длины.
+#[test]
+fn sound_never_starts_or_breaks_off_with_a_click() {
+    const LEVEL: f32 = 0.5;
+    type Event = fn(&mut Callback);
+    let play = |edge_frames: usize, period: usize, then: Event| {
+        let (mut producer, consumer) = RingBuffer::new(4_096);
+        while producer.push(LEVEL).is_ok() {}
+        let speakers = Speakers::default();
+        let length = Duration::from_secs_f64(edge_frames as f64 / f64::from(RATE));
+        speakers.set_soft_edge(SoftEdge::new(length));
+        let control = Arc::new(CardControl::new());
+        control.set_playing(true);
+        let mut callback = Callback::new(control, consumer, speakers.dial(), RATE, 2);
+        let mut heard = Vec::new();
+        let mut output = vec![0.0; period * 2];
+        let mut fill = |callback: &mut Callback, times: usize| {
+            for _ in 0..times {
+                callback.fill(&mut output, Duration::ZERO);
+                heard.extend(output.iter().step_by(2));
+            }
+        };
+        fill(&mut callback, 1_000 / period);
+        then(&mut callback);
+        fill(&mut callback, 3_000 / period);
+        heard
+    };
+    let events: [(&str, Event); 3] = [
+        ("пауза", |callback| callback.control.set_playing(false)),
+        ("прыжок", |callback| {
+            callback.control.forget_sound();
+        }),
+        ("звук кончился", |_| {}),
+    ];
+    for (name, event) in events {
+        for (edge, period) in [(240, 512), (240, 64), (240, 100), (48, 512), (480, 37)] {
+            let heard = play(edge, period, event);
+            let slope = LEVEL / edge as f32;
+            let step = steepest(&heard);
+            assert!(step < slope * 1.01, "{name}, {edge} по {period}: {step}");
+            let full = heard.iter().position(|sample| *sample == LEVEL);
+            assert_eq!(full, Some(edge - 1), "{name}: край своей длины");
+            assert_eq!(heard.last(), Some(&0.0), "{name}: дальше тихо");
+        }
+        // Без края всё как есть: звук сразу полный и обрывается сразу.
+        let heard = play(0, 512, event);
+        assert_eq!((heard[0], steepest(&heard)), (LEVEL, LEVEL), "{name}");
+    }
+}
+
+/// То же через весь проигрыватель: пуск, прыжок на ходу и пауза. Край берётся из настройки.
+#[test]
+fn playback_starts_jumps_and_stops_without_a_click() {
+    use crate::test_support::{audio_clip, media, timeline};
+    let level = media(
+        "half.wav",
+        "-f lavfi -i aevalsrc=0.5|0.5:s=48000:d=4 -c:a pcm_f32le",
+    );
+    let listen = |edge: Option<SoftEdge>| {
+        let mut montage = timeline(Vec::new());
+        montage.audio_clips = vec![audio_clip(1, level.clone(), 0.0, 4.0, 0.0)];
+        let card = StandCard::default();
+        let player = player_on(&card, montage);
+        if let Some(edge) = edge {
+            player.set_soft_edge(edge);
+        }
+        let reached = |first: i64| {
+            let run = player.card_report().run;
+            run.filter(|run| run.first_frame == first && run.frames > 5_000)
+        };
+        player.seek(seconds(1.0));
+        player.play(1.0);
+        wait_for(|| reached(48_000));
+        player.seek(seconds(2.0));
+        wait_for(|| reached(96_000));
+        player.pause();
+        wait_for(|| card.played().ends_with(&[0.0; 512]).then_some(()));
+        assert_eq!(
+            player.card_report().shortages,
+            0,
+            "провалы испортили бы замер"
+        );
+        steepest(&card.played())
+    };
+    let slope = |frames: f32| 0.5 / frames * 1.01;
+    assert!(listen(None) < slope(240.0));
+    let longer = SoftEdge::new(Duration::from_millis(20));
+    assert!(listen(Some(longer)) < slope(960.0));
+    assert_eq!(listen(Some(SoftEdge::NONE)), 0.5);
 }
