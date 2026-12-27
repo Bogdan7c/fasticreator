@@ -5,7 +5,7 @@
 //!
 //! Какой вид правят, говорит место (`place.rs`), как и открытый монтаж: в файл он не идёт.
 use super::{Clip, Compound, Project, SequenceId, Track};
-use crate::model::weight::weighs;
+use crate::model::weight::{PartsApart, weighs};
 use crate::model::{
     difference::compares,
     ids::{ClipId, CompoundId, IdAllocator},
@@ -544,15 +544,19 @@ weighs!(Look {
 });
 
 /// Байты клипов, которые виды графики держат сами: у `other` этих клипов нет.
-pub(super) fn clips_apart(own: &Compound, other: Option<&Compound>) -> usize {
+pub(super) fn clips_apart(
+    own: &Compound,
+    other: Option<&Compound>,
+    parts: &mut PartsApart,
+) -> usize {
     let own = own.looks.iter().flat_map(|look| {
         let known = other.and_then(|other| other.own_look(look.id));
         look.clips.values().map(move |clip| {
-            let is_same = known
-                .and_then(|known| known.clip(clip.id))
-                .is_some_and(|known| known.is_same(clip));
-            size_of::<(ClipId, Clip)>() + if is_same { 0 } else { clip.weight() }
+            let known = known.and_then(|known| known.clip(clip.id));
+            (clip, known)
         })
     });
+    let own =
+        own.map(|(clip, known)| size_of::<(ClipId, Clip)>() + clip.weight_against(known, parts));
     own.sum()
 }

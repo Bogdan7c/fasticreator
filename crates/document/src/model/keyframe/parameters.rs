@@ -215,6 +215,10 @@ impl<K: Ord, V: crate::model::weight::Weight> crate::model::weight::Weight
         let Self { tracks, leads } = self;
         tracks.heap() + leads.heap()
     }
+
+    fn note_shared(&self, found: &mut Vec<crate::model::weight::SharedPart>) {
+        self.leads.note_shared(found);
+    }
 }
 
 #[cfg(test)]

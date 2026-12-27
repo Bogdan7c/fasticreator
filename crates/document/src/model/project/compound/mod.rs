@@ -22,7 +22,7 @@ use crate::model::outside::{Face, FaceKnob, OutsideKnob};
 use crate::model::settings::FrameSize;
 use crate::model::shared::Shared;
 use crate::model::time::{Time, TimeRange};
-use crate::model::weight::{Weight, weighs};
+use crate::model::weight::{PartsApart, Weight, weighs};
 use property::Id;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -310,7 +310,7 @@ impl Compounds {
 
 impl Compounds {
     /// Байты списков, которых у `other` нет. Сами монтажи сюда не входят.
-    pub(super) fn weight_apart(&self, other: &Self) -> usize {
+    pub(super) fn weight_apart(&self, other: &Self, parts: &mut PartsApart) -> usize {
         let shelf = if self.shelf.is_same(&other.shelf) {
             0
         } else {
@@ -331,7 +331,7 @@ impl Compounds {
         } else {
             let looks = self.list.iter().map(|entry| {
                 let known = other.list.iter().find(|known| known.id == entry.id);
-                looks::clips_apart(entry, known)
+                looks::clips_apart(entry, known, parts)
             });
             self.list.heap() + looks.sum::<usize>()
         };

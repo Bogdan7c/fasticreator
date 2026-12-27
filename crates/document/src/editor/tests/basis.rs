@@ -534,11 +534,8 @@ fn learning_is_not_an_edit() {
     assert_eq!(state(&controller), before);
     // Ни одна часть документа не скопирована, а видно его уже под звуком.
     assert!(controller.confirmed_document().is_same(&document));
-    let shell = size_of::<Project>();
-    assert_eq!(
-        document.weight_apart(controller.confirmed_document()),
-        shell
-    );
+    let own = document.weight_apart(controller.confirmed_document());
+    assert_eq!((own.bytes, own.parts.len()), (size_of::<Project>(), 0));
     assert!(!controller.document().is_same(&seen));
     controller.redo().unwrap();
 }

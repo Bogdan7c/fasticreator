@@ -19,7 +19,7 @@ pub use content::{MediaContentKey, MediaRevision, PictureKey};
 use crate::model::shared::{Shared, points_to_shared};
 use crate::model::source_color::SourceColor;
 use crate::model::time::Time;
-use crate::model::weight::whole;
+use crate::model::weight::{PartsApart, whole};
 
 // Вид содержимого источника: определяет, что можно делать с материалом.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -537,17 +537,21 @@ impl MediaLibrary {
     }
 
     /// Байты источников, которых у `other` нет.
-    pub(crate) fn weight_apart(&self, other: &Self) -> usize {
+    pub(crate) fn weight_apart(&self, other: &Self, parts: &mut PartsApart) -> usize {
         if self.sources.is_same(&other.sources) {
             return 0;
         }
         let own = self.sources.iter().enumerate();
-        let own = own.filter(|(place, source)| {
-            let known = other.sources.get(*place);
-            !known.is_some_and(|known| known.is_same(source))
+        let own = own.map(|(place, source)| {
+            let known = other.sources.get(place);
+            if known.is_some_and(|known| known.is_same(source)) {
+                return 0;
+            }
+            parts.compare(&**source, known.map(|known| &**known));
+            whole(&**source)
         });
         let list = self.sources.capacity() * size_of::<MediaSource>();
-        list + own.map(|(_, source)| whole(&**source)).sum::<usize>()
+        list + own.sum::<usize>()
     }
 
     /// Возвращает общими с `before` источники, которые правка не изменила.

@@ -27,7 +27,7 @@ use super::{
     tracking::Follow,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
-use crate::model::weight::weighs;
+use crate::model::weight::{SharedPart, Weight, weighs};
 use effect_catalog::KnobValues;
 use figures::Outlines;
 use property::{Form, Id, Knob, KnobValue, Passage};
@@ -594,11 +594,24 @@ fn changed_paths(form: &Form, change: &impl Fn(&PenPath) -> PenPath) -> Form {
 }
 
 weighs!(Shape {
-    heap: [values, keyframes, origin, wraps],
+    heap: [values, keyframes, origin, wraps, outlines],
     lists: [],
     plain: [kind, ties],
-    shared: [outlines],
+    shared: [],
 });
+
+impl Weight for Outlines {
+    fn heap(&self) -> usize {
+        0
+    }
+
+    fn note_shared(&self, found: &mut Vec<SharedPart>) {
+        let tracks = self.pieces().iter().flat_map(|piece| &piece.tracks);
+        let tracks = tracks.map(|track| size_of_val(track) + size_of_val(&*track.knots));
+        let bytes = size_of_val(self.pieces()) + tracks.sum::<usize>();
+        found.push(SharedPart::new(self.pieces(), bytes));
+    }
+}
 
 #[cfg(test)]
 mod tests;

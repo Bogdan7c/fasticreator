@@ -25,6 +25,7 @@ weighs!(UnknownEffect {
     heap: [provider_id, kind_id, values],
     lists: [],
     plain: [],
+    // Тексты эффекта, которого в программе нет: они приходят с проектом и правками не множатся.
     shared: [copy],
 });
 
@@ -35,6 +36,15 @@ impl crate::model::weight::Weight for EffectKind {
             Self::Catalog(settings) => settings.values().heap(),
             Self::Lut(lut) => lut.settings().values().heap(),
             Self::Unknown(unknown) => unknown.heap(),
+        }
+    }
+
+    fn note_shared(&self, found: &mut Vec<SharedPart>) {
+        if let Self::Lut(lut) = self {
+            let table = &**lut.table();
+            let stages = table.curve().into_iter().chain(table.cube());
+            let numbers = stages.map(|stage| size_of_val(stage.colors()));
+            found.push(SharedPart::new(table, numbers.sum()));
         }
     }
 }
@@ -56,7 +66,7 @@ use crate::model::keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_sm
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
-use crate::model::weight::weighs;
+use crate::model::weight::{SharedPart, weighs};
 use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings};
 use property::{Id, Knob, KnobValue};
 use std::sync::Arc;

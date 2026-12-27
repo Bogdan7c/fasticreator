@@ -13,7 +13,7 @@ use super::{
     project::{Clip, leads::TiedKnob},
     time::Time,
 };
-use crate::model::weight::weighs;
+use crate::model::weight::{SharedPart, Weight, weighs};
 use property::KnobValue;
 use std::sync::Arc;
 
@@ -320,18 +320,24 @@ fn pair(value: &KnobValue) -> Option<MaskVector> {
 }
 
 weighs!(Lead {
-    heap: [source],
+    heap: [source, tied],
     lists: [],
     plain: [way, scale, is_on],
-    shared: [tied],
+    shared: [],
 });
 
-impl crate::model::weight::Weight for LeadSource {
+impl Weight for LeadSource {
     fn heap(&self) -> usize {
         match self {
             Self::Knob { pieces, .. } => pieces.capacity() * size_of::<KnobAddress>(),
             Self::Sound(_) => 0,
             Self::Formula(formula) => formula.heap(),
+        }
+    }
+
+    fn note_shared(&self, found: &mut Vec<SharedPart>) {
+        if let Self::Formula(formula) = self {
+            formula.note_shared(found);
         }
     }
 }

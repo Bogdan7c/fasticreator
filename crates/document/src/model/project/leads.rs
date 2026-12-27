@@ -10,6 +10,7 @@ use super::{
 };
 use crate::model::physics::PhysicsKnob;
 use crate::model::simulation::Simulation;
+use crate::model::weight::{SharedPart, Weight};
 use crate::model::{
     copies::Copies,
     ids::{ClipId, MaskId},
@@ -39,6 +40,24 @@ pub struct TiedKnob {
     pieces: Vec<(Clip, KeyframeParameter)>,
     /// Записанное движение: считается один раз на документ, а нужно в каждом кадре.
     course: OnceLock<TiedCourse>,
+}
+
+impl Weight for TiedKnob {
+    fn heap(&self) -> usize {
+        let pieces = self.pieces.capacity() * size_of::<(Clip, KeyframeParameter)>();
+        let parts = self
+            .course
+            .get()
+            .into_iter()
+            .flat_map(|course| &course.parts);
+        pieces + parts.map(|part| size_of_val(&**part)).sum::<usize>()
+    }
+
+    fn note_shared(&self, found: &mut Vec<SharedPart>) {
+        self.pieces
+            .iter()
+            .for_each(|(clip, _)| clip.note_shared(found));
+    }
 }
 
 /// Движение ведущей ручки, записанное через равные промежутки.

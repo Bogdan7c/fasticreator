@@ -11,10 +11,14 @@
 //! отмена жеста возвращает состояние до его начала и не трогает записи истории.
 
 // Импортируем двухстороннюю очередь: вытеснять старые записи дешевле с начала списка.
-use std::{collections::VecDeque, num::NonZeroUsize};
+use std::{
+    collections::{HashMap, VecDeque},
+    num::NonZeroUsize,
+};
 
 // Импортируем документ проекта: история хранит его снимки.
 use crate::model::project::{Place, Project};
+use crate::model::weight::{Own, SharedPart};
 
 // Импортируем результат команды и описание изменения.
 use super::outcome::{CommandOutcome, DocumentChange};
@@ -68,11 +72,11 @@ struct HistoryEntry {
     step: Step,
 }
 
-/// Байты, которых у предыдущего состояния нет, и те, которых нет уже у этого.
-#[derive(Debug, Clone, Copy, Default)]
+/// То, чего у предыдущего состояния нет, и то, чего нет уже у этого.
+#[derive(Debug, Clone, Default)]
 struct Step {
-    brought: usize,
-    left: usize,
+    brought: Own,
+    left: Own,
 }
 
 impl Step {
@@ -105,11 +109,51 @@ pub struct History {
     cursor: usize,
     // Когда история начинает забывать самые старые записи.
     limits: HistoryLimits,
-    /// Память всех записей: вес первой и всё, что принесла каждая следующая.
-    ///
-    /// Часть, которая ушла и вернулась через запись, посчитана дважды: точный учёт обходил бы всю историю на
-    /// каждую правку.
+    held: Held,
+}
+
+/// Память всех записей: вес первой и всё, что принесла каждая следующая.
+#[derive(Debug, Default)]
+struct Held {
+    /// Клип, который ушёл и вернулся через запись прежним, посчитан дважды: точный учёт обходил бы всю историю на каждую
+    /// правку. Тяжёлое под общими указателями посчитано по одному разу.
     bytes: usize,
+    /// Общие части по адресам.
+    parts: HashMap<usize, HeldPart>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HeldPart {
+    /// Сколько раз часть появлялась в списке состояний: между появлениями её могло и не быть.
+    times: usize,
+    bytes: usize,
+}
+
+impl Held {
+    fn gain(&mut self, own: &Own) {
+        self.bytes += own.bytes;
+        for SharedPart { address, bytes } in own.parts.iter().copied() {
+            let part = self.parts.entry(address).or_insert_with(|| {
+                self.bytes += bytes;
+                HeldPart { times: 0, bytes }
+            });
+            part.times += 1;
+        }
+    }
+
+    fn lose(&mut self, own: &Own) {
+        self.bytes -= own.bytes;
+        for part in &own.parts {
+            let Some(held) = self.parts.get_mut(&part.address) else {
+                continue;
+            };
+            held.times -= 1;
+            if held.times == 0 {
+                self.bytes -= held.bytes;
+                self.parts.remove(&part.address);
+            }
+        }
+    }
 }
 
 // Реализация истории: запись изменений, Undo, Redo и граница памяти.
@@ -126,6 +170,8 @@ impl History {
             place: Place::MAIN,
             step: Step::default(),
         });
+        let mut held = Held::default();
+        held.gain(&document.weight());
         // Курсор стоит на единственной записи.
         Self {
             // Записи истории.
@@ -133,7 +179,7 @@ impl History {
             // Номер текущей записи.
             cursor: 0,
             limits,
-            bytes: document.weight(),
+            held,
         }
     }
 
@@ -144,7 +190,7 @@ impl History {
     pub fn size(&self) -> HistorySize {
         HistorySize {
             states: self.entries.len(),
-            bytes: self.bytes,
+            bytes: self.held.bytes,
         }
     }
 
@@ -175,7 +221,8 @@ impl History {
     fn replace_last(&mut self, document: &Project) {
         let step = Step::between(&self.entries[self.cursor - 1].document, document);
         let entry = &mut self.entries[self.cursor];
-        self.bytes = self.bytes + step.brought - entry.step.brought;
+        self.held.gain(&step.brought);
+        self.held.lose(&entry.step.brought);
         entry.step = step;
         entry.document = document.clone();
         self.forget_oldest();
@@ -185,10 +232,11 @@ impl History {
     // Новое изменение после Undo стирает повторяемую ветку: история снова становится линейной.
     pub(super) fn record(&mut self, document: &Project, place: Place, change: DocumentChange) {
         // Отбрасываем всё, что стояло после курсора: повторять его уже нельзя.
-        let undone = self.entries.drain(self.cursor + 1..);
-        self.bytes -= undone.map(|entry| entry.step.brought).sum::<usize>();
+        for undone in self.entries.drain(self.cursor + 1..).rev() {
+            self.held.lose(&undone.step.brought);
+        }
         let step = Step::between(self.current(), document);
-        self.bytes += step.brought;
+        self.held.gain(&step.brought);
         // Дописываем состояние после изменения.
         self.entries.push_back(HistoryEntry {
             // Снимок живого документа: восстановление не пересчитывает монтаж заново.
@@ -208,11 +256,13 @@ impl History {
     fn forget_oldest(&mut self) {
         // Вытеснение идёт с начала списка: там лежит самое старое состояние.
         while self.entries.len() > self.limits.states.get()
-            || (self.bytes > self.limits.bytes && self.entries.len() > LEAST_STATES)
+            || (self.held.bytes > self.limits.bytes && self.entries.len() > LEAST_STATES)
         {
             // Отбрасываем самую старую запись. Общее со следующей остаётся: его держит она.
             self.entries.pop_front();
-            self.bytes -= self.entries.front().map_or(0, |entry| entry.step.left);
+            if let Some(oldest) = self.entries.front() {
+                self.held.lose(&oldest.step.left);
+            }
             // Курсор сдвигается вместе со списком: он считает записи от начала.
             self.cursor -= 1;
         }
@@ -315,16 +365,15 @@ mod tests {
     use crate::model::knowledge::Knowledge;
     use crate::model::project::{GapPolicy, LinkPolicy};
 
-    /// Вес, посчитанный заново по всем записям подряд.
+    /// Вес, посчитанный заново по всем записям подряд: общие части — по одному разу на всю историю.
     fn recounted(history: &History) -> usize {
-        let states: Vec<&Project> = history
-            .entries
-            .iter()
-            .map(|entry| &entry.document)
-            .collect();
+        let states = history.entries.iter().map(|entry| &entry.document);
+        let states: Vec<&Project> = states.collect();
         let steps = states.windows(2);
-        let steps = steps.map(|pair| pair[1].weight_apart(pair[0]));
-        states[0].weight() + steps.sum::<usize>()
+        let steps = steps.map(|pair| pair[1].weight_apart(pair[0]).bytes);
+        let parts = states.iter().flat_map(|state| state.weight().parts);
+        let parts: HashMap<usize, usize> = parts.map(|part| (part.address, part.bytes)).collect();
+        states[0].weight().bytes + steps.sum::<usize>() + parts.values().sum::<usize>()
     }
 
     /// Правки, отмены, дописывание последней записи и вытеснение ведут один и тот же счёт.
@@ -336,7 +385,7 @@ mod tests {
             ..HistoryLimits::default()
         };
         let mut history = History::new(&document, limits);
-        assert_eq!(history.bytes, recounted(&history));
+        assert_eq!(history.size().bytes, recounted(&history));
         for turn in 0..40_usize {
             let clips: Vec<_> = document
                 .tracks()
@@ -373,11 +422,11 @@ mod tests {
                 3 if history.amend(&document) => {}
                 _ => history.extend(&document, Place::MAIN, DocumentChange::ProjectMatchedToClip),
             }
-            assert_eq!(history.bytes, recounted(&history), "правка {turn}");
+            assert_eq!(history.size().bytes, recounted(&history), "правка {turn}");
             if turn % 7 == 6 {
                 history.undo().unwrap();
                 document = history.undo().unwrap().document;
-                assert_eq!(history.bytes, recounted(&history), "отмена {turn}");
+                assert_eq!(history.size().bytes, recounted(&history), "отмена {turn}");
             }
         }
     }
