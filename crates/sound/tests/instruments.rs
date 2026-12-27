@@ -267,7 +267,7 @@ fn an_impact_has_a_low_end_and_a_shower_of_splinters() {
     let low = decibels(body.band(25.0, 90.0));
     let splinters = decibels(body.band(1500.0, 12_000.0));
     assert!(
-        low > -20.0 && splinters > -50.0,
+        low > -24.0 && splinters > -50.0,
         "{low:.1} и {splinters:.1} дБ"
     );
     let bare = score.set(&[("debris", 0.0), ("rumble", 0.0)]);

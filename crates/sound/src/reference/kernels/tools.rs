@@ -58,7 +58,7 @@ pub(super) fn approach(seconds: f32, rate: f32) -> f32 {
 
 /// Доля, на которую за отсчёт сдвигается простейший фильтр со срезом `hertz`.
 pub(super) fn follow(hertz: f32, rate: f32) -> f32 {
-    1.0 - fall(6.283_185_5 * hertz / rate)
+    1.0 - fall(std::f32::consts::TAU * hertz / rate)
 }
 
 /// Не даёт тишине превратиться в числа меньше обычных: на них процессор считает в сотню раз медленнее.

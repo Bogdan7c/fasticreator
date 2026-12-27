@@ -1,6 +1,6 @@
 //! Партитура, разложенная по узлам графа и по отсчётам: её читают и эталон, и видеокарта.
 use super::{
-    Hit, Note, Score, SoundingNote,
+    Hit, Note, Score, SoundingNote, Strike,
     carried::Carrier,
     hits::HitPart,
     notes::NotePart,
@@ -107,9 +107,8 @@ impl PlayedScore {
                 tracks: &tracks,
             };
             let hits = node.hits().map(|port| {
-                let mut strikes = score.strikes.iter();
-                let strikes = strikes.find(|strikes| strikes.node == step.key);
-                let list = strikes.map_or(&[][..], |strikes| &strikes.list);
+                let own = score.strikes.iter().filter(|own| own.node == step.key);
+                let list: Vec<&Strike> = own.flat_map(|own| &own.list).collect();
                 HitPart::new(port, list, &carrier)
             });
             let notes = node.notes().map(|port| {

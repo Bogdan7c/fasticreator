@@ -82,8 +82,8 @@ pub struct Strikes {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Score {
     pub automation: Vec<Automation>,
+    /// Один узел играет сразу из многих мест песни: списков у него бывает несколько, и они складываются.
     pub strikes: Vec<Strikes>,
-    /// Один узел играет ноты сразу из многих мест песни: списков у него бывает несколько, и они складываются.
     pub notes: Vec<Notes>,
 }
 

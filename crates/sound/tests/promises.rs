@@ -353,3 +353,73 @@ fn notes_and_strikes_land_on_their_samples_at_every_rate() {
         }
     }
 }
+
+/// Инструмент не обязан быть шейдером или жить в этом крейте. Всё, что нужно исполнителю, лежит в задании на блок:
+/// ноты с отсчётами, ручки и длина. Здесь его роль играет простой синус на Rust: по одному заданию он ставит ноты на свои
+/// отсчёты и ведёт фазу через границы блоков без единого расхождения.
+#[test]
+fn an_instrument_of_any_kind_plays_from_the_same_orders() {
+    let graph = alone("bell").check().unwrap();
+    let rate = SampleRate::new(RATE).unwrap();
+    let sliding = note(1, 0.1, 0.5, 57.0).with(id("pan"), -100.0);
+    let score = Score::default()
+        .set(&[("decay", 0.8)])
+        .plus_notes(KEY, vec![sliding, note(2, 0.3, 0.9, 64.0)]);
+    let played = PlayedScore::new(&graph, &score, rate, QUIET);
+    let request = TimingRequest {
+        rate,
+        channels: 2,
+        shortest_block: 64,
+        quiet: QUIET,
+        peaks: &|key, knob| played.peak(key, knob),
+    };
+    let timing = Timing::measure(&graph, &request).unwrap();
+    let step = TimedStep {
+        place: 0,
+        step: &graph.steps()[0],
+        timing: &timing.steps[0],
+    };
+    let outside = |orders: &Orders| -> Vec<f32> {
+        let frames = 0..orders.frames as i32;
+        let sound = frames.map(|frame| {
+            let notes = orders.notes.iter().filter_map(|note| {
+                let age = note.age(frame)?;
+                let turns = f64::from(note.course.phase(age, 1.0).0) / 4_294_967_296.0;
+                Some(
+                    (turns * std::f64::consts::TAU).sin() as f32 * note.strength * note.fade(frame),
+                )
+            });
+            notes.sum()
+        });
+        sound.collect()
+    };
+    let play = |block_frames: u32| -> Vec<f32> {
+        let mut orders = Orders::default();
+        let mut told = Vec::new();
+        for first_frame in (0..i64::from(RATE)).step_by(block_frames as usize) {
+            let block = Block {
+                first_frame,
+                frames: block_frames,
+                rate,
+                layout: Layout::interleaved(2),
+                direction: Direction::Forward,
+                generation: Generation::default(),
+            };
+            orders.collect(step, &block, &played);
+            told.extend(outside(&orders));
+        }
+        told.truncate(RATE as usize);
+        told
+    };
+    let whole = play(RATE);
+    for block_frames in [64, 500, 4096] {
+        assert_eq!(play(block_frames), whole, "{block_frames}");
+    }
+    assert_eq!(whole.iter().position(|sample| *sample != 0.0), Some(4801));
+    let samples: Vec<f64> = whole[20_000..40_000]
+        .iter()
+        .map(|one| f64::from(*one))
+        .collect();
+    let (hertz, _) = Spectrum::of(&samples, RATE).loudest(300.0, 350.0);
+    assert!((hertz - Pitch(64.0).hertz()).abs() < 0.3, "{hertz}");
+}

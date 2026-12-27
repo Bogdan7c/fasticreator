@@ -63,12 +63,16 @@ fn struck(
     let mut sum = 0.0;
     for (number, (soft, metallic)) in SOFT.iter().zip(METAL).enumerate() {
         let step = number as f32;
+        let gone = seconds * (1.0 + 0.55 * step) / decay;
+        // Каждый следующий тон смолкает раньше: дальше считать нечего.
+        if gone >= 1.0 {
+            break;
+        }
         let ratio = soft + (metallic - soft) * metal;
         let above = pitch * ratio;
         // У самого края слышимого тон сходит на нет: выше он вернулся бы другой нотой.
         let room = ((0.47 * panel.rate - above) / (0.05 * panel.rate)).clamp(0.0, 1.0);
-        let gone = seconds * (1.0 + 0.55 * step) / decay;
-        let left = (1.0 - gone).max(0.0);
+        let left = 1.0 - gone;
         let weight = room * left * left * fall(5.0 * gone + step * (1.9 - 1.6 * bright));
         // Левый и правый голоса одного тона чуть расходятся: колокольчик медленно мерцает.
         let own = ratio * (1.0 + side * panel.width * 0.0004 * (step + 1.0));

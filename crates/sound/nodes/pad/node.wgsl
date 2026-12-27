@@ -32,27 +32,29 @@ fn slow_step(hertz: f32) -> u32 { return u32(hertz * 4294967296.0) / u32(rate); 
 const MOST_HARMONICS = 48.0;
 
 struct Singer { phase: u32, loudness: f32 }
+// Ручки читаются один раз на отсчёт: в циклах по нотам и голосам их поиск стоил бы дороже самого звука.
+struct Panel { brightness: f32, motion: f32, width: f32 }
 
 fn sway(own: u32, number: u32, pace: f32, age: u32) -> f32 {
     return sine(any_phase(own, 64u + number) + slow_step(pace) * age);
 }
 
 // Один из `count` голосов ноты: своя высота, своё место в стереокартине и своё медленное дыхание.
-fn singer(index: u32, frame: u32, channel: u32, number: u32, count: u32, own: u32) -> Singer {
+fn singer(index: u32, frame: u32, channel: u32, number: u32, count: u32, own: u32, panel: Panel) -> Singer {
     let age = u32(note_age(index, frame));
     var place = 0.0;
     if count > 1u { place = 2.0 * f32(number) / f32(count - 1u) - 1.0; }
     let apart = place + 0.15 * noise(own, 32u + number);
     let pace = 0.07 + 0.045 * f32(number);
-    let swing = 1.0 + 0.4 * motion(frame) * sway(own, 1u + number, pace, age);
+    let swing = 1.0 + 0.4 * panel.motion * sway(own, 1u + number, pace, age);
     // Соседи по высоте стоят на разных сторонах.
     let side = select(-place, place, number % 2u == 0u);
-    let spot = note_pan(index) + side * width(frame);
+    let spot = note_pan(index) + side * panel.width;
     let phase = note_phase(index, frame, 1.0 + apart * note_detune(index) * 0.0175);
     return Singer(phase + any_phase(own, number), swing * panned(spot, channel));
 }
 
-fn sung(index: u32, frame: u32, channel: u32) -> f32 {
+fn sung(index: u32, frame: u32, channel: u32, panel: Panel) -> f32 {
     let age = note_age(index, frame);
     if age < 0 { return 0.0; }
     let own = seed() ^ note_seed(index);
@@ -61,13 +63,13 @@ fn sung(index: u32, frame: u32, channel: u32) -> f32 {
     let pitch = note_hertz(index, frame);
     // Ниже среза гармоники звучат в полную силу, выше стихают; сам срез медленно дышит.
     let hardest = 0.5 + 0.5 * clamp(note_strength(index), 0.0, 1.0);
-    let open = 19200.0 * fall((1.0 - brightness(frame)) * 4.85) * hardest;
-    let cut = pitch + open * (1.0 + 0.3 * motion(frame) * sway(own, 0u, 0.13, u32(age)));
+    let open = 19200.0 * fall((1.0 - panel.brightness) * 4.85) * hardest;
+    let cut = pitch + open * (1.0 + 0.3 * panel.motion * sway(own, 0u, 0.13, u32(age)));
     let last = min(min(0.45 * rate, 4.0 * cut), MOST_HARMONICS * pitch);
     let count = min(u32(note_voices(index)), 7u);
     var singers: array<Singer, 7>;
     for (var number = 0u; number < count; number++) {
-        singers[number] = singer(index, frame, channel, number, count, own);
+        singers[number] = singer(index, frame, channel, number, count, own, panel);
     }
     var sum = 0.0;
     for (var harmonic = 1u; f32(harmonic) * pitch < last; harmonic++) {
@@ -86,7 +88,8 @@ fn sung(index: u32, frame: u32, channel: u32) -> f32 {
 
 fn sound(frame: u32, channel: u32) -> f32 {
     if channel > 1u { return 0.0; }
+    let panel = Panel(brightness(frame), motion(frame), width(frame));
     var sum = 0.0;
-    for (var index = 0u; index < notes(); index++) { sum += sung(index, frame, channel); }
+    for (var index = 0u; index < notes(); index++) { sum += sung(index, frame, channel, panel); }
     return sum * level(frame);
 }

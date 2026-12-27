@@ -42,10 +42,11 @@ fn pass(work: &mut Work<'_>, channel: usize) {
         is_set = true;
         let hertz = cutoff.value(at);
         // На самом низу звон резонанса длился бы секунды: там он прижат.
-        let damping = (1.414_213_5 * fall(2.65 * resonance.value(at))).max(5.9 / hertz);
+        let damping =
+            (std::f32::consts::SQRT_2 * fall(2.65 * resonance.value(at))).max(5.9 / hertz);
         let bands = swing.pass(work.input(0, frame, channel), slope(hertz, rate), damping);
         // Резонанс поднимает свою частоту, а остальной звук настолько же отступает.
-        let even = (damping * 0.707_106_77).min(1.0).sqrt();
+        let even = (damping * std::f32::consts::FRAC_1_SQRT_2).min(1.0).sqrt();
         let sound =
             (bands.low * weights[0] + bands.high * weights[1]) * even + bands.band * weights[2];
         work.told[frame * work.channels + channel] = sound;

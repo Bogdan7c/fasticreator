@@ -347,8 +347,8 @@ impl Writer {
             for step in (0..length).step_by(2) {
                 let turn = (step / 2) as usize;
                 let pitch = climb[turn % 4] + 12.0;
-                let strength = if turn % 4 == 0 { 0.85 } else { 0.55 } + at as f32 / 300.0;
-                let pan = if turn % 2 == 0 { -55.0 } else { 55.0 };
+                let strength = if turn.is_multiple_of(4) { 0.85 } else { 0.55 } + at as f32 / 300.0;
+                let pan = if turn.is_multiple_of(2) { -55.0 } else { 55.0 };
                 notes.push((START + at + step, 1, pitch, strength, pan));
             }
         }

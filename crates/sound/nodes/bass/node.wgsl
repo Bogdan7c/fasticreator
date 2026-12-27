@@ -21,7 +21,9 @@ fn panned(pan: f32, channel: u32) -> f32 {
 
 const MOST_HARMONICS = 48.0;
 
-fn plucked(index: u32, frame: u32) -> f32 {
+struct Panel { brightness: f32, punch: f32, sub: f32 }
+
+fn plucked(index: u32, frame: u32, panel: Panel) -> f32 {
     let age = note_age(index, frame);
     if age < 0 { return 0.0; }
     let seconds = f32(age) / rate;
@@ -29,8 +31,8 @@ fn plucked(index: u32, frame: u32) -> f32 {
     let envelope = held(seconds, released, note_attack(index), note_release(index));
     let pitch = note_hertz(index, frame);
     let hardest = 0.5 + 0.5 * clamp(note_strength(index), 0.0, 1.0);
-    let open = 9000.0 * fall((1.0 - brightness(frame)) * 4.6) * hardest;
-    let cut = pitch + open * (1.0 + 5.0 * punch(frame) * fall(seconds / 0.14));
+    let open = 9000.0 * fall((1.0 - panel.brightness) * 4.6) * hardest;
+    let cut = pitch + open * (1.0 + 5.0 * panel.punch * fall(seconds / 0.14));
     let last = min(min(0.45 * rate, 4.0 * cut), MOST_HARMONICS * pitch);
     let phase = note_phase(index, frame, 1.0);
     var sum = 0.0;
@@ -41,16 +43,17 @@ fn plucked(index: u32, frame: u32) -> f32 {
         let weight = edge * edge / (f32(harmonic) * (1.0 + share * share));
         sum += sine(phase * harmonic) * weight;
     }
-    let low = sine(note_phase(index, frame, 0.5)) * sub(frame);
+    let low = sine(note_phase(index, frame, 0.5)) * panel.sub;
     let settled = 0.7 + 0.3 * fall(seconds / 0.3);
     let loudness = envelope * settled * note_fade(index, frame) * note_strength(index);
     return (sum * 0.6 + low * 0.7) * loudness;
 }
 
 fn sound(frame: u32, channel: u32) -> f32 {
+    let panel = Panel(brightness(frame), punch(frame), sub(frame));
     var sum = 0.0;
     for (var index = 0u; index < notes(); index++) {
-        sum += plucked(index, frame) * panned(note_pan(index), channel);
+        sum += plucked(index, frame, panel) * panned(note_pan(index), channel);
     }
     return sum * level(frame);
 }

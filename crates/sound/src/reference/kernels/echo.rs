@@ -52,7 +52,7 @@ fn repeat(work: &mut Work<'_>, channel: usize) {
             dull[side] = quieted(dull[side] + (past - dull[side]) * bright);
             heard[side] = dull[side];
         }
-        let middle = (inputs[0] + inputs[1]) * 0.707_106_77;
+        let middle = (inputs[0] + inputs[1]) * std::f32::consts::FRAC_1_SQRT_2;
         let entering = [
             inputs[0] + (middle - inputs[0]) * across,
             inputs[1] * (1.0 - across),

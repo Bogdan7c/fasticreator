@@ -64,9 +64,8 @@ pub(super) fn impact(work: &mut Work<'_>) {
         };
         let mut sum = [0.0; 2];
         let mut strike = |blow: &Blow| {
-            for (channel, side) in sum.iter_mut().enumerate() {
-                *side += crashed(blow, channel, &panel);
-            }
+            let own = crashed(blow, &panel);
+            sum = [sum[0] + own[0], sum[1] + own[1]];
         };
         for (hit, words) in work.hits() {
             if let Some(age) = hit.age(at) {
@@ -99,11 +98,11 @@ pub(super) fn impact(work: &mut Work<'_>) {
     }
 }
 
-fn crashed(blow: &Blow, channel: usize, panel: &Panel) -> f32 {
+/// Удар слева и справа: низ у них общий, облако и осыпь — у каждого канала свои.
+fn crashed(blow: &Blow, panel: &Panel) -> [f32; 2] {
     let seconds = blow.age as f32 / panel.rate;
     let gone = (seconds / blow.decay).min(1.0);
     let left = (1.0 - gone) * (1.0 - gone);
-    let own = panel.seed ^ blow.seed;
     let pace = (0.09f32).min(5.0 / blow.hertz);
     let bend = 2.5 * blow.hertz * pace * (1.0 - fall(seconds / pace));
     let phase = blow.phase.0.wrapping_add(turned(bend).0);
@@ -111,27 +110,40 @@ fn crashed(blow: &Blow, channel: usize, panel: &Panel) -> f32 {
         + 0.7 * sine(Phase(phase.wrapping_mul(2))) * fall(seconds / 0.6)
         + 0.45 * sine(Phase(phase.wrapping_mul(3))) * fall(seconds / 0.35);
     let boom = low * left * fall(3.5 * gone);
-    let mut cloud = 0.0;
+    let cloud = clouds(blow, gone, panel);
+    let mut dust = [0.0f32; 2];
+    for number in 0..SPLINTERS {
+        if let Some((ring, spot)) = splinter(blow, number, panel) {
+            for (channel, side) in dust.iter_mut().enumerate() {
+                *side += ring * panned(spot, channel, panel.channels);
+            }
+        }
+    }
+    let quick = eased(seconds / 0.002);
+    [0, 1].map(|channel| {
+        let sound = boom * 0.6
+            + (cloud[channel] * left * panel.rumble + dust[channel] * 0.5 * panel.debris);
+        sound * quick * blow.strength * panned(blow.pan, channel, panel.channels) * 0.7
+    })
+}
+
+/// Облако шума: чем дальше от удара, тем меньше в нём верхних полос.
+fn clouds(blow: &Blow, gone: f32, panel: &Panel) -> [f32; 2] {
+    let own = panel.seed ^ blow.seed;
+    let mut clouds = [0.0f32; 2];
     for (number, (speed, share, length)) in (0u32..).zip(CLOUD) {
         let salt = own ^ (number * 2 + 2);
         let shared = rustle(salt, blow.age, panel.hertz, speed);
-        let apart = rustle(
-            salt ^ (0x5bd1_e995 + channel as u32),
-            blow.age,
-            panel.hertz,
-            speed,
-        );
-        let mixed = shared + (apart - shared) * 0.7 * panel.width;
         let tilt = fall(number as f32 * 0.7 * (1.0 - panel.brightness));
-        cloud += mixed * share * tilt * fall(6.0 * gone / length);
+        let faded = fall(6.0 * gone / length);
+        for (channel, cloud) in (0u32..).zip(&mut clouds) {
+            let salt = salt ^ (0x5bd1_e995 + channel);
+            let apart = rustle(salt, blow.age, panel.hertz, speed);
+            let mixed = shared + (apart - shared) * 0.7 * panel.width;
+            *cloud += mixed * share * tilt * faded;
+        }
     }
-    let mut dust = 0.0;
-    for number in 0..SPLINTERS {
-        dust += splinter(blow, number, channel, panel);
-    }
-    let sound = boom * 0.6 + (cloud * left * panel.rumble + dust * 0.5 * panel.debris);
-    let place = panned(blow.pan, channel, panel.channels);
-    sound * eased(seconds / 0.002) * blow.strength * place * 0.7
+    clouds
 }
 
 /// Шум, который меняется `speed` раз в секунду и плавно идёт от числа к числу. Соседние числа вычтены друг из друга,
@@ -145,33 +157,34 @@ fn rustle(salt: u32, age: u32, hertz: u32, speed: u32) -> f32 {
     from + (to - from) * share
 }
 
-/// Один осколок: короткий звон в свой миг, на своей высоте и в своём месте. Всё в целых числах: на долю отсчёта
-/// сдвинутый осколок звучал бы у видеокарты и процессора по-разному.
-fn splinter(blow: &Blow, number: u32, channel: usize, panel: &Panel) -> f32 {
+/// Один осколок: короткий звон в свой миг, на своей высоте и в своём месте; `None` — сейчас он молчит. Всё в целых
+/// числах: на долю отсчёта сдвинутый осколок звучал бы у видеокарты и процессора по-разному.
+fn splinter(blow: &Blow, number: u32, panel: &Panel) -> Option<(f32, f32)> {
+    let (hertz, age) = (panel.hertz, blow.age);
     let salt = panel.seed ^ blow.seed ^ (0x1000 + number * 8);
     let lot = |part: u32| (chance(salt, part) * 65_536.0) as u32;
-    let (moment, pitch, length) = (lot(0), lot(1), lot(2));
+    let moment = lot(0);
     // Сначала сыплется густо, потом всё реже.
     let sooner = (moment * moment) >> 16;
     let span = (blow.decay * panel.rate * 0.6) as u32;
-    let falls_at = (((span >> 4) * (sooner >> 4)) >> 8) + panel.hertz / 50;
-    let lasts = panel.hertz / 100 + ((panel.hertz / 12) >> 4) * (length >> 4) / 4096 * 16;
-    if blow.age < falls_at || blow.age >= falls_at + lasts {
-        return 0.0;
+    let falls_at = (((span >> 4) * (sooner >> 4)) >> 8) + hertz / 50;
+    // В каждый миг звенят один-два осколка из сорока: остальным хватает одной проверки.
+    if age < falls_at || age >= falls_at + hertz / 100 + hertz / 12 {
+        return None;
     }
-    let age = blow.age - falls_at;
-    let hertz = (900 + ((5200 * (pitch >> 4)) >> 12)).min(panel.hertz / 4);
-    let step = ((hertz * 65_536) / panel.hertz) << 16;
+    let lasts = hertz / 100 + ((hertz / 12) >> 4) * (lot(2) >> 4) / 4096 * 16;
+    if age >= falls_at + lasts {
+        return None;
+    }
+    let age = age - falls_at;
+    let pitch = (900 + ((5200 * (lot(1) >> 4)) >> 12)).min(hertz / 4);
+    let step = ((pitch * 65_536) / hertz) << 16;
     let gone = age as f32 / lasts as f32;
     let wave =
         sine(Phase(step.wrapping_mul(age))) + 0.5 * sine(Phase((step / 5 * 8).wrapping_mul(age)));
-    let ring = wave
-        * (1.0 - gone)
-        * (1.0 - gone)
-        * fall(4.0 * gone)
-        * eased(age as f32 / (0.001 * panel.rate));
+    let quick = eased(age as f32 / (0.001 * panel.rate));
+    let ring = wave * (1.0 - gone) * (1.0 - gone) * fall(4.0 * gone) * quick;
     let quieter = 1.0 - 0.8 * moment as f32 / 65_536.0;
     let force = chance(salt, 3);
-    let spot = noise(salt, 4) * panel.width;
-    ring * quieter * force * force * panned(spot, channel, panel.channels)
+    Some((ring * quieter * force * force, noise(salt, 4) * panel.width))
 }

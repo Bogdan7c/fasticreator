@@ -125,7 +125,12 @@ fn host_put(frame: u32, channel: u32, value: f32) {{
 }}
 fn host_place(cursor: u32, frame: i32) -> u32 {{
     let length = host_table[cursor + 1u];
-    return (host_table[cursor] + u32(frame + i32(length))) % length;
+    let place = i32(host_table[cursor]) + frame;
+    let ahead = select(place, place + i32(length), place < 0);
+    let near = u32(select(ahead, ahead - i32(length), ahead >= i32(length)));
+    // Дальше круга от блока заглядывает только узел с ошибкой: деление по кругу дорого, и остальные за него не платят.
+    if near < length {{ return near; }}
+    return near % length;
 }}
 fn host_segment(run: u32, frame: i32) -> u32 {{
     let first = host_table[run];

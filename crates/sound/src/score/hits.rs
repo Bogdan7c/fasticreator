@@ -52,11 +52,11 @@ pub(super) struct HitPart {
 }
 
 impl HitPart {
-    pub(super) fn new(port: &HitPort, strikes: &[Strike], carrier: &Carrier<'_>) -> Self {
+    pub(super) fn new(port: &HitPort, strikes: Vec<&Strike>, carrier: &Carrier<'_>) -> Self {
         let mut known = HashSet::new();
         // Сила, которая не число, звука не даёт, а повторный номер — тот же самый удар.
         let fresh = strikes
-            .iter()
+            .into_iter()
             .filter(|strike| strike.strength.is_finite() && known.insert(strike.id));
         let voices = fresh.map(|strike| {
             let frame = carrier.rate.frame_at(strike.at);

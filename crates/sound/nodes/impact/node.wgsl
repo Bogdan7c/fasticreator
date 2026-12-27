@@ -22,6 +22,7 @@ fn turned(turns: f32) -> u32 {
 fn chance(salt: u32, number: u32) -> f32 { return noise(salt, number) * 0.5 + 0.5; }
 
 struct Blow { age: u32, phase: u32, hertz: f32, decay: f32, pan: f32, salt: u32, strength: f32 }
+struct Panel { rumble: f32, debris: f32, brightness: f32, width: f32 }
 
 // Осколков в одном ударе.
 const SPLINTERS = 40u;
@@ -49,7 +50,7 @@ fn lot(salt: u32, part: u32) -> u32 { return u32(chance(salt, part) * 65536.0); 
 
 // Один осколок: короткий звон в свой миг, на своей высоте и в своём месте. Всё в целых числах: на долю отсчёта
 // сдвинутый осколок звучал бы у видеокарты и процессора по-разному.
-fn splinter(blow: Blow, number: u32, frame: u32, channel: u32) -> f32 {
+fn splinter(blow: Blow, number: u32, channel: u32, spread: f32) -> f32 {
     let salt = seed() ^ blow.salt ^ (0x1000u + number * 8u);
     let hertz = u32(rate);
     let moment = lot(salt, 0u);
@@ -57,8 +58,10 @@ fn splinter(blow: Blow, number: u32, frame: u32, channel: u32) -> f32 {
     let sooner = (moment * moment) >> 16u;
     let span = u32(blow.decay * rate * 0.6);
     let falls_at = (((span >> 4u) * (sooner >> 4u)) >> 8u) + hertz / 50u;
+    // В каждый миг звенят один-два осколка из сорока: остальным хватает одной проверки.
+    if blow.age < falls_at || blow.age >= falls_at + hertz / 100u + hertz / 12u { return 0.0; }
     let lasts = hertz / 100u + ((hertz / 12u) >> 4u) * (lot(salt, 2u) >> 4u) / 4096u * 16u;
-    if blow.age < falls_at || blow.age >= falls_at + lasts { return 0.0; }
+    if blow.age >= falls_at + lasts { return 0.0; }
     let age = blow.age - falls_at;
     let pitch = min(900u + ((5200u * (lot(salt, 1u) >> 4u)) >> 12u), hertz / 4u);
     let step = ((pitch * 65536u) / hertz) << 16u;
@@ -67,11 +70,11 @@ fn splinter(blow: Blow, number: u32, frame: u32, channel: u32) -> f32 {
     let ring = wave * (1.0 - gone) * (1.0 - gone) * fall(4.0 * gone) * eased(f32(age) / (0.001 * rate));
     let quieter = 1.0 - 0.8 * f32(moment) / 65536.0;
     let force = chance(salt, 3u);
-    let spot = noise(salt, 4u) * width(frame);
+    let spot = noise(salt, 4u) * spread;
     return ring * quieter * force * force * panned(spot, channel);
 }
 
-fn crashed(blow: Blow, frame: u32, channel: u32) -> f32 {
+fn crashed(blow: Blow, channel: u32, panel: Panel) -> f32 {
     let seconds = f32(blow.age) / rate;
     let gone = min(seconds / blow.decay, 1.0);
     let left = (1.0 - gone) * (1.0 - gone);
@@ -91,30 +94,31 @@ fn crashed(blow: Blow, frame: u32, channel: u32) -> f32 {
         let salt = own ^ (number * 2u + 2u);
         let joint = rustle(salt, blow.age, speeds[number]);
         let apart = rustle(salt ^ (0x5bd1e995u + channel), blow.age, speeds[number]);
-        let mixed = joint + (apart - joint) * 0.7 * width(frame);
-        let tilt = fall(f32(number) * 0.7 * (1.0 - brightness(frame)));
+        let mixed = joint + (apart - joint) * 0.7 * panel.width;
+        let tilt = fall(f32(number) * 0.7 * (1.0 - panel.brightness));
         cloud += mixed * shares[number] * tilt * fall(6.0 * gone / lengths[number]);
     }
     var dust = 0.0;
-    for (var number = 0u; number < SPLINTERS; number++) { dust += splinter(blow, number, frame, channel); }
-    let crash = boom * 0.6 + (cloud * left * rumble(frame) + dust * 0.5 * debris(frame));
+    for (var number = 0u; number < SPLINTERS; number++) { dust += splinter(blow, number, channel, panel.width); }
+    let crash = boom * 0.6 + (cloud * left * panel.rumble + dust * 0.5 * panel.debris);
     return crash * eased(seconds / 0.002) * blow.strength * panned(blow.pan, channel) * 0.7;
 }
 
 fn sound(frame: u32, channel: u32) -> f32 {
     if channel > 1u { return 0.0; }
+    let panel = Panel(rumble(frame), debris(frame), brightness(frame), width(frame));
     var sum = 0.0;
     for (var index = 0u; index < hits(); index++) {
         let age = hit_age(index, frame);
         if age < 0 { continue; }
         let strength = hit_strength(index) * hit_fade(index, frame);
-        sum += crashed(Blow(u32(age), hit_pitch_phase(index, frame), hit_pitch(index), hit_decay(index), 0.0, hit_seed(index), strength), frame, channel);
+        sum += crashed(Blow(u32(age), hit_pitch_phase(index, frame), hit_pitch(index), hit_decay(index), 0.0, hit_seed(index), strength), channel, panel);
     }
     for (var index = 0u; index < notes(); index++) {
         let age = note_age(index, frame);
         if age < 0 { continue; }
         let strength = note_strength(index) * note_fade(index, frame);
-        sum += crashed(Blow(u32(age), note_phase(index, frame, 1.0), note_hertz(index, frame), note_decay(index), note_pan(index), note_seed(index), strength), frame, channel);
+        sum += crashed(Blow(u32(age), note_phase(index, frame, 1.0), note_hertz(index, frame), note_decay(index), note_pan(index), note_seed(index), strength), channel, panel);
     }
     return sum * level(frame);
 }

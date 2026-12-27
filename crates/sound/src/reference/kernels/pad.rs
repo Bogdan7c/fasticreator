@@ -9,6 +9,8 @@ use crate::{
 };
 
 const MOST_VOICES: usize = 7;
+/// Голоса лежат рядами: так процессор считает сразу несколько. Последнее место пустует.
+const LANES: usize = MOST_VOICES + 1;
 /// Гармоник у низкой ноты не больше: выше их уже не отличить от шума.
 const MOST_HARMONICS: f32 = 48.0;
 
@@ -24,11 +26,12 @@ struct Panel {
     channels: usize,
 }
 
-/// Чем занят один голос хора в этом отсчёте.
-#[derive(Clone, Copy, Default)]
-struct Singer {
-    phase: Phase,
-    sides: [f32; 2],
+/// Хор одной ноты в этом отсчёте: фаза каждого голоса и его громкость слева и справа.
+#[derive(Default)]
+struct Choir {
+    phases: [u32; LANES],
+    left: [f32; LANES],
+    right: [f32; LANES],
 }
 
 pub(super) fn pad(work: &mut Work<'_>) {
@@ -75,8 +78,9 @@ fn sung(note: &SoundingNote, words: Carried<'_>, (age, at): (u32, i32), panel: &
     let last = (0.45 * panel.rate)
         .min(4.0 * cut)
         .min(MOST_HARMONICS * pitch);
-    let mut singers = [Singer::default(); MOST_VOICES];
-    for (number, singer) in (0..count).zip(&mut singers) {
+    let mut choir = Choir::default();
+    let count = count.min(MOST_VOICES as u32);
+    for number in 0..count {
         let place = if count == 1 {
             0.0
         } else {
@@ -89,27 +93,36 @@ fn sung(note: &SoundingNote, words: Carried<'_>, (age, at): (u32, i32), panel: &
         let side = if number % 2 == 0 { place } else { -place };
         let spot = pan + side * panel.width;
         let phase = note.course.phase(age, 1.0 + apart * detune * 0.0175);
-        *singer = Singer {
-            phase: Phase(phase.0.wrapping_add(any_phase(own, number).0)),
-            sides: [0, 1].map(|channel| swing * panned(spot, channel, panel.channels)),
-        };
+        let lane = number as usize;
+        choir.phases[lane] = phase.0.wrapping_add(any_phase(own, number).0);
+        choir.left[lane] = swing * panned(spot, 0, panel.channels);
+        choir.right[lane] = swing * panned(spot, 1, panel.channels);
     }
-    let mut sum = [0.0f32; 2];
-    let mut harmonic = 1u32;
-    while harmonic as f32 * pitch < last {
-        let above = harmonic as f32 * pitch;
-        let share = above / cut;
-        // К последней гармонике вес сходит на нет, поэтому подвижный срез не щёлкает.
-        let edge = 1.0 - (above / last) * (above / last);
-        let weight = edge * edge / (harmonic as f32 * (1.0 + share * share));
-        for singer in &singers[..count as usize] {
-            let wave = sine(Phase(singer.phase.0.wrapping_mul(harmonic))) * weight;
-            sum[0] += wave * singer.sides[0];
-            sum[1] += wave * singer.sides[1];
-        }
-        harmonic += 1;
-    }
+    let waves = choir.sing(pitch, cut, last);
     let loudness = envelope * note.fade(at) * note.strength;
     let scale = loudness * 0.3 / (count as f32).sqrt();
-    sum.map(|side| side * scale)
+    waves.map(|side| side * scale)
+}
+
+impl Choir {
+    /// Сумма гармоник всех голосов слева и справа.
+    fn sing(&self, pitch: f32, cut: f32, last: f32) -> [f32; 2] {
+        let mut waves = [0.0f32; LANES];
+        let mut harmonic = 1u32;
+        while harmonic as f32 * pitch < last {
+            let above = harmonic as f32 * pitch;
+            let share = above / cut;
+            // К последней гармонике вес сходит на нет, поэтому подвижный срез не щёлкает.
+            let edge = 1.0 - (above / last) * (above / last);
+            let weight = edge * edge / (harmonic as f32 * (1.0 + share * share));
+            for (wave, phase) in waves.iter_mut().zip(&self.phases) {
+                *wave += sine(Phase(phase.wrapping_mul(harmonic))) * weight;
+            }
+            harmonic += 1;
+        }
+        [&self.left, &self.right].map(|side| {
+            let singers = waves.iter().zip(side);
+            singers.map(|(wave, loudness)| wave * loudness).sum()
+        })
+    }
 }
