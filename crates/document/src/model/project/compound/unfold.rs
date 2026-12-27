@@ -80,7 +80,7 @@ impl Project {
 
     /// Не хватит ли одной дорожке шкалы на громкость двух: своей и той, где лежал клип.
     fn is_too_loud_unfolded(&self, half: ClipId) -> bool {
-        let mut tracks = self.tracks.iter();
+        let mut tracks = self.tracks().iter();
         let holder = tracks.find(|track| track.clip(half).is_some());
         let inside = self.compound_of(half).ok();
         let inside = inside.and_then(|compound| self.montage(SequenceId::Compound(compound)));
@@ -122,7 +122,7 @@ impl Project {
             .flat_map(|track| &mut track.clips);
         self.grow_parts_of(compound, parts);
         let home = self.editable_track_of(half)?;
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         self.delete_clip(half)?;
         let placed = self.seat_contents(contents, &outer, home)?;
         self.replace_mattes(&[half], &placed);
@@ -136,7 +136,7 @@ impl Project {
                 self.set_clip_matte(*clip, Some(matte.clone()))?;
             }
         }
-        self.hand_over_transitions(transitions, &[half], &placed);
+        self.hand_over_transitions(&transitions, &[half], &placed);
         Ok(placed)
     }
 
@@ -164,11 +164,11 @@ impl Project {
         }
         // Замок бережёт содержимое составного клипа, а здесь режется его копия.
         inner
-            .tracks
+            .tracks_mut()
             .iter_mut()
             .for_each(|track| track.locked = false);
         let spans: Vec<(ClipId, TimeRange)> = inner
-            .tracks
+            .tracks()
             .iter()
             .flat_map(Track::clips)
             .map(|clip| (clip.id(), clip.timeline()))
@@ -189,15 +189,15 @@ impl Project {
         }
         let is_sound = outer.stream() == MediaKind::Audio;
         inner
-            .tracks
+            .tracks_mut()
             .retain(|track| (track.kind == TrackKind::Audio) == is_sound);
         // Соло внутри касалось только соседей внутри: снаружи его роль играет выключенный звук.
         let silenced: Vec<bool> = inner
-            .tracks
+            .tracks()
             .iter()
-            .map(|track| !track.muted && track.is_silenced_among(&inner.tracks))
+            .map(|track| !track.muted && track.is_silenced_among(inner.tracks()))
             .collect();
-        for (track, silenced) in inner.tracks.iter_mut().zip(silenced) {
+        for (track, silenced) in inner.tracks_mut().iter_mut().zip(silenced) {
             track.mix.solo = false;
             if !silenced {
                 continue;
@@ -211,7 +211,7 @@ impl Project {
             }
         }
         let shift = outer.start().ticks() - from.ticks();
-        for track in &mut inner.tracks {
+        for track in inner.tracks_mut() {
             track.clips = std::mem::take(&mut track.clips)
                 .into_iter()
                 .map(|clip| clip.shifted_by(shift))
@@ -220,11 +220,9 @@ impl Project {
                 clip.enabled = clip.enabled && outer.enabled;
             }
         }
-        Ok(Montage {
-            tracks: inner.tracks,
-            markers: Vec::new(),
-            transitions: inner.transitions,
-        })
+        let mut shown = inner.montage.into_own();
+        shown.markers = Default::default();
+        Ok(shown)
     }
 
     fn keep_between(&mut self, clip: ClipId, from: Time, until: Time) -> Result<(), ClipOpError> {
@@ -278,11 +276,12 @@ impl Project {
                 self.seat_beside(last.unwrap_or(home), growth, &newcomers)?
             };
             last = Some(seat);
-            for clip in track.clips {
+            for clip in track.clips.iter().cloned() {
                 placed.push(self.insert_prepared_clip(seat, clip)?);
             }
         }
-        self.transitions.extend(contents.transitions);
+        self.transitions_mut()
+            .extend(contents.transitions.into_own());
         self.remove_invalid_transitions();
         Ok(placed)
     }

@@ -183,7 +183,7 @@ impl Project {
 
     fn update_clip_effect(&mut self, code: &Arc<Effect>) -> bool {
         let mut changed = false;
-        let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
+        let tracks = self.tracks_mut().iter_mut().filter(|track| !track.locked);
         for clip in tracks.flat_map(|track| &mut track.clips) {
             changed |= clip.effects.update_code(code);
         }
@@ -258,7 +258,7 @@ impl Project {
     /// Находим изменяемый clip и проверяем замок его дорожки до выдачи mutable reference.
     pub(super) fn editable_clip_mut(&mut self, clip_id: ClipId) -> Result<&mut Clip, ClipOpError> {
         let (track_index, clip_index) = self
-            .tracks
+            .tracks()
             .iter()
             .enumerate()
             .find_map(|(track_index, track)| {
@@ -269,10 +269,10 @@ impl Project {
                     .map(|clip_index| (track_index, clip_index))
             })
             .ok_or(ClipOpError::ClipNotFound)?;
-        if self.tracks[track_index].locked {
+        if self.tracks()[track_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
-        Ok(&mut self.tracks[track_index].clips[clip_index])
+        Ok(&mut self.tracks_mut()[track_index].clips[clip_index])
     }
 
     /// Клип должен уметь то, что меняет эффект: картинку или звук. Неизвестный эффект

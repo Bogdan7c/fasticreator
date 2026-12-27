@@ -43,7 +43,7 @@ fn moves_something(kind: &MotionKind) -> bool {
 }
 
 impl Clip {
-    pub const fn blur(&self) -> ClipBlur {
+    pub fn blur(&self) -> ClipBlur {
         self.blur
     }
 

@@ -3,7 +3,7 @@ use super::{Clip, ClipOpError, ClipSights, EditOutcome, LaidArea, Laying, MaskEd
 use crate::model::{
     ids::{ClipId, MaskId, MediaId, ObjectId},
     keyframe::{KeyframeParameter, StyleParameter},
-    shape::{EndShifts, LineEnd, ShapeBuild},
+    shape::{EndShifts, LineEnd, Shape, ShapeBuild},
     steadiness::SteadyMode,
     time::Time,
     tracking::{FitEdit, Follow, MotionPath, NOWHERE, ObjectSpec, TrackedObjects, WhenHidden},
@@ -296,7 +296,7 @@ impl Project {
             // Порядковые номера только что взяты у самого документа: такой монтаж есть всегда.
             let _ = self.in_sequence(sequence, |project| {
                 let objects = project.objects.clone();
-                let clips = project.tracks.iter_mut().flat_map(|track| &mut track.clips);
+                let clips = project.clips_where(Clip::watches_objects);
                 clips.for_each(|clip| clip.forget_lost_objects(&objects));
             });
         }
@@ -477,6 +477,15 @@ impl Clip {
     fn has_place_keys(&self) -> bool {
         let is_keyed = |parameter: &StyleParameter| self.keyframes.drives(*parameter);
         PLACE_KNOBS.iter().any(is_keyed)
+    }
+
+    /// Держится ли за отслеженные предметы сам клип, концы его линии или его маски.
+    fn watches_objects(&self) -> bool {
+        let is_tied = |shape: &Shape| shape.ties().iter().any(Option::is_some);
+        self.follow.is_some()
+            || self.steadiness.is_some()
+            || self.shape().is_some_and(is_tied)
+            || self.all_masks().any(|(_, mask)| mask.follow().is_some())
     }
 
     fn forget_lost_objects(&mut self, objects: &TrackedObjects) {

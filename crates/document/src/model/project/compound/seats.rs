@@ -114,7 +114,7 @@ impl Project {
         newcomers: &Newcomers,
     ) -> Result<TrackId, ClipOpError> {
         let index = self
-            .tracks
+            .tracks()
             .iter()
             .position(|track| track.id == beside)
             .ok_or(ClipOpError::TrackNotFound)?;
@@ -122,7 +122,7 @@ impl Project {
             Growth::Up => (index.checked_sub(1), index),
             Growth::Down => (Some(index + 1), index + 1),
         };
-        let neighbour = neighbour.and_then(|index| self.tracks.get(index));
+        let neighbour = neighbour.and_then(|index| self.tracks().get(index));
         if let Some(track) = neighbour.filter(|track| self.seats(track, newcomers)) {
             return Ok(track.id);
         }
@@ -143,7 +143,7 @@ impl Project {
         track.muted = presence.muted;
         track.mix = presence.mix;
         track.effects = presence.effects.with_fresh_ids(&mut self.ids);
-        self.tracks.insert(index, track);
+        self.tracks_mut().insert(index, track);
         id
     }
 }

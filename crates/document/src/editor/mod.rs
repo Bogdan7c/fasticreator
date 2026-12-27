@@ -70,7 +70,7 @@ pub use error::CommandError;
 // Отдаём наружу итоги жеста и причину отказа его начала.
 pub use gesture::{GestureError, GestureOutcome};
 // Отдаём наружу историю правок: итоги Undo/Redo и причину отказа.
-pub use history::{HistoryError, HistoryOutcome};
+pub use history::{HistoryError, HistoryLimits, HistoryOutcome, HistorySize};
 // Отдаём наружу описание изменения и ревизию документа.
 pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 // Отдаём наружу состояние сохранности документа для интерфейса и метку записи.

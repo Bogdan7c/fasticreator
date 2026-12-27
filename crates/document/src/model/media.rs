@@ -12,11 +12,14 @@ use crate::model::settings::{FrameRate, FrameSize};
 
 // Сессионные адреса содержимого отделены от данных источника.
 mod content;
+mod parts;
 use content::{ContentRevision, RevisionSequence};
 pub use content::{MediaContentKey, MediaRevision, PictureKey};
 // Импортируем точное время: длительность источника — это время документа.
+use crate::model::shared::{Shared, points_to_shared};
 use crate::model::source_color::SourceColor;
 use crate::model::time::Time;
+use crate::model::weight::whole;
 
 // Вид содержимого источника: определяет, что можно делать с материалом.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,32 +83,12 @@ impl MediaStreams {
     }
 }
 
-// Медиаисточник: файл и его собственные данные, которые не зависят от монтажа.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MediaSource {
-    // Устойчивый идентификатор источника внутри документа.
-    id: MediaId,
-    // Имя источника для библиотеки и подписей.
-    name: String,
-    // Потоки материала: что реально есть в файле.
-    streams: MediaStreams,
-    // Длительность источника: сколько материала в нём есть вообще.
-    duration: Time,
-    // Собственная геометрия видеопотока, если разбор её подтвердил.
-    frame_size: Option<FrameSize>,
-    /// Средняя частота кадров видео, как её измерил разбор.
-    frame_rate: Option<FrameRate>,
-    /// Неподвижная картинка: `duration` — лишь привычная длина её клипа, а не предел.
-    still: bool,
-    color: SourceColor,
-    // Путь к файлу материала, записанный в документе.
-    // Отсутствие пути значит «файл ещё не привязан»: это состояние документа, а не ошибка.
-    asset_path: Option<String>,
-    // Ревизия содержимого: отличает одну привязку к файлу от другой.
-    revision: ContentRevision,
-    /// Общие правки файла: их получает каждый его клип, в том числе новый.
-    corrections: EffectStack,
-}
+/// Медиаисточник: файл и его собственные данные, которые не зависят от монтажа. Копируется указателем: библиотека на
+/// тысячи файлов уходит в каждый снимок документа.
+#[derive(Clone, PartialEq)]
+pub struct MediaSource(Shared<parts::MediaSource>);
+
+points_to_shared!(MediaSource => parts::MediaSource);
 
 // Реализация создания и чтения источника.
 impl MediaSource {
@@ -134,7 +117,7 @@ impl MediaSource {
             return Err(ModelError::EmptyStreams);
         }
         // Собираем проверенный источник: потоки приходят из подтверждённого разбора.
-        Ok(Self {
+        Ok(parts::MediaSource {
             // Идентификатор пришёл от владельца документа.
             id,
             // Имя копируем в owned-строку.
@@ -153,7 +136,8 @@ impl MediaSource {
             // Новый источник начинает с исходной ревизии: содержимого ещё никто не менял.
             revision: ContentRevision::new(),
             corrections: EffectStack::default(),
-        })
+        }
+        .into())
     }
 
     // Записываем в источник путь к файлу материала.
@@ -195,45 +179,45 @@ impl MediaSource {
     }
 
     /// Правки, которые получает каждый клип этого файла.
-    pub const fn corrections(&self) -> &EffectStack {
+    pub fn corrections(&self) -> &EffectStack {
         &self.corrections
     }
 
-    pub(crate) const fn corrections_mut(&mut self) -> &mut EffectStack {
+    pub(crate) fn corrections_mut(&mut self) -> &mut EffectStack {
         &mut self.corrections
     }
 
-    pub const fn with_color(mut self, color: SourceColor) -> Self {
+    pub fn with_color(mut self, color: SourceColor) -> Self {
         self.color = color;
         self
     }
 
-    pub(crate) const fn set_color(&mut self, color: SourceColor) {
+    pub(crate) fn set_color(&mut self, color: SourceColor) {
         self.color = color;
     }
 
     /// Каким профилем проявляется картинка файла.
-    pub const fn color(&self) -> SourceColor {
+    pub fn color(&self) -> SourceColor {
         self.color
     }
 
     /// Помечает источник неподвижной картинкой.
-    pub const fn into_still_image(mut self) -> Self {
+    pub fn into_still_image(mut self) -> Self {
         self.still = true;
         self
     }
 
     /// Неподвижная картинка: её клипы — стоп-кадры любой длины.
-    pub const fn is_still(&self) -> bool {
+    pub fn is_still(&self) -> bool {
         self.still
     }
 
-    pub const fn with_frame_rate(mut self, frame_rate: FrameRate) -> Self {
+    pub fn with_frame_rate(mut self, frame_rate: FrameRate) -> Self {
         self.frame_rate = Some(frame_rate);
         self
     }
 
-    pub const fn frame_rate(&self) -> Option<FrameRate> {
+    pub fn frame_rate(&self) -> Option<FrameRate> {
         self.frame_rate
     }
 
@@ -250,7 +234,7 @@ impl MediaSource {
     }
 
     // Отдаём идентификатор источника.
-    pub const fn id(&self) -> MediaId {
+    pub fn id(&self) -> MediaId {
         // Возвращаем идентификатор, выданный документом.
         self.id
     }
@@ -262,25 +246,25 @@ impl MediaSource {
     }
 
     // Отдаём длительность источника: это длительность источника, а не длина клипа.
-    pub const fn duration(&self) -> Time {
+    pub fn duration(&self) -> Time {
         // Возвращаем полное время материала.
         self.duration
     }
 
     // Отдаём основной вид материала: им подписывается карточка библиотеки.
-    pub const fn kind(&self) -> MediaKind {
+    pub fn kind(&self) -> MediaKind {
         // Основной вид выводится из потоков: файл с кадрами показывают как ролик.
         self.streams.primary()
     }
 
     // Отдаём потоки материала: по ним клип выбирает, какой материал он берёт.
-    pub const fn streams(&self) -> MediaStreams {
+    pub fn streams(&self) -> MediaStreams {
         // Потоки называет источник: один материал может дать много клипов.
         self.streams
     }
 
     // Отдаём подтверждённую геометрию видеопотока, если разбор её назвал.
-    pub const fn frame_size(&self) -> Option<FrameSize> {
+    pub fn frame_size(&self) -> Option<FrameSize> {
         // Optional значение сохраняет совместимость со старыми и вручную созданными источниками.
         self.frame_size
     }
@@ -292,13 +276,13 @@ impl MediaSource {
     }
 
     // Отдаём адрес содержимого: им подписывается результат расчёта по источнику.
-    pub const fn content_key(&self) -> MediaContentKey {
+    pub fn content_key(&self) -> MediaContentKey {
         // Адрес складывается из устойчивого идентификатора и ревизии привязки.
         let revision: MediaRevision = self.revision.current();
         MediaContentKey::new(self.id, revision)
     }
     /// Адрес картинки: кроме содержимого, она зависит от профиля цвета.
-    pub const fn picture_key(&self) -> PictureKey {
+    pub fn picture_key(&self) -> PictureKey {
         PictureKey::new(self.content_key(), self.color)
     }
 }
@@ -507,7 +491,7 @@ impl MediaRemovalPlan {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MediaLibrary {
     // Источники в порядке добавления: порядок не влияет на адресацию, она идёт по идентификатору.
-    sources: Vec<MediaSource>,
+    sources: Shared<Vec<MediaSource>>,
     // Снимки реестра разделяют выдачу адресов: ни relink, ни новый source после Undo
     // не переиспользуют ключ результата оставленной ветки истории.
     content_revisions: RevisionSequence,
@@ -543,7 +527,38 @@ impl MediaLibrary {
 
     // Находим источник для document-owned операции; UI не получает mutable source напрямую.
     pub(crate) fn get_mut(&mut self, id: MediaId) -> Option<&mut MediaSource> {
-        self.sources.iter_mut().find(|source| source.id() == id)
+        let place = self.sources.iter().position(|source| source.id() == id)?;
+        self.sources.get_mut(place)
+    }
+
+    /// Байты источников, которых у `other` нет.
+    pub(crate) fn weight_apart(&self, other: &Self) -> usize {
+        if self.sources.is_same(&other.sources) {
+            return 0;
+        }
+        let own = self.sources.iter().enumerate();
+        let own = own.filter(|(place, source)| {
+            let known = other.sources.get(*place);
+            !known.is_some_and(|known| known.is_same(source))
+        });
+        let list = self.sources.capacity() * size_of::<MediaSource>();
+        list + own.map(|(_, source)| whole(&**source)).sum::<usize>()
+    }
+
+    /// Возвращает общими с `before` источники, которые правка не изменила.
+    pub(crate) fn rejoin(&mut self, before: &Self) {
+        if self.sources.is_same(&before.sources) {
+            return;
+        }
+        for place in 0..self.sources.len() {
+            if let Some(known) = before.sources.get(place)
+                && !self.sources[place].is_same(known)
+                && self.sources[place] == *known
+            {
+                self.sources[place] = known.clone();
+            }
+        }
+        self.sources.rejoin(&before.sources);
     }
 
     pub(crate) fn sources_mut(&mut self) -> impl Iterator<Item = &mut MediaSource> {

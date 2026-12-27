@@ -174,7 +174,7 @@ impl Project {
             joined.push(Joined {
                 holder,
                 tracks: contents.tracks,
-                transitions: contents.transitions,
+                transitions: contents.transitions.into_own(),
             });
         }
         joined
@@ -210,11 +210,10 @@ impl Surrounded {
         let whole = own.chain(joined.iter().flat_map(|own| &own.tracks));
         let whole: Vec<Track> = whole.cloned().collect();
         if std::ptr::eq(montage.tracks(), project.tracks()) {
+            let mut surrounded = project.clone();
+            *surrounded.tracks_mut() = whole;
             return Self {
-                project: Project {
-                    tracks: whole,
-                    ..project.clone()
-                },
+                project: surrounded,
                 tracks: None,
             };
         }
@@ -229,7 +228,7 @@ impl Surrounded {
     }
 
     pub fn tracks(&self) -> &[Track] {
-        self.tracks.as_deref().unwrap_or(&self.project.tracks)
+        self.tracks.as_deref().unwrap_or(self.project.tracks())
     }
 
     #[must_use]

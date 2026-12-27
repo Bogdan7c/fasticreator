@@ -192,7 +192,7 @@ impl Project {
         self.ids = ids;
         let mut copies = copies.into_iter();
         let mut outcome = EditOutcome::Unchanged;
-        let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
+        let tracks = self.tracks_mut().iter_mut().filter(|track| !track.locked);
         let clips = tracks.flat_map(|track| &mut track.clips);
         for clip in clips.filter(|one| one.is_caption() && !one.motions.same_as(motions)) {
             if let Some(copy) = copies.next() {
@@ -208,7 +208,7 @@ impl Project {
         change: impl Fn(&mut Clip) -> Result<EditOutcome, ClipOpError>,
     ) -> Result<EditOutcome, ClipOpError> {
         let mut outcome = EditOutcome::Unchanged;
-        let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
+        let tracks = self.tracks_mut().iter_mut().filter(|track| !track.locked);
         let clips = tracks.flat_map(|track| &mut track.clips);
         for clip in clips.filter(|clip| clip.is_caption()) {
             if change(clip)? == EditOutcome::Changed {

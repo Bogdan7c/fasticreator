@@ -55,7 +55,7 @@ impl ClipFades {
 
 impl Clip {
     /// Выключенный клип остаётся на дорожке, но не виден и не слышен.
-    pub const fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.enabled
     }
 

@@ -316,20 +316,9 @@ impl Project {
             .map_or(EarSource::Everything, |track| EarSource::Track(track.id()))
     }
 
-    /// Доводит до порядка всё, что клипы берут у других: звук, под который они идут, и ручки, которые
-    /// их ведут. Вызывается после любой правки.
-    pub fn tie_together(&mut self) {
-        self.drop_lost_parents_everywhere();
-        self.tie_outside();
-        self.tie_ears();
-        self.tie_leads();
-        // Ручку внутри могла вести другая: снаружи показывают то, что она отдала.
-        self.tie_outside();
-    }
-
     /// Отдаёт каждому движению под звук его звук: клип с музыкой могли сдвинуть, порезать или
     /// заменить.
-    fn tie_ears(&mut self) {
+    pub(super) fn tie_ears(&mut self) {
         let mut known = HashMap::new();
         let found: Vec<(EarPlace, TiedSound)> = self
             .ears()
@@ -360,7 +349,7 @@ impl Project {
 
     fn ears(&self) -> impl Iterator<Item = (EarPlace, &Ear)> {
         self.sequences().flat_map(|(sequence, montage)| {
-            montage.clips().flat_map(move |clip| {
+            montage.asking_clips().flat_map(move |clip| {
                 let motions = clip.motions().as_slice().iter();
                 let motions = motions.filter_map(|motion| {
                     Some((Listener::Motion(motion.id()), motion.kind().ear()?))

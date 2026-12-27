@@ -3,6 +3,7 @@
 //! Ячейки живут в самом проекте. Файл рядом нужен, только чтобы следить за его правками: потеряется файл —
 //! диаграммы останутся.
 use crate::model::ids::TableId;
+use crate::model::weight::{Weight, weighs, whole};
 use sheets::{DecimalMark, NumberReader, Reading, Sheet};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
@@ -111,11 +112,42 @@ impl Table {
     }
 }
 
+impl Weight for Table {
+    fn heap(&self) -> usize {
+        let readings = self.readings.iter().map(|column| size_of_val(&**column));
+        self.spec.heap() + readings.sum::<usize>()
+    }
+}
+
+impl Weight for TableSpec {
+    fn heap(&self) -> usize {
+        let columns = self.sheet.columns().iter().map(whole);
+        let cells = self.sheet.rows().iter().flatten().map(whole);
+        self.name.heap() + self.file.heap() + columns.chain(cells).sum::<usize>()
+    }
+}
+
+weighs!(TableFile {
+    heap: [path],
+    lists: [],
+    plain: [is_followed],
+    shared: [],
+});
+
 /// Все таблицы проекта. Копия дешёвая: история правок хранит документ целиком.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Tables(Arc<BTreeMap<TableId, Arc<Table>>>);
 
 impl Tables {
+    /// Байты таблиц, которых у `other` нет.
+    pub(crate) fn weight_apart(&self, other: &Self) -> usize {
+        let own = self.0.iter().filter(|(id, table)| {
+            let known = other.0.get(id);
+            !known.is_some_and(|known| Arc::ptr_eq(known, table))
+        });
+        own.map(|(_, table)| whole(&**table)).sum()
+    }
+
     pub fn get(&self, id: TableId) -> Option<&Table> {
         self.0.get(&id).map(Arc::as_ref)
     }

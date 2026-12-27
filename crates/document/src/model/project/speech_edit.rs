@@ -176,7 +176,7 @@ impl Project {
                 }
             }
         }
-        for track in &mut self.tracks {
+        for track in self.tracks_mut() {
             track.reorder_after_clip_geometry_change();
         }
         Ok(captions)
@@ -208,7 +208,7 @@ impl Project {
         place: CutPlace,
         spared: &[TrackId],
     ) -> Result<EditOutcome, ClipOpError> {
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         let mut spared = self.unattached_tracks(spared);
         self.editable_track_of(place.before)?;
         let seam = self
@@ -258,7 +258,7 @@ impl Project {
             self.shift_clips(&all_by(&moving, back))?;
         }
         self.join_seamless(&returned)?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(EditOutcome::Changed)
     }
 

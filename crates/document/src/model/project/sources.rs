@@ -194,7 +194,7 @@ impl Project {
             // Клип не встал: убираем созданную дорожку, чтобы не оставлять мусор.
             Err(error) => {
                 // Удаляем дорожку по идентификатору: она пуста, клипов в ней нет.
-                self.tracks.retain(|track| track.id() != track_id);
+                self.tracks_mut().retain(|track| track.id() != track_id);
                 // Отдаём причину отказа как есть.
                 Err(error)
             }
@@ -210,7 +210,8 @@ impl Project {
         let name = self.next_track_name(kind);
         let position = self.new_track_index(place)?;
         let track = self.ids.track();
-        self.tracks.insert(position, Track::new(track, kind, &name));
+        self.tracks_mut()
+            .insert(position, Track::new(track, kind, &name));
         Ok(track)
     }
 }

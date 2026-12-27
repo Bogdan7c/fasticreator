@@ -10,6 +10,7 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick_each};
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue};
 use std::{
@@ -387,3 +388,16 @@ impl OutsideChoices {
         self.keyframes = KnobKeyframes::default();
     }
 }
+
+weighs!(OutsideChoices {
+    heap: [words, values, keyframes],
+    lists: [pictures],
+    plain: [],
+    shared: [face],
+});
+weighs!(OutsideKnob {
+    heap: [name],
+    lists: [sockets],
+    plain: [id, is_shown],
+    shared: [],
+});

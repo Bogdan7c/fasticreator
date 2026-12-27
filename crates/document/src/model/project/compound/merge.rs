@@ -1,5 +1,6 @@
 //! Клип вида графики: что в нём от основы, а что своё.
 use super::{Clip, ClipContent};
+use crate::model::project::parts;
 use crate::model::{
     inherit::{Inherit, pick},
     keyframe::KeyframeParameter,
@@ -62,7 +63,7 @@ impl Clip {
             _ => now.text_presentation.clone(),
         };
         // Перечислены все поля: забытое новое поле не соберётся.
-        Self {
+        parts::Clip {
             id: now.id,
             name: pick(&self.name, &then.name, &now.name),
             content,
@@ -102,6 +103,7 @@ impl Clip {
             steadiness: pick(&self.steadiness, &then.steadiness, &now.steadiness),
             link: now.link,
         }
+        .into()
     }
 
     /// Стоит ли ручка у обоих клипов одинаково: и значение, и ключи, и связь.

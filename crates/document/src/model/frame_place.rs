@@ -2,6 +2,7 @@
 //!
 //! Монтаж у всех форматов один. Место в новом формате редактор считает сам, а здесь лежит только то, что
 //! человек поправил руками.
+use crate::model::weight::weighs;
 use crate::model::{
     clip_style::ClipStyle,
     keyframe::{ClipKeyframes, StyleParameter},
@@ -309,3 +310,28 @@ impl Refit {
         place
     }
 }
+
+weighs!(FramePlaces {
+    heap: [own, fitted],
+    lists: [],
+    plain: [],
+    shared: [],
+});
+weighs!(OwnPlace {
+    heap: [place],
+    lists: [parts],
+    plain: [fit],
+    shared: [],
+});
+weighs!(Fitted {
+    heap: [base, auto, shown],
+    lists: [],
+    plain: [format, refit],
+    shared: [],
+});
+weighs!(Placement {
+    heap: [style, keyframes],
+    lists: [],
+    plain: [is_shown, room],
+    shared: [],
+});

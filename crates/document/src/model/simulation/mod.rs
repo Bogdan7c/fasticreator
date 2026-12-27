@@ -28,6 +28,7 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, holds};
 use std::collections::BTreeSet;
@@ -403,6 +404,22 @@ impl Simulation {
 /// Во сколько раз размеры в этом кадре больше заводских.
 pub fn frame_ratio(frame: FrameSize) -> f32 {
     frame.width().min(frame.height()) as f32 / USUAL_FRAME
+}
+
+weighs!(Simulation {
+    heap: [values, keyframes, past, picture],
+    lists: [source, lands_on, behind, forces],
+    plain: [preset],
+    shared: [],
+});
+
+impl crate::model::weight::Weight for ParticlePicture {
+    fn heap(&self) -> usize {
+        match self {
+            Self::Media(_) => 0,
+            Self::Clips(pieces) => pieces.capacity() * size_of::<ClipId>(),
+        }
+    }
 }
 
 #[cfg(test)]

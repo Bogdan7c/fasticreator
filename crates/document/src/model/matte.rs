@@ -1,5 +1,6 @@
 //! Клип, который видно только там, где есть другой клип: видео внутри букв, картинка в форме логотипа.
 use super::ids::ClipId;
+use crate::model::weight::weighs;
 use std::collections::HashSet;
 
 /// Что в чужой картинке считать «есть».
@@ -43,3 +44,10 @@ impl Matte {
         &pieces(hidden) - &pieces(shown)
     }
 }
+
+weighs!(Matte {
+    heap: [],
+    lists: [pieces],
+    plain: [reading, is_inverted, shows_source],
+    shared: [],
+});

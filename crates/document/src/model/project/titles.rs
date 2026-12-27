@@ -1,5 +1,5 @@
 //! Правка титров: текст и его вид меняются одной командой.
-use super::{Clip, ClipContent, ClipOpError, EditOutcome, MotionEdit, Project};
+use super::{Clip, ClipContent, ClipOpError, EditOutcome, MotionEdit, Project, parts};
 use crate::model::{ids::ClipId, motion::MotionKind, text::TextEdit};
 
 impl Project {
@@ -49,8 +49,9 @@ pub(super) fn motions_of(edit: &TextEdit) -> Option<Vec<MotionKind>> {
 
 impl Clip {
     pub(super) fn edit_text(&mut self, edit: TextEdit) -> Result<EditOutcome, ClipOpError> {
+        let clip: &mut parts::Clip = self;
         let (ClipContent::Text { text }, Some(presentation)) =
-            (&mut self.content, &mut self.text_presentation)
+            (&mut clip.content, &mut clip.text_presentation)
         else {
             return Err(ClipOpError::TextContentExpected);
         };

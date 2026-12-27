@@ -6,7 +6,7 @@ use super::{Clip, ClipContent, Look, Project, SequenceId, Track};
 use crate::model::{
     ids::{ClipId, CompoundId},
     mask::MaskVector,
-    project::EditOutcome,
+    project::{EditOutcome, writing::Earlier},
     ruler,
     time::Time,
 };
@@ -65,18 +65,20 @@ impl Project {
             return Vec::new();
         };
         let same = now.tracks() == then.tracks();
-        now.clips()
-            .filter_map(|clip| {
-                let old = then.clips().find(|old| old.id() == clip.id())?;
+        let earlier = Earlier::new(then.tracks());
+        now.placed_clips()
+            .filter_map(|(row, place, clip)| {
+                // Плашка меняется от чужих букв, а титр — только от своих.
+                let hugs = clip.shape().is_some_and(|shape| !shape.wraps().is_empty());
+                let is_title = matches!(clip.content(), ClipContent::Text { .. });
+                if clip.compound().is_none() && (same || !(hugs || is_title)) {
+                    return None;
+                }
+                let old = earlier.clip(row, place, clip)?;
                 let pivot = clip.style().pivot;
                 let is_touched = pivot != old.style().pivot;
                 let may_move = clip.compound().map_or_else(
-                    || {
-                        // Плашка меняется от чужих букв, а титр — только от своих.
-                        let hugs = clip.shape().is_some_and(|shape| !shape.wraps().is_empty());
-                        let is_title = matches!(clip.content(), ClipContent::Text { .. });
-                        !same && (hugs || is_title && clip != old)
-                    },
+                    || hugs || is_title && clip != old,
                     |inside| {
                         clip.outside() != old.outside() || !self.shares_content(before, inside)
                     },
@@ -109,7 +111,7 @@ impl Project {
         let shelves = [self, other].map(|project| project.compounds.shelf.get(&sequence));
         let is_same = match shelves {
             // Снимки делят закрытый монтаж, пока его не тронули.
-            [Some(own), Some(others)] if std::sync::Arc::ptr_eq(own, others) => true,
+            [Some(own), Some(others)] if own.is_same(others) => true,
             _ => {
                 let tracks = [self, other].map(|project| {
                     let montage = project.montage(sequence);

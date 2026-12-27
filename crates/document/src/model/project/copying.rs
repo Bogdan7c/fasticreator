@@ -14,7 +14,7 @@ use property::KnobValue;
 
 impl Clip {
     /// Копии клипа. `None` — он один.
-    pub const fn copies(&self) -> Option<&Copies> {
+    pub fn copies(&self) -> Option<&Copies> {
         self.copies.as_ref()
     }
 
@@ -23,7 +23,7 @@ impl Clip {
         self.has_picture()
     }
 
-    pub(super) const fn copies_mut(&mut self) -> Option<&mut Copies> {
+    pub(super) fn copies_mut(&mut self) -> Option<&mut Copies> {
         self.copies.as_mut()
     }
 
@@ -156,7 +156,7 @@ impl Project {
     /// дорожкам — первыми, а размноженные сами — последними: их редко берут направляющей. Выключенная
     /// фигура тоже годится: так её не видно в кадре, а копии стоят.
     pub fn guides_for(&self, clip: ClipId) -> Vec<&Clip> {
-        let tracks = || self.tracks.iter().enumerate();
+        let tracks = || self.tracks().iter().enumerate();
         let own = tracks().find_map(|(height, track)| Some((height, track.clip(clip)?)));
         let Some((height, own)) = own else {
             return Vec::new();

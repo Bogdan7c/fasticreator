@@ -1,6 +1,7 @@
 //! Список масок одного владельца: клипа или эффекта.
 use super::{Mask, MaskShape, MaskTemplate};
 use crate::model::inherit::{Inherit, pick, pick_listed};
+use crate::model::weight::weighs;
 use crate::model::{
     ids::{IdAllocator, MaskId},
     keyframe::KeyframeError,
@@ -125,3 +126,10 @@ impl MaskStack {
         masks.try_for_each(|mask| mask.keyframes.validate_duration(duration))
     }
 }
+
+weighs!(MaskStack {
+    heap: [masks],
+    lists: [],
+    plain: [],
+    shared: [],
+});

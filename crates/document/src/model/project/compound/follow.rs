@@ -11,7 +11,7 @@ use crate::model::ids::{ClipId, TrackId};
 use crate::model::media::MediaKind;
 use crate::model::project::motion::MATERIAL_ROUNDING;
 use crate::model::project::{
-    Clip, ClipMotion, ClipOpError, EditOutcome, GapPolicy, LinkPolicy, MediaPlace,
+    Clip, ClipMotion, ClipOpError, EditOutcome, GapPolicy, LinkPolicy, MediaPlace, parts,
 };
 use crate::model::time::{Time, TimeRange};
 
@@ -89,24 +89,30 @@ impl Project {
     /// Правка, которую делает сама программа: замки стоят от руки человека.
     fn without_locks(&mut self, edit: impl FnOnce(&mut Self)) {
         let locked: Vec<TrackId> = self
-            .tracks
+            .tracks()
             .iter()
             .filter(|track| track.locked)
             .map(Track::id)
             .collect();
-        self.tracks
-            .iter_mut()
-            .for_each(|track| track.locked = false);
+        if locked.is_empty() {
+            edit(self);
+            return;
+        }
+        for track in self.tracks_mut().iter_mut().filter(|track| track.locked) {
+            track.locked = false;
+        }
         edit(self);
-        for track in &mut self.tracks {
-            track.locked = locked.contains(&track.id);
+        for track in self.tracks_mut() {
+            if locked.contains(&track.id) {
+                track.locked = true;
+            }
         }
     }
 
     /// Правит клипы открытого монтажа вслед за содержимым составного клипа.
     fn follow_content(&mut self, change: &ContentChange) {
         let showing: Vec<ClipId> = self
-            .tracks
+            .tracks()
             .iter()
             .flat_map(Track::clips)
             .filter(|clip| clip.compound() == Some(change.compound))
@@ -115,11 +121,11 @@ impl Project {
         if change.new_length != change.old_length {
             // Картинка и звук меняют длину по очереди, а соседи сдвигаются парами. Между двумя
             // шагами стык звука разошёлся, и судить о переходах можно только в конце.
-            let transitions = self.transitions.clone();
+            let transitions = self.remembered_transitions();
             for clip in &showing {
                 self.follow_length(*clip, change);
             }
-            self.revive_transitions(transitions);
+            self.revive_transitions(&transitions);
         }
         for stream in &change.appeared {
             for clip in &showing {
@@ -163,7 +169,7 @@ impl Project {
             clip.keep_animation(Time::ZERO, length);
         }
         if let Some(track) = self
-            .tracks
+            .tracks_mut()
             .iter_mut()
             .find(|track| track.clip(id).is_some())
         {
@@ -188,7 +194,7 @@ impl Project {
         if has_half {
             return;
         }
-        let half = Clip {
+        let half = parts::Clip {
             id: self.ids.clip(),
             stream,
             style: Default::default(),
@@ -199,8 +205,9 @@ impl Project {
             fades: Default::default(),
             motions: Default::default(),
             link: None,
-            ..present
+            ..parts::Clip::clone(&present)
         };
+        let half = Clip::from(half);
         let new = half.id;
         let track = match stream {
             MediaKind::Audio => Ok(self.sound_seat(half.timeline(), Presence::NORMAL)),

@@ -252,7 +252,10 @@ pub(in crate::model::project) fn land_in(parcel: &Project, home: &Project) -> Pr
     };
     for bundle in bundles(parcel) {
         let refit = refit(parcel, &bundle, &target, Care::Usual);
-        let clips = landed.tracks.iter_mut().flat_map(|track| &mut track.clips);
+        let clips = landed
+            .tracks_mut()
+            .iter_mut()
+            .flat_map(|track| &mut track.clips);
         for clip in clips.filter(|clip| bundle.contains(&clip.id)) {
             let place = refit.place(&clip.placement());
             clip.stand(&place);

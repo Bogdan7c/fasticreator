@@ -1,5 +1,6 @@
 //! Формула как ведущая: текст, ссылки на ручки и то, что из них собрано.
 use super::{KnobAddress, TiedKnob};
+use crate::model::weight::weighs;
 use crate::model::{
     keyframe::{KeyframeTrack, PathPoint},
     time::{TICKS_PER_SECOND, Time},
@@ -400,3 +401,16 @@ impl Surroundings for Around<'_> {
         self.reference(number, part, Time::from_ticks(ticks as i64))
     }
 }
+
+weighs!(LeadFormula {
+    heap: [text, links],
+    lists: [],
+    plain: [version, seed, gives, repeats],
+    shared: [before, made],
+});
+weighs!(FormulaLink {
+    heap: [name],
+    lists: [pieces],
+    plain: [kind],
+    shared: [],
+});

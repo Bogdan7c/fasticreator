@@ -56,7 +56,7 @@ use crate::model::tracking::{Follow, ObjectSpec};
 // Импортируем типы документа, которые собираются из описания.
 use super::{
     Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Compound, Look, Project, SequenceId,
-    Track, TrackKind,
+    Track, TrackKind, parts,
 };
 // Импортируем правило совместимости дорожки и материала: им пользуется и команда вставки клипа.
 
@@ -438,7 +438,7 @@ impl Project {
             | ClipContent::Compound(_) => None,
         };
         // Собираем клип из описания.
-        let mut built = Clip {
+        let built = parts::Clip {
             ends: clip.ends,
             blur: clip.blur,
             // Идентификатор остаётся тем, что был записан в файле.
@@ -486,6 +486,7 @@ impl Project {
             // Метка связи с другими экземплярами того же материала.
             link,
         };
+        let mut built = Clip::from(built);
         // Движение, которое клипу не подходит, в правках не встать не могло бы: файл правили
         // руками. Клип от этого не пропадает.
         built.accept_motions(clip.motions);
@@ -555,7 +556,7 @@ impl Project {
             // Дорожки стоят в документе в том порядке, в котором записаны в файле.
             tracks.push(built);
         }
-        self.tracks = tracks;
+        *self.tracks_mut() = tracks;
         // Проверяем и раскладываем клипы по дорожкам.
         for (index, track) in montage.tracks.into_iter().enumerate() {
             // Вид дорожки нужен для проверки совместимости с материалом клипа.
@@ -608,7 +609,7 @@ impl Project {
                 // Пересечение на главной дорожке чтением не отклоняется: это правило правки,
                 // а не инвариант документа. Оверлейные дорожки накладывают клипы по смыслу слоя,
                 // а файл читается таким, каким был записан.
-                self.tracks[index].insert_clip(built);
+                self.tracks_mut()[index].insert_clip(built);
             }
         }
         // Переход строится только после всех клипов: boundary проверяет их реальное соседство.
@@ -652,7 +653,7 @@ impl Project {
             // Запоминаем нормализованную подпись.
             built.set_name(name);
             // Ставим маркер в найденное место.
-            self.markers.insert(position, built);
+            self.markers_mut().insert(position, built);
         }
         Ok(())
     }

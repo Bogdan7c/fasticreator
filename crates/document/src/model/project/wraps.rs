@@ -131,7 +131,7 @@ impl Project {
         let Some(plate) = self.clip(plate) else {
             return Vec::new();
         };
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         clips
             .filter(|clip| matches!(clip.content(), ClipContent::Text { .. }))
             .filter(|clip| clip.start() < plate.end() && plate.start() < clip.end())
@@ -169,7 +169,7 @@ impl Project {
     /// Опускает плашку под титры, если она лежит на них: иначе текст, ради которого её рисовали, не виден.
     fn put_beneath(&mut self, plate: ClipId, titles: &[ClipId]) -> Result<(), ClipOpError> {
         let row = |clip: ClipId| {
-            let mut tracks = self.tracks.iter();
+            let mut tracks = self.tracks().iter();
             tracks.position(|track| track.clip(clip).is_some())
         };
         let lowest = titles.iter().filter_map(|title| row(*title)).max();
@@ -181,7 +181,7 @@ impl Project {
             return Ok(());
         }
         let place = self
-            .tracks
+            .tracks()
             .get(lowest + 1)
             .map_or(NewTrackPlace::Bottom, |next| {
                 NewTrackPlace::Above(next.id())

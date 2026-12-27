@@ -191,6 +191,15 @@ impl<K: Ord + Copy> ParameterTracks<K> {
     }
 }
 
+impl<K: Ord, V: crate::model::weight::Weight> crate::model::weight::Weight
+    for ParameterTracks<K, V>
+{
+    fn heap(&self) -> usize {
+        let Self { tracks, leads } = self;
+        tracks.heap() + leads.heap()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

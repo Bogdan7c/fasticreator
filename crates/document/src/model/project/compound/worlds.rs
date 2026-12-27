@@ -36,7 +36,7 @@ impl Project {
                 Some(look) => {
                     // Всё, кроме содержимого, взято из правки, а отличия ложатся в вид.
                     *self = seen.clone();
-                    self.tracks.clone_from(&before.tracks);
+                    self.montage.tracks.clone_from(&before.montage.tracks);
                     self.keep_look(look, &seen);
                 }
                 None => {
@@ -118,7 +118,7 @@ impl Project {
     /// Даёт клипам номера, под которыми те же клипы стоят в `base`. Вид, где эффектов больше, раздавал номера
     /// иначе.
     fn number_like(&mut self, base: &Self) {
-        let pairs = self.tracks.iter().zip(&base.tracks);
+        let pairs = self.tracks().iter().zip(base.tracks());
         let pairs = pairs.flat_map(|(own, base)| own.clips.iter().zip(&base.clips));
         let renamed: Vec<_> = pairs
             .filter(|(own, base)| own.id != base.id)
@@ -135,10 +135,14 @@ impl Project {
             let mut renamed = renamed.iter();
             renamed.find_map(|(own, copy)| (own.id == id).then_some(copy.id))
         };
-        for (own, base) in self.tracks.iter_mut().zip(&base.tracks) {
+        for (own, base) in self.tracks_mut().iter_mut().zip(base.tracks()) {
             own.id = base.id;
         }
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        for clip in self
+            .tracks_mut()
+            .iter_mut()
+            .flat_map(|track| &mut track.clips)
+        {
             clip.id = new_id(clip.id).unwrap_or(clip.id);
             clip.move_leads(&renamed);
             clip.move_parents(new_id);
@@ -146,9 +150,9 @@ impl Project {
             clip.move_beside(new_id);
         }
         // Номера переходов и связей тоже свои, а показывают они одно и то же.
-        self.transitions.clone_from(&base.transitions);
-        self.markers.clone_from(&base.markers);
-        for (own, base) in self.tracks.iter_mut().zip(&base.tracks) {
+        self.montage.transitions = base.montage.transitions.clone();
+        self.montage.markers = base.montage.markers.clone();
+        for (own, base) in self.tracks_mut().iter_mut().zip(base.tracks()) {
             for (own, base) in own.clips.iter_mut().zip(&base.clips) {
                 own.link = base.link;
             }

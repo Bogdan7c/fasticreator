@@ -652,7 +652,7 @@ impl Project {
         let Some((first, second)) = self.clip(left).cloned().zip(self.clip(right).cloned()) else {
             return;
         };
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        for clip in self.clips_where(|clip| clip.leads().next().is_some()) {
             let led: Vec<_> = clip.leads().map(|(parameter, _)| parameter).collect();
             for parameter in led {
                 let groups = clip.lead_mut(parameter).into_iter();
@@ -676,10 +676,8 @@ impl Project {
         let pairs: Vec<(Clip, Clip)> = known
             .filter_map(|(own, copy)| Some((own.clone(), self.clip(*copy)?.clone())))
             .collect();
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
-            if copies.iter().any(|(_, copy)| *copy == clip.id()) {
-                clip.move_leads(&pairs);
-            }
+        for clip in self.clips_where(|clip| copies.iter().any(|(_, copy)| *copy == clip.id())) {
+            clip.move_leads(&pairs);
         }
     }
 
@@ -709,7 +707,7 @@ impl Project {
 
     fn led_knobs(&self, sequence: SequenceId) -> Vec<Reader> {
         let montage = self.montage(sequence).into_iter();
-        let clips = montage.flat_map(|montage| montage.clips());
+        let clips = montage.flat_map(|montage| montage.asking_clips());
         let led = clips.flat_map(|clip| {
             let by_knobs = clip
                 .leads()

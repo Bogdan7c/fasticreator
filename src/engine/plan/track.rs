@@ -396,7 +396,7 @@ impl PlaybackClip {
         copies_lead_at(&self.clip, project_time, &self.sights)
     }
 
-    pub const fn crowd(&self) -> Crowd {
+    pub fn crowd(&self) -> Crowd {
         self.clip.crowd()
     }
 

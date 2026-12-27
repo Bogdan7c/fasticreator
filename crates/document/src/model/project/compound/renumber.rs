@@ -89,7 +89,8 @@ impl Montage {
                     transition.kind().clone(),
                 ))
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         self.markers = self
             .markers
             .iter()
@@ -98,7 +99,8 @@ impl Montage {
                 copy.set_name(marker.name().map(str::to_owned));
                 copy
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         copies
     }
 }

@@ -179,7 +179,7 @@ impl Project {
             .collect();
         for sequence in sequences.into_iter().filter(|_| old != new) {
             let done = self.in_sequence(sequence, |project| {
-                let clips = project.tracks.iter().flat_map(Track::clips);
+                let clips = project.tracks().iter().flat_map(Track::clips);
                 let clips: Vec<_> = clips
                     .filter(|clip| was_centered(clip))
                     .map(|clip| (clip.id(), clip.start()))
@@ -252,7 +252,7 @@ impl Project {
     /// несколько клипов.
     fn part_owners(&self) -> Vec<(String, Vec<ClipId>)> {
         let mut owners: Vec<(String, Vec<ClipId>)> = Vec::new();
-        for clip in self.tracks.iter().flat_map(Track::clips) {
+        for clip in self.tracks().iter().flat_map(Track::clips) {
             let Some(origin) = clip.origin() else {
                 continue;
             };

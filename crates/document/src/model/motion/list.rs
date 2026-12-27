@@ -4,6 +4,7 @@ use super::{
     Subject, TextUnit, during::Clock, movement::Heading, seconds_of,
 };
 use crate::model::inherit::{Inherit, pick, pick_listed};
+use crate::model::weight::weighs;
 use crate::model::{
     creative::EffectKind,
     ids::{IdAllocator, MotionId},
@@ -473,3 +474,10 @@ fn combined(parts: Vec<UnitPoses>) -> Pose {
     let poses = parts.into_iter().flat_map(|part| part.poses);
     poses.fold(Pose::REST, Pose::with)
 }
+
+weighs!(ClipMotions {
+    heap: [list],
+    lists: [],
+    plain: [ahead],
+    shared: [],
+});

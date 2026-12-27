@@ -144,7 +144,8 @@ impl Project {
             if is_apart {
                 clip.keyframes.separate_axes();
             } else {
-                clip.keyframes.join_axes(&clip.style);
+                let style = clip.style.clone();
+                clip.keyframes.join_axes(&style);
             }
             clip.style.separate_axes = is_apart;
             Ok(())

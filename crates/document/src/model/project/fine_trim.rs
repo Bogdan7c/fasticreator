@@ -171,7 +171,7 @@ impl Project {
         if by == Time::ZERO {
             return Ok(EditOutcome::Unchanged);
         }
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         let mut moved = HashMap::new();
         for (id, part) in &trim.parts {
             match part {
@@ -186,7 +186,7 @@ impl Project {
             }
         }
         self.shift_clips(&moved)?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(EditOutcome::Changed)
     }
 

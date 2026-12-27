@@ -37,7 +37,7 @@ impl ClipSpec {
 }
 
 impl Clip {
-    pub const fn is_adjustment(&self) -> bool {
+    pub fn is_adjustment(&self) -> bool {
         matches!(self.content, ClipContent::Adjustment)
     }
 }

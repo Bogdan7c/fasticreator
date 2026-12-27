@@ -8,6 +8,37 @@ mod shared;
 mod stack;
 pub use ripples::{DropsFall, RippleKnob, Ripples};
 pub use shared::{ShareScope, SharedEffect};
+
+weighs!(EffectInstance {
+    heap: [kind, keyframes, masks, name],
+    lists: [],
+    plain: [id, enabled, head_start, folder, shared],
+    shared: [],
+});
+weighs!(Transition {
+    heap: [kind],
+    lists: [],
+    plain: [id, joint, duration],
+    shared: [],
+});
+weighs!(UnknownEffect {
+    heap: [provider_id, kind_id, values],
+    lists: [],
+    plain: [],
+    shared: [copy],
+});
+
+/// Описание эффекта у всех его экземпляров одно, а значения ручек свои.
+impl crate::model::weight::Weight for EffectKind {
+    fn heap(&self) -> usize {
+        match self {
+            Self::Catalog(settings) => settings.values().heap(),
+            Self::Lut(lut) => lut.settings().values().heap(),
+            Self::Unknown(unknown) => unknown.heap(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod stack_tests;
 pub(crate) use stack::StackEnd;
@@ -24,6 +55,7 @@ use crate::model::keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_sm
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
+use crate::model::weight::weighs;
 use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings};
 use property::{Id, Knob, KnobValue};
 use std::sync::Arc;

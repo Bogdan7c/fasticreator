@@ -3,6 +3,7 @@
 //! Часть помнит только то, чем отличается от остального титра, поэтому общий размер или шрифт
 //! по-прежнему меняются одной ручкой.
 use super::style::{TextColor, TextFont};
+use crate::model::weight::weighs;
 use std::ops::Range;
 
 /// Чем часть отличается от титра. `None` — ничем.
@@ -186,6 +187,25 @@ pub fn text_edit(before: &str, after: &str) -> (Range<usize>, usize) {
     );
     (start..before.len() - end, after.len() - end - start)
 }
+
+impl crate::model::weight::Weight for TextParts {
+    fn heap(&self) -> usize {
+        self.0.heap()
+    }
+}
+
+weighs!(TextPart {
+    heap: [style],
+    lists: [],
+    plain: [],
+    shared: [range],
+});
+weighs!(PartStyle {
+    heap: [family],
+    lists: [],
+    plain: [weight, italic, size, color],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests {

@@ -33,7 +33,9 @@ use super::error::CommandError;
 // Импортируем жест пользователя: открытый жест и его итоги.
 use super::gesture::{GestureError, GestureOutcome, OpenGesture};
 // Импортируем историю правок: снимки состояний и границу памяти.
-use super::history::{History, HistoryError, HistoryOutcome, HistorySnapshot};
+use super::history::{
+    History, HistoryError, HistoryLimits, HistoryOutcome, HistorySize, HistorySnapshot,
+};
 // Импортируем описание изменения документа.
 use super::outcome::DocumentChange;
 // Импортируем контрольную точку сохранения и её состояние для интерфейса.
@@ -68,10 +70,15 @@ pub struct EditorController {
 impl EditorController {
     // Открываем контроллер над готовым документом: документ приходит из набора или файла проекта.
     pub fn new(document: Project) -> Self {
+        Self::with_history(document, HistoryLimits::default())
+    }
+
+    /// То же с историей другой длины. Пределы остаются и у следующих открытых проектов.
+    pub fn with_history(document: Project, limits: HistoryLimits) -> Self {
         // История и контрольная точка начинаются от одного и того же состояния документа.
         let mut controller = Self {
             // Документ открывается на первой записи истории.
-            history: History::new(&document),
+            history: History::new(&document, limits),
             // Точка сохранения берёт эталоном загруженный документ.
             savepoint: SavePoint::new(&document),
             // Документ проекта.
@@ -503,6 +510,11 @@ impl EditorController {
         CommandOutcome::new(self.revision, snapshot.change)
     }
 
+    /// Сколько состояний помнит история и сколько памяти они занимают.
+    pub fn history_size(&self) -> HistorySize {
+        self.history.size()
+    }
+
     // Есть ли что отменять: открытый жест гасит кнопку, потому что запись ещё не готова.
     pub fn can_undo(&self) -> bool {
         // Пока жест открыт, история недоступна.
@@ -587,7 +599,7 @@ impl EditorController {
         // Жест относился к прежнему проекту и не переносится на новый.
         self.gesture = None;
         // История нового проекта начинается с его собственного состояния.
-        self.history = History::new(&document);
+        self.history = History::new(&document, self.history.limits());
         // Контрольная точка относится к новому документу: файл либо есть, либо его нет.
         self.savepoint = match origin {
             // Новый проект ещё не записывали: файла нет.
@@ -675,6 +687,7 @@ fn apply_one(
     command: EditorCommand,
 ) -> Result<DocumentChange, CommandError> {
     let checkpoint = document.id_checkpoint();
+    let before = document.clone();
     // Списки видов и форматов правят в самом документе, а остальное — так, как это видит человек.
     let result = match command {
         // Новое издание шаблона приносит свои виды сразу все.
@@ -711,6 +724,7 @@ fn apply_one(
         // Правка внутри составного клипа могла изменить его длину: клипы, которые показывают его
         // в других монтажах, следуют за ним той же правкой.
         document.follow_compounds();
+        document.rejoin(&before);
     } else {
         document.return_ids(checkpoint);
     }
@@ -1364,7 +1378,7 @@ fn apply_parts(
     let transitions = parts
         .iter()
         .all(EditorCommand::only_moves_clips)
-        .then(|| staged.transitions().to_vec());
+        .then(|| staged.remembered_transitions());
     // Собираем описания изменений частей в порядке команд.
     let mut changes = Vec::with_capacity(parts.len());
     // Применяем части по порядку к копии документа.
@@ -1383,7 +1397,7 @@ fn apply_parts(
         }
     }
     if let Some(transitions) = transitions {
-        staged.revive_transitions(transitions);
+        staged.revive_transitions(&transitions);
     }
     // Схлопываем изменения частей в одно описание.
     let change = DocumentChange::group(changes);

@@ -10,6 +10,7 @@ mod view;
 pub(super) use fit::land_in;
 
 use super::{Clip, ClipOpError, EditOutcome, Project, SequenceId, Track};
+use crate::model::weight::{Weight, weighs};
 use crate::model::{
     frame_place::{Fit, PlacePart},
     ids::ClipId,
@@ -130,6 +131,10 @@ pub enum FrameEdit {
 }
 
 impl Formats {
+    pub(super) fn weight(&self) -> usize {
+        self.main_zone.heap() + self.list.heap()
+    }
+
     pub(crate) const fn restored(main_zone: Option<SafeZone>, list: Vec<FrameFormat>) -> Self {
         Self {
             main_zone,
@@ -175,7 +180,7 @@ impl Formats {
 
 impl Clip {
     /// Что у клипа своё в других форматах.
-    pub const fn frames(&self) -> &crate::model::frame_place::FramePlaces {
+    pub fn frames(&self) -> &crate::model::frame_place::FramePlaces {
         &self.frames
     }
 }
@@ -241,8 +246,7 @@ impl Project {
                 self.formats.get_mut(format)?;
                 self.formats.list.retain(|known| known.id != format);
                 self.wear_format(self.formats.worn);
-                let tracks = self.tracks.iter_mut();
-                for clip in tracks.flat_map(|track| &mut track.clips) {
+                for clip in self.clips_where(|clip| clip.frames.own(format).is_some()) {
                     clip.frames.retain(|known| known != format);
                 }
                 Ok(EditOutcome::Changed)
@@ -293,13 +297,25 @@ impl Project {
             return Err(ClipOpError::TrackLocked);
         }
         let mut is_changed = false;
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
-            if clips.contains(&clip.id) {
-                let before = clip.frames.clone();
-                clip.frames.change(format, &change);
-                is_changed |= clip.frames != before;
-            }
+        for clip in self.clips_where(|clip| clips.contains(&clip.id)) {
+            let before = clip.frames.clone();
+            clip.frames.change(format, &change);
+            is_changed |= clip.frames != before;
         }
         Ok(EditOutcome::of(is_changed))
     }
 }
+
+weighs!(FrameFormat {
+    heap: [name, zone],
+    lists: [],
+    plain: [id, size],
+    shared: [],
+});
+
+weighs!(SafeZone {
+    heap: [name],
+    lists: [],
+    plain: [left, top, right, bottom],
+    shared: [],
+});

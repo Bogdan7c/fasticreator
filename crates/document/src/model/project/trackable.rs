@@ -91,7 +91,7 @@ impl Project {
     /// Клипы, на которых можно искать: сначала ближний слой под тем, кто просит, затем верхние.
     pub fn clips_to_track(&self, subject: TrackFor) -> Vec<&Clip> {
         let own = subject.clip();
-        let mut tracks = self.tracks.iter();
+        let mut tracks = self.tracks().iter();
         let Some(row) = tracks.position(|track| track.clip(own).is_some()) else {
             return Vec::new();
         };
@@ -112,7 +112,7 @@ impl Project {
                 .into_iter()
                 .collect();
         }
-        let (above, below) = self.tracks.split_at(row);
+        let (above, below) = self.tracks().split_at(row);
         let near = asking.timeline();
         below
             .iter()

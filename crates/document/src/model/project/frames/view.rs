@@ -3,7 +3,7 @@
 //! Показанный документ — обычный проект с другим размером кадра: плеер, инструменты и экспорт о форматах
 //! не знают. После правки отличия места ложатся в формат, а всё остальное — в общий монтаж.
 use super::{
-    super::{Clip, ClipContent, Project, SequenceId},
+    super::{Clip, ClipContent, Project, SequenceId, Track},
     FrameFormat, SafeZone,
     fit::{Care, Target, bundles, free_line_end, refit, touched, whole},
 };
@@ -182,7 +182,7 @@ fn free_area(frame: LaidArea, zone: Option<&SafeZone>) -> LaidArea {
 
 impl Project {
     fn clips_mut(&mut self) -> impl Iterator<Item = &mut Clip> {
-        self.tracks.iter_mut().flat_map(|track| {
+        self.tracks_mut().iter_mut().flat_map(|track| {
             track.invalidate_clip_intervals();
             &mut track.clips
         })
@@ -283,7 +283,7 @@ impl Project {
                 refit,
             }));
         }
-        shown.compounds.show_beneath(shown.tracks.clone());
+        shown.compounds.show_beneath(shown.montage.clone());
         for clip in shown.clips_mut() {
             if let Some(fitted) = clip.frames.fitted.clone() {
                 clip.stand(&fitted.shown);
@@ -313,7 +313,7 @@ impl Project {
         let Some(format) = self.worn_format().cloned() else {
             let told = self.edit_seen(run, did_change)?;
             // Скопированное в другом формате вставили в основной.
-            for clip in self.clips_mut() {
+            for clip in self.clips_where(|clip| clip.frames.fitted.is_some()) {
                 clip.settle_place();
             }
             return Ok(told);
@@ -350,7 +350,7 @@ impl Project {
     /// места новых клипов на экране.
     fn take_fresh(&mut self, before: &Self, format: &FrameFormat) -> Vec<(ClipId, Placement)> {
         let refits: HashMap<ClipId, Refit> = self
-            .tracks
+            .tracks()
             .iter()
             .flat_map(|track| &track.clips)
             .filter_map(|clip| Some((clip.id, clip.frames.fitted.as_ref()?.refit)))
@@ -384,10 +384,10 @@ impl Project {
         }
         let shown_ties: HashMap<ClipId, Clip> = before
             .framed(format)
-            .tracks
-            .into_iter()
-            .flat_map(|track| track.clips)
-            .map(|clip| (clip.id, clip))
+            .tracks()
+            .iter()
+            .flat_map(Track::clips)
+            .map(|clip| (clip.id, clip.clone()))
             .collect();
         let mut places = Vec::new();
         for clip in self.clips_mut() {

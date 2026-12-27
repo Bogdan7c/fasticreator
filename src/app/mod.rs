@@ -430,6 +430,7 @@ impl EditorApp {
         let name = config.copy.project_name.clone();
         // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
         let workspace = Workspace::load(store, &config.layout);
+        let history = workspace.settings().history.limits();
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Self {
             close: close::CloseState::Open,
@@ -514,7 +515,7 @@ impl EditorApp {
             // Начальное состояние интерфейса.
             state: UiState::with_project_name(name),
             // Документ монтажа вместе с ревизией живёт у контроллера.
-            controller: EditorController::new(document),
+            controller: EditorController::with_history(document, history),
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
             awaited_picture: None,

@@ -26,6 +26,7 @@ use super::{
     settings::FrameSize,
     time::Time,
 };
+use crate::model::weight::weighs;
 
 /// Короче не бывает: иначе пришлось бы делить на ноль.
 const MIN_SECONDS: f64 = 0.01;
@@ -405,6 +406,22 @@ impl Motion {
 
     pub fn place(&self) -> MotionPlace {
         self.kind.place()
+    }
+}
+
+weighs!(Motion {
+    heap: [kind],
+    lists: [],
+    plain: [id, is_on, begun],
+    shared: [],
+});
+
+impl crate::model::weight::Weight for MotionKind {
+    fn heap(&self) -> usize {
+        match self {
+            Self::Join { effect, .. } => effect.heap(),
+            Self::Move { .. } | Self::Cycle(_) | Self::Travel(_) => 0,
+        }
     }
 }
 

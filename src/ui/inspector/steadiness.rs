@@ -179,7 +179,7 @@ fn hold(selection: &InspectorSelection<'_>, object: ObjectId, edits: &mut Edits)
     edits.commands.extend(selection.change_steadiness(change));
 }
 
-const fn draw(clip: &Clip) -> TrackRequest {
+fn draw(clip: &Clip) -> TrackRequest {
     TrackRequest::Draw(TrackFor::Follower(Follower::Frame(clip.id())))
 }
 

@@ -8,6 +8,7 @@
 use super::{Clip, ClipEdge, ClipOpError, LinkPolicy, Project, speech_edit::ShortenedCaptions};
 use crate::model::creative::Transition;
 use crate::model::ids::{ClipId, TrackId};
+use crate::model::shared::Shared;
 use crate::model::time::{Time, TimeRange};
 use std::collections::HashMap;
 
@@ -50,7 +51,7 @@ impl Project {
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let clips = self.with_partners(clips, links);
         self.release_children_of(&clips);
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         let mut freed = Vec::with_capacity(clips.len());
         for clip in &clips {
             let track = self.editable_track_of(*clip)?;
@@ -58,7 +59,7 @@ impl Project {
             freed.push(Freed { track, range });
         }
         self.close_freed(&freed, gap, links)?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(clips)
     }
 
@@ -73,7 +74,7 @@ impl Project {
         gap: GapPolicy,
         links: LinkPolicy,
     ) -> Result<(), ClipOpError> {
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         let mut freed = Vec::new();
         for clip in self.with_partners(clips, links) {
             let track = self.editable_track_of(clip)?;
@@ -92,7 +93,7 @@ impl Project {
             return Err(ClipOpError::SplitPointOutsideClip);
         }
         self.close_freed(&freed, gap, links)?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(())
     }
 
@@ -111,7 +112,7 @@ impl Project {
         gap: GapPolicy,
         spared: &[TrackId],
     ) -> Result<Vec<ClipId>, ClipOpError> {
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         let spared = self.unattached_tracks(spared);
         let range = self.without_scraps(range, &spared);
         // Субтитры не режутся пополам, а теряют вырезанные слова.
@@ -155,7 +156,7 @@ impl Project {
             self.delete_clip(*clip)?;
         }
         self.shift_clips(&shifts)?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(inside.into_iter().chain(captions.gone).collect())
     }
 
@@ -255,9 +256,9 @@ impl Project {
             return Err(ClipOpError::TrackLocked);
         }
         let range = self.gap_at(track, at).ok_or(ClipOpError::NoGapHere)?;
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         self.close_freed(&[Freed { track, range }], GapPolicy::Close, links)?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(())
     }
 
@@ -265,18 +266,25 @@ impl Project {
     ///
     /// Пока клипы переезжают по одному, склейка между ними на миг расходится и переход
     /// исчезает, хотя в конце правки оба клипа снова стоят встык.
-    pub(crate) fn revive_transitions(&mut self, before: Vec<Transition>) {
+    pub(crate) fn revive_transitions(&mut self, before: &[Transition]) {
         for transition in before {
             if !self
-                .transitions
+                .transitions()
                 .iter()
                 .any(|kept| kept.id() == transition.id())
             {
-                self.transitions.push(transition);
+                self.transitions_mut().push(transition.clone());
             }
         }
         self.remove_invalid_transitions();
-        self.transitions.sort_by_key(|transition| transition.id());
+        if !self.transitions().is_sorted_by_key(Transition::id) {
+            self.transitions_mut().sort_by_key(Transition::id);
+        }
+    }
+
+    /// Переходы, какими они стоят до многошаговой правки: их сверят с тем, что от неё останется.
+    pub(crate) fn remembered_transitions(&self) -> Shared<Vec<Transition>> {
+        self.montage.transitions.clone()
     }
 
     /// Клипы вместе с их парами, каждый по одному разу; без связи — ровно те, что названы.
@@ -363,7 +371,7 @@ impl Project {
     /// наездами не возникает.
     pub(super) fn shift_clips(&mut self, shifts: &HashMap<ClipId, i64>) -> Result<(), ClipOpError> {
         let main = self.main_track();
-        for track in &mut self.tracks {
+        for track in self.tracks_mut() {
             let locked = track.locked;
             let mut changed = false;
             for clip in &mut track.clips {

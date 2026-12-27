@@ -5,6 +5,7 @@
 //!
 //! Какой вид сейчас правят — это взгляд на документ, как и открытый монтаж: в файл он не идёт.
 use super::{Clip, Compound, Project, SequenceId, Track};
+use crate::model::weight::weighs;
 use crate::model::{
     ids::{ClipId, CompoundId, IdAllocator},
     outside::{FaceKnob, OutsideValue},
@@ -221,7 +222,7 @@ impl Project {
         }
         let look = self.worn_look()?.id;
         let mut seen = self.dressed_in(look);
-        seen.compounds.beneath = Some(self.tracks.clone().into());
+        seen.compounds.show_beneath(self.montage.clone());
         // Правка этой копии виды не трогает: так примеряют эффект под указателем.
         seen.compounds.is_one_look = true;
         seen.compounds.worn = Some(look);
@@ -244,26 +245,23 @@ impl Project {
         let Some(own) = own.map(|look| look.clips.clone()) else {
             return;
         };
-        for track in &mut self.tracks {
-            for clip in &mut track.clips {
-                if let Some(own) = own.get(&clip.id) {
-                    *clip = own.clone();
-                }
+        for clip in self.clips_where(|clip| own.contains_key(&clip.id)) {
+            if let Some(own) = own.get(&clip.id) {
+                *clip = own.clone();
             }
-            track.invalidate_clip_intervals();
         }
         self.compounds.worn = None;
     }
 
     /// Этот же клип в первом виде. `None` — открыт первый вид, или такого клипа в нём нет.
     pub fn clip_beneath(&self, clip: ClipId) -> Option<&Clip> {
-        let tracks = self.compounds.beneath.as_deref()?;
-        tracks.iter().find_map(|track| track.clip(clip))
+        let beneath = self.compounds.beneath.as_ref()?;
+        beneath.tracks.iter().find_map(|track| track.clip(clip))
     }
 
     /// Запоминает, чем вид `look` отличается: `seen` — документ, каким он в этом виде стал.
     pub(super) fn keep_look(&mut self, look: Id, seen: &Self) {
-        let tracks = self.tracks.iter().zip(&seen.tracks);
+        let tracks = self.tracks().iter().zip(seen.tracks());
         let own = tracks.flat_map(|(base, seen)| base.clips.iter().zip(&seen.clips));
         let own: BTreeMap<ClipId, Clip> = own
             .filter(|(base, seen)| !seen.looks_like(base))
@@ -287,8 +285,14 @@ impl Project {
             .filter(|compound| compound.looks.len() > 1)
             .map(Compound::id)
             .collect();
+        let is_same_list = self.compounds.list.is_same(&before.compounds.list);
         for compound in with_looks {
             let sequence = SequenceId::Compound(compound);
+            let montages = self.montage(sequence).zip(before.montage(sequence));
+            // Ни содержимое, ни сами виды правка не тронула: доводить нечего.
+            if is_same_list && montages.is_some_and(|(now, then)| now.is_same(&then)) {
+                continue;
+            }
             let clips_of = |project: &Self| -> HashMap<ClipId, Clip> {
                 let montage = project.montage(sequence).into_iter();
                 let clips = montage.flat_map(|montage| montage.clips());
@@ -428,8 +432,7 @@ impl Project {
         let sequences: Vec<_> = self.sequences().map(|(sequence, _)| sequence).collect();
         for sequence in sequences {
             let done = self.in_sequence(sequence, |project| {
-                let clips = project.tracks.iter_mut().flat_map(|track| &mut track.clips);
-                for clip in clips.filter(|clip| clip.compound() == Some(compound)) {
+                for clip in project.clips_where(|clip| clip.compound() == Some(compound)) {
                     let is_shown = |outside: &crate::model::outside::OutsideChoices| {
                         let keys = outside.keyframes().track(knob);
                         let mut keys = keys.into_iter().flat_map(|track| track.keys());
@@ -465,9 +468,31 @@ impl Project {
                     .into_iter()
                     .all(|(own, others)| own.stands_like(others))
         };
-        self.tracks.len() == other.tracks.len()
-            && self.tracks.iter().zip(&other.tracks).all(same_track)
-            && self.markers == other.markers
-            && self.transitions == other.transitions
+        self.tracks().len() == other.tracks().len()
+            && self.tracks().iter().zip(other.tracks()).all(same_track)
+            && self.montage.markers == other.montage.markers
+            && self.montage.transitions == other.montage.transitions
     }
+}
+
+weighs!(Look {
+    heap: [name],
+    lists: [],
+    plain: [id],
+    // Клипы вида у снимков чаще всего общие, поэтому считает их [`clips_apart`].
+    shared: [clips],
+});
+
+/// Байты клипов, которые виды графики держат сами: у `other` этих клипов нет.
+pub(super) fn clips_apart(own: &Compound, other: Option<&Compound>) -> usize {
+    let own = own.looks.iter().flat_map(|look| {
+        let known = other.and_then(|other| other.own_look(look.id));
+        look.clips.values().map(move |clip| {
+            let is_same = known
+                .and_then(|known| known.clip(clip.id))
+                .is_some_and(|known| known.is_same(clip));
+            size_of::<(ClipId, Clip)>() + if is_same { 0 } else { clip.weight() }
+        })
+    });
+    own.sum()
 }

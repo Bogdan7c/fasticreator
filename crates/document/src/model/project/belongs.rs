@@ -22,21 +22,21 @@ const GROUP_NAME: &str = "Group";
 
 impl Clip {
     /// Кому клип принадлежит. `None` — сам по себе.
-    pub const fn belonging(&self) -> Option<&Belonging> {
+    pub fn belonging(&self) -> Option<&Belonging> {
         self.belonging.as_ref()
     }
 
-    pub const fn is_group(&self) -> bool {
+    pub fn is_group(&self) -> bool {
         matches!(self.content, ClipContent::Group { .. })
     }
 
     /// Свёрнута ли группа на таймлайне.
-    pub const fn is_folded(&self) -> bool {
+    pub fn is_folded(&self) -> bool {
         matches!(self.content, ClipContent::Group { is_folded: true })
     }
 
     /// Зависит ли клип от других клипов своего монтажа.
-    fn leans_on_others(&self) -> bool {
+    pub(super) fn leans_on_others(&self) -> bool {
         self.belonging.is_some()
             || self.matte.is_some()
             || self.beside.is_some()
@@ -111,7 +111,7 @@ impl Project {
         let mut found = Vec::new();
         let mut waiting = vec![parent];
         while let Some(parent) = waiting.pop() {
-            for clip in self.tracks.iter().flat_map(|track| track.clips()) {
+            for clip in self.tracks().iter().flat_map(|track| track.clips()) {
                 if clip.belongs_to(parent) && !found.contains(&clip.id()) {
                     found.push(clip.id());
                     waiting.push(clip.id());
@@ -176,7 +176,7 @@ impl Project {
         else {
             return Vec::new();
         };
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let mut parents: Vec<&Clip> = clips
             .filter(|clip| clip.start() < range.end() && range.start() < clip.end())
             .filter(|clip| clip.is_group() || !is_filmed && !clip.has_own_footage())
@@ -307,7 +307,7 @@ impl Project {
         // Строка группы стоит над всем, что внутри, вместе с титрами выбранной плашки.
         let mut inside = roots.clone();
         inside.extend(roots.iter().flat_map(|root| self.members_of(*root)));
-        let mut tracks = self.tracks.iter();
+        let mut tracks = self.tracks().iter();
         let highest = tracks
             .find(|track| inside.iter().any(|clip| track.clip(*clip).is_some()))
             .map(|track| track.id())
@@ -342,7 +342,7 @@ impl Project {
         let above = known
             .belonging()
             .and_then(|own| own.pieces.first().copied());
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let children: Vec<ClipId> = clips
             .filter(|clip| clip.belongs_to(group))
             .map(Clip::id)
@@ -370,7 +370,7 @@ impl Project {
     /// Клипы вот-вот уйдут из монтажа: их дети остаются там, где стояли в своём первом кадре.
     pub(super) fn release_children_of(&mut self, leaving: &[ClipId]) {
         self.close_lines_without(leaving);
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let orphans: Vec<(ClipId, Time)> = clips
             .filter(|clip| !leaving.contains(&clip.id()))
             .filter(|clip| {
@@ -381,8 +381,7 @@ impl Project {
             .collect();
         for (orphan, start) in orphans {
             let sights = self.sights_of(orphan);
-            let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-            if let Some(clip) = clips.find(|clip| clip.id == orphan) {
+            if let Some(clip) = self.clip_mut(orphan) {
                 clip.leave_parent(start, &sights);
             }
         }
@@ -390,7 +389,7 @@ impl Project {
 
     /// Клип разрезали: у его детей теперь два родителя, по одному на каждую половину времени.
     pub(super) fn share_children(&mut self, left: ClipId, right: ClipId) {
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        for clip in self.clips_where(Clip::leans_on_others) {
             if let Some(own) = &mut clip.belonging
                 && own.pieces.contains(&left)
             {
@@ -409,10 +408,12 @@ impl Project {
         if before == after || !before.is_sound() {
             return;
         }
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
-            if let Some(own) = &mut clip.belonging
-                && own.pieces.contains(&parent)
-            {
+        let belongs = |clip: &Clip| {
+            let own = clip.belonging.as_ref();
+            own.is_some_and(|own| own.pieces.contains(&parent))
+        };
+        for clip in self.clips_where(belongs) {
+            if let Some(own) = &mut clip.belonging {
                 own.home.middle = Hitch::new(own.home, before, 1.0).place_for_shown(after.middle);
             }
         }
@@ -422,7 +423,7 @@ impl Project {
     pub(super) fn drop_lost_parents_everywhere(&mut self) {
         let sequences: Vec<_> = self
             .sequences()
-            .filter(|(_, montage)| montage.clips().any(Clip::leans_on_others))
+            .filter(|(_, montage)| montage.asking_clips().any(Clip::leans_on_others))
             .map(|(sequence, _)| sequence)
             .collect();
         for sequence in sequences {
@@ -436,13 +437,13 @@ impl Project {
         self.drop_lost_mattes();
         self.drop_lost_neighbours();
         let known: Vec<ClipId> = self
-            .tracks
+            .tracks()
             .iter()
             .flat_map(|track| track.clips())
             .filter(|clip| clip.has_place())
             .map(Clip::id)
             .collect();
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        for clip in self.clips_where(Clip::leans_on_others) {
             if let Some(own) = &mut clip.belonging {
                 own.pieces.retain(|piece| known.contains(piece));
             }
@@ -457,11 +458,7 @@ impl Project {
         }
         for id in known {
             if self.members_of(id).contains(&id)
-                && let Some(clip) = self
-                    .tracks
-                    .iter_mut()
-                    .flat_map(|track| &mut track.clips)
-                    .find(|clip| clip.id == id)
+                && let Some(clip) = self.clip_mut(id)
             {
                 clip.belonging = None;
             }
@@ -471,7 +468,7 @@ impl Project {
 
 impl Clip {
     /// Снято ли это камерой: такому клипу титры не принадлежат, за ним они следят.
-    const fn has_own_footage(&self) -> bool {
+    fn has_own_footage(&self) -> bool {
         matches!(self.content, ClipContent::Media(_))
     }
 

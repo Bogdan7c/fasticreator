@@ -13,6 +13,7 @@ use super::{
     project::leads::TiedKnob,
     time::Time,
 };
+use crate::model::weight::weighs;
 use property::KnobValue;
 use std::sync::Arc;
 
@@ -303,4 +304,21 @@ fn pair(value: &KnobValue) -> Option<MaskVector> {
         return None;
     };
     Some(MaskVector::new(x, y))
+}
+
+weighs!(Lead {
+    heap: [source],
+    lists: [],
+    plain: [way, scale, is_on],
+    shared: [tied],
+});
+
+impl crate::model::weight::Weight for LeadSource {
+    fn heap(&self) -> usize {
+        match self {
+            Self::Knob { pieces, .. } => pieces.capacity() * size_of::<KnobAddress>(),
+            Self::Sound(_) => 0,
+            Self::Formula(formula) => formula.heap(),
+        }
+    }
 }

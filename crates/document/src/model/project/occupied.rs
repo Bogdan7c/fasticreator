@@ -245,7 +245,7 @@ impl Project {
             TrackKind::Audio => LinkPolicy::IgnoreLinks,
             TrackKind::Video | TrackKind::Text => links,
         };
-        let transitions = self.transitions().to_vec();
+        let transitions = self.remembered_transitions();
         for at in [spot.range.start(), spot.range.end()] {
             let crossed = self.strangers(spot.track, keep, |clip| {
                 clip.start() < at && at < clip.end()
@@ -260,7 +260,7 @@ impl Project {
         if !covered.is_empty() {
             self.delete_clips(&covered, GapPolicy::Keep, links)?;
         }
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(())
     }
 

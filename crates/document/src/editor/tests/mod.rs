@@ -25,6 +25,7 @@ mod compounds;
 mod formats;
 mod history;
 mod looks;
+mod sharing;
 
 // Переводим секунды теста в точное время документа.
 fn seconds(value: f64) -> Time {

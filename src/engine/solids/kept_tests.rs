@@ -183,6 +183,24 @@ fn a_kept_fall_is_the_same_on_another_computer() {
     assert_eq!(strikes(&other), strikes(&first));
 }
 
+/// Файлы, закреплённые прежними версиями рядом с проектами, находят по имени, а его считают по отладочному виду клипов.
+/// Новое поле в этом виде или другое имя структуры — и у всех людей физика посчитается заново.
+#[test]
+fn a_kept_file_is_named_as_in_earlier_versions() {
+    let folder = Folder::new("name");
+    let mut stage = Stage::new();
+    let title = stage.title("FALL", [0.0, -300.0]);
+    stage.set(title, Knob::Bounce, 60.0.into());
+    stage.square(PhysicsRole::Brittle, [300.0, -200.0]);
+    Desk::open(&stage.project, &folder).keep(KeepPlace::Project);
+    let names: Vec<_> = folder
+        .files()
+        .iter()
+        .map(|path| path.file_stem().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["8ff2fdab0e8e3b78"]);
+}
+
 /// Посчитанное впрок ложится в кеш и там же находится.
 #[test]
 fn a_prepared_fall_waits_in_the_cache() {

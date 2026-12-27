@@ -15,6 +15,7 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description, holds};
 use std::{collections::BTreeSet, sync::LazyLock};
@@ -413,6 +414,13 @@ impl CopiesKnob {
         self.knob().default().number().unwrap_or_default()
     }
 }
+
+weighs!(Copies {
+    heap: [values, keyframes],
+    lists: [guide, zones],
+    plain: [],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests;

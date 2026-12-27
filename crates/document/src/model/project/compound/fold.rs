@@ -66,7 +66,7 @@ impl Project {
             TrackKind::Video
         };
         let seat = self.picture_seat_for(&chosen, kind);
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
 
         self.release_children_of(&chosen);
         let mut montage = self.lift_out(&chosen, span.start());
@@ -107,7 +107,7 @@ impl Project {
             self.link_clips(&folded)?;
         }
         self.replace_mattes(&chosen, &folded);
-        self.hand_over_transitions(transitions, &chosen, &folded);
+        self.hand_over_transitions(&transitions, &chosen, &folded);
         Ok(FoldedClips {
             compound,
             clips: folded,
@@ -116,14 +116,14 @@ impl Project {
     }
 
     fn any_on_solo(&self, clips: &[ClipId]) -> bool {
-        let mut on_solo = self.tracks.iter().filter(|track| track.mix.solo);
+        let mut on_solo = self.tracks().iter().filter(|track| track.mix.solo);
         on_solo.any(|track| clips.iter().any(|clip| track.clip(*clip).is_some()))
     }
 
     /// Приглушение, если под речь убавлены все выбранные звуки. Когда рядом сворачивают и то,
     /// что не убавлено, речь скорее всего среди него, и приглушение остаётся внутри.
     fn shared_ducking(&self, clips: &[ClipId]) -> Ducking {
-        let sounding = self.tracks.iter().filter(|track| {
+        let sounding = self.tracks().iter().filter(|track| {
             let mut own = clips.iter().filter_map(|clip| track.clip(*clip));
             track.kind == TrackKind::Audio && own.any(|clip| !clip.is_adjustment())
         });
@@ -140,15 +140,15 @@ impl Project {
     /// Вынимает клипы вместе с порядком дорожек и переходами между ними. Начало — в `origin`.
     fn lift_out(&mut self, chosen: &[ClipId], origin: Time) -> Montage {
         let mut montage = Montage::default();
-        for track in &mut self.tracks {
+        for track in &mut self.montage.tracks {
+            if !track.clips.iter().any(|clip| chosen.contains(&clip.id)) {
+                continue;
+            }
             let (taken, left): (Vec<Clip>, Vec<Clip>) = std::mem::take(&mut track.clips)
                 .into_iter()
                 .partition(|clip| chosen.contains(&clip.id));
             track.clips = left;
             track.invalidate_clip_intervals();
-            if taken.is_empty() {
-                continue;
-            }
             let mut inner = Track::new(self.ids.track(), track.kind, &track.name);
             inner.visible = track.visible;
             inner.muted = track.muted;
@@ -159,7 +159,7 @@ impl Project {
             }
             montage.tracks.push(inner);
         }
-        let (inside, outside): (Vec<_>, Vec<_>) = std::mem::take(&mut self.transitions)
+        let (inside, outside): (Vec<_>, Vec<_>) = std::mem::take(self.transitions_mut())
             .into_iter()
             .partition(|transition| {
                 transition
@@ -167,8 +167,8 @@ impl Project {
                     .clips()
                     .all(|clip| chosen.contains(&clip))
             });
-        montage.transitions = inside;
-        self.transitions = outside;
+        montage.transitions = inside.into();
+        *self.transitions_mut() = outside;
         self.remove_invalid_transitions();
         self.give_main_track(&mut montage);
         name_tracks(&mut montage.tracks);
@@ -221,19 +221,19 @@ impl Project {
             ..Newcomers::one_clip(TrackKind::Audio, span)
         };
         let free = self
-            .tracks
+            .tracks()
             .iter()
             .find(|track| self.seats(track, &newcomers))
             .map(Track::id);
         free.unwrap_or_else(|| {
-            self.add_seat(self.tracks.len(), TrackKind::Audio, &newcomers.presence)
+            self.add_seat(self.tracks().len(), TrackKind::Audio, &newcomers.presence)
         })
     }
 
     /// Переходы между ушедшим и оставшимся клипом достаются тому, кто встал на место ушедшего.
     pub(super) fn hand_over_transitions(
         &mut self,
-        before: Vec<Transition>,
+        before: &[Transition],
         gone: &[ClipId],
         replacements: &[ClipId],
     ) {
@@ -271,7 +271,7 @@ impl Project {
                 ));
             }
         }
-        self.revive_transitions(handed);
+        self.revive_transitions(&handed);
     }
 }
 

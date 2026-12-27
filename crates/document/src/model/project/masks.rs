@@ -1,5 +1,5 @@
 //! Маски клипа и его эффектов: правка документа и поиск маски по номеру.
-use super::{Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, Project};
+use super::{Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, Project, parts};
 use crate::model::{
     clip_style::ClipStyle,
     effects::EffectTarget,
@@ -61,12 +61,12 @@ pub enum MaskEdit {
 }
 
 impl Clip {
-    pub const fn masks(&self) -> &MaskStack {
+    pub fn masks(&self) -> &MaskStack {
         &self.masks
     }
 
     /// Форма клипа для других: чего частицы касаются и за что уходят. Пусто — это вся его картинка.
-    pub const fn silhouette(&self) -> &MaskStack {
+    pub fn silhouette(&self) -> &MaskStack {
         &self.silhouette
     }
 
@@ -122,9 +122,10 @@ impl Clip {
     }
 
     pub(super) fn mask_stacks_mut(&mut self) -> impl Iterator<Item = &mut MaskStack> {
-        [&mut self.masks, &mut self.silhouette]
+        let clip: &mut parts::Clip = self;
+        [&mut clip.masks, &mut clip.silhouette]
             .into_iter()
-            .chain(self.effects.mask_stacks_mut())
+            .chain(clip.effects.mask_stacks_mut())
     }
 
     pub(super) fn mask_mut(&mut self, id: MaskId) -> Option<&mut Mask> {
@@ -251,8 +252,7 @@ impl Project {
     /// Убирает маски самого клипа из копии документа, которую только показывают. Замок дорожки
     /// тут не помеха: это не правка.
     pub fn unmask_for_preview(&mut self, clip: ClipId) {
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        if let Some(clip) = clips.find(|known| known.id == clip) {
+        if let Some(clip) = self.clip_mut(clip) {
             clip.masks = MaskStack::default();
         }
     }
@@ -262,8 +262,7 @@ impl Project {
     pub fn reveal_for_preview(&mut self, clip: ClipId, share: f32) {
         // Документ этого номера не увидит, но спутать новую маску с соседней нельзя и в показе.
         let id = self.ids.mask();
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        if let Some(clip) = clips.find(|known| known.id == clip) {
+        if let Some(clip) = self.clip_mut(clip) {
             clip.masks.add(id, MaskTemplate::whole_picture(share));
         }
     }
@@ -271,8 +270,7 @@ impl Project {
     /// Прячет клип в копии документа, которую только показывают. Замок и связь с другими клипами
     /// тут не помеха: это не правка.
     pub fn hide_for_preview(&mut self, clip: ClipId) {
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        if let Some(clip) = clips.find(|known| known.id == clip) {
+        if let Some(clip) = self.clip_mut(clip) {
             clip.enabled = false;
         }
     }

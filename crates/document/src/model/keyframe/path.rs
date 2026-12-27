@@ -309,6 +309,20 @@ impl MotionPath {
     }
 }
 
+impl crate::model::weight::Weight for MotionPath {
+    fn heap(&self) -> usize {
+        self.0.heap()
+    }
+}
+
+/// Точка пути — одни числа.
+impl crate::model::weight::Weight for PathPoint {
+    fn heap(&self) -> usize {
+        crate::model::weight::is_plain(self);
+        0
+    }
+}
+
 #[cfg(test)]
 #[path = "path_tests.rs"]
 mod tests;

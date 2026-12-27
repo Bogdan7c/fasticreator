@@ -33,15 +33,13 @@ impl Stage {
 impl Project {
     pub fn stage_of(&self, compound: CompoundId) -> Option<Stage> {
         let sequence = SequenceId::Compound(compound);
-        let montage = self.montage(sequence)?.to_montage();
+        let montage = self.montage(sequence)?.to_shared();
         Some(Stage {
             compound,
             content: Self {
                 settings: self.settings.of_nested(),
                 media: self.media.clone(),
-                tracks: montage.tracks,
-                markers: montage.markers,
-                transitions: montage.transitions,
+                montage,
                 formats: Default::default(),
                 compounds: Compounds {
                     open: sequence,
@@ -93,13 +91,12 @@ impl Project {
                     self.swap_picture(socket.clip, *media);
                     continue;
                 }
-                let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-                if let Some(clip) = clips.find(|clip| clip.id == socket.clip) {
+                if let Some(clip) = self.clip_mut(socket.clip) {
                     clip.wear(socket.what, value);
                 }
             }
         }
-        for track in &mut self.tracks {
+        for track in self.tracks_mut() {
             track.invalidate_clip_intervals();
         }
         // Ручку, которую сменили снаружи, могла слушать другая.

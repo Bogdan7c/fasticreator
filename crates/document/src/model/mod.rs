@@ -58,6 +58,8 @@ pub mod outside;
 /// Перекраска графики снаружи.
 pub mod repaint;
 pub mod shape;
+/// Части документа, которые снимки держат вместе.
+pub mod shared;
 /// Частицы и другие расчёты, которые помнят своё прошлое.
 pub mod simulation;
 pub mod sound_care;
@@ -69,6 +71,8 @@ pub mod steadiness;
 pub mod table;
 pub mod tracking;
 pub mod volume_scale;
+/// Сколько памяти занимают части документа.
+pub(crate) mod weight;
 // Подмодуль маркеров линейки: отмеченные точки времени внутри проекта.
 pub mod marker;
 // Готовые места точки вращения.

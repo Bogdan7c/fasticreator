@@ -4,6 +4,7 @@
 
 // Импортируем устойчивый идентификатор маркера.
 use crate::model::ids::MarkerId;
+use crate::model::weight::weighs;
 // Импортируем точное время: позиция маркера — время документа, а не координата экрана.
 use crate::model::time::Time;
 
@@ -102,6 +103,13 @@ pub fn normalize_marker_name(name: &str) -> Result<Option<String>, MarkerOpError
     // Возвращаем нормализованную подпись.
     Ok(Some(trimmed.to_string()))
 }
+
+weighs!(Marker {
+    heap: [name],
+    lists: [],
+    plain: [id, at],
+    shared: [],
+});
 
 // Тесты подписи маркера: нормализация и предел длины.
 #[cfg(test)]

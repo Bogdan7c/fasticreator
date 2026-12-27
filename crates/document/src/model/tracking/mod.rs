@@ -140,6 +140,26 @@ impl TrackedObject {
 pub struct TrackedObjects(Arc<BTreeMap<ObjectId, Arc<TrackedObject>>>);
 
 impl TrackedObjects {
+    /// Байты предметов, которых у `other` нет. Путь предмета общий у всех, кто на него ссылается.
+    pub(crate) fn weight_apart(&self, other: &Self) -> usize {
+        let own = self.0.iter().filter(|(id, object)| {
+            let known = other.0.get(id);
+            !known.is_some_and(|known| Arc::ptr_eq(known, object))
+        });
+        own.map(|(id, object)| {
+            let known = other.0.get(id).map(|known| &known.spec.path);
+            let path = if known.is_some_and(|known| known.is_same(object.path())) {
+                0
+            } else {
+                size_of_val(object.path().points())
+            };
+            let spec = &object.spec;
+            let lists = size_of_val(&*spec.checked) + spec.name.capacity();
+            size_of::<TrackedObject>() + lists + path
+        })
+        .sum()
+    }
+
     pub fn get(&self, id: ObjectId) -> Option<&Arc<TrackedObject>> {
         self.0.get(&id)
     }

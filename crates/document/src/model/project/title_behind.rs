@@ -35,7 +35,7 @@ impl Project {
         }
         let (range, copied) = (known.timeline(), known.clone());
         let home = self
-            .tracks
+            .tracks()
             .iter()
             .position(|track| track.clips().iter().any(|own| own.id() == clip))
             .ok_or(ClipOpError::ClipNotFound)?;
@@ -47,16 +47,16 @@ impl Project {
             };
             track.kind() == TrackKind::Video && track.visible() && track.clips().iter().any(shows)
         };
-        let below = self.tracks[home + 1..].iter();
+        let below = self.tracks()[home + 1..].iter();
         if below.clone().any(is_backdrop) {
-            let next = self.tracks[home + 1].id();
+            let next = self.tracks()[home + 1].id();
             let title = self.insert_clip_on_new_track(spec, NewTrackPlace::Above(next))?;
             return Ok(TitleBehind {
                 title,
                 object: None,
             });
         }
-        let home = self.tracks[home].id();
+        let home = self.tracks()[home].id();
         let title = self.insert_clip_on_new_track(spec, NewTrackPlace::Above(home))?;
         let track = self.add_track_at(TrackKind::Video, NewTrackPlace::Above(title.0))?;
         let mut object = copied;

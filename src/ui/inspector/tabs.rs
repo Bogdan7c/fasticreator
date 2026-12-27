@@ -127,7 +127,7 @@ fn remembered(context: &Context) -> InspectorTab {
     tab.unwrap_or(InspectorTab::Video)
 }
 
-const fn has_no_picture(clip: &Clip) -> bool {
+fn has_no_picture(clip: &Clip) -> bool {
     clip.is_group() || clip.is_force()
 }
 

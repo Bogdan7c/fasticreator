@@ -38,12 +38,12 @@ impl LineUp {
 
 impl Clip {
     /// За кем клип стоит. `None` — сам по себе.
-    pub const fn beside(&self) -> Option<&Beside> {
+    pub fn beside(&self) -> Option<&Beside> {
         self.beside.as_ref()
     }
 
     /// Может ли клип стоять в ряду: размер есть у того, что рисует сам редактор.
-    pub const fn has_drawn_size(&self) -> bool {
+    pub fn has_drawn_size(&self) -> bool {
         matches!(
             self.content,
             ClipContent::Text { .. } | ClipContent::Shape(_)
@@ -169,7 +169,7 @@ impl Project {
         let Some(own) = self.clip(clip).filter(|clip| clip.has_drawn_size()) else {
             return Vec::new();
         };
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         clips
             .filter(|other| other.has_drawn_size() && other.id() != clip)
             .filter(|other| other.start() < own.end() && own.start() < other.end())
@@ -281,7 +281,7 @@ impl Project {
     /// Клипы вот-вот уйдут из монтажа. Тот, кто стоял за ушедшим, встаёт за тем, кто был перед ним, а если
     /// перед ним никого не было — остаётся, где стоял в своём первом кадре.
     pub(super) fn close_lines_without(&mut self, leaving: &[ClipId]) {
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let orphans: Vec<(ClipId, Beside, Time)> = clips
             .filter(|clip| !leaving.contains(&clip.id()))
             .filter_map(|clip| Some((clip.id(), clip.beside()?.clone(), clip.start())))
@@ -290,8 +290,7 @@ impl Project {
         for (orphan, own, start) in orphans {
             let ahead = self.first_staying(&own, leaving);
             let sights = self.sights_of(orphan);
-            let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-            let Some(clip) = clips.find(|clip| clip.id == orphan) else {
+            let Some(clip) = self.clip_mut(orphan) else {
                 continue;
             };
             if ahead.is_none() {
@@ -344,7 +343,7 @@ impl Project {
 
     /// Соседа разрезали: клип стоит за обеими половинами, за каждой в своё время.
     pub(super) fn share_beside(&mut self, left: ClipId, right: ClipId) {
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        for clip in self.clips_where(|clip| clip.beside.is_some()) {
             if let Some(beside) = &mut clip.beside
                 && beside.pieces.contains(&left)
             {
@@ -355,12 +354,12 @@ impl Project {
 
     /// Забывает соседей, которых больше нет, и разрывает круги: в файле бывает что угодно.
     pub(super) fn drop_lost_neighbours(&mut self) {
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let known: Vec<ClipId> = clips
             .filter(|clip| clip.has_drawn_size())
             .map(Clip::id)
             .collect();
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        for clip in self.clips_where(|clip| clip.beside.is_some()) {
             if let Some(beside) = &mut clip.beside {
                 beside.pieces.retain(|piece| known.contains(piece));
                 if beside.pieces.is_empty() {
@@ -373,11 +372,10 @@ impl Project {
             let pieces = pieces
                 .map(|beside| beside.pieces.clone())
                 .unwrap_or_default();
-            if pieces.iter().any(|piece| self.waits_for_itself(id, *piece)) {
-                let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-                if let Some(clip) = clips.find(|clip| clip.id == id) {
-                    clip.beside = None;
-                }
+            if pieces.iter().any(|piece| self.waits_for_itself(id, *piece))
+                && let Some(clip) = self.clip_mut(id)
+            {
+                clip.beside = None;
             }
         }
     }

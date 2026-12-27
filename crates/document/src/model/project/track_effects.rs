@@ -19,7 +19,7 @@ pub enum TrackEffectChange {
 
 impl Track {
     /// Эффекты в порядке применения. У дорожек без звука их не бывает.
-    pub const fn effects(&self) -> &EffectStack {
+    pub fn effects(&self) -> &EffectStack {
         &self.effects
     }
 }
@@ -31,7 +31,7 @@ impl Project {
         change: TrackEffectChange,
     ) -> Result<EditOutcome, ClipOpError> {
         let ids = &mut self.ids;
-        let mut tracks = self.tracks.iter_mut();
+        let mut tracks = self.montage.tracks.iter_mut();
         let track = tracks
             .find(|known| known.id == track)
             .ok_or(ClipOpError::TrackNotFound)?;

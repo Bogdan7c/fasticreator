@@ -24,6 +24,12 @@ impl EffectName {
     }
 }
 
+impl crate::model::weight::Weight for EffectName {
+    fn heap(&self) -> usize {
+        self.0.heap()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

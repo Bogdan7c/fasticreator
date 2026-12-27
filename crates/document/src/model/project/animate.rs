@@ -38,7 +38,7 @@ pub enum MotionEdit {
 }
 
 impl Clip {
-    pub const fn motions(&self) -> &ClipMotions {
+    pub fn motions(&self) -> &ClipMotions {
         &self.motions
     }
 
@@ -60,7 +60,7 @@ impl Clip {
     }
 
     /// Повторён ли клип: движения «по копиям» тогда ведут каждую из них.
-    pub const fn crowd(&self) -> Crowd {
+    pub fn crowd(&self) -> Crowd {
         if self.copies().is_some() {
             Crowd::Copied
         } else {
@@ -219,7 +219,7 @@ impl Project {
 
     /// Стоит ли у этого края переход на склейке с соседом.
     fn has_cut_at(&self, clip: ClipId, edge: Edge) -> bool {
-        self.transitions.iter().any(|transition| {
+        self.transitions().iter().any(|transition| {
             let joint = transition.joint();
             match (edge, joint) {
                 (Edge::In, Joint::Cut { incoming, .. }) => incoming == clip,
@@ -235,7 +235,7 @@ impl Project {
         code: &std::sync::Arc<effect_catalog::Effect>,
     ) -> bool {
         let mut changed = false;
-        let open = self.tracks.iter_mut().filter(|track| !track.locked);
+        let open = self.tracks_mut().iter_mut().filter(|track| !track.locked);
         for effect in open
             .flat_map(|track| track.clips.iter_mut())
             .flat_map(|clip| clip.motions.effects_mut())

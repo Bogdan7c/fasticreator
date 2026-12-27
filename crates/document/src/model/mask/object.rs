@@ -1,5 +1,6 @@
 //! Предмет, который показал человек: по этому его вырезают во всём клипе.
 use crate::model::time::{Time, TimeRange};
+use crate::model::weight::weighs;
 use std::{fmt, sync::Arc};
 
 /// Чем точка приходится предмету.
@@ -179,6 +180,25 @@ impl MaskObject {
             && sides.chain(points).all(|side| side.is_finite())
     }
 }
+
+weighs!(MaskObject {
+    heap: [fixes],
+    lists: [clues],
+    plain: [shown_at, frame, reading, edge],
+    shared: [],
+});
+weighs!(ObjectFix {
+    heap: [strokes],
+    lists: [],
+    plain: [at],
+    shared: [shape],
+});
+weighs!(FixStroke {
+    heap: [],
+    lists: [points],
+    plain: [action, figure],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests {

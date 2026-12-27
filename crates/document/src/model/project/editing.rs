@@ -208,7 +208,7 @@ impl Project {
         // Собираем пустую дорожку.
         let track = Track::new(id, kind, name);
         // Ставим дорожку в конец списка отображения.
-        self.tracks.push(track);
+        self.tracks_mut().push(track);
         // Возвращаем идентификатор, чтобы дальше ставить на дорожку клипы.
         id
     }
@@ -221,7 +221,7 @@ impl Project {
     pub fn next_track_name(&self, kind: TrackKind) -> String {
         // Считаем, сколько дорожек этого вида уже есть в документе.
         let count = self
-            .tracks
+            .tracks()
             .iter()
             .filter(|track| track.kind() == kind)
             .count();
@@ -259,7 +259,7 @@ impl Project {
         // Выдаём идентификатор новой дорожке.
         let track_id = self.ids.track();
         // Собираем дорожку и вставляем её прямо над якорной.
-        self.tracks
+        self.tracks_mut()
             .insert(position, Track::new(track_id, kind, &name));
         // Переезд идёт обычной командой: проверки у него те же, что и у любого перемещения.
         match self.move_clip(clip, track_id, start) {
@@ -268,7 +268,7 @@ impl Project {
             // Переезд не состоялся: убираем созданную дорожку, чтобы не оставлять мусор.
             Err(error) => {
                 // Удаляем дорожку по идентификатору: она пуста, клипов в ней нет.
-                self.tracks.retain(|track| track.id() != track_id);
+                self.tracks_mut().retain(|track| track.id() != track_id);
                 // Отдаём причину отказа как есть.
                 Err(error)
             }
@@ -390,12 +390,12 @@ impl Project {
             return Err(ClipOpError::ClipNotFound);
         };
         // Не даём изменить содержимое заблокированной дорожки.
-        if self.tracks[track_index].locked {
+        if self.tracks()[track_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
         self.release_children_of(&[clip_id]);
         // Забираем клип у дорожки: владелец вернул себе право распорядиться им.
-        let removed = self.tracks[track_index]
+        let removed = self.tracks_mut()[track_index]
             .take_clip(clip_id)
             // Клип исчез между проверкой и извлечением: сообщаем честную причину.
             .ok_or(ClipOpError::ClipNotFound)?;
@@ -412,15 +412,15 @@ impl Project {
             return Err(ClipOpError::ClipNotFound);
         };
         // Не даём резать клипы на заблокированной дорожке.
-        if self.tracks[track_index].locked {
+        if self.tracks()[track_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
         // Находим позицию клипа внутри дорожки.
-        let Some(position) = self.tracks[track_index].position_of(clip_id) else {
+        let Some(position) = self.tracks()[track_index].position_of(clip_id) else {
             return Err(ClipOpError::ClipNotFound);
         };
         // Читаем исходный клип, чтобы построить обе части.
-        let original = &self.tracks[track_index].clips[position];
+        let original = self.tracks()[track_index].clips[position].clone();
         // Точка разреза обязана лежать строго внутри: обе части должны остаться непустыми.
         if !original.timeline().contains(at) || at == original.start() {
             return Err(ClipOpError::SplitPointOutsideClip);
@@ -451,7 +451,7 @@ impl Project {
         // Каждая часть забирает свой кусок анимации: в кадре разреза ничего не прыгает.
         right.keep_animation(local_at, original.duration());
         // Левая часть заканчивается ровно в точке разреза.
-        let left = &mut self.tracks[track_index].clips[position];
+        let left = &mut self.tracks_mut()[track_index].clips[position];
         left.set_geometry(left_timeline, left_source_start);
         left.fades = left_fades;
         left.keep_animation(Time::ZERO, local_at);
@@ -464,7 +464,7 @@ impl Project {
         let right_id = right.id();
         // Между частями могут начинаться другие клипы оверлея: вставка сохраняет
         // порядок начал и одновременно сбрасывает индекс изменённой дорожки.
-        self.tracks[track_index].insert_clip(right);
+        self.tracks_mut()[track_index].insert_clip(right);
         self.share_leading(clip_id, right_id);
         self.share_outside(clip_id, right_id);
         self.share_children(clip_id, right_id);
@@ -494,7 +494,7 @@ impl Project {
             .track_index_of_clip(clip_id)
             .ok_or(ClipOpError::ClipNotFound)?;
         // Блокировка исходной дорожки запрещает забирать с неё клипы.
-        if self.tracks[from_index].locked {
+        if self.tracks()[from_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
         // Документ не знает отрицательного времени.
@@ -503,25 +503,28 @@ impl Project {
         }
         // Дорожка назначения обязана существовать.
         let to_index = self
-            .tracks
+            .tracks()
             .iter()
             .position(|track| track.id() == to_track)
             .ok_or(ClipOpError::TrackNotFound)?;
         // Блокировка дорожки назначения запрещает класть на неё клипы.
-        if self.tracks[to_index].locked {
+        if self.tracks()[to_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
         // Вид материала клипа обязан подойти дорожке назначения.
-        let clip = self.tracks[from_index]
+        let clip = self.tracks()[from_index]
             .clip(clip_id)
             .ok_or(ClipOpError::ClipNotFound)?;
         // Несовместимый вид дорожки отклоняем до любых правок.
-        if !self.seating_of(clip)?.accepts(self.tracks[to_index].kind()) {
+        if !self
+            .seating_of(clip)?
+            .accepts(self.tracks()[to_index].kind())
+        {
             return Err(ClipOpError::TrackKindMismatch);
         }
         // Переезд в ту же точку той же дорожки ничего не меняет.
         let timeline = clip.timeline();
-        if to_track == self.tracks[from_index].id() && start == timeline.start() {
+        if to_track == self.tracks()[from_index].id() && start == timeline.start() {
             return Ok(EditOutcome::Unchanged);
         }
         // Собираем новый диапазон: длительность клипа сохраняется.
@@ -530,13 +533,13 @@ impl Project {
             Time::from_ticks(start.ticks().saturating_add(timeline.duration().ticks())),
         );
         // Забираем клип у исходной дорожки.
-        let mut clip = self.tracks[from_index]
+        let mut clip = self.tracks_mut()[from_index]
             .take_clip(clip_id)
             .ok_or(ClipOpError::ClipNotFound)?;
         // Переносим границы клипа в новое место времени.
         clip.set_geometry(moved, clip.source_start());
         // Кладём клип на дорожку назначения с сохранением порядка по времени.
-        self.tracks[to_index].insert_clip(clip);
+        self.tracks_mut()[to_index].insert_clip(clip);
         // Переезд может разорвать исходную boundary или перенести клип на другую дорожку.
         self.remove_invalid_transitions();
         // Переезд состоялся.
@@ -558,7 +561,7 @@ impl Project {
             .track_index_of_clip(clip_id)
             .ok_or(ClipOpError::ClipNotFound)?;
         // Заблокированную дорожку правки не трогают.
-        if self.tracks[track_index].locked {
+        if self.tracks()[track_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
         // Документ не знает отрицательного времени.
@@ -587,7 +590,7 @@ impl Project {
         let ends = self.kept_ends(clip);
         let content = self.trimmed_content(clip);
         // Геометрия посчитана и проверена: можно писать в документ.
-        let track = &mut self.tracks[track_index];
+        let track = &mut self.tracks_mut()[track_index];
         // Позиция клипа в дорожке нужна для записи.
         let position = track
             .position_of(clip_id)
@@ -630,7 +633,7 @@ impl Project {
             .track_index_of_clip(clip_id)
             .ok_or(ClipOpError::ClipNotFound)?;
         // Инспектор не обходит замок дорожки.
-        if self.tracks[track_index].locked {
+        if self.tracks()[track_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
         let frame = self.settings.frame_rate().frame_duration();
@@ -643,7 +646,7 @@ impl Project {
                 Time::from_ticks(source.duration().ticks().saturating_sub(entry))
             });
         // Находим клип внутри его дорожки.
-        let track = &mut self.tracks[track_index];
+        let track = &mut self.tracks_mut()[track_index];
         // Позиция клипа нужна для записи.
         let position = track
             .position_of(clip_id)
@@ -684,11 +687,11 @@ impl Project {
             .track_index_of_clip(clip_id)
             .ok_or(ClipOpError::ClipNotFound)?;
         // Проверка блокировки стоит до записи: замок дорожки нельзя обойти из панели.
-        if self.tracks[track_index].locked {
+        if self.tracks()[track_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
         // Находим клип внутри его дорожки.
-        let track = &mut self.tracks[track_index];
+        let track = &mut self.tracks_mut()[track_index];
         // Позиция клипа нужна для записи.
         let position = track
             .position_of(clip_id)
@@ -774,7 +777,7 @@ impl Project {
         // Ставим маркер в порядок времени, чтобы линейка читала их по возрастанию.
         let position = self.marker_position(at);
         // Вставляем маркер на найденное место.
-        self.markers.insert(position, marker);
+        self.markers_mut().insert(position, marker);
         // Возвращаем идентификатор нового маркера.
         Ok(marker_id)
     }
@@ -792,7 +795,7 @@ impl Project {
         // Находим маркер по устойчивому идентификатору.
         let position = self.marker_position_of(marker_id)?;
         // Маркер уже стоит в этой точке: документ не меняется.
-        if self.markers[position].at() == at {
+        if self.markers()[position].at() == at {
             return Ok(EditOutcome::Unchanged);
         }
         // В целевом кадре уже стоит другой маркер: сдвиг отклоняем.
@@ -800,13 +803,13 @@ impl Project {
             return Err(MarkerOpError::DuplicateInFrame);
         }
         // Забираем маркер из списка, чтобы переставить его в новый порядок времени.
-        let mut marker = self.markers.remove(position);
+        let mut marker = self.markers_mut().remove(position);
         // Переносим маркер в новое время.
         marker.move_to(at);
         // Находим новое место в порядке времени.
         let target = self.marker_position(at);
         // Возвращаем маркер на линейку по новому месту.
-        self.markers.insert(target, marker);
+        self.markers_mut().insert(target, marker);
         // Маркер действительно сдвинулся.
         Ok(EditOutcome::Changed)
     }
@@ -816,7 +819,7 @@ impl Project {
         // Находим маркер по устойчивому идентификатору.
         let position = self.marker_position_of(marker_id)?;
         // Забираем маркер с линейки.
-        Ok(self.markers.remove(position))
+        Ok(self.markers_mut().remove(position))
     }
 
     // Ставим маркеру подпись: имя нужно для различения заметок на длинной линейке.
@@ -833,11 +836,11 @@ impl Project {
         // Находим маркер по устойчивому идентификатору.
         let position = self.marker_position_of(marker_id)?;
         // Повторение той же подписи не создаёт записи истории.
-        if self.markers[position].name() == normalized.as_deref() {
+        if self.markers()[position].name() == normalized.as_deref() {
             return Ok(EditOutcome::Unchanged);
         }
         // Записываем нормализованную подпись.
-        self.markers[position].set_name(normalized);
+        self.markers_mut()[position].set_name(normalized);
         // Подпись действительно изменилась.
         Ok(EditOutcome::Changed)
     }
@@ -875,7 +878,7 @@ impl Project {
         for clip_id in &unique {
             // Клип обязан лежать на дорожке документа.
             let Some(track) = self
-                .tracks
+                .tracks()
                 .iter()
                 .find(|track| track.clip(*clip_id).is_some())
             else {
@@ -942,7 +945,7 @@ impl Project {
         for clip_id in clips {
             // Клип обязан лежать на дорожке документа.
             let Some(track) = self
-                .tracks
+                .tracks()
                 .iter()
                 .find(|track| track.clip(*clip_id).is_some())
             else {
@@ -976,25 +979,10 @@ impl Project {
         Ok(EditOutcome::Changed)
     }
 
-    // Находим клип по идентификатору для изменения.
-    //
-    // Меняемые правки идут через владельца документа: снаружи изменяемого доступа к клипу нет.
-    fn clip_mut(&mut self, clip_id: ClipId) -> Option<&mut Clip> {
-        // Ищем клип по всем дорожкам документа.
-        self.tracks
-            .iter_mut()
-            .find_map(|track| track.clips.iter_mut().find(|clip| clip.id() == clip_id))
-    }
-
-    // Находим дорожку по идентификатору для изменения.
-    fn track_mut(&mut self, track_id: TrackId) -> Option<&mut Track> {
-        // Ищем дорожку по идентификатору, а не по позиции в списке.
-        self.tracks.iter_mut().find(|track| track.id() == track_id)
-    }
     // Находим индекс дорожки, которой принадлежит клип.
     fn track_index_of_clip(&self, clip_id: ClipId) -> Option<usize> {
         // Дорожка нужна, чтобы проверить блокировку и изменить список клипов.
-        self.tracks
+        self.tracks()
             .iter()
             .position(|track| track.clip(clip_id).is_some())
     }
@@ -1039,7 +1027,7 @@ impl Project {
     // Находим позицию маркера в списке по идентификатору.
     fn marker_position_of(&self, marker_id: MarkerId) -> Result<usize, MarkerOpError> {
         // Маркер обязан быть на линейке, иначе команда адресует несуществующий объект.
-        self.markers
+        self.markers()
             .iter()
             .position(|marker| marker.id() == marker_id)
             .ok_or(MarkerOpError::MarkerNotFound)
@@ -1048,11 +1036,11 @@ impl Project {
     // Находим место маркера в порядке времени.
     pub(super) fn marker_position(&self, at: Time) -> usize {
         // Встаём перед первым маркером, который стоит позже нового.
-        self.markers
+        self.markers()
             .iter()
             .position(|existing| existing.at() > at)
             // Если таких нет, маркер идёт в конец линейки.
-            .unwrap_or(self.markers.len())
+            .unwrap_or(self.markers().len())
     }
 
     // Проверяем, занят ли кадр проекта другим маркером.
@@ -1060,7 +1048,7 @@ impl Project {
         // Допуск совпадения равен одному кадру проекта: ближе маркеры неразличимы.
         let frame_duration = self.settings.frame_rate().frame_duration();
         // Ищем маркер в том же кадре, пропуская сам сдвигаемый маркер.
-        self.markers.iter().any(|marker| {
+        self.markers().iter().any(|marker| {
             // Сдвигаемый маркер сам себе не мешает.
             Some(marker.id()) != except
                 // Расстояние по тикам меньше кадра означает тот же кадр линейки.

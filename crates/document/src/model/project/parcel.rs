@@ -36,22 +36,22 @@ impl Project {
         let mut parcel = self.clone();
         parcel.settings = self.settings();
         parcel.formats = Default::default();
-        parcel.markers.clear();
+        parcel.markers_mut().clear();
         // Замки берегут проект, а здесь его копия.
         parcel
-            .tracks
+            .tracks_mut()
             .iter_mut()
             .for_each(|track| track.locked = false);
-        let others = parcel.tracks.iter().flat_map(|track| track.clips());
+        let others = parcel.tracks().iter().flat_map(|track| track.clips());
         let others: Vec<ClipId> = others
             .map(Clip::id)
             .filter(|id| !kept.contains(id))
             .collect();
         // Соседи уходят обычным удалением: оно же снимает с клипа маски, родителей и ведущих.
         parcel.delete_clips(&others, GapPolicy::Keep, LinkPolicy::IgnoreLinks)?;
-        parcel.transitions.clear();
-        parcel.tracks.retain(|track| !track.clips.is_empty());
-        for track in &mut parcel.tracks {
+        parcel.transitions_mut().clear();
+        parcel.tracks_mut().retain(|track| !track.clips.is_empty());
+        for track in parcel.tracks_mut() {
             track.clips = std::mem::take(&mut track.clips)
                 .into_iter()
                 .map(|clip| clip.shifted_by(-start.ticks()))
@@ -126,7 +126,7 @@ impl Project {
             .settings
             .with_frame_size(frame)
             .with_material_frame(frame);
-        let mut clips = self.tracks.iter().flat_map(|track| track.clips());
+        let mut clips = self.tracks().iter().flat_map(|track| track.clips());
         let Some(clip) = clips.find(|clip| clip.compound().is_some()) else {
             return;
         };
@@ -142,15 +142,14 @@ impl Project {
         };
         let place = closer.place(&clip.placement());
         let id = clip.id();
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        if let Some(clip) = clips.find(|clip| clip.id == id) {
+        if let Some(clip) = self.clip_mut(id) {
             clip.stand(&place);
         }
     }
 
     /// Графика, которую посылка несёт.
     pub fn parcel_subject(&self) -> Option<CompoundId> {
-        let mut clips = self.tracks.iter().flat_map(|track| track.clips());
+        let mut clips = self.tracks().iter().flat_map(|track| track.clips());
         clips.find_map(Clip::compound)
     }
 
@@ -193,7 +192,7 @@ impl Project {
             }
             Delivery::Place { at, links } => {
                 let landed = land_in(parcel, &staged);
-                let clips = landed.tracks.iter().flat_map(|track| track.clips());
+                let clips = landed.tracks().iter().flat_map(|track| track.clips());
                 let clips: Vec<ClipId> = clips.map(Clip::id).collect();
                 let fragment = landed.copy_clip_fragment(&clips)?;
                 staged.paste_clip_fragment(&fragment, at, links)?
@@ -236,10 +235,7 @@ impl Project {
         let names = [before, compound].map(|id| self.compound(id).map(|it| it.name().to_owned()));
         let [was, now] = names;
         let halves = self.compound_halves(clip)?;
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
-            if !halves.contains(&clip.id) {
-                continue;
-            }
+        for clip in self.clips_where(|clip| halves.contains(&clip.id)) {
             clip.content = ClipContent::Compound(compound);
             // Имя, которое дал человек, остаётся.
             if Some(&clip.name) == was.as_ref()

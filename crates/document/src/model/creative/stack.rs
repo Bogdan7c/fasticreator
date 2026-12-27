@@ -4,6 +4,7 @@
 //! и папка. Папки в папках не нужны, и их нет.
 use super::{EffectInstance, EffectKeyframes, EffectKind};
 use crate::model::inherit::{Inherit, pick, pick_listed};
+use crate::model::weight::weighs;
 use crate::model::{
     effect_name::EffectName,
     effects::EffectTarget,
@@ -607,3 +608,16 @@ impl EffectStack {
         }
     }
 }
+
+weighs!(EffectStack {
+    heap: [instances, folders],
+    lists: [],
+    plain: [],
+    shared: [],
+});
+weighs!(EffectFolder {
+    heap: [name],
+    lists: [],
+    plain: [id, enabled, order],
+    shared: [],
+});

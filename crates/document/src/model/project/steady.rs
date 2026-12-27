@@ -8,7 +8,7 @@ use crate::model::{
 };
 
 impl Clip {
-    pub const fn steadiness(&self) -> Option<&Steadiness> {
+    pub fn steadiness(&self) -> Option<&Steadiness> {
         self.steadiness.as_ref()
     }
 
@@ -75,7 +75,7 @@ fn continues(other: &Clip, source: MediaId, steadiness: &Steadiness, span: &mut 
 impl Project {
     /// Просьба клипа открытого монтажа.
     pub fn steady_order_of(&self, clip: ClipId) -> Option<SteadyOrder> {
-        let mut tracks = self.tracks.iter();
+        let mut tracks = self.tracks().iter();
         tracks.find_map(|track| track.steady_order_of(track.clip(clip)?))
     }
 

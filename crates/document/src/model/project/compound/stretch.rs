@@ -29,7 +29,7 @@ impl Compound {
 
 impl Clip {
     /// Длина собственного содержимого у растянутой или сжатой копии графики. `None` — длина общая.
-    pub const fn content_length(&self) -> Option<Time> {
+    pub fn content_length(&self) -> Option<Time> {
         self.content_length
     }
 }
@@ -148,8 +148,7 @@ impl Project {
             return;
         };
         let wanted = clip.source_after(Time::ZERO, clip.duration());
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        if let Some(clip) = clips.find(|clip| clip.id == id) {
+        if let Some(clip) = self.clip_mut(id) {
             clip.content_length = (wanted != natural).then_some(wanted);
         }
     }
@@ -166,13 +165,13 @@ impl Project {
         let stretch = Stretch::new(ends, natural, length);
         // Вложенная графика, показанная целиком, раскладывается вслед за своим клипом.
         let nested: Vec<ClipId> = self
-            .tracks
+            .tracks()
             .iter()
             .flat_map(Track::clips)
             .filter(|clip| self.stretches_inside(clip))
             .map(Clip::id)
             .collect();
-        for track in &mut self.tracks {
+        for track in self.tracks_mut() {
             for clip in &mut track.clips {
                 clip.lay_along(&stretch);
             }

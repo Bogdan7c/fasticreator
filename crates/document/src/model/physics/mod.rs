@@ -23,6 +23,7 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description, holds};
 use std::sync::LazyLock;
@@ -773,6 +774,20 @@ impl Physics {
         self.keyframes = KnobKeyframes::default();
     }
 }
+
+weighs!(Physics {
+    heap: [values, keyframes, grips],
+    lists: [named],
+    plain: [sound, on_keys],
+    shared: [],
+});
+
+weighs!(Grip {
+    heap: [],
+    lists: [pieces],
+    plain: [spot],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests;

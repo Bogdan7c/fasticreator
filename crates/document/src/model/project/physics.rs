@@ -89,11 +89,11 @@ impl ClipSpec {
 
 impl Clip {
     /// Физика клипа. `None` — он в ней не участвует.
-    pub const fn physics(&self) -> Option<&Physics> {
+    pub fn physics(&self) -> Option<&Physics> {
         self.physics.as_ref()
     }
 
-    pub(super) const fn physics_mut(&mut self) -> Option<&mut Physics> {
+    pub(super) fn physics_mut(&mut self) -> Option<&mut Physics> {
         self.physics.as_mut()
     }
 
@@ -170,11 +170,11 @@ impl Clip {
     }
 
     /// Вода, песок, снег.
-    pub const fn is_matter(&self) -> bool {
+    pub fn is_matter(&self) -> bool {
         matches!(self.content, ClipContent::Matter)
     }
 
-    pub const fn is_force(&self) -> bool {
+    pub fn is_force(&self) -> bool {
         matches!(self.content, ClipContent::Force)
     }
 
@@ -619,7 +619,7 @@ impl Project {
 
     /// Частицы, которые вылетают от ударов этого клипа.
     pub fn hit_particles_of(&self, clip: ClipId) -> Vec<&Clip> {
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let from_hits = clips.filter(|other| {
             other.simulation().is_some_and(|own| {
                 own.origin_at(Time::ZERO) == ParticleOrigin::Hits && own.source().contains(&clip)
@@ -655,7 +655,7 @@ impl Project {
 
     /// Есть ли в открытом монтаже хоть кто-нибудь, ради кого считают мир.
     pub fn has_falling_clips(&self) -> bool {
-        let mut clips = self.tracks.iter().flat_map(|track| track.clips());
+        let mut clips = self.tracks().iter().flat_map(|track| track.clips());
         clips.any(|clip| clip.enabled() && clip.runs_physics())
     }
 }

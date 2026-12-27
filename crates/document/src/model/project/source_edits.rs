@@ -107,14 +107,14 @@ impl Project {
         if self.main_track() != Some(home) {
             return self.connect_clip(spec);
         }
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         match edit {
             SourceEdit::Connect | SourceEdit::Append => return self.connect_clip(spec),
             SourceEdit::Insert => self.open_space(home, at, duration, links)?,
             SourceEdit::Overwrite => self.clear_range(home, spec.timeline, links)?,
         }
         let inserted = self.insert_media(spec, MediaPlace::Track(home))?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(inserted)
     }
 

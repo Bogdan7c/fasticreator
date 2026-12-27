@@ -115,7 +115,7 @@ fn a_locked_track_is_refused() {
     let (mut project, clips) = titles(3);
     let joint = cut(clips[0], clips[1]);
     let id = project.add_transition(joint, seconds(1.0), fade()).unwrap();
-    project.tracks[0].locked = true;
+    project.tracks_mut()[0].locked = true;
     let next = project.add_transition(cut(clips[1], clips[2]), seconds(1.0), fade());
     assert_eq!(next, Err(ClipOpError::TrackLocked));
     let changed = project.set_transition_kind(id, transition("wipe"));

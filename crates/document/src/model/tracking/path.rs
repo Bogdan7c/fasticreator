@@ -89,6 +89,11 @@ impl PartialEq for MotionPath {
 }
 
 impl MotionPath {
+    /// Один ли это путь в памяти.
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// `None` — кадров нет, они стоят не по порядку или числа испорчены.
     pub fn new(mut points: Vec<PathPoint>) -> Option<Self> {
         let in_order = points.windows(2).all(|pair| pair[0].from < pair[1].from);

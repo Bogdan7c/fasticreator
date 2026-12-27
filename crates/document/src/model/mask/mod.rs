@@ -29,6 +29,7 @@ pub use stack::MaskStack;
 
 use anchor::AnchorChange;
 
+use crate::model::weight::weighs;
 use crate::model::{
     clip_style::ClipStyle,
     ids::{EffectId, MaskId},
@@ -643,6 +644,13 @@ impl Mask {
         self.poses.clear();
     }
 }
+
+weighs!(Mask {
+    heap: [contour, keyframes, poses, object],
+    lists: [],
+    plain: [id, shape, settings, values, follow],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests;

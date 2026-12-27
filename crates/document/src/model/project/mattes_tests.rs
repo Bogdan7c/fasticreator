@@ -25,9 +25,9 @@ impl Scene {
     fn new() -> Self {
         let mut project = Project::new(Default::default());
         let [top, middle, bottom] = ["T3", "T2", "T1"].map(|name| {
-            let place = project.tracks.len();
+            let place = project.tracks().len();
             let track = project.add_track(TrackKind::Text, name);
-            assert_eq!(project.tracks[place].id(), track);
+            assert_eq!(project.tracks()[place].id(), track);
             track
         });
         let title = project

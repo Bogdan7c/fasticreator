@@ -23,12 +23,12 @@ enum Lock {
 
 impl Project {
     pub(super) fn update_transitions(&mut self, code: &Arc<Effect>) -> bool {
-        let tracks = self.tracks.iter().filter(|track| !track.locked);
+        let tracks = self.tracks().iter().filter(|track| !track.locked);
         let open: Vec<_> = tracks
             .flat_map(|track| track.clips().iter().map(|clip| clip.id()))
             .collect();
         let mut changed = false;
-        for transition in &mut self.transitions {
+        for transition in self.transitions_mut() {
             let is_it = transition.kind().catalog_id() == Some(code.id());
             if !is_it || !transition.joint().clips().all(|clip| open.contains(&clip)) {
                 continue;
@@ -62,14 +62,14 @@ impl Project {
             }
         }
         let transition = self.ids.transition();
-        self.transitions
+        self.transitions_mut()
             .push(Transition::new(transition, joint, duration, kind));
         Ok(transition)
     }
 
     /// Стоит ли уже переход на этом месте.
     fn is_taken(&self, joint: Joint) -> bool {
-        self.transitions.iter().any(|transition| {
+        self.transitions().iter().any(|transition| {
             let other = transition.joint();
             let shares = |side: fn(Joint) -> Option<ClipId>| {
                 side(joint).is_some_and(|clip| side(other) == Some(clip))
@@ -85,7 +85,7 @@ impl Project {
         if self.is_taken(joint) {
             return Err(ClipOpError::TransitionPlaceTaken);
         }
-        self.transitions.push(transition);
+        self.transitions_mut().push(transition);
         Ok(())
     }
 
@@ -96,17 +96,17 @@ impl Project {
         duration: Time,
     ) -> Result<EditOutcome, ClipOpError> {
         let index = self.transition_index(transition)?;
-        let joint = self.transitions[index].joint();
+        let joint = self.transitions()[index].joint();
         self.validate_transition(joint, duration, Lock::Respected)?;
-        if self.transitions[index].duration() == duration {
+        if self.transitions()[index].duration() == duration {
             return Ok(EditOutcome::Unchanged);
         }
-        self.transitions[index].set_duration(duration);
+        self.transitions_mut()[index].set_duration(duration);
         Ok(EditOutcome::Changed)
     }
 
     fn transition_index(&self, transition: TransitionId) -> Result<usize, ClipOpError> {
-        let mut transitions = self.transitions.iter();
+        let mut transitions = self.transitions().iter();
         transitions
             .position(|item| item.id() == transition)
             .ok_or(ClipOpError::TransitionNotFound { transition })
@@ -118,22 +118,22 @@ impl Project {
         transition: TransitionId,
     ) -> Result<EditOutcome, ClipOpError> {
         let index = self.transition_index(transition)?;
-        self.transitions.remove(index);
+        self.transitions_mut().remove(index);
         Ok(EditOutcome::Changed)
     }
 
     /// Убираем transitions, у которых вместе с удалённым клипом исчезла одна сторона границы.
     pub(super) fn remove_transitions_for_clip(&mut self, clip: ClipId) {
-        self.transitions
+        self.transitions_mut()
             .retain(|transition| transition.joint().clips().all(|side| side != clip));
     }
 
     /// Конец клипа `from` теперь принадлежит `to`: клип разрезали или срастили. Переход, который
     /// стоял в конце `to`, остался внутри и пропадает.
     pub(super) fn hand_over_end(&mut self, from: ClipId, to: ClipId) {
-        self.transitions
+        self.transitions_mut()
             .retain(|transition| transition.joint().outgoing() != Some(to));
-        for transition in &mut self.transitions {
+        for transition in self.transitions_mut() {
             let joint = match transition.joint() {
                 Joint::Cut { outgoing, incoming } if outgoing == from => Joint::Cut {
                     outgoing: to,
@@ -151,11 +151,14 @@ impl Project {
     /// владелец вызывает этот метод уже после успешной правки: сохранять устаревшую связь,
     /// ожидая следующего открытия файла, означало бы временно сломать документный инвариант.
     pub(super) fn remove_invalid_transitions(&mut self) {
-        // Временно забираем вектор, чтобы проверка могла заимствовать Project только для чтения.
-        let mut transitions = std::mem::take(&mut self.transitions);
-        transitions
-            .retain(|transition| self.has_room_for(transition.joint(), transition.duration()));
-        self.transitions = transitions;
+        let stands =
+            |transition: &Transition| self.has_room_for(transition.joint(), transition.duration());
+        // Чаще всего все связи целы, и общий со снимками список остаётся нетронутым.
+        if self.transitions().iter().all(stands) {
+            return;
+        }
+        let kept = self.transitions().iter().filter(|known| stands(known));
+        *self.transitions_mut() = kept.cloned().collect();
     }
 
     /// Поместится ли здесь переход такой длины. Замки не важны: это о геометрии.
@@ -175,7 +178,7 @@ impl Project {
 
     /// Самый короткий клип, в котором поместятся все его переходы.
     pub(super) fn length_for_transitions(&self, clip: ClipId) -> Option<Time> {
-        let transitions = self.transitions.iter();
+        let transitions = self.transitions().iter();
         transitions
             .filter(|transition| transition.joint().clips().any(|side| side == clip))
             .map(Transition::duration)
@@ -208,7 +211,7 @@ impl Project {
         links: LinkPolicy,
     ) -> Vec<&Transition> {
         let find = |wanted: &dyn Fn(&Transition) -> bool| {
-            let mut transitions = self.transitions.iter();
+            let mut transitions = self.transitions().iter();
             transitions.find(|item| wanted(item))
         };
         let own = find(&|item| item.id() == transition);
@@ -221,7 +224,10 @@ impl Project {
 
     /// Соседние клипы дорожки в порядке времени, если это они.
     fn cut_between(&self, first: ClipId, second: ClipId) -> Option<Joint> {
-        let mut neighbours = self.tracks.iter().flat_map(|track| track.clips.windows(2));
+        let mut neighbours = self
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips.windows(2));
         neighbours.find_map(|pair| {
             let (outgoing, incoming) = (pair[0].id(), pair[1].id());
             let is_it = [(first, second), (second, first)].contains(&(outgoing, incoming));
@@ -297,14 +303,14 @@ impl Project {
     ) -> Result<EditOutcome, ClipOpError> {
         ensure_joins_clips(&kind)?;
         let index = self.transition_index(transition_id)?;
-        let mut clips = self.transitions[index].joint().clips();
+        let mut clips = self.transitions()[index].joint().clips();
         if clips.any(|clip| self.track_of_clip(clip).is_some_and(|track| track.locked)) {
             return Err(ClipOpError::TrackLocked);
         }
-        if *self.transitions[index].kind() == kind {
+        if *self.transitions()[index].kind() == kind {
             return Ok(EditOutcome::Unchanged);
         }
-        self.transitions[index].set_kind(kind);
+        self.transitions_mut()[index].set_kind(kind);
         Ok(EditOutcome::Changed)
     }
 
@@ -318,7 +324,7 @@ impl Project {
         if duration <= Time::ZERO {
             return Err(ClipOpError::TransitionDurationUnavailable);
         }
-        let mut tracks = self.tracks.iter();
+        let mut tracks = self.tracks().iter();
         let track = tracks
             .find(|track| joint.clips().all(|clip| track.clip(clip).is_some()))
             .ok_or(ClipOpError::TransitionBoundaryInvalid)?;

@@ -3,6 +3,7 @@
 //! Из таких связей складываются ряд и столбик. Отдельного контейнера для них нет: первый клип стоит сам,
 //! следующий — за ним, и так до конца.
 use super::{ids::ClipId, mask::MaskVector, project::LaidArea};
+use crate::model::weight::weighs;
 
 /// С какой стороны соседа стоит клип.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -68,3 +69,10 @@ impl Beside {
         self.side.outward().times(self.gap - gap)
     }
 }
+
+weighs!(Beside {
+    heap: [],
+    lists: [pieces],
+    plain: [side, gap],
+    shared: [],
+});

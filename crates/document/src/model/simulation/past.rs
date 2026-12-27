@@ -2,6 +2,7 @@
 //!
 //! Снежинка в кадре вылетела три секунды назад, и ветер в ту минуту был другой. Если начало клипа отрезать вместе
 //! с ключами ветра, снег на экране прыгнул бы на новые места, хотя человек трогал только границу.
+use crate::model::weight::weighs;
 use crate::model::{
     keyframe::{KeyframeTrack, KnobKeyframes, Retime},
     time::Time,
@@ -135,3 +136,16 @@ fn put_before(keyframes: &mut KnobKeyframes, lost: &KnobKeyframes) {
         }
     }
 }
+
+impl crate::model::weight::Weight for PastKeys {
+    fn heap(&self) -> usize {
+        self.0.heap()
+    }
+}
+
+weighs!(PastSpan {
+    heap: [keyframes],
+    lists: [],
+    plain: [before],
+    shared: [],
+});

@@ -426,7 +426,7 @@ impl Clip {
     }
 
     /// Предмет, за которым едет клип.
-    pub const fn follow(&self) -> Option<&Follow> {
+    pub fn follow(&self) -> Option<&Follow> {
         self.follow.as_ref()
     }
 
@@ -694,14 +694,14 @@ impl Project {
     /// Предметы, за которыми едет клип открытого монтажа.
     pub fn sights_of(&self, clip: super::ClipId) -> ClipSights {
         self.clip(clip)
-            .map(|clip| self.sights_among(&self.tracks, clip))
+            .map(|clip| self.sights_among(self.tracks(), clip))
             .unwrap_or_default()
     }
 
     /// Кадр монтажа с дорожками `tracks`. Открытый монтаж бывает показан в другом формате, а вложенные живут в
     /// кадре материала.
     pub fn frame_of(&self, tracks: &[Track]) -> FrameSize {
-        if std::ptr::eq(tracks, self.tracks.as_slice()) {
+        if std::ptr::eq(tracks, self.tracks()) {
             self.settings().frame_size()
         } else {
             self.settings().material_frame()

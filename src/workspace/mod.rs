@@ -25,6 +25,7 @@ pub mod storage;
 pub mod store;
 // Как искать предметы.
 mod charts;
+mod history;
 pub mod noise;
 pub mod object_masks;
 pub mod occupied;
@@ -567,6 +568,7 @@ impl Workspace {
             storage: std::mem::take(&mut self.settings.storage),
             render_cache: self.settings.render_cache,
             originals: self.settings.originals,
+            history: self.settings.history,
             occupied: self.settings.occupied,
             proxies: std::mem::take(&mut self.settings.proxies),
             // Библиотека возвращается на место, а выбор приборов остаётся.

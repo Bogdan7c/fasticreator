@@ -308,7 +308,7 @@ impl Project {
             clip.take_looks_of(&sample);
         }
         let id = clip.id();
-        let number = self.tracks.len() as u32 + 1;
+        let number = self.tracks().len() as u32 + 1;
         let name = automatic_name(TrackKind::Text, number);
         let mut track = Track::new(self.ids.track(), TrackKind::Text, &name);
         track.clips.push(clip);
@@ -316,11 +316,11 @@ impl Project {
         let beneath = clips.range(..part.slot).next_back();
         let beneath = beneath.and_then(|(_, clip)| self.track_of_clip(*clip).map(Track::id));
         let index = self
-            .tracks
+            .tracks()
             .iter()
             .position(|known| Some(known.id()) == beneath);
-        self.tracks
-            .insert(index.unwrap_or(self.tracks.len()), track);
+        let index = index.unwrap_or(self.tracks().len());
+        self.tracks_mut().insert(index, track);
         self.grow_part(id, part)?;
         Ok(id)
     }

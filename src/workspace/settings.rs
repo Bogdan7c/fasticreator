@@ -9,10 +9,11 @@
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use super::{
-    charts::ChartSettings, noise::NoiseSettings, object_masks::ObjectMaskSettings,
-    occupied::OccupiedSettings, originals::OriginalsSettings, proxies::ProxySettings,
-    render_cache::RenderCacheSettings, smooth::SmoothSettings, storage::StorageSettings,
-    tables::TableSettings, templates::TemplateSettings, tracking::TrackingSettings,
+    charts::ChartSettings, history::HistorySettings, noise::NoiseSettings,
+    object_masks::ObjectMaskSettings, occupied::OccupiedSettings, originals::OriginalsSettings,
+    proxies::ProxySettings, render_cache::RenderCacheSettings, smooth::SmoothSettings,
+    storage::StorageSettings, tables::TableSettings, templates::TemplateSettings,
+    tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -332,6 +333,9 @@ pub struct WorkspaceSettings {
     /// Как проверять отрезок по исходникам.
     #[serde(default)]
     pub originals: OriginalsSettings,
+    /// Сколько отмен помнить.
+    #[serde(default, skip_serializing_if = "HistorySettings::is_usual")]
+    pub history: HistorySettings,
     /// Что делать с клипом, который ведут на занятое место.
     #[serde(default)]
     pub occupied: OccupiedSettings,
@@ -484,6 +488,7 @@ impl WorkspaceSettings {
             storage: StorageSettings::default(),
             render_cache: RenderCacheSettings::default(),
             originals: OriginalsSettings::default(),
+            history: HistorySettings::default(),
             occupied: OccupiedSettings::default(),
             proxies: ProxySettings::default(),
         }

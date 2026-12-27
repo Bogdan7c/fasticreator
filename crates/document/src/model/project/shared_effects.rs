@@ -96,7 +96,7 @@ impl Project {
 
     /// Клип открытого монтажа вместе со счётчиком номеров.
     fn ids_and_clip(&mut self, clip: ClipId) -> Result<(&mut IdAllocator, &mut Clip), ClipOpError> {
-        let mut tracks = self.tracks.iter_mut();
+        let mut tracks = self.montage.tracks.iter_mut();
         let track = tracks
             .find(|track| track.clips.iter().any(|known| known.id == clip))
             .ok_or(ClipOpError::ClipNotFound)?;
@@ -243,7 +243,11 @@ impl Project {
         let sequences: Vec<_> = self.sequences().map(|(sequence, _)| sequence).collect();
         for sequence in sequences {
             let visited = self.in_sequence(sequence, |project| {
-                let tracks = project.tracks.iter_mut().filter(|track| !track.locked);
+                let tracks = project
+                    .montage
+                    .tracks
+                    .iter_mut()
+                    .filter(|track| !track.locked);
                 for clip in tracks.flat_map(|track| &mut track.clips) {
                     edit(&mut project.ids, clip);
                 }

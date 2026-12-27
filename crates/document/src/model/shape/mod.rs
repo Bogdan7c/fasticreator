@@ -26,6 +26,7 @@ use super::{
     tracking::Follow,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use figures::Outlines;
 use property::{Form, Id, Knob, KnobValue, Passage};
@@ -576,6 +577,13 @@ fn changed_paths(form: &Form, change: &impl Fn(&PenPath) -> PenPath) -> Form {
         })),
     }
 }
+
+weighs!(Shape {
+    heap: [values, keyframes, origin, wraps],
+    lists: [],
+    plain: [kind, ties],
+    shared: [outlines],
+});
 
 #[cfg(test)]
 mod tests;

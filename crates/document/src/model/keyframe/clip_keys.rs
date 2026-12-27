@@ -7,6 +7,7 @@ use super::{
     axes::{self, Axes},
     settled,
 };
+use crate::model::weight::weighs;
 use crate::model::{
     clip_style::ClipStyle, frame_place::Refit, inherit::inherits, knobs, lead::Lead,
     mask::MaskVector, time::Time,
@@ -210,3 +211,10 @@ impl ClipKeyframes {
         style
     }
 }
+
+weighs!(ClipKeyframes {
+    heap: [numbers, path, place_lead],
+    lists: [],
+    plain: [],
+    shared: [],
+});

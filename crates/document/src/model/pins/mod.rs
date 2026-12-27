@@ -8,6 +8,7 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick_each};
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description};
 use std::{collections::BTreeMap, sync::LazyLock};
@@ -377,6 +378,13 @@ fn shown_past(aside: f32) -> f32 {
 fn is_sound(place: MaskVector) -> bool {
     place.x.is_finite() && place.y.is_finite()
 }
+
+weighs!(Pins {
+    heap: [values, keyframes],
+    lists: [rests],
+    plain: [],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests;
