@@ -166,7 +166,7 @@ impl Tape {
         .stage("запись команд")?;
         let stopwatch = gpu
             .profiler()
-            .audience()
+            .audience(commands.lane)
             .map(|audience| {
                 Stopwatch::start(
                     gpu.device(),

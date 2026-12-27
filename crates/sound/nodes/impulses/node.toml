@@ -1,0 +1,24 @@
+# Щелчок длиной в один отсчёт на каждый удар: по нему видно, что удар пришёл точно в свой отсчёт.
+format_version = 1
+id = "impulses"
+version = 1
+name = "Impulses"
+about = "One sample per strike: a click that marks the exact moment"
+author = "Fasticreator"
+license = "MIT"
+kind = "generator"
+over = "frames"
+on_silence = "runs"
+
+[hits]
+reach = { frames = 1 }
+most = 16
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of a strike of usual strength"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]

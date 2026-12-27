@@ -207,21 +207,26 @@ mod tests {
         ends.take_while(move |end| !std::mem::replace(&mut is_over, *end == length))
     }
 
-    impl SoundCase {
+    impl Timeline {
         /// Звук, который уходит в файл, до кодера.
-        pub(crate) fn as_exported(&self) -> Vec<f32> {
-            let format = self.timeline.audio;
+        pub(crate) fn as_exported(&self, range: MediaRange) -> Vec<f32> {
             let mut mixer = AudioMixer::new();
-            let mut sound = FileSound::new(format, self.range.start, AAC_BLOCK);
+            let mut sound = FileSound::new(self.audio, range.start, AAC_BLOCK);
             let mut written = Vec::new();
-            for end in frame_ends(&self.timeline, self.range) {
+            for end in frame_ends(self, range) {
                 sound.extend_to(end);
-                while let Some(whole) = sound.next_whole(&mut mixer, &self.timeline).unwrap() {
+                while let Some(whole) = sound.next_whole(&mut mixer, self).unwrap() {
                     written.extend(whole.samples);
                 }
             }
             written.extend(sound.finish().unwrap().samples);
             written
+        }
+    }
+
+    impl SoundCase {
+        pub(crate) fn as_exported(&self) -> Vec<f32> {
+            self.timeline.as_exported(self.range)
         }
     }
 
@@ -326,5 +331,50 @@ mod tests {
         let mut mixer = AudioMixer::new();
         assert!(sound.next_whole(&mut mixer, &montage).unwrap().is_none());
         assert!(sound.finish().is_none());
+    }
+
+    /// Граф узлов доходит до настоящего файла: тон, которого нет ни в одном исходнике, слышен в нём там же и так
+    /// же, как в сведении.
+    #[test]
+    fn a_sound_graph_reaches_the_file() {
+        use crate::{
+            audio::{GraphSettings, SoundWorkshop, TrackGraph},
+            test_support::own_gpu,
+            timeline::{AudioEffect, AudioTrack, Balance, GainCurve},
+        };
+        crate::ff::ensure_initialized().unwrap();
+        let gpu = own_gpu();
+        let id = |name| sound::Id::new(name).unwrap();
+        let key = sound::NodeKey(1);
+        let tone = sound::Graph {
+            nodes: vec![(key, sound::built_in_node(id("sine")).unwrap().clone())],
+            links: Vec::new(),
+            exit: key,
+        };
+        let workshop = SoundWorkshop::on_card(gpu.clone(), GraphSettings::default());
+        let prepared = workshop.prepare(&tone).unwrap();
+        let show = TrackGraph::new(prepared.clone(), sound::Score::default()).unwrap();
+        let mut montage = timeline(Vec::new());
+        montage.audio_tracks = vec![AudioTrack {
+            id: 70,
+            height: 3,
+            gain: 1.0,
+            balance: Balance::CENTER,
+            effects: vec![AudioEffect::Graph(show)].into(),
+            automation: GainCurve::default(),
+        }];
+        let range = range(0.5, 1.6);
+        let path = std::env::temp_dir().join(format!("fasticreator-graph-{}", std::process::id()));
+        write_file(&path, Container::Mp4, &montage, range);
+        let heard = heard_in(&path);
+        std::fs::remove_file(&path).unwrap();
+        let original = montage.as_exported(range);
+        assert_eq!(heard.len(), original.len());
+        assert!(prepared.report().card_blocks > 0);
+        // Сжатие чистый тон почти не трогает: разница — сотая доля его громкости.
+        let apart = heard.iter().zip(&original).skip(4096);
+        let apart = apart.map(|(one, other)| (one - other).abs());
+        assert!(apart.fold(0.0, f32::max) < 0.01);
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
     }
 }

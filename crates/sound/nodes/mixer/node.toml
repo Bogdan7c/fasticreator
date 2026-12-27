@@ -1,0 +1,67 @@
+# Складывает до четырёх звуков. Больше — ещё одним таким же узлом.
+format_version = 1
+id = "mixer"
+version = 1
+name = "Mixer"
+about = "Adds sounds together, each with its own level"
+author = "Fasticreator"
+license = "MIT"
+kind = "mixer"
+over = "frames"
+on_silence = "sleeps"
+
+[[input]]
+id = "first"
+optional = true
+
+[[input]]
+id = "second"
+optional = true
+
+[[input]]
+id = "third"
+optional = true
+
+[[input]]
+id = "fourth"
+optional = true
+
+[[knob]]
+id = "first_level"
+name = "First"
+about = "Level of the first sound"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 1000]
+
+[[knob]]
+id = "second_level"
+name = "Second"
+about = "Level of the second sound"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 1000]
+
+[[knob]]
+id = "third_level"
+name = "Third"
+about = "Level of the third sound"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 1000]
+
+[[knob]]
+id = "fourth_level"
+name = "Fourth"
+about = "Level of the fourth sound"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 1000]

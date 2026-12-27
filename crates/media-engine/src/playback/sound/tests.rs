@@ -11,6 +11,7 @@ use crate::{
 use rtrb::{Producer, RingBuffer};
 use stand::{RATE, StandCard, player_on, ramp_montage, wait_for};
 
+mod graph;
 mod guard;
 mod lock_free;
 mod restart;

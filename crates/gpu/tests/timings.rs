@@ -157,6 +157,36 @@ fn a_span_inside_a_span_is_not_counted_twice() {
     );
 }
 
+/// Кто просил только кадр, не заставляет мерить звук, и наоборот. Подписку на всё это не касается.
+#[test]
+fn a_reader_of_one_lane_leaves_the_others_alone() {
+    let gpu = open();
+    let toil = Toil::new(&gpu);
+    let send = |mut work: Computation, label: &str| {
+        let span = work.begin_span(label);
+        toil.record(ROUNDS, |pass| work.dispatch(pass));
+        work.end_span(span);
+        gpu.wait(work.submit().unwrap(), WAIT).unwrap();
+    };
+    let both = |labels: [&str; 2]| {
+        send(gpu.computation().unwrap(), labels[0]);
+        send(gpu.sound_computation().unwrap(), labels[1]);
+        gpu.tidy_sound();
+    };
+    let slow = gpu.watch_lanes(&[Lane::Background], TimingFeed::USUAL_DEPTH);
+    both(["фон 1", "звук 1"]);
+    let sound = gpu.watch_lanes(&[Lane::Sound], TimingFeed::USUAL_DEPTH);
+    both(["фон 2", "звук 2"]);
+    let whole = gpu.watch_timings(TimingFeed::USUAL_DEPTH);
+    both(["фон 3", "звук 3"]);
+    slow.pause();
+    both(["фон 4", "звук 4"]);
+    assert_eq!(labels(&slow.take()), ["фон 1", "фон 2", "фон 3"]);
+    assert_eq!(labels(&sound.take()), ["звук 2", "звук 3", "звук 4"]);
+    let told = whole.take();
+    assert_eq!(labels(&told), ["фон 3", "звук 3", "фон 4", "звук 4"]);
+}
+
 /// Две полосы работают одновременно, и по общим часам это видно. Их время не складывается.
 #[test]
 fn lanes_that_overlap_share_their_time() {

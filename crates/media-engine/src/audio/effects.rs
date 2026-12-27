@@ -1,7 +1,11 @@
-//! Звук, пропущенный через цепочку эффектов FFmpeg. Один и тот же код у клипа и у слоя.
+//! Звук, пропущенный через эффекты: фильтры FFmpeg и графы узлов. Один и тот же код у клипа, дорожки и слоя.
 //!
 //! Значения ручек меняются у работающих фильтров, поэтому ни анимация, ни движение ползунка
 //! не обрывают звук. Заново цепочка собирается, только когда меняется сам набор эффектов.
+//!
+//! Фильтры FFmpeg считает процессор, граф — видеокарта. Между ними звук каждый раз копируется, поэтому узлы,
+//! которым нужно идти без копий, складывают в один граф.
+use super::on_card::{GraphRun, Urgency};
 use crate::{
     decode::audio::channel_layout,
     error::{EngineError, Result},
@@ -13,7 +17,10 @@ use ffmpeg_next::{
     format::{Sample, sample},
     frame,
 };
-use std::mem::{Discriminant, discriminant, take};
+use std::{
+    mem::{Discriminant, discriminant, take},
+    ops::Range,
+};
 
 /// Сколько отсчётов обрабатывать за раз. Ручки постоянны внутри такого куска, а 128 отсчётов —
 /// меньше трёх миллисекунд: ступенек не слышно.
@@ -84,6 +91,8 @@ fn stages(effect: &AudioEffect, format: AudioFormat) -> Vec<Stage> {
         AudioEffect::LowPass { frequency_hz } => {
             vec![stage("lowpass", &[("frequency", *frequency_hz)])]
         }
+        // Граф — отдельное звено: в цепочку фильтров он не попадает.
+        AudioEffect::Graph(_) => Vec::new(),
     }
 }
 
@@ -199,6 +208,8 @@ fn packed_frame(format: AudioFormat, samples: &[f32]) -> frame::Audio {
 /// Какой кусок звука нужен и чем его обработать.
 pub(super) struct Request<'a> {
     pub(super) format: AudioFormat,
+    /// Ждёт ли звука человек: от этого у графов зависит, что делать с опозданием.
+    pub(super) urgency: Urgency,
     pub(super) effects: &'a Effects<AudioEffect>,
     /// Момент проекта, от которого считаются отсчёты.
     pub(super) origin: MediaTime,
@@ -208,19 +219,75 @@ pub(super) struct Request<'a> {
     pub(super) length: usize,
 }
 
+impl Request<'_> {
+    fn channels(&self) -> usize {
+        usize::from(self.format.channels.max(1))
+    }
+
+    /// Момент проекта, в который звучит отсчёт.
+    fn moment(&self, sample: i64) -> MediaTime {
+        let inside = MediaTime::from_samples(sample, self.format.sample_rate);
+        self.origin.saturating_add(inside)
+    }
+}
+
 /// Один и тот же кусок звука до эффектов и после них.
 pub(super) struct Heard {
     pub(super) untouched: Vec<f32>,
     pub(super) processed: Vec<f32>,
 }
 
+/// Звено цепочки: стоящие подряд фильтры или один граф.
+enum Link {
+    Filters {
+        /// Какие из эффектов набора это звено исполняет.
+        effects: Range<usize>,
+        chain: Chain,
+    },
+    Graph {
+        effect: usize,
+        run: Box<GraphRun>,
+    },
+}
+
+impl Link {
+    /// Пропускает кусок через звено со свежими значениями ручек.
+    fn process(
+        &mut self,
+        effects: &[AudioEffect],
+        sound: &[f32],
+        ready: &mut Vec<f32>,
+    ) -> Result<()> {
+        match self {
+            Self::Filters {
+                effects: own,
+                chain,
+            } => {
+                chain.tune(&effects[own.clone()])?;
+                chain.process(sound, ready)
+            }
+            Self::Graph { effect, run } => {
+                if let Some(AudioEffect::Graph(show)) = effects.get(*effect) {
+                    run.show(show, ready)?;
+                }
+                Ok(run.process(sound, ready)?)
+            }
+        }
+    }
+}
+
+/// Сколько отсчётов прогрева пропускать за раз.
+const WARM_UP_FRAMES: i64 = 4096;
+
 /// Идущий через эффекты звук. Фильтрам нужен звук вперёд: разница между прочитанным
 /// и отданным копится здесь.
 #[derive(Default)]
 pub(super) struct EffectRun {
-    chain: Option<Chain>,
+    links: Vec<Link>,
+    /// Графы прошлого звучания: память видеокарты у них уже занята.
+    idle: Vec<GraphRun>,
     kinds: Vec<Discriminant<AudioEffect>>,
-    format: Option<AudioFormat>,
+    format: Option<(AudioFormat, Urgency)>,
     /// Звук до эффектов и после них, оба начиная с отсчёта `next_sample`.
     untouched: Vec<f32>,
     processed: Vec<f32>,
@@ -230,7 +297,20 @@ pub(super) struct EffectRun {
 impl EffectRun {
     /// Забывает прочитанное: источник звука теперь другой.
     pub(super) fn forget(&mut self) {
-        *self = Self::default();
+        self.release_links();
+        *self = Self {
+            idle: take(&mut self.idle),
+            ..Self::default()
+        };
+    }
+
+    /// Разбирает цепочку. Графы остаются про запас: занимать видеопамять на каждый прыжок незачем.
+    fn release_links(&mut self) {
+        let graphs = self.links.drain(..).filter_map(|link| match link {
+            Link::Graph { run, .. } => Some(*run),
+            Link::Filters { .. } => None,
+        });
+        self.idle.extend(graphs);
     }
 
     /// Отдаёт следующий кусок. `pull` заполняет буфер исходным звуком с названного отсчёта.
@@ -239,25 +319,17 @@ impl EffectRun {
         request: &Request<'_>,
         mut pull: impl FnMut(i64, &mut [f32]) -> Result<()>,
     ) -> Result<Heard> {
+        let channels = request.channels();
         self.prepare(request)?;
-        let channels = usize::from(request.format.channels.max(1));
-        let patience = PATIENCE_SECONDS * request.format.sample_rate as usize * channels;
-        while self.processed.len() < request.length {
-            if self.untouched.len() > request.length + patience {
-                return Err(EngineError::InvalidRequest(
-                    "звуковой эффект не отдаёт звук".into(),
-                ));
-            }
-            // Без эффектов звук не дробится: ручкам меняться не у чего.
-            let length = if self.chain.is_some() {
-                PORTION * channels
-            } else {
-                request.length - self.processed.len()
-            };
-            let mut portion = vec![0.0; length];
-            pull(self.read_sample(channels), &mut portion)?;
-            self.accept(request, &portion)?;
+        while self.next_sample < request.start {
+            let frames = (request.start - self.next_sample).min(WARM_UP_FRAMES);
+            let length = frames as usize * channels;
+            self.fill(request, length, &mut pull)?;
+            self.untouched.drain(..length);
+            self.processed.drain(..length);
+            self.next_sample += frames;
         }
+        self.fill(request, request.length, &mut pull)?;
         self.next_sample = request.start + (request.length / channels) as i64;
         Ok(Heard {
             untouched: self.untouched.drain(..request.length).collect(),
@@ -265,34 +337,74 @@ impl EffectRun {
         })
     }
 
+    /// Читает исходный звук, пока готовых значений не наберётся `length`.
+    fn fill(
+        &mut self,
+        request: &Request<'_>,
+        length: usize,
+        pull: &mut impl FnMut(i64, &mut [f32]) -> Result<()>,
+    ) -> Result<()> {
+        let channels = request.channels();
+        let patience = PATIENCE_SECONDS * request.format.sample_rate as usize;
+        let ahead = self.links.iter().map(|link| match link {
+            Link::Filters { .. } => 0,
+            Link::Graph { run, .. } => run.reads_ahead(),
+        });
+        let patience = (patience + ahead.sum::<usize>()) * channels;
+        while self.processed.len() < length {
+            if self.untouched.len() > length + patience {
+                return Err(EngineError::InvalidRequest(
+                    "звуковой эффект не отдаёт звук".into(),
+                ));
+            }
+            // Без эффектов звук не дробится: ручкам меняться не у чего.
+            let portion = if self.links.is_empty() {
+                length - self.processed.len()
+            } else {
+                PORTION * channels
+            };
+            let mut portion = vec![0.0; portion];
+            pull(self.read_sample(channels), &mut portion)?;
+            self.accept(request, &portion)?;
+        }
+        Ok(())
+    }
+
     /// Отсчёт, до которого звук уже прочитан.
     fn read_sample(&self, channels: usize) -> i64 {
         self.next_sample + (self.untouched.len() / channels) as i64
     }
 
-    /// Подстраивает цепочку под место чтения и набор эффектов.
+    /// Подстраивает цепочку под место чтения и набор эффектов. Если графам нужен прогрев, `next_sample` встаёт
+    /// раньше места чтения.
     fn prepare(&mut self, request: &Request<'_>) -> Result<()> {
-        let continues = self.format == Some(request.format) && self.next_sample == request.start;
-        let effects = request
-            .effects
-            .at(request.origin.saturating_add(MediaTime::from_samples(
-                request.start,
-                request.format.sample_rate,
-            )));
+        let format = (request.format, request.urgency);
+        let continues = self.format == Some(format) && self.next_sample == request.start;
+        let effects = request.effects.at(request.moment(request.start));
         let kinds: Vec<_> = effects.iter().map(discriminant).collect();
         if continues && self.kinds == kinds {
             return Ok(());
         }
-        self.chain = if effects.is_empty() {
-            None
-        } else {
-            Some(Chain::new(request.format, &effects)?)
-        };
+        self.release_links();
+        self.links = self.links_for(request, &effects)?;
+        self.idle.clear();
         self.kinds = kinds;
-        self.format = Some(request.format);
+        self.format = Some(format);
         self.next_sample = request.start;
         self.processed.clear();
         let already_read = take(&mut self.untouched);
+        if !continues {
+            // До нуля звука нет: ни у монтажа, ни у клипа.
+            let warm_up = self.warm_up();
+            let from = request.start.saturating_sub(warm_up).max(0);
+            self.next_sample = from.min(request.start);
+        }
+        let origin = request.origin.to_samples(request.format.sample_rate);
+        for link in &mut self.links {
+            if let Link::Graph { run, .. } = link {
+                run.begin(origin + self.next_sample, origin + request.start);
+            }
+        }
         if continues && !already_read.is_empty() {
             // Сменились только эффекты: прочитанное вперёд проходит через новые,
             // и файлы не приходится перематывать.
@@ -301,17 +413,85 @@ impl EffectRun {
         Ok(())
     }
 
+    /// Собирает звенья: стоящие подряд фильтры — одной цепочкой, каждый граф — отдельно.
+    fn links_for(&mut self, request: &Request<'_>, effects: &[AudioEffect]) -> Result<Vec<Link>> {
+        let mut links = Vec::new();
+        let mut from = 0;
+        for (index, effect) in effects.iter().enumerate() {
+            let AudioEffect::Graph(show) = effect else {
+                continue;
+            };
+            links.extend(filters(request.format, effects, from..index)?);
+            from = index + 1;
+            let known = self.idle.iter().position(|run| run.plays(show));
+            let run = match known.map(|at| self.idle.swap_remove(at)) {
+                Some(run) => Box::new(run.reused(show, request.format, request.urgency)?),
+                None => Box::new(GraphRun::new(show, request.format, request.urgency)?),
+            };
+            links.push(Link::Graph { effect: index, run });
+        }
+        links.extend(filters(request.format, effects, from..effects.len())?);
+        Ok(links)
+    }
+
+    /// Сколько отсчётов надо прочитать до места пуска, чтобы все графы вошли в ход.
+    fn warm_up(&self) -> i64 {
+        let runs = self.links.iter().map(|link| match link {
+            Link::Filters { .. } => 0,
+            Link::Graph { run, .. } => run.warm_up(),
+        });
+        runs.fold(0, i64::saturating_add)
+    }
+
+    /// Причины, по которым новые версии графов не завелись. Прежние продолжают звучать.
+    pub(super) fn take_complaints(&mut self) -> Vec<EngineError> {
+        let runs = self.links.iter_mut().filter_map(|link| match link {
+            Link::Filters { .. } => None,
+            Link::Graph { run, .. } => run.take_complaint(),
+        });
+        runs.map(EngineError::from).collect()
+    }
+
     fn accept(&mut self, request: &Request<'_>, samples: &[f32]) -> Result<()> {
-        let channels = usize::from(request.format.channels.max(1));
-        if let Some(chain) = &mut self.chain {
-            let first = self.next_sample + (self.untouched.len() / channels) as i64;
-            let at = MediaTime::from_samples(first, request.format.sample_rate);
-            chain.tune(&request.effects.at(request.origin.saturating_add(at)))?;
-            chain.process(samples, &mut self.processed)?;
-        } else {
+        if self.links.is_empty() {
             self.processed.extend_from_slice(samples);
+        } else {
+            let first = self.read_sample(request.channels());
+            let effects = request.effects.at(request.moment(first));
+            let last = self.links.len() - 1;
+            let mut passed = Vec::new();
+            for (index, link) in self.links.iter_mut().enumerate() {
+                let sound = if index == 0 { samples } else { &passed };
+                if sound.is_empty() {
+                    // Звено выше ещё копит звук вперёд: нижним работать не над чем.
+                    break;
+                }
+                if index == last {
+                    link.process(&effects, sound, &mut self.processed)?;
+                } else {
+                    let mut ready = Vec::new();
+                    link.process(&effects, sound, &mut ready)?;
+                    passed = ready;
+                }
+            }
         }
         self.untouched.extend_from_slice(samples);
         Ok(())
     }
+}
+
+/// Звено из фильтров; пустому куску набора звено не нужно.
+fn filters(
+    format: AudioFormat,
+    effects: &[AudioEffect],
+    own: Range<usize>,
+) -> Result<Option<Link>> {
+    if own.is_empty() {
+        return Ok(None);
+    }
+    let chain = Chain::new(format, &effects[own.clone()])?;
+    Ok(Some(Link::Filters {
+        effects: own,
+        chain,
+    }))
 }
