@@ -45,26 +45,68 @@ pub(super) fn carry_out(
     command: EditorCommand,
     knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
-    let before = document.clone();
-    let change = apply_one(document, place, command, knowledge)?;
-    if !change.is_unchanged() {
-        document.tie_together(knowledge);
-        tidy_after(document, place, &before, knowledge);
-    }
-    Ok(change)
+    under_sound(document, knowledge, |document, before| {
+        let change = apply_one(document, place, command, knowledge)?;
+        if !change.is_unchanged() {
+            document.tie_together(knowledge);
+            tidy(document, place, before, knowledge);
+        }
+        Ok(change)
+    })
 }
 
-/// Наводит порядок после законченной правки: середины графики остаются серединами, а дорожки, которые она опустошила,
-/// уходят. Пока правка ещё под рукой, этого не делают: дорожки не исчезают на ходу.
-///
-/// Производное к этому времени уже на местах, поэтому [`Project::rejoin`] отсюда звать нельзя: при сравнении оно не
-/// считается, и копиям графики вернулись бы прежние ручки.
+/// Команда под рукой: порядок после себя она не наводит, это сделает подтверждение. Дорожки не исчезают на ходу.
+pub(super) fn carry_out_in_hand(
+    document: &mut Project,
+    place: Place,
+    command: EditorCommand,
+    knowledge: &Knowledge,
+) -> Result<DocumentChange, CommandError> {
+    under_sound(document, knowledge, |document, _| {
+        let change = apply_one(document, place, command, knowledge)?;
+        if !change.is_unchanged() {
+            document.tie_together(knowledge);
+        }
+        Ok(change)
+    })
+}
+
+/// Правка заканчивается: наводит порядок в документе, который от неё остался. `before` — хранимый документ до неё.
 pub(super) fn tidy_after(
     document: &mut Project,
     place: Place,
     before: &Project,
     knowledge: &Knowledge,
 ) {
+    let before = knowledge.hear(before);
+    let heard = knowledge.hear(document);
+    let mut tidied = heard.clone();
+    tidy(&mut tidied, place, &before, knowledge);
+    *document = knowledge.store(tidied, (document, &heard));
+}
+
+/// Правит документ под звуком: место клипа, который под него движется, команде нужно таким, каким его видят. Хранимому
+/// документу услышанное не остаётся, поэтому одна и та же команда с одними ответами даёт один итог, что бы ни услышали
+/// раньше. Команде достаются документ и он же до правки.
+fn under_sound(
+    document: &mut Project,
+    knowledge: &Knowledge,
+    edit: impl FnOnce(&mut Project, &Project) -> Result<DocumentChange, CommandError>,
+) -> Result<DocumentChange, CommandError> {
+    let before = knowledge.hear(document);
+    let mut attempt = before.clone();
+    let change = edit(&mut attempt, &before)?;
+    if !change.is_unchanged() {
+        *document = knowledge.store(attempt, (document, &before));
+    }
+    Ok(change)
+}
+
+/// Середины графики остаются серединами, а дорожки, которые правка опустошила, уходят.
+///
+/// Производное к этому времени уже на местах, поэтому [`Project::rejoin`] отсюда звать нельзя: при сравнении оно не
+/// считается, и копиям графики вернулись бы прежние ручки.
+fn tidy(document: &mut Project, place: Place, before: &Project, knowledge: &Knowledge) {
     // Вид, в котором правили, правка могла и убрать.
     let place = document.nearest_place(place);
     let stood = document.stand_at(place);

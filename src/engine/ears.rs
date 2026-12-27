@@ -29,14 +29,14 @@ pub(crate) fn spectrum_of(bands: Arc<SoundBands>) -> Arc<dyn SoundSpectrum> {
 }
 
 /// Слушает всё, под что в проекте что-то движется, и раздаёт это клипам. Нужен помощникам: они открывают проект сами и
-/// не знают того, что уже услышал редактор. Нечитаемый файл молчит, как и в редакторе. Отвечает проектом, который идёт
-/// под звук, и `knowledge` вместе с услышанным.
+/// не знают того, что уже услышал редактор. Нечитаемый файл молчит, как и в редакторе. Отвечает проектом под звуком и
+/// `knowledge` вместе с услышанным.
 pub(crate) fn hear_for_motions(
     project: Project,
     knowledge: &Knowledge,
     cancel: &AtomicBool,
 ) -> Result<(Project, Knowledge), EngineError> {
-    let project = project.moving_to(knowledge);
+    let project = knowledge.hear(&project);
     let mut heard = knowledge.heard().clone();
     for file in project.unheard_sounds(knowledge) {
         let path = project
@@ -58,7 +58,7 @@ pub(crate) fn hear_for_motions(
         heard = heard.with(file, sound);
     }
     let knowledge = knowledge.with_heard(heard);
-    Ok((project.moving_to(&knowledge), knowledge))
+    Ok((knowledge.hear(&project), knowledge))
 }
 
 #[cfg(test)]

@@ -7,15 +7,22 @@
 //! Каждый ответ помнит свой вопрос. Окну, пока точного ответа нет, годится прошлый; правке, которую подтверждают, —
 //! только окончательный, см. [`Knowledge::for_command`].
 mod asking;
+mod hearing;
 mod world;
 
 pub use asking::{Question, Seen, Told};
 pub use world::SeenBodies;
 
-use super::{ear::HeardSounds, physics::Bodies, project::Project, steadiness::SteadyPictures};
+use super::{
+    ear::HeardSounds,
+    physics::Bodies,
+    project::{Place, Project},
+    steadiness::SteadyPictures,
+};
 use asking::{Reading, Unanswered};
+use hearing::Hearings;
 use std::sync::Arc;
-use world::KnownWorld;
+use world::{KnownWorld, SeenWorld, Worlds};
 
 /// Версия посчитанного. Со версией документа не связана: ответы приходят, когда готовы.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -37,8 +44,8 @@ pub struct Knowledge {
     revision: KnowledgeRevision,
     steady: SteadyPictures,
     heard: HeardSounds,
-    /// `None` — физику открытого монтажа ещё никто не считал.
-    world: Option<Arc<KnownWorld>>,
+    hearings: Hearings,
+    worlds: Worlds,
     reading: Reading,
 }
 
@@ -76,11 +83,13 @@ impl Knowledge {
         Self {
             revision: self.revision.advanced(),
             heard,
+            hearings: Hearings::default(),
             ..self.clone()
         }
     }
 
-    /// `bodies` посчитаны для открытого монтажа документа `made_of`. `None` — в нём никто не падает.
+    /// `bodies` посчитаны для чтения `made_of`. `None` — в нём никто не падает. Ответы о других местах документа
+    /// остаются.
     #[must_use]
     pub fn with_bodies(&self, made_of: &Project, bodies: Option<Arc<dyn Bodies>>) -> Self {
         let world = KnownWorld {
@@ -91,7 +100,16 @@ impl Knowledge {
         };
         Self {
             revision: self.revision.advanced(),
-            world: Some(Arc::new(world)),
+            worlds: self.worlds.with(world),
+            ..self.clone()
+        }
+    }
+
+    /// Забывает тела мест, за которыми больше никто не следит: каждый мир держит видеопамять.
+    #[must_use]
+    pub fn watching_only(&self, places: &[Place]) -> Self {
+        Self {
+            worlds: self.worlds.only_of(places),
             ..self.clone()
         }
     }
@@ -105,18 +123,19 @@ impl Knowledge {
         }
     }
 
-    /// То же для содержимого, которое стоит отдельно от открытого монтажа: чужие тела — в чужом монтаже.
+    /// Тот же набор для того, кому падение ни к чему: все стоят там, откуда их отпустили. Так меряют содержимое отдельно
+    /// от монтажа, где оно падает, и место вещи в другом формате.
     #[must_use]
     pub fn without_bodies(&self) -> Self {
         Self {
-            world: None,
+            worlds: Worlds::Released,
             ..self.clone()
         }
     }
 
-    /// Тела открытого монтажа. `None` — в нём никто не падает или их ещё не считали.
-    pub fn bodies(&self) -> Option<&Arc<dyn Bodies>> {
-        self.world.as_ref()?.bodies.as_ref()
+    /// Тела чтения `document`. `None` — в нём никто не падает или их ещё не считали.
+    pub fn bodies_of(&self, document: &Project) -> Option<&Arc<dyn Bodies>> {
+        self.worlds.of(document.place())?.bodies.as_ref()
     }
 
     /// Набор для правки документа, которую подтверждают. Прошлый ответ ей не годится: вопрос, оставшийся без
@@ -125,10 +144,10 @@ impl Knowledge {
     /// Тела сверяют один раз, с документом до правки: о её последствиях физику ещё не спрашивали.
     #[must_use]
     pub fn for_command(&self, document: &Project) -> Self {
-        let world = self.world.as_ref();
-        let world = world.filter(|world| world.answers_about(document, self));
         Self {
-            world: world.cloned(),
+            worlds: self.worlds.exactly_of(document, self),
+            // Клипы, которым раздали прошлое, о нехватке ответа не скажут.
+            hearings: Hearings::default(),
             reading: Reading::Final(Arc::new(Unanswered::default())),
             ..self.clone()
         }
@@ -151,9 +170,15 @@ impl Knowledge {
         self.reading.admit(told, question)
     }
 
-    pub(in crate::model) fn seen_bodies(&self) -> SeenBodies {
+    /// Тела, о которых вправе спросить клип документа `document`.
+    pub(in crate::model) fn seen_bodies(&self, document: &Project) -> SeenBodies {
+        let world = match self.worlds.of(document.place()) {
+            Some(world) => SeenWorld::Known(Arc::clone(world)),
+            None if matches!(self.worlds, Worlds::Released) => SeenWorld::Released,
+            None => SeenWorld::NotReady,
+        };
         SeenBodies {
-            world: self.world.clone(),
+            world,
             reading: self.reading.clone(),
         }
     }

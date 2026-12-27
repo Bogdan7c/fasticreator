@@ -41,8 +41,8 @@ pub struct PlaybackPlan {
     /// Содержимое составных клипов, до которых можно дойти из открытого монтажа. Каждый лежит
     /// здесь один раз, сколько бы копий его ни показывало.
     compounds: BTreeMap<CompoundId, MontagePlan>,
-    /// Ответы, по которым он собран, и тела, которые посчитают для него самого.
-    knowledge: Knowledge,
+    /// Тела, которые посчитают для него самого.
+    bodies: Option<Arc<dyn Bodies>>,
 }
 
 /// Одинаковы планы одного и того же монтажа, кто бы и когда ни считал в нём тела.
@@ -124,7 +124,7 @@ impl PlaybackPlan {
             sources,
             montage,
             compounds,
-            knowledge: knowledge.with_bodies(project, bodies),
+            bodies,
         })
     }
 
@@ -142,7 +142,7 @@ impl PlaybackPlan {
     }
     /// Тела открытого монтажа. `None` — в нём никто не падает.
     pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
-        self.knowledge.bodies().cloned()
+        self.bodies.clone()
     }
     /// Всё, что видно в снимке, без путей к файлам: на другом компьютере они другие. Файлы остаются по именам.
     pub(in crate::engine) fn essence(&self) -> impl std::fmt::Debug + '_ {

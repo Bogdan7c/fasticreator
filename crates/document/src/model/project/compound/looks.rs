@@ -68,6 +68,16 @@ impl Look {
         }
     }
 
+    /// Клипы, не тронутые со времени `was`, становятся такими, какими лежат в `wanted`.
+    pub(super) fn take_untouched(&mut self, (was, wanted): (&Self, &Self)) {
+        for (id, own) in &mut self.clips {
+            let is_untouched = was.clip(*id).is_some_and(|was| was.is_same(own));
+            if let Some(wanted) = wanted.clip(*id).filter(|_| is_untouched) {
+                *own = wanted.clone();
+            }
+        }
+    }
+
     fn drops_unknown(&mut self, base: &HashMap<ClipId, &Clip>) {
         self.clips.retain(|id, own| {
             base.get(id).is_some_and(|now| {
@@ -316,6 +326,19 @@ impl Project {
         looks
             .flat_map(|look| look.clips.values_mut())
             .filter(move |clip| has_work(clip))
+    }
+
+    pub(in crate::model::project) fn look_clip_mut(
+        &mut self,
+        sequence: SequenceId,
+        look: Id,
+        clip: ClipId,
+    ) -> Option<&mut Clip> {
+        let SequenceId::Compound(compound) = sequence else {
+            return None;
+        };
+        let look = self.compounds.find_mut(compound)?.look_mut(look)?;
+        look.clips.get_mut(&clip)
     }
 
     /// Приводит виды графики в согласие с основой: их клипы стоят там же, где её клипы, а ничем от неё не отличающийся

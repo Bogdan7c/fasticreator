@@ -10,7 +10,7 @@ use super::{
     ids::ClipId,
     keyframe::{KeyframeParameter, TimeShift},
     mask::MaskVector,
-    project::leads::TiedKnob,
+    project::{Clip, leads::TiedKnob},
     time::Time,
 };
 use crate::model::weight::weighs;
@@ -167,6 +167,19 @@ impl Lead {
 
     pub(in crate::model) fn tie(&mut self, knobs: Vec<TiedKnob>) {
         self.tied = knobs.into_iter().map(Arc::new).collect();
+    }
+
+    /// Меняет клипы найденных ведущих, у которых есть что менять. Остальные ведущие остаются общими с соседними снимками.
+    pub(in crate::model) fn change_tied_clips(
+        &mut self,
+        has_work: impl Fn(&Clip) -> bool,
+        change: impl Fn(&mut Clip),
+    ) {
+        for knob in &mut self.tied {
+            if knob.clips().any(&has_work) {
+                *knob = Arc::new(knob.with_clips(&change));
+            }
+        }
     }
 
     /// Знает ли связь, чему равна ручка. Ведущую, пропавшую ещё в файле, никто и не видел.

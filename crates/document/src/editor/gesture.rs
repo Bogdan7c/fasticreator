@@ -20,10 +20,7 @@
 //! поэтому Escape возвращает и его тоже. Если объект исчез, следующие обновления жеста
 //! получают обычную причину отказа («клипа больше нет»), и интерфейс показывает её.
 
-use crate::model::{
-    knowledge::Knowledge,
-    project::{Place, Project},
-};
+use crate::model::project::{Place, Project};
 // Импортируем описание изменения документа.
 use super::command::EditorCommand;
 use super::error::CommandError;
@@ -173,12 +170,6 @@ impl OpenGesture {
             }
         }
         self.show_over_base(apply);
-    }
-
-    /// Приводит в порядок производное обоих снимков: услышали новое или правка сменила ведущую ручку.
-    pub(crate) fn tie_together(&mut self, knowledge: &Knowledge) {
-        self.base.tie_together(knowledge);
-        self.shown.tie_together(knowledge);
     }
 
     // Описание всего жеста для единственной записи истории.

@@ -98,10 +98,10 @@ impl Project {
         nearest
     }
 
-    /// Документ, каким его видно и правят из места `place`. Это самостоятельная копия: изменённая, она в документ не
-    /// вернётся.
+    /// Документ, каким его видно из места `place`: под звуком, в виде и формате. Это самостоятельная копия: изменённая, она
+    /// в документ не вернётся.
     pub fn seen_from(&self, place: Place, knowledge: &Knowledge) -> Result<Self, PlaceGone> {
-        let mut stood = self.clone();
+        let mut stood = knowledge.hear(self);
         stood.stand_at(place)?;
         Ok(stood.seen(knowledge).unwrap_or(stood))
     }

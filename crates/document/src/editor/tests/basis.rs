@@ -2,16 +2,21 @@
 //! Правка, которой нужно посчитанное: на прошлом числе её не подтверждают.
 use super::*;
 use crate::{
-    editor::{HistorySize, PhysicsEdit, SaveState},
+    editor::{CompoundEdit, EditorController, HistorySize, PhysicsEdit, SaveState},
     model::{
+        clip_style::StyleEdit,
         ear::{Ear, EarSource, SoundSpectrum},
         ids::ClipId,
+        keyframe::StyleParameter,
         knowledge::{Question, Told},
         mask::MaskVector,
-        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        media::{MediaContentKey, MediaKind, MediaSourceSpec, MediaStreams},
         motion::{Cycle, CycleKind, MotionKind, Subject},
+        outside::OutsideValue,
         physics::{LinkKind, Physics, PhysicsRole, Ride},
-        project::{ClipSpec, MotionEdit, Speed, TrackKind, TrackingEdit},
+        project::{
+            ClipSpec, LinkPolicy, LookEdit, MotionEdit, SequenceId, Speed, TrackKind, TrackingEdit,
+        },
         shape::{LineEnd, Shape, ShapeKind},
         steadiness::{Steadiness, SteadyPath, SteadyPicture},
         test_support_bodies::TellsRide,
@@ -20,6 +25,7 @@ use crate::{
     },
     test_support::Viewer,
 };
+use property::{Id, KnobValue};
 use std::sync::Arc;
 
 fn seconds(value: f64) -> Time {
@@ -202,6 +208,69 @@ fn an_answer_about_another_document_does_not_fit() {
     .unwrap();
 }
 
+/// Один смотрит внутрь графики, где падает своя коробка, другой правит главный монтаж. Ответы об обоих мирах лежат рядом, и
+/// каждому отвечает свой.
+#[test]
+fn worlds_of_different_places_live_side_by_side() {
+    let mut scene = Falling::new();
+    let links = LinkPolicy::PreserveLinks;
+    let inner = [scene.boxed, scene.rope];
+    let folded = scene
+        .project
+        .fold_into_compound(&inner, links, &scene.knowledge)
+        .unwrap();
+    // Снаружи — такая же пара.
+    let outer = Falling::new();
+    let mut project = scene.project;
+    let [boxed, rope] = [outer.boxed, outer.rope].map(|clip| {
+        let clip = outer.project.clip(clip).unwrap();
+        let shape = clip.shape().unwrap().clone();
+        let spec = ClipSpec::shape(shape, range(5.0, 9.0));
+        let spec = spec.with_physics(clip.physics().unwrap().clone());
+        let track = project.add_track(TrackKind::Text, "");
+        project.add_clip(track, spec).unwrap()
+    });
+    project.tie_together(&Knowledge::default());
+    let inside = Place::of(SequenceId::Compound(folded.compound));
+    let hook = |rope, boxed, at| EditorCommand::EditPhysics {
+        clip: rope,
+        edit: PhysicsEdit::Grip {
+            end: LineEnd::Start,
+            held: Some((boxed, MaskVector::new(0.0, 100.0))),
+            seen_at: seconds(at),
+        },
+    };
+    let commands = [
+        (Place::MAIN, rope, hook(rope, boxed, 8.0)),
+        (inside, scene.rope, hook(scene.rope, scene.boxed, 3.0)),
+    ];
+    let nothing = Knowledge::default();
+    let landed = [(Place::MAIN, 100.0), (inside, 40.0)];
+    let both = landed.iter().fold(nothing.clone(), |known, (place, down)| {
+        let seen = project.seen_from(*place, &nothing).unwrap();
+        known.with_bodies(
+            &seen,
+            Some(Arc::new(TellsRide(Told::Exact(Some(gone(*down)))))),
+        )
+    });
+    let held = |known: &Knowledge| {
+        commands.clone().map(|(place, rope, command)| {
+            let mut document = project.clone();
+            apply_to(&mut document, place, command, Basis::Final(known)).ok()?;
+            let mut clips = document.clips_everywhere();
+            let rope = clips.find(|clip| clip.id() == rope).unwrap();
+            let grips = rope.physics().unwrap().grips();
+            Some(grips[LineEnd::Start as usize].as_ref().unwrap().spot.y)
+        })
+    };
+    let near = |found: Option<f32>, wanted: f32| (found.unwrap() - wanted).abs() < 0.01;
+    let [main, inner] = held(&both);
+    assert!(near(main, 0.0) && near(inner, 60.0), "{main:?} {inner:?}");
+    // За главным монтажом больше никто не следит: его мир отпустили, а другой остался.
+    let [main, inner] = held(&both.watching_only(&[inside]));
+    assert!(main.is_none() && near(inner, 60.0), "{main:?} {inner:?}");
+}
+
 /// Кадр выправлен: сдвинут вправо на десятую его ширины.
 #[derive(Debug)]
 struct Shifted;
@@ -288,72 +357,161 @@ impl SoundSpectrum for Drum {
     }
 }
 
+impl Falling {
+    /// Та же коробка, но она не падает, а прыгает под песню. Отдаёт сцену и файл песни.
+    fn pulsing() -> (Self, MediaContentKey) {
+        let mut scene = Self::new();
+        let project = &mut scene.project;
+        project.set_clip_physics(scene.boxed, None).unwrap();
+        let song = MediaSourceSpec::new("song", MediaStreams::only(MediaKind::Audio), seconds(9.0));
+        let song = project.add_source(song).unwrap();
+        let music = project.add_track(TrackKind::Audio, "Music");
+        let audio = MediaKind::Audio;
+        let spec = ClipSpec::media_stream(
+            "song",
+            song,
+            audio,
+            range(0.0, 4.0),
+            Time::ZERO,
+            Speed::NORMAL,
+        );
+        project.add_clip(music, spec).unwrap();
+        let pulse = Cycle::new(CycleKind::Pulse, Subject::Drawing)
+            .heard_by(Ear::new(EarSource::Track(music), (20.0, 150.0)));
+        let edit = MotionEdit::Add(MotionKind::Cycle(pulse));
+        let nothing = Knowledge::default();
+        project
+            .edit_clip_motion(scene.boxed, edit, &nothing)
+            .unwrap();
+        project.tie_together(&nothing);
+        let file = project.media_source(song).unwrap().content_key();
+        (scene, file)
+    }
+
+    fn hooked(&self, document: &Project, basis: Basis<'_>) -> Result<Project, CommandError> {
+        let mut document = document.clone();
+        apply_to(&mut document, Place::MAIN, self.hold_on(), basis).map(|_| document)
+    }
+}
+
 /// Коробка прыгает под песню, и за неё цепляют верёвку. Пока песню не прослушали, где коробка — неизвестно.
 #[test]
 fn a_command_waits_for_the_heard_sound() {
-    let mut scene = Falling::new();
-    let project = &mut scene.project;
-    project.set_clip_physics(scene.boxed, None).unwrap();
-    let song = MediaSourceSpec::new("song", MediaStreams::only(MediaKind::Audio), seconds(9.0));
-    let song = project.add_source(song).unwrap();
-    let music = project.add_track(TrackKind::Audio, "Music");
-    let audio = MediaKind::Audio;
-    let spec = ClipSpec::media_stream(
-        "song",
-        song,
-        audio,
-        range(0.0, 4.0),
-        Time::ZERO,
-        Speed::NORMAL,
-    );
-    project.add_clip(music, spec).unwrap();
-    let pulse = Cycle::new(CycleKind::Pulse, Subject::Drawing)
-        .heard_by(Ear::new(EarSource::Everything, (20.0, 150.0)));
-    let edit = MotionEdit::Add(MotionKind::Cycle(pulse));
+    let (scene, file) = Falling::pulsing();
     let nothing = Knowledge::default();
-    project
-        .edit_clip_motion(scene.boxed, edit, &nothing)
-        .unwrap();
-    project.tie_together(&nothing);
-    let file = project.media_source(song).unwrap().content_key();
-
-    let mut document = scene.project.clone();
-    let refused = apply_to(
-        &mut document,
-        Place::MAIN,
-        scene.hold_on(),
-        Basis::Final(&nothing),
-    );
+    let refused = scene.hooked(&scene.project, Basis::Final(&nothing));
     assert_eq!(
         refused,
         Err(CommandError::NotReady(vec![Question::Sound(file)]))
     );
-    // Документ всё ещё связан со звуком прошлого набора: правка обязана взять новый.
-    let heard = nothing.heard().with(file, Some(Arc::new(Drum)));
-    let heard = nothing.with_heard(heard);
-    apply_to(
-        &mut document,
-        Place::MAIN,
-        scene.hold_on(),
-        Basis::Final(&heard),
-    )
-    .unwrap();
+    let heard = nothing.with_heard(nothing.heard().with(file, Some(Arc::new(Drum))));
+    scene
+        .hooked(&scene.project, Basis::Final(&heard))
+        .expect("песня прослушана");
     // Файл не читается — это тоже ответ.
     let unreadable = nothing.with_heard(nothing.heard().with(file, None));
-    let mut document = scene.project.clone();
-    apply_to(
-        &mut document,
-        Place::MAIN,
-        scene.hold_on(),
-        Basis::Final(&unreadable),
-    )
-    .unwrap();
+    scene
+        .hooked(&scene.project, Basis::Final(&unreadable))
+        .expect("ждать больше нечего");
+}
+
+/// Итог команды решают документ и ответы, с которыми её отдали. Что слышали раньше, документ не помнит: снимок до ответа,
+/// снимок после него и снимок, который под звуком уже правили, для неё одно и то же.
+#[test]
+fn a_command_depends_only_on_the_answers_it_was_given() {
+    let (scene, file) = Falling::pulsing();
+    let nothing = Knowledge::default();
+    let heard = nothing.with_heard(nothing.heard().with(file, Some(Arc::new(Drum))));
+    let mut controller = EditorController::new(scene.project.clone());
+    let before = controller.confirmed_document().clone();
+    controller.learn(heard.clone());
+    let faded = EditorCommand::EditClipStyle {
+        clip: scene.rope,
+        edits: vec![StyleEdit::Number(StyleParameter::Opacity, 50.0)],
+    };
+    let after = controller.confirmed_document().clone();
+    controller.apply(Place::MAIN, faded.clone()).unwrap();
+    let edited = controller.confirmed_document();
+    // Тот же документ, правленый в тишине.
+    let mut quiet = scene.project.clone();
+    apply_to(&mut quiet, Place::MAIN, faded, Basis::AsShown(&nothing)).unwrap();
+
+    let place = |document: &Project, knowledge: &Knowledge| {
+        let hooked = scene.hooked(document, Basis::AsShown(knowledge)).unwrap();
+        scene.held_at(&hooked)
+    };
+    let (loud, silent) = (place(&before, &heard), place(&before, &nothing));
+    assert!((loud - silent).abs() > 5.0, "{loud} {silent}");
+    for document in [&after, edited, &quiet] {
+        assert_eq!(place(document, &heard), loud);
+        assert_eq!(place(document, &nothing), silent);
+    }
+}
+
+/// Коробку в плашке слышно и в другом виде этой плашки, и сколько бы её ни правили, услышанное остаётся в чтениях.
+#[test]
+fn a_look_moves_to_the_sound_heard_now() {
+    let (mut scene, file) = Falling::pulsing();
+    let folded = scene
+        .project
+        .fold_into_compound(
+            &[scene.boxed],
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
+        .unwrap();
+    let mut controller = EditorController::new(scene.project);
+    let inside = Place::of(SequenceId::Compound(folded.compound));
+    let look = CompoundEdit::Look {
+        compound: folded.compound,
+        edit: LookEdit::Add { like: None },
+    };
+    let look = controller
+        .apply(inside, EditorCommand::Compound(look))
+        .unwrap();
+    let DocumentChange::LookAdded { look } = *look.change() else {
+        panic!("{look:?}");
+    };
+    let dressed = Place {
+        look: Some(look),
+        ..inside
+    };
+    let fade = |percent| EditorCommand::EditClipStyle {
+        clip: scene.boxed,
+        edits: vec![StyleEdit::Number(StyleParameter::Opacity, percent)],
+    };
+    controller.apply(dressed, fade(50.0)).unwrap();
+    // Копия снаружи показывает этот вид. Под удар коробка больше.
+    let size = |controller: &EditorController| {
+        let document = controller.confirmed_document();
+        let heard = controller.knowledge().hear(document);
+        let chosen = OutsideValue::Knob(KnobValue::Choice(look));
+        let chosen = [(Id::new("look").unwrap(), chosen)];
+        let content = heard.stage_of(folded.compound).unwrap();
+        let content = content.dressed(&chosen, None);
+        let clip = content.clip(scene.boxed).unwrap();
+        let poses = clip
+            .motions()
+            .poses_at(seconds(3.0), clip.duration(), clip.crowd(), |_| 1);
+        poses[0].poses[0].scale
+    };
+    let still = size(&controller);
+    let heard = controller.knowledge().heard();
+    let heard = heard.with(file, Some(Arc::new(Drum)));
+    controller.learn(controller.knowledge().with_heard(heard));
+    let loud = size(&controller);
+    assert!(loud > still + 5.0, "{loud} {still}");
+    // Вид поправили под звуком, а потом песню забыли: коробка снова стоит.
+    controller.apply(dressed, fade(40.0)).unwrap();
+    assert_eq!(size(&controller), loud);
+    controller.learn(Knowledge::default());
+    assert_eq!(size(&controller), still);
 }
 
 /// Новые ответы служб — не правка: версия, история, сохранность и сам документ прежние.
 #[test]
 fn learning_is_not_an_edit() {
-    let mut scene = Falling::new();
+    let (mut scene, file) = Falling::pulsing();
     scene.told(Told::Exact(Some(gone(100.0))));
     let mut controller = Viewer::new(scene.project.clone());
     controller.apply(scene.hold_on()).unwrap();
@@ -367,19 +525,20 @@ fn learning_is_not_an_edit() {
             controller.can_redo(),
         )
     };
-    let (before, document) = (state(&controller), controller.document().clone());
+    let (before, document) = (state(&controller), controller.confirmed_document().clone());
+    let seen = controller.document().clone();
     let known = controller.knowledge().revision();
-    let mut other = Project::new(Default::default());
-    let song = MediaStreams::only(MediaKind::Audio);
-    let song = other.add_source(MediaSourceSpec::new("song", song, seconds(1.0)));
-    let file = other.media_source(song.unwrap()).unwrap().content_key();
-    let heard = scene.knowledge.heard().with(file, None);
+    let heard = scene.knowledge.heard().with(file, Some(Arc::new(Drum)));
     controller.learn(scene.knowledge.with_heard(heard));
     assert!(controller.knowledge().revision() > known);
     assert_eq!(state(&controller), before);
-    assert_eq!(*controller.document(), document);
-    // Ни одна часть документа не скопирована.
+    // Ни одна часть документа не скопирована, а видно его уже под звуком.
+    assert!(controller.confirmed_document().is_same(&document));
     let shell = size_of::<Project>();
-    assert_eq!(document.weight_apart(controller.document()), shell);
+    assert_eq!(
+        document.weight_apart(controller.confirmed_document()),
+        shell
+    );
+    assert!(!controller.document().is_same(&seen));
     controller.redo().unwrap();
 }

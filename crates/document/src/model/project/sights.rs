@@ -732,7 +732,9 @@ impl Project {
         let mut sights = ClipSights {
             steady: self.steady_picture(around.tracks, clip, around.knowledge),
             frame: self.frame_of(around.tracks),
-            bodies: clip.asks_physics().then(|| around.knowledge.seen_bodies()),
+            bodies: clip
+                .asks_physics()
+                .then(|| around.knowledge.seen_bodies(self)),
             ..ClipSights::default()
         };
         ancestors.push(clip.id());

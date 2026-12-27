@@ -225,7 +225,8 @@ fn clips_that_lean_on_others_stay_shared() {
     // Звук и ведущие ручки перечитали, а документ остался тем же и в памяти.
     let settled = controller.document().clone();
     let copied = parts_copied(|| {
-        let tied = settled.clone().moving_to(&Knowledge::default());
+        let mut tied = settled.clone();
+        tied.tie_together(&Knowledge::default());
         assert!(tied.is_same(&settled));
     });
     assert_eq!(copied, 0);

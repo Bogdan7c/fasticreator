@@ -120,7 +120,8 @@ impl Draft {
     }
 
     fn plan(&self) -> Result<PlaybackPlan, EngineError> {
-        PlaybackPlan::snapshot(&self.order.document)
+        // Громкость бывает и ведомой: её ведёт звук соседней дорожки.
+        PlaybackPlan::snapshot(&self.order.knowledge.hear(&self.order.document))
             .map_err(|error| EngineError::InvalidRequest(error.to_string()))
     }
 

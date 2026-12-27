@@ -26,7 +26,7 @@ pub(super) fn paint(
     let Some(released) = clip.released_at().or(flows) else {
         return;
     };
-    let Some(bodies) = document.knowledge().bodies() else {
+    let Some(bodies) = document.knowledge().bodies_of(document.project()) else {
         return;
     };
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));

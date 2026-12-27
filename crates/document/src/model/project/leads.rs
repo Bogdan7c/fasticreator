@@ -109,6 +109,24 @@ impl TiedKnob {
         })
     }
 
+    /// Клипы с ведущей ручкой, какими их нашли.
+    pub(in crate::model) fn clips(&self) -> impl Iterator<Item = &Clip> {
+        self.pieces.iter().map(|(clip, _)| clip)
+    }
+
+    /// Та же ведущая, но клипы у неё поправлены. Записанное движение посчитают по ним заново.
+    pub(in crate::model) fn with_clips(&self, change: impl Fn(&mut Clip)) -> Self {
+        let mut pieces = self.pieces.clone();
+        for (clip, _) in &mut pieces {
+            change(clip);
+        }
+        Self {
+            start: self.start,
+            pieces,
+            course: OnceLock::new(),
+        }
+    }
+
     /// Откуда ведущая начинала.
     pub fn origin(&self) -> Option<KnobValue> {
         let (clip, knob) = self.pieces.first()?;

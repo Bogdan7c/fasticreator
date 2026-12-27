@@ -471,6 +471,8 @@ impl PlaybackBridge {
         // Рамкам и ручкам ждать расчёт нельзя: они берут последнее, что готово.
         let bodies = plan.bodies().map(|bodies| bodies.unhurried());
         let told = knowledge.with_bodies(project, bodies);
+        // Окно смотрит из одного места, и другие миры держали бы видеопамять зря.
+        let told = told.watching_only(&[project.place()]);
         self.trials.want(unfamiliar_effects(project));
         let previous = self.loaded.replace(Loaded {
             version,

@@ -15,14 +15,13 @@
 //! - контрольная точка [`SavePoint`] говорит, отличается ли документ от сохранённого.
 
 // Импортируем системное время: время сохранения приходит от успешной записи файла.
-use crate::model::knowledge::{Knowledge, KnownProject};
+use crate::model::knowledge::Knowledge;
 use std::{mem, time::SystemTime};
 
 // Импортируем типы документа, которые нужны применению команд.
 use crate::model::identity::{IdentitySource, ProjectId, ProjectIdentity};
 use crate::model::project::{Place, Project};
 
-use super::applying::apply_one;
 // Импортируем типизированные команды монтажа.
 use super::command::EditorCommand;
 // Импортируем причины отказа команд.
@@ -35,7 +34,7 @@ use super::history::{
 };
 // Импортируем описание изменения документа.
 use super::outcome::{DocumentChange, Snapshots};
-use super::publish::{Prepared, prepare, tidy_after};
+use super::publish::{Prepared, carry_out_in_hand, prepare, tidy_after};
 // Импортируем контрольную точку сохранения и её состояние для интерфейса.
 use super::savepoint::{DocumentOrigin, SaveBegin, SavePoint, SaveState, SaveTarget, SaveTicket};
 // Импортируем результат команды и ревизию через реэкспорт модуля.
@@ -85,8 +84,9 @@ impl EditorController {
     pub fn with_history(mut document: Project, limits: HistoryLimits) -> Self {
         document.stand_back();
         document.adopt_numbers();
+        document.tie_together(&Knowledge::default());
         // История и контрольная точка начинаются от одного и того же состояния документа.
-        let mut controller = Self {
+        Self {
             // Документ открывается на первой записи истории.
             history: History::new(&document, limits),
             // Точка сохранения берёт эталоном загруженный документ.
@@ -100,9 +100,7 @@ impl EditorController {
             typing: false,
             knowledge: Knowledge::default(),
             identities: None,
-        };
-        controller.confirmed.tie_together(&controller.knowledge);
-        controller
+        }
     }
 
     /// То же, но каждый проект отсюда получает личность: открытый сейчас, новый, прочитанный без неё и независимая копия.
@@ -145,25 +143,10 @@ impl EditorController {
         &self.knowledge
     }
 
-    /// Документ вместе с посчитанным о нём: так его показывают.
-    pub fn known(&self) -> KnownProject<'_> {
-        KnownProject::new(self.document(), &self.knowledge)
-    }
-
     /// Принимает новые ответы служб. Документ, его версия, история и признак сохранности остаются прежними, а картинка
-    /// от ответов меняется.
-    ///
-    /// Производное поправляют только в нынешних снимках: записи истории помнят то, что было услышано к их времени.
+    /// от ответов меняется: читают документ вместе с ними.
     pub fn learn(&mut self, knowledge: Knowledge) {
-        let is_same_sound = self.knowledge.heard() == knowledge.heard();
         self.knowledge = knowledge;
-        if is_same_sound {
-            return;
-        }
-        self.confirmed.tie_together(&self.knowledge);
-        if let Some(gesture) = &mut self.gesture {
-            gesture.tie_together(&self.knowledge);
-        }
     }
 
     /// Версия подтверждённого документа. Ни навигация, ни кадры предпросмотра её не меняют.
@@ -387,7 +370,6 @@ impl EditorController {
     // Заменяем живой документ состоянием из истории.
     fn restore(&mut self, snapshot: HistorySnapshot) -> CommandOutcome {
         let before = mem::replace(&mut self.confirmed, snapshot.document);
-        self.confirmed.tie_together(&self.knowledge);
         // Ревизия растёт вперёд, а не откатывается: превью не должно принять старый расчёт за свежий.
         self.revision = self.revision.advanced();
         // Признак несохранённых изменений считается от вернувшегося содержимого:
@@ -508,6 +490,7 @@ impl EditorController {
             document.remove_all_empty_tracks();
         }
         document.adopt_numbers();
+        document.tie_together(&Knowledge::default());
         // Жест относился к прежнему проекту и не переносится на новый.
         self.gesture = None;
         // История нового проекта начинается с его собственного состояния.
@@ -529,7 +512,6 @@ impl EditorController {
         self.confirmed = document;
         // Номера материалов в другом проекте свои: прежние ответы к нему не относятся.
         self.knowledge = self.knowledge.for_another_project();
-        self.confirmed.tie_together(&self.knowledge);
         // Ревизия растёт, а не начинается сначала: превью не примет снимок старого проекта за новый.
         self.revision = self.revision.advanced();
         // Возвращаем ревизию, на которой стоит открытый документ.
@@ -537,18 +519,11 @@ impl EditorController {
     }
 }
 
-/// Команда под рукой: порядок после себя она не наводит, это сделает подтверждение.
 fn under_the_hand(
     place: Place,
     knowledge: &Knowledge,
 ) -> impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError> {
-    move |document, command| {
-        let change = apply_one(document, place, command, knowledge)?;
-        if !change.is_unchanged() {
-            document.tie_together(knowledge);
-        }
-        Ok(change)
-    }
+    move |document, command| carry_out_in_hand(document, place, command, knowledge)
 }
 
 /// Документ, каким его видит ведущий рукой. Отдельная функция, а не метод: точка сохранения меняется, пока документ

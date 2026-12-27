@@ -39,8 +39,6 @@ fn apply_finally(
     let seen = document.seen_from(place, knowledge);
     let strict = knowledge.for_command(&seen.map_err(CommandError::PlaceGone)?);
     let mut attempt = document.clone();
-    // Звук клипам раздан тем набором, что был раньше: молчать о неуслышанном умеет только этот.
-    attempt.tie_together(&strict);
     let result = carry_out(&mut attempt, place, command, &strict);
     let unanswered = strict.unanswered();
     if !unanswered.is_empty() {
@@ -48,7 +46,6 @@ fn apply_finally(
     }
     let change = result?;
     if !change.is_unchanged() {
-        attempt.tie_together(knowledge);
         *document = attempt;
     }
     Ok(change)

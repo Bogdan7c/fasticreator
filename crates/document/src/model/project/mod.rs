@@ -138,6 +138,7 @@ mod track_repair;
 mod trackable;
 mod tracking;
 mod transitions;
+mod under_sound;
 mod voice_takes;
 mod wraps;
 mod writing;

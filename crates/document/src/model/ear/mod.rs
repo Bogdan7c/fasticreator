@@ -207,6 +207,10 @@ impl Ear {
         !is_same
     }
 
+    pub(in crate::model) fn untie(&mut self) {
+        self.tied = None;
+    }
+
     /// Двигают ли оба уха клип одинаково: и просят, и слышат одно.
     pub fn hears_like(&self, other: &Self) -> bool {
         self == other && self.tied == other.tied

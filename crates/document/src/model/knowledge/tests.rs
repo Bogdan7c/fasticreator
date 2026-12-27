@@ -73,12 +73,12 @@ fn a_new_answer_makes_a_new_version_and_leaves_the_old_one_alone() {
 
     let fallen = heard.with_bodies(&project, Some(Arc::new(TellsRide(Told::NotReady))));
     assert!(fallen.revision() > heard.revision());
-    assert!(fallen.bodies().is_some() && heard.bodies().is_none());
-    assert!(fallen.without_bodies().bodies().is_none());
+    assert!(fallen.bodies_of(&project).is_some() && heard.bodies_of(&project).is_none());
+    assert!(fallen.without_bodies().bodies_of(&project).is_none());
 
     let next = fallen.for_another_project();
     assert!(next.revision() > fallen.revision());
-    assert!(next.bodies().is_none() && !next.heard().knows(file));
+    assert!(next.bodies_of(&project).is_none() && !next.heard().knows(file));
 }
 
 /// Та же просьба о другом содержимом файла — другой вопрос: прежний путь к нему не относится.

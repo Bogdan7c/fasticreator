@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 pub struct AsksOthers(OnceLock<bool>);
 
 impl Clip {
-    fn asks_others(&self) -> bool {
+    pub(super) fn asks_others(&self) -> bool {
         *self.0.notes().0.get_or_init(|| {
             let mut motions = self.motions().as_slice().iter();
             self.leans_on_others()
@@ -38,13 +38,6 @@ impl<'a> MontageView<'a> {
 }
 
 impl Project {
-    /// Тот же документ, клипы которого идут под то, что услышано к этому времени.
-    #[must_use]
-    pub fn moving_to(mut self, knowledge: &Knowledge) -> Self {
-        self.tie_together(knowledge);
-        self
-    }
-
     /// Доводит до порядка всё, что клипы берут у других: звук, под который они идут, и ручки, которые
     /// их ведут. Вызывается после любой правки. Это производное: файл и сравнение о нём не знают.
     pub(crate) fn tie_together(&mut self, knowledge: &Knowledge) {

@@ -208,6 +208,8 @@ impl Project {
 
     /// Открытый главный монтаж в другом кадре.
     fn framed(&self, format: &FrameFormat, knowledge: &Knowledge) -> Self {
+        // Место в другом кадре вещь получает там, откуда её отпустили: тела считают уже по этой раскладке.
+        let knowledge = &knowledge.without_bodies();
         let mut raw = self.clone();
         let main = self.settings.frame_size();
         raw.settings = self
@@ -341,6 +343,7 @@ impl Project {
 
     /// Возвращает поправленный документ в основной кадр. `before` — каким он хранился до правки.
     fn unframed(mut self, before: &Self, format: &FrameFormat, knowledge: &Knowledge) -> Self {
+        let knowledge = &knowledge.without_bodies();
         let size = self.settings.frame_size();
         self.settings = self
             .settings

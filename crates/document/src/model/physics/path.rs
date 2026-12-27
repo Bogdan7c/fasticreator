@@ -70,6 +70,13 @@ pub trait Bodies: Send + Sync {
     fn strikes_of(&self, clip: ClipId, within: TimeRange) -> Vec<Strike>;
 }
 
+/// Посчитанное лежит в видеопамяти: описывать нечего.
+impl std::fmt::Debug for dyn Bodies {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Bodies")
+    }
+}
+
 /// Клип или его часть обо что-то ударились.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Strike {
