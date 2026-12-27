@@ -494,13 +494,14 @@ fn the_trial_knows_the_price_of_a_step() {
     let snow = sample("falling-snow");
     let cost = try_out(&gpu, snow.effect()).unwrap();
     // Заход по сетке стоит копейки. Дорогой запуск маленького соседнего шага не должен резать его на крошки: разгон
-    // дыма тогда шёл бы полминуты.
+    // дыма тогда шёл бы полминуты. С чужой ценой порция падает до 1–3 тысяч мест на программной видеокарте и до 16 тысяч
+    // на Radeon 780M, а со своей даже на слабой машине держится около ста тысяч.
     for name in ["falling-snow", "flying-flag", "drifting-smoke"] {
         let own = sample(name);
         let cost = try_out(&gpu, own.effect()).unwrap();
         let steps = own.effect().machine().unwrap().steps().len();
         let largest = (0..steps).map(|step| cost.items_at_once(step, 0.0)).max();
-        assert!(largest > Some(100_000), "{name}: {largest:?}");
+        assert!(largest > Some(20_000), "{name}: {largest:?}");
     }
     let plain = EffectCost::BUILT_IN.frame_time(FRAME);
     assert!(cost.frame_time(FRAME) > plain);

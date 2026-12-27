@@ -7,7 +7,7 @@ use recorder::{LostBy, LostRecords, TriggerKind};
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use trace::Window;
 
@@ -139,23 +139,33 @@ fn what_was_there_at_the_moment_of_pinning_stays() {
 /// почти всё, а недополученное посчитано.
 #[test]
 fn a_storm_makes_the_recorder_look_more_often() {
+    const RING: u32 = 1024;
+    const REST: Duration = Duration::from_millis(100);
     let mut settings = common::on_disk();
-    settings.memory.records_per_thread = 1024;
-    settings.pace.collect_every = Duration::from_millis(100);
+    settings.memory.records_per_thread = RING;
+    settings.pace.collect_every = REST;
     settings.disk.flush_every = Duration::from_millis(50);
     let stand = stand(settings);
     let writer = stand.writer();
     const STORM: u64 = 300;
+    let began = Instant::now();
     for portion in 0..STORM {
         // Сто записей в миллисекунду: за назначенный срок кольцо обернулось бы десять раз.
         common::write_steps(&writer, portion * 100..(portion + 1) * 100);
         std::thread::sleep(Duration::from_millis(1));
     }
+    let lasted = began.elapsed();
     stand.flight.flush(PATIENCE);
     let status = stand.flight.status().disk;
     let written = common::steps(&stand.read_disk().0).len() as u64;
     assert_eq!(written, status.written_records);
     assert_eq!(written + status.displaced_records, STORM * 100);
-    // С постоянным сроком дошла бы десятая часть.
-    assert!(written > STORM * 100 / 3, "дошло {written}");
+    // С постоянным сроком за каждый заход дошло бы не больше одного кольца, и ещё одно — в конце. На медленной машине
+    // буря длится дольше, поэтому счёт идёт от неё, а не от числа записей.
+    let visits = lasted.as_secs_f64() / REST.as_secs_f64() + 1.0;
+    let at_steady_pace = visits * f64::from(RING);
+    assert!(
+        written as f64 > at_steady_pace * 1.5,
+        "дошло {written}, а без спешки дошло бы {at_steady_pace:.0}"
+    );
 }
