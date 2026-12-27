@@ -106,10 +106,7 @@ impl Session {
             return receipt_of(reply);
         }
         inside.hub.confirm(&permit, now)?;
-        let object = ObjectId {
-            kind: ObjectKind::Clip,
-            id: set.object,
-        };
+        let object = ObjectId::Clip(set.object);
         let changed_at = inside.document.changed_at.get(&set.object).copied();
         if let Some(changed_at) = changed_at.filter(|changed| *changed > set.expected) {
             let refusal = Refusal {
@@ -134,6 +131,7 @@ impl Session {
         inside.applied.push((link.client(), set.key.clone()));
         let touched = vec![Touched {
             object,
+            place: Place::root(MAIN),
             change: Change::Changed,
             properties: vec![format!("value={}", set.value)],
         }];
@@ -212,7 +210,9 @@ impl Mirror {
             self.document.revision = revision.0;
             for touched in touched {
                 let value = touched.properties[0].strip_prefix("value=").unwrap();
-                let id = touched.object.id;
+                let ObjectId::Clip(id) = touched.object else {
+                    panic!("сессия правит только клипы");
+                };
                 self.document.values.insert(id, value.parse().unwrap());
                 self.document.changed_at.insert(id, revision.0);
             }

@@ -14,7 +14,7 @@ pub struct Command {
     /// создала более ранняя команда этого же пакета.
     #[serde(default)]
     pub input: Value,
-    /// Имя созданного для следующих команд пакета.
+    /// Имя созданного для следующих команд пакета: им зовут всё, что создала команда.
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     pub created_as: Option<String>,
 }
@@ -56,8 +56,12 @@ pub enum Change {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Touched {
     pub object: ObjectId,
+    /// Монтаж, вид и формат, к которым относится перемена: один клип в двух видах графики — это разные настройки.
+    /// У того, что ни в одном монтаже не стоит (файлы, таблицы, сам проект), — главный монтаж.
+    pub place: Place,
     pub change: Change,
-    /// Изменённые свойства. Пусто у созданного и удалённого.
+    /// Изменённые свойства. Пусто у созданного и удалённого. Имя — путь внутри чтения этого объекта: «fades»,
+    /// «knobs.opacity» (постоянное значение ручки), «keys.opacity» (её ключи или то, кто её ведёт).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<String>,
 }

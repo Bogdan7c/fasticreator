@@ -158,13 +158,17 @@ impl Refusals {
         limits: &ClientLimits,
     ) -> bool {
         let is_same = |known: &Refusal| {
-            (known.code, &known.reason, known.missing_right, known.object)
-                == (
-                    refusal.code,
-                    &refusal.reason,
-                    refusal.missing_right,
-                    refusal.object,
-                )
+            (
+                known.code,
+                &known.reason,
+                known.missing_right,
+                &known.object,
+            ) == (
+                refusal.code,
+                &refusal.reason,
+                refusal.missing_right,
+                &refusal.object,
+            )
         };
         let known = self.0.iter_mut().find(|noted| is_same(&noted.note.refusal));
         if let Some(noted) = known {

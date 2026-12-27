@@ -131,10 +131,8 @@ fn a_huge_answer_makes_room_for_itself() {
     let done = Reply::Done(json!(null));
     hub.remember(link, &keys[0], done.clone(), at(0));
     let clip = |id| Touched {
-        object: ObjectId {
-            kind: ObjectKind::Clip,
-            id,
-        },
+        object: ObjectId::Clip(id),
+        place: Place::root(VariantId(1)),
         change: Change::Changed,
         properties: Vec::new(),
     };
