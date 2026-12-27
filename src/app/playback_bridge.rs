@@ -599,8 +599,12 @@ impl PlaybackBridge {
         );
         player.observe_levels(levels.with_loudness(loudness.short_term, loudness.integrated));
         self.collect_issues(&sound_issues);
-        if let Some(reason) = device_error {
-            self.report(EngineError::AudioDevice(reason));
+        match device_error {
+            Some(reason) => self.report(EngineError::AudioDevice(reason)),
+            // Карта вернулась: следующий её отказ — новая поломка, о нём тоже надо сказать.
+            None => self
+                .reported
+                .retain(|error| !matches!(error, EngineError::AudioDevice(_))),
         }
         if let Some(frame) = frame {
             self.shown_at = Some(frame.at);

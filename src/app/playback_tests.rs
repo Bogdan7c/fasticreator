@@ -194,6 +194,23 @@ fn a_failure_is_explained_once() {
     assert_eq!(app.state.last_notice.as_deref(), Some("другое сообщение"));
 }
 
+/// Наушники вынули, вернули и вынули снова: человек узнаёт об обоих разах.
+#[test]
+fn a_sound_card_lost_again_is_explained_again() {
+    let (mut app, context) = demo_app();
+    for (start, reason) in [(0.1, "нет устройства"), (0.4, "нет устройства")]
+    {
+        app.fake_playback().state().device_error = Some(reason.into());
+        run_frame(&context, &mut app, Vec::new(), start);
+        let notice = app.state.last_notice.clone().unwrap();
+        assert!(notice.contains("sound"), "{start}: {notice}");
+        app.fake_playback().state().device_error = None;
+        app.state.notify("другое сообщение");
+        run_frame(&context, &mut app, Vec::new(), start + 0.1);
+        assert_eq!(app.state.last_notice.as_deref(), Some("другое сообщение"));
+    }
+}
+
 #[test]
 fn preview_quality_and_canvas_reach_the_engine() {
     use crate::model::settings::{FrameAspectPreset, PreviewQuality};

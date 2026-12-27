@@ -5,6 +5,6 @@
 - Interface changes: look at the golden candidates before accepting; run the app once on a live project.
 - Text that never fits or controls that do nothing are defects.
 - Shortcut changed -> `docs/editing.md`; engine behaviour changed -> `docs/media-engine.md`.
-- Commit locally on the working branch; do not push without the owner.
+- A checked step of an approved stage is merged into `main` and pushed (AGENTS.md, Stage workflow).
 
 Older notes: `mem:history/task_completion-until-2026-10`.

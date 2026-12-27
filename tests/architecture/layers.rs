@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 const ORDER: &[&str] = &[
     // Будущий крейт `document`.
     "atomic_file",
+    "personal_home",
     "lut_file",
     "model",
     "spoken",
@@ -77,6 +78,7 @@ const EXTERN_BANS: &[(&[&str], &[&[&str]])] = &[
     (
         &[
             "atomic_file",
+            "personal_home",
             "lut_file",
             "saving",
             "model",

@@ -51,3 +51,9 @@ Done on clips, see `mem:neural`.
 ## Joins and gain
 - `engine/timeline.rs::Seams`: a 4 ms fade on both sides of a join where material was cut out. A plain split gets none and stays sample-exact (`engine/seam_tests.rs`).
 - Clip gain is measured every `GAIN_STEP` = 64 samples and goes in a straight line between the measurements: steps on a short fade were audible as clicks.
+
+## Sound card and edges (27.12.2026)
+- `AudioMixer::start_over` = new start or jump: forgets heard/arrived marks, tails, read-ahead, limiter and effect state; files stay open. Without it a deleted clip rings again after a restart.
+- `playback/sound/{dial,pulse}.rs`: the card callback takes no locks and does not allocate (test reads the source of the four callback files against an allow-list). ~1 s without callbacks or a cpal error -> device reopened, picture goes on by the system clock. `Player::card_report()`, `Player::set_soft_edge` (limits in `SoftEdge`; not yet a user setting).
+- Tests: `restart_tests`, `lock_free`, `restart`, `audio/golden.rs` (bit-exact golden mixes).
+- `src/sound_balance` (was `src/app/sound_balance`).

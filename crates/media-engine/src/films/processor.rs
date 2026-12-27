@@ -272,6 +272,13 @@ impl ProcessorTrack {
         if status < 0 {
             return Err(encode_error(Error::from(status)));
         }
+        // NV12: полтора байта на точку. Прокси процессорным кодеком — разрешённый владельцем обход видеопамяти.
+        let bytes = u64::from(self.size.width) * u64::from(self.size.height) * 3 / 2;
+        renderer.gpu().note_transfer(
+            gpu::TransferDirection::FromCard,
+            gpu::TransferReason::Codec,
+            bytes,
+        );
         let mut ready = frame::Video::new(self.format, self.size.width, self.size.height);
         self.scaler.run(&taken, &mut ready).map_err(encode_error)?;
         ready.set_pts(Some(index));

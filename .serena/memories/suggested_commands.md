@@ -1,5 +1,7 @@
 # Commands
 
+- The single check: `cargo xtask check` (fmt, architecture rules, clippy twice, all tests, clean tree); after every edit `cargo xtask check --fast`; as in CI `--profile ci-linux` (software Vulkan). What CI cannot verify: `tests/architecture/ci-unverified.txt`. See `docs/core/checks.md`.
+
 - Fast check: `cargo check -p fasticreator --all-targets`; one area: `cargo test -p fasticreator --bins <filter>`.
 - Suites (independent, can run in parallel after one build): `cargo test -p media-engine`, `cargo test -p fasticreator --bins`, `cargo test -p fasticreator-ui`, native window tests in `tests/`.
 - Lint/format: `cargo clippy --workspace --all-targets`, `cargo fmt --all --check`.

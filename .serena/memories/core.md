@@ -48,6 +48,10 @@ Owner decisions (binding):
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.
 - `src/shell` native window and shared GPU device: `mem:native-shell`, `mem:egui-boundary`.
 - `crates/fasticreator-ui` painter primitives and icons: `mem:icon-glyphs`.
+- 4.Core block (one core, many clients): plan and journal `docs/core/plan.md`, binding contracts `docs/core/contracts.md`, capability inventory `docs/core/coverage*` (checked by `tools/coverage_check.py`). Ready crates: `crates/trace` (event record, no std beyond threads), `crates/protocol` (messages), `crates/measure` (where letters and copies stand, shared by document and engine).
+- Module directions inside `src` are enforced: `tests/architecture/{layers,crates,bypass}.rs`, exceptions only shrink. New module -> put it into `ORDER`; new crate -> `RULES`; new `#[ignore]` -> `tests/ignored.txt`.
+- Refusal texts live in `src/refusal_words` (window and headless share them), user tool settings in `src/preferences`, speech of a montage in `src/spoken`, personal folders in `src/personal_home.rs`.
+- Former names: OpenCut, Fasticut. Signatures `fasticut-project`/`opencut-project`, `.fcut`/`.ocut`, `.fcuttemplate` are read, never written; former personal folders are renamed at start and a symlink stays (`personal_home::adopt_former_folders`).
 - Commands `mem:suggested_commands`, done criteria `mem:task_completion`, versions `mem:tech_stack`.
 
 ## Invariants
@@ -55,7 +59,7 @@ Owner decisions (binding):
 - A clip's stream must exist in its source and match the track kind. Sources without sound, without picture and still images are normal.
 - Document change that does not affect output (markers, selection, names) must not touch playback.
 - One gesture or command = one history entry; no-op creates none.
-- File `.fcreator` (current version: `FORMAT_VERSION` in `src/project_file`; the lowest that fits the content is written); new optional fields are written only when non-default, old `.ocut` files stay readable (owner has a real one).
+- File `.fcreator` (current version: `FORMAT_VERSION` in `src/project_file`; the lowest that fits the content is written); new optional fields are written only when non-default, old `.fcut` and `.ocut` files stay readable.
 - UI strings English, no third-party trademarks (test in `config`); code comments Russian for non-obvious logic.
 - No buttons without an action.
 
