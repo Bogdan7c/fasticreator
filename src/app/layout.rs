@@ -285,6 +285,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 shown_at: presented.map(|frame| frame.at()),
                 status: state.player.preview_status(),
                 scopes,
+                quality: controller.view().preview_quality(),
             };
             // Выделение остаётся входом inspector и overlays, но не изображения preview.
             preview::show(

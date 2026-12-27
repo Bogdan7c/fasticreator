@@ -3,7 +3,7 @@
 //! Ведёт сохранение приложение, а объясняет его тот, кто показывает. Здесь только их общий язык.
 use crate::{
     model::identity::ProjectIdentity,
-    model::{ids::MediaId, project::Project},
+    model::{ids::MediaId, project::Project, window_view::WindowView},
     project_file::{LoadError, WriteError},
 };
 use std::{path::PathBuf, time::SystemTime};
@@ -66,6 +66,8 @@ pub enum SaveEvent {
     ProjectOpened {
         /// Личность, записанная в файле.
         identity: Option<ProjectIdentity>,
+        /// Как на проект смотрели, когда его записывали.
+        view: WindowView,
         // Путь файла проекта.
         path: PathBuf,
         // Прочитанный документ: он уже проверен целиком.

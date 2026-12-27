@@ -38,19 +38,8 @@ impl EditorApp {
                 PreviewAction::RecordVoice => self.toggle_voice_recording(),
                 // Canvas возвращает обычные команды и границы жеста: история остаётся владельцем controller.
                 PreviewAction::Editor(action) => self.apply_actions(vec![action]),
-                // Качество является настройкой документа и поэтому идёт через history command.
                 PreviewAction::SetPreviewQuality(quality) => {
-                    // Берём прежние настройки без заимствования controller на время команды.
-                    let settings = self
-                        .controller
-                        .document()
-                        .project_settings()
-                        .with_preview_quality(quality);
-                    // Применяем обычной командой, чтобы Undo вернул предыдущее качество.
-                    self.apply_actions(vec![EditorAction::Command(
-                        EditorCommand::SetProjectSettings { settings },
-                    )]);
-                    // Новая ревизия и качество требуют нового снимка.
+                    self.controller.view_mut().draw_in(quality);
                     self.sync_preview();
                 }
                 // Пропорция кадра — тоже сохранённая геометрия проекта.

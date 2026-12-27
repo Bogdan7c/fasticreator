@@ -43,6 +43,14 @@ impl FrameSize {
         self.height
     }
 
+    /// Вдвое меньше по каждой стороне. Нечётная округляется вверх: пустого кадра не бывает.
+    pub(crate) const fn halved(self) -> Self {
+        Self {
+            width: self.width.div_ceil(2),
+            height: self.height.div_ceil(2),
+        }
+    }
+
     // Считаем соотношение сторон для геометрии превью.
     pub fn aspect_ratio(self) -> f32 {
         // Делим ширину на высоту: результат нужен только для пикселей экрана.
@@ -278,47 +286,6 @@ impl Default for AudioSettings {
     }
 }
 
-// Качество кадра предпросмотра: это свойство проекта, а не фиктивная подпись панели.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-// Объявляем доступные режимы качества preview.
-pub enum PreviewQuality {
-    // Черновой режим снижает размер запрашиваемого кадра и уменьшает работу исполнителя.
-    Draft,
-    // Полный режим просит кадр в размере проекта.
-    Full,
-}
-
-// Реализация перечисления качества preview.
-impl PreviewQuality {
-    // Все варианты в стабильном порядке для меню выбора.
-    pub const ALL: [Self; 2] = [Self::Draft, Self::Full];
-
-    // Отдаём короткую подпись текущего режима.
-    pub const fn label(self) -> &'static str {
-        // Выбираем подпись по конкретному качеству.
-        match self {
-            // Черновое качество.
-            Self::Draft => "Draft",
-            // Полное качество.
-            Self::Full => "Full",
-        }
-    }
-
-    // Выбираем фактический размер кадра preview из качества и геометрии проекта.
-    pub const fn frame_size(self, project_size: FrameSize) -> FrameSize {
-        // Полное качество не меняет геометрию запроса.
-        match self {
-            // Черновой режим уменьшает обе стороны вдвое, округляя нечётную сторону вверх.
-            Self::Draft => FrameSize {
-                width: project_size.width.div_ceil(2),
-                height: project_size.height.div_ceil(2),
-            },
-            // Полный режим сохраняет размер проекта.
-            Self::Full => project_size,
-        }
-    }
-}
-
 // Готовые пропорции кадра: выбор меняет настоящую геометрию проекта.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 // Объявляем пресеты соотношения сторон.
@@ -418,8 +385,6 @@ pub struct ProjectSettings {
     frame_rate: FrameRate,
     // Параметры звуковой дорожки проекта.
     audio: AudioSettings,
-    // Качество кадров preview: сохраняется вместе с проектом и влияет на запрос медиасервису.
-    preview_quality: PreviewQuality,
     keep_ends: KeepEnds,
     motion_blur: MotionBlur,
 }
@@ -437,8 +402,6 @@ impl Default for ProjectSettings {
             frame_rate: DEFAULT_FRAME_RATE,
             // Эталонный звук 48 кГц стерео.
             audio: DEFAULT_AUDIO_SETTINGS,
-            // Полное качество preview сохраняет текущий вид нового проекта без сюрпризов.
-            preview_quality: PreviewQuality::Full,
             keep_ends: KeepEnds::default(),
             motion_blur: MotionBlur::default(),
         }
@@ -482,8 +445,6 @@ impl ProjectSettings {
             frame_rate,
             // Параметры звука проекта.
             audio,
-            // Новые проекты и старый конструктор начинают с полного качества preview.
-            preview_quality: PreviewQuality::Full,
             keep_ends: KeepEnds::default(),
             motion_blur: MotionBlur::default(),
         }
@@ -528,12 +489,6 @@ impl ProjectSettings {
         self.audio
     }
 
-    // Отдаём сохранённое качество кадров preview.
-    pub const fn preview_quality(self) -> PreviewQuality {
-        // Возвращаем режим без копирования.
-        self.preview_quality
-    }
-
     // Собираем копию настроек с другим размером кадра проекта.
     pub const fn with_frame_rate(self, frame_rate: FrameRate) -> Self {
         Self { frame_rate, ..self }
@@ -571,17 +526,8 @@ impl ProjectSettings {
     }
 
     pub const fn with_frame_size(self, frame_size: FrameSize) -> Self {
-        // Заменяем только геометрию кадра, сохраняя частоту, звук и качество preview.
+        // Заменяем только геометрию кадра, сохраняя частоту и звук.
         Self { frame_size, ..self }
-    }
-
-    // Собираем копию настроек с другим качеством preview.
-    pub const fn with_preview_quality(self, preview_quality: PreviewQuality) -> Self {
-        // Заменяем только качество preview, не меняя геометрию и параметры аудио.
-        Self {
-            preview_quality,
-            ..self
-        }
     }
 
     // Готовим подпись настроек для статусной строки: "1920×1080 30fps".
@@ -697,26 +643,12 @@ mod tests {
         assert_eq!(FrameSize::new(1000, 500).unwrap().aspect_label(), "2:1");
     }
 
-    // Проверяем, что качество preview хранится в проекте и меняет фактический размер запроса.
+    /// Вертикальный пресет задаёт геометрию проекта, а не косметику показа.
     #[test]
-    // Тест качеств draft/full и явного пресета соотношения сторон.
-    fn preview_quality_and_aspect_are_project_settings() {
-        // Полное качество не уменьшает кадр проекта.
-        let full = PreviewQuality::Full.frame_size(FrameSize::new(1920, 1080).unwrap());
-        // Размер full совпадает с размером документа.
-        assert_eq!(full, FrameSize::new(1920, 1080).unwrap());
-        // Draft уменьшает каждую ось вдвое до отправки provider.
-        let draft = PreviewQuality::Draft.frame_size(FrameSize::new(1920, 1080).unwrap());
-        // Размер draft меньше, но сохраняет соотношение.
-        assert_eq!(draft, FrameSize::new(960, 540).unwrap());
-        // Устанавливаем draft только через immutable настройки проекта.
-        let settings = ProjectSettings::default().with_preview_quality(PreviewQuality::Draft);
-        // Новый режим доступен читающему коду без отдельного UI-флага.
-        assert_eq!(settings.preview_quality(), PreviewQuality::Draft);
-        // Вертикальный пресет задаёт геометрию проекта, а не косметику preview.
-        assert_eq!(
-            FrameAspectPreset::Portrait.frame_size(),
-            FrameSize::new(1080, 1920).unwrap()
-        );
+    fn aspect_is_a_project_setting() {
+        let vertical = FrameSize::new(1080, 1920).unwrap();
+        assert_eq!(FrameAspectPreset::Portrait.frame_size(), vertical);
+        let settings = ProjectSettings::default().with_frame_size(vertical);
+        assert_eq!(settings.frame_size(), vertical);
     }
 }

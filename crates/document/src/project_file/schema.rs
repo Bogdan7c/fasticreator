@@ -20,6 +20,7 @@ use super::steadiness::SteadinessFile;
 use super::tables::TableEntryFile;
 use super::text::{TextDesignFile, TextPartFile, WordTimeFile};
 use super::tracking::{FollowFile, TrackedObjectFile};
+use super::view::{PreviewQualityFile, ViewFile};
 use crate::model::motion_blur::MotionBlur;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -61,6 +62,9 @@ pub struct FileEnvelope {
     /// Личность проекта: она лежит рядом с документом и в него не входит.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<IdentityFile>,
+    /// Как окно смотрело на проект. Обычный вид не записывается.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ViewFile>,
     // Описание документа.
     pub project: ProjectFile,
 }
@@ -86,9 +90,10 @@ pub struct SettingsFile {
     pub frame_rate: FrameRateFile,
     // Параметры звука проекта.
     pub audio: AudioFile,
-    // Качество preview: старые файлы получают Full через значение по умолчанию.
-    #[serde(default)]
-    pub preview_quality: PreviewQualityFile,
+    /// Качество просмотра до версии 51: теперь оно лежит рядом с документом, в [`FileEnvelope::view`]. Читается, но не
+    /// пишется.
+    #[serde(default, skip_serializing)]
+    pub preview_quality: Option<PreviewQualityFile>,
     /// У каких клипов ключи держатся за края.
     #[serde(default, skip_serializing_if = "is_default")]
     pub keep_ends: KeepEndsFile,
@@ -128,18 +133,6 @@ pub struct AudioFile {
     /// Потолок пиков в децибелах.
     #[serde(default, skip_serializing_if = "is_default")]
     pub ceiling_db: f64,
-}
-
-// Качество preview в файле проекта.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-// Записываем режим строчным именем, чтобы файл читался глазами.
-#[serde(rename_all = "lowercase")]
-pub enum PreviewQualityFile {
-    // Черновой кадр.
-    Draft,
-    // Полный кадр: старые файлы без поля `preview_quality` получают именно этот режим.
-    #[default]
-    Full,
 }
 
 /// У каких клипов ключи появления и ухода держатся за края.
@@ -1097,6 +1090,7 @@ mod tests {
             // Версия формата.
             version: FORMAT_VERSION,
             identity: None,
+            view: None,
             // Пустой документ с эталонными настройками.
             project: ProjectFile {
                 next_number: None,
@@ -1122,8 +1116,7 @@ mod tests {
                         master_db: 0.0,
                         ceiling_db: 0.0,
                     },
-                    // Сохраняем полное качество по умолчанию: старые файлы читаются тем же режимом.
-                    preview_quality: PreviewQualityFile::Full,
+                    preview_quality: None,
                     keep_ends: KeepEndsFile::Graphics,
                     motion_blur: MotionBlurFile::default(),
                 },

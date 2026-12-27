@@ -271,6 +271,7 @@ fn an_absent_font_does_not_hide_absent_files() {
         path: "film.fcreator".into(),
         document,
         identity: None,
+        view: Default::default(),
         written_at: None,
         unresolved: vec![MediaId::from_value(7)],
     }]);

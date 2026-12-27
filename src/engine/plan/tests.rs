@@ -7,7 +7,7 @@ use crate::model::creative::{EffectKind, EffectPlacement};
 use crate::model::keyframe::{Easing, StyleParameter};
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipContent, ClipSpec, Place, Speed, TrackState};
-use crate::model::settings::{AudioSettings, FrameRate, FrameSize, PreviewQuality};
+use crate::model::settings::{AudioSettings, FrameRate, FrameSize};
 use crate::model::text::{TextAlignment, TextColor, TextEdit, TextStyle, whole_style};
 use crate::model::time::TimeRange;
 use crate::state::selection::ClipSelection;
@@ -61,8 +61,7 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
         FrameSize::new(1080, 1920).unwrap(),
         FrameRate::new(30000, 1001).unwrap(),
         AudioSettings::new(44100, 6).unwrap(),
-    )
-    .with_preview_quality(PreviewQuality::Draft);
+    );
     let mut project = Project::new(settings);
     let source = project
         .add_source(

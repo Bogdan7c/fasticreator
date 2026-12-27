@@ -31,7 +31,8 @@ use crate::model::media::MediaKind;
 // Импортируем типы документа, которые описывает файл.
 use crate::model::project::{Clip, ClipContent, Project, SequenceId, Track, TrackKind};
 // Импортируем настройки проекта: размер кадра, частота и звук.
-use crate::model::settings::{FrameRate, PreviewQuality, ProjectSettings};
+use crate::model::settings::{FrameRate, ProjectSettings};
+use crate::model::window_view::WindowView;
 // Импортируем полуоткрытые интервалы: в файл они попадают началом и концом в тиках.
 use crate::model::time::TimeRange;
 
@@ -55,9 +56,9 @@ use crate::model::identity::ProjectIdentity;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FrameRateFile,
-    FrameSizeFile, IdentityFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
-    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile,
-    TrackFile, TrackKindFile, TransitionFile,
+    FrameSizeFile, IdentityFile, MarkerFile, MediaKindFile, MediaStreamsFile, ProjectFile,
+    RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile, TrackFile,
+    TrackKindFile, TransitionFile,
 };
 
 /// Что записывают: проект целиком или выдержку из него.
@@ -65,6 +66,7 @@ use super::schema::{
 pub struct ProjectRecord<'a> {
     document: &'a Project,
     identity: Option<ProjectIdentity>,
+    view: WindowView,
     next_number: Option<u64>,
 }
 
@@ -74,8 +76,15 @@ impl<'a> ProjectRecord<'a> {
         Self {
             document,
             identity,
+            view: WindowView::USUAL,
             next_number: Some(document.free_number()),
         }
+    }
+
+    /// То же вместе с тем, как на проект смотрели.
+    #[must_use]
+    pub const fn seen_as(self, view: WindowView) -> Self {
+        Self { view, ..self }
     }
 
     /// Документ для шаблона или помощника. Счётчику номеров там делать нечего, а от посторонних правок проекта запись
@@ -84,6 +93,7 @@ impl<'a> ProjectRecord<'a> {
         Self {
             document,
             identity: None,
+            view: WindowView::USUAL,
             next_number: None,
         }
     }
@@ -100,6 +110,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
     let ProjectRecord {
         document,
         identity,
+        view,
         next_number,
     } = record.into();
     // Собираем конверт: шапка с версией плюс описание документа.
@@ -112,6 +123,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
             id: identity.id.to_string(),
             copied_from: identity.copied_from.map(|id| id.to_string()),
         }),
+        view: (view != WindowView::USUAL).then(|| view.into()),
         // Описание документа.
         project: project_file(document, next_number),
     };
@@ -188,8 +200,7 @@ fn settings_file(settings: ProjectSettings) -> SettingsFile {
             master_db: audio.master().db(),
             ceiling_db: audio.ceiling().db(),
         },
-        // Качество preview — настоящее свойство проекта, а не состояние панели.
-        preview_quality: preview_quality_file(settings.preview_quality()),
+        preview_quality: None,
         keep_ends: match settings.keep_ends() {
             KeepEnds::Graphics => KeepEndsFile::Graphics,
             KeepEnds::Everything => KeepEndsFile::Everything,
@@ -218,17 +229,6 @@ fn clip_blur_file(blur: ClipBlur) -> Option<ClipBlurFile> {
         ClipBlur::ByProject => None,
         ClipBlur::Off => Some(ClipBlurFile::Off),
         ClipBlur::Own(angle) => Some(ClipBlurFile::Shutter(angle.degrees())),
-    }
-}
-
-// Переводим качество preview модели в читаемое значение файла.
-fn preview_quality_file(quality: PreviewQuality) -> PreviewQualityFile {
-    // Выбираем вариант по точному режиму.
-    match quality {
-        // Черновой режим.
-        PreviewQuality::Draft => PreviewQualityFile::Draft,
-        // Полный режим.
-        PreviewQuality::Full => PreviewQualityFile::Full,
     }
 }
 

@@ -24,6 +24,7 @@ use crate::editor::SaveTicket;
 // Импортируем документ: в поток уходит его снимок.
 use crate::model::identity::ProjectIdentity;
 use crate::model::project::Project;
+use crate::model::window_view::WindowView;
 // Импортируем исполнителя записи и причину отказа записи.
 use crate::project_file::{ProjectRecord, ProjectWriter, WriteError, save_document};
 
@@ -41,6 +42,8 @@ pub struct WriteJob {
     pub document: Arc<Project>,
     /// Личность, с которой проект ляжет в файл.
     pub identity: Option<ProjectIdentity>,
+    /// Как на проект смотрят: в документ это не входит.
+    pub view: WindowView,
 }
 
 // Ответ фоновой записи.
@@ -170,7 +173,7 @@ fn worker_loop(
     // Работаем, пока приходят задания.
     while let Ok(job) = jobs.recv() {
         // Пишем файл проекта по снимку документа.
-        let record = ProjectRecord::of_project(&job.document, job.identity);
+        let record = ProjectRecord::of_project(&job.document, job.identity).seen_as(job.view);
         let outcome = match save_document(record, &job.path, writer) {
             // Успешная запись сообщает путь, время и размер.
             Ok(saved) => WriteOutcome::Written {

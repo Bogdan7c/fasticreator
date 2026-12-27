@@ -215,7 +215,7 @@ impl SaveFlow {
         let changed = matches!(
             controller.save_state(),
             SaveState::Dirty | SaveState::SaveFailed
-        );
+        ) || controller.has_unkept_view();
         // Открытый диалог файла занят человеком: фоновая запись заняла бы его место.
         changed && self.has_file() && !self.dialogs.is_open() && !controller.save_in_progress()
     }
@@ -247,7 +247,7 @@ impl SaveFlow {
             return;
         }
         // Документ совпадает с файлом: писать нечего.
-        if controller.save_state() == SaveState::Saved {
+        if controller.save_state() == SaveState::Saved && !controller.has_unkept_view() {
             events.push(SaveEvent::NothingToSave);
             return;
         }
@@ -583,6 +583,7 @@ impl SaveFlow {
             // Снимок документа: его записывает исполнитель.
             document: begin.snapshot,
             identity: begin.identity,
+            view: controller.view().kept(),
         });
         // Разбираем исход отправки задания.
         match submitted {
@@ -670,6 +671,7 @@ impl SaveFlow {
                     // Прочитанный документ.
                     document: Box::new(loaded.document),
                     identity: loaded.identity,
+                    view: loaded.view,
                     // Время последней записи файла.
                     written_at: loaded.written_at,
                     // Источники без доступного файла.

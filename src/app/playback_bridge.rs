@@ -38,6 +38,7 @@ use crate::{
         project::Project,
         steadiness::{SteadyOrder, SteadyPictures},
         time::Time,
+        window_view::PreviewQuality,
     },
     state::{
         levels::PlaybackLevels,
@@ -88,13 +89,18 @@ struct Shown<'a> {
 }
 
 /// В каком размере рисовать кадр.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Detail {
     /// Как выбрано в плеере.
-    #[default]
-    AsChosen,
+    Chosen(PreviewQuality),
     /// Весь кадр проекта: так его увидит экспорт.
     Whole,
+}
+
+impl Default for Detail {
+    fn default() -> Self {
+        Self::Chosen(PreviewQuality::default())
+    }
 }
 
 /// Что проигрыватель уже получил.
@@ -512,7 +518,7 @@ impl PlaybackBridge {
         }
         let settings = plan.settings();
         let size = match detail {
-            Detail::AsChosen => settings.preview_quality().frame_size(settings.frame_size()),
+            Detail::Chosen(quality) => quality.frame_size(settings.frame_size()),
             Detail::Whole => settings.frame_size(),
         };
         let output = PixelSize {
@@ -1118,7 +1124,7 @@ impl EditorApp {
         let detail = if self.checks_originals() {
             Detail::Whole
         } else {
-            Detail::AsChosen
+            Detail::Chosen(self.controller.view().preview_quality())
         };
         let looks = self.wanted_looks();
         let for_picking = self

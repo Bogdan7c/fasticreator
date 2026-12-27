@@ -214,7 +214,7 @@ fn a_sound_card_lost_again_is_explained_again() {
 
 #[test]
 fn preview_quality_and_canvas_reach_the_engine() {
-    use crate::model::settings::{FrameAspectPreset, PreviewQuality};
+    use crate::model::{settings::FrameAspectPreset, window_view::PreviewQuality};
     use crate::ui::preview::PreviewAction;
     let (mut app, context) = demo_app();
     let actions = vec![

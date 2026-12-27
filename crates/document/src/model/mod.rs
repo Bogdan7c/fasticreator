@@ -79,6 +79,7 @@ pub mod tracking;
 pub mod volume_scale;
 /// Сколько памяти занимают части документа.
 pub(crate) mod weight;
+pub mod window_view;
 // Подмодуль маркеров линейки: отмеченные точки времени внутри проекта.
 pub mod marker;
 // Готовые места точки вращения.

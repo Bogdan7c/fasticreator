@@ -4,18 +4,37 @@
 //! формат кадра — это перейти, а не изменить проект.
 
 use super::sequence::SequenceTrail;
-use crate::model::project::{Place, Project, SequenceId};
+use crate::model::{
+    project::{Place, Project, SequenceId},
+    window_view::{PreviewQuality, WindowView},
+};
 
-/// Открытое место, дорога к нему и то, каким оставили каждый монтаж.
+/// Открытое место, дорога к нему, то, каким оставили каждый монтаж, и качество просмотра.
 #[derive(Debug, Clone, Default)]
 pub struct ClientView {
     place: Place,
     trail: SequenceTrail,
+    preview_quality: PreviewQuality,
 }
 
 impl ClientView {
     pub const fn place(&self) -> Place {
         self.place
+    }
+
+    pub const fn preview_quality(&self) -> PreviewQuality {
+        self.preview_quality
+    }
+
+    pub const fn draw_in(&mut self, quality: PreviewQuality) {
+        self.preview_quality = quality;
+    }
+
+    /// Что из взгляда проект помнит между запусками.
+    pub const fn kept(&self) -> WindowView {
+        WindowView {
+            preview_quality: self.preview_quality,
+        }
     }
 
     pub const fn trail(&self) -> &SequenceTrail {

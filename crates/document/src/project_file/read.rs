@@ -74,9 +74,8 @@ use crate::model::project::restore::{
 // Импортируем точную дробь: скорость и частота кадров читаются дробью.
 use crate::model::rational::Rational;
 // Импортируем настройки проекта.
-use crate::model::settings::{
-    AudioSettings, FrameRate, FrameSize, PreviewQuality, ProjectSettings,
-};
+use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
+use crate::model::window_view::WindowView;
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
@@ -91,10 +90,10 @@ use crate::model::project::Formats;
 use super::schema::{
     ClipContentFile, ClipFile, CopiesFile, FORMAT_NAME, FORMAT_VERSION, FORMER_FORMAT_NAMES,
     FileEnvelope, FileHeader, FrameSizeFile, IdentityFile, MarkerFile, MediaKindFile,
-    MediaStreamsFile, PinsFile, PreviewQualityFile, ProjectFile, RangeFile, RationalFile,
-    SettingsFile, SoundRoleFile, SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile,
-    TransitionFile,
+    MediaStreamsFile, PinsFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
+    SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
 };
+use super::view::ViewFile;
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
 // Ограничение нужно, чтобы чужой файл не напечатал в интерфейсе мегабайтную строку.
@@ -107,6 +106,8 @@ pub struct LoadedProject {
     pub document: Project,
     /// Личность проекта. `None` — файл записан раньше, чем они появились, или документ записали без неё.
     pub identity: Option<ProjectIdentity>,
+    /// Как на проект смотрели, когда его записывали.
+    pub view: WindowView,
     // Время последней успешной записи файла: оно берётся у файла, а не у часов отрисовки.
     pub written_at: Option<SystemTime>,
     // Источники, файлы которых недоступны: из документа они не выбрасываются.
@@ -125,7 +126,11 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
             kind: error.kind(),
         })?;
     // Разбираем документ без обращения к диску.
-    let (document, identity) = decode_record(&bytes)?;
+    let Decoded {
+        document,
+        identity,
+        view,
+    } = decode_record(&bytes)?;
     // Время сохранения берём у самого файла.
     // Если метаданные недоступны, время остаётся неизвестным: выдумывать его нельзя.
     let written_at = fs::metadata(path)
@@ -140,6 +145,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
         // Проверенный документ.
         document,
         identity,
+        view,
         // Время записи файла.
         written_at,
         // Источники без доступного файла.
@@ -155,10 +161,17 @@ pub fn decode_renumbered(bytes: &[u8], numbers: Renumbering) -> Result<Project, 
 
 // Разбираем байты файла в документ.
 pub fn decode(bytes: &[u8]) -> Result<Project, LoadError> {
-    decode_record(bytes).map(|(document, _)| document)
+    decode_record(bytes).map(|decoded| decoded.document)
 }
 
-fn decode_record(bytes: &[u8]) -> Result<(Project, Option<ProjectIdentity>), LoadError> {
+/// Всё, что рассказал файл.
+struct Decoded {
+    document: Project,
+    identity: Option<ProjectIdentity>,
+    view: WindowView,
+}
+
+fn decode_record(bytes: &[u8]) -> Result<Decoded, LoadError> {
     // Читаем шапку: имя формата и версию.
     let header: FileHeader = serde_json::from_slice(bytes)
         // Повреждённый текст сообщается с позицией.
@@ -184,11 +197,20 @@ fn decode_record(bytes: &[u8]) -> Result<(Project, Option<ProjectIdentity>), Loa
     let envelope: FileEnvelope = serde_json::from_slice(bytes).map_err(malformed)?;
     // Испорченная запись о личности — не повод отнимать у человека проект: он получит новую.
     let identity = envelope.identity.as_ref().and_then(identity_of);
+    // До версии 51 качество просмотра лежало среди настроек проекта.
+    let former = envelope.project.settings.preview_quality;
+    let view = envelope.view.unwrap_or(ViewFile {
+        preview_quality: former.unwrap_or_default(),
+    });
     // Превращаем описание файла в описание документа: здесь проверяются отдельные значения.
     let parts = restore_parts(envelope.project)?;
     // Собираем документ: здесь проверяются связи, диапазоны и занятые номера.
     let document = Project::restore(parts).map_err(LoadError::Restore)?;
-    Ok((document, identity))
+    Ok(Decoded {
+        document,
+        identity,
+        view: view.into(),
+    })
 }
 
 fn identity_of(file: &IdentityFile) -> Option<ProjectIdentity> {
@@ -307,7 +329,6 @@ fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
         .with_ceiling(Volume::from_db(file.audio.ceiling_db));
     // Собираем проверенные настройки.
     Ok(ProjectSettings::new(frame_size, frame_rate, audio)
-        .with_preview_quality(preview_quality_of(file.preview_quality))
         .with_keep_ends(match file.keep_ends {
             KeepEndsFile::Graphics => KeepEnds::Graphics,
             KeepEndsFile::Everything => KeepEnds::Everything,
@@ -347,17 +368,6 @@ fn clip_blur_of(file: Option<ClipBlurFile>) -> ClipBlur {
         None => ClipBlur::ByProject,
         Some(ClipBlurFile::Off) => ClipBlur::Off,
         Some(ClipBlurFile::Shutter(degrees)) => ClipBlur::Own(ShutterAngle::new(degrees)),
-    }
-}
-
-// Переводим качество preview файла в режим модели.
-fn preview_quality_of(quality: PreviewQualityFile) -> PreviewQuality {
-    // Выбираем точный вариант перечисления.
-    match quality {
-        // Черновое качество.
-        PreviewQualityFile::Draft => PreviewQuality::Draft,
-        // Полное качество.
-        PreviewQualityFile::Full => PreviewQuality::Full,
     }
 }
 

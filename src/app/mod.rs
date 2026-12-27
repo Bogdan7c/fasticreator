@@ -46,6 +46,7 @@ use crate::ui::source_color::ColorChoice;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
 use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::project::{ClipClipboard, Project};
+use crate::model::window_view::WindowView;
 use crate::state::UiState;
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
 use crate::ui::{export as export_ui, notices, timeline, top_bar};
@@ -584,12 +585,18 @@ impl EditorApp {
     }
     // Открываем другой проект: документ, история и медиасессия начинаются заново.
     // Документ заменяется только целиком: частично разобранный файл документом не становится.
-    pub fn replace_document(
+    pub fn replace_document(&mut self, document: Project, origin: DocumentOrigin) {
+        self.open_document(document, origin, WindowView::USUAL);
+    }
+
+    fn open_document(
         &mut self,
         // Документ, который становится живым.
         document: Project,
         // Откуда документ пришёл: у нового проекта файла нет.
         origin: DocumentOrigin,
+        // Как на него смотрели в прошлый раз.
+        view: WindowView,
     ) {
         self.playback.replace_document();
         self.cache_desk.forget();
@@ -613,7 +620,7 @@ impl EditorApp {
         self.state.voice = None;
         // Документ, история и контрольная точка заменяются владельцем документа.
         self.forget_saving_templates();
-        self.controller.replace_document(document, origin);
+        self.controller.replace_document(document, origin, view);
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
         self.state.mask_tool.close();
@@ -1247,6 +1254,7 @@ impl EditorApp {
                     path,
                     document,
                     identity,
+                    view,
                     written_at,
                     ..
                 } => {
@@ -1255,7 +1263,7 @@ impl EditorApp {
                         written_at,
                         identity,
                     };
-                    self.replace_document(*document, origin);
+                    self.open_document(*document, origin, view);
                     self.physics.is_other_document = true;
                     // Шапка показывает имя открытого файла, а не прежнее название.
                     self.state

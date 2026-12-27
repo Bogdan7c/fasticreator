@@ -63,7 +63,7 @@ fn everything_is_applied_as_one_step() {
     let after = settings(&mut window);
     assert_eq!(after.frame_size(), FrameSize::new(1080, 1920).unwrap());
     assert_eq!(after.frame_rate(), rate);
-    assert_eq!(after.preview_quality(), before.preview_quality());
+    assert_eq!(after.audio(), before.audio());
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(settings(&mut window), before);
 }

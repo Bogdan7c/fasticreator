@@ -118,6 +118,7 @@ fn an_opened_project_names_its_missing_effects_once() {
         path: "film.fcreator".into(),
         document: Box::new(document),
         identity: None,
+        view: Default::default(),
         written_at: None,
         unresolved: Vec::new(),
     }]);

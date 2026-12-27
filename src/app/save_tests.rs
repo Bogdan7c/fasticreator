@@ -44,6 +44,7 @@ const SAVE_WAIT_STEPS: usize = 2_000;
 mod branding;
 mod close;
 mod identity;
+mod kept_view;
 mod mid_gesture;
 mod while_typing;
 

@@ -50,6 +50,8 @@ mod steadiness;
 mod tables;
 pub(crate) mod text;
 mod tracking;
+/// Вид окна рядом с документом.
+mod view;
 mod write;
 
 // Отдаём наружу исполнителя записи и сохранение документа.

@@ -13,6 +13,7 @@ use crate::model::{
     knowledge::{Knowledge, KnownProject},
     project::{Place, PlaceGone, Project, SequenceId},
     readings::Readings,
+    window_view::WindowView,
 };
 use crate::state::client_view::ClientView;
 use std::{ops::Deref, sync::Arc, time::SystemTime};
@@ -41,6 +42,10 @@ pub struct WindowController {
     /// То же без кадра предпросмотра: от этого считают перетаскивание.
     before_preview: Arc<Project>,
     version: SeenVersion,
+    /// Какой взгляд записан в файле проекта и какой пишется сейчас. Сохранности проекта это не касается: разницу
+    /// запишет следующее сохранение, а если оно само по себе не понадобится — автосохранение.
+    kept_view: WindowView,
+    writing_view: Option<(SaveTicket, WindowView)>,
 }
 
 /// Всё, что от взгляда не зависит, читают у самого владельца документа.
@@ -62,6 +67,8 @@ impl WindowController {
             seen: Arc::clone(&nothing),
             before_preview: nothing,
             version: SeenVersion::default(),
+            kept_view: WindowView::USUAL,
+            writing_view: None,
         };
         controller.read_again();
         controller
@@ -244,22 +251,45 @@ impl WindowController {
         self.read_again();
     }
 
-    /// Открывает другой проект. Смотреть на него начинают с начала.
-    pub(super) fn replace_document(&mut self, document: Project, origin: DocumentOrigin) {
+    /// Открывает другой проект. Смотреть на него начинают с начала, а остальное — как помнит его файл.
+    pub(super) fn replace_document(
+        &mut self,
+        document: Project,
+        origin: DocumentOrigin,
+        view: WindowView,
+    ) {
         self.editor.replace_document(document, origin);
         self.view = ClientView::default();
+        self.view.draw_in(view.preview_quality);
+        self.kept_view = view;
+        self.writing_view = None;
         self.follow();
     }
 
-    pub(super) fn begin_save(&mut self, target: SaveTarget) -> Option<SaveBegin> {
-        self.editor.begin_save(target)
+    /// Смотрят не так, как записано в файле проекта.
+    pub(super) fn has_unkept_view(&self) -> bool {
+        self.view.kept() != self.kept_view
     }
 
+    pub(super) fn begin_save(&mut self, target: SaveTarget) -> Option<SaveBegin> {
+        let begin = self.editor.begin_save(target)?;
+        self.writing_view = Some((begin.ticket, self.view.kept()));
+        Some(begin)
+    }
+
+    /// То же без просьбы человека. Документ мог и не измениться: тогда пишут ради одного взгляда.
     pub(super) fn begin_autosave(&mut self) -> Option<SaveBegin> {
+        if self.has_unkept_view() {
+            return self.begin_save(SaveTarget::OwnFile);
+        }
         self.editor.begin_autosave()
     }
 
     pub(super) fn complete_save(&mut self, ticket: SaveTicket, written_at: SystemTime) -> bool {
+        let written = self.writing_view.take_if(|(known, _)| *known == ticket);
+        if let Some((_, view)) = written {
+            self.kept_view = view;
+        }
         self.editor.complete_save(ticket, written_at)
     }
 
