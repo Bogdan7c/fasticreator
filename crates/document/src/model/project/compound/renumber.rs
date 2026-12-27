@@ -1,10 +1,10 @@
 //! Новые номера для копии монтажа: в документе ни один номер не встречается дважды.
 
-use super::{Clip, Montage};
+use super::{Clip, Compound, Montage, Project, SequenceId};
 use crate::model::creative::Transition;
 use crate::model::ids::{ClipId, IdAllocator, LinkGroupId};
 use crate::model::marker::Marker;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Какие связи клипов во что превратились. Картинку и звук одного составного клипа копируют
 /// по отдельности, а связь между ними должна остаться общей.
@@ -18,6 +18,19 @@ impl CopiedLinks {
 }
 
 impl Clip {
+    /// Номера всего, что лежит на клипе: эффектов, их папок, масок и движений.
+    fn numbers_inside(&self) -> HashSet<u64> {
+        let effects = self.effects.instances().iter();
+        let folders = self.effects.folders().iter();
+        let masks = self.all_masks();
+        let motions = self.motions.as_slice().iter();
+        let of_effects = effects.map(|one| one.id().value());
+        let of_effects = of_effects.chain(folders.map(|one| one.id.value()));
+        let rest = masks.map(|(_, mask)| mask.id().value());
+        let rest = rest.chain(motions.map(|one| one.id().value()));
+        of_effects.chain(rest).collect()
+    }
+
     /// Этот клип вида под номерами копии. `copies` — все клипы содержимого: какими были и какими стали.
     pub(super) fn numbered_as(
         &self,
@@ -42,6 +55,48 @@ impl Clip {
         numbered.move_matte(copy_of);
         numbered.move_beside(copy_of);
         Some(numbered)
+    }
+}
+
+impl Project {
+    /// Исправляет виды из прежних файлов. Номера новому раздавали в каждом виде отдельно, и эффект вида мог получить номер,
+    /// который в основе носит другая вещь. Пока вид лежит рядом, этого не видно, а стань он содержимым — проект больше не
+    /// открылся бы. `taken` — все номера, занятые вне видов.
+    pub(in crate::model::project) fn renumber_clashing_looks(&mut self, taken: &HashSet<u64>) {
+        let dressed = self.compounds().iter().filter(|one| one.looks().len() > 1);
+        let dressed: Vec<_> = dressed.map(Compound::id).collect();
+        for compound in dressed {
+            let sequence = SequenceId::Compound(compound);
+            let montage = self.montage(sequence).into_iter();
+            let base: Vec<Clip> = montage.flat_map(|one| one.clips()).cloned().collect();
+            let has_clash = |own: &Clip| {
+                let shared = base.iter().find(|clip| clip.id == own.id);
+                let shared = shared.map(Clip::numbers_inside).unwrap_or_default();
+                let inside = own.numbers_inside();
+                let own = inside.difference(&shared);
+                own.into_iter().any(|number| taken.contains(number))
+            };
+            let looks = self.looks_of(sequence).iter();
+            let clashing: Vec<_> = looks
+                .flat_map(|look| look.clips().map(|own| (look.id(), own.clone())))
+                .filter(|(_, own)| has_clash(own))
+                .collect();
+            if clashing.is_empty() {
+                continue;
+            }
+            // Основа своих номеров не меняет, поэтому общее с ней остаётся общим, а своё вида получает новые.
+            let same: Vec<_> = base
+                .iter()
+                .map(|clip| (clip.clone(), clip.clone()))
+                .collect();
+            for (look, own) in clashing {
+                let renamed = own.numbered_as(&same, &mut self.ids);
+                let place = self.look_clip_mut(sequence, look, own.id);
+                if let (Some(place), Some(renamed)) = (place, renamed) {
+                    *place = renamed;
+                }
+            }
+        }
     }
 }
 

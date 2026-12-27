@@ -36,7 +36,7 @@ impl EffectInstance {
     /// Копия той же правки для другого клипа.
     pub(crate) fn copy_for_sharing(&self, ids: &mut IdAllocator) -> Self {
         let mut copy = self.clone();
-        copy.id = ids.effect();
+        copy.id = ids.effect_like(self.id);
         copy.masks = self.masks.with_fresh_ids(ids);
         copy.folder = None;
         copy

@@ -528,7 +528,9 @@ impl EffectStack {
         let folders = own.folders.iter().zip(&copy.folders);
         let mut renamed: HashMap<_, _> = folders.map(|(own, copy)| (own.id, copy.id)).collect();
         for folder in &mut numbered.folders {
-            folder.id = *renamed.entry(folder.id).or_insert_with(|| ids.folder());
+            folder.id = *renamed
+                .entry(folder.id)
+                .or_insert_with(|| ids.folder_like(folder.id));
         }
         for instance in &mut numbered.instances {
             let mut pairs = own.instances.iter().zip(&copy.instances);
@@ -538,7 +540,10 @@ impl EffectStack {
                     let masks = instance.masks.numbered_as(&own.masks, &copy.masks, ids);
                     (copy.id, masks)
                 }
-                None => (ids.effect(), instance.masks.with_fresh_ids(ids)),
+                None => (
+                    ids.effect_like(instance.id),
+                    instance.masks.with_fresh_ids(ids),
+                ),
             };
             instance.folder = instance.folder.and_then(|id| renamed.get(&id).copied());
         }
@@ -549,12 +554,12 @@ impl EffectStack {
         let mut copy = self.clone();
         let mut renamed = HashMap::new();
         for folder in &mut copy.folders {
-            let fresh = ids.folder();
+            let fresh = ids.folder_like(folder.id);
             renamed.insert(folder.id, fresh);
             folder.id = fresh;
         }
         for instance in &mut copy.instances {
-            instance.id = ids.effect();
+            instance.id = ids.effect_like(instance.id);
             instance.masks = instance.masks.with_fresh_ids(ids);
             instance.folder = instance.folder.and_then(|id| renamed.get(&id).copied());
         }

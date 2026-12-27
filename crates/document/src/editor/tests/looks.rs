@@ -24,12 +24,12 @@ const CREAM: KnobValue = KnobValue::Color([0.95, 0.94, 0.9, 1.0]);
 const NAVY: KnobValue = KnobValue::Color([0.05, 0.1, 0.3, 1.0]);
 
 /// Плашка с именем: графика на четыре секунды и её копия снаружи.
-struct Card {
-    controller: Viewer,
-    compound: CompoundId,
+pub(super) struct Card {
+    pub(super) controller: Viewer,
+    pub(super) compound: CompoundId,
     copy: ClipId,
-    plate: ClipId,
-    name: ClipId,
+    pub(super) plate: ClipId,
+    pub(super) name: ClipId,
 }
 
 impl Card {
@@ -55,7 +55,7 @@ impl Card {
     }
 
     /// Та же графика, открытая изнутри, со вторым видом. Открыт он.
-    fn with_two_looks() -> (Self, Id) {
+    pub(super) fn with_two_looks() -> (Self, Id) {
         let mut card = Self::new();
         card.enter();
         let look = card.add_look();
@@ -63,7 +63,7 @@ impl Card {
         (card, look)
     }
 
-    fn enter(&mut self) {
+    pub(super) fn enter(&mut self) {
         let inside = SequenceId::Compound(self.compound);
         self.controller.enter_sequence(inside).unwrap();
     }

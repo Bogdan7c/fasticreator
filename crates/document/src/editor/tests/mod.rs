@@ -25,6 +25,7 @@ use crate::model::time::{Time, TimeRange};
 mod compounds;
 mod formats;
 mod history;
+mod look_numbers;
 mod looks;
 mod numbers;
 mod places;

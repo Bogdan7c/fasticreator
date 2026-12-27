@@ -370,14 +370,14 @@ impl ClipMotions {
         for motion in &mut numbered.list {
             let mut pairs = own.list.iter().zip(&copy.list);
             let same = pairs.find(|(own, _)| own.id == motion.id);
-            motion.id = same.map_or_else(|| ids.motion(), |(_, copy)| copy.id);
+            motion.id = same.map_or_else(|| ids.motion_like(motion.id), |(_, copy)| copy.id);
         }
         numbered
     }
 
     pub(in crate::model) fn with_fresh_ids(&self, ids: &mut IdAllocator) -> Self {
         let renamed = self.list.iter().map(|motion| Motion {
-            id: ids.motion(),
+            id: ids.motion_like(motion.id),
             ..motion.clone()
         });
         Self::new(renamed.collect())

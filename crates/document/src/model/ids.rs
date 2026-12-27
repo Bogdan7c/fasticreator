@@ -2,6 +2,8 @@
 //! Идентификатор не зависит от позиции объекта в векторе: перестановка дорожек и клипов,
 //! разрез, удаление и сохранение проекта не меняют уже выданные значения.
 
+mod twins;
+
 use super::{copies::ZoneNumber, pins::PinNumber, simulation::ForceNumber};
 use property::Id;
 use std::{
@@ -11,6 +13,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use twins::{Issue, Twins};
 
 // Объявляем тип идентификатора вместе с его смыслом.
 macro_rules! document_id {
@@ -129,6 +132,8 @@ struct Draft {
     own: Numbers,
     from: u64,
     next: u64,
+    /// Есть, пока одну правку делают в разных видах графики.
+    twins: Option<Twins>,
 }
 
 impl Draft {
@@ -213,6 +218,7 @@ impl IdAllocator {
                 own: Numbers::default(),
                 from,
                 next: from,
+                twins: None,
             }
         })
     }
@@ -287,86 +293,86 @@ impl IdAllocator {
     // Выдаём идентификатор клипа.
     pub(crate) fn clip(&mut self) -> ClipId {
         // Заворачиваем очередное значение в тип клипа.
-        ClipId::from_value(self.take())
+        ClipId::from_value(self.take("clip"))
     }
 
     // Выдаём идентификатор дорожки.
     pub(crate) fn track(&mut self) -> TrackId {
         // Заворачиваем очередное значение в тип дорожки.
-        TrackId::from_value(self.take())
+        TrackId::from_value(self.take("track"))
     }
 
     // Выдаём идентификатор медиаисточника.
     pub(crate) fn media(&mut self) -> MediaId {
         // Заворачиваем очередное значение в тип источника.
-        MediaId::from_value(self.take())
+        MediaId::from_value(self.take("media"))
     }
 
     // Выдаём идентификатор маркера линейки.
     pub(crate) fn marker(&mut self) -> MarkerId {
         // Заворачиваем очередное значение в тип маркера.
-        MarkerId::from_value(self.take())
+        MarkerId::from_value(self.take("marker"))
     }
 
     // Выдаём идентификатор связи клипов.
     pub(crate) fn group(&mut self) -> LinkGroupId {
         // Заворачиваем очередное значение в тип связи: номера не повторяются между видами.
-        LinkGroupId::from_value(self.take())
+        LinkGroupId::from_value(self.take("group"))
     }
 
     // Выдаём идентификатор instance effect.
     pub(crate) fn effect(&mut self) -> EffectId {
-        EffectId::from_value(self.take())
+        EffectId::from_value(self.take("effect"))
     }
 
     pub(crate) fn folder(&mut self) -> FolderId {
-        FolderId::from_value(self.take())
+        FolderId::from_value(self.take("folder"))
     }
 
     pub(crate) fn share(&mut self) -> ShareId {
-        ShareId::from_value(self.take())
+        ShareId::from_value(self.take("share"))
     }
 
     pub(crate) fn mask(&mut self) -> MaskId {
-        MaskId::from_value(self.take())
+        MaskId::from_value(self.take("mask"))
     }
 
     pub(crate) fn motion(&mut self) -> MotionId {
-        MotionId::from_value(self.take())
+        MotionId::from_value(self.take("motion"))
     }
 
     // Выдаём идентификатор перехода.
     pub(crate) fn transition(&mut self) -> TransitionId {
-        TransitionId::from_value(self.take())
+        TransitionId::from_value(self.take("transition"))
     }
 
     pub(crate) fn compound(&mut self) -> CompoundId {
-        CompoundId::from_value(self.take())
+        CompoundId::from_value(self.take("compound"))
     }
 
     pub(crate) fn table(&mut self) -> TableId {
-        TableId::from_value(self.take())
+        TableId::from_value(self.take("table"))
     }
 
     pub(crate) fn object(&mut self) -> ObjectId {
-        ObjectId::from_value(self.take())
+        ObjectId::from_value(self.take("object"))
     }
 
     pub(crate) fn pin(&mut self) -> PinNumber {
-        PinNumber::issued(self.take())
+        PinNumber::issued(self.take("pin"))
     }
 
     pub(crate) fn zone(&mut self) -> ZoneNumber {
-        ZoneNumber::issued(self.take())
+        ZoneNumber::issued(self.take("zone"))
     }
 
     pub(crate) fn force(&mut self) -> ForceNumber {
-        ForceNumber::issued(self.take())
+        ForceNumber::issued(self.take("force"))
     }
 
     /// Имя вида, формата или вынесенной ручки: `sort` и номер. `None` — из `sort` имени не сложить.
     pub(crate) fn name(&mut self, sort: &str) -> Option<Id> {
-        Id::new(&format!("{sort}-{}", self.take()))
+        Id::new(&format!("{sort}-{}", self.take("name")))
     }
 
     /// Счётчик прочитанного файла. `highest_met` — наибольший номер, который в нём встретился, `next_in_file` — что о
@@ -385,16 +391,65 @@ impl IdAllocator {
         name.as_str().rsplit_once('-')?.1.parse().ok()
     }
 
-    // Забираем очередное значение из счётчика.
+    /// Номер копии эффекта `source`. В другом виде графики копия того же эффекта получит его же.
+    pub(crate) fn effect_like(&mut self, source: EffectId) -> EffectId {
+        EffectId::from_value(self.take_like("effect", source.value()))
+    }
+
+    pub(crate) fn folder_like(&mut self, source: FolderId) -> FolderId {
+        FolderId::from_value(self.take_like("folder", source.value()))
+    }
+
+    pub(crate) fn mask_like(&mut self, source: MaskId) -> MaskId {
+        MaskId::from_value(self.take_like("mask", source.value()))
+    }
+
+    pub(crate) fn motion_like(&mut self, source: MotionId) -> MotionId {
+        MotionId::from_value(self.take_like("motion", source.value()))
+    }
+
+    /// Правку будут делать в нескольких видах графики: номера нового запоминаются.
+    pub(crate) fn watch_twins(&mut self) {
+        self.draft_mut().twins = Some(Twins::default());
+    }
+
+    /// Ту же правку делают в следующем виде.
+    pub(crate) fn start_over(&mut self) {
+        if let Some(twins) = &mut self.draft_mut().twins {
+            twins.start_over();
+        }
+    }
+
+    /// Виды кончились: следующая правка номеров этой не повторяет.
+    pub(crate) fn forget_twins(&mut self) {
+        self.draft_mut().twins = None;
+    }
+
+    fn take(&mut self, sort: &'static str) -> u64 {
+        self.issue(Issue { sort, source: None })
+    }
+
+    fn take_like(&mut self, sort: &'static str, source: u64) -> u64 {
+        let source = Some(source);
+        self.issue(Issue { sort, source })
+    }
+
     #[expect(
         clippy::expect_used,
         reason = "счётчик u64 правками не исчерпать, а молчать о повторе номера нельзя"
     )]
-    fn take(&mut self) -> u64 {
+    fn issue(&mut self, issue: Issue) -> u64 {
         let draft = self.draft_mut();
+        let known = draft.twins.as_mut().and_then(|twins| twins.known(issue));
+        if let Some(known) = known {
+            return known;
+        }
         let value = draft.next();
         let next = value.checked_add(1);
         draft.skip_to(next.expect("счётчик идентификаторов документа исчерпан"));
+        if let Some(twins) = &mut draft.twins {
+            twins.give(issue, value);
+        }
         value
     }
 }

@@ -24,6 +24,7 @@ impl Project {
         let before = self.clone();
         let worn = before.worn_look().map(Look::id);
         let mut seen = before.alone_in(worn);
+        seen.ids.watch_twins();
         let told = run(&mut seen)?;
         if !did_change(&told) {
             return Ok(told);
@@ -43,6 +44,7 @@ impl Project {
             }
             self.standing.place.look = worn;
             self.standing.is_one_look = false;
+            self.ids.forget_twins();
             return Ok(told);
         }
         self.rebuild(&before, worn, told, seen, run)
@@ -73,7 +75,8 @@ impl Project {
         alone
     }
 
-    /// Правка состава: своя основа и каждый вид проходят её отдельно.
+    /// Правка состава: своя основа и каждый вид проходят её отдельно, основа первой. Номера нового у них общие: копию
+    /// общего эффекта зовут одинаково везде, а у того, что есть только в одном виде, номер свой.
     fn rebuild<T, E>(
         &mut self,
         before: &Self,
@@ -84,36 +87,35 @@ impl Project {
     ) -> Result<T, E> {
         let (told, base) = if worn.is_some() {
             let mut base = before.alone_in(None);
+            base.ids.watch_twins();
             (run(&mut base)?, base)
         } else {
-            (told, seen.clone())
+            (told, seen)
         };
         *self = base;
         for look in before.open_compound_looks().into_iter().skip(1) {
-            let mut world = if worn == Some(look) {
-                seen.clone()
-            } else {
-                let mut world = before.alone_in(Some(look));
-                // Чужому виду правка может и не подойти: тогда он просто следует за основой.
-                if run(&mut world).is_err() {
-                    continue;
-                }
-                world
-            };
+            let mut world = before.alone_in(Some(look));
+            world.ids = self.ids.clone();
+            world.ids.start_over();
+            // Чужому виду правка может и не подойти: тогда он просто следует за основой.
+            if run(&mut world).is_err() {
+                continue;
+            }
             world.number_like(self);
             if world.is_built_like(self) {
                 self.keep_look(look, &world);
             }
-            self.ids.skip_to(world.ids.next());
+            self.ids = world.ids;
         }
+        self.ids.forget_twins();
         self.pass_to_looks(before);
         self.standing.place.look = worn;
         self.standing.is_one_look = false;
         Ok(told)
     }
 
-    /// Даёт клипам номера, под которыми те же клипы стоят в `base`. Вид, где эффектов больше, раздавал номера
-    /// иначе.
+    /// Даёт клипам номера, под которыми те же клипы стоят в `base`: из-за своих эффектов вид мог поставить новые клипы в
+    /// другом порядке.
     fn number_like(&mut self, base: &Self) {
         let pairs = self.tracks().iter().zip(base.tracks());
         let pairs = pairs.flat_map(|(own, base)| own.clips.iter().zip(&base.clips));

@@ -379,6 +379,7 @@ impl Project {
                 })
                 .map_err(|_| RestoreError::EmptyCompound)??;
         }
+        let outside_looks = claims.ids.clone();
         for (compound, looks) in looks {
             project.restore_looks(compound, looks, &mut claims)?;
         }
@@ -391,6 +392,7 @@ impl Project {
         project.ids = IdAllocator::resumed(met.max(), parts.next_number)
             // Исчерпание номеров — тоже отказ, а не молчаливое повторение значений.
             .ok_or(RestoreError::IdSpaceExhausted)?;
+        project.renumber_clashing_looks(&outside_looks);
         // Файл, исправленный руками, мог разойтись с длиной содержимого.
         project.follow_compounds();
         project.adopt_numbers();
