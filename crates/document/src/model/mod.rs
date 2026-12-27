@@ -104,5 +104,5 @@ pub mod readings;
 pub mod text;
 // Подмодуль наборов данных: воспроизводимые демо-проекты для UI-проверок.
 pub mod fixtures;
-#[cfg(test)]
-pub(crate) mod test_support_bodies;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support_bodies;

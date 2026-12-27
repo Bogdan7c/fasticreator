@@ -9,10 +9,10 @@ use super::{
 use std::{any::Any, sync::Arc};
 
 /// Куда уехало любое тело в любой момент.
-pub(crate) struct TellsRide(pub(crate) Told<Ride>);
+pub struct TellsRide(pub Told<Ride>);
 
 /// Любая верёвка провисла по этим точкам кадра.
-pub(crate) struct Hangs(pub(crate) Rings);
+pub struct Hangs(pub Rings);
 
 impl Bodies for Hangs {
     fn ride_at(&self, _: ClipId, _: Time) -> Told<Ride> {

@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod desk;
+pub mod falling;
 pub mod session;
 
 use kernel::*;
