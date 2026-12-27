@@ -123,9 +123,9 @@ fn an_undo_overtaken_by_an_edit_is_made_again() {
             clock.stop_me_before_entry(2);
             client.undo("undo", seen)
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         bob.send("turn", vec![turn(&clips[0], 30.0)]).unwrap();
-        desk.clock.let_go();
+        drop(stopped);
         running.join().unwrap().unwrap();
     });
     let look = bob

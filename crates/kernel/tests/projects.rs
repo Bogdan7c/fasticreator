@@ -89,9 +89,9 @@ fn an_edit_in_flight_does_not_land_in_the_next_project() {
             clock.stop_me_before_entry(3);
             client.edit(edit)
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         desk.host.open(opened(film())).unwrap();
-        desk.clock.let_go();
+        drop(stopped);
         assert_eq!(code(running.join().unwrap()).1, reasons::PROJECT_REPLACED);
 
         let clock = desk.clock.clone();
@@ -104,9 +104,9 @@ fn an_edit_in_flight_does_not_land_in_the_next_project() {
                     .map(drop)
             })
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         desk.host.open(opened(film())).unwrap();
-        desk.clock.let_go();
+        drop(stopped);
         let Err(Refused::ByKernel(refusal)) = running.join().unwrap() else {
             panic!("ждали отказа ядра");
         };
@@ -313,11 +313,11 @@ fn answers_that_come_with_the_refusal_are_not_missed() {
             clock.stop_me_before_entry(3);
             client.edit(edit)
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         let view = desk.session.view(desk.window).unwrap();
         let ready = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
         assert!(desk.host.learn(view.project, ready));
-        desk.clock.let_go();
+        drop(stopped);
         let refusal = running.join().unwrap().unwrap_err();
         assert_eq!(refusal.code, RefusalCode::NotReady);
     });

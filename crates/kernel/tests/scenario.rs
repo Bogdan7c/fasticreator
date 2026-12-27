@@ -106,9 +106,9 @@ fn a_break_while_publishing_leaves_a_clear_outcome() {
             clock.stop_me_before_entry(3);
             client.edit(paint)
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         desk.session.disconnect(painter.link);
-        desk.clock.let_go();
+        drop(stopped);
         running.join().unwrap()
     });
     let back = painter.returns("painter");

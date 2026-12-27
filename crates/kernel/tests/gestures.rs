@@ -284,9 +284,9 @@ fn a_slow_preview_gives_way_to_a_quick_one() {
             clock.stop_me_before_entry(3);
             slow.show(1, 1, vec![fade(&clip, 10.0)])
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         ann.show(1, 2, vec![fade(&clips[0], 20.0)]).unwrap();
-        desk.clock.let_go();
+        drop(stopped);
         let late = running.join().unwrap().unwrap_err();
         assert_eq!(late.reason.as_deref(), Some(reasons::GESTURE_LATE));
     });

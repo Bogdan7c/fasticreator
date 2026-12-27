@@ -285,7 +285,7 @@ fn a_right_lost_halfway_stops_the_edit() {
             clock.stop_me_before_entry(3);
             ann.edit(edit)
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         let reads = vec![common::allow(Right::ReadProject)];
         desk.session
             .set_rights(
@@ -294,7 +294,7 @@ fn a_right_lost_halfway_stops_the_edit() {
                 common::rights(reads),
             )
             .unwrap();
-        desk.clock.let_go();
+        drop(stopped);
         let refusal = running.join().unwrap().unwrap_err();
         assert_eq!(refusal.code, RefusalCode::Forbidden);
         assert_eq!(refusal.missing_right, Some(Right::EditDirectly));
@@ -324,7 +324,7 @@ fn an_edit_that_never_catches_up_says_so() {
             (first, client.edit(slow))
         });
         for step in 0..2 {
-            desk.clock.wait_until_stopped();
+            let stopped = desk.clock.wait_until_stopped();
             bob.send(
                 &format!("fast-{step}"),
                 vec![turn(&clips[1], f64::from(step) + 1.0)],
@@ -332,9 +332,9 @@ fn an_edit_that_never_catches_up_says_so() {
             .unwrap();
             // Следующая остановка — перед следующим выпуском.
             if step == 0 {
-                desk.clock.let_go_until_next(1);
+                stopped.go_until_entry(1);
             } else {
-                desk.clock.let_go();
+                drop(stopped);
             }
         }
         let (first, second) = running.join().unwrap();

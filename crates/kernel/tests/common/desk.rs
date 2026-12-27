@@ -22,6 +22,9 @@ use std::{
 
 pub const MAIN: VariantId = VariantId(1);
 
+/// Дольше этого к точке остановки не идут: проверка обязана упасть, а не зависнуть.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// Часы, которые идут, только когда велят, и умеют остановить того, кто на них посмотрел. Сессия смотрит на них перед каждым
 /// входом под замок, поэтому остановить её можно в любом месте, ни разу не засыпая.
 #[derive(Debug, Default)]
@@ -49,29 +52,16 @@ impl Hands {
         gate.watched = Some((std::thread::current().id(), looks));
     }
 
-    pub fn wait_until_stopped(&self) {
+    /// Ждёт, пока тот поток остановится. Стоит он, пока жив ответ: упала проверка — отпустят и его.
+    pub fn wait_until_stopped(&self) -> Stopped<'_> {
         let gate = self.gate.lock().unwrap();
-        drop(
-            self.moved
-                .wait_while(gate, |gate| !gate.is_stopped)
-                .unwrap(),
-        );
-    }
-
-    pub fn let_go(&self) {
-        let mut gate = self.gate.lock().unwrap();
-        *gate = Gate::default();
-        self.moved.notify_all();
-    }
-
-    /// Отпускает остановленного до его следующей остановки.
-    pub fn let_go_until_next(&self, looks: u32) {
-        let mut gate = self.gate.lock().unwrap();
-        gate.is_stopped = false;
-        if let Some((_, left)) = &mut gate.watched {
-            *left = looks;
-        }
-        self.moved.notify_all();
+        let (gate, waited) = self
+            .moved
+            .wait_timeout_while(gate, PATIENCE, |gate| !gate.is_stopped)
+            .unwrap();
+        drop(gate);
+        assert!(!waited.timed_out(), "до точки остановки никто не дошёл");
+        Stopped(self)
     }
 
     fn look(&self) {
@@ -89,6 +79,32 @@ impl Hands {
         gate.is_stopped = true;
         self.moved.notify_all();
         drop(self.moved.wait_while(gate, |gate| gate.is_stopped).unwrap());
+    }
+}
+
+/// Поток, который остановили. Отпускают его, бросив это.
+#[must_use = "брошенное сразу отпустит остановленного"]
+pub struct Stopped<'a>(&'a Hands);
+
+impl Stopped<'_> {
+    /// Отпускает до следующей остановки: перед таким по счёту входом.
+    pub fn go_until_entry(self, looks: u32) {
+        let mut gate = self.0.gate.lock().unwrap();
+        if let Some((_, left)) = &mut gate.watched {
+            *left = looks;
+        }
+        gate.is_stopped = false;
+        self.0.moved.notify_all();
+        drop(gate);
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Stopped<'_> {
+    fn drop(&mut self) {
+        let mut gate = self.0.gate.lock().unwrap();
+        *gate = Gate::default();
+        self.0.moved.notify_all();
     }
 }
 

@@ -267,9 +267,9 @@ fn the_same_edit_in_flight_twice_is_applied_once() {
             clock.stop_me_before_entry(3);
             slow.edit(same)
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         let first = ann.edit(edit).unwrap();
-        desk.clock.let_go();
+        drop(stopped);
         let second = running.join().unwrap().unwrap();
         assert!(!first.repeated && second.repeated);
         assert_eq!(first.revision, second.revision);

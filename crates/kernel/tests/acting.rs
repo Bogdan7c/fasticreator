@@ -215,13 +215,13 @@ fn an_action_underway_is_not_started_again() {
             clock.stop_me_before_entry(2);
             client.act("save", "project.save", json!({}))
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         let same = ann.act("save", "project.save", json!({})).unwrap_err();
         assert_eq!(same.reason.as_deref(), Some(reasons::OPERATION_UNDERWAY));
         assert!(same.may_retry());
         // Клиент отключился. Дело всё равно доведено до конца, и ответ его ждёт.
         desk.session.disconnect(ann.link);
-        desk.clock.let_go();
+        drop(stopped);
         running.join().unwrap().unwrap();
     });
     let arrival = common::arrival("ann", common::guest("ann"));
@@ -244,9 +244,9 @@ fn a_job_ordered_for_the_former_project_is_outdated() {
             clock.stop_me_before_entry(2);
             client.act("order", ORDER, order(Priority::Interactive, &[]))
         });
-        desk.clock.wait_until_stopped();
+        let stopped = desk.clock.wait_until_stopped();
         desk.host.open(opened(film())).unwrap();
-        desk.clock.let_go();
+        drop(stopped);
         running.join().unwrap().unwrap();
     });
     let current = InputVersions::from([("media".to_owned(), 1)]);

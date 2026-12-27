@@ -85,7 +85,19 @@ fn a_snapshot_continues_with_events() {
     // Подписался позже, чем читал, и всё равно ничего не пропустил.
     bob.listen_after(&[Topic::Document], Some(copy.up_to));
     ann.undo("undo", desk.revision()).unwrap();
-    copy.follow(&bob, &bob.hear()).unwrap();
+    let heard = bob.hear();
+    copy.follow(&bob, &heard).unwrap();
+    // По каналу то же едет сообщениями, и последнее говорит, до какого места клиенту рассказано всё.
+    let up_to = heard.told_up_to;
+    let messages = heard.clone().into_messages();
+    let events = heard.events.iter();
+    let events = events.map(|event| ServerMessage::Event(Event::clone(event)));
+    assert_eq!(messages[..messages.len() - 1], events.collect::<Vec<_>>());
+    let last = messages.last().unwrap();
+    assert!(
+        matches!(last, ServerMessage::Told(told) if told.up_to == up_to),
+        "{last:?}"
+    );
     assert_eq!(copy.objects, Mirror::read(&bob).objects);
     assert_eq!(copy.revision, desk.revision());
     let read = bob
