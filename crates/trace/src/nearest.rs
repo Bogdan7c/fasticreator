@@ -39,15 +39,17 @@ impl Kept {
     fn distance(&self) -> u64 {
         self.offset().unsigned_abs()
     }
-
-    fn order(&self) -> (u64, i64, EventId) {
-        (self.distance(), self.offset(), self.id)
-    }
 }
 
 impl Ord for Kept {
+    /// Меньше — ближе к событию.
     fn cmp(&self, other: &Self) -> Ordering {
-        self.order().cmp(&other.order())
+        let by_time = (self.distance(), self.offset()).cmp(&(other.distance(), other.offset()));
+        // На грубых часах у соседних записей одно время. До события ближе та, что написана позже, после — раньше.
+        by_time.then_with(|| match self.offset() {
+            ..0 => other.id.cmp(&self.id),
+            _ => self.id.cmp(&other.id),
+        })
     }
 }
 
@@ -161,5 +163,29 @@ impl Nearest {
             set_written_at(&mut kept.words, written);
         }
         records
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Часы Windows шагают по сто наносекунд: у нескольких записей подряд одно и то же время.
+    #[test]
+    fn records_of_one_instant_are_ordered_by_their_numbers() {
+        let kept = |number: u64, offset: i64| {
+            let mut words = [0; WORDS];
+            set_written_at(&mut words, offset);
+            let id = EventId::new(number);
+            Kept { id, words }
+        };
+        let nearest_first = |offset: i64| {
+            let mut records = [3, 1, 2].map(|number| kept(number, offset));
+            records.sort();
+            records.map(|record| record.id.number())
+        };
+        assert_eq!(nearest_first(-100), [3, 2, 1], "до события");
+        assert_eq!(nearest_first(100), [1, 2, 3], "после события");
+        assert!(kept(1, -50) < kept(9, -100), "время важнее номера");
     }
 }
