@@ -157,9 +157,9 @@ fn failed_close_save_returns_the_question_and_retry_writes_before_shutdown() {
     assert!(app.frames.current().is_none());
 }
 
-struct GatedWriter {
-    started: Sender<()>,
-    proceed: Receiver<()>,
+pub(super) struct GatedWriter {
+    pub(super) started: Sender<()>,
+    pub(super) proceed: Receiver<()>,
 }
 impl ProjectWriter for GatedWriter {
     fn write(

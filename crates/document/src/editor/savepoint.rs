@@ -78,6 +78,37 @@ pub struct SaveBegin {
     pub identity: Option<ProjectIdentity>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PendingCount {
+    ticket: SaveTicket,
+    reached: u64,
+}
+
+/// Просьба дописать в файл проекта, до какого номера дошёл счёт.
+#[derive(Debug, Clone)]
+pub struct CountBegin {
+    pub ticket: SaveTicket,
+    /// Документ, который лежит в файле. Окажется там другое — трогать файл нельзя.
+    pub in_file: Arc<Project>,
+    pub reached: u64,
+}
+
+/// Что дописывают в файл сами, без просьбы человека.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutosaveScope {
+    /// Всё, чего в файле ещё нет.
+    Everything,
+    /// Один счёт номеров: с проектом расстаются, и работа человека в файле уже лежит.
+    Counter,
+}
+
+/// Что именно пора записать.
+#[derive(Debug, Clone)]
+pub enum AutosaveBegin {
+    Project(SaveBegin),
+    Counter(CountBegin),
+}
+
 // Контрольная точка сохранения и кэш признака «есть несохранённые изменения».
 #[derive(Debug, Clone)]
 pub struct SavePoint {
@@ -100,6 +131,10 @@ pub struct SavePoint {
     identity: Option<ProjectIdentity>,
     /// До какого номера счёт объектов дошёл в файле. Содержимым документа он не считается.
     numbers: u64,
+    /// Счёт, который дописывают в файл отдельно от документа. Человек этой записи не просил и о ней не узнаёт.
+    counting: Option<PendingCount>,
+    /// До какого номера счёт дописать не вышло. Пока он не ушёл дальше, пробовать снова незачем.
+    refused: u64,
 }
 
 // Реализация контрольной точки: эталон, отметка сохранения и пересчёт признака.
@@ -124,6 +159,8 @@ impl SavePoint {
             next_ticket: 0,
             identity: None,
             numbers: document.free_number(),
+            counting: None,
+            refused: 0,
         }
     }
 
@@ -147,6 +184,8 @@ impl SavePoint {
             next_ticket: 0,
             identity: None,
             numbers: document.free_number(),
+            counting: None,
+            refused: 0,
         }
     }
 
@@ -172,12 +211,21 @@ impl SavePoint {
         self.written
     }
 
-    // Начинаем запись снимка документа.
-    // Возвращаем метку записи и сам снимок: его получает исполнитель записи.
     #[expect(
         clippy::expect_used,
         reason = "счётчик u64 правками не исчерпать, а молчать о повторе номера нельзя"
     )]
+    fn take_ticket(&mut self) -> SaveTicket {
+        let ticket = SaveTicket(self.next_ticket);
+        self.next_ticket = self
+            .next_ticket
+            .checked_add(1)
+            .expect("счётчик меток записи проекта исчерпан");
+        ticket
+    }
+
+    // Начинаем запись снимка документа.
+    // Возвращаем метку записи и сам снимок: его получает исполнитель записи.
     pub(crate) fn begin_write(
         &mut self,
         document: &Project,
@@ -187,12 +235,7 @@ impl SavePoint {
         // Снимок делается один раз: он же станет эталоном после успешной записи.
         let snapshot = Arc::new(document.clone());
         // Выдаём метку этой записи.
-        let ticket = SaveTicket(self.next_ticket);
-        // Переходим к следующей метке; исчерпание счётчика недостижимо на практике, но молчать нельзя.
-        self.next_ticket = self
-            .next_ticket
-            .checked_add(1)
-            .expect("счётчик меток записи проекта исчерпан");
+        let ticket = self.take_ticket();
         // Запоминаем, какой снимок сейчас уходит в файл.
         self.pending = Some(PendingWrite {
             // Метка этой записи.
@@ -224,6 +267,11 @@ impl SavePoint {
         // Текущий документ: по нему пересчитывается признак несохранённых изменений.
         document: &Project,
     ) -> bool {
+        // Время сохранения прежнее: человек сохранял раньше, а дописали сами.
+        if let Some(counting) = self.take_count(ticket) {
+            self.numbers = counting.reached.max(self.numbers);
+            return true;
+        }
         // Забираем запись только с той же меткой: ответ прежней записи игнорируется.
         let Some(pending) = self.take_pending(ticket) else {
             // Запись не найдена: результат устарел и ни на что не влияет.
@@ -254,6 +302,11 @@ impl SavePoint {
         // Текущий документ: по нему пересчитывается признак несохранённых изменений.
         document: &Project,
     ) -> bool {
+        // Работа человека в файле, и отказ его не касается.
+        if let Some(counting) = self.take_count(ticket) {
+            self.refused = counting.reached.max(self.refused);
+            return true;
+        }
         // Забираем запись только с той же меткой: ответ прежней записи игнорируется.
         let Some(_pending) = self.take_pending(ticket) else {
             // Запись не найдена: отказ устарел и ни на что не влияет.
@@ -276,7 +329,33 @@ impl SavePoint {
     /// Ушёл ли счёт номеров дальше, чем записано. Объект завели и отменили: содержимое прежнее, а номер уже видели
     /// клиенты, и после открытия файла он не должен достаться другому. Человеку об этом знать незачем.
     pub(crate) fn has_unkept_numbers(&self, document: &Project) -> bool {
-        self.written && document.free_number() > self.numbers
+        self.written && document.free_number() > self.numbers.max(self.refused)
+    }
+
+    /// Начинает дописывать счёт. `None` — дописывать нечего, файл уже пишут или в документе есть несохранённое: счёт уйдёт
+    /// вместе с ним.
+    pub(crate) fn begin_count(&mut self, document: &Project) -> Option<CountBegin> {
+        let is_busy = self.pending.is_some() || self.counting.is_some();
+        if is_busy || self.dirty || !self.has_unkept_numbers(document) {
+            return None;
+        }
+        let ticket = self.take_ticket();
+        let reached = document.free_number();
+        self.counting = Some(PendingCount { ticket, reached });
+        Some(CountBegin {
+            ticket,
+            in_file: Arc::clone(&self.baseline),
+            reached,
+        })
+    }
+
+    fn take_count(&mut self, ticket: SaveTicket) -> Option<PendingCount> {
+        self.counting.take_if(|counting| counting.ticket == ticket)
+    }
+
+    /// Дописывают ли счёт прямо сейчас.
+    pub(crate) const fn is_counting(&self) -> bool {
+        self.counting.is_some()
     }
 
     /// Лежит ли в файле ровно этот документ.

@@ -1,7 +1,8 @@
 //! Номер, который объекту уже выдали, другому не достаётся и после закрытия проекта. Человеку об этом не говорят: его работа и так
 //! в файле.
-use super::*;
+use super::{close::GatedWriter, *};
 use crate::model::ids::MarkerId;
+use std::sync::{Arc, atomic::AtomicBool, mpsc};
 
 /// Проект в файле, а маркер, который поставили после, отменён.
 fn saved_and_undone(name: &str) -> (TempDir, PathBuf, EditorApp, MarkerId) {
@@ -61,4 +62,134 @@ fn a_failed_write_of_the_numbers_does_not_hold_the_window() {
     wait_for_save(&mut app);
     assert_eq!(app.save.question(), None);
     assert!(app.save.take_close_approval());
+}
+
+/// Пока проект был открыт, файл поменяла другая программа, а то и вовсе убрали. Человек ничего не сохранял, и редактор не
+/// пишет поверх чужой работы и не заводит файл заново.
+#[test]
+fn a_file_changed_by_another_program_is_left_alone() {
+    for choice in [FileMenuChoice::New, FileMenuChoice::Save] {
+        for is_removed in [false, true] {
+            let (_directory, path, mut app, _issued) = saved_and_undone("numbers-foreign");
+            let mut foreign = app.document().clone();
+            foreign.add_track(crate::model::project::TrackKind::Text, "Theirs");
+            let foreign = crate::project_file::encode(&foreign).unwrap();
+            if is_removed {
+                fs::remove_file(&path).unwrap();
+            } else {
+                fs::write(&path, &foreign).unwrap();
+            }
+            app.apply_file_choice(choice, 0.0);
+            wait_for_save(&mut app);
+            app.request_close();
+            wait_for_save(&mut app);
+            assert_eq!(app.save.question(), None);
+            assert!(app.save.take_close_approval());
+            let left = fs::read(&path).ok();
+            assert_eq!(left, (!is_removed).then_some(foreign));
+        }
+    }
+}
+
+/// Пишет исправно, пока её не испортят, и считает попытки.
+struct BreakingWriter {
+    is_broken: Arc<AtomicBool>,
+    attempts: Arc<AtomicUsize>,
+}
+
+impl ProjectWriter for BreakingWriter {
+    fn write(
+        &self,
+        path: &std::path::Path,
+        bytes: &[u8],
+    ) -> Result<SystemTime, crate::project_file::WriteError> {
+        self.attempts.fetch_add(1, Ordering::Relaxed);
+        if self.is_broken.load(Ordering::Relaxed) {
+            let writer = FakeWriter::failing(std::io::ErrorKind::PermissionDenied);
+            return writer.write(path, bytes);
+        }
+        AtomicProjectWriter::new().write(path, bytes)
+    }
+}
+
+/// Автосохранение включено, а файл стал недоступен. Работа человека в нём лежит, поэтому окно не мигает, не жалуется и не
+/// пробует снова каждые полминуты.
+#[test]
+fn a_failed_count_is_not_shown_and_not_repeated() {
+    let directory = TempDir::new("numbers-quiet");
+    let path = directory.file("film.fcreator");
+    let (is_broken, attempts) = (Arc::default(), Arc::default());
+    let writer = BreakingWriter {
+        is_broken: Arc::clone(&is_broken),
+        attempts: Arc::clone(&attempts),
+    };
+    let mut app = app_with_files(None, Some(path), Box::new(writer));
+    let context = Context::default();
+    edit_document(&mut app, 1.0);
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    wait_for_save(&mut app);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    for _ in 0..3 {
+        run_frame(&context, &mut app, Vec::new(), 101.0);
+    }
+    is_broken.store(true, Ordering::Relaxed);
+    attempts.store(0, Ordering::Relaxed);
+    for round in 1..=2_usize {
+        edit_document(&mut app, 2.0);
+        app.controller.undo().unwrap();
+        app.state.last_notice = None;
+        // Полминуты проходит трижды.
+        for step in 0..4 {
+            let now = 100.0 + (round * 4 + step) as f64 * 31.0;
+            let shown = run_frame(&context, &mut app, Vec::new(), now);
+            let label = crate::ui::notices::save_state_label(SaveState::Saved);
+            assert!(shown.iter().any(|text| text == label), "{shown:?}");
+            assert_eq!(app.controller.save_state(), SaveState::Saved);
+            assert_eq!(app.state.last_notice, None);
+            wait_for_save(&mut app);
+        }
+        assert_eq!(
+            attempts.load(Ordering::Relaxed),
+            round,
+            "одна попытка на счёт"
+        );
+    }
+}
+
+/// Пока дописывается счёт, человек правит и сохраняет: ему не отвечают «уже сохраняется», и в файл ложится его работа.
+#[test]
+fn a_person_saves_while_the_numbers_are_written() {
+    let directory = TempDir::new("numbers-and-save");
+    let path = directory.file("film.fcreator");
+    let (started, writes) = mpsc::channel();
+    let (proceed, permission) = mpsc::channel();
+    let writer = GatedWriter {
+        started,
+        proceed: permission,
+    };
+    let mut app = app_with_files(None, Some(path.clone()), Box::new(writer));
+    edit_document(&mut app, 1.0);
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    proceed.send(()).unwrap();
+    wait_for_save(&mut app);
+    edit_document(&mut app, 2.0);
+    app.controller.undo().unwrap();
+    writes.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    app.request_close();
+    writes.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(!app.save.take_close_approval(), "счёт ещё пишется");
+    edit_document(&mut app, 3.0);
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    assert!(app.controller.save_in_progress(), "просьбу человека взяли");
+    proceed.send(()).unwrap();
+    proceed.send(()).unwrap();
+    wait_for_save(&mut app);
+    assert_eq!(load_document(&path).unwrap().document, *app.document());
+    assert_eq!(app.document().markers().len(), 2);
+    assert_eq!(app.save.question(), None);
+    assert!(
+        app.save.take_close_approval(),
+        "окно закрывают после записи"
+    );
 }

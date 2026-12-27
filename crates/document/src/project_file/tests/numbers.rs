@@ -11,10 +11,11 @@ use crate::model::{
     shape::{Shape, ShapeKind},
     simulation::{ForcePush, ParticlePreset},
     time::{Time, TimeRange},
+    window_view::{PreviewQuality, WindowView},
 };
 use crate::project_file::{
-    AtomicProjectWriter, ProjectRecord, Renumbering, decode, decode_renumbered, encode,
-    load_document, save_document,
+    AtomicProjectWriter, CounterError, ProjectRecord, Renumbering, decode, decode_renumbered,
+    encode, load_document, raise_counter, save_document,
 };
 use crate::test_support::{TempDir, fixture_project};
 use property::Id;
@@ -207,4 +208,59 @@ fn an_excerpt_knows_nothing_of_the_past() {
     assert_eq!(excerpt(&project), before);
     assert_ne!(encode(&project).unwrap(), before);
     assert_eq!(decode(&before).unwrap(), project);
+}
+
+/// Счёт в готовом файле поднимают, а больше в нём не меняется ничего: ни личность, ни взгляд, ни сам проект.
+#[test]
+fn raising_the_counter_changes_nothing_else() {
+    let directory = TempDir::new("raised-counter");
+    let path = directory.file("film.fcreator");
+    let writer = AtomicProjectWriter::new();
+    let project = fixture_project(FixtureId::MixedMedia);
+    let identity = ProjectIdentity::new(ProjectId::from_random(7));
+    let view = WindowView {
+        preview_quality: PreviewQuality::Draft,
+    };
+    let record = ProjectRecord::of_project(&project, Some(identity)).seen_as(view);
+    save_document(record, &path, &writer).unwrap();
+    let in_file = || -> Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+    let mut wanted = in_file();
+    let reached = project.free_number() + 40;
+    raise_counter(&path, (&project, reached), &writer).unwrap();
+    wanted["project"]["next_number"] = reached.into();
+    assert_eq!(in_file(), wanted);
+    // Назад счёт не идёт.
+    raise_counter(&path, (&project, reached - 1), &writer).unwrap();
+    assert_eq!(in_file(), wanted);
+}
+
+/// Файл поменяла другая программа, записал прежний редактор или убрал человек. Редактор его не трогает и не заводит заново.
+#[test]
+fn the_counter_is_not_raised_in_another_file() {
+    let directory = TempDir::new("foreign-file");
+    let path = directory.file("film.fcreator");
+    let writer = AtomicProjectWriter::new();
+    let mut project = Project::new(Default::default());
+    title(&mut project);
+    let known = project.clone();
+    let raise = || raise_counter(&path, (&known, known.free_number() + 9), &writer);
+
+    assert!(matches!(raise(), Err(CounterError::Unreadable(_))));
+    assert!(!path.exists());
+
+    title(&mut project);
+    let mut older = json(&known);
+    older["version"] = 50.into();
+    let mut former = json(&known);
+    former["format"] = "fasticut-project".into();
+    let files = [
+        (encode(&project).unwrap(), CounterError::Changed),
+        (serde_json::to_vec(&older).unwrap(), CounterError::Older),
+        (serde_json::to_vec(&former).unwrap(), CounterError::Older),
+    ];
+    for (bytes, reason) in files {
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(raise(), Err(reason));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
 }

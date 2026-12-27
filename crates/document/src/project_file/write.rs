@@ -87,6 +87,16 @@ impl<'a> ProjectRecord<'a> {
         Self { view, ..self }
     }
 
+    /// То же, но счёт номеров ушёл дальше, чем знает сам документ.
+    #[must_use]
+    pub(super) const fn counted_to(self, reached: u64) -> Self {
+        let next_number = Some(reached);
+        Self {
+            next_number,
+            ..self
+        }
+    }
+
     /// Документ для шаблона или помощника. Счётчику номеров там делать нечего, а от посторонних правок проекта запись
     /// менялась бы, и тот же шаблон выглядел бы новым изданием.
     pub const fn excerpt(document: &'a Project) -> Self {

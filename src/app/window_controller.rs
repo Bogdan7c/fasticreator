@@ -5,9 +5,9 @@
 //! значит перечитать документ, а не изменить его.
 
 use crate::editor::{
-    CommandError, CommandOutcome, DocumentOrigin, DocumentRevision, EditorCommand,
-    EditorController, GestureError, GestureOutcome, HistoryError, HistoryOutcome, SaveBegin,
-    SaveState, SaveTarget, SaveTicket,
+    AutosaveBegin, AutosaveScope, CommandError, CommandOutcome, DocumentOrigin, DocumentRevision,
+    EditorCommand, EditorController, GestureError, GestureOutcome, HistoryError, HistoryOutcome,
+    SaveBegin, SaveState, SaveTarget, SaveTicket,
 };
 use crate::model::{
     knowledge::{Knowledge, KnownProject},
@@ -309,12 +309,13 @@ impl WindowController {
         Some(begin)
     }
 
-    /// То же без просьбы человека. Документ мог и не измениться: тогда пишут ради одного взгляда.
-    pub(super) fn begin_autosave(&mut self) -> Option<SaveBegin> {
-        if self.has_unkept_view() {
-            return self.begin_save(SaveTarget::OwnFile);
+    /// То же без просьбы человека. Документ мог и не измениться: тогда пишут ради одного взгляда или одного счёта номеров.
+    pub(super) fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<AutosaveBegin> {
+        if scope == AutosaveScope::Everything && self.has_unkept_view() {
+            let begin = self.begin_save(SaveTarget::OwnFile);
+            return begin.map(AutosaveBegin::Project);
         }
-        self.editor.begin_autosave()
+        self.editor.begin_autosave(scope)
     }
 
     pub(super) fn complete_save(&mut self, ticket: SaveTicket, written_at: SystemTime) -> bool {

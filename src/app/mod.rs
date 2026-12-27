@@ -890,7 +890,7 @@ impl EditorApp {
             ui.ctx().request_repaint_after(left);
         }
         // Результат file worker должен дойти до UI без нового пользовательского ввода.
-        if self.controller.save_in_progress() {
+        if self.controller.save_in_progress() || self.controller.is_counting() {
             ui.ctx()
                 .request_repaint_after(self.config.background.poll_interval);
         }

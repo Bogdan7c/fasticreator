@@ -4,13 +4,18 @@ use super::{
     *,
 };
 use crate::{
-    editor::{Cause, Direction, HistoryOutcome, LastWrite, Operation, SaveState, Signature},
+    editor::{
+        AutosaveBegin, AutosaveScope, Cause, CountBegin, Direction, HistoryOutcome, LastWrite,
+        Operation, SaveState, Signature,
+    },
     model::{
         ids::EffectId,
         keyframe::StyleParameter,
         knowledge::Knowledge,
         project::{Clip, Place, Reason, Rule},
     },
+    project_file::{AtomicProjectWriter, load_document, raise_counter, save_document},
+    test_support::TempDir,
 };
 use std::time::SystemTime;
 
@@ -193,36 +198,58 @@ fn undo_that_would_break_a_rule_is_disputed() {
     assert_eq!(*cause, Cause::Together(Reason::Broken(Rule::TieCircle)));
 }
 
+/// Просьба дописать один счёт номеров, если он отстал от файла.
+fn begin_count(editor: &mut EditorController) -> Option<CountBegin> {
+    match editor.begin_autosave(AutosaveScope::Counter)? {
+        AutosaveBegin::Counter(begin) => Some(begin),
+        AutosaveBegin::Project(_) => panic!("просили один счёт"),
+    }
+}
+
 /// 6. Проект сохранили, объект завели и отменили: содержимое в файле, а номер уже выдан.
 #[test]
 fn an_issued_number_reaches_the_file_without_a_word() {
     let mut table = table();
-    let save = |editor: &mut EditorController, begin: Option<SaveBegin>| {
-        let begin = begin.unwrap();
-        let bytes = crate::project_file::encode(&*begin.snapshot).unwrap();
-        assert!(editor.complete_save(begin.ticket, SystemTime::UNIX_EPOCH));
-        crate::project_file::decode(&bytes).unwrap()
-    };
-    let begin = table.editor.begin_save(SaveTarget::OwnFile);
-    save(&mut table.editor, begin);
+    let directory = TempDir::new("issued-numbers");
+    let path = directory.file("film.fcreator");
+    let writer = AtomicProjectWriter::new();
+    assert!(!table.editor.has_unkept_numbers(), "файла ещё нет");
+    let begin = table.editor.begin_save(SaveTarget::OwnFile).unwrap();
+    let saved = save_document(&*begin.snapshot, &path, &writer).unwrap();
+    assert!(table.editor.complete_save(begin.ticket, saved.written_at));
     assert!(!table.editor.has_unkept_numbers());
-    assert!(table.editor.begin_autosave().is_none(), "писать нечего");
+    assert!(begin_count(&mut table.editor).is_none(), "писать нечего");
 
     table.edit(ANN, EditorCommand::AddMarker { at: seconds(1.0) });
     let issued = table.document().markers().iter().map(|marker| marker.id());
     let issued = issued.max().unwrap();
-    table.undo(ANN);
-    assert_eq!(
-        table.editor.save_state(),
-        SaveState::Saved,
-        "человеку говорить не о чем"
+    assert!(
+        begin_count(&mut table.editor).is_none(),
+        "счёт уйдёт вместе с маркером"
     );
+    table.undo(ANN);
     assert!(table.editor.has_unkept_numbers());
 
-    let begin = table.editor.begin_autosave();
-    let opened = save(&mut table.editor, begin);
+    let begin = begin_count(&mut table.editor).unwrap();
+    assert!(begin_count(&mut table.editor).is_none(), "уже пишут");
+    // Человеку говорить не о чем: ни до записи, ни пока она идёт, ни когда она сорвалась.
+    let is_quiet = |editor: &EditorController| {
+        let time = editor.saved_at() == Some(saved.written_at);
+        time && editor.save_state() == SaveState::Saved && !editor.save_in_progress()
+    };
+    assert!(is_quiet(&table.editor));
+    assert!(table.editor.fail_save(begin.ticket));
+    assert!(is_quiet(&table.editor));
+    assert!(begin_count(&mut table.editor).is_none(), "снова не пробуют");
+
+    table.edit(ANN, EditorCommand::AddMarker { at: seconds(1.0) });
+    table.undo(ANN);
+    let begin = begin_count(&mut table.editor).unwrap();
+    let raised = raise_counter(&path, (&begin.in_file, begin.reached), &writer);
+    assert!(table.editor.complete_save(begin.ticket, raised.unwrap()));
+    assert!(is_quiet(&table.editor), "время сохранения прежнее");
     assert!(!table.editor.has_unkept_numbers());
-    let mut editor = EditorController::new(opened);
+    let mut editor = EditorController::new(load_document(&path).unwrap().document);
     let marker = EditorCommand::AddMarker { at: seconds(1.0) };
     editor.apply(Place::MAIN, marker).unwrap();
     let markers = editor.confirmed_document().markers().iter();

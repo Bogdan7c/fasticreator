@@ -116,21 +116,12 @@ pub struct LoadedProject {
 
 // Читаем проект с диска.
 pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
-    // Читаем файл целиком: разбор целого текста даёт точные позиции ошибок.
-    let bytes = fs::read(path)
-        // Причина отказа чтения остаётся типизированной: интерфейс сам подберёт слова.
-        .map_err(|error| LoadError::Read {
-            // Путь, по которому читали файл.
-            path: path.to_path_buf(),
-            // Вид отказа ввода-вывода.
-            kind: error.kind(),
-        })?;
-    // Разбираем документ без обращения к диску.
     let Decoded {
         document,
         identity,
         view,
-    } = decode_record(&bytes)?;
+        is_current_version: _,
+    } = read_record(path)?;
     // Время сохранения берём у самого файла.
     // Если метаданные недоступны, время остаётся неизвестным: выдумывать его нельзя.
     let written_at = fs::metadata(path)
@@ -153,6 +144,21 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
     })
 }
 
+/// То же без фактов окружения.
+pub(super) fn read_record(path: &Path) -> Result<Decoded, LoadError> {
+    // Читаем файл целиком: разбор целого текста даёт точные позиции ошибок.
+    let bytes = fs::read(path)
+        // Причина отказа чтения остаётся типизированной: интерфейс сам подберёт слова.
+        .map_err(|error| LoadError::Read {
+            // Путь, по которому читали файл.
+            path: path.to_path_buf(),
+            // Вид отказа ввода-вывода.
+            kind: error.kind(),
+        })?;
+    // Разбираем документ без обращения к диску.
+    decode_record(&bytes)
+}
+
 /// Разбирает файл, у которого все номера заменены по правилу `numbers`: такой документ можно влить в
 /// другой.
 pub fn decode_renumbered(bytes: &[u8], numbers: Renumbering) -> Result<Project, LoadError> {
@@ -165,10 +171,12 @@ pub fn decode(bytes: &[u8]) -> Result<Project, LoadError> {
 }
 
 /// Всё, что рассказал файл.
-struct Decoded {
-    document: Project,
-    identity: Option<ProjectIdentity>,
-    view: WindowView,
+pub(super) struct Decoded {
+    pub(super) document: Project,
+    pub(super) identity: Option<ProjectIdentity>,
+    pub(super) view: WindowView,
+    /// Записан ли файл этой версией формата, а не прежней.
+    pub(super) is_current_version: bool,
 }
 
 fn decode_record(bytes: &[u8]) -> Result<Decoded, LoadError> {
@@ -210,6 +218,7 @@ fn decode_record(bytes: &[u8]) -> Result<Decoded, LoadError> {
         document,
         identity,
         view: view.into(),
+        is_current_version: header.version == FORMAT_VERSION && header.format == FORMAT_NAME,
     })
 }
 

@@ -146,7 +146,7 @@ fn wait_for_save(app: &mut EditorApp) {
         // Ответ применяется на кадре: так же это делает настоящее окно.
         app.pump_save();
         // Записи больше нет: ответ получен.
-        if !app.controller.save_in_progress() {
+        if !app.controller.save_in_progress() && !app.controller.is_counting() {
             return;
         }
         // Даём потоку время на запись файла.

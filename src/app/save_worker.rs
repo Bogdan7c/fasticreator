@@ -20,17 +20,40 @@ use std::thread::JoinHandle;
 use std::time::SystemTime;
 
 // Импортируем метку записи: по ней ответ связывается с запросом.
-use crate::editor::SaveTicket;
+use crate::editor::{CountBegin, SaveTicket};
 // Импортируем документ: в поток уходит его снимок.
 use crate::model::identity::ProjectIdentity;
 use crate::model::project::Project;
 use crate::model::window_view::WindowView;
 // Импортируем исполнителя записи и причину отказа записи.
-use crate::project_file::{ProjectRecord, ProjectWriter, WriteError, save_document};
+use crate::project_file::{
+    CounterError, ProjectRecord, ProjectWriter, WriteError, raise_counter, save_document,
+};
 
-// Сколько заданий помещается в очереди.
-// Одной записи достаточно: вторую того же документа приложение не запускает.
-const JOB_QUEUE_CAPACITY: usize = 1;
+/// Сколько заданий помещается в очереди. Двух сохранений сразу приложение не запускает, но пока дописывается счёт номеров,
+/// человек вправе сохранить и сам.
+const JOB_QUEUE_CAPACITY: usize = 2;
+
+/// Что сделать с файлом проекта.
+pub enum FileJob {
+    Write(WriteJob),
+    /// Дописать в файл проекта счёт номеров, если файл всё ещё тот.
+    Count(PathBuf, CountBegin),
+}
+
+/// Что записали.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    Project,
+    /// Один счёт номеров: человек об этой записи не просил.
+    Counter,
+}
+
+/// Почему записать не удалось.
+pub enum WriteRefusal {
+    Project(WriteError),
+    Counter(CounterError),
+}
 
 // Задание на запись файла проекта.
 pub struct WriteJob {
@@ -56,6 +79,7 @@ pub enum WriteOutcome {
         path: PathBuf,
         // Время успешной записи.
         written_at: SystemTime,
+        what: Written,
     },
     // Запись не удалась: прежний файл проекта остался целым.
     Failed {
@@ -64,7 +88,7 @@ pub enum WriteOutcome {
         // Путь, по которому пытались записать файл.
         path: PathBuf,
         // Причина отказа.
-        error: WriteError,
+        reason: WriteRefusal,
     },
 }
 
@@ -80,7 +104,7 @@ pub enum SubmitError {
 // Фоновая запись файла проекта: поток, очередь заданий и очередь ответов.
 pub struct SaveWorker {
     // Очередь заданий: `None` означает, что поток уже закрывается.
-    jobs: Option<SyncSender<WriteJob>>,
+    jobs: Option<SyncSender<FileJob>>,
     // Очередь ответов: приложение забирает их каждый кадр.
     outcomes: Receiver<WriteOutcome>,
     // Поток записи: он заканчивается вместе с приложением.
@@ -95,7 +119,7 @@ impl SaveWorker {
         writer: Box<dyn ProjectWriter>,
     ) -> Self {
         // Очередь заданий ограничена: лишняя запись получает честный отказ.
-        let (jobs, incoming) = sync_channel::<WriteJob>(JOB_QUEUE_CAPACITY);
+        let (jobs, incoming) = sync_channel::<FileJob>(JOB_QUEUE_CAPACITY);
         // Очередь ответов не ограничена: ответы крошечные, а поток не должен ждать читателя.
         let (outgoing, outcomes) = channel::<WriteOutcome>();
         // Запускаем поток записи.
@@ -118,7 +142,7 @@ impl SaveWorker {
     }
 
     // Отдаём задание на запись.
-    pub fn submit(&self, job: WriteJob) -> Result<(), SubmitError> {
+    pub fn submit(&self, job: FileJob) -> Result<(), SubmitError> {
         // Работаем только с живой очередью.
         let Some(jobs) = self.jobs.as_ref() else {
             // Приложение уже закрывает запись.
@@ -166,37 +190,63 @@ fn worker_loop(
     // Исполнитель записи: настоящая атомарная запись или подставной в тестах.
     writer: &dyn ProjectWriter,
     // Очередь заданий: она закрывается вместе с приложением.
-    jobs: &Receiver<WriteJob>,
+    jobs: &Receiver<FileJob>,
     // Очередь ответов для приложения.
     outcomes: &std::sync::mpsc::Sender<WriteOutcome>,
 ) {
     // Работаем, пока приходят задания.
     while let Ok(job) = jobs.recv() {
-        // Пишем файл проекта по снимку документа.
-        let record = ProjectRecord::of_project(&job.document, job.identity).seen_as(job.view);
-        let outcome = match save_document(record, &job.path, writer) {
-            // Успешная запись сообщает путь, время и размер.
-            Ok(saved) => WriteOutcome::Written {
-                // Метка записи возвращается приложению.
-                ticket: job.ticket,
-                // Путь, по которому лежит файл проекта.
-                path: saved.path,
-                // Время успешной записи.
-                written_at: saved.written_at,
-            },
-            // Отказ записи не портит прежний файл проекта.
-            Err(error) => WriteOutcome::Failed {
-                // Метка записи возвращается приложению.
-                ticket: job.ticket,
-                // Путь, по которому пытались записать файл.
-                path: job.path,
-                // Причина отказа.
-                error,
-            },
+        let outcome = match job {
+            FileJob::Write(job) => write_project(job, writer),
+            FileJob::Count(path, begin) => write_counter(path, &begin, writer),
         };
         // Ответ отправляется в приложение; если оно закрылось, поток заканчивается.
         if outcomes.send(outcome).is_err() {
             break;
         }
+    }
+}
+
+/// Пишет файл проекта по снимку документа.
+fn write_project(job: WriteJob, writer: &dyn ProjectWriter) -> WriteOutcome {
+    let WriteJob {
+        ticket,
+        path,
+        document,
+        identity,
+        view,
+    } = job;
+    let record = ProjectRecord::of_project(&document, identity).seen_as(view);
+    match save_document(record, &path, writer) {
+        // Успешная запись сообщает путь и время.
+        Ok(saved) => WriteOutcome::Written {
+            ticket,
+            path: saved.path,
+            written_at: saved.written_at,
+            what: Written::Project,
+        },
+        // Отказ записи не портит прежний файл проекта.
+        Err(error) => WriteOutcome::Failed {
+            ticket,
+            path,
+            reason: WriteRefusal::Project(error),
+        },
+    }
+}
+
+fn write_counter(path: PathBuf, begin: &CountBegin, writer: &dyn ProjectWriter) -> WriteOutcome {
+    let ticket = begin.ticket;
+    match raise_counter(&path, (&begin.in_file, begin.reached), writer) {
+        Ok(written_at) => WriteOutcome::Written {
+            ticket,
+            path,
+            written_at,
+            what: Written::Counter,
+        },
+        Err(reason) => WriteOutcome::Failed {
+            ticket,
+            path,
+            reason: WriteRefusal::Counter(reason),
+        },
     }
 }

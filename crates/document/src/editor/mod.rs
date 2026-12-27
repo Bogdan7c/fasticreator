@@ -102,7 +102,10 @@ pub use versions::{LastWrite, Records, Write};
 // Отдаём наружу описание изменения и ревизию документа.
 pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 // Отдаём наружу состояние сохранности документа для интерфейса и метку записи.
-pub use savepoint::{DocumentOrigin, SaveBegin, SaveState, SaveTarget, SaveTicket};
+pub use savepoint::{
+    AutosaveBegin, AutosaveScope, CountBegin, DocumentOrigin, SaveBegin, SaveState, SaveTarget,
+    SaveTicket,
+};
 // Отдаём наружу владельца документа.
 pub use basis::{Basis, apply_to};
 pub use batch::Batch;

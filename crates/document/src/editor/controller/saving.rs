@@ -2,7 +2,9 @@
 //! о нём не говорит.
 use super::EditorController;
 use crate::{
-    editor::savepoint::{SaveBegin, SaveState, SaveTarget, SaveTicket},
+    editor::savepoint::{
+        AutosaveBegin, AutosaveScope, SaveBegin, SaveState, SaveTarget, SaveTicket,
+    },
     model::identity::{ProjectId, ProjectIdentity},
 };
 use std::time::SystemTime;
@@ -61,16 +63,29 @@ impl EditorController {
         self.gestures.is_empty() && self.savepoint.has_unkept_numbers(&self.confirmed)
     }
 
+    /// Дописывают ли этот счёт прямо сейчас. Это не сохранение: ни «идёт запись», ни отказа человек не увидит.
+    pub const fn is_counting(&self) -> bool {
+        self.savepoint.is_counting()
+    }
+
     /// Начинает автосохранение. Оно случается само, в том числе посреди движения руки, поэтому пишет
     /// последнее подтверждённое состояние: вещь на полпути или непринятая обрезка в файл не попадает.
     /// `None` — подтверждённого, чего ещё нет в файле, нет, либо запись уже идёт.
-    pub fn begin_autosave(&mut self) -> Option<SaveBegin> {
-        let is_kept = self.savepoint.is_in_file(&self.confirmed) && !self.has_unkept_numbers();
-        if self.savepoint.is_write_pending() || is_kept {
+    pub fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<AutosaveBegin> {
+        if self.savepoint.is_write_pending() {
+            return None;
+        }
+        if self.savepoint.is_in_file(&self.confirmed) {
+            let has_settled = self.gestures.is_empty();
+            let begin = has_settled.then(|| self.savepoint.begin_count(&self.confirmed));
+            return begin.flatten().map(AutosaveBegin::Counter);
+        }
+        if scope == AutosaveScope::Counter {
             return None;
         }
         let identity = self.savepoint.identity();
-        Some(self.savepoint.begin_write(&self.confirmed, identity))
+        let begin = self.savepoint.begin_write(&self.confirmed, identity);
+        Some(AutosaveBegin::Project(begin))
     }
 
     // Применяем успешную запись: эталоном становится именно записанный снимок.

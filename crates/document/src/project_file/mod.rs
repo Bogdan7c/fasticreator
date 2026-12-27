@@ -16,6 +16,8 @@ mod atomic;
 mod belonging;
 mod charts;
 mod compounds;
+/// Счёт номеров в готовом файле.
+mod counter;
 // Подмодуль причин отказа чтения и записи.
 /// Таблицы цвета.
 mod effects;
@@ -56,6 +58,7 @@ mod write;
 
 // Отдаём наружу исполнителя записи и сохранение документа.
 pub use atomic::{AtomicProjectWriter, ProjectWriter, save_document};
+pub use counter::{CounterError, raise_counter};
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
 // Отдаём наружу чтение проекта с диска.
