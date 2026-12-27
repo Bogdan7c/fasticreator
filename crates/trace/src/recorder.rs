@@ -236,6 +236,13 @@ impl Recorder {
         }
     }
 
+    /// С какого момента в кольцах лежит всё записанное: раньше него что-нибудь уже вытеснено. `None` — не
+    /// вытеснено ничего. По нему видно, сколько последних секунд помнит память.
+    pub fn whole_since(&self) -> Option<Moment> {
+        let lanes = self.0.lanes.used();
+        lanes.filter_map(|(_, rings)| rings.oldest_kept()).max()
+    }
+
     /// Что каждый поток уже потерял с начала журнала, прочитал это кто-нибудь до того или нет.
     pub fn losses(&self) -> Vec<Loss> {
         let lanes = &self.0.lanes;

@@ -252,6 +252,9 @@ pub struct Record {
 }
 
 impl Record {
+    /// Больше номеров в запись не помещается: лишние отмечены в [`is_truncated`](Self::is_truncated).
+    pub const MOST_LINKS: usize = LINKS;
+
     pub fn is(&self, label: &'static Label) -> bool {
         self.label == label
     }
@@ -286,6 +289,13 @@ impl Record {
 
     pub fn values(&self) -> impl Iterator<Item = Value> {
         self.values.into_iter().flatten()
+    }
+
+    /// Числа вместе с местом каждого: по месту им даёт имена [`Label::value_names`]. У конца отрезка первые
+    /// места заняты числами начала, поэтому счёт не с нуля.
+    pub fn placed_values(&self) -> impl Iterator<Item = (usize, Value)> {
+        let placed = |(place, value): (usize, Option<Value>)| Some((place, value?));
+        self.values.into_iter().enumerate().filter_map(placed)
     }
 
     /// Число по имени из [`Label::with_values`]. У отрезка числа делят начало и конец: каждое лежит там, где
