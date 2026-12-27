@@ -66,7 +66,6 @@ pub(super) fn apply_one(
     let change = apply_here(&mut attempt, command, knowledge)?;
     if !change.is_unchanged() {
         attempt.stand_back();
-        attempt.rejoin(document);
         *document = attempt;
     }
     Ok(change)

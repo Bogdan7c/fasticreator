@@ -1,11 +1,14 @@
 //! Соседние состояния документа держат неизменённое вместе: правка копирует только то, что изменила.
 use super::*;
 use crate::{
-    editor::history::HistoryLimits,
+    editor::{FamilyEdit, history::HistoryLimits},
     model::{
+        clip_style::StyleEdit,
         creative::{EffectKind, EffectPlacement},
         fixtures::{Fixture, FixtureId},
-        project::{ClipEdge, GapPolicy, LinkPolicy, MaskEdit, SequenceId},
+        keyframe::StyleParameter,
+        knowledge::Knowledge,
+        project::{Clip, ClipEdge, GapPolicy, LinkPolicy, MaskEdit, Place, SequenceId},
         shared::parts_copied,
     },
 };
@@ -198,6 +201,70 @@ fn montages_are_shared_apart_from_each_other() {
         .zip(&after)
         .filter(|(own, now)| own.is_same(now));
     assert_eq!(same.count(), before.len() - 1);
+}
+
+/// Клипы, которые держатся за других, перепроверяют после каждой правки. Терять им нечего — копировать тоже.
+#[test]
+fn clips_that_lean_on_others_stay_shared() {
+    let mut controller = thousands_of_clips();
+    let row: Vec<_> = controller.document().tracks()[0].clips()[..3].to_vec();
+    let [parent, child, edited] = [row[0].id(), row[1].id(), row[2].id()];
+    apply_ok(
+        &mut controller,
+        EditorCommand::Family(FamilyEdit::SetParent {
+            clip: child,
+            parent: Some(parent),
+            at: row[1].start(),
+        }),
+    );
+    let before = controller.document().clone();
+    opacity(&mut controller, edited, 30.0);
+    assert_eq!(parted(&before, controller.document()), (1, 1));
+    let known = before.clip(child).unwrap();
+    assert!(known.is_same(controller.document().clip(child).unwrap()));
+    // Звук и ведущие ручки перечитали, а документ остался тем же и в памяти.
+    let settled = controller.document().clone();
+    let copied = parts_copied(|| {
+        let tied = settled.clone().moving_to(&Knowledge::default());
+        assert!(tied.is_same(&settled));
+    });
+    assert_eq!(copied, 0);
+    // А потерянного родителя клип по-прежнему забывает.
+    apply_ok(
+        &mut controller,
+        EditorCommand::DeleteClips {
+            clips: vec![parent],
+            gap: GapPolicy::Keep,
+            links: LinkPolicy::IgnoreLinks,
+        },
+    );
+    let orphan = controller.document().clip(child).unwrap();
+    assert!(orphan.belonging().is_none());
+}
+
+/// Закрытую графику правят, не входя в неё, и соседнее при этом остаётся общим.
+#[test]
+fn an_edit_of_a_closed_graphic_copies_only_what_it_changed() {
+    let mut controller = thousands_of_clips();
+    let row = controller.document().tracks()[0].clips();
+    let folded = row[..100].iter().map(Clip::id).collect();
+    let inner = row[50].id();
+    let fold = crate::editor::CompoundEdit::Fold {
+        clips: folded,
+        links: LinkPolicy::IgnoreLinks,
+        center: None,
+    };
+    apply_ok(&mut controller, EditorCommand::Compound(fold));
+    let compound = controller.document().compounds()[0].id();
+    let before = controller.document().clone();
+    let inside = Place::of(SequenceId::Compound(compound));
+    let command = EditorCommand::EditClipStyle {
+        clip: inner,
+        edits: vec![StyleEdit::Number(StyleParameter::Rotation, 12.0)],
+    };
+    let copied = parts_copied(|| drop(controller.editor_mut().apply(inside, command).unwrap()));
+    assert_eq!(parted(&before, controller.editor_mut().document()), (1, 1));
+    assert!(copied < 12, "скопировано частей {copied}");
 }
 
 fn opacity(controller: &mut Viewer, clip: ClipId, opacity: f32) {

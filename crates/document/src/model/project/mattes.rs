@@ -1,5 +1,5 @@
 //! Клип-маска: кто кого вырезает и что с этим делают правки монтажа.
-use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
+use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project, belongs::has_lost_pieces};
 use crate::model::{
     ids::ClipId,
     matte::{Matte, MatteReading},
@@ -184,7 +184,11 @@ impl Project {
             .filter(|clip| clip.has_picture())
             .map(Clip::id)
             .collect();
-        for clip in self.clips_where(|clip| clip.matte.is_some()) {
+        let has_lost = |clip: &Clip| {
+            let matte = clip.matte.as_ref();
+            matte.is_some_and(|matte| has_lost_pieces(&matte.pieces, &known))
+        };
+        for clip in self.clips_where(has_lost) {
             if let Some(matte) = &mut clip.matte {
                 matte.pieces.retain(|piece| known.contains(piece));
                 if matte.pieces.is_empty() {

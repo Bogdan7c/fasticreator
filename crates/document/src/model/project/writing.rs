@@ -37,8 +37,15 @@ impl Project {
         &mut self,
         has_work: impl Fn(&Clip) -> bool + Copy,
     ) -> impl Iterator<Item = &mut Clip> {
-        let tracks = self.tracks_mut().iter_mut();
+        let has_any = |track: &Track| track.clips.iter().any(has_work);
+        let tracks = if self.tracks().iter().any(has_any) {
+            self.tracks_mut().as_mut_slice()
+        } else {
+            // Менять нечего, и сам монтаж тоже остаётся общим.
+            &mut []
+        };
         tracks
+            .iter_mut()
             .filter(move |track| track.clips.iter().any(has_work))
             .flat_map(|track| &mut track.clips)
             .filter(move |clip| has_work(clip))

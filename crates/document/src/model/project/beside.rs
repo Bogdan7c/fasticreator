@@ -1,6 +1,7 @@
 //! Кто за кем стоит: связь «рядом» и правки, которые собирают клипы в ряд или столбик.
 use super::{
-    Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project, leaning::Aspect,
+    Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, LaidArea, Project,
+    belongs::has_lost_pieces, leaning::Aspect,
 };
 use crate::model::{
     beside::{Beside, GAP_LIMIT, Side},
@@ -376,7 +377,11 @@ impl Project {
             .filter(|clip| clip.has_drawn_size())
             .map(Clip::id)
             .collect();
-        for clip in self.clips_where(|clip| clip.beside.is_some()) {
+        let has_lost = |clip: &Clip| {
+            let beside = clip.beside.as_ref();
+            beside.is_some_and(|beside| has_lost_pieces(&beside.pieces, &known))
+        };
+        for clip in self.clips_where(has_lost) {
             if let Some(beside) = &mut clip.beside {
                 beside.pieces.retain(|piece| known.contains(piece));
                 if beside.pieces.is_empty() {

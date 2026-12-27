@@ -81,3 +81,7 @@ impl Project {
         Ok(self)
     }
 }
+
+#[cfg(test)]
+#[path = "close_up_tests.rs"]
+mod tests;

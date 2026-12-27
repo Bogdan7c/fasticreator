@@ -50,9 +50,13 @@ impl Project {
     pub(crate) fn tie_together(&mut self, knowledge: &Knowledge) {
         self.drop_lost_parents_everywhere();
         self.tie_outside();
+        let shown_outside = self.clone();
         self.tie_ears(knowledge);
         self.tie_leads();
-        // Ручку внутри могла вести другая: снаружи показывают то, что она отдала.
-        self.tie_outside();
+        // Ручку внутри могла вести другая: снаружи показывают то, что она отдала. Если ни звук, ни ведущие ничего не
+        // поменяли, снаружи всё уже верно, а обходить все составные клипы второй раз дорого: так идёт каждый кадр жеста.
+        if !self.is_same(&shown_outside) {
+            self.tie_outside();
+        }
     }
 }

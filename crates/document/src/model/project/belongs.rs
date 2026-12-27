@@ -10,6 +10,7 @@ use super::{
 use crate::model::{
     belonging::{Belonging, Hitch, Stance},
     clip_style::ClipStyle,
+    copies::Copies,
     ids::ClipId,
     keyframe::StyleParameter,
     knowledge::Knowledge,
@@ -449,7 +450,8 @@ impl Project {
             .filter(|clip| clip.has_place())
             .map(Clip::id)
             .collect();
-        for clip in self.clips_where(Clip::leans_on_others) {
+        // Это идёт после каждой правки, а терять обычно нечего: такие клипы от соседних снимков не отделяются.
+        for clip in self.clips_where(|clip| clip.may_have_lost(&known)) {
             if let Some(own) = &mut clip.belonging {
                 own.pieces.retain(|piece| known.contains(piece));
             }
@@ -472,7 +474,34 @@ impl Project {
     }
 }
 
+/// Пропал ли кто-то из `pieces`: рядом остались только `known`. Пустой список тоже потерян: держаться не за кого.
+pub(super) fn has_lost_pieces(pieces: &[ClipId], known: &[ClipId]) -> bool {
+    pieces.is_empty() || !pieces.iter().all(|piece| known.contains(piece))
+}
+
 impl Clip {
+    /// Мог ли клип потерять того, за кого держится: рядом остались только `known`. Частицы и физику спрашивают
+    /// о каждом клипе отдельно, поэтому для них ответ всегда «мог».
+    fn may_have_lost(&self, known: &[ClipId]) -> bool {
+        let lost_parent =
+            |own: &Belonging| has_lost_pieces(&own.pieces, known) || !own.home.is_sound();
+        self.belonging.as_ref().is_some_and(lost_parent)
+            || self.shape().is_some_and(|shape| {
+                shape
+                    .wraps()
+                    .iter()
+                    .any(|title| has_lost_pieces(title, known))
+            })
+            || self
+                .copies()
+                .map(Copies::guide)
+                .is_some_and(|guide| !guide.is_empty() && has_lost_pieces(guide, known))
+            || self.simulation().is_some_and(Simulation::leans_on_others)
+            || self
+                .physics()
+                .is_some_and(crate::model::physics::Physics::leans_on_others)
+    }
+
     /// Снято ли это камерой: такому клипу титры не принадлежат, за ним они следят.
     fn has_own_footage(&self) -> bool {
         matches!(self.content, ClipContent::Media(_))
