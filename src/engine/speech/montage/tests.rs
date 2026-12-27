@@ -7,6 +7,7 @@ use crate::model::project::{ClipSpec, GapPolicy, LinkPolicy, Project, Speed, Tra
 use crate::model::settings::ProjectSettings;
 use crate::model::sound_care::RoleChoice;
 use crate::model::time::TimeRange;
+use crate::test_support::DirectEdits;
 use media_engine::test_support::spoken;
 use media_engine::time::MediaTime;
 

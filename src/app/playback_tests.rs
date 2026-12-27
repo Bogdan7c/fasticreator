@@ -4,6 +4,7 @@ use crate::effect_trial::{EffectTrials, fake::FakeJudge};
 use crate::engine::{
     shelves::Shelves, veil_making::fake::FakeVeilMaking, voice_cleaning::fake::FakeVoiceCleaning,
 };
+use crate::test_support::DirectEdits;
 use crate::{
     app::tests::{raw_input, run_frame},
     config::AppConfig,

@@ -14,6 +14,7 @@ use crate::model::motion::Edge;
 use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed};
 use crate::model::text::TextKind;
 use crate::model::time::{Time, TimeRange};
+use crate::test_support::DirectEdits;
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use media_engine::timeline::AudioEffect;

@@ -485,6 +485,7 @@ mod tests {
         speed_curve::{SpeedCurve, SpeedPoint, SpeedRamp},
         time::{Time, TimeRange},
     };
+    use crate::test_support::DirectEdits;
 
     /// Пояснение у клипа, где с третьей секунды начинается вторая скорость.
     fn note(first: f32, second: f32) -> String {

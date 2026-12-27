@@ -7,6 +7,7 @@ use crate::model::{
     motion::{Edge, MotionKind, MovePreset, Subject, TravelPreset},
     project::{MediaPlace, MotionEdit},
 };
+use crate::test_support::DirectEdits;
 use media_engine::timeline::VisualStyle;
 
 fn moving(edge: Edge, preset: MovePreset) -> MotionEdit {

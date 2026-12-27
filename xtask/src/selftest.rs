@@ -44,7 +44,7 @@ const CASES: &[Case] = &[
     Case {
         title: "обход в комментарии и в тестовом коде не считается",
         changes: &[Change::Append(
-            "src/model/ids.rs",
+            "crates/document/src/model/ids.rs",
             "\n// self.controller.apply(command); use egui::Vec2;\n#[cfg(test)]\nfn probe() { use crate::app::EditorApp; }\n",
         )],
         expected: &[],
@@ -102,7 +102,7 @@ const CASES: &[Case] = &[
         title: "новый метод записи у контроллера сразу под охраной",
         changes: &[
             Change::After(
-                "src/editor/controller.rs",
+                "crates/document/src/editor/controller.rs",
                 "impl EditorController {",
                 "    pub fn selftest_write<F: Fn(u8) -> u8>(&mut self, _: F) {}",
             ),
@@ -116,19 +116,19 @@ const CASES: &[Case] = &[
     Case {
         title: "рабочий код после тестового `const fn`",
         changes: &[Change::Append(
-            "src/model/ids.rs",
+            "crates/document/src/model/ids.rs",
             "\nstruct Probe;\nimpl Probe {\n    #[cfg(test)]\n    const fn absent() {}\n    \
              fn follow(app: &mut App) { app.controller.apply(command); }\n}\n",
         )],
-        expected: &["bypass | src/model/ids.rs | controller.apply"],
+        expected: &["bypass | crates/document/src/model/ids.rs | controller.apply"],
     },
     Case {
         title: "корень программы звёздочкой",
         changes: &[Change::Append(
-            "src/model/ids.rs",
-            "\nuse super::super::*;\nfn probe(_: app::EditorApp) {}\n",
+            "src/personal_home.rs",
+            "\nuse super::*;\nfn probe(_: app::EditorApp) {}\n",
         )],
-        expected: &["новое нарушение: direction | src/model/ids.rs | crate"],
+        expected: &["новое нарушение: direction | src/personal_home.rs | crate"],
     },
     Case {
         title: "записанный обход стал повторяться",
@@ -136,25 +136,64 @@ const CASES: &[Case] = &[
         expected: &["стало 2 вместо 1"],
     },
     Case {
-        title: "модель называет приложение",
+        title: "нижний модуль называет приложение",
         changes: &[Change::Append(
-            "src/model/ids.rs",
+            "src/personal_home.rs",
             "\nfn probe() -> Option<crate::app::EditorApp> { None }\n",
         )],
-        expected: &["новое нарушение: direction | src/model/ids.rs | app"],
+        expected: &["новое нарушение: direction | src/personal_home.rs | app"],
+    },
+    Case {
+        title: "модель называет команды",
+        changes: &[Change::Append(
+            "crates/document/src/model/ids.rs",
+            "\nfn probe() -> Option<crate::editor::EditorCommand> { None }\n",
+        )],
+        expected: &["новое нарушение: direction | crates/document/src/model/ids.rs | editor"],
+    },
+    Case {
+        title: "средства тестов документа рабочим кодом не считаются",
+        changes: &[Change::Append(
+            "crates/document/src/model/ids.rs",
+            "\n#[cfg(any(test, feature = \"test-support\"))]\nfn probe() -> Option<crate::editor::EditorCommand> { None }\n",
+        )],
+        expected: &[],
     },
     Case {
         title: "окно в документе",
-        changes: &[Change::Append("src/model/ids.rs", "\nuse egui::Vec2;\n")],
-        expected: &["новое нарушение: extern | src/model/ids.rs | egui"],
+        changes: &[Change::After(
+            "crates/document/Cargo.toml",
+            "[dependencies]",
+            "egui.workspace = true",
+        )],
+        expected: &["новое нарушение: crate | document | egui"],
+    },
+    Case {
+        title: "движок в документе",
+        changes: &[Change::After(
+            "crates/document/Cargo.toml",
+            "[dependencies]",
+            "physics = { path = \"../physics\" }",
+        )],
+        expected: &["новое нарушение: crate | document | physics"],
+    },
+    Case {
+        title: "окно в модуле будущего ядра",
+        changes: &[Change::Append(
+            "src/personal_home.rs",
+            "\nuse egui::Vec2;\n",
+        )],
+        expected: &["новое нарушение: extern | src/personal_home.rs | egui"],
     },
     Case {
         title: "лишний выключенный тест",
         changes: &[Change::Append(
-            "src/model/ids.rs",
+            "crates/document/src/model/ids.rs",
             "\n#[cfg(test)]\nmod probe {\n    #[test]\n    #[ignore = \"проверка проверок\"]\n    fn switched_off() {}\n}\n",
         )],
-        expected: &["новый выключенный тест: src/model/ids.rs::probe::switched_off"],
+        expected: &[
+            "новый выключенный тест: crates/document/src/model/ids.rs::probe::switched_off",
+        ],
     },
     Case {
         title: "удалённая строка списка исключений",

@@ -188,6 +188,7 @@ mod tests {
         project::{ClipSpec, Speed, TrackKind},
         time::TimeRange,
     };
+    use crate::test_support::DirectEdits;
     use egui::vec2;
     use std::cell::RefCell;
 

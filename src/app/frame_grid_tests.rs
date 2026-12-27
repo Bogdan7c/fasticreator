@@ -10,6 +10,7 @@ use crate::model::project::{
 };
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::{AtomicProjectWriter, load_document, save_document};
+use crate::test_support::DirectEdits;
 use crate::test_support::TempDir;
 use egui::{Key, Modifiers, Pos2, Vec2};
 

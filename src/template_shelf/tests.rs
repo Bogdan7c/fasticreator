@@ -1,5 +1,6 @@
 //! Шаблон целиком: сохранить, найти на полке, прочитать в другом проекте.
 use super::{folder::Keeper, *};
+use crate::test_support::DirectEdits;
 use crate::{
     model::{
         ids::MediaId,

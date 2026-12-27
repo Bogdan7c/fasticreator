@@ -219,6 +219,7 @@ impl<'a> TrackRows<'a> {
 mod tests {
     // Импортируем всё из родительского модуля раскладки.
     use super::*;
+    use crate::test_support::DirectEdits;
     // Импортируем документ и его настройки: дорожки берутся из настоящего документа.
     use crate::model::project::Project;
     use crate::model::settings::ProjectSettings;

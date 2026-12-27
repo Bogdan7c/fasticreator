@@ -13,6 +13,7 @@ use crate::model::{
     simulation::{ParticleKnob, ParticlePreset},
     time::Time,
 };
+use crate::test_support::DirectEdits;
 use media_engine::{test_support::Pixels, timeline::DustOrigin};
 use property::{Id, KnobValue};
 

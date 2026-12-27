@@ -1,0 +1,703 @@
+//! Медиаисточники документа: файлы, из которых берут материал клипы.
+//! Источник живёт в документе отдельно от клипа: один файл может дать много клипов,
+//! а клип хранит только ссылку на источник по устойчивому `MediaId`.
+
+// Импортируем причину отказа модели: источник тоже валидируется.
+use crate::model::creative::EffectStack;
+use crate::model::error::ModelError;
+// Импортируем устойчивые идентификаторы: реестр адресует источники, а план удаления — клипы.
+use crate::model::ids::{ClipId, MediaId};
+// Импортируем размер видеокадра: library thumbnail берёт пропорции из источника, не из проекта.
+use crate::model::settings::{FrameRate, FrameSize};
+
+// Сессионные адреса содержимого отделены от данных источника.
+mod content;
+use content::{ContentRevision, RevisionSequence};
+pub use content::{MediaContentKey, MediaRevision, PictureKey};
+// Импортируем точное время: длительность источника — это время документа.
+use crate::model::source_color::SourceColor;
+use crate::model::time::Time;
+
+// Вид содержимого источника: определяет, что можно делать с материалом.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Перечисляем виды источников нейтральными именами.
+pub enum MediaKind {
+    // Видеофайл: у него есть собственные кадры и длительность.
+    Video,
+    // Звуковой файл: у него есть собственная длительность.
+    Audio,
+}
+
+// Потоки материала: что реально есть в файле.
+// У видеозаписи обычно есть и звук, а у звукового файла — только звук. Один источник
+// описывает весь файл целиком, а клип выбирает, какой из потоков он берёт со временем.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaStreams {
+    // В файле есть видеопоток.
+    pub video: bool,
+    // В файле есть звуковой поток.
+    pub audio: bool,
+}
+
+// Реализация сборки потоков: правилом пользуется и источник, и отчёт разбора.
+impl MediaStreams {
+    // Потоки одного вида: так описаны материалы набора данных и чистые файлы.
+    pub const fn only(kind: MediaKind) -> Self {
+        // Разбираем вид материала по потокам.
+        match kind {
+            // Видеофайл объявляет только видео.
+            MediaKind::Video => Self {
+                video: true,
+                audio: false,
+            },
+            // Звуковой файл объявляет только звук.
+            MediaKind::Audio => Self {
+                video: false,
+                audio: true,
+            },
+        }
+    }
+
+    // Есть ли в файле материал такого вида.
+    pub const fn has(self, kind: MediaKind) -> bool {
+        // Разбираем вид материала по потокам.
+        match kind {
+            // Видео требует видеопотока.
+            MediaKind::Video => self.video,
+            // Звук требует звукового потока.
+            MediaKind::Audio => self.audio,
+        }
+    }
+
+    // Основной вид материала: им подписывается карточка в библиотеке.
+    pub const fn primary(self) -> MediaKind {
+        // Видеопоток важнее звукового: файл с кадрами показывают как ролик.
+        if self.video {
+            MediaKind::Video
+        } else {
+            MediaKind::Audio
+        }
+    }
+}
+
+// Медиаисточник: файл и его собственные данные, которые не зависят от монтажа.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaSource {
+    // Устойчивый идентификатор источника внутри документа.
+    id: MediaId,
+    // Имя источника для библиотеки и подписей.
+    name: String,
+    // Потоки материала: что реально есть в файле.
+    streams: MediaStreams,
+    // Длительность источника: сколько материала в нём есть вообще.
+    duration: Time,
+    // Собственная геометрия видеопотока, если разбор её подтвердил.
+    frame_size: Option<FrameSize>,
+    /// Средняя частота кадров видео, как её измерил разбор.
+    frame_rate: Option<FrameRate>,
+    /// Неподвижная картинка: `duration` — лишь привычная длина её клипа, а не предел.
+    still: bool,
+    color: SourceColor,
+    // Путь к файлу материала, записанный в документе.
+    // Отсутствие пути значит «файл ещё не привязан»: это состояние документа, а не ошибка.
+    asset_path: Option<String>,
+    // Ревизия содержимого: отличает одну привязку к файлу от другой.
+    revision: ContentRevision,
+    /// Общие правки файла: их получает каждый его клип, в том числе новый.
+    corrections: EffectStack,
+}
+
+// Реализация создания и чтения источника.
+impl MediaSource {
+    // Создаём источник с проверкой имени и длительности.
+    pub fn new(
+        // Идентификатор, выданный владельцем документа.
+        id: MediaId,
+        // Имя источника для интерфейса.
+        name: &str,
+        // Потоки материала: что реально есть в файле.
+        streams: MediaStreams,
+        // Полная длительность источника.
+        duration: Time,
+    ) -> Result<Self, ModelError> {
+        // Пустое имя нельзя показать в библиотеке: отказываем честно.
+        if name.trim().is_empty() {
+            return Err(ModelError::EmptyMediaName);
+        }
+        // Источник без длительности не содержит материала.
+        if duration.ticks() <= 0 {
+            return Err(ModelError::ZeroMediaDuration);
+        }
+        // Источник без потоков не может дать ни одного клипа: ссылаться на него было бы
+        // заведомо нечем, поэтому отказываем при сборке, а не при вставке клипа.
+        if !streams.video && !streams.audio {
+            return Err(ModelError::EmptyStreams);
+        }
+        // Собираем проверенный источник: потоки приходят из подтверждённого разбора.
+        Ok(Self {
+            // Идентификатор пришёл от владельца документа.
+            id,
+            // Имя копируем в owned-строку.
+            name: name.to_string(),
+            // Потоки материала сохраняются вместе с прочими данными.
+            streams,
+            // Длительность источника сохраняем как точное время.
+            duration,
+            // Геометрия появляется только из отчёта разбора или файла проекта.
+            frame_size: None,
+            frame_rate: None,
+            still: false,
+            color: SourceColor::AsRecorded,
+            // Путь ставится отдельным шагом: он появляется, когда файл выбран и разобран.
+            asset_path: None,
+            // Новый источник начинает с исходной ревизии: содержимого ещё никто не менял.
+            revision: ContentRevision::new(),
+            corrections: EffectStack::default(),
+        })
+    }
+
+    // Записываем в источник путь к файлу материала.
+    // Путь хранит документ, а доступность файла — факт окружения: на диске файла может не быть,
+    // и это не повод выбрасывать источник из проекта.
+    pub fn with_asset_path(mut self, path: &str) -> Result<Self, ModelError> {
+        // Пустой путь ни на что не указывает: молча превращать его в «пути нет» нельзя.
+        if path.trim().is_empty() {
+            return Err(ModelError::EmptyAssetPath);
+        }
+        // Сохраняем путь как есть: нормализует его тот, кто выбирал файл.
+        self.asset_path = Some(path.to_string());
+        // Возвращаем источник вместе с записанным путём.
+        Ok(self)
+    }
+
+    // Перепривязываем источник к выбранному файлу, не меняя его ID, потоки или монтаж.
+    // Доступность пути проверяет SaveFlow: модель хранит именно документный факт привязки.
+    //
+    // Ревизия содержимого растёт ровно тогда, когда привязка действительно изменилась:
+    // посчитанное по прежнему файлу перестаёт быть результатом этого источника.
+    pub(crate) fn relink_asset_path(&mut self, path: &str) -> Result<bool, ModelError> {
+        if path.trim().is_empty() {
+            return Err(ModelError::EmptyAssetPath);
+        }
+        if self.asset_path.as_deref() == Some(path) {
+            return Ok(false);
+        }
+        self.asset_path = Some(path.to_owned());
+        // Прежние миниатюра и форма волны относятся к другому файлу и больше не актуальны.
+        self.revision.advance();
+        Ok(true)
+    }
+
+    #[must_use]
+    pub(crate) fn with_corrections(mut self, corrections: EffectStack) -> Self {
+        self.corrections = corrections;
+        self
+    }
+
+    /// Правки, которые получает каждый клип этого файла.
+    pub const fn corrections(&self) -> &EffectStack {
+        &self.corrections
+    }
+
+    pub(crate) const fn corrections_mut(&mut self) -> &mut EffectStack {
+        &mut self.corrections
+    }
+
+    pub const fn with_color(mut self, color: SourceColor) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub(crate) const fn set_color(&mut self, color: SourceColor) {
+        self.color = color;
+    }
+
+    /// Каким профилем проявляется картинка файла.
+    pub const fn color(&self) -> SourceColor {
+        self.color
+    }
+
+    /// Помечает источник неподвижной картинкой.
+    pub const fn into_still_image(mut self) -> Self {
+        self.still = true;
+        self
+    }
+
+    /// Неподвижная картинка: её клипы — стоп-кадры любой длины.
+    pub const fn is_still(&self) -> bool {
+        self.still
+    }
+
+    pub const fn with_frame_rate(mut self, frame_rate: FrameRate) -> Self {
+        self.frame_rate = Some(frame_rate);
+        self
+    }
+
+    pub const fn frame_rate(&self) -> Option<FrameRate> {
+        self.frame_rate
+    }
+
+    // Записываем подтверждённую геометрию видеопотока.
+    pub fn with_frame_size(mut self, frame_size: FrameSize) -> Result<Self, ModelError> {
+        // Звуковой источник не может владеть размером видеокадра.
+        if !self.streams.video {
+            return Err(ModelError::FrameSizeWithoutVideo);
+        }
+        // Сохраняем точную геометрию источника для preview assets и сериализации.
+        self.frame_size = Some(frame_size);
+        // Возвращаем источник с подтверждённой геометрией.
+        Ok(self)
+    }
+
+    // Отдаём идентификатор источника.
+    pub const fn id(&self) -> MediaId {
+        // Возвращаем идентификатор, выданный документом.
+        self.id
+    }
+
+    // Отдаём имя источника для библиотеки и подписей.
+    pub fn name(&self) -> &str {
+        // Возвращаем имя без копирования: оно принадлежит документу.
+        &self.name
+    }
+
+    // Отдаём длительность источника: это длительность источника, а не длина клипа.
+    pub const fn duration(&self) -> Time {
+        // Возвращаем полное время материала.
+        self.duration
+    }
+
+    // Отдаём основной вид материала: им подписывается карточка библиотеки.
+    pub const fn kind(&self) -> MediaKind {
+        // Основной вид выводится из потоков: файл с кадрами показывают как ролик.
+        self.streams.primary()
+    }
+
+    // Отдаём потоки материала: по ним клип выбирает, какой материал он берёт.
+    pub const fn streams(&self) -> MediaStreams {
+        // Потоки называет источник: один материал может дать много клипов.
+        self.streams
+    }
+
+    // Отдаём подтверждённую геометрию видеопотока, если разбор её назвал.
+    pub const fn frame_size(&self) -> Option<FrameSize> {
+        // Optional значение сохраняет совместимость со старыми и вручную созданными источниками.
+        self.frame_size
+    }
+
+    // Отдаём путь к файлу материала, если он записан.
+    pub fn asset_path(&self) -> Option<&str> {
+        // Отсутствие пути значит «источник ещё не привязан к файлу».
+        self.asset_path.as_deref()
+    }
+
+    // Отдаём адрес содержимого: им подписывается результат расчёта по источнику.
+    pub const fn content_key(&self) -> MediaContentKey {
+        // Адрес складывается из устойчивого идентификатора и ревизии привязки.
+        let revision: MediaRevision = self.revision.current();
+        MediaContentKey::new(self.id, revision)
+    }
+    /// Адрес картинки: кроме содержимого, она зависит от профиля цвета.
+    pub const fn picture_key(&self) -> PictureKey {
+        PictureKey::new(self.content_key(), self.color)
+    }
+}
+
+// Описание нового медиаисточника: то, что команда добавления передаёт владельцу документа.
+//
+// Описание нужно потому, что источник собирается из четырёх разных величин, и позиционный
+// вызов из четырёх значений читался бы как загадка. Путь к файлу необязателен: источник без пути
+// (наборы данных и тесты) описывает материал, файла у которого ещё нет.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaSourceSpec {
+    // Имя источника для библиотеки и подписей.
+    name: String,
+    // Потоки материала: что подтвердил разбор, а не имя файла.
+    streams: MediaStreams,
+    // Полная длительность материала: её подтвердил разбор, а не имя файла.
+    duration: Time,
+    // Геометрия видеопотока, если её подтвердил разбор.
+    frame_size: Option<FrameSize>,
+    /// Средняя частота кадров видео, как её измерил разбор.
+    frame_rate: Option<FrameRate>,
+    /// Неподвижная картинка.
+    still: bool,
+    color: SourceColor,
+    // Путь к файлу материала, если источник пришёл из файла.
+    asset_path: Option<String>,
+}
+
+// Реализация сборки описания источника.
+impl MediaSourceSpec {
+    // Описываем источник без файла: так собираются материалы наборов данных и тестов.
+    pub fn new(
+        // Имя источника для интерфейса.
+        name: &str,
+        // Потоки материала: что подтвердил разбор.
+        streams: MediaStreams,
+        // Полная длительность материала.
+        duration: Time,
+    ) -> Self {
+        // Собираем описание без пути: файл за источником не закреплён.
+        Self {
+            // Копируем имя в owned-строку.
+            name: name.to_string(),
+            // Потоки материала определяют, какие клипы вправе ссылаться на источник.
+            streams,
+            // Длительность материала пришла от вызывающего кода.
+            duration,
+            // Источник без отчёта не придумывает собственную геометрию.
+            frame_size: None,
+            frame_rate: None,
+            still: false,
+            color: SourceColor::AsRecorded,
+            // Пути нет: источник не привязан к файлу.
+            asset_path: None,
+        }
+    }
+
+    // Приписываем описанию путь к файлу материала.
+    pub fn with_path(
+        mut self,
+        // Путь к файлу материала.
+        path: &str,
+    ) -> Self {
+        // Сохраняем путь как есть: он проверяется при сборке источника.
+        self.asset_path = Some(path.to_string());
+        // Возвращаем описание для цепочки вызовов.
+        self
+    }
+
+    pub const fn with_frame_rate(mut self, frame_rate: FrameRate) -> Self {
+        self.frame_rate = Some(frame_rate);
+        self
+    }
+
+    pub const fn frame_rate(&self) -> Option<FrameRate> {
+        self.frame_rate
+    }
+
+    // Приписываем описанию подтверждённую геометрию видеопотока.
+    pub const fn with_video_frame_size(mut self, frame_size: FrameSize) -> Self {
+        // Отсутствие geometry выражается тем, что этот intent-method не вызван.
+        self.frame_size = Some(frame_size);
+        // Возвращаем описание для цепочки вызовов.
+        self
+    }
+
+    pub const fn with_color(mut self, color: SourceColor) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub const fn color(&self) -> SourceColor {
+        self.color
+    }
+
+    /// Помечает материал неподвижной картинкой.
+    pub const fn into_still_image(mut self) -> Self {
+        self.still = true;
+        self
+    }
+
+    pub const fn is_still(&self) -> bool {
+        self.still
+    }
+
+    // Отдаём имя источника.
+    pub fn name(&self) -> &str {
+        // Возвращаем имя без копирования: владелец описания решает, что с ним делать.
+        &self.name
+    }
+
+    // Отдаём потоки материала: по ним описывают дорожки, на которые встанут клипы.
+    pub const fn streams(&self) -> MediaStreams {
+        // Потоки сохранены в описании вместе с прочими данными.
+        self.streams
+    }
+
+    // Отдаём длительность материала.
+    pub const fn duration(&self) -> Time {
+        // Возвращаем подтверждённую длительность, а не длину клипа.
+        self.duration
+    }
+
+    // Отдаём геометрию видеопотока, если она пришла из разбора или файла проекта.
+    pub const fn frame_size(&self) -> Option<FrameSize> {
+        // Optional значение не заставляет старые документы выдумывать пропорции источника.
+        self.frame_size
+    }
+
+    // Отдаём путь к файлу материала, если он известен.
+    pub fn asset_path(&self) -> Option<&str> {
+        // Отсутствие пути значит «файл ещё не закреплён за источником».
+        self.asset_path.as_deref()
+    }
+}
+
+// Причина отказа при удалении источника из документа.
+// Причины не сливаются в один общий отказ: «нет источника» и «источник занят» требуют
+// от интерфейса разных слов и разных действий.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaOpError {
+    // Источника с таким идентификатором в документе нет.
+    SourceNotFound,
+    // На источник ссылаются клипы: политика удаления запретила его убирать.
+    SourceInUse,
+    // Новый путь пуст: источник оставлен без изменений.
+    EmptyAssetPath,
+    /// Профиль цвета назначают файлу без картинки.
+    NoPicture,
+}
+
+// Политика удаления источника из библиотеки.
+//
+// Это единственное место, где записано, что делать, когда материал уже стоит на таймлайне.
+// Поведение безопасное: пока политика одна, монтаж невозможно разрушить случайным удалением.
+// Новый вариант (например, «удалять вместе с клипами») добавляется одним местом:
+// планирование в [`MediaRemovalPlan`] и исполнение в `Project::remove_media_source`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MediaRemovalPolicy {
+    // Источник, на который ссылаются клипы, не удаляется: интерфейс объяснит причину.
+    #[default]
+    RefuseWhenInUse,
+}
+
+// Итог проверки перед удалением источника: свободен он или занят клипами.
+//
+// Это read-only ответ модели: интерфейс показывает по нему причину, а решение принимает
+// политика удаления. Клипы перечисляются точно, а не счётчиком: по ним интерфейс называет
+// пользователю, что именно держит источник. Отсутствующий источник в этот перечень не входит:
+// «источника нет» — отдельный ответ, а не разновидность свободного источника.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaRemovalPlan {
+    // На источник никто не ссылается: удаление пройдёт.
+    Free,
+    // На источник ссылаются клипы: их идентификаторы и решают судьбу удаления.
+    InUse {
+        // Клипы всех дорожек, которые берут материал из этого источника.
+        clips: Vec<ClipId>,
+    },
+}
+
+// Реализация чтения плана удаления.
+impl MediaRemovalPlan {
+    // Отдаём клипы, которые держат источник: у свободного источника их нет.
+    pub fn blocking_clips(&self) -> &[ClipId] {
+        // Разбираем оба состояния честно, без сравнения значений перечисления в панели.
+        match self {
+            // Свободный источник ничего не держит.
+            Self::Free => &[],
+            // Занятый источник возвращает точный список клипов.
+            Self::InUse { clips } => clips,
+        }
+    }
+
+    // Применяем политику удаления к состоянию источника.
+    pub fn allows_removal(&self, policy: MediaRemovalPolicy) -> bool {
+        // Разбираем политику по видам: каждый вариант сам решает, что делать с занятым источником.
+        match policy {
+            // Безопасная политика: занятый источник не удаляется.
+            MediaRemovalPolicy::RefuseWhenInUse => self.blocking_clips().is_empty(),
+        }
+    }
+}
+
+// Реестр источников документа: владеет источниками и следит за уникальностью идентификаторов.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MediaLibrary {
+    // Источники в порядке добавления: порядок не влияет на адресацию, она идёт по идентификатору.
+    sources: Vec<MediaSource>,
+    // Снимки реестра разделяют выдачу адресов: ни relink, ни новый source после Undo
+    // не переиспользуют ключ результата оставленной ветки истории.
+    content_revisions: RevisionSequence,
+}
+
+// Реализация наполнения и поиска по реестру.
+impl MediaLibrary {
+    // Отдаём все источники в порядке добавления: файлу проекта нужен полный список.
+    pub fn sources(&self) -> &[MediaSource] {
+        // Порядок добавления сохраняется: он же попадает в файл проекта.
+        &self.sources
+    }
+
+    // Добавляем источник, не допуская повторного идентификатора.
+    pub(crate) fn add(&mut self, mut source: MediaSource) -> Result<(), ModelError> {
+        // Повторный идентификатор сломал бы адресацию клипов на источник.
+        if self.get(source.id()).is_some() {
+            return Err(ModelError::DuplicateMediaId);
+        }
+        // Только принятый источник получает новый адрес содержимого текущей сессии.
+        source.revision = ContentRevision::allocated_by(&self.content_revisions);
+        // Кладём источник в конец списка.
+        self.sources.push(source);
+        // Явно подтверждаем успешное добавление.
+        Ok(())
+    }
+
+    // Находим источник по идентификатору.
+    pub fn get(&self, id: MediaId) -> Option<&MediaSource> {
+        // Линейный поиск достаточен: реестр небольшой, а порядок добавления сохраняется.
+        self.sources.iter().find(|source| source.id() == id)
+    }
+
+    // Находим источник для document-owned операции; UI не получает mutable source напрямую.
+    pub(crate) fn get_mut(&mut self, id: MediaId) -> Option<&mut MediaSource> {
+        self.sources.iter_mut().find(|source| source.id() == id)
+    }
+
+    pub(crate) fn sources_mut(&mut self) -> impl Iterator<Item = &mut MediaSource> {
+        self.sources.iter_mut()
+    }
+
+    // Убираем источник из реестра и возвращаем его вызывающему коду.
+    //
+    // Реестр не решает, можно ли удалять источник: это дело политики удаления
+    // (`Project::remove_media_source`), которая сначала проверяет ссылки клипов.
+    pub(crate) fn remove(&mut self, id: MediaId) -> Option<MediaSource> {
+        // Ищем позицию источника: удаление идёт по идентификатору, а не по номеру в списке.
+        let position = self.sources.iter().position(|source| source.id() == id)?;
+        // Извлекаем источник из реестра: порядок остальных сохраняется.
+        Some(self.sources.remove(position))
+    }
+}
+
+// Тесты медиаисточников: валидация и уникальность идентификаторов.
+#[cfg(test)]
+// Модуль тестов собирается только для cargo test.
+mod tests {
+    // Импортируем всё из родительского модуля источников.
+    use super::*;
+    // Импортируем счётчик идентификаторов документа.
+    use crate::model::ids::IdAllocator;
+
+    // Проверяем, что источник с пустым именем или нулевой длительностью отклоняется.
+    #[test]
+    // Тест валидации источника.
+    fn invalid_sources_are_rejected() {
+        // Создаём счётчик идентификаторов.
+        let mut ids = IdAllocator::default();
+        // Собираем корректную длительность для проверок.
+        let duration = Time::try_from_secs_f64(4.0).unwrap();
+        // Пустое имя не описывает источник.
+        assert_eq!(
+            MediaSource::new(
+                ids.media(),
+                "   ",
+                MediaStreams::only(MediaKind::Video),
+                duration,
+            ),
+            Err(ModelError::EmptyMediaName)
+        );
+        // Нулевая длительность не описывает материал.
+        assert_eq!(
+            MediaSource::new(
+                ids.media(),
+                "clip.mp4",
+                MediaStreams::only(MediaKind::Video),
+                Time::ZERO
+            ),
+            Err(ModelError::ZeroMediaDuration)
+        );
+    }
+
+    // Проверяем, что geometry сохраняется только у source с видеопотоком.
+    #[test]
+    fn source_frame_size_requires_a_video_stream() {
+        // Создаём валидный portrait размер видеокадра.
+        let portrait = FrameSize::new(1080, 1920).expect("positive source frame size");
+        // Видеоматериал сохраняет geometry для thumbnail requests.
+        let video = MediaSource::new(
+            MediaId::from_value(1),
+            "portrait.mp4",
+            MediaStreams::only(MediaKind::Video),
+            Time::from_ticks(1),
+        )
+        .expect("valid video source")
+        .with_frame_size(portrait)
+        .expect("video source accepts its geometry");
+        assert_eq!(video.frame_size(), Some(portrait));
+        // Звуковой source не может притворяться носителем video geometry.
+        let audio = MediaSource::new(
+            MediaId::from_value(2),
+            "sound.wav",
+            MediaStreams::only(MediaKind::Audio),
+            Time::from_ticks(1),
+        )
+        .expect("valid audio source")
+        .with_frame_size(portrait);
+        assert_eq!(audio, Err(ModelError::FrameSizeWithoutVideo));
+    }
+
+    // Проверяем, что перепривязка к другому файлу меняет адрес содержимого источника.
+    #[test]
+    fn relink_changes_the_content_key_only_when_the_file_changes() {
+        // Источник с путём: так выглядит материал, пришедший из импорта.
+        let mut source = MediaSource::new(
+            MediaId::from_value(1),
+            "shot.mp4",
+            MediaStreams::only(MediaKind::Video),
+            Time::from_ticks(1),
+        )
+        .expect("valid video source")
+        .with_asset_path("/media/shot.mp4")
+        .expect("non-empty path is valid");
+        // Адрес содержимого до перепривязки.
+        let before = source.content_key();
+        // Идентификатор источника при перепривязке не меняется: клипы остаются на месте.
+        assert_eq!(before.revision(), MediaRevision::INITIAL);
+        // Перепривязка на тот же путь ничего не меняет: это не изменение документа.
+        assert_eq!(source.relink_asset_path("/media/shot.mp4"), Ok(false));
+        assert_eq!(source.content_key(), before);
+        // Перепривязка на другой файл даёт новый адрес: прежняя миниатюра не актуальна.
+        assert_eq!(
+            source.relink_asset_path("/media/shot-restored.mp4"),
+            Ok(true)
+        );
+        let after = source.content_key();
+        assert_ne!(after, before);
+        // Тот же идентификатор с новой ревизией: адресация клипов не пострадала.
+        assert_eq!(after.media(), before.media());
+        assert_eq!(after.revision().value(), MediaRevision::INITIAL.value() + 1);
+        // Пустой путь отклоняется: источник остаётся привязанным к прежнему файлу.
+        assert_eq!(
+            source.relink_asset_path("  "),
+            Err(ModelError::EmptyAssetPath)
+        );
+        assert_eq!(source.content_key(), after);
+    }
+
+    // Проверяем, что реестр не принимает источник с занятым идентификатором.
+    #[test]
+    // Тест уникальности идентификаторов источников.
+    fn duplicate_source_id_is_rejected() {
+        // Создаём счётчик и один идентификатор.
+        let mut ids = IdAllocator::default();
+        // Запоминаем идентификатор первого источника.
+        let media_id = ids.media();
+        // Готовим длительность для обоих источников.
+        let duration = Time::try_from_secs_f64(4.0).unwrap();
+        // Создаём реестр источников.
+        let mut library = MediaLibrary::default();
+        // Первый источник добавляется успешно.
+        let first = MediaSource::new(
+            media_id,
+            "first.mp4",
+            MediaStreams::only(MediaKind::Video),
+            duration,
+        )
+        .unwrap();
+        assert_eq!(library.add(first), Ok(()));
+        // Второй источник с тем же идентификатором отклоняется.
+        let second = MediaSource::new(
+            media_id,
+            "second.mp4",
+            MediaStreams::only(MediaKind::Audio),
+            duration,
+        )
+        .unwrap();
+        assert_eq!(library.add(second), Err(ModelError::DuplicateMediaId));
+        // В реестре остался ровно один источник.
+        assert!(library.get(media_id).is_some());
+    }
+}

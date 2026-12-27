@@ -8,6 +8,7 @@ use crate::model::{
     physics::{ForceKind, PhysicsKnob},
     simulation::ParticleKnob,
 };
+use crate::test_support::DirectEdits;
 use media_engine::test_support::Pixels;
 
 fn blow(montage: &mut Montage, kind: ForceKind, at: TimeRange) -> ClipId {
@@ -71,10 +72,8 @@ fn a_turned_cloud_is_blown_the_same_way() {
     let dust = pour(&mut montage, "dust", range(0.0, 4.0));
     let project = &mut montage.project;
     let style = project.clip(dust).unwrap().style().clone();
-    let turned = crate::model::clip_style::ClipStyle {
-        rotation: 180.0,
-        ..style
-    };
+    let mut turned = style;
+    turned.rotation = 180.0;
     project.set_clip_style(dust, turned).unwrap();
     knob(
         &mut montage,

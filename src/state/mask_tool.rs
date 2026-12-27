@@ -296,6 +296,7 @@ impl MaskTool {
 mod tests {
     use super::*;
     use crate::model::ids::IdAllocator;
+    use crate::test_support::DirectIds;
 
     #[test]
     fn a_draft_becomes_a_mask_only_with_an_area() {

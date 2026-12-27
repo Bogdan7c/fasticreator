@@ -4,6 +4,7 @@ use super::gesture_tests::{drag_from_to, project_with_clip, secs, video_chips};
 use super::library_tests::card_rects;
 use super::*;
 use crate::model::time::{Time, TimeSpan};
+use crate::test_support::DirectEdits;
 use egui::{Context, Pos2};
 
 /// На дорожке стоит клип от нуля до четырёх секунд, в библиотеке — его тридцать секунд.

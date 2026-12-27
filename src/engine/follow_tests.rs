@@ -8,6 +8,7 @@ use crate::model::{
         scene::{OUTLINE, Scene, WIDTH, object_spec, path, pose, tilted_corners},
     },
 };
+use crate::test_support::DirectEdits;
 use projection::{Projection, Quad};
 
 fn timeline(project: &Project) -> Timeline {

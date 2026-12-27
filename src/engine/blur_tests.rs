@@ -7,6 +7,7 @@ use crate::model::{
     motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle},
     project::MotionEdit,
 };
+use crate::test_support::DirectEdits;
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     test_support::{Pixels, gpu, read_pixels},

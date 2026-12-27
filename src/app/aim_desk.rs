@@ -623,8 +623,7 @@ struct Stand {
 impl Stand {
     fn worn_by(&self, mut style: ClipStyle) -> ClipStyle {
         let own = style.scale / 100.0;
-        style.scale *= self.scale;
-        style.scale_y *= self.scale;
+        style.grow(self.scale);
         // Точка вращения бывает не посередине клипа: куда встала середина, знает сам вид.
         let landed = style.on_frame(self.area.center.times(1.0 / own));
         let shift = self.middle.minus(landed);

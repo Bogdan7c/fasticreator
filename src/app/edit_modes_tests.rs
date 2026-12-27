@@ -9,6 +9,7 @@
 
 // Импортируем приложение под тестом.
 use super::EditorApp;
+use crate::test_support::DirectEdits;
 // Импортируем помощники кадров: направляющая линия ищется по фигурам кадра.
 use super::tests::{
     HEADLESS_WINDOW, collect_vertical_lines, pointer_events, raw_input, run_frame, run_frame_output,

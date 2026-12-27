@@ -10,6 +10,7 @@ use crate::model::time::{Time, TimeRange};
 use crate::spoken::WordKey;
 use crate::state::player::TransportAction;
 use crate::state::speech_selection::WordSpan;
+use crate::test_support::DirectEdits;
 use egui::Vec2;
 use egui_kittest::{Harness, kittest::Queryable as _};
 use media_engine::test_support::spoken;

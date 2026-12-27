@@ -346,6 +346,7 @@ pub(crate) mod fake {
 mod tests {
     use super::super::request::tests::{demo, request};
     use super::{fake::FakeRunner, *};
+    use crate::test_support::DirectEdits;
 
     fn shelves() -> Shelves {
         Shelves::within(std::env::temp_dir())

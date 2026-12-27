@@ -60,6 +60,7 @@ impl ColorEye {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::DirectIds;
     use crate::{engine::Unapplied, model::ids::IdAllocator};
     use property::Id;
 

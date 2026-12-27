@@ -6,6 +6,7 @@ use super::creative_tests::{chips, cut_video_app, drag, empty_app, window_on_tab
 use crate::editor::EditorAction;
 use crate::library::LibraryTab;
 use crate::model::project::{Clip, TrackKind};
+use crate::test_support::DirectEdits;
 use egui::{Event, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use media_engine::timeline::VisualContent;

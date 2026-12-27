@@ -7,6 +7,7 @@
 
 // Импортируем владельца приложения: test module — sibling и проверяет его private flow.
 use super::EditorApp;
+use crate::test_support::DirectEdits;
 // Импортируем helper настоящего headless UI-кадра.
 use super::tests::run_frame;
 // Импортируем production config: thumbnail policy принадлежит приложению.

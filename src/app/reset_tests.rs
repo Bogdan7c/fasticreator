@@ -209,12 +209,10 @@ fn properties_of_the_clip_are_reset_one_by_one() {
     window.harness.set_size(TALL);
     let clip = window.video(0);
     window.app().state.select_clip(clip);
-    let style = ClipStyle {
-        pos_x: 120.0,
-        rotation: 30.0,
-        opacity: 40.0,
-        ..ClipStyle::default()
-    };
+    let mut style = ClipStyle::default();
+    style.pos_x = 120.0;
+    style.rotation = 30.0;
+    style.opacity = 40.0;
     let moved = EditorCommand::SetClipStyle { clip, style };
     window.app().controller.apply(moved).unwrap();
     window.settle();

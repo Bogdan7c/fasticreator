@@ -51,15 +51,15 @@ WORKSPACE_WRITE = ("pending_at = Some", "mark_pending(")
 # Перечисления, каждый вариант которых обязана назвать хотя бы одна строка. Вложенные правки
 # пишутся в `commands` как `Тип::Вариант`, два верхних — одним именем варианта.
 TOP_ENUMS = {
-    "EditorCommand": "src/editor/command.rs",
+    "EditorCommand": "crates/document/src/editor/command.rs",
     "EditorActionRequest": "src/ui/editor_request.rs",
 }
 NESTED_ENUMS = {
-    "FamilyEdit": "src/editor/family.rs",
-    "CompoundEdit": "src/editor/compounds.rs",
-    "PhysicsEdit": "src/editor/physics_edit.rs",
-    "MaskEdit": "src/model/project/masks.rs",
-    "TextEdit": "src/model/text/edit.rs",
+    "FamilyEdit": "crates/document/src/editor/family.rs",
+    "CompoundEdit": "crates/document/src/editor/compounds.rs",
+    "PhysicsEdit": "crates/document/src/editor/physics_edit.rs",
+    "MaskEdit": "crates/document/src/model/project/masks.rs",
+    "TextEdit": "crates/document/src/model/text/edit.rs",
 }
 
 

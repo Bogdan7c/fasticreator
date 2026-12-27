@@ -1,6 +1,7 @@
 //! Рука на кадре от цвета до картинки: что видит инструмент и что меняется после движения.
 use super::{FrameLook, ToolInput, Unapplied};
 use crate::engine::shelves::Shelves;
+use crate::test_support::DirectEdits;
 use crate::{
     editor::{
         color_grip::{ColorGrip, ColorTool, Pull},

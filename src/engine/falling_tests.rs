@@ -1,5 +1,6 @@
 //! Падающие клипы в готовом кадре.
 use super::*;
+use crate::test_support::DirectEdits;
 use crate::{
     engine::solids::{SolidsWorks, Stock},
     model::{

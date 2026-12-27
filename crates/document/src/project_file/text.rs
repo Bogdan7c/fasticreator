@@ -1,0 +1,364 @@
+//! Титры в файле проекта.
+//!
+//! Простой титр пишется так же, как в первой версии: размер, цвет и выравнивание. Всё остальное
+//! лежит в отдельных полях, и файл с ними получает более новую версию формата.
+use super::{
+    error::LoadError,
+    keyframes::{text_animation_file, text_animation_of},
+    schema::{
+        SubtitleOriginFile, TextAlignmentFile, TextColorFile, TextKindFile, TextPresentationFile,
+        TextStyleFile, is_default,
+    },
+};
+use crate::model::{
+    keyframe::KeyframeError,
+    pivot::PivotSpot,
+    text::{
+        Overflow, PartStyle, PlateShape, SpokenShape, SubtitleOrigin, TextAlignment, TextColor,
+        TextCounter, TextFont, TextFormat, TextInk, TextKind, TextLayer, TextLook, TextParameter,
+        TextPart, TextParts, TextPresentation, TextRoom, TextStyle, WordTime, WordTimes,
+    },
+    time::Time,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Оформление, которого не знала первая версия файла.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextDesignFile {
+    pub family: String,
+    pub weight: u16,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub italic: bool,
+    /// Ручки по именам; отсутствующая стоит на заводском значении.
+    #[serde(default)]
+    pub values: BTreeMap<String, f32>,
+    /// Цвета частей оформления по именам.
+    #[serde(default)]
+    pub colors: BTreeMap<String, TextColorFile>,
+    /// Включённые части оформления.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate: Option<PlateShapeFile>,
+    /// Чем выделяется звучащее слово; нет — заводским способом.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<SpokenShapeFile>,
+    /// Что делать со слишком длинной строкой; нет — перенести.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overflow: Option<OverflowFile>,
+    /// За какую точку держится текст: стороны от −1 до 1. Нет — по выравниванию.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<[i8; 2]>,
+    /// С какого числа начинает счётчик. Без записи число в тексте стоит на месте.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_from: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlateShapeFile {
+    Block,
+    Line,
+    Word,
+}
+
+/// Отрезок текста и время от начала клипа, когда он звучит.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WordTimeFile {
+    pub text_start: usize,
+    pub text_end: usize,
+    pub start_ticks: i64,
+    pub end_ticks: i64,
+}
+
+/// Отрезок текста со своим видом: пишется только то, чем он отличается.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextPartFile {
+    pub start: usize,
+    pub end: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<TextColorFile>,
+}
+
+/// Связывает перечисление документа с его записью в файле в обе стороны.
+macro_rules! named_in_file {
+    ($file:ident, $model:ident: $($variant:ident),+) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $file { $($variant),+ }
+
+        impl From<$model> for $file {
+            fn from(value: $model) -> Self {
+                match value { $($model::$variant => Self::$variant),+ }
+            }
+        }
+
+        impl From<$file> for $model {
+            fn from(value: $file) -> Self {
+                match value { $($file::$variant => Self::$variant),+ }
+            }
+        }
+    };
+}
+
+pub(super) use named_in_file;
+
+named_in_file!(SpokenShapeFile, SpokenShape: Letters, Said, Plate);
+named_in_file!(OverflowFile, Overflow: Wrap, Shrink, Free);
+
+/// Имена частей оформления в файле. Менять нельзя: старые проекты потеряют вид.
+const LAYERS: [(TextLayer, &str); 6] = [
+    (TextLayer::Gradient, "gradient"),
+    (TextLayer::Outline, "outline"),
+    (TextLayer::Glow, "glow"),
+    (TextLayer::Shadow, "shadow"),
+    (TextLayer::Plate, "plate"),
+    (TextLayer::Spoken, "spoken"),
+];
+
+/// Ручки прозрачности не пишутся: она уже есть в цвете.
+fn stored_values() -> impl Iterator<Item = TextParameter> {
+    TextParameter::ALL.into_iter().filter(|parameter| {
+        !matches!(
+            parameter,
+            TextParameter::FillOpacity
+                | TextParameter::OutlineOpacity
+                | TextParameter::GlowOpacity
+                | TextParameter::ShadowOpacity
+                | TextParameter::PlateOpacity
+                | TextParameter::SpokenOpacity
+        )
+    })
+}
+
+pub(super) fn text_presentation_file(presentation: &TextPresentation) -> TextPresentationFile {
+    TextPresentationFile {
+        kind: match presentation.kind() {
+            TextKind::Title => TextKindFile::Title,
+            TextKind::Subtitle { origin } => TextKindFile::Subtitle {
+                origin: match origin {
+                    SubtitleOrigin::Manual => SubtitleOriginFile::Manual,
+                    SubtitleOrigin::Automatic => SubtitleOriginFile::Automatic,
+                },
+            },
+        },
+        style: basic_file(presentation.style()),
+        design: design_file(presentation.style()),
+        parts: presentation
+            .parts()
+            .as_slice()
+            .iter()
+            .map(part_file)
+            .collect(),
+        animation: text_animation_file(presentation.keyframes()),
+        words: presentation
+            .words()
+            .as_slice()
+            .iter()
+            .map(|word| WordTimeFile {
+                text_start: word.text.start,
+                text_end: word.text.end,
+                start_ticks: word.start.ticks(),
+                end_ticks: word.end.ticks(),
+            })
+            .collect(),
+    }
+}
+
+pub(super) fn text_presentation_of(
+    file: &TextPresentationFile,
+    text: &str,
+) -> Result<TextPresentation, LoadError> {
+    let kind = match file.kind {
+        TextKindFile::Title => TextKind::Title,
+        TextKindFile::Subtitle { origin } => TextKind::Subtitle {
+            origin: match origin {
+                SubtitleOriginFile::Manual => SubtitleOrigin::Manual,
+                SubtitleOriginFile::Automatic => SubtitleOrigin::Automatic,
+            },
+        },
+    };
+    let parts = file.parts.iter().map(part_of);
+    let parts = parts.collect::<Result<_, _>>()?;
+    let words = file.words.iter().map(|word| WordTime {
+        text: word.text_start..word.text_end,
+        start: Time::from_ticks(word.start_ticks),
+        end: Time::from_ticks(word.end_ticks),
+    });
+    let words = words.collect();
+    Ok(
+        TextPresentation::new(kind, style_of(&file.style, file.design.as_ref())?)
+            .with_parts(TextParts::restore(parts, text).ok_or(LoadError::BrokenTextPart)?)
+            .with_keyframes(text_animation_of(&file.animation)?)
+            .with_words(WordTimes::restore(words, text).ok_or(LoadError::BrokenTextPart)?),
+    )
+}
+
+pub fn basic_file(style: &TextStyle) -> TextStyleFile {
+    TextStyleFile {
+        font_size_points: style.format.size.round() as u16,
+        color: color_file(style.look.color),
+        alignment: match style.format.alignment {
+            TextAlignment::Left => TextAlignmentFile::Left,
+            TextAlignment::Center => TextAlignmentFile::Center,
+            TextAlignment::Right => TextAlignmentFile::Right,
+        },
+    }
+}
+
+fn basic_of(file: &TextStyleFile) -> TextStyle {
+    TextStyle {
+        format: TextFormat {
+            size: f32::from(file.font_size_points),
+            alignment: match file.alignment {
+                TextAlignmentFile::Left => TextAlignment::Left,
+                TextAlignmentFile::Center => TextAlignment::Center,
+                TextAlignmentFile::Right => TextAlignment::Right,
+            },
+            ..TextFormat::default()
+        },
+        look: TextLook {
+            color: color_of(file.color),
+            ..TextLook::default()
+        },
+        room: TextRoom::default(),
+        counter: TextCounter::default(),
+    }
+}
+
+/// Полная запись стиля. `None` — хватает размера, цвета и выравнивания.
+pub fn design_file(style: &TextStyle) -> Option<TextDesignFile> {
+    if basic_of(&basic_file(style)) == *style {
+        return None;
+    }
+    let font = &style.format.font;
+    let look = &style.look;
+    Some(TextDesignFile {
+        family: font.family.clone(),
+        weight: font.weight,
+        italic: font.italic,
+        values: stored_values()
+            .map(|parameter| (parameter.key().to_owned(), parameter.read(style)))
+            .collect(),
+        colors: LAYERS
+            .into_iter()
+            .map(|(layer, name)| (name.to_owned(), color_file(look.ink(TextInk::Layer(layer)))))
+            .collect(),
+        layers: LAYERS
+            .into_iter()
+            .filter(|(layer, _)| look.is_on(*layer))
+            .map(|(_, name)| name.to_owned())
+            .collect(),
+        plate: Some(match look.plate.shape {
+            PlateShape::Block => PlateShapeFile::Block,
+            PlateShape::Line => PlateShapeFile::Line,
+            PlateShape::Word => PlateShapeFile::Word,
+        }),
+        spoken: Some(look.spoken.shape.into()),
+        overflow: Some(style.room.overflow.into()),
+        hold: style.room.hold.map(PivotSpot::sides),
+        counts_from: style.counter.enabled.then_some(style.counter.from),
+    })
+}
+
+pub fn style_of(
+    basic: &TextStyleFile,
+    design: Option<&TextDesignFile>,
+) -> Result<TextStyle, LoadError> {
+    let mut style = basic_of(basic);
+    let Some(design) = design else {
+        return Ok(style);
+    };
+    style.format.font = TextFont {
+        family: design.family.clone(),
+        weight: design.weight,
+        italic: design.italic,
+    };
+    for parameter in stored_values() {
+        if let Some(value) = design.values.get(parameter.key()) {
+            parameter.write(&mut style, finite(*value)?);
+        }
+    }
+    for (layer, name) in LAYERS {
+        if let Some(color) = design.colors.get(name) {
+            style.look.set_ink(TextInk::Layer(layer), color_of(*color));
+        }
+        let on = design.layers.iter().any(|on| on == name);
+        style.look.switch(layer, on);
+    }
+    if let Some(shape) = design.plate {
+        style.look.plate.shape = match shape {
+            PlateShapeFile::Block => PlateShape::Block,
+            PlateShapeFile::Line => PlateShape::Line,
+            PlateShapeFile::Word => PlateShape::Word,
+        };
+    }
+    if let Some(shape) = design.spoken {
+        style.look.spoken.shape = shape.into();
+    }
+    if let Some(overflow) = design.overflow {
+        style.room.overflow = overflow.into();
+    }
+    if let Some(from) = design.counts_from {
+        style.counter.enabled = true;
+        style.counter.from = from;
+    }
+    // Незнакомая точка не мешает открыть проект: текст держится, как обычно.
+    style.room.hold = design.hold.and_then(PivotSpot::restored);
+    Ok(style)
+}
+
+fn color_file(color: TextColor) -> TextColorFile {
+    TextColorFile {
+        red: color.red(),
+        green: color.green(),
+        blue: color.blue(),
+        alpha: color.alpha(),
+    }
+}
+
+const fn color_of(file: TextColorFile) -> TextColor {
+    TextColor::rgba(file.red, file.green, file.blue, file.alpha)
+}
+
+pub(super) fn finite(value: f32) -> Result<f32, LoadError> {
+    value
+        .is_finite()
+        .then_some(value)
+        .ok_or(LoadError::Keyframe(KeyframeError::NotFiniteValue))
+}
+
+fn part_file(part: &TextPart) -> TextPartFile {
+    let style = &part.style;
+    TextPartFile {
+        start: part.range.start,
+        end: part.range.end,
+        family: style.family.clone(),
+        weight: style.weight,
+        italic: style.italic,
+        size: style.size,
+        color: style.color.map(color_file),
+    }
+}
+
+fn part_of(file: &TextPartFile) -> Result<TextPart, LoadError> {
+    Ok(TextPart {
+        range: file.start..file.end,
+        style: PartStyle {
+            family: file.family.clone(),
+            weight: file.weight,
+            italic: file.italic,
+            size: file.size.map(finite).transpose()?,
+            color: file.color.map(color_of),
+        },
+    })
+}

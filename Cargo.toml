@@ -22,8 +22,6 @@ serde = { version = "1", features = ["derive"] }
 # Текстовый JSON как формат файла проекта: файл читается глазами, ошибки разбора дают позицию.
 # Точное чтение дробных чисел: без него контуры фигур чуть меняются при каждом открытии проекта.
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# Числа таблиц цвета внутри файла проекта: текстом они заняли бы вдвое больше.
-base64 = "0.23"
 # Посчитанная физика едет вместе с проектом сжатой, а узнают её по отпечатку входа.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 sha2 = "0.11"
@@ -45,6 +43,8 @@ toml = "0.9"
 
 # Профили камер: документ хранит, чем снят файл.
 color = { path = "crates/color" }
+# Модель монтажа, команды с историей и файл проекта.
+document = { path = "crates/document" }
 # Описания эффектов, их ручки и значения.
 effect-catalog = { path = "crates/effect-catalog" }
 # Независимые painter-примитивы: без доступа к модели и контроллеру.
@@ -77,6 +77,8 @@ template-file = { path = "crates/template-file" }
 thiserror.workspace = true
 
 [dev-dependencies]
+# Временные папки, готовые документы и правки мимо команд.
+document = { path = "crates/document", features = ["test-support"] }
 # Проверки с настоящей видеокартой и настоящими файлами.
 media-engine = { path = "crates/media-engine", features = ["test-support"] }
 # Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.
@@ -85,7 +87,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/effect-catalog", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/scripting", "crates/sheets", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
+members = ["crates/color", "crates/document", "crates/effect-catalog", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/scripting", "crates/sheets", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
 resolver = "2"
 
 [workspace.package]
@@ -117,6 +119,11 @@ opt-level = 3
 
 # Движок обрабатывает миллионы пикселей и звуковых отсчётов на секунду видео.
 [profile.dev.package.media-engine]
+opt-level = 2
+
+# Кадр спрашивает документ о каждой ручке каждого клипа, а команда копирует и сверяет его целиком:
+# без оптимизации окно отладочной сборки дёргалось бы на больших монтажах.
+[profile.dev.package.document]
 opt-level = 2
 
 # Место каждой копии спрашивает и смаз, и рамка: в отладочной сборке это не должно стать дороже, чем внутри движка.

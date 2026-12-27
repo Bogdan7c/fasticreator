@@ -165,13 +165,12 @@ pub(super) fn transition(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ids::EffectId;
 
     #[test]
     fn every_effect_has_exactly_one_engine_side() {
         for effect in BuiltInEffect::ALL {
             let kind = EffectKind::from(effect);
-            let instance = EffectInstance::new(EffectId::from_value(1), kind);
+            let instance = crate::test_support::effect_instance(1, kind);
             assert_ne!(
                 draws(instance.kind().settings().unwrap()),
                 audio_effect(&instance, Time::ZERO).is_some(),

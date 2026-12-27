@@ -4,6 +4,7 @@ use super::{
     mask_tests::drag,
     matte_tests::{color_at, color_at_moment},
 };
+use crate::test_support::DirectEdits;
 use crate::{
     editor::{CopiesEdit, EditorAction, EditorCommand},
     engine::visible_area,

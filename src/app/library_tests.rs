@@ -12,6 +12,7 @@ use super::tests::{
     collect_filled_rects, pointer_events, raw_input, run_frame, run_frame_output, text_center,
     text_centers,
 };
+use crate::test_support::DirectEdits;
 // Импортируем конфиг: цвета карточек и подписи берутся из него.
 use crate::config::AppConfig;
 // Импортируем команду и действие монтажа: проверки идут тем же маршрутом, что панель.
@@ -180,7 +181,7 @@ fn document_with_source(
     // Документ с настройками по умолчанию.
     let mut project = Project::new(ProjectSettings::default());
     // Дорожка того же вида, что материал: иначе клип не встанет.
-    project.add_track(kind.track_kind(), "V1");
+    project.add_track(track_kind(kind), "V1");
     // Источник материала заданной длительности.
     let source = project
         .add_media_source(name, kind, time_of(seconds))
@@ -780,12 +781,9 @@ fn track_kind_follows_the_material() {
 }
 
 // Проверяем, что вид дорожки у материала считается тем же правилом в обоих местах.
-impl MediaKind {
-    // Вид дорожки, принимающей этот материал: правило одно для документа и панели.
-    fn track_kind(self) -> TrackKind {
-        // Перевод живёт в модели: панель не заводит второй таблицы.
-        Seating::of_stream(self).home()
-    }
+fn track_kind(material: MediaKind) -> TrackKind {
+    // Перевод живёт в модели: панель не заводит второй таблицы.
+    Seating::of_stream(material).home()
 }
 
 /// Delete относится к тому, по чему щёлкнули последним: к карточке или к клипу.

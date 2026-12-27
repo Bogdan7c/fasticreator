@@ -7,6 +7,7 @@
 
 // Импортируем приложение под тестом.
 use super::EditorApp;
+use crate::test_support::DirectEdits;
 use crate::widgets::timeline_icons::TimelineIconKind;
 // Импортируем помощники кадров: тесты идут тем же путём, что окно.
 use super::tests::{run_headless_click, settle_frame, toolbar_button_center};

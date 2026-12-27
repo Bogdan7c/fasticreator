@@ -10,6 +10,7 @@ use crate::model::{
     },
     settings::ProjectSettings,
 };
+use crate::test_support::DirectEdits;
 use std::path::Path;
 
 #[path = "blur_tests.rs"]

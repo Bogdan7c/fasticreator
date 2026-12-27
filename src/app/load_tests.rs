@@ -19,6 +19,7 @@
 // Импортируем всё из родительского модуля приложения.
 use super::*;
 use crate::media::{MockMediaProvider, MockScenario};
+use crate::test_support::DirectEdits;
 // Импортируем помощники кадровых тестов: путь кадра тот же, что у настоящего окна.
 use super::tests::{raw_input, run_frame, run_frame_output};
 // Импортируем egui-контекст headless-кадра.

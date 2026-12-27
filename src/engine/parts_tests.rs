@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::DirectEdits;
 use crate::{
     engine::plan::PlaybackPlan,
     model::{

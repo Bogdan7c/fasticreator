@@ -141,6 +141,7 @@ impl ClipSelection {
 mod tests {
     // Импортируем всё из родительского модуля выделения.
     use super::*;
+    use crate::test_support::DirectIds;
     // Импортируем счётчик идентификаторов документа.
     use crate::model::ids::IdAllocator;
 

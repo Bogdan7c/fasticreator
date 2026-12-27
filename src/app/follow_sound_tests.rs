@@ -4,6 +4,7 @@ use super::{
     editing_tests::{Window, seconds},
     motion_tests::{add, drawn, motions},
 };
+use crate::test_support::DirectEdits;
 use crate::workspace::PitchSettings;
 use crate::{
     editor::{DocumentOrigin, EditorCommand},

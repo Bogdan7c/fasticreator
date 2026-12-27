@@ -410,6 +410,7 @@ fn poses_of(
 mod tests {
     use super::*;
     use crate::model::project::{ClipSpec, Project, TrackKind};
+    use crate::test_support::DirectEdits;
 
     fn question(at: Time) -> Question {
         let mut project = Project::new(Default::default());

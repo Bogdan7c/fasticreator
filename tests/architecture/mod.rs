@@ -5,8 +5,8 @@
 //! `cargo xtask selftest` может проверить им копию с намеренной поломкой.
 //!
 //! Правила:
-//! - `direction` — модули `src` зависят только «вниз» по порядку из [`layers`];
-//! - `extern` — будущие крейты документа и движка не называют окно, видеокарту и движок;
+//! - `direction` — модули `src` и модули крейта `document` зависят только «вниз» по порядку из [`layers`];
+//! - `extern` — будущие крейты ядра и движка не называют окно, видеокарту и движок;
 //! - `bypass` — никто не меняет документ, настройки и полки мимо владельца ([`bypass`]);
 //! - `crate` — направление зависимостей крейтов по `cargo metadata` ([`crates`]);
 //! - `ignored` — список выключенных тестов совпадает с `tests/ignored.txt` ([`ignored`]).
@@ -62,10 +62,13 @@ pub struct Report {
 pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     let workspace = crates::Workspace::read(root, lockfile)?;
     let program = source::load_program(root)?;
+    let document = source::load_document(root)?;
     let mut problems = Vec::new();
     let mut findings = Vec::new();
-    layers::check(&program, &mut findings, &mut problems);
-    bypass::check(&program, &mut findings, &mut problems);
+    layers::check(&program, &document, &mut findings, &mut problems);
+    // Владельцы записи живут и в документе, и в программе: их методы и обходы ищутся в обоих.
+    let everything = [program, document].concat();
+    bypass::check(&everything, &mut findings, &mut problems);
     workspace.check(&mut findings, &mut problems);
     ratchet::compare(root, &findings, &mut problems)?;
     ignored::check(root, &workspace, &mut problems)?;

@@ -7,6 +7,7 @@ use crate::model::project::{ClipSpec, Speed, TrackKind, TrackState};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::Volume;
 use crate::model::time::{Time, TimeRange};
+use crate::test_support::DirectEdits;
 use media_engine::test_support::media;
 
 const SECONDS: f64 = 24.0;

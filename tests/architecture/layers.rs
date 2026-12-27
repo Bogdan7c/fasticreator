@@ -1,4 +1,4 @@
-//! Направления зависимостей внутри `src`, пока крейты из контрактов не вынесены.
+//! Направления зависимостей внутри `src`, пока крейты из контрактов не вынесены, и внутри `document`.
 
 use super::{Problem, paths, ratchet::Finding, source::SourceFile};
 use std::collections::BTreeSet;
@@ -7,14 +7,10 @@ use std::collections::BTreeSet;
 /// Порядок — это и есть разрешённые направления, поэтому цикл между модулями невозможен без строки
 /// в списке исключений. Переставить модуль можно осознанной правкой этого списка.
 const ORDER: &[&str] = &[
-    // Будущий крейт `document`.
-    "atomic_file",
+    // Чистое: понадобится ядру, а движку уже нужно.
     "personal_home",
     "lut_file",
-    "model",
     "spoken",
-    "project_file",
-    "editor",
     "saving",
     // Будущий крейт `engine`.
     "media",
@@ -55,6 +51,10 @@ const ORDER: &[&str] = &[
     "shell",
 ];
 
+/// Модули `crates/document/src/lib.rs` снизу вверх. Программа берёт их в корне (`use document::{model, …}`)
+/// и зовёт по-прежнему `crate::model::…`: для неё они ниже любого своего модуля.
+const DOCUMENT_ORDER: &[&str] = &["atomic_file", "model", "project_file", "editor"];
+
 const WINDOW: &[&str] = &[
     "egui",
     "egui_winit",
@@ -76,16 +76,7 @@ const CARD_AND_MEDIA: &[&str] = &[
 /// Что запрещено называть модулям будущих крейтов: `(модули, крейты)`.
 const EXTERN_BANS: &[(&[&str], &[&[&str]])] = &[
     (
-        &[
-            "atomic_file",
-            "personal_home",
-            "lut_file",
-            "saving",
-            "model",
-            "spoken",
-            "project_file",
-            "editor",
-        ],
+        &["personal_home", "lut_file", "saving", "spoken"],
         &[WINDOW, CARD_AND_MEDIA],
     ),
     (
@@ -121,24 +112,93 @@ const EXTERN_BANS: &[(&[&str], &[&[&str]])] = &[
     ),
 ];
 
-/// Цель находки, когда модуль называет не соседа, а саму программу: её корень стоит выше всех.
+/// Цель находки, когда модуль называет не соседа, а сам корень крейта: корень стоит выше всех.
 const ROOT: &str = "crate";
 
-pub fn check(program: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut Vec<Problem>) {
-    let watched: Vec<&str> = [WINDOW, CARD_AND_MEDIA].concat();
-    let rank = |name: &str| ORDER.iter().position(|module| *module == name);
-    let present: BTreeSet<&str> = program
-        .iter()
-        .filter_map(|file| file.module.first().map(String::as_str))
-        .collect();
-    for file in program {
-        // Корень программы собирает всё остальное и под правила не попадает.
+/// Порядок модулей одного крейта.
+struct Order {
+    /// Как крейт называется в сообщениях.
+    title: &'static str,
+    /// Имя списка в этом файле: его правят, когда появился новый модуль.
+    list: &'static str,
+    modules: &'static [&'static str],
+    /// Что корень крейта берёт из крейта ниже: эти имена стоят под всеми модулями.
+    lent: &'static [&'static str],
+}
+
+const PROGRAM: Order = Order {
+    title: "программе",
+    list: "ORDER",
+    modules: ORDER,
+    lent: DOCUMENT_ORDER,
+};
+
+const DOCUMENT: Order = Order {
+    title: "крейте `document`",
+    list: "DOCUMENT_ORDER",
+    modules: DOCUMENT_ORDER,
+    lent: &[],
+};
+
+pub fn check(
+    program: &[SourceFile],
+    document: &[SourceFile],
+    findings: &mut Vec<Finding>,
+    problems: &mut Vec<Problem>,
+) {
+    PROGRAM.check(program, findings, problems);
+    DOCUMENT.check(document, findings, problems);
+}
+
+impl Order {
+    fn rank(&self, name: &str) -> Option<usize> {
+        self.modules.iter().position(|module| *module == name)
+    }
+
+    fn check(&self, code: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut Vec<Problem>) {
+        let present: BTreeSet<&str> = code
+            .iter()
+            .filter_map(|file| file.module.first().map(String::as_str))
+            .collect();
+        for file in code {
+            self.check_file(file, &present, findings);
+        }
+        for module in &present {
+            if self.rank(module).is_none() {
+                problems.push(Problem {
+                    rule: "direction",
+                    message: format!(
+                        "модуля `{module}` нет в порядке модулей: поставьте его в `{}` файла \
+                         tests/architecture/layers.rs ниже всех, кто его называет",
+                        self.list
+                    ),
+                });
+            }
+        }
+        for module in self
+            .modules
+            .iter()
+            .filter(|module| !present.contains(*module))
+        {
+            problems.push(Problem {
+                rule: "direction",
+                message: format!(
+                    "список устарел: модуля `{module}` в {} нет — уберите его из `{}`",
+                    self.title, self.list
+                ),
+            });
+        }
+    }
+
+    fn check_file(&self, file: &SourceFile, present: &BTreeSet<&str>, findings: &mut Vec<Finding>) {
+        // Корень крейта собирает всё остальное и под правила не попадает.
         let Some(module) = file.module.first() else {
-            continue;
+            return;
         };
-        let Some(own) = rank(module) else {
-            continue;
+        let Some(own) = self.rank(module) else {
+            return;
         };
+        let watched: Vec<&str> = [WINDOW, CARD_AND_MEDIA].concat();
         let banned: Vec<&str> = EXTERN_BANS
             .iter()
             .filter(|(modules, _)| modules.contains(&module.as_str()))
@@ -157,11 +217,13 @@ pub fn check(program: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut
             let Some(target) = reference.path.first() else {
                 continue;
             };
-            match rank(target) {
+            match self.rank(target) {
                 Some(theirs) if theirs > own => upward(target, reference.line),
-                // Имя не модуля — элемент `main.rs`, в том числе переэкспортированный из верхнего.
-                None if !present.contains(target.as_str()) => upward(ROOT, reference.line),
-                _ => {}
+                Some(_) => {}
+                None if present.contains(target.as_str())
+                    || self.lent.contains(&target.as_str()) => {}
+                // Имя не модуля — элемент корня, в том числе переэкспортированный из верхнего.
+                None => upward(ROOT, reference.line),
             }
         }
         for line in references.root_imports {
@@ -177,24 +239,5 @@ pub fn check(program: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut
                 });
             }
         }
-    }
-    for module in &present {
-        if rank(module).is_none() {
-            problems.push(Problem {
-                rule: "direction",
-                message: format!(
-                    "модуля `{module}` нет в порядке модулей: поставьте его в `ORDER` файла \
-                     tests/architecture/layers.rs ниже всех, кто его называет"
-                ),
-            });
-        }
-    }
-    for module in ORDER.iter().filter(|module| !present.contains(*module)) {
-        problems.push(Problem {
-            rule: "direction",
-            message: format!(
-                "список устарел: модуля `{module}` в программе нет — уберите его из `ORDER`"
-            ),
-        });
     }
 }

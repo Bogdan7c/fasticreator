@@ -14,6 +14,7 @@ use crate::model::{
     project::{ClipSpec, MediaPlace, NewTrackPlace},
     shape::{Shape, ShapeKind, ShapeKnob},
 };
+use crate::test_support::DirectEdits;
 use effect_catalog::{Settings, built_in};
 use media_engine::test_support::Pixels;
 use property::{Id, KnobValue};

@@ -87,6 +87,7 @@ mod tests {
         project::{ClipSpec, Speed, TrackKind},
         settings::ProjectSettings,
     };
+    use crate::test_support::DirectEdits;
     use std::time::Instant;
 
     fn seconds(value: f64) -> Time {

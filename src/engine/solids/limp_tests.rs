@@ -8,6 +8,7 @@ use crate::model::{
     project::ClipSpec,
     shape::{LineEnd, Shape, ShapeKind, ShapeKnob},
 };
+use crate::test_support::DirectEdits;
 use property::KnobValue;
 
 fn at(x: f32, y: f32) -> MaskVector {

@@ -14,6 +14,7 @@ use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSetting
 use crate::model::time::{TICKS_PER_SECOND, Time, TimeRange, TimeSpan};
 use crate::state::UiState;
 use crate::state::timeline::TimelineTool;
+use crate::test_support::DirectEdits;
 use crate::timeline::layout::TimelineLayout;
 use crate::timeline::view::TimelineZoom;
 use crate::widgets::control::Availability;

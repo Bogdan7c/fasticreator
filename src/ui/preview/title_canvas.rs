@@ -523,6 +523,7 @@ mod tests {
         project::{ClipSpec, TrackKind},
         time::TimeRange,
     };
+    use crate::test_support::DirectEdits;
 
     /// Титр, повёрнутый, сдвинутый и растянутый по-разному, в уменьшенном просмотре.
     fn turned_title() -> Title {

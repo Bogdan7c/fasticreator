@@ -1,5 +1,6 @@
 use super::*;
 use crate::engine::shelves::Shelves;
+use crate::test_support::DirectEdits;
 use crate::{
     engine::{TimelineBuilder, plan::PlaybackPlan, to_media_time},
     model::{
@@ -63,10 +64,8 @@ fn scene() -> Scene {
         project.add_clip(track, spec).unwrap()
     };
     let (clip, small) = (add(bottom), add(middle));
-    let style = ClipStyle {
-        scale: 10.0,
-        ..ClipStyle::default()
-    };
+    let mut style = ClipStyle::default();
+    style.scale = 10.0;
     project.set_clip_style(small, style).unwrap();
     let correction = EffectKind::from(BuiltInEffect::Correction);
     let place = MediaPlace::Track(top);

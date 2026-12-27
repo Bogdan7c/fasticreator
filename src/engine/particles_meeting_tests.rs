@@ -8,6 +8,7 @@ use crate::model::{
     shape::{ShapeEdit, ShapeKnob},
     simulation::MeetingKind,
 };
+use crate::test_support::DirectEdits;
 
 /// Полка посреди кадра на своей дорожке.
 fn shelf(montage: &mut Montage, at: TimeRange) -> ClipId {
@@ -17,7 +18,7 @@ fn shelf(montage: &mut Montage, at: TimeRange) -> ClipId {
     let spec = ClipSpec::shape(shape, at);
     let shelf = montage.project.add_clip(track, spec).unwrap();
     let mut style = montage.project.clip(shelf).unwrap().style().clone();
-    (style.scale, style.scale_y) = (150.0, 40.0);
+    style.set_scale_axes(150.0, 40.0);
     montage.project.set_clip_style(shelf, style).unwrap();
     shelf
 }
@@ -256,7 +257,8 @@ fn a_still_trail_changes_nothing() {
     let mut montage = montage();
     let sparks = pour(&mut montage, "sparks", range(0.0, 4.0));
     let mut style = montage.project.clip(sparks).unwrap().style().clone();
-    (style.pos_x, style.scale, style.scale_y) = (200.0, 60.0, 60.0);
+    style.set_scale_axes(60.0, 60.0);
+    style.pos_x = 200.0;
     montage.project.set_clip_style(sparks, style).unwrap();
     knob(&mut montage, sparks, ParticleKnob::Flutter, 0.0.into());
     knob(&mut montage, sparks, ParticleKnob::Depth, 0.0.into());

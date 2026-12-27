@@ -15,6 +15,7 @@ use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 use crate::state::timeline::TimelineTool;
+use crate::test_support::DirectEdits;
 use egui::{Key, Modifiers, Pos2, Vec2};
 use egui_kittest::{
     Harness, Node,

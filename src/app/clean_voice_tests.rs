@@ -12,6 +12,7 @@ use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, LinkPolicy, Project, Speed, TrackKind};
 use crate::model::sound_care::VoiceCare;
 use crate::model::time::{Time, TimeRange};
+use crate::test_support::DirectEdits;
 use crate::test_support::TempDir;
 use egui::{Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;

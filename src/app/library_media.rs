@@ -22,7 +22,7 @@ use core::cell::Cell;
 // Импортируем хеш-коллекции: адреса содержимого и запросов устойчивы и не требуют порядка.
 use std::collections::{HashMap, HashSet};
 // Импортируем устойчивый адрес источника: он приходит в payload формы волны.
-use crate::model::ear::SoundSpectrum;
+use crate::engine::ears::spectrum_of;
 use crate::model::ids::MediaId;
 use media_engine::analysis::SoundBands;
 use std::sync::Arc;
@@ -740,7 +740,7 @@ impl EditorApp {
     }
 
     fn hear_bands(&mut self, content: MediaContentKey, bands: Option<Arc<SoundBands>>) {
-        let sound = bands.map(|bands| bands as Arc<dyn SoundSpectrum>);
+        let sound = bands.map(spectrum_of);
         let heard = self.controller.document().heard().with(content, sound);
         self.controller.hear(heard);
     }
@@ -761,6 +761,7 @@ mod tests {
         LibraryMediaPresentation, LibraryMediaRequest, resolved_media_source,
         thumbnail_request_size,
     };
+    use crate::test_support::DirectEdits;
     // Импортируем egui context для terminal frame mismatch без настоящего окна.
     use egui::Context;
     // Импортируем frame payload, типизированный путь и request id для media boundary tests.

@@ -1,5 +1,6 @@
 //! Слежение за предметом в настоящем окне: рамка на кадре, ход поиска, привязка, отмена.
 use super::super::editing_tests::{PRIMARY, Window, seconds};
+use crate::test_support::DirectEdits;
 use crate::{
     editor::DocumentOrigin,
     engine::to_media_time,

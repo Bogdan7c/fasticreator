@@ -227,6 +227,7 @@ mod tests {
         outside::{OutsideValue, OutsideWhat, Socket},
         project::{LinkPolicy, Material, OutsideEdit, OutsideListEdit},
     };
+    use crate::test_support::DirectEdits;
 
     /// Копия с другой картинкой и на дорожке показывает её, а не ту, что внутри.
     #[test]

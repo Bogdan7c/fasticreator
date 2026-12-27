@@ -2,6 +2,7 @@
 use super::*;
 use crate::model::sound_mix::{Balance as DocumentBalance, Volume};
 use crate::model::{creative::EffectKind, effects::BuiltInEffect, project::TrackState};
+use crate::test_support::DirectEdits;
 
 /// Две звуковые дорожки с клипом на каждой: верхняя и нижняя.
 fn two_tracks() -> (Montage, [TrackId; 2]) {

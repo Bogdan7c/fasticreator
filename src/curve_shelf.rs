@@ -5,7 +5,7 @@
 use crate::{
     model::keyframe::Easing,
     personal_file::{KeepError, PersonalFile},
-    project_file::{EasingFile, easing_file, easing_of},
+    project_file::pieces::{EasingFile, easing_file, easing_of},
 };
 use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, path::PathBuf};

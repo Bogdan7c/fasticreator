@@ -11,6 +11,7 @@ use super::tests::{
     clip_chip_rects, pointer_events, raw_input, ruler_band, run_frame, run_frame_output,
     run_headless_click,
 };
+use crate::test_support::DirectEdits;
 // Импортируем конфиг приложения: цвета плашек и подписи берутся из него.
 use crate::config::AppConfig;
 // Импортируем типы документа: тестовые документы собираются настоящими командами.

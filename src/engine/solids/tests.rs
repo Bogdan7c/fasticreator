@@ -1,6 +1,7 @@
 //! Физика от документа до мест клипов на экране.
 #![allow(clippy::unwrap_used)]
 use super::{SolidsWorks, Stock, stage_of};
+use crate::test_support::DirectEdits;
 use crate::{
     engine::{
         effect_permits::EffectPermits,

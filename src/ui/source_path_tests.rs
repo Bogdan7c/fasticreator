@@ -6,6 +6,7 @@ use crate::model::{
     speed_curve::{Focus, SpeedPreset},
     time::TimeRange,
 };
+use crate::test_support::DirectEdits;
 
 fn secs(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
