@@ -1,0 +1,160 @@
+//! Работы: заказ, исполнение, отмена, итог.
+use super::Hub;
+use crate::{
+    clients::Link,
+    events::{Cause, News},
+    jobs::{JobOrder, JobRun, Outcome, Report, Settled},
+    record,
+    rights::Need,
+    time::Now,
+};
+use protocol::{EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
+
+impl Hub {
+    /// Клиент заказывает работу. Она держится на праве `need`: отзовут его — остановится и она.
+    pub fn order_job(
+        &mut self,
+        link: Link,
+        need: &Need,
+        order: JobOrder,
+        now: Now,
+    ) -> Result<JobId, Refusal> {
+        let moment = self.advance(now);
+        self.clients.here(link)?;
+        // Место и зависимости раньше права: иначе отказ «очередь полна» истратил бы разрешение «один раз».
+        self.jobs.has_room(Some(link.client), &self.limits.jobs)?;
+        let waits_for = self.jobs.unfinished(&order.after)?;
+        let need = Need {
+            operation: order.operation.clone(),
+            ..need.clone()
+        };
+        let permit = self.authorize(link, &need, now)?;
+        let owner = Some(link.client);
+        let id = self
+            .jobs
+            .add(order, owner, Some(permit), waits_for, moment.running);
+        self.settle_up();
+        Ok(id)
+    }
+
+    /// Ядро заводит работу само.
+    pub fn order_own_job(&mut self, order: JobOrder, now: Now) -> Result<JobId, Refusal> {
+        let now = self.advance(now);
+        self.jobs.has_room(None, &self.limits.jobs)?;
+        let waits_for = self.jobs.unfinished(&order.after)?;
+        let id = self.jobs.add(order, None, None, waits_for, now.running);
+        self.settle_up();
+        Ok(id)
+    }
+
+    /// Следующая работа для исполнителя, который умеет `kinds`. `None` — готовых нет:
+    /// [`ear_for_executors`](Self::ear_for_executors) разбудит, когда появятся.
+    pub fn start_next_job(&mut self, kinds: &[&str], now: Now) -> Option<JobRun> {
+        let now = self.advance(now);
+        self.jobs.check_on_executors(now.running);
+        let run = self.jobs.start_next(kinds, &self.limits.jobs, now.running);
+        self.settle_up();
+        run
+    }
+
+    /// Начинает названную работу: для исполнителя, который порядок выбирает сам.
+    pub fn start_job(&mut self, job: JobId, now: Now) -> Result<JobRun, Refusal> {
+        let now = self.advance(now);
+        let run = self.jobs.start(job, now.running);
+        self.settle_up();
+        run
+    }
+
+    /// Доля и занятая память. Вышла за предел — работе велено остановиться.
+    pub fn report_job(&mut self, run: &JobRun, report: Report, now: Now) {
+        let now = self.advance(now);
+        self.jobs
+            .report(run, report, &self.limits.jobs, now.running);
+        self.settle_up();
+    }
+
+    /// Исполнитель уступил место показу. На паузе время работы не идёт.
+    pub fn pause_job(&mut self, run: &JobRun, now: Now) -> Result<(), Refusal> {
+        let now = self.advance(now);
+        let paused = self.jobs.pause(run, now.running);
+        self.settle_up();
+        paused
+    }
+
+    pub fn resume_job(&mut self, run: &JobRun, now: Now) -> Result<(), Refusal> {
+        let now = self.advance(now);
+        let resumed = self.jobs.resume(run, now.running);
+        self.settle_up();
+        resumed
+    }
+
+    /// Исполнитель закончил: с результатом, с ошибкой или потому, что велели. `current` — нынешние версии
+    /// входов: расхождение с заказанными означает, что результат уже не о том.
+    ///
+    /// Результат применяют к документу только при [`Settled::Accepted`] и под тем же замком.
+    pub fn finish_job(
+        &mut self,
+        run: JobRun,
+        outcome: Outcome,
+        current: &InputVersions,
+        now: Now,
+    ) -> Settled {
+        let now = self.advance(now);
+        let id = run.id();
+        let had_result = matches!(outcome, Outcome::Done(_));
+        let clients = &self.clients;
+        let permitted = |permit: &crate::Permit| match clients.get(permit.client) {
+            Some(client) => client.honours(permit, now),
+            // Заказчика отключили насовсем, и его работы уже остановлены.
+            None => Err(Refusal::new(RefusalCode::Forbidden)),
+        };
+        let settled = self
+            .jobs
+            .finish(run, outcome, current, permitted, now.running);
+        if had_result && settled != Settled::Accepted {
+            record::result_dropped(id, settled);
+        }
+        self.settle_up();
+        settled
+    }
+
+    /// Отменяет свою работу, владелец — любую. Идущая работа остановится, когда это подтвердит исполнитель.
+    pub fn cancel_job(&mut self, link: Link, job: JobId, now: Now) -> Result<(), Refusal> {
+        let moment = self.advance(now);
+        let seen = self.job(link, job, now)?;
+        let is_owner = self.clients.here(link)?.is_owner();
+        if !is_owner && seen.owner != Some(link.client) {
+            return Err(Refusal::new(RefusalCode::Forbidden).with("job", job.0));
+        }
+        let cancelled = self.jobs.cancel(job, moment.running);
+        self.settle_up();
+        cancelled
+    }
+
+    /// Что с работой. `outcome_unknown` — она была, но её итог уже забыт; `not_found` — такой не было или она
+    /// не для этих глаз.
+    pub fn job(&mut self, link: Link, job: JobId, now: Now) -> Result<Job, Refusal> {
+        let now = self.advance(now);
+        let client = self.clients.here(link)?;
+        let found = self.jobs.find(job, now.running)?;
+        client
+            .eyes(now)
+            .job(found)
+            .ok_or_else(|| Refusal::new(RefusalCode::NotFound).with("job", job.0))
+    }
+
+    pub(super) fn announce_jobs(&mut self) {
+        for told in self.jobs.take_changes() {
+            let cause = Cause {
+                client: told.job.owner,
+                operation: told.job.operation.clone(),
+            };
+            let body = EventBody::Job {
+                job: Box::new(told.job.clone()),
+            };
+            let event = self.tell(News::new(cause, body), told.permit);
+            record::job_changed(&told.job, event);
+        }
+        self.jobs.forget_finished(self.limits.jobs.finished_kept);
+    }
+}

@@ -1,6 +1,7 @@
 //! События. Поток один и пронумерован; клиент видит те, на которые подписан и имеет право.
 use crate::{
-    ClientId, EventNumber, Grant, Job, OperationId, Refusal, Revision, Shown, Touched, VariantId,
+    ClientId, ClientKind, ClientName, Decision, EventNumber, Grant, Job, OperationId, Question,
+    QuestionId, Refusal, Revision, Shown, Touched, VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -70,12 +71,26 @@ pub enum EventBody {
         late_by_us: Option<u64>,
     },
     ClientJoined {
-        name: String,
+        name: ClientName,
+        kind: ClientKind,
     },
     ClientLeft,
-    /// Права получателя изменились: старые больше не действуют.
+    /// Права клиента изменились: старые больше не действуют. Видят это он сам и владелец. Скрытое раньше ядро не
+    /// досылает: если стало можно больше, состояние надо перечитать.
     RightsChanged {
+        of: ClientId,
         grants: Vec<Grant>,
+    },
+    /// Владельца просят решить. Ответа ждут не дольше срока, названного в вопросе.
+    Asked {
+        question: Box<Question>,
+    },
+    /// Вопрос закрыт. Владелец промолчал или клиент ушёл — это тоже запрет.
+    Answered {
+        question: QuestionId,
+        /// Кому отвечали.
+        to: ClientId,
+        decision: Decision,
     },
     Refused {
         refusal: Refusal,
@@ -98,6 +113,8 @@ impl EventBody {
             Self::ClientJoined { .. }
             | Self::ClientLeft
             | Self::RightsChanged { .. }
+            | Self::Asked { .. }
+            | Self::Answered { .. }
             | Self::Refused { .. } => Topic::Clients,
             Self::Diagnostic { .. } => Topic::Diagnostics,
         }

@@ -1,0 +1,92 @@
+//! Работа в руках исполнителя.
+use crate::bell::Bell;
+use protocol::{InputVersions, JobId, JobInput, JobLimits};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// То, о чём реестр и исполнитель договариваются без замка.
+#[derive(Debug, Default)]
+pub(super) struct Signal {
+    stop: AtomicBool,
+    /// Исполнитель исчез, не сказав, чем кончилось: упал или вышел раньше срока.
+    lost: AtomicBool,
+}
+
+impl Signal {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+}
+
+/// Велено ли остановиться. Копии можно раздать потокам одной работы.
+#[derive(Clone, Debug)]
+pub struct StopFlag(Arc<Signal>);
+
+impl StopFlag {
+    /// Одно чтение атомика: спрашивать можно на каждом шаге.
+    pub fn is_raised(&self) -> bool {
+        self.0.stop.load(Ordering::Acquire)
+    }
+}
+
+/// Право выполнять работу и обязанность сказать, чем она кончилась: [`Hub::finish_job`](crate::Hub::finish_job).
+/// Второго такого же не бывает. Потерянный исполнителем [`JobRun`] — неудача, а не вечное «считается».
+#[derive(Debug)]
+#[must_use = "работа, брошенная без finish_job, считается сорванной"]
+pub struct JobRun {
+    pub(super) id: JobId,
+    pub(super) kind: String,
+    pub(super) input: Option<JobInput>,
+    pub(super) versions: InputVersions,
+    pub(super) limits: JobLimits,
+    pub(super) signal: Arc<Signal>,
+    pub(super) for_executors: Bell,
+    pub(super) is_settled: bool,
+}
+
+impl JobRun {
+    pub fn id(&self) -> JobId {
+        self.id
+    }
+
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    pub fn input(&self) -> Option<JobInput> {
+        self.input
+    }
+
+    /// Для каких версий входов считать.
+    pub fn versions(&self) -> &InputVersions {
+        &self.versions
+    }
+
+    pub fn limits(&self) -> JobLimits {
+        self.limits
+    }
+
+    pub fn stop_flag(&self) -> StopFlag {
+        StopFlag(Arc::clone(&self.signal))
+    }
+
+    pub fn should_stop(&self) -> bool {
+        self.stop_flag().is_raised()
+    }
+}
+
+impl Drop for JobRun {
+    fn drop(&mut self) {
+        if !self.is_settled {
+            self.signal.lost.store(true, Ordering::Release);
+            // Кто-то из исполнителей проснётся и придёт за следующей: тогда пропажу и заметят.
+            self.for_executors.ring();
+        }
+    }
+}

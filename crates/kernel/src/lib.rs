@@ -1,0 +1,43 @@
+//! Ядро, пока без документа: кто подключён, что ему можно, что произошло, что считается и что отдано на время.
+//!
+//! Вход один — [`Hub`]. Сессия держит его под своим коротким замком вместе с документом. Клиент получает
+//! [`Link`] и называет его в каждом обращении; права, очереди и аренды привязаны к нему, а не к словам клиента.
+//!
+//! Порядок одной правки:
+//!
+//! 1. под замком: [`Hub::recall`] — не повтор ли это, [`Hub::authorize`] — можно ли;
+//! 2. без замка: правка готовится на снимке документа;
+//! 3. снова под замком: [`Hub::recall`] и [`Hub::confirm`] ещё раз, подмена документа, [`Hub::publish`] и
+//!    [`Hub::remember`].
+#![forbid(unsafe_code)]
+
+mod bell;
+mod clients;
+mod events;
+mod hub;
+mod jobs;
+mod leases;
+mod limits;
+mod operations;
+mod owner;
+pub mod reasons;
+mod record;
+mod rights;
+mod time;
+
+pub use bell::Ear;
+pub use clients::{Arrival, Connected, Link, Standing, Welcomed};
+pub use events::{Batch, Cause, News};
+pub use hub::{Cleanup, Hub, Snapshot, Subscribed};
+pub use jobs::{JobOrder, JobRun, Outcome, Report, Settled, StopFlag, WhenClientLeaves};
+pub use leases::Offer;
+pub use limits::{
+    ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits, QueueLimits,
+};
+pub use operations::{Fingerprint, Operation, Recall, Reply};
+pub use owner::{Answer, OwnerDecisions, consult};
+pub use record::operation_number;
+pub use rights::{
+    Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
+};
+pub use time::{Clock, Now, SystemClock};

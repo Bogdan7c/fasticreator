@@ -7,6 +7,7 @@
 //! Три разных «готово» не сливаются: правка подтверждена ([`Receipt`]), работа закончена
 //! ([`JobState::Done`]), кадр показан ([`Shown`]).
 mod capability;
+mod client;
 mod edit;
 mod event;
 mod ids;
@@ -17,19 +18,21 @@ mod resource;
 mod rights;
 
 pub use capability::{Availability, Capability, CapabilityKind, HistoryEffect};
+pub use client::{ClientKind, Participant, RefusalNote};
 pub use edit::{Change, Command, Consequence, Edit, EditMode, Named, Receipt, Touched};
 pub use event::{Event, EventBody, Topic};
 pub use ids::{
-    ClientId, EventNumber, FormatId, GestureId, JobId, LookId, ObjectId, ObjectKind, OperationId,
-    OutOfRange, Place, ProjectId, RequestId, ResourceId, Revision, Sequence, VariantId,
+    ClientId, ClientName, ConnectorId, EventNumber, FormatId, GestureId, JobId, LookId, ObjectId,
+    ObjectKind, OperationId, OutOfRange, Place, ProjectId, QuestionId, RequestId, ResourceId,
+    Revision, Sequence, SessionId, VariantId,
 };
-pub use job::{Job, JobInput, JobState, Priority};
+pub use job::{InputVersions, Job, JobCost, JobInput, JobLimits, JobState, Priority};
 pub use message::{
     Action, ClientMessage, DocumentState, Gap, GestureStep, Greeting, Limits, Page, PageOf, Read,
-    Request, ServerMessage, Subscribe, VERSION, Version, Welcome,
+    Request, Resume, ServerMessage, Subscribe, VERSION, Version, Welcome,
 };
 pub use refusal::{Conflict, Refusal, RefusalCode};
 pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown};
-pub use rights::{Decision, Grant, Right, Scope};
+pub use rights::{Decision, Grant, Question, Right, Scope};
 
 pub use serde_json::Value;

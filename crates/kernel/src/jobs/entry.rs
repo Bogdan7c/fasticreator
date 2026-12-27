@@ -1,0 +1,163 @@
+//! Одна незаконченная работа: состояние и допустимые переходы.
+use super::{JobOrder, JobView, WhenClientLeaves, run::Signal};
+use crate::rights::Permit;
+use protocol::{ClientId, Job, JobCost, JobId, JobState};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+
+pub(super) struct Entry {
+    pub id: JobId,
+    pub order: JobOrder,
+    /// `None` — завело само ядро.
+    pub owner: Option<ClientId>,
+    /// По какому праву заказана: отозвали право — остановлена и работа.
+    pub permit: Option<Permit>,
+    pub stage: Stage,
+    /// Работы, которых она ещё ждёт.
+    pub waits_for: BTreeSet<JobId>,
+    /// Сколько раз вперёд прошла срочная.
+    pub passed_over: u32,
+    pub signal: Arc<Signal>,
+    /// Счёт до последней паузы.
+    ran: Duration,
+    running_since: Option<Duration>,
+    pub memory_bytes: u64,
+    /// Когда о доле рассказывали в последний раз.
+    pub told_at: Duration,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Stage {
+    Queued,
+    Running {
+        progress: Option<f32>,
+    },
+    Paused,
+    /// Чем она кончится, когда исполнитель подтвердит остановку.
+    Stopping {
+        then: JobState,
+    },
+}
+
+impl Stage {
+    /// Куда можно перейти отсюда. Закончить можно из любого состояния, но это уже не этап, а итог.
+    fn may_become(&self, next: &Self) -> bool {
+        matches!(
+            (self, next),
+            (Self::Queued, Self::Running { .. })
+                | (Self::Running { .. }, Self::Running { .. } | Self::Paused)
+                | (Self::Paused, Self::Running { .. })
+                | (Self::Running { .. } | Self::Paused, Self::Stopping { .. })
+        )
+    }
+}
+
+/// Из этого состояния так не ходят.
+pub(super) struct WrongStep;
+
+impl Entry {
+    pub fn new(
+        id: JobId,
+        order: JobOrder,
+        owner: Option<ClientId>,
+        permit: Option<Permit>,
+        waits_for: BTreeSet<JobId>,
+    ) -> Self {
+        Self {
+            id,
+            order,
+            owner,
+            permit,
+            stage: Stage::Queued,
+            waits_for,
+            passed_over: 0,
+            signal: Arc::default(),
+            ran: Duration::ZERO,
+            running_since: None,
+            memory_bytes: 0,
+            told_at: Duration::ZERO,
+        }
+    }
+
+    /// Единственное место, где работа меняет этап.
+    pub fn shift(&mut self, next: Stage, now: Duration) -> Result<(), WrongStep> {
+        if !self.stage.may_become(&next) {
+            return Err(WrongStep);
+        }
+        match next {
+            Stage::Paused => {
+                self.ran = self.ran_by(now);
+                self.running_since = None;
+            }
+            Stage::Running { .. } => self.running_since = self.running_since.or(Some(now)),
+            // Пока остановка не подтверждена, время идёт: место всё ещё занято.
+            Stage::Stopping { .. } => self.signal.stop(),
+            Stage::Queued => {}
+        }
+        self.stage = next;
+        Ok(())
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.stage == Stage::Queued && self.waits_for.is_empty()
+    }
+
+    pub fn is_queued(&self) -> bool {
+        self.stage == Stage::Queued
+    }
+
+    pub fn ran_by(&self, now: Duration) -> Duration {
+        let this_time = self
+            .running_since
+            .map_or(Duration::ZERO, |since| now.saturating_sub(since));
+        self.ran.saturating_add(this_time)
+    }
+
+    pub fn time_limit(&self) -> Option<Duration> {
+        self.order.limits.run_ms.map(Duration::from_millis)
+    }
+
+    /// Когда выйдет время. `None` — предела нет, работа не идёт или уже останавливается.
+    pub fn deadline(&self, now: Duration) -> Option<Duration> {
+        let is_counted = matches!(self.stage, Stage::Running { .. });
+        let left = self.time_limit()?.saturating_sub(self.ran_by(now));
+        is_counted.then(|| now.saturating_add(left))
+    }
+
+    pub fn state(&self) -> JobState {
+        match &self.stage {
+            // Порядок зависит от того, какой исполнитель придёт первым, поэтому места в очереди не обещаем.
+            Stage::Queued => JobState::Queued { ahead: None },
+            Stage::Running { progress } => JobState::Running {
+                progress: *progress,
+            },
+            Stage::Paused => JobState::Paused,
+            Stage::Stopping { .. } => JobState::Stopping,
+        }
+    }
+
+    pub fn view(&self, state: JobState, now: Duration) -> JobView {
+        let order = &self.order;
+        let job = Job {
+            id: self.id,
+            kind: order.kind.clone(),
+            owner: self.owner,
+            operation: order.operation.clone(),
+            input: order.input,
+            versions: order.versions.clone(),
+            after: order.after.clone(),
+            priority: order.priority,
+            can_cancel: order.can_cancel,
+            outlives_client: order.when_client_leaves == WhenClientLeaves::Finish,
+            limits: order.limits,
+            cost: JobCost {
+                run_ms: u64::try_from(self.ran_by(now).as_millis()).unwrap_or(u64::MAX),
+                memory_bytes: self.memory_bytes,
+            },
+            state,
+        };
+        JobView {
+            job,
+            permit: self.permit.clone(),
+        }
+    }
+}

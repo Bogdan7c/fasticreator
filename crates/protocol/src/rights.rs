@@ -1,5 +1,5 @@
 //! Права. Решает ядро по проверенному подключению; здесь только слова, которыми о них говорят.
-use crate::VariantId;
+use crate::{ClientId, QuestionId, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,34 @@ pub enum Right {
     RunPrograms,
 }
 
+impl Right {
+    /// Все права: полный набор владельца и список для окна настроек.
+    pub const ALL: &'static [Self] = &[
+        Self::ReadProject,
+        Self::ReadContent,
+        Self::ReadFrames,
+        Self::ReadSound,
+        Self::ReadSources,
+        Self::ReadSettings,
+        Self::ReadTelemetry,
+        Self::ReadDeep,
+        Self::EditOwnVariant,
+        Self::EditDirectly,
+        Self::Merge,
+        Self::SaveProject,
+        Self::Export,
+        Self::ControlPlayback,
+        Self::ChangeSettings,
+        Self::Engineering,
+        Self::CompileShaders,
+        Self::ReadFiles,
+        Self::WriteFiles,
+        Self::Network,
+        Self::Microphone,
+        Self::RunPrograms,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
@@ -74,4 +102,22 @@ pub struct Grant {
     pub decision: Decision,
     #[serde(default)]
     pub scope: Scope,
+}
+
+/// Чего клиент просит у владельца. Владелец решает ровно об этом: ответ не открывает ни соседней папки, ни
+/// другого варианта.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Question {
+    pub id: QuestionId,
+    pub client: ClientId,
+    pub right: Right,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<VariantId>,
+    /// Файл или папка после раскрытия ссылок.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Сколько байт уйдёт клиенту. Ноль — дело не в них.
+    #[serde(default)]
+    pub bytes: u64,
+    pub expires_in_ms: u64,
 }

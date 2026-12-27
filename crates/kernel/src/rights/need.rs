@@ -1,0 +1,153 @@
+//! Что нужно для действия и чем ядро отвечает.
+use super::RealPath;
+use crate::{events::Cause, reasons};
+use protocol::{ClientId, Decision, OperationId, Refusal, RefusalCode, Right, VariantId};
+
+/// Право вместе с местом, где оно нужно. Неназванное место на ограниченное право не проходит.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Need {
+    pub(crate) right: Right,
+    pub(crate) variant: Option<VariantId>,
+    pub(crate) path: Option<RealPath>,
+    pub(crate) bytes: u64,
+    pub(crate) operation: Option<OperationId>,
+}
+
+impl Need {
+    pub fn new(right: Right) -> Self {
+        Self {
+            right,
+            variant: None,
+            path: None,
+            bytes: 0,
+            operation: None,
+        }
+    }
+
+    pub fn in_variant(mut self, variant: VariantId) -> Self {
+        self.variant = Some(variant);
+        self
+    }
+
+    pub fn at(mut self, path: RealPath) -> Self {
+        self.path = Some(path);
+        self
+    }
+
+    /// Сколько байт уйдёт клиенту.
+    pub fn sending(mut self, bytes: u64) -> Self {
+        self.bytes = bytes;
+        self
+    }
+
+    /// Ради какой операции: её назовут события и журнал.
+    pub fn for_operation(mut self, operation: OperationId) -> Self {
+        self.operation = Some(operation);
+        self
+    }
+
+    pub(crate) fn cause(&self, client: ClientId) -> Cause {
+        Cause {
+            client: Some(client),
+            operation: self.operation.clone(),
+        }
+    }
+
+    /// То же самое действие, когда байты уже посчитаны.
+    pub(crate) fn already_sent(&self) -> Self {
+        Self {
+            bytes: 0,
+            ..self.clone()
+        }
+    }
+
+    /// Годится ли ответ на такой вопрос для этого действия.
+    pub(crate) fn is_answered_by(&self, asked: &Self) -> bool {
+        self.right == asked.right
+            && self.variant == asked.variant
+            && self.path == asked.path
+            && self.bytes <= asked.bytes
+    }
+}
+
+/// Почему решено именно так. Среди неподошедших выдач называется самая близкая: она подскажет, чего не
+/// хватило.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Because {
+    /// Такого права не выдавали.
+    NotGranted,
+    OtherVariant,
+    OutsideFolders,
+    /// Право ограничено местом, а место в запросе не названо.
+    PlaceNotNamed,
+    Expired,
+    BytesSpent,
+    /// Владелец запретил прямо.
+    Denied,
+    /// Владелец просил спрашивать.
+    MustAsk,
+    /// Владелец ответил на вопрос.
+    OwnerAnswered,
+    Granted,
+}
+
+impl Because {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NotGranted => reasons::NOT_GRANTED,
+            Self::OtherVariant => reasons::OTHER_VARIANT,
+            Self::OutsideFolders => reasons::OUTSIDE_FOLDERS,
+            Self::PlaceNotNamed => reasons::PLACE_NOT_NAMED,
+            Self::Expired => reasons::EXPIRED,
+            Self::BytesSpent => reasons::BYTES_SPENT,
+            Self::Denied => reasons::DENIED,
+            Self::MustAsk => reasons::OWNER_ASKED,
+            Self::OwnerAnswered => "right.owner_answered",
+            Self::Granted => "right.granted",
+        }
+    }
+}
+
+/// Решение и его причина: то же самое показывают в настройках.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    pub decision: Decision,
+    pub because: Because,
+    /// Которая выдача решила, с нуля. `None` — ни одна не подошла.
+    pub grant: Option<usize>,
+}
+
+impl Verdict {
+    pub(crate) fn refusal(self, need: &Need) -> Refusal {
+        forbidden(need, self.because.name())
+    }
+}
+
+pub(crate) fn forbidden(need: &Need, reason: &str) -> Refusal {
+    Refusal {
+        missing_right: Some(need.right),
+        ..Refusal::new(RefusalCode::Forbidden).because(reason)
+    }
+}
+
+/// Действие проверено. При публикации его показывают ядру ещё раз: права могли отозвать.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use = "при публикации право сверяют ещё раз: Hub::confirm"]
+pub struct Permit {
+    pub(crate) client: ClientId,
+    pub(crate) need: Need,
+    pub(crate) basis: Basis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Basis {
+    Grant,
+    /// Ответ владельца: действует, пока о таком спрашивают, но не после запрета.
+    Answer,
+}
+
+impl Permit {
+    pub fn client(&self) -> ClientId {
+        self.client
+    }
+}
