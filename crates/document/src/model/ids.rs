@@ -4,9 +4,12 @@
 
 use super::{copies::ZoneNumber, pins::PinNumber, simulation::ForceNumber};
 use property::Id;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 // Объявляем тип идентификатора вместе с его смыслом.
@@ -108,24 +111,62 @@ const FIRST_TEMPORARY_ID: u64 = 1 << 42;
 /// и номер убранного клипа не достанется другому.
 ///
 /// Правка берёт номера в черновик, а выданными они становятся вместе с ней ([`Self::confirm`]). Брошенная проба номеров
-/// не тратит, и каждый кадр перетаскивания зовёт новый клип одинаково.
+/// не тратит. Шаг открытого жеста номера уже показал, поэтому они сразу за ним ([`Self::hold`]): следующая правка руки
+/// зовёт созданное по номеру, и достаться чужому он не может.
 #[derive(Debug, Clone)]
 pub struct IdAllocator {
     /// Первый номер, которого в проекте ещё не выдавали.
     free: Arc<AtomicU64>,
     draft: Option<Draft>,
+    /// Среди номеров документа есть те, что держит открытый жест: брошенный, он их вернёт.
+    is_held: bool,
 }
 
-/// Номера неподтверждённой правки: занято от `from` до `next`, не включая его.
-#[derive(Debug, Clone, Copy)]
+/// Номера неподтверждённой правки. Раздаются по возрастанию: сперва те, что за ней уже числятся, потом новые, от `from`
+/// до `next`, не включая его.
+#[derive(Debug, Clone)]
 struct Draft {
+    own: Numbers,
     from: u64,
     next: u64,
 }
 
+impl Draft {
+    fn next(&self) -> u64 {
+        self.own.first().unwrap_or(self.next)
+    }
+
+    fn skip_to(&mut self, next: u64) {
+        self.own.skip_to(next);
+        self.next = self.next.max(next);
+    }
+}
+
+/// Номера, которые правка уже получила, по возрастанию. С ними её повторяют, и созданное зовётся как в прошлый раз.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Numbers(Vec<Range<u64>>);
+
+impl Numbers {
+    pub(crate) fn add(&mut self, other: Self) {
+        self.0.extend(other.0);
+        self.0.sort_unstable_by_key(|run| run.start);
+    }
+
+    fn first(&self) -> Option<u64> {
+        self.0.first().map(|run| run.start)
+    }
+
+    fn skip_to(&mut self, next: u64) {
+        self.0.retain_mut(|run| {
+            run.start = run.start.max(next);
+            !run.is_empty()
+        });
+    }
+}
+
 /// Пока правку готовили, её номера достались другой: готовить надо заново.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NumbersTaken;
+pub struct NumbersTaken;
 
 // Свежий счётчик начинает выдачу с первого значения.
 impl Default for IdAllocator {
@@ -142,6 +183,7 @@ impl IdAllocator {
         Self {
             free: Arc::new(AtomicU64::new(free)),
             draft: None,
+            is_held: false,
         }
     }
 
@@ -155,7 +197,7 @@ impl IdAllocator {
     pub(crate) fn next(&self) -> u64 {
         // Нужна только неповторимость номера: сами правки публикует владелец документа.
         let free = || self.free.load(Ordering::Relaxed);
-        self.draft.map_or_else(free, |draft| draft.next)
+        self.draft.as_ref().map_or_else(free, Draft::next)
     }
 
     /// Начинает черновик, если его ещё нет. Всё, что посчитают от копий этого документа, начнёт с того же номера.
@@ -167,32 +209,74 @@ impl IdAllocator {
         let free = &self.free;
         self.draft.get_or_insert_with(|| {
             let from = free.load(Ordering::Relaxed);
-            Draft { from, next: from }
+            Draft {
+                own: Numbers::default(),
+                from,
+                next: from,
+            }
         })
+    }
+
+    /// Начинает черновик правки, которую уже делали: её номера `own` раздаются первыми.
+    pub(crate) fn draft_again(&mut self, own: &Numbers) {
+        self.draft_mut().own = own.clone();
     }
 
     /// Пропускает номера до `next`: их носит то, что вливают в проект.
     pub(crate) fn skip_to(&mut self, next: u64) {
-        let draft = self.draft_mut();
-        draft.next = draft.next.max(next);
+        self.draft_mut().skip_to(next);
     }
 
-    /// Правку подтвердили: её номера выданы. Отказ — их успела занять правка соседнего снимка, и документ с ними
-    /// показывать нельзя.
+    /// Правку подтвердили: её номера выданы навсегда. Отказ — их успела занять правка соседнего снимка, и документ с
+    /// ними показывать нельзя.
     pub(crate) fn confirm(&mut self) -> Result<(), NumbersTaken> {
+        self.claim()?;
+        self.is_held = false;
+        Ok(())
+    }
+
+    /// Номера черновика теперь за открытым жестом: другим их не выдадут, а вернуть их он ещё может ([`Self::give_back`]).
+    /// Отдаёт те, которых у правки раньше не было.
+    pub(crate) fn hold(&mut self) -> Result<Numbers, NumbersTaken> {
+        let issued = self.claim()?;
+        self.is_held = true;
+        Ok(issued)
+    }
+
+    fn claim(&mut self) -> Result<Numbers, NumbersTaken> {
         let taken = self.draft.take().filter(|draft| draft.next > draft.from);
-        let Some(Draft { from, next }) = taken else {
-            return Ok(());
+        let Some(Draft { from, next, .. }) = taken else {
+            return Ok(Numbers::default());
         };
         let (ordering, failure) = (Ordering::Relaxed, Ordering::Relaxed);
-        let confirmed = self.free.compare_exchange(from, next, ordering, failure);
-        confirmed.map(drop).map_err(|_| NumbersTaken)
+        let claimed = self.free.compare_exchange(from, next, ordering, failure);
+        let run = from..next;
+        claimed
+            .map(|_| Numbers(vec![run]))
+            .map_err(|_| NumbersTaken)
+    }
+
+    /// Жест ничего не оставил: его номера снова свободны, кроме тех, после которых уже выдавали.
+    pub(crate) fn give_back(&self, held: Numbers) {
+        for run in held.0.into_iter().rev() {
+            let (ordering, failure) = (Ordering::Relaxed, Ordering::Relaxed);
+            let returned = self
+                .free
+                .compare_exchange(run.end, run.start, ordering, failure);
+            if returned.is_err() {
+                return;
+            }
+        }
     }
 
     /// Документ становится проектом: всё, что в нём уже пронумеровано, считается выданным.
     pub(crate) fn adopt(&mut self) {
         if let Some(draft) = self.draft.take() {
             self.free.fetch_max(draft.next, Ordering::Relaxed);
+        }
+        if std::mem::take(&mut self.is_held) {
+            // Снимок сняли под рукой. Со сдвинутого счётчика жест своих номеров уже не вернёт, даже если его бросят.
+            self.free.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -308,10 +392,9 @@ impl IdAllocator {
     )]
     fn take(&mut self) -> u64 {
         let draft = self.draft_mut();
-        let value = draft.next;
-        draft.next = value
-            .checked_add(1)
-            .expect("счётчик идентификаторов документа исчерпан");
+        let value = draft.next();
+        let next = value.checked_add(1);
+        draft.skip_to(next.expect("счётчик идентификаторов документа исчерпан"));
         value
     }
 }

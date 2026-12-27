@@ -2,15 +2,18 @@
 use super::*;
 use crate::{
     editor::{
-        Basis, CompoundEdit, CopiesEdit, ParticlesEdit, PinEdit, SaveState, apply_to,
+        Basis, CompoundEdit, CopiesEdit, ParticlesEdit, PinEdit, Prepared, SaveState, apply_to,
         gesture::GestureOutcome,
     },
     model::{
+        clip_style::StyleEdit,
         copies::Copies,
         creative::{EffectKind, EffectPlacement},
-        ids::CompoundId,
-        keyframe::KeyframeParameter,
+        difference::DocumentObject,
+        ids::{CompoundId, NumbersTaken},
+        keyframe::{KeyframeParameter, StyleParameter},
         knowledge::Knowledge,
+        marker::Marker,
         mask::{MaskOwner, MaskTemplate, MaskVector},
         outside::{OutsideWhat, Socket},
         project::{
@@ -275,7 +278,7 @@ fn a_trial_spends_no_numbers() {
     assert_eq!(stage.free(), free);
 }
 
-/// Пока рука держала новый титр, соседняя копия успела раздать те же номера. Титр остаётся, а номер у него свой.
+/// Пока рука держала новый титр, соседняя копия раздавала свои номера. Титр остаётся, а номер у него свой.
 #[test]
 fn a_gesture_gives_way_when_its_numbers_are_taken() {
     let mut stage = Stage::new();
@@ -308,6 +311,137 @@ fn a_gesture_gives_way_when_its_numbers_are_taken() {
         before,
         "жест отменяется целиком"
     );
+}
+
+fn turned(clip: ClipId, parameter: StyleParameter, value: f64) -> EditorCommand {
+    EditorCommand::EditClipStyle {
+        clip,
+        edits: vec![StyleEdit::Number(parameter, value)],
+    }
+}
+
+/// Непрозрачность и поворот.
+fn look_of(document: &Project, clip: ClipId) -> (f32, f32) {
+    let style = document.clip(clip).unwrap().style();
+    (style.opacity, style.rotation)
+}
+
+/// Рука поставила титр и крутит его, а рядом кто-то ставит свой. Правки руки остаются на её титре, чей бы номер ни вышел.
+#[test]
+fn a_gesture_never_loses_what_it_created() {
+    let foreign: [(&str, fn(&mut Stage, &mut Viewer) -> ClipId); 2] = [
+        ("чужая правка этого же проекта", |stage, _| {
+            let done = stage.controller.apply_beside_gesture(title()).unwrap();
+            only_clip(&done)
+        }),
+        ("соседняя копия", |_, neighbour| {
+            only_clip(&neighbour.apply(title()).unwrap())
+        }),
+    ];
+    for (who, add) in foreign {
+        let mut stage = Stage::new();
+        let mut neighbour = Viewer::new(stage.controller.document().clone());
+        stage.controller.begin_gesture().unwrap();
+        let mine = only_clip(&stage.controller.apply(title()).unwrap());
+        apply_ok(&mut stage.controller, turned(mine, StyleParameter::Opacity, 20.0));
+        let other = add(&mut stage, &mut neighbour);
+        assert_ne!(mine, other, "{who}");
+        let turn = turned(mine, StyleParameter::Rotation, 33.0);
+        stage.controller.preview(turn).unwrap();
+        add(&mut stage, &mut neighbour);
+
+        let GestureOutcome::Committed(done) = stage.controller.commit_gesture() else {
+            panic!("{who}: рука двигалась");
+        };
+        let named: Vec<_> = done.touched().iter().map(|one| one.object).collect();
+        assert!(named.contains(&DocumentObject::Clip(mine)), "{who}");
+        assert!(!named.contains(&DocumentObject::Clip(other)), "{who}");
+        let own = stage.controller.document();
+        assert_eq!(look_of(own, mine), (20.0, 33.0), "{who}");
+        let mut holders = [own, neighbour.document()].into_iter();
+        let holder = holders.find(|document| document.clip(other).is_some());
+        assert_eq!(look_of(holder.unwrap(), other), (100.0, 0.0), "{who}");
+    }
+}
+
+/// Клип, который поставила правка. Половины разрезанного сюда не входят.
+fn only_clip(done: &CommandOutcome) -> ClipId {
+    let clips = done.change().placed_clips();
+    assert_eq!(clips.len(), 1, "{done:?}");
+    clips[0]
+}
+
+/// Чужая правка убрала клип, который крутят. Жест снят целиком: ни половины сделанного рукой, ни тихой потери. Рука узнаёт
+/// причину, а чужая правка остаётся.
+#[test]
+fn a_gesture_that_no_longer_fits_is_dropped_with_a_reason() {
+    let mut stage = Stage::new();
+    let free = stage.free();
+    let (wall, snow) = (stage.wall, stage.snow);
+    stage.controller.begin_gesture().unwrap();
+    // Номера берут два разных шага: вернуть надо все.
+    apply_ok(&mut stage.controller, title());
+    apply_ok(&mut stage.controller, title());
+    apply_ok(&mut stage.controller, turned(snow, StyleParameter::Rotation, 10.0));
+    let turn = |angle| turned(wall, StyleParameter::Rotation, angle);
+    stage.controller.preview(turn(15.0)).unwrap();
+    let delete = EditorCommand::DeleteClips {
+        clips: vec![wall],
+        gap: GapPolicy::Keep,
+        links: LINKS,
+    };
+    stage.controller.apply_beside_gesture(delete).unwrap();
+    let left = stage.controller.confirmed_document().clone();
+    assert_eq!(*stage.controller.document(), left);
+
+    let refused = stage.controller.preview(turn(30.0)).unwrap_err();
+    assert_eq!(stage.controller.apply(title()).unwrap_err(), refused);
+    let committed = stage.controller.commit_gesture();
+    assert_eq!(committed, GestureOutcome::Lost(refused));
+    assert_eq!(*stage.controller.document(), left);
+    assert_eq!(stage.free(), free);
+    // Дальше всё как обычно, и отменяется только чужое.
+    stage.controller.undo().unwrap();
+    assert!(stage.controller.document().clip(wall).is_some());
+    assert_eq!(look_of(stage.controller.document(), snow), (100.0, 0.0));
+}
+
+/// Снимок сняли посреди жеста и открыли проектом. Жест бросили, но номер его титра уже чужой.
+#[test]
+fn a_snapshot_under_the_hand_keeps_its_numbers() {
+    let mut stage = Stage::new();
+    stage.controller.begin_gesture().unwrap();
+    let kept = only_clip(&stage.controller.apply(title()).unwrap());
+    let neighbour = Viewer::new(stage.controller.document().clone());
+    assert_eq!(stage.controller.cancel_gesture(), GestureOutcome::Cancelled);
+    let new = only_clip(&stage.controller.apply(title()).unwrap());
+    assert!(neighbour.document().clip(kept).is_some());
+    assert_ne!(new, kept);
+}
+
+/// Две правки готовят на одном снимке, пока документ никто не держит. Подтвердить с одинаковыми номерами можно одну, а
+/// другую готовят заново, и в проекте всё названо по-разному.
+#[test]
+fn an_edit_prepared_on_a_snapshot_is_confirmed_once() {
+    let stage = Stage::new();
+    let nothing = Knowledge::default();
+    let snapshot = stage.controller.confirmed_document();
+    let prepare = |snapshot: &Project, command| {
+        Prepared::on(snapshot, Place::MAIN, command, Basis::Final(&nothing)).unwrap()
+    };
+    let marker = || EditorCommand::AddMarker { at: seconds(7.0) };
+    let (first, second) = (prepare(snapshot, title()), prepare(snapshot, marker()));
+    let DocumentChange::MarkerAdded { marker: clashing } = *second.change() else {
+        panic!("маркер добавлен");
+    };
+    let first = first.confirm().unwrap();
+    assert_eq!(second.confirm().unwrap_err(), NumbersTaken);
+    let second = prepare(&first.document, marker()).confirm().unwrap();
+    let markers: Vec<_> = second.document.markers().iter().map(Marker::id).collect();
+    assert!(markers.len() == 1 && markers[0] != clashing, "{markers:?}");
+    let clip = first.change.placed_clips()[0];
+    assert!(second.document.clip(clip).is_some());
+    assert!(markers[0].value() > clip.value());
 }
 
 /// Виды режут каждый сам, и у того, где эффектов больше, номеров уходит больше. Следующая вещь их не занимает.

@@ -34,7 +34,8 @@ use super::history::{
 };
 // Импортируем описание изменения документа.
 use super::outcome::{DocumentChange, Snapshots};
-use super::publish::{Prepared, carry_out_in_hand, prepare, tidy_after};
+use super::basis::Basis;
+use super::publish::{Edited, Prepared, carry_out_in_hand, tidy_after};
 // Импортируем контрольную точку сохранения и её состояние для интерфейса.
 use super::savepoint::{DocumentOrigin, SaveBegin, SavePoint, SaveState, SaveTarget, SaveTicket};
 // Импортируем результат команды и ревизию через реэкспорт модуля.
@@ -167,8 +168,8 @@ impl EditorController {
         command: EditorCommand,
     ) -> Result<CommandOutcome, CommandError> {
         let Some(gesture) = &mut self.gesture else {
-            let prepared = prepare(&self.confirmed, place, &command, &self.knowledge)?;
-            return Ok(self.confirm(place, prepared, Entry::Own));
+            let edited = self.prepare(place, &command)?;
+            return Ok(self.confirm(place, edited, Entry::Own));
         };
         if gesture.place() != place {
             return self.apply_beside_gesture(place, command);
@@ -190,9 +191,9 @@ impl EditorController {
         place: Place,
         command: EditorCommand,
     ) -> Result<CommandOutcome, CommandError> {
-        let prepared = prepare(&self.confirmed, place, &command, &self.knowledge)?;
+        let edited = self.prepare(place, &command)?;
         self.typing &= self.gesture.is_none();
-        let outcome = self.confirm(place, prepared, Entry::Own);
+        let outcome = self.confirm(place, edited, Entry::Own);
         if let Some(gesture) = &mut self.gesture
             && !outcome.change().is_unchanged()
         {
@@ -215,15 +216,27 @@ impl EditorController {
         if self.revision != since || self.gesture.is_some() {
             return self.apply(place, command);
         }
-        let prepared = prepare(&self.confirmed, place, &command, &self.knowledge)?;
+        let edited = self.prepare(place, &command)?;
         self.typing = false;
-        Ok(self.confirm(place, prepared, Entry::Last))
+        Ok(self.confirm(place, edited, Entry::Last))
+    }
+
+    /// Готовит правку над подтверждённым документом и закрепляет её номера. Заняла их правка соседнего снимка — готовит
+    /// заново.
+    fn prepare(&self, place: Place, command: &EditorCommand) -> Result<Edited, CommandError> {
+        loop {
+            let basis = Basis::AsShown(&self.knowledge);
+            let prepared = Prepared::on(&self.confirmed, place, command.clone(), basis)?;
+            if let Ok(edited) = prepared.confirm() {
+                return Ok(edited);
+            }
+        }
     }
 
     /// Делает подготовленную правку новой версией документа. Пустая ни версии, ни записи истории не оставляет: иначе
     /// превью и история обманывались бы.
-    fn confirm(&mut self, place: Place, prepared: Prepared, entry: Entry) -> CommandOutcome {
-        let Prepared { document, change } = prepared;
+    fn confirm(&mut self, place: Place, edited: Edited, entry: Entry) -> CommandOutcome {
+        let Edited { document, change } = edited;
         let before = self.confirmed.clone();
         if !change.is_unchanged() {
             self.confirmed = document;
@@ -292,26 +305,30 @@ impl EditorController {
     // Подтверждаем жест: весь предпросмотр становится одной записью истории.
     pub fn commit_gesture(&mut self) -> GestureOutcome {
         // Забираем жест у контроллера: дальше он закрыт.
-        let Some(mut gesture) = self.gesture.take() else {
+        let Some(gesture) = self.gesture.take() else {
             // Подтверждать нечего: сигнал пришёл от устаревшего кадра.
             return GestureOutcome::AlreadyClosed;
         };
+        if let Some(cause) = gesture.lost().cloned() {
+            self.confirmed.give_back_numbers(gesture.into_numbers());
+            return GestureOutcome::Lost(cause);
+        }
         // Нажали и не повели, либо увели и вернули: отменять потом было бы нечего.
         if !gesture.has_moved() || *gesture.shown() == self.confirmed {
+            self.confirmed.give_back_numbers(gesture.into_numbers());
             return GestureOutcome::NothingChanged;
         }
         let place = gesture.place();
-        // Номера созданного под рукой становятся выданными вместе с жестом. Заняли их тем временем — жест повторяют.
+        // Номера созданного жест держал сам, поэтому повторять его незачем: занять могли только то, что взяла уборка.
         let document = loop {
             let mut document = gesture.shown().clone();
             tidy_after(&mut document, place, &self.confirmed, &self.knowledge);
             if document.confirm_numbers().is_ok() {
                 break document;
             }
-            gesture.replay_on(&self.confirmed, &under_the_hand(place, &self.knowledge));
         };
         let change = gesture.take_description();
-        let outcome = self.confirm(place, Prepared { document, change }, Entry::Own);
+        let outcome = self.confirm(place, Edited { document, change }, Entry::Own);
         // Жест — законченное действие: дальнейший набор текста начнёт свою запись.
         self.typing = false;
         GestureOutcome::Committed(outcome)
@@ -324,8 +341,10 @@ impl EditorController {
             // Отменять нечего: сигнал пришёл от устаревшего кадра.
             return GestureOutcome::AlreadyClosed;
         };
+        let has_moved = gesture.has_moved();
+        self.confirmed.give_back_numbers(gesture.into_numbers());
         // Жест без изменений отмены не требует: документ и так стоит на месте.
-        if !gesture.has_moved() {
+        if !has_moved {
             return GestureOutcome::NothingChanged;
         }
         // Пересчитываем признак несохранённых изменений от вернувшегося содержимого.

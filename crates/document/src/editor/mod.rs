@@ -85,4 +85,5 @@ pub use savepoint::{DocumentOrigin, SaveBegin, SaveState, SaveTarget, SaveTicket
 // Отдаём наружу владельца документа.
 pub use basis::{Basis, apply_to};
 pub use controller::EditorController;
+pub use publish::{Edited, Prepared};
 pub use rehearsal::Rehearsal;

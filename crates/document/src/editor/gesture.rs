@@ -14,13 +14,20 @@
 //!
 //! Правка не от этой руки — разобранный файл, ответ службы — приходит отдельным входом контроллера
 //! (`apply_beside_gesture`). Она сразу подтверждена и лежит под жестом, а жест повторяется поверх:
-//! Escape возвращает только то, что делала рука.
+//! Escape возвращает только то, что делала рука. Не лёг хоть один шаг — жест снят целиком: половина сделанного рукой
+//! никому не нужна. Рука при этом ещё держит, поэтому снятый жест остаётся открытым и на всё отвечает причиной.
+//!
+//! Номера созданного сразу за жестом. По ним его зовут следующие правки той же руки, поэтому ни повтор, ни чужая правка
+//! этих номеров не переназначают.
 //!
 //! Удаление объекта во время жеста подчиняется тому же правилу: удаление входит в жест,
 //! поэтому Escape возвращает и его тоже. Если объект исчез, следующие обновления жеста
 //! получают обычную причину отказа («клипа больше нет»), и интерфейс показывает её.
 
-use crate::model::project::{Place, Project};
+use crate::model::{
+    ids::Numbers,
+    project::{Place, Project},
+};
 // Импортируем описание изменения документа.
 use super::command::EditorCommand;
 use super::error::CommandError;
@@ -35,16 +42,27 @@ pub struct OpenGesture {
     place: Place,
     // Изменения жеста: из них собирается описание единственной записи истории.
     changes: Vec<DocumentChange>,
-    /// Команды руки по порядку: по ним жест повторяется поверх чужой правки.
-    steps: Vec<EditorCommand>,
+    /// Правки руки по порядку: по ним жест повторяется поверх чужой правки.
+    steps: Vec<Step>,
     /// Подтверждённый документ с шагами руки. От него считается каждый кадр предпросмотра.
     base: Project,
     /// Последний кадр предпросмотра: команда и то, что она изменила в документе.
     preview: Option<(EditorCommand, DocumentChange)>,
+    /// Номера кадров предпросмотра: все они зовут созданное одинаково.
+    preview_numbers: Numbers,
     /// То, что видно: `base` вместе с кадром предпросмотра.
     shown: Project,
     /// Менялось ли на экране хоть что-нибудь. Клип, который увели и вернули, на экране менялся.
     has_moved: bool,
+    /// Почему жест снят. Пока рука не отпустила, причину получает каждая её правка.
+    lost: Option<CommandError>,
+}
+
+#[derive(Debug, Clone)]
+struct Step {
+    command: EditorCommand,
+    /// Под какими номерами стоит созданное этим шагом.
+    numbers: Numbers,
 }
 
 // Реализация открытого жеста: накопление изменений и итог.
@@ -57,8 +75,10 @@ impl OpenGesture {
             steps: Vec::new(),
             base: confirmed.clone(),
             preview: None,
+            preview_numbers: Numbers::default(),
             shown: confirmed.clone(),
             has_moved: false,
+            lost: None,
         }
     }
 
@@ -80,6 +100,19 @@ impl OpenGesture {
         self.has_moved
     }
 
+    pub(crate) const fn lost(&self) -> Option<&CommandError> {
+        self.lost.as_ref()
+    }
+
+    /// Номера, которые жест держит. Когда он закончился ничем, их возвращают.
+    pub(crate) fn into_numbers(self) -> Numbers {
+        let mut held = self.preview_numbers;
+        for step in self.steps {
+            held.add(step.numbers);
+        }
+        held
+    }
+
     /// Правка той же руки. Она входит в основу, а кадр предпросмотра ложится поверх: без этого её стёр бы следующий кадр,
     /// а неподвижная мышь потеряла бы сам перенос.
     pub(crate) fn step(
@@ -87,10 +120,13 @@ impl OpenGesture {
         command: EditorCommand,
         apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
     ) -> Result<DocumentChange, CommandError> {
-        let change = apply(&mut self.base, command.clone())?;
+        self.check()?;
+        let mut numbers = Numbers::default();
+        let (base, change) = perform(&self.base, &command, &mut numbers, apply)?;
         if !change.is_unchanged() {
+            self.base = base;
             self.note(&change);
-            self.steps.push(command);
+            self.steps.push(Step { command, numbers });
             self.has_moved = true;
         }
         self.show_over_base(apply);
@@ -103,8 +139,8 @@ impl OpenGesture {
         command: EditorCommand,
         apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
     ) -> Result<DocumentChange, CommandError> {
-        let mut shown = self.base.clone();
-        let change = apply(&mut shown, command.clone())?;
+        self.check()?;
+        let (shown, change) = perform(&self.base, &command, &mut self.preview_numbers, apply)?;
         self.preview = Some((command, change.clone()));
         Ok(if self.show(shown) {
             change
@@ -117,6 +153,10 @@ impl OpenGesture {
     pub(crate) fn preview_nothing(&mut self) {
         self.preview = None;
         self.show(self.base.clone());
+    }
+
+    fn check(&self) -> Result<(), CommandError> {
+        self.lost.clone().map_or(Ok(()), Err)
     }
 
     fn show(&mut self, shown: Project) -> bool {
@@ -133,13 +173,25 @@ impl OpenGesture {
         &mut self,
         apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
     ) {
-        self.shown = self.base.clone();
-        // Правка могла убрать то, что тянет рука: показывать тогда больше нечего.
-        if let Some((command, _)) = self.preview.take()
-            && let Ok(change) = apply(&mut self.shown, command.clone())
-        {
-            self.preview = Some((command, change));
+        // Правка той же руки могла убрать то, что тянут: показывать тогда больше нечего.
+        if self.repeat_preview(apply).is_err() {
+            self.preview = None;
+            self.shown = self.base.clone();
         }
+    }
+
+    fn repeat_preview(
+        &mut self,
+        apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+    ) -> Result<(), CommandError> {
+        let Some((command, told)) = &mut self.preview else {
+            self.shown = self.base.clone();
+            return Ok(());
+        };
+        let (shown, change) = perform(&self.base, command, &mut self.preview_numbers, apply)?;
+        *told = change;
+        self.shown = shown;
+        Ok(())
     }
 
     // Запоминаем изменение, которое жест внёс в документ.
@@ -152,24 +204,35 @@ impl OpenGesture {
         }
     }
 
-    /// Кладёт жест на другой подтверждённый документ.
-    ///
-    /// Шаг, которому больше не за что взяться (чужая правка убрала клип), пропускается: остаток жеста
-    /// от этого не страдает.
+    /// Кладёт жест на другой подтверждённый документ. Не лёг — он снят, и видно документ без него.
     pub(crate) fn replay_on(
         &mut self,
         confirmed: &Project,
         apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
     ) {
         self.base = confirmed.clone();
-        self.changes.clear();
-        for step in std::mem::take(&mut self.steps) {
-            if let Ok(change) = apply(&mut self.base, step.clone()) {
-                self.note(&change);
-                self.steps.push(step);
-            }
+        if self.lost.is_none() {
+            self.lost = self.repeat(apply).err();
         }
-        self.show_over_base(apply);
+        if self.lost.is_some() {
+            self.preview = None;
+            self.base = confirmed.clone();
+            self.shown = confirmed.clone();
+        }
+    }
+
+    fn repeat(
+        &mut self,
+        apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+    ) -> Result<(), CommandError> {
+        self.changes.clear();
+        for at in 0..self.steps.len() {
+            let Step { command, numbers } = &mut self.steps[at];
+            let (base, change) = perform(&self.base, command, numbers, apply)?;
+            self.base = base;
+            self.note(&change);
+        }
+        self.repeat_preview(apply)
     }
 
     // Описание всего жеста для единственной записи истории.
@@ -181,11 +244,33 @@ impl OpenGesture {
     }
 }
 
+/// Выполняет правку руки поверх `ground`. В `own` лежат номера, под которыми она уже создавала: им она и следует, а новые
+/// закрепляет за жестом.
+fn perform(
+    ground: &Project,
+    command: &EditorCommand,
+    own: &mut Numbers,
+    apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+) -> Result<(Project, DocumentChange), CommandError> {
+    loop {
+        let mut document = ground.clone();
+        document.number_again(own);
+        let change = apply(&mut document, command.clone())?;
+        // Отказ значит, что новые номера в этот миг заняла соседняя правка.
+        if let Ok(issued) = document.hold_numbers() {
+            own.add(issued);
+            return Ok((document, change));
+        }
+    }
+}
+
 // Итог завершения жеста для интерфейса.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GestureOutcome {
     // Жест подтверждён и стал одной записью истории.
     Committed(CommandOutcome),
+    /// Чужая правка убрала то, что правил жест. Она остаётся, а от жеста в документе ничего нет.
+    Lost(CommandError),
     // Жест ничего не изменил: истории он не коснулся.
     NothingChanged,
     // Жест отменён: документ вернулся к состоянию до его начала.

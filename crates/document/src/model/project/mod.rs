@@ -31,7 +31,7 @@ use crate::model::motion::{ClipMotions, Motion, MotionKind};
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
 use crate::model::ids::{
-    ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, NumbersTaken, TrackId,
+    ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, Numbers, NumbersTaken, TrackId,
     TransitionId,
 };
 use crate::model::outside::OutsideChoices;
@@ -1220,6 +1220,21 @@ impl Project {
     /// Только когда правка ничего не изменила: номер, который уже носит объект, вернуть нельзя.
     pub(crate) fn return_numbers(&mut self, before: IdAllocator) {
         self.ids = before;
+    }
+
+    /// Начинает заново правку, которую уже делали: созданное ею получит прежние номера.
+    pub(crate) fn number_again(&mut self, own: &Numbers) {
+        self.ids.draft_again(own);
+    }
+
+    /// Правка открытого жеста показана, и её номера теперь за ним. Отдаёт те, которых у неё раньше не было.
+    pub(crate) fn hold_numbers(&mut self) -> Result<Numbers, NumbersTaken> {
+        self.ids.hold()
+    }
+
+    /// Жест, державший эти номера, закончился ничем.
+    pub(crate) fn give_back_numbers(&self, held: Numbers) {
+        self.ids.give_back(held);
     }
 
     /// Правка состоялась, и её номера больше никто не получит. Отказ — их заняла правка соседнего снимка: эту надо

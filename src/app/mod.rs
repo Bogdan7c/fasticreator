@@ -1451,6 +1451,11 @@ impl EditorApp {
                         GestureOutcome::Committed(done) => self.follow_change(done.change()),
                         // Жест без движения и устаревший сигнал ничего не меняют.
                         GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed => {}
+                        // Пока рука держала, чужая правка убрала то, что она правила.
+                        GestureOutcome::Lost(cause) => {
+                            self.resync_selection();
+                            self.state.notify(notices::command_error_text(&cause));
+                        }
                         // Подтверждение не отменяет жест: эта ветка недостижима, но описана честно.
                         GestureOutcome::Cancelled => self.resync_selection(),
                     }
@@ -1468,8 +1473,9 @@ impl EditorApp {
                         GestureOutcome::Cancelled => self.resync_selection(),
                         // Отменять было нечего: документ и история остались прежними.
                         GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed => {}
-                        // Отмена не подтверждает жест: эта ветка недостижима, но описана честно.
+                        // Отмена жест не подтверждает и поверх чужого не кладёт: ветки недостижимы, но описаны честно.
                         GestureOutcome::Committed(done) => self.follow_change(done.change()),
+                        GestureOutcome::Lost(_) => self.resync_selection(),
                     }
                 }
                 // Отмена последней правки идёт тем же путём, что и правки.

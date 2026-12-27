@@ -3,38 +3,57 @@
 //!
 //! Правку готовят на копии документа. Если её номера тем временем достались правке соседнего снимка, готовят заново:
 //! двух объектов с одним номером в проекте не бывает.
-use super::{CommandError, EditorCommand, applying::apply_one, outcome::DocumentChange};
+use super::{
+    Basis, CommandError, EditorCommand, applying::apply_one, basis::apply_to,
+    outcome::DocumentChange,
+};
 use crate::model::{
+    ids::NumbersTaken,
     knowledge::Knowledge,
     project::{Place, Project},
 };
 
+/// Правка, выполненная над снимком документа, пока сам документ идёт дальше. Созданное в ней уже пронумеровано, но номера
+/// ничьи: показывать и записывать можно только то, что отдал [`Self::confirm`].
+#[derive(Debug, Clone)]
+pub struct Prepared(Edited);
+
 /// Документ после правки, готовый стать следующей версией.
-pub(super) struct Prepared {
-    pub(super) document: Project,
-    pub(super) change: DocumentChange,
+#[derive(Debug, Clone)]
+pub struct Edited {
+    pub document: Project,
+    pub change: DocumentChange,
 }
 
-/// Выполняет команду над копией документа и подтверждает её номера.
-pub(super) fn prepare(
-    document: &Project,
-    place: Place,
-    command: &EditorCommand,
-    knowledge: &Knowledge,
-) -> Result<Prepared, CommandError> {
-    debug_assert!(
-        !document.has_unconfirmed_numbers(),
-        "поверх неподтверждённого не подтвердить никогда"
-    );
-    loop {
-        let mut attempt = document.clone();
-        let change = carry_out(&mut attempt, place, command.clone(), knowledge)?;
-        if attempt.confirm_numbers().is_ok() {
-            return Ok(Prepared {
-                document: attempt,
-                change,
-            });
-        }
+impl Prepared {
+    /// Выполняет команду над копией снимка. Тот же путь, что у [`apply_to`].
+    pub fn on(
+        snapshot: &Project,
+        place: Place,
+        command: EditorCommand,
+        basis: Basis<'_>,
+    ) -> Result<Self, CommandError> {
+        debug_assert!(
+            !snapshot.has_unconfirmed_numbers(),
+            "поверх неподтверждённого не подтвердить никогда"
+        );
+        let mut document = snapshot.clone();
+        let change = apply_to(&mut document, place, command, basis)?;
+        Ok(Self(Edited { document, change }))
+    }
+
+    /// Как правка называет себя сама.
+    pub const fn change(&self) -> &DocumentChange {
+        &self.0.change
+    }
+
+    /// Закрепляет за правкой её номера. Отказ — их успела занять соседняя, и готовить надо заново.
+    ///
+    /// Не вышла ли за это время другая версия документа, правка не знает: это сверяет тот, кто выпускает версии.
+    pub fn confirm(self) -> Result<Edited, NumbersTaken> {
+        let Self(mut edited) = self;
+        edited.document.confirm_numbers()?;
+        Ok(edited)
     }
 }
 
