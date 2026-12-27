@@ -5,8 +5,8 @@ use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const LIST: &str = "tests/architecture/ci-unverified.txt";
-/// Окончание строки, которая говорит обо всех тестах пакета.
-const WHOLE_PACKAGE: &str = "::*";
+/// Окончание строки, которая говорит обо всех тестах пакета или модуля.
+const EVERYTHING: &str = "::*";
 
 /// Почему тесту позволено не пройти в CI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,9 +78,9 @@ impl Unverified {
             if reason.is_empty() {
                 bail!("{LIST}: пустая причина: {line}");
             }
-            // Простить целый пакет нельзя, можно только перезапустить его тесты в одиночку.
-            if test.ends_with(WHOLE_PACKAGE) && *kind != Kind::Load {
-                bail!("{LIST}: пакет целиком бывает только с видом «нагрузка»: {line}");
+            // Простить всё сразу нельзя, можно только перезапустить тесты по одному.
+            if test.ends_with(EVERYTHING) && *kind != Kind::Load {
+                bail!("{LIST}: пакет или модуль целиком бывает только с видом «нагрузка»: {line}");
             }
             if entries.insert((*test).to_owned(), *kind).is_some() {
                 bail!("{LIST}: тест записан дважды: {line}");
@@ -93,12 +93,12 @@ impl Unverified {
         self.0.is_empty()
     }
 
+    /// Своя строка теста важнее строки его модуля, а та — строки пакета.
     pub fn kind(&self, test: &str) -> Option<Kind> {
-        let whole = || {
-            let (package, _) = test.split_once("::")?;
-            self.0.get(&format!("{package}{WHOLE_PACKAGE}"))
-        };
-        self.0.get(test).or_else(whole).copied()
+        let around = test
+            .rmatch_indices("::")
+            .filter_map(|(end, _)| self.0.get(&format!("{}{EVERYTHING}", &test[..end])));
+        self.0.get(test).into_iter().chain(around).next().copied()
     }
 
     /// Тесты, чей исход ничего не доказывает: они не проверены, даже когда прошли.
@@ -168,5 +168,15 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(list.stale(&failed, &names(&["slower::a"])).len(), 2);
+    }
+
+    #[test]
+    fn a_module_is_named_without_its_neighbours() {
+        let list = Unverified::parse("pack::sound::* | нагрузка | сроки").unwrap();
+        assert_eq!(list.kind("pack::sound::deep::a"), Some(Kind::Load));
+        assert_eq!(list.kind("pack::sound"), None, "тест с именем модуля");
+        assert_eq!(list.kind("pack::sounds::a"), None);
+        assert_eq!(list.kind("pack::a"), None);
+        assert!(Unverified::parse("pack::sound::* | случайность | сроки").is_err());
     }
 }

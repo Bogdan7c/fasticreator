@@ -169,12 +169,12 @@ fn a_storm_makes_the_recorder_look_more_often() {
     let written = common::steps(&stand.read_disk().0).len() as u64;
     assert_eq!(written, status.written_records);
     assert_eq!(written + status.displaced_records, STORM);
-    // С постоянным сроком за каждый заход дошло бы не больше одного кольца, и ещё одно — в конце. На медленной машине
-    // буря длится дольше, поэтому счёт идёт от неё, а не от числа записей.
+    // С постоянным сроком за каждый заход дошло бы не больше одного кольца, и ещё одно — в конце: больше бывает, только
+    // если заглядывать чаще. Насколько чаще, решает машина: на иной и миллисекунда сна длится восемь.
     let visits = lasted.as_secs_f64() / REST.as_secs_f64() + 1.0;
     let at_steady_pace = visits * f64::from(RING);
     assert!(
-        written as f64 > at_steady_pace * 1.5,
+        written as f64 > at_steady_pace,
         "дошло {written}, а без спешки дошло бы {at_steady_pace:.0}"
     );
 }
