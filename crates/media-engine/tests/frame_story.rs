@@ -416,6 +416,13 @@ fn a_frozen_window(flight: &FlightRecorder, gpu: &Gpu) {
     assert_guilty(&story.explain(frame), "playback.window_away");
     let drift = named(&story, "synchronization.drift").find(|entry| entry.is_about(frame));
     assert_eq!(whole(drift.unwrap(), "by"), whole(last, "behind"));
+    // Человек увидел заминку: картинка простояла, пока окна не было.
+    let stumble = named(&story, "playback.stumbled").max_by_key(|entry| whole(entry, "by"));
+    let stumble = stumble.expect("заминку заметили");
+    assert_eq!(whole(stumble, "why"), 2);
+    let by = Duration::from_nanos(whole(stumble, "by").unsigned_abs());
+    assert!(by > SLOW / 2, "{by:?}");
+    assert_guilty(&story.explain(stumble.id), "playback.window_away");
 }
 
 fn a_slow_sound(flight: &FlightRecorder, gpu: &Gpu) {

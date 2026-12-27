@@ -44,6 +44,10 @@ pub static LATE: Label = Label::new(Subsystem::Playback, Level::Events, "playbac
 pub static SKIPPED: Label =
     Label::new(Subsystem::Playback, Level::Events, "playback.frame.skipped")
         .with_values(&["frames", "at", "why"]);
+/// Картинка идущей игры простояла на экране дольше, чем длится кадр: заминка, которую видит человек. Пропавших кадров
+/// при этом может и не быть: когда замолкает звук, монтаж стоит вместе с картинкой.
+pub static STUMBLED: Label =
+    Label::new(Subsystem::Playback, Level::Events, "playback.stumbled").with_values(&["by", "why"]);
 pub static FAILED: Label =
     Label::new(Subsystem::Playback, Level::Events, "playback.frame.failed").with_values(&["code"]);
 /// Окно забрало кадр. Увидел ли его человек, знает только показ: `card.present.*`.
@@ -180,6 +184,40 @@ impl WhySkipped {
 pub(crate) struct Skip {
     pub(crate) frames: u64,
     pub(crate) why: WhySkipped,
+}
+
+/// Что держало картинку.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WhyStood {
+    /// Следующий кадр долго рисовали.
+    Drawing = 1,
+    /// Окно не приходило за кадром.
+    WindowAway = 2,
+    /// Поток картинки долго не брался за кадр.
+    PictureBusy = 3,
+    /// Звуковая карта осталась без звука: часы ушли назад, и картинка ждала их.
+    SoundStopped = 4,
+    /// Разом молчали и окно, и звук: стояла вся программа или вся машина.
+    EditorStood = 5,
+    /// Кадр был готов, окно приходило, а часы до него не доходили.
+    Unknown = 6,
+}
+
+/// Заминка: на сколько дольше своего картинка простояла и почему.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stumble {
+    pub(crate) by: Duration,
+    pub(crate) why: WhyStood,
+}
+
+/// `frame` — тот, что прервал заминку.
+pub(crate) fn stumbled(frame: FrameTrace, stumble: Stumble, window_away: Option<JobId>) {
+    trace::event(&STUMBLED)
+        .about(frame.frame)
+        .caused_by(window_away)
+        .value(Value::duration(stumble.by))
+        .value(Value::code(stumble.why as i64))
+        .send();
 }
 
 /// `frame` — сам пропавший, если его успели нарисовать, иначе первый нарисованный после пропавших.

@@ -17,8 +17,8 @@ pub(crate) use cache::{Cache, Lookups};
 pub(crate) use export::ExportStory;
 pub(crate) use files::{Opening, on_processor};
 pub(crate) use frames::{
-    FrameWatch, Skip, WhySkipped, drifted, failed, handed, laying, ordered, planned, preparing,
-    skipped, unused, window_away,
+    FrameWatch, Skip, Stumble, WhySkipped, WhyStood, drifted, failed, handed, laying, ordered,
+    planned, preparing, skipped, stumbled, unused, window_away,
 };
 pub(crate) use part::Part;
 pub(crate) use sound::{
@@ -33,7 +33,7 @@ pub use export::{
 pub use files::{IMPORT, ON_PROCESSOR, OPEN, OPEN_AHEAD, READ, WAIT_OPEN};
 pub use frames::{
     DRIFT, FAILED, HANDED, LATE, LAY, ORDERED, PICTURE_AWAY, PLAN, PREPARE, READY, READY_FRAMES,
-    SKIPPED, UNUSED, WINDOW_AWAY,
+    SKIPPED, STUMBLED, UNUSED, WINDOW_AWAY,
 };
 pub use sound::{
     BLOCK, CARD_LOST, CARD_OPENED, CARD_REROUTED, CARD_RETURNED, CLOCK_JUMPED, REALTIME_DENIED,
@@ -63,6 +63,7 @@ pub fn declare() {
         &READY,
         &LATE,
         &SKIPPED,
+        &STUMBLED,
         &FAILED,
         &HANDED,
         &UNUSED,

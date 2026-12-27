@@ -14,6 +14,7 @@ pub(super) fn table() -> Vec<Signal> {
     use TriggerKind::{DeviceLost, Error, LongFrame, MemoryShortage};
     vec![
         signal(LongFrame, &engine::LATE, Reading::Value("late_by")),
+        signal(LongFrame, &engine::STUMBLED, Reading::Value("by")),
         signal(
             TriggerKind::Desynchronization,
             &engine::DRIFT,

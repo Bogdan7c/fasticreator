@@ -123,6 +123,14 @@ impl Clock {
         }
     }
 
+    /// Перестановки часов звука, как в [`AudioClock::jumps`]. Системные часы не прыгают.
+    pub(super) fn jumps(&self) -> (u64, i64) {
+        match self {
+            Self::Sound { clock, .. } => clock.jumps(),
+            Self::System { .. } => (0, 0),
+        }
+    }
+
     /// Сколько длится игра от старта, на какой бы скорости она ни шла.
     pub(super) fn played(&self, now: Instant) -> Duration {
         match self {

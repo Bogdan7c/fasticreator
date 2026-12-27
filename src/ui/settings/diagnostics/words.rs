@@ -36,6 +36,10 @@ fn ago_text(ago: Duration) -> String {
 
 pub(super) fn title(happening: Happening) -> String {
     match happening {
+        Happening::Stumble { by: Some(by) } => {
+            format!("Playback stumbled for {}", length_text(by))
+        }
+        Happening::Stumble { by: None } => "Playback stumbled".to_owned(),
         Happening::LateFrame { by: Some(by) } => {
             format!("A frame came {} late", length_text(by))
         }
@@ -71,6 +75,9 @@ fn step_text(step: Step) -> &'static str {
         Step::PictureThreadAway => "The editor was busy with something else",
         Step::Sound => "Preparing the sound took long",
         Step::Export => "The export took long",
+        Step::FrameTookLong => "Drawing the next frame took long",
+        Step::SoundStopped => "The sound ran out and the picture waited for it",
+        Step::EditorStood => "The whole editor stood still: window and sound stopped together",
         Step::Other => "One step of the work took unusually long",
     }
 }
@@ -99,6 +106,18 @@ fn cause_text(cause: Cause) -> Option<String> {
 pub(super) fn details(incident: &Incident) -> String {
     let mut parts = vec![ago_text(incident.ago)];
     parts.extend(cause_text(incident.cause));
+    // Свёрнутое окно не спрашивает кадров, и отличить это от занятой программы нечем: говорим прямо.
+    if matches!(incident.happening, Happening::Stumble { .. })
+        && matches!(
+            incident.cause,
+            Cause::Step {
+                step: Step::WindowAway,
+                ..
+            }
+        )
+    {
+        parts.push("A hidden or minimized window looks the same".to_owned());
+    }
     if let Happening::SoundCardLost {
         returned_after: Some(after),
     } = incident.happening

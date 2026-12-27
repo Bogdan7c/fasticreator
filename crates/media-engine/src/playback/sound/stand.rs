@@ -38,6 +38,8 @@ struct CardState {
     is_unplugged: AtomicBool,
     /// Карта открывается, но звука не просит.
     is_deaf: AtomicBool,
+    /// Один раз замолчать на столько и продолжить с того же места, как при замершей машине.
+    stall: Mutex<Option<Duration>>,
     /// Ошибки, о которых карта сообщит при следующем вызове.
     troubles: Mutex<VecDeque<cpal::ErrorKind>>,
 }
@@ -93,6 +95,11 @@ impl StandCard {
         self.0.frozen.store(self.times_opened(), Ordering::Release);
     }
 
+    /// Открытая карта один раз перестаёт просить звук на `during` и продолжает, не наверстывая.
+    pub fn stall(&self, during: Duration) {
+        *self.0.stall.lock().unwrap() = Some(during);
+    }
+
     /// Дальше карта открывается, но молчит.
     pub fn go_deaf(&self) {
         self.0.is_deaf.store(true, Ordering::Release);
@@ -126,6 +133,11 @@ impl CardHost for StandCard {
             let mut next = Instant::now();
             let mut output = [0.0; PERIOD * 2];
             while !closed.load(Ordering::Acquire) {
+                let stall = state.stall.lock().unwrap().take();
+                if let Some(stall) = stall {
+                    std::thread::sleep(stall);
+                    next = Instant::now();
+                }
                 let mut troubles = state.troubles.lock().unwrap();
                 let trouble = troubles.front().copied();
                 if let Some(kind) = trouble {

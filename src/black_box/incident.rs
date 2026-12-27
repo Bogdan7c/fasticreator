@@ -34,6 +34,10 @@ pub enum IncidentState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Happening {
+    /// Картинка простояла на `by` дольше своего. `None` — сама запись уже вытеснена.
+    Stumble {
+        by: Option<Duration>,
+    },
     /// `None` — сама запись о кадре уже вытеснена.
     LateFrame {
         by: Option<Duration>,
@@ -82,6 +86,12 @@ pub enum Step {
     PictureThreadAway,
     Sound,
     Export,
+    /// Следующий кадр долго рисовали, а на каком шаге — записи не говорят.
+    FrameTookLong,
+    /// Звуковая карта осталась без звука, и картинка ждала её.
+    SoundStopped,
+    /// Разом молчали окно и звук: стояла вся программа или машина.
+    EditorStood,
     Other,
 }
 
@@ -118,7 +128,7 @@ impl Told {
         let happening = match kind {
             TriggerKind::Manual => Happening::AskedByPerson,
             TriggerKind::Error => Happening::SomethingFailed,
-            TriggerKind::LongFrame => Happening::LateFrame { by: None },
+            TriggerKind::LongFrame => Happening::Stumble { by: None },
             TriggerKind::Desynchronization => Happening::PictureBehindSound { by: None },
             TriggerKind::MemoryShortage => Happening::MemoryRanOut,
             TriggerKind::DeviceLost => Happening::DeviceLost,
@@ -142,6 +152,11 @@ impl Told {
             return told;
         };
         match entry.name() {
+            "playback.stumbled" => {
+                let by = length(entry, "by");
+                told.happening = Happening::Stumble { by };
+                told.cause = cause_of_stumble(story, entry, by);
+            }
             "playback.frame.late" => {
                 let by = length(entry, "late_by");
                 told.happening = Happening::LateFrame { by };
@@ -175,6 +190,28 @@ fn length(entry: &Entry, name: &str) -> Option<Duration> {
     match entry.value(name)?.number {
         trace::Number::Whole(nanoseconds) => Some(Duration::from_nanos(nanoseconds.unsigned_abs())),
         trace::Number::Real(_) => None,
+    }
+}
+
+/// Кого не было на месте, проигрыватель уже сказал сам: числа `why` описаны в `docs/core/events.md`. Долгий кадр
+/// разбирается дальше по его записям.
+fn cause_of_stumble(story: &Story, entry: &Entry, by: Option<Duration>) -> Cause {
+    let why = entry.value("why").map(|value| value.number);
+    let step = match why {
+        Some(trace::Number::Whole(1)) => match cause_of(story, entry, by) {
+            finer @ Cause::Step { .. } => return finer,
+            Cause::NeedsTimings => return Cause::NeedsTimings,
+            Cause::NoSingleStep | Cause::NotSought => Step::FrameTookLong,
+        },
+        Some(trace::Number::Whole(2)) => Step::WindowAway,
+        Some(trace::Number::Whole(3)) => Step::PictureThreadAway,
+        Some(trace::Number::Whole(4)) => Step::SoundStopped,
+        Some(trace::Number::Whole(5)) => Step::EditorStood,
+        _ => return Cause::NoSingleStep,
+    };
+    Cause::Step {
+        step,
+        is_certain: true,
     }
 }
 
