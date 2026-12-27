@@ -1,6 +1,8 @@
 //! Что видеокарта рассказывает общему журналу. Отдельная программа: журнал у процесса один на всех.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
+#[path = "../../trace/tests/table/mod.rs"]
+mod table;
 
 use common::{Toil, WAIT, open};
 use gpu::*;
@@ -9,6 +11,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
+use table::{Table, Told};
 use trace::{
     FrameId, FrameTrace, Id, JobId, Label, Level, Limits, Number, Phase, PlanId, Record, Recorder,
     Snapshot, Subsystem,
@@ -35,8 +38,22 @@ fn journal(level: Level) -> (MutexGuard<'static, ()>, &'static Recorder) {
     (alone, recorder)
 }
 
+/// Всё записанное до сих пор. Каждая запись обязана быть такой, какой её обещает документ.
 fn everything(recorder: &Recorder) -> Snapshot {
-    recorder.last(Duration::from_secs(600))
+    let snapshot = recorder.last(Duration::from_secs(600));
+    let table = Table::read();
+    for record in snapshot.records() {
+        let names = record.label.value_names().iter();
+        let values = names.filter_map(|name| Some((*name, record.value(name)?.unit)));
+        table.check(&Told {
+            name: record.label.name(),
+            phase: record.phase,
+            values: values.collect(),
+            about: record.subjects().collect(),
+            causes: record.causes().collect(),
+        });
+    }
+    snapshot
 }
 
 fn records_of(snapshot: &Snapshot, label: &'static Label, about: impl Into<Id>) -> Vec<Record> {
@@ -148,19 +165,21 @@ fn a_frame_is_followed_from_the_submission_to_its_passes() {
     assert!(waits.next().unwrap().is_about(trace.work.unwrap()));
 }
 
-/// Проход без подписи о себе ничего не говорит, но место в очереди за ним видно всё равно.
+/// Работа без подписи о себе ничего не говорит, но место в очереди за ней видно всё равно. Не прячет она и того, кто
+/// стоял перед ней.
 #[test]
 fn work_without_a_name_is_still_named_as_the_one_ahead() {
     let (_alone, recorder) = journal(Level::Telemetry);
     let card = open();
     let toil = Toil::new(&card);
+    let named = pass(&card, &toil, LONG, Some("долгая"));
     let silent = pass(&card, &toil, LONG, None);
-    let mine = pass(&card, &toil, SHORT, Some("за ней"));
+    let mine = pass(&card, &toil, SHORT, Some("за ними"));
     card.wait(mine, WAIT).unwrap();
     let snapshot = everything(recorder);
     let queued = records_of(&snapshot, &journal::QUEUED, card.numbered(mine));
     let ahead: Vec<Id> = queued[0].causes().collect();
-    assert_eq!(ahead, [card.numbered(silent).into()]);
+    assert_eq!(ahead, [silent, named].map(|one| card.numbered(one).into()));
     let finished = records_of(&snapshot, &journal::FINISHED, card.numbered(silent));
     assert_eq!(
         whole(&finished[0], "known_by"),
@@ -239,6 +258,27 @@ fn copies_and_shaders_are_charged_to_the_work() {
         [0, 0, 256],
         "процессор положил пиксели раньше, чем началась запись"
     );
+}
+
+/// Негодный шейдер — событие с видом отказа и кадром, который его просил. Слов драйвера в записи нет.
+#[test]
+fn a_refused_shader_names_the_frame_that_asked_for_it() {
+    let (_alone, recorder) = journal(Level::Events);
+    let card = open();
+    let trace = FrameTrace::ordered(None);
+    let broken = ComputeSpec {
+        label: "сломан",
+        wgsl: "@compute @workgroup_size(1) fn main() { nothing(); }",
+        entry: "main",
+    };
+    let refused = card.working_for(trace).create_compute_pipeline(&broken);
+    assert_eq!(refused.err().unwrap().fault(), GpuFault::Shader);
+    let snapshot = everything(recorder);
+    let frame = Id::from(trace.frame.unwrap());
+    let mut told = snapshot.records().filter(|one| one.is(&journal::REFUSED));
+    let told = told.find(|one| one.causes().any(|cause| cause == frame));
+    let number = journal::fault_number(GpuFault::Shader);
+    assert_eq!(whole(&told.unwrap(), "fault"), number);
 }
 
 /// Не хватило памяти: видно подо что, сколько просили и сколько уже занято.

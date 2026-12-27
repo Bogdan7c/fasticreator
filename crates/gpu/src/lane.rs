@@ -184,6 +184,8 @@ pub(crate) struct LaneState {
     pub(crate) last: Mutex<u64>,
     /// Тот же номер для тех, кому полоса чужая: ждать её замка они не вправе.
     pub(crate) sent: AtomicU64,
+    /// Последняя отправка, о проходах которой журнал узнает. О работе без подписей он знает только, что она была.
+    pub(crate) measured: AtomicU64,
     /// Счётчик, который видеокарта поднимает до номера каждой законченной отправки.
     pub(crate) progress: vk::Semaphore,
 }
@@ -203,6 +205,7 @@ impl LaneState {
             queue,
             last: Mutex::new(0),
             sent: AtomicU64::new(0),
+            measured: AtomicU64::new(0),
             progress,
         })
     }

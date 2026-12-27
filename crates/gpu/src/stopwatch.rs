@@ -205,6 +205,12 @@ impl Stopwatch {
         }
     }
 
+    /// Узнает ли журнал из этих отметок хоть об одном проходе.
+    pub(crate) fn tells_journal(&self) -> bool {
+        let has_passes = |(set, _): &(MarkSet, TickScale)| !set.spans.is_empty();
+        self.listeners.is_journaled && self.marks.as_ref().is_some_and(has_passes)
+    }
+
     /// Читает замеры законченной записи, отдаёт их слушателям, а набор — следующей записи.
     pub(crate) fn report(
         self,

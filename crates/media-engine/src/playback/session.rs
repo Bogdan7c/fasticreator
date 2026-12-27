@@ -3,11 +3,12 @@ use super::{
     clock::{AudioClock, Clock},
     meter_tape::MeterTape,
     pace::PaceLog,
-    programme::{Programme, SideView, ViewPace},
+    programme::{PlannedProgramme, SideView, ViewPace},
     ready_frames::{FramePurpose, PictureSources, Stills},
 };
 use crate::{
     audio::SoundLevels,
+    journal,
     render::{Detail, LayerIssue, RenderedFrame},
     stacks::StackShelf,
     time::MediaTime,
@@ -18,6 +19,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use trace::{FrameId, FrameTrace, PlanTrace};
 
 /// Сколько кадров готовить заранее: переживают короткую заминку, но не копят задержку.
 const LOOKAHEAD_FRAMES: usize = 3;
@@ -47,6 +49,11 @@ pub(super) struct PictureJob {
     pub(super) detail: Detail,
     pub(super) at: MediaTime,
     pub(super) output: PixelSize,
+    /// Номера кадра: едут с ним до самого показа.
+    pub(super) trace: FrameTrace,
+    pub(super) purpose: FramePurpose,
+    /// Сколько кадров уже ждали показа, когда заказали этот.
+    pub(super) ready_frames: usize,
     document: u64,
     content: u64,
     start: u64,
@@ -58,6 +65,11 @@ impl PictureJob {
     /// Кадр для проигрывания, а не для паузы.
     pub(super) const fn is_playing(&self) -> bool {
         self.index.is_some()
+    }
+
+    /// Пуск, к часам которого привязан кадр. У кадра паузы его нет.
+    pub(super) fn played_in(&self) -> Option<u64> {
+        self.index.map(|_| self.start)
     }
 }
 
@@ -72,6 +84,8 @@ pub(super) enum PictureWork {
 
 pub(super) struct Session {
     pub(super) timeline: Arc<Timeline>,
+    /// Откуда взялся нынешний монтаж.
+    plan: PlanTrace,
     views: Vec<SideView>,
     sources: PictureSources,
     /// С какого времени на экране облегчённый кадр.
@@ -92,6 +106,7 @@ pub(super) struct Session {
     ready: VecDeque<RenderedFrame>,
     /// Номер кадра, готовившегося последним.
     last_index: Option<i64>,
+    last_frame: Option<FrameId>,
     /// Что показано последним: содержимое и момент.
     shown: Option<(u64, MediaTime)>,
     fresh: Option<RenderedFrame>,
@@ -112,8 +127,11 @@ pub(super) enum SoundReadiness {
 
 impl Session {
     pub(super) fn new(timeline: Arc<Timeline>, output: PixelSize) -> Self {
+        let plan = PlanTrace::fresh();
+        journal::planned(&plan);
         Self {
             timeline,
+            plan,
             views: Vec::new(),
             sources: PictureSources::default(),
             rough_since: None,
@@ -128,6 +146,7 @@ impl Session {
             start: 0,
             ready: VecDeque::new(),
             last_index: None,
+            last_frame: None,
             shown: None,
             fresh: None,
             sound: SoundReadiness::Pending,
@@ -169,8 +188,14 @@ impl Session {
 
     /// Новый монтаж или размер. Проигрывание не прерывается: звук и кадры
     /// продолжаются с текущего места уже по новой версии.
-    pub(super) fn replace_content(&mut self, programme: impl Into<Programme>, output: PixelSize) {
-        let programme = programme.into();
+    pub(super) fn replace_content(
+        &mut self,
+        programme: impl Into<PlannedProgramme>,
+        output: PixelSize,
+    ) {
+        let PlannedProgramme { programme, trace } = programme.into();
+        journal::planned(&trace);
+        self.plan = trace;
         self.timeline = programme.timeline;
         self.views = programme.views;
         self.output = output;
@@ -195,7 +220,7 @@ impl Session {
     }
 
     /// Другой проект: начинаем с нуля и забываем всё, что нарисовано для прежнего.
-    pub(super) fn open(&mut self, programme: impl Into<Programme>, output: PixelSize) {
+    pub(super) fn open(&mut self, programme: impl Into<PlannedProgramme>, output: PixelSize) {
         self.document += 1;
         self.phase = PlaybackPhase::Paused;
         self.clock = None;
@@ -268,8 +293,11 @@ impl Session {
     }
 
     fn drop_ready(&mut self) {
-        self.ready.clear();
+        for frame in self.ready.drain(..) {
+            journal::unused(frame.trace);
+        }
         self.last_index = None;
+        self.last_frame = None;
     }
 
     /// Звук готов (или его не будет) для запуска номер `start`.
@@ -368,6 +396,9 @@ impl Session {
                 detail: self.sources.detail_for(purpose),
                 at,
                 output: self.output,
+                trace: FrameTrace::ordered(Some(self.plan.plan)),
+                purpose,
+                ready_frames: self.ready.len(),
                 document: self.document,
                 content: self.content,
                 start: self.start,
@@ -439,6 +470,7 @@ impl Session {
 
     pub(super) fn picture_done(&mut self, job: &PictureJob, frame: RenderedFrame, now: Instant) {
         if job.document != self.document {
+            journal::unused(job.trace);
             return;
         }
         match job.index {
@@ -449,6 +481,8 @@ impl Session {
                     self.rough_since = frame.is_rough.then_some(now);
                     self.shown = Some((job.content, job.at));
                     self.fresh = Some(frame);
+                } else {
+                    journal::unused(job.trace);
                 }
             }
             Some(index) => {
@@ -459,10 +493,15 @@ impl Session {
                         PlaybackPhase::Buffering | PlaybackPhase::Playing
                     )
                 {
-                    self.pace.drawn(self.last_index, index, self.step(), job.at);
+                    let step = self.step();
+                    let missed = self.pace.drawn(self.last_index, index, step, job.at);
+                    journal::skipped(job.trace, self.last_frame, missed, job.at);
                     self.last_index = Some(index);
+                    self.last_frame = job.trace.frame;
                     self.ready.push_back(frame);
                     self.start_clock_if_ready(now);
+                } else {
+                    journal::unused(job.trace);
                 }
             }
         }
@@ -480,13 +519,37 @@ impl Session {
                 }
             };
             while self.ready.front().is_some_and(due) {
-                self.fresh = self.ready.pop_front();
+                let missed = std::mem::replace(&mut self.fresh, self.ready.pop_front());
+                if let Some(missed) = missed {
+                    journal::skipped_by_window(&missed);
+                }
                 self.shown = self.fresh.as_ref().map(|frame| (self.content, frame.at));
                 // Если пауза застанет именно его, новый кадр просить не станут: уточнят этот.
                 let is_rough = self.fresh.as_ref().is_some_and(|frame| frame.is_rough);
                 self.rough_since = is_rough.then_some(now);
             }
         }
-        self.fresh.take()
+        let frame = self.fresh.take()?;
+        journal::handed(frame.trace, self.behind(&frame, now), self.frame_length());
+        Some(frame)
+    }
+
+    /// На сколько позже своего мгновения кадр попал к окну. `None` — у кадра паузы такого мгновения нет.
+    fn behind(&self, frame: &RenderedFrame, now: Instant) -> Option<Duration> {
+        let clock = self.clock.as_ref()?;
+        Some(now.saturating_duration_since(clock.reaches(frame.at)?))
+    }
+
+    /// Сколько один кадр остаётся на экране на нынешней скорости.
+    fn frame_length(&self) -> Duration {
+        let montage = self.timeline.frame_rate.frame_start(self.step());
+        Duration::try_from_secs_f64(montage.as_secs_f64() / self.rate.abs()).unwrap_or_default()
+    }
+
+    /// Когда должен быть виден кадр `at` пуска `start`. `None` — играет уже другой пуск или часы стоят.
+    pub(super) fn due(&self, start: u64, at: MediaTime) -> Option<Instant> {
+        let is_current = start == self.start && self.phase == PlaybackPhase::Playing;
+        let clock = self.clock.as_ref().filter(|_| is_current)?;
+        clock.reaches(at)
     }
 }

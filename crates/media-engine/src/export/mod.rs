@@ -22,6 +22,7 @@ mod tests;
 use crate::{
     audio::AudioMixer,
     error::{EngineError, Result},
+    journal::{self, ExportStory},
     render::{FrameRenderer, LayerIssue, RenderPace},
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
@@ -31,6 +32,16 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
+use trace::{Causes, JobId};
+
+/// По чьей просьбе идёт экспорт. На файл не влияет: по этим номерам журнал связывает его с работой программы.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExportErrand {
+    /// Работа в реестре программы. `None` — номер возьмётся новый.
+    pub job: Option<JobId>,
+    /// Почему экспорт начат. Пусто — неизвестно.
+    pub causes: Causes,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoCodec {
@@ -121,6 +132,14 @@ impl Drop for UnfinishedFile {
     }
 }
 
+/// Что записывают и чем рисуют.
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    gpu: &'a gpu::Gpu,
+    timeline: &'a Timeline,
+    settings: &'a ExportSettings,
+}
+
 /// Записывает кусок монтажа в файл. `progress` получает долю готового от 0 до 1.
 /// Любой слой со сбоем останавливает экспорт: тихо потерянный клип хуже ошибки.
 pub fn export(
@@ -130,18 +149,42 @@ pub fn export(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<()> {
-    validate(timeline, settings)?;
-    crate::ff::ensure_initialized()?;
-    let unfinished = UnfinishedFile::new(&settings.path)?;
-    write_file(
+    export_for(
+        ExportErrand::default(),
         gpu,
         timeline,
         settings,
-        &unfinished.temporary,
         cancel,
         progress,
-    )?;
-    unfinished.publish()
+    )
+}
+
+/// То же, что [`export`], но журнал знает, чья это просьба.
+pub fn export_for(
+    errand: ExportErrand,
+    gpu: &gpu::Gpu,
+    timeline: &Timeline,
+    settings: &ExportSettings,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f64),
+) -> Result<()> {
+    let is_valid = validate(timeline, settings);
+    // У негодной просьбы кадров не сосчитать.
+    let frames = is_valid.as_ref().map_or(0, |()| frame_count(settings));
+    let mut story = ExportStory::begin(&errand, frames);
+    let outcome = is_valid.and_then(|()| {
+        crate::ff::ensure_initialized()?;
+        let unfinished = UnfinishedFile::new(&settings.path)?;
+        let source = Source {
+            gpu,
+            timeline,
+            settings,
+        };
+        write_file(&source, &mut story, &unfinished.temporary, cancel, progress)?;
+        unfinished.publish()
+    });
+    story.end(&outcome);
+    outcome
 }
 
 fn validate(timeline: &Timeline, settings: &ExportSettings) -> Result<()> {
@@ -167,13 +210,17 @@ fn validate(timeline: &Timeline, settings: &ExportSettings) -> Result<()> {
 }
 
 fn write_file(
-    gpu: &gpu::Gpu,
-    timeline: &Timeline,
-    settings: &ExportSettings,
+    source: &Source<'_>,
+    story: &mut ExportStory,
     path: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<()> {
+    let Source {
+        gpu,
+        timeline,
+        settings,
+    } = *source;
     let mut muxer = Muxer::create(path, settings.container, &settings.path)?;
     let mut picture = video::VideoTrack::open(&mut muxer, &settings.into())?;
     let mut sound = match settings.sound {
@@ -193,13 +240,19 @@ fn write_file(
         }
         let inside = settings.frame_rate.frame_start(index);
         let at = settings.range.start.saturating_add(inside);
+        let (whole, frame) = story.frame();
+        renderer.work_for(frame);
+        mixer.work().set(frame.work);
         let (surface, issues) = picture.render(&mut renderer, timeline, at, settings.size)?;
         reject_issues(issues)?;
+        let encoding = journal::export_part(&journal::ENCODE, frame);
         picture.encode(&mut muxer, surface, index)?;
+        encoding.end();
         if let Some(sound) = &mut sound {
             // Звук идёт вровень с картинкой, иначе файл плохо перематывается.
             let until = settings.frame_rate.frame_start(index + 1);
             let until = until.min(settings.range.duration());
+            let mixing = journal::export_part(&journal::EXPORT_SOUND, frame);
             sound.write_until(
                 &mut muxer,
                 &mut mixer,
@@ -207,7 +260,10 @@ fn write_file(
                 settings.range.start,
                 until,
             )?;
+            mixing.end();
         }
+        whole.end();
+        story.frame_is_written();
         progress((index + 1) as f64 / frames as f64);
     }
     picture.finish(&mut muxer)?;

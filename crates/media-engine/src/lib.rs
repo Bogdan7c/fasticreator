@@ -20,6 +20,7 @@ pub mod facets;
 mod ff;
 pub mod films;
 mod fingerprint;
+pub mod journal;
 pub mod playback;
 pub mod proxies;
 pub mod recording;

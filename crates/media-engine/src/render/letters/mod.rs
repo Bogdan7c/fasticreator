@@ -22,6 +22,7 @@ use super::{
 };
 use crate::{
     error::Result,
+    journal::Lookups,
     time::MediaTime,
     timeline::{Moment, PixelSize, TextContent, TextFall, TextLook, TextPlacement, UnitPoses},
 };
@@ -124,6 +125,8 @@ pub(super) struct TextCache {
     frame: u64,
     /// Прошлый кадр не дорисовался: в запасе могут лежать пустые картинки.
     unfinished: bool,
+    /// Сколько титров взято готовыми картинками.
+    pub(super) pictures_seen: Lookups,
 }
 
 /// Когда смотрят на титр.
@@ -223,8 +226,10 @@ impl TextCache {
         };
         let index = self.picture_index(&key);
         if let Some(texture) = &self.pictures[index].value.texture {
+            self.pictures_seen.hit();
             return Ok(graph.external(texture));
         }
+        self.pictures_seen.miss();
         let demand = Demand {
             pixels_per_unit: pixels_per_unit as f32 * motion::lasting_growth(&key.poses),
             // Мягкий край уходит от буквы на половину своей ширины.

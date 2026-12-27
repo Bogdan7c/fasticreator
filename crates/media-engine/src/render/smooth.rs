@@ -105,8 +105,13 @@ impl FrameRenderer {
         let key = reader_of(path, &drawn);
         let open = self.readers.get(&key);
         if !open.is_some_and(|open| open.reads(&drawn.film)) {
-            self.opener
-                .open(&key, &drawn.film, drawn.moment, prepared(reading));
+            self.opener.open(
+                &key,
+                &drawn.film,
+                drawn.moment,
+                prepared(reading),
+                self.trace,
+            );
         }
     }
 }

@@ -369,6 +369,9 @@ impl Gpu {
             }
             *last = submission.number;
             state.sent.store(submission.number, Ordering::Relaxed);
+            if stopwatch.as_ref().is_some_and(Stopwatch::tells_journal) {
+                state.measured.store(submission.number, Ordering::Relaxed);
+            }
             let flight = Flight {
                 id: self.numbered(submission),
                 lane,

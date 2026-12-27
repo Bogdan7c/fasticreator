@@ -8,6 +8,7 @@ use crate::{
         video::{Direction, VideoReader},
     },
     error::Result,
+    journal::{self, Part},
     time::MediaTime,
 };
 #[cfg(test)]
@@ -89,6 +90,8 @@ pub(super) struct OpenReader {
     memory: Option<Reservation>,
     /// Файл открыт заранее и ещё не показан: его ждёт ближайшая склейка.
     pub(super) awaited: bool,
+    /// Журнал уже знает, что этот файл декодирует процессор.
+    is_fallback_told: bool,
 }
 
 impl OpenReader {
@@ -101,6 +104,7 @@ impl OpenReader {
             used_at: 0,
             memory: None,
             awaited: false,
+            is_fallback_told: false,
         }
     }
 
@@ -196,7 +200,8 @@ impl FrameRenderer {
         at: MediaTime,
         reading: Reading,
     ) -> Result<Option<(SourcePicture, DecodePath)>> {
-        let opened = self.opener.wait_for(clip, file);
+        let frame = self.trace;
+        let opened = self.opener.wait_for(clip, file, frame);
         self.adopt(opened);
         // Клипу могли заменить файл или развернуть его: старый читатель тогда не годится.
         // Запас поверхностей у открытого декодера тоже не вырастет.
@@ -205,7 +210,10 @@ impl FrameRenderer {
                 || open.reader.direction() != reading.direction()
                 || (reading.blended && !open.blended)
         }) {
-            let open = OpenReader::new(file.to_owned(), reading.open(file)?, reading);
+            let part = Part::start(&journal::OPEN, frame, clip);
+            let reader = reading.open(file)?;
+            drop(part);
+            let open = OpenReader::new(file.to_owned(), reader, reading);
             self.readers.insert(clip.to_vec(), open);
         }
         let Some(open) = self.readers.get_mut(clip) else {
@@ -218,30 +226,41 @@ impl FrameRenderer {
         if reading.blended
             && let Some(kept) = open.remembered(at)
         {
+            self.pictures_seen.hit();
             return Ok(Some((kept.picture.clone(), kept.decode_path)));
         }
         let presentation = open.reader.presentation();
+        let part = Part::start(&journal::READ, frame, clip);
         let Some(decoded) = open.reader.frame_at(at)? else {
             return Ok(None);
         };
+        part.read_until(decoded.decode_path, decoded.decoded);
+        if decoded.decode_path == DecodePath::Software && !open.is_fallback_told {
+            open.is_fallback_told = true;
+            journal::on_processor(frame, clip);
+        }
         let serial = decoded.serial;
         if let Some(kept) = open.pictures.iter_mut().find(|kept| kept.serial == serial) {
             // Начало следующего кадра могло стать известно только теперь.
             kept.until = decoded.until;
+            self.pictures_seen.hit();
             return Ok(Some((kept.picture.clone(), kept.decode_path)));
         }
+        self.pictures_seen.miss();
+        let part = Part::start(&journal::IMPORT, frame, clip);
         let kept = KeptPicture {
             serial,
             from: decoded.from,
             until: decoded.until,
             picture: SourcePicture::from_frame(
-                self.passes.gpu(),
+                &self.passes.gpu().working_for(part.inside),
                 decoded.frame,
                 decoded.from,
                 presentation,
             )?,
             decode_path: decoded.decode_path,
         };
+        drop(part);
         let picture = kept.picture.clone();
         if open.memory.is_none() && picture.surface_bytes() > 0 {
             let spare = if open.blended {

@@ -1,6 +1,6 @@
 //! Звуковая карта: как её открыть, какие её ошибки означают конец и как передать ей звук.
 use super::{
-    BUFFER_SECONDS, CHANNELS, FLUSH_TIMEOUT, NO_ANSWER,
+    BUFFER_SECONDS, CHANNELS, FLUSH_TIMEOUT, Loss,
     callback::{Callback, CardControl},
     dial::Dial,
     pulse::Pulse,
@@ -175,12 +175,12 @@ impl<S> Device<S> {
 
     /// Почему карта больше не играет: сказала сама или молча перестала звать. Спрашивать надо
     /// всё время, пока идёт игра, иначе молчания не заметить.
-    pub(super) fn failure(&mut self, now: Instant) -> Option<String> {
+    pub(super) fn failure(&mut self, now: Instant) -> Option<Loss> {
         if let Some(reason) = self.failure.get() {
-            return Some(reason.clone());
+            return Some(Loss::Card(reason.clone()));
         }
         let has_stopped = self.pulse.has_stopped(self.control.calls(), now);
-        has_stopped.then(|| NO_ANSWER.into())
+        has_stopped.then_some(Loss::NoAnswer)
     }
 
     /// Велит карте забыть старый звук и дожидается подтверждения.

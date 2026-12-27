@@ -8,7 +8,7 @@ use super::{
     slots::{Owner, Sent, SlotNumber, Slots},
     workshop::{Card, PreparedGraph},
 };
-use gpu::{Computation, Dispatch, HostAccess, Lane, Readiness};
+use gpu::{Computation, Dispatch, Gpu, HostAccess, Lane, Readiness};
 use sound::{
     Block, Cursor, Orders, PlayedScore, Source, TimedStep, Timing, input_cursor,
     shader::{Binding, NodeNumbers, write_carrying},
@@ -17,6 +17,7 @@ use std::{
     ops::Range,
     time::{Duration, Instant},
 };
+use trace::FrameTrace;
 
 /// Чем кончилось ожидание блока.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,8 @@ pub(super) enum Answer {
 
 pub(super) struct CardLine {
     graph: PreparedGraph,
+    /// Через неё пишут, отправляют и ждут: она знает, ради какого куска звука.
+    gpu: Gpu,
     timing: Timing,
     places: Places,
     slots: Slots,
@@ -78,9 +81,29 @@ impl CardLine {
             is_dirty: true,
             lane,
             graph: graph.clone(),
+            gpu: card.gpu.clone(),
             #[cfg(test)]
             wastes_a_copy: false,
         })
+    }
+
+    /// Дальше блоки идут ради этой работы. На сам звук не влияет.
+    pub(super) fn work_for(&mut self, work: FrameTrace) {
+        if self.gpu.purpose() != work {
+            self.gpu = self.gpu.working_for(work);
+        }
+    }
+
+    /// Номера блока в журнале: внутри какого куска его ждут и какая отправка его считает.
+    pub(super) fn trace_of(&self, slot: SlotNumber) -> FrameTrace {
+        let submission = match self.slots.owner(slot) {
+            Owner::Card(sent) => Some(self.gpu.numbered(sent.mark)),
+            Owner::Nobody | Owner::Filler => None,
+        };
+        FrameTrace {
+            submission,
+            ..self.gpu.purpose()
+        }
     }
 
     pub(super) fn longest_block(&self) -> u32 {
@@ -158,8 +181,8 @@ impl CardLine {
             self.write(card, place, bytemuck::cast_slice(entry))?;
         }
         let mut work = match self.lane {
-            Lane::Sound => card.gpu.sound_computation()?,
-            Lane::Picture | Lane::Background => card.gpu.computation()?,
+            Lane::Sound => self.gpu.sound_computation()?,
+            Lane::Picture | Lane::Background => self.gpu.computation()?,
         };
         if self.is_dirty {
             work.clear(&self.places.store);
@@ -357,7 +380,7 @@ impl CardLine {
             return Ok(Answer::Late);
         };
         let left = sent.due.saturating_duration_since(Instant::now());
-        if card.gpu.wait_for(sent.mark, left.min(longest_wait))? == Readiness::Late {
+        if self.gpu.wait_for(sent.mark, left.min(longest_wait))? == Readiness::Late {
             return Ok(Answer::Late);
         }
         told.resize(sent.block.samples(), 0.0);
@@ -405,15 +428,15 @@ impl CardLine {
     }
 
     /// Ждёт, пока видеокарта освободит хоть одно место у графа и в самой полосе. Только для файла и прогрева до пуска.
-    pub(super) fn wait_for_a_slot(&mut self, card: &Card, patience: Duration) -> gpu::Result<bool> {
+    pub(super) fn wait_for_a_slot(&mut self, patience: Duration) -> gpu::Result<bool> {
         let deadline = Instant::now() + patience;
         if let Some(oldest) = self.slots.oldest()
-            && card.gpu.wait_for(oldest.mark, patience)? == Readiness::Late
+            && self.gpu.wait_for(oldest.mark, patience)? == Readiness::Late
         {
             return Ok(false);
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        Ok(card.gpu.wait_for_room(self.lane, left)? == Readiness::Ready)
+        Ok(self.gpu.wait_for_room(self.lane, left)? == Readiness::Ready)
     }
 
     /// Какой проход какие места читает и пишет: по этому видно, что между проходами звук никуда не едет.

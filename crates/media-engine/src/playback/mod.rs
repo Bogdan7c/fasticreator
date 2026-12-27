@@ -13,12 +13,16 @@ mod soundtrack;
 mod tests;
 
 pub use pace::{FrameCost, Missed, PaceNews};
-pub use programme::{Programme, SideView, ViewPace, ViewTag};
+pub use programme::{PlannedProgramme, Programme, SideView, ViewPace, ViewTag};
+pub(crate) use ready_frames::FramePurpose;
 pub use ready_frames::{PictureSources, ReadyFrames, Stills};
 pub use session::PlaybackPhase;
+#[cfg(any(test, feature = "test-support"))]
+pub use sound::stand;
 
 use crate::{
     audio::SoundLevels,
+    journal::{self, FrameWatch},
     render::{FrameRenderer, LayerIssue, RenderPace, RenderedFrame},
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -105,6 +109,19 @@ impl Player {
         output: PixelSize,
         wake: Wake,
     ) -> std::io::Result<Self> {
+        Self::with_sound(gpu, timeline, output, wake, sound::run)
+    }
+
+    /// `sound` — тело потока звука: настоящее играет на карте системы, а в проверках — на подставной.
+    fn with_sound(
+        gpu: gpu::Gpu,
+        timeline: Arc<Timeline>,
+        output: PixelSize,
+        wake: Wake,
+        sound: impl FnOnce(&Shared, Arc<sound::Speakers>) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        // Первая запись новой метки может подождать соседа, а потоку звука ждать нельзя.
+        journal::declare();
         let shared = Arc::new(Shared {
             session: Mutex::new(Session::new(timeline, output)),
             changed: Condvar::new(),
@@ -125,7 +142,7 @@ impl Player {
         player.threads.push(
             std::thread::Builder::new()
                 .name("fasticreator-sound".into())
-                .spawn(move || sound::run(&shared, speakers))?,
+                .spawn(move || sound(&shared, speakers))?,
         );
         Ok(player)
     }
@@ -140,13 +157,13 @@ impl Player {
     }
 
     /// Новая версия монтажа; проигрывание продолжается с того же места.
-    pub fn set_content(&self, programme: impl Into<Programme>, output: PixelSize) {
+    pub fn set_content(&self, programme: impl Into<PlannedProgramme>, output: PixelSize) {
         let programme = programme.into();
         self.change(|session, _| session.replace_content(programme, output));
     }
 
     /// Другой проект: проигрывание останавливается в начале, прежний кадр уже не придёт.
-    pub fn open(&self, programme: impl Into<Programme>, output: PixelSize) {
+    pub fn open(&self, programme: impl Into<PlannedProgramme>, output: PixelSize) {
         let programme = programme.into();
         self.change(|session, _| session.open(programme, output));
     }
@@ -235,6 +252,7 @@ fn failed_frame(
         stacked: 0,
         is_rough: false,
         submission: None,
+        trace: job.trace,
     }
 }
 
@@ -256,12 +274,23 @@ fn draw_views(renderer: &mut FrameRenderer, job: &session::PictureJob, frame: &m
 
 /// Тело потока картинки.
 fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake) {
+    trace::name_thread(&journal::PICTURE_THREAD);
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Live);
-    let mut stopwatch = pace::Stopwatch::new(gpu);
+    let mut stopwatch = pace::Stopwatch::new(gpu.clone());
+    let mut watch = FrameWatch::new(gpu.clone());
     let mut prepared = MediaTime::ZERO;
     loop {
         let reloaded = renderer.reload_shaders();
+        // Замеры законченного приносит уборка. Ждать её до следующего кадра журналу нельзя: он спросил бы слишком поздно.
+        let costs = if watch.notice() {
+            gpu.tidy();
+            stopwatch.finished(|timing| watch.measured(timing))
+        } else {
+            Vec::new()
+        };
         let mut session = shared.lock();
+        session.pace.add_costs(costs);
+        watch.tell(|start, at| session.due(start, at));
         if session.shutdown {
             return;
         }
@@ -273,7 +302,10 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
         match session.picture_work(now) {
             PictureWork::Render(job) => {
                 drop(session);
+                journal::ordered(job.trace, job.at, job.purpose, job.ready_frames);
+                let preparing = journal::preparing(job.trace);
                 stopwatch.start(&job);
+                renderer.work_for(job.trace);
                 renderer.set_detail(job.detail.clone());
                 let drawn = match &job.stacks {
                     Some(stacks) => {
@@ -288,10 +320,18 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
                         frame
                     }
                     // Сбой самой видеокарты: показываем его как проблему кадра, а не молчим.
-                    Err(error) => failed_frame(&job, blank, error),
+                    Err(error) => {
+                        journal::failed(job.trace, &error);
+                        failed_frame(&job, blank, error)
+                    }
                 };
+                preparing.end();
+                if let Some(submission) = frame.submission {
+                    watch.follow(frame.trace, submission, job.at, job.played_in());
+                }
+                let costs = stopwatch.finished(|timing| watch.measured(timing));
                 let mut session = shared.lock();
-                session.pace.add_costs(stopwatch.finished());
+                session.pace.add_costs(costs);
                 session.picture_done(&job, frame, Instant::now());
                 drop(session);
                 shared.notify();
@@ -311,11 +351,16 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
                 drop(shared.wait(shared.lock(), Some(PICTURE_POLL)));
             }
             PictureWork::RefineIn(patience) => {
+                let patience = if watch.is_busy() {
+                    patience.min(PICTURE_POLL)
+                } else {
+                    patience
+                };
                 drop(shared.wait(session, Some(patience)));
             }
             PictureWork::Wait => {
                 // На паузе поток спит до перемены; правку шейдера никто, кроме него, не заметит.
-                let limit = if session.phase() == PlaybackPhase::Playing {
+                let limit = if session.phase() == PlaybackPhase::Playing || watch.is_busy() {
                     Some(PICTURE_POLL)
                 } else {
                     renderer.may_reload_shaders().then_some(SHADER_POLL)

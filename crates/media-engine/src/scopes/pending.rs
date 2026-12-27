@@ -2,16 +2,11 @@
 use crate::error::Result;
 use gpu::{Download, Gpu, Submission};
 
-/// Как прочесть ответ из байтов.
-type Reader<T> = Box<dyn Fn(&[u8]) -> T + Send>;
+/// Спрашивает видеокарту и читает ответ, если он готов.
+type Question<T> = Box<dyn Fn() -> Result<Option<T>> + Send>;
 
 /// Ответ придёт через кадр-другой. Поток окна спрашивает и никогда не ждёт.
-pub struct Pending<T> {
-    gpu: Gpu,
-    numbers: Download,
-    submission: Submission,
-    read: Reader<T>,
-}
+pub struct Pending<T>(Question<T>);
 
 impl<T> Pending<T> {
     pub(super) fn new(
@@ -20,18 +15,15 @@ impl<T> Pending<T> {
         submission: Submission,
         read: impl Fn(&[u8]) -> T + Send + 'static,
     ) -> Self {
-        Self {
-            gpu,
-            numbers,
-            submission,
-            read: Box::new(read),
-        }
+        Self(Box::new(move || {
+            let bytes = numbers.read_if_ready(&gpu, submission)?;
+            Ok(bytes.map(&read))
+        }))
     }
 
     /// `None` — видеокарта ещё не дошла.
     pub fn poll(&self) -> Result<Option<T>> {
-        let bytes = self.numbers.read_if_ready(&self.gpu, self.submission)?;
-        Ok(bytes.map(|bytes| (self.read)(bytes)))
+        (self.0)()
     }
 }
 

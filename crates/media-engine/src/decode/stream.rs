@@ -133,8 +133,7 @@ impl FrameStream {
         self.presentation
     }
 
-    /// Сколько кадров прочитано за всё время: по этому числу тесты видят цену показа.
-    #[cfg(test)]
+    /// Сколько кадров прочитано за всё время: по этому числу видно, во что обошёлся показ.
     pub(super) fn decoded_frames(&self) -> u64 {
         self.next_serial
     }

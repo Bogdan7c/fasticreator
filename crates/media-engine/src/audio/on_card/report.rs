@@ -7,7 +7,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Duration,
 };
-use trace::{Label, Level, Subsystem, Value};
+use trace::{FrameTrace, Label, Level, Subsystem, Value};
 
 static BLOCK: Label = Label::new(Subsystem::Sound, Level::Telemetry, "sound.graph.block")
     .with_values(&["first_frame", "waited"]);
@@ -83,8 +83,11 @@ fn add_time(counter: &AtomicU64, time: Duration) {
     add(counter, u64::try_from(time.as_nanos()).unwrap_or(u64::MAX));
 }
 
-fn tell(label: &'static Label, block: &Block) {
+/// `trace` — внутри какого куска звука ждали этот блок и какая отправка его считала.
+fn tell(label: &'static Label, block: &Block, trace: FrameTrace) {
     trace::event(label)
+        .about(trace.work)
+        .caused_by(trace.submission)
         .value(Value::audio_frames(block.first_frame))
         .value(Value::audio_frames(i64::from(block.frames)))
         .send();
@@ -115,27 +118,29 @@ impl GraphMeter {
         add_time(&self.reference_nanoseconds, time);
     }
 
-    pub(super) fn card_answered(&self, block: &Block, waited: Duration) {
+    pub(super) fn card_answered(&self, block: &Block, trace: FrameTrace, waited: Duration) {
         add(&self.card_blocks, 1);
         trace::event(&BLOCK)
+            .about(trace.work)
+            .caused_by(trace.submission)
             .value(Value::audio_frames(block.first_frame))
             .value(Value::duration(waited))
             .send();
     }
 
-    pub(super) fn card_was_late(&self, block: &Block) {
+    pub(super) fn card_was_late(&self, block: &Block, trace: FrameTrace) {
         add(&self.late_blocks, 1);
-        tell(&LATE, block);
+        tell(&LATE, block, trace);
     }
 
-    pub(super) fn reference_answered(&self, block: &Block) {
+    pub(super) fn reference_answered(&self, block: &Block, trace: FrameTrace) {
         add(&self.reference_blocks, 1);
-        tell(&COVERED, block);
+        tell(&COVERED, block, trace);
     }
 
-    pub(super) fn nobody_answered(&self, block: &Block) {
+    pub(super) fn nobody_answered(&self, block: &Block, trace: FrameTrace) {
         add(&self.missed_blocks, 1);
-        tell(&MISSED, block);
+        tell(&MISSED, block, trace);
     }
 
     pub(super) fn threw_away(&self, blocks: usize) {

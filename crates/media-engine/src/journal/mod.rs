@@ -1,0 +1,152 @@
+//! Что движок пишет в общий журнал: путь кадра от плана до окна, файлы, звук, часы и экспорт.
+//!
+//! Номера кадра едут вместе с его работой ([`trace::FrameTrace`]), поэтому каждая запись знает, о каком она кадре, а
+//! отрезок внутри отрезка — внутри какой он работы. По записям одного кадра видно, что держало его дольше всего.
+//! Имён файлов, клипов и эффектов здесь нет: только номера и коды.
+//!
+//! Метки открыты: владелец чёрного ящика по ним решает, что считать бедой. Смысл, уровни и единицы каждой
+//! перечислены в `docs/core/events.md`.
+mod cache;
+mod export;
+mod files;
+mod frames;
+mod sound;
+
+pub(crate) use cache::{Cache, Lookups};
+pub(crate) use export::{ExportStory, part as export_part};
+pub(crate) use files::{Opening, Part, on_processor};
+pub(crate) use frames::{
+    FrameWatch, failed, handed, laying, ordered, planned, preparing, skipped, skipped_by_window,
+    unused,
+};
+pub(crate) use sound::{
+    BlockStory, CurrentWork, SoundWatch, WhyLost, card_lost, card_opened, card_returned,
+};
+
+pub use cache::LOOKED;
+pub use export::{
+    ENCODE, EXPORT_CANCELLED, EXPORT_FAILED, EXPORT_FINISHED, EXPORT_FRAME, EXPORT_SOUND,
+    EXPORT_STARTED,
+};
+pub use files::{IMPORT, ON_PROCESSOR, OPEN, OPEN_AHEAD, READ, WAIT_OPEN};
+pub use frames::{
+    DRIFT, FAILED, HANDED, LATE, LAY, ORDERED, PLAN, PREPARE, READY, READY_FRAMES, SKIPPED, UNUSED,
+};
+pub use sound::{
+    BLOCK, CARD_LOST, CARD_OPENED, CARD_REROUTED, CARD_RETURNED, CLOCK_JUMPED, REALTIME_DENIED,
+    SOUND_CLIP, SOUND_LATE, STARVED, XRUN,
+};
+
+use crate::error::EngineError;
+use frames::signed;
+use trace::{Label, Subsystem, Value};
+
+/// Роли потоков движка: под этими именами их записи видны в журнале.
+pub(crate) static PICTURE_THREAD: Label =
+    Label::thread(Subsystem::Playback, "playback.picture_thread");
+pub(crate) static SOUND_THREAD: Label = Label::thread(Subsystem::Sound, "sound.thread");
+pub(crate) static OPENING_THREAD: Label =
+    Label::thread(Subsystem::Decoding, "decoding.opening_thread");
+
+/// Заносит метки движка и видеокарты в общий список заранее.
+pub fn declare() {
+    gpu::journal::declare();
+    trace::declare(&[
+        &PLAN,
+        &ORDERED,
+        &PREPARE,
+        &LAY,
+        &READY,
+        &LATE,
+        &SKIPPED,
+        &FAILED,
+        &HANDED,
+        &UNUSED,
+        &READY_FRAMES,
+        &DRIFT,
+        &OPEN,
+        &OPEN_AHEAD,
+        &WAIT_OPEN,
+        &READ,
+        &IMPORT,
+        &ON_PROCESSOR,
+        &LOOKED,
+        &BLOCK,
+        &SOUND_CLIP,
+        &SOUND_LATE,
+        &STARVED,
+        &XRUN,
+        &CARD_OPENED,
+        &CARD_LOST,
+        &CARD_RETURNED,
+        &CARD_REROUTED,
+        &REALTIME_DENIED,
+        &CLOCK_JUMPED,
+        &EXPORT_STARTED,
+        &EXPORT_FINISHED,
+        &EXPORT_CANCELLED,
+        &EXPORT_FAILED,
+        &EXPORT_FRAME,
+        &ENCODE,
+        &EXPORT_SOUND,
+    ]);
+}
+
+fn number(count: usize) -> Value {
+    Value::count(u64::try_from(count).unwrap_or(u64::MAX))
+}
+
+/// Вид отказа числом. Слова отказа в журнал не идут: в них бывает путь к файлу. Числа не переставляют, по ним читают
+/// и старые записи.
+fn error_code(error: &EngineError) -> Value {
+    /// С этого числа идут отказы видеокарты: их вид добавляется сверху.
+    const CARD: i64 = 100;
+    Value::code(match error {
+        EngineError::SourceMissing(_) => 1,
+        EngineError::Open { .. } => 2,
+        EngineError::NoStream { .. } => 3,
+        EngineError::Decode { .. } => 4,
+        EngineError::Filter { .. } => 5,
+        EngineError::Encode(_) => 6,
+        EngineError::Output { .. } => 7,
+        EngineError::AudioDevice(_) => 8,
+        EngineError::Microphone(_) => 9,
+        EngineError::InvalidRequest(_) => 10,
+        EngineError::NothingToTrack => 11,
+        EngineError::SurfaceChanges => 12,
+        EngineError::Cancelled => 13,
+        EngineError::Neural(_) | EngineError::Gpu(_) | EngineError::Shader { .. } => {
+            // Сеть отказывает и сама по себе: тогда вида отказа у видеокарты нет.
+            error
+                .gpu_fault()
+                .map_or(14, |fault| CARD + gpu::journal::fault_number(fault))
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpu::GpuFault;
+    use std::path::PathBuf;
+    use trace::Number;
+
+    /// Отказ видеокарты узнаётся, чьей бы работой она ни была занята, а путь к файлу в записи не попадает: в ней
+    /// для него нет места.
+    #[test]
+    fn a_failure_becomes_a_number_and_the_card_keeps_its_own() {
+        let code = |error: &EngineError| match error_code(error).number {
+            Number::Whole(code) => code,
+            Number::Real(_) => i64::MIN,
+        };
+        let lost = EngineError::gpu(GpuFault::Lost, "пропала");
+        assert_eq!(
+            code(&lost),
+            100 + gpu::journal::fault_number(GpuFault::Lost)
+        );
+        let missing = EngineError::SourceMissing(PathBuf::from("/личное/видео.mp4"));
+        assert_eq!(code(&missing), 1);
+        assert_eq!(code(&EngineError::Neural("нет весов".into())), 14);
+        assert_ne!(code(&EngineError::Cancelled), code(&missing));
+    }
+}

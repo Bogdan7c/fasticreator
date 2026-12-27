@@ -34,7 +34,8 @@ impl Gpu {
     }
 
     /// Кто стоит перед новой отправкой полосы: незаконченная работа той же очереди и та, которую велено дождаться.
-    /// Пусто и тогда, когда подробностей не пишут.
+    /// Если последняя о своих проходах не расскажет, названа и та, что расскажет: иначе за короткой копией не было бы
+    /// видно долгого прохода перед ней. Пусто, когда подробностей не пишут.
     pub(super) fn ahead_of(&self, lane: Lane, after: &[Submission]) -> Causes {
         if !journal::measures(lane) {
             return Causes::UNKNOWN;
@@ -43,9 +44,13 @@ impl Gpu {
         let same_queue = Lane::ALL
             .into_iter()
             .filter(|other| places.of(*other) == places.of(lane));
-        let last = same_queue.map(|lane| Submission {
-            lane,
-            number: self.inner.lane(lane).sent.load(Ordering::Relaxed),
+        let last = same_queue.flat_map(|lane| {
+            let state = self.inner.lane(lane);
+            let [sent, measured] =
+                [&state.sent, &state.measured].map(|last| last.load(Ordering::Relaxed));
+            let measured = (measured != sent).then_some(measured);
+            let numbers = std::iter::once(sent).chain(measured);
+            numbers.map(move |number| Submission { lane, number })
         });
         last.chain(after.iter().copied())
             .filter(|earlier| earlier.number > 0 && self.is_finished(*earlier) == Ok(false))
@@ -91,5 +96,37 @@ impl Gpu {
         }
         reading.end();
         answer
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::{GpuError, Validation};
+    use std::{num::NonZeroUsize, time::Duration};
+    use trace::{Level, Limits, Recorder};
+
+    /// О потере дальше твердит каждый вызов, а в журнале она одна и с кадром, который на неё наткнулся.
+    #[test]
+    fn the_card_is_lost_once() {
+        let records_per_thread = NonZeroUsize::new(64).unwrap();
+        let recorder = Recorder::new(Limits {
+            memory_bytes: Limits::memory_for(4, records_per_thread),
+            records_per_thread,
+        });
+        trace::install(recorder.unwrap()).unwrap();
+        let recorder = trace::installed().unwrap();
+        recorder.set_every_level(Level::Events);
+        let card = Gpu::headless(Validation::Off).unwrap();
+        let purpose = FrameTrace::ordered(None);
+        for _ in 0..3 {
+            let loss = GpuError::Lost("проверка".into());
+            card.working_for(purpose).note_loss(&loss);
+        }
+        let told = recorder.last(Duration::from_secs(60));
+        let losses = told.records().filter(|one| one.is(&journal::LOST));
+        let causes: Vec<_> = losses.map(|one| one.causes().next()).collect();
+        assert_eq!(causes, [purpose.purpose()]);
     }
 }

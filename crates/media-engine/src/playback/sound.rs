@@ -7,6 +7,7 @@ use super::{
 use crate::{
     audio::{CardReport, PlayedRun, SoftEdge},
     error::Result,
+    journal::{self, BlockStory, CurrentWork, SoundWatch, WhyLost},
     time::MediaTime,
     timeline::Timeline,
 };
@@ -21,6 +22,8 @@ mod card;
 mod dial;
 mod pulse;
 mod speakers;
+#[cfg(any(test, feature = "test-support"))]
+pub mod stand;
 #[cfg(test)]
 mod tests;
 
@@ -66,6 +69,7 @@ pub(super) fn run(shared: &Shared, speakers: Arc<Speakers>) {
 }
 
 fn run_on(host: &impl CardHost, shared: &Shared, speakers: &Speakers) {
+    trace::name_thread(&journal::SOUND_THREAD);
     let mut room = SoundRoom::new(host, shared, speakers);
     while let Some(order) = room.next_order() {
         room.fulfil(&order);
@@ -90,8 +94,10 @@ impl Order {
 
 /// Отчего запуск остался без звука. Внутри — причина для человека.
 enum Loss {
-    /// Карта сломалась, пропала или молчит: её стоит открыть снова.
+    /// Карта сломалась или пропала: её стоит открыть снова.
     Card(String),
+    /// Карта молчит, и помочь ей может только новое открытие.
+    NoAnswer,
     /// Не вышло свести сам звук. Карта ни при чём: до нового запуска пробовать нечего.
     Mix(String),
 }
@@ -113,16 +119,33 @@ struct SoundRoom<'a, H: CardHost> {
     ready_start: u64,
     content: u64,
     block: Vec<f32>,
+    /// Внутри какого куска сейчас сводят.
+    work: CurrentWork,
+    /// Что из счётчиков карты журнал уже знает.
+    watch: SoundWatch,
+}
+
+impl Loss {
+    const fn kind(&self) -> WhyLost {
+        match self {
+            Self::Card(_) => WhyLost::Failed,
+            Self::NoAnswer => WhyLost::Silent,
+            Self::Mix(_) => WhyLost::NotMixed,
+        }
+    }
 }
 
 impl<'a, H: CardHost> SoundRoom<'a, H> {
     fn new(host: &'a H, shared: &'a Shared, speakers: &'a Speakers) -> Self {
         let timeline = shared.lock().timeline.clone();
+        let soundtrack = Soundtrack::new(timeline);
         Self {
             host,
             shared,
             speakers,
-            soundtrack: Soundtrack::new(timeline),
+            work: soundtrack.work(),
+            watch: SoundWatch::default(),
+            soundtrack,
             device: None,
             opened_at: None,
             is_card_wanted: false,
@@ -171,14 +194,15 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         let device = self.device.as_mut();
         let failure = device.and_then(|device| device.failure(Instant::now()));
         if self.ready_start != order.start {
-            if failure.is_some() {
+            if let Some(loss) = failure {
                 // Карта умерла до пуска. Если новая откроется, жаловаться не на что.
+                journal::card_lost(loss.kind());
                 self.device = None;
             }
             self.ready_start = order.start;
             self.prepare(order);
-        } else if let Some(reason) = failure {
-            self.lose_device(Loss::Card(reason));
+        } else if let Some(loss) = failure {
+            self.lose_device(loss);
         }
         if order.is_audible() && self.device.is_none() && self.bring_card_back(order) {
             // Игра пошла с этого же места новым запуском, за ним придёт новый приказ.
@@ -190,6 +214,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             self.lose_device(Loss::Mix(error.to_string()));
         }
         self.withdraw_complaint();
+        self.tell_what_the_card_did();
         let session = self.shared.lock();
         if session.start_number() == order.start && !session.shutdown {
             drop(self.shared.wait(session, Some(REFILL_INTERVAL)));
@@ -209,7 +234,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             && !device.flush()
         {
             // Иначе карта доиграла бы остаток звука, который был до разгона.
-            self.lose_device(Loss::Card(NO_ANSWER.into()));
+            self.lose_device(Loss::NoAnswer);
         }
         if self.device.is_none() || !order.is_audible() {
             let mut session = self.shared.lock();
@@ -224,10 +249,16 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         self.opened_at = Some(Instant::now());
         match Device::open(self.host, preferred_rate, self.speakers) {
             Ok(device) => {
+                journal::card_opened(device.format);
+                self.watch.forget_clock();
                 self.device = Some(device);
                 self.is_card_wanted = false;
             }
             Err(error) => {
+                // О пропаже говорят один раз, а открыть карту пробуют раз за разом.
+                if !self.is_card_wanted {
+                    journal::card_lost(WhyLost::NotOpened);
+                }
                 self.is_card_wanted = true;
                 self.complain(error.to_string());
             }
@@ -247,7 +278,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         // Новый запуск на миг останавливает картинку. Ради карты, которая открылась, но молчит,
         // она замирала бы раз за разом.
         if !device.flush() {
-            self.lose_device(Loss::Card(NO_ANSWER.into()));
+            self.lose_device(Loss::NoAnswer);
             return false;
         }
         let mut session = self.shared.lock();
@@ -260,6 +291,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         drop(session);
         if is_restarted {
             self.speakers.count_return();
+            journal::card_returned();
             self.shared.notify();
         } else {
             // Запуск ещё готовится или игру остановили: карту откроют, когда она пригодится.
@@ -275,7 +307,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             return Ok(());
         };
         if !device.flush() {
-            return Err(Loss::Card(NO_ANSWER.into()));
+            return Err(Loss::NoAnswer);
         }
         let sample_rate = device.format.sample_rate;
         let run = PlayedRun {
@@ -297,13 +329,22 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             return Ok(());
         };
         let sample_rate = f64::from(device.format.sample_rate);
+        let block_lasts = Duration::from_secs_f64(BLOCK_FRAMES as f64 / sample_rate);
         let capacity = device.producer.buffer().capacity();
         while device.producer.slots() >= self.block.len() {
-            self.soundtrack.read(&mut self.block)?;
+            let story = BlockStory::begin((capacity - device.producer.slots()) / CHANNELS);
+            self.work.set(story.as_ref().and_then(|story| story.inside));
+            let read = self.soundtrack.read(&mut self.block);
+            self.work.set(None);
+            let done = story.map(BlockStory::end);
+            read?;
             // Место проверено условием цикла, а писатель у буфера один.
             for sample in &self.block {
                 let _ = device.producer.push(*sample);
             }
+            // Карта ждала этот кусок: что она за это время недополучила, случилось из-за него.
+            let during = done.and_then(|done| done.number);
+            self.watch.look(self.speakers.report(), during);
             let filled = capacity - device.producer.slots();
             let prefilled = filled as f64 / CHANNELS as f64 >= sample_rate * PREFILL_SECONDS;
             let mut session = self.shared.lock();
@@ -313,6 +354,9 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             }
             if session.shutdown || session.start_number() != start {
                 break;
+            }
+            if let Some(done) = done.filter(|_| session.phase() == PlaybackPhase::Playing) {
+                done.check(block_lasts);
             }
             if prefilled && session.phase() == PlaybackPhase::Buffering {
                 let ready = SoundReadiness::Device(device.control.clock.clone());
@@ -325,13 +369,24 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         Ok(())
     }
 
+    /// Записывает, что карта успела насчитать, пока кусков не готовили: виноватого среди них нет.
+    fn tell_what_the_card_did(&mut self) {
+        self.watch.look(self.speakers.report(), None);
+        if let Some(device) = &self.device {
+            let (jumps, last) = device.control.clock.jumps();
+            self.watch.look_at_clock(jumps, last);
+        }
+    }
+
     /// Остаётся без карты. Идущая игра продолжается по системным часам: часы карты без отсчётов
     /// встали бы навсегда.
     fn lose_device(&mut self, loss: Loss) {
         self.device = None;
         self.speakers.end_run();
+        journal::card_lost(loss.kind());
         let (reason, is_card_wanted) = match loss {
             Loss::Card(reason) => (reason, true),
+            Loss::NoAnswer => (NO_ANSWER.into(), true),
             Loss::Mix(reason) => (reason, false),
         };
         self.is_card_wanted = is_card_wanted;
