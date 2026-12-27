@@ -5,7 +5,7 @@ use super::{
     error::LoadError,
     knobs::{KnobValuesFile, knob_values_of},
 };
-use crate::model::creative::{EffectInstance, EffectKind};
+use crate::model::creative::EffectKind;
 use crate::model::lut::LutSettings;
 use crate::model::project::Project;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -23,11 +23,10 @@ pub(super) fn lut_id(lut: &Lut) -> String {
     format!("{:016x}", lut.print())
 }
 
-/// Все таблицы проекта, включая составные клипы.
+/// Все таблицы проекта: у клипов, внутри графики и её видов и в общих правках файлов. Таблица, которой здесь не
+/// окажется, не даст проекту открыться.
 pub(super) fn lut_files(project: &Project) -> Vec<LutFile> {
-    let clips = project.clips_everywhere();
-    let effects = clips.flat_map(|clip| clip.effects().instances());
-    lut_files_of(effects.map(EffectInstance::kind))
+    lut_files_of(project.effect_kinds_everywhere())
 }
 
 pub(super) fn lut_files_of<'a>(kinds: impl Iterator<Item = &'a EffectKind>) -> Vec<LutFile> {
