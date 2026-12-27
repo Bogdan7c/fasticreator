@@ -45,6 +45,20 @@ impl Lane {
     }
 }
 
+/// Сколько работ полоса получила с начала программы и сколько из них закончено.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LaneProgress {
+    pub sent: u64,
+    pub finished: u64,
+}
+
+impl LaneProgress {
+    /// Сколько работ сейчас в пути.
+    pub const fn in_flight(self) -> u64 {
+        self.sent.saturating_sub(self.finished)
+    }
+}
+
 /// Где у видеокарты находится очередь полосы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct QueuePlace {

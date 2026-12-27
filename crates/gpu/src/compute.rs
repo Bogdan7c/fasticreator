@@ -3,6 +3,7 @@ use crate::{
     buffer::Buffer,
     coherence::keep_storage_coherent,
     device::Device,
+    draft::Step,
     error::{GpuError, Result, Stage},
     lane::Lane,
     memory::Purpose,
@@ -313,6 +314,17 @@ pub struct Dispatch<'a> {
     pub groups: [u32; 3],
 }
 
+/// Чистые вычисления текстур не читают: приводить их в нужное состояние умеет только запись кадра.
+pub(crate) fn refuse_textures(work: &Dispatch<'_>) -> Result<()> {
+    if work.textures.is_empty() {
+        return Ok(());
+    }
+    Err(GpuError::failed(
+        "вычисление",
+        "текстуры читает только запись кадра",
+    ))
+}
+
 /// Запись из одних вычислений: идёт фоновой полосой или полосой звука и не задерживает кадр. Порядок между
 /// вычислениями расставляется сам, по тому, какие буферы каждое читает и пишет.
 #[must_use = "без submit видеокарта ничего не посчитает"]
@@ -343,13 +355,12 @@ impl Computation {
     }
 
     pub fn dispatch(&mut self, work: &Dispatch<'_>) -> Result<()> {
-        if !work.textures.is_empty() {
-            return Err(GpuError::failed(
-                "вычисление",
-                "текстуры читает только запись кадра",
-            ));
-        }
+        refuse_textures(work)?;
         self.0.dispatch(work)
+    }
+
+    pub(crate) fn run_together(&mut self, steps: &[Step]) {
+        self.0.run_together(steps);
     }
 
     /// Кладёт данные процессора в буфер видеокарты через новый промежуточный. Данные, которые идут потоком,

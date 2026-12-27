@@ -5,7 +5,7 @@ use crate::{
     device::{Device, SurfaceParts, SurfaceSource},
     error::{GpuError, Result, Stage},
     feed::{BuiltInFeed, Profiler},
-    lane::{Lane, LaneState, QueuePlace, SharedQueue},
+    lane::{Lane, LaneProgress, LaneState, QueuePlace, SharedQueue},
     memory::Purpose,
     pipeline::{Pipeline, PipelineSpec},
     recorder::Recorder,
@@ -448,6 +448,19 @@ impl Gpu {
     /// Закончила ли видеокарта эту работу. Не ждёт и ничего не освобождает.
     pub fn is_finished(&self, submission: Submission) -> Result<bool> {
         Ok(submission.number <= self.done(submission.lane)?)
+    }
+
+    /// Сколько работ отдано полосе и сколько из них закончено. Не ждёт.
+    pub fn progress(&self, lane: Lane) -> Result<LaneProgress> {
+        // Сначала законченное: иначе работа, отправленная между вопросами, вышла бы законченной раньше отправки.
+        let finished = self.done(lane)?;
+        let sent = *lock(&self.0.lane(lane).last);
+        Ok(LaneProgress { sent, finished })
+    }
+
+    /// Та же ли это видеокарта. Буферы одной другая не поймёт, и в общую запись они не ложатся.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// Примет ли полоса ещё одну работу сразу. Кому нельзя опаздывать, спрашивает об этом перед отправкой: иначе она
