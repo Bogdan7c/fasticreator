@@ -20,6 +20,9 @@ use std::collections::{BTreeMap, HashMap};
 /// с ним не совпадут.
 const LOOK_KNOB: &str = "look";
 
+/// Начало имени вида.
+const LOOK: &str = "look";
+
 /// Один вид графики.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
@@ -130,21 +133,11 @@ impl Compound {
         })
     }
 
-    /// Имя нового вида, какого ещё нет.
-    fn fresh_look(&self) -> Option<(Id, String)> {
+    /// Название нового вида, какого ещё нет.
+    fn fresh_look_name(&self) -> Option<String> {
         let next = self.looks.len().max(1) + 1;
-        (next..).find_map(|number| {
-            let (id, name) = (Id::new(&format!("look-{number}")), format!("Look {number}"));
-            // Имя, которое не складывается, не сложится и дальше.
-            let Some(id) = id else {
-                return Some(None);
-            };
-            let is_taken = self
-                .looks
-                .iter()
-                .any(|look| look.id == id || look.name == name);
-            (!is_taken).then_some(Some((id, name)))
-        })?
+        let mut names = (next..).map(|number| format!("Look {number}"));
+        names.find(|name| self.looks.iter().all(|look| look.name != *name))
     }
 }
 
@@ -349,11 +342,12 @@ impl Project {
         match edit {
             LookEdit::Add { like } => {
                 if entry.looks.is_empty() {
-                    let first = Id::new("look-1").ok_or(ClipOpError::LookNotFound)?;
+                    let first = self.ids.name(LOOK).ok_or(ClipOpError::LookNotFound)?;
                     let first = Look::restored(first, "Look 1".to_owned(), BTreeMap::new());
                     entry.looks.push(first);
                 }
-                let (id, name) = entry.fresh_look().ok_or(ClipOpError::LookNotFound)?;
+                let id = self.ids.name(LOOK).ok_or(ClipOpError::LookNotFound)?;
+                let name = entry.fresh_look_name().ok_or(ClipOpError::LookNotFound)?;
                 let clips = like.and_then(|like| entry.own_look(like));
                 let clips = clips.map(|look| look.clips.clone()).unwrap_or_default();
                 entry.looks.push(Look::restored(id, name, clips));

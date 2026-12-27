@@ -7,9 +7,7 @@ use crate::{
         mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
         project::{ClipContent, ClipSpec, MaskEdit, Project, TrackKind},
         shape::{Shape, ShapeKind},
-        simulation::{
-            ForceKnob, ForceNumber, ForcePush, MeetingKind, ParticleKnob, ParticlePreset,
-        },
+        simulation::{ForceKnob, ForcePush, MeetingKind, ParticleKnob, ParticlePreset},
         time::{Time, TimeRange},
     },
     project_file::{read::decode, write::encode},
@@ -57,10 +55,10 @@ fn particles_come_back_as_they_were() {
         .edit_clip_mask(star, silhouette, &Knowledge::default())
         .unwrap();
     let place = (MaskVector::new(40.0, -10.0), 250.0);
-    project
+    let force = project
         .add_particle_force(snow, ForcePush::Blow, place)
         .unwrap();
-    let strength = ForceKnob::Strength.id(ForceNumber::new(1).unwrap());
+    let strength = ForceKnob::Strength.id(force);
     for (knob, values) in [
         (ParticleKnob::Wind.id(), [0.0, 400.0]),
         (strength, [100.0, -50.0]),

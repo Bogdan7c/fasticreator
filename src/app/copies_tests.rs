@@ -423,22 +423,20 @@ fn a_zone_moves_by_keys() {
     let way = [0.0, 0.5, 1.0].map(at);
     assert!(way[0] < way[1] && way[1] < way[2], "{way:?}");
 
+    let opened = |window: &Window| {
+        let desk = &window.harness.state().state.zones;
+        let zone = desk.open_of(clip(window, id));
+        zone.map(|zone| copies(window, id).zone_name(zone))
+    };
     press(&mut window, "Add zone");
-    let opened = window
-        .harness
-        .state()
-        .state
-        .zones
-        .open_of(clip(&window, id));
-    assert_eq!(opened.map(|zone| zone.value()), Some(2));
+    assert_eq!(opened(&window).as_deref(), Some("Zone 2"));
     press(&mut window, "Zone 1");
-    let opened = window
-        .harness
-        .state()
-        .state
-        .zones
-        .open_of(clip(&window, id));
-    assert_eq!(opened.map(|zone| zone.value()), Some(1));
+    assert_eq!(opened(&window).as_deref(), Some("Zone 1"));
+    // Отменённая зона своего номера не вернёт, а человек видит прежний счёт.
+    press(&mut window, "Add zone");
+    window.press(Modifiers::CTRL, Key::Z);
+    press(&mut window, "Add zone");
+    assert_eq!(opened(&window).as_deref(), Some("Zone 3"));
 }
 
 /// Кольцо внутри пустое, поэтому зона ложится на первую копию, а не в середину: видно, что она делает.

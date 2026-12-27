@@ -17,6 +17,7 @@ use std::time::SystemTime;
 use property::Id;
 
 // Импортируем типы документа, которые нужны применению команд.
+use crate::model::identity::{IdentitySource, ProjectId, ProjectIdentity};
 use crate::model::ids::ClipId;
 use crate::model::project::Delivery;
 use crate::model::project::{
@@ -37,8 +38,9 @@ use super::history::{
 };
 // Импортируем описание изменения документа.
 use super::outcome::DocumentChange;
+use super::publish::apply_confirmed;
 // Импортируем контрольную точку сохранения и её состояние для интерфейса.
-use super::savepoint::{DocumentOrigin, SaveBegin, SavePoint, SaveState, SaveTicket};
+use super::savepoint::{DocumentOrigin, SaveBegin, SavePoint, SaveState, SaveTarget, SaveTicket};
 // Импортируем результат команды и ревизию через реэкспорт модуля.
 use super::{CommandOutcome, DocumentRevision};
 
@@ -66,6 +68,8 @@ pub struct EditorController {
     /// Контроллер правит то, что видит человек, поэтому берёт ответы как [`Basis::AsShown`](super::Basis::AsShown):
     /// пока расчёт не дошёл до этого кадра, годится прошлый ответ. Остальным клиентам прошлый не годится.
     knowledge: Knowledge,
+    /// Откуда берутся личности проектов. `None` — называть их некому: так у сценария и у проверок.
+    identities: Option<Box<dyn IdentitySource>>,
 }
 
 // Реализация владельца документа.
@@ -76,7 +80,8 @@ impl EditorController {
     }
 
     /// То же с историей другой длины. Пределы остаются и у следующих открытых проектов.
-    pub fn with_history(document: Project, limits: HistoryLimits) -> Self {
+    pub fn with_history(mut document: Project, limits: HistoryLimits) -> Self {
+        document.adopt_numbers();
         // История и контрольная точка начинаются от одного и того же состояния документа.
         let mut controller = Self {
             // Документ открывается на первой записи истории.
@@ -93,9 +98,21 @@ impl EditorController {
             gesture: None,
             typing: false,
             knowledge: Knowledge::default(),
+            identities: None,
         };
         controller.settle();
         controller
+    }
+
+    /// То же, но каждый проект отсюда получает личность: открытый сейчас, новый, прочитанный без неё и независимая копия.
+    #[must_use]
+    pub fn naming_projects(mut self, identities: Box<dyn IdentitySource>) -> Self {
+        self.identities = Some(identities);
+        let identity = self
+            .identity()
+            .or_else(|| self.fresh_identity().map(ProjectIdentity::new));
+        self.savepoint.set_identity(identity);
+        self
     }
 
     // Отдаём документ только для чтения: изменяемого доступа наружу у контроллера нет.
@@ -160,7 +177,8 @@ impl EditorController {
                 self.base_seen = gesture.base().and_then(|base| base.seen(&self.knowledge));
                 change
             }
-            _ => apply_one(&mut self.document, command, &self.knowledge)?,
+            Some(_) => apply_one(&mut self.document, command, &self.knowledge)?,
+            None => apply_confirmed(&mut self.document, command, &self.knowledge)?,
         };
         if let (Some(gesture), Some(step)) = (&mut self.gesture, step)
             && !change.is_unchanged()
@@ -187,7 +205,7 @@ impl EditorController {
         let before_command = std::mem::replace(&mut self.document, self.history.current().clone());
         self.keep_open(place);
         self.settle();
-        let applied = apply_one(&mut self.document, command, &self.knowledge);
+        let applied = apply_confirmed(&mut self.document, command, &self.knowledge);
         let change = match applied {
             Ok(change) if !change.is_unchanged() => change,
             // Документа правка не коснулась: жест продолжается, будто её не было.
@@ -201,9 +219,7 @@ impl EditorController {
         // Жеста у контроллера сейчас нет, поэтому правка попадает в историю обычным порядком.
         self.typing = false;
         let outcome = self.finish(change);
-        self.document = gesture.replay_on(&self.document, |document, command| {
-            apply_one(document, command, &self.knowledge).ok()
-        });
+        self.replay(&mut gesture);
         self.settle();
         self.base_seen = gesture.base().and_then(|base| base.seen(&self.knowledge));
         if !hand_moved {
@@ -212,6 +228,13 @@ impl EditorController {
         self.gesture = Some(gesture);
         self.savepoint.refresh(&self.document);
         Ok(outcome)
+    }
+
+    /// Кладёт жест поверх подтверждённого документа.
+    fn replay(&mut self, gesture: &mut OpenGesture) {
+        self.document = gesture.replay_on(&self.document, |document, command| {
+            apply_one(document, command, &self.knowledge).ok()
+        });
     }
 
     /// Последнее подтверждённое состояние: без вещи, которую ещё тянут, и без непринятой обрезки. Виды
@@ -236,7 +259,7 @@ impl EditorController {
         if self.revision != since || self.gesture.is_some() {
             return self.apply(command);
         }
-        let change = apply_one(&mut self.document, command, &self.knowledge)?;
+        let change = apply_confirmed(&mut self.document, command, &self.knowledge)?;
         if change.is_unchanged() {
             return Ok(CommandOutcome::new(self.revision, change));
         }
@@ -376,7 +399,7 @@ impl EditorController {
     // Подтверждаем жест: весь предпросмотр становится одной записью истории.
     pub fn commit_gesture(&mut self) -> GestureOutcome {
         // Забираем жест у контроллера: дальше он закрыт.
-        let Some(gesture) = self.gesture.take() else {
+        let Some(mut gesture) = self.gesture.take() else {
             // Подтверждать нечего: сигнал пришёл от устаревшего кадра.
             return GestureOutcome::AlreadyClosed;
         };
@@ -387,7 +410,16 @@ impl EditorController {
         }
         // Клип или ползунок увели и вернули: отменять потом было бы нечего.
         if self.document == *self.history.current() {
+            self.document.forget_numbers();
             return GestureOutcome::NothingChanged;
+        }
+        // Номера созданного под рукой становятся выданными вместе с жестом.
+        while self.document.confirm_numbers().is_err() {
+            let place = self.document.viewpoint();
+            self.document = self.history.current().clone();
+            self.keep_open(place);
+            self.replay(&mut gesture);
+            self.settle();
         }
         // Собираем описание всего жеста: промежуточные значения в историю не попадают.
         let centers = self
@@ -564,14 +596,32 @@ impl EditorController {
 
     // Начинаем запись документа в файл.
     // Возвращаем метку и снимок документа; отказ приходит, если запись уже идёт.
-    pub fn begin_save(&mut self) -> Option<SaveBegin> {
+    pub fn begin_save(&mut self, target: SaveTarget) -> Option<SaveBegin> {
         // Вторая запись поверх идущей не начинается: состояние честно остаётся «идёт запись».
         if self.savepoint.is_write_pending() {
             return None;
         }
         // Снимок документа берёт контрольная точка: он же станет эталоном после успеха.
+        // Проект, которого в файле ещё не было, никого не копирует: этот файл у него первый.
+        let is_copy = target == SaveTarget::OtherFile && self.savepoint.has_file();
+        let own = self.savepoint.identity();
+        let identity = if is_copy {
+            let copy = self.fresh_identity();
+            copy.map(|copy| own.map_or(ProjectIdentity::new(copy), |own| own.copied_as(copy)))
+        } else {
+            own
+        };
         let confirmed = confirmed_of(self.gesture.as_ref(), &self.history, &self.document);
-        Some(self.savepoint.begin_write(confirmed))
+        Some(self.savepoint.begin_write(confirmed, identity))
+    }
+
+    /// Кто этот проект. `None` — его не назвали: порта личностей у контроллера нет, а в файле её не было.
+    pub const fn identity(&self) -> Option<ProjectIdentity> {
+        self.savepoint.identity()
+    }
+
+    fn fresh_identity(&self) -> Option<ProjectId> {
+        self.identities.as_ref().map(|port| port.fresh())
     }
 
     /// Начинает автосохранение. Оно случается само, в том числе посреди движения руки, поэтому пишет
@@ -582,7 +632,8 @@ impl EditorController {
         if self.savepoint.is_write_pending() || self.savepoint.is_in_file(confirmed) {
             return None;
         }
-        Some(self.savepoint.begin_write(confirmed))
+        let identity = self.savepoint.identity();
+        Some(self.savepoint.begin_write(confirmed, identity))
     }
 
     // Применяем успешную запись: эталоном становится именно записанный снимок.
@@ -613,17 +664,24 @@ impl EditorController {
         if matches!(origin, DocumentOrigin::File { .. }) {
             document.remove_all_empty_tracks();
         }
+        document.adopt_numbers();
         // Жест относился к прежнему проекту и не переносится на новый.
         self.gesture = None;
         // История нового проекта начинается с его собственного состояния.
         self.history = History::new(&document, self.history.limits());
+        let known = match origin {
+            DocumentOrigin::File { identity, .. } => identity,
+            DocumentOrigin::New => None,
+        };
+        let identity = known.or_else(|| self.fresh_identity().map(ProjectIdentity::new));
         // Контрольная точка относится к новому документу: файл либо есть, либо его нет.
         self.savepoint = match origin {
             // Новый проект ещё не записывали: файла нет.
             DocumentOrigin::New => SavePoint::new(&document),
             // Прочитанный файл: время его записи приходит от файла.
-            DocumentOrigin::File { written_at } => SavePoint::from_file(&document, written_at),
+            DocumentOrigin::File { written_at, .. } => SavePoint::from_file(&document, written_at),
         };
+        self.savepoint.set_identity(identity);
         // Новый документ становится живым.
         self.document = document;
         // Номера материалов в другом проекте свои: прежние ответы к нему не относятся.
@@ -691,17 +749,15 @@ fn staged(
     Ok(change)
 }
 
-/// Выполняет команду; отказ и пустая правка не оставляют следа даже в счётчике номеров.
-///
-/// Команда берёт номера раньше, чем узнаёт об отказе. Без возврата живой документ отличался бы
-/// от записанного в истории, хотя на вид они одинаковы.
+/// Выполняет команду. Номера новых объектов остаются в черновике документа, пока правку не подтвердят, а отказ и пустая
+/// правка их возвращают: иначе следующий кадр той же пробы назвал бы новый клип иначе.
 pub(super) fn apply_one(
     document: &mut Project,
     command: EditorCommand,
     knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
-    let checkpoint = document.id_checkpoint();
     let before = document.clone();
+    let numbers = document.begin_numbering();
     // Списки видов и форматов правят в самом документе, а остальное — так, как это видит человек.
     let result = match command {
         // Новое издание шаблона приносит свои виды сразу все.
@@ -741,7 +797,7 @@ pub(super) fn apply_one(
         document.follow_compounds();
         document.rejoin(&before);
     } else {
-        document.return_ids(checkpoint);
+        document.return_numbers(numbers);
     }
     result
 }

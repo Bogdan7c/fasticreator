@@ -90,15 +90,6 @@ impl ParticleKnob {
     pub fn any(id: Id) -> Option<&'static Knob> {
         Self::described(id).or_else(|| ForceKnob::from_id(id).map(|(_, knob)| knob.knob()))
     }
-
-    /// Название для списка ключей: там не видно, чья это ручка.
-    pub fn label(id: Id) -> Option<String> {
-        if let Some((force, knob)) = ForceKnob::from_id(id) {
-            return Some(format!("{}: {}", force.label(), knob.knob().name()));
-        }
-        let knob = Self::described(id)?;
-        Some(knob.name().to_owned())
-    }
 }
 
 /// Откуда летят частицы.

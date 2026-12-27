@@ -9,6 +9,7 @@ use super::detail::DetailCareFile;
 use super::drawings::{DrawingFileFile, OriginFile, PieceFile};
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, RepeatFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
+use super::labels::LabelsFile;
 use super::leads::LeadFile;
 use super::masks::MaskFile;
 use super::motions::MotionFile;
@@ -29,7 +30,7 @@ pub const FORMAT_NAME: &str = "fasticreator-project";
 pub const FORMER_FORMAT_NAMES: [&str; 2] = ["fasticut-project", "opencut-project"];
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 50;
+pub const FORMAT_VERSION: u32 = 51;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcreator";
 // Прежние расширения остаются в фильтре открытия, новые файлы предлагаются только как .fcreator.
@@ -57,8 +58,19 @@ pub struct FileEnvelope {
     pub format: String,
     // Версия формата.
     pub version: u32,
+    /// Личность проекта: она лежит рядом с документом и в него не входит.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<IdentityFile>,
     // Описание документа.
     pub project: ProjectFile,
+}
+
+/// Кто этот проект и от кого он отделился.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdentityFile {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_from: Option<String>,
 }
 
 // Настройки проекта в файле.
@@ -200,7 +212,9 @@ pub struct EndLengthsFile {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PinsFile {
     /// Место каждой на несогнутой картинке, в точках клипа, по номеру булавки.
-    pub rests: BTreeMap<u32, [f32; 2]>,
+    pub rests: BTreeMap<u64, [f32; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: LabelsFile,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -225,7 +239,9 @@ pub struct ParticlesFile {
     pub behind: Vec<Number>,
     /// Номера сил; сами силы лежат среди ручек.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forces: Vec<u32>,
+    pub forces: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub force_labels: LabelsFile,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -287,7 +303,9 @@ pub struct CopiesFile {
     pub guide: Vec<Number>,
     /// Номера зон; сами зоны лежат среди ручек.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub zones: Vec<u32>,
+    pub zones: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zone_labels: LabelsFile,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -860,6 +878,10 @@ pub struct MarkerFile {
 // Описание документа в файле.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectFile {
+    /// Первый номер, которого в проекте ещё не выдавали: по самим объектам не узнать номеров, которые уже убрали.
+    /// `None` — файл старше версии 51.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_number: Option<Number>,
     // Настройки проекта.
     pub settings: SettingsFile,
     /// Другие форматы кадра.
@@ -1074,8 +1096,10 @@ mod tests {
             format: FORMAT_NAME.to_string(),
             // Версия формата.
             version: FORMAT_VERSION,
+            identity: None,
             // Пустой документ с эталонными настройками.
             project: ProjectFile {
+                next_number: None,
                 formats: Vec::new(),
                 safe_zone: None,
                 // Настройки записываются тремя разделами.

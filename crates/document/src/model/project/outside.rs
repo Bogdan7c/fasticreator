@@ -12,6 +12,7 @@ use crate::model::{
     media::MediaKind,
     outside::{
         Face, FaceKnob, OutsideChoices, OutsideKnob, OutsideValue, OutsideWhat, Socket, fresh_id,
+        own_words_id,
     },
     text::{TextEdit, TextKind},
     time::Time,
@@ -326,7 +327,7 @@ impl Project {
             self.new_words(sequence, &list)
         };
         for socket in words {
-            let id = fresh_id(socket, &list);
+            let id = own_words_id(socket.clip, &list);
             list.extend(id.map(|id| OutsideKnob::new(id, socket)));
         }
         if list != entry.outside()
@@ -464,6 +465,7 @@ impl Project {
     ) -> Result<EditOutcome, ClipOpError> {
         let entry = self.compound(compound);
         let entry = entry.ok_or(ClipOpError::CompoundNotFound)?;
+        let mut ids = self.ids.clone();
         let mut list = entry.outside().to_vec();
         let place_of = |list: &[OutsideKnob], id| {
             let place = list.iter().position(|knob| knob.id == id);
@@ -491,7 +493,8 @@ impl Project {
                         list.push(knob);
                     }
                     None => {
-                        let id = fresh_id(socket, &list).ok_or(ClipOpError::OutsideKnobNotFound)?;
+                        let id = fresh_id(socket, &mut ids);
+                        let id = id.ok_or(ClipOpError::OutsideKnobNotFound)?;
                         list.push(OutsideKnob::new(id, socket));
                     }
                 }
@@ -518,6 +521,7 @@ impl Project {
         if list == entry.outside() {
             return Ok(EditOutcome::Unchanged);
         }
+        self.ids = ids;
         let entry = self.compounds.find_mut(compound);
         entry
             .ok_or(ClipOpError::CompoundNotFound)?

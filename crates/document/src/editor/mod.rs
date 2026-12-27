@@ -51,6 +51,7 @@ pub mod transition_edit;
 pub mod volume_edit;
 // Подмодуль описания изменения документа и ревизии.
 mod outcome;
+mod publish;
 // Подмодуль контрольной точки сохранения и признака несохранённых правок.
 mod savepoint;
 // Подмодуль тестов контроллера: собирается только для cargo test.
@@ -76,7 +77,7 @@ pub use history::{HistoryError, HistoryLimits, HistoryOutcome, HistorySize};
 // Отдаём наружу описание изменения и ревизию документа.
 pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 // Отдаём наружу состояние сохранности документа для интерфейса и метку записи.
-pub use savepoint::{DocumentOrigin, SaveState, SaveTicket};
+pub use savepoint::{DocumentOrigin, SaveState, SaveTarget, SaveTicket};
 // Отдаём наружу владельца документа.
 pub use basis::{Basis, apply_to};
 pub use controller::EditorController;

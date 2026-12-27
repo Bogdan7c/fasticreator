@@ -2,6 +2,13 @@
 //! Идентификатор не зависит от позиции объекта в векторе: перестановка дорожек и клипов,
 //! разрез, удаление и сохранение проекта не меняют уже выданные значения.
 
+use super::{copies::ZoneNumber, pins::PinNumber, simulation::ForceNumber};
+use property::Id;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
 // Объявляем тип идентификатора вместе с его смыслом.
 macro_rules! document_id {
     // Принимаем имя типа и описание, которое попадёт в документацию.
@@ -91,40 +98,111 @@ pub enum IdKind {
 // Первое выданное значение: ноль оставляем свободным, чтобы он не был настоящим идентификатором.
 const FIRST_ID: u64 = 1;
 
-// Выдаёт идентификаторы всем видам объектов документа и хранится вместе с документом.
-// Один счётчик на все виды гарантирует, что значения не повторяются и не зависят от позиции в векторе.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// С этого номера зовут то, чего в документе нет. Проекту до него не дойти, а движок ещё сдвигает номер клипа на
+/// двадцать разрядов, чтобы раздать номера его звукам: больший туда не поместился бы.
+const FIRST_TEMPORARY_ID: u64 = 1 << 42;
+
+/// Выдаёт номера всем видам объектов проекта: один счётчик на все виды, поэтому номера не повторяются между ними.
+///
+/// Счётчик один на проект и лежит вне снимков: его делят документ, его история и все копии. Отмена его не возвращает,
+/// и номер убранного клипа не достанется другому.
+///
+/// Правка берёт номера в черновик, а выданными они становятся вместе с ней ([`Self::confirm`]). Брошенная проба номеров
+/// не тратит, и каждый кадр перетаскивания зовёт новый клип одинаково.
+#[derive(Debug, Clone)]
 pub struct IdAllocator {
-    // Следующее значение, которое будет выдано.
-    next_value: u64,
+    /// Первый номер, которого в проекте ещё не выдавали.
+    free: Arc<AtomicU64>,
+    draft: Option<Draft>,
 }
+
+/// Номера неподтверждённой правки: занято от `from` до `next`, не включая его.
+#[derive(Debug, Clone, Copy)]
+struct Draft {
+    from: u64,
+    next: u64,
+}
+
+/// Пока правку готовили, её номера достались другой: готовить надо заново.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NumbersTaken;
 
 // Свежий счётчик начинает выдачу с первого значения.
 impl Default for IdAllocator {
     // Возвращаем счётчик, готовый к первой выдаче.
     fn default() -> Self {
         // Начинаем с единицы: ноль никогда не станет идентификатором.
-        Self {
-            next_value: FIRST_ID,
-        }
+        Self::starting_at(FIRST_ID)
     }
 }
 
 // Реализация выдачи идентификаторов по видам объектов.
 impl IdAllocator {
-    /// Номер, который будет выдан следующим: он и все после него свободны.
-    pub(crate) const fn next(&self) -> u64 {
-        self.next_value
+    fn starting_at(free: u64) -> Self {
+        Self {
+            free: Arc::new(AtomicU64::new(free)),
+            draft: None,
+        }
     }
 
-    /// Счётчик, который не выдаст ничего, что уже выдал любой из двоих.
-    #[must_use]
-    pub(crate) fn max(self, other: Self) -> Self {
-        if self.next_value < other.next_value {
-            other
-        } else {
-            self
+    /// Номера для собранного только на показ или расчёт. С номерами проекта они не совпадают и от его счётчика не
+    /// зависят: одно и то же, собранное дважды, названо одинаково.
+    pub(crate) fn temporary() -> Self {
+        Self::starting_at(FIRST_TEMPORARY_ID)
+    }
+
+    /// Номер, который будет выдан следующим: он и все после него свободны.
+    pub(crate) fn next(&self) -> u64 {
+        // Нужна только неповторимость номера: сами правки публикует владелец документа.
+        let free = || self.free.load(Ordering::Relaxed);
+        self.draft.map_or_else(free, |draft| draft.next)
+    }
+
+    /// Начинает черновик, если его ещё нет. Всё, что посчитают от копий этого документа, начнёт с того же номера.
+    pub(crate) fn open_draft(&mut self) {
+        self.draft_mut();
+    }
+
+    fn draft_mut(&mut self) -> &mut Draft {
+        let free = &self.free;
+        self.draft.get_or_insert_with(|| {
+            let from = free.load(Ordering::Relaxed);
+            Draft { from, next: from }
+        })
+    }
+
+    /// Пропускает номера до `next`: их носит то, что вливают в проект.
+    pub(crate) fn skip_to(&mut self, next: u64) {
+        let draft = self.draft_mut();
+        draft.next = draft.next.max(next);
+    }
+
+    /// Правку подтвердили: её номера выданы. Отказ — их успела занять правка соседнего снимка, и документ с ними
+    /// показывать нельзя.
+    pub(crate) fn confirm(&mut self) -> Result<(), NumbersTaken> {
+        let taken = self.draft.take().filter(|draft| draft.next > draft.from);
+        let Some(Draft { from, next }) = taken else {
+            return Ok(());
+        };
+        let (ordering, failure) = (Ordering::Relaxed, Ordering::Relaxed);
+        let confirmed = self.free.compare_exchange(from, next, ordering, failure);
+        confirmed.map(drop).map_err(|_| NumbersTaken)
+    }
+
+    /// Бросает черновик.
+    pub(crate) fn forget(&mut self) {
+        self.draft = None;
+    }
+
+    /// Документ становится проектом: всё, что в нём уже пронумеровано, считается выданным.
+    pub(crate) fn adopt(&mut self) {
+        if let Some(draft) = self.draft.take() {
+            self.free.fetch_max(draft.next, Ordering::Relaxed);
         }
+    }
+
+    pub(crate) const fn has_draft(&self) -> bool {
+        self.draft.is_some()
     }
 
     // Выдаём идентификатор клипа.
@@ -195,19 +273,37 @@ impl IdAllocator {
         ObjectId::from_value(self.take())
     }
 
-    // Продолжаем выдачу после самого большого идентификатора уже собранного документа.
-    // Так документ, прочитанный из файла, получает новые номера, не повторяя прежние.
-    pub(crate) fn after(highest_issued: Option<u64>) -> Option<Self> {
-        // Считаем следующее значение в зависимости от того, были ли в документе объекты.
-        let next_value = match highest_issued {
-            // Следующее значение идёт сразу за самым большим выданным.
-            // Исчерпание u64 здесь означает, что свободных номеров больше нет.
-            Some(value) => value.checked_add(1)?,
-            // Документ без объектов начинает выдачу с первого значения.
+    pub(crate) fn pin(&mut self) -> PinNumber {
+        PinNumber::issued(self.take())
+    }
+
+    pub(crate) fn zone(&mut self) -> ZoneNumber {
+        ZoneNumber::issued(self.take())
+    }
+
+    pub(crate) fn force(&mut self) -> ForceNumber {
+        ForceNumber::issued(self.take())
+    }
+
+    /// Имя вида, формата или вынесенной ручки: `sort` и номер. `None` — из `sort` имени не сложить.
+    pub(crate) fn name(&mut self, sort: &str) -> Option<Id> {
+        Id::new(&format!("{sort}-{}", self.take()))
+    }
+
+    /// Счётчик прочитанного файла. `highest_met` — наибольший номер, который в нём встретился, `next_in_file` — что о
+    /// счётчике записано: выданные и уже убранные номера видны только там. `None` — номеров больше не осталось.
+    pub(crate) fn resumed(highest_met: Option<u64>, next_in_file: Option<u64>) -> Option<Self> {
+        let after_met = match highest_met {
+            Some(highest) => highest.checked_add(1)?,
             None => FIRST_ID,
         };
-        // Собираем счётчик, продолжающий нумерацию прочитанного документа.
-        Some(Self { next_value })
+        let free = next_in_file.map_or(after_met, |next| next.max(after_met));
+        (free < u64::MAX).then(|| Self::starting_at(free))
+    }
+
+    /// Номер в имени, которое выдал [`Self::name`].
+    pub(crate) fn number_in(name: Id) -> Option<u64> {
+        name.as_str().rsplit_once('-')?.1.parse().ok()
     }
 
     // Забираем очередное значение из счётчика.
@@ -216,15 +312,11 @@ impl IdAllocator {
         reason = "счётчик u64 правками не исчерпать, а молчать о повторе номера нельзя"
     )]
     fn take(&mut self) -> u64 {
-        // Запоминаем значение, которое выдаём прямо сейчас.
-        let value = self.next_value;
-        // Сдвигаем счётчик вперёд: выданное значение больше не повторится.
-        self.next_value = value
-            // Проверяем переполнение, чтобы идентификаторы не начали повторяться.
+        let draft = self.draft_mut();
+        let value = draft.next;
+        draft.next = value
             .checked_add(1)
-            // Исчерпание u64 недостижимо на практике, но молчать об этом нельзя.
             .expect("счётчик идентификаторов документа исчерпан");
-        // Возвращаем выданное значение.
         value
     }
 }
@@ -275,5 +367,58 @@ mod tests {
         assert_ne!(first, second);
         // Утверждаем, что первое значение осталось прежним после выдачи второго.
         assert_eq!(first.value(), FIRST_ID);
+    }
+
+    /// Отброшенная проба номеров не тратит, а подтверждённая отдаёт их навсегда, даже если снимок до неё вернули.
+    #[test]
+    fn a_number_is_issued_when_its_edit_is_confirmed() {
+        let mut document = IdAllocator::default();
+        let before = document.clone();
+        assert_eq!(document.clone().clip(), document.clone().clip());
+        let first = document.clip();
+        assert_eq!(document.confirm(), Ok(()));
+        // Отмена вернула прежний снимок.
+        let mut document = before;
+        assert_ne!(document.clip(), first);
+    }
+
+    /// Из двух правок, начатых от одного места, подтверждается одна. Другая начинает заново и номеров не повторяет.
+    #[test]
+    fn neighbours_never_share_a_number() {
+        let mut own = IdAllocator::default();
+        let mut neighbour = own.clone();
+        assert_eq!(own.clip(), neighbour.clip(), "обе пока черновики");
+        assert_eq!(own.confirm(), Ok(()));
+        assert_eq!(neighbour.confirm(), Err(NumbersTaken));
+        let again = neighbour.clip();
+        assert_eq!(again.value(), FIRST_ID + 1);
+        assert_eq!(neighbour.confirm(), Ok(()));
+        assert_eq!(own.next(), FIRST_ID + 2);
+    }
+
+    /// Ничего не пронумеровав, соседу помешать нельзя.
+    #[test]
+    fn an_edit_without_new_objects_never_conflicts() {
+        let mut own = IdAllocator::default();
+        own.open_draft();
+        let mut neighbour = own.clone();
+        neighbour.clip();
+        assert_eq!(neighbour.confirm(), Ok(()));
+        assert_eq!(own.confirm(), Ok(()));
+    }
+
+    #[test]
+    fn a_file_continues_after_everything_it_has_ever_numbered() {
+        let next = |met, in_file| IdAllocator::resumed(met, in_file).map(|ids| ids.next());
+        assert_eq!(next(None, None), Some(FIRST_ID));
+        assert_eq!(next(Some(7), None), Some(8), "старый файл счётчика не знал");
+        assert_eq!(
+            next(Some(7), Some(20)),
+            Some(20),
+            "убранные номера помнит файл"
+        );
+        assert_eq!(next(Some(30), Some(20)), Some(31), "файл правили руками");
+        assert_eq!(next(Some(u64::MAX), None), None);
+        assert_eq!(next(None, Some(u64::MAX)), None);
     }
 }

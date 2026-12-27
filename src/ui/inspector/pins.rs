@@ -49,7 +49,8 @@ pub(super) fn show(
     let chosen = tool.chosen().filter(|_| is_open);
     numbers(ui, clip, pins, chosen, edits);
     if let Some(pin) = chosen.filter(|chosen| pins.numbers().any(|pin| pin == *chosen)) {
-        pin_header(ui, config, clip, pin, availability, edits);
+        let shown = (pin, pins.pin_name(pin));
+        pin_header(ui, config, clip, shown, availability, edits);
         let knobs = PinKnob::of(pin).map(|knob| named(knob, knob.knob().name()));
         rows(ui, config, selection, clip, &knobs, availability, edits);
         ui.add_space(6.0);
@@ -115,8 +116,8 @@ fn rows(
 fn numbers(ui: &mut Ui, clip: &Clip, pins: &Pins, chosen: Option<PinNumber>, edits: &mut Edits) {
     let known: Vec<PinNumber> = pins.numbers().collect();
     let chips = known.iter().map(|pin| NumberChip {
-        number: pin.value(),
-        name: pin_name(*pin),
+        number: pins.pin_label(*pin),
+        name: pins.pin_name(*pin),
         is_chosen: chosen == Some(*pin),
     });
     if let Some(place) = number_chips(ui, chips) {
@@ -128,21 +129,17 @@ fn numbers(ui: &mut Ui, clip: &Clip, pins: &Pins, chosen: Option<PinNumber>, edi
     }
 }
 
-fn pin_name(pin: PinNumber) -> String {
-    format!("Pin {}", pin.value())
-}
-
 fn pin_header(
     ui: &mut Ui,
     config: &AppConfig,
     clip: &Clip,
-    pin: PinNumber,
+    (pin, name): (PinNumber, String),
     availability: Availability,
     edits: &mut Edits,
 ) {
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
-        row.label(RichText::new(pin_name(pin)).color(config.theme.text_primary));
+        row.label(RichText::new(name).color(config.theme.text_primary));
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             if small_button(end, IconKind::Trash, "Remove pin", availability, config) {

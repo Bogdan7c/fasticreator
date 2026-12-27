@@ -300,7 +300,7 @@ impl Project {
         edit: MaskEdit,
         knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
-        // Счётчик номеров — часть документа: правка без новой маски не должна его сдвигать.
+        // Правка без новой маски номеров не тратит.
         let mut ids = self.ids.clone();
         let adds = matches!(edit, MaskEdit::Add { .. });
         let new_id = ids.mask();

@@ -44,29 +44,76 @@ use super::keyframes::{
     LegacyKeyframesFile, knob_animation_file, path_file, repeat_file, style_animation_file,
 };
 use super::knobs::{KnobValuesFile, knob_values_file};
+use super::labels::labels_file;
 use super::leads::lead_file;
 use super::luts::lut_files;
 use super::masks::masks_file;
 use super::motions::motions_file;
 use super::outside::choices_file;
 use super::particles::particles_file;
+use crate::model::identity::ProjectIdentity;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     AudioFile, ClipContentFile, ClipFile, FORMAT_NAME, FORMAT_VERSION, FileEnvelope, FrameRateFile,
-    FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile, ProjectFile,
-    RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile, TrackFile,
-    TrackKindFile, TransitionFile,
+    FrameSizeFile, IdentityFile, MarkerFile, MediaKindFile, MediaStreamsFile, PreviewQualityFile,
+    ProjectFile, RangeFile, RationalFile, SettingsFile, SourceFile, SpeechFixFile, StyleFile,
+    TrackFile, TrackKindFile, TransitionFile,
 };
+
+/// Что записывают: проект целиком или выдержку из него.
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectRecord<'a> {
+    document: &'a Project,
+    identity: Option<ProjectIdentity>,
+    next_number: Option<u64>,
+}
+
+impl<'a> ProjectRecord<'a> {
+    /// Файл проекта: он помнит, кто этот проект и какие номера в нём уже выдавали.
+    pub fn of_project(document: &'a Project, identity: Option<ProjectIdentity>) -> Self {
+        Self {
+            document,
+            identity,
+            next_number: Some(document.free_number()),
+        }
+    }
+
+    /// Документ для шаблона или помощника. Счётчику номеров там делать нечего, а от посторонних правок проекта запись
+    /// менялась бы, и тот же шаблон выглядел бы новым изданием.
+    pub const fn excerpt(document: &'a Project) -> Self {
+        Self {
+            document,
+            identity: None,
+            next_number: None,
+        }
+    }
+}
+
+impl<'a> From<&'a Project> for ProjectRecord<'a> {
+    fn from(document: &'a Project) -> Self {
+        Self::of_project(document, None)
+    }
+}
+
 // Превращаем документ в текст файла проекта.
-pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
+pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, WriteError> {
+    let ProjectRecord {
+        document,
+        identity,
+        next_number,
+    } = record.into();
     // Собираем конверт: шапка с версией плюс описание документа.
     let envelope = FileEnvelope {
         // Имя формата отличает наш файл от чужого.
         format: FORMAT_NAME.to_string(),
         // Версия формата растёт при изменении смысла полей.
         version: FORMAT_VERSION,
+        identity: identity.map(|identity| IdentityFile {
+            id: identity.id.to_string(),
+            copied_from: identity.copied_from.map(|id| id.to_string()),
+        }),
         // Описание документа.
-        project: project_file(project),
+        project: project_file(document, next_number),
     };
     // Печатаем читаемый JSON: файл проекта должен открываться глазами и сравниваться построчно.
     serde_json::to_vec_pretty(&envelope)
@@ -78,7 +125,7 @@ pub fn encode(project: &Project) -> Result<Vec<u8>, WriteError> {
 }
 
 // Описываем документ целиком.
-fn project_file(project: &Project) -> ProjectFile {
+fn project_file(project: &Project, next_number: Option<u64>) -> ProjectFile {
     // Файл всегда описывает главный монтаж, даже если сейчас открыт составной клип.
     let MontageFile {
         tracks,
@@ -89,6 +136,7 @@ fn project_file(project: &Project) -> ProjectFile {
         .map(montage_file)
         .unwrap_or_default();
     ProjectFile {
+        next_number: next_number.map(Into::into),
         settings: settings_file(project.settings()),
         formats: project.formats().iter().map(format_file).collect(),
         safe_zone: project.formats().main_zone().map(zone_file),
@@ -373,12 +421,18 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
                     .rests()
                     .map(|(pin, rest)| (pin.value(), [rest.x, rest.y]))
                     .collect(),
+                labels: labels_file(pins.records().map(|pin| (pin.number.value(), pin.label))),
                 values: knob_values_file(pins.values()),
                 animation: knob_animation_file(pins.keyframes()),
             }),
         copies: clip.copies().map(|copies| CopiesFile {
             guide: copies.guide().iter().map(|piece| piece.into()).collect(),
             zones: copies.zones().map(ZoneNumber::value).collect(),
+            zone_labels: labels_file(
+                copies
+                    .labelled_zones()
+                    .map(|(zone, label)| (zone.value(), label)),
+            ),
             values: knob_values_file(copies.values()),
             animation: knob_animation_file(copies.keyframes()),
         }),
@@ -679,6 +733,7 @@ mod tests {
             speech_fixes: Vec::new(),
             objects: Vec::new(),
             tables: Vec::new(),
+            next_number: None,
         })
         .expect("документ должен собраться");
         // Печатаем файл.

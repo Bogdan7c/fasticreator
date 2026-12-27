@@ -25,6 +25,7 @@ mod formulas;
 mod keyframes;
 /// Значения ручек эффектов.
 pub(crate) mod knobs;
+mod labels;
 mod leads;
 mod luts;
 /// Маски клипов и эффектов.
@@ -60,7 +61,8 @@ pub use read::{load_document, unresolved_sources};
 // Отдаём наружу имя файла по умолчанию и расширение файла проекта.
 pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, FORMER_FILE_EXTENSIONS};
 // Экспорт передаёт монтаж своему процессу в том же формате, что и файл проекта.
-pub use {numbers::Renumbering, read::decode, read::decode_renumbered, write::encode};
+pub use write::{ProjectRecord, encode};
+pub use {numbers::Renumbering, read::decode, read::decode_renumbered};
 
 /// Куски формата для личных полок: кривая, стиль титра и ручки эффекта лежат там теми же записями, что и
 /// в проекте.

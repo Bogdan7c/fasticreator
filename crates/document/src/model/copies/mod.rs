@@ -15,10 +15,11 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::marks::Marks;
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description, holds};
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::sync::LazyLock;
 
 /// Описания в том же порядке, что в `knobs.toml`.
 #[expect(clippy::panic, reason = "описания и имена встроены и проверены тестом")]
@@ -95,18 +96,6 @@ impl CopiesKnob {
     fn described(id: Id) -> Option<&'static Knob> {
         KNOBS.iter().find(|knob| knob.id() == id)
     }
-
-    /// Название для списка ключей: там не видно, чья это ручка, а «Turn» у копий не один.
-    pub fn label(id: Id) -> Option<String> {
-        if let Some((zone, knob)) = ZoneKnob::from_id(id) {
-            return Some(format!("{}: {}", zone.label(), knob.knob().name()));
-        }
-        let knob = Self::described(id)?;
-        Some(match knob.group() {
-            Some(group) => format!("Copies: {}, {}", knob.name(), group.to_lowercase()),
-            None => format!("Copies: {}", knob.name()),
-        })
-    }
 }
 
 /// Описание ручки копий или любой их зоны.
@@ -151,7 +140,7 @@ pub struct Copies {
     /// Клип с фигурой, вдоль которой или внутри которой стоят копии; разрезанный — всеми кусками. Пусто —
     /// фигуру не выбрали.
     guide: Vec<ClipId>,
-    zones: BTreeSet<ZoneNumber>,
+    zones: Marks<ZoneNumber>,
 }
 
 impl Inherit for Copies {
@@ -227,11 +216,11 @@ impl Copies {
         saved: &KnobValues,
         mut keyframes: KnobKeyframes,
         guide: Vec<ClipId>,
-        zones: impl IntoIterator<Item = ZoneNumber>,
+        zones: impl IntoIterator<Item = (ZoneNumber, u64)>,
     ) -> Self {
         let mut fresh = Self {
             guide,
-            zones: zones.into_iter().take(MOST_ZONES).collect(),
+            zones: Marks::restored(zones, MOST_ZONES),
             ..Self::default()
         };
         for (key, value) in saved {
@@ -246,7 +235,19 @@ impl Copies {
     pub fn knob(&self, key: Id) -> Option<&'static Knob> {
         CopiesKnob::described(key).or_else(|| {
             let (zone, knob) = ZoneKnob::from_id(key)?;
-            self.zones.contains(&zone).then(|| knob.knob())
+            self.zones.contains(zone).then(|| knob.knob())
+        })
+    }
+
+    /// Название ручки для списка ключей: там не видно, чья она, а «Turn» у копий не один.
+    pub fn knob_label(&self, id: Id) -> Option<String> {
+        if let Some((zone, knob)) = ZoneKnob::from_id(id) {
+            return Some(format!("{}: {}", self.zone_name(zone), knob.knob().name()));
+        }
+        let knob = CopiesKnob::described(id)?;
+        Some(match knob.group() {
+            Some(group) => format!("Copies: {}, {}", knob.name(), group.to_lowercase()),
+            None => format!("Copies: {}", knob.name()),
         })
     }
 
@@ -416,8 +417,8 @@ impl CopiesKnob {
 }
 
 weighs!(Copies {
-    heap: [values, keyframes],
-    lists: [guide, zones],
+    heap: [values, keyframes, zones],
+    lists: [guide],
     plain: [],
     shared: [],
 });

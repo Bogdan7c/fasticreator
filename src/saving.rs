@@ -2,6 +2,7 @@
 //!
 //! Ведёт сохранение приложение, а объясняет его тот, кто показывает. Здесь только их общий язык.
 use crate::{
+    model::identity::ProjectIdentity,
     model::{ids::MediaId, project::Project},
     project_file::{LoadError, WriteError},
 };
@@ -63,6 +64,8 @@ pub enum SaveEvent {
     SaveUnavailable,
     // Проект прочитан из файла: приложение заменяет документ целиком.
     ProjectOpened {
+        /// Личность, записанная в файле.
+        identity: Option<ProjectIdentity>,
         // Путь файла проекта.
         path: PathBuf,
         // Прочитанный документ: он уже проверен целиком.

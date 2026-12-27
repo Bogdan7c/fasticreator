@@ -142,6 +142,7 @@ fn a_reopened_project_hears_its_song_again() {
     let saved = crate::project_file::encode(scene.window.app().document()).unwrap();
     let opened = crate::project_file::decode(&saved).unwrap();
     let origin = DocumentOrigin::File {
+        identity: None,
         written_at: Some(std::time::SystemTime::UNIX_EPOCH),
     };
     scene.window.app().replace_document(opened, origin);

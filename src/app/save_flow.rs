@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 // Импортируем владельца документа и состояние сохранности.
-use crate::editor::{EditorController, SaveState};
+use crate::editor::{EditorController, SaveState, SaveTarget};
 // Импортируем идентификатор источника: библиотека покажет недоступные файлы.
 use crate::model::ids::MediaId;
 // Импортируем документ проекта: новый проект и прочитанный файл приходят целиком.
@@ -553,12 +553,16 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
         reason: SaveReason,
     ) -> bool {
+        let target = match self.location.as_deref() {
+            Some(own) if !is_same_file(own, &path) => SaveTarget::OtherFile,
+            _ => SaveTarget::OwnFile,
+        };
         if self.location.is_none() {
             self.location = Some(path.clone());
         }
         // Владелец документа даёт снимок: он же станет эталоном сохранности.
         let begin = match reason {
-            SaveReason::User => controller.begin_save(),
+            SaveReason::User => controller.begin_save(target),
             SaveReason::Autosave => controller.begin_autosave(),
         };
         let Some(begin) = begin else {
@@ -577,6 +581,7 @@ impl SaveFlow {
             path,
             // Снимок документа: его записывает исполнитель.
             document: begin.snapshot,
+            identity: begin.identity,
         });
         // Разбираем исход отправки задания.
         match submitted {
@@ -663,6 +668,7 @@ impl SaveFlow {
                     path,
                     // Прочитанный документ.
                     document: Box::new(loaded.document),
+                    identity: loaded.identity,
                     // Время последней записи файла.
                     written_at: loaded.written_at,
                     // Источники без доступного файла.
@@ -705,4 +711,10 @@ impl SaveFlow {
             SaveState::Dirty | SaveState::Saving | SaveState::SaveFailed
         )
     }
+}
+
+/// Один ли это файл. Ссылки раскрываются: имя другое, а файл может быть тот же.
+fn is_same_file(own: &Path, chosen: &Path) -> bool {
+    own == chosen
+        || matches!((own.canonicalize(), chosen.canonicalize()), (Ok(own), Ok(chosen)) if own == chosen)
 }

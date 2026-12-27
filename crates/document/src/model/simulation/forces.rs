@@ -11,22 +11,23 @@ pub const MOST_FORCES: usize = 8;
 /// Начало имени ручки в файле проекта. Менять нельзя: старые ключи потеряли бы свою силу.
 const PREFIX: &str = "force-";
 
-/// Номер силы у клипа: по нему её зовут и человек, и ключи.
+/// Номер силы: по нему её зовут ключи и команды. Человек видит подпись ([`Simulation::force_name`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ForceNumber(u32);
+pub struct ForceNumber(u64);
 
 impl ForceNumber {
     /// `None` — номеров с нуля не бывает.
-    pub fn new(number: u32) -> Option<Self> {
+    pub fn new(number: u64) -> Option<Self> {
         (number > 0).then_some(Self(number))
     }
 
-    pub const fn value(self) -> u32 {
-        self.0
+    /// Номер от счётчика проекта: нуля он не выдаёт.
+    pub(in crate::model) const fn issued(number: u64) -> Self {
+        Self(number)
     }
 
-    pub fn label(self) -> String {
-        format!("Force {}", self.0)
+    pub const fn value(self) -> u64 {
+        self.0
     }
 }
 
@@ -118,12 +119,21 @@ pub struct Force {
 
 impl Simulation {
     pub fn forces(&self) -> impl Iterator<Item = ForceNumber> {
-        self.forces.iter().copied()
+        self.forces.numbers()
     }
 
-    /// Номер, который получит следующая сила.
-    pub fn next_force(&self) -> ForceNumber {
-        ForceNumber(self.forces.last().map_or(0, |last| last.0) + 1)
+    /// Число, под которым силу видит человек.
+    pub fn force_label(&self, force: ForceNumber) -> u64 {
+        self.forces.label_of(force).unwrap_or(force.value())
+    }
+
+    pub fn force_name(&self, force: ForceNumber) -> String {
+        format!("Force {}", self.force_label(force))
+    }
+
+    /// Силы вместе с подписями: так они лежат в файле.
+    pub fn labelled_forces(&self) -> impl Iterator<Item = (ForceNumber, u64)> {
+        self.forces.labelled()
     }
 
     /// Силы в момент `at` от начала клипа.
@@ -176,6 +186,7 @@ impl Simulation {
     /// Новая сила с серединой в `place`. `None` — сил уже слишком много.
     pub(crate) fn add_force(
         &mut self,
+        force: ForceNumber,
         push: ForcePush,
         place: MaskVector,
         radius: f32,
@@ -184,9 +195,8 @@ impl Simulation {
         if self.forces.len() >= MOST_FORCES || !is_sound {
             return None;
         }
-        let force = self.next_force();
-        self.forces.insert(force);
         let push = Id::new(push.key()).map(KnobValue::Choice)?;
+        self.forces.add(force);
         for (knob, value) in [
             (ForceKnob::Push, push),
             (
@@ -205,6 +215,6 @@ impl Simulation {
         let is_own = |key: Id| ForceKnob::from_id(key).is_some_and(|(known, _)| known == force);
         self.values.retain(|key, _| !is_own(*key));
         self.keyframes.retain(|key| !is_own(key));
-        self.forces.remove(&force)
+        self.forces.remove(force)
     }
 }

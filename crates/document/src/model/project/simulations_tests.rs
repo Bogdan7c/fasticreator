@@ -56,18 +56,14 @@ fn refusals_leave_the_project_alone() {
 #[test]
 fn forces_run_out_and_their_numbers_come_back() {
     let (mut project, snow, _) = scene();
-    for _ in 0..MOST_FORCES {
-        project
-            .add_particle_force(snow, ForcePush::Attract, HERE)
-            .unwrap();
-    }
+    let add = |project: &mut Project| project.add_particle_force(snow, ForcePush::Attract, HERE);
+    let forces: Vec<_> = (0..MOST_FORCES).map(|_| add(&mut project)).collect();
     let extra = project.add_particle_force(snow, ForcePush::Attract, HERE);
     assert_eq!(extra, Err(ClipOpError::TooManyForces));
-    let first = ForceNumber::new(1).unwrap();
+    let first = forces[0].unwrap();
     project.remove_particle_force(snow, first).unwrap();
-    project
-        .add_particle_force(snow, ForcePush::Attract, HERE)
-        .unwrap();
+    let again = add(&mut project).unwrap();
+    assert!(!forces.contains(&Ok(again)), "номер убранной силы ничей");
 }
 
 /// Источник и картинка — это ссылки: удалённый клип из них уходит, а половины разрезанного остаются обе.

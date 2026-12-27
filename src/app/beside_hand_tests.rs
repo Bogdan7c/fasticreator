@@ -172,9 +172,13 @@ fn saving_under_a_moving_hand_writes_what_is_settled() {
     let settled = window.app().document().clone();
     window.app().apply_actions(vec![EditorAction::BeginGesture]);
     fade(&mut window, clip, 40.0);
-    let begin = window.app().controller.begin_save().unwrap();
+    let begin = window
+        .app()
+        .controller
+        .begin_save(crate::editor::SaveTarget::OwnFile)
+        .unwrap();
     let writer = AtomicProjectWriter::new();
-    crate::project_file::save_document(&begin.snapshot, &path, &writer).unwrap();
+    crate::project_file::save_document(begin.snapshot.as_ref(), &path, &writer).unwrap();
     window
         .app()
         .controller

@@ -47,7 +47,6 @@ pub(super) fn show(
     let button = section_header_with(ui, config, "Zones", Some(button), availability);
     if button.is_some_and(|button| button.clicked()) {
         edits.commands.push(first_zone(selection, clip));
-        edits.zone = Some((clip.id(), copies.next_zone()));
     }
     let Some(open) = desk.open_of(clip) else {
         return;
@@ -55,15 +54,16 @@ pub(super) fn show(
     let zones: Vec<ZoneNumber> = copies.zones().collect();
     if zones.len() > 1 {
         let chips = zones.iter().map(|zone| NumberChip {
-            number: zone.value(),
-            name: zone.label(),
+            number: copies.zone_label(*zone),
+            name: copies.zone_name(*zone),
             is_chosen: *zone == open,
         });
         if let Some(place) = number_chips(ui, chips) {
             edits.zone = Some((clip.id(), zones[place]));
         }
     }
-    zone_header(ui, config, clip, open, availability, edits);
+    let named = (open, copies.zone_name(open));
+    zone_header(ui, config, clip, named, availability, edits);
     let knobs = knobs_of(selection, clip, copies, open);
     let frame = selection.document().settings().frame_size();
     let panel = KnobPanel {
@@ -122,13 +122,13 @@ fn zone_header(
     ui: &mut Ui,
     config: &AppConfig,
     clip: &Clip,
-    zone: ZoneNumber,
+    (zone, name): (ZoneNumber, String),
     availability: Availability,
     edits: &mut Edits,
 ) {
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
-        row.label(RichText::new(zone.label()).color(config.theme.text_primary));
+        row.label(RichText::new(name).color(config.theme.text_primary));
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             if small_button(end, IconKind::Trash, "Remove zone", availability, config) {

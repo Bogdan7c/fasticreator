@@ -9,6 +9,7 @@ use crate::model::ids::{
     ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, ObjectId, TableId, TrackId,
     TransitionId,
 };
+use crate::model::{copies::ZoneNumber, pins::PinNumber, simulation::ForceNumber};
 // Импортируем край клипа: обрезка описывает, какой край сдвинулся.
 use crate::model::project::{ClipEdge, FoldedPicture, LostOnUnfold};
 
@@ -73,11 +74,26 @@ pub enum DocumentChange {
     ClipPinsChanged {
         clip: ClipId,
     },
+    /// Новая булавка: её сразу и держат.
+    PinAdded {
+        clip: ClipId,
+        pin: PinNumber,
+    },
     ClipCopiesChanged {
         clip: ClipId,
     },
+    /// Новая зона копий: интерфейс открывает её ручки.
+    ZoneAdded {
+        clip: ClipId,
+        zone: ZoneNumber,
+    },
     ClipParticlesChanged {
         clip: ClipId,
+    },
+    /// Новая сила частиц: интерфейс открывает её ручки.
+    ForceAdded {
+        clip: ClipId,
+        force: ForceNumber,
     },
     ClipPhysicsChanged {
         clip: ClipId,

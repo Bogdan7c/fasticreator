@@ -9,6 +9,8 @@
 // Подмодуль устойчивых идентификаторов документа.
 pub mod belonging;
 pub mod beside;
+/// Чем один проект отличается от другого.
+pub mod identity;
 pub mod ids;
 // Подмодуль точного времени и полуоткрытых интервалов.
 pub mod time;
@@ -43,6 +45,8 @@ pub mod keyframe;
 pub mod knowledge;
 // Описания числовых ручек: названия, единицы и пределы.
 pub mod knobs;
+/// Номера и подписи того, что лежит внутри клипа.
+mod marks;
 // Маски клипов и эффектов.
 pub mod mask;
 pub mod matte;

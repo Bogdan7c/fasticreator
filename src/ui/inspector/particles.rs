@@ -233,7 +233,6 @@ fn show_forces(
         edits
             .commands
             .push(first_force(selection, clip, simulation));
-        edits.force = Some((clip.id(), simulation.next_force()));
     }
     let Some(open) = desk.open_of(clip) else {
         return;
@@ -241,15 +240,16 @@ fn show_forces(
     let forces: Vec<ForceNumber> = simulation.forces().collect();
     if forces.len() > 1 {
         let chips = forces.iter().map(|force| NumberChip {
-            number: force.value(),
-            name: force.label(),
+            number: simulation.force_label(*force),
+            name: simulation.force_name(*force),
             is_chosen: *force == open,
         });
         if let Some(place) = number_chips(ui, chips) {
             edits.force = Some((clip.id(), forces[place]));
         }
     }
-    force_header(ui, config, clip, open, availability, edits);
+    let named = (open, simulation.force_name(open));
+    force_header(ui, config, clip, named, availability, edits);
     let knobs = simulation.force_knobs(open, clip.local_time(selection.playhead()));
     let frame = selection.document().settings().frame_size();
     let panel = KnobPanel {
@@ -307,13 +307,13 @@ fn force_header(
     ui: &mut Ui,
     config: &AppConfig,
     clip: &Clip,
-    force: ForceNumber,
+    (force, name): (ForceNumber, String),
     availability: Availability,
     edits: &mut Edits,
 ) {
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
-        row.label(RichText::new(force.label()).color(config.theme.text_primary));
+        row.label(RichText::new(name).color(config.theme.text_primary));
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             if small_button(end, IconKind::Trash, "Remove force", availability, config) {

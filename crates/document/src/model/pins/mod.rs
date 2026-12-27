@@ -8,10 +8,11 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick_each};
+use crate::model::marks::next_label;
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description};
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{collections::BTreeMap, fmt, sync::LazyLock};
 
 /// Больше булавок движок разом не считает: предел шейдера, а не вкуса.
 pub const MOST_PINS: usize = 32;
@@ -19,18 +20,22 @@ pub const MOST_PINS: usize = 32;
 /// Начало имени ручки в файле проекта. Менять нельзя: старые ключи потеряли бы свою булавку.
 const PREFIX: &str = "pin-";
 
-/// Номер булавки у клипа: по нему её зовут и человек, и ключи. Номера удалённых не повторяются, пока
-/// есть хоть одна с большим.
+/// Номер булавки: по нему её зовут ключи и команды. Человек видит подпись ([`Pins::pin_name`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PinNumber(u32);
+pub struct PinNumber(u64);
 
 impl PinNumber {
     /// `None` — номеров с нуля не бывает.
-    pub fn new(number: u32) -> Option<Self> {
+    pub fn new(number: u64) -> Option<Self> {
         (number > 0).then_some(Self(number))
     }
 
-    pub const fn value(self) -> u32 {
+    /// Номер от счётчика проекта: нуля он не выдаёт.
+    pub(in crate::model) const fn issued(number: u64) -> Self {
+        Self(number)
+    }
+
+    pub const fn value(self) -> u64 {
         self.0
     }
 }
@@ -107,15 +112,6 @@ impl PinKnob {
         };
         &KNOBS[place]
     }
-
-    /// Название для списка ключей: там не видно, чья это ручка.
-    pub fn label(self) -> String {
-        let name = self.knob().name();
-        self.pin().map_or_else(
-            || format!("Pins: {name}"),
-            |pin| format!("Pin {}: {name}", pin.0),
-        )
-    }
 }
 
 /// Одна булавка в какой-то момент, в точках клипа.
@@ -131,10 +127,34 @@ pub struct PinPlace {
     pub size: f32,
 }
 
+/// Место булавки на несогнутой картинке и её подпись.
+#[derive(Clone, Copy, PartialEq)]
+struct PinHome {
+    rest: MaskVector,
+    label: u64,
+}
+
+/// Без подписи: по этому тексту узнают посчитанную физику, а от подписи она не меняется.
+impl fmt::Debug for PinHome {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.rest.fmt(formatter)
+    }
+}
+
+/// Булавка, какой она лежит в файле.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PinRecord {
+    pub number: PinNumber,
+    /// Место на несогнутой картинке.
+    pub rest: MaskVector,
+    /// Число, под которым её видит человек.
+    pub label: u64,
+}
+
 /// Все булавки клипа вместе с их ключами.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pins {
-    rests: BTreeMap<PinNumber, MaskVector>,
+    rests: BTreeMap<PinNumber, PinHome>,
     values: KnobValues,
     keyframes: KnobKeyframes,
 }
@@ -152,11 +172,18 @@ impl Inherit for Pins {
 impl Pins {
     /// Булавки из файла. Лишние, чужие и бесконечные не остаются.
     pub fn restored(
-        rests: impl IntoIterator<Item = (PinNumber, MaskVector)>,
+        pins: impl IntoIterator<Item = PinRecord>,
         saved: KnobValues,
         mut keyframes: KnobKeyframes,
     ) -> Self {
-        let sound = rests.into_iter().filter(|(_, rest)| is_sound(*rest));
+        let sound = pins.into_iter().filter(|pin| is_sound(pin.rest));
+        let sound = sound.map(
+            |PinRecord {
+                 number,
+                 rest,
+                 label,
+             }| (number, PinHome { rest, label }),
+        );
         let mut fresh = Self {
             rests: sound.take(MOST_PINS).collect(),
             ..Self::default()
@@ -174,7 +201,35 @@ impl Pins {
     }
 
     pub fn rests(&self) -> impl Iterator<Item = (PinNumber, MaskVector)> {
-        self.rests.iter().map(|(number, rest)| (*number, *rest))
+        self.records().map(|pin| (pin.number, pin.rest))
+    }
+
+    /// Булавки, какими их кладут в файл.
+    pub fn records(&self) -> impl Iterator<Item = PinRecord> {
+        self.rests.iter().map(|(number, home)| PinRecord {
+            number: *number,
+            rest: home.rest,
+            label: home.label,
+        })
+    }
+
+    /// Число, под которым булавку видит человек.
+    pub fn pin_label(&self, pin: PinNumber) -> u64 {
+        self.rests.get(&pin).map_or(pin.value(), |home| home.label)
+    }
+
+    pub fn pin_name(&self, pin: PinNumber) -> String {
+        format!("Pin {}", self.pin_label(pin))
+    }
+
+    /// Название ручки для списка ключей: там не видно, чья она.
+    pub fn knob_label(&self, id: Id) -> Option<String> {
+        let knob = PinKnob::from_id(id)?;
+        let name = knob.knob().name();
+        Some(match knob.pin() {
+            Some(pin) => format!("{}: {name}", self.pin_name(pin)),
+            None => format!("Pins: {name}"),
+        })
     }
 
     pub fn numbers(&self) -> impl Iterator<Item = PinNumber> {
@@ -239,17 +294,21 @@ impl Pins {
 
     /// Прикалывает картинку там, где она сейчас под точкой `place`. Согнутая картинка от новой булавки
     /// не прыгает. `None` — булавок уже слишком много.
-    pub(crate) fn add(&mut self, place: MaskVector, at: Time) -> Option<PinNumber> {
+    pub(crate) fn add(
+        &mut self,
+        number: PinNumber,
+        place: MaskVector,
+        at: Time,
+    ) -> Option<PinNumber> {
         if self.rests.len() >= MOST_PINS || !is_sound(place) {
             return None;
         }
-        let last = self.rests.keys().next_back();
-        let number = PinNumber(last.map_or(0, |last| last.0) + 1);
         let rest = self.rest_under(place, at);
         // Картинка здесь не согнута: булавка стоит ровно на своём месте, а не в стотысячной доле от него.
         let is_still = rest.minus(place).length() < SAME_PLACE;
         let rest = if is_still { place } else { rest };
-        self.rests.insert(number, rest);
+        let label = next_label(self.rests.values().map(|home| home.label));
+        self.rests.insert(number, PinHome { rest, label });
         let shift = place.minus(rest);
         self.set_constant(PinKnob::Shift(number).id(), &shift.into());
         Some(number)

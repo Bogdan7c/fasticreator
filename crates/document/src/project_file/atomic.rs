@@ -11,13 +11,10 @@ use std::path::{Path, PathBuf};
 // Импортируем системное время: время успешной записи берётся в момент замены файла.
 use std::time::SystemTime;
 
-// Импортируем документ: исполнитель записи получает его целиком.
-use crate::model::project::Project;
-
 // Импортируем причину отказа записи.
 use super::error::WriteError;
 // Импортируем кодирование документа в байты файла.
-use super::write::encode;
+use super::write::{ProjectRecord, encode};
 
 // Результат успешной записи файла проекта.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,16 +66,16 @@ impl ProjectWriter for AtomicProjectWriter {
 }
 
 // Сохраняем документ по пути через заданного исполнителя.
-pub fn save_document(
-    // Документ, который сохраняется.
-    project: &Project,
+pub fn save_document<'a>(
+    // Документ, который сохраняется, и личность проекта.
+    record: impl Into<ProjectRecord<'a>>,
     // Путь файла проекта.
     path: &Path,
     // Исполнитель записи: настоящий файл или подставной в тестах.
     writer: &dyn ProjectWriter,
 ) -> Result<SavedFile, WriteError> {
     // Сначала превращаем документ в текст файла: ошибка кодирования не трогает диск.
-    let bytes = encode(project)?;
+    let bytes = encode(record)?;
     // Затем просим исполнителя заменить файл.
     let written_at = writer.write(path, &bytes)?;
     // Отдаём результат успешной записи.

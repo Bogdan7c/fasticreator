@@ -107,7 +107,7 @@ impl Project {
             if world.is_built_like(self) {
                 self.keep_look(look, &world);
             }
-            self.ids = self.ids.clone().max(world.ids);
+            self.ids.skip_to(world.ids.next());
         }
         self.pass_to_looks(before);
         self.compounds.worn = worn;

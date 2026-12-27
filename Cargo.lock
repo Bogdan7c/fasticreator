@@ -1272,6 +1272,7 @@ dependencies = [
  "flate2",
  "formula",
  "futures-util",
+ "getrandom 0.4.3",
  "gpu",
  "image",
  "lettering",

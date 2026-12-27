@@ -20,6 +20,7 @@ mod looks;
 mod luts;
 mod mix;
 mod motions;
+mod numbers;
 mod outside;
 mod particles;
 mod physics;

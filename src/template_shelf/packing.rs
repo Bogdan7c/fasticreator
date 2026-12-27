@@ -2,7 +2,7 @@
 use super::{ShelfPlaces, free_place, store};
 use crate::{
     model::project::{Project, TemplateMark},
-    project_file::{WriteError, encode},
+    project_file::{ProjectRecord, WriteError, encode},
 };
 use lettering::{FontLuggage, Fonts};
 use std::{
@@ -85,7 +85,7 @@ pub(super) fn pack(
         let limit = places.most_bytes;
         return Err(PackError::TooLarge { size, limit });
     }
-    let project = encode(&parcel).map_err(PackError::Project)?;
+    let project = encode(ProjectRecord::excerpt(&parcel)).map_err(PackError::Project)?;
     // Имена картинок сделаны из их содержимого и записаны в монтаже: другая картинка — другое издание.
     let edition = print_of(project.as_slice())?.short();
     let key = match &draft.instead_of {

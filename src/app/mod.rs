@@ -8,6 +8,7 @@ mod shortened;
 mod sound_keeper;
 mod transcript;
 
+use crate::identity::SystemIdentities;
 use crate::library::CreativeEntry;
 use egui::{Key, Modifiers, ViewportCommand};
 use property::Id;
@@ -431,6 +432,15 @@ impl EditorApp {
         // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
         let workspace = Workspace::load(store, &config.layout);
         let history = workspace.settings().history.limits();
+        // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
+        let save = SaveFlow::new(
+            Box::new(AtomicProjectWriter::new()),
+            Box::new(SystemFilePicker::default()),
+        );
+        let save = save.with_autosave(workspace.settings().autosave);
+        // Документ монтажа вместе с ревизией живёт у контроллера.
+        let controller = EditorController::with_history(document, history)
+            .naming_projects(Box::new(SystemIdentities));
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Self {
             close: close::CloseState::Open,
@@ -514,8 +524,7 @@ impl EditorApp {
             config,
             // Начальное состояние интерфейса.
             state: UiState::with_project_name(name),
-            // Документ монтажа вместе с ревизией живёт у контроллера.
-            controller: EditorController::with_history(document, history),
+            controller,
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
             awaited_picture: None,
@@ -554,12 +563,7 @@ impl EditorApp {
             relinks: relink::Relinks::default(),
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,
-            // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
-            save: SaveFlow::new(
-                Box::new(AtomicProjectWriter::new()),
-                Box::new(SystemFilePicker::default()),
-            )
-            .with_autosave(workspace.settings().autosave),
+            save,
             // Буфер событий файла пока пуст.
             save_events: Vec::new(),
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
@@ -1240,11 +1244,16 @@ impl EditorApp {
                 SaveEvent::ProjectOpened {
                     path,
                     document,
+                    identity,
                     written_at,
                     ..
                 } => {
                     // Документ меняется целиком: приложение не собирает его по частям.
-                    self.replace_document(*document, DocumentOrigin::File { written_at });
+                    let origin = DocumentOrigin::File {
+                        written_at,
+                        identity,
+                    };
+                    self.replace_document(*document, origin);
                     self.physics.is_other_document = true;
                     // Шапка показывает имя открытого файла, а не прежнее название.
                     self.state
@@ -1987,6 +1996,11 @@ impl EditorApp {
             }
             // Новая маска сразу открыта: её ручки уже в просмотре.
             DocumentChange::MaskAdded { mask, .. } => self.state.mask_tool.edit(*mask),
+            DocumentChange::PinAdded { pin, .. } => self.state.pin_tool.choose(Some(*pin)),
+            DocumentChange::ZoneAdded { clip, zone } => self.state.zones.choose(*clip, *zone),
+            DocumentChange::ForceAdded { clip, force } => {
+                self.state.particles.choose(*clip, *force);
+            }
             // Найденный предмет сразу виден на кадре вместе с путём.
             DocumentChange::ObjectTracked { object } => self.state.track_tool.open(*object),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.

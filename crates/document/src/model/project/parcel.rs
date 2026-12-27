@@ -115,11 +115,6 @@ impl Project {
             .collect()
     }
 
-    /// Номер, начиная с которого в проекте всё свободно.
-    pub fn free_number(&self) -> u64 {
-        self.ids.next()
-    }
-
     /// Ставит графику посылки посередине кадра `frame` так, чтобы она заняла его долю `share`: на плитке
     /// маленькую плашку иначе не разглядеть.
     pub fn show_closer(&mut self, frame: FrameSize, share: f32, knowledge: &Knowledge) {
@@ -177,7 +172,7 @@ impl Project {
         let subject = subject.ok_or(ClipOpError::CompoundExpected)?;
         // Правка многошаговая: отказ на полпути не должен оставить следа.
         let mut staged = self.clone();
-        staged.ids = staged.ids.max(parcel.ids.clone());
+        staged.ids.skip_to(parcel.ids.next());
         staged.take_belongings(parcel)?;
         let is_renewed = delivery == Delivery::Renew;
         for entry in parcel.compounds() {

@@ -44,7 +44,7 @@ fn entering_a_compound_is_not_an_edit() {
     let mut test = test_document();
     let (inside, _) = fold(&mut test.controller, vec![test.video_clip]);
     let before = test.controller.revision();
-    let save = test.controller.begin_save().unwrap();
+    let save = test.controller.begin_save(SaveTarget::OwnFile).unwrap();
     test.controller
         .complete_save(save.ticket, std::time::SystemTime::UNIX_EPOCH);
     let after = test.controller.enter_sequence(inside).unwrap();

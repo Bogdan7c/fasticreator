@@ -25,6 +25,7 @@ mod compounds;
 mod formats;
 mod history;
 mod looks;
+mod numbers;
 mod sharing;
 
 // Переводим секунды теста в точное время документа.

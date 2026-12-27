@@ -321,7 +321,7 @@ fn pins_come_back() {
     assert_eq!(decode(&text).unwrap(), project);
     let mut file: Value = serde_json::from_slice(&text).unwrap();
     let pins = file.pointer_mut("/project/tracks/0/clips/0/pins").unwrap();
-    let turn = pins["values"]["pin-2-turn"].clone();
+    let turn = pins["values"][PinKnob::Turn(other).id().as_str()].clone();
     assert!(turn.is_object() || turn.is_number(), "{turn}");
     pins["values"]["pin-9-turn"] = turn;
     let restored = decode(&serde_json::to_vec(&file).unwrap()).unwrap();

@@ -14,7 +14,7 @@ use std::time::SystemTime;
 fn simulate_successful_save(controller: &mut EditorController) {
     // Начинаем запись: контрольная точка делает снимок документа.
     let begin = controller
-        .begin_save()
+        .begin_save(SaveTarget::OwnFile)
         .expect("запись начинается, если она не идёт");
     // Подтверждаем успех: время приходит от исполнителя записи.
     assert!(controller.complete_save(begin.ticket, SystemTime::UNIX_EPOCH));

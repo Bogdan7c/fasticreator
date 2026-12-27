@@ -10,7 +10,7 @@ use crate::engine::{
     smooth_frames::SmoothRecipe,
 };
 use crate::model::project::Project;
-use crate::project_file;
+use crate::project_file::{self, ProjectRecord};
 use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle, reshape::SpareSpace};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -52,7 +52,7 @@ pub(super) struct ExportTask {
 impl ExportTask {
     pub(super) fn new(snapshot: &ExportSnapshot) -> Result<Self, String> {
         let request = snapshot.request();
-        let project = project_file::encode(snapshot.project())
+        let project = project_file::encode(ProjectRecord::excerpt(snapshot.project()))
             .map_err(|error| format!("The project cannot be handed over: {error:?}"))?;
         let rate = request.frame_rate.ratio();
         let rate_part = |value: u64| u32::try_from(value).map_err(|error| error.to_string());

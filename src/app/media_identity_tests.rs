@@ -14,7 +14,7 @@ fn content_of(app: &EditorApp, media: MediaId) -> PictureKey {
     app.document().media_source(media).unwrap().picture_key()
 }
 
-// Новый source после Undo может занять прежний MediaId, но не адрес прежней миниатюры.
+// Новый source после Undo не занимает ни прежнего MediaId, ни адреса прежней миниатюры.
 #[test]
 fn adding_a_source_after_undo_does_not_reuse_another_files_thumbnail() {
     let mut app = EditorApp::for_tests_with_project(
@@ -36,11 +36,7 @@ fn adding_a_source_after_undo_does_not_reuse_another_files_thumbnail() {
         let media = app.document().media_sources()[0].id();
         let content = content_of(&app, media);
         if let Some((old_content, _)) = previous {
-            assert_eq!(
-                content.media(),
-                old_content.media(),
-                "сценарий должен повторно использовать MediaId"
-            );
+            assert_ne!(content.media(), old_content.media());
             assert_ne!(content, old_content);
             assert!(app.library_media.thumbnail(content).is_none());
         }
@@ -75,7 +71,10 @@ fn relinking_back_to_the_saved_path_restores_saved_state() {
     };
     app.apply_actions(vec![relink("/review/saved.mp4")]);
     let saved_content = content_of(&app, media);
-    let begin = app.controller.begin_save().unwrap();
+    let begin = app
+        .controller
+        .begin_save(crate::editor::SaveTarget::OwnFile)
+        .unwrap();
     assert!(
         app.controller
             .complete_save(begin.ticket, SystemTime::UNIX_EPOCH)

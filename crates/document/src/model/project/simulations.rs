@@ -334,11 +334,13 @@ impl Project {
         clip: ClipId,
         push: ForcePush,
         (place, radius): (MaskVector, f32),
-    ) -> Result<EditOutcome, ClipOpError> {
-        self.edit_simulation(clip, |simulation| {
-            let added = simulation.add_force(push, place, radius);
-            added.map(|_| ()).ok_or(ClipOpError::TooManyForces)
-        })
+    ) -> Result<ForceNumber, ClipOpError> {
+        let force = self.ids.force();
+        let clip = self.editable_clip_mut(clip)?;
+        let simulation = clip.simulation_mut().ok_or(ClipOpError::NoParticles)?;
+        simulation
+            .add_force(force, push, place, radius)
+            .ok_or(ClipOpError::TooManyForces)
     }
 
     pub(crate) fn remove_particle_force(

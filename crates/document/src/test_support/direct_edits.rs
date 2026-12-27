@@ -115,7 +115,7 @@ opened_for_tests! {
         fn set_particle_source(&mut self, clip: ClipId, source: ClipId) -> Result<EditOutcome, ClipOpError>;
         fn set_particle_meeting(&mut self, clip: ClipId, meeting: MeetingKind, object: Option<ClipId>) -> Result<EditOutcome, ClipOpError>;
         fn set_particle_clip(&mut self, clip: ClipId, picture: ClipId) -> Result<EditOutcome, ClipOpError>;
-        fn add_particle_force(&mut self, clip: ClipId, push: ForcePush, place: (MaskVector, f32)) -> Result<EditOutcome, ClipOpError>;
+        fn add_particle_force(&mut self, clip: ClipId, push: ForcePush, place: (MaskVector, f32)) -> Result<ForceNumber, ClipOpError>;
         fn remove_particle_force(&mut self, clip: ClipId, force: ForceNumber) -> Result<EditOutcome, ClipOpError>;
         fn set_simulation_values(&mut self, clip: ClipId, values: &KnobValues) -> Result<EditOutcome, ClipOpError>;
         fn set_clips_blur(&mut self, clips: &[ClipId], blur: ClipBlur) -> Result<EditOutcome, ClipOpError>;

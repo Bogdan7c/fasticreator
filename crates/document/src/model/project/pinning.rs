@@ -32,10 +32,12 @@ impl Project {
         place: MaskVector,
         at: Time,
     ) -> Result<PinNumber, ClipOpError> {
+        let number = self.ids.pin();
         let clip = self.editable_clip_mut(clip)?;
         let local = clip.local_time(at);
         let pins = clip.pins_mut().ok_or(ClipOpError::PinRejected)?;
-        pins.add(place, local).ok_or(ClipOpError::PinRejected)
+        pins.add(number, place, local)
+            .ok_or(ClipOpError::PinRejected)
     }
 
     pub(crate) fn remove_pin(

@@ -5,6 +5,7 @@
 //! ([`OutsideChoices`]). Хранится только изменённое: нетронутая ручка повторяет содержимое, и правка
 //! внутри видна во всех копиях.
 use super::{
+    ids::IdAllocator,
     ids::{ClipId, MediaId},
     keyframe::{KeyframeError, KeyframeParameter, KnobKeyframes, TrackEdit},
     time::Time,
@@ -100,22 +101,31 @@ pub struct FaceKnob {
 /// Все ручки, которые графика показывает снаружи, по порядку.
 pub type Face = Arc<[FaceKnob]>;
 
-/// Постоянное имя новой ручки, какого в списке ещё нет.
-pub(in crate::model) fn fresh_id(socket: Socket, list: &[OutsideKnob]) -> Option<Id> {
+/// Постоянное имя новой ручки. Копии графики помнят по нему свои значения, поэтому второй раз его не выдают.
+pub(in crate::model) fn fresh_id(socket: Socket, ids: &mut IdAllocator) -> Option<Id> {
     let sort = match socket.what {
-        OutsideWhat::Words => "words",
+        OutsideWhat::Words => WORDS,
         OutsideWhat::Picture => "picture",
         OutsideWhat::Knob(_) => "knob",
     };
-    let clip = socket.clip.value();
+    ids.name(&format!("{sort}-{}", socket.clip.value()))
+}
+
+/// Имя текста, который графика показала сама. Счётчик проекта ему не нужен: текст у клипа один, и под этим именем всегда
+/// он же.
+pub(in crate::model) fn own_words_id(clip: ClipId, list: &[OutsideKnob]) -> Option<Id> {
+    let clip = clip.value();
     let free = (1..).find_map(|number| {
-        let id = Id::new(&format!("{sort}-{clip}-{number}"));
+        let id = Id::new(&format!("{WORDS}-{clip}-{number}"));
         // Имя, которое не складывается, не сложится и дальше.
         let is_taken = list.iter().any(|knob| Some(knob.id) == id);
         (!is_taken).then_some(id)
     });
     free.flatten()
 }
+
+/// Начало имени вынесенного текста.
+const WORDS: &str = "words";
 
 /// Что поменяла у себя одна копия графики.
 #[derive(Debug, Clone, Default)]

@@ -283,7 +283,13 @@ fn opening_an_old_file_drops_its_empty_tracks_without_asking_to_save() {
     let mut document = app.document().clone();
     document.add_track(TrackKind::Audio, "A2");
     let written_at = Some(std::time::SystemTime::now());
-    app.replace_document(document, DocumentOrigin::File { written_at });
+    app.replace_document(
+        document,
+        DocumentOrigin::File {
+            written_at,
+            identity: None,
+        },
+    );
     assert_eq!(app.document().tracks().len(), 2);
     assert_eq!(app.controller.save_state(), SaveState::Saved);
 }

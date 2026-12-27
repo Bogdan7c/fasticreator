@@ -183,6 +183,19 @@ fn a_new_edition_replaces_the_file() {
     assert_eq!(shelf[0].content.as_ref().unwrap().mark, second);
 }
 
+/// Ту же графику сохранили после посторонних правок проекта: издание прежнее, и обновлять по нему нечего.
+#[test]
+fn the_same_graphic_is_the_same_edition() {
+    let mut studio = Studio::new("template-same-edition");
+    let first = studio.save("Plate", studio.plate()).unwrap();
+    let mut later = studio.plate();
+    later.add_track(TrackKind::Text, "");
+    later.remove_all_empty_tracks();
+    assert!(later.free_number() > studio.plate().free_number());
+    let second = studio.save("Plate again", later).unwrap();
+    assert_eq!(second.edition, first.edition);
+}
+
 #[test]
 fn a_missing_picture_and_a_heavy_one_are_named() {
     let mut studio = Studio::new("template-refusals");

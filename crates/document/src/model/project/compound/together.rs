@@ -10,7 +10,7 @@ use crate::model::{
     belonging::{Belonging, Stance},
     clip_style::ClipStyle,
     creative::Transition,
-    ids::CompoundId,
+    ids::{CompoundId, IdAllocator},
     keyframe::{ClipKeyframes, KeyframeParameter, MotionPath, ParameterTracks, StyleParameter},
     knowledge::Knowledge,
     physics::PhysicsRole,
@@ -131,7 +131,7 @@ impl Project {
     pub fn joined_in(&self, montage: &MontageView<'_>, knowledge: &Knowledge) -> Vec<Joined> {
         // Детали носят свои обычные номера, пока их графика в монтаже одна. Второй её копии нужны другие.
         let mut known: HashSet<CompoundId> = HashSet::new();
-        let mut ids = self.ids.clone();
+        let mut ids = IdAllocator::temporary();
         let mut joined = Vec::new();
         let tracks = montage.tracks().iter().filter(|track| track.visible());
         for clip in tracks.flat_map(Track::clips) {
@@ -233,3 +233,7 @@ impl Surrounded {
         self.tracks.as_deref().unwrap_or(self.project.tracks())
     }
 }
+
+#[cfg(test)]
+#[path = "together_tests.rs"]
+mod tests;

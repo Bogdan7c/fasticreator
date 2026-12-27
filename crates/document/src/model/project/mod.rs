@@ -31,7 +31,8 @@ use crate::model::motion::{ClipMotions, Motion, MotionKind};
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
 use crate::model::ids::{
-    ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
+    ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, NumbersTaken, TrackId,
+    TransitionId,
 };
 use crate::model::outside::OutsideChoices;
 use crate::model::pins::Pins;
@@ -1169,7 +1170,7 @@ pub struct Project {
     objects: TrackedObjects,
     /// Таблицы, по которым рисуют диаграммы и делают ролики.
     tables: Tables,
-    // Выдача идентификаторов живёт в документе: значения не повторяются после сохранения.
+    /// Общий со всеми снимками проекта: содержимым документа он не считается.
     ids: IdAllocator,
 }
 
@@ -1179,7 +1180,6 @@ impl PartialEq for Project {
     fn eq(&self, other: &Self) -> bool {
         self.settings == other.settings
             && self.media == other.media
-            && self.ids == other.ids
             && self.speech_fixes == other.speech_fixes
             && self.objects == other.objects
             && self.tables == other.tables
@@ -1188,15 +1188,43 @@ impl PartialEq for Project {
     }
 }
 
-/// Возврат номеров, взятых несостоявшейся правкой.
+/// Номера новых объектов. Пока правку не подтвердили, они в черновике её копии документа.
 impl Project {
-    pub(crate) fn id_checkpoint(&self) -> IdAllocator {
-        self.ids.clone()
+    /// Номер, начиная с которого в проекте всё свободно.
+    pub fn free_number(&self) -> u64 {
+        self.ids.next()
+    }
+
+    /// Начинает правку: всё, что она посчитает по копиям документа, нумеруется с одного места.
+    pub(crate) fn begin_numbering(&mut self) -> IdAllocator {
+        let before = self.ids.clone();
+        self.ids.open_draft();
+        before
     }
 
     /// Только когда правка ничего не изменила: номер, который уже носит объект, вернуть нельзя.
-    pub(crate) fn return_ids(&mut self, checkpoint: IdAllocator) {
-        self.ids = checkpoint;
+    pub(crate) fn return_numbers(&mut self, before: IdAllocator) {
+        self.ids = before;
+    }
+
+    /// Правка состоялась, и её номера больше никто не получит. Отказ — их заняла правка соседнего снимка: эту надо
+    /// выполнить заново.
+    pub(crate) fn confirm_numbers(&mut self) -> Result<(), NumbersTaken> {
+        self.ids.confirm()
+    }
+
+    /// Всё созданное с прошлого подтверждения из документа уже убрано, и номера остаются свободными.
+    pub(crate) fn forget_numbers(&mut self) {
+        self.ids.forget();
+    }
+
+    /// Документ открывают как проект: его номера выданы вместе с ним.
+    pub(crate) fn adopt_numbers(&mut self) {
+        self.ids.adopt();
+    }
+
+    pub(crate) const fn has_unconfirmed_numbers(&self) -> bool {
+        self.ids.has_draft()
     }
 }
 

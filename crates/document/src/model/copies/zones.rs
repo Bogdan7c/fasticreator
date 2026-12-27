@@ -10,22 +10,23 @@ pub(super) const MOST_ZONES: usize = 16;
 /// Начало имени ручки в файле проекта. Менять нельзя: старые ключи потеряли бы свою зону.
 const PREFIX: &str = "zone-";
 
-/// Номер зоны у клипа: по нему её зовут и человек, и ключи.
+/// Номер зоны: по нему её зовут ключи и команды. Человек видит подпись ([`Copies::zone_name`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ZoneNumber(u32);
+pub struct ZoneNumber(u64);
 
 impl ZoneNumber {
     /// `None` — номеров с нуля не бывает.
-    pub fn new(number: u32) -> Option<Self> {
+    pub fn new(number: u64) -> Option<Self> {
         (number > 0).then_some(Self(number))
     }
 
-    pub const fn value(self) -> u32 {
-        self.0
+    /// Номер от счётчика проекта: нуля он не выдаёт.
+    pub(in crate::model) const fn issued(number: u64) -> Self {
+        Self(number)
     }
 
-    pub fn label(self) -> String {
-        format!("Zone {}", self.0)
+    pub const fn value(self) -> u64 {
+        self.0
     }
 }
 
@@ -126,12 +127,21 @@ impl Zone {
 
 impl Copies {
     pub fn zones(&self) -> impl Iterator<Item = ZoneNumber> {
-        self.zones.iter().copied()
+        self.zones.numbers()
     }
 
-    /// Номер, который получит следующая зона.
-    pub fn next_zone(&self) -> ZoneNumber {
-        ZoneNumber(self.zones.last().map_or(0, |last| last.0) + 1)
+    /// Число, под которым зону видит человек.
+    pub fn zone_label(&self, zone: ZoneNumber) -> u64 {
+        self.zones.label_of(zone).unwrap_or(zone.value())
+    }
+
+    pub fn zone_name(&self, zone: ZoneNumber) -> String {
+        format!("Zone {}", self.zone_label(zone))
+    }
+
+    /// Зоны вместе с подписями: так они лежат в файле.
+    pub fn labelled_zones(&self) -> impl Iterator<Item = (ZoneNumber, u64)> {
+        self.zones.labelled()
     }
 
     /// Зоны в момент `at` от начала клипа.
@@ -197,13 +207,17 @@ impl Copies {
     }
 
     /// Новая зона с серединой в `place`. `None` — зон уже слишком много.
-    pub(crate) fn add_zone(&mut self, place: MaskVector, radius: f32) -> Option<ZoneNumber> {
+    pub(crate) fn add_zone(
+        &mut self,
+        zone: ZoneNumber,
+        place: MaskVector,
+        radius: f32,
+    ) -> Option<ZoneNumber> {
         let is_sound = place.is_finite() && radius.is_finite();
         if self.zones.len() >= MOST_ZONES || !is_sound {
             return None;
         }
-        let zone = self.next_zone();
-        self.zones.insert(zone);
+        self.zones.add(zone);
         let radius = radius.round();
         for (knob, value) in [
             (
@@ -223,7 +237,7 @@ impl Copies {
         let is_own = |key: Id| ZoneKnob::from_id(key).is_some_and(|(known, _)| known == zone);
         self.values.retain(|key, _| !is_own(*key));
         self.keyframes.retain(|key| !is_own(key));
-        self.zones.remove(&zone)
+        self.zones.remove(zone)
     }
 
     /// Переносит зоны вслед за клипом, который поменял свои точки. Ключей не трогает.

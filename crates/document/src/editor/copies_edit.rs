@@ -40,7 +40,11 @@ pub(super) fn run(
         CopiesEdit::Add(copies) => document.set_clip_copies(clip, Some(*copies)),
         CopiesEdit::Remove => document.set_clip_copies(clip, None),
         CopiesEdit::Guide(guide) => document.set_copies_guide(clip, guide, knowledge),
-        CopiesEdit::AddZone { place, radius } => document.add_copies_zone(clip, place, radius),
+        CopiesEdit::AddZone { place, radius } => {
+            let added = document.add_copies_zone(clip, place, radius);
+            let zone = added.map_err(CommandError::Clip)?;
+            return Ok(DocumentChange::ZoneAdded { clip, zone });
+        }
         CopiesEdit::RemoveZone(zone) => document.remove_copies_zone(clip, zone),
         CopiesEdit::Values(values) => document.set_copies_values(clip, &values, knowledge),
     };

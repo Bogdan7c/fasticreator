@@ -270,6 +270,7 @@ fn an_absent_font_does_not_hide_absent_files() {
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         path: "film.fcreator".into(),
         document,
+        identity: None,
         written_at: None,
         unresolved: vec![MediaId::from_value(7)],
     }]);

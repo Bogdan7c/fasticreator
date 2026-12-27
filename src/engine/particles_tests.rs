@@ -7,7 +7,7 @@ use crate::model::{
     mask::MaskVector,
     project::ClipEdge,
     shape::{Shape, ShapeKind},
-    simulation::{ForceNumber, ForcePush, ParticleKnob, ParticlePreset},
+    simulation::{ForcePush, ParticleKnob, ParticlePreset},
 };
 use crate::test_support::DirectEdits;
 use media_engine::{
@@ -251,14 +251,13 @@ fn a_force_changes_the_picture() {
     let snow = pour(&mut montage, "snow", range(0.0, 4.0));
     let calm = shoot(&montage, 2.0);
     let place = (MaskVector::new(0.0, 0.0), 400.0);
-    montage
+    let force = montage
         .project
         .add_particle_force(snow, ForcePush::Vortex, place)
         .unwrap();
     let swirling = shoot(&montage, 2.0);
     assert!(calm != swirling);
-    let first = ForceNumber::new(1).unwrap();
-    montage.project.remove_particle_force(snow, first).unwrap();
+    montage.project.remove_particle_force(snow, force).unwrap();
     assert!(shoot(&montage, 2.0) == calm);
 }
 

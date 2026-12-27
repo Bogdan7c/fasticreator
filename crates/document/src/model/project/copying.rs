@@ -229,11 +229,13 @@ impl Project {
         clip: ClipId,
         place: MaskVector,
         radius: f32,
-    ) -> Result<EditOutcome, ClipOpError> {
+    ) -> Result<ZoneNumber, ClipOpError> {
+        let zone = self.ids.zone();
         let clip = self.editable_clip_mut(clip)?;
         let copies = clip.copies_mut().ok_or(ClipOpError::CopiesRejected)?;
-        let added = copies.add_zone(place, radius);
-        added.map_or(Err(ClipOpError::TooManyZones), |_| Ok(EditOutcome::Changed))
+        copies
+            .add_zone(zone, place, radius)
+            .ok_or(ClipOpError::TooManyZones)
     }
 
     pub(crate) fn remove_copies_zone(

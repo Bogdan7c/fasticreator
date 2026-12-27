@@ -28,10 +28,10 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::marks::Marks;
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, holds};
-use std::collections::BTreeSet;
 
 /// Высота кадра, под которую подобраны заводские размеры.
 const USUAL_FRAME: f32 = 1080.0;
@@ -71,7 +71,7 @@ pub struct Simulation {
     /// На кого частицы садятся и кто закрывает собой дальние. Каждый клип — всеми своими кусками.
     lands_on: Vec<ClipId>,
     behind: Vec<ClipId>,
-    forces: BTreeSet<ForceNumber>,
+    forces: Marks<ForceNumber>,
 }
 
 impl Inherit for Simulation {
@@ -99,7 +99,8 @@ pub struct SimulationParts {
     pub picture: Option<ParticlePicture>,
     pub lands_on: Vec<ClipId>,
     pub behind: Vec<ClipId>,
-    pub forces: Vec<ForceNumber>,
+    /// Силы вместе с подписями.
+    pub forces: Vec<(ForceNumber, u64)>,
 }
 
 impl Simulation {
@@ -120,7 +121,7 @@ impl Simulation {
             picture: parts.picture,
             lands_on: parts.lands_on,
             behind: parts.behind,
-            forces: parts.forces.into_iter().take(MOST_FORCES).collect(),
+            forces: Marks::restored(parts.forces, MOST_FORCES),
             ..Self::default()
         };
         for (key, value) in saved {
@@ -135,7 +136,7 @@ impl Simulation {
     pub fn knob(&self, key: Id) -> Option<&'static Knob> {
         ParticleKnob::described(key).or_else(|| {
             let (force, knob) = ForceKnob::from_id(key)?;
-            self.forces.contains(&force).then(|| knob.knob())
+            self.forces.contains(force).then(|| knob.knob())
         })
     }
 
@@ -158,6 +159,18 @@ impl Simulation {
         /// Доля короткой стороны кадра.
         const SHARE: f32 = 0.3;
         frame.width().min(frame.height()) as f32 * SHARE
+    }
+
+    /// Название ручки для списка ключей: там не видно, какой она силы.
+    pub fn knob_label(&self, id: Id) -> Option<String> {
+        if let Some((force, knob)) = ForceKnob::from_id(id) {
+            return Some(format!(
+                "{}: {}",
+                self.force_name(force),
+                knob.knob().name()
+            ));
+        }
+        ParticleKnob::described(id).map(|knob| knob.name().to_owned())
     }
 
     /// Имена всех ручек, видны они сейчас или нет.
@@ -407,8 +420,8 @@ pub fn frame_ratio(frame: FrameSize) -> f32 {
 }
 
 weighs!(Simulation {
-    heap: [values, keyframes, past, picture],
-    lists: [source, lands_on, behind, forces],
+    heap: [values, keyframes, past, picture, forces],
+    lists: [source, lands_on, behind],
     plain: [preset],
     shared: [],
 });

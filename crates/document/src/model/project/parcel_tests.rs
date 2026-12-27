@@ -8,7 +8,8 @@ use crate::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         outside::{OutsideValue, OutsideWhat},
         project::{
-            CellEdit, ClipSpec, LaidArea, OutsideEdit, SequenceId, Speed, TableEdit, TrackKind,
+            CellEdit, ClipSpec, LaidArea, LookEdit, OutsideEdit, SequenceId, Speed, TableEdit,
+            TrackKind,
         },
         ruler,
         settings::{FrameSize, ProjectSettings},
@@ -133,7 +134,7 @@ fn place(home: &mut Project, parcel: &Project, at: f64) -> ClipId {
         .accept_parcel(&parcel, MARK, delivery, &Knowledge::default())
         .unwrap();
     // Влитый проект целый: он записывается и читается, все ссылки ведут куда надо.
-    let read = crate::project_file::decode(&encode(home).unwrap()).unwrap();
+    let read = crate::project_file::decode(&encode(&*home).unwrap()).unwrap();
     assert!(read == *home, "проект после вставки не пережил файл");
     placed[0]
 }
@@ -576,4 +577,44 @@ fn any_graphic_is_shown_in_the_middle_of_its_tile() {
             "{kind:?}: {area:?}"
         );
     }
+}
+
+/// Булавка и вид приехали под своими прежними номерами. Счётчик проекта их обходит: новых тёзок им не будет.
+#[test]
+fn numbers_inside_a_parcel_are_not_issued_again() {
+    let Workshop {
+        mut project, clip, ..
+    } = workshop();
+    let compound = project.clip(clip).unwrap().compound().unwrap();
+    let pin = project.add_pin(clip, MaskVector::ZERO, Time::ZERO).unwrap();
+    let look = LookEdit::Add { like: None };
+    project.edit_looks(compound, look.clone()).unwrap();
+    let parcel = project.parcel_of(clip, &Knowledge::default()).unwrap();
+
+    let mut home = self::project(frame(1920, 1080));
+    assert!(home.free_number() < pin.value());
+    let placed = place(&mut home, &parcel, 0.0);
+    let compound = home.clip(placed).unwrap().compound().unwrap();
+    let looks = |home: &Project| -> Vec<property::Id> {
+        let looks = home.compound(compound).unwrap().looks().iter();
+        looks.map(|look| look.id()).collect()
+    };
+    let came = looks(&home);
+    assert_eq!(came, {
+        let own = project.compounds()[0].looks().iter();
+        own.map(|look| look.id()).collect::<Vec<_>>()
+    });
+    let free = home.free_number();
+    assert!(
+        free > pin.value()
+            && home
+                .clip(placed)
+                .unwrap()
+                .pins()
+                .unwrap()
+                .numbers()
+                .eq([pin])
+    );
+    home.edit_looks(compound, look).unwrap();
+    assert!(!came.contains(looks(&home).last().unwrap()));
 }

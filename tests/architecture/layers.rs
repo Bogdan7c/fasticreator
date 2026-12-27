@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 const ORDER: &[&str] = &[
     // Чистое: понадобится ядру, а движку уже нужно.
     "personal_home",
+    "identity",
     "lut_file",
     "spoken",
     "saving",

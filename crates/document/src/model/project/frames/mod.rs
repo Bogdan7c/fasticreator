@@ -165,17 +165,6 @@ impl Formats {
             .find(|format| format.id == id)
             .ok_or(ClipOpError::FormatNotFound)
     }
-
-    /// Номер, которого у форматов проекта ещё нет.
-    fn fresh_id(&self) -> Option<Id> {
-        (1..).find_map(|number| {
-            // Имя, которое не складывается, не сложится и дальше.
-            let Some(id) = Id::new(&format!("format-{number}")) else {
-                return Some(None);
-            };
-            self.get(id).is_none().then_some(Some(id))
-        })?
-    }
 }
 
 impl Clip {
@@ -217,7 +206,7 @@ impl Project {
     pub(crate) fn edit_formats(&mut self, edit: FrameEdit) -> Result<EditOutcome, ClipOpError> {
         match edit {
             FrameEdit::Add { size, name } => {
-                let id = self.formats.fresh_id();
+                let id = self.ids.name("format");
                 let id = id.ok_or(ClipOpError::FormatNotFound)?;
                 let name = name.trim().to_owned();
                 let name = if name.is_empty() {
