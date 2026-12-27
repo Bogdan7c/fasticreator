@@ -72,6 +72,17 @@ fn undo_and_redo_are_writes_too() {
     // Убрать объект — записать в каждую его часть.
     table.edit(BOB, delete(table.scene.title));
     assert_eq!(last(&table).author, BOB);
+
+    // Те же записи подряд: чья версия, какой операцией выпущена и что в ней занято.
+    let records = table.editor.records();
+    let told = records.written().map(|(write, claims)| {
+        let operation = write.operation.map(|name| name.as_str().to_owned());
+        let is_opacity = claims.iter().any(|claim| claim.unit == opacity);
+        (write.author, operation, is_opacity)
+    });
+    let ann = |name: &str| (ANN, Some(name.to_owned()), true);
+    let expected = [ann("edit"), ann("undo"), ann("redo"), (BOB, None, false)];
+    assert_eq!(told.collect::<Vec<_>>(), expected);
 }
 
 /// 3.1. Другой увёл значение и вернул его: выбор уже его, и отменять нечего.

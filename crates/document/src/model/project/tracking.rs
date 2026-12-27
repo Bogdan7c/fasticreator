@@ -296,8 +296,10 @@ impl Project {
 
     /// Привязок к несуществующим предметам в документе не бывает.
     pub(super) fn drop_lost_follows(&mut self) {
-        let sequences: Vec<_> = self.sequences().map(|(sequence, _)| sequence).collect();
-        for sequence in sequences {
+        // Открыть вложенный монтаж стоит дорого, а за предметами следят немногие.
+        let sequences = self.sequences();
+        let watching = sequences.filter(|(_, montage)| montage.clips().any(Clip::watches_objects));
+        for sequence in watching.map(|(sequence, _)| sequence).collect::<Vec<_>>() {
             // Порядковые номера только что взяты у самого документа: такой монтаж есть всегда.
             let _ = self.in_sequence(sequence, |project| {
                 let objects = project.objects.clone();

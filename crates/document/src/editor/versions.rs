@@ -107,6 +107,12 @@ impl Records {
         std::iter::once(self.since).chain(known)
     }
 
+    /// Каждая версия, которую ещё помнят, от старой к новой: кто её выпустил, какой операцией и что в ней занял.
+    pub fn written(&self) -> impl DoubleEndedIterator<Item = (Write, &Claims)> {
+        let versions = self.versions.iter();
+        versions.map(|version| (version.write(), version.claims()))
+    }
+
     /// Кто записал часть `unit` последним, в том числе отменой и повтором. Создать или убрать объект — тоже записать в
     /// каждую его часть.
     pub fn last_write(&self, unit: Unit) -> LastWrite {

@@ -389,7 +389,9 @@ impl Project {
                 }
             }
         }
-        for id in known {
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
+        let leaning = clips.filter(|clip| clip.has_drawn_size() && clip.beside.is_some());
+        for id in leaning.map(Clip::id).collect::<Vec<_>>() {
             let pieces = self.clip(id).and_then(Clip::beside);
             let pieces = pieces
                 .map(|beside| beside.pieces.clone())

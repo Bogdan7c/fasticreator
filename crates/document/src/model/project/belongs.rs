@@ -464,7 +464,10 @@ impl Project {
             }
             clip.drop_lost_guide(|guide| known.contains(guide));
         }
-        for id in known {
+        // По кругу идут только те, у кого родитель есть: ради каждого из остальных обходить весь монтаж незачем.
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
+        let owned = clips.filter(|clip| clip.has_place() && clip.belonging.is_some());
+        for id in owned.map(Clip::id).collect::<Vec<_>>() {
             if self.members_of(id).contains(&id)
                 && let Some(clip) = self.clip_mut(id)
             {
