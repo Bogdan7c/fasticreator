@@ -428,13 +428,21 @@ fn in_usual_field(fault: Fault, scene: Scene<'_>) -> Fault {
         None => fault,
     };
     // Отказ о том, чего команда сама не назвала, всё равно относится к её клипу.
-    match scene.input.get("clip").and_then(Value::as_str) {
-        Some(clip) if !fault.is_about_something() => match clip.parse() {
-            Ok(clip) => with_numbers(fault.about(clip), scene),
-            Err(_) => fault,
-        },
+    match only_clip(scene.input) {
+        Some(clip) if !fault.is_about_something() => with_numbers(fault.about(clip), scene),
         _ => fault,
     }
+}
+
+/// Клип, который правит команда. Из нескольких виноватого не угадать.
+fn only_clip(input: &Value) -> Option<ObjectId> {
+    let several = input.get("clips").and_then(Value::as_array);
+    let only = several.and_then(|clips| match clips.as_slice() {
+        [only] => Some(only),
+        _ => None,
+    });
+    let name = input.get("clip").or(only)?.as_str()?;
+    name.parse().ok()
 }
 
 /// Моменты без чисел бесполезны: клиент должен видеть, в какой отрезок надо попасть.
@@ -446,9 +454,8 @@ fn with_numbers(fault: Fault, scene: Scene<'_>) -> Fault {
             | reasons::CLIP_TRIM_OUTSIDE
             | reasons::MEDIA_TOO_SHORT
     );
-    let clip = scene.input.get("clip").and_then(Value::as_str);
-    let clip = clip.and_then(|name| name.parse().ok());
-    let Some(ObjectId::Clip(number)) = clip.filter(|_| is_about_time) else {
+    let clip = only_clip(scene.input).filter(|_| is_about_time);
+    let Some(ObjectId::Clip(number)) = clip else {
         return fault;
     };
     let Some(clip) = scene.project.clip(ClipId::from_value(number)) else {

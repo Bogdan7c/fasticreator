@@ -3,15 +3,20 @@
 mod common;
 
 use common::{Demo, command, run, run_at, spoil::spoil};
-use document::model::project::{Place, Project};
+use document::model::{
+    ids::{ClipId, CompoundId},
+    knowledge::Question,
+    project::{Place, Project, SequenceId},
+    time::Time,
+};
 use operations::{
-    Description, Operation, Query,
+    Description, Operation, Query, fault_of_waiting,
     language::{COMMON_READING_REFUSALS, COMMON_REFUSALS},
     reasons,
 };
-use protocol::{Command, ObjectId, Refusal};
+use protocol::{Command, ObjectId, Refusal, RefusalCode};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     panic,
@@ -121,6 +126,8 @@ struct Refused {
     #[serde(default)]
     object: Option<String>,
     #[serde(default)]
+    details: BTreeMap<String, Value>,
+    #[serde(default)]
     inside: Option<String>,
     #[serde(default)]
     prepare: Vec<Command>,
@@ -183,6 +190,15 @@ fn a_refusal_names_the_reason_the_command_the_field_and_the_object() {
             refused.field.as_deref(),
             object,
         );
+        for (name, value) in &refused.details {
+            if refusal.details.get(name) != Some(value) {
+                let details = &refusal.details;
+                wrong.push(format!(
+                    "{}: {name} — не {value}: {details:?}",
+                    refused.reason
+                ));
+            }
+        }
         if got != wanted {
             wrong.push(format!("ждали {wanted:?}, вышло {got:?}"));
         }
@@ -245,4 +261,57 @@ fn every_reason_of_the_language_has_an_owner() {
     let all = reasons::ALL.iter().map(|own| own.name);
     let orphans: Vec<_> = all.filter(|name| !owned.contains(name)).collect();
     assert!(orphans.is_empty(), "ничьи причины: {orphans:?}");
+}
+
+/// Место, которого нет, называет сам адрес: ни одна команда ещё не разобрана.
+#[test]
+fn a_place_that_is_gone_is_named_by_its_part() {
+    let demo = Demo::new();
+    let marker = command("marker.add", json!({ "at": "3s" }));
+    let absent = property::Id::new("nowhere").unwrap();
+    let graphic = demo.inside("compound:1");
+    for (place, reason) in [
+        (
+            Place::of(SequenceId::Compound(CompoundId::from_value(999_999))),
+            "place.sequence_gone",
+        ),
+        (
+            Place {
+                look: Some(absent),
+                ..graphic
+            },
+            "place.look_gone",
+        ),
+        (
+            Place {
+                format: Some(absent),
+                ..Place::MAIN
+            },
+            "place.format_gone",
+        ),
+    ] {
+        let refusal = run_at(&demo.project, place, std::slice::from_ref(&marker)).unwrap_err();
+        assert_eq!(refusal.reason.as_deref(), Some(reason));
+        assert_eq!(refusal.code, RefusalCode::NotFound);
+    }
+    let empty = run(&demo.project, &[]).unwrap_err();
+    assert_eq!(
+        (empty.reason.as_deref(), empty.command),
+        (Some("package.empty"), None)
+    );
+    let unknown = run(&demo.project, &[command("clip.explode", json!({}))]).unwrap_err();
+    assert_eq!(unknown.code, RefusalCode::UnknownOperation);
+    assert_eq!(unknown.command, Some(0));
+}
+
+/// Правка, которой нужен непосчитанный ответ, не портится молча, а называет, чего ждать.
+#[test]
+fn an_edit_that_waits_for_an_answer_says_for_which() {
+    let clip = ClipId::from_value(7);
+    let at = Time::try_from_secs_f64(1.5).unwrap();
+    let refusal = Refusal::from(fault_of_waiting(&[Question::Fall { clip, at }]));
+    assert_eq!(refusal.code, RefusalCode::NotReady);
+    assert!(refusal.may_retry());
+    let waiting = json!([{ "about": "physics", "clip": "clip:7", "at": "1.5s" }]);
+    assert_eq!(refusal.details["waiting_for"], waiting);
 }
