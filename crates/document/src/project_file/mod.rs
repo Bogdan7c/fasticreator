@@ -58,6 +58,8 @@ mod write;
 
 // Отдаём наружу исполнителя записи и сохранение документа.
 pub use atomic::{AtomicProjectWriter, ProjectWriter, save_document};
+/// Язык правок сверяет с файлом эффекты, которых программа не знает.
+pub use effects::as_opened;
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
 // Отдаём наружу чтение проекта с диска.

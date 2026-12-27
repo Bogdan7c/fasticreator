@@ -143,8 +143,9 @@ fn normalized_crop_value(value: f32) -> f32 {
 
 // Ограничиваем противоположные стороны пропорционально, сохраняя положение crop.
 fn limit_crop_pair(first: f32, second: f32) -> (f32, f32) {
-    // Сумма уже оставляет видимую область.
-    if first + second <= MAX_CROP_SUM {
+    // Сумма уже оставляет видимую область. Край, дотянутый до самого предела, после округления бывает на волосок дальше:
+    // без запаса пара менялась бы при каждом открытии файла.
+    if first + second <= MAX_CROP_SUM + f32::EPSILON {
         return (first, second);
     }
     // Масштабируем обе стороны одинаково: drag не перескакивает на противоположный край.
@@ -473,6 +474,17 @@ mod tests {
         let crop = CropInsets::new(0.9, 0.9, 0.8, 0.8);
         assert!(crop.left() + crop.right() <= MAX_CROP_SUM);
         assert!(crop.top() + crop.bottom() <= MAX_CROP_SUM);
+    }
+
+    /// Каждое открытие файла собирает вырез заново: у предела он не должен ползти.
+    #[test]
+    fn a_crop_at_the_limit_stands_still() {
+        for step in 0..=1000 {
+            let first = MAX_CROP_SUM * step as f32 / 1000.0;
+            let once = CropInsets::new(first, MAX_CROP_SUM - first, 0.9, step as f32 / 1000.0);
+            let again = CropInsets::new(once.left(), once.right(), once.top(), once.bottom());
+            assert_eq!(again, once, "{first}");
+        }
     }
 
     #[test]

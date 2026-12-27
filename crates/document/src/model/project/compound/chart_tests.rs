@@ -342,3 +342,33 @@ fn another_kind_moves_the_words_and_keeps_their_font() {
     assert_eq!(fill(PartRole::Dot, 1), fill(PartRole::Slice, 1));
     assert_ne!(fill(PartRole::Dot, 1), fill(PartRole::Dot, 0));
 }
+
+/// Диаграмму можно сжать до точки: место под подпись всё равно остаётся таким, какое разрешает ручка титра. Меньшее файл
+/// при открытии поправил бы сам, и диаграмма вернулась бы другой.
+#[test]
+fn a_squeezed_chart_keeps_words_the_file_can_hold() {
+    for kind in ChartKind::ALL {
+        let mut office = Office::new(kind);
+        let entry = office.project.compound(office.chart).unwrap();
+        let spec = ChartSpec {
+            width: 0.0,
+            ..entry.chart().unwrap().spec.clone()
+        };
+        let length = Time::from_ticks(TICKS_PER_SECOND);
+        let squeezed = office
+            .project
+            .add_chart("Squeezed", spec, length, &Knowledge::default());
+        office.chart = squeezed.unwrap();
+        let inside = SequenceId::Compound(office.chart);
+        let chart = office.project.compound(office.chart).unwrap();
+        let clips = chart.chart().unwrap().clips.values();
+        let clips = clips.filter_map(|clip| office.project.clip_in(inside, *clip));
+        let words = clips.filter_map(|clip| Some(clip.text_presentation()?.style().clone()));
+        for style in words {
+            let mut again = style.clone();
+            let longest = TextParameter::Longest;
+            longest.write(&mut again, longest.read(&style));
+            assert_eq!(again, style, "{kind:?}");
+        }
+    }
+}

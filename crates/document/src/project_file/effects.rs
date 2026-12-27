@@ -145,6 +145,27 @@ fn catalog_effect(
     }
 }
 
+/// Каким неизвестный эффект откроется из файла. Наш, который эта программа уже знает, станет обычным, а код чужого
+/// файл не хранит.
+pub fn as_opened(effect: UnknownEffect) -> EffectKind {
+    if effect.provider_id != CATALOG_PROVIDER {
+        return EffectKind::Unknown(UnknownEffect {
+            copy: None,
+            ..effect
+        });
+    }
+    let known = match &effect.copy {
+        Some(files) => Effect::from_files(files.as_ref().clone())
+            .ok()
+            .map(Arc::new),
+        None => Id::new(&effect.kind_id).and_then(built_in::effect).cloned(),
+    };
+    match known {
+        Some(known) => EffectKind::Catalog(Settings::restored(known, effect.values)),
+        None => EffectKind::Unknown(effect),
+    }
+}
+
 /// Эффект старого файла, у которого хранилась только сила.
 fn with_strength(effect: BuiltInEffect, percent: u8) -> Result<EffectKind, LoadError> {
     let kind = EffectKind::from(effect);

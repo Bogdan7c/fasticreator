@@ -4,15 +4,16 @@
 //! несколько крайних для рамки выделения.
 mod zones;
 
-use zones::MOST_ZONES;
-pub use zones::{Zone, ZoneKnob, ZoneNumber, ZoneShape};
+pub use zones::{MOST_ZONES, Zone, ZoneKnob, ZoneNumber, ZoneShape};
 
 use super::{
+    clip_style::ClipStyle,
     difference::{Compare, Property, changed_knobs, compares},
     ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, settled},
     lead::PerCopy,
     mask::MaskVector,
+    settings::FrameSize,
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
@@ -224,6 +225,18 @@ impl Copies {
             fresh.set_constant(knob.id(), &value);
         }
         fresh
+    }
+
+    /// Первые копии клипа, у которого видно `picture` в его точках: промежутки растут вместе с клипом, поэтому и кадр
+    /// меряют его точками.
+    pub fn fitting_clip(picture: MaskVector, frame: FrameSize, style: &ClipStyle) -> Self {
+        // Масштаб — в процентах; у клипа, сжатого в точку, кадр был бы бесконечным.
+        let own = |side: u32, percent: f32| side as f32 * 100.0 / percent.max(1.0);
+        let frame = MaskVector::new(
+            own(frame.width(), style.scale_x()),
+            own(frame.height(), style.scale_y()),
+        );
+        Self::fitting(picture, frame)
     }
 
     /// Копии из файла. Чужие и негодные значения не остаются.

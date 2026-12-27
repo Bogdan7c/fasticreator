@@ -98,8 +98,12 @@ impl Project {
                 return None;
             }
         };
-        (streams.has(MediaKind::Audio) && spec.stream() == MediaKind::Video)
-            .then(|| spec.clone().with_stream(MediaKind::Audio))
+        (streams.has(MediaKind::Audio) && spec.stream() == MediaKind::Video).then(|| {
+            let mut sound = spec.clone().with_stream(MediaKind::Audio);
+            // Картинки у звука нет: двигать нечего, и файл таких движений не вернул бы.
+            sound.motions.clear();
+            sound
+        })
     }
 
     fn insert_sound(
