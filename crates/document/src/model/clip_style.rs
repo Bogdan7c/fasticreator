@@ -141,10 +141,14 @@ fn normalized_crop_value(value: f32) -> f32 {
     value.clamp(0.0, MAX_CROP_SUM)
 }
 
+/// На столько сумма двух округлённых долей расходится с точной.
+const CROP_ROUNDING: f32 = 4.0 * f32::EPSILON;
+
 // Ограничиваем противоположные стороны пропорционально, сохраняя положение crop.
 fn limit_crop_pair(first: f32, second: f32) -> (f32, f32) {
-    // Сумма уже оставляет видимую область.
-    if first + second <= MAX_CROP_SUM {
+    // Сумма уже оставляет видимую область. Пара, которую ограничили раньше, превышает предел разве что на округление: второй
+    // раз её не трогают, иначе из файла вернулись бы другие числа.
+    if first + second <= MAX_CROP_SUM + CROP_ROUNDING {
         return (first, second);
     }
     // Масштабируем обе стороны одинаково: drag не перескакивает на противоположный край.
@@ -239,6 +243,14 @@ impl ClipStyle {
                 &after.auto_reframe,
             ),
         }
+    }
+
+    /// Все ли ручки — числа: «не число» в файл проекта не записать.
+    pub fn is_finite(&self) -> bool {
+        let mut knobs = StyleParameter::ALL.into_iter();
+        knobs.all(|knob| knob.read(self).is_finite())
+            && self.scale_y.is_finite()
+            && self.pivot.is_finite()
     }
 
     /// Где в кадре точка, вокруг которой клип растёт и вертится. Сама она при этом неподвижна.

@@ -20,6 +20,7 @@ use super::{Clip, ClipEdge, ClipId, ClipOpError, EditPlan, EditStep, Placement, 
 // Импортируем точное время: общий сдвиг пары считается в тиках.
 use crate::model::effects::EffectTarget;
 use crate::model::time::Time;
+use std::collections::HashSet;
 
 // Реализация плана последствий связи.
 impl Project {
@@ -61,6 +62,32 @@ impl Project {
             .iter()
             .all(|id| *id == picture.id() || partners.contains(id));
         (pictures.next().is_none() && is_pair).then_some(picture)
+    }
+
+    /// Связь соединяет клипы разных дорожек: картинку и её звук. Клип, который положили на дорожку своей пары, из связи
+    /// выходит сразу, а не когда проект откроют из файла: там её у второго по времени уже не было бы.
+    pub(crate) fn drop_links_on_one_track(&mut self, before: &Self) {
+        let mut doomed = Vec::new();
+        for (_, track, was) in self.tracks_apart(before) {
+            // Связанных клипов среди изменённых чаще всего нет, и дорожку целиком не обходят.
+            if !Self::clips_apart(track, was).any(|clip| clip.link().is_some()) {
+                continue;
+            }
+            let mut met = HashSet::new();
+            let linked = track.clips().iter().filter(|clip| clip.link().is_some());
+            doomed.extend(linked.filter(|clip| !met.insert(clip.link())).map(Clip::id));
+        }
+        if doomed.is_empty() {
+            return;
+        }
+        let sequences: Vec<_> = self.sequences().map(|(sequence, _)| sequence).collect();
+        for sequence in sequences {
+            for clip in &doomed {
+                if let Some(clip) = self.clip_in_mut(sequence, *clip) {
+                    clip.set_link(None);
+                }
+            }
+        }
     }
 
     // Проверяем, связан ли клип с другим клипом.

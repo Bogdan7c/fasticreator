@@ -3,8 +3,8 @@
 //! Группа — обычный клип, у которого нет своей картинки: ключи, движения и слежение у неё те же, что
 //! у всех. Поэтому «двигать группу» и «двигать родителя» — одно и то же.
 use super::{
-    Clip, ClipContent, ClipEdge, ClipOpError, ClipSights, ClipSpec, EditOutcome, NewTrackPlace,
-    Project, Speed, TrackKind,
+    Clip, ClipContent, ClipEdge, ClipOpError, ClipSights, ClipSpec, EditOutcome, MontageView,
+    NewTrackPlace, Project, Speed, TrackKind,
     leaning::{Adoption, Aspect},
 };
 use crate::model::{
@@ -480,6 +480,16 @@ pub(super) fn has_lost_pieces(pieces: &[ClipId], known: &[ClipId]) -> bool {
 }
 
 impl Clip {
+    /// На месте ли все, за кого клип держится. Связь, которую при этом всё равно пришлось бы снять, идёт по кругу.
+    pub(super) fn holds_all_of(&self, montage: &MontageView<'_>) -> bool {
+        let known: Vec<ClipId> = montage.clips().map(Clip::id).collect();
+        let parents = self.belonging.iter().flat_map(|own| &own.pieces);
+        let neighbours = self.beside.iter().flat_map(|own| &own.pieces);
+        let mattes = self.matte.iter().flat_map(|own| &own.pieces);
+        let mut all = parents.chain(neighbours).chain(mattes);
+        all.all(|piece| known.contains(piece))
+    }
+
     /// Мог ли клип потерять того, за кого держится: рядом остались только `known`. Частицы и физику спрашивают
     /// о каждом клипе отдельно, поэтому для них ответ всегда «мог».
     fn may_have_lost(&self, known: &[ClipId]) -> bool {

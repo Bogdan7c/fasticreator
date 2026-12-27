@@ -23,6 +23,7 @@ use crate::model::time::{Time, TimeRange};
 
 // Подмодуль тестов истории правок и жестов: шаг 04.
 mod compounds;
+mod dice;
 mod formats;
 mod heavy;
 mod history;
@@ -31,6 +32,7 @@ mod looks;
 mod numbers;
 mod places;
 mod property_edits;
+mod rules;
 mod sharing;
 mod touched;
 mod touched_inside;

@@ -9,7 +9,7 @@ use crate::model::marker::MarkerOpError;
 // Импортируем причины отказа команд источников.
 use crate::model::media::MediaOpError;
 // Импортируем причины отказа команд клипов и дорожек.
-use crate::model::project::{ClipOpError, CompoundOpError, PlaceGone};
+use crate::model::project::{Breach, ClipOpError, CompoundOpError, PlaceGone};
 // Импортируем вопросы к расчётам: ответа на них правка не дождалась.
 use crate::model::knowledge::Question;
 
@@ -30,6 +30,8 @@ pub enum CommandError {
     PlaceGone(PlaceGone),
     /// Правке понадобилось то, что ещё не посчитано. Документ прежний, повторить можно, когда расчёт ответит.
     NotReady(Vec<Question>),
+    /// Каждая команда прошла, а документ от них стал неверным. Он прежний, а причина названа вместе с теми, кто не ладит.
+    Broken(Breach),
     // Группа команд отклонена целиком: её не применили ни в одной части.
     Group {
         // Номер сломанной части группы: счёт с нуля в порядке применения.
@@ -37,4 +39,14 @@ pub enum CommandError {
         // Причина отказа этой части: она объясняет, что именно не прошло.
         cause: Box<CommandError>,
     },
+}
+
+impl CommandError {
+    /// Отказ команды, которая стояла в пакете под номером `part`.
+    pub(super) fn in_part(part: usize, cause: Self) -> Self {
+        Self::Group {
+            part,
+            cause: Box::new(cause),
+        }
+    }
 }

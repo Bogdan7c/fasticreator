@@ -105,6 +105,15 @@ impl Clip {
         self.motions = ClipMotions::new(suited.collect());
     }
 
+    /// Все ли движения клипу подходят: неподходящее из файла не вернулось бы.
+    pub(super) fn has_suitable_motions(&self) -> bool {
+        let mut motions = self.motions.as_slice().iter();
+        let subject = self.motion_subject();
+        motions.all(|motion| {
+            subject.is_some_and(|subject| ensure_suits(motion.kind(), subject).is_ok())
+        })
+    }
+
     /// Сколько у края клипа занимает появление или уход.
     pub fn edge_motion(&self, edge: Edge) -> Time {
         self.motions.edge_length(edge, self.duration())

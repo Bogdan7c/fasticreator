@@ -161,6 +161,29 @@ impl Project {
         *self.transitions_mut() = kept.cloned().collect();
     }
 
+    /// Переходы открытого монтажа, которые из файла не вернулись бы: не на склейке, длиннее клипов или вдвоём на одном
+    /// краю.
+    pub(super) fn misplaced_transitions(&self) -> Vec<TransitionId> {
+        let transitions = self.transitions();
+        let shares_a_side = |own: &Transition, at: usize| {
+            let own = own.joint();
+            transitions[..at]
+                .iter()
+                .map(Transition::joint)
+                .any(|other| {
+                    let is_same = |side: fn(Joint) -> Option<ClipId>| {
+                        side(own).is_some() && side(own) == side(other)
+                    };
+                    is_same(Joint::outgoing) || is_same(Joint::incoming)
+                })
+        };
+        let known = transitions.iter().enumerate();
+        let misplaced = known.filter(|(at, own)| {
+            !self.has_room_for(own.joint(), own.duration()) || shares_a_side(own, *at)
+        });
+        misplaced.map(|(_, own)| own.id()).collect()
+    }
+
     /// Поместится ли здесь переход такой длины. Замки не важны: это о геометрии.
     pub(super) fn has_room_for(&self, joint: Joint, duration: Time) -> bool {
         let valid = self.validate_transition(joint, duration, Lock::Ignored);

@@ -103,6 +103,8 @@ mod title_behind;
 mod retime;
 mod ripple;
 mod ripple_start;
+// Что верно в документе всегда, кто бы его ни правил.
+pub(crate) mod rules;
 // Разрез нескольких клипов в одной точке.
 mod bare;
 mod belongs;
@@ -184,6 +186,7 @@ pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, Shif
 pub use presence::ClipFades;
 pub use recording::{HandCare, KnobTake};
 pub use retime::ClipPace;
+pub use rules::{Breach, Crowded, Rule};
 pub use seating::Seating;
 pub use shared_effects::ShareTarget;
 pub use sights::{ClipSights, HeldEnds, WatchedSurface};

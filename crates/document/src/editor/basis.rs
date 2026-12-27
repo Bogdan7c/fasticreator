@@ -23,32 +23,9 @@ pub fn apply_to(
     command: EditorCommand,
     basis: Basis<'_>,
 ) -> Result<DocumentChange, CommandError> {
-    match basis {
-        Basis::AsShown(knowledge) => carry_out(document, place, command, knowledge),
-        Basis::Final(knowledge) => apply_finally(document, place, command, knowledge),
-    }
-}
-
-fn apply_finally(
-    document: &mut Project,
-    place: Place,
-    command: EditorCommand,
-    knowledge: &Knowledge,
-) -> Result<DocumentChange, CommandError> {
-    // Тела считают для показанного монтажа, поэтому и сверяют их с чтением этого же места.
-    let seen = document.seen_from(place, knowledge);
-    let strict = knowledge.for_command(&seen.map_err(CommandError::PlaceGone)?);
-    let mut attempt = document.clone();
-    let result = carry_out(&mut attempt, place, command, &strict);
-    let unanswered = strict.unanswered();
-    if !unanswered.is_empty() {
-        return Err(CommandError::NotReady(unanswered));
-    }
-    let change = result?;
-    if !change.is_unchanged() {
-        *document = attempt;
-    }
-    Ok(change)
+    let edited = carry_out(document, place, command, basis)?;
+    *document = edited.document;
+    Ok(edited.change)
 }
 
 #[cfg(test)]

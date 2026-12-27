@@ -1,14 +1,14 @@
 //! Исполнение одной команды над документом в названном месте. Ревизии, истории и жестов здесь нет: их ведёт владелец документа.
 use super::{
-    command::EditorCommand, error::CommandError, ground::Ground, outcome::DocumentChange,
-    property_edits,
+    batch::Steps, command::EditorCommand, error::CommandError, ground::Ground,
+    outcome::DocumentChange, property_edits,
 };
 use crate::model::{
     ids::ClipId,
     knowledge::Knowledge,
     project::{
         ClipOpError, ClipPace, EditOutcome, FrameEdit, FrameFormat, InsertedClip, InsertedMedia,
-        MaskEdit, Material, Place, Project, TableOutcome, TitleBehind, TrackingOutcome,
+        MaskEdit, Material, Project, TableOutcome, TitleBehind, TrackingOutcome,
     },
 };
 
@@ -53,28 +53,10 @@ fn staged(
     Ok(change)
 }
 
-/// Выполняет команду в месте `place`. Номера новых объектов остаются в черновике документа, пока правку не подтвердят, а
-/// отказ и пустая правка документ не трогают: иначе следующий кадр той же пробы назвал бы новый клип иначе.
-///
-/// Документ приходит и остаётся в начале: на место встаёт только сама правка.
-pub(super) fn apply_one(
-    document: &mut Project,
-    place: Place,
-    command: EditorCommand,
-    knowledge: &Knowledge,
-) -> Result<DocumentChange, CommandError> {
-    let mut attempt = document.clone();
-    attempt.stand_at(place).map_err(CommandError::PlaceGone)?;
-    let change = apply_here(&mut attempt, command, knowledge)?;
-    if !change.is_unchanged() {
-        attempt.stand_back();
-        *document = attempt;
-    }
-    Ok(change)
-}
-
-/// Команда над документом, который уже стоит на своём месте.
-fn apply_here(
+/// Команда над документом, который уже стоит на своём месте. Номера новых объектов остаются в черновике документа, пока
+/// правку не подтвердят, а отказ и пустая правка документ не трогают: иначе следующий кадр той же пробы назвал бы новый клип
+/// иначе.
+pub(super) fn apply_here(
     document: &mut Project,
     command: EditorCommand,
     knowledge: &Knowledge,
@@ -744,51 +726,21 @@ fn run_command(
     }
 }
 
-// Применяем группу команд на копии документа: либо все части, либо ни одна.
+/// Группа — те же шаги, что у пакета: либо все части, либо ни одна, и отказ называет номер части.
 fn apply_parts(
-    // Документ, который меняется только при полном успехе группы.
     document: &mut Project,
-    // Части группы в порядке применения.
     parts: Vec<EditorCommand>,
     knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
-    // Копия документа отделяет попытку группы от настоящего документа.
-    // Копия делается на явную групповую команду, а не на каждый кадр отрисовки.
-    let mut staged = document.clone();
-    // Пока клипы группы переезжают по одному, склейки расходятся и переходы пропадают;
-    // правке одной геометрии их можно вернуть в конце.
-    let transitions = parts
-        .iter()
-        .all(EditorCommand::only_moves_clips)
-        .then(|| staged.remembered_transitions());
-    // Собираем описания изменений частей в порядке команд.
-    let mut changes = Vec::with_capacity(parts.len());
-    // Применяем части по порядку к копии документа.
+    let mut steps = Steps::over(document);
     for (part, command) in parts.into_iter().enumerate() {
-        // Разбираем результат части, называя её номер при отказе.
-        match apply_here(&mut staged, command, knowledge) {
-            // Часть применилась: запоминаем её изменение.
-            Ok(change) => changes.push(change),
-            // Отказ любой части отменяет группу целиком: копия просто выбрасывается.
-            Err(cause) => {
-                return Err(CommandError::Group {
-                    part,
-                    cause: Box::new(cause),
-                });
-            }
-        }
+        let done = steps.take(command, knowledge);
+        done.map_err(|cause| CommandError::in_part(part, cause))?;
     }
-    if let Some(transitions) = transitions {
-        staged.revive_transitions(&transitions);
-    }
-    // Схлопываем изменения частей в одно описание.
-    let change = DocumentChange::group(changes);
-    // Копия становится документом только после успеха всех частей группы.
+    let (staged, change) = steps.finish();
     if !change.is_unchanged() {
-        // Переносим готовый результат в живой документ одним присваиванием.
         *document = staged;
     }
-    // Возвращаем описание изменения группы.
     Ok(change)
 }
 

@@ -38,6 +38,10 @@ impl Project {
                 }
             });
             debug_assert!(done.is_ok(), "монтаж только что перечислен");
+            // Середина основы могла встать туда, где клип вида и стоял: тогда своего у вида больше нет.
+            if let SequenceId::Compound(compound) = sequence {
+                self.settle_looks(compound);
+            }
         }
         if self.keep_look_centered(before, knowledge) == EditOutcome::Changed {
             outcome = EditOutcome::Changed;

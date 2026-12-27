@@ -18,6 +18,8 @@
 // Подмодуль действий интерфейса: единый маршрут кнопки, shortcut и меню.
 mod action;
 mod applying;
+// Пакет команд: общий итог, номера и отказ.
+mod batch;
 // На каких ответах расчётов стоит правка.
 mod basis;
 // Подмодуль типизированных команд монтажа.
@@ -84,6 +86,7 @@ pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 pub use savepoint::{DocumentOrigin, SaveBegin, SaveState, SaveTarget, SaveTicket};
 // Отдаём наружу владельца документа.
 pub use basis::{Basis, apply_to};
+pub use batch::Batch;
 pub use controller::EditorController;
 pub use publish::{Edited, Prepared};
 pub use rehearsal::Rehearsal;

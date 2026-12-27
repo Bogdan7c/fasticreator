@@ -322,7 +322,12 @@ impl EditorController {
         // Номера созданного жест держал сам, поэтому повторять его незачем: занять могли только то, что взяла уборка.
         let document = loop {
             let mut document = gesture.shown().clone();
-            tidy_after(&mut document, place, &self.confirmed, &self.knowledge);
+            let tidied = tidy_after(&mut document, place, &self.confirmed, &self.knowledge);
+            if let Err(cause) = tidied {
+                self.confirmed.give_back_numbers(gesture.into_numbers());
+                self.savepoint.refresh(&self.confirmed);
+                return GestureOutcome::Lost(cause);
+            }
             if document.confirm_numbers().is_ok() {
                 break document;
             }

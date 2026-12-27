@@ -1,0 +1,168 @@
+//! Пакет: команды идут по одной поверх одного черновика, и следующая видит всё, что сделали прошлые.
+//!
+//! Итог, номера созданного, отчёт и запись истории у пакета общие. Отказала одна — отказано всему, и сказано, какой
+//! по счёту. Одиночная команда — пакет из одной, группа внутри команды идёт теми же шагами, а пробный прогон — это
+//! пакет, который никуда не записали: другого пути у правки нет.
+//!
+//! Середина пакета вправе быть неверной: клипы меняются местами, и на миг два стоят на одном. Судят итог.
+use super::{
+    Basis, CommandError, EditorCommand,
+    applying::apply_here,
+    outcome::DocumentChange,
+    publish::{Edited, tidy},
+};
+use crate::model::{
+    knowledge::Knowledge,
+    project::{Place, Project},
+};
+
+/// Шаги над документом, который уже стоит на своём месте. Прошедшие копятся здесь, а сам документ до конца прежний.
+pub(super) struct Steps {
+    start: Project,
+    staged: Project,
+    only_moves_clips: bool,
+    changes: Vec<DocumentChange>,
+}
+
+impl Steps {
+    pub(super) fn over(document: &Project) -> Self {
+        Self {
+            start: document.clone(),
+            staged: document.clone(),
+            only_moves_clips: true,
+            changes: Vec::new(),
+        }
+    }
+
+    /// Делает следующий шаг. Отказ оставляет сделанное прошлыми, но выбросить придётся всё: решает тот, кто ведёт шаги.
+    pub(super) fn take(
+        &mut self,
+        command: EditorCommand,
+        knowledge: &Knowledge,
+    ) -> Result<(), CommandError> {
+        self.only_moves_clips &= command.only_moves_clips();
+        let change = apply_here(&mut self.staged, command, knowledge)?;
+        self.changes.push(change);
+        Ok(())
+    }
+
+    /// Документ после всех шагов и одно описание на всех.
+    pub(super) fn finish(mut self) -> (Project, DocumentChange) {
+        // Пока клипы переезжают по одному, склейки расходятся и переходы пропадают; правке одной геометрии их возвращают.
+        if self.only_moves_clips && self.changes.len() > 1 {
+            let transitions = self.start.remembered_transitions();
+            self.staged.revive_transitions(&transitions);
+        }
+        (self.staged, DocumentChange::group(self.changes))
+    }
+}
+
+/// Пакет, который собирают команда за командой: следующую можно составить по тому, что создали прошлые.
+pub struct Batch {
+    place: Place,
+    knowledge: Knowledge,
+    /// Хранимый документ до пакета и он же под звуком: место клипа, который движется под звук, команде нужно таким, каким
+    /// его видят.
+    stored: Project,
+    heard: Project,
+    steps: Steps,
+}
+
+impl Batch {
+    /// Начинает пакет над копией снимка. Все его команды идут в одном месте.
+    pub fn over(snapshot: &Project, place: Place, basis: Basis<'_>) -> Result<Self, CommandError> {
+        let knowledge = match basis {
+            Basis::AsShown(knowledge) => knowledge.clone(),
+            Basis::Final(knowledge) => {
+                // Тела считают для показанного монтажа, поэтому и сверяют их с чтением этого же места.
+                let seen = snapshot.seen_from(place, knowledge);
+                knowledge.for_command(&seen.map_err(CommandError::PlaceGone)?)
+            }
+        };
+        let heard = knowledge.hear(snapshot);
+        let mut standing = heard.clone();
+        standing.stand_at(place).map_err(CommandError::PlaceGone)?;
+        Ok(Self {
+            place,
+            knowledge,
+            stored: snapshot.clone(),
+            heard,
+            steps: Steps::over(&standing),
+        })
+    }
+
+    /// Выполняет следующую команду и говорит, что она сделала. Отказ называет её номер; после него пакет выбрасывают.
+    pub fn run(&mut self, command: EditorCommand) -> Result<&DocumentChange, CommandError> {
+        let part = self.steps.changes.len();
+        let done = self.take(command);
+        done.map_err(|cause| CommandError::in_part(part, cause))?;
+        Ok(&self.steps.changes[part])
+    }
+
+    pub(super) fn take(&mut self, command: EditorCommand) -> Result<(), CommandError> {
+        let done = self.steps.take(command, &self.knowledge);
+        // Отказать команда могла как раз потому, что ответа ещё нет: тогда это и есть причина.
+        done.map_err(|cause| unanswered(&self.knowledge).unwrap_or(cause))
+    }
+
+    /// Документ, каким его оставили прошлые команды: по нему составляют следующую.
+    pub const fn document(&self) -> &Project {
+        &self.steps.staged
+    }
+
+    /// Каким документ стал после всех команд. Отказ — ответа, на котором стоит правка, ещё нет или документ стал неверным.
+    pub(super) fn finish(self, order: Order) -> Result<Edited, CommandError> {
+        let Self {
+            place,
+            knowledge,
+            stored,
+            heard,
+            steps,
+        } = self;
+        let (mut document, change) = steps.finish();
+        if !change.is_unchanged() {
+            document.stand_back();
+            document.drop_links_on_one_track(&heard);
+            document.tie_together(&knowledge);
+            if order == Order::Tidied {
+                tidy(&mut document, place, &heard, &knowledge);
+            }
+            // Хранимому документу услышанное не остаётся, поэтому одна и та же команда с одними ответами даёт один итог,
+            // что бы ни услышали раньше.
+            document = knowledge.store(document, (&stored, &heard));
+        }
+        // Спросить ответ могла и уборка.
+        if let Some(cause) = unanswered(&knowledge) {
+            return Err(cause);
+        }
+        if change.is_unchanged() {
+            document = stored;
+        } else if order == Order::Tidied {
+            ensure_sound(&document, &stored)?;
+        }
+        Ok(Edited { document, change })
+    }
+}
+
+/// Наводят ли после команд порядок.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Order {
+    /// Правка закончена: пустые дорожки ушли, середины графики на местах, правила документа проверены.
+    Tidied,
+    /// Команда под рукой: порядок наведёт подтверждение жеста, и дорожки не исчезают на ходу.
+    LeftForLater,
+}
+
+/// Чего правке не хватило. `None` — на все её вопросы есть окончательный ответ.
+fn unanswered(knowledge: &Knowledge) -> Option<CommandError> {
+    let questions = knowledge.unanswered();
+    (!questions.is_empty()).then_some(CommandError::NotReady(questions))
+}
+
+/// Документ после правки верен. О том, что было неверно и до неё, правка не отвечает.
+pub(super) fn ensure_sound(document: &Project, before: &Project) -> Result<(), CommandError> {
+    let mut breaches = document.breaches_since(before).into_iter();
+    breaches
+        .next()
+        .map_or(Ok(()), |breach| Err(CommandError::Broken(breach)))
+}

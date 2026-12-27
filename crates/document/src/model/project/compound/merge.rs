@@ -18,7 +18,7 @@ impl Clip {
     }
 
     /// Нечего ли менять в [`Self::stand_like`].
-    pub(super) fn is_placed_like(&self, base: &Self) -> bool {
+    pub(in crate::model::project) fn is_placed_like(&self, base: &Self) -> bool {
         self.id == base.id
             && self.stream == base.stream
             && self.timeline == base.timeline

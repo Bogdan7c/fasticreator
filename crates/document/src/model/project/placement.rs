@@ -198,12 +198,7 @@ impl Project {
     // здесь идёт сверху вниз, поэтому главная — последняя видеодорожка списка. Если видеодорожек
     // нет вовсе, понятие не имеет смысла и наложение не ограничивается ни на одной дорожке.
     pub fn main_track(&self) -> Option<TrackId> {
-        // Ищем последнюю видеодорожку списка отображения.
-        self.track_slice()
-            .iter()
-            .rev()
-            .find(|track| track.kind() == TrackKind::Video)
-            .map(Track::id)
+        main_track_of(self.track_slice())
     }
 
     // Проверяем, является ли дорожка главной видеодорожкой.
@@ -692,6 +687,13 @@ impl Project {
         // Возвращаем дорожки в порядке отображения.
         self.tracks()
     }
+}
+
+/// Последняя видеодорожка списка: он идёт сверху вниз.
+pub(super) fn main_track_of(tracks: &[Track]) -> Option<TrackId> {
+    let mut lowest_first = tracks.iter().rev();
+    let main = lowest_first.find(|track| track.kind() == TrackKind::Video);
+    main.map(Track::id)
 }
 
 // Считаем номер дорожки после сдвига группы.

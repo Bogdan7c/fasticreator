@@ -5,7 +5,7 @@ use crate::{
         error::ModelError,
         marker::MarkerOpError,
         media::MediaOpError,
-        project::{ClipOpError, CompoundOpError, PlaceGone},
+        project::{ClipOpError, CompoundOpError, PlaceGone, Rule},
         text::TextEditError,
     },
 };
@@ -26,10 +26,37 @@ pub fn command_error_text(error: &CommandError) -> String {
         CommandError::Media(cause) => media_error_text(*cause).to_string(),
         CommandError::PlaceGone(gone) => place_gone_text(*gone).to_owned(),
         CommandError::NotReady(_) => NOT_READY.to_owned(),
+        CommandError::Broken(breach) => rule_text(breach.rule).to_owned(),
         // Значение документа собрать не удалось: причина приходит от модели.
         CommandError::Model(cause) => model_error_text(*cause).to_string(),
         // Человек сделал одно действие; что внутри оно из частей, ему знать незачем.
         CommandError::Group { cause, .. } => command_error_text(cause),
+    }
+}
+
+/// Команды прошли, а документ от них стал бы неверным. Словами команд сказано то, что они сами так называют.
+const fn rule_text(rule: Rule) -> &'static str {
+    match rule {
+        Rule::SpotTaken => "Two clips would cover the same spot on the main track.",
+        Rule::WrongTrack => clip_error_text(ClipOpError::TrackKindMismatch),
+        Rule::LayerOnMainTrack => clip_error_text(ClipOpError::LayerOnMainTrack),
+        Rule::MaterialMissing => clip_error_text(ClipOpError::MediaSourceNotFound),
+        Rule::MaterialEnded => clip_error_text(ClipOpError::SourceRangeExceedsMedia),
+        Rule::KeyOutsideClip => "A keyframe would end up outside its clip.",
+        Rule::MotionUnsuited => clip_error_text(ClipOpError::MotionRejected),
+        Rule::LinkOnOneTrack => clip_error_text(ClipOpError::LinkSameTrack),
+        Rule::TieLost => "A clip would hold on to another one that is gone.",
+        Rule::TieCircle => "Clips would hold on to each other in a circle.",
+        Rule::ObjectLost => clip_error_text(ClipOpError::ObjectNotFound),
+        Rule::TransitionMisplaced => clip_error_text(ClipOpError::TransitionBoundaryInvalid),
+        Rule::MarkersTogether => marker_error_text(MarkerOpError::DuplicateInFrame),
+        Rule::MarkerBeforeStart => marker_error_text(MarkerOpError::NegativeTime),
+        Rule::CompoundInItself => clip_error_text(ClipOpError::CompoundIntoItself),
+        Rule::CompoundEmpty => clip_error_text(ClipOpError::CompoundNotFound),
+        Rule::LookAstray => clip_error_text(ClipOpError::LookNotFound),
+        Rule::NotANumber | Rule::ClipsOutOfOrder | Rule::NumberTwice | Rule::NumberNotIssued => {
+            "This edit would damage the project, so nothing was changed."
+        }
     }
 }
 
@@ -182,7 +209,7 @@ fn media_error_text(error: MediaOpError) -> &'static str {
 }
 
 // Переводим причину отказа команды маркеров в короткий текст.
-pub(super) fn marker_error_text(error: MarkerOpError) -> &'static str {
+pub(super) const fn marker_error_text(error: MarkerOpError) -> &'static str {
     // Различаем отсутствующий маркер, занятый кадр и отрицательное время.
     match error {
         // Маркер уже снят или никогда не существовал.

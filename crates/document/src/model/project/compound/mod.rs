@@ -122,6 +122,18 @@ impl Compound {
         }
     }
 
+    /// Составной клип без длины: такого не бывает, и проверка правил обязана это заметить.
+    #[cfg(test)]
+    pub(in crate::model::project) const fn empty(&mut self) {
+        self.length = Time::ZERO;
+    }
+
+    /// Виды, которых проверка правил не должна пропустить.
+    #[cfg(test)]
+    pub(in crate::model::project) fn spoil_looks(&mut self, looks: Vec<Look>) {
+        self.looks = looks;
+    }
+
     pub(super) const fn with_ends(mut self, ends: Option<EndLengths>) -> Self {
         self.ends = ends;
         self
@@ -271,7 +283,7 @@ compares!(Compound {
 });
 
 impl Compounds {
-    pub(super) fn find_mut(&mut self, id: CompoundId) -> Option<&mut Compound> {
+    pub(in crate::model::project) fn find_mut(&mut self, id: CompoundId) -> Option<&mut Compound> {
         self.list.iter_mut().find(|compound| compound.id == id)
     }
 
