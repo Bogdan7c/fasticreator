@@ -15,3 +15,16 @@ Contract: `docs/core/contracts.md` §2–§5. The document knows nothing about w
 - Direct edits of `Project` copies in `src` are impossible (methods are crate-private; tests use `DirectEdits`). Rule: `tests/architecture/bypass.rs`.
 - Removed: `BodyBoard`, `IdAllocator`, `SetProjectSettings`, `SetClipVolumeLine`, `EditorAction::Complete`.
 - Kept physics files are found by `World::essence()` (Debug text): a change of model structs makes them count once again (`docs/backlog.md`).
+
+## Several authors (since 27.12.2026)
+
+- `Author` (`OWNER` = the window), `Operation`, `Signature`. Methods without an author are the window's; others are `apply_by`, `undo_by`, `redo_by`, `begin_gesture_by`, `preview_by`, `commit_previewed(&signature, stamp)`, `document_for`.
+- **One path of an edit**: `editor/batch.rs` `Batch` over a copy. `run` (refusal names the part) or `take` (refusal about the command itself), `document()` settles derived state between commands, `finish` tidies once and checks rules. Entrances: `Prepared::on`, `Standpoint::prepare`, `apply_to` / `apply_batch_to` (trial, never confirmed). `commands` closures return their own account `T` and own refusal `E: From<CommandError>`.
+- **Edit from an older version**: `controller.standpoint(author, expected)` (a few pointers, under the lock) -> `prepare(place, reads, commands)` (outside, runs twice) -> `publish(ready, &signature)` (`Outdated` = prepare again). `Unprepared::{Refused(E), Conflict, Overtaken { conflict, refusal }}`. Four conditions: contracts §4.
+- **Units of dispute**: `model/dispute.rs` (`Unit`, `Part`, `Claims`, `Hold`). What is not named there is disputed as a whole object. A clip that moved into another montage (Fold) is disputed whole; a key leans on the clip's clock.
+- **Merge**: `model/project/merge/`, `Sides { base, ours, theirs }.merge(&knowledge)`; symmetric; used by undo and, later, by variants. Every model struct implements `Inherit` (`model/inherit.rs`).
+- **Rules of a document**: `model/project/rules.rs`, `breaches_since` after every package, gesture, undo and merge; walks only what changed (`rules/changes.rs`). `Rule::code()` shares the dictionary with `operations::reasons`. A new way to break a document = a new rule + a test in `rules/tests.rs`.
+- **Whole values under a hand**: `editor/rebase.rs` turns a command with a whole value into the touched field only. A new command with a whole value must get a branch there, otherwise a gesture overwrites the neighbour's field.
+- Older versions are kept only after `share()` (automatically with the first foreign edit); one window alone keeps none. `stop_sharing()` drops them.
+- Number counter: `begin_autosave(AutosaveScope::{Everything, Counter})`, `project_file::raise_counter` silently rewrites one number and never touches a file it does not know.
+- Random checks: `editor/tests/dice*`, `several_hands/random.rs`; run more rounds in release after changing disputes or merge.

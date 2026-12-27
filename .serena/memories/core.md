@@ -33,7 +33,8 @@ Owner decisions (binding):
 - Knobs shown outside, own values of every copy of a graphic: `mem:outside-knobs`.
 - Parents, groups, plates that fit text, graphics: `mem:families`.
 - Several looks (variants) of one graphic, seen vs stored document: `mem:looks`.
-- Places, client view, answers of services, numbers, gesture and outcome of the document: `mem:document-places`.
+- Places, client view, answers of services, numbers, gesture and outcome of the document, several authors, disputes, merge, rules: `mem:document-places`.
+- Names, schemas, refusals and readings for every client (`crates/operations`, `docs/core/language.json`): `mem:operations-language`.
 - Frame formats (16:9, 9:16… of one montage), safe zones, shape of the exported file: `mem:formats`.
 - Tables from files, ambiguous numbers, counter, charts, one clip or video per row (`crates/sheets`): `mem:tables`.
 - User templates, moving a graphic between projects, own frame of a graphic, shifting ids: `mem:templates`.
