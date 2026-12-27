@@ -272,6 +272,16 @@ fn a_slide_arrives_at_the_nearest_note_of_the_next_chord() {
         assert!(apart.unsigned_abs() < 1 << 25, "{age}: {apart}");
         turns += if age < 48_000 { hertz(age) } else { high } / f64::from(RATE);
     }
+    // Высота меняется ровно: от отсчёта к отсчёту шаг фазы прирастает на одно и то же, без дрожи. На краях скольжения
+    // остаётся только остаток от деления.
+    let phase = |age| note.course.phase(age, 1.0).0;
+    for age in 1..52_800u32 {
+        let [before, now, after] = [age - 1, age, age + 1].map(phase);
+        let steps = [now.wrapping_sub(before), after.wrapping_sub(now)];
+        let grown = steps[1].wrapping_sub(steps[0]).cast_signed();
+        let allowed = if age == 48_000 { 24_000 } else { 200 };
+        assert!(grown.abs() <= allowed, "{age}: шаг прыгнул на {grown}");
+    }
     // Без просьбы никто никуда не едет.
     let (next, _) = sounding(&score, 48_000, 64)[1].clone();
     assert_eq!(next.course.slide_frames, 0);
