@@ -37,6 +37,12 @@ impl Beat {
     pub const fn places(self) -> i64 {
         self.0
     }
+
+    /// Место через столько долей после этого.
+    #[must_use]
+    pub const fn plus(self, length: Self) -> Self {
+        Self(self.0 + length.0)
+    }
 }
 
 /// Темп: сколько длится четверть.
@@ -197,6 +203,17 @@ impl TempoMap {
             places: 1,
         };
         Beat(stretch.from.0 + inside.place_at(moment - stretch.starts))
+    }
+
+    /// Сколько секунд длится `length` на каждом участке темпа и с какого момента так.
+    pub(crate) fn lasting(&self, length: Beat) -> impl Iterator<Item = (ProjectTime, f64)> + '_ {
+        self.stretches.iter().map(move |stretch| {
+            let quarters = length.0 as f64 / BEAT_PLACES as f64;
+            (
+                self.time_of(stretch.from),
+                quarters * 60.0 / stretch.tempo.bpm(),
+            )
+        })
     }
 
     /// Такт и доля в нём.

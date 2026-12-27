@@ -3,11 +3,10 @@
 //! Описание пишет кто угодно, в том числе агент, поэтому всё непонятное — отказ с местом и причиной, а не
 //! догадка: опечатка в имени поля иначе тихо превратилась бы в заводское значение.
 use super::{
-    Extent, HitPort, Inner, InputPort, Length, Memory, MemoryShape, NodeError, NodeFiles, NodeKind,
-    OnSilence, Over, Place, Problem, RingLength,
+    Extent, Inner, InputPort, Length, Memory, MemoryShape, NodeError, NodeFiles, NodeKind,
+    OnSilence, Over, Place, Problem, RingLength, events,
     fields::{
-        ExtentField, HitFields, KindField, LengthField, MemoryFields, NodeFields, OverField,
-        SilenceField,
+        ExtentField, KindField, LengthField, MemoryFields, NodeFields, OverField, SilenceField,
     },
     greatest_signal,
 };
@@ -32,13 +31,14 @@ const MAX_INPUTS: usize = 8;
 const MAX_MEMORIES: usize = 4;
 const MAX_CELLS: u32 = 4096;
 const MAX_HISTORY: u32 = 4096;
-const MAX_HITS: u32 = 256;
+/// Линий рядом бывает не больше: столько хватает самой густой реверберации.
+const MAX_LANES: u32 = 32;
 /// Две минуты стерео на 48 кГц — 46 МБ.
 const MAX_SECONDS: f64 = 120.0;
 /// Каналов больше у звуковых карт не бывает.
 const MAX_CHANNELS: u16 = 64;
 
-type Outcome<T> = Result<T, NodeError>;
+pub(super) type Outcome<T> = Result<T, NodeError>;
 
 pub(super) fn read(files: NodeFiles, kernel: Option<KernelKind>) -> Outcome<Inner> {
     let text = &*files.description;
@@ -60,6 +60,10 @@ pub(super) fn read(files: NodeFiles, kernel: Option<KernelKind>) -> Outcome<Inne
     check_texts(&fields)?;
     let knobs = knobs(text, fields.knobs)?;
     let accumulated = accumulated(&fields.accumulate, &knobs)?;
+    let hits = fields.hits.map(|hits| events::hit_port(hits, &knobs));
+    let notes = fields
+        .notes
+        .map(|notes| events::note_port(text, notes, &knobs));
     let extent = |name, field: Option<ExtentField>| match field {
         Some(field) => extent(field, &knobs).map_err(|problem| at(name, problem)),
         None => Ok(Extent::NONE),
@@ -79,7 +83,8 @@ pub(super) fn read(files: NodeFiles, kernel: Option<KernelKind>) -> Outcome<Inne
         kind,
         over,
         inputs: inputs(text, fields.inputs, kind)?,
-        hits: fields.hits.map(|hits| hit_port(hits, &knobs)).transpose()?,
+        hits: hits.transpose()?,
+        notes: notes.transpose()?,
         accumulated,
         memories: memories(text, fields.memories, over, &knobs)?,
         latency: extent("latency", fields.latency)?,
@@ -112,7 +117,7 @@ pub(super) fn read(files: NodeFiles, kernel: Option<KernelKind>) -> Outcome<Inne
     Ok(node)
 }
 
-fn at(field: &'static str, problem: impl Into<Problem>) -> NodeError {
+pub(super) fn at(field: &'static str, problem: impl Into<Problem>) -> NodeError {
     NodeError::new(Place::Field(field), problem)
 }
 
@@ -130,7 +135,8 @@ fn check_texts(fields: &NodeFields) -> Outcome<()> {
     Ok(())
 }
 
-fn knobs(
+/// Ручки узла или свойства ноты: и те и другие доходят до шейдера одним числом.
+pub(super) fn knobs(
     text: &str,
     fields: Vec<Spanned<property::description::KnobFields>>,
 ) -> Outcome<Vec<Knob>> {
@@ -191,7 +197,7 @@ fn accumulated(names: &[String], knobs: &[Knob]) -> Outcome<Vec<Id>> {
 
 const LENGTH: &str = "either `frames` or `seconds`, up to 120 seconds";
 
-fn length(field: LengthField) -> Result<Length, Problem> {
+pub(super) fn length(field: LengthField) -> Result<Length, Problem> {
     let wrong = || Problem::from(expected("length", LENGTH));
     match (field.frames, field.seconds) {
         (Some(frames), None) => Ok(Length::Frames(frames)),
@@ -202,15 +208,31 @@ fn length(field: LengthField) -> Result<Length, Problem> {
     }
 }
 
-fn extent(field: ExtentField, knobs: &[Knob]) -> Result<Extent, Problem> {
-    match (field.frames, field.seconds, field.knob, field.repeats) {
-        (frames, seconds, None, None) => length(LengthField { frames, seconds }).map(Extent::Fixed),
-        (None, None, Some(knob), None) => seconds_knob(&knob, knobs).map(Extent::Knob),
-        (None, None, None, Some(repeats)) => Ok(Extent::Repeats {
+pub(super) fn extent(field: ExtentField, knobs: &[Knob]) -> Result<Extent, Problem> {
+    let first = match (
+        field.frames,
+        field.seconds,
+        field.knob,
+        field.repeats,
+        field.fades,
+    ) {
+        (frames, seconds, None, None, None) => {
+            length(LengthField { frames, seconds }).map(Extent::Fixed)?
+        }
+        (None, None, Some(knob), None, None) => Extent::Knob(seconds_knob(&knob, knobs)?),
+        (None, None, None, Some(repeats), None) => Extent::Repeats {
             every: seconds_knob(&repeats.every, knobs)?,
             share: number_knob(&repeats.share, knobs)?.0,
-        }),
-        _ => Err(expected("length", "one of `frames`, `seconds`, `knob` or `repeats`").into()),
+        },
+        (None, None, None, None, Some(knob)) => Extent::Fades(seconds_knob(&knob, knobs)?),
+        _ => {
+            let kinds = "one of `frames`, `seconds`, `knob`, `repeats` or `fades`";
+            return Err(expected("length", kinds).into());
+        }
+    };
+    match field.plus {
+        None => Ok(first),
+        Some(plus) => Ok(Extent::Sum(Box::new([first, extent(*plus, knobs)?]))),
     }
 }
 
@@ -245,16 +267,6 @@ fn inputs(
         })
     });
     ports.collect()
-}
-
-fn hit_port(fields: HitFields, knobs: &[Knob]) -> Outcome<HitPort> {
-    if !(1..=MAX_HITS).contains(&fields.most) {
-        return Err(at("hits", expected("most", "from 1 to 256")));
-    }
-    Ok(HitPort {
-        reach: extent(fields.reach, knobs).map_err(|problem| at("hits", problem))?,
-        most: fields.most,
-    })
 }
 
 fn memories(
@@ -301,7 +313,27 @@ fn memory(fields: MemoryFields, knobs: &[Knob]) -> Result<Memory, Problem> {
             return Err(expected("memory", shapes).into());
         }
     };
-    Ok(Memory { id, shape })
+    let lanes = fields.lanes.unwrap_or(1);
+    let is_ring = matches!(shape, MemoryShape::Ring(_));
+    if !(1..=MAX_LANES).contains(&lanes) || (lanes > 1 && !is_ring) {
+        return Err(expected("lanes", "from 1 to 32, and only for a memory of past sound").into());
+    }
+    if ring_seconds(&shape, knobs) * f64::from(lanes) > MAX_SECONDS {
+        return Err(expected("lanes", "so few that all of them hold up to 120 seconds").into());
+    }
+    Ok(Memory { id, shape, lanes })
+}
+
+/// Сколько секунд держит одна линия. Длина в отсчётах мала при любой частоте, и её не считают.
+fn ring_seconds(shape: &MemoryShape, knobs: &[Knob]) -> f64 {
+    match shape {
+        MemoryShape::Ring(RingLength::Fixed(Length::Seconds(seconds))) => *seconds,
+        MemoryShape::Ring(RingLength::Knob(knob)) => {
+            let knob = knobs.iter().find(|known| known.id() == *knob);
+            knob.map_or(0.0, |knob| f64::from(greatest_signal(knob)))
+        }
+        MemoryShape::Ring(RingLength::Fixed(Length::Frames(_))) | MemoryShape::Cells(_) => 0.0,
+    }
 }
 
 fn span<T: PartialOrd + Copy>(
@@ -324,7 +356,7 @@ fn span<T: PartialOrd + Copy>(
 /// Все имена, которые увидит шейдер, обязаны различаться.
 fn check_names(node: &Inner) -> Outcome<()> {
     let mut known: HashSet<String> = words::COMMON.iter().map(|word| (*word).into()).collect();
-    for word in words::of(&node.inputs, &node.knobs, &node.accumulated, &node.memories) {
+    for word in words::of(&node.vocabulary()) {
         if !known.insert(word.clone()) {
             return Err(NodeError::new(Place::File, Problem::NameTaken(word)));
         }

@@ -4,7 +4,7 @@
 //! тексте получают приставку узла, поэтому несколько узлов уживаются в одном шейдере.
 use super::table::{self, NodeTable};
 use crate::{
-    node::{InputPort, Memory, MemoryShape, Node, Over},
+    node::{Carried, MemoryShape, Node, Over, Vocabulary},
     wave,
 };
 use property::{Id, Knob};
@@ -21,11 +21,24 @@ pub(crate) const COMMON: &[&str] = &[
     "moment",
     "sine",
     "noise",
+    // Затухание, одинаковое у видеокарты и процессора.
+    "fall",
     // Удары, которые звучат в этом блоке.
     "hits",
     "hit_age",
     "hit_strength",
     "hit_seed",
+    "hit_fade",
+    // Ноты, которые звучат в этом блоке.
+    "notes",
+    "note_age",
+    "note_released",
+    "note_pitch",
+    "note_hertz",
+    "note_phase",
+    "note_strength",
+    "note_seed",
+    "note_fade",
     // Записать отсчёт: только для `over = "channels"`.
     "put",
     // Главная функция: её пишет автор.
@@ -41,32 +54,32 @@ pub(crate) fn field(id: Id) -> String {
     id.as_str().replace('-', "_")
 }
 
-/// Слова этого узла: ручки, входы и память.
-pub(crate) fn of(
-    inputs: &[InputPort],
-    knobs: &[Knob],
-    accumulated: &[Id],
-    memories: &[Memory],
-) -> Vec<String> {
-    let mut words: Vec<String> = knobs.iter().map(Knob::field).collect();
-    words.extend(accumulated.iter().map(|id| format!("{}_phase", field(*id))));
-    for port in inputs {
+/// Слова этого узла: ручки, входы, память и числа, которые несут удары и ноты.
+pub(crate) fn of(node: &Vocabulary<'_>) -> Vec<String> {
+    let mut words: Vec<String> = node.knobs.iter().map(Knob::field).collect();
+    words.extend(node.accumulated.iter().map(|id| phase_of(&field(*id))));
+    for port in node.inputs {
         let name = field(port.id);
         words.push(format!("{name}_at"));
         words.push(name);
     }
-    for memory in memories {
+    for memory in node.memories {
         let name = field(memory.id);
         words.push(format!("set_{name}"));
         words.push(name);
     }
+    for (voice, carried) in [("hit", node.hits), ("note", node.notes)] {
+        for number in carried {
+            let name = format!("{voice}_{}", field(number.id));
+            words.extend(number.has_phase.then(|| phase_of(&name)));
+            words.push(name);
+        }
+    }
     words
 }
 
-pub(crate) fn of_node(node: &Node) -> Vec<String> {
-    let accumulated = node.knobs().iter().map(Knob::id);
-    let accumulated: Vec<Id> = accumulated.filter(|id| node.accumulates(*id)).collect();
-    of(node.inputs(), node.knobs(), &accumulated, node.memories())
+fn phase_of(name: &str) -> String {
+    format!("{name}_phase")
 }
 
 /// Откуда узел берёт вход.
@@ -142,6 +155,10 @@ fn host_phase(run: u32, frame: i32) -> u32 {{
     let extra = ramp * f32(passed) * (f32(passed) - 1.0) * 0.5;
     return steady + u32((extra - floor(extra)) * 4294967296.0);
 }}
+fn host_pairs(count: u32) -> u32 {{
+    if count % 2u == 0u {{ return (count / 2u) * (count - 1u); }}
+    return count * ((count - 1u) / 2u);
+}}
 {math}",
         math = wave::WGSL,
     )
@@ -155,6 +172,7 @@ pub(super) fn renamed(word: &str, prefix: &str) -> String {
         "rate" => "host_rate".into(),
         "sine" => "host_sine".into(),
         "noise" => "host_noise".into(),
+        "fall" => "host_fall".into(),
         "put" => "host_put".into(),
         _ => format!("{prefix}{word}"),
     }
@@ -170,7 +188,7 @@ pub(super) fn functions(
 ) -> String {
     let mut text = String::new();
     // Запись в строку не бывает неудачной.
-    let _ = own_words(&mut text, prefix, table);
+    let _ = own_words(&mut text, node, prefix, table);
     for (index, knob) in node.knobs().iter().enumerate() {
         let (name, run) = (knob.field(), table.knob(index));
         let _ = writeln!(
@@ -208,35 +226,137 @@ fn {prefix}{name}(frame: u32, channel: u32) -> f32 {{ return {prefix}{name}_at(i
             MemoryShape::Ring(_) => ("i32", format!("host_place({cursor}u, at)")),
             MemoryShape::Cells(_) => ("u32", format!("min(at, host_table[{cursor} + 1u] - 1u)")),
         };
+        let (lane, place) = match memory.lanes {
+            1 => ("", place),
+            lanes => (
+                "lane: u32, ",
+                format!("({place} * {lanes}u + min(lane, {}u))", lanes - 1),
+            ),
+        };
         let index = format!("{place} * host_channels + min(channel, host_channels - 1u)");
         let _ = writeln!(
             text,
-            "fn {prefix}{name}(at: {kind}, channel: u32) -> f32 {{ return {buffer}[{index}]; }}
-fn {prefix}set_{name}(at: {kind}, channel: u32, value: f32) {{ {buffer}[{index}] = value; }}"
+            "fn {prefix}{name}(at: {kind}, {lane}channel: u32) -> f32 {{ return {buffer}[{index}]; }}
+fn {prefix}set_{name}(at: {kind}, {lane}channel: u32, value: f32) {{ {buffer}[{index}] = value; }}"
         );
     }
     text
 }
 
-fn own_words(text: &mut String, prefix: &str, table: &NodeTable) -> std::fmt::Result {
+fn own_words(text: &mut String, node: &Node, prefix: &str, table: &NodeTable) -> std::fmt::Result {
     let (seed, moment) = (table.seed(), table.moment());
-    let (hits, count) = (table.hits(), table.hit_count());
-    let hit = table::HIT_WORDS;
-    write!(
+    writeln!(
         text,
         "fn {prefix}seed() -> u32 {{ return host_table[{seed}]; }}
-fn {prefix}moment(frame: u32) -> u32 {{ return host_table[{moment}] + frame; }}
-fn {prefix}hits() -> u32 {{ return host_table[{count}]; }}
-fn {prefix}host_hit(index: u32, word: u32) -> u32 {{ return host_table[host_table[{hits}] + index * {hit}u + word]; }}
-fn {prefix}hit_age(index: u32, frame: u32) -> i32 {{
-    let began = bitcast<i32>({prefix}host_hit(index, 0u));
-    let until = bitcast<i32>({prefix}host_hit(index, 1u));
-    return select(-1, i32(frame) - began, i32(frame) >= began && i32(frame) < until);
+fn {prefix}moment(frame: u32) -> u32 {{ return host_table[{moment}] + frame; }}"
+    )?;
+    let vocabulary = node.vocabulary();
+    let hits = VoiceWords {
+        name: "hit",
+        list: table.hits(),
+        count: table.hit_count(),
+        stride: table.hit_stride(),
+        own_words: table::HIT_WORDS,
+        carried: vocabulary.hits,
+    };
+    hits.write(text, prefix)?;
+    let notes = VoiceWords {
+        name: "note",
+        list: table.notes(),
+        count: table.note_count(),
+        stride: table.note_stride(),
+        own_words: table::NOTE_WORDS,
+        carried: vocabulary.notes,
+    };
+    notes.write(text, prefix)?;
+    write!(
+        text,
+        "fn {prefix}hit_fade(index: u32, frame: u32) -> f32 {{ return 1.0 - {prefix}host_hit_edge(index, 4u, frame); }}
+fn {prefix}note_fade(index: u32, frame: u32) -> f32 {{
+    let enters = select({prefix}host_note_edge(index, 6u, frame), 1.0, {prefix}host_note(index, 7u) == 0u);
+    return enters * (1.0 - {prefix}host_note_edge(index, 4u, frame));
 }}
-fn {prefix}hit_seed(index: u32) -> u32 {{ return {prefix}host_hit(index, 2u); }}
-fn {prefix}hit_strength(index: u32) -> f32 {{ return bitcast<f32>({prefix}host_hit(index, 3u)); }}
+fn {prefix}note_released(index: u32, frame: u32) -> i32 {{ return i32(frame) - bitcast<i32>({prefix}host_note(index, 8u)); }}
+fn {prefix}note_pitch(index: u32) -> f32 {{ return bitcast<f32>({prefix}host_note(index, 9u)); }}
+fn {prefix}note_hertz(index: u32, frame: u32) -> f32 {{
+    let age = u32(max({prefix}note_age(index, frame), 0));
+    let after = {prefix}host_note(index, 11u);
+    let passed = min(max(age, after) - after, {prefix}host_note(index, 12u));
+    let slid = f32(bitcast<i32>({prefix}host_note(index, 13u))) * f32(passed);
+    return (f32({prefix}host_note(index, 10u)) + slid) * host_rate * (1.0 / 4294967296.0);
+}}
+fn {prefix}note_phase(index: u32, frame: u32, ratio: f32) -> u32 {{
+    let age = u32(max({prefix}note_age(index, frame), 0));
+    let steady = u32(f32({prefix}host_note(index, 10u)) * ratio) * age;
+    let after = {prefix}host_note(index, 11u);
+    let length = {prefix}host_note(index, 12u);
+    if length == 0u || age <= after {{ return steady; }}
+    let passed = age - after;
+    let inside = min(passed, length);
+    let slide = bitcast<u32>(i32(f32(bitcast<i32>({prefix}host_note(index, 13u))) * ratio));
+    let rise = bitcast<u32>(i32(f32(bitcast<i32>({prefix}host_note(index, 14u))) * ratio));
+    return steady + slide * host_pairs(inside) + rise * (passed - inside);
+}}
 "
     )
+}
+
+/// Слова, общие у ударов и нот. Первые шесть чисел голоса у них лежат одинаково: начало, конец, своё число, сила и
+/// плавный край.
+struct VoiceWords<'a> {
+    name: &'a str,
+    list: u32,
+    count: u32,
+    stride: u32,
+    own_words: u32,
+    carried: &'a [Carried],
+}
+
+impl VoiceWords<'_> {
+    fn write(&self, text: &mut String, prefix: &str) -> std::fmt::Result {
+        let Self {
+            name,
+            list,
+            count,
+            stride,
+            own_words,
+            carried,
+        } = self;
+        write!(
+            text,
+            "fn {prefix}{name}s() -> u32 {{ return host_table[{count}]; }}
+fn {prefix}host_{name}(index: u32, word: u32) -> u32 {{ return host_table[host_table[{list}] + index * {stride}u + word]; }}
+fn {prefix}{name}_age(index: u32, frame: u32) -> i32 {{
+    let began = bitcast<i32>({prefix}host_{name}(index, 0u));
+    let until = bitcast<i32>({prefix}host_{name}(index, 1u));
+    return select(-1, i32(frame) - began, i32(frame) >= began && i32(frame) < until);
+}}
+fn {prefix}{name}_seed(index: u32) -> u32 {{ return {prefix}host_{name}(index, 2u); }}
+fn {prefix}{name}_strength(index: u32) -> f32 {{ return bitcast<f32>({prefix}host_{name}(index, 3u)); }}
+fn {prefix}host_{name}_edge(index: u32, word: u32, frame: u32) -> f32 {{
+    let length = {prefix}host_{name}(index, word + 1u);
+    if length == 0u {{ return 0.0; }}
+    let passed = f32(i32(frame) - bitcast<i32>({prefix}host_{name}(index, word)));
+    return clamp(passed / f32(length), 0.0, 1.0);
+}}
+"
+        )?;
+        for number in *carried {
+            let (own, place) = (field(number.id), own_words + number.place);
+            writeln!(
+                text,
+                "fn {prefix}{name}_{own}(index: u32) -> f32 {{ return bitcast<f32>({prefix}host_{name}(index, {place}u)); }}"
+            )?;
+            if number.has_phase {
+                writeln!(
+                    text,
+                    "fn {prefix}{name}_{own}_phase(index: u32, frame: u32) -> u32 {{ return {prefix}host_{name}(index, {}u) * u32(max({prefix}{name}_age(index, frame), 0)); }}",
+                    place + 1
+                )?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Главная функция прохода. `prefix` — приставка узла, который отдаёт звук наружу.

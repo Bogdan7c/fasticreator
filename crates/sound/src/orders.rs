@@ -2,12 +2,14 @@
 use crate::{
     block::Block,
     graph::{NodeKey, Step},
-    score::{Hit, PlayedScore, Segment},
+    score::{Hit, PlayedScore, Segment, SoundingNote},
     timing::StepTiming,
 };
 use std::ops::Range;
 
-/// Задание узлу. Место хранится между блоками, поэтому после первых блоков память не выделяется.
+/// Задание узлу: блок, ручки, удары и ноты, всё в отсчётах этого блока. Больше исполнителю знать не нужно, кем бы он
+/// ни был: шейдером, эталоном или инструментом в чужом процессе. Место хранится между блоками, поэтому после первых
+/// блоков память не выделяется.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Orders {
     pub frames: u32,
@@ -22,6 +24,11 @@ pub struct Orders {
     pub segments: Vec<Segment>,
     pub knobs: Vec<Range<usize>>,
     pub hits: Vec<Hit>,
+    /// Числа, которые удары несут с собой: у каждого удара одинаково много слов, подряд.
+    pub hit_words: Vec<u32>,
+    pub notes: Vec<SoundingNote>,
+    /// То же у нот.
+    pub note_words: Vec<u32>,
 }
 
 /// Узел графа вместе со своим временем и местом в порядке счёта.
@@ -43,13 +50,20 @@ impl Orders {
         self.segments.clear();
         self.knobs.clear();
         self.hits.clear();
+        self.hit_words.clear();
+        self.notes.clear();
+        self.note_words.clear();
         for knob in 0..node.step.node.knobs().len() {
             let from = self.segments.len();
             let place = (node.place, knob);
             score.segments(place, self.first_frame, self.frames, &mut self.segments);
             self.knobs.push(from..self.segments.len());
         }
-        score.hits(node.place, self.first_frame, self.frames, &mut self.hits);
+        let (place, first) = (node.place, self.first_frame);
+        let hits = (&mut self.hits, &mut self.hit_words);
+        score.hits(place, first, self.frames, hits);
+        let notes = (&mut self.notes, &mut self.note_words);
+        score.notes(place, first, self.frames, notes);
     }
 }
 

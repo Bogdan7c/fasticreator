@@ -1,20 +1,39 @@
-//! Партитура: как меняются ручки узлов и когда приходят удары. Всё в моментах проекта, поэтому одна
+//! Партитура: как меняются ручки узлов, какие ноты звучат и когда приходят удары. Всё в моментах проекта, поэтому одна
 //! партитура годится и карте на 44,1 кГц, и файлу на 48.
 //!
 //! Правила границ. Точка действует с того отсчёта, который звучит в её момент, включая его. Отсчёт сразу за
 //! блоком принадлежит следующему блоку. Если моменты совпали, порядок списка решает: линия приходит к первой
 //! из точек, а дальше звучит последняя.
+//!
+//! Нота и удар — разное. У ноты есть высота и длина, и её поправленный вариант сменяет прежний прямо под звуком. Удар
+//! знает только момент и силу: это столкновение в физике или метка, и второй раз он не звучит никогда. Высоту удару
+//! даёт ручка узла, а кому нужна мелодия из столкновений, тот пишет в партитуру ноты.
+mod carried;
+mod hits;
+mod note;
+#[cfg(test)]
+mod note_tests;
+mod notes;
 mod played;
 #[cfg(test)]
 mod tests;
 mod track;
+mod voices;
 
-pub(crate) use played::hits_at_once;
-pub use played::{Hit, PlayedScore, ScoreError};
+pub use hits::Hit;
+pub use note::{Note, NoteId, Notes, Pitch};
+pub use notes::{PitchCourse, SoundingNote};
+pub use played::{PlayedScore, ScoreError};
+pub(crate) use played::{hits_at_once, notes_at_once};
 pub(crate) use track::CHANGES_AT_ONCE;
 pub use track::Segment;
+pub use voices::Ramp;
 
-use crate::{graph::NodeKey, time::ProjectTime};
+use crate::{
+    graph::NodeKey,
+    tempo::{Beat, TempoMap},
+    time::ProjectTime,
+};
 use property::Id;
 
 /// Как значение идёт до следующей точки.
@@ -42,7 +61,7 @@ pub struct Automation {
     pub points: Vec<Point>,
 }
 
-/// Удар: столкновение в физике, нота, метка.
+/// Удар: столкновение в физике, метка.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strike {
     /// Устойчивый номер: перенесённый удар остаётся собой и не звучит дважды.
@@ -64,6 +83,8 @@ pub struct Strikes {
 pub struct Score {
     pub automation: Vec<Automation>,
     pub strikes: Vec<Strikes>,
+    /// Один узел играет ноты сразу из многих мест песни: списков у него бывает несколько, и они складываются.
+    pub notes: Vec<Notes>,
 }
 
 impl Score {
@@ -92,5 +113,25 @@ impl Score {
         self.strikes.retain(|known| known.node != node);
         self.strikes.push(Strikes { node, list });
         self
+    }
+
+    /// Та же партитура, где узел играет ещё и эти ноты: клип за клипом, повтор за повтором. Состояние узла у них
+    /// общее, и хвост одного клипа звучит под следующим.
+    #[must_use]
+    pub fn plus_notes(mut self, node: NodeKey, list: Vec<Note>) -> Self {
+        self.notes.push(Notes { node, list });
+        self
+    }
+
+    /// Та же партитура, где ручка в секундах всё время держит столько долей такта, как бы ни менялся темп: эхо в
+    /// восьмую с точкой, атака в четверть. Прежняя кривая ручки заменяется.
+    #[must_use]
+    pub fn with_beats(self, node: NodeKey, knob: Id, length: Beat, map: &TempoMap) -> Self {
+        let points = map.lasting(length).map(|(at, seconds)| Point {
+            at,
+            value: seconds as f32,
+            course: Course::Step,
+        });
+        self.with_curve(node, knob, points.collect())
     }
 }

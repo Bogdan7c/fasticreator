@@ -1,31 +1,18 @@
 //! Партитура, разложенная по узлам графа и по отсчётам: её читают и эталон, и видеокарта.
 use super::{
-    Score, Strike,
+    Hit, Note, Score, SoundingNote,
+    carried::Carrier,
+    hits::HitPart,
+    notes::NotePart,
     track::{Accumulates, CHANGES_AT_ONCE, Segment, Track},
 };
 use crate::{
     graph::{CheckedGraph, NodeKey},
-    node::{HitPort, Lasting},
     time::SampleRate,
     timing::Timing,
-    wave::noise,
 };
 use property::Id;
-use std::collections::HashSet;
 use thiserror::Error;
-
-/// Удар внутри блока. Удары идут по порядку: место в списке и есть их порядок, если отсчёт совпал. Тех, что
-/// вытеснены на своём же отсчёте, здесь нет: их не слышно, и узнавать об этом узлу не нужно.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Hit {
-    /// Отсчёт удара от начала блока; меньше нуля — удар был раньше и ещё звучит.
-    pub offset: i32,
-    /// Отсчёт, с которого удар уже не слышен.
-    pub until: i32,
-    /// Своё число у каждого удара: по нему звук ударов различается.
-    pub seed: u32,
-    pub strength: f32,
-}
 
 /// Партитура называет то, чего в графе нет.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -36,6 +23,8 @@ pub enum ScoreError {
     UnknownKnob { node: NodeKey, knob: Id },
     #[error("node {0} does not take strikes")]
     NoStrikes(NodeKey),
+    #[error("node {0} does not play notes")]
+    NoNotes(NodeKey),
 }
 
 impl Score {
@@ -62,17 +51,13 @@ impl Score {
                 return Err(ScoreError::NoStrikes(strikes.node));
             }
         }
+        for notes in &self.notes {
+            if node_of(notes.node)?.notes().is_none() {
+                return Err(ScoreError::NoNotes(notes.node));
+            }
+        }
         Ok(())
     }
-}
-
-/// Удар на своём отсчёте.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Struck {
-    id: u64,
-    frame: i64,
-    until: i64,
-    strength: f32,
 }
 
 /// Партитура одного узла.
@@ -82,11 +67,12 @@ struct Part {
     knobs: Vec<Id>,
     /// Кривая каждой ручки по порядку ручек узла.
     tracks: Vec<Track>,
-    /// Только те, что слышны хотя бы один отсчёт. На одном отсчёте их начинается не больше `most`.
-    hits: Vec<Struck>,
-    /// Сколько отсчётов слышен удар; `None` — всегда.
-    reach: Option<i64>,
-    most: usize,
+    /// `None` — ударов узел не слышит.
+    hits: Option<HitPart>,
+    /// `None` — нот узел не играет.
+    notes: Option<NotePart>,
+    /// Сколько ударов и нот помещается в таблицу блока.
+    room: [usize; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,25 +98,38 @@ impl PlayedScore {
                 };
                 Track::new(knob, points, rate, accumulates)
             });
-            let mut part = Part {
-                key: step.key,
-                knobs: node.knobs().iter().map(|knob| knob.id()).collect(),
-                tracks: tracks.collect(),
-                hits: Vec::new(),
-                reach: Some(0),
-                most: 0,
+            let tracks: Vec<Track> = tracks.collect();
+            let knobs: Vec<Id> = node.knobs().iter().map(|knob| knob.id()).collect();
+            let carrier = Carrier {
+                rate,
+                quiet,
+                knobs: &knobs,
+                tracks: &tracks,
             };
-            if let Some(port) = node.hits() {
+            let hits = node.hits().map(|port| {
                 let mut strikes = score.strikes.iter();
                 let strikes = strikes.find(|strikes| strikes.node == step.key);
-                part.strike(
-                    port,
-                    strikes.map_or(&[][..], |strikes| &strikes.list),
-                    rate,
-                    quiet,
-                );
+                let list = strikes.map_or(&[][..], |strikes| &strikes.list);
+                HitPart::new(port, list, &carrier)
+            });
+            let notes = node.notes().map(|port| {
+                let own = score.notes.iter().filter(|notes| notes.node == step.key);
+                let list: Vec<&Note> = own.flat_map(|notes| &notes.list).collect();
+                NotePart::new(port, list, &carrier)
+            });
+            Part {
+                key: step.key,
+                hits,
+                notes,
+                room: [
+                    node.hits()
+                        .map_or(0, |port| hits_at_once(port.most) as usize),
+                    node.notes()
+                        .map_or(0, |port| notes_at_once(port.most) as usize),
+                ],
+                knobs,
+                tracks,
             }
-            part
         });
         Self {
             rate,
@@ -160,14 +159,30 @@ impl PlayedScore {
         self.parts[step].tracks[knob].segments(first, frames, segments);
     }
 
-    pub(crate) fn hits(&self, step: usize, first: i64, frames: u32, hits: &mut Vec<Hit>) {
-        let sounding = self.parts[step].sounding(first, frames).iter();
-        hits.extend(sounding.map(|hit| Hit {
-            offset: near(hit.frame - first),
-            until: near(hit.until.saturating_sub(first)),
-            seed: seed_of(hit.id),
-            strength: hit.strength,
-        }));
+    /// Удары, которые узел слышит в блоке, и слова, которые они несут. Дописываются в конец.
+    pub(crate) fn hits(
+        &self,
+        step: usize,
+        first: i64,
+        frames: u32,
+        (hits, words): (&mut Vec<Hit>, &mut Vec<u32>),
+    ) {
+        if let Some(part) = &self.parts[step].hits {
+            part.collect(first, frames, hits, words);
+        }
+    }
+
+    /// Ноты, которые узел играет в блоке, и слова, которые они несут. Дописываются в конец.
+    pub(crate) fn notes(
+        &self,
+        step: usize,
+        first: i64,
+        frames: u32,
+        (notes, words): (&mut Vec<SoundingNote>, &mut Vec<u32>),
+    ) {
+        if let Some(part) = &self.parts[step].notes {
+            part.collect(first, frames, notes, words);
+        }
     }
 
     /// Длина блока с отсчёта `first`, не больше `wanted`, при которой его числа помещаются в таблицу шейдера.
@@ -178,7 +193,7 @@ impl PlayedScore {
             parts.all(|(part, step)| part.fits(first - i64::from(step.shift), frames))
         };
         let mut frames = wanted;
-        // Один отсчёт помещается всегда: разом звучит не больше ударов, чем узел объявил.
+        // Один отсчёт помещается всегда: разом звучит не больше ударов и нот, чем узел объявил.
         while frames > 1 && !fits(frames) {
             frames /= 2;
         }
@@ -186,8 +201,8 @@ impl PlayedScore {
     }
 
     /// Новая партитура, которая с отсчёта `at` сменяет `before` без щелчка: ручки доходят до новых значений за
-    /// `glide` отсчётов, фаза не рвётся, а удар, который уже прозвучал, второй раз не звучит. Прошлое старше
-    /// отсчёта `kept_from` забывается.
+    /// `glide` отсчётов, фаза не рвётся, изменившиеся ноты за столько же перетекают в новые, а удар, который уже
+    /// прозвучал, второй раз не звучит. Прошлое старше отсчёта `kept_from` забывается.
     #[must_use]
     pub fn after(&self, before: &Self, at: i64, glide: u32, kept_from: i64) -> Self {
         let pairs = self.parts.iter().zip(&before.parts);
@@ -200,25 +215,16 @@ impl PlayedScore {
                     own.after(old, at, glide, kept_from)
                 }
             });
-            let mut part = Part {
+            let hits = own.hits.as_ref().zip(old.hits.as_ref());
+            let notes = own.notes.as_ref().zip(old.notes.as_ref());
+            Part {
                 key: own.key,
                 knobs: own.knobs.clone(),
                 tracks: tracks.collect(),
-                hits: Vec::new(),
-                reach: own.reach,
-                most: own.most,
-            };
-            let struck = old.hits.iter().filter(|hit| hit.frame < at);
-            let struck: Vec<Struck> = struck
-                .filter(|hit| hit.until > kept_from)
-                .copied()
-                .collect();
-            let known: HashSet<u64> = struck.iter().map(|hit| hit.id).collect();
-            let fresh = own.hits.iter();
-            let fresh = fresh.filter(|hit| hit.frame >= at && !known.contains(&hit.id));
-            part.hits = struck.into_iter().chain(fresh.copied()).collect();
-            part.end_hits();
-            part
+                hits: hits.map(|(own, old)| own.after(old, at, kept_from)),
+                notes: notes.map(|(own, old)| own.after(old, at, glide, kept_from)),
+                room: own.room,
+            }
         });
         Self {
             rate: self.rate,
@@ -228,74 +234,28 @@ impl PlayedScore {
 }
 
 impl Part {
-    /// Удары, которые слышны на отсчётах `first..first + frames`.
-    fn sounding(&self, first: i64, frames: u32) -> &[Struck] {
-        let end = first + i64::from(frames);
-        let begun = &self.hits[..self.hits.partition_point(|hit| hit.frame < end)];
-        // Удары кончаются в том же порядке, в каком начались.
-        &begun[begun.partition_point(|hit| hit.until <= first)..]
-    }
-
     /// Помещаются ли числа этих отсчётов в таблицу шейдера.
     fn fits(&self, first: i64, frames: u32) -> bool {
         let mut curves = self.tracks.iter();
+        let hits = self.hits.as_ref();
+        let notes = self.notes.as_ref();
         curves.all(|track| track.changes(first, frames) <= CHANGES_AT_ONCE as usize)
-            && self.sounding(first, frames).len() <= hits_at_once(self.most as u32) as usize
+            && hits.map_or(0, |part| part.sounding(first, frames)) <= self.room[0]
+            && notes.map_or(0, |part| part.sounding(first, frames)) <= self.room[1]
     }
 
     fn peak(&self, knob: Id) -> f32 {
         let at = self.knobs.iter().position(|known| *known == knob);
         at.map_or(0.0, |at| self.tracks[at].peak())
     }
-
-    fn strike(&mut self, port: &HitPort, strikes: &[Strike], rate: SampleRate, quiet: f32) {
-        self.most = port.most as usize;
-        self.reach = match port.reach.lasting(rate, &|knob| self.peak(knob), quiet) {
-            Lasting::Frames(frames) => Some(i64::try_from(frames).unwrap_or(i64::MAX)),
-            Lasting::Endless => None,
-        };
-        let mut known = HashSet::new();
-        let fresh = strikes.iter();
-        // Сила, которая не число, звука не даёт, а повторный номер — тот же самый удар.
-        let fresh = fresh.filter(|strike| strike.strength.is_finite() && known.insert(strike.id));
-        self.hits = fresh
-            .map(|strike| Struck {
-                id: strike.id,
-                frame: rate.frame_at(strike.at),
-                until: i64::MAX,
-                strength: strike.strength,
-            })
-            .collect();
-        self.hits.sort_by_key(|hit| hit.frame);
-        self.end_hits();
-    }
-
-    /// Решает, когда каждый удар замолкает: сам или вытесненный новыми. От нарезки на блоки это не зависит. Кто
-    /// вытеснен на своём же отсчёте, пропадает совсем: остальных это не меняет.
-    fn end_hits(&mut self) {
-        for index in 0..self.hits.len() {
-            let displaced = self.hits.get(index + self.most).map(|newer| newer.frame);
-            let frame = self.hits[index].frame;
-            let faded = self.reach.map(|reach| frame.saturating_add(reach));
-            let ends = displaced.into_iter().chain(faded);
-            self.hits[index].until = ends.min().unwrap_or(i64::MAX);
-        }
-        self.hits.retain(|hit| hit.until > hit.frame);
-    }
 }
 
-/// Сколько ударов помещается в таблицу блока, если разом их звучит не больше `most`.
+/// Сколько ударов помещается в таблицу блока, если разом их звучит не больше `most` и ещё столько же стихает.
 pub(crate) const fn hits_at_once(most: u32) -> u32 {
-    most + CHANGES_AT_ONCE
+    2 * most + CHANGES_AT_ONCE
 }
 
-/// Место удара рядом с блоком. Кто звучит дольше, чем помещается в 32 бита, звучит и до конца блока.
-fn near(offset: i64) -> i32 {
-    offset.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
-
-fn seed_of(id: u64) -> u32 {
-    let low = id as u32;
-    let high = (id >> 32) as u32;
-    noise(high, low).to_bits() ^ low.rotate_left(16) ^ high
+/// То же для нот. После правки на ходу рядом с новыми стихают прежние, и мест вдвое больше.
+pub(crate) const fn notes_at_once(most: u32) -> u32 {
+    4 * most + CHANGES_AT_ONCE
 }

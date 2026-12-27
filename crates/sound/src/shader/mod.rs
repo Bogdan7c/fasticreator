@@ -120,7 +120,7 @@ impl PassShader {
         // Текст автора идёт первым: у прохода из одного узла номера строк в ошибках — это строки его файла.
         for (index, step, _) in &texts {
             let node = &step.node;
-            let words = words::of_node(node);
+            let words = words::of(&node.vocabulary());
             wgsl += &source::rewritten(node.shader(), &prefix(*index), &words, node.over())?;
         }
         for (index, step, heard) in &texts {

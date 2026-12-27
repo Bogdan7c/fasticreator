@@ -59,6 +59,40 @@ const SINE: [f32; 5] = [
     -1.666_666_7e-1,
 ];
 
+/// Затухание: `e` в степени `-x`. Меньше нуля `x` не бывает.
+///
+/// Встроенная экспонента видеокарты вольна ошибиться на десятки последних разрядов, а здесь из неё складывают фазу
+/// звука, у которого падает высота.
+pub fn fall(x: f32) -> f32 {
+    if x >= SILENT_AFTER {
+        return 0.0;
+    }
+    let x = x.max(0.0);
+    let halvings = (x * std::f32::consts::LOG2_E + 0.5).floor();
+    // Логарифм двух разбит на части, чтобы разность не потеряла разрядов.
+    let rest = (x - halvings * 0.693_359_4) + halvings * 2.121_944_4e-4;
+    let mut sum = FALL[0];
+    for part in &FALL[1..] {
+        sum = sum * rest + part;
+    }
+    sum * f32::from_bits((127 - halvings as u32) << 23)
+}
+
+/// Дальше ответ меньше самого маленького обычного числа.
+const SILENT_AFTER: f32 = 87.0;
+
+/// Ряд Тейлора экспоненты, старшие члены впереди.
+const FALL: [f32; 8] = [
+    -1.984_127e-4,
+    1.388_888_9e-3,
+    -8.333_333e-3,
+    4.166_666_7e-2,
+    -1.666_666_7e-1,
+    0.5,
+    -1.0,
+    1.0,
+];
+
 /// Предсказуемый шум от −1 до 1: одному номеру всегда отвечает одно число.
 pub fn noise(seed: u32, number: u32) -> f32 {
     let mut mixed = seed.wrapping_mul(0x9e37_79b9) ^ number;
@@ -82,6 +116,21 @@ fn host_sine(phase: u32) -> f32 {
     sum = sum * square + 8.333333e-3;
     sum = sum * square - 1.6666667e-1;
     return angle + angle * square * sum;
+}
+fn host_fall(x: f32) -> f32 {
+    if x >= 87.0 { return 0.0; }
+    let passed = max(x, 0.0);
+    let halvings = floor(passed * 1.442695 + 0.5);
+    let rest = (passed - halvings * 0.6933594) + halvings * 2.1219444e-4;
+    var sum = -1.984127e-4;
+    sum = sum * rest + 1.3888889e-3;
+    sum = sum * rest - 8.333333e-3;
+    sum = sum * rest + 4.1666667e-2;
+    sum = sum * rest - 1.6666667e-1;
+    sum = sum * rest + 0.5;
+    sum = sum * rest - 1.0;
+    sum = sum * rest + 1.0;
+    return sum * bitcast<f32>((127u - u32(halvings)) << 23u);
 }
 fn host_noise(seed: u32, number: u32) -> f32 {
     var mixed = (seed * 0x9e3779b9u) ^ number;
@@ -109,6 +158,18 @@ mod tests {
         // Четверть и три четверти оборота — вершины волны.
         assert!((sine(Phase(1 << 30)) - 1.0).abs() < 3e-7);
         assert!((sine(Phase(3 << 30)) + 1.0).abs() < 3e-7);
+    }
+
+    #[test]
+    fn the_fall_is_exact_to_the_last_digits_and_ends_in_silence() {
+        let steps = (0..90_000).map(|step| step as f32 * 1e-3);
+        for x in steps {
+            let exact = (-f64::from(x)).exp();
+            let apart = (f64::from(fall(x)) - exact).abs();
+            assert!(apart <= 3e-7 * exact + 2e-38, "{x}: {apart:e}");
+        }
+        assert_eq!((fall(0.0), fall(-3.0), fall(1e9)), (1.0, 1.0, 0.0));
+        assert_eq!(fall(f32::INFINITY), 0.0);
     }
 
     /// Через час звучания фаза та же, что посчитана напрямую: она не копится.
