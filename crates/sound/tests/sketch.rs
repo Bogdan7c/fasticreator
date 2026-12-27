@@ -16,9 +16,6 @@ static SOUND: LazyLock<Sound> = LazyLock::new(|| {
     let latency = player.timing().latency as usize;
     let mut sound = player.play(0, frames + latency, &[LONGEST], SILENCE);
     sound.frames.drain(..latency);
-    if let Ok(path) = std::env::var("FASTICREATOR_SKETCH") {
-        std::fs::write(path, wave_file(&sound)).unwrap();
-    }
     sound
 });
 
@@ -50,6 +47,10 @@ fn it_grows_falls_silent_and_strikes() {
 fn its_peaks_are_whole() {
     assert!(SOUND.is_finite());
     assert!((0.7..0.99).contains(&SOUND.peak()), "{}", SOUND.peak());
+    // Слушают только целый звук: испорченный в файл не попадёт.
+    if let Ok(path) = std::env::var("FASTICREATOR_SKETCH") {
+        std::fs::write(path, wave_file(&SOUND)).unwrap();
+    }
 }
 
 /// Звук полон: в разгаре и в ударе слышны и низ, и середина, и воздух сверху.
