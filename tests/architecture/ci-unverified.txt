@@ -74,10 +74,10 @@ media-engine::steady::hard_tests::compressed_grain_in_the_dark_is_not_taken_for_
 media-engine::steady::rim_tests::edges_are_shown_around_the_frame_and_may_disappear | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::tracking::tests::frames_from_the_hardware_decoder_are_followed | видеоблок | кадры из файла декодируются только через VAAPI
 
-fasticreator::app::visual_tests::control_states_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
-fasticreator::app::visual_tests::editing_states_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
-fasticreator::app::visual_tests::fixed_size_and_zoom_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
-fasticreator::app::visual_tests::light_theme_raster_regressions | программная-карта | эталон окна снят на Radeon: lavapipe рисует две точки иначе
+fasticreator::app::visual_tests::control_states_raster_regressions | случайность | эталон окна снят на Radeon: lavapipe рисует две точки иначе, и не в каждой своей версии
+fasticreator::app::visual_tests::editing_states_raster_regressions | случайность | эталон окна снят на Radeon: lavapipe рисует две точки иначе, и не в каждой своей версии
+fasticreator::app::visual_tests::fixed_size_and_zoom_raster_regressions | случайность | эталон окна снят на Radeon: lavapipe рисует две точки иначе, и не в каждой своей версии
+fasticreator::app::visual_tests::light_theme_raster_regressions | случайность | эталон окна снят на Radeon: lavapipe рисует две точки иначе, и не в каждой своей версии
 
 fasticreator::app::playback_bridge::tests::audio_file_plays_without_a_picture_and_without_errors | звук | ждёт, что звук пойдёт, а звуковой карты нет
 

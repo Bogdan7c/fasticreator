@@ -68,8 +68,13 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
           key: linux-cargo-${{ hashFiles('Cargo.lock') }}
-      - run: rustup toolchain install
-      - run: cargo xtask check --profile ci-linux
+      # Root'у открыта любая папка, и тесты «запись в закрытую папку отказывает» от его имени не имеют смысла.
+      - name: Обычный пользователь
+        run: |
+          useradd --create-home tester
+          chown -R tester "$GITHUB_WORKSPACE" "$HOME"
+      - run: runuser -u tester -- rustup toolchain install
+      - run: runuser -u tester -- cargo xtask check --profile ci-linux
 
   portable:
     name: portable (${{ matrix.os }})
