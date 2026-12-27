@@ -1,7 +1,7 @@
 {
   "session": "S12",
   "date": "2026-10-06",
-  "base_head": "7c1cba8c16012d0e7ccdf106f56110caa0aa3015",
+  "base_head": "af11fe7ea96a8cd2e755039d6741ce8c25e62ce9",
   "toolchain": "1.99.0",
   "scope": "request-independent installed lifecycle, replacement/Empty Stop, retained retirement, donor exact release and physical worker join; copied engine unchanged",
   "checks": [

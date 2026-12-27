@@ -1,7 +1,7 @@
 {
   "stage": "S05",
   "date": "2026-10-05",
-  "base_head": "ad79a09312f92695cbfce2dd32cfd8f9228ff93e",
+  "base_head": "90dd7f671bcc861a5c19da057ac5d05bc3542d76",
   "toolchain": "1.99.0",
   "gates": {
     "focused": {

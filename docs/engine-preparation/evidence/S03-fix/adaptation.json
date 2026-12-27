@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_commit": "a6d0c0d2d876c7916e6346c79fd7be9684d45b67",
-  "starting_head": "9103d209c125636e6a53adda52fb2d5b6e2e3180",
+  "starting_head": "045169e7b0c455bd0e441ae3e8e71c215e211da9",
   "baseline_provenance_path": "docs/engine-preparation/evidence/S02-pristine-provenance.json",
   "baseline_provenance_sha256": "ab3dd2e21b4e37c9989d684b176efa9c9cf07bb4c8cbfb5ad4538eec3ff296ae",
   "description": "Post-pristine test harness adaptation plus separately user-approved backend-only production feature-contract fix; no provenance overwrite.",

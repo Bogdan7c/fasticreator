@@ -43,5 +43,5 @@
     "No actual GPU playback/decoder/zero-copy acceptance",
     "Existing AtomicU64 fetch_update deprecation warning unchanged"
   ],
-  "baseline_head": "32e74a7112bd59f34305d058eb2e4d6e689abc78"
+  "baseline_head": "5a2b674a9588539b0b7d2cc479e4449478e2f90d"
 }

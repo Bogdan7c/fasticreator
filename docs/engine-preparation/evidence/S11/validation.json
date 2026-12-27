@@ -1,7 +1,7 @@
 {
   "session": "S11",
   "date": "2026-10-06",
-  "base_head": "b87525701809c4207d0c85c40b2535466d9f9ffa",
+  "base_head": "6abf3b72c8ca3b4615ca76ce5834cdf8833d06a9",
   "toolchain": "1.99.0",
   "scope": "staged-install adapter host, injected factories and neutral resource assembly, production donor worker receipt bridge; copied engine unchanged",
   "checks": [

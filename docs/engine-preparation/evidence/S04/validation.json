@@ -1,7 +1,7 @@
 {
   "stage": "S04",
   "date": "2026-10-05",
-  "base_head": "518055b9c65f8c2c187f1457731d0b6ea6182584",
+  "base_head": "c0d971d388adfbf242feacdfa1bd667cc5f3ff69",
   "toolchain": "1.99.0",
   "gates": {
     "native_editor_tests": {

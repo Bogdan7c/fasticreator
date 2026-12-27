@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_commit": "a6d0c0d2d876c7916e6346c79fd7be9684d45b67",
-  "starting_head": "0b6daa57e6aa4ccaa331202d4e7775f98c2e0b54",
+  "starting_head": "f7536210a5b576399be2e0da16aee8a07b08b650",
   "baseline_provenance_path": "docs/engine-preparation/evidence/S02-pristine-provenance.json",
   "baseline_provenance_sha256": "ab3dd2e21b4e37c9989d684b176efa9c9cf07bb4c8cbfb5ad4538eec3ff296ae",
   "description": "S09 neutral external presentation clock in copied player-core; donor and immutable S02 provenance unchanged. Editor bridge documented separately.",

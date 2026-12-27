@@ -2,7 +2,7 @@
 
 > **Исторический документ.** Описывает этап до перехода на FFmpeg (декабрь 2026). Сейчас: [media-engine.md](../media-engine.md), [editing.md](../editing.md).
 
-Fasticut HEAD ee43a7c3db93819d597dbc5ddda85a1ff7e7c9e6, исходный git status clean.
+Fasticut HEAD 9d9f3dc31b64267bfed07929589ac97594af8378, исходный git status clean.
 Donor pinned a6d0c0d2d876c7916e6346c79fd7be9684d45b67 доступен; working tree сегодня clean,
 в отличие от исторического плана. Инвентаризация всё равно исключительно git objects, donor не менялся.
 

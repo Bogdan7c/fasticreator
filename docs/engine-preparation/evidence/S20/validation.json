@@ -1,7 +1,7 @@
 {
   "stage": "S20",
   "status": "done",
-  "baseline_head": "7a4aeed168c4c80c5fbeb72fb56cb16d00726d61",
+  "baseline_head": "978c4690699be9592cfa03c4c72517bba1166120",
   "toolchain": "rustc 1.99.0 (b940084d7 2026-09-28)",
   "environment": "Linux KDE Wayland; XWayland/X11 native input; desktop GPU",
   "validation": {

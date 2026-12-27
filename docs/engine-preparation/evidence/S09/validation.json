@@ -108,7 +108,7 @@
       "log": "docs/engine-preparation/evidence/S09/diff-check.log"
     }
   ],
-  "starting_head": "0b6daa57e6aa4ccaa331202d4e7775f98c2e0b54",
+  "starting_head": "f7536210a5b576399be2e0da16aee8a07b08b650",
   "source_commit": "a6d0c0d2d876c7916e6346c79fd7be9684d45b67",
   "focused": {
     "player_core_all_passed": 703,

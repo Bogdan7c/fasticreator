@@ -1,7 +1,7 @@
 {
   "session": "S10",
   "date": "2026-10-06",
-  "base_head": "75017eb90753a79f75452cc758f783d09ef74364",
+  "base_head": "4408dd6f778e403690e5a8b32fbb0ae91b07357a",
   "toolchain": "1.99.0",
   "scope": "continuous adapter/host contracts and controllable fake; copied engine unchanged",
   "checks": [

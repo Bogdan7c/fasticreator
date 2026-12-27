@@ -1,7 +1,7 @@
 {
   "stage": "S17",
   "date": "2026-10-07",
-  "baseline_head": "87d4c612e884166f9ac3208dcec92ebb041f5238",
+  "baseline_head": "f4357ac6519bd13d68b5a29fe0499729d9d74767",
   "scope": "Semantic invalidation on document transitions; paused rebuild and synthetic UI frame; S18 not started",
   "environment": {
     "platform": "Linux 7.2.9-1-cachyos",

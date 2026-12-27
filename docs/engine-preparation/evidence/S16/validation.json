@@ -1,7 +1,7 @@
 {
   "stage": "S16",
   "date": "2026-10-06",
-  "baseline_head": "626d0a3b7b55096a1688c2feb02218d7f5746257",
+  "baseline_head": "d9551305afb0010caf3645d6acb21569c5275054",
   "scope": "observed UI and continuous synthetic playback; S17 not started",
   "validation": [
     {

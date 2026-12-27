@@ -1,7 +1,7 @@
 {
   "session": "S13",
   "date": "2026-10-06",
-  "base_head": "38cd9a4f33290dd9f79222f541a53d747e89801f",
+  "base_head": "273353ba6cae8a4caad5eb79429ee7d1c5d127a8",
   "toolchain": "1.99.0",
   "scope": "shared physical source-work permits across preparation/installed/cancelling/retiring/external owners; bounded latest source/transport/seek retry; engine internal decode unchanged",
   "checks": [

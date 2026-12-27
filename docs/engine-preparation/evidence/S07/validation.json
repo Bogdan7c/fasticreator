@@ -1,7 +1,7 @@
 {
   "stage": "S07",
   "date": "2026-10-05",
-  "base_head": "1d6313f5308f0c6b3e645e0c44b73c4eeba5ce54",
+  "base_head": "df114b305abf72992fb3f0750eecbd63593dc40c",
   "checks": [
     {
       "command": "cargo test -p fasticut playback:: --locked --offline",
