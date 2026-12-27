@@ -1,8 +1,9 @@
 //! Правка от версии, которую клиент видел: что берут под замком и что под ним выпускают.
 use super::{EditorController, Entry};
 use crate::editor::{
-    aside::{Outdated, Ready, Standpoint},
+    aside::{Certainty, Outdated, Ready, Standpoint},
     author::{Author, Signature},
+    foreseen::Foreseen,
     outcome::{CommandOutcome, DocumentRevision},
     versions::Records,
 };
@@ -25,7 +26,15 @@ impl EditorController {
             revision: self.revision,
             records: recalled.records,
             knowledge: self.knowledge.clone(),
+            certainty: Certainty::Final,
+            saved: self.savepoint.saved(),
+            edge: self.history.edge(author),
         })
+    }
+
+    /// Последняя версия, которую выпустил этот автор.
+    pub fn last_revision_of(&self, author: Author) -> Option<DocumentRevision> {
+        self.versions.last_of(author)
     }
 
     /// Выпускает подготовленную правку. Она всегда своя запись истории, и жеста автора не касается: тот пересчитают поверх.
@@ -36,6 +45,37 @@ impl EditorController {
         ready: Ready,
         signature: &Signature,
     ) -> Result<CommandOutcome, Outdated> {
+        let outcome = self.release(ready, signature)?;
+        self.finish_chores();
+        Ok(outcome)
+    }
+
+    /// То же, но чужие жесты и лишнее прошлое ждут, пока до них дойдут: [`Self::next_chore`]. Так выпускают под замком.
+    pub fn release(
+        &mut self,
+        ready: Ready,
+        signature: &Signature,
+    ) -> Result<CommandOutcome, Outdated> {
+        self.release_as(ready, signature, Entry::Own)
+    }
+
+    /// Дописывает правкой последнюю запись автора: отменяются они вместе. Годится, только пока после неё документ никто не
+    /// менял; иначе это обычная новая запись.
+    pub fn release_completing(
+        &mut self,
+        ready: Ready,
+        signature: &Signature,
+    ) -> Result<CommandOutcome, Outdated> {
+        self.finish_typing_by(signature.author);
+        self.release_as(ready, signature, Entry::Last)
+    }
+
+    fn release_as(
+        &mut self,
+        ready: Ready,
+        signature: &Signature,
+        entry: Entry,
+    ) -> Result<CommandOutcome, Outdated> {
         // Условие 4: ответы те же, что при подготовке. Правке, которой они не понадобились, новые не мешают.
         let has_other_answers =
             ready.leans_on_answers && ready.knowledge != self.knowledge.revision();
@@ -43,7 +83,10 @@ impl EditorController {
             return Err(Outdated);
         }
         let edited = ready.prepared.confirm()?;
-        let claims = Some(ready.claims);
-        Ok(self.confirm(signature, ready.place, edited, Entry::Own, claims))
+        let foreseen = Foreseen {
+            claims: Some(ready.claims),
+            ..ready.foreseen
+        };
+        Ok(self.release_edited(signature, ready.place, edited, entry, foreseen))
     }
 }

@@ -22,7 +22,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 // Импортируем документ проекта: эталон — это его снимок.
+use super::foreseen::{IsSaved, Saved};
 use crate::model::identity::ProjectIdentity;
+use crate::model::labour;
 use crate::model::project::Project;
 
 // Метка записи: связывает запрос на сохранение с его результатом.
@@ -322,8 +324,32 @@ impl SavePoint {
 
     // Пересчитываем признак «есть несохранённые изменения» после перехода документа.
     pub(crate) fn refresh(&mut self, document: &Project) {
+        self.refresh_knowing(document, None);
+    }
+
+    /// То же, когда ответ, возможно, уже посчитан заранее.
+    pub(super) fn refresh_knowing(&mut self, document: &Project, known: Option<&IsSaved>) {
+        let known = known.and_then(|known| known.about(&self.baseline));
         // Сравниваем содержимое: счётчики ревизий для этого не годятся.
-        self.dirty = document != self.baseline.as_ref();
+        let is_saved = known.unwrap_or_else(|| {
+            labour::note();
+            document == self.baseline.as_ref()
+        });
+        self.dirty = !is_saved;
+    }
+
+    /// Отличается ли документ от записанного, что бы сейчас ни происходило с самим файлом.
+    pub(crate) const fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub(super) fn saved(&self) -> Saved {
+        Saved(Arc::clone(&self.baseline))
+    }
+
+    /// Документ, который лежит в файле. `None` — файла ещё нет.
+    pub(crate) fn in_file(&self) -> Option<&Arc<Project>> {
+        self.written.then_some(&self.baseline)
     }
 
     /// Ушёл ли счёт номеров дальше, чем записано. Объект завели и отменили: содержимое прежнее, а номер уже видели

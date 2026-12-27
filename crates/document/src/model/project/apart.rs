@@ -4,7 +4,10 @@
 use super::{
     Clip, ClipContent, MontageView, Project, Track, compound::Compounds, parts, writing::Earlier,
 };
-use crate::model::weight::{Own, PartsApart, SharedPart, Weight, weighs, whole};
+use crate::model::{
+    labour,
+    weight::{Own, PartsApart, SharedPart, Weight, weighs, whole},
+};
 
 /// Указатель и счётчики его владельцев у каждой общей части.
 const POINTER: usize = 3 * size_of::<usize>();
@@ -142,6 +145,7 @@ impl MontageView<'_> {
 impl Project {
     /// Всё, чего у `other` нет.
     pub(crate) fn weight_apart(&self, other: &Self) -> Own {
+        labour::note();
         let mut parts = PartsApart::default();
         let montages = self.sequences().map(|(sequence, montage)| {
             montage.weight_apart(other.montage(sequence).as_ref(), &mut parts)

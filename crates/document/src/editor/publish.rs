@@ -150,20 +150,6 @@ pub(super) fn carry_out(
     batch.finish(Order::Tidied)
 }
 
-/// Команда под рукой: порядок после себя она не наводит, это сделает подтверждение.
-pub(super) fn carry_out_in_hand(
-    document: &mut Project,
-    place: Place,
-    command: EditorCommand,
-    knowledge: &Knowledge,
-) -> Result<DocumentChange, CommandError> {
-    let mut batch = Batch::over(document, place, Basis::AsShown(knowledge))?;
-    batch.take(command)?;
-    let edited = batch.finish(Order::LeftForLater)?;
-    *document = edited.document;
-    Ok(edited.change)
-}
-
 /// Правка заканчивается: наводит порядок в документе, который от неё остался, и сверяет его с правилами. `before` —
 /// хранимый документ до неё.
 pub(super) fn tidy_after(

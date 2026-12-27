@@ -4,8 +4,9 @@
 //! нынешний, их — документ до неё. Писал ли в те же места кто-то другой, смотрят по записям, а не по значениям: увели и
 //! вернули — всё равно чужой выбор. Готовый снимок вместо слияния подставляют, только когда нынешний документ — тот самый.
 use super::{
-    author::Author,
-    conflict::{Cause, Conflict, Contested},
+    author::{Author, Operation},
+    conflict::{Cause, Conflict, Contested, note_latest},
+    foreseen::{Foreseen, Saved},
     history::Reversal,
     outcome::DocumentRevision,
     versions::{LastWrite, Records, Version, Write},
@@ -26,6 +27,7 @@ pub struct HistoryStep {
     /// Записи, если после обращаемой правки документ менял кто-то ещё.
     pub(super) foreign: Option<Records>,
     pub(super) knowledge: Knowledge,
+    pub(super) saved: Saved,
 }
 
 /// Готовый шаг. Документом он станет, только если тот всё ещё в той же версии.
@@ -33,8 +35,10 @@ pub struct HistoryStep {
 pub struct PreparedStep {
     pub(super) author: Author,
     pub(super) reversal: Reversal,
+    pub(super) before: Project,
     pub(super) document: Project,
     pub(super) revision: DocumentRevision,
+    pub(super) foreseen: Foreseen,
 }
 
 impl PreparedStep {
@@ -43,9 +47,19 @@ impl PreparedStep {
         &self.document
     }
 
+    /// Каким он был.
+    pub const fn before(&self) -> &Project {
+        &self.before
+    }
+
     /// Где обращаемая правка сделана.
     pub const fn place(&self) -> Place {
         self.reversal.place
+    }
+
+    /// Операция, которую шаг обратит. `None` — её не называли.
+    pub fn operation(&self) -> Option<&Operation> {
+        self.reversal.operation()
     }
 }
 
@@ -71,10 +85,17 @@ impl HistoryStep {
                 self.conflict(from, to, contested.collect())
             })?
         };
+        let foreseen = Foreseen {
+            claims: None,
+            measured: self.reversal.measure(&self.current, &document),
+            is_saved: self.saved.compare(&document),
+        };
         Ok(PreparedStep {
             author: self.author,
+            before: self.current,
             document,
             revision: self.revision,
+            foreseen,
             reversal: self.reversal,
         })
     }
@@ -87,7 +108,7 @@ impl HistoryStep {
         let own = to.claims_since(from);
         // Записи помнят не с начала. Задело ли забытое этот шаг, выяснили, пока оно ещё было известно.
         let mut contested = self.reversal.settled.clone();
-        for version in records.foreign(self.reversal.published, self.author) {
+        for version in records.foreign(self.reversal.published(), self.author) {
             note_contested(
                 &mut contested,
                 &own,
@@ -137,9 +158,6 @@ pub(super) fn note_contested(
             cause: Cause::Written,
             written: Some(version.write()),
         };
-        match contested.iter_mut().find(|one| one.proposed == claim.unit) {
-            Some(known) => *known = next,
-            None => contested.push(next),
-        }
+        note_latest(contested, next);
     }
 }

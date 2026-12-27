@@ -13,6 +13,7 @@ use super::{
 };
 use crate::model::{
     knowledge::Knowledge,
+    labour,
     project::{Place, Project},
 };
 
@@ -69,11 +70,14 @@ pub struct Batch {
     /// Посчитано ли заново всё, что выводится из остального: ведомые ручки, семья клипов, то, что графика показывает
     /// снаружи. Одной команде это даёт конец пакета, а между командами — [`Self::settle`].
     is_settled: bool,
+    /// Прошедшие команды, если их просили помнить: жесту предстоит их повторять.
+    kept: Option<Vec<EditorCommand>>,
 }
 
 impl Batch {
     /// Начинает пакет над копией снимка. Все его команды идут в одном месте.
     pub fn over(snapshot: &Project, place: Place, basis: Basis<'_>) -> Result<Self, CommandError> {
+        labour::note();
         let knowledge = match basis {
             Basis::AsShown(knowledge) => knowledge.clone(),
             Basis::Final(knowledge) => {
@@ -92,7 +96,17 @@ impl Batch {
             heard,
             steps: Steps::over(&standing),
             is_settled: true,
+            kept: None,
         })
+    }
+
+    pub(super) fn keep_commands(&mut self) {
+        self.kept = Some(Vec::new());
+    }
+
+    /// Прошедшие команды по порядку, с настоящими номерами вместо ссылок на созданное.
+    pub(super) fn take_commands(&mut self) -> Vec<EditorCommand> {
+        self.kept.take().unwrap_or_default()
     }
 
     /// Весь проект после прошлых команд, поставленный в начало: таким его сравнивают с другими снимками. Порядка здесь ещё
@@ -115,9 +129,13 @@ impl Batch {
     pub fn take(&mut self, command: EditorCommand) -> Result<&DocumentChange, CommandError> {
         self.settle()?;
         let part = self.steps.changes.len();
+        let kept = self.kept.is_some().then(|| command.clone());
         let done = self.steps.take(command, &self.knowledge);
         // Отказать команда могла как раз потому, что ответа ещё нет: тогда это и есть причина.
         done.map_err(|cause| self.unanswered().unwrap_or(cause))?;
+        if let Some(own) = &mut self.kept {
+            own.extend(kept);
+        }
         let change = &self.steps.changes[part];
         self.is_settled = change.is_unchanged();
         Ok(change)

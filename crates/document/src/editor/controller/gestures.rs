@@ -1,5 +1,5 @@
 //! Жесты: по одному на автора. Чужого предпросмотра никто не видит, а чужая правка пересчитывает жест целиком.
-use super::{EditorController, Entry};
+use super::EditorController;
 use crate::{
     editor::{
         author::{Author, Signature},
@@ -7,7 +7,6 @@ use crate::{
         error::CommandError,
         gesture::{GestureError, GestureOutcome, GestureStamp, OpenGesture, StampError},
         outcome::{CommandOutcome, Snapshots},
-        publish::{Edited, tidy_after},
         rebase::Hand,
     },
     model::project::Place,
@@ -32,7 +31,8 @@ impl EditorController {
         self.meet(author);
         self.gestures_begun += 1;
         // Начало жеста само по себе документ не меняет.
-        let gesture = OpenGesture::begin(place, &self.confirmed, self.gestures_begun);
+        let confirmed = (&self.confirmed, self.revision);
+        let gesture = OpenGesture::begin(place, confirmed, self.gestures_begun);
         let stamp = gesture.stamp();
         self.gestures.insert(author, gesture);
         Ok(stamp)
@@ -104,39 +104,25 @@ impl EditorController {
 
     fn commit_gesture_by(&mut self, signature: &Signature) -> GestureOutcome {
         let author = signature.author;
-        // Забираем жест у контроллера: дальше он закрыт.
-        let Some(gesture) = self.gestures.remove(&author) else {
-            // Подтверждать нечего: сигнал пришёл от устаревшего кадра.
-            return GestureOutcome::AlreadyClosed;
-        };
-        if let Some(cause) = gesture.lost().cloned() {
-            self.forget_gesture(author, gesture);
-            return GestureOutcome::Lost(cause);
-        }
-        // Нажали и не повели, либо увели и вернули: отменять потом было бы нечего.
-        if !gesture.has_moved() || *gesture.shown() == self.confirmed {
-            self.forget_gesture(author, gesture);
-            return GestureOutcome::NothingChanged;
-        }
-        let place = gesture.place();
-        // Номера созданного жест держал сам, поэтому повторять его незачем: занять могли только то, что взяла уборка.
-        let document = loop {
-            let mut document = gesture.shown().clone();
-            let tidied = tidy_after(&mut document, place, &self.confirmed, &self.knowledge);
-            if let Err(cause) = tidied {
-                self.forget_gesture(author, gesture);
-                return GestureOutcome::Lost(cause);
+        loop {
+            let Some(draft) = self.gesture_draft(author) else {
+                // Подтверждать нечего: сигнал пришёл от устаревшего кадра.
+                return GestureOutcome::AlreadyClosed;
+            };
+            match draft.finish() {
+                Ok(finished) => {
+                    // Отказ бывает один: номера уборки заняла соседняя правка.
+                    if let Ok(outcome) = self.release_gesture(finished, signature) {
+                        self.finish_chores();
+                        return GestureOutcome::Committed(outcome);
+                    }
+                }
+                Err(outcome) => {
+                    self.cancel_gesture_by(author);
+                    return outcome;
+                }
             }
-            if document.confirm_numbers().is_ok() {
-                break document;
-            }
-        };
-        let change = gesture.take_description();
-        let edited = Edited { document, change };
-        let outcome = self.confirm(signature, place, edited, Entry::Own, None);
-        // Жест — законченное действие: дальнейший набор текста начнёт свою запись.
-        self.finish_typing_by(author);
-        GestureOutcome::Committed(outcome)
+        }
     }
 
     // Отменяем жест: его снимок выбрасывается, подтверждённый документ лежал рядом нетронутым.

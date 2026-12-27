@@ -4,7 +4,7 @@
 //! его читает, место своё. Чтобы исполнить правку или показать содержимое, берут копию документа и ставят её на место:
 //! дальше [`Project::tracks`] и все правки говорят о том монтаже, который там открыт.
 use super::{Look, Project, SequenceId, compound::Montage};
-use crate::model::{knowledge::Knowledge, shared::Shared};
+use crate::model::{knowledge::Knowledge, labour, shared::Shared};
 use property::Id;
 
 /// Адрес правки и чтения. Ветка документа добавится сюда же.
@@ -101,6 +101,7 @@ impl Project {
     /// Документ, каким его видно из места `place`: под звуком, в виде и формате. Это самостоятельная копия: изменённая, она
     /// в документ не вернётся.
     pub fn seen_from(&self, place: Place, knowledge: &Knowledge) -> Result<Self, PlaceGone> {
+        labour::note();
         let mut stood = knowledge.hear(self);
         stood.stand_at(place)?;
         Ok(stood.seen(knowledge).unwrap_or(stood))

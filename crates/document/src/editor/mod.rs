@@ -27,6 +27,8 @@ mod author;
 mod batch;
 // На каких ответах расчётов стоит правка.
 mod basis;
+/// Дела, которые выпуск версии оставляет на потом.
+mod chores;
 // Подмодуль типизированных команд монтажа.
 mod command;
 mod compounds;
@@ -37,8 +39,12 @@ mod conflict;
 mod controller;
 // Подмодуль причин отказа команд.
 mod error;
+/// Посчитанное до выпуска версии.
+mod foreseen;
 // Подмодуль жеста пользователя: начало, подтверждение и отмена редактирования.
 mod gesture;
+/// Жест, который двигают в стороне от документа.
+mod gesture_draft;
 mod ground;
 // Подмодуль истории правок: снимки состояний, Undo/Redo и граница памяти.
 /// Правка цвета прямо на кадре.
@@ -94,7 +100,9 @@ pub use gesture::{GestureError, GestureOutcome, GestureStamp, StampError};
 // Всё, что нужно нескольким клиентам одного документа.
 pub use aside::{Outdated, Ready, Standpoint, Unprepared};
 pub use author::{Author, Operation, Signature};
+pub use chores::{Chore, Done};
 pub use conflict::{Cause, Conflict, Contested};
+pub use gesture_draft::{FinishedGesture, GestureDraft};
 // Отдаём наружу историю правок: итоги Undo/Redo и причину отказа.
 pub use history::{Direction, HistoryError, HistoryLimits, HistoryOutcome, HistorySize};
 pub use history_step::{HistoryStep, PreparedStep};
@@ -109,6 +117,6 @@ pub use savepoint::{
 // Отдаём наружу владельца документа.
 pub use basis::{Basis, apply_batch_to, apply_to};
 pub use batch::Batch;
-pub use controller::EditorController;
+pub use controller::{EditorController, Former, Opening};
 pub use publish::{Edited, Prepared};
 pub use rehearsal::Rehearsal;

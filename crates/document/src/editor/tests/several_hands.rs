@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use crate::{
-    editor::{Author, Conflict, HistoryOutcome, Signature, Unprepared},
+    editor::{Author, Conflict, HistoryOutcome, HistoryStep, Operation, Signature, Unprepared},
     model::{
         creative::EffectPlacement,
         difference::DocumentObject,
@@ -19,6 +19,7 @@ use crate::{
 mod gestures;
 mod history;
 mod moved;
+mod outside;
 mod random;
 mod remembering;
 mod stale;

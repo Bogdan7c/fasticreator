@@ -5,9 +5,12 @@ use crate::{
     editor::savepoint::{
         AutosaveBegin, AutosaveScope, SaveBegin, SaveState, SaveTarget, SaveTicket,
     },
-    model::identity::{ProjectId, ProjectIdentity},
+    model::{
+        identity::{ProjectId, ProjectIdentity},
+        project::Project,
+    },
 };
-use std::time::SystemTime;
+use std::{sync::Arc, time::SystemTime};
 
 impl EditorController {
     // Состояние сохранности документа для шапки окна.
@@ -28,24 +31,48 @@ impl EditorController {
         self.savepoint.is_write_pending()
     }
 
+    /// Есть ли в документе то, чего нет в файле, что бы сейчас ни происходило с самой записью.
+    pub const fn has_unsaved(&self) -> bool {
+        self.savepoint.is_dirty()
+    }
+
+    /// Документ, который лежит в файле. `None` — файла ещё нет.
+    pub fn document_in_file(&self) -> Option<&Arc<Project>> {
+        self.savepoint.in_file()
+    }
+
     // Начинаем запись документа в файл.
     // Возвращаем метку и снимок документа; отказ приходит, если запись уже идёт.
     pub fn begin_save(&mut self, target: SaveTarget) -> Option<SaveBegin> {
+        let copy = self.copies_itself(target).then(|| self.fresh_identity());
+        self.begin_save_naming(target, copy.flatten())
+    }
+
+    /// То же, когда личность для независимой копии уже достали: под замком порт не спрашивают.
+    pub fn begin_save_naming(
+        &mut self,
+        target: SaveTarget,
+        copy: Option<ProjectId>,
+    ) -> Option<SaveBegin> {
         // Вторая запись поверх идущей не начинается: состояние честно остаётся «идёт запись».
         if self.savepoint.is_write_pending() {
             return None;
         }
         // Снимок документа берёт контрольная точка: он же станет эталоном после успеха.
-        // Проект, которого в файле ещё не было, никого не копирует: этот файл у него первый.
-        let is_copy = target == SaveTarget::OtherFile && self.savepoint.has_file();
+        let is_copy = self.copies_itself(target);
         let own = self.savepoint.identity();
         let identity = if is_copy {
-            let copy = self.fresh_identity();
             copy.map(|copy| own.map_or(ProjectIdentity::new(copy), |own| own.copied_as(copy)))
         } else {
             own
         };
         Some(self.savepoint.begin_write(&self.confirmed, identity))
+    }
+
+    /// Станет ли записанное отдельным проектом. Проект, которого в файле ещё не было, никого не копирует: этот файл у него
+    /// первый.
+    pub fn copies_itself(&self, target: SaveTarget) -> bool {
+        target == SaveTarget::OtherFile && self.savepoint.has_file()
     }
 
     /// Кто этот проект. `None` — его не назвали: порта личностей у контроллера нет, а в файле её не было.

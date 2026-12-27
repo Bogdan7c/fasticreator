@@ -6,6 +6,7 @@ use crate::editor::{
     history::{Direction, HistoryError, HistoryOutcome},
     history_step::{HistoryStep, PreparedStep},
     outcome::{CommandOutcome, Snapshots},
+    weights::Measured,
 };
 
 impl EditorController {
@@ -59,13 +60,16 @@ impl EditorController {
             return Err(HistoryError::GestureOpen);
         }
         let step = self.history.next(author, direction).map(|reversal| {
-            let has_foreign = self.versions.has_foreign_after(reversal.published, author);
+            let has_foreign = self
+                .versions
+                .has_foreign_after(reversal.published(), author);
             HistoryStep {
                 author,
                 current: self.confirmed.clone(),
                 revision: self.revision,
                 foreign: has_foreign.then(|| self.versions.records()),
                 knowledge: self.knowledge.clone(),
+                saved: self.savepoint.saved(),
                 reversal,
             }
         });
@@ -78,20 +82,37 @@ impl EditorController {
         step: PreparedStep,
         signature: &Signature,
     ) -> Result<CommandOutcome, Outdated> {
-        if step.revision != self.revision || step.author != signature.author {
+        let outcome = self.release_step(step, signature)?;
+        self.finish_chores();
+        Ok(outcome)
+    }
+
+    /// То же, но чужие жесты и лишнее прошлое ждут, пока до них дойдут: [`Self::next_chore`].
+    pub fn release_step(
+        &mut self,
+        step: PreparedStep,
+        signature: &Signature,
+    ) -> Result<CommandOutcome, Outdated> {
+        let is_known = self.history.has(&step.reversal);
+        if step.revision != self.revision || step.author != signature.author || !is_known {
             return Err(Outdated);
         }
         let PreparedStep {
-            reversal, document, ..
+            reversal,
+            document,
+            foreseen,
+            ..
         } = step;
         self.finish_typing_by(signature.author);
         let before = self.confirmed.clone();
-        self.issue(signature, document, None);
+        let foreseen = self.expect(foreseen);
+        self.issue(signature, document, foreseen);
         let after = self.confirmed.clone();
         let snapshots = [before.clone(), after.clone()];
+        let published = (self.revision, signature.operation.clone());
         self.history
-            .turn(&reversal, snapshots, self.revision, &mut self.memory);
-        self.forget_versions();
+            .turn(&reversal, snapshots, published, &mut self.memory);
+        self.memory.expect(Measured::default());
         // Описываем, какое изменение отменено (или повторено) и где его делали.
         let snapshots = Snapshots { before, after };
         Ok(CommandOutcome::new(

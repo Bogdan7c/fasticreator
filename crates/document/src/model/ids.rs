@@ -157,6 +157,10 @@ impl Numbers {
         self.0.sort_unstable_by_key(|run| run.start);
     }
 
+    pub(crate) fn runs(&self) -> impl Iterator<Item = Range<u64>> {
+        self.0.iter().cloned()
+    }
+
     fn first(&self) -> Option<u64> {
         self.0.first().map(|run| run.start)
     }
