@@ -326,10 +326,13 @@ fn look_of(document: &Project, clip: ClipId) -> (f32, f32) {
     (style.opacity, style.rotation)
 }
 
+/// Ставит чужой титр рядом с жестом и отдаёт его клип.
+type AddForeign = fn(&mut Stage, &mut Viewer) -> ClipId;
+
 /// Рука поставила титр и крутит его, а рядом кто-то ставит свой. Правки руки остаются на её титре, чей бы номер ни вышел.
 #[test]
 fn a_gesture_never_loses_what_it_created() {
-    let foreign: [(&str, fn(&mut Stage, &mut Viewer) -> ClipId); 2] = [
+    let foreign: [(&str, AddForeign); 2] = [
         (
             "чужая правка этого же проекта",
             |stage, _| {

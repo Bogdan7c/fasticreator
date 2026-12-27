@@ -321,8 +321,8 @@ fn a_late_answer_belongs_to_the_frame_it_was_asked_about() {
         window.settle();
         drop_tile(&mut window, "Title", ON_FACE, Modifiers::NONE);
         let title = dropped(&window).expect("титр стоит сразу").id();
-        let go = |window: &mut Window, leaves| {
-            window.app().wear_format(Some(vertical).filter(|_| leaves));
+        let go = |window: &mut Window, leaves: bool| {
+            window.app().wear_format(leaves.then_some(vertical));
             window.settle();
         };
         go(&mut window, leaves[0]);

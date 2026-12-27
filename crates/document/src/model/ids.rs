@@ -415,14 +415,17 @@ impl IdAllocator {
 
     /// Ту же правку делают в следующем виде.
     pub(crate) fn start_over(&mut self) {
-        if let Some(twins) = &mut self.draft_mut().twins {
+        let twins = self.draft.as_mut().and_then(|draft| draft.twins.as_mut());
+        if let Some(twins) = twins {
             twins.start_over();
         }
     }
 
     /// Виды кончились: следующая правка номеров этой не повторяет.
     pub(crate) fn forget_twins(&mut self) {
-        self.draft_mut().twins = None;
+        if let Some(draft) = &mut self.draft {
+            draft.twins = None;
+        }
     }
 
     fn take(&mut self, sort: &'static str) -> u64 {
